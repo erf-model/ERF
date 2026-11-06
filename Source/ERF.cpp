@@ -5342,6 +5342,7 @@ ERF::ReadParameters ()
 
         int nlevs_max = max_level + 1;
         istep.resize(nlevs_max, 0);
+        if_level_creation_time.resize(nlevs_max, 0.0);
         nsubsteps.resize(nlevs_max, 1);
         rad_interp_from_coarse_pending.resize(nlevs_max, 0);
         // This is the default

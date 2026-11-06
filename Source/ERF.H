@@ -1979,6 +1979,8 @@ private:
 
     amrex::Vector<int> istep;      // which step?
     int m_restart_step = -1;       // level-0 step of the checkpoint we restarted from (-1: none)
+    // Simulation time when each level was first created in its current lifetime.
+    amrex::Vector<double> if_level_creation_time;
     amrex::Vector<int> nsubsteps;  // how many substeps on each level?
 
     // One entry per level: set when that level has just been built by the

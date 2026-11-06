@@ -74,7 +74,8 @@ void make_mom_sources (int level,
                        const LargeScaleForcingData& lsf_data,
                        std::unique_ptr<amrex::MultiFab>& lsf_tendencies,
                        const eb_& ebfact,
-                       bool is_slow_step)
+                       bool is_slow_step,
+                       double if_level_creation_time)
 {
     BL_PROFILE_REGION("erf_make_mom_sources()");
 
@@ -852,13 +853,23 @@ void make_mom_sources (int level,
         // *****************************************************************************
         if (solverChoice.use_building_immersed_forcing(geom) &&
            ((is_slow_step && !use_ImmersedForcing_fast) || (!is_slow_step && use_ImmersedForcing_fast))) {
-
-            ImmersedForcingBuildings_Xmom(tbx, u, v, w, cell_data, t_blank_arr, t_blank_xface_arr,
-                                          z_cc_arr, xmom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
-            ImmersedForcingBuildings_Ymom(tby, u, v, w, cell_data, t_blank_arr, t_blank_yface_arr,
-                                          z_cc_arr, ymom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
-            ImmersedForcingBuildings_Zmom(tbz, u, v, w, cell_data, t_blank_arr, t_blank_zface_arr,
-                                          z_cc_arr, zmom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
+            const Real age = amrex::max(Real(0), time - static_cast<Real>(if_level_creation_time));
+            const Real delay = solverChoice.if_momentum_ramp_delay;
+            const Real duration = solverChoice.if_momentum_ramp_duration;
+            const Real factor = (age <= delay && (delay > zero || duration > zero)) ? zero
+                              : (duration > zero ? amrex::min(one, (age - delay) / duration) : one);
+            const Real effective_cd = factor * solverChoice.if_Cd_momentum;
+            if (effective_cd > zero) {
+                ImmersedForcingBuildings_Xmom(tbx, u, v, w, cell_data, t_blank_arr, t_blank_xface_arr,
+                                              z_cc_arr, xmom_src_arr, geom, solverChoice, dt,
+                                              is_slow_step, l_if_drag_in_projection, effective_cd);
+                ImmersedForcingBuildings_Ymom(tby, u, v, w, cell_data, t_blank_arr, t_blank_yface_arr,
+                                              z_cc_arr, ymom_src_arr, geom, solverChoice, dt,
+                                              is_slow_step, l_if_drag_in_projection, effective_cd);
+                ImmersedForcingBuildings_Zmom(tbz, u, v, w, cell_data, t_blank_arr, t_blank_zface_arr,
+                                              z_cc_arr, zmom_src_arr, geom, solverChoice, dt,
+                                              is_slow_step, l_if_drag_in_projection, effective_cd);
+            }
         }
 
         // *****************************************************************************

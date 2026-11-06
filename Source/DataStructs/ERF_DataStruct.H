@@ -1502,6 +1502,11 @@ struct SolverChoice {
 
         // immersed forcing parameters
         pp.queryAdd("if_Cd_momentum", if_Cd_momentum);
+        pp.queryAdd("if_momentum_ramp_delay", if_momentum_ramp_delay);
+        pp.queryAdd("if_momentum_ramp_duration", if_momentum_ramp_duration);
+        if (if_momentum_ramp_delay < zero || if_momentum_ramp_duration < zero) {
+            amrex::Abort("erf.if_momentum_ramp_delay and erf.if_momentum_ramp_duration must be nonnegative");
+        }
         pp.queryAdd("if_Cd_scalar", if_Cd_scalar);
         pp.queryAdd("if_implicit_drag", if_implicit_drag); // flag for implicit vs. explicit drag formulation
         pp.queryAdd("if_z0", if_z0);
@@ -1753,6 +1758,10 @@ struct SolverChoice {
         // with rate the drag rate of the source term on that face, and the solid is not frozen
         // afterwards, so the projected field stays divergence free in the solid too
         pp.queryAdd("if_implicit_projection", if_implicit_projection);
+        if (if_implicit_projection && buildings_type == BuildingsType::ImmersedForcing &&
+            (if_momentum_ramp_delay > zero || if_momentum_ramp_duration > zero)) {
+            amrex::Abort("Building momentum ramp is not supported with erf.if_implicit_projection");
+        }
         if (if_implicit_projection) {
             const bool if_terrain   = (terrain_type   == TerrainType::ImmersedForcing);
             const bool if_buildings = (buildings_type == BuildingsType::ImmersedForcing);
@@ -3259,6 +3268,8 @@ struct SolverChoice {
 
     // immersed forcing parameters
     amrex::Real if_Cd_momentum        = amrex::Real(50.0);
+    amrex::Real if_momentum_ramp_delay = zero;
+    amrex::Real if_momentum_ramp_duration = zero;
     amrex::Real if_Cd_scalar          = amrex::Real(10.0);
     // Use a point-implicit (linearly-implicit) formulation of the immersed-forcing
     // drag. Defaults to false (explicit forward-Euler source).

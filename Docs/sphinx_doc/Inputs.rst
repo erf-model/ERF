@@ -4615,6 +4615,14 @@ The inputs and rules that apply to buildings only (the 50 m resolution cutoff, t
 |                                   |                                                          |                    | pseudo-          |
 |                                   |                                                          |                    | incompressible   |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.if_momentum_ramp_delay**    | seconds after level creation with zero building drag     | Real >= 0          | 0                |
+|                                   | momentum drag; regridding an existing level does not     |                    |                  |
+|                                   | reset this clock                                         |                    |                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.if_momentum_ramp_duration** | seconds to linearly raise building momentum drag         | Real >= 0          | 0                |
+|                                   | from zero to ``erf.if_Cd_momentum`` after the delay      |                    |                  |
+|                                   | (the clock is restored from native checkpoints)          |                    |                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.if_Cd_scalar**              | immersed forcing drag coefficient for scalars            | Real > 0           | 50.0 if          |
 |                                   |                                                          |                    | compressible,    |
 |                                   |                                                          |                    | 5.0 if any level |

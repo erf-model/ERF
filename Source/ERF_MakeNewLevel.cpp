@@ -105,6 +105,7 @@ ERF::make_eb_factories (int lev, const BoxArray& ba, const DistributionMapping& 
 void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
                                    const DistributionMapping& dm_in)
 {
+    if_level_creation_time[lev] = time;
     if (auxiliary_inert_tracer) {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(restart_chkfile.empty(),
             "M2 auxiliary inert tracer fixture does not support checkpoint/restart");
@@ -609,6 +610,7 @@ void
 ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
                              const DistributionMapping& dm)
 {
+    if_level_creation_time[lev] = time;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!auxiliary_inert_tracer,
         "M2 auxiliary inert tracer fixture does not support coarse-to-fine initialization");
     //

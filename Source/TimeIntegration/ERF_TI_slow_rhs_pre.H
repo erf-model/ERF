@@ -284,7 +284,7 @@
                          d_sponge_ptrs_at_lev,
                          (solverChoice.custom_binary_lateral_forcing? &forecast_state_interp[level] : nullptr),
                          sounding_at_level(level), lsf_at_level(level), lsf_data[level],
-                         get_eb(level), true);
+                         get_eb(level), true, if_level_creation_time[level]);
 
 #ifdef ERF_USE_MOVING_BODIES
         // The structures' force on the air (erf.structures.model), fixed over the step

@@ -869,6 +869,17 @@ ERF::WriteCheckpointFile () const
         m_SurfaceModel->WriteCheckpoint(checkpointname);
     }
 
+    if (solverChoice.if_momentum_ramp_delay > zero || solverChoice.if_momentum_ramp_duration > zero) {
+        if (ParallelDescriptor::IOProcessor()) {
+            const std::string filename = checkpointname + "/IFMomentumLevelCreationTime";
+            std::ofstream output(filename);
+            if (!output.good()) { FileOpenFailed(filename); }
+            output.precision(17);
+            output << if_level_creation_time.size() << '\n';
+            for (double creation_time : if_level_creation_time) { output << creation_time << '\n'; }
+        }
+    }
+
     // Write zlevels to its own directory and read it as well, similar to bdy data
     if (ParallelDescriptor::IOProcessor()) {
         std::string ZLevelsFileName(checkpointname + "/zlevels");
@@ -1744,6 +1755,32 @@ ERF::ReadCheckpointFile ()
             }
             msg += ". See ERF issue 4225.";
             Abort(msg);
+        }
+    }
+
+    if (solverChoice.if_momentum_ramp_delay > zero || solverChoice.if_momentum_ramp_duration > zero) {
+        const std::string filename = restart_chkfile + "/IFMomentumLevelCreationTime";
+        if (FileExists(filename)) {
+            Vector<char> chars;
+            ParallelDescriptor::ReadAndBcastFile(filename, chars);
+            std::istringstream input(std::string(chars.dataPtr()));
+            int count = 0;
+            input >> count;
+            if (count != static_cast<int>(if_level_creation_time.size())) {
+                Abort("Invalid level count in " + filename);
+            }
+            for (double& creation_time : if_level_creation_time) {
+                if (!(input >> creation_time)) { Abort("Invalid creation time in " + filename); }
+            }
+        } else {
+            // Older checkpoints have no ramp state. Their existing levels have already
+            // been running without this ramp; keep their drag fully active.
+            for (int lev = 0; lev <= finest_level; ++lev) {
+                if_level_creation_time[lev] = t_new[lev] -
+                    solverChoice.if_momentum_ramp_delay - solverChoice.if_momentum_ramp_duration;
+            }
+            Print() << "NOTE: restart checkpoint has no immersed momentum ramp state; "
+                       "existing levels retain full building drag.\n";
         }
     }
 
