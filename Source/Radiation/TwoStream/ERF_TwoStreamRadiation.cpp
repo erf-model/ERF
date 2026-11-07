@@ -296,7 +296,7 @@ TwoStreamRadiation::define_level (int lev,
         m_cos_zenith[lev].reset();
     }
     // A rebuilt level has new grids: the canopy forcing, if the faces asked for it,
-    // must be asked for again on them (the faces do not regrid; ERF::init_ibseb()).
+    // must be asked for again on them by ERF::ibseb_rebuild_after_regrid().
     m_canopy[lev].reset();
     m_canopy_cosz[lev].reset();
     m_canopy_alb[lev].reset();

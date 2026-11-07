@@ -2562,6 +2562,151 @@ IBFaceSet::read_state (const std::string& file)
     }
 }
 
+/** Keep the checkpoint's compact, face-keyed state in memory across regridding. */
+IBFaceSet::RegridState
+IBFaceSet::capture_regrid_state () const
+{
+    RegridState state;
+    state.n_layers = n_layers();
+    state.nx = m_nx; state.ny = m_ny; state.nz = m_nz;
+    state.face_count = m_nface_dir[0] + m_nface_dir[1] + m_nface_dir[2];
+    if (state.face_count == 0) { return state; }
+    const int nf = m_nface;
+    const int nrec = 2 + state.n_layers;
+    const bool io = ParallelDescriptor::IOProcessor();
+    const int root = ParallelDescriptor::IOProcessorNumber();
+
+    std::vector<int> hi(nf), hj(nf), hk(nf), hd(nf), hs(nf);
+    std::vector<Real> ht(nf), hh(nf), slab(static_cast<size_t>(nf) * state.n_layers);
+    Gpu::copy(Gpu::deviceToHost, d_i.begin(), d_i.end(), hi.begin());
+    Gpu::copy(Gpu::deviceToHost, d_j.begin(), d_j.end(), hj.begin());
+    Gpu::copy(Gpu::deviceToHost, d_k.begin(), d_k.end(), hk.begin());
+    Gpu::copy(Gpu::deviceToHost, d_dir.begin(), d_dir.end(), hd.begin());
+    Gpu::copy(Gpu::deviceToHost, d_side.begin(), d_side.end(), hs.begin());
+    Gpu::copy(Gpu::deviceToHost, d_T_skin.begin(), d_T_skin.end(), ht.begin());
+    Gpu::copy(Gpu::deviceToHost, d_H.begin(), d_H.end(), hh.begin());
+    Gpu::copy(Gpu::deviceToHost, d_T_slab.begin(), d_T_slab.end(), slab.begin());
+    Gpu::streamSynchronize();
+
+    std::vector<Long> key(nf);
+    std::vector<double> val(static_cast<size_t>(nf) * nrec);
+    for (int n = 0; n < nf; ++n) {
+        key[n] = face_key(hi[n] - m_dom_lo[0], hj[n] - m_dom_lo[1], hk[n] - m_dom_lo[2],
+                          hd[n], hs[n], m_ny, m_nz);
+        double* r = &val[static_cast<size_t>(n) * nrec];
+        r[0] = ht[n]; r[1] = hh[n];
+        for (int l = 0; l < state.n_layers; ++l) { r[2+l] = slab[static_cast<size_t>(n) * state.n_layers + l]; }
+    }
+    std::vector<int> counts, disp, vcounts, vdisp;
+    gather_counts(nf, counts, disp);
+    scale_counts(counts, disp, nrec, vcounts, vdisp);
+    Long total = 0;
+    for (int c : counts) { total += c; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(total * nrec < std::numeric_limits<int>::max(),
+                                     "erf.ibseb: too many face records to transfer on regrid");
+    std::vector<Long> all_key(io ? total : 0);
+    std::vector<double> all_val(io ? static_cast<size_t>(total) * nrec : 0);
+    ParallelDescriptor::Gatherv(key.data(), nf, all_key.data(), counts, disp, root);
+    ParallelDescriptor::Gatherv(val.data(), nf * nrec, all_val.data(), vcounts, vdisp, root);
+    if (io) {
+        std::vector<Long> order(total);
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&] (Long a, Long b) { return all_key[a] < all_key[b]; });
+        state.keys.resize(total);
+        state.values.resize(static_cast<size_t>(total) * nrec);
+        for (Long m = 0; m < total; ++m) {
+            if (m > 0) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(all_key[order[m]] != all_key[order[m-1]],
+                                                 "erf.ibseb: duplicate face key before regrid");
+            }
+            state.keys[m] = all_key[order[m]];
+            std::copy_n(&all_val[static_cast<size_t>(order[m]) * nrec], nrec,
+                        &state.values[static_cast<size_t>(m) * nrec]);
+        }
+    }
+    return state;
+}
+
+/** Match the new face list to the old list, independent of box ownership. */
+void
+IBFaceSet::restore_regrid_state (const RegridState& state)
+{
+    const int nl = n_layers();
+    const int nrec = 2 + nl;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(state.n_layers == nl && state.nx == m_nx &&
+                                     state.ny == m_ny && state.nz == m_nz,
+                                     "erf.ibseb: slab layers or level domain changed during regrid");
+    const Long new_count = m_nface_dir[0] + m_nface_dir[1] + m_nface_dir[2];
+    if (state.face_count == 0 || new_count == 0) {
+        Print() << "[IBSEB] Level " << m_lev << " regrid: restored 0 of " << new_count
+                << " faces; " << new_count << " new faces start at T_skin_init.\n";
+        return;
+    }
+    const int nf = m_nface;
+    const bool io = ParallelDescriptor::IOProcessor();
+    const int root = ParallelDescriptor::IOProcessorNumber();
+    std::vector<int> hi(nf), hj(nf), hk(nf), hd(nf), hs(nf);
+    Gpu::copy(Gpu::deviceToHost, d_i.begin(), d_i.end(), hi.begin());
+    Gpu::copy(Gpu::deviceToHost, d_j.begin(), d_j.end(), hj.begin());
+    Gpu::copy(Gpu::deviceToHost, d_k.begin(), d_k.end(), hk.begin());
+    Gpu::copy(Gpu::deviceToHost, d_dir.begin(), d_dir.end(), hd.begin());
+    Gpu::copy(Gpu::deviceToHost, d_side.begin(), d_side.end(), hs.begin());
+    Gpu::streamSynchronize();
+    std::vector<Long> key(nf);
+    for (int n = 0; n < nf; ++n) {
+        key[n] = face_key(hi[n] - m_dom_lo[0], hj[n] - m_dom_lo[1], hk[n] - m_dom_lo[2],
+                          hd[n], hs[n], m_ny, m_nz);
+    }
+    std::vector<int> counts, disp, vcounts, vdisp;
+    gather_counts(nf, counts, disp);
+    scale_counts(counts, disp, nrec, vcounts, vdisp);
+    Long total = 0;
+    for (int c : counts) { total += c; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(total * nrec < std::numeric_limits<int>::max(),
+                                     "erf.ibseb: too many face records to transfer on regrid");
+    std::vector<Long> all_key(io ? total : 0);
+    ParallelDescriptor::Gatherv(key.data(), nf, all_key.data(), counts, disp, root);
+    std::vector<double> all_val(io ? static_cast<size_t>(total) * nrec : 0);
+    Long restored = 0;
+    if (io) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(state.keys.size() == static_cast<size_t>(state.face_count) &&
+                                         state.values.size() == static_cast<size_t>(state.face_count) * nrec,
+                                         "erf.ibseb: incomplete face state captured before regrid");
+        for (Long m = 0; m < total; ++m) {
+            double* r = &all_val[static_cast<size_t>(m) * nrec];
+            const auto it = std::lower_bound(state.keys.begin(), state.keys.end(), all_key[m]);
+            if (it != state.keys.end() && *it == all_key[m]) {
+                const size_t old = static_cast<size_t>(it - state.keys.begin());
+                std::copy_n(&state.values[old * nrec], nrec, r);
+                ++restored;
+            } else {
+                r[0] = m_params.T_skin_init;
+                r[1] = 0.0;
+                for (int l = 0; l < nl; ++l) { r[2+l] = m_params.T_skin_init; }
+            }
+        }
+        Print() << "[IBSEB] Level " << m_lev << " regrid: restored " << restored << " of " << total
+                << " faces; " << total - restored << " new faces start at T_skin_init.\n";
+    }
+    std::vector<double> val(static_cast<size_t>(nf) * nrec);
+#ifdef AMREX_USE_MPI
+    BL_MPI_REQUIRE(MPI_Scatterv(all_val.data(), vcounts.data(), vdisp.data(), MPI_DOUBLE,
+                                val.data(), nf * nrec, MPI_DOUBLE, root, ParallelDescriptor::Communicator()));
+#else
+    val = all_val;
+#endif
+    std::vector<Real> ht(nf), hh(nf), slab(static_cast<size_t>(nf) * nl);
+    for (int n = 0; n < nf; ++n) {
+        const double* r = &val[static_cast<size_t>(n) * nrec];
+        ht[n] = r[0]; hh[n] = r[1];
+        for (int l = 0; l < nl; ++l) { slab[static_cast<size_t>(n) * nl + l] = r[2+l]; }
+    }
+    Gpu::copy(Gpu::hostToDevice, ht.begin(), ht.end(), d_T_skin.begin());
+    Gpu::copy(Gpu::hostToDevice, hh.begin(), hh.end(), d_H.begin());
+    Gpu::copy(Gpu::hostToDevice, slab.begin(), slab.end(), d_T_slab.begin());
+    Gpu::streamSynchronize();
+}
+
 /**
  * Summary line and per-building CSV rows. The dynamic quantities (skin
  * temperature range and area-weighted mean per building) are gathered on the

@@ -76,7 +76,7 @@
  *
  * **Per-step order.** build() detects and stores the faces and
  * compute_view_fractions() fills ``d_f_sky`` / ``d_f_ground`` / ``d_f_bldg``
- * once at initialization; every step then runs compute_shortwave(),
+ * at initialization and after a regrid; every step then runs compute_shortwave(),
  * compute_longwave(), compute_sensible() and, with ``erf.ibseb.prognostic``,
  * solve_balance(), which finds the skin temperature closing the balance,
  * advances the slab with it and rewrites the fluxes at the solution; without
@@ -105,7 +105,7 @@ public:
      * Detect this rank's faces from the cell-centered blanking and allocate
      * every per-face array.
      *
-     * Runs on the host once at initialization: the blanking is copied fab by
+     * Runs on the host at initialization and after a regrid: the blanking is copied fab by
      * fab (a pinned copy on GPU builds), the valid cells are scanned, and the
      * arrays are uploaded to the device at the end. Must be called after the
      * blanking has been built and its ghost cells filled, since the solid
@@ -209,7 +209,7 @@ public:
      * every face's outward normal with ``view_n_az x view_n_el`` rays through
      * the column walk and count where they end: sky, ground or a building.
      * The three fractions sum to one and are view factors. Called once at
-     * initialization; the geometry is static.
+     * initialization and after a regrid; the geometry is static between regrids.
      */
     void compute_view_fractions ();
 
@@ -504,6 +504,21 @@ public:
      * buildings. Collective: every rank must call it.
      */
     void read_state (const std::string& file);
+
+    /** Face state held on the I/O rank while AMR replaces a level's grids. */
+    struct RegridState {
+        std::vector<amrex::Long> keys;
+        std::vector<double> values; // face-major: skin, previous H, slab layers
+        amrex::Long face_count = 0;
+        int n_layers = 0;
+        int nx = 0, ny = 0, nz = 0;
+    };
+
+    /** Gather this level's prognostic face state without writing a checkpoint. Collective. */
+    RegridState capture_regrid_state () const;
+
+    /** Restore matching faces after build(); new faces retain their initialized state. Collective. */
+    void restore_regrid_state (const RegridState& state);
 
     /**
      * Print the ``[IBSEB]`` summary line and, when asked, append one row per

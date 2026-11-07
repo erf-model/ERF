@@ -17,6 +17,7 @@
  *    after the step's radiation (ibseb_after_radiation()), whose column sweep
  *    the faces then take; either way before the two-stream ground balance's update
  *    after the dycore, which takes the buildings' shadow on the ground it gives;
+ *  - ibseb_rebuild_after_regrid() after AMR changes the level grids;
  *  - ibseb_write_checkpoint() from ERF::WriteCheckpointFile(), per level;
  *  - ibseb_report() from ERF::post_timestep().
  * The inputs are parsed in ERF::ReadParameters() into ``ERF::ibseb_params``.
@@ -78,23 +79,11 @@ ERF::init_ibseb ()
               "the balance runs on building faces only");
     }
     if (solverChoice.terrain_type == TerrainType::MovingFittedMesh) {
-        Abort("erf.ibseb.enable needs static terrain: building-face geometry is built once");
+        Abort("erf.ibseb.enable needs static terrain: building-face geometry is not updated as terrain moves");
     }
     if (solverChoice.mesh_type != MeshType::ConstantDz &&
         (z_phys_nd.empty() || !z_phys_nd[0] || detJ_cc.empty() || !detJ_cc[0])) {
         Abort("erf.ibseb.enable needs the physical nodal heights and cell Jacobian on a terrain-fitted mesh");
-    }
-    // The face list is built once here from the blanking; a regrid would
-    // leave it indexing the old boxes.
-    if (regrid_int > 0) {
-        Abort("erf.ibseb.enable does not support regridding (erf.regrid_int > 0): the face list is built once at initialization");
-    }
-    // A nest init file that starts after the run regrids when it starts, whatever
-    // regrid_int is, and makes a level (or changes its boxes) the faces were not built on.
-    const std::string delayed_nest = delayed_nest_file(1, max_level);
-    if (!delayed_nest.empty()) {
-        Abort("erf.ibseb.enable does not support a nest that starts after the run: " + delayed_nest
-              + ", and its level is made or regridded then, but the face list is built once at initialization");
     }
     // The immersed forcing's own surface-temperature conditions would fight
     // the face balance for the same cells.
@@ -137,9 +126,7 @@ ERF::init_ibseb ()
         }
         // A level whose atmosphere is to be filled from the level below
         // (erf.interp_atmos_from_coarse with a WRF input) skips its first sweep, so its faces
-        // would stop at the first step; say so now. (Today that path needs a terrain-fitted
-        // grid, which the balance refuses above; this check keeps the stop at start-up if
-        // that ever changes.)
+        // would stop at the first step; say so now.
         if (ibseb_params.radiation == "two_stream" && m_ibseb[lev]->has_faces()
             && lev < static_cast<int>(rad_interp_from_coarse_pending.size()) && rad_interp_from_coarse_pending[lev]) {
             Abort("erf.ibseb.radiation = two_stream: level " + std::to_string(lev) + " takes its atmosphere from"
@@ -247,6 +234,50 @@ ERF::init_ibseb ()
         // dump) with values that differ: the sun here is that of the step's end, not its
         // start, and with two_stream there is no radiation yet. So a restart prints it only.
         m_ibseb[lev]->report(t_new[lev], istep[lev], ibseb_params.csv_int > 0 && !restarting);
+    }
+}
+
+/** Rebuild geometric face data after AMR has made or remade a level. */
+void
+ERF::ibseb_rebuild_after_regrid (const std::vector<IBFaceSet::RegridState>& old_state)
+{
+    if (!ibseb_params.enable) { return; }
+    ibseb_check_refined_levels();
+    m_ibseb.resize(finest_level + 1);
+    for (int lev = 0; lev <= finest_level; ++lev) {
+        const double t0 = ParallelDescriptor::second();
+        m_ibseb[lev] = std::make_unique<IBFaceSet>(ibseb_params, lev, solverChoice.moisture_indices.qv);
+        const MultiFab* nodes = solverChoice.mesh_type == MeshType::ConstantDz ? nullptr : z_phys_nd[lev].get();
+        m_ibseb[lev]->build(*terrain_blanking[lev], geom[lev], nodes);
+        if (lev > 0) {
+            std::vector<const IBFaceSet*> below;
+            for (int c = 0; c < lev; ++c) { below.push_back(m_ibseb[c].get()); }
+            m_ibseb[lev]->add_outside_occluders(below);
+            m_ibseb[lev]->map_buildings_to_level0(*m_ibseb[lev-1], ref_ratio[lev-1]);
+            m_ibseb[lev-1]->release_labels();
+        }
+        if (lev == finest_level) { m_ibseb[lev]->release_labels(); }
+        if (ibseb_params.radiation == "two_stream" && m_ibseb[lev]->has_faces()) {
+            if (rad_level_needs_interpolation(lev)) {
+                Abort("erf.ibseb.radiation = two_stream: regridded level " + std::to_string(lev)
+                      + " does not span the domain in z; its radiation must be sampled from the parent level");
+            }
+            if (lev < static_cast<int>(rad_interp_from_coarse_pending.size()) &&
+                rad_interp_from_coarse_pending[lev]) {
+                Abort("erf.ibseb.radiation = two_stream: regridded level " + std::to_string(lev)
+                      + " skips its first radiation sweep while its atmosphere is interpolated from the parent");
+            }
+            two_stream_rad.supply_canopy_forcing(lev, m_ibseb[lev]->top_sample_interface());
+        }
+        m_ibseb[lev]->assign_materials();
+        m_ibseb[lev]->compute_view_fractions();
+        if (lev < static_cast<int>(old_state.size())) {
+            m_ibseb[lev]->restore_regrid_state(old_state[lev]);
+        } else {
+            Print() << "[IBSEB] Level " << lev << " created by regrid: "
+                    << "faces start at T_skin_init until their first balance step.\n";
+        }
+        m_ibseb[lev]->set_init_cost(ParallelDescriptor::second() - t0);
     }
 }
 
@@ -414,8 +445,7 @@ ERF::ibseb_check_sun_matches_two_stream () const
  * the domain in z takes its radiation from the level below by interpolation,
  * rad_level_needs_interpolation(), with no sweep of its own). (A level built from
  * the coarse atmosphere also skips its first sweep; that is
- * erf.interp_atmos_from_coarse with a WRF input, which needs a terrain-fitted grid
- * the balance refuses, or a regrid, which it refuses too.)
+ * erf.interp_atmos_from_coarse with a WRF input.)
  *
  * It also warns, without stopping, when the faces' light and sky depend on the
  * number of layers above them: whenever some of the sky's optical depth is set
