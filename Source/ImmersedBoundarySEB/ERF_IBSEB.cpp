@@ -285,22 +285,20 @@ ERF::ibseb_rebuild_after_regrid (const std::vector<IBFaceSet::RegridState>& old_
 }
 
 /**
- * Abort when a building of the level below crosses the edge of a refined
+ * Report when a building of the level below crosses the edge of a refined
  * level, or comes within one cell of the level below of it.
  *
  * Each level builds its face list, its building ids and its column map from
  * its own blanking (IBFaceSet::build()), so a building the refined level
- * covers in part would get a partial face list there. A building must
- * therefore lie wholly inside the refined level, where the level resolves it,
- * or wholly outside, where only the levels below hold its faces and the
- * refined level's rays see it through the coarser column map
- * (IBFaceSet::add_outside_occluders()). The check marks the cells of level
- * lev-1 that the coarsened grids of level lev cover (amrex::makeFineMask,
+ * covers in part gets a partial face list there. Outside the refined grids,
+ * rays use the coarser column map (IBFaceSet::add_outside_occluders()). The
+ * check marks the cells of level lev-1 that the coarsened grids of level lev
+ * cover (amrex::makeFineMask,
  * periodic images included) and counts the solid cells of level lev-1 whose
  * 3 x 3 x 3 block, inside the domain, holds both covered and uncovered cells:
  * a building crossing the edge, or one so close to it that the fluid cells
  * next to its walls or above its roof straddle it. A building only the
- * refined level resolves is checked by IBFaceSet::build(). A no-op on a
+ * refined level resolves is reported by IBFaceSet::build(). A no-op on a
  * single level.
  */
 void
@@ -356,14 +354,11 @@ ERF::ibseb_check_refined_levels () const
             std::ostringstream where;
             where << " (the first at x = " << plo[0] + (fi + 0.5) * dxc[0] << " m, y = "
                   << plo[1] + (fj + 0.5) * dxc[1] << " m, z = " << plo[2] + (fk + 0.5) * dxc[2] << " m)";
-            Abort("erf.ibseb: " + std::to_string(n_edge) + " solid cells of the buildings on level "
-                  + std::to_string(lev-1) + where.str() + " lie on the edge of level " + std::to_string(lev)
-                  + " or within one level-" + std::to_string(lev-1) + " cell of it. Each level builds its"
-                    " faces from its own cells, so a building must lie wholly inside a refined level, with at"
-                    " least one cell of the level below around it, or wholly outside it. To fix the refined box, run"
-                    " `python3 Exec/CanonicalTests/SEB/ibseb_refinement_box.py <inputs>`: it checks the deck's"
-                    " erf.<name>.in_box_lo / in_box_hi against the height map and prints a box that no building"
-                    " crosses (or `... <inputs> --all --fit tight|relaxed` for a box around every building).");
+            Print() << "WARNING: erf.ibseb: " << n_edge << " solid cells of the buildings on level "
+                    << lev-1 << where.str() << " lie on the edge of level " << lev
+                    << " or within one level-" << lev-1 << " cell of it. The refined level models"
+                       " only faces within its grids; its rays use the coarser building map"
+                       " outside its grids.\n";
         }
     }
 }

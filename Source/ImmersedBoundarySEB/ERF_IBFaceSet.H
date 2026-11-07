@@ -109,9 +109,9 @@ public:
      * fab (a pinned copy on GPU builds), the valid cells are scanned, and the
      * arrays are uploaded to the device at the end. Must be called after the
      * blanking has been built and its ghost cells filled, since the solid
-     * neighbor of a fluid cell on a box edge lives in a ghost cell. Stops
-     * when a solid cell outside the level's grids neighbors a cell of the
-     * level, fluid or solid: a building across the edge of a refined level.
+     * neighbor of a fluid cell on a box edge lives in a ghost cell. A
+     * building cut by the refinement edge contributes only faces whose fluid
+     * and solid cells are both in this level's valid grids.
      *
      * @param blanking Cell-centered blanking of the level (needs at least one
      *                 ghost cell, filled).

@@ -113,7 +113,7 @@ struct HostInts
 struct HostHeights
 {
     FArrayBox fab;
-    explicit HostHeights (const Box& box) : fab(box, 2, The_Pinned_Arena()) { fab.setVal(0.0); }
+    explicit HostHeights (const Box& box) : fab(box, 2, The_Pinned_Arena()) { fab.setVal<RunOn::Host>(0.0); }
     Array4<Real> array () { return fab.array(); }
     void upload (FArrayBox& dst) const
     {
@@ -179,8 +179,9 @@ BoxArray column_box_array (const BoxArray& ba, const Box& domain)
  * contribute no face, only the column map (the highest solid cell of each
  * column of the level's own boxes) that the building ids and the ray cast
  * read. A solid neighbor outside the level's grids, of a fluid or a solid
- * cell, means a building crosses the edge of a refined level; the scan
- * counts them and stops the run once all ranks have reported.
+ * cell, means a building crosses the edge of a refined level. Only faces
+ * whose fluid and solid cells both belong to this level are retained; the
+ * omitted boundary contacts are counted for a warning.
  *
  * Faces are appended in scan order, which makes them contiguous per fab;
  * m_fab_start records where each fab's faces begin. The per-direction,
@@ -230,11 +231,9 @@ IBFaceSet::build (const MultiFab& blanking, const Geometry& geom, const MultiFab
 
     std::vector<int>  h_i, h_j, h_k, h_dir, h_side, h_nbi, h_nbj;
     std::vector<Real> h_area, h_xf, h_yf, h_zf, h_delta, h_z_ground, h_nx, h_ny, h_nz;
-    // Solid neighbors outside the level's grids, of a fluid cell (a wall
-    // against the edge) or of a solid one (a building running across the
-    // edge, which a low roof can do with no fluid cell in between): a
-    // building that crosses the edge of a refined level, whose columns there
-    // this level cannot see.
+    // A face needs a valid fluid cell and a valid solid neighbor on this
+    // level. Ghost solid cells outside the grids can be read from blanking,
+    // but their columns have no level-local height or building id.
     const BoxArray& level_ba = blanking.boxArray();
     Long n_outside = 0;
     Long first_outside = std::numeric_limits<Long>::max();   // lowest such cell, as a linear domain index
@@ -314,7 +313,7 @@ IBFaceSet::build (const MultiFab& blanking, const Geometry& geom, const MultiFab
                     if (!fbox.contains(nb)) { continue; }
                     if (!geom.isPeriodic(d) && !domain.contains(nb)) { continue; }
                     if (b(nb) < 0.5) { continue; }
-                    solid_outside(b, bx, fbox, nb);
+                    if (solid_outside(b, bx, fbox, nb)) { continue; }
                     h_i.push_back(i); h_j.push_back(j); h_k.push_back(k);
                     h_dir.push_back(d); h_side.push_back(s);
                     Real c[3] = { Real(plo[0] + (i - ilo + 0.5) * dx[0]),
@@ -379,10 +378,8 @@ IBFaceSet::build (const MultiFab& blanking, const Geometry& geom, const MultiFab
     }
     ParallelDescriptor::ReduceRealMin(m_min_view_sz);
 
-    // The column map, the building ids and the ray cast below see only the
-    // level's own cells, so a building must lie wholly inside the level.
-    // ERF::init_ibseb() checks that for the buildings of the level below; this
-    // catches one only the refined level resolves.
+    // The column map and building ids hold this level's valid cells. A cut
+    // building gets a partial face list, with its omitted contacts reported.
     {
         Long n_out_all = n_outside;
         Long first_all = first_outside;
@@ -398,11 +395,9 @@ IBFaceSet::build (const MultiFab& blanking, const Geometry& geom, const MultiFab
                << " cell faces against solid cells outside its grids (the first solid one at x = "
                << plo[0] + (fi + 0.5) * dx[0] << " m, y = " << plo[1] + (fj + 0.5) * dx[1]
                << " m, z = " << plo[2] + (fk + 0.5) * dx[2] << " m)";
-            os << ": a building crosses the edge of the refined level. To fix the refined box, run"
-                  " `python3 Exec/CanonicalTests/SEB/ibseb_refinement_box.py <inputs>`: it checks the deck's"
-                  " erf.<name>.in_box_lo / in_box_hi against the height map and prints a box that no building"
-                  " crosses (or `... <inputs> --all --fit tight|relaxed` for a box around every building).";
-            Abort(os.str());
+            Print() << "WARNING: " << os.str()
+                    << "; IBSEB models only faces inside this level's grids."
+                       " Shadows outside the grids use the coarser level's building map.\n";
         }
     }
 
