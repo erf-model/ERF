@@ -118,25 +118,8 @@ ERF::init_ibseb ()
         // a face reads. A level without faces needs none. A level with faces must sweep
         // its own columns: one whose grids do not span the domain in z takes its
         // radiation from the level below by interpolation, with no sweep of its own.
-        if (ibseb_params.radiation == "two_stream" && m_ibseb[lev]->has_faces() && rad_level_needs_interpolation(lev)) {
-            Abort("erf.ibseb.radiation = two_stream: the grids of level " + std::to_string(lev) + " do not span the"
-                  " domain in z, so its two-stream radiation comes from level " + std::to_string(lev - 1) + " by"
-                  " interpolation and no column sweep of its own supplies its faces; refine the whole height"
-                  " (amr.refine_whole_domain_dir) or use erf.ibseb.radiation = prescribed");
-        }
-        // A level whose atmosphere is to be filled from the level below
-        // (erf.interp_atmos_from_coarse with a WRF input) skips its first sweep, so its faces
-        // would stop at the first step; say so now.
-        if (ibseb_params.radiation == "two_stream" && m_ibseb[lev]->has_faces()
-            && lev < static_cast<int>(rad_interp_from_coarse_pending.size()) && rad_interp_from_coarse_pending[lev]) {
-            Abort("erf.ibseb.radiation = two_stream: level " + std::to_string(lev) + " takes its atmosphere from"
-                  " level " + std::to_string(lev - 1) + " (erf.interp_atmos_from_coarse), so it skips its first"
-                  " two-stream sweep and its faces would have no radiation at the first step; turn off"
-                  " erf.interp_atmos_from_coarse or use erf.ibseb.radiation = prescribed");
-        }
-        if (ibseb_params.radiation == "two_stream" && m_ibseb[lev]->has_faces()) {
-            two_stream_rad.supply_canopy_forcing(lev, m_ibseb[lev]->top_sample_interface(), ibseb_params.ground_view_shadow);
-        }
+        // Shallow levels receive these fields from a swept ancestor; the requests are
+        // installed after every level has built its faces.
         // The columns see the buildings: their solid cells and footprints from the blanking,
         // and every step the shadow on the ground (ibseb_advance()). Every level, faces or
         // not: a refined level without buildings of its own is still shaded by those
@@ -186,9 +169,10 @@ ERF::init_ibseb ()
         // carries no shortwave on the faces, nor longwave with lw_mode = two_stream.
         const bool two_stream_faces = (ibseb_params.radiation == "two_stream");
         if (two_stream_faces && m_ibseb[lev]->has_faces()) {
-            Print() << "[IBSEB] Level " << lev << ": the faces take their radiation from the two-stream columns,"
-                       " each at its own height (up to interface " << m_ibseb[lev]->top_sample_interface() << ")."
-                       " The first sweep runs in the first step, so the initial report shows no "
+            Print() << "[IBSEB] Level " << lev << ": the faces take their radiation from the two-stream columns"
+                    << (rad_level_needs_interpolation(lev) ? " interpolated from the parent," : ",")
+                    << " each at its own height (up to interface " << m_ibseb[lev]->top_sample_interface() << ")."
+                       " Radiation arrives in the first step, so the initial report shows no "
                     << (ibseb_params.lw_mode == "two_stream" ? "radiation" : "shortwave") << " on the faces.\n";
         }
         ibseb_set_two_stream_sun(lev, t_new[lev]);
@@ -235,6 +219,36 @@ ERF::init_ibseb ()
         // start, and with two_stream there is no radiation yet. So a restart prints it only.
         m_ibseb[lev]->report(t_new[lev], istep[lev], ibseb_params.csv_int > 0 && !restarting);
     }
+    ibseb_request_two_stream_canopy();
+}
+
+/** Request the beam on each level with faces and on its swept ancestors. */
+void
+ERF::ibseb_request_two_stream_canopy ()
+{
+    if (!ibseb_params.enable || ibseb_params.radiation != "two_stream") { return; }
+    Vector<int> top(finest_level + 1, -1);
+    for (int lev = finest_level; lev >= 0; --lev) {
+        if (m_ibseb[lev] && m_ibseb[lev]->has_faces()) {
+            top[lev] = std::max(top[lev], m_ibseb[lev]->top_sample_interface());
+        }
+        if (lev > 0 && top[lev] >= 0) {
+            const bool from_parent = rad_level_needs_interpolation(lev) ||
+                (lev < static_cast<int>(rad_interp_from_coarse_pending.size()) && rad_interp_from_coarse_pending[lev]);
+            if (from_parent) {
+                const int rz = ref_ratio[lev-1][2];
+                const int parent_nz = geom[lev-1].Domain().length(2);
+                // Keep one extra interface for the vertical interpolation stencil.
+                const int parent_top = std::min(parent_nz, (top[lev] + rz - 1) / rz + 1);
+                top[lev-1] = std::max(top[lev-1], parent_top);
+            }
+        }
+    }
+    for (int lev = 0; lev <= finest_level; ++lev) {
+        if (top[lev] >= 0) {
+            two_stream_rad.supply_canopy_forcing(lev, top[lev], ibseb_params.ground_view_shadow);
+        }
+    }
 }
 
 /** Rebuild geometric face data after AMR has made or remade a level. */
@@ -257,18 +271,6 @@ ERF::ibseb_rebuild_after_regrid (const std::vector<IBFaceSet::RegridState>& old_
             m_ibseb[lev-1]->release_labels();
         }
         if (lev == finest_level) { m_ibseb[lev]->release_labels(); }
-        if (ibseb_params.radiation == "two_stream" && m_ibseb[lev]->has_faces()) {
-            if (rad_level_needs_interpolation(lev)) {
-                Abort("erf.ibseb.radiation = two_stream: regridded level " + std::to_string(lev)
-                      + " does not span the domain in z; its radiation must be sampled from the parent level");
-            }
-            if (lev < static_cast<int>(rad_interp_from_coarse_pending.size()) &&
-                rad_interp_from_coarse_pending[lev]) {
-                Abort("erf.ibseb.radiation = two_stream: regridded level " + std::to_string(lev)
-                      + " skips its first radiation sweep while its atmosphere is interpolated from the parent");
-            }
-            two_stream_rad.supply_canopy_forcing(lev, m_ibseb[lev]->top_sample_interface());
-        }
         m_ibseb[lev]->assign_materials();
         m_ibseb[lev]->compute_view_fractions();
         if (lev < static_cast<int>(old_state.size())) {
@@ -279,6 +281,7 @@ ERF::ibseb_rebuild_after_regrid (const std::vector<IBFaceSet::RegridState>& old_
         }
         m_ibseb[lev]->set_init_cost(ParallelDescriptor::second() - t0);
     }
+    ibseb_request_two_stream_canopy();
 }
 
 /**
@@ -435,17 +438,14 @@ ERF::ibseb_check_sun_matches_two_stream () const
  * Abort unless the two-stream columns can supply the faces of every level
  * (erf.ibseb.radiation = two_stream; a no-op otherwise).
  *
- * Called by init_ibseb(). The faces of a level take the canopy forcing its own
- * column sweep writes in the same step (TwoStreamRadiation::canopy_forcing()),
+ * Called by init_ibseb(). The faces take the canopy forcing of the current
+ * step (TwoStreamRadiation::canopy_forcing()), from their own sweep or interpolated
+ * from the parent for a shallow level,
  * so the radiation model must be the two-stream one with its shortwave on (off,
  * the sweep places no sun, and the cosine it writes is not the faces'), and with
  * its longwave on under lw_mode = two_stream (off, the faces would see a 0 K sky
- * and ground). Every level with faces must also sweep its own columns; init_ibseb()
- * checks that once the faces are built (a refined level whose grids do not span
- * the domain in z takes its radiation from the level below by interpolation,
- * rad_level_needs_interpolation(), with no sweep of its own). (A level built from
- * the coarse atmosphere also skips its first sweep; that is
- * erf.interp_atmos_from_coarse with a WRF input.)
+ * and ground). A level built from the coarse atmosphere also interpolates
+ * its first step's radiation before it can sweep its own columns.
  *
  * It also warns, without stopping, when the faces' light and sky depend on the
  * number of layers above them: whenever some of the sky's optical depth is set
@@ -664,16 +664,16 @@ ERF::ibseb_advance (int lev, Real time, Real dt_lev, const MultiFab& cons,
 {
     if (!ibseb_params.enable || lev >= static_cast<int>(m_ibseb.size()) || !m_ibseb[lev]) { return; }
     const double t_wall0 = ParallelDescriptor::second();
-    // With radiation = two_stream the faces take this step's sweep of their level,
-    // which advance_radiation() has just run (ERF::Advance() calls this after it).
+    // With radiation = two_stream the faces take this step's sweep of their
+    // level, or the radiation interpolated from its parent for a shallow patch.
     TwoStreamCanopyView canopy;
     if (ibseb_params.radiation == "two_stream" && m_ibseb[lev]->has_faces()) {
         canopy = two_stream_rad.canopy_forcing(lev, istep[lev]);
         canopy.fluxes = rad_fluxes[lev].get();
         if (!canopy.valid()) {
-            Abort("erf.ibseb.radiation = two_stream: level " + std::to_string(lev) + " has no two-stream sweep at"
-                  " step " + std::to_string(istep[lev]) + " for its faces; the balance must run after the step's"
-                  " radiation (ERF::Advance()), on a level that sweeps its own columns");
+            Abort("erf.ibseb.radiation = two_stream: level " + std::to_string(lev) + " has no two-stream"
+                  " canopy forcing at step " + std::to_string(istep[lev])
+                  + " for its faces; the balance must run after this step's radiation sweep or interpolation");
         }
         m_ibseb[lev]->check_canopy_layout(cons, canopy);
     }

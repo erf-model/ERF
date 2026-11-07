@@ -265,6 +265,46 @@ void ERF::advance_radiation (int lev,
             }
         }
 
+        // A shallow level has no column sweep. Its building faces need the
+        // parent's direct beam and solar cosine as well as the interface
+        // fluxes above; use the same spatial interpolation for the beam so
+        // SW down and its direct part stay on the same fine-grid stencil.
+        if (solverChoice.rad_type == RadiationType::TwoStream &&
+            two_stream_rad.supplies_canopy_forcing(lev)) {
+            const int parent_step = istep[lev-1] - 1; // the parent has already advanced
+            const TwoStreamCanopyView parent = two_stream_rad.canopy_forcing(lev-1, parent_step);
+            if (!parent.beam || !parent.cos_zenith) {
+                Abort("erf.ibseb.radiation = two_stream: level " + std::to_string(lev)
+                      + " needs the beam from level " + std::to_string(lev-1)
+                      + " at its current step, but that level has no canopy forcing");
+            }
+            MultiFab* beam = two_stream_rad.canopy_beam_for_interpolation(lev);
+            MultiFab* cosz = two_stream_rad.canopy_cosine_for_interpolation(lev);
+            MultiFab* albedo = two_stream_rad.canopy_albedo_for_interpolation(lev);
+            InterpFromCoarseLevel(*beam, IntVect(0,0,0), IntVect(0,0,0),
+                                  *parent.beam, 0, 0, 1,
+                                  geom[lev-1], geom[lev], refRatio(lev-1),
+                                  &cell_cons_interp, domain_bcs_type, BCVars::cons_bc);
+            const IntVect rr2d(refRatio(lev-1)[0], refRatio(lev-1)[1], 1);
+            InterpFromCoarseLevel(*cosz, IntVect(0,0,0), IntVect(0,0,0),
+                                  *parent.cos_zenith, 0, 0, 1,
+                                  geom[lev-1], geom[lev], rr2d,
+                                  &cell_cons_interp, domain_bcs_type, BCVars::cons_bc);
+            if (albedo) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(parent.ground_albedo_dir,
+                    "A shallow IBSEB level requested ground albedo without its swept ancestor");
+                InterpFromCoarseLevel(*albedo, IntVect(0,0,0), IntVect(0,0,0),
+                                      *parent.ground_albedo_dir, 0, 0, 2,
+                                      geom[lev-1], geom[lev], rr2d,
+                                      &cell_cons_interp, domain_bcs_type, BCVars::cons_bc);
+            }
+            const IntVect per = geom[lev].periodicity().intVect();
+            beam->FillBoundary(Periodicity(IntVect(per[0],per[1],0)));
+            cosz->FillBoundary(Periodicity(IntVect(per[0],per[1],0)));
+            if (albedo) { albedo->FillBoundary(Periodicity(IntVect(per[0],per[1],0))); }
+            two_stream_rad.mark_canopy_interpolated(lev, istep[lev]);
+        }
+
         if (terrain_radiation) {
             topographic_radiation.interpolate_from_coarse(lev);
             apply_terrain_radiation();

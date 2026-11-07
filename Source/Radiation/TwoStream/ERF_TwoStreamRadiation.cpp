@@ -346,12 +346,17 @@ TwoStreamRadiation::supply_canopy_forcing (int lev, int m_top, bool ground_albed
     // The beam alone: the diffuse light, the longwave and the ground's fluxes are the
     // sweep's interface fluxes, which ERF keeps (rad_fluxes); only the beam and the
     // cosine of the zenith are lost after the sweep.
-    m_canopy[lev] = std::make_unique<MultiFab>(BoxArray(std::move(canopy_boxes)), albedo_field(lev)->DistributionMap(), 1, 0);
-    m_canopy_cosz[lev] = std::make_unique<MultiFab>(albedo_field(lev)->boxArray(), albedo_field(lev)->DistributionMap(), 1, 0);
+    // One halo lets a shallow child interpolate these fields with the same
+    // coarse-to-fine stencil as the interface fluxes.
+    m_canopy[lev] = std::make_unique<MultiFab>(BoxArray(std::move(canopy_boxes)), albedo_field(lev)->DistributionMap(),
+                                               1, IntVect(1,1,1));
+    m_canopy_cosz[lev] = std::make_unique<MultiFab>(albedo_field(lev)->boxArray(), albedo_field(lev)->DistributionMap(),
+                                                    1, IntVect(1,1,0));
     // The ground's direct-beam albedo only for the faces that read it (erf.ibseb.ground_view_shadow).
     m_canopy_alb[lev].reset();
     if (ground_albedo) {
-        m_canopy_alb[lev] = std::make_unique<MultiFab>(albedo_field(lev)->boxArray(), albedo_field(lev)->DistributionMap(), 2, 0);
+        m_canopy_alb[lev] = std::make_unique<MultiFab>(albedo_field(lev)->boxArray(), albedo_field(lev)->DistributionMap(),
+                                                       2, IntVect(1,1,0));
         m_canopy_alb[lev]->setVal(0.0);
     }
     // Never read before a sweep has written them: canopy_forcing() returns null until then.
@@ -1508,7 +1513,14 @@ TwoStreamRadiation::advance (int lev,
             ParallelDescriptor::ReduceLongSum(n_columns_total);
             ParallelDescriptor::ReduceRealMax(max_heating_global);
             // The faces may take this sweep's canopy forcing in this step, and only in it.
-            if (supplies_canopy_forcing(lev)) { m_canopy_step[lev] = nstep; }
+            if (supplies_canopy_forcing(lev)) {
+                const IntVect per = geom.periodicity().intVect();
+                const Periodicity horiz_per(IntVect(per[0],per[1],0));
+                m_canopy[lev]->FillBoundary(horiz_per);
+                m_canopy_cosz[lev]->FillBoundary(horiz_per);
+                if (m_canopy_alb[lev]) { m_canopy_alb[lev]->FillBoundary(horiz_per); }
+                m_canopy_step[lev] = nstep;
+            }
             // The shadow on the ground must be of this step too (see the update below).
             m_sweep_step[lev] = nstep;
             // The downwelling at the ground is this sweep's (written only with the interface fluxes).

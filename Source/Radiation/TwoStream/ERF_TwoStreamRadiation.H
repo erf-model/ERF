@@ -281,12 +281,25 @@ public:
         return lev >= 0 && lev < static_cast<int>(m_canopy.size()) && m_canopy[lev] != nullptr;
     }
 
+    /** Destinations for ERF's parent-to-child interpolation on a shallow level. */
+    [[nodiscard]] amrex::MultiFab* canopy_beam_for_interpolation (int lev) noexcept {
+        return supplies_canopy_forcing(lev) ? m_canopy[lev].get() : nullptr;
+    }
+    [[nodiscard]] amrex::MultiFab* canopy_cosine_for_interpolation (int lev) noexcept {
+        return supplies_canopy_forcing(lev) ? m_canopy_cosz[lev].get() : nullptr;
+    }
+    [[nodiscard]] amrex::MultiFab* canopy_albedo_for_interpolation (int lev) noexcept {
+        return supplies_canopy_forcing(lev) ? m_canopy_alb[lev].get() : nullptr;
+    }
+    void mark_canopy_interpolated (int lev, int nstep) {
+        AMREX_ALWAYS_ASSERT(supplies_canopy_forcing(lev));
+        m_canopy_step[lev] = nstep;
+    }
+
     /**
-     * @brief The beam and the cosine of the zenith of @p lev as the sweep of step
-     * @p nstep wrote them (the view's fluxes are left for the caller, who owns
-     * rad_fluxes), or an empty view when the level does not supply them or has not
-     * swept at that step: the faces must not take a previous step's radiation, nor
-     * the zeros of a level whose radiation came from its parent.
+     * @brief The beam and solar cosine supplied for @p nstep, by a sweep or
+     * parent interpolation (the caller owns rad_fluxes), or an empty view
+     * before this step's fields are ready.
      */
     [[nodiscard]] TwoStreamCanopyView canopy_forcing (int lev, int nstep) const noexcept {
         TwoStreamCanopyView v;
