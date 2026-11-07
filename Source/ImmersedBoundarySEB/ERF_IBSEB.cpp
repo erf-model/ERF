@@ -77,11 +77,12 @@ ERF::init_ibseb ()
         Abort("erf.ibseb.enable does not support erf.terrain_type = ImmersedForcing: "
               "the balance runs on building faces only");
     }
-    // The face areas, the face heights, the wall-function distance and the
-    // ray cast all take the level's constant cell sizes.
-    if (solverChoice.mesh_type != MeshType::ConstantDz) {
-        Abort("erf.ibseb.enable needs a uniform vertical grid (no erf.terrain_z_levels or stretched mesh): "
-              "the face geometry and the ray cast assume constant dz");
+    if (solverChoice.terrain_type == TerrainType::MovingFittedMesh) {
+        Abort("erf.ibseb.enable needs static terrain: building-face geometry is built once");
+    }
+    if (solverChoice.mesh_type != MeshType::ConstantDz &&
+        (z_phys_nd.empty() || !z_phys_nd[0] || detJ_cc.empty() || !detJ_cc[0])) {
+        Abort("erf.ibseb.enable needs the physical nodal heights and cell Jacobian on a terrain-fitted mesh");
     }
     // The face list is built once here from the blanking; a regrid would
     // leave it indexing the old boxes.
@@ -111,7 +112,9 @@ ERF::init_ibseb ()
     for (int lev = 0; lev <= finest_level; ++lev) {
         m_ibseb[lev] = std::make_unique<IBFaceSet>(ibseb_params, lev, solverChoice.moisture_indices.qv);
         const double t_init0 = ParallelDescriptor::second();
-        m_ibseb[lev]->build(*terrain_blanking[lev], geom[lev]);
+        const MultiFab* physical_nodes = solverChoice.mesh_type == MeshType::ConstantDz
+                                       ? nullptr : z_phys_nd[lev].get();
+        m_ibseb[lev]->build(*terrain_blanking[lev], geom[lev], physical_nodes);
         if (lev > 0) {
             std::vector<const IBFaceSet*> below;
             for (int c = 0; c < lev; ++c) { below.push_back(m_ibseb[c].get()); }
@@ -756,8 +759,8 @@ ERF::ibseb_report (int nstep, Real time)
  * and the depth is the first cell center where it exceeds
  * ``erf.ibseb.ri_crit``, or the domain depth when it never does (a neutral
  * profile); both are heights above the domain bottom. The profile is the plane average of the conserved state and the
- * face velocities, uniform vertical spacing assumed as elsewhere in the
- * balance; called once per step and level when the convective velocity
+ * face velocities, using the level's mean staggered physical heights;
+ * called once per step and level when the convective velocity
  * scale is on and z_i is not fixed, also as the fallback of the pblh mode,
  * on level 0 only (whose profile spans the domain), at the start of its
  * step; the faces of the refined levels take that value.
@@ -787,8 +790,7 @@ ERF::ibseb_bulk_richardson_height (int lev, const MultiFab& cons, const MultiFab
     r_ave.line_average(1, rth);
     u_ave.line_average(0, uu);
     v_ave.line_average(0, vv);
-    const Real dz = geom[lev].CellSize(2);
-    const Real z_top = geom[lev].ProbHi(2) - geom[lev].ProbLo(2);   // depth of the domain
+    const Real z_top = zlevels_stag[lev].back() - zlevels_stag[lev].front();
     const Real th1 = rth[0] / rho[0];
     const Real ustar_floor2 = 100.0 * 0.1 * 0.1;
     Real z_i = z_top;
@@ -797,8 +799,12 @@ ERF::ibseb_bulk_richardson_height (int lev, const MultiFab& cons, const MultiFab
         // |U(z) - U_1|^2 of the wind vector, so a veering wind of constant speed
         // still counts as shear.
         const Real dU2 = (uu[k] - uu[0]) * (uu[k] - uu[0]) + (vv[k] - vv[0]) * (vv[k] - vv[0]);
-        const Real rib = CONST_GRAV * (k * dz) * (th - th1) / (th1 * (dU2 + ustar_floor2));
-        if (rib > ibseb_params.ri_crit) { z_i = (k + 0.5) * dz; break; }
+        const Real z_agl = zlevels_stag[lev][k] - zlevels_stag[lev].front();
+        const Real rib = CONST_GRAV * z_agl * (th - th1) / (th1 * (dU2 + ustar_floor2));
+        if (rib > ibseb_params.ri_crit) {
+            z_i = Real(0.5) * (zlevels_stag[lev][k] + zlevels_stag[lev][k+1]) - zlevels_stag[lev].front();
+            break;
+        }
     }
     return z_i;
 }

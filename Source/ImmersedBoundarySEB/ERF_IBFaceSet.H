@@ -52,7 +52,8 @@
  * through the map's ghost cells, and the ray cast of the shortwave and the
  * view fractions reads a per-rank *patch* of the map, this rank's boxes
  * grown by a halo that holds every column a ray from one of its faces can
- * reach (build_ray_map()).
+ * reach (build_ray_map()). A matching two-component real map holds the
+ * physical ground and building-top heights, taken from ERF's nodal mesh.
  *
  * **Building ids.** The solid columns are labeled by 4-connectivity in the
  * horizontal (across the periodic seams too) and numbered in scan order over
@@ -114,10 +115,11 @@ public:
      *
      * @param blanking Cell-centered blanking of the level (needs at least one
      *                 ghost cell, filled).
-     * @param geom     Geometry of the level: cell sizes for the face areas,
-     *                 domain and periodicity for the neighbor tests.
+     * @param geom     Geometry of the level: horizontal cell sizes, domain and periodicity.
+     * @param z_phys_nd Physical nodal heights on this level, or null on a constant-dz mesh.
      */
-    void build (const amrex::MultiFab& blanking, const amrex::Geometry& geom);
+    void build (const amrex::MultiFab& blanking, const amrex::Geometry& geom,
+                const amrex::MultiFab* z_phys_nd = nullptr);
 
     /**
      * Add the buildings this refined level does not hold to the ray map of
@@ -365,7 +367,8 @@ public:
      * cell receives several faces.
      */
     void add_heat_flux_to_source (amrex::MultiFab& source, const amrex::MultiFab& cons,
-                                  const amrex::Geometry& geom, amrex::Real c_p, amrex::Real rdOcp) const;
+                                  const amrex::Geometry& geom, amrex::Real c_p, amrex::Real rdOcp,
+                                  const amrex::MultiFab* detJ = nullptr) const;
 
     /**
      * Shortwave of the current step: the sun's position (sun_mode), the
@@ -538,6 +541,9 @@ public:
     amrex::Gpu::DeviceVector<amrex::Real> d_kth, d_rhocp, d_thick; ///< Slab conductivity [W/m/K], heat capacity [J/m3/K], thickness [m]
     amrex::Gpu::DeviceVector<amrex::Real> d_area;          ///< Face area [m2]
     amrex::Gpu::DeviceVector<amrex::Real> d_xf, d_yf, d_zf;///< Face center [m]
+    amrex::Gpu::DeviceVector<amrex::Real> d_delta;         ///< Fluid-cell center to face [m]
+    amrex::Gpu::DeviceVector<amrex::Real> d_z_ground;      ///< Physical ground height below the face [m]
+    amrex::Gpu::DeviceVector<amrex::Real> d_nx, d_ny, d_nz;///< Outward physical unit normal
     // State, advanced by the balance and checkpointed:
     amrex::Gpu::DeviceVector<amrex::Real> d_T_skin;        ///< Skin temperature [K]
     amrex::Gpu::DeviceVector<amrex::Real> d_T_slab;        ///< Slab layers [K], face-major: [face * n_layers + layer]
@@ -592,14 +598,17 @@ public:
     // column is fluid. Kept after build() so the ray map can be rebuilt with
     // the buildings of the levels below (add_outside_occluders()).
     amrex::iMultiFab m_col_valid;
+    amrex::MultiFab  m_col_height; ///< Ground and highest solid interface heights [m] per column
     // The ray map: one box per rank (the ranks with boxes), this rank's boxes
     // grown by m_halo, clipped to the domain where it is not periodic and
     // reduced to one domain width (with wrapping) where it is. Holds the
     // level's own tops, the periodic images and, after add_outside_occluders(),
     // the tops of the levels below outside this level.
     amrex::iMultiFab m_ray_patch;
+    amrex::MultiFab  m_ray_height_patch; ///< Ground and highest solid interface heights in the ray patch
     amrex::Box       m_patch_box;              ///< This rank's patch (empty without boxes)
     amrex::IntVect   m_halo{AMREX_D_DECL(0, 0, 0)}; ///< Halo of the patch in cells
+    amrex::Real      m_min_view_sz = 0.0; ///< Lower bound on |vertical direction| of sampled view rays
     bool m_wrap_x = false, m_wrap_y = false;   ///< The patch spans the periodic domain in x / y
     bool m_map_spans_domain = false;           ///< Every rank's patch spans the domain
     int  m_max_steps = 0;                      ///< Columns a walk is followed for: the halo's reach in x plus y, before the domain cap

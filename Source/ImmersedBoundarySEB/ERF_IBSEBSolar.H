@@ -202,7 +202,8 @@ amrex::Real clear_sky_diffuse_h (amrex::Real cos_zenith, amrex::Real S0, amrex::
  * rank's patch of the level (its boxes grown by the halo of
  * IBFaceSet::build_ray_map()), with the domain and the grid it is drawn on.
  * An entry is the domain-relative k of the highest solid cell of its column,
- * -1 where the column is fluid; column_top() turns it into a height. The
+ * -1 where the column is fluid; ``heights`` supplies its physical top and
+ * ground where available, with the uniform-grid formula as a fallback. The
  * patch holds the columns of other ranks and the periodic images within the
  * halo, so the walk needs no communication. Where ``wrap_x`` (``wrap_y``) is
  * set the patch spans the whole periodic domain in x (y) and a ray that
@@ -218,12 +219,13 @@ amrex::Real clear_sky_diffuse_h (amrex::Real cos_zenith, amrex::Real S0, amrex::
 struct RayMap
 {
     amrex::Array4<const int> top;       ///< Column tops over the patch (any k index; use ``top.begin[2]``)
+    amrex::Array4<const amrex::Real> heights; ///< Physical ground (comp 0) and roof (comp 1) heights, when available
     int  ilo = 0, jlo = 0;              ///< Low corner of the domain, in cells
     int  nx = 0, ny = 0;                ///< Columns of the domain in x and y
     bool wrap_x = false, wrap_y = false;///< The patch spans the periodic domain in x / y
     amrex::Real x_lo = 0.0, y_lo = 0.0; ///< Physical position of the domain's low corner [m]
     amrex::Real dx = 0.0, dy = 0.0, dz = 0.0;  ///< Cell sizes [m]
-    amrex::Real z_ground = 0.0;         ///< Ground height [m]
+    amrex::Real z_ground = 0.0;         ///< Lowest ground height in the map [m], for a conservative ray range
     amrex::Real z_max = 0.0;            ///< Tallest column the map holds [m]; a ray above it meets nothing
     int  max_steps = 0;                 ///< Columns a ray at the map's floor elevation crosses before it clears z_max (the halo's reach in x plus y)
     int  reach_x = 0, reach_y = 0;      ///< The halo's reach in x and in y, in columns, before the domain cap: every patch holds that many columns around its rank's boxes (or stops at a closed domain edge, or wraps)
@@ -247,6 +249,7 @@ struct RayMap
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real column_top (int ci, int cj) const noexcept
     {
+        if (heights) { return heights(ci, cj, top.begin[2], 1); }
         const int kt = top(ci, cj, top.begin[2]);
         return (kt < 0) ? z_ground : z_ground + (kt + 1) * dz;
     }
@@ -256,6 +259,17 @@ struct RayMap
     amrex::Real centre_x (int ci) const noexcept { return x_lo + (static_cast<amrex::Real>(ci - ilo) + amrex::Real(0.5)) * dx; }
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real centre_y (int cj) const noexcept { return y_lo + (static_cast<amrex::Real>(cj - jlo) + amrex::Real(0.5)) * dy; }
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real ground (int ci, int cj) const noexcept
+    {
+        return heights ? heights(ci, cj, top.begin[2], 0) : z_ground;
+    }
+
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool solid (int ci, int cj) const noexcept
+    {
+        return top(ci, cj, top.begin[2]) >= 0;
+    }
 };
 
 /**
@@ -484,15 +498,15 @@ int ray_hit_landing (amrex::Real x0, amrex::Real y0, amrex::Real z0,
         int ci = ui, cj = uj;
         if (!m.locate(ci, cj)) return (sz >= 0.0) ? RAY_SKY : RAY_GROUND;
         const amrex::Real top = m.column_top(ci, cj);
-        const bool solid = (top > m.z_ground + eps);
+        const bool solid = m.solid(ci, cj);
         const amrex::Real t_next = amrex::min(tmx, tmy);
         const amrex::Real z_out  = z0 + t0 * sz + t_next * sz;
         if (sz >= 0.0) {
-            if (solid && z + eps < top) return RAY_BUILDING;
+            if (z + eps < top) return solid ? RAY_BUILDING : RAY_GROUND;
         } else {
             if (solid && z + eps < top) return RAY_BUILDING;     // entered below the top
             if (solid && z_out < top - eps) return RAY_BUILDING; // descends into it
-            if (z_out <= m.z_ground + eps) { landed = true; li = ui; lj = uj; return RAY_GROUND; }
+            if (z_out <= m.ground(ci, cj) + eps) { landed = true; li = ui; lj = uj; return RAY_GROUND; }
         }
         if (tmx < tmy) { tmx += tdx; ui += stepx; }
         else           { tmy += tdy; uj += stepy; }
