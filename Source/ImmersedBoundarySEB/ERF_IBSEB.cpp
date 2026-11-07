@@ -379,9 +379,9 @@ ERF::ibseb_check_refined_levels () const
  * the two-stream sun, erf.ibseb.sun_mode = two_stream (ibseb_set_two_stream_sun()),
  * and with the two-stream sun fixed at erf.fixed_solar_zenith_angle (a cosine,
  * no azimuth) erf.ibseb.sun_mode = fixed at the same zenith. The two-stream sun
- * needs the start date and one site (erf.rad_cons_lat / lon): a grid with
- * per-column latitude and longitude, which the columns follow in a NetCDF
- * build, is not supported. sun_mode = two_stream without the two-stream
+ * needs the start date. Where WRF supplies latitude and longitude per column,
+ * the faces follow those coordinates as the two-stream columns do;
+ * otherwise they use erf.rad_cons_lat / lon. sun_mode = two_stream without the two-stream
  * radiation stops too. With the two-stream shortwave off there is no column
  * sun to match, and only a two_stream request is checked.
  */
@@ -420,17 +420,6 @@ ERF::ibseb_check_sun_matches_two_stream () const
     if (!use_datetime) {
         Abort("erf.ibseb.sun_mode = two_stream: the two-stream sun follows the calendar and no start date is known;"
               " set start_datetime = \"YYYY-MM-DD HH:MM:SS\" (UTC)");
-    }
-    // The sweep follows per-column latitude and longitude only in a NetCDF
-    // build (advance_radiation passes lat_m / lon_m there and null otherwise).
-#ifdef ERF_USE_NETCDF
-    const bool has_latlon = !lat_m.empty() && lat_m[0] && !lon_m.empty() && lon_m[0];
-#else
-    const bool has_latlon = false;
-#endif
-    if (has_latlon) {
-        Abort("erf.ibseb.sun_mode = two_stream takes one site, erf.rad_cons_lat / lon, but this grid carries a"
-              " latitude and longitude per column, which the two-stream columns follow instead");
     }
 }
 
@@ -610,12 +599,14 @@ ERF::ibseb_give_ground_walls (int lev)
  * declination, the distance factor and the calendar day from the start date
  * through two_stream_sun_date(), the shared routine of the two-stream sweep;
  * the hour angle of the same orbital formula (ibseb::orbital_hour_angle()) at
- * erf.rad_cons_lon; erf.rad_cons_lat; and the irradiance the sweep takes,
+ * erf.rad_cons_lon, with per-column coordinates applied by IBFaceSet where
+ * available; and the irradiance the sweep takes,
  * erf.fixed_total_solar_irradiance or the reference scaled by the distance
  * factor.
  *
  * @param[in] lev   Level whose face set takes the sun.
- * @param[in] time  Simulation time [s] of the shortwave, or of the roofs' shadow, that follows.
+ * @param[in] time  Simulation time [s] of the source sweep (the parent's for
+ *                  a canopy interpolated onto a fine level).
  */
 void
 ERF::ibseb_set_two_stream_sun (int lev, Real time)
@@ -623,11 +614,14 @@ ERF::ibseb_set_two_stream_sun (int lev, Real time)
     if (ibseb_params.sun_mode != "two_stream" || lev >= static_cast<int>(m_ibseb.size()) || !m_ibseb[lev]) { return; }
     const RadChoice& rc = solverChoice.radChoice;
     const TwoStreamSunDate sun = two_stream_sun_date(rc, ibseb_orbit, start_time + static_cast<double>(time));
-    const Real ha = ibseb::orbital_hour_angle(sun.calday, rc.rad_cons_lon * PI / Real(180.0));
+    // The sweep stores calday as Real in TwoStreamParams before evaluating its
+    // column cosines; round here as well so the face direction matches.
+    const double sweep_calday = static_cast<Real>(sun.calday);
+    const Real ha = ibseb::orbital_hour_angle(sweep_calday, rc.rad_cons_lon * PI / Real(180.0));
     const Real S0 = (rc.fixed_total_solar_irradiance >= 0.0)
                   ? rc.fixed_total_solar_irradiance
                   : two_stream_tsi_reference * static_cast<Real>(sun.eccf);
-    m_ibseb[lev]->set_two_stream_sun(static_cast<Real>(sun.declin), ha, rc.rad_cons_lat, S0);
+    m_ibseb[lev]->set_two_stream_sun(static_cast<Real>(sun.declin), ha, rc.rad_cons_lat, S0, sweep_calday);
 }
 
 /**
@@ -677,8 +671,15 @@ ERF::ibseb_advance (int lev, Real time, Real dt_lev, const MultiFab& cons,
         }
         m_ibseb[lev]->check_canopy_layout(cons, canopy);
     }
-    ibseb_set_two_stream_sun(lev, time);
-    m_ibseb[lev]->compute_shortwave(time, canopy);
+    // An interpolated canopy retains the parent sweep's solar time throughout
+    // the child's substeps (and through any additional nested levels).
+    const Real sun_time = (ibseb_params.radiation == "two_stream" && m_ibseb[lev]->has_faces())
+        ? static_cast<Real>(two_stream_rad.canopy_source_epoch_time(lev, istep[lev]) - start_time)
+        : time;
+    ibseb_set_two_stream_sun(lev, sun_time);
+    const MultiFab* latitude  = lev < static_cast<int>(lat_m.size()) ? lat_m[lev].get() : nullptr;
+    const MultiFab* longitude = lev < static_cast<int>(lon_m.size()) ? lon_m[lev].get() : nullptr;
+    m_ibseb[lev]->compute_shortwave(time, canopy, latitude, longitude);
     // The buildings' shadow on the ground of this step, under the sun just placed, for the
     // two-stream ground balance's update after the dycore (erf.ibseb.two_stream_buildings).
     if (solverChoice.rad_type == RadiationType::TwoStream) {

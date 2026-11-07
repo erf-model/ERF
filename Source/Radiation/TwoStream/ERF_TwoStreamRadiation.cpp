@@ -214,6 +214,7 @@ TwoStreamRadiation::resize (int nlevs_max)
     m_shaded_step.resize(nlevs_max, -1);
     m_has_cover.resize(nlevs_max, 0);
     m_water_message.resize(nlevs_max, -1);
+    m_canopy_epoch_time.resize(nlevs_max, 0.0);
     m_flux_diag.resize(nlevs_max);
     m_diag.resize(nlevs_max);
 }
@@ -319,6 +320,7 @@ TwoStreamRadiation::define_level (int lev,
     m_has_cover[lev] = 0;
     // The level may have new grids: look at its land mask again.
     m_water_message[lev] = -1;
+    m_canopy_epoch_time[lev] = 0.0;
     m_flux_diag[lev] = FluxDiag{};
 }
 
@@ -364,6 +366,7 @@ TwoStreamRadiation::supply_canopy_forcing (int lev, int m_top, bool ground_albed
     m_canopy_cosz[lev]->setVal(0.0);
     m_canopy_m[lev] = m_top;
     m_canopy_step[lev] = -1;
+    m_canopy_epoch_time[lev] = 0.0;
 }
 
 void
@@ -1520,6 +1523,7 @@ TwoStreamRadiation::advance (int lev,
                 m_canopy_cosz[lev]->FillBoundary(horiz_per);
                 if (m_canopy_alb[lev]) { m_canopy_alb[lev]->FillBoundary(horiz_per); }
                 m_canopy_step[lev] = nstep;
+                m_canopy_epoch_time[lev] = epoch_time;
             }
             // The shadow on the ground must be of this step too (see the update below).
             m_sweep_step[lev] = nstep;

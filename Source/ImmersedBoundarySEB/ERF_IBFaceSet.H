@@ -145,16 +145,18 @@ public:
     /**
      * Give the sun of the next compute_shortwave() or fill_roofs() with
      * ``erf.ibseb.sun_mode = two_stream``: the two-stream radiation's
-     * declination and hour angle at that time, its site latitude and its
-     * top-of-atmosphere irradiance (the date's distance factor included).
+     * declination, site hour angle, and calendar day at the source sweep's
+     * time, its fallback site latitude, and its top-of-atmosphere irradiance
+     * (the date's distance factor included). A per-face WRF coordinate, when
+     * available, replaces the fallback site in the shortwave calculation.
      * ERF::ibseb_set_two_stream_sun() calls it before every call; the call
      * uses it up, so a shortwave or a roofs' shadow without a fresh sun stops
      * rather than reusing an old one.
      */
     void set_two_stream_sun (amrex::Real declination, amrex::Real hour_angle,
-                             amrex::Real latitude_deg, amrex::Real toa_irradiance)
+                             amrex::Real latitude_deg, amrex::Real toa_irradiance, double calday)
     {
-        m_ts_sun = {true, declination, hour_angle, latitude_deg, toa_irradiance};
+        m_ts_sun = {true, declination, hour_angle, latitude_deg, toa_irradiance, calday};
     }
 
     /**
@@ -389,8 +391,11 @@ public:
      * @param canopy With ``radiation = two_stream``, this step's two-stream view of
      *               the level (see compute_longwave()), or an empty one before the
      *               first sweep, when every face gets no shortwave.
+     * @param latitude,longitude WRF column coordinates when present. Each face
+     *               uses its fluid cell's column for the sun and shadow ray.
      */
-    void compute_shortwave (amrex::Real time, const TwoStreamCanopyView& canopy = TwoStreamCanopyView{});
+    void compute_shortwave (amrex::Real time, const TwoStreamCanopyView& canopy = TwoStreamCanopyView{},
+                            const amrex::MultiFab* latitude = nullptr, const amrex::MultiFab* longitude = nullptr);
 
     /**
      * The buildings' shadow on the ground of the level, for the two-stream ground
@@ -430,7 +435,8 @@ public:
     // The two-stream branches of compute_shortwave() (once the sun is placed) and
     // compute_longwave(). Public only because a CUDA extended lambda cannot sit in
     // a private member function; call the two functions above instead.
-    void compute_shortwave_two_stream (const TwoStreamCanopyView& canopy);
+    void compute_shortwave_two_stream (const TwoStreamCanopyView& canopy,
+                                       const amrex::MultiFab* latitude, const amrex::MultiFab* longitude);
     void compute_longwave_two_stream (const amrex::MultiFab& cons, const TwoStreamCanopyView& canopy);
 
     /**
@@ -718,7 +724,11 @@ private:
     amrex::Real m_z_ground = 0.0;              ///< Ground height [m] (flat, the domain bottom)
     SunState m_sun;
     /// The two-stream sun of the next compute_shortwave() or fill_roofs() (sun_mode = two_stream).
-    struct TwoStreamSun { bool set = false; amrex::Real decl = 0.0, hour_angle = 0.0, lat_deg = 0.0, S0 = 0.0; };
+    struct TwoStreamSun {
+        bool set = false;
+        amrex::Real decl = 0.0, hour_angle = 0.0, lat_deg = 0.0, S0 = 0.0;
+        double calday = 0.0;
+    };
     TwoStreamSun m_ts_sun;
     double m_cost_s = 0.0;        ///< Wall-clock seconds spent in the per-step update on this rank
     amrex::Long m_cost_n = 0;     ///< Number of per-step updates timed

@@ -111,6 +111,21 @@ amrex::Real orbital_hour_angle (double calday, amrex::Real longitude_rad)
     return static_cast<amrex::Real>(h - double(PI));
 }
 
+/** Sun vector for the orbital calendar used by TwoStream, at one column. */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void orbital_sun_vector (amrex::Real latitude_deg, amrex::Real longitude_deg,
+                         amrex::Real decl, amrex::Real utc_hour_angle,
+                         amrex::Real& sx, amrex::Real& sy, amrex::Real& sz)
+{
+    const amrex::Real lat = latitude_deg * PI / amrex::Real(180.0);
+    const amrex::Real ha  = utc_hour_angle + longitude_deg * PI / amrex::Real(180.0);
+    const amrex::Real sin_lat = std::sin(lat), cos_lat = std::cos(lat);
+    const amrex::Real sin_decl = std::sin(decl), cos_decl = std::cos(decl);
+    sx = -cos_decl * std::sin(ha);
+    sy = cos_lat * sin_decl - sin_lat * cos_decl * std::cos(ha);
+    sz = sin_lat * sin_decl + cos_lat * cos_decl * std::cos(ha);
+}
+
 /** Zenith angle [rad] from the latitude, declination and hour angle. */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real solar_zenith (amrex::Real latitude_deg, amrex::Real decl, amrex::Real hour_angle)

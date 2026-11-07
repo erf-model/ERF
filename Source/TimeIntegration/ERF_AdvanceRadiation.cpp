@@ -302,7 +302,8 @@ void ERF::advance_radiation (int lev,
             beam->FillBoundary(Periodicity(IntVect(per[0],per[1],0)));
             cosz->FillBoundary(Periodicity(IntVect(per[0],per[1],0)));
             if (albedo) { albedo->FillBoundary(Periodicity(IntVect(per[0],per[1],0))); }
-            two_stream_rad.mark_canopy_interpolated(lev, istep[lev]);
+            two_stream_rad.mark_canopy_interpolated(
+                lev, istep[lev], two_stream_rad.canopy_source_epoch_time(lev-1, parent_step));
         }
 
         if (terrain_radiation) {

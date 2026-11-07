@@ -1685,7 +1685,8 @@ IBFaceSet::sun_at (Real time) const
  * compute_view_fractions() has run.
  */
 void
-IBFaceSet::compute_shortwave (Real time, const TwoStreamCanopyView& canopy)
+IBFaceSet::compute_shortwave (Real time, const TwoStreamCanopyView& canopy,
+                              const MultiFab* latitude, const MultiFab* longitude)
 {
     // ---- Sun and irradiances (host scalars) ----
     SunState s = sun_at(time);
@@ -1697,7 +1698,7 @@ IBFaceSet::compute_shortwave (Real time, const TwoStreamCanopyView& canopy)
         " IBFaceSet::compute_view_fractions() first");
 
     if (m_params.radiation == "two_stream") {
-        compute_shortwave_two_stream(canopy);
+        compute_shortwave_two_stream(canopy, latitude, longitude);
         return;
     }
 
@@ -1781,9 +1782,13 @@ IBFaceSet::compute_shortwave (Real time, const TwoStreamCanopyView& canopy)
  * are the means over the level's faces of their columns'.
  */
 void
-IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy)
+IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy,
+                                        const MultiFab* latitude, const MultiFab* longitude)
 {
     const Real sx = m_sun.sx, sy = m_sun.sy, sz = m_sun.sz;
+    const bool per_column_sun = m_params.sun_mode == "two_stream" && latitude && longitude;
+    const Real decl = m_ts_sun.decl;
+    const Real utc_hour_angle = ibseb::orbital_hour_angle(m_ts_sun.calday, Real(0.0));
     const Real* palb = d_albedo.data();
     const ibseb::RayMap rm = ray_map();
     const int*  pi = d_i.data();  const int* pj = d_j.data();  const int* pk = d_k.data();
@@ -1814,13 +1819,31 @@ IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy)
 
     // Sums of the columns' direct-normal and diffuse irradiance over the faces,
     // for the report, and the largest disagreement of the two suns.
-    ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpMax> reduce_op;
-    ReduceData<Real, Real, Real> reduce_data(reduce_op);
+    ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpMax,
+              ReduceOpSum, ReduceOpSum, ReduceOpSum> reduce_op;
+    ReduceData<Real, Real, Real, Real, Real, Real> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
-    const Real sz_up = amrex::max(Real(0.0), sz);
     const int nfab = static_cast<int>(m_fab_start.size()) - 1;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(canopy.beam->local_size() == nfab,
         "erf.ibseb.radiation = two_stream: the two-stream beam holds another number of boxes than the faces' level");
+    if (per_column_sun) {
+        const auto& beam_ba = canopy.beam->boxArray();
+        bool layout_ok = latitude->boxArray().size() == beam_ba.size() &&
+                         longitude->boxArray().size() == beam_ba.size() &&
+                         latitude->DistributionMap() == canopy.beam->DistributionMap() &&
+                         longitude->DistributionMap() == canopy.beam->DistributionMap();
+        for (int n = 0; layout_ok && n < static_cast<int>(beam_ba.size()); ++n) {
+            const Box& b = beam_ba[n];
+            const Box& a = latitude->boxArray()[n];
+            const Box& o = longitude->boxArray()[n];
+            for (int d = 0; d < 2; ++d) {
+                layout_ok = layout_ok && a.smallEnd(d) == b.smallEnd(d) && a.bigEnd(d) == b.bigEnd(d) &&
+                            o.smallEnd(d) == b.smallEnd(d) && o.bigEnd(d) == b.bigEnd(d);
+            }
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(layout_ok,
+            "erf.ibseb: the WRF latitude and longitude fields do not cover the face columns");
+    }
     for (MFIter mfi(*canopy.beam); mfi.isValid(); ++mfi) {
         const int f0 = m_fab_start[mfi.LocalIndex()];
         const int f1 = m_fab_start[mfi.LocalIndex() + 1];
@@ -1828,15 +1851,22 @@ IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy)
         const auto cosz = canopy.cos_zenith->const_array(mfi);
         const auto flux = canopy.fluxes->const_array(mfi);
         const auto alb_g = lit_ground ? canopy.ground_albedo_dir->const_array(mfi) : Array4<const Real>{};
+        const auto lat = per_column_sun ? latitude->const_array(mfi) : Array4<const Real>{};
+        const auto lon = per_column_sun ? longitude->const_array(mfi) : Array4<const Real>{};
         reduce_op.eval(f1 - f0, reduce_data, [=] AMREX_GPU_DEVICE (int m) noexcept -> ReduceTuple {
             const int f = f0 + m;
             const Real cz = cosz(pi[f], pj[f], 0);
             const TwoStreamFaceSky sky = two_stream_face_sky(pi[f], pj[f], pk[f], k0, pd[f], ps[f], beam, cosz, flux);
             const Real dni = sky.dni, dif_h = sky.diffuse, refl = sky.sw_up;
-            const Real cosi = pnx[f] * sx + pny[f] * sy + pnz[f] * sz;
+            Real face_sx = sx, face_sy = sy, face_sz = sz;
+            if (per_column_sun) {
+                ibseb::orbital_sun_vector(lat(pi[f], pj[f], 0), lon(pi[f], pj[f], 0),
+                                          decl, utc_hour_angle, face_sx, face_sy, face_sz);
+            }
+            const Real cosi = pnx[f] * face_sx + pny[f] * face_sy + pnz[f] * face_sz;
             Real shadow = 0.0, direct = 0.0;
-            if (sz > 0.0 && cosi > 0.0 && dni > 0.0) {
-                shadow = ibseb::ray_blocked(pxf[f], pyf[f], pzf[f], sx, sy, sz, rm) ? 1.0 : 0.0;
+            if (face_sz > 0.0 && cosi > 0.0 && dni > 0.0) {
+                shadow = ibseb::ray_blocked(pxf[f], pyf[f], pzf[f], face_sx, face_sy, face_sz, rm) ? 1.0 : 0.0;
                 direct = dni * cosi * (1.0 - shadow);
             }
             Real diffuse;
@@ -1866,26 +1896,37 @@ IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy)
             pdir[f] = direct;
             pdif[f] = diffuse;
             pabs[f] = (1.0 - palb[f]) * (direct + diffuse);
-            return {dni, dif_h, std::abs(cz - sz_up)};
+            return {dni, dif_h, std::abs(cz - amrex::max(Real(0.0), face_sz)),
+                    face_sx, face_sy, face_sz};
         });
     }
     Gpu::streamSynchronize();
     const auto rv = reduce_data.value(reduce_op);
     Real sums[2] = {amrex::get<0>(rv), amrex::get<1>(rv)};
     Real sun_gap = amrex::get<2>(rv);
+    Real sun_sums[3] = {amrex::get<3>(rv), amrex::get<4>(rv), amrex::get<5>(rv)};
     ParallelDescriptor::ReduceRealSum(sums, 2);
     ParallelDescriptor::ReduceRealMax(sun_gap);
+    if (per_column_sun) { ParallelDescriptor::ReduceRealSum(sun_sums, 3); }
     const Real nf_all = static_cast<Real>(m_nface_dir[0] + m_nface_dir[1] + m_nface_dir[2]);
     m_sun.dni       = (nf_all > 0.0) ? sums[0] / nf_all : Real(0.0);
     m_sun.diffuse_h = (nf_all > 0.0) ? sums[1] / nf_all : Real(0.0);
-    // The two suns are one formula evaluated twice; a float calendar day resolves
-    // about a second of the hour angle, hence the looser single-precision bound.
+    if (per_column_sun && nf_all > 0.0) {
+        m_sun.sx = sun_sums[0] / nf_all;
+        m_sun.sy = sun_sums[1] / nf_all;
+        m_sun.sz = sun_sums[2] / nf_all;
+        m_sun.zenith = std::acos(amrex::max(Real(-1.0), amrex::min(Real(1.0), m_sun.sz)));
+        m_sun.azimuth = std::atan2(m_sun.sx, m_sun.sy);
+        if (m_sun.azimuth < 0.0) { m_sun.azimuth += 2.0 * PI; }
+    }
+    // The two suns share the source sweep's time. A fine level's interpolated
+    // cosine can differ slightly from the cosine evaluated at its face column.
     const Real sun_tol = (sizeof(Real) == 8) ? Real(1.e-4) : Real(1.e-3);
     if (sun_gap > sun_tol) {
         Abort("erf.ibseb.radiation = two_stream: on level " + std::to_string(m_lev) + " the faces' sun (zenith "
               + std::to_string(m_sun.zenith * 180.0 / PI) + " deg) and the two-stream sweep's differ by up to "
               + std::to_string(sun_gap) + " in the cosine of the zenith angle (more than " + std::to_string(sun_tol)
-              + "); the faces must take the sweep's sun"
+              + "); check the canopy source time and per-column coordinates"
                 " (erf.ibseb.sun_mode = two_stream, or fixed at erf.fixed_solar_zenith_angle)");
     }
     if (m_params.debug) {
