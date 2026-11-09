@@ -1769,7 +1769,7 @@ TEST(Plotfile2DInterpolator, ModelIndexCopiesExactLevel)
 }
 
 // Immersed diagnostics use the same vertical interpolation as other scalar
-// sampled fields.
+// sampled fields, including at the AGL heights in the example input.
 TEST(Plotfile2DInterpolator, ImmersedDiagnosticsInterpolateBetweenCells)
 {
     const auto ba = make_test_boxarray();

@@ -150,19 +150,19 @@ Supported fields
      - ``kg kg^-1``
      - Available when the active moisture model has ``qg``.
    * - ``terrain_IB_mask``
-     - Immersed solid fraction at the nearest cell center.
+     - Vertically interpolated immersed solid fraction.
      - ``1``
      - Available when immersed forcing provides a terrain mask; otherwise the level-set missing value is written.
    * - ``ibseb_nfaces``
-     - Number of IBSEB wall faces touching the nearest fluid cell.
+     - Vertically interpolated count of IBSEB wall faces touching fluid cells.
      - ``1``
      - Zero when IBSEB is disabled.
    * - ``ibseb_tskin``
-     - Mean IBSEB wall skin temperature at the nearest fluid cell.
+     - Vertically interpolated mean IBSEB wall skin temperature.
      - ``K``
      - Zero when IBSEB is disabled.
    * - ``ibseb_H``
-     - Mean IBSEB wall sensible heat flux at the nearest fluid cell.
+     - Vertically interpolated mean IBSEB wall sensible heat flux.
      - ``W m^-2``
      - Zero when IBSEB is disabled.
    * - ``u_east``
@@ -286,13 +286,12 @@ Immersed-boundary fields
 ------------------------
 
 ``terrain_IB_mask``, ``ibseb_nfaces``, ``ibseb_tskin``, and ``ibseb_H`` use the
-same cell-centered sources as the corresponding 3D plotfile fields. For height
-or pressure targets between cell centers, ERF writes the value from the nearer
-cell center; a target exactly halfway between centers uses the lower model
-index. This preserves each cell's mask, face count, and wall diagnostic rather
-than blending values from adjacent cells. Targets outside the sampled column
-use the level set's ``missing_value``. When IBSEB is disabled, its three sampled
-diagnostics are zero, as in 3D plotfiles.
+same cell-centered sources as the corresponding 3D plotfile fields. At height
+or pressure targets between cell centers, ERF linearly interpolates these fields
+in the vertical, just as it does for other scalar sampled fields. Interpolated
+``terrain_IB_mask`` and ``ibseb_nfaces`` values can therefore be fractional.
+Targets outside the sampled column use the level set's ``missing_value``. When
+IBSEB is disabled, its three sampled diagnostics are zero, as in 3D plotfiles.
 
 For example, to sample these fields together with state and wind fields at
 several heights above local ground in the second 2D output stream:
