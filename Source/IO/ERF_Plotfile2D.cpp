@@ -966,6 +966,41 @@ ERF::FillPlot2DVars (int lev,
         sin_alpha.define(ba2d[lev], dmap[lev], 1, 0);
         fill_grid_rotation(cos_alpha, sin_alpha, *lat_m[lev], *lon_m[lev], geom[lev]);
     }
+    plotfile2d::SampledImmersedSources immersed_sources;
+    immersed_sources.terrain_ib_mask = terrain_blanking[lev].get();
+    bool want_ibseb_faces = false;
+    bool want_ibseb_H = false;
+    for (int out_idx = static_output_count; out_idx < static_cast<int>(output_descriptors.size()); ++out_idx) {
+        const auto& sampled = output_descriptors[out_idx].sampled_level;
+        if (!sampled) { continue; }
+        want_ibseb_faces |= sampled->source_field == "ibseb_nfaces" ||
+                            sampled->source_field == "ibseb_tskin";
+        want_ibseb_H |= sampled->source_field == "ibseb_H";
+    }
+    MultiFab sampled_nfaces, sampled_tskin, sampled_H;
+    const bool have_ibseb = ibseb_params.enable &&
+        lev < static_cast<int>(m_ibseb.size()) && m_ibseb[lev] != nullptr;
+    if (want_ibseb_faces) {
+        sampled_nfaces.define(grids[lev], dmap[lev], 1, 0);
+        sampled_tskin.define(grids[lev], dmap[lev], 1, 0);
+        if (have_ibseb) {
+            m_ibseb[lev]->scatter_diagnostics(sampled_nfaces, sampled_tskin);
+        } else {
+            sampled_nfaces.setVal(0.0);
+            sampled_tskin.setVal(0.0);
+        }
+        immersed_sources.ibseb_nfaces = &sampled_nfaces;
+        immersed_sources.ibseb_tskin = &sampled_tskin;
+    }
+    if (want_ibseb_H) {
+        sampled_H.define(grids[lev], dmap[lev], 1, 0);
+        if (have_ibseb) {
+            m_ibseb[lev]->scatter_field(m_ibseb[lev]->d_H, sampled_H);
+        } else {
+            sampled_H.setVal(0.0);
+        }
+        immersed_sources.ibseb_H = &sampled_H;
+    }
     for (int out_idx = static_output_count; out_idx < static_cast<int>(output_descriptors.size()); ++out_idx) {
         const auto& descriptor = output_descriptors[out_idx];
         // Sampled-level descriptors are dynamic. The interpolator owns
@@ -989,7 +1024,8 @@ ERF::FillPlot2DVars (int lev,
             solverChoice.moisture_indices,
             klo, khi,
             wind_sources,
-            p_hse_ptr);
+            p_hse_ptr,
+            immersed_sources);
         mf_comp++;
     }
 

@@ -149,6 +149,22 @@ Supported fields
      - Graupel mixing ratio.
      - ``kg kg^-1``
      - Available when the active moisture model has ``qg``.
+   * - ``terrain_IB_mask``
+     - Immersed solid fraction at the nearest cell center.
+     - ``1``
+     - Available when immersed forcing provides a terrain mask; otherwise the level-set missing value is written.
+   * - ``ibseb_nfaces``
+     - Number of IBSEB wall faces touching the nearest fluid cell.
+     - ``1``
+     - Zero when IBSEB is disabled.
+   * - ``ibseb_tskin``
+     - Mean IBSEB wall skin temperature at the nearest fluid cell.
+     - ``K``
+     - Zero when IBSEB is disabled.
+   * - ``ibseb_H``
+     - Mean IBSEB wall sensible heat flux at the nearest fluid cell.
+     - ``W m^-2``
+     - Zero when IBSEB is disabled.
    * - ``u_east``
      - Eastward wind.
      - ``m/s``
@@ -265,6 +281,31 @@ clockwise from north, indicating where the wind comes from. ERF writes the
 level-set missing value for ``wind_dir`` when the horizontal wind is calm.
 ``wind_dir`` is derived from the interpolated vector; ERF does not vertically
 interpolate wind direction as a scalar angle.
+
+Immersed-boundary fields
+------------------------
+
+``terrain_IB_mask``, ``ibseb_nfaces``, ``ibseb_tskin``, and ``ibseb_H`` use the
+same cell-centered sources as the corresponding 3D plotfile fields. For height
+or pressure targets between cell centers, ERF writes the value from the nearer
+cell center; a target exactly halfway between centers uses the lower model
+index. This preserves each cell's mask, face count, and wall diagnostic rather
+than blending values from adjacent cells. Targets outside the sampled column
+use the level set's ``missing_value``. When IBSEB is disabled, its three sampled
+diagnostics are zero, as in 3D plotfiles.
+
+For example, to sample these fields together with state and wind fields at
+several heights above local ground in the second 2D output stream:
+
+.. code-block:: none
+
+   erf.plot2d_file_2 = plt_agl
+   erf.plot2d_int_2 = 60
+   erf.plot2d_level_sets_2 = agl10
+   erf.plot2d.level_set.agl10.coordinate = height_agl
+   erf.plot2d.level_set.agl10.units = m
+   erf.plot2d.level_set.agl10.values = 5.0 7.5 10.0 12.5
+   erf.plot2d.level_set.agl10.fields = terrain_IB_mask ibseb_nfaces ibseb_tskin ibseb_H scalar theta u_east v_north w wind_speed
 
 .. _sec:Plotfile2DSampledMetadata:
 

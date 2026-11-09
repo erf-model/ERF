@@ -168,7 +168,8 @@ fill_sampled_level_component (MultiFab& dst,
                               int klo,
                               int khi,
                               const SampledWindSources& wind_sources,
-                              const MultiFab* p_hse)
+                              const MultiFab* p_hse,
+                              const SampledImmersedSources& immersed_sources)
 {
     const auto* sampled = descriptor.sampled_level ? &*descriptor.sampled_level : nullptr;
     if (sampled == nullptr) {
@@ -187,6 +188,16 @@ fill_sampled_level_component (MultiFab& dst,
     const int target_k = static_cast<int>(std::nearbyint(target));
     const Real missing_value = descriptor.missing_value;
     const bool is_wind_field = sampled_field_is_wind(field_id);
+    const bool is_immersed_field = sampled_field_is_immersed_diagnostic(field_id);
+    const MultiFab* immersed_source =
+        (field_id == SampledFieldID::TerrainIBMask) ? immersed_sources.terrain_ib_mask
+        : (field_id == SampledFieldID::IbsebNFaces) ? immersed_sources.ibseb_nfaces
+        : (field_id == SampledFieldID::IbsebTSkin) ? immersed_sources.ibseb_tskin
+        : (field_id == SampledFieldID::IbsebH) ? immersed_sources.ibseb_H : nullptr;
+    if (is_immersed_field && immersed_source == nullptr) {
+        fill_component_with_value(dst, dst_comp, missing_value);
+        return;
+    }
     const bool have_rotation = (wind_sources.cos_alpha != nullptr) || (wind_sources.sin_alpha != nullptr);
     // The caller passes the base state pressure only for an anelastic or pseudo-incompressible run, in which case
     //    that -- not the compressible EOS -- is the pressure of the system
@@ -209,6 +220,7 @@ fill_sampled_level_component (MultiFab& dst,
         const Box& bx = mfi.tilebox();
         const auto& dst_arr = dst.array(mfi);
         const auto& cons_arr = cons.const_array(mfi);
+        const auto& immersed_arr = is_immersed_field ? immersed_source->const_array(mfi) : cons_arr;
         const auto& z_phys_nd_arr = z_phys_nd.const_array(mfi);
         const auto& z_sfc_nd_arr = z_sfc_nd.const_array(mfi);
         const auto& z_phys_cc_arr = have_z_phys_cc && z_phys_cc != nullptr
@@ -228,7 +240,9 @@ fill_sampled_level_component (MultiFab& dst,
                     return;
                 }
 
-                if (is_wind_field) {
+                if (is_immersed_field) {
+                    dst_arr(i, j, k, dst_comp) = immersed_arr(i, j, target_k);
+                } else if (is_wind_field) {
                     const SampledEarthWind wind = earth_wind_at_cell_center(
                         i, j, target_k, xvel_arr, yvel_arr, zvel_arr, cos_alpha_arr, sin_alpha_arr,
                         have_rotation);
@@ -265,7 +279,16 @@ fill_sampled_level_component (MultiFab& dst,
                                             : SampledFieldID::Pressure,
                                     cons_arr, z_phys_cc_arr, z_phys_nd_arr, z_sfc_nd_arr, p_hse_arr,
                                     have_z_phys_cc, use_hse_pressure, i, j, bracket.khi, moisture_indices);
-            if (is_wind_field) {
+            if (is_immersed_field) {
+                const Real field_lo = immersed_arr(i, j, bracket.klo);
+                if (bracket.klo == bracket.khi) {
+                    dst_arr(i, j, k, dst_comp) = field_lo;
+                    return;
+                }
+                const Real field_hi = immersed_arr(i, j, bracket.khi);
+                dst_arr(i, j, k, dst_comp) =
+                    linear_interpolate(field_lo, field_hi, coord_lo, coord_hi, target);
+            } else if (is_wind_field) {
                 const SampledEarthWind wind_lo = earth_wind_at_cell_center(
                     i, j, bracket.klo, xvel_arr, yvel_arr, zvel_arr, cos_alpha_arr, sin_alpha_arr,
                     have_rotation);
