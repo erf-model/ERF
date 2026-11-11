@@ -72,6 +72,66 @@ set_test_mapfactor (MultiFab& mf, const Geometry& geom, const Real amp)
     }
 }
 
+// Exclude immersed buildings near the boundary of the union of fine-grid boxes,
+// not at internal FAB boundaries. Coverage ghosts are filled from neighboring
+// fine boxes; uncovered ghosts (including nonperiodic domain exterior) stay zero.
+void
+buffer_immersed_building_edges (MultiFab& cell, MultiFab* xface, MultiFab* yface,
+                                MultiFab* zface, const BoxArray& ba2d,
+                                const Geometry& geom, int width)
+{
+    int ng = cell.nGrow();
+    if (xface) { ng = std::max(ng, xface->nGrow()); }
+    if (yface) { ng = std::max(ng, yface->nGrow()); }
+    if (zface) { ng = std::max(ng, zface->nGrow()); }
+
+    iMultiFab covered(ba2d, cell.DistributionMap(), 1,
+                     IntVect(width + ng + 1, width + ng + 1, 0));
+    covered.setVal(0);
+    covered.setVal(1, 0, 1, 0);
+    covered.FillBoundary(geom.periodicity());
+
+    iMultiFab keep(ba2d, cell.DistributionMap(), 1, IntVect(ng + 1, ng + 1, 0));
+    for (MFIter mfi(keep); mfi.isValid(); ++mfi) {
+        const auto cov = covered.const_array(mfi);
+        const auto dst = keep.array(mfi);
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            int active = cov(i,j,0);
+            for (int d = 1; d <= width && active; ++d) {
+                active = cov(i-d,j,0) && cov(i+d,j,0) &&
+                         cov(i,j-d,0) && cov(i,j+d,0);
+            }
+            dst(i,j,0) = active;
+        });
+    }
+
+    for (MFIter mfi(cell); mfi.isValid(); ++mfi) {
+        const auto mask = keep.const_array(mfi);
+        const auto blank = cell.array(mfi);
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            if (!mask(i,j,0)) { blank(i,j,k) = 0.0; }
+        });
+    }
+    auto clear_faces = [&] (MultiFab* face, int dir) {
+        if (!face) { return; }
+        for (MFIter mfi(*face); mfi.isValid(); ++mfi) {
+            const auto mask = keep.const_array(mfi);
+            const auto blank = face->array(mfi);
+            ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                bool active = mask(i,j,0);
+                if (dir == 0) { active = active && mask(i-1,j,0); }
+                if (dir == 1) { active = active && mask(i,j-1,0); }
+                if (!active) { blank(i,j,k) = 0.0; }
+            });
+        }
+        face->FillBoundary(geom.periodicity());
+    };
+    clear_faces(xface, 0);
+    clear_faces(yface, 1);
+    clear_faces(zface, 2);
+    cell.FillBoundary(geom.periodicity());
+}
+
 } // namespace
 using namespace erf_detail_MakeNewArrays;
 
@@ -1138,22 +1198,9 @@ ERF::init_zphys (int lev, double elapsed_time)
             init_immersed_forcing(lev);
         }
 
-        // Mark immersed solids as landmask = 2 only where their forcing is active.
-        // Immersed terrain has no resolution cutoff.
-        if (forcing_active) {
-            for (MFIter mfi(*lmask_lev[lev][0]); mfi.isValid(); ++mfi) {
-                const Box& bx2d = mfi.growntilebox();
-                auto lmask_arr = lmask_lev[lev][0]->array(mfi);
-                const auto& t_blank_arr = terrain_blanking[lev]->array(mfi);
-
-                amrex::ParallelFor(bx2d, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
-                    // Use k=0 for the terrain_blanking field
-                    if (t_blank_arr(i, j, 0) > 0.0) {
-                        lmask_arr(i, j, k) = 2;
-                    }
-                });
-            }
-        }
+        // Immersed terrain has no resolution cutoff. This also restores stale
+        // building landmask values if a buffered patch edge moves on regrid.
+        if (forcing_active) { sync_immersed_landmask(lev); }
     }
 
     // Compute the min dz and pass to the micro model
@@ -1217,6 +1264,8 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
         solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
         // This assumes we have already remade the EBGeometry
         make_terrain_blanking(lev);
+        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+            immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
         check_if_cf_mismatch(lev);
     }
 
@@ -1225,13 +1274,35 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
     micro->Set_dzmin(lev, dzmin);
 }
 
+void
+ERF::sync_immersed_landmask (int lev)
+{
+    if (lmask_lev[lev].empty() || !lmask_lev[lev][0]) { return; }
+    const bool building = solverChoice.buildings_type == BuildingsType::ImmersedForcing;
+    for (MFIter mfi(*lmask_lev[lev][0]); mfi.isValid(); ++mfi) {
+        const auto land = lmask_lev[lev][0]->array(mfi);
+        const auto blank = terrain_blanking[lev]->const_array(mfi);
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            if (blank(i,j,0) > 0.0) {
+                land(i,j,k) = 2;
+            } else if (building && land(i,j,k) == 2) {
+                // Immersed building footprints are land. Checkpoints and regrids
+                // can retain a former building value after the buffer moves.
+                land(i,j,k) = 1;
+            }
+        });
+    }
+    lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
+}
+
 /**
  * The immersed terrain's (or buildings') solid fraction on level lev, one minus the EB volume
  * fraction, with fractions below eb2.small_volfrac (almost fluid cells) set to zero in the valid
  * cells and in the ghost cells FillBoundary fills; with the face-centered factories, the same on
  * the faces. A fresh start, a regrid and a restart all build it here, so a restarted run forces
  * the same cells as the run it continues. On levels coarser than the building cutoff, all
- * allocated masks are zero.
+ * allocated masks are zero. On finer immersed-building levels, the configurable lateral
+ * patch-edge buffer is applied after the EB-derived masks are built.
  *
  * @param lev Integer specifying the level
  */
@@ -1271,7 +1342,7 @@ ERF::make_terrain_blanking (int lev)
     terrain_blanking[lev]->FillBoundary(geom[lev].periodicity());
 
 #if USE_FC_FACTORY
-    if (!use_native_fc_factories()) { return; }
+    if (use_native_fc_factories()) {
 
     // Face-centered terrain blanking from face-centered EB volume fractions
     terrain_blanking_xface[lev]->setVal(one);
@@ -1317,7 +1388,18 @@ ERF::make_terrain_blanking (int lev)
     terrain_blanking_xface[lev]->FillBoundary(geom[lev].periodicity());
     terrain_blanking_yface[lev]->FillBoundary(geom[lev].periodicity());
     terrain_blanking_zface[lev]->FillBoundary(geom[lev].periodicity());
+    }
 #endif
+
+    if (lev > 0 && solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+        solverChoice.terrain_type != TerrainType::ImmersedForcing &&
+        solverChoice.if_building_edge_ncells > 0) {
+        buffer_immersed_building_edges(*terrain_blanking[lev],
+                                       terrain_blanking_xface[lev].get(),
+                                       terrain_blanking_yface[lev].get(),
+                                       terrain_blanking_zface[lev].get(),
+                                       ba2d[lev], geom[lev], solverChoice.if_building_edge_ncells);
+    }
 }
 
 void

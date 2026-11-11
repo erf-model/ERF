@@ -4780,6 +4780,12 @@ The inputs and rules that apply to buildings only (the 50 m resolution cutoff, t
 |                                   | those faces whose fine solid fractions spread (max -     |                    |                  |
 |                                   | min) by at least this; 0 turns the check off             |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.if_building_edge_ncells**   | number of fine cells along each lateral edge of an       | Integer >= 0       | 10               |
+|                                   | immersed-building fine patch where building blanking     |                    |                  |
+|                                   | and its landmask designation are suppressed; applies     |                    |                  |
+|                                   | at coarse/fine and nonperiodic physical edges, not       |                    |                  |
+|                                   | internal grid-box edges; 0 disables it                   |                    |                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.if_damp_alpha**             | damping coefficient used in the immersed forcing wall    | Real               | 0.5              |
 |                                   | model                                                    |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+

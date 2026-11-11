@@ -1538,6 +1538,7 @@ public:
     void make_metrics_from_finest (int lev);
     void update_zsfc_nd        (int lev);
     void make_terrain_blanking (int lev);
+    void sync_immersed_landmask (int lev);
 
     [[nodiscard]] bool immersed_forcing_active (int lev) const noexcept
     {

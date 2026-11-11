@@ -1686,6 +1686,10 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
+        pp.queryAdd("if_building_edge_ncells", if_building_edge_ncells);
+        if (if_building_edge_ncells < 0) {
+            amrex::Abort("erf.if_building_edge_ncells must be nonnegative (0 disables the buffer)");
+        }
         // Log-law share of the wall coarse face's flux among its fine sub-faces at the lateral
         // coarse/fine faces (erf-model/ERF#4920): the immersed surface or a surface-layer bottom
         // (checked in check_params); constant dz, not EB terrain. The roughness length defaults
@@ -3301,6 +3305,7 @@ struct SolverChoice {
     amrex::Real if_small_volfrac         = amrex::Real(0.005);  // [-] eb2.small_volfrac
     std::string if_average_down          = "plain";  // or fluid_mass
     amrex::Real if_cf_mismatch_warning   = amrex::Real(0.75); // erf.if_cf_mismatch_warning: c/f surface mismatch threshold
+    int         if_building_edge_ncells = 10; // fine cells excluded at lateral immersed-building patch edges
     bool        cf_loglaw_fill           = false;    // erf.cf_loglaw_fill: log-law share of the wall coarse face's flux
     amrex::Real cf_loglaw_z0             = amrex::Real(-1.0); // erf.cf_loglaw_z0 [m]; < 0: resolved from if_z0 / most.z0
 
@@ -3880,6 +3885,9 @@ struct SolverChoice {
  * @brief Spread of the fine solid fractions under a coarse cell along a lateral coarse/fine face
  *        at or above which the start-up warning counts the cell (the levels describe the surface
  *        differently there); 0 turns the check off.
+ * @var SolverChoice::if_building_edge_ncells
+ * @brief Number of fine cells at immersed-building patch lateral edges where blanking is zero;
+ *        0 disables the buffer. Applies to coarse/fine and nonperiodic physical edges.
  * @var SolverChoice::cf_loglaw_fill
  * @brief Share the flux of the first coarse face above a wall among its fine sub-faces at the
  *        lateral coarse/fine faces by ln(1 + z/z0) at their heights above the wall, instead of the

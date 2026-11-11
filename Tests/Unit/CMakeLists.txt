@@ -767,6 +767,17 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3")
       LABELS "integration;immersed-forcing"
       RUN_SERIAL TRUE
       TIMEOUT 120)
+    add_test(NAME ImmersedBuildingEdgeBuffer
+      COMMAND ${CMAKE_COMMAND}
+        -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
+        -DCHECK_EXECUTABLE=$<TARGET_FILE:erf_immersed_cutoff_check>
+        -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/ImmersedForcing/inputs_building_fc_factories
+        -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingEdgeBuffer.cmake)
+    set_tests_properties(ImmersedBuildingEdgeBuffer PROPERTIES
+      LABELS "integration;immersed-forcing"
+      RUN_SERIAL TRUE
+      TIMEOUT 120)
   endif()
 endif()
 

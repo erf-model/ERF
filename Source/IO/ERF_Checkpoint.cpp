@@ -2469,6 +2469,10 @@ ERF::ReadCheckpointFile ()
         if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
             !immersed_forcing_active(lev)) {
             erf_checkpoint_landmask::restore_coarse_building_landmask(*lmask_lev[lev][0]);
+        } else if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+                   immersed_forcing_active(lev)) {
+            // The checkpoint may predate the buffer or have a different fine patch.
+            sync_immersed_landmask(lev);
         }
 
         // See if we wrote out SST data
