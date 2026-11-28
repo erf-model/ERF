@@ -81,12 +81,19 @@ extern LWImpl lw_planck;
 extern LWImpl lw_interp;
 
 /**
+ * LW cloud optics from lookup tables, CloudOpticsK::cloud_optics (erf.rad_lw_cloud);
+ * the port is in ERF_RRTMGP_AMReXCloudOptics.H
+ */
+extern LWImpl lw_cloud;
+
+/**
  * When true, every ported kernel is fenced on both sides and timed, and
  * report_lw_solver_stats prints the totals. LW gas optics then also runs through
  * ERF's copy of RRTMGP's gas_optics, where the gas-optics kernels can be swapped.
  * It is set when any of erf.rad_lw_solver, erf.rad_lw_gas_major,
- * erf.rad_lw_gas_minor, erf.rad_lw_planck and erf.rad_lw_interp is given in the
- * inputs, so runs that do not ask for the comparison are unchanged.
+ * erf.rad_lw_gas_minor, erf.rad_lw_planck, erf.rad_lw_interp and erf.rad_lw_cloud
+ * is given in the inputs, so runs that do not ask for the comparison are unchanged.
+ * LW cloud optics then also goes through the choice of erf.rad_lw_cloud.
  */
 extern bool lw_port_report;
 

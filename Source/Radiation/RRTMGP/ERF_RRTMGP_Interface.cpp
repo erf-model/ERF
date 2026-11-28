@@ -2,11 +2,13 @@
 #include "ERF_Constants.H"
 #include "ERF_RRTMGP_AMReXLWSolver.H"
 #include "ERF_RRTMGP_AMReXGasOptics.H"
+#include "ERF_RRTMGP_AMReXCloudOptics.H"
 
 #include <AMReX_BLProfiler.H>
 #include <AMReX_Print.H>
 
 #include <algorithm>
+#include <type_traits>
 #include <utility>
 
 namespace rrtmgp {
@@ -37,6 +39,7 @@ LWImpl lw_gas_major = LWImpl::Kokkos;
 LWImpl lw_gas_minor = LWImpl::Kokkos;
 LWImpl lw_planck    = LWImpl::Kokkos;
 LWImpl lw_interp    = LWImpl::Kokkos;
+LWImpl lw_cloud     = LWImpl::Kokkos;
 bool lw_port_report = false;
 
 // Track the maximum ncol, nlay, and nvar for pool reinitialization with vertical refinement
@@ -79,6 +82,14 @@ get_cloud_optics_sw (const int ncol,
 }
 
 
+namespace lw_detail {
+// LW cloud optics with the implementation chosen by erf.rad_lw_cloud; defined below
+void run_cloud_optics_lw (cloud_optics_t& cloud_optics, int ncol, int nlay,
+                          real2d_k const& clwp, real2d_k const& ciwp,
+                          real2d_k const& reliq, real2d_k const& reice,
+                          optical_props1_t& optical_props);
+}
+
 optical_props1_t
 get_cloud_optics_lw (const int ncol,
                      const int nlay,
@@ -105,8 +116,13 @@ get_cloud_optics_lw (const int ncol,
     limit_to_bounds_2d(rei, cloud_optics.radice_lwr,
                        cloud_optics.radice_upr, rei_limited);
 
-    // Calculate cloud optics
-    cloud_optics.cloud_optics(ncol, nlay, lwp, iwp, rel_limited, rei_limited, clouds);
+    // Calculate cloud optics; when the ported kernels are being compared, the
+    // implementation is chosen by erf.rad_lw_cloud
+    if (lw_port_report) {
+        lw_detail::run_cloud_optics_lw(cloud_optics, ncol, nlay, lwp, iwp, rel_limited, rei_limited, clouds);
+    } else {
+        cloud_optics.cloud_optics(ncol, nlay, lwp, iwp, rel_limited, rei_limited, clouds);
+    }
 
     // Return optics
     return clouds;
@@ -925,7 +941,7 @@ namespace ap = amrex_port;
 /*
  * Choice between the Kokkos and AMReX versions of a ported kernel
  * (erf.rad_lw_solver, erf.rad_lw_gas_major, erf.rad_lw_gas_minor, erf.rad_lw_planck,
- * erf.rad_lw_interp), and the timing and comparison of the two. Totals accumulate over one radiation
+ * erf.rad_lw_interp, erf.rad_lw_cloud), and the timing and comparison of the two. Totals accumulate over one radiation
  * update and are printed and reset by report_lw_solver_stats.
  */
 struct KernelStats
@@ -941,6 +957,7 @@ KernelStats major_stats;
 KernelStats minor_stats;
 KernelStats planck_stats;
 KernelStats interp_stats;
+KernelStats cloud_stats;
 
 template <typename T, int N, typename View, std::size_t... I>
 ap::Array<T,N>
@@ -1099,12 +1116,13 @@ scratch_fluxes (fluxes_t const& f)
 
 // Largest |b - a| relative to the largest |a|, over the first ncol entries of the
 // first dimension; int and bool views are compared through their values as RealT
-template <typename View>
+template <typename ViewA, typename ViewB>
 RealT
-max_rel_diff (View const& a, View const& b, int ncol)
+max_rel_diff (ViewA const& a, ViewB const& b, int ncol)
 {
     if (!a.is_allocated()) { return 0; }
-    using T = typename View::non_const_value_type;
+    using T = typename ViewA::non_const_value_type;
+    static_assert(std::is_same_v<T, typename ViewB::non_const_value_type>, "max_rel_diff: value types differ");
     const int n = ncol * int(a.span() / a.extent(0));
     const T* pa = a.data();
     const T* pb = b.data();
@@ -1708,6 +1726,62 @@ gas_optics_lw (gas_optics_t& k, int ncol, int nlay, bool top_at_1,
     pool_t::dealloc(jeta);
 }
 
+/*
+ * The LW branch of CloudOpticsK::cloud_optics, from lookup tables. Kokkos runs the
+ * library's own cloud_optics; AMReX runs the port in ERF_RRTMGP_AMReXCloudOptics.H.
+ * The output tau is overwritten, so with "both" the AMReX version writes into a
+ * separate array.
+ */
+void
+run_cloud_optics_lw (cloud_optics_t& co, int ncol, int nlay,
+                     real2d_k const& clwp, real2d_k const& ciwp,
+                     real2d_k const& reliq, real2d_k const& reice,
+                     optical_props1_t& optical_props)
+{
+    const int nbnd = co.get_nband();
+
+    auto amrex_cloud = [&] (auto const& tau_out) {
+        BL_PROFILE("rrtmgp::cloud_amrex");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(co.lut_extliq.is_allocated(),
+                                         "rrtmgp: the AMReX cloud optics needs the lookup-table coefficients");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(co.bands_are_equal(optical_props) &&
+                                         optical_props.get_nband() == optical_props.get_ngpt(),
+                                         "rrtmgp: cloud optics must be requested by band");
+        // The inputs were written by Kokkos kernels, which run on Kokkos's own stream
+        Kokkos::fence();
+        ap::cloud_optics_lw<RealT>(ncol, nlay, nbnd,
+                                   wrap<RealT const,2>(clwp), wrap<RealT const,2>(ciwp),
+                                   wrap<RealT const,2>(reliq), wrap<RealT const,2>(reice),
+                                   co.liq_nsteps, co.liq_step_size, co.radliq_lwr,
+                                   wrap<RealT const,2>(co.lut_extliq), wrap<RealT const,2>(co.lut_ssaliq),
+                                   wrap<RealT const,2>(co.lut_asyliq),
+                                   co.ice_nsteps, co.ice_step_size, co.radice_lwr,
+                                   wrap<RealT const,3>(co.lut_extice), wrap<RealT const,3>(co.lut_ssaice),
+                                   wrap<RealT const,3>(co.lut_asyice), co.icergh,
+                                   wrap<RealT,3>(tau_out));
+        // The Kokkos kernels that follow read tau
+        amrex::Gpu::streamSynchronize();
+    };
+    auto kokkos_cloud = [&] () {
+        BL_PROFILE("rrtmgp::cloud_kokkos");
+        co.cloud_optics(ncol, nlay, clwp, ciwp, reliq, reice, optical_props);
+    };
+
+    if (lw_cloud == LWImpl::AMReX) {
+        cloud_stats.t_amrex += timed_solve([&] () { amrex_cloud(optical_props.tau); });
+    } else if (lw_cloud == LWImpl::Kokkos) {
+        cloud_stats.t_kokkos += timed_solve(kokkos_cloud);
+    } else {
+        auto tau_amrex = pool_t::template alloc<RealT>(ncol, nlay, nbnd);
+        cloud_stats.t_kokkos += timed_solve(kokkos_cloud);
+        cloud_stats.t_amrex  += timed_solve([&] () { amrex_cloud(tau_amrex); });
+        cloud_stats.max_rel_diff = std::max(cloud_stats.max_rel_diff,
+                                            max_rel_diff(optical_props.tau, tau_amrex, ncol));
+        pool_t::dealloc(tau_amrex);
+    }
+    ++cloud_stats.ncalls;
+}
+
 } // namespace lw_detail
 
 
@@ -1742,6 +1816,7 @@ report_lw_solver_stats ()
     lw_detail::report_kernel_stats("LW gas minor", "calls", lw_gas_minor, lw_detail::minor_stats);
     lw_detail::report_kernel_stats("LW Planck source", "calls", lw_planck, lw_detail::planck_stats);
     lw_detail::report_kernel_stats("LW gas interpolation", "calls", lw_interp, lw_detail::interp_stats);
+    lw_detail::report_kernel_stats("LW cloud optics", "calls", lw_cloud, lw_detail::cloud_stats);
 }
 
 

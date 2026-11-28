@@ -4,6 +4,7 @@ ifeq ($(USE_RRTMGP), TRUE)
     CEXE_headers += ERF_RRTMGP_AMReXArray.H
     CEXE_headers += ERF_RRTMGP_AMReXLWSolver.H
     CEXE_headers += ERF_RRTMGP_AMReXGasOptics.H
+    CEXE_headers += ERF_RRTMGP_AMReXCloudOptics.H
     CEXE_headers += ERF_Radiation.H
 
     CEXE_sources += ERF_RRTMGP_Interface.cpp
