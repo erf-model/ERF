@@ -63,11 +63,18 @@ extern LWImpl lw_solver;
 extern LWImpl lw_gas_major;
 
 /**
+ * The minor-species absorption kernels of LW gas optics, lower and upper
+ * atmosphere (erf.rad_lw_gas_minor); the port is in ERF_RRTMGP_AMReXGasOptics.H
+ */
+extern LWImpl lw_gas_minor;
+
+/**
  * When true, every ported kernel is fenced on both sides and timed, and
  * report_lw_solver_stats prints the totals. LW gas optics then also runs through
- * ERF's copy of RRTMGP's gas_optics, where the major-species kernel can be swapped.
- * It is set when erf.rad_lw_solver or erf.rad_lw_gas_major is given in the inputs,
- * so runs that do not ask for the comparison are unchanged.
+ * ERF's copy of RRTMGP's gas_optics, where the gas-optics kernels can be swapped.
+ * It is set when any of erf.rad_lw_solver, erf.rad_lw_gas_major and
+ * erf.rad_lw_gas_minor is given in the inputs, so runs that do not ask for the
+ * comparison are unchanged.
  */
 extern bool lw_port_report;
 

@@ -34,6 +34,7 @@ bool initialized = false;
 
 LWImpl lw_solver    = LWImpl::Kokkos;
 LWImpl lw_gas_major = LWImpl::Kokkos;
+LWImpl lw_gas_minor = LWImpl::Kokkos;
 bool lw_port_report = false;
 
 // Track the maximum ncol, nlay, and nvar for pool reinitialization with vertical refinement
@@ -921,7 +922,7 @@ namespace ap = amrex_port;
 
 /*
  * Choice between the Kokkos and AMReX versions of a ported kernel
- * (erf.rad_lw_solver, erf.rad_lw_gas_major), and the timing and comparison of the
+ * (erf.rad_lw_solver, erf.rad_lw_gas_major, erf.rad_lw_gas_minor), and the timing and comparison of the
  * two. Totals accumulate over one radiation update and are printed and reset by
  * report_lw_solver_stats.
  */
@@ -935,6 +936,7 @@ struct KernelStats
 
 KernelStats lw_stats;
 KernelStats major_stats;
+KernelStats minor_stats;
 
 template <typename T, int N, typename View, std::size_t... I>
 ap::Array<T,N>
@@ -1162,6 +1164,39 @@ run_rte_lw (int max_gauss_pts,
     ++lw_stats.ncalls;
 }
 
+/*
+ * Run a ported gas-optics kernel that adds into tau(ngpt,nlay,ncol): the Kokkos
+ * version, the AMReX version, or both, where the AMReX version adds into a copy of
+ * the incoming tau and only the Kokkos result is kept.
+ */
+template <typename TauT, typename FK, typename FA>
+void
+run_tau_kernel (LWImpl impl, KernelStats& stats, TauT const& tau, FK&& kokkos_f, FA&& amrex_f)
+{
+    auto amrex_synced = [&] (auto const& tau_out) {
+        // The inputs were written by Kokkos kernels, which run on Kokkos's own stream
+        Kokkos::fence();
+        amrex_f(tau_out);
+        // The Kokkos kernels that follow read tau
+        amrex::Gpu::streamSynchronize();
+    };
+
+    if (impl == LWImpl::AMReX) {
+        stats.t_amrex += timed_solve([&] () { amrex_synced(tau); });
+    } else if (impl == LWImpl::Kokkos) {
+        stats.t_kokkos += timed_solve([&] () { kokkos_f(tau); });
+    } else {
+        auto tau_amrex = pool_t::template alloc<RealT>(tau.extent(0), tau.extent(1), tau.extent(2));
+        Kokkos::deep_copy(tau_amrex, tau);
+        stats.t_kokkos += timed_solve([&] () { kokkos_f(tau); });
+        stats.t_amrex  += timed_solve([&] () { amrex_synced(tau_amrex); });
+        stats.max_rel_diff = std::max(stats.max_rel_diff,
+                                      max_rel_diff(tau, tau_amrex, int(tau.extent(0))));
+        pool_t::dealloc(tau_amrex);
+    }
+    ++stats.ncalls;
+}
+
 // Add the major-species optical depths into tau, with the kernel chosen by erf.rad_lw_gas_major
 template <typename ColMixT, typename FmajorT, typename JetaT, typename TropoT,
           typename JtempT, typename JpressT, typename TauT>
@@ -1176,44 +1211,100 @@ run_gas_optical_depths_major (gas_optics_t const& k, int ncol, int nlay, int nbn
     const int npres = k.get_npres();
     const int ntemp = k.get_ntemp();
 
-    auto kokkos_major = [&] (auto const& tau_out) {
-        BL_PROFILE("rrtmgp::gas_major_kokkos");
-        ::gas_optical_depths_major(ncol, nlay, nbnd, ngpt, nflav, neta, npres, ntemp, k.gpoint_flavor,
-                                   k.get_band_lims_gpoint(), k.kmajor, col_mix, fmajor, jeta, tropo,
-                                   jtemp, jpress, tau_out);
-    };
-    auto amrex_major = [&] (auto const& tau_out) {
-        BL_PROFILE("rrtmgp::gas_major_amrex");
-        // The inputs were written by Kokkos kernels, which run on Kokkos's own stream
-        Kokkos::fence();
-        ap::gas_optical_depths_major<RealT>(ncol, nlay, ngpt,
-                                            wrap<int const,2>(k.gpoint_flavor),
-                                            wrap<RealT const,4>(k.kmajor),
-                                            wrap<RealT const,4>(col_mix),
-                                            wrap<RealT const,6>(fmajor),
-                                            wrap<int const,4>(jeta),
-                                            wrap<bool const,2>(tropo),
-                                            wrap<int const,2>(jtemp),
-                                            wrap<int const,2>(jpress),
-                                            wrap<RealT,3>(tau_out));
-        // The Kokkos kernels that follow read tau
-        amrex::Gpu::streamSynchronize();
-    };
+    run_tau_kernel(lw_gas_major, major_stats, tau,
+        [&] (auto const& tau_out) {
+            BL_PROFILE("rrtmgp::gas_major_kokkos");
+            ::gas_optical_depths_major(ncol, nlay, nbnd, ngpt, nflav, neta, npres, ntemp, k.gpoint_flavor,
+                                       k.get_band_lims_gpoint(), k.kmajor, col_mix, fmajor, jeta, tropo,
+                                       jtemp, jpress, tau_out);
+        },
+        [&] (auto const& tau_out) {
+            BL_PROFILE("rrtmgp::gas_major_amrex");
+            ap::gas_optical_depths_major<RealT>(ncol, nlay, ngpt,
+                                                wrap<int const,2>(k.gpoint_flavor),
+                                                wrap<RealT const,4>(k.kmajor),
+                                                wrap<RealT const,4>(col_mix),
+                                                wrap<RealT const,6>(fmajor),
+                                                wrap<int const,4>(jeta),
+                                                wrap<bool const,2>(tropo),
+                                                wrap<int const,2>(jtemp),
+                                                wrap<int const,2>(jpress),
+                                                wrap<RealT,3>(tau_out));
+        });
+}
 
-    if (lw_gas_major == LWImpl::AMReX) {
-        major_stats.t_amrex += timed_solve([&] () { amrex_major(tau); });
-    } else if (lw_gas_major == LWImpl::Kokkos) {
-        major_stats.t_kokkos += timed_solve([&] () { kokkos_major(tau); });
-    } else {
-        auto tau_amrex = pool_t::template alloc<RealT>(ngpt, nlay, ncol);
-        Kokkos::deep_copy(tau_amrex, tau);
-        major_stats.t_kokkos += timed_solve([&] () { kokkos_major(tau); });
-        major_stats.t_amrex  += timed_solve([&] () { amrex_major(tau_amrex); });
-        major_stats.max_rel_diff = std::max(major_stats.max_rel_diff,
-                                            max_rel_diff(tau, tau_amrex, int(tau.extent(0))));
-        pool_t::dealloc(tau_amrex);
-    }
-    ++major_stats.ncalls;
+/*
+ * Add the minor-species optical depths of the lower and then the upper atmosphere
+ * into tau, with the kernel chosen by erf.rad_lw_gas_minor. The two calls are
+ * timed and compared together.
+ */
+template <typename FminorT, typename JetaT, typename LayerT, typename JtempT, typename TauT>
+void
+run_gas_optical_depths_minor (gas_optics_t const& k, int ncol, int nlay, int ngpt, int idx_h2o,
+                              real2d_k const& play, real2d_k const& tlay, real3d_k const& col_gas,
+                              FminorT const& fminor, JetaT const& jeta,
+                              LayerT const& itropo_lower, LayerT const& itropo_upper,
+                              JtempT const& jtemp, TauT const& tau)
+{
+    const int ngas  = k.get_ngas();
+    const int nflav = k.get_nflav();
+    const int neta  = k.get_neta();
+    const int ntemp = k.get_ntemp();
+    const int nminorlower  = k.minor_scales_with_density_lower.extent(0);
+    const int nminorklower = k.kminor_lower.extent(0);
+    const int nminorupper  = k.minor_scales_with_density_upper.extent(0);
+    const int nminorkupper = k.kminor_upper.extent(0);
+
+    run_tau_kernel(lw_gas_minor, minor_stats, tau,
+        [&] (auto const& tau_out) {
+            BL_PROFILE("rrtmgp::gas_minor_kokkos");
+            // Minor species - lower
+            int idx_tropo = 0;
+            ::gas_optical_depths_minor(k.max_gpt_diff_lower, ncol, nlay, ngpt, ngas, nflav, ntemp, neta, nminorlower, nminorklower,
+                                       idx_h2o, idx_tropo, k.gpoint_flavor, k.kminor_lower, k.minor_limits_gpt_lower,
+                                       k.minor_scales_with_density_lower, k.scale_by_complement_lower, k.idx_minor_lower,
+                                       k.idx_minor_scaling_lower, k.kminor_start_lower, play,  tlay, col_gas, fminor,
+                                       jeta, itropo_lower, jtemp, tau_out);
+            // Minor species - upper
+            idx_tropo = 1;
+            ::gas_optical_depths_minor(k.max_gpt_diff_upper, ncol, nlay, ngpt, ngas, nflav, ntemp, neta, nminorupper, nminorkupper,
+                                       idx_h2o, idx_tropo, k.gpoint_flavor, k.kminor_upper, k.minor_limits_gpt_upper,
+                                       k.minor_scales_with_density_upper, k.scale_by_complement_upper, k.idx_minor_upper,
+                                       k.idx_minor_scaling_upper, k.kminor_start_upper, play, tlay, col_gas, fminor,
+                                       jeta, itropo_upper, jtemp, tau_out);
+        },
+        [&] (auto const& tau_out) {
+            BL_PROFILE("rrtmgp::gas_minor_amrex");
+            auto minor = [&] (int idx_tropo, auto const& kminor, auto const& minor_limits_gpt,
+                              auto const& minor_scales_with_density, auto const& scale_by_complement,
+                              auto const& idx_minor, auto const& idx_minor_scaling, auto const& kminor_start,
+                              LayerT const& layer_limits)
+            {
+                ap::gas_optical_depths_minor<RealT>(ncol, nlay, idx_h2o, idx_tropo,
+                                                    wrap<int const,2>(k.gpoint_flavor),
+                                                    wrap<RealT const,3>(kminor),
+                                                    wrap<int const,2>(minor_limits_gpt),
+                                                    wrap<bool const,1>(minor_scales_with_density),
+                                                    wrap<bool const,1>(scale_by_complement),
+                                                    wrap<int const,1>(idx_minor),
+                                                    wrap<int const,1>(idx_minor_scaling),
+                                                    wrap<int const,1>(kminor_start),
+                                                    wrap<RealT const,2>(play),
+                                                    wrap<RealT const,2>(tlay),
+                                                    wrap<RealT const,3>(col_gas),
+                                                    wrap<RealT const,5>(fminor),
+                                                    wrap<int const,4>(jeta),
+                                                    wrap<int const,2>(layer_limits),
+                                                    wrap<int const,2>(jtemp),
+                                                    wrap<RealT,3>(tau_out));
+            };
+            minor(0, k.kminor_lower, k.minor_limits_gpt_lower, k.minor_scales_with_density_lower,
+                  k.scale_by_complement_lower, k.idx_minor_lower, k.idx_minor_scaling_lower,
+                  k.kminor_start_lower, itropo_lower);
+            minor(1, k.kminor_upper, k.minor_limits_gpt_upper, k.minor_scales_with_density_upper,
+                  k.scale_by_complement_upper, k.idx_minor_upper, k.idx_minor_scaling_upper,
+                  k.kminor_start_upper, itropo_upper);
+        });
 }
 
 /*
@@ -1221,8 +1312,9 @@ run_gas_optical_depths_major (gas_optics_t const& k, int ncol, int nlay, int nbn
  * with its compute_gas_taus and the free function compute_tau_absorption
  * (Submodules/RRTMGP/cpp/rrtmgp/mo_gas_optics_rrtmgp.h and
  * kernels/mo_gas_optics_kernels.h, RRTMGP_ENABLE_KOKKOS path). It is the same
- * sequence of calls, but the major-species kernel goes through
- * run_gas_optical_depths_major so that it can be swapped for the AMReX port.
+ * sequence of calls, but the major- and minor-species kernels go through
+ * run_gas_optical_depths_major and run_gas_optical_depths_minor so that they can
+ * be swapped for the AMReX ports.
  * Everything else still calls the library. ERF never passes col_dry, so the dry
  * air column is always computed here.
  */
@@ -1236,15 +1328,6 @@ compute_tau_absorption_lw (gas_optics_t const& k, int ncol, int nlay, int nbnd, 
                            JetaT const& jeta, JtempT const& jtemp,
                            JpressT const& jpress, TauT const& tau, bool top_at_1)
 {
-    const int ngas  = k.get_ngas();
-    const int nflav = k.get_nflav();
-    const int neta  = k.get_neta();
-    const int ntemp = k.get_ntemp();
-    const int nminorlower  = k.minor_scales_with_density_lower.extent(0);
-    const int nminorklower = k.kminor_lower.extent(0);
-    const int nminorupper  = k.minor_scales_with_density_upper.extent(0);
-    const int nminorkupper = k.kminor_upper.extent(0);
-
     auto itropo_lower= pool_t::template alloc<int>(ncol,2);
     auto itropo_upper= pool_t::template alloc<int>(ncol,2);
 
@@ -1324,21 +1407,9 @@ compute_tau_absorption_lw (gas_optics_t const& k, int ncol, int nlay, int nbnd, 
     // Major species
     run_gas_optical_depths_major(k, ncol, nlay, nbnd, ngpt, col_mix, fmajor, jeta, tropo, jtemp, jpress, tau);
 
-    // Minor species - lower
-    int idx_tropo = 0;
-    ::gas_optical_depths_minor(k.max_gpt_diff_lower, ncol, nlay, ngpt, ngas, nflav, ntemp, neta, nminorlower, nminorklower,
-                               idx_h2o, idx_tropo, k.gpoint_flavor, k.kminor_lower, k.minor_limits_gpt_lower,
-                               k.minor_scales_with_density_lower, k.scale_by_complement_lower, k.idx_minor_lower,
-                               k.idx_minor_scaling_lower, k.kminor_start_lower, play,  tlay, col_gas, fminor,
-                               jeta, itropo_lower, jtemp, tau);
-
-    // Minor species - upper
-    idx_tropo = 1;
-    ::gas_optical_depths_minor(k.max_gpt_diff_upper, ncol, nlay, ngpt, ngas, nflav, ntemp, neta, nminorupper, nminorkupper,
-                               idx_h2o, idx_tropo, k.gpoint_flavor, k.kminor_upper, k.minor_limits_gpt_upper,
-                               k.minor_scales_with_density_upper, k.scale_by_complement_upper, k.idx_minor_upper,
-                               k.idx_minor_scaling_upper, k.kminor_start_upper, play, tlay, col_gas, fminor,
-                               jeta, itropo_upper, jtemp, tau);
+    // Minor species - lower, then upper
+    run_gas_optical_depths_minor(k, ncol, nlay, ngpt, idx_h2o, play, tlay, col_gas, fminor, jeta,
+                                 itropo_lower, itropo_upper, jtemp, tau);
 
     pool_t::dealloc(itropo_lower);
     pool_t::dealloc(itropo_upper);
@@ -1468,6 +1539,7 @@ report_lw_solver_stats ()
 {
     lw_detail::report_kernel_stats("LW solver", "solves", lw_solver, lw_detail::lw_stats);
     lw_detail::report_kernel_stats("LW gas major", "calls", lw_gas_major, lw_detail::major_stats);
+    lw_detail::report_kernel_stats("LW gas minor", "calls", lw_gas_minor, lw_detail::minor_stats);
 }
 
 
