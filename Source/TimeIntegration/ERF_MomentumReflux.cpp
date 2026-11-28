@@ -2,7 +2,7 @@
  * \file ERF_MomentumReflux.cpp
  *
  * The reflux of the pressure impulse on the faces of a coarse level that lie on the coarse/fine
- * boundary and are normal to the momentum on them (erf.momentum_reflux, off by default;
+ * boundary and are normal to the momentum on them (erf.momentum_reflux, on by default where it is done;
  * erf-model/ERF#5017).
  *
  * The momenta live on faces, and the momentum flux of a face's control volume is at the cell
@@ -74,15 +74,50 @@ namespace {
 
 /**
  * Whether the pressure impulse on the coarse/fine faces normal to the momentum is refluxed
- * (erf.momentum_reflux, false by default)
+ * (erf.momentum_reflux, true by default).
+ *
+ * It is done for two-way coupling with fully compressible levels, without terrain or EB, and it
+ * takes the map factors to be one.  Left at its default it is off where it is not done: with
+ * one-way coupling, an anelastic or pseudo-incompressible level, terrain or EB, or map factors that
+ * can differ from one (erf.test_mapfactor, erf.test_mapfactor_amp, or map factors read with the
+ * initial data).  Set to true where it is not done, the run stops, except for the map factors.
  */
 bool
-ERF::momentum_reflux_enabled ()
+ERF::momentum_reflux_enabled () const
 {
-    static const bool enabled = [] {
-        bool on = false;
-        ParmParse("erf").query("momentum_reflux", on);
-        return on;
+    static const bool enabled = [this] {
+        ParmParse pp("erf");
+        bool on = true;
+        const bool set = pp.query("momentum_reflux", on);
+        if (!on) { return false; }
+
+        bool all_compressible = true;
+        for (int l = 0; l <= max_level; ++l) {
+            if (solverChoice.compressibility_type[l] != CompressibilityType::FullyCompressible) {
+                all_compressible = false;
+            }
+        }
+        const bool no_terrain = !(SolverChoice::mesh_type == MeshType::VariableDz ||
+                                  SolverChoice::terrain_type == TerrainType::EB ||
+                                  SolverChoice::terrain_type == TerrainType::StaticFittedMesh ||
+                                  SolverChoice::terrain_type == TerrainType::MovingFittedMesh);
+        const InitType it = solverChoice.init_type;
+        const bool unit_mapfac = !solverChoice.test_mapfactor &&
+                                 solverChoice.test_mapfactor_amp == zero &&
+                                 it != InitType::NCFile && it != InitType::WRFInput &&
+                                 it != InitType::Metgrid && it != InitType::HindCast;
+
+        if (set) {
+            if (!all_compressible) {
+                Abort("erf.momentum_reflux is only implemented for fully compressible levels");
+            }
+            if (!no_terrain) {
+                Abort("erf.momentum_reflux is only implemented without terrain or EB");
+            }
+            return true;
+        }
+        return solverChoice.coupling_type == CouplingType::TwoWay && max_level > 0 &&
+               all_compressible && no_terrain && unit_mapfac;
     }();
     return enabled;
 }
@@ -101,22 +136,6 @@ ERF::momentum_reflux_pressure (int lev)
     if (!momentum_reflux_enabled() || solverChoice.coupling_type != CouplingType::TwoWay ||
         finest_level == 0) {
         return nullptr;
-    }
-
-    static bool checked = false;
-    if (!checked) {
-        for (int l = 0; l <= max_level; ++l) {
-            if (solverChoice.compressibility_type[l] != CompressibilityType::FullyCompressible) {
-                Abort("erf.momentum_reflux is only implemented for fully compressible levels");
-            }
-        }
-        if (SolverChoice::mesh_type == MeshType::VariableDz ||
-            SolverChoice::terrain_type == TerrainType::EB ||
-            SolverChoice::terrain_type == TerrainType::StaticFittedMesh ||
-            SolverChoice::terrain_type == TerrainType::MovingFittedMesh) {
-            Abort("erf.momentum_reflux is only implemented without terrain or EB");
-        }
-        checked = true;
     }
 
     if (static_cast<int>(m_mom_reflux_p.size()) <= lev) {

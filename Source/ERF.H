@@ -443,7 +443,7 @@ public:
     // The reflux of the pressure impulse on the coarse/fine faces normal to the momentum
     // (ERF_MomentumReflux.cpp, erf.momentum_reflux).  Public because they launch device lambdas
     // (CUDA requires it)
-    static bool momentum_reflux_enabled ();
+    bool momentum_reflux_enabled () const;
     amrex::MultiFab* momentum_reflux_pressure (int lev);
     void momentum_reflux_add_slow (int lev, amrex::MultiFab& P, const amrex::MultiFab& cons,
                                    const amrex::MultiFab& p0, const amrex::MultiFab& qt,
