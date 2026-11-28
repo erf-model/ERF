@@ -47,21 +47,29 @@ extern std::unique_ptr<cloud_optics_t> cloud_optics_lw_k;
 extern bool initialized;
 
 /**
- * Which implementation of the longwave RTE solver to run (erf.rad_lw_solver).
- * Kokkos is the RRTMGP library's own rte_lw; AMReX is the port in
- * ERF_RRTMGP_AMReXLWSolver.H; Both runs the two on the same inputs, keeps the
- * Kokkos answer and records how far the AMReX answer is from it.
+ * Which implementation of a ported longwave kernel to run. Kokkos is the RRTMGP
+ * library's own; AMReX is the port; Both runs the two on the same inputs, keeps
+ * the Kokkos answer and records how far the AMReX answer is from it.
  */
-enum struct LWSolver { Kokkos, AMReX, Both };
+enum struct LWImpl { Kokkos, AMReX, Both };
 
-extern LWSolver lw_solver;
+/** The LW RTE solver (erf.rad_lw_solver); the port is in ERF_RRTMGP_AMReXLWSolver.H */
+extern LWImpl lw_solver;
 
 /**
- * When true, every LW solve is fenced on both sides and timed, and
- * report_lw_solver_stats prints the totals. It is set when erf.rad_lw_solver is
- * given in the inputs, so runs that do not ask for the comparison are unchanged.
+ * The major-species absorption kernel of LW gas optics (erf.rad_lw_gas_major);
+ * the port is in ERF_RRTMGP_AMReXGasOptics.H
  */
-extern bool lw_solver_report;
+extern LWImpl lw_gas_major;
+
+/**
+ * When true, every ported kernel is fenced on both sides and timed, and
+ * report_lw_solver_stats prints the totals. LW gas optics then also runs through
+ * ERF's copy of RRTMGP's gas_optics, where the major-species kernel can be swapped.
+ * It is set when erf.rad_lw_solver or erf.rad_lw_gas_major is given in the inputs,
+ * so runs that do not ask for the comparison are unchanged.
+ */
+extern bool lw_port_report;
 
 void
 report_lw_solver_stats ();

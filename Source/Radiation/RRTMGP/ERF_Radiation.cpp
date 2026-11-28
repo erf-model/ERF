@@ -132,22 +132,27 @@ Radiation::Radiation (const int& lev,
         "a value of 0 or negative would produce an infinite loop.");
     m_ncol_chunk = m_ncol_chunk_requested;
 
-    // Longwave solver: the RRTMGP library's Kokkos rte_lw, its AMReX port, or both
-    // (both keeps the Kokkos answer and reports the difference). Giving this option
-    // at all also turns on per-update timing of the LW solves.
-    std::string lw_solver;
-    if (pp.query("rad_lw_solver", lw_solver)) {
-        rrtmgp::lw_solver_report = true;
-        if (lw_solver == "kokkos") {
-            rrtmgp::lw_solver = rrtmgp::LWSolver::Kokkos;
-        } else if (lw_solver == "amrex") {
-            rrtmgp::lw_solver = rrtmgp::LWSolver::AMReX;
-        } else if (lw_solver == "both") {
-            rrtmgp::lw_solver = rrtmgp::LWSolver::Both;
-        } else {
-            Abort("erf.rad_lw_solver must be kokkos, amrex or both");
+    // Ported longwave kernels: the LW solver and the major-species kernel of LW gas
+    // optics. Each is the RRTMGP library's Kokkos version, its AMReX port, or both
+    // (both keeps the Kokkos answer and reports the difference). Giving either option
+    // at all also turns on per-update timing of the ported kernels.
+    auto query_lw_impl = [&] (const char* name, rrtmgp::LWImpl& impl) {
+        std::string s;
+        if (pp.query(name, s)) {
+            rrtmgp::lw_port_report = true;
+            if (s == "kokkos") {
+                impl = rrtmgp::LWImpl::Kokkos;
+            } else if (s == "amrex") {
+                impl = rrtmgp::LWImpl::AMReX;
+            } else if (s == "both") {
+                impl = rrtmgp::LWImpl::Both;
+            } else {
+                Abort(std::string("erf.") + name + " must be kokkos, amrex or both");
+            }
         }
-    }
+    };
+    query_lw_impl("rad_lw_solver"   , rrtmgp::lw_solver);
+    query_lw_impl("rad_lw_gas_major", rrtmgp::lw_gas_major);
 
     // Flag to write fluxes to plt file
     pp.queryAdd("rad_write_fluxes", m_rad_write_fluxes);

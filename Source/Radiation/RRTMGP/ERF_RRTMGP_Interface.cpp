@@ -1,6 +1,7 @@
 #include "ERF_RRTMGP_Interface.H"
 #include "ERF_Constants.H"
 #include "ERF_RRTMGP_AMReXLWSolver.H"
+#include "ERF_RRTMGP_AMReXGasOptics.H"
 
 #include <AMReX_BLProfiler.H>
 #include <AMReX_Print.H>
@@ -31,8 +32,9 @@ pool_t kokkos_mem_pool;
 
 bool initialized = false;
 
-LWSolver lw_solver = LWSolver::Kokkos;
-bool lw_solver_report = false;
+LWImpl lw_solver    = LWImpl::Kokkos;
+LWImpl lw_gas_major = LWImpl::Kokkos;
+bool lw_port_report = false;
 
 // Track the maximum ncol, nlay, and nvar for pool reinitialization with vertical refinement
 size_t pool_max_ncol = 0;
@@ -918,11 +920,12 @@ namespace lw_detail {
 namespace ap = amrex_port;
 
 /*
- * Choice between the Kokkos and AMReX longwave solvers (erf.rad_lw_solver), and
- * the timing and comparison of the two. Totals accumulate over all the LW solves
- * of one radiation update and are printed and reset by report_lw_solver_stats.
+ * Choice between the Kokkos and AMReX versions of a ported kernel
+ * (erf.rad_lw_solver, erf.rad_lw_gas_major), and the timing and comparison of the
+ * two. Totals accumulate over one radiation update and are printed and reset by
+ * report_lw_solver_stats.
  */
-struct LWSolverStats
+struct KernelStats
 {
     long ncalls = 0;
     double t_kokkos = 0;
@@ -930,7 +933,8 @@ struct LWSolverStats
     RealT max_rel_diff = 0;
 };
 
-LWSolverStats lw_stats;
+KernelStats lw_stats;
+KernelStats major_stats;
 
 template <typename T, int N, typename View, std::size_t... I>
 ap::Array<T,N>
@@ -955,7 +959,7 @@ template <typename F>
 double
 timed_solve (F&& f)
 {
-    if (!lw_solver_report) {
+    if (!lw_port_report) {
         f();
         return 0.;
     }
@@ -1137,7 +1141,7 @@ run_rte_lw (int max_gauss_pts,
             source_func_t const& sources, real2d_k const& sfc_emis,
             FluxesType& fluxes)
 {
-    if (lw_solver == LWSolver::AMReX) {
+    if (lw_solver == LWImpl::AMReX) {
         lw_stats.t_amrex += timed_solve([&] () {
             rte_lw_amrex(max_gauss_pts, gauss_Ds, gauss_wts, optical_props, top_at_1, sources, sfc_emis, fluxes);
         });
@@ -1146,7 +1150,7 @@ run_rte_lw (int max_gauss_pts,
             BL_PROFILE("rrtmgp::rte_lw_kokkos");
             rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optical_props, top_at_1, sources, sfc_emis, fluxes);
         });
-        if (lw_solver == LWSolver::Both) {
+        if (lw_solver == LWImpl::Both) {
             FluxesType fluxes_amrex = scratch_fluxes(fluxes);
             lw_stats.t_amrex += timed_solve([&] () {
                 rte_lw_amrex(max_gauss_pts, gauss_Ds, gauss_wts, optical_props, top_at_1, sources, sfc_emis, fluxes_amrex);
@@ -1158,27 +1162,312 @@ run_rte_lw (int max_gauss_pts,
     ++lw_stats.ncalls;
 }
 
+// Add the major-species optical depths into tau, with the kernel chosen by erf.rad_lw_gas_major
+template <typename ColMixT, typename FmajorT, typename JetaT, typename TropoT,
+          typename JtempT, typename JpressT, typename TauT>
+void
+run_gas_optical_depths_major (gas_optics_t const& k, int ncol, int nlay, int nbnd, int ngpt,
+                              ColMixT const& col_mix, FmajorT const& fmajor, JetaT const& jeta,
+                              TropoT const& tropo, JtempT const& jtemp, JpressT const& jpress,
+                              TauT const& tau)
+{
+    const int nflav = k.get_nflav();
+    const int neta  = k.get_neta();
+    const int npres = k.get_npres();
+    const int ntemp = k.get_ntemp();
+
+    auto kokkos_major = [&] (auto const& tau_out) {
+        BL_PROFILE("rrtmgp::gas_major_kokkos");
+        ::gas_optical_depths_major(ncol, nlay, nbnd, ngpt, nflav, neta, npres, ntemp, k.gpoint_flavor,
+                                   k.get_band_lims_gpoint(), k.kmajor, col_mix, fmajor, jeta, tropo,
+                                   jtemp, jpress, tau_out);
+    };
+    auto amrex_major = [&] (auto const& tau_out) {
+        BL_PROFILE("rrtmgp::gas_major_amrex");
+        // The inputs were written by Kokkos kernels, which run on Kokkos's own stream
+        Kokkos::fence();
+        ap::gas_optical_depths_major<RealT>(ncol, nlay, ngpt,
+                                            wrap<int const,2>(k.gpoint_flavor),
+                                            wrap<RealT const,4>(k.kmajor),
+                                            wrap<RealT const,4>(col_mix),
+                                            wrap<RealT const,6>(fmajor),
+                                            wrap<int const,4>(jeta),
+                                            wrap<bool const,2>(tropo),
+                                            wrap<int const,2>(jtemp),
+                                            wrap<int const,2>(jpress),
+                                            wrap<RealT,3>(tau_out));
+        // The Kokkos kernels that follow read tau
+        amrex::Gpu::streamSynchronize();
+    };
+
+    if (lw_gas_major == LWImpl::AMReX) {
+        major_stats.t_amrex += timed_solve([&] () { amrex_major(tau); });
+    } else if (lw_gas_major == LWImpl::Kokkos) {
+        major_stats.t_kokkos += timed_solve([&] () { kokkos_major(tau); });
+    } else {
+        auto tau_amrex = pool_t::template alloc<RealT>(ngpt, nlay, ncol);
+        Kokkos::deep_copy(tau_amrex, tau);
+        major_stats.t_kokkos += timed_solve([&] () { kokkos_major(tau); });
+        major_stats.t_amrex  += timed_solve([&] () { amrex_major(tau_amrex); });
+        major_stats.max_rel_diff = std::max(major_stats.max_rel_diff,
+                                            max_rel_diff(tau, tau_amrex, int(tau.extent(0))));
+        pool_t::dealloc(tau_amrex);
+    }
+    ++major_stats.ncalls;
+}
+
+/*
+ * ERF's copy of the LW (internal source) overload of GasOpticsRRTMGPK::gas_optics,
+ * with its compute_gas_taus and the free function compute_tau_absorption
+ * (Submodules/RRTMGP/cpp/rrtmgp/mo_gas_optics_rrtmgp.h and
+ * kernels/mo_gas_optics_kernels.h, RRTMGP_ENABLE_KOKKOS path). It is the same
+ * sequence of calls, but the major-species kernel goes through
+ * run_gas_optical_depths_major so that it can be swapped for the AMReX port.
+ * Everything else still calls the library. ERF never passes col_dry, so the dry
+ * air column is always computed here.
+ */
+template <typename TropoT, typename ColMixT, typename FmajorT, typename FminorT,
+          typename JetaT, typename JtempT, typename JpressT, typename TauT>
+void
+compute_tau_absorption_lw (gas_optics_t const& k, int ncol, int nlay, int nbnd, int ngpt, int idx_h2o,
+                           TropoT const& tropo, ColMixT const& col_mix,
+                           FmajorT const& fmajor, FminorT const& fminor,
+                           real2d_k const& play, real2d_k const& tlay, real3d_k const& col_gas,
+                           JetaT const& jeta, JtempT const& jtemp,
+                           JpressT const& jpress, TauT const& tau, bool top_at_1)
+{
+    const int ngas  = k.get_ngas();
+    const int nflav = k.get_nflav();
+    const int neta  = k.get_neta();
+    const int ntemp = k.get_ntemp();
+    const int nminorlower  = k.minor_scales_with_density_lower.extent(0);
+    const int nminorklower = k.kminor_lower.extent(0);
+    const int nminorupper  = k.minor_scales_with_density_upper.extent(0);
+    const int nminorkupper = k.kminor_upper.extent(0);
+
+    auto itropo_lower= pool_t::template alloc<int>(ncol,2);
+    auto itropo_upper= pool_t::template alloc<int>(ncol,2);
+
+    int huge  = std::numeric_limits<int>::max();
+    int small = std::numeric_limits<int>::min();
+
+    if (top_at_1) {
+
+        Kokkos::parallel_for( ncol , KOKKOS_LAMBDA (int icol) {
+            itropo_lower(icol,1) = nlay - 1;
+            {
+                int minloc = huge;
+                RealT mn = (RealT) huge;
+                for (int i=0; i<nlay; i++) {
+                    if ( tropo(icol,i) ) {
+                        if (play(icol,i) < mn) {
+                            minloc = i;
+                        }
+                        mn = Kokkos::fmin(mn,play(icol,i));
+                    }
+                }
+                itropo_lower(icol,0) = minloc;
+            }
+
+            itropo_upper(icol,0) = 0;
+            {
+                int maxloc = small;
+                RealT mx = (RealT) small;
+                for (int i=0; i<nlay; i++) {
+                    if ( !tropo(icol,i) ) {
+                        if (play(icol,i) > mx) {
+                            maxloc = i;
+                        }
+                        mx = Kokkos::fmax(mx,play(icol,i));
+                    }
+                }
+                itropo_upper(icol,1) = maxloc;
+            }
+        });
+
+    } else {  // top_at_1
+
+        Kokkos::parallel_for( ncol , KOKKOS_LAMBDA ( int icol ) {
+            itropo_lower(icol,0) = 0;
+            {
+                int minloc = huge;
+                RealT mn = (RealT) huge;
+                for (int i=0; i<nlay; i++) {
+                    if ( tropo(icol,i) ) {
+                        if (play(icol,i) < mn) {
+                            minloc = i;
+                        }
+                        mn = Kokkos::fmin(mn,play(icol,i));
+                    }
+                }
+                itropo_lower(icol,1) = minloc;
+            }
+
+            itropo_upper(icol,1) = nlay-1;
+            {
+                int maxloc = small;
+                RealT mx = (RealT) small;
+                for (int i=0; i<nlay; i++) {
+                    if ( !tropo(icol,i) ) {
+                        if (play(icol,i) > mx) {
+                            maxloc = i;
+                        }
+                        mx = Kokkos::fmax(mx,play(icol,i));
+                    }
+                }
+                itropo_upper(icol,0) = maxloc;
+            }
+        });
+
+    }  // top_at_1
+
+    // Major species
+    run_gas_optical_depths_major(k, ncol, nlay, nbnd, ngpt, col_mix, fmajor, jeta, tropo, jtemp, jpress, tau);
+
+    // Minor species - lower
+    int idx_tropo = 0;
+    ::gas_optical_depths_minor(k.max_gpt_diff_lower, ncol, nlay, ngpt, ngas, nflav, ntemp, neta, nminorlower, nminorklower,
+                               idx_h2o, idx_tropo, k.gpoint_flavor, k.kminor_lower, k.minor_limits_gpt_lower,
+                               k.minor_scales_with_density_lower, k.scale_by_complement_lower, k.idx_minor_lower,
+                               k.idx_minor_scaling_lower, k.kminor_start_lower, play,  tlay, col_gas, fminor,
+                               jeta, itropo_lower, jtemp, tau);
+
+    // Minor species - upper
+    idx_tropo = 1;
+    ::gas_optical_depths_minor(k.max_gpt_diff_upper, ncol, nlay, ngpt, ngas, nflav, ntemp, neta, nminorupper, nminorkupper,
+                               idx_h2o, idx_tropo, k.gpoint_flavor, k.kminor_upper, k.minor_limits_gpt_upper,
+                               k.minor_scales_with_density_upper, k.scale_by_complement_upper, k.idx_minor_upper,
+                               k.idx_minor_scaling_upper, k.kminor_start_upper, play, tlay, col_gas, fminor,
+                               jeta, itropo_upper, jtemp, tau);
+
+    pool_t::dealloc(itropo_lower);
+    pool_t::dealloc(itropo_upper);
+}
+
+void
+gas_optics_lw (gas_optics_t& k, int ncol, int nlay, bool top_at_1,
+               real2d_k const& play, real2d_k const& plev, real2d_k const& tlay,
+               real1d_k const& tsfc, gas_concs_t const& gas_desc, real3d_k const& col_gas,
+               optical_props1_t& optical_props, source_func_t& sources, real2d_k const& tlev)
+{
+    BL_PROFILE("rrtmgp::gas_optics_lw_erf");
+
+    const int ngpt  = k.get_ngpt();
+    const int nband = k.get_nband();
+    const int ngas  = k.get_ngas();
+    const int nflav = k.get_nflav();
+    const int neta  = k.get_neta();
+    const int npres = k.get_npres();
+    const int ntemp = k.get_ntemp();
+    const int nlev  = plev.extent(1);
+
+    // Interpolation coefficients for use in source function
+    auto jtemp  = pool_t::template alloc<int>(ncol, nlay);
+    auto jpress = pool_t::template alloc<int>(ncol, nlay);
+    auto jeta   = pool_t::template alloc<int>(2, nflav, ncol, nlay);
+    auto tropo  = pool_t::template alloc<bool>(ncol, nlay);
+    auto fmajor = pool_t::template alloc<RealT>(2,2,2,nflav,ncol,nlay);
+
+    // ---- compute_gas_taus ----
+    auto tau         = pool_t::template alloc<RealT>(ngpt,nlay,ncol);
+    auto tau_rayleigh= pool_t::template alloc<RealT>(ngpt,nlay,ncol);
+    auto vmr         = pool_t::template alloc<RealT>(ncol,nlay,ngas);
+    auto col_mix     = pool_t::template alloc<RealT>(2,nflav,ncol,nlay);
+    auto fminor      = pool_t::template alloc<RealT>(2,2,nflav,ncol,nlay);
+    auto g0          = pool_t::template alloc<RealT>(ncol);
+    auto col_dry_tmp = pool_t::template alloc<RealT>(ncol, nlev-1);
+
+    if (! k.is_initialized()) { stoprun("ERROR: spectral configuration not loaded"); }
+    k.check_key_species_present(gas_desc);
+
+    for (int igas = 0 ; igas < ngas ; igas++) {
+        for (size_t igas2 = 0 ; igas2 < gas_desc.gas_name.size() ; igas2++) {
+            if ( lower_case(k.gas_names[igas]) == lower_case(gas_desc.gas_name[igas2]) ) {
+                auto vmr_slice = Kokkos::subview(vmr, Kokkos::ALL, Kokkos::ALL, igas);
+                gas_desc.get_vmr(k.gas_names[igas], vmr_slice);
+            }
+        }
+    }
+
+    int idx_h2o = string_loc_in_array("h2o", k.gas_names);
+    k.get_col_dry(Kokkos::subview(vmr, Kokkos::ALL, Kokkos::ALL, idx_h2o), plev, g0, col_dry_tmp);
+    auto col_dry_wk = col_dry_tmp;
+
+    // The library's loop macros need LayoutT
+    using LayoutT = layout_t;
+    FLATTEN_MD_KERNEL2(ncol, nlay, icol, ilay,
+      col_gas(icol,ilay,0) = col_dry_wk(icol,ilay);
+    );
+    FLATTEN_MD_KERNEL3(ncol, nlay, ngas, icol, ilay, igas,
+      col_gas(icol,ilay,igas+1) = vmr(icol,ilay,igas) * col_dry_wk(icol,ilay);
+    );
+
+    Kokkos::deep_copy(tau, 0);
+
+    ::interpolation(ncol, nlay, ngas, nflav, neta, npres, ntemp, k.flavor, k.press_ref_log, k.temp_ref,
+                    k.press_ref_log_delta, k.temp_ref_min, k.temp_ref_delta, k.press_ref_trop_log,
+                    k.vmr_ref, play, tlay, col_gas, jtemp, fmajor, fminor, col_mix, tropo, jeta, jpress);
+
+    compute_tau_absorption_lw(k, ncol, nlay, nband, ngpt, idx_h2o, tropo, col_mix, fmajor, fminor,
+                              play, tlay, col_gas, jeta, jtemp, jpress, tau, top_at_1);
+
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!k.krayl.is_allocated(), "gas_optics_lw: LW gas optics has no Rayleigh table");
+    k.combine_and_reorder(tau, tau_rayleigh, false, optical_props);
+
+    pool_t::dealloc(tau);
+    pool_t::dealloc(tau_rayleigh);
+    pool_t::dealloc(vmr);
+    pool_t::dealloc(col_mix);
+    pool_t::dealloc(fminor);
+    pool_t::dealloc(g0);
+    pool_t::dealloc(col_dry_tmp);
+
+    // ---- back in gas_optics ----
+    if (tsfc.extent(0) != size_t(ncol)) { stoprun("gas_optics(): array tsfc has wrong size"); }
+    if (sources.get_ncol() != ncol || sources.get_nlay() != nlay || sources.get_ngpt() != ngpt) {
+        stoprun("gas_optics%gas_optics: source function arrays inconsistently sized");
+    }
+
+    k.source(top_at_1, ncol, nlay, nband, ngpt, play, plev, tlay, tsfc, jtemp, jpress, jeta, tropo, fmajor, sources, tlev);
+
+    pool_t::dealloc(jtemp);
+    pool_t::dealloc(jpress);
+    pool_t::dealloc(tropo);
+    pool_t::dealloc(fmajor);
+    pool_t::dealloc(jeta);
+}
+
 } // namespace lw_detail
 
+
+namespace lw_detail {
+
+void
+report_kernel_stats (const char* what, const char* unit, LWImpl impl, KernelStats& stats)
+{
+    if (lw_port_report && stats.ncalls > 0) {
+        amrex::Print() << "RRTMGP " << what << " timing on rank 0: " << stats.ncalls << " " << unit;
+        if (impl != LWImpl::AMReX) {
+            amrex::Print() << ", Kokkos " << stats.t_kokkos << " s";
+        }
+        if (impl != LWImpl::Kokkos) {
+            amrex::Print() << ", AMReX " << stats.t_amrex << " s";
+        }
+        if (impl == LWImpl::Both) {
+            amrex::Print() << ", max relative difference " << stats.max_rel_diff;
+        }
+        amrex::Print() << "\n";
+    }
+    stats = KernelStats{};
+}
+
+} // namespace lw_detail
 
 void
 report_lw_solver_stats ()
 {
-    using lw_detail::lw_stats;
-    if (lw_solver_report && lw_stats.ncalls > 0) {
-        amrex::Print() << "RRTMGP LW solver timing on rank 0: " << lw_stats.ncalls << " solves";
-        if (lw_solver != LWSolver::AMReX) {
-            amrex::Print() << ", Kokkos " << lw_stats.t_kokkos << " s";
-        }
-        if (lw_solver != LWSolver::Kokkos) {
-            amrex::Print() << ", AMReX " << lw_stats.t_amrex << " s";
-        }
-        if (lw_solver == LWSolver::Both) {
-            amrex::Print() << ", max relative difference " << lw_stats.max_rel_diff;
-        }
-        amrex::Print() << "\n";
-    }
-    lw_stats = lw_detail::LWSolverStats{};
+    lw_detail::report_kernel_stats("LW solver", "solves", lw_solver, lw_detail::lw_stats);
+    lw_detail::report_kernel_stats("LW gas major", "calls", lw_gas_major, lw_detail::major_stats);
 }
 
 
@@ -1325,11 +1614,20 @@ rrtmgp_lw (const int ncol,
 
     // Do gas optics
     real3d_k col_gas("col_gas", ncol, nlay, k_dist.get_ngas()+1);
-    k_dist.gas_optics(ncol, nlay, top_at_1, p_lay, p_lev, t_lay_limited,
-                      t_sfc, gas_concs, col_gas, optics, lw_sources, view_t<RealT**>(), t_lev_limited);
+    // When the ported kernels are being compared, run ERF's copy of gas_optics,
+    // where the major-species kernel can be swapped
+    auto do_gas_optics = [&] (optical_props1_t& optics_out) {
+        if (lw_port_report) {
+            lw_detail::gas_optics_lw(k_dist, ncol, nlay, top_at_1, p_lay, p_lev, t_lay_limited,
+                                     t_sfc, gas_concs, col_gas, optics_out, lw_sources, t_lev_limited);
+        } else {
+            k_dist.gas_optics(ncol, nlay, top_at_1, p_lay, p_lev, t_lay_limited,
+                              t_sfc, gas_concs, col_gas, optics_out, lw_sources, view_t<RealT**>(), t_lev_limited);
+        }
+    };
+    do_gas_optics(optics);
     if (extra_clnsky_diag) {
-        k_dist.gas_optics(ncol, nlay, top_at_1, p_lay, p_lev, t_lay_limited,
-                          t_sfc, gas_concs, col_gas, optics_no_aerosols, lw_sources, view_t<RealT**>(), t_lev_limited);
+        do_gas_optics(optics_no_aerosols);
     }
 
     if (extra_clnclrsky_diag) {

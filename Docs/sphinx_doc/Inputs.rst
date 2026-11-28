@@ -5559,6 +5559,12 @@ List of Parameters
 |                                       | answer and prints the largest relative difference.       |                    | solve times after each radiation   |
 |                                       |                                                          |                    | update (rank 0).                   |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_lw_gas_major**              | Major-species absorption kernel of LW gas optics, with   | kokkos, amrex,     | kokkos                             |
+|                                       | the same three choices as ``erf.rad_lw_solver``.         | both               | Giving either option at all runs   |
+|                                       |                                                          |                    | LW gas optics through ERF's copy   |
+|                                       |                                                          |                    | of RRTMGP's ``gas_optics`` and     |
+|                                       |                                                          |                    | prints the times of both kernels.  |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_write_fluxes**              | Write radiation fluxes to plotfiles                      | Boolean            | false                              |
 |                                       | named ``plt_rad_lev<L>_<step>``, one single-level        |                    |                                    |
 |                                       | plotfile per level; a fine-level file covers only that   |                    |                                    |
