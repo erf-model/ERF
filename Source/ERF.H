@@ -451,6 +451,9 @@ public:
     void momentum_reflux (int crse_lev);
     void momentum_reflux_add_sources (int lev, amrex::MultiFab& xmom_src, amrex::MultiFab& ymom_src);
     void momentum_reflux_reset ();
+    // The impulse still to be given, to and from a checkpoint
+    void write_momentum_reflux_checkpoint (const std::string& checkpointname) const;
+    void read_momentum_reflux_checkpoint (int lev);
 
     void WriteMyEBSurface ();
 
@@ -578,7 +581,8 @@ public:
                            amrex::Array<amrex::MultiFab,AMREX_SPACEDIM>& fluxes,
                            amrex::MultiFab& ax_sub, amrex::MultiFab& ay_sub,
                            amrex::MultiFab& az_sub,
-                           amrex::MultiFab& /*dJ_sub*/, amrex::MultiFab& znd_sub);
+                           amrex::MultiFab& /*dJ_sub*/, amrex::MultiFab& znd_sub,
+                           const amrex::MultiFab& mfux_sub, const amrex::MultiFab& mfvy_sub);
 
     void ImposeBCsOnPhi (int lev, amrex::MultiFab& phi, const amrex::Box& subdomain);
 

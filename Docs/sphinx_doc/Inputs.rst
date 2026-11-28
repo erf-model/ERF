@@ -5288,6 +5288,12 @@ List of Parameters
 |                        | ``OneWay`` if some levels are FullyCompressible and      |                    |                  |
 |                        | others Anelastic or PseudoIncompressible                 |                    |                  |
 +------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.momentum_reflux**| with ``TwoWay``, reflux the pressure impulse on the      | true / false       | false            |
+|                        | coarse/fine faces normal to the x- and y-momenta (see    |                    |                  |
+|                        | :ref:`MeshRefinement`). Only for fully compressible      |                    |                  |
+|                        | levels without terrain or EB (the run stops otherwise);  |                    |                  |
+|                        | not used with ``OneWay`` or with one level               |                    |                  |
++------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Notes
 -----
@@ -5458,6 +5464,11 @@ execution restrictions.
        ``ConstantReference``; any other policy rejects a nonzero value.
      - Real :math:`\ge 0`
      - ``0``
+   * - ``erf.sbm_particle_mixing_terrain_qualification``
+     - Qualification only: allow particle mixing on a single-level static
+       terrain-fitted mesh, whose operator has not passed its release gates.
+     - Boolean
+     - ``false``
    * - ``erf.sbm_budget_check``
      - After every coarse step, check that the composite spectral inventory
        changed only by that step's accepted transfer through the physical
