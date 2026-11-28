@@ -630,7 +630,8 @@ Limitations
   largest mean above the range. ERF does not clamp a file's value into the range. The
   file's values are single-precision, so a mean within a relative :math:`10^{-6}` of a
   bound counts as on it and the column starts at the bound: a soil the file holds
-  saturated at the porosity is usable. The same range applies to :math:`q_s` and
+  saturated at the porosity is usable. A single-precision build allows ten of its own
+  rounding units, :math:`1.2 \times 10^{-6}`. The same range applies to :math:`q_s` and
   :math:`q_{\text{deep}}`.
 
   **What the file's values stand for.** ``SMOIS`` is a volumetric water content that

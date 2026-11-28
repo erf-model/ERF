@@ -1,6 +1,8 @@
 #ifndef ERF_SEB_SOIL_INIT_H_
 #define ERF_SEB_SOIL_INIT_H_
 
+#include <limits>
+
 #include <AMReX_INT.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_REAL.H>
@@ -42,9 +44,14 @@ constexpr amrex::Real seb_soil_depth_rel_tol = amrex::Real(1.0e-5);
  * still takes a mean, and then stores the bound: the file's water contents are
  * single-precision, so a soil that the file holds exactly at a bound (saturated at the
  * porosity 0.439, say) reads back up to 6e-8 of the value away from the bound in double
- * precision.
+ * precision. The 1e-6 is for that rounding of the file, not for the working precision: it
+ * is 4.5e9 double epsilons but only 8 single ones, so a single-precision build takes ten
+ * of its own epsilons (1.2e-6) instead.
  */
-constexpr amrex::Real seb_soil_value_rel_tol = amrex::Real(1.0e-6);
+constexpr amrex::Real seb_soil_value_rel_tol =
+    (amrex::Real(1.0e-6) > amrex::Real(10.0) * std::numeric_limits<amrex::Real>::epsilon())
+        ? amrex::Real(1.0e-6)
+        : amrex::Real(10.0) * std::numeric_limits<amrex::Real>::epsilon();
 
 /**
  * @brief The weights w_n of the mean over the top @p depth [m] of soil layers with
@@ -53,7 +60,8 @@ constexpr amrex::Real seb_soil_value_rel_tol = amrex::Real(1.0e-6);
  * @param[in]  thickness layer thicknesses, each finite and > 0
  * @param[in]  depth     averaging depth, finite and > 0
  * @param[out] weights   one weight per layer, >= 0, summing to 1; layers below the depth
- *                       get 0 (to round-off of the layer bottoms). Left empty when the function returns false.
+ *                       get 0 (to round-off of the layer bottoms). Left empty when the
+ *                       function returns false.
  * @return false when there is no layer, a thickness or the depth is not finite and
  *         positive, or the layers together are shallower than
  *         @p depth (1 - seb_soil_depth_rel_tol): the mean would then need water content the
@@ -70,7 +78,8 @@ struct SEBSoilInitReport
     amrex::Long n_refused = 0;  //!< land columns whose mean is not usable (left as they were)
     amrex::Real q_min = 0;      //!< lowest value set [m^3/m^3]; meaningful when n_set > 0
     amrex::Real q_max = 0;      //!< highest value set [m^3/m^3]; meaningful when n_set > 0
-    amrex::Real q_refused_max = 0;  //!< highest finite refused mean; the lowest Real when no refused mean is finite
+    //! highest finite refused mean; the lowest Real when no refused mean is finite
+    amrex::Real q_refused_max = 0;
 };
 
 /**

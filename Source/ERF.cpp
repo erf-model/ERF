@@ -1018,8 +1018,10 @@ ERF::init_seb_soil_moisture_from_file (int lev)
         if (rad_level_needs_interpolation(lev)) { return; }
     }
 
-    // With a land-surface or urban model the reader hands the file's soil fields to that
-    // model and wrf_surface_fields holds none, so the test below would blame the file.
+    // Defensive guard: check_seb_surface_layer already refuses a land-surface or urban
+    // model, and InitData calls it before the levels are made. It is repeated here because
+    // the reader then hands the file's soil fields to that model and wrf_surface_fields
+    // holds none, so without it the test below would blame the file.
     if (solverChoice.lsm_type != LandSurfaceType::None ||
         solverChoice.urban_type != UrbanType::None) {
         Abort(input + " cannot be used with a land-surface, urban or surface model: it owns "
@@ -1099,10 +1101,11 @@ ERF::init_seb_soil_moisture_from_file (int lev)
               std::to_string(rc.seb_deep_layer_depth_m) + " m" +
               (q_refused > q_hi ? "; the largest such mean is " + std::to_string(q_refused) +
                                   " m3/m3" : std::string()) +
-              (porosity && q_refused > q_hi ? ". The porosity (erf.radiation.seb_soil_porosity, or MAXSMC of "
-                          "erf.radiation.seb_soil_type) is one value for the domain: give one "
-                          "at or above the file's largest mean, or run without the hydrology"
-                        : std::string()));
+              (porosity && q_refused > q_hi
+                   ? ". The porosity (erf.radiation.seb_soil_porosity, or MAXSMC of "
+                     "erf.radiation.seb_soil_type) is one value for the domain: give one "
+                     "at or above the file's largest mean, or run without the hydrology"
+                   : std::string()));
     }
     q_sfc->FillBoundary(geom[lev].periodicity());
     q_deep->FillBoundary(geom[lev].periodicity());
@@ -1112,7 +1115,9 @@ ERF::init_seb_soil_moisture_from_file (int lev)
             << "the top " << rc.seb_moisture_layer_depth_m << " m for q_s";
     if (r_sfc.n_set > 0) { Print() << " (" << r_sfc.q_min << " to " << r_sfc.q_max << " m3/m3)"; }
     Print() << " and over the top " << rc.seb_deep_layer_depth_m << " m for q_deep";
-    if (r_deep.n_set > 0) { Print() << " (" << r_deep.q_min << " to " << r_deep.q_max << " m3/m3)"; }
+    if (r_deep.n_set > 0) {
+        Print() << " (" << r_deep.q_min << " to " << r_deep.q_max << " m3/m3)";
+    }
     if (lev == 0) {
         Print() << "; water columns keep erf.radiation.seb_q_sfc_default = "
                 << rc.seb_q_sfc_default << " and seb_q_deep_default = "

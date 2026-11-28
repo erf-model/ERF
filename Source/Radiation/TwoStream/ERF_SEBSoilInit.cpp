@@ -106,9 +106,8 @@ seb_init_soil_moisture_from_file (MultiFab& q, const MultiFab& file_moisture,
         });
     }
 
-    // The reduction is read here, before weights_d goes out of scope
+    // The reduction is read here, before weights_d goes out of scope; value() synchronizes
     const ReduceTuple result = reduce_data.value(reduce_op);
-    Gpu::streamSynchronize();
     SEBSoilInitReport report;
     report.n_set = amrex::get<0>(result);
     report.n_refused = amrex::get<1>(result);
