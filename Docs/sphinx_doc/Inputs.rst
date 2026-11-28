@@ -5554,6 +5554,11 @@ List of Parameters
 |                                       | memory by processing radiation in batches of this size.  |                    | memory; higher values reduce       |
 |                                       |                                                          |                    | kernel launch overhead.            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_lw_solver**                 | LW RTE solver: ``kokkos`` (RRTMGP's own), ``amrex``      | kokkos, amrex,     | kokkos                             |
+|                                       | (pilot AMReX port), or ``both``, which keeps the Kokkos  | both               | Giving it at all prints the LW     |
+|                                       | answer and prints the largest relative difference.       |                    | solve times after each radiation   |
+|                                       |                                                          |                    | update (rank 0).                   |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_write_fluxes**              | Write radiation fluxes to plotfiles                      | Boolean            | false                              |
 |                                       | named ``plt_rad_lev<L>_<step>``, one single-level        |                    |                                    |
 |                                       | plotfile per level; a fine-level file covers only that   |                    |                                    |

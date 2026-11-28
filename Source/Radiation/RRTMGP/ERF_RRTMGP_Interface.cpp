@@ -1,5 +1,12 @@
 #include "ERF_RRTMGP_Interface.H"
 #include "ERF_Constants.H"
+#include "ERF_RRTMGP_AMReXLWSolver.H"
+
+#include <AMReX_BLProfiler.H>
+#include <AMReX_Print.H>
+
+#include <algorithm>
+#include <utility>
 
 namespace rrtmgp {
 
@@ -23,6 +30,9 @@ std::unique_ptr<cloud_optics_t> cloud_optics_lw_k;
 pool_t kokkos_mem_pool;
 
 bool initialized = false;
+
+LWSolver lw_solver = LWSolver::Kokkos;
+bool lw_solver_report = false;
 
 // Track the maximum ncol, nlay, and nvar for pool reinitialization with vertical refinement
 size_t pool_max_ncol = 0;
@@ -903,6 +913,275 @@ rrtmgp_sw (const int ncol,
 }
 
 
+namespace lw_detail {
+
+namespace ap = amrex_port;
+
+/*
+ * Choice between the Kokkos and AMReX longwave solvers (erf.rad_lw_solver), and
+ * the timing and comparison of the two. Totals accumulate over all the LW solves
+ * of one radiation update and are printed and reset by report_lw_solver_stats.
+ */
+struct LWSolverStats
+{
+    long ncalls = 0;
+    double t_kokkos = 0;
+    double t_amrex  = 0;
+    RealT max_rel_diff = 0;
+};
+
+LWSolverStats lw_stats;
+
+template <typename T, int N, typename View, std::size_t... I>
+ap::Array<T,N>
+wrap_impl (View const& v, std::index_sequence<I...>)
+{
+    return ap::Array<T,N>(v.data(), v.extent(I)...);
+}
+
+// Non-owning AMReX array over the memory of a Kokkos view
+template <typename T, int N, typename View>
+ap::Array<T,N>
+wrap (View const& v)
+{
+    static_assert(View::rank() == N, "wrap: rank mismatch");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(v.span_is_contiguous(),
+                                     "rrtmgp: the AMReX LW solver needs contiguous views");
+    return wrap_impl<T,N>(v, std::make_index_sequence<N>{});
+}
+
+// Run a solve; when timing is on, fence both programming models on both sides
+template <typename F>
+double
+timed_solve (F&& f)
+{
+    if (!lw_solver_report) {
+        f();
+        return 0.;
+    }
+    Kokkos::fence();
+    amrex::Gpu::streamSynchronize();
+    const double t0 = amrex::second();
+    f();
+    Kokkos::fence();
+    amrex::Gpu::streamSynchronize();
+    return amrex::second() - t0;
+}
+
+/*
+ * The steps of RRTMGP's rte_lw (mo_rte_lw.h) with the AMReX port of the solver.
+ * The inputs and the final reduction to broadband and by-band fluxes stay in
+ * Kokkos until gas optics and the flux reductions are ported too.
+ */
+template <class FluxesType>
+void
+rte_lw_amrex (int max_gauss_pts,
+              real2d_k const& gauss_Ds, real2d_k const& gauss_wts,
+              optical_props1_t const& optical_props, bool top_at_1,
+              source_func_t const& sources, real2d_k const& sfc_emis,
+              FluxesType& fluxes)
+{
+    BL_PROFILE("rrtmgp::rte_lw_amrex");
+
+    const int ncol  = optical_props.get_ncol();
+    const int nlay  = optical_props.get_nlay();
+    const int ngpt  = optical_props.get_ngpt();
+    const int nband = optical_props.get_nband();
+
+    // ERF does not pass n_gauss_angles to rte_lw, which then uses one angle
+    const int n_quad_angs = 1;
+    AMREX_ALWAYS_ASSERT(n_quad_angs <= max_gauss_pts);
+
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(fluxes.are_desired(), "rte_lw_amrex: no space allocated for fluxes");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(sources.get_ncol() == ncol && sources.get_nlay() == nlay &&
+                                     sources.get_ngpt() == ngpt,
+                                     "rte_lw_amrex: sources and optical properties inconsistently sized");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(int(sfc_emis.extent(0)) == nband && int(sfc_emis.extent(1)) == ncol,
+                                     "rte_lw_amrex: sfc_emis inconsistently sized");
+    optical_props.validate();
+
+    // The inputs were written by Kokkos kernels, which run on Kokkos's own stream
+    Kokkos::fence();
+
+    ap::ScratchArray<RealT,3> gpt_flux_up_s (ncol, nlay+1, ngpt);
+    ap::ScratchArray<RealT,3> gpt_flux_dn_s (ncol, nlay+1, ngpt);
+    ap::ScratchArray<RealT,2> sfc_emis_gpt_s(ncol, ngpt);
+    ap::ScratchArray<RealT,1> Ds_s          (n_quad_angs);
+    ap::ScratchArray<RealT,1> wts_s         (n_quad_angs);
+    auto const& gpt_flux_up  = gpt_flux_up_s.array();
+    auto const& gpt_flux_dn  = gpt_flux_dn_s.array();
+    auto const& sfc_emis_gpt = sfc_emis_gpt_s.array();
+    auto const& Ds           = Ds_s.array();
+    auto const& wts          = wts_s.array();
+
+    // Lower boundary condition -- expand surface emissivity by band to gpoints
+    ap::expand_and_transpose<RealT>(ncol, nband,
+                                    wrap<int const,2>(optical_props.get_band_lims_gpoint()),
+                                    wrap<RealT const,2>(sfc_emis), sfc_emis_gpt);
+
+    // Upper boundary condition: zero incident diffuse flux
+    ap::apply_BC<RealT>(ncol, nlay, ngpt, top_at_1, gpt_flux_dn);
+
+    auto const gDs  = wrap<RealT const,2>(gauss_Ds);
+    auto const gwts = wrap<RealT const,2>(gauss_wts);
+    amrex::ParallelFor(n_quad_angs, [=] AMREX_GPU_DEVICE (int i) noexcept
+    {
+        Ds (i) = gDs (i,n_quad_angs - 1);
+        wts(i) = gwts(i,n_quad_angs - 1);
+    });
+
+    ap::lw_solver_noscat_GaussQuad<RealT>(ncol, nlay, ngpt, top_at_1, n_quad_angs,
+                                          ap::real1d<RealT>(Ds.p, n_quad_angs),
+                                          ap::real1d<RealT>(wts.p, n_quad_angs),
+                                          wrap<RealT const,3>(optical_props.tau),
+                                          wrap<RealT const,3>(sources.lay_source),
+                                          wrap<RealT const,3>(sources.lev_source_inc),
+                                          wrap<RealT const,3>(sources.lev_source_dec),
+                                          sfc_emis_gpt,
+                                          wrap<RealT const,2>(sources.sfc_source),
+                                          gpt_flux_up, gpt_flux_dn);
+
+    // ...and reduce spectral fluxes to desired output quantities, still in Kokkos
+    amrex::Gpu::streamSynchronize();
+    using uview3d_t = Kokkos::View<RealT***, layout_t, KokkosDefaultDevice,
+                                   Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+    fluxes.reduce(uview3d_t(gpt_flux_up.p, ncol, nlay+1, ngpt),
+                  uview3d_t(gpt_flux_dn.p, ncol, nlay+1, ngpt),
+                  optical_props, top_at_1);
+
+    // The scratch arrays are freed in AMReX stream order; let Kokkos finish reading them first
+    Kokkos::fence();
+}
+
+// A view with the same shape as v, or an unallocated one if v is unallocated
+template <typename View>
+View
+same_shape (View const& v)
+{
+    return v.is_allocated() ? View(v.label() + "_amrex", v.layout()) : View();
+}
+
+fluxes_broadband_t
+scratch_fluxes (fluxes_broadband_t const& f)
+{
+    fluxes_broadband_t s;
+    s.flux_up     = same_shape(f.flux_up);
+    s.flux_dn     = same_shape(f.flux_dn);
+    s.flux_net    = same_shape(f.flux_net);
+    s.flux_dn_dir = same_shape(f.flux_dn_dir);
+    return s;
+}
+
+fluxes_t
+scratch_fluxes (fluxes_t const& f)
+{
+    fluxes_t s;
+    s.flux_up         = same_shape(f.flux_up);
+    s.flux_dn         = same_shape(f.flux_dn);
+    s.flux_net        = same_shape(f.flux_net);
+    s.flux_dn_dir     = same_shape(f.flux_dn_dir);
+    s.bnd_flux_up     = same_shape(f.bnd_flux_up);
+    s.bnd_flux_dn     = same_shape(f.bnd_flux_dn);
+    s.bnd_flux_net    = same_shape(f.bnd_flux_net);
+    s.bnd_flux_dn_dir = same_shape(f.bnd_flux_dn_dir);
+    return s;
+}
+
+// Largest |b - a| relative to the largest |a|, over the first ncol columns
+template <typename View>
+RealT
+max_rel_diff (View const& a, View const& b, int ncol)
+{
+    if (!a.is_allocated()) { return 0; }
+    const int n = ncol * int(a.span() / a.extent(0));
+    const RealT* pa = a.data();
+    const RealT* pb = b.data();
+    RealT diff = 0;
+    RealT mag  = 0;
+    Kokkos::parallel_reduce(n, KOKKOS_LAMBDA (int i, RealT& m)
+    {
+        m = Kokkos::fmax(m, Kokkos::fabs(pb[i] - pa[i]));
+    }, Kokkos::Max<RealT>(diff));
+    Kokkos::parallel_reduce(n, KOKKOS_LAMBDA (int i, RealT& m)
+    {
+        m = Kokkos::fmax(m, Kokkos::fabs(pa[i]));
+    }, Kokkos::Max<RealT>(mag));
+    return (mag > 0) ? diff / mag : diff;
+}
+
+RealT
+max_rel_diff (fluxes_broadband_t const& a, fluxes_broadband_t const& b, int ncol)
+{
+    return std::max({max_rel_diff(a.flux_up , b.flux_up , ncol),
+                     max_rel_diff(a.flux_dn , b.flux_dn , ncol),
+                     max_rel_diff(a.flux_net, b.flux_net, ncol)});
+}
+
+RealT
+max_rel_diff (fluxes_t const& a, fluxes_t const& b, int ncol)
+{
+    return std::max({max_rel_diff(a.flux_up     , b.flux_up     , ncol),
+                     max_rel_diff(a.flux_dn     , b.flux_dn     , ncol),
+                     max_rel_diff(a.flux_net    , b.flux_net    , ncol),
+                     max_rel_diff(a.bnd_flux_up , b.bnd_flux_up , ncol),
+                     max_rel_diff(a.bnd_flux_dn , b.bnd_flux_dn , ncol),
+                     max_rel_diff(a.bnd_flux_net, b.bnd_flux_net, ncol)});
+}
+
+// Run the LW solver chosen by erf.rad_lw_solver
+template <class FluxesType>
+void
+run_rte_lw (int max_gauss_pts,
+            real2d_k const& gauss_Ds, real2d_k const& gauss_wts,
+            optical_props1_t const& optical_props, bool top_at_1,
+            source_func_t const& sources, real2d_k const& sfc_emis,
+            FluxesType& fluxes)
+{
+    if (lw_solver == LWSolver::AMReX) {
+        lw_stats.t_amrex += timed_solve([&] () {
+            rte_lw_amrex(max_gauss_pts, gauss_Ds, gauss_wts, optical_props, top_at_1, sources, sfc_emis, fluxes);
+        });
+    } else {
+        lw_stats.t_kokkos += timed_solve([&] () {
+            BL_PROFILE("rrtmgp::rte_lw_kokkos");
+            rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optical_props, top_at_1, sources, sfc_emis, fluxes);
+        });
+        if (lw_solver == LWSolver::Both) {
+            FluxesType fluxes_amrex = scratch_fluxes(fluxes);
+            lw_stats.t_amrex += timed_solve([&] () {
+                rte_lw_amrex(max_gauss_pts, gauss_Ds, gauss_wts, optical_props, top_at_1, sources, sfc_emis, fluxes_amrex);
+            });
+            lw_stats.max_rel_diff = std::max(lw_stats.max_rel_diff,
+                                             max_rel_diff(fluxes, fluxes_amrex, optical_props.get_ncol()));
+        }
+    }
+    ++lw_stats.ncalls;
+}
+
+} // namespace lw_detail
+
+
+void
+report_lw_solver_stats ()
+{
+    using lw_detail::lw_stats;
+    if (lw_solver_report && lw_stats.ncalls > 0) {
+        amrex::Print() << "RRTMGP LW solver timing on rank 0: " << lw_stats.ncalls << " solves";
+        if (lw_solver != LWSolver::AMReX) {
+            amrex::Print() << ", Kokkos " << lw_stats.t_kokkos << " s";
+        }
+        if (lw_solver != LWSolver::Kokkos) {
+            amrex::Print() << ", AMReX " << lw_stats.t_amrex << " s";
+        }
+        if (lw_solver == LWSolver::Both) {
+            amrex::Print() << ", max relative difference " << lw_stats.max_rel_diff;
+        }
+        amrex::Print() << "\n";
+    }
+    lw_stats = lw_detail::LWSolverStats{};
+}
+
+
 void
 rrtmgp_lw (const int ncol,
            const int nlay,
@@ -1055,26 +1334,26 @@ rrtmgp_lw (const int ncol,
 
     if (extra_clnclrsky_diag) {
         // Compute clean-clear-sky fluxes before we add in aerosols and clouds
-        rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optics, top_at_1, lw_sources, emis_sfc_T, clnclrsky_fluxes);
+        lw_detail::run_rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optics, top_at_1, lw_sources, emis_sfc_T, clnclrsky_fluxes);
     }
 
     // Combine gas and aerosol optics
     aerosol.increment(optics);
 
     // Compute clear-sky fluxes before we add in clouds
-    rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optics, top_at_1, lw_sources, emis_sfc_T, clrsky_fluxes);
+    lw_detail::run_rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optics, top_at_1, lw_sources, emis_sfc_T, clrsky_fluxes);
 
     // Combine gas and cloud optics
     clouds.increment(optics);
 
     // Compute allsky fluxes
-    rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optics, top_at_1, lw_sources, emis_sfc_T, fluxes);
+    lw_detail::run_rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optics, top_at_1, lw_sources, emis_sfc_T, fluxes);
 
     if (extra_clnsky_diag) {
         // First increment clouds in optics_no_aerosols
         clouds.increment(optics_no_aerosols);
         // Compute clean-sky fluxes
-        rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optics_no_aerosols, top_at_1, lw_sources, emis_sfc_T, clnsky_fluxes);
+        lw_detail::run_rte_lw(max_gauss_pts, gauss_Ds, gauss_wts, optics_no_aerosols, top_at_1, lw_sources, emis_sfc_T, clnsky_fluxes);
     }
 }
 

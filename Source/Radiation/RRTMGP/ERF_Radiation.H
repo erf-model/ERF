@@ -245,6 +245,7 @@ public:
             this->run_impl();
             this->finalize_impl(lsm_output_ptrs);
             amrex::Print() << "DONE\n";
+            rrtmgp::report_lw_solver_stats();
         }
     }
 

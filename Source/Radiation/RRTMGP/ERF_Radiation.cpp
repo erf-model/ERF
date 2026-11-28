@@ -132,6 +132,23 @@ Radiation::Radiation (const int& lev,
         "a value of 0 or negative would produce an infinite loop.");
     m_ncol_chunk = m_ncol_chunk_requested;
 
+    // Longwave solver: the RRTMGP library's Kokkos rte_lw, its AMReX port, or both
+    // (both keeps the Kokkos answer and reports the difference). Giving this option
+    // at all also turns on per-update timing of the LW solves.
+    std::string lw_solver;
+    if (pp.query("rad_lw_solver", lw_solver)) {
+        rrtmgp::lw_solver_report = true;
+        if (lw_solver == "kokkos") {
+            rrtmgp::lw_solver = rrtmgp::LWSolver::Kokkos;
+        } else if (lw_solver == "amrex") {
+            rrtmgp::lw_solver = rrtmgp::LWSolver::AMReX;
+        } else if (lw_solver == "both") {
+            rrtmgp::lw_solver = rrtmgp::LWSolver::Both;
+        } else {
+            Abort("erf.rad_lw_solver must be kokkos, amrex or both");
+        }
+    }
+
     // Flag to write fluxes to plt file
     pp.queryAdd("rad_write_fluxes", m_rad_write_fluxes);
 
