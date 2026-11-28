@@ -93,6 +93,25 @@ void set_column (MultiFab& mf, int ic, int jc, int comp, Real value)
 // in every column and ghost column. The file's ghost columns hold -1. Water is i >= 2 with
 // j < 2 (in both boxes); the column (0, 3) carries the mask of a building's column (2),
 // which is land.
+// The file's water content and the mask of SoilCase, valid cells only. A free function:
+// nvcc refuses a device lambda inside a constructor.
+void fill_soil_case (MultiFab& file, iMultiFab& mask)
+{
+    const int nlayers = file.nComp();
+    for (MFIter mfi(file); mfi.isValid(); ++mfi) {
+        const auto f = file.array(mfi);
+        const auto m = mask.array(mfi);
+        ParallelFor(mfi.validbox(), nlayers,
+        [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+        {
+            f(i, j, k, n) = Real(0.0625) + Real(0.015625) * n * n + Real(0.00390625) * i +
+                            Real(0.0078125) * j;
+            m(i, j, k) = (i >= 2 && j < 2) ? 0 : ((i == 0 && j == 3) ? 2 : 1);
+        });
+    }
+    Gpu::streamSynchronize();
+}
+
 struct SoilCase
 {
     Box domain{IntVect(0, 0, 0), IntVect(7, 3, 0)};
@@ -114,16 +133,7 @@ struct SoilCase
         q.setVal(q_default);
         file.setVal(Real(-1.0));
         mask.setVal(0);
-        for (MFIter mfi(file); mfi.isValid(); ++mfi) {
-            const auto f = file.array(mfi);
-            const auto m = mask.array(mfi);
-            ParallelFor(mfi.validbox(), nlayers, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept {
-                f(i, j, k, n) = Real(0.0625) + Real(0.015625) * n * n + Real(0.00390625) * i +
-                                Real(0.0078125) * j;
-                m(i, j, k) = (i >= 2 && j < 2) ? 0 : ((i == 0 && j == 3) ? 2 : 1);
-            });
-        }
-        Gpu::streamSynchronize();
+        fill_soil_case(file, mask);
     }
 };
 
