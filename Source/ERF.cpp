@@ -26,6 +26,7 @@
 #include "ERF_SEBLandAverageDown.H"
 #include "ERF_SEBLandFill.H"
 #include "ERF_SEBSkinInit.H"
+#include "ERF_SEBSoilInit.H"
 #include "ERF_TerrainMetrics.H"
 #include "ERF_TerrainFileChecks.H"
 #include "ERF_SrcHeaders.H"
@@ -596,6 +597,13 @@ ERF::check_seb_surface_layer ()
             Abort("erf.radiation.seb_init_t_deep_from_file = true needs erf.radiation_model = "
                   "TwoStream: the deep temperature it sets belongs to the two-stream balance");
         }
+        bool soil_moisture_from_file = false;
+        pp.query("radiation.seb_init_soil_moisture_from_file", soil_moisture_from_file);
+        if (soil_moisture_from_file) {
+            Abort("erf.radiation.seb_init_soil_moisture_from_file = true needs "
+                  "erf.radiation_model = TwoStream: the soil water it sets belongs to the "
+                  "two-stream balance");
+        }
     }
     if (solverChoice.rad_type != RadiationType::TwoStream || !rc.seb_enable) { return; }
     // Checked here and not in init_seb_skin_from_file, so that a restart is checked too, and
@@ -617,6 +625,14 @@ ERF::check_seb_surface_layer ()
         Abort("erf.radiation.seb_init_t_deep_from_file = true cannot be used with a "
               "land-surface, urban or surface model: it owns the surface temperature, and the "
               "two-stream balance does not restore its skin toward the deep temperature then");
+    }
+    // The same combinations: the balance does not advance its soil water then.
+    if (rc.seb_init_soil_moisture_from_file &&
+        (solverChoice.lsm_type != LandSurfaceType::None ||
+         solverChoice.urban_type != UrbanType::None || m_SurfaceModel)) {
+        Abort("erf.radiation.seb_init_soil_moisture_from_file = true cannot be used with a "
+              "land-surface, urban or surface model: it owns the surface, and the two-stream "
+              "balance does not advance its soil water then");
     }
     SurfaceLayer* surface_layer = m_SurfaceLayer[Orientation::zlo()].get();
 
@@ -656,6 +672,12 @@ ERF::check_seb_surface_layer ()
         Print() << "NOTE: erf.radiation.seb_init_skin_from_file is not used on a restart: the "
                    "skin temperature comes from the checkpoint, or is erf.rad_t_sfc where "
                    "the checkpoint holds none.\n";
+    }
+    if (rc.seb_init_soil_moisture_from_file && !restart_chkfile.empty()) {
+        Print() << "NOTE: erf.radiation.seb_init_soil_moisture_from_file is not used on a "
+                   "restart: the soil water comes from the checkpoint, or is "
+                   "erf.radiation.seb_q_sfc_default and seb_q_deep_default where the "
+                   "checkpoint holds none.\n";
     }
 
     if (!rc.seb_surface_layer_uses_skin) { return; }
@@ -959,6 +981,149 @@ ERF::init_seb_t_deep_from_file (int lev)
         Print() << " It is the first value of the deep reservoir, which evolves.\n";
     } else {
         Print() << " The balance does not evolve it.\n";
+    }
+}
+
+// The first soil water of the two-stream force-restore balance from the initial file, with
+// erf.radiation.seb_init_soil_moisture_from_file. Called from MakeNewLevelFromScratch after
+// fill_seb_from_coarse, at a fresh start only.
+//
+// The file's field is SMOIS, the volumetric water content of the soil layers, with the
+// layer thicknesses DZS; wrf_surface_fields holds both as the wrfinput file gave them
+// (erf.init_type = WRFInput; a metgrid file is not read for them). Land columns
+// (lmask_lev >= 1) take the thickness-weighted mean over the top
+// erf.radiation.seb_moisture_layer_depth_m as q_s and the mean over the top
+// erf.radiation.seb_deep_layer_depth_m as q_deep (ERF_SEBSoilInit.H). Water columns keep
+// what they hold: the defaults at level 0, the parent's values on a finer level. The
+// balance does not run on water.
+//
+// A finer level takes the file's values only when it read an initial file of its own and
+// runs its own radiation, as in init_seb_t_deep_from_file. Otherwise it keeps what
+// fill_seb_from_coarse gave it: the parent's values.
+//
+// With the input q_deep is carried state of the balance
+// (TwoStreamRadiation::seb_q_deep_is_state): it is not reset each step, a level made later
+// takes its parent's, and the checkpoint holds it. So this is not called on a restart.
+//
+// Nothing runs when the input is false.
+void
+ERF::init_seb_soil_moisture_from_file (int lev)
+{
+    const RadChoice& rc = solverChoice.radChoice;
+    if (!rc.seb_init_soil_moisture_from_file) { return; }
+    const std::string input = "erf.radiation.seb_init_soil_moisture_from_file = true";
+    // The combinations the input cannot be used in are refused in check_seb_surface_layer.
+    if (lev > 0) {
+        if (!has_own_init_file(lev)) { return; }
+        if (rad_level_needs_interpolation(lev)) { return; }
+    }
+
+    // With a land-surface or urban model the reader hands the file's soil fields to that
+    // model and wrf_surface_fields holds none, so the test below would blame the file.
+    if (solverChoice.lsm_type != LandSurfaceType::None ||
+        solverChoice.urban_type != UrbanType::None) {
+        Abort(input + " cannot be used with a land-surface, urban or surface model: it owns "
+              "the surface, and the two-stream balance does not advance its soil water then");
+    }
+    const MultiFab* smois = wrf_surface_fields.get(lev, WRFSurfaceFields::Field::SMOIS);
+    if (!smois) {
+        Abort(input + ": the initial file of level " + std::to_string(lev) +
+              " gave no usable SMOIS. It needs erf.init_type = WRFInput with SMOIS in the "
+              "file, on every column of the level and inside the range the reader accepts "
+              "(see the reader's report above)");
+    }
+    const Vector<Real>& dzs = wrf_surface_fields.soil_thickness(lev);
+    if (dzs.empty()) {
+        Abort(input + ": the initial file of level " + std::to_string(lev) +
+              " gave no usable DZS (the soil layer thicknesses), which the means of SMOIS "
+              "over the depths of the balance need (see the reader's report above)");
+    }
+    if (static_cast<int>(dzs.size()) != smois->nComp()) {
+        Abort(input + ": at level " + std::to_string(lev) + " DZS has " +
+              std::to_string(dzs.size()) + " layer(s) and SMOIS " +
+              std::to_string(smois->nComp()));
+    }
+    MultiFab* q_sfc = two_stream_rad.seb_q_sfc_state(lev);
+    MultiFab* q_deep = two_stream_rad.seb_q_deep_state(lev);
+    if (!q_sfc || !q_deep) {
+        Abort(input + ": the two-stream balance has no soil water at level " +
+              std::to_string(lev));
+    }
+
+    // The layer weights of the two means. The layers must reach the deeper depth.
+    Real soil_depth = Real(0.0);
+    for (const Real dz : dzs) { soil_depth += dz; }
+    Vector<Real> w_sfc;
+    Vector<Real> w_deep;
+    if (!seb_soil_layer_weights(dzs, rc.seb_moisture_layer_depth_m, w_sfc) ||
+        !seb_soil_layer_weights(dzs, rc.seb_deep_layer_depth_m, w_deep)) {
+        Abort(input + ": at level " + std::to_string(lev) + " the soil layers of the initial "
+              "file (DZS, " + std::to_string(dzs.size()) + " layer(s), " +
+              std::to_string(soil_depth) + " m in all) must each be finite and > 0 and "
+              "together reach erf.radiation.seb_deep_layer_depth_m = " +
+              std::to_string(rc.seb_deep_layer_depth_m) + " m (and "
+              "erf.radiation.seb_moisture_layer_depth_m = " +
+              std::to_string(rc.seb_moisture_layer_depth_m) + " m)");
+    }
+
+    // The usable range: the clamp of the balance and, with the hydrology, the porosity,
+    // above which the reservoir holds no water.
+    const Real q_lo = rc.seb_prognostic_q_min;
+    const bool porosity = rc.seb_soil_porosity > Real(0.0);
+    const Real q_hi = porosity ? std::min(rc.seb_prognostic_q_max, rc.seb_soil_porosity)
+                               : rc.seb_prognostic_q_max;
+    const iMultiFab* lmask = lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get();
+
+    SEBSoilInitReport r_sfc = seb_init_soil_moisture_from_file(*q_sfc, *smois, w_sfc, lmask,
+                                                               q_lo, q_hi);
+    SEBSoilInitReport r_deep = seb_init_soil_moisture_from_file(*q_deep, *smois, w_deep, lmask,
+                                                                q_lo, q_hi);
+    // Three collectives, only with the input and once per level at the start.
+    ParallelDescriptor::ReduceLongSum({r_sfc.n_set, r_sfc.n_refused,
+                                       r_deep.n_set, r_deep.n_refused});
+    ParallelDescriptor::ReduceRealMin({r_sfc.q_min, r_deep.q_min});
+    ParallelDescriptor::ReduceRealMax({r_sfc.q_max, r_deep.q_max,
+                                       r_sfc.q_refused_max, r_deep.q_refused_max});
+    if (r_sfc.n_refused > 0 || r_deep.n_refused > 0) {
+        // The largest refused mean above the range, the usual case with one porosity for a
+        // file of many soils; a mean below the range or not finite leaves it at its start.
+        const Real q_refused = std::max(r_sfc.q_refused_max, r_deep.q_refused_max);
+        Abort(input + ": at level " + std::to_string(lev) + " the mean of the initial file's "
+              "SMOIS is not finite or lies outside [erf.radiation.seb_prognostic_q_min, " +
+              (porosity ? "min(erf.radiation.seb_prognostic_q_max, the porosity)"
+                        : "erf.radiation.seb_prognostic_q_max") + "] = [" +
+              std::to_string(q_lo) + ", " + std::to_string(q_hi) + "] m3/m3 on " +
+              std::to_string(r_sfc.n_refused) + " land column(s) over the top " +
+              std::to_string(rc.seb_moisture_layer_depth_m) + " m and on " +
+              std::to_string(r_deep.n_refused) + " over the top " +
+              std::to_string(rc.seb_deep_layer_depth_m) + " m" +
+              (q_refused > q_hi ? "; the largest such mean is " + std::to_string(q_refused) +
+                                  " m3/m3" : std::string()) +
+              (porosity && q_refused > q_hi ? ". The porosity (erf.radiation.seb_soil_porosity, or MAXSMC of "
+                          "erf.radiation.seb_soil_type) is one value for the domain: give one "
+                          "at or above the file's largest mean, or run without the hydrology"
+                        : std::string()));
+    }
+    q_sfc->FillBoundary(geom[lev].periodicity());
+    q_deep->FillBoundary(geom[lev].periodicity());
+
+    Print() << "ERF::init_seb_soil_moisture_from_file: level " << lev << ": the soil water of "
+            << r_sfc.n_set << " land column(s) is the mean of the initial file's SMOIS over "
+            << "the top " << rc.seb_moisture_layer_depth_m << " m for q_s";
+    if (r_sfc.n_set > 0) { Print() << " (" << r_sfc.q_min << " to " << r_sfc.q_max << " m3/m3)"; }
+    Print() << " and over the top " << rc.seb_deep_layer_depth_m << " m for q_deep";
+    if (r_deep.n_set > 0) { Print() << " (" << r_deep.q_min << " to " << r_deep.q_max << " m3/m3)"; }
+    if (lev == 0) {
+        Print() << "; water columns keep erf.radiation.seb_q_sfc_default = "
+                << rc.seb_q_sfc_default << " and seb_q_deep_default = "
+                << rc.seb_q_deep_default << ".";
+    } else {
+        Print() << "; water columns keep what level " << lev-1 << " gave them.";
+    }
+    if (rc.seb_deep_prognostic_enable) {
+        Print() << " q_deep is the first value of the deep reservoir.\n";
+    } else {
+        Print() << " q_deep holds its value in each column; q_s relaxes toward it.\n";
     }
 }
 

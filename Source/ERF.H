@@ -632,6 +632,11 @@ public:
     //! (restoring) temperature of the land columns of level lev from the initial file's TMN
     void init_seb_t_deep_from_file (int lev);
 
+    //! With erf.radiation.seb_init_soil_moisture_from_file, start the two-stream SEB soil
+    //! water (q_s and q_deep) of the land columns of level lev from the initial file's
+    //! SMOIS, averaged over the depths of the balance with the layer thicknesses DZS
+    void init_seb_soil_moisture_from_file (int lev);
+
     //! With erf.radiation.seb_surface_layer_uses_skin, hand the two-stream surface energy
     //! balance's skin temperature of level lev to the zlo surface layer before it
     //! computes its fluxes

@@ -419,6 +419,9 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
         // With erf.radiation.seb_init_t_deep_from_file the same for the deep temperature,
         // from the file's TMN.
         init_seb_t_deep_from_file(lev);
+        // With erf.radiation.seb_init_soil_moisture_from_file the same for the surface and
+        // deep soil water, from the layer means of the file's SMOIS.
+        init_seb_soil_moisture_from_file(lev);
     }
 
     // Initialize the non-cons auxiliary tracer only after the host atmospheric
