@@ -69,12 +69,18 @@ extern LWImpl lw_gas_major;
 extern LWImpl lw_gas_minor;
 
 /**
+ * The Planck source function of LW gas optics, compute_Planck_source
+ * (erf.rad_lw_planck); the port is in ERF_RRTMGP_AMReXGasOptics.H
+ */
+extern LWImpl lw_planck;
+
+/**
  * When true, every ported kernel is fenced on both sides and timed, and
  * report_lw_solver_stats prints the totals. LW gas optics then also runs through
  * ERF's copy of RRTMGP's gas_optics, where the gas-optics kernels can be swapped.
- * It is set when any of erf.rad_lw_solver, erf.rad_lw_gas_major and
- * erf.rad_lw_gas_minor is given in the inputs, so runs that do not ask for the
- * comparison are unchanged.
+ * It is set when any of erf.rad_lw_solver, erf.rad_lw_gas_major,
+ * erf.rad_lw_gas_minor and erf.rad_lw_planck is given in the inputs, so runs that
+ * do not ask for the comparison are unchanged.
  */
 extern bool lw_port_report;
 

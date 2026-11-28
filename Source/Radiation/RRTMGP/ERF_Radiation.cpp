@@ -132,10 +132,11 @@ Radiation::Radiation (const int& lev,
         "a value of 0 or negative would produce an infinite loop.");
     m_ncol_chunk = m_ncol_chunk_requested;
 
-    // Ported longwave kernels: the LW solver and the major- and minor-species kernels
-    // of LW gas optics. Each is the RRTMGP library's Kokkos version, its AMReX port,
-    // or both (both keeps the Kokkos answer and reports the difference). Giving any
-    // of these options also turns on per-update timing of the ported kernels.
+    // Ported longwave kernels: the LW solver, and the major- and minor-species kernels
+    // and the Planck source function of LW gas optics. Each is the RRTMGP library's
+    // Kokkos version, its AMReX port, or both (both keeps the Kokkos answer and
+    // reports the difference). Giving any of these options also turns on per-update
+    // timing of the ported kernels.
     auto query_lw_impl = [&] (const char* name, rrtmgp::LWImpl& impl) {
         std::string s;
         if (pp.query(name, s)) {
@@ -154,6 +155,7 @@ Radiation::Radiation (const int& lev,
     query_lw_impl("rad_lw_solver"   , rrtmgp::lw_solver);
     query_lw_impl("rad_lw_gas_major", rrtmgp::lw_gas_major);
     query_lw_impl("rad_lw_gas_minor", rrtmgp::lw_gas_minor);
+    query_lw_impl("rad_lw_planck"   , rrtmgp::lw_planck);
 
     // Flag to write fluxes to plt file
     pp.queryAdd("rad_write_fluxes", m_rad_write_fluxes);

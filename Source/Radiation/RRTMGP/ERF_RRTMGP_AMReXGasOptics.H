@@ -12,6 +12,8 @@
 
 #include "ERF_RRTMGP_AMReXArray.H"
 
+#include <AMReX_Algorithm.H>
+
 namespace rrtmgp::amrex_port {
 
 /**
@@ -139,6 +141,124 @@ gas_optical_depths_minor (int ncol, int nlay, int idx_h2o, int idx_tropo,
                     tau(igpt,ilay,icol) += tau_minor;
                 }
             }
+        }
+    });
+}
+
+/**
+ * One dimensional interpolation in the table, returning all values along its second
+ * dimension. The Kokkos version writes through a subview res(:) of
+ * planck_function(:, ilev, icol); here the indices are passed instead.
+ */
+template <typename RealT>
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+void
+interpolate1D (RealT val, RealT offset, RealT delta, Array<RealT const, 2> const& table,
+               Array<RealT, 3> const& res, int ilev, int icol, int tab_d1, int tab_d2) noexcept
+{
+    RealT val0 = (val - offset) / delta;
+    RealT frac = val0 - int(val0); // get fractional part
+    int index = amrex::min(tab_d1-1, amrex::max(1, (int)(val0)+1)) - 1; // limit the index range
+    for (int i=0; i<tab_d2; i++) {
+        res(i,ilev,icol) = table(index,i) + frac * (table(index+1,i) - table(index,i));
+    }
+}
+
+/**
+ * Planck source functions at the surface, layers and levels, all (ngpt, ..., ncol):
+ * the fraction of each band's Planck irradiance in each g-point, interpolated from
+ * pfracin, times the band's Planck irradiance at the local temperature,
+ * interpolated from totplnk.
+ */
+template <typename RealT>
+void
+compute_Planck_source (int ncol, int nlay, int nbnd, int ngpt, int nPlanckTemp,
+                       Array<RealT const, 2> const& tlay,
+                       Array<RealT const, 2> const& tlev,
+                       Array<RealT const, 1> const& tsfc,
+                       int sfc_lay,
+                       Array<RealT const, 6> const& fmajor,
+                       Array<int const, 4>   const& jeta,
+                       Array<bool const, 2>  const& tropo,
+                       Array<int const, 2>   const& jtemp,
+                       Array<int const, 2>   const& jpress,
+                       Array<int const, 1>   const& gpoint_bands,
+                       Array<RealT const, 4> const& pfracin,
+                       RealT temp_ref_min, RealT totplnk_delta,
+                       Array<RealT const, 2> const& totplnk,
+                       Array<int const, 2>   const& gpoint_flavor,
+                       Array<RealT, 2>       const& sfc_src,
+                       Array<RealT, 3>       const& lay_src,
+                       Array<RealT, 3>       const& lev_src_inc,
+                       Array<RealT, 3>       const& lev_src_dec)
+{
+    ScratchArray<RealT,3> pfrac_s          (ngpt, nlay  , ncol);
+    ScratchArray<RealT,3> planck_function_s(nbnd, nlay+1, ncol);
+    auto const& pfrac           = pfrac_s.array();
+    auto const& planck_function = planck_function_s.array();
+
+    // Calculation of fraction of band's Planck irradiance associated with each g-point
+    flat_for(ngpt, ncol, nlay, [=] AMREX_GPU_DEVICE (int igpt, int icol, int ilay) noexcept
+    {
+        // itropo = 0 lower atmosphere; itropo = 1 upper atmosphere
+        int itropo = tropo(icol,ilay) ? 0 : 1;
+        int iflav = gpoint_flavor(itropo, igpt); //eta interpolation depends on band's flavor
+        // interpolation in temperature, pressure, and eta
+        int jpress_loc = jpress(icol,ilay)+itropo;
+        int jtemp_loc  = jtemp(icol,ilay);
+
+        // inlining interpolate3D
+        pfrac(igpt,ilay,icol) = (
+           fmajor(0,0,0,iflav,icol,ilay) * pfracin(igpt, jeta(0,iflav,icol,ilay)  , jpress_loc-1, jtemp_loc  ) +
+           fmajor(1,0,0,iflav,icol,ilay) * pfracin(igpt, jeta(0,iflav,icol,ilay)+1, jpress_loc-1, jtemp_loc  ) +
+           fmajor(0,1,0,iflav,icol,ilay) * pfracin(igpt, jeta(0,iflav,icol,ilay)  , jpress_loc  , jtemp_loc  ) +
+           fmajor(1,1,0,iflav,icol,ilay) * pfracin(igpt, jeta(0,iflav,icol,ilay)+1, jpress_loc  , jtemp_loc  ) ) +
+         ( fmajor(0,0,1,iflav,icol,ilay) * pfracin(igpt, jeta(1,iflav,icol,ilay)  , jpress_loc-1, jtemp_loc+1) +
+           fmajor(1,0,1,iflav,icol,ilay) * pfracin(igpt, jeta(1,iflav,icol,ilay)+1, jpress_loc-1, jtemp_loc+1) +
+           fmajor(0,1,1,iflav,icol,ilay) * pfracin(igpt, jeta(1,iflav,icol,ilay)  , jpress_loc  , jtemp_loc+1) +
+           fmajor(1,1,1,iflav,icol,ilay) * pfracin(igpt, jeta(1,iflav,icol,ilay)+1, jpress_loc  , jtemp_loc+1) );
+    });
+
+    // Planck function by band for the surface
+    amrex::ParallelFor(ncol, [=] AMREX_GPU_DEVICE (int icol) noexcept
+    {
+        interpolate1D(tsfc(icol), temp_ref_min, totplnk_delta, totplnk, planck_function, 0, icol, nPlanckTemp, nbnd);
+    });
+    // Map to g-points
+    flat_for(ngpt, ncol, [=] AMREX_GPU_DEVICE (int igpt, int icol) noexcept
+    {
+        sfc_src(igpt,icol) = pfrac(igpt,sfc_lay,icol) * planck_function(gpoint_bands(igpt), 0, icol);
+    });
+
+    // Layer source irradiance for g-point, equals band irradiance x fraction for g-point
+    flat_for(ncol, nlay, [=] AMREX_GPU_DEVICE (int icol, int ilay) noexcept
+    {
+        interpolate1D(tlay(icol,ilay), temp_ref_min, totplnk_delta, totplnk, planck_function, ilay, icol, nPlanckTemp, nbnd);
+    });
+    // Map to g-points
+    flat_for(ngpt, nlay, ncol, [=] AMREX_GPU_DEVICE (int igpt, int ilay, int icol) noexcept
+    {
+        lay_src(igpt,ilay,icol  ) = pfrac(igpt,ilay,icol  ) * planck_function(gpoint_bands(igpt),ilay,icol);
+    });
+
+    // Level source irradiances for each g-point, one each for upward and downward paths
+    amrex::ParallelFor(ncol, [=] AMREX_GPU_DEVICE (int icol) noexcept
+    {
+        interpolate1D(tlev(icol,0), temp_ref_min, totplnk_delta, totplnk, planck_function, 0, icol, nPlanckTemp, nbnd);
+    });
+    flat_for(ncol, nlay, [=] AMREX_GPU_DEVICE (int icol, int ilay) noexcept
+    {
+        interpolate1D(tlev(icol,ilay+1), temp_ref_min, totplnk_delta, totplnk, planck_function, ilay+1, icol, nPlanckTemp, nbnd);
+    });
+    // Map to g-points. As in the Kokkos version, every icol also writes icol+1, so
+    // entries are written twice, with the same value both times.
+    flat_for(ngpt, nlay, ncol, [=] AMREX_GPU_DEVICE (int igpt, int ilay, int icol) noexcept
+    {
+        lev_src_dec(igpt,ilay,icol  ) = pfrac(igpt,ilay,icol  ) * planck_function(gpoint_bands(igpt),ilay,  icol  );
+        lev_src_inc(igpt,ilay,icol  ) = pfrac(igpt,ilay,icol  ) * planck_function(gpoint_bands(igpt),ilay+1,icol  );
+        if (icol < ncol-1) {
+            lev_src_dec(igpt,ilay,icol+1) = pfrac(igpt,ilay,icol+1) * planck_function(gpoint_bands(igpt),ilay,  icol+1);
+            lev_src_inc(igpt,ilay,icol+1) = pfrac(igpt,ilay,icol+1) * planck_function(gpoint_bands(igpt),ilay+1,icol+1);
         }
     });
 }

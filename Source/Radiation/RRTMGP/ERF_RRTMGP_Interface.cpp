@@ -35,6 +35,7 @@ bool initialized = false;
 LWImpl lw_solver    = LWImpl::Kokkos;
 LWImpl lw_gas_major = LWImpl::Kokkos;
 LWImpl lw_gas_minor = LWImpl::Kokkos;
+LWImpl lw_planck    = LWImpl::Kokkos;
 bool lw_port_report = false;
 
 // Track the maximum ncol, nlay, and nvar for pool reinitialization with vertical refinement
@@ -922,9 +923,9 @@ namespace ap = amrex_port;
 
 /*
  * Choice between the Kokkos and AMReX versions of a ported kernel
- * (erf.rad_lw_solver, erf.rad_lw_gas_major, erf.rad_lw_gas_minor), and the timing and comparison of the
- * two. Totals accumulate over one radiation update and are printed and reset by
- * report_lw_solver_stats.
+ * (erf.rad_lw_solver, erf.rad_lw_gas_major, erf.rad_lw_gas_minor, erf.rad_lw_planck),
+ * and the timing and comparison of the two. Totals accumulate over one radiation
+ * update and are printed and reset by report_lw_solver_stats.
  */
 struct KernelStats
 {
@@ -937,6 +938,7 @@ struct KernelStats
 KernelStats lw_stats;
 KernelStats major_stats;
 KernelStats minor_stats;
+KernelStats planck_stats;
 
 template <typename T, int N, typename View, std::size_t... I>
 ap::Array<T,N>
@@ -1313,8 +1315,8 @@ run_gas_optical_depths_minor (gas_optics_t const& k, int ncol, int nlay, int ngp
  * (Submodules/RRTMGP/cpp/rrtmgp/mo_gas_optics_rrtmgp.h and
  * kernels/mo_gas_optics_kernels.h, RRTMGP_ENABLE_KOKKOS path). It is the same
  * sequence of calls, but the major- and minor-species kernels go through
- * run_gas_optical_depths_major and run_gas_optical_depths_minor so that they can
- * be swapped for the AMReX ports.
+ * run_gas_optical_depths_major and run_gas_optical_depths_minor, and the source
+ * function through source_lw, so that they can be swapped for the AMReX ports.
  * Everything else still calls the library. ERF never passes col_dry, so the dry
  * air column is always computed here.
  */
@@ -1415,6 +1417,117 @@ compute_tau_absorption_lw (gas_optics_t const& k, int ncol, int nlay, int nbnd, 
     pool_t::dealloc(itropo_upper);
 }
 
+/*
+ * Planck source functions at the surface, layers and levels, with the
+ * compute_Planck_source chosen by erf.rad_lw_planck. The outputs are overwritten,
+ * not added into, so with "both" the AMReX version writes into separate arrays.
+ */
+template <typename FmajorT, typename JetaT, typename TropoT, typename JtempT, typename JpressT,
+          typename SfcT, typename SrcT>
+void
+run_compute_Planck_source (gas_optics_t const& k, int ncol, int nlay, int nbnd, int ngpt,
+                           real2d_k const& tlay, real2d_k const& tlev, real1d_k const& tsfc, int sfc_lay,
+                           FmajorT const& fmajor, JetaT const& jeta, TropoT const& tropo,
+                           JtempT const& jtemp, JpressT const& jpress,
+                           SfcT const& sfc_src, SrcT const& lay_src, SrcT const& lev_src_inc, SrcT const& lev_src_dec)
+{
+    auto kokkos_planck = [&] (auto const& sfc, auto const& lay, auto const& inc, auto const& dec) {
+        BL_PROFILE("rrtmgp::planck_kokkos");
+        ::compute_Planck_source(ncol, nlay, nbnd, ngpt, k.get_nflav(), k.get_neta(), k.get_npres(), k.get_ntemp(),
+                                k.get_nPlanckTemp(), tlay, tlev, tsfc, sfc_lay, fmajor, jeta, tropo, jtemp, jpress,
+                                k.get_gpoint_bands(), k.get_band_lims_gpoint(), k.planck_frac, k.temp_ref_min,
+                                k.totplnk_delta, k.totplnk, k.gpoint_flavor, sfc, lay, inc, dec);
+    };
+    auto amrex_planck = [&] (auto const& sfc, auto const& lay, auto const& inc, auto const& dec) {
+        BL_PROFILE("rrtmgp::planck_amrex");
+        // The inputs were written by Kokkos kernels, which run on Kokkos's own stream
+        Kokkos::fence();
+        ap::compute_Planck_source<RealT>(ncol, nlay, nbnd, ngpt, k.get_nPlanckTemp(),
+                                         wrap<RealT const,2>(tlay),
+                                         wrap<RealT const,2>(tlev),
+                                         wrap<RealT const,1>(tsfc),
+                                         sfc_lay,
+                                         wrap<RealT const,6>(fmajor),
+                                         wrap<int const,4>(jeta),
+                                         wrap<bool const,2>(tropo),
+                                         wrap<int const,2>(jtemp),
+                                         wrap<int const,2>(jpress),
+                                         wrap<int const,1>(k.get_gpoint_bands()),
+                                         wrap<RealT const,4>(k.planck_frac),
+                                         k.temp_ref_min, k.totplnk_delta,
+                                         wrap<RealT const,2>(k.totplnk),
+                                         wrap<int const,2>(k.gpoint_flavor),
+                                         wrap<RealT,2>(sfc), wrap<RealT,3>(lay),
+                                         wrap<RealT,3>(inc), wrap<RealT,3>(dec));
+        // The Kokkos kernels that follow read the sources
+        amrex::Gpu::streamSynchronize();
+    };
+
+    if (lw_planck == LWImpl::AMReX) {
+        planck_stats.t_amrex += timed_solve([&] () { amrex_planck(sfc_src, lay_src, lev_src_inc, lev_src_dec); });
+    } else if (lw_planck == LWImpl::Kokkos) {
+        planck_stats.t_kokkos += timed_solve([&] () { kokkos_planck(sfc_src, lay_src, lev_src_inc, lev_src_dec); });
+    } else {
+        auto sfc_a = pool_t::template alloc<RealT>(ngpt, ncol);
+        auto lay_a = pool_t::template alloc<RealT>(ngpt, nlay, ncol);
+        auto inc_a = pool_t::template alloc<RealT>(ngpt, nlay, ncol);
+        auto dec_a = pool_t::template alloc<RealT>(ngpt, nlay, ncol);
+        planck_stats.t_kokkos += timed_solve([&] () { kokkos_planck(sfc_src, lay_src, lev_src_inc, lev_src_dec); });
+        planck_stats.t_amrex  += timed_solve([&] () { amrex_planck(sfc_a, lay_a, inc_a, dec_a); });
+        planck_stats.max_rel_diff = std::max({planck_stats.max_rel_diff,
+                                              max_rel_diff(sfc_src    , sfc_a, ngpt),
+                                              max_rel_diff(lay_src    , lay_a, ngpt),
+                                              max_rel_diff(lev_src_inc, inc_a, ngpt),
+                                              max_rel_diff(lev_src_dec, dec_a, ngpt)});
+        pool_t::dealloc(sfc_a);
+        pool_t::dealloc(lay_a);
+        pool_t::dealloc(inc_a);
+        pool_t::dealloc(dec_a);
+    }
+    ++planck_stats.ncalls;
+}
+
+/*
+ * ERF's copy of GasOpticsRRTMGPK::source, with compute_Planck_source going through
+ * run_compute_Planck_source. ERF always passes tlev, so the interpolation of
+ * temperature to levels is not needed.
+ */
+template <typename JtempT, typename JpressT, typename JetaT, typename TropoT, typename FmajorT>
+void
+source_lw (gas_optics_t const& k, bool top_at_1, int ncol, int nlay, int nbnd, int ngpt,
+           real2d_k const& tlay, real1d_k const& tsfc, JtempT const& jtemp, JpressT const& jpress,
+           JetaT const& jeta, TropoT const& tropo, FmajorT const& fmajor,
+           source_func_t& sources, real2d_k const& tlev)
+{
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(tlev.is_allocated(), "source_lw: tlev must be given");
+
+    auto lay_source_t     = pool_t::template alloc<RealT>(ngpt,nlay,ncol);
+    auto lev_source_inc_t = pool_t::template alloc<RealT>(ngpt,nlay,ncol);
+    auto lev_source_dec_t = pool_t::template alloc<RealT>(ngpt,nlay,ncol);
+    auto sfc_source_t     = pool_t::template alloc<RealT>(ngpt     ,ncol);
+
+    // Compute internal (Planck) source functions at layers and levels,
+    //  which depend on mapping from spectral space that creates k-distribution.
+    int nlayTmp = conv::merge( nlay-1 , 0 , top_at_1 );
+    run_compute_Planck_source(k, ncol, nlay, nbnd, ngpt, tlay, tlev, tsfc, nlayTmp, fmajor, jeta, tropo,
+                              jtemp, jpress, sfc_source_t, lay_source_t, lev_source_inc_t, lev_source_dec_t);
+
+    // The library's loop macros need LayoutT
+    using LayoutT = layout_t;
+    auto &sources_sfc_source = sources.sfc_source;
+    FLATTEN_MD_KERNEL2(ncol, ngpt, icol, igpt,
+      sources_sfc_source(icol,igpt) = sfc_source_t(igpt,icol);
+    );
+    ::reorder123x321(ngpt, nlay, ncol, lay_source_t    , sources.lay_source    );
+    ::reorder123x321(ngpt, nlay, ncol, lev_source_inc_t, sources.lev_source_inc);
+    ::reorder123x321(ngpt, nlay, ncol, lev_source_dec_t, sources.lev_source_dec);
+
+    pool_t::dealloc(lay_source_t);
+    pool_t::dealloc(lev_source_inc_t);
+    pool_t::dealloc(lev_source_dec_t);
+    pool_t::dealloc(sfc_source_t);
+}
+
 void
 gas_optics_lw (gas_optics_t& k, int ncol, int nlay, bool top_at_1,
                real2d_k const& play, real2d_k const& plev, real2d_k const& tlay,
@@ -1499,7 +1612,7 @@ gas_optics_lw (gas_optics_t& k, int ncol, int nlay, bool top_at_1,
         stoprun("gas_optics%gas_optics: source function arrays inconsistently sized");
     }
 
-    k.source(top_at_1, ncol, nlay, nband, ngpt, play, plev, tlay, tsfc, jtemp, jpress, jeta, tropo, fmajor, sources, tlev);
+    source_lw(k, top_at_1, ncol, nlay, nband, ngpt, tlay, tsfc, jtemp, jpress, jeta, tropo, fmajor, sources, tlev);
 
     pool_t::dealloc(jtemp);
     pool_t::dealloc(jpress);
@@ -1540,6 +1653,7 @@ report_lw_solver_stats ()
     lw_detail::report_kernel_stats("LW solver", "solves", lw_solver, lw_detail::lw_stats);
     lw_detail::report_kernel_stats("LW gas major", "calls", lw_gas_major, lw_detail::major_stats);
     lw_detail::report_kernel_stats("LW gas minor", "calls", lw_gas_minor, lw_detail::minor_stats);
+    lw_detail::report_kernel_stats("LW Planck source", "calls", lw_planck, lw_detail::planck_stats);
 }
 
 
