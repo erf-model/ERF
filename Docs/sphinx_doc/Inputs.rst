@@ -5572,6 +5572,9 @@ List of Parameters
 | **erf.rad_lw_planck**                 | Planck source function of LW gas optics, with the same   | kokkos, amrex,     | kokkos                             |
 |                                       | three choices.                                           | both               |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_lw_interp**                 | Interpolation coefficients of LW gas optics, with the    | kokkos, amrex,     | kokkos                             |
+|                                       | same three choices.                                      | both               |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_write_fluxes**              | Write radiation fluxes to plotfiles                      | Boolean            | false                              |
 |                                       | named ``plt_rad_lev<L>_<step>``, one single-level        |                    |                                    |
 |                                       | plotfile per level; a fine-level file covers only that   |                    |                                    |

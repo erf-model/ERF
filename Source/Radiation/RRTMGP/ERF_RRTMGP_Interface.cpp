@@ -36,6 +36,7 @@ LWImpl lw_solver    = LWImpl::Kokkos;
 LWImpl lw_gas_major = LWImpl::Kokkos;
 LWImpl lw_gas_minor = LWImpl::Kokkos;
 LWImpl lw_planck    = LWImpl::Kokkos;
+LWImpl lw_interp    = LWImpl::Kokkos;
 bool lw_port_report = false;
 
 // Track the maximum ncol, nlay, and nvar for pool reinitialization with vertical refinement
@@ -923,8 +924,8 @@ namespace ap = amrex_port;
 
 /*
  * Choice between the Kokkos and AMReX versions of a ported kernel
- * (erf.rad_lw_solver, erf.rad_lw_gas_major, erf.rad_lw_gas_minor, erf.rad_lw_planck),
- * and the timing and comparison of the two. Totals accumulate over one radiation
+ * (erf.rad_lw_solver, erf.rad_lw_gas_major, erf.rad_lw_gas_minor, erf.rad_lw_planck,
+ * erf.rad_lw_interp), and the timing and comparison of the two. Totals accumulate over one radiation
  * update and are printed and reset by report_lw_solver_stats.
  */
 struct KernelStats
@@ -939,6 +940,7 @@ KernelStats lw_stats;
 KernelStats major_stats;
 KernelStats minor_stats;
 KernelStats planck_stats;
+KernelStats interp_stats;
 
 template <typename T, int N, typename View, std::size_t... I>
 ap::Array<T,N>
@@ -1095,24 +1097,26 @@ scratch_fluxes (fluxes_t const& f)
     return s;
 }
 
-// Largest |b - a| relative to the largest |a|, over the first ncol columns
+// Largest |b - a| relative to the largest |a|, over the first ncol entries of the
+// first dimension; int and bool views are compared through their values as RealT
 template <typename View>
 RealT
 max_rel_diff (View const& a, View const& b, int ncol)
 {
     if (!a.is_allocated()) { return 0; }
+    using T = typename View::non_const_value_type;
     const int n = ncol * int(a.span() / a.extent(0));
-    const RealT* pa = a.data();
-    const RealT* pb = b.data();
+    const T* pa = a.data();
+    const T* pb = b.data();
     RealT diff = 0;
     RealT mag  = 0;
     Kokkos::parallel_reduce(n, KOKKOS_LAMBDA (int i, RealT& m)
     {
-        m = Kokkos::fmax(m, Kokkos::fabs(pb[i] - pa[i]));
+        m = Kokkos::fmax(m, Kokkos::fabs(RealT(pb[i]) - RealT(pa[i])));
     }, Kokkos::Max<RealT>(diff));
     Kokkos::parallel_reduce(n, KOKKOS_LAMBDA (int i, RealT& m)
     {
-        m = Kokkos::fmax(m, Kokkos::fabs(pa[i]));
+        m = Kokkos::fmax(m, Kokkos::fabs(RealT(pa[i])));
     }, Kokkos::Max<RealT>(mag));
     return (mag > 0) ? diff / mag : diff;
 }
@@ -1314,9 +1318,10 @@ run_gas_optical_depths_minor (gas_optics_t const& k, int ncol, int nlay, int ngp
  * with its compute_gas_taus and the free function compute_tau_absorption
  * (Submodules/RRTMGP/cpp/rrtmgp/mo_gas_optics_rrtmgp.h and
  * kernels/mo_gas_optics_kernels.h, RRTMGP_ENABLE_KOKKOS path). It is the same
- * sequence of calls, but the major- and minor-species kernels go through
- * run_gas_optical_depths_major and run_gas_optical_depths_minor, and the source
- * function through source_lw, so that they can be swapped for the AMReX ports.
+ * sequence of calls, but the interpolation goes through run_interpolation, the
+ * major- and minor-species kernels through run_gas_optical_depths_major and
+ * run_gas_optical_depths_minor, and the source function through source_lw, so that
+ * they can be swapped for the AMReX ports.
  * Everything else still calls the library. ERF never passes col_dry, so the dry
  * air column is always computed here.
  */
@@ -1415,6 +1420,90 @@ compute_tau_absorption_lw (gas_optics_t const& k, int ncol, int nlay, int nbnd, 
 
     pool_t::dealloc(itropo_lower);
     pool_t::dealloc(itropo_upper);
+}
+
+/*
+ * Interpolation indices and weights for gas optics, with the interpolation chosen
+ * by erf.rad_lw_interp. The outputs are overwritten, not added into, so with
+ * "both" the AMReX version writes into separate arrays and all seven are compared.
+ */
+template <typename JtempT, typename FmajorT, typename FminorT, typename ColMixT,
+          typename TropoT, typename JetaT, typename JpressT>
+void
+run_interpolation (gas_optics_t const& k, int ncol, int nlay,
+                   real2d_k const& play, real2d_k const& tlay, real3d_k const& col_gas,
+                   JtempT const& jtemp, FmajorT const& fmajor, FminorT const& fminor,
+                   ColMixT const& col_mix, TropoT const& tropo, JetaT const& jeta, JpressT const& jpress)
+{
+    const int ngas  = k.get_ngas();
+    const int nflav = k.get_nflav();
+    const int neta  = k.get_neta();
+    const int npres = k.get_npres();
+    const int ntemp = k.get_ntemp();
+
+    auto kokkos_interp = [&] (auto const& jt, auto const& fmaj, auto const& fmin, auto const& cm,
+                              auto const& tr, auto const& je, auto const& jp) {
+        BL_PROFILE("rrtmgp::interp_kokkos");
+        ::interpolation(ncol, nlay, ngas, nflav, neta, npres, ntemp, k.flavor, k.press_ref_log, k.temp_ref,
+                        k.press_ref_log_delta, k.temp_ref_min, k.temp_ref_delta, k.press_ref_trop_log,
+                        k.vmr_ref, play, tlay, col_gas, jt, fmaj, fmin, cm, tr, je, jp);
+    };
+    auto amrex_interp = [&] (auto const& jt, auto const& fmaj, auto const& fmin, auto const& cm,
+                             auto const& tr, auto const& je, auto const& jp) {
+        BL_PROFILE("rrtmgp::interp_amrex");
+        // The inputs were written by Kokkos kernels, which run on Kokkos's own stream
+        Kokkos::fence();
+        ap::interpolation<RealT>(ncol, nlay, nflav, neta, npres, ntemp,
+                                 wrap<int const,2>(k.flavor),
+                                 wrap<RealT const,1>(k.press_ref_log),
+                                 wrap<RealT const,1>(k.temp_ref),
+                                 k.press_ref_log_delta, k.temp_ref_min,
+                                 k.temp_ref_delta, k.press_ref_trop_log,
+                                 wrap<RealT const,3>(k.vmr_ref),
+                                 wrap<RealT const,2>(play),
+                                 wrap<RealT const,2>(tlay),
+                                 wrap<RealT const,3>(col_gas),
+                                 wrap<int,2>(jt), wrap<RealT,6>(fmaj), wrap<RealT,5>(fmin),
+                                 wrap<RealT,4>(cm), wrap<bool,2>(tr), wrap<int,4>(je), wrap<int,2>(jp));
+        // The Kokkos kernels that follow read the outputs
+        amrex::Gpu::streamSynchronize();
+    };
+
+    if (lw_interp == LWImpl::AMReX) {
+        interp_stats.t_amrex += timed_solve([&] () {
+            amrex_interp(jtemp, fmajor, fminor, col_mix, tropo, jeta, jpress); });
+    } else if (lw_interp == LWImpl::Kokkos) {
+        interp_stats.t_kokkos += timed_solve([&] () {
+            kokkos_interp(jtemp, fmajor, fminor, col_mix, tropo, jeta, jpress); });
+    } else {
+        auto jtemp_a   = pool_t::template alloc<int>(ncol, nlay);
+        auto jpress_a  = pool_t::template alloc<int>(ncol, nlay);
+        auto jeta_a    = pool_t::template alloc<int>(2, nflav, ncol, nlay);
+        auto tropo_a   = pool_t::template alloc<bool>(ncol, nlay);
+        auto fmajor_a  = pool_t::template alloc<RealT>(2,2,2,nflav,ncol,nlay);
+        auto col_mix_a = pool_t::template alloc<RealT>(2,nflav,ncol,nlay);
+        auto fminor_a  = pool_t::template alloc<RealT>(2,2,nflav,ncol,nlay);
+        interp_stats.t_kokkos += timed_solve([&] () {
+            kokkos_interp(jtemp, fmajor, fminor, col_mix, tropo, jeta, jpress); });
+        interp_stats.t_amrex  += timed_solve([&] () {
+            amrex_interp(jtemp_a, fmajor_a, fminor_a, col_mix_a, tropo_a, jeta_a, jpress_a); });
+        interp_stats.max_rel_diff = std::max({interp_stats.max_rel_diff,
+                                              max_rel_diff(jtemp  , jtemp_a  , ncol),
+                                              max_rel_diff(jpress , jpress_a , ncol),
+                                              max_rel_diff(tropo  , tropo_a  , ncol),
+                                              max_rel_diff(jeta   , jeta_a   , 2),
+                                              max_rel_diff(col_mix, col_mix_a, 2),
+                                              max_rel_diff(fminor , fminor_a , 2),
+                                              max_rel_diff(fmajor , fmajor_a , 2)});
+        pool_t::dealloc(fminor_a);
+        pool_t::dealloc(col_mix_a);
+        pool_t::dealloc(fmajor_a);
+        pool_t::dealloc(tropo_a);
+        pool_t::dealloc(jeta_a);
+        pool_t::dealloc(jpress_a);
+        pool_t::dealloc(jtemp_a);
+    }
+    ++interp_stats.ncalls;
 }
 
 /*
@@ -1588,9 +1677,7 @@ gas_optics_lw (gas_optics_t& k, int ncol, int nlay, bool top_at_1,
 
     Kokkos::deep_copy(tau, 0);
 
-    ::interpolation(ncol, nlay, ngas, nflav, neta, npres, ntemp, k.flavor, k.press_ref_log, k.temp_ref,
-                    k.press_ref_log_delta, k.temp_ref_min, k.temp_ref_delta, k.press_ref_trop_log,
-                    k.vmr_ref, play, tlay, col_gas, jtemp, fmajor, fminor, col_mix, tropo, jeta, jpress);
+    run_interpolation(k, ncol, nlay, play, tlay, col_gas, jtemp, fmajor, fminor, col_mix, tropo, jeta, jpress);
 
     compute_tau_absorption_lw(k, ncol, nlay, nband, ngpt, idx_h2o, tropo, col_mix, fmajor, fminor,
                               play, tlay, col_gas, jeta, jtemp, jpress, tau, top_at_1);
@@ -1654,6 +1741,7 @@ report_lw_solver_stats ()
     lw_detail::report_kernel_stats("LW gas major", "calls", lw_gas_major, lw_detail::major_stats);
     lw_detail::report_kernel_stats("LW gas minor", "calls", lw_gas_minor, lw_detail::minor_stats);
     lw_detail::report_kernel_stats("LW Planck source", "calls", lw_planck, lw_detail::planck_stats);
+    lw_detail::report_kernel_stats("LW gas interpolation", "calls", lw_interp, lw_detail::interp_stats);
 }
 
 

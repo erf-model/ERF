@@ -87,7 +87,7 @@ private:
 };
 
 /**
- * Replacements for RRTMGP's FLATTEN_MD_KERNEL2/3 with LayoutRight: one flat
+ * Replacements for RRTMGP's FLATTEN_MD_KERNEL2/3/4 with LayoutRight: one flat
  * ParallelFor whose index is unflattened with the last index fastest, exactly as
  * conv::unflatten_idx_right does, so the two versions touch memory in the same
  * order.
@@ -114,6 +114,20 @@ flat_for (int n1, int n2, int n3, F&& f)
         const int i2 = (idx / n3) % n2;
         const int i3 =  idx % n3;
         f(i1, i2, i3);
+    });
+}
+
+template <typename F>
+void
+flat_for (int n1, int n2, int n3, int n4, F&& f)
+{
+    amrex::ParallelFor(n1 * n2 * n3 * n4, [=] AMREX_GPU_DEVICE (int idx) noexcept
+    {
+        const int i1 =  idx / (n4 * n3 * n2);
+        const int i2 = (idx / (n4 * n3)) % n2;
+        const int i3 = (idx / n4) % n3;
+        const int i4 =  idx % n4;
+        f(i1, i2, i3, i4);
     });
 }
 

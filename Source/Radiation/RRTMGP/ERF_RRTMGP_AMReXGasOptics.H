@@ -14,7 +14,90 @@
 
 #include <AMReX_Algorithm.H>
 
+#include <cmath>
+#include <limits>
+
 namespace rrtmgp::amrex_port {
+
+/**
+ * Interpolation indices and weights in temperature, pressure and eta for every
+ * column and layer: jtemp, jpress and tropo (ncol,nlay), jeta (2,nflav,ncol,nlay),
+ * col_mix (2,nflav,ncol,nlay), fminor (2,2,nflav,ncol,nlay) and fmajor
+ * (2,2,2,nflav,ncol,nlay). The Kokkos version calls log and fmod unqualified on
+ * RealT values; std::log and std::fmod are the same functions for double.
+ */
+template <typename RealT>
+void
+interpolation (int ncol, int nlay, int nflav, int neta, int npres, int ntemp,
+               Array<int const, 2>   const& flavor,
+               Array<RealT const, 1> const& press_ref_log,
+               Array<RealT const, 1> const& temp_ref,
+               RealT press_ref_log_delta, RealT temp_ref_min,
+               RealT temp_ref_delta, RealT press_ref_trop_log,
+               Array<RealT const, 3> const& vmr_ref,
+               Array<RealT const, 2> const& play,
+               Array<RealT const, 2> const& tlay,
+               Array<RealT const, 3> const& col_gas,
+               Array<int, 2>         const& jtemp,
+               Array<RealT, 6>       const& fmajor,
+               Array<RealT, 5>       const& fminor,
+               Array<RealT, 4>       const& col_mix,
+               Array<bool, 2>        const& tropo,
+               Array<int, 4>         const& jeta,
+               Array<int, 2>         const& jpress)
+{
+    ScratchArray<RealT,2> ftemp_s (ncol, nlay);
+    ScratchArray<RealT,2> fpress_s(ncol, nlay);
+    auto const& ftemp  = ftemp_s.array();
+    auto const& fpress = fpress_s.array();
+
+    RealT tiny = std::numeric_limits<RealT>::min();
+
+    flat_for(ncol, nlay, [=] AMREX_GPU_DEVICE (int icol, int ilay) noexcept
+    {
+        // index and factor for temperature interpolation
+        jtemp(icol,ilay) = (int) ((tlay(icol,ilay) - (temp_ref_min - temp_ref_delta)) / temp_ref_delta);
+        jtemp(icol,ilay) = amrex::min(ntemp - 1, amrex::max(1, jtemp(icol,ilay))) - 1; // limit the index range
+        ftemp(icol,ilay) = (tlay(icol,ilay) - temp_ref(jtemp(icol,ilay))) / temp_ref_delta;
+
+        // index and factor for pressure interpolation
+        RealT locpress = 1. + (std::log(play(icol,ilay)) - press_ref_log(0)) / press_ref_log_delta;
+        jpress(icol,ilay) = amrex::min(npres-1, amrex::max(1, (int)(locpress)));
+        fpress(icol,ilay) = locpress - (RealT)(jpress(icol,ilay));
+
+        // determine if in lower or upper part of atmosphere
+        tropo(icol,ilay) = std::log(play(icol,ilay)) > press_ref_trop_log;
+    });
+
+    flat_for(2, nflav, ncol, nlay, [=] AMREX_GPU_DEVICE (int itemp, int iflav, int icol, int ilay) noexcept
+    {
+        // itropo = 0 lower atmosphere; itropo = 1 upper atmosphere
+        int itropo = tropo(icol,ilay) ? 0 : 1;
+        auto igases1 = flavor(0,iflav);
+        auto igases2 = flavor(1,iflav);
+
+        // compute interpolation fractions needed for lower, then upper reference temperature level
+        // compute binary species parameter (eta) for flavor and temperature and
+        //  associated interpolation index and factors
+        RealT ratio_eta_half = vmr_ref(itropo,igases1+1,(jtemp(icol,ilay)+itemp)) /
+                               vmr_ref(itropo,igases2+1,(jtemp(icol,ilay)+itemp));
+        col_mix(itemp,iflav,icol,ilay) = col_gas(icol,ilay,igases1+1) + ratio_eta_half * col_gas(icol,ilay,igases2+1);
+        RealT eta = (col_mix(itemp,iflav,icol,ilay) > 2. * tiny)
+            ? col_gas(icol,ilay,igases1+1) / col_mix(itemp,iflav,icol,ilay) : 0.5;
+        RealT loceta = eta * (neta-1.0);
+        jeta(itemp,iflav,icol,ilay) = amrex::min((int)(loceta)+1, neta-1) - 1;
+        RealT feta = std::fmod(loceta, 1.0);
+        // compute interpolation fractions needed for minor species
+        RealT ftemp_term = ((2.0 - (itemp+1)) + (2.0 * (itemp+1) - 3.0 ) * ftemp(icol,ilay));
+        fminor(0,itemp,iflav,icol,ilay) = (1. - feta) * ftemp_term;
+        fminor(1,itemp,iflav,icol,ilay) =       feta  * ftemp_term;
+        // compute interpolation fractions needed for major species
+        fmajor(0,0,itemp,iflav,icol,ilay) = (1. - fpress(icol,ilay)) * fminor(0,itemp,iflav,icol,ilay);
+        fmajor(1,0,itemp,iflav,icol,ilay) = (1. - fpress(icol,ilay)) * fminor(1,itemp,iflav,icol,ilay);
+        fmajor(0,1,itemp,iflav,icol,ilay) =       fpress(icol,ilay)  * fminor(0,itemp,iflav,icol,ilay);
+        fmajor(1,1,itemp,iflav,icol,ilay) =       fpress(icol,ilay)  * fminor(1,itemp,iflav,icol,ilay);
+    });
+}
 
 /**
  * Optical depth of the major species, added into tau(ngpt,nlay,ncol), from the
