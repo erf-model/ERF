@@ -281,6 +281,39 @@ public:
                ? m_t_deep[lev].get() : nullptr;
     }
 
+    /**
+     * @brief True when the deep water content is part of the state: it evolves
+     * (erf.radiation.seb_deep_prognostic_enable) or it was set per column from the initial
+     * file (erf.radiation.seb_init_soil_moisture_from_file). It is then not reset to
+     * erf.radiation.seb_q_deep_default at a radiation step, it is one of
+     * seb_prognostic_fields and it is written to the checkpoint and read back.
+     */
+    [[nodiscard]] bool seb_q_deep_is_state () const {
+        return active() && m_rad->seb_enable &&
+               (m_rad->seb_deep_prognostic_enable ||
+                (m_rad->seb_prognostic_enable && m_rad->seb_init_soil_moisture_from_file));
+    }
+
+    /**
+     * @brief The surface water content q_s [m^3/m^3] of @p lev for
+     * ERF::init_seb_soil_moisture_from_file to write, or nullptr when the prognostic
+     * balance does not run or the level has not been built.
+     */
+    [[nodiscard]] amrex::MultiFab* seb_q_sfc_state (int lev) {
+        return (seb_prognostic_active() && lev >= 0 && lev < static_cast<int>(m_q_sfc.size()))
+               ? m_q_sfc[lev].get() : nullptr;
+    }
+
+    /**
+     * @brief The deep water content [m^3/m^3] of @p lev for
+     * ERF::init_seb_soil_moisture_from_file to write, or nullptr when it is not part of
+     * the state (seb_q_deep_is_state) or the level has not been built.
+     */
+    [[nodiscard]] amrex::MultiFab* seb_q_deep_state (int lev) {
+        return (seb_q_deep_is_state() && lev >= 0 && lev < static_cast<int>(m_q_deep.size()))
+               ? m_q_deep[lev].get() : nullptr;
+    }
+
     /** @brief The deep temperature [K] and column water content of @p lev, or nullptr. Read-only: for output. */
     [[nodiscard]] const amrex::MultiFab* seb_t_deep (int lev) const {
         return (active() && m_rad->seb_enable && lev < static_cast<int>(m_t_deep.size())) ? m_t_deep[lev].get() : nullptr;

@@ -409,7 +409,8 @@ diagnostic SEB residual is reported per level. Because the prognostic surface te
 the longwave boundary condition, the levels must not be allowed to hold different temperatures
 for one physical surface, so ERF keeps them consistent in three places:
 
-- **A new level starts from its parent.** ``t_sfc`` and ``q_sfc`` are interpolated from the
+- **A new level starts from its parent.** ``t_sfc`` and ``q_sfc`` (and ``t_deep`` and
+  ``q_deep`` when the balance carries them per column) are interpolated from the
   coarse level when a level is created, so a fine level begins from the surface its parent has
   already reached rather than from ``erf.rad_t_sfc``. Where the parent column or one of its
   eight neighbors is a water column of the land mask, no slope is used, and a fine land column
@@ -568,6 +569,95 @@ Limitations
   ``seb_t_deep_default``, as described for the skin. The input must stay set on the restart;
   without it ERF again sets :math:`T_{\text{deep}}` to ``seb_t_deep_default`` before every
   step, and a NOTE says that the checkpoint's field is not read.
+- **Soil water from the initial file.** The balance holds two water contents per column
+  [m\ :sup:`3`/m\ :sup:`3`]: :math:`q_s`, the mean of the top :math:`d_1` =
+  ``seb_moisture_layer_depth_m`` of soil, and :math:`q_{\text{deep}}`, which :math:`q_s`
+  restores toward. Without this input every column starts at ``seb_q_sfc_default`` and holds
+  ``seb_q_deep_default``. A wrfinput file carries ``SMOIS``, the water content of :math:`N`
+  soil layers per column, the top one first, and ``DZS``, their thicknesses
+  :math:`\Delta z_n` [m]. With ``erf.radiation.seb_init_soil_moisture_from_file = true`` and
+  the prognostic balance, a land column starts from the means of the file's profile,
+
+  .. math::
+
+     q_s(i,j,t_0) = \overline{q}(d_1), \qquad q_{\text{deep}}(i,j,t_0) = \overline{q}(d_2),
+     \qquad
+     \overline{q}(d) = \sum_{n=1}^{N} w_n(d)\,\text{SMOIS}_n(i,j), \qquad
+     w_n(d) = \frac{o_n(d)}{\sum_{m=1}^{N} o_m(d)}, \qquad
+     o_n(d) = \max\left(0, \min(z_n, d) - z_{n-1}\right),
+
+  where :math:`z_0 = 0` and :math:`z_n = z_{n-1} + \Delta z_n` are the layer bottoms,
+  :math:`o_n` is the part of layer :math:`n` inside the top :math:`d` (the parts sum to
+  :math:`d` when the layers reach it), and
+  :math:`d_2` = ``seb_deep_layer_depth_m`` is the depth of the soil column, which contains
+  the top layer. A water column keeps ``seb_q_sfc_default`` and ``seb_q_deep_default`` at
+  level 0 and, at a finer level, what the fill from its parent gave it; the balance does not
+  run there.
+
+  **Why a thickness-weighted mean.** :math:`\rho_w d\,\overline{q}(d)` is the water the
+  file holds in the top :math:`d` of soil [kg m\ :sup:`-2`], so the balance starts with the
+  file's amount of water in each of its two depths. The weights are not negative and sum to
+  one: a mean lies between the smallest and the largest layer value it reads. A layer below
+  :math:`d` has no weight and is not read (to the rounding of the layer bottoms).
+
+  **What changes in the balance.** Without the input ERF sets :math:`q_{\text{deep}}` to
+  ``seb_q_deep_default`` before every step (unless ``seb_deep_prognostic_enable`` evolves
+  it). With it :math:`q_{\text{deep}}` is part of the surface state, like :math:`q_s`: it is
+  not reset, a new level takes it from its parent, fine levels are averaged down onto the
+  coarse level under two-way coupling, a regrid keeps it, and the checkpoint holds it (see
+  `Multiple Levels`_ for the three rules). Without ``seb_deep_prognostic_enable`` it then
+  keeps the file's value for the whole run, apart from the averaging down under a finer
+  level, and :math:`q_s` restores toward it. With ``seb_deep_prognostic_enable`` the file's
+  value is the first value of the reservoir (`Force-Restore Hydrology`_), in place of
+  ``seb_q_deep_default``. ``seb_deep_layer_depth_m`` may be given with either of the two.
+
+  **Levels.** A finer level that read a wrfinput file of its own takes the means of that
+  file's ``SMOIS`` on land, with that file's ``DZS``. A level without a file is filled from
+  its parent. So is a level that takes its radiation from its parent, and a level made later
+  in the run, also when it has a file.
+
+  **When the run stops.** The reader keeps ``SMOIS`` only when every value of the level,
+  water columns included, lies between 0 and 1, and reports a field it does not keep. The
+  run stops when the file of level 0, or of a finer level that has a file, gave no ``SMOIS``
+  or no ``DZS`` the reader kept (so also with ``erf.init_type`` other than ``WRFInput``),
+  when the layers of the file together are shallower than :math:`d_2` (the mean would need
+  water the file does not hold; a relative shortfall of :math:`10^{-5}`, which
+  single-precision thicknesses can leave, is accepted), when the radiation model is not the
+  two-stream one, when the balance is not prognostic, when a land-surface, urban or surface
+  model is on, and when a land mean is not finite or lies outside
+  ``[seb_prognostic_q_min, seb_prognostic_q_max]``, or above ``seb_soil_porosity`` when a
+  porosity is set. The message gives the number of such columns for each depth and the
+  largest mean above the range. ERF does not clamp a file's value into the range. The
+  file's values are single-precision, so a mean within a relative :math:`10^{-6}` of a
+  bound counts as on it and the column starts at the bound: a soil the file holds
+  saturated at the porosity is usable. A single-precision build allows ten of its own
+  rounding units, :math:`1.2 \times 10^{-6}`. The same range applies to :math:`q_s` and
+  :math:`q_{\text{deep}}`.
+
+  **What the file's values stand for.** ``SMOIS`` is a volumetric water content that
+  belongs with the soil properties of whatever made the file. ERF takes it as the file
+  gives it. Two
+  consequences follow. The wilting point, field capacity and porosity of ``seb_soil_type``
+  may differ from those of the file's soil, so the same water content can stand for a
+  different wetness. And a land column where the file holds a value above the porosity
+  (some files hold 1 in columns without soil; check the file) stops the run when
+  a porosity is set. The porosity is one value for the domain, so with the hydrology
+  (``seb_precipitation_source`` or ``seb_deep_prognostic_enable``) set
+  ``seb_soil_porosity`` at or above the largest mean the message gives, or run without the
+  hydrology. Two inputs still use the defaults: with ``seb_soil_type`` and no
+  ``seb_surface_heat_capacity`` given, the heat capacity is evaluated at
+  ``seb_q_sfc_default``, not at the file's values, so set that default to a representative
+  water content of the land; and the start-up checks of ``seb_q_sfc_default`` and
+  ``seb_q_deep_default`` against the porosity still apply. See
+  :ref:`sec:TwoStreamForceRestoreSpinUp` for how long the file's values last in a run.
+
+  **Restart.** The file is not read on a restart. :math:`q_s` and :math:`q_{\text{deep}}`
+  come from the checkpoint (``TwoStream_QSfc`` and ``TwoStream_QDeep``), so a restarted run
+  continues bit for bit. A checkpoint written without the input, and without the deep
+  reservoir, has no ``TwoStream_QDeep``: every column then holds ``seb_q_deep_default``,
+  which is what that run used, and a NOTE says so. The input must stay set on the restart;
+  without it ERF again sets :math:`q_{\text{deep}}` to ``seb_q_deep_default`` before every
+  step, and a NOTE says that the checkpoint's field is not read.
 - **Call cadence.** The sweep runs once every slow step, from the old state, and there is no
   call-frequency input: the two-stream model costs about 1.2 ms per step for seven thousand
   cells (see :ref:`sec:TwoStreamVsRRTMGP`), so unlike RRTMGP (``erf.rad_freq_in_steps``) it is not worth skipping steps.
@@ -580,6 +670,110 @@ Limitations
   report -- so on a refined run the rows present are those of the sweeping levels, not one
   set per level in the hierarchy. The file is appended to rather than truncated, as ERF's other
   data logs are, so a rerun in the same directory extends the previous run's rows.
+
+.. _sec:TwoStreamForceRestoreSpinUp:
+
+Starting the Force-Restore Soil From Data, and Spin-Up
+------------------------------------------------------
+
+The force-restore balance carries four fields per land column: the skin temperature
+:math:`T_s`, the deep temperature :math:`T_{\text{deep}}`, the top-layer water
+:math:`q_s` and the deep water :math:`q_{\text{deep}}`. Each has an input that starts it
+from a wrfinput file. This section lists them, gives the time each field takes to adjust,
+derived from the equations above, and gives a recipe for a run that starts from data.
+
+.. list-table:: The first value of each field, and how fast the balance changes it
+   :header-rows: 1
+   :widths: 12 24 22 42
+
+   * - Field
+     - Input
+     - File variable
+     - Adjustment in the run
+   * - :math:`T_s`
+     - ``seb_init_skin_from_file``
+     - ``TSK`` (``SKINTEMP`` of a metgrid file)
+     - Restores toward :math:`T_{\text{deep}}` with the e-folding time
+       :math:`\tau / 2\pi` of the restoring term alone: 3.8 h for
+       ``seb_restore_timescale_s`` = 86400 s. The fluxes damp it too, so this is an upper
+       bound
+   * - :math:`T_{\text{deep}}`
+     - ``seb_init_t_deep_from_file``
+     - ``TMN``
+     - None without ``seb_deep_prognostic_enable``. With it, relaxes toward :math:`T_s`
+       with the e-folding time :math:`\tau`: 1 day
+   * - :math:`q_s`
+     - ``seb_init_soil_moisture_from_file``
+     - ``SMOIS``, ``DZS``
+     - Restores toward :math:`q_{\text{deep}}` with the e-folding time :math:`\tau_q`:
+       1 day for ``seb_moisture_restore_timescale_s`` = 86400 s
+   * - :math:`q_{\text{deep}}`
+     - ``seb_init_soil_moisture_from_file``
+     - ``SMOIS``, ``DZS``
+     - None without ``seb_deep_prognostic_enable``. With it, changes at
+       :math:`(P - E)/(\rho_w d_2)`, by drainage above the field capacity and by runoff
+       above the porosity; no restoring term below the field capacity
+
+**The top layer forgets its first value.** With a latent heat flux LE and a fixed
+:math:`q_{\text{deep}}`, the equation of :math:`q_s` has the solution
+
+.. math::
+
+   q_s(t) = q_{s,\infty} + \left(q_s(t_0) - q_{s,\infty}\right) e^{-(t - t_0)/\tau_q},
+   \qquad
+   q_{s,\infty} = q_{\text{deep}} - \frac{\tau_q\,\text{LE}}{L_v \rho_w d_1},
+
+for a constant LE (with ``seb_surface_layer_uses_moisture`` LE falls as :math:`q_s`
+falls, so the approach is not a single exponential). Here :math:`d_1` is the depth
+``seb_moisture_layer_depth_m``, written :math:`d_s` further down this page. The file's top-layer value is 63 % replaced after :math:`\tau_q` and
+95 % after :math:`3\tau_q`. What remains is set by :math:`q_{\text{deep}}` and the
+evaporation: with the defaults (:math:`\tau_q` = 1 day, :math:`d_1` = 0.1 m) a mean LE of
+100 W m\ :sup:`-2` holds :math:`q_s` 0.035 m\ :sup:`3`/m\ :sup:`3` below
+:math:`q_{\text{deep}}`. So for a run of more than a day the value that matters most is
+:math:`q_{\text{deep}}`, and it should come from data.
+
+**The deep water does not spin up.** With the deep reservoir, a mean LE of
+100 W m\ :sup:`-2` (:math:`E` = 3.5 mm per day) lowers :math:`q_{\text{deep}}` by
+0.0035 m\ :sup:`3`/m\ :sup:`3` per day for :math:`d_2` = 1 m. Below the field capacity nothing restores it. Above the field
+capacity ``seb_drainage_enable`` relaxes it toward the field capacity, and water above the
+porosity runs off, so a file mean above the field capacity of ``seb_soil_type`` does not
+last. A wrong first value below the field capacity therefore stays for the whole of a run
+of days, and no spin-up of that length removes it: the first value has to come from data
+that describe the soil before the run.
+
+**Recipe.**
+
+1. Make the wrfinput file from an analysis that carries soil water and soil temperature
+   (for example ERA5 or a WRF run, through WPS and ``real.exe``), so that the file holds
+   ``TSK``, ``TMN``, ``SMOIS``, ``DZS`` and ``LANDMASK``. ERF reports each field it keeps
+   and each it does not at the start (:ref:`subsec:wrfinput-surface-fields`).
+2. Set ``erf.radiation.seb_prognostic_enable = true`` and the three inputs
+   ``seb_init_skin_from_file``, ``seb_init_t_deep_from_file`` and
+   ``seb_init_soil_moisture_from_file``. Leave ``seb_moisture_layer_depth_m`` and
+   ``seb_deep_layer_depth_m`` at depths the file's layers reach; the run stops when they do
+   not.
+3. Read the report lines of the three inputs in the log: each gives the number of land
+   columns set and the range of the values. A range that is not that of the region is a
+   sign of a file that does not describe the case. With ``seb_soil_type``, set
+   ``seb_q_sfc_default`` to a water content inside the reported range of :math:`q_s`: the
+   surface heat capacity is evaluated there. If the run stops because a land mean is above
+   the porosity, give ``seb_soil_porosity`` at or above the mean the message names, or run
+   without the hydrology.
+4. Start the run at least :math:`3\,\tau/2\pi` (about half a day with the defaults) before
+   the period of interest, so that :math:`T_s` has left the file's instantaneous skin
+   value and follows the balance's own fluxes. Starting :math:`3\tau_q` (three days) before
+   lets :math:`q_s` reach its balance with :math:`q_{\text{deep}}` and the evaporation as
+   well. The atmosphere's own spin-up is a separate matter.
+5. Check the spin-up in the 2D plotfile (``seb_t_sfc``, ``seb_q_sfc``, ``seb_t_deep``,
+   ``seb_q_deep``): compare the mean over the land columns at the same hour of two
+   successive days. The fields are spun up when that difference is small against the
+   signal of interest.
+6. To reuse a spin-up, restart from its checkpoint: it holds all four fields per column.
+   Keep the three inputs set on the restart.
+
+ERF has no case yet that compares a run started this way with observations of soil water
+or surface fluxes. The times above follow from the equations of the balance and are not a
+measure of accuracy.
 
 .. _sec:TwoStreamVsRRTMGP:
 
@@ -760,8 +954,9 @@ the surface layer keeps its own temperature there.
 
 **Soil moisture.** With the prognostic balance, :math:`q_s` is the volumetric water content
 [m\ :sup:`3`/m\ :sup:`3`] of the top ``seb_moisture_layer_depth_m`` :math:`d_s` of soil: the latent
-heat flux drains it, and it restores to ``seb_q_deep_default`` over
-``seb_moisture_restore_timescale_s`` :math:`\tau_q`,
+heat flux drains it, and it restores to ``seb_q_deep_default`` (or, with
+``seb_init_soil_moisture_from_file``, to the column's own :math:`q_\text{deep}` from the
+initial file) over ``seb_moisture_restore_timescale_s`` :math:`\tau_q`,
 
 .. math::
 
@@ -849,7 +1044,9 @@ transpiration included, act on it, where Noah-MP draws transpiration from the ro
 :math:`d_s` = 0.1 m the layer loses about 0.005 m\ :sup:`3`/m\ :sup:`3` per hour. Over several
 days, though, the canopy shuts down as the top layer dries, even over a wet root zone.
 :math:`q_s` also restores toward ``seb_q_deep_default``, which defaults to 0; ERF prints a
-NOTE at start-up when it is below the wilting point.
+NOTE at start-up when it is below the wilting point. With
+``seb_init_soil_moisture_from_file`` a land column restores toward its own
+:math:`q_{\text{deep}}` from the file and the NOTE is not printed.
 
 With the skin coupling and a soil type, the surface layer's land roughness length, unless
 ``erf.most.z0`` is given, comes from Noah-MP's tables: :math:`f_\text{veg}\, z_{0,\text{veg}} + (1 - f_\text{veg})\, z_{0,\text{soil}}`
@@ -1361,8 +1558,10 @@ keys are written in full.
        values apply there.
    * - Initial state
      - ``erf.rad_t_sfc`` and the ``seb_*_default`` values, or ``TSK`` / ``SKINTEMP``
-       (``seb_init_skin_from_file``) and ``TMN`` (``seb_init_t_deep_from_file``, WRFInput only).
-       Both need ``seb_prognostic_enable``; a restart uses the checkpoint.
+       (``seb_init_skin_from_file``), ``TMN`` (``seb_init_t_deep_from_file``, WRFInput only)
+       and ``SMOIS`` (``seb_init_soil_moisture_from_file``, WRFInput only).
+       All need ``seb_prognostic_enable``; a restart uses the checkpoint
+       (:ref:`sec:TwoStreamForceRestoreSpinUp`).
      - Uniform ``slm.*`` values, WRFInput or metgrid.
      - A wrfinput-format setup file per level, named in ``namelist.erf``.
      - --

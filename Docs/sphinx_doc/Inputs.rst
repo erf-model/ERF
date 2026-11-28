@@ -6146,6 +6146,47 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | T_deep is seb_t_deep_default again (a NOTE says so).       |                    |                  |
 |                                                    | false: T_deep is seb_t_deep_default in every column        |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_init_soil_moisture_from_file** | At a fresh start the soil water of a land column is taken  | Boolean            | false            |
+|                                                    | from SMOIS of the wrfinput file [m3/m3], weighted by the   |                    |                  |
+|                                                    | layer thicknesses DZS: q_s is the mean over the top        |                    |                  |
+|                                                    | seb_moisture_layer_depth_m and q_deep the mean over the    |                    |                  |
+|                                                    | top seb_deep_layer_depth_m (which may then be given        |                    |                  |
+|                                                    | without seb_deep_prognostic_enable). A water column keeps  |                    |                  |
+|                                                    | seb_q_sfc_default and seb_q_deep_default. q_deep is then   |                    |                  |
+|                                                    | kept per column: it is not reset each step, a level        |                    |                  |
+|                                                    | without a file of its own, one made later in the run and   |                    |                  |
+|                                                    | one that takes its radiation from its parent take it from  |                    |                  |
+|                                                    | the parent, with two-way coupling the fine values are      |                    |                  |
+|                                                    | averaged down, and the checkpoint holds it                 |                    |                  |
+|                                                    | (TwoStream_QDeep). A finer level with a wrfinput file of   |                    |                  |
+|                                                    | its own takes that file's SMOIS. Without                   |                    |                  |
+|                                                    | seb_deep_prognostic_enable q_deep keeps the file's value   |                    |                  |
+|                                                    | and q_s restores toward it; with it the file's value is    |                    |                  |
+|                                                    | the first value of the reservoir. Needs the TwoStream      |                    |                  |
+|                                                    | model, seb_prognostic_enable, no land-surface, urban or    |                    |                  |
+|                                                    | surface model, erf.init_type = WRFInput, and SMOIS and DZS |                    |                  |
+|                                                    | in the file of level 0 and of each finer level that takes  |                    |                  |
+|                                                    | its file's values; the run stops otherwise. It also stops  |                    |                  |
+|                                                    | when the soil layers of the file do not reach              |                    |                  |
+|                                                    | seb_deep_layer_depth_m, and when a land mean is not finite |                    |                  |
+|                                                    | or lies outside [seb_prognostic_q_min,                     |                    |                  |
+|                                                    | seb_prognostic_q_max], or above seb_soil_porosity when a   |                    |                  |
+|                                                    | porosity is set (the message gives the largest such mean;  |                    |                  |
+|                                                    | the porosity is one value for the domain, so give one at   |                    |                  |
+|                                                    | or above it or run without the hydrology). The file's      |                    |                  |
+|                                                    | values are single-precision: a mean within a relative 1e-6 |                    |                  |
+|                                                    | of a bound starts at the bound. seb_surface_heat_capacity  |                    |                  |
+|                                                    | from seb_soil_type is still evaluated at                   |                    |                  |
+|                                                    | seb_q_sfc_default, so set that to a representative land    |                    |                  |
+|                                                    | value, and the start-up checks on the two defaults still   |                    |                  |
+|                                                    | apply. On a restart the file is not read: both come from   |                    |                  |
+|                                                    | the checkpoint, and from a checkpoint without              |                    |                  |
+|                                                    | TwoStream_QDeep q_deep is seb_q_deep_default (a NOTE says  |                    |                  |
+|                                                    | so). Keep the input set on the restart: without it q_deep  |                    |                  |
+|                                                    | is seb_q_deep_default again (a NOTE says so). false: every |                    |                  |
+|                                                    | column begins at seb_q_sfc_default and holds               |                    |                  |
+|                                                    | seb_q_deep_default                                         |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_surface_layer_uses_moisture**  | Two-way coupling of moisture as well: the zlo surface      | Boolean            | false            |
 |                                                    | layer takes its land surface mixing ratio from the         |                    |                  |
 |                                                    | balance's soil water q_s, and the balance drains q_s by    |                    |                  |
@@ -6228,7 +6269,10 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_q_sfc_default**                | Fallback SEB surface moisture, and the prognostic q_s's    | Real [0,1]         | 0.0              |
 |                                                    | initial value: with seb_prognostic_enable a volumetric     |                    |                  |
 |                                                    | soil water content [m³/m³] of the top                      |                    |                  |
-|                                                    | seb_moisture_layer_depth_m                                 |                    |                  |
+|                                                    | seb_moisture_layer_depth_m. With                           |                    |                  |
+|                                                    | seb_init_soil_moisture_from_file the value of the water    |                    |                  |
+|                                                    | columns, and still the water content at which              |                    |                  |
+|                                                    | seb_soil_type evaluates seb_surface_heat_capacity          |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_t_deep_default**               | SEB deep soil temperature [K]: fixed, or with              | Real               | 300.0            |
 |                                                    | seb_deep_prognostic_enable its initial value. With         |                    |                  |
@@ -6242,7 +6286,12 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | value below the wilting point (the default 0 dries the     |                    |                  |
 |                                                    | soil over seb_moisture_restore_timescale_s). With          |                    |                  |
 |                                                    | seb_deep_prognostic_enable the initial column water        |                    |                  |
-|                                                    | content, at or below seb_soil_porosity                     |                    |                  |
+|                                                    | content, at or below seb_soil_porosity. With               |                    |                  |
+|                                                    | seb_init_soil_moisture_from_file the value of the water    |                    |                  |
+|                                                    | columns, of a fine land column with no coarse land column  |                    |                  |
+|                                                    | next to it, and of every column after a restart from a     |                    |                  |
+|                                                    | checkpoint without TwoStream_QDeep; the NOTE is then not   |                    |                  |
+|                                                    | printed                                                    |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_surface_heat_capacity**        | Effective surface heat capacity [J/(m²·K)]. With           | Real > 0; stops at | 2.0e4            |
 |                                                    | seb_soil_type and not given: sqrt(lambda c tau / pi) / 2   | start-up if not    |                  |
@@ -6265,10 +6314,16 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_prognostic_t_max_k**           | Maximum clamping bound for prognostic surface T [K]        | Real               | 340.0            |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_prognostic_q_min**             | Minimum clamping bound for prognostic surface moisture q_s | Real [0,1]         | 0.0              |
-|                                                    | (m³/m³ with seb_prognostic_enable)                         |                    |                  |
+|                                                    | (m³/m³ with seb_prognostic_enable). With                   |                    |                  |
+|                                                    | seb_init_soil_moisture_from_file also the lowest land mean |                    |                  |
+|                                                    | of the file's SMOIS the run accepts for q_s and q_deep; it |                    |                  |
+|                                                    | stops below it                                             |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_prognostic_q_max**             | Maximum clamping bound for prognostic surface moisture q_s | Real [0,1]         | 1.0              |
-|                                                    | (m³/m³ with seb_prognostic_enable)                         |                    |                  |
+|                                                    | (m³/m³ with seb_prognostic_enable). With                   |                    |                  |
+|                                                    | seb_init_soil_moisture_from_file also the highest land     |                    |                  |
+|                                                    | mean of the file's SMOIS the run accepts for q_s and       |                    |                  |
+|                                                    | q_deep; it stops above it                                  |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_precipitation_source**         | Rain into the force-restore surface layer (Noilhan and     | none |             | none             |
 |                                                    | Planton 1989, Eq. 11, with C1 = 1 as the balance's         | microphysics       |                  |
@@ -6287,7 +6342,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | at or above seb_q_sfc_default and, with the deep           |                    |                  |
 |                                                    | reservoir, seb_q_deep_default. With rain, must be at or    |                    |                  |
 |                                                    | below seb_prognostic_q_max, so the q_s cap does not remove |                    |                  |
-|                                                    | rain uncounted                                             |                    |                  |
+|                                                    | rain uncounted. With seb_init_soil_moisture_from_file a    |                    |                  |
+|                                                    | land mean of the file's SMOIS above it stops the run       |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_deep_prognostic_enable**       | seb_q_deep becomes the mean water content of a soil column | Boolean            | false            |
 |                                                    | seb_deep_layer_depth_m deep, gaining rain and losing       |                    |                  |
@@ -6299,9 +6355,11 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | both at their defaults                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_deep_layer_depth_m**           | Depth d_2 [m] of the soil column, which contains the       | Real > seb_moistur | 1.0              |
-|                                                    | surface layer. Giving it without                           | e_layer_depth_m;   |                  |
-|                                                    | seb_deep_prognostic_enable stops at start-up               | stops at start-up  |                  |
-|                                                    |                                                            | if not             |                  |
+|                                                    | surface layer: the column of the deep reservoir, and the   | e_layer_depth_m;   |                  |
+|                                                    | depth seb_init_soil_moisture_from_file averages SMOIS      | stops at start-up  |                  |
+|                                                    | over for q_deep. Giving it with neither                    | if not             |                  |
+|                                                    | seb_deep_prognostic_enable nor                             |                    |                  |
+|                                                    | seb_init_soil_moisture_from_file stops at start-up         |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_drainage_enable**              | Gravitational drainage of the column toward field capacity | Boolean            | false            |
 |                                                    | (Mahfouf and Noilhan 1996, Eq. 4) at the rate C_3 / (1     |                    |                  |

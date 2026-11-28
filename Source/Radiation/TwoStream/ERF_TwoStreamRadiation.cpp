@@ -713,12 +713,13 @@ TwoStreamRadiation::write_checkpoint (int lev, const std::string& checkpointname
     }
     // The deep state evolves only with erf.radiation.seb_deep_prognostic_enable. The deep
     // temperature is also written when erf.radiation.seb_init_t_deep_from_file set it per
-    // column: the restart does not read the initial file again.
+    // column, and the deep moisture when erf.radiation.seb_init_soil_moisture_from_file
+    // did: the restart does not read the initial file again.
     if (seb_t_deep_is_state() && m_t_deep[lev]) {
         VisMF::Write(*m_t_deep[lev],
                      MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_TDeep"));
     }
-    if (m_rad->seb_deep_prognostic_enable && m_q_deep[lev]) {
+    if (seb_q_deep_is_state() && m_q_deep[lev]) {
         VisMF::Write(*m_q_deep[lev],
                      MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_QDeep"));
     }
@@ -783,6 +784,12 @@ TwoStreamRadiation::read_checkpoint (int lev, const std::string& restart_chkfile
                 amrex::Print() << "NOTE: the checkpoint has no " << deep_names[n]
                                << "; the deep temperature is the checkpoint's and "
                                   "erf.radiation.seb_q_deep_default starts the deep moisture\n";
+            } else if (deep[n] && lev == 0 && n == 0 && amrex::FileExists(
+                           MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", deep_names[1]) + "_H")) {
+                // Written with seb_init_soil_moisture_from_file and without the reservoir
+                amrex::Print() << "NOTE: the checkpoint has no " << deep_names[n]
+                               << "; erf.radiation.seb_t_deep_default starts the deep "
+                                  "temperature and the deep moisture is the checkpoint's\n";
             } else if (deep[n] && lev == 0) {
                 amrex::Print() << "NOTE: the checkpoint has no " << deep_names[n]
                                << "; erf.radiation.seb_t_deep_default and seb_q_deep_default "
@@ -796,6 +803,29 @@ TwoStreamRadiation::read_checkpoint (int lev, const std::string& restart_chkfile
                           "erf.radiation.seb_init_t_deep_from_file is set, and the deep "
                           "temperature is erf.radiation.seb_t_deep_default in every column\n";
     }
+    // The deep moisture that erf.radiation.seb_init_soil_moisture_from_file set per column,
+    // without the deep reservoir (with it the loop above read the field). A checkpoint
+    // without it was written by a run whose deep moisture was
+    // erf.radiation.seb_q_deep_default in every column, so that value continues that run.
+    const std::string qdeep_name =
+        MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_QDeep");
+    if (seb_q_deep_is_state() && !m_rad->seb_deep_prognostic_enable) {
+        if (m_q_deep[lev] && amrex::FileExists(qdeep_name + "_H")) {
+            erf_checkpoint::read_checkpoint_multifab(*m_q_deep[lev], qdeep_name, 0, 0, 1,
+                                                     m_q_deep[lev]->nGrowVect(), true, period);
+        } else if (m_q_deep[lev] && lev == 0) {
+            amrex::Print() << "NOTE: the checkpoint has no TwoStream_QDeep: "
+                              "erf.radiation.seb_init_soil_moisture_from_file is not used on "
+                              "this restart and the deep moisture is "
+                              "erf.radiation.seb_q_deep_default = "
+                           << m_rad->seb_q_deep_default << " in every column\n";
+        }
+    } else if (!seb_q_deep_is_state() && lev == 0 && amrex::FileExists(qdeep_name + "_H")) {
+        amrex::Print() << "NOTE: the checkpoint holds TwoStream_QDeep, which is not read: "
+                          "neither erf.radiation.seb_deep_prognostic_enable nor "
+                          "erf.radiation.seb_init_soil_moisture_from_file is set, and the "
+                          "deep moisture is erf.radiation.seb_q_deep_default in every column\n";
+    }
     m_hydro.read_checkpoint(lev, restart_chkfile, period);
     m_snow.read_checkpoint(lev, restart_chkfile, period);
 }
@@ -808,9 +838,9 @@ TwoStreamRadiation::seb_prognostic_fields (int lev)
     out.push_back(m_t_sfc[lev].get());
     out.push_back(m_q_sfc[lev].get());
     // The deep temperature is carried when it evolves and when it was set per column from
-    // the initial file (seb_t_deep_is_state); the deep moisture only when it evolves.
+    // the initial file (seb_t_deep_is_state); so is the deep moisture (seb_q_deep_is_state).
     if (seb_t_deep_is_state()) { out.push_back(m_t_deep[lev].get()); }
-    if (m_rad->seb_deep_prognostic_enable) { out.push_back(m_q_deep[lev].get()); }
+    if (seb_q_deep_is_state()) { out.push_back(m_q_deep[lev].get()); }
     if (m_hydro.totals(lev)) { out.push_back(m_hydro.totals(lev)); }
     if (m_snow.defined(lev)) {
         out.push_back(m_snow.swe(lev));
@@ -850,7 +880,7 @@ TwoStreamRadiation::force_restore_soil (int lev) const
     v.rain_rate = m_precip.rate(lev);
     v.d_s  = rc.seb_moisture_layer_depth_m;
     v.deep = rc.seb_deep_prognostic_enable;
-    v.d_2  = v.deep ? rc.seb_deep_layer_depth_m : Real(0.0);
+    v.d_2  = v.deep ? rc.seb_deep_layer_depth_m : Real(0.0);  // 0 also when the depth only averages the file's SMOIS
     v.porosity = (rc.seb_soil_porosity > 0.0) ? rc.seb_soil_porosity
                : (rc.seb_soil_type != 0 ? noahmp_soil_params(rc.seb_soil_type)->smc_max : Real(-1.0));
     v.fc   = rc.seb_soil_moisture_fc;
@@ -1190,11 +1220,12 @@ TwoStreamRadiation::advance (int lev,
             // and total column water), so the reservoir values are the
             // scalar defaults. With erf.radiation.seb_deep_prognostic_enable they evolve
             // (ERF_ForceRestoreHydrology.H) and are left alone here. So is the deep
-            // temperature that erf.radiation.seb_init_t_deep_from_file set per column.
+            // temperature that erf.radiation.seb_init_t_deep_from_file set per column and
+            // the deep moisture that erf.radiation.seb_init_soil_moisture_from_file set.
             if (!seb_t_deep_is_state()) {
                 m_t_deep[lev]->setVal(rad_choice.seb_t_deep_default);
             }
-            if (!rad_choice.seb_deep_prognostic_enable) {
+            if (!seb_q_deep_is_state()) {
                 m_q_deep[lev]->setVal(rad_choice.seb_q_deep_default);
             }
         }
