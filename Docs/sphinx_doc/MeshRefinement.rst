@@ -73,11 +73,12 @@ grids change, and it is not made in a step in which the grids of either level ch
 loses its fine level gives its last impulse once, in the next step, and none after that; the
 budget does not close across that regrid. The advective and diffusive momentum
 fluxes, the momentum sources on these faces, the tangential momenta and :math:`\rho w` on z-faces are
-not refluxed. This is done only for fully compressible levels without terrain or EB, and takes the
-map factors to be one. Left at its default, the option is off where it is not done (an anelastic or
-pseudo-incompressible level, terrain or EB) and where the map factors can differ from one
-(``erf.test_mapfactor``, ``erf.test_mapfactor_amp``, or map factors read with the initial data);
-set to ``true`` with an anelastic or pseudo-incompressible level, terrain or EB, the run stops.
+not refluxed. This is done only for fully compressible levels on flat meshes, of constant or
+stretched dz, without EB, and takes the map factors to be one. Left at its default, the option is
+off where it is not done (an anelastic or pseudo-incompressible level, terrain or EB) and where the
+map factors can differ from one (``erf.test_mapfactor``, ``erf.test_mapfactor_amp``, or map factors
+read with the initial data); set to ``true`` with an anelastic or pseudo-incompressible level,
+terrain or EB, the run stops.
 
 When using the anelastic or pseudo-incompressible approximation, interpolating the source term for
 the normal momentum on the coarse-fine interface (described above) also ensures that the computation of
