@@ -53,10 +53,10 @@ is ``true``) goes back to interpolating the coarse momentum linearly in time on 
 not done with moving terrain.  This is done under one-way coupling as well as two-way, so that
 the fine level sees the same fluxes through its coarse-fine faces whichever coupling is used.
 
-The momenta themselves are not refluxed by default, so with two-way coupling the composite momentum
-is not conserved across coarse-fine faces normal to it: the fine interior gives up its momentum flux
-at the first fine cell, while the coarse level updates the coarse-fine face with its own flux at the
-covered coarse cell (issue #5017). With ``erf.momentum_reflux = true`` (the default is ``false``) the
+Without a reflux of the momenta, the composite momentum under two-way coupling is not conserved
+across coarse-fine faces normal to it: the fine interior gives up its momentum flux at the first fine
+cell, while the coarse level updates the coarse-fine face with its own flux at the covered coarse cell
+(issue #5017). With ``erf.momentum_reflux = true`` (the default) the
 pressure part of that flux, which is most of it in still air, is refluxed on the coarse-fine faces
 normal to the x- and y-momenta. Each level adds up the pressure its momenta saw over the coarse step
 of level 0, and at the end of that step each such coarse face is given the difference between the
@@ -74,7 +74,10 @@ loses its fine level gives its last impulse once, in the next step, and none aft
 budget does not close across that regrid. The advective and diffusive momentum
 fluxes, the momentum sources on these faces, the tangential momenta and :math:`\rho w` on z-faces are
 not refluxed. This is done only for fully compressible levels without terrain or EB, and takes the
-map factors to be one.
+map factors to be one. Left at its default, the option is off where it is not done (an anelastic or
+pseudo-incompressible level, terrain or EB) and where the map factors can differ from one
+(``erf.test_mapfactor``, ``erf.test_mapfactor_amp``, or map factors read with the initial data);
+set to ``true`` with an anelastic or pseudo-incompressible level, terrain or EB, the run stops.
 
 When using the anelastic or pseudo-incompressible approximation, interpolating the source term for
 the normal momentum on the coarse-fine interface (described above) also ensures that the computation of
