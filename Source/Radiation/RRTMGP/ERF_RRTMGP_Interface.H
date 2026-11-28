@@ -87,13 +87,23 @@ extern LWImpl lw_interp;
 extern LWImpl lw_cloud;
 
 /**
+ * The remaining loops of the LW path (erf.rad_lw_misc): the set-up in rrtmgp_lw, the
+ * column amounts, tropopause limits and reorderings of gas optics, the limits on
+ * the effective radii, the subcolumn sampling of the clouds, the increments of
+ * optical properties and the LW heating rate. With the AMReX LW solver, the
+ * reduction of the spectral fluxes is AMReX too. The port is in
+ * ERF_RRTMGP_AMReXLWLoops.H
+ */
+extern LWImpl lw_misc;
+
+/**
  * When true, every ported kernel is fenced on both sides and timed, and
  * report_lw_solver_stats prints the totals. LW gas optics then also runs through
  * ERF's copy of RRTMGP's gas_optics, where the gas-optics kernels can be swapped.
  * It is set when any of erf.rad_lw_solver, erf.rad_lw_gas_major,
- * erf.rad_lw_gas_minor, erf.rad_lw_planck, erf.rad_lw_interp and erf.rad_lw_cloud
- * is given in the inputs, so runs that do not ask for the comparison are unchanged.
- * LW cloud optics then also goes through the choice of erf.rad_lw_cloud.
+ * erf.rad_lw_gas_minor, erf.rad_lw_planck, erf.rad_lw_interp, erf.rad_lw_cloud and
+ * erf.rad_lw_misc is given in the inputs, so runs that do not ask for the comparison
+ * are unchanged. LW cloud optics then also goes through the choice of erf.rad_lw_cloud.
  */
 extern bool lw_port_report;
 
@@ -222,6 +232,15 @@ rrtmgp_lw (const int ncol, const int nlay,
            fluxes_broadband_t& clnsky_fluxes,
            const bool extra_clnclrsky_diag,
            const bool extra_clnsky_diag);
+
+
+/**
+ * The LW heating rate from the LW fluxes, with compute_heating_rate of
+ * ERF_RRTMGP_Utils.H or its port, chosen by erf.rad_lw_misc
+ */
+void
+compute_lw_heating_rate (real2d_k const& flux_up, real2d_k const& flux_dn,
+                         real2d_k const& rho, real2d_k const& dz, real2d_k& heating_rate);
 
 
 int3d_k

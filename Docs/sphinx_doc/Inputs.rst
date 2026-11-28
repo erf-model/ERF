@@ -5578,6 +5578,13 @@ List of Parameters
 | **erf.rad_lw_cloud**                  | LW cloud optics from the lookup tables, with the same    | kokkos, amrex,     | kokkos                             |
 |                                       | three choices.                                           | both               |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_lw_misc**                   | The remaining loops of the LW path (set-up, column       | kokkos, amrex,     | kokkos                             |
+|                                       | amounts, reorderings, cloud subcolumn sampling,          | both               |                                    |
+|                                       | increments of optical properties and the LW heating      |                    |                                    |
+|                                       | rate), with the same three choices. With                 |                    |                                    |
+|                                       | ``erf.rad_lw_solver = amrex`` the reduction of the       |                    |                                    |
+|                                       | spectral fluxes is AMReX too.                            |                    |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_write_fluxes**              | Write radiation fluxes to plotfiles                      | Boolean            | false                              |
 |                                       | named ``plt_rad_lev<L>_<step>``, one single-level        |                    |                                    |
 |                                       | plotfile per level; a fine-level file covers only that   |                    |                                    |

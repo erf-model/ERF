@@ -133,8 +133,9 @@ Radiation::Radiation (const int& lev,
     m_ncol_chunk = m_ncol_chunk_requested;
 
     // Ported longwave kernels: the LW solver; the interpolation, the major- and
-    // minor-species kernels and the Planck source function of LW gas optics; and LW
-    // cloud optics. Each is the RRTMGP library's Kokkos version, its AMReX port, or
+    // minor-species kernels and the Planck source function of LW gas optics; LW cloud
+    // optics; and the remaining loops of the LW path, including the LW heating rate.
+    // Each is the RRTMGP library's (or ERF's) Kokkos version, its AMReX port, or
     // both (both keeps the Kokkos answer and reports the difference). Giving any of
     // these options also turns on per-update timing of the ported kernels.
     auto query_lw_impl = [&] (const char* name, rrtmgp::LWImpl& impl) {
@@ -158,6 +159,7 @@ Radiation::Radiation (const int& lev,
     query_lw_impl("rad_lw_planck"   , rrtmgp::lw_planck);
     query_lw_impl("rad_lw_interp"   , rrtmgp::lw_interp);
     query_lw_impl("rad_lw_cloud"    , rrtmgp::lw_cloud);
+    query_lw_impl("rad_lw_misc"     , rrtmgp::lw_misc);
 
     // Flag to write fluxes to plt file
     pp.queryAdd("rad_write_fluxes", m_rad_write_fluxes);
@@ -1620,7 +1622,7 @@ Radiation::run_impl ()
 
         // Compute heating rates for this chunk
         rrtmgp::compute_heating_rate(sw_flux_up_c, sw_flux_dn_c, r_lay_c, z_del_c, sw_heating_c);
-        rrtmgp::compute_heating_rate(lw_flux_up_c, lw_flux_dn_c, r_lay_c, z_del_c, lw_heating_c);
+        rrtmgp::compute_lw_heating_rate(lw_flux_up_c, lw_flux_dn_c, r_lay_c, z_del_c, lw_heating_c);
 
         // Compute diffuse band fluxes and broadband surface fluxes for this chunk
         Kokkos::parallel_for(Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {ncol_c, nlay+1, nswbands}),
@@ -1653,7 +1655,7 @@ Radiation::finalize_impl (const Vector<MultiFab*>& lsm_output_ptrs)
     // Fill output data for datalog before deallocating
     if (datalog_int > 0) {
         rrtmgp::compute_heating_rate(sw_clrsky_flux_up, sw_clrsky_flux_dn, r_lay, z_del, sw_clrsky_heating);
-        rrtmgp::compute_heating_rate(lw_clrsky_flux_up, lw_clrsky_flux_dn, r_lay, z_del, lw_clrsky_heating);
+        rrtmgp::compute_lw_heating_rate(lw_clrsky_flux_up, lw_clrsky_flux_dn, r_lay, z_del, lw_clrsky_heating);
         Kokkos::fence();
         populateDatalogMF();
     }
