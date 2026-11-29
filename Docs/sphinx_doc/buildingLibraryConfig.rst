@@ -37,7 +37,8 @@ ERF integrates external libraries for core functionality and advanced physics:
      - Always built
      - ``erf.pbl_type = NATIVE_SHOC``
    * - **RRTMGP**
-     - Radiation model
+     - Radiation model; its AMReX backend is in every build with NetCDF,
+       and this option adds its Kokkos backend (the RRTMGP library)
      - Optional
      - ``-DERF_ENABLE_RRTMGP=ON`` / ``USE_RRTMGP=TRUE``
    * - **ZFP**
@@ -299,8 +300,17 @@ RRTMGP (Radiation)
 ~~~~~~~~~~~~~~~~~~
 
 RRTMGP (Rapid Radiative Transfer Model for GCMs) provides radiation calculations.
+It has two implementations, chosen at run time by ``erf.rrtmgp_backend``, which give
+the same answers bit for bit:
 
-**Prerequisites:**
+* ``amrex``: ERF's AMReX port, which needs neither Kokkos nor the RRTMGP library.
+  It is in every build with NetCDF (``-DERF_ENABLE_NETCDF=ON`` / ``USE_NETCDF=TRUE``),
+  which it uses to read the lookup tables, so ``erf.radiation_model = RRTMGP`` needs
+  no other option.
+* ``kokkos``: the RRTMGP library's Kokkos classes, built with the options below.
+  ``both`` runs the two and reports how far apart they are.
+
+**Prerequisites for the Kokkos backend:**
 
 Requires NetCDF and MPI:
 
@@ -318,7 +328,7 @@ Or with GNU Make:
    make USE_RRTMGP=TRUE USE_NETCDF=TRUE USE_MPI=TRUE
 
 .. note::
-   RRTMGP automatically enables Kokkos and requires both NetCDF and MPI. GNU Make builds the ``Submodules/kokkos`` submodule under ``Submodules/kokkos/build/<config>``, or uses the install that ``ERF_KOKKOS_HOME`` points at (see ``Exec/Make.ERF``).
+   ``USE_RRTMGP`` / ``ERF_ENABLE_RRTMGP`` automatically enables Kokkos and requires both NetCDF and MPI; Kokkos is initialized at run time only when ``erf.rrtmgp_backend`` is ``kokkos`` or ``both``. GNU Make builds the ``Submodules/kokkos`` submodule under ``Submodules/kokkos/build/<config>``, or uses the install that ``ERF_KOKKOS_HOME`` points at (see ``Exec/Make.ERF``).
 
 .. dropdown:: Advanced: ZFP Compression
    :icon: tools

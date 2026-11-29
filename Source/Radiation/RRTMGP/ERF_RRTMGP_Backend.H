@@ -5,7 +5,7 @@
  * The implementations of RRTMGP radiation that the Radiation class runs, chosen by
  * erf.rrtmgp_backend:
  *  - amrex: the AMReX port in the ERF_RRTMGP_AMReX* files, which uses neither
- *    Kokkos nor the RRTMGP library;
+ *    Kokkos nor the RRTMGP library, so it is in every build with netCDF;
  *  - kokkos: the RRTMGP library's Kokkos classes, through ERF_RRTMGP_Interface.*,
  *    built only with USE_RRTMGP=TRUE (ERF_USE_RRTMGP). Kokkos is initialized only
  *    when this backend, or both, is chosen;
