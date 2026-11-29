@@ -349,6 +349,13 @@ target_sources(${erf_exe_name}
     # must leave water and refused columns alone, and the deep water, now per column, must
     # no longer be reset each step, must reach new levels and must be in the checkpoint.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSoilInit.cpp
+    # Motivation: with erf.radiation.seb_albedo_from_file and seb_emissivity_from_file the
+    # ground's albedo and emissivity are per column from the initial file: the copy must
+    # take the shared ghost columns and refuse other grids, and the sweep and the balance
+    # must use a column's own value exactly as they use the one domain value, with
+    # absorbed shortwave in the ratio of (1 - albedo) and absorbed longwave in the ratio
+    # of the emissivity between two columns under the same sky.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSurfaceMaps.cpp
     # Motivation: with erf.ibseb.sun_mode = two_stream the building faces must
     # see the two-stream columns' sun: the same zenith, a morning sun in the
     # east, and the start date read the same way.

@@ -221,6 +221,16 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``1``
      - ``FillMinus999WhenUnavailable``
      - Mean water content of the soil column of the two-stream force-restore balance (evolves with erf.radiation.seb_deep_prognostic_enable; per column with erf.radiation.seb_init_soil_moisture_from_file)
+   * - ``seb_albedo``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Shortwave albedo of the ground as the two-stream surface energy balance holds it: erf.radiation.surface_albedo_sw, or the wrfinput map with erf.radiation.seb_albedo_from_file; after the first sweep with the snow of erf.radiation.seb_snow_enable
+   * - ``seb_emissivity``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Longwave emissivity of the ground as the two-stream surface energy balance holds it: erf.radiation.surface_emissivity_lw, or the wrfinput map with erf.radiation.seb_emissivity_from_file
    * - ``seb_rain_rate``
      - ``Radiation``
      - ``kg/m^2/s``

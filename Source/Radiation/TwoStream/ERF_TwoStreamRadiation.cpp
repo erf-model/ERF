@@ -889,6 +889,21 @@ TwoStreamRadiation::force_restore_soil (int lev) const
 }
 
 void
+TwoStreamRadiation::apply_surface_maps (int lev, const SEBSurfaceMaps& surface_maps)
+{
+    if (!active() || !m_rad->seb_enable) { return; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(lev >= 0 && lev < static_cast<int>(m_alb_sw.size()) &&
+                                     m_alb_sw[lev] && m_emiss_lw[lev],
+        "TwoStreamRadiation::apply_surface_maps called on a level define_level has not built");
+    if (surface_maps.albedo) {
+        seb_apply_surface_map(*m_alb_sw[lev], *surface_maps.albedo, "albedo");
+    }
+    if (surface_maps.emissivity) {
+        seb_apply_surface_map(*m_emiss_lw[lev], *surface_maps.emissivity, "emissivity");
+    }
+}
+
+void
 TwoStreamRadiation::advance (int lev,
                              int nstep,
                              amrex::Real time,
@@ -909,7 +924,8 @@ TwoStreamRadiation::advance (int lev,
                              const MultiFab* lon_m,
                              double epoch_time,
                              bool have_datetime,
-                             const iMultiFab* land_mask)
+                             const iMultiFab* land_mask,
+                             const SEBSurfaceMaps& surface_maps)
 {
     BL_PROFILE("TwoStreamRadiation::advance()");
 
@@ -1152,6 +1168,12 @@ TwoStreamRadiation::advance (int lev,
 
         if (seb_active) {
             fill_or_copy_seb_field(m_alb_sw[lev].get(), lsm, lev, lsm_broadband_albedo_name, rad_choice.surface_albedo_sw);
+            // With erf.radiation.seb_albedo_from_file the file's snow-free albedo of each
+            // column replaces the one domain value just written; the snow below blends
+            // onto it. ERF refuses the input with a land-surface model.
+            if (surface_maps.albedo) {
+                seb_apply_surface_map(*m_alb_sw[lev], *surface_maps.albedo, "albedo");
+            }
             // With the snow layer, the albedo of each column is the blend of the snow-free
             // value just written and the snow albedo (Douville et al. 1995, Eq. 8).
             if (rad_choice.seb_snow_enable && m_snow.defined(lev)) {
@@ -1169,6 +1191,10 @@ TwoStreamRadiation::advance (int lev,
                                     balance_mask);
             }
             fill_or_copy_seb_field(m_emiss_lw[lev].get(), lsm, lev, "sfc_emis", rad_choice.surface_emissivity_lw);
+            // With erf.radiation.seb_emissivity_from_file, the file's emissivity of each column.
+            if (surface_maps.emissivity) {
+                seb_apply_surface_map(*m_emiss_lw[lev], *surface_maps.emissivity, "emissivity");
+            }
 
             // In prognostic mode, do not seed this state from an LSM field.
             // The column sweep applies external-provider precedence directly,

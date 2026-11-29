@@ -66,6 +66,7 @@ WRFSurfaceFields::catalog ()
         {Field::ZNT,    "ZNT",    Kind::Surface,     "m",      lo0,  Real(100.0)},
         {Field::ALBEDO, "ALBEDO", Kind::Surface,     "1",      lo0,  hi1},
         {Field::ALBBCK, "ALBBCK", Kind::Surface,     "1",      lo0,  hi1},
+        {Field::EMISS,  "EMISS",  Kind::Surface,     "1",      lo0,  hi1},
         {Field::SEAICE, "SEAICE", Kind::Surface,     "1",      lo0,  hi1},
         {Field::SNOW,   "SNOW",   Kind::Surface,     "kg/m2",  lo0,  Real(1.0e6)},
         {Field::SNOWH,  "SNOWH",  Kind::Surface,     "m",      lo0,  Real(1.0e4)},

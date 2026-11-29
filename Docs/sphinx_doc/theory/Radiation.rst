@@ -1373,6 +1373,94 @@ above the melting point.
 
 Reference: Douville, H., J.-F. Royer and J.-F. Mahfouf, 1995, Climate Dynamics, 12, 21-35.
 
+.. _sec:TwoStreamSurfaceMaps:
+
+Albedo and Emissivity per Column from a File
+----------------------------------------------
+
+Without a land-surface model the ground of every column has one shortwave albedo
+:math:`\alpha_g` (``surface_albedo_sw``) and one longwave emissivity
+:math:`\epsilon_{\text{lw}}` (``surface_emissivity_lw``). Two inputs replace them, each on
+its own, with a field of the ``wrfinput`` file
+(:ref:`subsec:wrfinput-surface-fields`):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 20 40
+
+   * - Input (``erf.radiation.``)
+     - Field of the file
+     - Replaces
+   * - ``seb_albedo_from_file``
+     - ``ALBBCK``, else ``ALBEDO``
+     - ``surface_albedo_sw``
+   * - ``seb_emissivity_from_file``
+     - ``EMISS``
+     - ``surface_emissivity_lw``
+
+**What changes.** Nothing in the equations: the column sweep and the balance read
+:math:`\alpha_g(x, y)` and :math:`\epsilon_{\text{lw}}(x, y)` where they read the two
+numbers. At the ground of a column
+
+.. math::
+
+   S_{\text{net}} = S^\downarrow_{\text{dir}}\,(1 - \alpha_{\text{dir}})
+                  + S^\downarrow_{\text{dif}}\,(1 - \alpha_{\text{dif}}), \qquad
+   L_{\text{net}} = \epsilon_{\text{lw}}\,\bigl(L^\downarrow - \sigma T_s^4\bigr),
+
+with :math:`S^\downarrow_{\text{dir}}` and :math:`S^\downarrow_{\text{dif}}` the direct and
+diffuse shortwave that reach the ground [W m\ :sup:`-2`], :math:`L^\downarrow` the downward
+longwave there [W m\ :sup:`-2`], :math:`\sigma` the Stefan-Boltzmann constant and
+:math:`T_s` the skin temperature [K]. The file holds one broadband albedo, so
+:math:`\alpha_{\text{dir}} = \alpha_{\text{dif}} = \alpha_g(x, y)` and
+``surface_albedo_sw_diffuse`` cannot be given with ``seb_albedo_from_file``.
+:math:`S_{\text{net}}` and :math:`L_{\text{net}}` are the outputs ``seb_sw_net`` and
+``seb_lw_net``; the fields themselves are ``seb_albedo`` and ``seb_emissivity``.
+
+**Which albedo.** ``ALBBCK`` is the snow-free (background) albedo and ``ALBEDO`` the albedo
+of the file's time, which includes the snow on the ground then. ``ALBBCK`` is taken when the
+file holds it, and ``ALBEDO`` otherwise; the log names the one taken. With the snow layer
+(:ref:`sec:TwoStreamForceRestoreSnow`) the field is the :math:`\alpha_g` the snow albedo is
+blended onto, per column, and the file must hold ``ALBBCK``: with ``ALBEDO`` the snow of
+the file's time would be counted twice.
+
+**Where.** Every column, land and water. The sweep runs over water too, and the file's
+fields hold a water albedo and emissivity there. Building footprints (IBSEB) keep the
+file's value as they kept the input's.
+
+**Levels and time.** The fields are data of the initial time and do not evolve. A finer
+level with a ``wrfinput`` file of its own takes that file's fields. A level without one,
+also one made or moved by a regrid, takes the value of the coarser column it lies in. The
+fields are not averaged down from a finer level. The checkpoint holds them, and a restart
+takes them from there, so the input must stay set on the restart.
+
+**Limits.**
+
+- A ``wrfinput`` file written by ``real.exe`` holds ``ALBBCK`` and no ``EMISS``; ``EMISS``
+  is in ``wrfout`` files.
+- A field with a value outside [0, 1], or one that does not cover every column, is not held
+  (:ref:`subsec:wrfinput-surface-fields`), and the run then stops at start-up with a message that names
+  the input. When ``ALBBCK`` is not held and ``ALBEDO`` is, ``ALBEDO`` is taken, also when
+  ``ALBBCK`` is in the file with a value outside [0, 1]. The choice is made level by level,
+  so a nest whose file has no ``ALBBCK`` can hold ``ALBEDO`` over a parent that holds
+  ``ALBBCK``; the log line of each level names the field.
+- ERF takes the values of the file as they are. Adjustments another model makes to these
+  fields when it starts are not made here.
+- A level whose boxes do not span the column takes its radiation from its parent and does
+  not sweep. Its ``seb_albedo`` and ``seb_emissivity`` hold the file's values, and the
+  fluxes it receives were computed with the parent's (a NOTE says so).
+- With ``sw_enabled = false`` the albedo has no effect, and with ``lw_enabled = false`` the
+  emissivity has none.
+- The analytic building modes of IBSEB keep their own ground albedo and emissivity inputs.
+- A run that sets neither input still reads ``EMISS`` when the file has it and writes it to
+  the checkpoint, as it does the other surface fields.
+- Both inputs need ``seb_prognostic_enable`` and no land-surface, urban or surface model: the
+  reader holds the fields only then.
+- With ``seb_use_radiation_fluxes = false`` the balance takes its net fluxes from the
+  ``seb_*_flux_default`` inputs, so the fields then act on the sweep (the heating rates and
+  the upward fluxes) and not on the balance.
+- The albedo does not depend on the solar zenith angle, on soil moisture or on the season.
+
 External Surface-Temperature Provider Ownership
 -------------------------------------------------
 
@@ -1560,6 +1648,8 @@ keys are written in full.
      - ``erf.rad_t_sfc`` and the ``seb_*_default`` values, or ``TSK`` / ``SKINTEMP``
        (``seb_init_skin_from_file``), ``TMN`` (``seb_init_t_deep_from_file``, WRFInput only)
        and ``SMOIS`` (``seb_init_soil_moisture_from_file``, WRFInput only).
+       Albedo and emissivity per column from ``ALBBCK`` and ``EMISS``
+       (:ref:`sec:TwoStreamSurfaceMaps`, WRFInput only).
        All need ``seb_prognostic_enable``; a restart uses the checkpoint
        (:ref:`sec:TwoStreamForceRestoreSpinUp`).
      - Uniform ``slm.*`` values, WRFInput or metgrid.

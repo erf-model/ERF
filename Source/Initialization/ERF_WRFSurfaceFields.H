@@ -54,6 +54,7 @@ public:
         ZNT,       ///< roughness length [m]; in wrfout files, not in a real.exe wrfinput
         ALBEDO,    ///< surface albedo [1]; in wrfout files, not in a real.exe wrfinput
         ALBBCK,    ///< background (snow-free) albedo [1]; what a real.exe wrfinput holds
+        EMISS,     ///< surface longwave emissivity [1]; in wrfout files, not in a real.exe wrfinput
         SEAICE,    ///< sea ice flag [1]
         SNOW,      ///< snow water equivalent [kg/m2]
         SNOWH,     ///< snow depth [m]
