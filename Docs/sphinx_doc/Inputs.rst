@@ -5291,7 +5291,8 @@ List of Parameters
 | **erf.momentum_reflux**| with ``TwoWay``, reflux the pressure impulse on the      | true / false       | true             |
 |                        | coarse/fine faces normal to the x- and y-momenta (see    |                    |                  |
 |                        | :ref:`MeshRefinement`). Only for fully compressible      |                    |                  |
-|                        | levels without terrain or EB: left at its default it is  |                    |                  |
+|                        | levels on flat meshes (constant or stretched dz)         |                    |                  |
+|                        | without EB: left at its default it is                    |                    |                  |
 |                        | off there and where the map factors can differ from one; |                    |                  |
 |                        | set to ``true`` there, the run stops. Not used with      |                    |                  |
 |                        | ``OneWay`` or with one level                             |                    |                  |
