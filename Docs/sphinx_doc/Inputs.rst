@@ -5554,52 +5554,20 @@ List of Parameters
 |                                       | memory by processing radiation in batches of this size.  |                    | memory; higher values reduce       |
 |                                       |                                                          |                    | kernel launch overhead.            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
-| **erf.rad_lw_solver**                 | LW RTE solver: ``kokkos`` (RRTMGP's own), ``amrex``      | kokkos, amrex,     | kokkos                             |
-|                                       | (pilot AMReX port), or ``both``, which keeps the Kokkos  | both               | Giving it at all prints the LW     |
-|                                       | answer and prints the largest relative difference.       |                    | solve times after each radiation   |
-|                                       |                                                          |                    | update (rank 0).                   |
+| **erf.rrtmgp_backend**                | The implementation of RRTMGP: ``amrex``, ERF's AMReX     | amrex, kokkos,     | kokkos when built with             |
+|                                       | port, which needs neither Kokkos nor the RRTMGP library  | both               | ``USE_RRTMGP = TRUE``, otherwise   |
+|                                       | and so works without them; ``kokkos``, the               |                    | amrex                              |
+|                                       | RRTMGP library's Kokkos classes, which needs             |                    |                                    |
+|                                       | ``USE_RRTMGP = TRUE``; or ``both``, which runs the two,  |                    |                                    |
+|                                       | keeps the Kokkos answer, checks that their lookup        |                    |                                    |
+|                                       | tables are the same and prints, after each radiation     |                    |                                    |
+|                                       | update, the largest relative difference of the SW and    |                    |                                    |
+|                                       | LW outputs. The two give the same answers bit for bit.   |                    |                                    |
+|                                       | Kokkos is initialized only for ``kokkos`` and ``both``.  |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
-| **erf.rad_lw_gas_major**              | Major-species absorption kernel of LW gas optics, with   | kokkos, amrex,     | kokkos                             |
-|                                       | the same three choices as ``erf.rad_lw_solver``.         | both               | Giving any of these options runs   |
-|                                       |                                                          |                    | LW gas optics through ERF's copy   |
-|                                       |                                                          |                    | of RRTMGP's ``gas_optics`` and     |
-|                                       |                                                          |                    | prints the times of the ported     |
-|                                       |                                                          |                    | kernels.                           |
-+---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
-| **erf.rad_lw_gas_minor**              | Minor-species absorption kernels of LW gas optics (lower | kokkos, amrex,     | kokkos                             |
-|                                       | and upper atmosphere), with the same three choices.      | both               |                                    |
-+---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
-| **erf.rad_lw_planck**                 | Planck source function of LW gas optics, with the same   | kokkos, amrex,     | kokkos                             |
-|                                       | three choices.                                           | both               |                                    |
-+---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
-| **erf.rad_lw_interp**                 | Interpolation coefficients of LW gas optics, with the    | kokkos, amrex,     | kokkos                             |
-|                                       | same three choices.                                      | both               |                                    |
-+---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
-| **erf.rad_lw_cloud**                  | LW cloud optics from the lookup tables, with the same    | kokkos, amrex,     | kokkos                             |
-|                                       | three choices.                                           | both               |                                    |
-+---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
-| **erf.rad_lw_misc**                   | The remaining loops of the LW path (set-up, column       | kokkos, amrex,     | kokkos                             |
-|                                       | amounts, reorderings, cloud subcolumn sampling,          | both               |                                    |
-|                                       | increments of optical properties and the LW heating      |                    |                                    |
-|                                       | rate), with the same three choices. With                 |                    |                                    |
-|                                       | ``erf.rad_lw_solver = amrex`` the reduction of the       |                    |                                    |
-|                                       | spectral fluxes is AMReX too.                            |                    |                                    |
-+---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
-| **erf.rad_lw_driver**                 | The whole LW: RRTMGP's classes (kokkos), with the        | kokkos, amrex,     | kokkos                             |
-|                                       | options above, or AMReX-owned tables and temporaries     | both               |                                    |
-|                                       | (amrex), where the options above do not apply, the LW    |                    |                                    |
-|                                       | heating rate is AMReX too and the LW tables are read     |                    |                                    |
-|                                       | from the netCDF files without Kokkos; both runs the two, |                    |                                    |
-|                                       | checks that the two sets of tables are the same and      |                    |                                    |
-|                                       | reports the largest relative difference in the fluxes.   |                    |                                    |
-+---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
-| **erf.rad_sw_driver**                 | The whole SW: RRTMGP's classes (kokkos), or AMReX-       | kokkos, amrex,     | kokkos                             |
-|                                       | owned tables and temporaries (amrex), where the SW       | both               |                                    |
-|                                       | tables are read from the netCDF files without Kokkos and |                    |                                    |
-|                                       | the surface albedos by band, surface fluxes and SW       |                    |                                    |
-|                                       | heating rate are AMReX too; both runs the two, checks    |                    |                                    |
-|                                       | that the two sets of tables are the same and reports     |                    |                                    |
-|                                       | the largest relative difference in the fluxes.           |                    |                                    |
+| **erf.rrtmgp_timing**                 | Print the time each radiation update spends in the SW    | Boolean            | false; ``both`` always prints them |
+|                                       | and LW, and in the clear-sky heating rates of the        |                    |                                    |
+|                                       | datalog (rank 0)                                         |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_write_fluxes**              | Write radiation fluxes to plotfiles                      | Boolean            | false                              |
 |                                       | named ``plt_rad_lev<L>_<step>``, one single-level        |                    |                                    |

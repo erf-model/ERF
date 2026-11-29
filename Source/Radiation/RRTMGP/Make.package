@@ -1,18 +1,23 @@
 ifeq ($(USE_RRTMGP), TRUE)
-    CEXE_headers += ERF_RRTMGP_Interface.H
-    CEXE_headers += ERF_RRTMGP_Utils.H
+    CEXE_headers += ERF_Radiation.H
+    CEXE_headers += ERF_RRTMGP_Backend.H
     CEXE_headers += ERF_RRTMGP_AMReXArray.H
     CEXE_headers += ERF_RRTMGP_AMReXLWSolver.H
     CEXE_headers += ERF_RRTMGP_AMReXGasOptics.H
     CEXE_headers += ERF_RRTMGP_AMReXCloudOptics.H
     CEXE_headers += ERF_RRTMGP_AMReXLWLoops.H
     CEXE_headers += ERF_RRTMGP_AMReXLWDriver.H
-    CEXE_headers += ERF_RRTMGP_AMReXLWLoad.H
     CEXE_headers += ERF_RRTMGP_AMReXSWKernels.H
     CEXE_headers += ERF_RRTMGP_AMReXSWDriver.H
-    CEXE_headers += ERF_Radiation.H
+    CEXE_headers += ERF_RRTMGP_AMReXLoad.H
 
-    CEXE_sources += ERF_RRTMGP_Interface.cpp
     CEXE_sources += ERF_Radiation.cpp
-    CEXE_sources += ERF_RRTMGP_AMReXLWLoad.cpp
+    CEXE_sources += ERF_RRTMGP_Backend.cpp
+    CEXE_sources += ERF_RRTMGP_AMReXBackend.cpp
+    CEXE_sources += ERF_RRTMGP_AMReXLoad.cpp
+
+    CEXE_headers += ERF_RRTMGP_Interface.H
+    CEXE_headers += ERF_RRTMGP_Utils.H
+    CEXE_sources += ERF_RRTMGP_Interface.cpp
+    CEXE_sources += ERF_RRTMGP_KokkosBackend.cpp
 endif

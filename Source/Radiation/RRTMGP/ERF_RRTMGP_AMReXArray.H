@@ -49,6 +49,15 @@ struct Array
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     T* data () const noexcept { return p; }
 
+    /** The number of entries */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    long size () const noexcept
+    {
+        long s = 1;
+        for (int d = 0; d < N; ++d) { s *= n[d]; }
+        return s;
+    }
+
     template <typename... Ints, std::enable_if_t<sizeof...(Ints) == N, int> = 0>
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     T& operator() (Ints... idx) const noexcept

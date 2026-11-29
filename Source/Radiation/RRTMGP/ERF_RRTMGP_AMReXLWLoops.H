@@ -242,22 +242,6 @@ increment_1scalar_by_1scalar (int ncol, int nlay, int ngpt, Array<RealT,3> const
     });
 }
 
-/** tau1 += tau2, tau1 by g-point and tau2 by band */
-template <typename RealT>
-void
-inc_1scalar_by_1scalar_bybnd (int ncol, int nlay, int ngpt, Array<RealT,3> const& tau1,
-                              Array<RealT const,3> const& tau2, int nbnd, Array<int const,2> const& gpt_lims)
-{
-    flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
-    {
-        for (int ibnd=0; ibnd<nbnd; ibnd++) {
-            if (igpt >= gpt_lims(0,ibnd) && igpt <= gpt_lims(1,ibnd) ) {
-                tau1(icol,ilay,igpt) += tau2(icol,ilay,ibnd);
-            }
-        }
-    });
-}
-
 /** Spectral reduction over all g-points */
 template <typename RealT>
 void
@@ -274,38 +258,6 @@ sum_broadband (int ncol, int nlev, int ngpt, Array<RealT const,3> const& spectra
     });
 }
 
-/** Net flux: spectral reduction over all g-points */
-template <typename RealT>
-void
-net_broadband (int ncol, int nlev, int ngpt, Array<RealT const,3> const& spectral_flux_dn,
-               Array<RealT const,3> const& spectral_flux_up, Array<RealT,2> const& broadband_flux_net)
-{
-    flat_for(ncol, nlev, [=] AMREX_GPU_DEVICE (int icol, int ilev) noexcept
-    {
-        RealT diff = spectral_flux_dn(icol, ilev, 0) - spectral_flux_up(icol, ilev, 0);
-        broadband_flux_net(icol, ilev) = diff;
-    });
-    flat_for(ncol, nlev, [=] AMREX_GPU_DEVICE (int icol, int ilev) noexcept
-    {
-        for (int igpt=1; igpt<ngpt; igpt++) {
-            RealT diff = spectral_flux_dn(icol, ilev, igpt) - spectral_flux_up(icol, ilev, igpt);
-            broadband_flux_net(icol,ilev) += diff;
-        }
-    });
-}
-
-/** Net flux when the broadband fluxes up and down are already available */
-template <typename RealT>
-void
-net_broadband (int ncol, int nlev, Array<RealT const,2> const& flux_dn, Array<RealT const,2> const& flux_up,
-               Array<RealT,2> const& broadband_flux_net)
-{
-    flat_for(ncol, nlev, [=] AMREX_GPU_DEVICE (int icol, int ilev) noexcept
-    {
-        broadband_flux_net(icol,ilev) = flux_dn(icol,ilev) - flux_up(icol,ilev);
-    });
-}
-
 /** Spectral reduction over the g-points of each band */
 template <typename RealT>
 void
@@ -319,18 +271,6 @@ sum_byband (int ncol, int nlev, int nbnd, Array<int const,2> const& bnd_lims,
             bb_flux_s += spectral_flux(icol,ilev,igpt);
         }
         byband_flux(icol,ilev,ibnd) = bb_flux_s;
-    });
-}
-
-/** Net flux by band */
-template <typename RealT>
-void
-net_byband (int ncol, int nlev, int nbnd, Array<RealT const,3> const& bnd_flux_dn,
-            Array<RealT const,3> const& bnd_flux_up, Array<RealT,3> const& bnd_flux_net)
-{
-    flat_for(ncol, nlev, nbnd, [=] AMREX_GPU_DEVICE (int icol, int ilev, int ibnd) noexcept
-    {
-        bnd_flux_net(icol,ilev,ibnd) = bnd_flux_dn(icol,ilev,ibnd) - bnd_flux_up(icol,ilev,ibnd);
     });
 }
 

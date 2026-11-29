@@ -1,4 +1,4 @@
-#include "ERF_RRTMGP_AMReXLWLoad.H"
+#include "ERF_RRTMGP_AMReXLoad.H"
 #include "ERF_NCInterface.H"
 
 #include <AMReX_BLassert.H>

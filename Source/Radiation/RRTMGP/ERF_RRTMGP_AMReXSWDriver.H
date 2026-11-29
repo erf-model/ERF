@@ -2,10 +2,10 @@
 #define ERF_RRTMGP_AMREX_SW_DRIVER_H
 
 /**
- * The RRTMGP shortwave on AMReX-owned data (erf.rad_sw_driver = amrex): the SW of
+ * The RRTMGP shortwave on AMReX-owned data (erf.rrtmgp_backend = amrex): the SW of
  * ERF's rrtmgp_main (cloud optics and their subcolumn sampling) and rrtmgp_sw (gas
  * optics on the daytime columns, the clear-sky, all-sky and optional clean fluxes),
- * on the tables of load_tables (ERF_RRTMGP_AMReXLWLoad.H) and with every temporary
+ * on the tables of load_tables (ERF_RRTMGP_AMReXLoad.H) and with every temporary
  * from the AMReX arena. It calls the kernels of the ERF_RRTMGP_AMReX*.H headers in
  * the order the Kokkos version calls theirs, so the answers are the same bit for
  * bit. Like those headers, it does not include Kokkos.

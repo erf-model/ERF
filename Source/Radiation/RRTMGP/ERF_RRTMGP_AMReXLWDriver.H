@@ -2,7 +2,7 @@
 #define ERF_RRTMGP_AMREX_LW_DRIVER_H
 
 /**
- * The RRTMGP longwave on AMReX-owned data (erf.rad_lw_driver = amrex): the
+ * The RRTMGP longwave on AMReX-owned data (erf.rrtmgp_backend = amrex): the
  * k-distribution and cloud-optics tables in AMReX device memory, and the whole LW
  * path of ERF's rrtmgp_main and rrtmgp_lw with every temporary from the AMReX
  * arena. It calls the kernels ported in the other ERF_RRTMGP_AMReX*.H headers in
@@ -11,7 +11,7 @@
  *
  * The inputs and outputs are non-owning arrays, so the caller can hand over any
  * contiguous row-major memory. The tables are read from RRTMGP's netCDF files by
- * load_lw_tables (ERF_RRTMGP_AMReXLWLoad.H), which does not use Kokkos either.
+ * load_tables (ERF_RRTMGP_AMReXLoad.H), which does not use Kokkos either.
  */
 
 #include "ERF_RRTMGP_AMReXArray.H"
@@ -227,8 +227,8 @@ max_rel_diff (Array<RealT const, N> const& a, Array<RealT const, N> const& b, in
 }
 
 /**
- * LW gas optics with internal sources, as ERF's gas_optics_lw in
- * ERF_RRTMGP_Interface.cpp (GasOpticsRRTMGPK::gas_optics). The temperatures are
+ * LW gas optics with internal sources, as RRTMGP's GasOpticsRRTMGPK::gas_optics.
+ * The temperatures are
  * those already limited to the table. The outputs are tau and the sources, all
  * (ncol,nlay,ngpt), and the surface source (ncol,ngpt).
  */
@@ -346,8 +346,8 @@ gas_optics_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
 }
 
 /**
- * RRTMGP's rte_lw with one quadrature angle, as rte_lw_amrex in
- * ERF_RRTMGP_Interface.cpp: the solve and the reduction of the spectral fluxes to
+ * RRTMGP's rte_lw with one quadrature angle: the solve and the reduction of the
+ * spectral fluxes to
  * broadband fluxes and, when bnd_flux_up.p is not null, fluxes by band
  */
 template <typename RealT>

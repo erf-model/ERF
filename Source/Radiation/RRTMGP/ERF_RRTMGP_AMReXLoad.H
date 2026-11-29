@@ -1,5 +1,5 @@
-#ifndef ERF_RRTMGP_AMREX_LW_LOAD_H
-#define ERF_RRTMGP_AMREX_LW_LOAD_H
+#ifndef ERF_RRTMGP_AMREX_LOAD_H
+#define ERF_RRTMGP_AMREX_LOAD_H
 
 /**
  * Kokkos-free loading of the tables of the AMReX LW and SW drivers from RRTMGP's
