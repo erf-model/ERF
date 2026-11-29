@@ -51,7 +51,10 @@
  * with the Exner function pi of the cell, where the substep uses its average over the face, and the
  * factor 1/(1+q_t) is that of the cell where the substep uses its face average.  Both differences
  * are of second order in the perturbation.  Map factors are taken to be one.  This is done for
- * fully compressible levels without terrain or EB.
+ * fully compressible levels on flat meshes, of constant or stretched dz, without EB.  On a
+ * stretched mesh the fine levels split each coarse cell into equal layers (init_zlevels
+ * interpolates the z-levels linearly), so the plain average of the fine pressures across a coarse
+ * face is its area average.
  */
 #include "ERF.H"
 #include "ERF_Constants.H"
@@ -76,11 +79,12 @@ namespace {
  * Whether the pressure impulse on the coarse/fine faces normal to the momentum is refluxed
  * (erf.momentum_reflux, true by default).
  *
- * It is done for two-way coupling with fully compressible levels, without terrain or EB, and it
- * takes the map factors to be one.  Left at its default it is off where it is not done: with
- * one-way coupling, an anelastic or pseudo-incompressible level, terrain or EB, or map factors that
- * can differ from one (erf.test_mapfactor, erf.test_mapfactor_amp, or map factors read with the
- * initial data).  Set to true where it is not done, the run stops, except for the map factors.
+ * It is done for two-way coupling with fully compressible levels on flat meshes (ConstantDz or
+ * StretchedDz) without EB, and it takes the map factors to be one.  Left at its default it is off
+ * where it is not done: with one-way coupling, an anelastic or pseudo-incompressible level,
+ * terrain (VariableDz) or EB, or map factors that can differ from one (erf.test_mapfactor,
+ * erf.test_mapfactor_amp, or map factors read with the initial data).  Set to true where it is not
+ * done, the run stops, except for the map factors.
  */
 bool
 ERF::momentum_reflux_enabled () const
@@ -97,10 +101,10 @@ ERF::momentum_reflux_enabled () const
                 all_compressible = false;
             }
         }
-        const bool no_terrain = !(SolverChoice::mesh_type == MeshType::VariableDz ||
-                                  SolverChoice::terrain_type == TerrainType::EB ||
-                                  SolverChoice::terrain_type == TerrainType::StaticFittedMesh ||
-                                  SolverChoice::terrain_type == TerrainType::MovingFittedMesh);
+        // A StretchedDz mesh is flat, though it is made as a StaticFittedMesh
+        const bool flat_mesh = !(SolverChoice::mesh_type == MeshType::VariableDz ||
+                                 SolverChoice::terrain_type == TerrainType::EB ||
+                                 SolverChoice::terrain_type == TerrainType::MovingFittedMesh);
         const InitType it = solverChoice.init_type;
         const bool unit_mapfac = !solverChoice.test_mapfactor &&
                                  solverChoice.test_mapfactor_amp == zero &&
@@ -111,13 +115,14 @@ ERF::momentum_reflux_enabled () const
             if (!all_compressible) {
                 Abort("erf.momentum_reflux is only implemented for fully compressible levels");
             }
-            if (!no_terrain) {
-                Abort("erf.momentum_reflux is only implemented without terrain or EB");
+            if (!flat_mesh) {
+                Abort("erf.momentum_reflux is only implemented on flat meshes (ConstantDz or "
+                      "StretchedDz) without EB");
             }
             return true;
         }
         return solverChoice.coupling_type == CouplingType::TwoWay && max_level > 0 &&
-               all_compressible && no_terrain && unit_mapfac;
+               all_compressible && flat_mesh && unit_mapfac;
     }();
     return enabled;
 }
@@ -289,7 +294,10 @@ ERF::momentum_reflux (int crse_lev)
         const Real dxf   = geom[f].CellSize(dir);
         const Real dxc_i = one / dxc;
         const Real h_i   = one / (myhalf * (dxc + dxf));
-        const Real dV    = geom[c].CellSize(t1) * geom[c].CellSize(t2) / h_i;
+        // The volume of a face's composite control volume is dA dz(k), with the local dz on a
+        // stretched mesh
+        const Real dA    = geom[c].CellSize(t1) / h_i;
+        const Real* dz_c = stretched_dz_d[c].data();
         const bool per   = geom[c].isPeriodic(dir);
         const int  dlo   = domain.smallEnd(dir);
         const int  dhi   = domain.bigEnd(dir) + 1;
@@ -325,7 +333,7 @@ ERF::momentum_reflux (int crse_lev)
                 Real dmom = dmom_comp - dmom_crse;
                 d_arr(iv) = dmom;
                 Real du = dmom / (myhalf * (r_arr(im,Rho_comp) + r_arr(iv,Rho_comp)));
-                return {std::abs(du), (iv[dir] < bhi) ? dmom * dV : zero};
+                return {std::abs(du), (iv[dir] < bhi) ? dmom * dA * dz_c[k] : zero};
             });
         }
         ReduceTuple hv = reduce_data.value(reduce_op);
