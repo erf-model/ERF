@@ -179,8 +179,9 @@ Radiation::Radiation (const int& lev,
     // Each is the RRTMGP library's (or ERF's) Kokkos version, its AMReX port, or
     // both (both keeps the Kokkos answer and reports the difference). The last one,
     // the LW driver, chooses between the whole LW on RRTMGP's classes and the whole
-    // LW on AMReX-owned tables and temporaries. Giving any of these options also
-    // turns on per-update timing of the ported kernels.
+    // LW on AMReX-owned tables and temporaries, and the SW driver does the same for the
+    // whole SW. Giving any of these options also turns on per-update timing of the
+    // ported kernels.
     auto query_lw_impl = [&] (const char* name, rrtmgp::LWImpl& impl) {
         std::string s;
         if (pp.query(name, s)) {
@@ -204,6 +205,7 @@ Radiation::Radiation (const int& lev,
     query_lw_impl("rad_lw_cloud"    , rrtmgp::lw_cloud);
     query_lw_impl("rad_lw_misc"     , rrtmgp::lw_misc);
     query_lw_impl("rad_lw_driver"   , rrtmgp::lw_driver);
+    query_lw_impl("rad_sw_driver"   , rrtmgp::sw_driver);
 
     // Flag to write fluxes to plt file
     pp.queryAdd("rad_write_fluxes", m_rad_write_fluxes);
@@ -1651,15 +1653,29 @@ Radiation::run_impl ()
                             m_extra_clnclrsky_diag, m_extra_clnsky_diag);
 
         // Compute heating rates for this chunk
-        rrtmgp::compute_heating_rate(sw_flux_up_c, sw_flux_dn_c, r_lay_c, z_del_c, sw_heating_c);
+        rrtmgp::compute_sw_heating_rate(sw_flux_up_c, sw_flux_dn_c, r_lay_c, z_del_c, sw_heating_c);
         rrtmgp::compute_lw_heating_rate(lw_flux_up_c, lw_flux_dn_c, r_lay_c, z_del_c, lw_heating_c);
 
         // Compute diffuse band fluxes and broadband surface fluxes for this chunk
-        Kokkos::parallel_for(Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {ncol_c, nlay+1, nswbands}),
-                             KOKKOS_LAMBDA (int icol, int ilay, int ibnd)
-        {
-            sw_bnd_flux_dif_c(icol,ilay,ibnd) = sw_bnd_flux_dn_c(icol,ilay,ibnd) - sw_bnd_flux_dir_c(icol,ilay,ibnd);
-        });
+        if (rrtmgp::sw_driver == rrtmgp::LWImpl::AMReX) {
+            Table3D<Real const,Order::C> dn_tab (sw_bnd_flux_dn_c.data() , {0,0,0}, {ncol_c, nlay+1, nswbands});
+            Table3D<Real const,Order::C> dir_tab(sw_bnd_flux_dir_c.data(), {0,0,0}, {ncol_c, nlay+1, nswbands});
+            Table3D<Real,Order::C>       dif_tab(sw_bnd_flux_dif_c.data(), {0,0,0}, {ncol_c, nlay+1, nswbands});
+            const int nlev = nlay+1;
+            ParallelFor(ncol_c*nlev*nswbands, [=] AMREX_GPU_DEVICE (int idx) noexcept
+            {
+                const int icol = idx / (nlev*nswbands);
+                const int ilay = (idx / nswbands) % nlev;
+                const int ibnd = idx % nswbands;
+                dif_tab(icol,ilay,ibnd) = dn_tab(icol,ilay,ibnd) - dir_tab(icol,ilay,ibnd);
+            });
+        } else {
+            Kokkos::parallel_for(Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {ncol_c, nlay+1, nswbands}),
+                                 KOKKOS_LAMBDA (int icol, int ilay, int ibnd)
+            {
+                sw_bnd_flux_dif_c(icol,ilay,ibnd) = sw_bnd_flux_dn_c(icol,ilay,ibnd) - sw_bnd_flux_dir_c(icol,ilay,ibnd);
+            });
+        }
         rrtmgp::compute_broadband_surface_fluxes(ncol_c, kbot, nswbands,
                                                  sw_bnd_flux_dir_c , sw_bnd_flux_dif_c ,
                                                  sfc_flux_dir_vis_c, sfc_flux_dir_nir_c,
@@ -1681,7 +1697,7 @@ Radiation::finalize_impl (const Vector<MultiFab*>& lsm_output_ptrs)
 
     // Fill output data for datalog before deallocating
     if (datalog_int > 0) {
-        rrtmgp::compute_heating_rate(sw_clrsky_flux_up, sw_clrsky_flux_dn, r_lay, z_del, sw_clrsky_heating);
+        rrtmgp::compute_sw_heating_rate(sw_clrsky_flux_up, sw_clrsky_flux_dn, r_lay, z_del, sw_clrsky_heating);
         rrtmgp::compute_lw_heating_rate(lw_clrsky_flux_up, lw_clrsky_flux_dn, r_lay, z_del, lw_clrsky_heating);
         Kokkos::fence();
         populateDatalogMF();

@@ -266,7 +266,7 @@ reduce_minor (MinorTables const& m, std::vector<std::string> const& available_ga
 
 // The minor-gas tables of the driver, with the gas indices of create_idx_minor(_scaling)
 void
-set_minor (typename LWTables<RealT>::Minor& dst, MinorTables const& r,
+set_minor (typename RadTables<RealT>::Minor& dst, MinorTables const& r,
            std::vector<std::string> const& gas_names,
            std::vector<std::string> const& gas_minor, std::vector<std::string> const& identifier_minor)
 {
@@ -359,17 +359,21 @@ create_gpoint_flavor (HostArray<int, 3> const& key_species, HostArray<int, 1> co
     return gpoint_flavor;
 }
 
-// The k-distribution, as load_and_init with GasOpticsRRTMGPK::load and init_abs_coeffs
+/*
+ * The k-distribution, as load_and_init with GasOpticsRRTMGPK::load and
+ * init_abs_coeffs: a LW one with internal sources (Planck tables) if lw is true, and
+ * otherwise a SW one with external sources (solar source and Rayleigh tables)
+ */
 void
-load_gas_optics (LWTables<RealT>& t, std::string const& file,
-                 std::vector<std::string> const& available_gases)
+load_gas_optics (RadTables<RealT>& t, std::string const& file,
+                 std::vector<std::string> const& available_gases, bool lw)
 {
     auto f = ncutils::NCFile::open(file);
 
-    if (!f.has_var("totplnk")) {
-        amrex::Abort("rrtmgp: " + file + " is not a longwave k-distribution");
+    if (lw != f.has_var("totplnk")) {
+        amrex::Abort("rrtmgp: " + file + " is not a " + (lw ? "longwave" : "shortwave") + " k-distribution");
     }
-    if (f.has_var("rayl_lower")) {
+    if (lw && f.has_var("rayl_lower")) {
         amrex::Abort("rrtmgp: the AMReX LW driver does not support Rayleigh scattering tables in " + file);
     }
 
@@ -384,8 +388,6 @@ load_gas_optics (LWTables<RealT>& t, std::string const& file,
     const RealT press_ref_trop  = read_scalar(f, "press_ref_trop", file);
     const auto vmr_ref          = read_array<RealT, 3>(f, "vmr_ref", file);
     const auto kmajor           = read_array<RealT, 4>(f, "kmajor", file);
-    const auto totplnk          = read_array<RealT, 2>(f, "totplnk", file);
-    const auto planck_frac      = read_array<RealT, 4>(f, "plank_fraction", file);
     MinorTables minor_file[2] = {read_minor(f, "lower", file), read_minor(f, "upper", file)};
 
     // The bands, as OpticalPropsK::init
@@ -454,12 +456,48 @@ load_gas_optics (LWTables<RealT>& t, std::string const& file,
     t.press_ref_log_delta = (std::log(press_ref_min) - std::log(press_ref_max)) / (npress-1);
     t.temp_ref_delta      = (t.temp_ref_max - t.temp_ref_min) / (ntemp-1);
     t.press_ref_trop_log  = std::log(press_ref_trop);
-    t.totplnk_delta       = (t.temp_ref_max - t.temp_ref_min) / (totplnk.n[0]-1);
 
     t.neta        = kmajor.n[1];
     t.npres       = kmajor.n[2] - 1;
     t.ntemp       = kmajor.n[3];
-    t.nPlanckTemp = totplnk.n[0];
+
+    if (lw) {
+        // Planck function tables
+        const auto totplnk     = read_array<RealT, 2>(f, "totplnk", file);
+        const auto planck_frac = read_array<RealT, 4>(f, "plank_fraction", file);
+        t.totplnk_delta = (t.temp_ref_max - t.temp_ref_min) / (totplnk.n[0]-1);
+        t.nPlanckTemp   = totplnk.n[0];
+        to_device(t.planck_frac, planck_frac);
+        to_device(t.totplnk    , totplnk);
+    } else {
+        // Solar source; newer files have its quiet-sun baseline, which is what RRTMGP reads
+        const std::string src_name = f.has_var("solar_source") ? "solar_source" : "solar_source_quiet";
+        to_device(t.solar_src, read_array<RealT, 1>(f, src_name, file));
+        if (t.solar_src.extent(0) != t.ngpt) {
+            amrex::Abort("rrtmgp: " + src_name + " in " + file + " has the wrong size");
+        }
+        t.totplnk_delta = 0.;
+        t.nPlanckTemp   = 0;
+
+        // Rayleigh scattering, lower and upper atmosphere combined as in init_abs_coeffs
+        if (f.has_var("rayl_lower") != f.has_var("rayl_upper")) {
+            amrex::Abort("rrtmgp: rayl_lower and rayl_upper must both be in " + file + " or neither");
+        }
+        if (f.has_var("rayl_lower")) {
+            const auto rayl_lower = read_array<RealT, 3>(f, "rayl_lower", file);
+            const auto rayl_upper = read_array<RealT, 3>(f, "rayl_upper", file);
+            auto krayl = make_host<RealT, 4>({rayl_lower.n[0], rayl_lower.n[1], rayl_lower.n[2], 2});
+            for (int k = 0; k < rayl_lower.n[2]; ++k) {
+                for (int j = 0; j < rayl_lower.n[1]; ++j) {
+                    for (int i = 0; i < rayl_lower.n[0]; ++i) {
+                        krayl(i,j,k,0) = rayl_lower(i,j,k);
+                        krayl(i,j,k,1) = rayl_upper(i,j,k);
+                    }
+                }
+            }
+            to_device(t.krayl, krayl);
+        }
+    }
 
     to_device(t.band_lims_gpoint, band2gpt);
     to_device(t.gpoint_bands    , gpt2band);
@@ -468,8 +506,7 @@ load_gas_optics (LWTables<RealT>& t, std::string const& file,
     to_device(t.temp_ref        , temp_ref);
     to_device(t.vmr_ref         , vmr_ref_red);
     to_device(t.kmajor          , kmajor);
-    to_device(t.planck_frac     , planck_frac);
-    to_device(t.totplnk         , totplnk);
+    to_device(t.band_lims_wvn   , band_lims_wvn);
 
     // log(press_ref) on the device, as RRTMGP computes it there
     to_device(t.press_ref_log, press_ref);
@@ -483,7 +520,7 @@ load_gas_optics (LWTables<RealT>& t, std::string const& file,
 
 // The cloud optics lookup tables, as load_cld_lutcoeff with CloudOpticsK::load
 void
-load_cloud_optics (LWTables<RealT>& t, std::string const& file)
+load_cloud_optics (RadTables<RealT>& t, std::string const& file)
 {
     auto f = ncutils::NCFile::open(file);
 
@@ -549,18 +586,18 @@ diff_value (std::vector<std::string>& diffs, std::string const& name, T const& a
 
 } // namespace
 
-std::unique_ptr<LWTables<RealT>>
-load_lw_tables (std::string const& kdist_file, std::string const& cloud_file,
-                std::vector<std::string> const& available_gases)
+std::unique_ptr<RadTables<RealT>>
+load_tables (std::string const& kdist_file, std::string const& cloud_file,
+             std::vector<std::string> const& available_gases, bool lw)
 {
-    auto t = std::make_unique<LWTables<RealT>>();
-    load_gas_optics(*t, kdist_file, available_gases);
+    auto t = std::make_unique<RadTables<RealT>>();
+    load_gas_optics(*t, kdist_file, available_gases, lw);
     load_cloud_optics(*t, cloud_file);
     return t;
 }
 
 std::vector<std::string>
-diff_lw_tables (LWTables<RealT> const& a, LWTables<RealT> const& b)
+diff_tables (RadTables<RealT> const& a, RadTables<RealT> const& b)
 {
     std::vector<std::string> d;
 #define ERF_DIFF_VALUE(x) diff_value(d, #x, a.x, b.x)
@@ -591,6 +628,9 @@ diff_lw_tables (LWTables<RealT> const& a, LWTables<RealT> const& b)
     ERF_DIFF_TABLE(kmajor);
     ERF_DIFF_TABLE(planck_frac);
     ERF_DIFF_TABLE(totplnk);
+    ERF_DIFF_TABLE(krayl);
+    ERF_DIFF_TABLE(solar_src);
+    ERF_DIFF_TABLE(band_lims_wvn);
     for (int i = 0; i < 2; ++i) {
         ERF_DIFF_TABLE(minor[i].kminor);
         ERF_DIFF_TABLE(minor[i].minor_limits_gpt);

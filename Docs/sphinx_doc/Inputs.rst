@@ -5593,6 +5593,14 @@ List of Parameters
 |                                       | checks that the two sets of tables are the same and      |                    |                                    |
 |                                       | reports the largest relative difference in the fluxes.   |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_sw_driver**                 | The whole SW: RRTMGP's classes (kokkos), or AMReX-       | kokkos, amrex,     | kokkos                             |
+|                                       | owned tables and temporaries (amrex), where the SW       | both               |                                    |
+|                                       | tables are read from the netCDF files without Kokkos and |                    |                                    |
+|                                       | the surface albedos by band, surface fluxes and SW       |                    |                                    |
+|                                       | heating rate are AMReX too; both runs the two, checks    |                    |                                    |
+|                                       | that the two sets of tables are the same and reports     |                    |                                    |
+|                                       | the largest relative difference in the fluxes.           |                    |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_write_fluxes**              | Write radiation fluxes to plotfiles                      | Boolean            | false                              |
 |                                       | named ``plt_rad_lev<L>_<step>``, one single-level        |                    |                                    |
 |                                       | plotfile per level; a fine-level file covers only that   |                    |                                    |

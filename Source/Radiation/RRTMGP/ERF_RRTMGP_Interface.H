@@ -109,12 +109,23 @@ extern LWImpl lw_misc;
 extern LWImpl lw_driver;
 
 /**
+ * The whole SW of rrtmgp_main (erf.rad_sw_driver). Kokkos runs RRTMGP's classes.
+ * AMReX runs the driver in ERF_RRTMGP_AMReXSWDriver.H, on tables read from the
+ * netCDF files by ERF_RRTMGP_AMReXLWLoad.H, without RRTMGP's SW objects, and with
+ * temporaries from the AMReX arena; the surface albedos by band, the broadband
+ * surface fluxes, the diffuse fluxes by band and the SW heating rate are AMReX too.
+ * Both loads the two sets of tables and checks that they are the same, then runs
+ * the Kokkos path and the AMReX driver into separate fluxes, and compares them.
+ */
+extern LWImpl sw_driver;
+
+/**
  * When true, every ported kernel is fenced on both sides and timed, and
  * report_lw_solver_stats prints the totals. LW gas optics then also runs through
  * ERF's copy of RRTMGP's gas_optics, where the gas-optics kernels can be swapped.
  * It is set when any of erf.rad_lw_solver, erf.rad_lw_gas_major,
  * erf.rad_lw_gas_minor, erf.rad_lw_planck, erf.rad_lw_interp, erf.rad_lw_cloud,
- * erf.rad_lw_misc and erf.rad_lw_driver is given in the inputs, so runs that do not
+ * erf.rad_lw_misc, erf.rad_lw_driver and erf.rad_sw_driver is given in the inputs, so runs that do not
  * ask for the comparison are unchanged. LW cloud optics then also goes through the choice of erf.rad_lw_cloud.
  */
 extern bool lw_port_report;
@@ -245,6 +256,14 @@ rrtmgp_lw (const int ncol, const int nlay,
            const bool extra_clnclrsky_diag,
            const bool extra_clnsky_diag);
 
+
+/**
+ * The SW heating rate from the SW fluxes, with compute_heating_rate of
+ * ERF_RRTMGP_Utils.H, or its port with the AMReX SW driver
+ */
+void
+compute_sw_heating_rate (real2d_k const& flux_up, real2d_k const& flux_dn,
+                         real2d_k const& rho, real2d_k const& dz, real2d_k& heating_rate);
 
 /**
  * The LW heating rate from the LW fluxes, with compute_heating_rate of

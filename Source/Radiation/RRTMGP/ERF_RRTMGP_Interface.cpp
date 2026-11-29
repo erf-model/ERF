@@ -5,6 +5,7 @@
 #include "ERF_RRTMGP_AMReXCloudOptics.H"
 #include "ERF_RRTMGP_AMReXLWLoops.H"
 #include "ERF_RRTMGP_AMReXLWDriver.H"
+#include "ERF_RRTMGP_AMReXSWDriver.H"
 #include "ERF_RRTMGP_AMReXLWLoad.H"
 
 #include <AMReX_BLProfiler.H>
@@ -46,6 +47,7 @@ LWImpl lw_interp    = LWImpl::Kokkos;
 LWImpl lw_cloud     = LWImpl::Kokkos;
 LWImpl lw_misc      = LWImpl::Kokkos;
 LWImpl lw_driver    = LWImpl::Kokkos;
+LWImpl sw_driver    = LWImpl::Kokkos;
 bool lw_port_report = false;
 
 // Track the maximum ncol, nlay, and nvar for pool reinitialization with vertical refinement
@@ -143,20 +145,35 @@ max_rel_diff (ViewA const& a, ViewB const& b, int ncol)
 
 KernelStats misc_stats;
 
-// The tables of the AMReX LW driver (erf.rad_lw_driver), read from the netCDF files
-// by init_lw_tables, and the timing of the two drivers
-std::unique_ptr<ap::LWTables<RealT>> lw_tables;
+// The tables of the AMReX LW and SW drivers (erf.rad_lw_driver, erf.rad_sw_driver),
+// read from the netCDF files by init_tables, and the timing of the two versions of each
+std::unique_ptr<ap::RadTables<RealT>> lw_tables;
+std::unique_ptr<ap::RadTables<RealT>> sw_tables;
 KernelStats driver_stats;
+KernelStats sw_driver_stats;
 
-// Read lw_tables; defined below
-void init_lw_tables (gas_concs_t const& gas_concs, std::string const& kdist_file,
-                     std::string const& cloud_file);
+// Read lw_tables (lw true) or sw_tables; defined below
+void init_tables (gas_concs_t const& gas_concs, std::string const& kdist_file,
+                  std::string const& cloud_file, bool lw);
 
-// The number of LW g-points, from whichever of the two drivers' tables are loaded
+// The number of LW and SW g-points, from whichever of the two drivers' tables are loaded
 int
 lw_ngpt ()
 {
     return k_dist_lw_k ? k_dist_lw_k->get_ngpt() : lw_tables->ngpt;
+}
+
+int
+sw_ngpt ()
+{
+    return k_dist_sw_k ? k_dist_sw_k->get_ngpt() : sw_tables->ngpt;
+}
+
+// Whether any Kokkos radiation runs, which needs RRTMGP's memory pool
+bool
+need_pool ()
+{
+    return lw_driver != LWImpl::AMReX || sw_driver != LWImpl::AMReX;
 }
 
 // A copy of v in new device memory, or an unallocated view if v is unallocated
@@ -497,37 +514,45 @@ rrtmgp_initialize (gas_concs_t& gas_concs_k,
     // Initialize Kokkos
     if (!Kokkos::is_initialized()) {  Kokkos::initialize(); }
 
-    // The AMReX LW driver reads its own tables, so RRTMGP's LW objects are only
-    // made when the Kokkos LW runs
+    // The AMReX drivers read their own tables, so RRTMGP's LW and SW objects are only
+    // made when the Kokkos LW and SW run
     const bool kokkos_lw = (lw_driver != LWImpl::AMReX);
+    const bool kokkos_sw = (sw_driver != LWImpl::AMReX);
 
     // Create objects for static ptrs
-    k_dist_sw_k = std::make_unique<gas_optics_t>();
-    cloud_optics_sw_k = std::make_unique<cloud_optics_t>();
+    if (kokkos_sw) {
+        k_dist_sw_k = std::make_unique<gas_optics_t>();
+        cloud_optics_sw_k = std::make_unique<cloud_optics_t>();
+    }
     if (kokkos_lw) {
         k_dist_lw_k = std::make_unique<gas_optics_t>();
         cloud_optics_lw_k = std::make_unique<cloud_optics_t>();
     }
 
     // Load and initialize absorption coefficient data
-    load_and_init(*k_dist_sw_k, coefficients_file_sw, gas_concs_k);
+    if (kokkos_sw) { load_and_init(*k_dist_sw_k, coefficients_file_sw, gas_concs_k); }
     if (kokkos_lw) { load_and_init(*k_dist_lw_k, coefficients_file_lw, gas_concs_k); }
 
     // Load and initialize cloud optical property look-up table information
-    load_cld_lutcoeff(*cloud_optics_sw_k, cloud_optics_file_sw);
+    if (kokkos_sw) { load_cld_lutcoeff(*cloud_optics_sw_k, cloud_optics_file_sw); }
     if (kokkos_lw) { load_cld_lutcoeff(*cloud_optics_lw_k, cloud_optics_file_lw); }
 
-    // The same for the AMReX LW driver
+    // The same for the AMReX drivers
+    if (sw_driver != LWImpl::Kokkos) {
+        lw_detail::init_tables(gas_concs_k, coefficients_file_sw, cloud_optics_file_sw, false);
+    }
     if (lw_driver != LWImpl::Kokkos) {
-        lw_detail::init_lw_tables(gas_concs_k, coefficients_file_lw, cloud_optics_file_lw);
+        lw_detail::init_tables(gas_concs_k, coefficients_file_lw, cloud_optics_file_lw, true);
     }
 
-    // Initialize kokkos rrtmgp pool allocator
-    const size_t ngpt = std::max(k_dist_sw_k->get_ngpt(), lw_detail::lw_ngpt());
+    // Initialize kokkos rrtmgp pool allocator, which only the Kokkos versions use
     const size_t ncol = gas_concs_k.ncol;
     const size_t nlay = gas_concs_k.nlay;
-    auto my_size_ref  = static_cast<unsigned long>(nvar * ncol * nlay * ngpt);
-    pool_t::init(my_size_ref);
+    if (lw_detail::need_pool()) {
+        const size_t ngpt = std::max(lw_detail::sw_ngpt(), lw_detail::lw_ngpt());
+        auto my_size_ref  = static_cast<unsigned long>(nvar * ncol * nlay * ngpt);
+        pool_t::init(my_size_ref);
+    }
     pool_max_ncol = ncol;
     pool_max_nlay = nlay;
     pool_nvar = nvar;
@@ -541,16 +566,17 @@ void
 rrtmgp_finalize ()
 {
     initialized = false;
-    k_dist_sw_k->finalize();
+    if (k_dist_sw_k) { k_dist_sw_k->finalize(); }
     if (k_dist_lw_k) { k_dist_lw_k->finalize(); }
-    cloud_optics_sw_k->finalize();
+    if (cloud_optics_sw_k) { cloud_optics_sw_k->finalize(); }
     if (cloud_optics_lw_k) { cloud_optics_lw_k->finalize(); }
     k_dist_sw_k = nullptr;
     k_dist_lw_k = nullptr;
     cloud_optics_sw_k = nullptr;
     cloud_optics_lw_k = nullptr;
     lw_detail::lw_tables = nullptr;
-    pool_t::finalize();
+    lw_detail::sw_tables = nullptr;
+    if (lw_detail::need_pool()) { pool_t::finalize(); }
 }
 
 
@@ -564,6 +590,18 @@ compute_band_by_band_surface_albedos (const int ncol,
                                       real2d_k& sfc_alb_dir,
                                       real2d_k& sfc_alb_dif)
 {
+    // With the AMReX SW driver, this is AMReX too
+    if (sw_driver == LWImpl::AMReX) {
+        using lw_detail::wrap;
+        Kokkos::fence();
+        amrex_port::band_by_band_surface_albedos<RealT>(ncol, nswbands, lw_detail::sw_tables->band_lims_wvn.array(),
+                                                        wrap<RealT const,1>(sfc_alb_dir_vis), wrap<RealT const,1>(sfc_alb_dir_nir),
+                                                        wrap<RealT const,1>(sfc_alb_dif_vis), wrap<RealT const,1>(sfc_alb_dif_nir),
+                                                        wrap<RealT,2>(sfc_alb_dir), wrap<RealT,2>(sfc_alb_dif));
+        amrex::Gpu::streamSynchronize();
+        return;
+    }
+
     auto wavenumber_limits = k_dist_sw_k->get_band_lims_wavenumber();
 
     // Loop over bands, and determine for each band whether it is broadly in the
@@ -609,6 +647,18 @@ compute_broadband_surface_fluxes (const int ncol,
                                   real1d_k& sfc_flux_dif_vis,
                                   real1d_k& sfc_flux_dif_nir)
 {
+    // With the AMReX SW driver, this is AMReX too
+    if (sw_driver == LWImpl::AMReX) {
+        using lw_detail::wrap;
+        Kokkos::fence();
+        amrex_port::broadband_surface_fluxes<RealT>(ncol, kbot, nswbands, lw_detail::sw_tables->band_lims_wvn.array(),
+                                                    wrap<RealT const,3>(sw_bnd_flux_dir), wrap<RealT const,3>(sw_bnd_flux_dif),
+                                                    wrap<RealT,1>(sfc_flux_dir_vis), wrap<RealT,1>(sfc_flux_dir_nir),
+                                                    wrap<RealT,1>(sfc_flux_dif_vis), wrap<RealT,1>(sfc_flux_dif_nir));
+        amrex::Gpu::streamSynchronize();
+        return;
+    }
+
     // Band 10 straddles the near-IR and visible, so divide contributions from band 10 between both broadband sums
     // TODO: Hard-coding these band indices is really bad practice. If the bands ever were to change (like when
     // the RRTMG bands were re-ordered for RRTMGP), we would be using the wrong bands for the IR and UV/VIS. This
@@ -672,7 +722,7 @@ copy_table (ap::DeviceArray<T,N>& dst, View const& v)
 
 // The constants of get_col_dry, which RRTMGP lets the host model set
 void
-set_lw_constants (ap::LWTables<RealT>& t)
+set_constants (ap::RadTables<RealT>& t)
 {
     using const_t = rrtmgp_constants<RealT>;
     t.grav   = const_t::grav;
@@ -681,16 +731,14 @@ set_lw_constants (ap::LWTables<RealT>& t)
     t.avogad = const_t::avogad;
 }
 
-// A copy of the tables of RRTMGP's loaded LW k-distribution and cloud optics, to
-// check those that init_lw_tables reads
-std::unique_ptr<ap::LWTables<RealT>>
-make_lw_tables (gas_optics_t const& k, cloud_optics_t& co)
+// A copy of the tables of RRTMGP's loaded k-distribution and cloud optics, to check
+// those that init_tables reads
+std::unique_ptr<ap::RadTables<RealT>>
+make_tables (gas_optics_t const& k, cloud_optics_t& co)
 {
-    auto t = std::make_unique<ap::LWTables<RealT>>();
+    auto t = std::make_unique<ap::RadTables<RealT>>();
 
     // Gas optics
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(k.source_is_internal() && !k.krayl.is_allocated(),
-                                     "rrtmgp: the AMReX LW driver needs a LW k-distribution");
     t->nband       = k.get_nband();
     t->ngpt        = k.get_ngpt();
     t->ngas        = k.get_ngas();
@@ -718,8 +766,11 @@ make_lw_tables (gas_optics_t const& k, cloud_optics_t& co)
     copy_table(t->temp_ref        , k.temp_ref);
     copy_table(t->vmr_ref         , k.vmr_ref);
     copy_table(t->kmajor          , k.kmajor);
-    copy_table(t->planck_frac     , k.planck_frac);
-    copy_table(t->totplnk         , k.totplnk);
+    if (k.planck_frac.is_allocated()) { copy_table(t->planck_frac, k.planck_frac); }
+    if (k.totplnk    .is_allocated()) { copy_table(t->totplnk    , k.totplnk    ); }
+    if (k.krayl      .is_allocated()) { copy_table(t->krayl      , k.krayl      ); }
+    if (k.solar_src  .is_allocated()) { copy_table(t->solar_src  , k.solar_src  ); }
+    copy_table(t->band_lims_wvn, k.get_band_lims_wavenumber());
     auto copy_minor = [] (auto& m, auto const& kminor, auto const& minor_limits_gpt,
                           auto const& minor_scales_with_density, auto const& scale_by_complement,
                           auto const& idx_minor, auto const& idx_minor_scaling, auto const& kminor_start) {
@@ -736,13 +787,13 @@ make_lw_tables (gas_optics_t const& k, cloud_optics_t& co)
     copy_minor(t->minor[1], k.kminor_upper, k.minor_limits_gpt_upper, k.minor_scales_with_density_upper,
                k.scale_by_complement_upper, k.idx_minor_upper, k.idx_minor_scaling_upper, k.kminor_start_upper);
 
-    set_lw_constants(*t);
+    set_constants(*t);
 
     // Cloud optics, with the ice roughness that get_cloud_optics_lw sets
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(co.lut_extliq.is_allocated(),
-                                     "rrtmgp: the AMReX LW driver needs the lookup-table cloud optics");
+                                     "rrtmgp: the AMReX drivers need the lookup-table cloud optics");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(co.get_nband() == t->nband,
-                                     "rrtmgp: LW cloud optics and k-distribution have different bands");
+                                     "rrtmgp: cloud optics and k-distribution have different bands");
     co.set_ice_roughness(2);
     t->icergh        = co.icergh;
     t->liq_nsteps    = co.liq_nsteps;
@@ -764,24 +815,90 @@ make_lw_tables (gas_optics_t const& k, cloud_optics_t& co)
 }
 
 void
-init_lw_tables (gas_concs_t const& gas_concs, std::string const& kdist_file,
-                std::string const& cloud_file)
+init_tables (gas_concs_t const& gas_concs, std::string const& kdist_file,
+             std::string const& cloud_file, bool lw)
 {
-    BL_PROFILE("rrtmgp::load_lw_tables");
-    lw_tables = ap::load_lw_tables(kdist_file, cloud_file, gas_concs.gas_name);
-    set_lw_constants(*lw_tables);
+    BL_PROFILE("rrtmgp::load_tables");
+    auto& tables = lw ? lw_tables : sw_tables;
+    tables = ap::load_tables(kdist_file, cloud_file, gas_concs.gas_name, lw);
+    set_constants(*tables);
 
     // With "both", check them against RRTMGP's, bit for bit
-    if (lw_driver == LWImpl::Both) {
-        auto const diffs = ap::diff_lw_tables(*lw_tables, *make_lw_tables(*k_dist_lw_k, *cloud_optics_lw_k));
+    const std::string name = lw ? "LW" : "SW";
+    if ((lw ? lw_driver : sw_driver) == LWImpl::Both) {
+        auto const diffs = lw ? ap::diff_tables(*tables, *make_tables(*k_dist_lw_k, *cloud_optics_lw_k))
+                              : ap::diff_tables(*tables, *make_tables(*k_dist_sw_k, *cloud_optics_sw_k));
         if (diffs.empty()) {
-            amrex::Print() << "rrtmgp: the AMReX LW tables are the same as RRTMGP's\n";
+            amrex::Print() << "rrtmgp: the AMReX " << name << " tables are the same as RRTMGP's\n";
         } else {
-            amrex::Print() << "rrtmgp: WARNING: the AMReX LW tables differ from RRTMGP's in";
+            amrex::Print() << "rrtmgp: WARNING: the AMReX " << name << " tables differ from RRTMGP's in";
             for (auto const& d : diffs) { amrex::Print() << " " << d; }
             amrex::Print() << "\n";
         }
     }
+}
+
+// The SW of rrtmgp_main with RRTMGP's classes: cloud optics, their subcolumn sampling and rrtmgp_sw
+void
+sw_kokkos (const int ncol, const int nlay,
+           real2d_k& p_lay, real2d_k& t_lay, real2d_k& p_lev, real2d_k& t_lev,
+           gas_concs_t& gas_concs, real2d_k& sfc_alb_dir, real2d_k& sfc_alb_dif, real1d_k& mu0,
+           real2d_k& lwp, real2d_k& iwp, real2d_k& rel, real2d_k& rei, real2d_k& cldfrac,
+           fluxes_t& fluxes_sw, fluxes_broadband_t& clnclrsky_fluxes_sw,
+           fluxes_broadband_t& clrsky_fluxes_sw, fluxes_broadband_t& clnsky_fluxes_sw,
+           const RealT tsi_scaling, const bool do_subcol_sampling,
+           const bool extra_clnclrsky_diag, const bool extra_clnsky_diag)
+{
+    auto nswbands = k_dist_sw_k->get_nband();
+
+    // Setup aerosol optical properties
+    optical_props2_t aerosol_sw;
+    aerosol_sw.init(k_dist_sw_k->get_band_lims_wavenumber());
+    aerosol_sw.alloc_2str(ncol, nlay);
+
+    // Convert cloud physical properties to optical properties for input to RRTMGP
+    optical_props2_t clouds_sw = get_cloud_optics_sw(ncol, nlay,
+                                                     *cloud_optics_sw_k, *k_dist_sw_k,
+                                                     lwp, iwp, rel, rei);
+    // Do subcolumn sampling to map bands -> gpoints based on cloud fraction and overlap assumption;
+    // This implements the Monte Carlo Independent Column Approximation by mapping only a single
+    // subcolumn (cloud state) to each gpoint.
+    auto nswgpts = k_dist_sw_k->get_ngpt();
+    auto clouds_sw_gpt = get_subsampled_clouds(ncol, nlay, nswbands, nswgpts,
+                                               clouds_sw, *k_dist_sw_k, cldfrac, p_lay,
+                                               do_subcol_sampling);
+
+    rrtmgp_sw(ncol, nlay,
+              *k_dist_sw_k, p_lay, t_lay, p_lev, t_lev, gas_concs,
+              sfc_alb_dir, sfc_alb_dif, mu0, aerosol_sw, clouds_sw_gpt,
+              fluxes_sw, clnclrsky_fluxes_sw, clrsky_fluxes_sw, clnsky_fluxes_sw,
+              tsi_scaling, extra_clnclrsky_diag, extra_clnsky_diag);
+}
+
+// The same with the AMReX driver, on the memory of the views
+void
+sw_amrex (const int ncol, const int nlay,
+          real2d_k const& p_lay, real2d_k const& t_lay, real2d_k const& p_lev, real2d_k const& t_lev,
+          gas_concs_t const& gas_concs, real2d_k const& sfc_alb_dir, real2d_k const& sfc_alb_dif,
+          real1d_k const& mu0,
+          real2d_k const& lwp, real2d_k const& iwp, real2d_k const& rel, real2d_k const& rei,
+          real2d_k const& cldfrac, ap::SWFluxes<RealT> const& fluxes, const RealT tsi_scaling,
+          const bool do_subcol_sampling, const bool extra_clnclrsky_diag, const bool extra_clnsky_diag)
+{
+    // The inputs may have been written by Kokkos kernels, which run on Kokkos's own stream
+    Kokkos::fence();
+    ap::rrtmgp_sw<RealT>(*sw_tables, ncol, nlay,
+                         wrap<RealT const,2>(p_lay), wrap<RealT const,2>(t_lay),
+                         wrap<RealT const,2>(p_lev), wrap<RealT const,2>(t_lev),
+                         wrap<RealT const,3>(gas_concs.concs), gas_concs.gas_name,
+                         wrap<RealT const,2>(sfc_alb_dir), wrap<RealT const,2>(sfc_alb_dif),
+                         wrap<RealT const,1>(mu0),
+                         wrap<RealT const,2>(lwp), wrap<RealT const,2>(iwp),
+                         wrap<RealT const,2>(rel), wrap<RealT const,2>(rei),
+                         wrap<RealT const,2>(cldfrac), do_subcol_sampling, tsi_scaling,
+                         fluxes, extra_clnclrsky_diag, extra_clnsky_diag);
+    // The Kokkos kernels that follow may read the fluxes
+    amrex::Gpu::streamSynchronize();
 }
 
 // The LW of rrtmgp_main with RRTMGP's classes: cloud optics, their subcolumn sampling and rrtmgp_lw
@@ -873,14 +990,16 @@ rrtmgp_main (const int ncol, const int nlay,
 {
     // Check if we need to reinitialize the memory pool for larger ncol or nlay
     // This happens with vertical refinement (more layers) or regridding (more columns per chunk)
-    if (static_cast<size_t>(ncol) > pool_max_ncol || static_cast<size_t>(nlay) > pool_max_nlay) {
+    // (only the Kokkos versions use the pool)
+    if (lw_detail::need_pool() &&
+        (static_cast<size_t>(ncol) > pool_max_ncol || static_cast<size_t>(nlay) > pool_max_nlay)) {
 
         // Finalize old pool (pass false to avoid printing from every MPI rank)
         pool_t::finalize(false);
 
         // Reinitialize with new larger size using maximum ncol and nlay seen so far
         // This prevents the pool from shrinking and causing heap overwrites
-        const size_t ngpt = std::max(k_dist_sw_k->get_ngpt(), lw_detail::lw_ngpt());
+        const size_t ngpt = std::max(lw_detail::sw_ngpt(), lw_detail::lw_ngpt());
         const size_t new_max_ncol = std::max(pool_max_ncol, static_cast<size_t>(ncol));
         const size_t new_max_nlay = std::max(pool_max_nlay, static_cast<size_t>(nlay));
         auto my_size_ref = static_cast<unsigned long>(pool_nvar * new_max_ncol * new_max_nlay * ngpt);
@@ -932,36 +1051,87 @@ rrtmgp_main (const int ncol, const int nlay,
     clnsky_fluxes_lw.flux_up = lw_clnsky_flux_up;
     clnsky_fluxes_lw.flux_dn = lw_clnsky_flux_dn;
 
-    auto nswbands = k_dist_sw_k->get_nband();
+    using lw_detail::timed_solve;
+    using lw_detail::wrap;
 
-    // Setup aerosol optical properties
-    optical_props2_t aerosol_sw;
-    aerosol_sw.init(k_dist_sw_k->get_band_lims_wavenumber());
-    aerosol_sw.alloc_2str(ncol, nlay);
+    // Do shortwave, with the driver chosen by erf.rad_sw_driver; with "both" the AMReX
+    // driver writes into separate fluxes, which are compared with those of the Kokkos one
+    using lw_detail::sw_driver_stats;
+    auto run_sw_amrex = [&] (amrex_port::SWFluxes<RealT> const& f) {
+        BL_PROFILE("rrtmgp::sw_driver_amrex");
+        lw_detail::sw_amrex(ncol, nlay, p_lay, t_lay, p_lev, t_lev, gas_concs, sfc_alb_dir, sfc_alb_dif, mu0,
+                            lwp, iwp, rel, rei, cldfrac, f, tsi_scaling,
+                            do_subcol_sampling, extra_clnclrsky_diag, extra_clnsky_diag);
+    };
+    if (sw_driver == LWImpl::AMReX) {
+        amrex_port::SWFluxes<RealT> f;
+        f.flux_up               = wrap<RealT,2>(sw_flux_up);
+        f.flux_dn               = wrap<RealT,2>(sw_flux_dn);
+        f.flux_dn_dir           = wrap<RealT,2>(sw_flux_dn_dir);
+        f.bnd_flux_up           = wrap<RealT,3>(sw_bnd_flux_up);
+        f.bnd_flux_dn           = wrap<RealT,3>(sw_bnd_flux_dn);
+        f.bnd_flux_dn_dir       = wrap<RealT,3>(sw_bnd_flux_dn_dir);
+        f.clrsky_flux_up        = wrap<RealT,2>(sw_clrsky_flux_up);
+        f.clrsky_flux_dn        = wrap<RealT,2>(sw_clrsky_flux_dn);
+        f.clrsky_flux_dn_dir    = wrap<RealT,2>(sw_clrsky_flux_dn_dir);
+        f.clnclrsky_flux_up     = wrap<RealT,2>(sw_clnclrsky_flux_up);
+        f.clnclrsky_flux_dn     = wrap<RealT,2>(sw_clnclrsky_flux_dn);
+        f.clnclrsky_flux_dn_dir = wrap<RealT,2>(sw_clnclrsky_flux_dn_dir);
+        f.clnsky_flux_up        = wrap<RealT,2>(sw_clnsky_flux_up);
+        f.clnsky_flux_dn        = wrap<RealT,2>(sw_clnsky_flux_dn);
+        f.clnsky_flux_dn_dir    = wrap<RealT,2>(sw_clnsky_flux_dn_dir);
+        sw_driver_stats.t_amrex += timed_solve([&] () { run_sw_amrex(f); });
+    } else {
+        sw_driver_stats.t_kokkos += timed_solve([&] () {
+            BL_PROFILE("rrtmgp::sw_driver_kokkos");
+            lw_detail::sw_kokkos(ncol, nlay, p_lay, t_lay, p_lev, t_lev, gas_concs, sfc_alb_dir, sfc_alb_dif, mu0,
+                                 lwp, iwp, rel, rei, cldfrac,
+                                 fluxes_sw, clnclrsky_fluxes_sw, clrsky_fluxes_sw, clnsky_fluxes_sw,
+                                 tsi_scaling, do_subcol_sampling, extra_clnclrsky_diag, extra_clnsky_diag);
+        });
+        if (sw_driver == LWImpl::Both) {
+            const int nlev = nlay+1;
+            const int nbnd = k_dist_sw_k->get_nband();
+            amrex_port::ScratchArray<RealT,2> up(ncol, nlev), dn(ncol, nlev), dir(ncol, nlev);
+            amrex_port::ScratchArray<RealT,3> bnd_up(ncol, nlev, nbnd), bnd_dn(ncol, nlev, nbnd), bnd_dir(ncol, nlev, nbnd);
+            amrex_port::ScratchArray<RealT,2> clrsky_up(ncol, nlev), clrsky_dn(ncol, nlev), clrsky_dir(ncol, nlev);
+            amrex_port::ScratchArray<RealT,2> clnclrsky_up(ncol, nlev), clnclrsky_dn(ncol, nlev), clnclrsky_dir(ncol, nlev);
+            amrex_port::ScratchArray<RealT,2> clnsky_up(ncol, nlev), clnsky_dn(ncol, nlev), clnsky_dir(ncol, nlev);
+            amrex_port::SWFluxes<RealT> f{up.array(), dn.array(), dir.array(),
+                                          bnd_up.array(), bnd_dn.array(), bnd_dir.array(),
+                                          clrsky_up.array(), clrsky_dn.array(), clrsky_dir.array(),
+                                          clnclrsky_up.array(), clnclrsky_dn.array(), clnclrsky_dir.array(),
+                                          clnsky_up.array(), clnsky_dn.array(), clnsky_dir.array()};
+            sw_driver_stats.t_amrex += timed_solve([&] () { run_sw_amrex(f); });
 
-    // Convert cloud physical properties to optical properties for input to RRTMGP
-    optical_props2_t clouds_sw = get_cloud_optics_sw(ncol, nlay,
-                                                     *cloud_optics_sw_k, *k_dist_sw_k,
-                                                     lwp, iwp, rel, rei);
-    // Do subcolumn sampling to map bands -> gpoints based on cloud fraction and overlap assumption;
-    // This implements the Monte Carlo Independent Column Approximation by mapping only a single
-    // subcolumn (cloud state) to each gpoint.
-    auto nswgpts = k_dist_sw_k->get_ngpt();
-    auto clouds_sw_gpt = get_subsampled_clouds(ncol, nlay, nswbands, nswgpts,
-                                               clouds_sw, *k_dist_sw_k, cldfrac, p_lay,
-                                               do_subcol_sampling);
-
-  // Do shortwave
-  rrtmgp_sw(ncol, nlay,
-            *k_dist_sw_k, p_lay, t_lay, p_lev, t_lev, gas_concs,
-            sfc_alb_dir, sfc_alb_dif, mu0, aerosol_sw, clouds_sw_gpt,
-            fluxes_sw, clnclrsky_fluxes_sw, clrsky_fluxes_sw, clnsky_fluxes_sw,
-            tsi_scaling, extra_clnclrsky_diag, extra_clnsky_diag);
+            auto diff = [&] (auto const& kokkos_flux, auto const& amrex_flux) {
+                constexpr int N = std::decay_t<decltype(amrex_flux)>::rank;
+                return amrex_port::max_rel_diff<RealT,N>(wrap<RealT const,N>(kokkos_flux), amrex_flux, ncol);
+            };
+            RealT d = std::max({diff(sw_flux_up, f.flux_up), diff(sw_flux_dn, f.flux_dn),
+                                diff(sw_flux_dn_dir, f.flux_dn_dir),
+                                diff(sw_bnd_flux_up, f.bnd_flux_up), diff(sw_bnd_flux_dn, f.bnd_flux_dn),
+                                diff(sw_bnd_flux_dn_dir, f.bnd_flux_dn_dir),
+                                diff(sw_clrsky_flux_up, f.clrsky_flux_up), diff(sw_clrsky_flux_dn, f.clrsky_flux_dn),
+                                diff(sw_clrsky_flux_dn_dir, f.clrsky_flux_dn_dir)});
+            if (extra_clnclrsky_diag) {
+                d = std::max({d, diff(sw_clnclrsky_flux_up, f.clnclrsky_flux_up),
+                                 diff(sw_clnclrsky_flux_dn, f.clnclrsky_flux_dn),
+                                 diff(sw_clnclrsky_flux_dn_dir, f.clnclrsky_flux_dn_dir)});
+            }
+            if (extra_clnsky_diag) {
+                d = std::max({d, diff(sw_clnsky_flux_up, f.clnsky_flux_up),
+                                 diff(sw_clnsky_flux_dn, f.clnsky_flux_dn),
+                                 diff(sw_clnsky_flux_dn_dir, f.clnsky_flux_dn_dir)});
+            }
+            sw_driver_stats.max_rel_diff = std::max(sw_driver_stats.max_rel_diff, d);
+        }
+    }
+    ++sw_driver_stats.ncalls;
 
     // Do longwave, with the driver chosen by erf.rad_lw_driver; with "both" the AMReX
     // driver writes into separate fluxes, which are compared with those of the Kokkos one
     using lw_detail::driver_stats;
-    using lw_detail::timed_solve;
     auto run_lw_amrex = [&] (amrex_port::LWFluxes<RealT> const& f) {
         BL_PROFILE("rrtmgp::lw_driver_amrex");
         lw_detail::lw_amrex(ncol, nlay, p_lay, t_lay, p_lev, t_lev, gas_concs, t_sfc, sfc_emis,
@@ -969,7 +1139,6 @@ rrtmgp_main (const int ncol, const int nlay,
                             do_subcol_sampling, extra_clnclrsky_diag, extra_clnsky_diag);
     };
     if (lw_driver == LWImpl::AMReX) {
-        using lw_detail::wrap;
         amrex_port::LWFluxes<RealT> f;
         f.flux_up           = wrap<RealT,2>(lw_flux_up);
         f.flux_dn           = wrap<RealT,2>(lw_flux_dn);
@@ -1006,7 +1175,7 @@ rrtmgp_main (const int ncol, const int nlay,
 
             auto diff = [&] (auto const& kokkos_flux, auto const& amrex_flux) {
                 constexpr int N = std::decay_t<decltype(amrex_flux)>::rank;
-                return amrex_port::max_rel_diff<RealT,N>(lw_detail::wrap<RealT const,N>(kokkos_flux), amrex_flux, ncol);
+                return amrex_port::max_rel_diff<RealT,N>(wrap<RealT const,N>(kokkos_flux), amrex_flux, ncol);
             };
             RealT d = std::max({diff(lw_flux_up, f.flux_up), diff(lw_flux_dn, f.flux_dn),
                                 diff(lw_bnd_flux_up, f.bnd_flux_up), diff(lw_bnd_flux_dn, f.bnd_flux_dn),
@@ -2410,6 +2579,27 @@ increment_lw (optical_props1_t& that, optical_props1_t& optics)
 
 
 void
+compute_sw_heating_rate (real2d_k const& flux_up, real2d_k const& flux_dn,
+                         real2d_k const& rho, real2d_k const& dz, real2d_k& heating_rate)
+{
+    // With the AMReX SW driver, the heating rate is AMReX too
+    if (sw_driver == LWImpl::AMReX) {
+        const int ncol = flux_up.extent(0);
+        const int nlay = flux_up.extent(1)-1;
+        Kokkos::fence();
+        // As in compute_heating_rate, only (ncol,nlay) is written
+        amrex_port::compute_heating_rate<RealT>(amrex_port::Array<RealT const,2>(flux_up.data(), ncol, nlay+1),
+                                                amrex_port::Array<RealT const,2>(flux_dn.data(), ncol, nlay+1),
+                                                amrex_port::Array<RealT const,2>(rho.data(), ncol, nlay),
+                                                amrex_port::Array<RealT const,2>(dz.data(), ncol, nlay),
+                                                amrex_port::Array<RealT,2>(heating_rate.data(), ncol, nlay));
+        amrex::Gpu::streamSynchronize();
+        return;
+    }
+    compute_heating_rate(flux_up, flux_dn, rho, dz, heating_rate);
+}
+
+void
 compute_lw_heating_rate (real2d_k const& flux_up, real2d_k const& flux_dn,
                          real2d_k const& rho, real2d_k const& dz, real2d_k& heating_rate)
 {
@@ -2450,6 +2640,7 @@ report_lw_solver_stats ()
     lw_detail::report_kernel_stats("LW cloud optics", "calls", lw_cloud, lw_detail::cloud_stats);
     lw_detail::report_kernel_stats("LW other loops", "calls", lw_misc, lw_detail::misc_stats);
     lw_detail::report_kernel_stats("LW driver", "calls", lw_driver, lw_detail::driver_stats);
+    lw_detail::report_kernel_stats("SW driver", "calls", sw_driver, lw_detail::sw_driver_stats);
 }
 
 

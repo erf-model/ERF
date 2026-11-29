@@ -89,11 +89,13 @@ private:
 };
 
 /**
- * The tables of the LW k-distribution (GasOpticsRRTMGPK) and of the LW cloud
- * optics from lookup tables (CloudOpticsK), with the same names and shapes
+ * The tables of a k-distribution (GasOpticsRRTMGPK) and of the cloud optics from
+ * lookup tables (CloudOpticsK), with the same names and shapes. The Planck tables
+ * are only filled for the LW (internal sources), and the Rayleigh and solar source
+ * tables only for the SW (external sources).
  */
 template <typename RealT>
-struct LWTables
+struct RadTables
 {
     // Gas optics
     int nband = 0, ngpt = 0, ngas = 0, nflav = 0, neta = 0, npres = 0, ntemp = 0, nPlanckTemp = 0;
@@ -111,6 +113,9 @@ struct LWTables
     DeviceArray<RealT, 4> kmajor;
     DeviceArray<RealT, 4> planck_frac;
     DeviceArray<RealT, 2> totplnk;
+    DeviceArray<RealT, 4> krayl;             // (ngpt,neta,ntemp,2)
+    DeviceArray<RealT, 1> solar_src;         // (ngpt)
+    DeviceArray<RealT, 2> band_lims_wvn;     // (2,nband)
 
     // Minor species, lower (0) and upper (1) atmosphere
     struct Minor
@@ -229,7 +234,7 @@ max_rel_diff (Array<RealT const, N> const& a, Array<RealT const, N> const& b, in
  */
 template <typename RealT>
 void
-gas_optics_lw (LWTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
+gas_optics_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
                Array<RealT const, 2> const& play, Array<RealT const, 2> const& plev,
                Array<RealT const, 2> const& tlay, Array<RealT const, 2> const& tlev,
                Array<RealT const, 1> const& tsfc,
@@ -347,7 +352,7 @@ gas_optics_lw (LWTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
  */
 template <typename RealT>
 void
-rte_lw (LWTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
+rte_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
         Array<RealT const, 1> const& Ds, Array<RealT const, 1> const& wts,
         Array<RealT const, 3> const& tau,
         Array<RealT const, 3> const& lay_source, Array<RealT const, 3> const& lev_source_inc,
@@ -397,7 +402,7 @@ rte_lw (LWTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
  */
 template <typename RealT>
 void
-rrtmgp_lw (LWTables<RealT> const& k, int ncol, int nlay,
+rrtmgp_lw (RadTables<RealT> const& k, int ncol, int nlay,
            Array<RealT const, 2> const& p_lay, Array<RealT const, 2> const& t_lay,
            Array<RealT const, 2> const& p_lev, Array<RealT const, 2> const& t_lev,
            Array<RealT const, 1> const& t_sfc, Array<RealT const, 1> const& sfc_emis,
