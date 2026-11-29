@@ -284,16 +284,16 @@ ERF::build_nested_base_state (int lev, MultiFab& bs)
     }
 
     //
-    // Into bs and z_phys_cc[lev]: the valid cells and the lateral ghost cells inside the domain
-    //    (and across a periodic boundary); below and above the domain, z_phys_cc's ghost cells
-    //    come from the columns and bs's are left to the boundary conditions
+    // Into bs and z_phys_cc[lev]: the valid cells and the ghost cells inside the domain (and
+    //    across a periodic boundary), the vertical ones too, so that a cell is the same in every
+    //    box it is a ghost cell of; below and above the domain, z_phys_cc's ghost cells come
+    //    from the columns and bs's are left to the boundary conditions
     //
     // The average of the nodes, for the offsets of the ghost cells outside the domain
     MultiFab zcc_old(z_phys_cc[lev]->boxArray(), z_phys_cc[lev]->DistributionMap(), 1, ngc);
     make_zcc(geom[lev], *z_phys_nd[lev], zcc_old);
 
-    bs.ParallelCopy(bs_col, 0, 0, BaseState::num_comps, IntVect(0), IntVect(ngb[0],ngb[1],0),
-                    geom[lev].periodicity());
+    bs.ParallelCopy(bs_col, 0, 0, BaseState::num_comps, IntVect(0), ngb, geom[lev].periodicity());
     z_phys_cc[lev]->ParallelCopy(zcc_col, 0, 0, 1, IntVect(0,0,ngz), ngc, geom[lev].periodicity());
 
     Box dom_g(domain);
