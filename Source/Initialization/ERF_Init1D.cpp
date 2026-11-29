@@ -69,6 +69,13 @@ ERF::initHSE (int lev)
         {
             prob->erf_init_const_dens_hse(dens);
         }
+        else if (solverChoice.init_type == InitType::Input_Sounding &&
+                 solverChoice.sounding_type == SoundingType::ConstantDensity)
+        {
+            // The density init_state_from_input_sounding gives the state, so that the base
+            //    state matches it and nests across levels
+            dens.setVal(one);
+        }
         else if (solverChoice.init_type == InitType::Uniform)
         {
             AMREX_ALWAYS_ASSERT(!solverChoice.use_gravity || solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible);
