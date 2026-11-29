@@ -404,6 +404,10 @@ void erf_substep_NS (int step, int nrk,
         Box vbx = mfi.validbox();
         const auto& vbx_hi = ubound(vbx);
 
+        // The flux arrays cover the faces of the tile, so the faces on its high sides are
+        // written by the cells at the high end of the tile, not of the valid box
+        const auto& bx_hi = ubound(bx);
+
         const Array4<Real const>& zmom_src_arr   = zmom_src.const_array(mfi);
 
         const Array4<const Real>& stage_xmom = S_stage_data[IntVars::xmom].const_array(mfi);
@@ -489,11 +493,11 @@ void erf_substep_NS (int step, int nrk,
                 (flx_arr[1])(i,j,k,0) = yflux_lo * h_zeta;
                 (flx_arr[1])(i,j,k,1) = (flx_arr[1])(i,j  ,k,0) * myhalf * (prim(i,j,k,0) + prim(i,j-1,k,0));
 
-                if (i == vbx_hi.x) {
+                if (i == bx_hi.x) {
                     (flx_arr[0])(i+1,j,k,0) = xflux_hi * h_zeta;
                     (flx_arr[0])(i+1,j,k,1) = (flx_arr[0])(i+1,j,k,0) * myhalf * (prim(i,j,k,0) + prim(i+1,j,k,0));
                 }
-                if (j == vbx_hi.y) {
+                if (j == bx_hi.y) {
                     (flx_arr[1])(i,j+1,k,0) = yflux_hi * h_zeta;
                     (flx_arr[1])(i,j+1,k,1) = (flx_arr[1])(i,j+1,k,0) * myhalf * (prim(i,j,k,0) + prim(i,j+1,k,0));
                 }
