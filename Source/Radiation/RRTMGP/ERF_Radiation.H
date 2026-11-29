@@ -26,6 +26,7 @@
 
 #include <AMReX_ParmParse.H>
 #include <AMReX_FArrayBox.H>
+#include <AMReX_GpuContainers.H>
 #include <AMReX_Geometry.H>
 #include <AMReX_TableData.H>
 #include <AMReX_MultiFabUtil.H>
@@ -208,15 +209,15 @@ public:
     void
     dealloc_buffers ();
 
-    // Fill KOKKOS Views from AMReX MultiFabs
+    // Fill the column buffers from AMReX MultiFabs
     void
-    mf_to_kokkos_buffers (amrex::iMultiFab* lmask,
+    mf_to_buffers (amrex::iMultiFab* lmask,
                          amrex::MultiFab*  t_surf,
                          const amrex::Vector<const amrex::MultiFab*>& lsm_input_ptrs);
 
-    // Fill AMReX MultiFabs from KOKKOS Views
+    // Fill AMReX MultiFabs from the column buffers
     void
-    kokkos_buffers_to_mf (const amrex::Vector<amrex::MultiFab*>& lsm_output_ptrs);
+    buffers_to_mf (const amrex::Vector<amrex::MultiFab*>& lsm_output_ptrs);
 
     // Write the rrtmgp fluxes
     void
@@ -418,10 +419,7 @@ private:
     //amrex::Real m_f12vmr = amrex::Real(531.2820e-12);
 
     int m_o3_size;
-    real1d_k  m_gas_mol_weights;
     std::vector<std::string> gas_names_offset;
-
-    GasConcsK<amrex::Real, layout_t, KokkosDefaultDevice> m_gas_concs;
 
     // Process interface vars modeled after EAMXX
     //===================================================================================
@@ -495,6 +493,21 @@ private:
 
     // Whether or not to do subcolumn sampling of cloud state for MCICA
     bool m_do_subcol_sampling = true;
+
+    // The memory of the buffers below, which AMReX owns. The buffers are Kokkos
+    // views of it (unmanaged), so that RRTMGP's classes can use them, and the
+    // AMReX code uses their data() directly.
+    amrex::Vector<amrex::Gpu::DeviceVector<amrex::Real>> m_buffer_mem;
+
+    // A buffer of extents n, set to zero, in new memory in m_buffer_mem
+    template <typename View, typename... Ints>
+    View
+    make_buffer (Ints... n)
+    {
+        const long size = (static_cast<long>(n) * ...);
+        m_buffer_mem.emplace_back(size, amrex::Real(0));
+        return View(m_buffer_mem.back().data(), n...);
+    }
 
     // 1d size (1 or nlay)
     real1d_k o3_lay;
@@ -571,6 +584,9 @@ private:
     // 2d size (ncol, nswbands)
     real2d_k sfc_alb_dir;
     real2d_k sfc_alb_dif;
+
+    // 3d size (ncol, nlay, ngas): the volume mixing ratios of m_gas_names
+    real3d_k vmr_lay;
 
     // Aerosol optical properties. Dormant scaffolding kept so a future aerosol
     // coupling (e.g. SPA, prescribed aerosol climatology) can populate these
