@@ -29,6 +29,7 @@ struct Array
 {
     using value_type           = T;
     using non_const_value_type = std::remove_const_t<T>;
+    static constexpr int rank = N;
 
     T*                 p = nullptr;
     std::array<int, N> n {};
@@ -37,6 +38,10 @@ struct Array
 
     template <typename... Ints, std::enable_if_t<sizeof...(Ints) == N, int> = 0>
     Array (T* a_p, Ints... a_n) noexcept : p(a_p), n{static_cast<int>(a_n)...} {}
+
+    /** A writable array is also a read-only one */
+    template <typename U, std::enable_if_t<std::is_same_v<T, U const> && !std::is_same_v<T, U>, int> = 0>
+    Array (Array<U, N> const& a) noexcept : p(a.p), n(a.n) {}
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     int extent (int d) const noexcept { return n[d]; }

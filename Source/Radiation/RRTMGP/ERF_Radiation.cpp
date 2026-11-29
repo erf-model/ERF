@@ -136,8 +136,10 @@ Radiation::Radiation (const int& lev,
     // minor-species kernels and the Planck source function of LW gas optics; LW cloud
     // optics; and the remaining loops of the LW path, including the LW heating rate.
     // Each is the RRTMGP library's (or ERF's) Kokkos version, its AMReX port, or
-    // both (both keeps the Kokkos answer and reports the difference). Giving any of
-    // these options also turns on per-update timing of the ported kernels.
+    // both (both keeps the Kokkos answer and reports the difference). The last one,
+    // the LW driver, chooses between the whole LW on RRTMGP's classes and the whole
+    // LW on AMReX-owned tables and temporaries. Giving any of these options also
+    // turns on per-update timing of the ported kernels.
     auto query_lw_impl = [&] (const char* name, rrtmgp::LWImpl& impl) {
         std::string s;
         if (pp.query(name, s)) {
@@ -160,6 +162,7 @@ Radiation::Radiation (const int& lev,
     query_lw_impl("rad_lw_interp"   , rrtmgp::lw_interp);
     query_lw_impl("rad_lw_cloud"    , rrtmgp::lw_cloud);
     query_lw_impl("rad_lw_misc"     , rrtmgp::lw_misc);
+    query_lw_impl("rad_lw_driver"   , rrtmgp::lw_driver);
 
     // Flag to write fluxes to plt file
     pp.queryAdd("rad_write_fluxes", m_rad_write_fluxes);

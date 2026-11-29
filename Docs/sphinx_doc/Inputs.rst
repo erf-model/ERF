@@ -5585,6 +5585,12 @@ List of Parameters
 |                                       | ``erf.rad_lw_solver = amrex`` the reduction of the       |                    |                                    |
 |                                       | spectral fluxes is AMReX too.                            |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_lw_driver**                 | The whole LW: RRTMGP's classes (kokkos), with the        | kokkos, amrex,     | kokkos                             |
+|                                       | options above, or AMReX-owned tables and temporaries     | both               |                                    |
+|                                       | (amrex), where the options above do not apply and the    |                    |                                    |
+|                                       | LW heating rate is AMReX too; both runs the two and      |                    |                                    |
+|                                       | reports the largest relative difference in the fluxes.   |                    |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_write_fluxes**              | Write radiation fluxes to plotfiles                      | Boolean            | false                              |
 |                                       | named ``plt_rad_lev<L>_<step>``, one single-level        |                    |                                    |
 |                                       | plotfile per level; a fine-level file covers only that   |                    |                                    |

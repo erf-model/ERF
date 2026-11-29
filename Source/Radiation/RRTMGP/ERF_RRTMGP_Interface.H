@@ -97,13 +97,24 @@ extern LWImpl lw_cloud;
 extern LWImpl lw_misc;
 
 /**
+ * The whole LW of rrtmgp_main (erf.rad_lw_driver). Kokkos runs RRTMGP's classes,
+ * with the ported kernels chosen by the options above. AMReX runs the driver in
+ * ERF_RRTMGP_AMReXLWDriver.H, whose tables are AMReX device arrays copied once from
+ * the loaded k-distribution and cloud optics and whose temporaries come from the
+ * AMReX arena; the options above then do not apply, and the LW heating rate is
+ * AMReX too. Both runs the Kokkos path, then the AMReX driver into separate fluxes,
+ * and compares them.
+ */
+extern LWImpl lw_driver;
+
+/**
  * When true, every ported kernel is fenced on both sides and timed, and
  * report_lw_solver_stats prints the totals. LW gas optics then also runs through
  * ERF's copy of RRTMGP's gas_optics, where the gas-optics kernels can be swapped.
  * It is set when any of erf.rad_lw_solver, erf.rad_lw_gas_major,
- * erf.rad_lw_gas_minor, erf.rad_lw_planck, erf.rad_lw_interp, erf.rad_lw_cloud and
- * erf.rad_lw_misc is given in the inputs, so runs that do not ask for the comparison
- * are unchanged. LW cloud optics then also goes through the choice of erf.rad_lw_cloud.
+ * erf.rad_lw_gas_minor, erf.rad_lw_planck, erf.rad_lw_interp, erf.rad_lw_cloud,
+ * erf.rad_lw_misc and erf.rad_lw_driver is given in the inputs, so runs that do not
+ * ask for the comparison are unchanged. LW cloud optics then also goes through the choice of erf.rad_lw_cloud.
  */
 extern bool lw_port_report;
 
