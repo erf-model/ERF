@@ -10,9 +10,8 @@
  * bit. Like those headers, it does not include Kokkos.
  *
  * The inputs and outputs are non-owning arrays, so the caller can hand over any
- * contiguous row-major memory. The tables are filled by the caller; ERF copies them
- * from RRTMGP's loaded k-distribution and cloud optics (make_lw_tables in
- * ERF_RRTMGP_Interface.cpp).
+ * contiguous row-major memory. The tables are read from RRTMGP's netCDF files by
+ * load_lw_tables (ERF_RRTMGP_AMReXLWLoad.H), which does not use Kokkos either.
  */
 
 #include "ERF_RRTMGP_AMReXArray.H"
@@ -60,7 +59,29 @@ public:
         return a;
     }
 
+    /** The same, writable, for a table that is computed on the device after define */
+    [[nodiscard]] Array<T, N> writable_array () noexcept
+    {
+        Array<T, N> a;
+        a.p = m_data.data();
+        a.n = m_n;
+        return a;
+    }
+
     [[nodiscard]] int extent (int d) const noexcept { return m_n[d]; }
+
+    [[nodiscard]] std::array<int, N> const& extents () const noexcept { return m_n; }
+
+    /** The bytes of the data, copied to the host, to compare two tables */
+    [[nodiscard]] std::vector<char> host_bytes () const
+    {
+        std::vector<char> b(m_data.size() * sizeof(T));
+        if (!b.empty()) {
+            amrex::Gpu::dtoh_memcpy_async(b.data(), m_data.data(), b.size());
+            amrex::Gpu::streamSynchronize();
+        }
+        return b;
+    }
 
 private:
     amrex::Gpu::DeviceVector<T> m_data;

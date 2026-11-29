@@ -7,8 +7,10 @@ ifeq ($(USE_RRTMGP), TRUE)
     CEXE_headers += ERF_RRTMGP_AMReXCloudOptics.H
     CEXE_headers += ERF_RRTMGP_AMReXLWLoops.H
     CEXE_headers += ERF_RRTMGP_AMReXLWDriver.H
+    CEXE_headers += ERF_RRTMGP_AMReXLWLoad.H
     CEXE_headers += ERF_Radiation.H
 
     CEXE_sources += ERF_RRTMGP_Interface.cpp
     CEXE_sources += ERF_Radiation.cpp
+    CEXE_sources += ERF_RRTMGP_AMReXLWLoad.cpp
 endif

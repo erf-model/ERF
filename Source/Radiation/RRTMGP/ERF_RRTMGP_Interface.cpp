@@ -5,6 +5,7 @@
 #include "ERF_RRTMGP_AMReXCloudOptics.H"
 #include "ERF_RRTMGP_AMReXLWLoops.H"
 #include "ERF_RRTMGP_AMReXLWDriver.H"
+#include "ERF_RRTMGP_AMReXLWLoad.H"
 
 #include <AMReX_BLProfiler.H>
 #include <AMReX_Print.H>
@@ -142,10 +143,21 @@ max_rel_diff (ViewA const& a, ViewB const& b, int ncol)
 
 KernelStats misc_stats;
 
-// The tables of the AMReX LW driver (erf.rad_lw_driver), copied once from the loaded
-// k-distribution and cloud optics by make_lw_tables, and the timing of the two drivers
+// The tables of the AMReX LW driver (erf.rad_lw_driver), read from the netCDF files
+// by init_lw_tables, and the timing of the two drivers
 std::unique_ptr<ap::LWTables<RealT>> lw_tables;
 KernelStats driver_stats;
+
+// Read lw_tables; defined below
+void init_lw_tables (gas_concs_t const& gas_concs, std::string const& kdist_file,
+                     std::string const& cloud_file);
+
+// The number of LW g-points, from whichever of the two drivers' tables are loaded
+int
+lw_ngpt ()
+{
+    return k_dist_lw_k ? k_dist_lw_k->get_ngpt() : lw_tables->ngpt;
+}
 
 // A copy of v in new device memory, or an unallocated view if v is unallocated
 template <typename View>
@@ -485,22 +497,33 @@ rrtmgp_initialize (gas_concs_t& gas_concs_k,
     // Initialize Kokkos
     if (!Kokkos::is_initialized()) {  Kokkos::initialize(); }
 
+    // The AMReX LW driver reads its own tables, so RRTMGP's LW objects are only
+    // made when the Kokkos LW runs
+    const bool kokkos_lw = (lw_driver != LWImpl::AMReX);
+
     // Create objects for static ptrs
     k_dist_sw_k = std::make_unique<gas_optics_t>();
-    k_dist_lw_k = std::make_unique<gas_optics_t>();
     cloud_optics_sw_k = std::make_unique<cloud_optics_t>();
-    cloud_optics_lw_k = std::make_unique<cloud_optics_t>();
+    if (kokkos_lw) {
+        k_dist_lw_k = std::make_unique<gas_optics_t>();
+        cloud_optics_lw_k = std::make_unique<cloud_optics_t>();
+    }
 
     // Load and initialize absorption coefficient data
     load_and_init(*k_dist_sw_k, coefficients_file_sw, gas_concs_k);
-    load_and_init(*k_dist_lw_k, coefficients_file_lw, gas_concs_k);
+    if (kokkos_lw) { load_and_init(*k_dist_lw_k, coefficients_file_lw, gas_concs_k); }
 
     // Load and initialize cloud optical property look-up table information
     load_cld_lutcoeff(*cloud_optics_sw_k, cloud_optics_file_sw);
-    load_cld_lutcoeff(*cloud_optics_lw_k, cloud_optics_file_lw);
+    if (kokkos_lw) { load_cld_lutcoeff(*cloud_optics_lw_k, cloud_optics_file_lw); }
+
+    // The same for the AMReX LW driver
+    if (lw_driver != LWImpl::Kokkos) {
+        lw_detail::init_lw_tables(gas_concs_k, coefficients_file_lw, cloud_optics_file_lw);
+    }
 
     // Initialize kokkos rrtmgp pool allocator
-    const size_t ngpt = std::max(k_dist_sw_k->get_ngpt(),k_dist_lw_k->get_ngpt());
+    const size_t ngpt = std::max(k_dist_sw_k->get_ngpt(), lw_detail::lw_ngpt());
     const size_t ncol = gas_concs_k.ncol;
     const size_t nlay = gas_concs_k.nlay;
     auto my_size_ref  = static_cast<unsigned long>(nvar * ncol * nlay * ngpt);
@@ -519,9 +542,9 @@ rrtmgp_finalize ()
 {
     initialized = false;
     k_dist_sw_k->finalize();
-    k_dist_lw_k->finalize();
+    if (k_dist_lw_k) { k_dist_lw_k->finalize(); }
     cloud_optics_sw_k->finalize();
-    cloud_optics_lw_k->finalize();
+    if (cloud_optics_lw_k) { cloud_optics_lw_k->finalize(); }
     k_dist_sw_k = nullptr;
     k_dist_lw_k = nullptr;
     cloud_optics_sw_k = nullptr;
@@ -647,6 +670,19 @@ copy_table (ap::DeviceArray<T,N>& dst, View const& v)
     dst.define(h.data(), n);
 }
 
+// The constants of get_col_dry, which RRTMGP lets the host model set
+void
+set_lw_constants (ap::LWTables<RealT>& t)
+{
+    using const_t = rrtmgp_constants<RealT>;
+    t.grav   = const_t::grav;
+    t.m_dry  = const_t::m_dry;
+    t.m_h2o  = const_t::m_h2o;
+    t.avogad = const_t::avogad;
+}
+
+// A copy of the tables of RRTMGP's loaded LW k-distribution and cloud optics, to
+// check those that init_lw_tables reads
 std::unique_ptr<ap::LWTables<RealT>>
 make_lw_tables (gas_optics_t const& k, cloud_optics_t& co)
 {
@@ -700,11 +736,7 @@ make_lw_tables (gas_optics_t const& k, cloud_optics_t& co)
     copy_minor(t->minor[1], k.kminor_upper, k.minor_limits_gpt_upper, k.minor_scales_with_density_upper,
                k.scale_by_complement_upper, k.idx_minor_upper, k.idx_minor_scaling_upper, k.kminor_start_upper);
 
-    using const_t = rrtmgp_constants<RealT>;
-    t->grav   = const_t::grav;
-    t->m_dry  = const_t::m_dry;
-    t->m_h2o  = const_t::m_h2o;
-    t->avogad = const_t::avogad;
+    set_lw_constants(*t);
 
     // Cloud optics, with the ice roughness that get_cloud_optics_lw sets
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(co.lut_extliq.is_allocated(),
@@ -729,6 +761,27 @@ make_lw_tables (gas_optics_t const& k, cloud_optics_t& co)
     copy_table(t->lut_asyice, co.lut_asyice);
 
     return t;
+}
+
+void
+init_lw_tables (gas_concs_t const& gas_concs, std::string const& kdist_file,
+                std::string const& cloud_file)
+{
+    BL_PROFILE("rrtmgp::load_lw_tables");
+    lw_tables = ap::load_lw_tables(kdist_file, cloud_file, gas_concs.gas_name);
+    set_lw_constants(*lw_tables);
+
+    // With "both", check them against RRTMGP's, bit for bit
+    if (lw_driver == LWImpl::Both) {
+        auto const diffs = ap::diff_lw_tables(*lw_tables, *make_lw_tables(*k_dist_lw_k, *cloud_optics_lw_k));
+        if (diffs.empty()) {
+            amrex::Print() << "rrtmgp: the AMReX LW tables are the same as RRTMGP's\n";
+        } else {
+            amrex::Print() << "rrtmgp: WARNING: the AMReX LW tables differ from RRTMGP's in";
+            for (auto const& d : diffs) { amrex::Print() << " " << d; }
+            amrex::Print() << "\n";
+        }
+    }
 }
 
 // The LW of rrtmgp_main with RRTMGP's classes: cloud optics, their subcolumn sampling and rrtmgp_lw
@@ -777,8 +830,6 @@ lw_amrex (const int ncol, const int nlay,
           real2d_k const& cldfrac, ap::LWFluxes<RealT> const& fluxes,
           const bool do_subcol_sampling, const bool extra_clnclrsky_diag, const bool extra_clnsky_diag)
 {
-    if (!lw_tables) { lw_tables = make_lw_tables(*k_dist_lw_k, *cloud_optics_lw_k); }
-
     // The inputs were written by Kokkos kernels, which run on Kokkos's own stream
     Kokkos::fence();
     ap::rrtmgp_lw<RealT>(*lw_tables, ncol, nlay,
@@ -829,7 +880,7 @@ rrtmgp_main (const int ncol, const int nlay,
 
         // Reinitialize with new larger size using maximum ncol and nlay seen so far
         // This prevents the pool from shrinking and causing heap overwrites
-        const size_t ngpt = std::max(k_dist_sw_k->get_ngpt(), k_dist_lw_k->get_ngpt());
+        const size_t ngpt = std::max(k_dist_sw_k->get_ngpt(), lw_detail::lw_ngpt());
         const size_t new_max_ncol = std::max(pool_max_ncol, static_cast<size_t>(ncol));
         const size_t new_max_nlay = std::max(pool_max_nlay, static_cast<size_t>(nlay));
         auto my_size_ref = static_cast<unsigned long>(pool_nvar * new_max_ncol * new_max_nlay * ngpt);

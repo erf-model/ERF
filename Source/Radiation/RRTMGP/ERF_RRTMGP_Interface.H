@@ -99,11 +99,12 @@ extern LWImpl lw_misc;
 /**
  * The whole LW of rrtmgp_main (erf.rad_lw_driver). Kokkos runs RRTMGP's classes,
  * with the ported kernels chosen by the options above. AMReX runs the driver in
- * ERF_RRTMGP_AMReXLWDriver.H, whose tables are AMReX device arrays copied once from
- * the loaded k-distribution and cloud optics and whose temporaries come from the
- * AMReX arena; the options above then do not apply, and the LW heating rate is
- * AMReX too. Both runs the Kokkos path, then the AMReX driver into separate fluxes,
- * and compares them.
+ * ERF_RRTMGP_AMReXLWDriver.H, whose tables are AMReX device arrays read from the
+ * netCDF files by ERF_RRTMGP_AMReXLWLoad.H, without RRTMGP's LW objects, and whose
+ * temporaries come from the AMReX arena; the options above then do not apply, and
+ * the LW heating rate is AMReX too. Both loads the two sets of tables and checks
+ * that they are the same, then runs the Kokkos path and the AMReX driver into
+ * separate fluxes, and compares them.
  */
 extern LWImpl lw_driver;
 

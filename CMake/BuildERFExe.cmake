@@ -164,6 +164,7 @@ function(build_erf_lib erf_lib_name)
     set(RRTMGP_ERF_SOURCES
         ${SRC_DIR}/Radiation/RRTMGP/ERF_RRTMGP_Interface.cpp
         ${SRC_DIR}/Radiation/RRTMGP/ERF_Radiation.cpp
+        ${SRC_DIR}/Radiation/RRTMGP/ERF_RRTMGP_AMReXLWLoad.cpp
         ${PROJECT_SOURCE_DIR}/Submodules/RRTMGP/cpp/rrtmgp/mo_rrtmgp_util_reorder.cpp
         ${PROJECT_SOURCE_DIR}/Submodules/RRTMGP/cpp/rrtmgp/kernels/mo_gas_optics_kernels.cpp
         ${PROJECT_SOURCE_DIR}/Submodules/RRTMGP/cpp/rte/expand_and_transpose.cpp
