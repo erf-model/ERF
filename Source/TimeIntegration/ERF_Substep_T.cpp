@@ -477,6 +477,10 @@ void erf_substep_T (int step, int /*nrk*/,
         Box vbx = mfi.validbox();
         const auto& vbx_hi = ubound(vbx);
 
+        // The flux arrays cover the faces of the tile, so the faces on its high sides are
+        // written by the cells at the high end of the tile, not of the valid box
+        const auto& bx_hi = ubound(bx);
+
         const Array4<Real const>& zmom_src_arr   = zmom_src.const_array(mfi);
         const Array4<Real const>& cc_src_arr     = cc_src.const_array(mfi);
 
@@ -583,11 +587,11 @@ void erf_substep_T (int step, int /*nrk*/,
                 (flx_arr[1])(i,j,k,0) = yflux_lo;
                 (flx_arr[1])(i,j,k,1) = (flx_arr[1])(i,j  ,k,0) * myhalf * (prim(i,j,k,0) + prim(i,j-1,k,0));
 
-                if (i == vbx_hi.x) {
+                if (i == bx_hi.x) {
                     (flx_arr[0])(i+1,j,k,0) = xflux_hi;
                     (flx_arr[0])(i+1,j,k,1) = (flx_arr[0])(i+1,j,k,0) * myhalf * (prim(i,j,k,0) + prim(i+1,j,k,0));
                 }
-                if (j == vbx_hi.y) {
+                if (j == bx_hi.y) {
                     (flx_arr[1])(i,j+1,k,0) = yflux_hi;
                     (flx_arr[1])(i,j+1,k,1) = (flx_arr[1])(i,j+1,k,0) * myhalf * (prim(i,j,k,0) + prim(i,j+1,k,0));
                 }
@@ -907,8 +911,9 @@ void erf_substep_T (int step, int /*nrk*/,
         // We only add to the flux registers in the final RK step
         if (l_reflux) {
             int strt_comp_reflux = 0;
-            // For now we don't reflux (rho theta) because it seems to create issues at c/f boundaries
-            int  num_comp_reflux = 1;
+            // rho and (rho theta); only (rho theta) is refluxed (see ERF::post_timestep), since the
+            // coarse/fine faces of a fine level carry the coarse mass flux (CFFaceFluxes)
+            int  num_comp_reflux = 2;
             if (level < finest_level) {
                 fr_as_crse->CrseAdd(mfi,
                     {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},

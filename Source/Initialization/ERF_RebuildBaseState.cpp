@@ -280,8 +280,8 @@ ERF::rebuild_base_state (int lev)
     else
     {
         // Uniform, ConstantDensity, ConstantDensityLinearTheta, Isentropic, MoistBaseState,
-        // HindCast, and an input sounding of SoundingType::ConstantDensity: the problem's own
-        // hydrostatic construction, as at initialization
+        // HindCast, and an input sounding of SoundingType::ConstantDensity: the hydrostatic
+        // construction of initHSE, as at initialization
         initHSE(lev);
     }
 

@@ -23,7 +23,7 @@ struct RadChoice;
 struct ForceRestoreSoil
 {
     const amrex::MultiFab* q_sfc     = nullptr;  ///< surface-layer water content [m^3/m^3]
-    const amrex::MultiFab* q_deep    = nullptr;  ///< column water content [m^3/m^3]; constant without the deep reservoir
+    const amrex::MultiFab* q_deep    = nullptr;  ///< column water content [m^3/m^3]; constant in time without the deep reservoir (per column with seb_init_soil_moisture_from_file)
     const amrex::MultiFab* t_sfc     = nullptr;  ///< surface temperature [K]
     const amrex::MultiFab* rain_rate = nullptr;  ///< rain of the last step [kg/m^2/s], component 0; nullptr without seb_precipitation_source
     amrex::Real d_s      = 0.0;    ///< surface layer depth [m] (seb_moisture_layer_depth_m)

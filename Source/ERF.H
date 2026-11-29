@@ -443,7 +443,7 @@ public:
     // The reflux of the pressure impulse on the coarse/fine faces normal to the momentum
     // (ERF_MomentumReflux.cpp, erf.momentum_reflux).  Public because they launch device lambdas
     // (CUDA requires it)
-    static bool momentum_reflux_enabled ();
+    bool momentum_reflux_enabled () const;
     amrex::MultiFab* momentum_reflux_pressure (int lev);
     void momentum_reflux_add_slow (int lev, amrex::MultiFab& P, const amrex::MultiFab& cons,
                                    const amrex::MultiFab& p0, const amrex::MultiFab& qt,
@@ -451,6 +451,9 @@ public:
     void momentum_reflux (int crse_lev);
     void momentum_reflux_add_sources (int lev, amrex::MultiFab& xmom_src, amrex::MultiFab& ymom_src);
     void momentum_reflux_reset ();
+    // The impulse still to be given, to and from a checkpoint
+    void write_momentum_reflux_checkpoint (const std::string& checkpointname) const;
+    void read_momentum_reflux_checkpoint (int lev);
 
     void WriteMyEBSurface ();
 
@@ -628,6 +631,11 @@ public:
     //! With erf.radiation.seb_init_t_deep_from_file, start the two-stream SEB deep
     //! (restoring) temperature of the land columns of level lev from the initial file's TMN
     void init_seb_t_deep_from_file (int lev);
+
+    //! With erf.radiation.seb_init_soil_moisture_from_file, start the two-stream SEB soil
+    //! water (q_s and q_deep) of the land columns of level lev from the initial file's
+    //! SMOIS, averaged over the depths of the balance with the layer thicknesses DZS
+    void init_seb_soil_moisture_from_file (int lev);
 
     //! With erf.radiation.seb_surface_layer_uses_skin, hand the two-stream surface energy
     //! balance's skin temperature of level lev to the zlo surface layer before it
@@ -1079,6 +1087,9 @@ public:
 
     // Build the nested base state of level lev in bs (on lev's grids) and place z_phys_cc[lev]
     void build_nested_base_state (int lev, amrex::MultiFab& bs);
+
+    // The nodal heights of a flat mesh at level lev's resolution on the boxes of z_nd
+    void flat_heights (int lev, amrex::MultiFab& z_nd);
 
     /**
      * Rebuild level lev's base state from the input sounding after a regrid made or

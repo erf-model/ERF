@@ -343,6 +343,12 @@ target_sources(${erf_exe_name}
     # the column's own value, hand it to new levels and hold it in the checkpoint; without
     # the input every one of these stays as it was.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBDeepInit.cpp
+    # Motivation: with erf.radiation.seb_init_soil_moisture_from_file the soil water of the
+    # balance starts from the initial file's SMOIS: the mean over a depth must weight each
+    # layer by its share of that depth and refuse soil shallower than the depth, the copy
+    # must leave water and refused columns alone, and the deep water, now per column, must
+    # no longer be reset each step, must reach new levels and must be in the checkpoint.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSoilInit.cpp
     # Motivation: with erf.ibseb.sun_mode = two_stream the building faces must
     # see the two-stream columns' sun: the same zenith, a morning sun in the
     # east, and the start date read the same way.

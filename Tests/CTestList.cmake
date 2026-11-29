@@ -5925,8 +5925,171 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
           "@PY@ nested plt2d00000 --field deep --log @LOG@ --count 78 --count 62" 3)
       add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_Restart_MPI "" "${_deep_on}" restart "${_deep_restart}" 3)
     endif()
+
+    # The first soil water of the two-stream force-restore balance from the wrfinput file's
+    # soil moisture, with erf.radiation.seb_init_soil_moisture_from_file.
+    # Tests/test_files/WRFInput_SEBSoilInit/make_wrfinput.py writes four soil layers 0.125,
+    # 0.25, 0.625 and 1 m thick with SMOIS = 0.0625 + 0.015625 n^2 + 0.00390625 i + 0.0078125 j
+    # and a block of water columns in both boxes; the deck's defaults are 0.75 and 0.875,
+    # values SMOIS never takes. check_soil.py works out the layer means over the two depths
+    # of the balance on its own and compares seb_q_sfc and seb_q_deep of every column with
+    # them: bit for bit at the start, and after two steps against the restore of q_s toward
+    # q_deep, which is the whole update without a latent heat flux. The legs: the input on,
+    # off, other depths (a depth inside a layer, the whole soil), thicknesses that are not exact in single precision, a
+    # tagged level without a file, a nest with a file, the restart cases (same input, input
+    # only in the restart, input only in the first run), the deep reservoir, and the stops:
+    # soil shallower than the depth, a mean above the upper bound, below the lower bound or
+    # above the porosity, a file without SMOIS or DZS, a water value the reader refuses, no
+    # file, another radiation model, the balance not prognostic and the two checks of
+    # seb_deep_layer_depth_m; with MPI, four ranks on two boxes, a refused column on each of
+    # two ranks, the nest on small boxes and the restart.
+    function(add_test_wrfinput_seb_soil TEST_NAME MAKE_OPTIONS RUNTIME_OPTIONS EXPECT CHECK)
+      set(_launch "")
+      set(_np 1)
+      if(ARGC GREATER 5)
+        set(_np ${ARGV5})
+        set(_launch "${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${ARGV5} ${MPIEXEC_PREFLAGS} ")
+      endif()
+      set(TEST_FILES_DIR WRFInput_SEBSoilInit)
+      setup_test()
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_make "${ERF_TEST_PYTHON} make_wrfinput.py ${MAKE_OPTIONS} > generate.log")
+      set(_exe "${_launch}${TEST_EXE} WRFInput_SEBSoilInit.i amrex.call_addr2line=0")
+      set(_py "${ERF_TEST_PYTHON} check_soil.py")
+      if("${EXPECT}" STREQUAL "runs")
+        set(_run "( ${_exe} ${RUNTIME_OPTIONS} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+      elseif("${EXPECT}" STREQUAL "stops")
+        # The run must stop; CHECK then finds the message in the log
+        set(_run "( ! ${_exe} ${RUNTIME_OPTIONS} > ${_log} 2>&1 )")
+      else()
+        # A run of two steps with a checkpoint after the first, then a restart from it.
+        # "restart_on": only the restart has the input. "restart_off": only the first run.
+        # "restart_reservoir": both have the input, only the restart the deep reservoir.
+        set(_first ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}_first.log)
+        set(_two "max_step=2 erf.check_file=chk erf.check_int=1")
+        set(_in "erf.radiation.seb_init_soil_moisture_from_file")
+        set(_a "")
+        set(_b "")
+        if("${EXPECT}" STREQUAL "restart_reservoir")
+          # Only the restart has the deep reservoir (and the porosity it needs)
+          set(_b "erf.radiation.seb_deep_prognostic_enable=true erf.radiation.seb_soil_porosity=0.5")
+        elseif("${EXPECT}" STREQUAL "restart_on")
+          set(_a "${_in}=false")
+        elseif("${EXPECT}" STREQUAL "restart_off")
+          set(_b "${_in}=false")
+        endif()
+        set(_run "rm -rf chk0000? && ( ${_exe} ${RUNTIME_OPTIONS} ${_a} ${_two} erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} ${RUNTIME_OPTIONS} ${_b} ${_two} erf.restart=chk00001 erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+      endif()
+      string(REPLACE "@PY@" "${_py}" _check "${CHECK}")
+      string(REPLACE "@LOG@" "${_log}" _check "${_check}")
+      add_test(${TEST_NAME} sh -c "rm -rf plt2d* && ${_make} && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${_np}
+          WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+          LABELS "regression;wrfinput" ATTACHED_FILES_ON_FAIL "${_log}")
+    endfunction(add_test_wrfinput_seb_soil)
+    set(_soil_named "@PY@ log @LOG@ 'erf.radiation.seb_init_soil_moisture_from_file = true'")
+    set(_soil_report "ERF::init_seb_soil_moisture_from_file")
+    # A water column of the file holds SMOIS = 1 here; a water value is not used
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit "--water 1" "max_step=2" runs
+        "@PY@ file plt2d00000 --log @LOG@ --count 78 && @PY@ file plt2d00002 --steps 2 && @PY@ log @LOG@ 'q_deep holds its value in each column; q_s relaxes toward it.'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Off "" "erf.radiation.seb_init_soil_moisture_from_file=false" runs
+        "@PY@ default plt2d00000 && @PY@ log @LOG@ '${_soil_report}' --absent")
+    # 0.25 m ends at the bottom of the second layer and 0.5 m inside the third
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Depths ""
+        "erf.radiation.seb_moisture_layer_depth_m=0.25 erf.radiation.seb_deep_layer_depth_m=0.5" runs
+        "@PY@ file plt2d00000 --d1 0.25 --d2 0.5 --log @LOG@ --count 78")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_WholeSoil "" "erf.radiation.seb_deep_layer_depth_m=2.0" runs
+        "@PY@ file plt2d00000 --d2 2.0 --log @LOG@ --count 78")
+    # Thicknesses that single precision does not hold exactly
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_InexactLayers "--dzs 0.1 0.3 0.6 1.0" "" runs
+        "@PY@ file plt2d00000 --dzs 0.1 0.3 0.6 1.0 --tol 1.0e-6 --log @LOG@ --count 78")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_TaggedLevel "--all-land"
+        "amr.max_level=1 amr.ref_ratio_vect=2 2 1 amr.n_error_buf=0 amr.blocking_factor=2 erf.regrid_int=-1 erf.refinement_indicators=boxa erf.boxa.max_level=1 erf.boxa.in_box_lo=2000.0 2000.0 erf.boxa.in_box_hi=6000.0 6000.0"
+        runs "@PY@ tagged plt2d00000 --log @LOG@ --count 96 && @PY@ log @LOG@ '${_soil_report}: level 1' --absent")
+    set(_soil_nest "amr.max_level=1 amr.ref_ratio_vect='2 2 1' erf.nc_init_file_1=wrfinput_d02 erf.nc_low_file_1=wrflowinp_d02")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Nested "--nest" "${_soil_nest}" runs
+        "@PY@ nested plt2d00000 --log @LOG@ --count 78 --count 62")
+    set(_soil_restart "@PY@ same plt2dA00002 plt2dB00002 && @PY@ file plt2dB00002 --steps 2 && @PY@ log @LOG@ 'NOTE: erf.radiation.seb_init_soil_moisture_from_file is not used on a restart' && @PY@ log @LOG@ '${_soil_report}' --absent")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Restart "" "" restart "${_soil_restart}")
+    # Both levels come back from the checkpoint
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Nested_Restart "--nest" "${_soil_nest}" restart
+        "@PY@ same plt2dA00002 plt2dB00002 && @PY@ nested plt2dB00002 --averaged && @PY@ log @LOG@ '${_soil_report}' --absent")
+    # With two-way coupling a level 0 column under the nest holds the mean of the q_deep of its fine land columns
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Nested_AveragedDown "--nest" "${_soil_nest} max_step=2" runs
+        "@PY@ nested plt2d00002 --averaged")
+    # A regrid after the first step re-makes the tagged level: q_deep is kept through it
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_TaggedLevel_Regrid "--all-land"
+        "max_step=2 amr.max_level=1 amr.ref_ratio_vect=2 2 1 amr.n_error_buf=0 amr.blocking_factor=2 erf.regrid_int=1 erf.refinement_indicators=boxa erf.boxa.max_level=1 erf.boxa.in_box_lo=2000.0 2000.0 erf.boxa.in_box_hi=6000.0 6000.0"
+        runs "@PY@ tagged plt2d00002 --deep-only")
+    # The input with the deep temperature from the file too, and no reservoir
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Restart_WithTDeep "--tmn" "erf.radiation.seb_init_t_deep_from_file=true" restart "${_soil_restart}")
+    # A restart that adds the deep reservoir: its deep moisture is the checkpoint's, per column
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_RestartAddsReservoir ""
+        "erf.radiation.seb_q_sfc_default=0.4375 erf.radiation.seb_q_deep_default=0.46875" restart_reservoir
+        "@PY@ file plt2dB00002 --defaults 0.4375 0.46875 --steps 2 && @PY@ log @LOG@ 'NOTE: the checkpoint has no TwoStream_TDeep; erf.radiation.seb_t_deep_default starts the deep temperature and the deep moisture is the checkpoint' && @PY@ log @LOG@ 'seb_q_deep_default start the deep reservoir' --absent")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_OlderCheckpoint "" "" restart_on
+        "@PY@ same plt2dA00002 plt2dB00002 && @PY@ default plt2dB00002 --deep-only && @PY@ log @LOG@ 'NOTE: the checkpoint has no TwoStream_QDeep: erf.radiation.seb_init_soil_moisture_from_file is not used on this restart' && @PY@ log @LOG@ '${_soil_report}' --absent")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_RestartInputOff "" "" restart_off
+        "@PY@ file plt2dA00002 --steps 2 && @PY@ default plt2dB00002 --deep-only && @PY@ log @LOG@ 'NOTE: the checkpoint holds TwoStream_QDeep, which is not read'")
+    # The deep reservoir: without rain or evaporation it holds its first value, the file's
+    set(_soil_reservoir "erf.radiation.seb_deep_prognostic_enable=true erf.radiation.seb_soil_porosity=0.5 erf.radiation.seb_q_sfc_default=0.4375 erf.radiation.seb_q_deep_default=0.46875")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Reservoir "" "${_soil_reservoir} max_step=2" runs
+        "@PY@ file plt2d00000 --defaults 0.4375 0.46875 --log @LOG@ --count 78 && @PY@ file plt2d00002 --defaults 0.4375 0.46875 --steps 2 && @PY@ log @LOG@ 'q_deep is the first value of the deep reservoir.'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Reservoir_Restart "" "${_soil_reservoir}" restart
+        "@PY@ same plt2dA00002 plt2dB00002 && @PY@ file plt2dB00002 --defaults 0.4375 0.46875 --steps 2 && @PY@ log @LOG@ '${_soil_report}' --absent")
+    # A top layer saturated at the porosity: the file's single-precision 0.439 is 2.4e-8 of
+    # the value above the double, and the column starts on the porosity
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_AtPorosity "--land 0 0.439"
+        "erf.radiation.seb_deep_prognostic_enable=true erf.radiation.seb_soil_porosity=0.439 erf.radiation.seb_q_sfc_default=0.375 erf.radiation.seb_q_deep_default=0.375" runs
+        "@PY@ file plt2d00000 --land 0 0.439 --defaults 0.375 0.375 --tol 1.0e-7 --log @LOG@ --count 78")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_AbovePorosity "--land 0 0.625" "${_soil_reservoir}" stops
+        "${_soil_named} && @PY@ log @LOG@ 'min(erf.radiation.seb_prognostic_q_max, the porosity)] = [0.000000, 0.500000] m3/m3 on 1 land column(s) over the top 0.100000 m and on 0 over the top 1.000000 m; the largest such mean is 0.625000 m3/m3. The porosity (erf.radiation.seb_soil_porosity, or MAXSMC of erf.radiation.seb_soil_type) is one value for the domain'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_TooShallow "" "erf.radiation.seb_deep_layer_depth_m=2.5" stops
+        "${_soil_named} && @PY@ log @LOG@ '2.000000 m in all) must each be finite and > 0 and together reach erf.radiation.seb_deep_layer_depth_m = 2.500000 m'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_AboveRange "--land 0 0.5" "erf.radiation.seb_prognostic_q_max=0.25" stops
+        "${_soil_named} && @PY@ log @LOG@ 'erf.radiation.seb_prognostic_q_max] = [0.000000, 0.250000] m3/m3 on 1 land column(s) over the top 0.100000 m and on 0 over the top 1.000000 m; the largest such mean is 0.500000 m3/m3' && @PY@ log @LOG@ 'is one value for the domain' --absent")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_RangeRaised "--land 0 0.5" "" runs
+        "@PY@ file plt2d00000 --land 0 0.5 --log @LOG@ --count 78")
+    # The top layer holds less than 0.09375 in 18 land columns (i + 2 j < 8); the lowest mean
+    # of the top metre is 0.10546875
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_BelowRange "" "erf.radiation.seb_prognostic_q_min=0.09375" stops
+        "${_soil_named} && @PY@ log @LOG@ '[0.093750, 1.000000] m3/m3 on 18 land column(s) over the top 0.100000 m and on 0 over the top 1.000000 m' && @PY@ log @LOG@ 'the largest such mean' --absent")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_NoSMOIS "--omit SMOIS" "" stops
+        "${_soil_named} && @PY@ log @LOG@ 'the initial file of level 0 gave no usable SMOIS'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_NoDZS "--omit DZS" "" stops
+        "${_soil_named} && @PY@ log @LOG@ 'the initial file of level 0 gave no usable DZS'")
+    # The reader does not hold a field with a value outside its own range, on water too
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_FlagOnWater "--water -999" "" stops
+        "${_soil_named} && @PY@ log @LOG@ 'the initial file of level 0 gave no usable SMOIS'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_NoFile "" "erf.init_type=Uniform" stops
+        "${_soil_named} && @PY@ log @LOG@ 'the initial file of level 0 gave no usable SMOIS'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_NotTwoStream "" "erf.radiation_model=None" stops
+        "${_soil_named} && @PY@ log @LOG@ 'needs erf.radiation_model = TwoStream'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_NotPrognostic "" "erf.radiation.seb_prognostic_enable=false" stops
+        "${_soil_named} && @PY@ log @LOG@ 'needs erf.radiation.seb_prognostic_enable = true'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_DepthNotUsed ""
+        "erf.radiation.seb_init_soil_moisture_from_file=false erf.radiation.seb_deep_layer_depth_m=0.5" stops
+        "@PY@ log @LOG@ 'erf.radiation.seb_deep_layer_depth_m is used only with erf.radiation.seb_deep_prognostic_enable = true or erf.radiation.seb_init_soil_moisture_from_file = true'")
+    add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_DepthNotDeeper "" "erf.radiation.seb_deep_layer_depth_m=0.1" stops
+        "@PY@ log @LOG@ 'erf.radiation.seb_deep_layer_depth_m must be deeper than seb_moisture_layer_depth_m'")
+    if(ERF_ENABLE_MPI)
+      add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_MPI "" "max_step=2" runs
+          "@PY@ file plt2d00000 --log @LOG@ --count 78 && @PY@ file plt2d00002 --steps 2" 4)
+      # One refused column in each box, so each rank holds one: the count is the sum over the ranks
+      # and the largest refused mean, 0.5 in the second box, is the largest over the ranks
+      add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_AboveRange_MPI "--land 0 0.5 --land-west 0 0.375"
+          "erf.radiation.seb_prognostic_q_max=0.25" stops
+          "${_soil_named} && @PY@ log @LOG@ 'on 2 land column(s) over the top 0.100000 m' && @PY@ log @LOG@ 'the largest such mean is 0.500000 m3/m3' && @PY@ log @LOG@ 'the largest such mean is 0.375000 m3/m3' --absent" 2)
+      add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Nested_AveragedDown_MPI "--nest" "${_soil_nest} max_step=2 amr.max_grid_size=4" runs
+          "@PY@ nested plt2d00002 --averaged" 3)
+      add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Nested_MPI "--nest" "${_soil_nest} amr.max_grid_size=4" runs
+          "@PY@ nested plt2d00000 --log @LOG@ --count 78 --count 62" 3)
+      add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Restart_MPI "" "" restart "${_soil_restart}" 3)
+    endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, and WRFInput_SEBSkinInit: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, and WRFInput_SEBSoilInit: Python netCDF4 and numpy are required")
   endif()
 endif()
 
@@ -6876,8 +7039,8 @@ endif()
 # example model directory (Tests/StructureModelExample) compiled in: one point pushes
 # on still air in a periodic box with 50 N along x. With no friction or gravity, the
 # volume integral of x_velocity at t = 4 s is F t / rho_0 = 200 m^4/s (rho_0 = 1, and
-# the density stays 1 to 6e-9 at these speeds), checked to 1e-5 relative because
-# fvolumesum prints 6 significant digits; the model's fields reach the
+# the density stays 1 to 6e-9 at these speeds), checked to 1e-5 relative
+# (fvolumesum prints 10 significant digits); the model's fields reach the
 # ERF plotfile; and a restart from the mid-run checkpoint reproduces the final
 # plotfile exactly, and the model's checkpointed impulse (50 N for 4 s = 200 N s) is the
 # same in both logs. Without a fire the model gets no fire view (StructureStep::fire is
@@ -6916,6 +7079,24 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set_tests_properties(Structures_ExampleModel PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
             ATTACHED_FILES_ON_FAIL "${_smx_dir}/straight.log;${_smx_dir}/momentum.txt;${_smx_dir}/restart.log")
+        # The reflux of the pressure impulse on coarse/fine faces normal to the momentum
+        # (erf.momentum_reflux, erf-model/ERF#5017), with the model on a level 1 of ratio 2 under
+        # two-way coupling: the composite integral of x_velocity at t = 4 s plus the impulse still to
+        # be given is F t / rho_0 = 200 m^4/s to 1e-6 relative (with the option off the integral is
+        # 200.61 and 202.16), for a patch with faces normal to the force and for a cube; a restart
+        # from the mid-run checkpoint reads the impulse and reproduces the final plotfile exactly;
+        # a checkpoint written with the option off restarts with it on; and a level whose fine level
+        # goes away gives its last impulse once and then none (momentum_reflux_budget.sh).
+        set(_smx_mr_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_MomentumReflux)
+        file(MAKE_DIRECTORY ${_smx_mr_dir})
+        file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/momentum_reflux_budget.sh
+             DESTINATION ${_smx_mr_dir})
+        add_test(NAME Structures_ExampleModel_MomentumReflux
+                 COMMAND sh momentum_reflux_budget.sh "${_smx_mpi}" "${_smx_exe}" "${_smx_fvs}" "${FCOMPARE_EXE}"
+                 WORKING_DIRECTORY ${_smx_mr_dir})
+        set_tests_properties(Structures_ExampleModel_MomentumReflux PROPERTIES
+            LABELS "regression;structures" TIMEOUT 1200 PROCESSORS 2
+            ATTACHED_FILES_ON_FAIL "${_smx_mr_dir}/normal/run.log;${_smx_mr_dir}/normal/restart.log;${_smx_mr_dir}/cube/run.log;${_smx_mr_dir}/cube/restart.log;${_smx_mr_dir}/nofile/restart.log;${_smx_mr_dir}/gone/run.log")
       endif()
       set(_smx_fe_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_FinerLevelElsewhere)
       file(MAKE_DIRECTORY ${_smx_fe_dir})

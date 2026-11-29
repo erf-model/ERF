@@ -494,6 +494,23 @@ public:
   bool seb_init_t_deep_from_file = false;
 
   /**
+   * @brief At a fresh start, the soil water of a land column is the soil moisture profile
+   * of the wrfinput file (SMOIS, with the layer thicknesses DZS) in place of
+   * seb_q_sfc_default and seb_q_deep_default: q_s is the thickness-weighted mean over the
+   * top seb_moisture_layer_depth_m, q_deep the mean over the top seb_deep_layer_depth_m
+   * (ERF_SEBSoilInit.H). A water column keeps the defaults. q_deep is then part of the
+   * state of the balance: it is not reset to seb_q_deep_default, it follows the grids
+   * through a regrid and it is written to the checkpoint and read back. Without
+   * seb_deep_prognostic_enable a column holds its q_deep for the run; with it the file's
+   * value is the first value of the reservoir. Requires seb_prognostic_enable and a
+   * wrfinput file with SMOIS and DZS whose layers reach seb_deep_layer_depth_m; a land
+   * mean that is not finite, lies outside [seb_prognostic_q_min, seb_prognostic_q_max] or,
+   * with a porosity, above it stops the run. Default false: q_s and q_deep begin at the
+   * defaults in every column.
+   */
+  bool seb_init_soil_moisture_from_file = false;
+
+  /**
    * @brief Two-way coupling of moisture as well: the surface layer takes its land surface
    * mixing ratio from the balance's surface water, so its moisture flux follows the soil
    * and dries as the balance's q_s does. Without seb_soil_type it is
@@ -729,9 +746,10 @@ public:
   bool seb_deep_prognostic_enable = false;
 
   /**
-   * @brief Depth d_2 [m] of the soil column of seb_deep_prognostic_enable. Default 1 m.
-   * Must be finite and deeper than seb_moisture_layer_depth_m; giving it without
-   * seb_deep_prognostic_enable stops at start-up.
+   * @brief Depth d_2 [m] of the soil column of seb_deep_prognostic_enable, and the depth
+   * over which seb_init_soil_moisture_from_file averages the file's soil moisture for
+   * q_deep. Default 1 m. Must be finite and deeper than seb_moisture_layer_depth_m; giving
+   * it without either input stops at start-up.
    */
   amrex::Real seb_deep_layer_depth_m = 1.0;
 
@@ -970,6 +988,7 @@ public:
    * - erf.radiation.seb_surface_layer_uses_skin (bool, optional, default false)
    * - erf.radiation.seb_init_skin_from_file (bool, optional, default false)
    * - erf.radiation.seb_init_t_deep_from_file (bool, optional, default false)
+   * - erf.radiation.seb_init_soil_moisture_from_file (bool, optional, default false)
    * - erf.radiation.seb_surface_layer_uses_moisture (bool, optional, default false)
    * - erf.radiation.seb_soil_moisture_wilt (real, optional, default 0.066, 0 <= wilt < fc)
    * - erf.radiation.seb_soil_moisture_fc (real, optional, default 0.329, wilt < fc <= 1)
@@ -1348,6 +1367,7 @@ public:
       pp.query("radiation.seb_surface_layer_uses_skin", seb_surface_layer_uses_skin);
       pp.query("radiation.seb_init_skin_from_file", seb_init_skin_from_file);
       pp.query("radiation.seb_init_t_deep_from_file", seb_init_t_deep_from_file);
+      pp.query("radiation.seb_init_soil_moisture_from_file", seb_init_soil_moisture_from_file);
       pp.query("radiation.seb_surface_layer_uses_moisture", seb_surface_layer_uses_moisture);
       pp.query("radiation.seb_soil_moisture_wilt", seb_soil_moisture_wilt);
       pp.query("radiation.seb_soil_moisture_fc", seb_soil_moisture_fc);
@@ -1531,6 +1551,14 @@ public:
                        "skin temperature restores toward the deep temperature");
       }
 
+      // The soil water of the file is a first value of q_s, which evolves only in the
+      // prognostic balance; without it q_s is seb_q_sfc_default at every radiation step.
+      if (seb_init_soil_moisture_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_init_soil_moisture_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: without it the soil "
+                       "water is erf.radiation.seb_q_sfc_default at every radiation step");
+      }
+
       // Moisture coupling: the surface mixing ratio is q_sat at the skin temperature, so
       // it needs the skin coupling; and beta needs a wilting point below field capacity.
       // The wilting point and field capacity: checked whenever they are given or used. The
@@ -1581,7 +1609,11 @@ public:
                            "mixing ratio is the saturation value at the balance's skin "
                            "temperature");
           }
-          if (seb_q_sfc_default <= seb_soil_moisture_wilt &&
+          // With seb_init_soil_moisture_from_file the land columns start from the file and
+          // the defaults are the values of the water columns, where the balance does not
+          // run: the two NOTEs below would then describe a soil the run does not have.
+          if (!seb_init_soil_moisture_from_file &&
+              seb_q_sfc_default <= seb_soil_moisture_wilt &&
               amrex::ParallelDescriptor::IOProcessor()) {
               amrex::Print() << "NOTE: erf.radiation.seb_surface_layer_uses_moisture: the soil "
                                 "starts at or below the wilting point (seb_q_sfc_default = "
@@ -1597,7 +1629,8 @@ public:
           }
           // q_s restores toward q_deep, which defaults to 0: a forgotten q_deep dries the soil
           // over seb_moisture_restore_timescale_s.
-          if (seb_q_deep_default < seb_soil_moisture_wilt &&
+          if (!seb_init_soil_moisture_from_file &&
+              seb_q_deep_default < seb_soil_moisture_wilt &&
               amrex::ParallelDescriptor::IOProcessor()) {
               amrex::Print() << "NOTE: erf.radiation.seb_surface_layer_uses_moisture: "
                                 "seb_q_deep_default = " << seb_q_deep_default
@@ -1714,9 +1747,20 @@ public:
                        "erf.radiation.seb_deep_prognostic_enable = true: the drainage leaves "
                        "the bottom of the deep soil column (Mahfouf and Noilhan 1996, Eq. 4)");
       }
-      if (pp.contains("radiation.seb_deep_layer_depth_m") && !seb_deep_prognostic_enable) {
+      if (pp.contains("radiation.seb_deep_layer_depth_m") && !seb_deep_prognostic_enable &&
+          !seb_init_soil_moisture_from_file) {
           amrex::Abort("erf.radiation.seb_deep_layer_depth_m is used only with "
-                       "erf.radiation.seb_deep_prognostic_enable = true");
+                       "erf.radiation.seb_deep_prognostic_enable = true or "
+                       "erf.radiation.seb_init_soil_moisture_from_file = true");
+      }
+      // The depth is the reservoir's and the averaging depth of the file's soil moisture
+      if ((seb_deep_prognostic_enable || seb_init_soil_moisture_from_file) &&
+          !(std::isfinite(seb_deep_layer_depth_m) &&
+            seb_deep_layer_depth_m > seb_moisture_layer_depth_m)) {
+          amrex::Abort("erf.radiation.seb_deep_layer_depth_m must be deeper than "
+                       "seb_moisture_layer_depth_m (" + std::to_string(seb_moisture_layer_depth_m) +
+                       " m): the column contains the surface layer; got " +
+                       std::to_string(seb_deep_layer_depth_m));
       }
       if (pp.contains("radiation.seb_drainage_c3_m") && !seb_drainage_enable) {
           amrex::Abort("erf.radiation.seb_drainage_c3_m is used only with "
@@ -1729,14 +1773,6 @@ public:
       }
       if (!hydrology) { return; }
 
-      if (seb_deep_prognostic_enable &&
-          !(std::isfinite(seb_deep_layer_depth_m) &&
-            seb_deep_layer_depth_m > seb_moisture_layer_depth_m)) {
-          amrex::Abort("erf.radiation.seb_deep_layer_depth_m must be deeper than "
-                       "seb_moisture_layer_depth_m (" + std::to_string(seb_moisture_layer_depth_m) +
-                       " m): the column contains the surface layer; got " +
-                       std::to_string(seb_deep_layer_depth_m));
-      }
       if (seb_drainage_enable && seb_soil_type == 0 &&
           !pp.contains("radiation.seb_soil_moisture_fc")) {
           amrex::Abort("erf.radiation.seb_drainage_enable needs a field capacity: give "
