@@ -6186,6 +6186,11 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     set(_maps_nest "amr.max_level=1 amr.ref_ratio_vect='2 2 1' erf.nc_init_file_1=wrfinput_d02 erf.nc_low_file_1=wrflowinp_d02")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested "--nest" "${_maps_nest}" runs
         "@PY@ nested plt2d00000 --log @LOG@ --count 96 --count 64 && @PY@ nested plt2d00001")
+    # The nest's file holds ALBEDO and no ALBBCK under a parent with ALBBCK: the run goes
+    # on with the file's values and the log warns that the two levels hold different kinds
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_MixedAlbedo "--nest --nest-albedo-only" "${_maps_nest}" runs
+        "@PY@ nested plt2d00000 --count 96 --count 64 --nest-albedo ALBEDO --log @LOG@ && @PY@ log @LOG@ 'WARNING: ${_maps_alb} = true: level 1 takes ALBEDO and level 0 takes ALBBCK' && @PY@ log ${CMAKE_CURRENT_BINARY_DIR}/test_files/WRFInput_SEBSurfaceMaps_Nested/WRFInput_SEBSurfaceMaps_Nested.log 'WARNING: ${_maps_alb}' --absent")
+    set_tests_properties(WRFInput_SEBSurfaceMaps_Nested_MixedAlbedo PROPERTIES DEPENDS WRFInput_SEBSurfaceMaps_Nested)
     # The nest's file has no EMISS: level 1 does not fall back on level 0
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_NoEMISS "--nest --nest-no-emiss" "${_maps_nest}" stops
         "@PY@ log @LOG@ '${_maps_eps} = true: the initial file gave level 1 no usable EMISS'")

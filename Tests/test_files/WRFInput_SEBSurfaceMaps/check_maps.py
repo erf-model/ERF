@@ -85,6 +85,8 @@ def main():
     parser.add_argument("args", nargs="+")
     parser.add_argument("--albedo", choices=sorted(ALBEDO), default="ALBBCK")
     parser.add_argument("--emissivity", choices=sorted(EMISSIVITY), default="EMISS")
+    parser.add_argument("--nest-albedo", choices=("ALBBCK", "ALBEDO"),
+                        help="the field the log names for level 1 (default: that of level 0)")
     parser.add_argument("--uniform", action="store_true")
     parser.add_argument("--absent", action="store_true")
     parser.add_argument("--snow", type=float)
@@ -190,7 +192,8 @@ def main():
         text = open(a.log).read()
         want_fields = [f for f, on in ((a.albedo, a.albedo != "input"), (a.emissivity, a.emissivity != "input")) if on]
         got = [(int(m.group(1)), m.group(4), int(m.group(3))) for m in REPORT.finditer(text)]
-        want = [(lev, f, c) for lev, c in enumerate(a.count) for f in want_fields]
+        want = [(lev, a.nest_albedo if lev > 0 and f == a.albedo and a.nest_albedo else f, c)
+                for lev, c in enumerate(a.count) for f in want_fields]
         if got != want:
             errors.append(f"{a.log}: (level, field, columns) reported {got}, expected {want}")
 

@@ -647,17 +647,19 @@ ERF::check_seb_surface_layer ()
               "land-surface, urban or surface model: it owns the surface, and the two-stream "
               "balance does not advance its soil water then");
     }
-    // The same combinations: the sweep takes the albedo and the emissivity of that model
-    // before the two-stream model's own fields, so the file's maps would not be used.
-    for (const char* name : {"albedo", "emissivity"}) {
-        const bool on = (std::string(name) == "albedo") ? rc.seb_albedo_from_file
-                                                        : rc.seb_emissivity_from_file;
-        if (on && (solverChoice.lsm_type != LandSurfaceType::None ||
-                   solverChoice.urban_type != UrbanType::None || m_SurfaceModel)) {
-            Abort(std::string("erf.radiation.seb_") + name + "_from_file = true cannot be used "
-                  "with a land-surface, urban or surface model: it supplies the " + name +
-                  " of the surface, and the file's map would not be used");
-        }
+    // The sweep takes the albedo and the emissivity of a surface model before the
+    // two-stream model's own fields, so the file's maps would not be used. A land-surface
+    // or urban model is refused in init_seb_surface_maps, which runs before the surface
+    // model is built.
+    if (rc.seb_albedo_from_file && m_SurfaceModel) {
+        Abort("erf.radiation.seb_albedo_from_file = true cannot be used with a land-surface, "
+              "urban or surface model: it supplies the albedo of the surface, and the file's "
+              "map would not be used");
+    }
+    if (rc.seb_emissivity_from_file && m_SurfaceModel) {
+        Abort("erf.radiation.seb_emissivity_from_file = true cannot be used with a "
+              "land-surface, urban or surface model: it supplies the emissivity of the "
+              "surface, and the file's map would not be used");
     }
     SurfaceLayer* surface_layer = m_SurfaceLayer[Orientation::zlo()].get();
 
@@ -939,16 +941,6 @@ ERF::seb_surface_maps (int lev) const
     if (solverChoice.rad_type != RadiationType::TwoStream) { return maps; }
     if (!rc.seb_albedo_from_file && !rc.seb_emissivity_from_file) { return maps; }
 
-    // With a land-surface or urban model the reader hands the file's fields to that model
-    // and wrf_surface_fields holds none, so the tests below would blame the file. A
-    // surface model is refused in check_seb_surface_layer.
-    if (solverChoice.lsm_type != LandSurfaceType::None ||
-        solverChoice.urban_type != UrbanType::None || m_SurfaceModel) {
-        Abort(std::string("erf.radiation.seb_") +
-              (rc.seb_albedo_from_file ? "albedo" : "emissivity") + "_from_file = true cannot "
-              "be used with a land-surface, urban or surface model: it supplies the albedo and "
-              "the emissivity of the surface, and the file's map would not be used");
-    }
     // The text of a stop; built only then, since this runs at every call of the model.
     const auto stop = [&] (const std::string& input, const std::string& missing)
     {
@@ -1011,11 +1003,24 @@ ERF::apply_seb_surface_maps (int lev)
 void
 ERF::init_seb_surface_maps (int lev)
 {
+    const RadChoice& rc = solverChoice.radChoice;
+    // With a land-surface or urban model the reader hands the file's fields to that model
+    // and wrf_surface_fields holds none, so seb_surface_maps would blame the file. Checked
+    // here, once at the start, and not at every call of the model. A surface model is
+    // built later and is refused in check_seb_surface_layer.
+    if (solverChoice.rad_type == RadiationType::TwoStream &&
+        (rc.seb_albedo_from_file || rc.seb_emissivity_from_file) &&
+        (solverChoice.lsm_type != LandSurfaceType::None ||
+         solverChoice.urban_type != UrbanType::None)) {
+        Abort(std::string("erf.radiation.seb_") +
+              (rc.seb_albedo_from_file ? "albedo" : "emissivity") + "_from_file = true cannot "
+              "be used with a land-surface, urban or surface model: it supplies the albedo and "
+              "the emissivity of the surface, and the file's map would not be used");
+    }
     const SEBSurfaceMaps maps = seb_surface_maps(lev);
     if (!maps.albedo && !maps.emissivity) { return; }
     apply_seb_surface_maps(lev);
 
-    const RadChoice& rc = solverChoice.radChoice;
     const bool own = (lev == 0) || has_own_init_file(lev);
     const auto report = [&] (const MultiFab& map, const char* input, const std::string& field,
                              const char* scalar, Real scalar_value)
@@ -1037,6 +1042,21 @@ ERF::init_seb_surface_maps (int lev)
         const bool bck = maps.albedo == wrf_surface_fields.get(lev, WRFSurfaceFields::Field::ALBBCK);
         report(*maps.albedo, "erf.radiation.seb_albedo_from_file", bck ? "ALBBCK" : "ALBEDO",
                "erf.radiation.surface_albedo_sw", rc.surface_albedo_sw);
+        // ALBBCK is snow-free and ALBEDO includes the snow of the file's time: say so
+        // when this level and the one below hold different kinds. The level below has
+        // passed seb_surface_maps, so it holds one of the two.
+        if (lev > 0) {
+            const bool bck_below =
+                wrf_surface_fields.get(lev-1, WRFSurfaceFields::Field::ALBBCK) != nullptr;
+            if (bck != bck_below) {
+                Print() << "WARNING: erf.radiation.seb_albedo_from_file = true: level " << lev
+                        << " takes " << (bck ? "ALBBCK" : "ALBEDO") << " and level " << lev-1
+                        << " takes " << (bck_below ? "ALBBCK" : "ALBEDO") << ". ALBBCK is the "
+                        << "snow-free albedo and ALBEDO includes the snow on the ground at "
+                        << "the file's time, so the two levels can differ where there was "
+                        << "snow.\n";
+            }
+        }
     }
     if (maps.emissivity) {
         report(*maps.emissivity, "erf.radiation.seb_emissivity_from_file", "EMISS",

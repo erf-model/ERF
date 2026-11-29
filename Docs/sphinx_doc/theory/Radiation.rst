@@ -1443,7 +1443,8 @@ takes them from there, so the input must stay set on the restart.
   the input. When ``ALBBCK`` is not held and ``ALBEDO`` is, ``ALBEDO`` is taken, also when
   ``ALBBCK`` is in the file with a value outside [0, 1]. The choice is made level by level,
   so a nest whose file has no ``ALBBCK`` can hold ``ALBEDO`` over a parent that holds
-  ``ALBBCK``; the log line of each level names the field.
+  ``ALBBCK``; the log line of each level names the field, and a WARNING names the two
+  levels when a level and the one below it hold different kinds.
 - ERF takes the values of the file as they are. Adjustments another model makes to these
   fields when it starts are not made here.
 - A level whose boxes do not span the column takes its radiation from its parent and does
@@ -1453,7 +1454,11 @@ takes them from there, so the input must stay set on the restart.
   emissivity has none.
 - The analytic building modes of IBSEB keep their own ground albedo and emissivity inputs.
 - A run that sets neither input still reads ``EMISS`` when the file has it and writes it to
-  the checkpoint, as it does the other surface fields.
+  the checkpoint, as it does the other surface fields. An executable built before ``EMISS``
+  was added does not know that entry of the checkpoint: it prints a warning and drops the
+  surface fields of that checkpoint.
+- With the snow layer, ``seb_albedo`` of a level made or moved by a regrid shows the file's
+  snow-free albedo until the next radiation call, which writes the blend with the snow.
 - Both inputs need ``seb_prognostic_enable`` and no land-surface, urban or surface model: the
   reader holds the fields only then.
 - With ``seb_use_radiation_fluxes = false`` the balance takes its net fluxes from the

@@ -24,7 +24,7 @@ a message that names the input, when the file cannot give the field.
 | File | Role |
 | --- | --- |
 | `WRFInput_SEBSurfaceMaps.i` | One level, 12 x 8 x 8 cells in two boxes, `max_step = 1`, two-stream radiation with `seb_prognostic_enable` and `seb_use_radiation_fluxes`, a fixed sun (cosine of the zenith angle 0.5), the default optics of the layers (they do not scatter), `surface_albedo_sw = 0.75`, `surface_emissivity_lw = 0.5`, both inputs on; writes `seb_albedo`, `seb_emissivity`, `seb_sw_net`, `seb_lw_net` and `seb_t_sfc` to the 2D plotfiles `plt2d00000` and `plt2d00001` |
-| `make_wrfinput.py` | Writes `wrfinput_d01` and `wrflowinp_d01`; `--no-albbck`, `--no-albedo` and `--no-emiss` leave a field out; `--bad FIELD VALUE` puts the value in the column (8, 5); `--uniform` writes one albedo and one emissivity for every column; `--nest` also writes `wrfinput_d02` and `wrflowinp_d02` for a second level, and `--nest-no-emiss` leaves `EMISS` out of that file |
+| `make_wrfinput.py` | Writes `wrfinput_d01` and `wrflowinp_d01`; `--no-albbck`, `--no-albedo` and `--no-emiss` leave a field out; `--bad FIELD VALUE` puts the value in the column (8, 5); `--uniform` writes one albedo and one emissivity for every column; `--nest` also writes `wrfinput_d02` and `wrflowinp_d02` for a second level, `--nest-no-emiss` leaves `EMISS` out of that file, and `--nest-albedo-only` writes its albedo as `ALBEDO` with no `ALBBCK` |
 | `check_maps.py` | Compares `seb_albedo` and `seb_emissivity` of every column of a plotfile with the formulas in `make_wrfinput.py`; checks the closed forms of the absorbed fluxes; compares two plotfiles; looks for a message in a log |
 
 ## Data and acknowledgements
@@ -153,6 +153,7 @@ Not covered here:
 | `WRFInput_SEBSurfaceMaps_Regrid` | the level is made after step 1 and moved after step 2 | level 1 at steps 2 and 3 |
 | `WRFInput_SEBSurfaceMaps_PartialDepthRegrid` | as `_Regrid`, with boxes 300 m deep in the 800 m domain | level 1 at steps 2 and 3 |
 | `WRFInput_SEBSurfaceMaps_Nested` | a second level with `wrfinput_d02` | level 1 holds that file's fields |
+| `WRFInput_SEBSurfaceMaps_Nested_MixedAlbedo` | the nest's file holds `ALBEDO` and no `ALBBCK` | level 1 holds that file's fields; the log warns that the levels hold different kinds, and the log of `_Nested` has no such warning |
 | `WRFInput_SEBSurfaceMaps_FluxDefaults` | `seb_use_radiation_fluxes = false` | both fields at steps 0 and 1; the NOTE |
 | `WRFInput_SEBSurfaceMaps_ALBBCKOutside` | one `ALBBCK` of 1.5, `ALBEDO` in the file | albedo is `ALBEDO` |
 | `WRFInput_SEBSurfaceMaps_Restart` | checkpoint after step 1, restart | same plotfile at step 2; the log names the checkpoint |

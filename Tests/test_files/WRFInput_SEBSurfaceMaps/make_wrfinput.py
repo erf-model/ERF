@@ -147,6 +147,7 @@ def main():
     parser.add_argument("--uniform", action="store_true")
     parser.add_argument("--nest", action="store_true")
     parser.add_argument("--nest-no-emiss", action="store_true")
+    parser.add_argument("--nest-albedo-only", action="store_true")
     args = parser.parse_args()
 
     i = np.arange(NX, dtype=np.float64)[None, :] + np.zeros((NY, 1))
@@ -172,6 +173,9 @@ def main():
         fine = {"ALBBCK": nest_albbck(fi, fj), "EMISS": nest_emiss(fi, fj)}
         if args.nest_no_emiss:
             del fine["EMISS"]
+        if args.nest_albedo_only:
+            # The same numbers under the other name: the nest then holds ALBEDO and no ALBBCK
+            fine["ALBEDO"] = fine.pop("ALBBCK")
         write_file("wrfinput_d02", NEST_N, NEST_N, NEST_RATIO, NEST_LO, 1000.0 / NEST_RATIO,
                    np.ones((NEST_N, NEST_N)), fine)
         write_low_file("wrflowinp_d02", NEST_N, NEST_N)
