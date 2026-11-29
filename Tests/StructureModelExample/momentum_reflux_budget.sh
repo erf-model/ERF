@@ -62,11 +62,12 @@ one_case () {  # name, low and high corner of the patch in level-0 cells
 one_case normal "4 0 0" "11 15 15"
 one_case cube   "4 4 4" "11 11 11"
 
-# A checkpoint without the impulse (the option was off): the restart runs and reads none
+# A checkpoint without the impulse (the option off, which it is not by default): the restart
+# runs and reads none
 rm -rf nofile
 mkdir -p nofile/rst
 cd nofile
-run ../inputs_structure_example $COMMON erf.box1.in_box_lo_indices_crse=4 0 0 erf.box1.in_box_hi_indices_crse=11 15 15 max_step=8 erf.plot_int_1=-1 erf.check_int=8 > run.log 2>&1
+run ../inputs_structure_example $COMMON erf.box1.in_box_lo_indices_crse=4 0 0 erf.box1.in_box_hi_indices_crse=11 15 15 erf.momentum_reflux=false max_step=8 erf.plot_int_1=-1 erf.check_int=8 > run.log 2>&1
 test ! -e chk00008/Level_0/MomRefluxX_H
 cd rst
 run ../../inputs_structure_example $COMMON erf.box1.in_box_lo_indices_crse=4 0 0 erf.box1.in_box_hi_indices_crse=11 15 15 erf.momentum_reflux=true erf.plot_int_1=-1 erf.check_int=-1 erf.restart=../chk00008 > ../restart.log 2>&1
