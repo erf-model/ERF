@@ -6,9 +6,10 @@
  * RRTMGP_ENABLE_KOKKOS paths under Submodules/RRTMGP/cpp: compute_tau_rayleigh and
  * combine_and_reorder_2str without its reorder (mo_gas_optics_kernels.h), the
  * 2-stream combine of the cloud optics (mo_cloud_optics.h), delta-scaling and the 2-stream increments
- * (mo_optical_props_kernels.h), and sw_two_stream, sw_source_2str, adding and
- * sw_solver_2stream (mo_rte_solver_kernels.h). Also the 2-stream subcolumn sampling
- * of the clouds, and the surface albedos and broadband surface fluxes by band, from
+ * (mo_optical_props_kernels.h), and sw_solver_2stream with sw_two_stream,
+ * sw_source_2str and adding (mo_rte_solver_kernels.h), fused into one kernel that
+ * also makes the increments. Also the 2-stream subcolumn sampling of the clouds,
+ * and the surface albedos and broadband surface fluxes by band, from
  * ERF_RRTMGP_Interface.cpp.
  *
  * As in the other ports, the kernel bodies are copied with the arithmetic, its order
@@ -145,7 +146,8 @@ cloud_optics_sw (int ncol, int nlay, int nbnd,
 /**
  * The SW overload of get_subsampled_clouds in ERF_RRTMGP_Interface.cpp: the cloud
  * optical properties by band (ncol,nlay,nbnd) mapped to g-points (ncol,nlay,ngpt)
- * with the subcolumn cloud mask (MCICA)
+ * with the subcolumn cloud mask (MCICA), and then delta-scaled, which the Kokkos
+ * rrtmgp_sw does before it adds them to the gas optics
  */
 template <typename RealT>
 void
@@ -183,19 +185,30 @@ subsampled_clouds_sw (int ncol, int nlay, int nbnd, int ngpt,
     get_subcolumn_mask<RealT>(ncol, nlay, ngpt, Array<RealT const,2>(cldfrac_rad.p, ncol, nlay), overlap,
                               Array<int const,1>(seeds.p, ncol), cldmask);
 
-    // Assign optical properties to subcolumns (note this implements MCICA)
+    // Assign optical properties to subcolumns (note this implements MCICA), and
+    // delta-scale them as delta_scale_2str does
+    constexpr RealT eps = 3*std::numeric_limits<RealT>::min();
     flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
     {
         auto ibnd = gpoint_bands(igpt);
+        RealT tau = 0;
+        RealT ssa = 0;
+        RealT g   = 0;
         if (cldmask(icol,ilay,igpt) == 1) {
-            subsampled_tau(icol,ilay,igpt) = cloud_tau(icol,ilay,ibnd);
-            subsampled_ssa(icol,ilay,igpt) = cloud_ssa(icol,ilay,ibnd);
-            subsampled_g  (icol,ilay,igpt) = cloud_g  (icol,ilay,ibnd);
-        } else {
-            subsampled_tau(icol,ilay,igpt) = 0;
-            subsampled_ssa(icol,ilay,igpt) = 0;
-            subsampled_g  (icol,ilay,igpt) = 0;
+            tau = cloud_tau(icol,ilay,ibnd);
+            ssa = cloud_ssa(icol,ilay,ibnd);
+            g   = cloud_g  (icol,ilay,ibnd);
         }
+        if (tau > eps) {
+            RealT f  = g   * g;
+            RealT wf = ssa * f;
+            tau = (1. - wf) * tau;
+            ssa = (ssa - wf) / (1.0 - wf);
+            g   = (g   -  f) / (1.0 -  f);
+        }
+        subsampled_tau(icol,ilay,igpt) = tau;
+        subsampled_ssa(icol,ilay,igpt) = ssa;
+        subsampled_g  (icol,ilay,igpt) = g;
     });
 }
 
@@ -218,321 +231,228 @@ delta_scale_2str (int ncol, int nlay, int ngpt,
     });
 }
 
-/** Increment the 2-stream properties 1 by the 2-stream properties 2, both by g-point */
-template <typename RealT>
-void
-increment_2stream_by_2stream (int ncol, int nlay, int ngpt,
-                              Array<RealT,3> const& tau1, Array<RealT,3> const& ssa1, Array<RealT,3> const& g1,
-                              Array<RealT const,3> const& tau2, Array<RealT const,3> const& ssa2,
-                              Array<RealT const,3> const& g2)
-{
-    constexpr RealT eps = 3*std::numeric_limits<RealT>::min();
-    flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
-    {
-        // t=tau1 + tau2
-        RealT tau12 = tau1(icol,ilay,igpt) + tau2(icol,ilay,igpt);
-        // w=(tau1*ssa1 + tau2*ssa2) / t
-        RealT tauscat12 = tau1(icol,ilay,igpt) * ssa1(icol,ilay,igpt) +
-                          tau2(icol,ilay,igpt) * ssa2(icol,ilay,igpt);
-        g1(icol,ilay,igpt) = (tau1(icol,ilay,igpt) * ssa1(icol,ilay,igpt) * g1(icol,ilay,igpt) +
-                              tau2(icol,ilay,igpt) * ssa2(icol,ilay,igpt) * g2(icol,ilay,igpt))
-                               / std::fmax(eps,tauscat12);
-        ssa1(icol,ilay,igpt) = tauscat12 / std::fmax(eps,tau12);
-        tau1(icol,ilay,igpt) = tau12;
-    });
-}
-
 /**
- * Increment the 2-stream properties 1 by g-point by the 2-stream properties 2 by band,
- * with the g-point limits of the bands gpt_lims(2,nbnd)
+ * Increment the 2-stream properties 1 by the 2-stream properties 2, as
+ * RRTMGP's increment_2stream_by_2stream and inc_2stream_by_2stream_bybnd
+ * (mo_optical_props_kernels.h) do for each element
  */
 template <typename RealT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void
-inc_2stream_by_2stream_bybnd (int ncol, int nlay, int ngpt,
-                              Array<RealT,3> const& tau1, Array<RealT,3> const& ssa1, Array<RealT,3> const& g1,
-                              Array<RealT const,3> const& tau2, Array<RealT const,3> const& ssa2,
-                              Array<RealT const,3> const& g2, int nbnd, Array<int const,2> const& gpt_lims)
+increment_2stream (RealT& tau1, RealT& ssa1, RealT& g1, RealT tau2, RealT ssa2, RealT g2) noexcept
 {
     constexpr RealT eps = 3*std::numeric_limits<RealT>::min();
-    flat_for(ncol, nlay, ngpt, nbnd, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt, int ibnd) noexcept
-    {
-        if (igpt >= gpt_lims(0,ibnd) && igpt <= gpt_lims(1,ibnd) ) {
-            // t=tau1 + tau2
-            RealT tau12 = tau1(icol,ilay,igpt) + tau2(icol,ilay,ibnd);
-            // w=(tau1*ssa1 + tau2*ssa2) / t
-            RealT tauscat12 = tau1(icol,ilay,igpt) * ssa1(icol,ilay,igpt) +
-                              tau2(icol,ilay,ibnd) * ssa2(icol,ilay,ibnd);
-            g1(icol,ilay,igpt) = (tau1(icol,ilay,igpt) * ssa1(icol,ilay,igpt) * g1(icol,ilay,igpt) +
-                                  tau2(icol,ilay,ibnd) * ssa2(icol,ilay,ibnd) * g2(icol,ilay,ibnd)) / std::fmax(eps,tauscat12);
-            ssa1(icol,ilay,igpt) = tauscat12 / std::fmax(eps,tau12);
-            tau1(icol,ilay,igpt) = tau12;
-        }
-    });
-}
-
-/** Upper boundary condition: incident flux times a factor by column */
-template <typename RealT>
-void
-apply_BC (int ncol, int nlay, int ngpt, bool top_at_1, Array<RealT const,2> const& inc_flux,
-          Array<RealT const,1> const& factor, Array<RealT,3> const& flux_dn)
-{
-    const int top_level = top_at_1 ? 0 : nlay;
-    flat_for(ncol, ngpt, [=] AMREX_GPU_DEVICE (int icol, int igpt) noexcept
-    {
-        flux_dn(icol, top_level, igpt) = inc_flux(icol,igpt) * factor(icol);
-    });
+    // t=tau1 + tau2
+    RealT tau12 = tau1 + tau2;
+    // w=(tau1*ssa1 + tau2*ssa2) / t
+    RealT tauscat12 = tau1 * ssa1 + tau2 * ssa2;
+    g1   = (tau1 * ssa1 * g1 + tau2 * ssa2 * g2) / std::fmax(eps,tauscat12);
+    ssa1 = tauscat12 / std::fmax(eps,tau12);
+    tau1 = tau12;
 }
 
 /**
  * Two-stream solutions to direct and diffuse reflectance and transmittance for a
  * layer with optical depth tau, single scattering albedo w0, and asymmetery
- * parameter g (Meador and Weaver, 1980, doi:10.1175/1520-0469(1980)037<0630:TSATRT>2.0.CO;2)
+ * parameter g (Meador and Weaver, 1980, doi:10.1175/1520-0469(1980)037<0630:TSATRT>2.0.CO;2),
+ * as sw_two_stream computes them for each layer and g-point
  */
 template <typename RealT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void
-sw_two_stream (int ncol, int nlay, int ngpt, Array<RealT const,1> const& mu0,
-               Array<RealT const,3> const& tau, Array<RealT const,3> const& w0, Array<RealT const,3> const& g,
-               Array<RealT,3> const& Rdif, Array<RealT,3> const& Tdif, Array<RealT,3> const& Rdir,
-               Array<RealT,3> const& Tdir, Array<RealT,3> const& Tnoscat)
+sw_two_stream (RealT mu0, RealT mu0_inv, RealT tau, RealT w0, RealT g,
+               RealT& Rdif, RealT& Tdif, RealT& Rdir, RealT& Tdir, RealT& Tnoscat) noexcept
 {
-    ScratchArray<RealT,1> mu0_inv_s(ncol);
-    auto const& mu0_inv = mu0_inv_s.array();
-
     RealT eps = std::numeric_limits<RealT>::epsilon();
 
-    amrex::ParallelFor(ncol, [=] AMREX_GPU_DEVICE (int icol) noexcept
-    {
-        mu0_inv(icol) = 1./mu0(icol);
-    });
+    // Zdunkowski Practical Improved Flux Method "PIFM"
+    //  (Zdunkowski et al., 1980;  Contributions to Atmospheric Physics 53, 147-66)
+    RealT gamma1= (8. - w0 * (5. + 3. * g)) * .25;
+    RealT gamma2=  3. *(w0 * (1. -      g)) * .25;
+    RealT gamma3= (2. - 3. * mu0  *     g ) * .25;
+    RealT gamma4=  1. - gamma3;
 
-    flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
-    {
-        // Zdunkowski Practical Improved Flux Method "PIFM"
-        //  (Zdunkowski et al., 1980;  Contributions to Atmospheric Physics 53, 147-66)
-        RealT gamma1= (8. - w0(icol,ilay,igpt) * (5. + 3. * g(icol,ilay,igpt))) * .25;
-        RealT gamma2=  3. *(w0(icol,ilay,igpt) * (1. -      g(icol,ilay,igpt))) * .25;
-        RealT gamma3= (2. - 3. * mu0(icol)  *               g(icol,ilay,igpt) ) * .25;
-        RealT gamma4=  1. - gamma3;
+    RealT alpha1 = gamma1 * gamma4 + gamma2 * gamma3;           // Eq. 16
+    RealT alpha2 = gamma1 * gamma3 + gamma2 * gamma4;           // Eq. 17
+    // Eq 18;  k = SQRT(gamma1**2 - gamma2**2), limited below to avoid div by 0.
+    //   k = 0 for isotropic, conservative scattering; this lower limit on k
+    //   gives relative error with respect to conservative solution
+    //   of < 0.1% in Rdif down to tau = 10^-9
+    RealT k = std::sqrt(std::fmax((gamma1 - gamma2) *
+                                  (gamma1 + gamma2),
+                                  1.e-12));
+    RealT exp_minusktau = std::exp(-tau*k);
 
-        RealT alpha1 = gamma1 * gamma4 + gamma2 * gamma3;           // Eq. 16
-        RealT alpha2 = gamma1 * gamma3 + gamma2 * gamma4;           // Eq. 17
-        // Eq 18;  k = SQRT(gamma1**2 - gamma2**2), limited below to avoid div by 0.
-        //   k = 0 for isotropic, conservative scattering; this lower limit on k
-        //   gives relative error with respect to conservative solution
-        //   of < 0.1% in Rdif down to tau = 10^-9
-        RealT k = std::sqrt(std::fmax((gamma1 - gamma2) *
-                                      (gamma1 + gamma2),
-                                      1.e-12));
-        RealT exp_minusktau = std::exp(-tau(icol,ilay,igpt)*k);
+    // Diffuse reflection and transmission
+    RealT exp_minus2ktau = exp_minusktau * exp_minusktau;
 
-        // Diffuse reflection and transmission
-        RealT exp_minus2ktau = exp_minusktau * exp_minusktau;
+    // Refactored to avoid rounding errors when k, gamma1 are of very different magnitudes
+    RealT RT_term = 1. / (k      * (1. + exp_minus2ktau)  +
+                          gamma1 * (1. - exp_minus2ktau) );
 
-        // Refactored to avoid rounding errors when k, gamma1 are of very different magnitudes
-        RealT RT_term = 1. / (k      * (1. + exp_minus2ktau)  +
-                              gamma1 * (1. - exp_minus2ktau) );
+    // Equation 25
+    Rdif = RT_term * gamma2 * (1. - exp_minus2ktau);
 
-        // Equation 25
-        Rdif(icol,ilay,igpt) = RT_term * gamma2 * (1. - exp_minus2ktau);
+    // Equation 26
+    Tdif = RT_term * 2. * k * exp_minusktau;
 
-        // Equation 26
-        Tdif(icol,ilay,igpt) = RT_term * 2. * k * exp_minusktau;
+    // Transmittance of direct, unscattered beam. Also used below
+    Tnoscat = std::exp(-tau*mu0_inv);
 
-        // Transmittance of direct, unscattered beam. Also used below
-        Tnoscat(icol,ilay,igpt) = std::exp(-tau(icol,ilay,igpt)*mu0_inv(icol));
+    // Direct reflect and transmission
+    RealT k_mu     = k * mu0;
+    RealT k_gamma3 = k * gamma3;
+    RealT k_gamma4 = k * gamma4;
 
-        // Direct reflect and transmission
-        RealT k_mu     = k * mu0(icol);
-        RealT k_gamma3 = k * gamma3;
-        RealT k_gamma4 = k * gamma4;
+    // Equation 14, multiplying top and bottom by exp(-k*tau)
+    //   and rearranging to avoid div by 0.
+    RT_term =  w0 * RT_term/((std::fabs(1. - k_mu*k_mu) >= eps) ? 1. - k_mu*k_mu : eps);
 
-        // Equation 14, multiplying top and bottom by exp(-k*tau)
-        //   and rearranging to avoid div by 0.
-        RT_term =  w0(icol,ilay,igpt) * RT_term/((std::fabs(1. - k_mu*k_mu) >= eps) ? 1. - k_mu*k_mu : eps);
+    Rdir = RT_term  *
+       ((1. - k_mu) * (alpha2 + k_gamma3)                  -
+        (1. + k_mu) * (alpha2 - k_gamma3) * exp_minus2ktau -
+        2.0 * (k_gamma3 - alpha2 * k_mu)  * exp_minusktau  * Tnoscat);
 
-        Rdir(icol,ilay,igpt) = RT_term  *
-           ((1. - k_mu) * (alpha2 + k_gamma3)                  -
-            (1. + k_mu) * (alpha2 - k_gamma3) * exp_minus2ktau -
-            2.0 * (k_gamma3 - alpha2 * k_mu)  * exp_minusktau  * Tnoscat(icol,ilay,igpt));
-
-        // Equation 15, multiplying top and bottom by exp(-k*tau),
-        //   multiplying through by exp(-tau/mu0) to
-        //   prefer underflow to overflow
-        // Omitting direct transmittance
-        Tdir(icol,ilay,igpt) =
-                 -RT_term * ((1. + k_mu) * (alpha1 + k_gamma4) * Tnoscat(icol,ilay,igpt) -
-                             (1. - k_mu) * (alpha1 - k_gamma4) * exp_minus2ktau * Tnoscat(icol,ilay,igpt) -
-                              2.0 * (k_gamma4 + alpha1 * k_mu)  * exp_minusktau );
-    });
-}
-
-/** Direct beam source for diffuse radiation in layers and at surface; report direct beam as a byproduct */
-template <typename RealT>
-void
-sw_source_2str (int ncol, int nlay, int ngpt, bool top_at_1, Array<RealT const,3> const& Rdir,
-                Array<RealT const,3> const& Tdir, Array<RealT const,3> const& Tnoscat,
-                Array<RealT const,2> const& sfc_albedo, Array<RealT,3> const& source_up,
-                Array<RealT,3> const& source_dn, Array<RealT,2> const& source_sfc,
-                Array<RealT,3> const& flux_dn_dir)
-{
-    if (top_at_1) {
-        flat_for(ncol, ngpt, [=] AMREX_GPU_DEVICE (int icol, int igpt) noexcept
-        {
-            for (int ilev=0; ilev<nlay; ilev++) {
-                source_up(icol,ilev,igpt)     =    Rdir(icol,ilev,igpt) * flux_dn_dir(icol,ilev,igpt);
-                source_dn(icol,ilev,igpt)     =    Tdir(icol,ilev,igpt) * flux_dn_dir(icol,ilev,igpt);
-                flux_dn_dir(icol,ilev+1,igpt) = Tnoscat(icol,ilev,igpt) * flux_dn_dir(icol,ilev,igpt);
-                if (ilev == nlay-1) {
-                    source_sfc(icol,igpt) = flux_dn_dir(icol,nlay,igpt)*sfc_albedo(icol,igpt);
-                }
-            }
-        });
-    } else {
-        // layer index = level index
-        // previous level is up (+1)
-        flat_for(ncol, ngpt, [=] AMREX_GPU_DEVICE (int icol, int igpt) noexcept
-        {
-            for (int ilev=nlay-1; ilev>=0; ilev--) {
-                source_up(icol,ilev,igpt)   =    Rdir(icol,ilev,igpt) * flux_dn_dir(icol,ilev+1,igpt);
-                source_dn(icol,ilev,igpt)   =    Tdir(icol,ilev,igpt) * flux_dn_dir(icol,ilev+1,igpt);
-                flux_dn_dir(icol,ilev,igpt) = Tnoscat(icol,ilev,igpt) * flux_dn_dir(icol,ilev+1,igpt);
-                if (ilev ==    0) {
-                    source_sfc(icol,igpt) = flux_dn_dir(icol,    0,igpt)*sfc_albedo(icol,igpt);
-                }
-            }
-        });
-    }
+    // Equation 15, multiplying top and bottom by exp(-k*tau),
+    //   multiplying through by exp(-tau/mu0) to
+    //   prefer underflow to overflow
+    // Omitting direct transmittance
+    Tdir = -RT_term * ((1. + k_mu) * (alpha1 + k_gamma4) * Tnoscat -
+                       (1. - k_mu) * (alpha1 - k_gamma4) * exp_minus2ktau * Tnoscat -
+                        2.0 * (k_gamma4 + alpha1 * k_mu)  * exp_minusktau );
 }
 
 /**
- * Transport of diffuse radiation through a vertically layered atmosphere.
- * Equations are after Shonk and Hogan 2008, doi:10.1175/2007JCLI1940.1 (SH08)
+ * Two-stream SW solve with scattering, which is RRTMGP's sw_solver_2stream
+ * (sw_two_stream, sw_source_2str, adding and the sum of the direct and diffuse
+ * fluxes) and its boundary conditions, in one kernel by column and g-point.
+ *
+ * The optical properties of each layer are those of the gas, tau, ssa and g
+ * (ncol,nlay,ngpt), incremented by the aerosols by band (ncol,nlay,nbnd) when
+ * aer_tau.p is not null, and then by the clouds by g-point (ncol,nlay,ngpt) when
+ * cld_tau.p is not null. These are the increments the Kokkos version makes to its
+ * optical properties before it solves, so the solves are the same bit for bit.
+ *
+ * The incident flux is inc_flux (ncol,ngpt) times mu0, and the surface albedos are
+ * by band, transposed (nbnd,ncol). flux_dn is the total (diffuse plus direct).
  */
 template <typename RealT>
 void
-adding (int ncol, int nlay, int ngpt, bool top_at_1, Array<RealT const,2> const& albedo_sfc,
-        Array<RealT const,3> const& rdif, Array<RealT const,3> const& tdif,
-        Array<RealT const,3> const& src_dn, Array<RealT const,3> const& src_up,
-        Array<RealT const,2> const& src_sfc, Array<RealT,3> const& flux_up, Array<RealT,3> const& flux_dn)
-{
-    ScratchArray<RealT,3> albedo_s(ncol, ngpt, nlay+1);
-    ScratchArray<RealT,3> src_s   (ncol, ngpt, nlay+1);
-    ScratchArray<RealT,3> denom_s (ncol, ngpt, nlay);
-    auto const& albedo = albedo_s.array();
-    auto const& src    = src_s.array();
-    auto const& denom  = denom_s.array();
-
-    if (top_at_1) {
-        flat_for(ncol, ngpt, [=] AMREX_GPU_DEVICE (int icol, int igpt) noexcept
-        {
-            int ilev = nlay;
-            // Albedo of lowest level is the surface albedo...
-            albedo(icol,igpt,ilev)  = albedo_sfc(icol,igpt);
-            // ... and source of diffuse radiation is surface emission
-            src(icol,igpt,ilev) = src_sfc(icol,igpt);
-
-            // From bottom to top of atmosphere --
-            //   compute albedo and source of upward radiation
-            for (ilev=nlay-1; ilev>=0; ilev--) {
-                denom(icol,igpt,ilev) = 1./(1. - rdif(icol,ilev,igpt)*albedo(icol,igpt,ilev+1));    // Eq 10
-                albedo(icol,igpt,ilev) = rdif(icol,ilev,igpt) +
-                    tdif(icol,ilev,igpt)*tdif(icol,ilev,igpt) * albedo(icol,igpt,ilev+1) * denom(icol,igpt,ilev); // Equation 9
-                // Equation 11 -- source is emitted upward radiation at top of layer plus
-                //   radiation emitted at bottom of layer,
-                //   transmitted through the layer and reflected from layers below (tdiff*src*albedo)
-                src(icol,igpt,ilev) =  src_up(icol, ilev, igpt) +
-                    tdif(icol,ilev,igpt) * denom(icol,igpt,ilev) *
-                    (src(icol,igpt,ilev+1) + albedo(icol,igpt,ilev+1)*src_dn(icol,ilev,igpt));
-            }
-
-            // Eq 12, at the top of the domain upwelling diffuse is due to ...
-            ilev = 0;
-            flux_up(icol,ilev,igpt) = flux_dn(icol,ilev,igpt) * albedo(icol,igpt,ilev) +  // ... reflection of incident diffuse and
-                src(icol,igpt,ilev);                                  // emission from below
-
-            // From the top of the atmosphere downward -- compute fluxes
-            for (ilev = 1; ilev <= nlay; ilev++) {
-                flux_dn(icol,ilev,igpt) = (tdif(icol,ilev-1,igpt)*flux_dn(icol,ilev-1,igpt) +   // Equation 13
-                                           rdif(icol,ilev-1,igpt)*src(icol,igpt,ilev) +
-                                           src_dn(icol,ilev-1,igpt)) * denom(icol,igpt,ilev-1);
-                flux_up(icol,ilev,igpt) = flux_dn(icol,ilev,igpt) * albedo(icol,igpt,ilev) +  // Equation 12
-                                          src(icol,igpt,ilev);
-            }
-        });
-    } else {
-        flat_for(ncol, ngpt, [=] AMREX_GPU_DEVICE (int icol, int igpt) noexcept
-        {
-            int ilev = 0;
-            // Albedo of lowest level is the surface albedo...
-            albedo(icol,igpt,ilev)  = albedo_sfc(icol,igpt);
-            // ... and source of diffuse radiation is surface emission
-            src(icol,igpt,ilev) = src_sfc(icol,igpt);
-
-            // From bottom to top of atmosphere --
-            //   compute albedo and source of upward radiation
-            for (ilev = 0; ilev < nlay; ilev++) {
-                denom (icol,igpt,ilev) = 1./(1. - rdif(icol,ilev,igpt)*albedo(icol,igpt,ilev));                // Eq 10
-                albedo(icol,igpt,ilev+1) = rdif(icol,ilev,igpt) +
-                    tdif(icol,ilev,igpt)*tdif(icol,ilev,igpt) * albedo(icol,igpt,ilev) * denom(icol,igpt,ilev); // Equation 9
-                // Equation 11 -- source is emitted upward radiation at top of layer plus
-                //   radiation emitted at bottom of layer,
-                //   transmitted through the layer and reflected from layers below (tdiff*src*albedo)
-                src(icol,igpt,ilev+1) =  src_up(icol, ilev, igpt) +
-                    tdif(icol,ilev,igpt) * denom(icol,igpt,ilev) *
-                    (src(icol,igpt,ilev) + albedo(icol,igpt,ilev)*src_dn(icol,ilev,igpt));
-            }
-
-            // Eq 12, at the top of the domain upwelling diffuse is due to ...
-            ilev = nlay;
-            flux_up(icol,ilev,igpt) = flux_dn(icol,ilev,igpt) * albedo(icol,igpt,ilev) +  // ... reflection of incident diffuse and
-                src(icol,igpt,ilev);                          // scattering by the direct beam below
-
-            // From the top of the atmosphere downward -- compute fluxes
-            for (ilev=nlay-1; ilev >= 0; ilev--) {
-                flux_dn(icol,ilev,igpt) = (tdif(icol,ilev,igpt)*flux_dn(icol,ilev+1,igpt) +   // Equation 13
-                                           rdif(icol,ilev,igpt)*src(icol,igpt,ilev) +
-                                           src_dn(icol, ilev, igpt)) * denom(icol,igpt,ilev);
-                flux_up(icol,ilev,igpt) = flux_dn(icol,ilev,igpt) * albedo(icol,igpt,ilev) +  // Equation 12
-                                          src(icol,igpt,ilev);
-            }
-        });
-    }
-}
-
-/** Two-stream SW solve with scattering; flux_dn is the total (diffuse plus direct) */
-template <typename RealT>
-void
-sw_solver_2stream (int ncol, int nlay, int ngpt, bool top_at_1, Array<RealT const,3> const& tau,
-                   Array<RealT const,3> const& ssa, Array<RealT const,3> const& g, Array<RealT const,1> const& mu0,
+sw_solver_2stream (int ncol, int nlay, int ngpt, bool top_at_1,
+                   Array<RealT const,3> const& tau, Array<RealT const,3> const& ssa,
+                   Array<RealT const,3> const& g,
+                   Array<RealT const,3> const& aer_tau, Array<RealT const,3> const& aer_ssa,
+                   Array<RealT const,3> const& aer_g,
+                   Array<RealT const,3> const& cld_tau, Array<RealT const,3> const& cld_ssa,
+                   Array<RealT const,3> const& cld_g,
+                   Array<int const,1> const& gpoint_bands, Array<RealT const,1> const& mu0,
+                   Array<RealT const,2> const& inc_flux,
                    Array<RealT const,2> const& sfc_alb_dir, Array<RealT const,2> const& sfc_alb_dif,
                    Array<RealT,3> const& flux_up, Array<RealT,3> const& flux_dn, Array<RealT,3> const& flux_dir)
 {
-    ScratchArray<RealT,3> Rdif_s      (ncol, nlay, ngpt);
-    ScratchArray<RealT,3> Tdif_s      (ncol, nlay, ngpt);
-    ScratchArray<RealT,3> Rdir_s      (ncol, nlay, ngpt);
-    ScratchArray<RealT,3> Tdir_s      (ncol, nlay, ngpt);
-    ScratchArray<RealT,3> Tnoscat_s   (ncol, nlay, ngpt);
-    ScratchArray<RealT,3> source_up_s (ncol, nlay, ngpt);
-    ScratchArray<RealT,3> source_dn_s (ncol, nlay, ngpt);
-    ScratchArray<RealT,2> source_srf_s(ncol, ngpt);
-    using C3 = Array<RealT const,3>;
+    // What the upward sweep of adding keeps for the downward one
+    ScratchArray<RealT,3> rdif_s  (ncol, nlay, ngpt);
+    ScratchArray<RealT,3> tdif_s  (ncol, nlay, ngpt);
+    ScratchArray<RealT,3> src_up_s(ncol, nlay, ngpt);
+    ScratchArray<RealT,3> src_dn_s(ncol, nlay, ngpt);
+    ScratchArray<RealT,3> denom_s (ncol, nlay, ngpt);
+    ScratchArray<RealT,3> albedo_s(ncol, nlay+1, ngpt);
+    ScratchArray<RealT,3> src_s   (ncol, nlay+1, ngpt);
+    auto const& rdif   = rdif_s.array();
+    auto const& tdif   = tdif_s.array();
+    auto const& src_up = src_up_s.array();
+    auto const& src_dn = src_dn_s.array();
+    auto const& denom  = denom_s.array();
+    auto const& albedo = albedo_s.array();
+    auto const& src    = src_s.array();
 
-    // Cell properties: transmittance and reflectance for direct and diffuse radiation
-    sw_two_stream<RealT>(ncol, nlay, ngpt, mu0, tau, ssa, g,
-                         Rdif_s.array(), Tdif_s.array(), Rdir_s.array(), Tdir_s.array(), Tnoscat_s.array());
+    const bool add_aer = (aer_tau.p != nullptr);
+    const bool add_cld = (cld_tau.p != nullptr);
 
-    sw_source_2str<RealT>(ncol, nlay, ngpt, top_at_1,
-                          C3(Rdir_s.array()), C3(Tdir_s.array()), C3(Tnoscat_s.array()), sfc_alb_dir,
-                          source_up_s.array(), source_dn_s.array(), source_srf_s.array(), flux_dir);
+    // The levels at the top of the domain and at the surface, and, for the layer
+    // ilay, the levels above and below it
+    const int top_level = top_at_1 ? 0 : nlay;
+    const int sfc_level = top_at_1 ? nlay : 0;
+    const int above = top_at_1 ? 0 : 1;
+    const int below = top_at_1 ? 1 : 0;
 
-    adding<RealT>(ncol, nlay, ngpt, top_at_1, sfc_alb_dif, C3(Rdif_s.array()), C3(Tdif_s.array()),
-                  C3(source_dn_s.array()), C3(source_up_s.array()),
-                  Array<RealT const,2>(source_srf_s.array()), flux_up, flux_dn);
-
-    // adding computes only diffuse flux; flux_dn is total
-    flat_for(ncol, nlay+1, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
+    flat_for(ncol, ngpt, [=] AMREX_GPU_DEVICE (int icol, int igpt) noexcept
     {
-        flux_dn(icol,ilay,igpt) = flux_dn(icol,ilay,igpt) + flux_dir(icol,ilay,igpt);
+        const int ibnd = gpoint_bands(igpt);
+        const RealT mu0_inv = 1./mu0(icol);
+
+        // Upper boundary conditions: the incident direct flux and no diffuse flux
+        flux_dir(icol,top_level,igpt) = inc_flux(icol,igpt) * mu0(icol);
+        const RealT flux_dn_top = 0;
+
+        // From the top of the atmosphere down: the optical properties and the
+        // two-stream solution of each layer, and the direct beam and the sources
+        // of diffuse radiation it gives (sw_source_2str)
+        for (int i = 0; i < nlay; ++i) {
+            const int ilay = top_at_1 ? i : nlay-1-i;
+            RealT t = tau(icol,ilay,igpt);
+            RealT w = ssa(icol,ilay,igpt);
+            RealT a = g  (icol,ilay,igpt);
+            if (add_aer) {
+                increment_2stream(t, w, a, aer_tau(icol,ilay,ibnd), aer_ssa(icol,ilay,ibnd),
+                                  aer_g(icol,ilay,ibnd));
+            }
+            if (add_cld) {
+                increment_2stream(t, w, a, cld_tau(icol,ilay,igpt), cld_ssa(icol,ilay,igpt),
+                                  cld_g(icol,ilay,igpt));
+            }
+            RealT Rdif, Tdif, Rdir, Tdir, Tnoscat;
+            sw_two_stream(mu0(icol), mu0_inv, t, w, a, Rdif, Tdif, Rdir, Tdir, Tnoscat);
+            rdif(icol,ilay,igpt) = Rdif;
+            tdif(icol,ilay,igpt) = Tdif;
+
+            const RealT dir_above = flux_dir(icol,ilay+above,igpt);
+            src_up(icol,ilay,igpt)         =    Rdir * dir_above;
+            src_dn(icol,ilay,igpt)         =    Tdir * dir_above;
+            flux_dir(icol,ilay+below,igpt) = Tnoscat * dir_above;
+        }
+
+        // adding: transport of diffuse radiation (Shonk and Hogan 2008,
+        // doi:10.1175/2007JCLI1940.1). Albedo of lowest level is the surface
+        // albedo, and source of diffuse radiation is the direct beam it reflects
+        albedo(icol,sfc_level,igpt) = sfc_alb_dif(ibnd,icol);
+        src   (icol,sfc_level,igpt) = flux_dir(icol,sfc_level,igpt)*sfc_alb_dir(ibnd,icol);
+
+        // From bottom to top of atmosphere --
+        //   compute albedo and source of upward radiation
+        for (int i = nlay-1; i >= 0; --i) {
+            const int ilay = top_at_1 ? i : nlay-1-i;
+            const int lev_up = ilay+above;
+            const int lev_dn = ilay+below;
+            denom(icol,ilay,igpt) = 1./(1. - rdif(icol,ilay,igpt)*albedo(icol,lev_dn,igpt));    // Eq 10
+            albedo(icol,lev_up,igpt) = rdif(icol,ilay,igpt) +
+                tdif(icol,ilay,igpt)*tdif(icol,ilay,igpt) * albedo(icol,lev_dn,igpt) * denom(icol,ilay,igpt); // Equation 9
+            // Equation 11 -- source is emitted upward radiation at top of layer plus
+            //   radiation emitted at bottom of layer,
+            //   transmitted through the layer and reflected from layers below (tdiff*src*albedo)
+            src(icol,lev_up,igpt) =  src_up(icol,ilay,igpt) +
+                tdif(icol,ilay,igpt) * denom(icol,ilay,igpt) *
+                (src(icol,lev_dn,igpt) + albedo(icol,lev_dn,igpt)*src_dn(icol,ilay,igpt));
+        }
+
+        // Eq 12, at the top of the domain upwelling diffuse is due to ...
+        flux_up(icol,top_level,igpt) = flux_dn_top * albedo(icol,top_level,igpt) +  // ... reflection of incident diffuse and
+            src(icol,top_level,igpt);                                                // scattering by the direct beam below
+        flux_dn(icol,top_level,igpt) = flux_dn_top + flux_dir(icol,top_level,igpt);
+
+        // From the top of the atmosphere downward -- compute fluxes; flux_dn is the
+        // total, and dn the diffuse flux
+        RealT dn = flux_dn_top;
+        for (int i = 0; i < nlay; ++i) {
+            const int ilay = top_at_1 ? i : nlay-1-i;
+            const int lev_dn = ilay+below;
+            dn = (tdif(icol,ilay,igpt)*dn +   // Equation 13
+                  rdif(icol,ilay,igpt)*src(icol,lev_dn,igpt) +
+                  src_dn(icol,ilay,igpt)) * denom(icol,ilay,igpt);
+            flux_up(icol,lev_dn,igpt) = dn * albedo(icol,lev_dn,igpt) +  // Equation 12
+                                        src(icol,lev_dn,igpt);
+            flux_dn(icol,lev_dn,igpt) = dn + flux_dir(icol,lev_dn,igpt);
+        }
     });
 }
 

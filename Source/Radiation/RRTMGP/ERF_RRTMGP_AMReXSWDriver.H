@@ -21,7 +21,6 @@
 #include <AMReX_BLProfiler.H>
 #include <AMReX_GpuContainers.H>
 
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -119,21 +118,6 @@ scale_toa_flux (int nday, int ngpt, RealT tsi_scaling, Array<RealT,2> const& toa
     flat_for(nday, ngpt, [=] AMREX_GPU_DEVICE (int iday, int igpt) noexcept
     {
         toa_flux(iday,igpt) = tsi_scaling * toa_flux(iday,igpt);
-    });
-}
-
-// a copy of in, of the same shape
-template <typename T, int N>
-void
-copy_array (Array<T const,N> const& in, Array<T,N> const& out)
-{
-    long n = 1;
-    for (int d = 0; d < N; ++d) { n *= in.extent(d); }
-    T const* pi = in.p;
-    T* po = out.p;
-    amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE (long i) noexcept
-    {
-        po[i] = pi[i];
     });
 }
 
@@ -253,12 +237,19 @@ gas_optics_sw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
 
 /**
  * RRTMGP's rte_sw: the two-stream solve and the reduction of the spectral fluxes to
- * broadband fluxes and, when bnd_flux_up.p is not null, fluxes by band
+ * broadband fluxes and, when bnd_flux_up.p is not null, fluxes by band. The optical
+ * properties are the gas ones, tau, ssa and g, incremented by the aerosols (by band)
+ * when aer_tau.p is not null and then by the clouds (by g-point) when cld_tau.p is
+ * not null; see sw_solver_2stream. The surface albedos are by band (nbnd,ncol).
  */
 template <typename RealT>
 void
 rte_sw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
         Array<RealT const, 3> const& tau, Array<RealT const, 3> const& ssa, Array<RealT const, 3> const& g,
+        Array<RealT const, 3> const& aer_tau, Array<RealT const, 3> const& aer_ssa,
+        Array<RealT const, 3> const& aer_g,
+        Array<RealT const, 3> const& cld_tau, Array<RealT const, 3> const& cld_ssa,
+        Array<RealT const, 3> const& cld_g,
         Array<RealT const, 1> const& mu0, Array<RealT const, 2> const& inc_flux,
         Array<RealT const, 2> const& sfc_alb_dir, Array<RealT const, 2> const& sfc_alb_dif,
         Array<RealT, 2> const& flux_up, Array<RealT, 2> const& flux_dn, Array<RealT, 2> const& flux_dn_dir,
@@ -271,41 +262,22 @@ rte_sw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     const int nband = k.nband;
     const int nlev  = nlay+1;
 
-    ScratchArray<RealT, 3> gpt_flux_up_s    (ncol, nlev, ngpt);
-    ScratchArray<RealT, 3> gpt_flux_dn_s    (ncol, nlev, ngpt);
-    ScratchArray<RealT, 3> gpt_flux_dir_s   (ncol, nlev, ngpt);
-    ScratchArray<RealT, 2> sfc_alb_dir_gpt_s(ncol, ngpt);
-    ScratchArray<RealT, 2> sfc_alb_dif_gpt_s(ncol, ngpt);
+    ScratchArray<RealT, 3> gpt_flux_up_s (ncol, nlev, ngpt);
+    ScratchArray<RealT, 3> gpt_flux_dn_s (ncol, nlev, ngpt);
+    ScratchArray<RealT, 3> gpt_flux_dir_s(ncol, nlev, ngpt);
     auto const& gpt_flux_up  = gpt_flux_up_s.array();
     auto const& gpt_flux_dn  = gpt_flux_dn_s.array();
     auto const& gpt_flux_dir = gpt_flux_dir_s.array();
 
-    // Lower boundary condition -- expand surface albedos by band to gpoints
-    //   and switch dimension ordering
-    expand_and_transpose<RealT>(ncol, nband, k.band_lims_gpoint.array(), sfc_alb_dir, sfc_alb_dir_gpt_s.array());
-    expand_and_transpose<RealT>(ncol, nband, k.band_lims_gpoint.array(), sfc_alb_dif, sfc_alb_dif_gpt_s.array());
-
-    // Apply boundary conditions
-    //   On input flux_dn is the diffuse component; the last action in each solver is to add
-    //   direct and diffuse to represent the total, consistent with the LW
-    apply_BC<RealT>(ncol, nlay, ngpt, top_at_1, inc_flux, mu0, gpt_flux_dir);
-    apply_BC<RealT>(ncol, nlay, ngpt, top_at_1, gpt_flux_dn);
-
-    // two-stream calculation with scattering
-    sw_solver_2stream<RealT>(ncol, nlay, ngpt, top_at_1, tau, ssa, g, mu0,
-                             sfc_alb_dir_gpt_s.array(), sfc_alb_dif_gpt_s.array(),
-                             gpt_flux_up, gpt_flux_dn, gpt_flux_dir);
+    // two-stream calculation with scattering, with the boundary conditions
+    sw_solver_2stream<RealT>(ncol, nlay, ngpt, top_at_1, tau, ssa, g, aer_tau, aer_ssa, aer_g,
+                             cld_tau, cld_ssa, cld_g, k.gpoint_bands.array(), mu0, inc_flux,
+                             sfc_alb_dir, sfc_alb_dif, gpt_flux_up, gpt_flux_dn, gpt_flux_dir);
 
     // ...and reduce spectral fluxes to desired output quantities
-    sum_broadband<RealT>(ncol, nlev, ngpt, gpt_flux_up , flux_up);
-    sum_broadband<RealT>(ncol, nlev, ngpt, gpt_flux_dn , flux_dn);
-    sum_broadband<RealT>(ncol, nlev, ngpt, gpt_flux_dir, flux_dn_dir);
-    if (bnd_flux_up.p != nullptr) {
-        auto const& lims = k.band_lims_gpoint.array();
-        sum_byband<RealT>(ncol, nlev, nband, lims, gpt_flux_up , bnd_flux_up);
-        sum_byband<RealT>(ncol, nlev, nband, lims, gpt_flux_dn , bnd_flux_dn);
-        sum_byband<RealT>(ncol, nlev, nband, lims, gpt_flux_dir, bnd_flux_dn_dir);
-    }
+    sum_fluxes<RealT, 3>(ncol, nlev, nband, k.band_lims_gpoint.array(),
+                         {gpt_flux_up, gpt_flux_dn, gpt_flux_dir}, {flux_up, flux_dn, flux_dn_dir},
+                         {bnd_flux_up, bnd_flux_dn, bnd_flux_dn_dir});
 }
 
 /**
@@ -471,23 +443,24 @@ rrtmgp_sw (RadTables<RealT> const& k, int ncol, int nlay,
                          C2(t_lay_limited_s.array()), C3(concs_day_s.array()), conc_names,
                          tau, ssa, g, toa_flux);
 
-    // Optical properties without aerosols: the gas optics again, which give the same bits
-    std::optional<ScratchArray<RealT, 3>> tau_na_s, ssa_na_s, g_na_s;
-    if (extra_clnsky_diag) {
-        tau_na_s.emplace(nday, nlay, ngpt);
-        ssa_na_s.emplace(nday, nlay, ngpt);
-        g_na_s  .emplace(nday, nlay, ngpt);
-        copy_array<RealT, 3>(tau, tau_na_s->array());
-        copy_array<RealT, 3>(ssa, ssa_na_s->array());
-        copy_array<RealT, 3>(g  , g_na_s  ->array());
-    }
-
     // Apply tsi_scaling
     scale_toa_flux<RealT>(nday, ngpt, tsi_scaling, toa_flux);
 
-    auto solve = [&] (Array<RealT const, 3> const& t, Array<RealT const, 3> const& w,
-                      Array<RealT const, 3> const& a, bool by_band) {
-        rte_sw<RealT>(k, nday, nlay, top_at_1, t, w, a, mu0_day, C2(toa_flux),
+    // The aerosols, delta-scaled (which leaves the zeros as they are), and the clouds,
+    // delta-scaled by subsampled_clouds_sw. The solves add them to the gas optics as
+    // they read them, as the Kokkos version adds them to its optical properties: the
+    // aerosols for the clear-sky and all-sky fluxes, the clouds for the all-sky and
+    // clean-sky ones. So tau, ssa and g stay the gas optics, which the Kokkos version
+    // computes a second time for the clean-sky fluxes.
+    delta_scale_2str<RealT>(nday, nlay, nbnd, aer_tau_s.array(), aer_ssa_s.array(), aer_g_s.array());
+    const C3 aer_tau(aer_tau_s.array()), aer_ssa(aer_ssa_s.array()), aer_g(aer_g_s.array());
+    const C3 cld_tau(clouds_tau_s.array()), cld_ssa(clouds_ssa_s.array()), cld_g(clouds_g_s.array());
+
+    auto solve = [&] (bool with_aer, bool with_cld, bool by_band) {
+        rte_sw<RealT>(k, nday, nlay, top_at_1, tau, ssa, g,
+                      with_aer ? aer_tau : C3{}, with_aer ? aer_ssa : C3{}, with_aer ? aer_g : C3{},
+                      with_cld ? cld_tau : C3{}, with_cld ? cld_ssa : C3{}, with_cld ? cld_g : C3{},
+                      mu0_day, C2(toa_flux),
                       C2(sfc_alb_dir_T_s.array()), C2(sfc_alb_dif_T_s.array()),
                       flux_up_day_s.array(), flux_dn_day_s.array(), flux_dn_dir_day_s.array(),
                       by_band ? bnd_flux_up_day_s.array()     : Array<RealT, 3>{},
@@ -503,42 +476,24 @@ rrtmgp_sw (RadTables<RealT> const& k, int ncol, int nlay,
 
     if (extra_clnclrsky_diag) {
         // Compute clear-clean-sky (just gas) fluxes on daytime columns
-        solve(tau, ssa, g, false);
+        solve(false, false, false);
         expand(fluxes.clnclrsky_flux_up, fluxes.clnclrsky_flux_dn, fluxes.clnclrsky_flux_dn_dir);
     }
 
-    // Combine gas and aerosol optics
-    delta_scale_2str<RealT>(nday, nlay, nbnd, aer_tau_s.array(), aer_ssa_s.array(), aer_g_s.array());
-    inc_2stream_by_2stream_bybnd<RealT>(nday, nlay, ngpt, tau, ssa, g,
-                                        C3(aer_tau_s.array()), C3(aer_ssa_s.array()), C3(aer_g_s.array()),
-                                        nbnd, k.band_lims_gpoint.array());
-
     // Compute clearsky (gas + aerosol) fluxes on daytime columns
-    solve(tau, ssa, g, false);
+    solve(true, false, false);
     expand(fluxes.clrsky_flux_up, fluxes.clrsky_flux_dn, fluxes.clrsky_flux_dn_dir);
 
-    // Now merge in cloud optics and do allsky calculations
-    delta_scale_2str<RealT>(nday, nlay, ngpt, clouds_tau_s.array(), clouds_ssa_s.array(), clouds_g_s.array());
-    increment_2stream_by_2stream<RealT>(nday, nlay, ngpt, tau, ssa, g,
-                                        C3(clouds_tau_s.array()), C3(clouds_ssa_s.array()), C3(clouds_g_s.array()));
-
-    // Compute fluxes on daytime columns
-    solve(tau, ssa, g, true);
+    // Compute allsky (gas + aerosol + clouds) fluxes on daytime columns
+    solve(true, true, true);
     expand(fluxes.flux_up, fluxes.flux_dn, fluxes.flux_dn_dir);
     scatter<RealT>(nday, nlev, nbnd, idx, C3(bnd_flux_up_day_s.array())    , fluxes.bnd_flux_up);
     scatter<RealT>(nday, nlev, nbnd, idx, C3(bnd_flux_dn_day_s.array())    , fluxes.bnd_flux_dn);
     scatter<RealT>(nday, nlev, nbnd, idx, C3(bnd_flux_dn_dir_day_s.array()), fluxes.bnd_flux_dn_dir);
 
     if (extra_clnsky_diag) {
-        // First increment clouds in optics_no_aerosols
-        auto const& tau_na = tau_na_s->array();
-        auto const& ssa_na = ssa_na_s->array();
-        auto const& g_na   = g_na_s  ->array();
-        increment_2stream_by_2stream<RealT>(nday, nlay, ngpt, tau_na, ssa_na, g_na,
-                                            C3(clouds_tau_s.array()), C3(clouds_ssa_s.array()),
-                                            C3(clouds_g_s.array()));
         // Compute cleansky (gas + clouds) fluxes on daytime columns
-        solve(tau_na, ssa_na, g_na, false);
+        solve(false, true, false);
         expand(fluxes.clnsky_flux_up, fluxes.clnsky_flux_dn, fluxes.clnsky_flux_dn_dir);
     }
 

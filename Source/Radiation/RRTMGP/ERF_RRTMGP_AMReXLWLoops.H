@@ -18,6 +18,8 @@
 #include "ERF_RRTMGP_AMReXArray.H"
 #include "ERF_Constants.H"
 
+#include <AMReX_Array.H>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -223,39 +225,37 @@ sum_broadband (int ncol, int nlev, int ngpt, Array<RealT const,3> const& spectra
 }
 
 /**
- * sum_broadband of the upward and downward fluxes (ncol,nlev,ngpt) and, when
- * bnd_flux_up.p is not null, sum_byband of both, in one pass. The bands are
- * consecutive ranges of g-points from 0 (load_tables checks it), so going through
- * them in order adds the g-points of every sum in the same order as those do.
+ * sum_broadband of N fluxes (ncol,nlev,ngpt), such as the upward and downward ones,
+ * and, when bnd_flux[0].p is not null, sum_byband of them, in one pass. The bands
+ * are consecutive ranges of g-points from 0 (load_tables checks it), so going
+ * through them in order adds the g-points of every sum in the same order as those do.
  */
-template <typename RealT>
+template <typename RealT, int N>
 void
 sum_fluxes (int ncol, int nlev, int nbnd, Array<int const,2> const& bnd_lims,
-            Array<RealT const,3> const& gpt_flux_up, Array<RealT const,3> const& gpt_flux_dn,
-            Array<RealT,2> const& flux_up, Array<RealT,2> const& flux_dn,
-            Array<RealT,3> const& bnd_flux_up, Array<RealT,3> const& bnd_flux_dn)
+            amrex::GpuArray<Array<RealT const,3>, N> const& gpt_flux,
+            amrex::GpuArray<Array<RealT,2>, N> const& flux,
+            amrex::GpuArray<Array<RealT,3>, N> const& bnd_flux)
 {
-    const bool by_band = (bnd_flux_up.p != nullptr);
+    const bool by_band = (bnd_flux[0].p != nullptr);
     flat_for(ncol, nlev, [=] AMREX_GPU_DEVICE (int icol, int ilev) noexcept
     {
-        RealT bb_flux_up = 0.0;
-        RealT bb_flux_dn = 0.0;
+        RealT bb_flux[N];
+        for (int n=0; n<N; n++) { bb_flux[n] = 0.0; }
         for (int ibnd=0; ibnd<nbnd; ibnd++) {
-            RealT bnd_up = 0.0;
-            RealT bnd_dn = 0.0;
+            RealT bnd_sum[N];
+            for (int n=0; n<N; n++) { bnd_sum[n] = 0.0; }
             for (int igpt=bnd_lims(0,ibnd); igpt<=bnd_lims(1,ibnd); igpt++) {
-                bb_flux_up += gpt_flux_up(icol,ilev,igpt);
-                bb_flux_dn += gpt_flux_dn(icol,ilev,igpt);
-                bnd_up     += gpt_flux_up(icol,ilev,igpt);
-                bnd_dn     += gpt_flux_dn(icol,ilev,igpt);
+                for (int n=0; n<N; n++) {
+                    bb_flux[n] += gpt_flux[n](icol,ilev,igpt);
+                    bnd_sum[n] += gpt_flux[n](icol,ilev,igpt);
+                }
             }
             if (by_band) {
-                bnd_flux_up(icol,ilev,ibnd) = bnd_up;
-                bnd_flux_dn(icol,ilev,ibnd) = bnd_dn;
+                for (int n=0; n<N; n++) { bnd_flux[n](icol,ilev,ibnd) = bnd_sum[n]; }
             }
         }
-        flux_up(icol,ilev) = bb_flux_up;
-        flux_dn(icol,ilev) = bb_flux_dn;
+        for (int n=0; n<N; n++) { flux[n](icol,ilev) = bb_flux[n]; }
     });
 }
 

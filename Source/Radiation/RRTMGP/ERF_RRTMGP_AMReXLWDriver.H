@@ -417,8 +417,8 @@ rte_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
                                       sfc_emis_gpt_s.array(), sfc_source, gpt_flux_up, gpt_flux_dn);
 
     // ...and reduce spectral fluxes to desired output quantities
-    sum_fluxes<RealT>(ncol, nlev, nband, k.band_lims_gpoint.array(), gpt_flux_up, gpt_flux_dn,
-                      flux_up, flux_dn, bnd_flux_up, bnd_flux_dn);
+    sum_fluxes<RealT, 2>(ncol, nlev, nband, k.band_lims_gpoint.array(), {gpt_flux_up, gpt_flux_dn},
+                         {flux_up, flux_dn}, {bnd_flux_up, bnd_flux_dn});
 }
 
 /**
