@@ -4556,7 +4556,9 @@ building combinations.
 |                                   | FFT build, rectangular refined regions), otherwise       |                    |                  |
 |                                   | multigrid. A FullyCompressible                           |                    |                  |
 |                                   | level keeps the drag in the momentum source.             |                    |                  |
-|                                   | Refused with thin immersed bodies (zero-flux faces)      |                    |                  |
+|                                   | Refused with thin immersed bodies (zero-flux faces).     |                    |                  |
+|                                   | Off by default; recommended for Anelastic and            |                    |                  |
+|                                   | PseudoIncompressible runs.                               |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.if_z0**                     | roughness length [m] used by the immersed forcing wall   | Real > 0           | 0.1              |
 |                                   | model                                                    |                    |                  |
