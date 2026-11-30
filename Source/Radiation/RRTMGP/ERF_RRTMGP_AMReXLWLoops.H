@@ -4,13 +4,12 @@
 /**
  * AMReX port of the remaining loops of the RRTMGP longwave path, around the kernels
  * ported in the other ERF_RRTMGP_AMReX*.H headers: the set-up in ERF's rrtmgp_lw,
- * the column amounts and reorderings of gas optics, the tropopause limits of
+ * the column amounts of gas optics, the tropopause limits of
  * compute_tau_absorption, the increments of optical properties, the subcolumn
  * sampling of the clouds, the reduction of the spectral fluxes and the LW heating
  * rate. They come from ERF_RRTMGP_Interface.cpp, ERF_RRTMGP_Utils.H and, under
  * Submodules/RRTMGP/cpp (RRTMGP_ENABLE_KOKKOS path), mo_gas_optics_rrtmgp.h,
- * mo_gas_concentrations.h, mo_rrtmgp_util_reorder_kernels.h,
- * mo_optical_props_kernels.h, mo_fluxes_broadband_kernels.h,
+ * mo_gas_concentrations.h, mo_optical_props_kernels.h, mo_fluxes_broadband_kernels.h,
  * mo_fluxes_byband_kernels.h and conv::Random in rrtmgp_conversion.h.
  *
  * As in the other ports, the loop bodies are copied with the arithmetic and its
@@ -206,28 +205,6 @@ tropo_layer_limits (int ncol, int nlay, bool top_at_1, Array<bool const,2> const
         });
 
     }  // top_at_1
-}
-
-/** (x,y,z) -> (z,y,x), as reorder_123x321_kernel */
-template <typename T>
-void
-reorder123x321 (int d1, int d2, int d3, Array<T const,3> const& array_in, Array<T,3> const& array_out)
-{
-    flat_for(d1, d2, d3, [=] AMREX_GPU_DEVICE (int i1, int i2, int i3) noexcept
-    {
-        array_out(i3,i2,i1) = array_in(i1,i2,i3);
-    });
-}
-
-/** sfc_source(icol,igpt) = sfc_source_t(igpt,icol), from GasOpticsRRTMGPK::source */
-template <typename T>
-void
-transpose_sfc_source (int ncol, int ngpt, Array<T const,2> const& sfc_source_t, Array<T,2> const& sfc_source)
-{
-    flat_for(ncol, ngpt, [=] AMREX_GPU_DEVICE (int icol, int igpt) noexcept
-    {
-        sfc_source(icol,igpt) = sfc_source_t(igpt,icol);
-    });
 }
 
 /** tau1 += tau2, both by g-point */

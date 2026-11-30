@@ -175,11 +175,10 @@ gas_optics_sw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     ScratchArray<RealT, 1> g0_s          (ncol);
     ScratchArray<RealT, 2> col_dry_s     (ncol, nlay);
     ScratchArray<RealT, 3> col_gas_s     (ncol, nlay, ngas+1);
-    ScratchArray<RealT, 3> tau_s         (ngpt, nlay, ncol);
-    ScratchArray<RealT, 3> tau_rayleigh_s(ngpt, nlay, ncol);
+    ScratchArray<RealT, 3> tau_rayleigh_s(ncol, nlay, ngpt);
     auto const& vmr     = vmr_s.array();
     auto const& col_gas = col_gas_s.array();
-    auto const& tau     = tau_s.array();
+    auto const& tau     = optics_tau;
 
     for (int igas = 0; igas < ngas; ++igas) {
         const int igas_desc = find_name(k.gas_names[igas], conc_names);
@@ -242,10 +241,8 @@ gas_optics_sw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
         compute_tau_rayleigh<RealT>(ncol, nlay, ngpt, k.gpoint_flavor.array(), k.krayl.array(), idx_h2o,
                                     col_dry_s.array(), col_gas, fminor_s.array(), jeta, tropo, jtemp,
                                     tau_rayleigh_s.array());
-        combine_and_reorder_2str<RealT>(ncol, nlay, ngpt, tau, tau_rayleigh_s.array(),
-                                        optics_tau, optics_ssa, optics_g);
+        combine_2str<RealT>(ncol, nlay, ngpt, tau_rayleigh_s.array(), optics_tau, optics_ssa, optics_g);
     } else {
-        reorder123x321<RealT>(ngpt, nlay, ncol, tau, optics_tau);
         set_value(optics_ssa, RealT(0));
         set_value(optics_g  , RealT(0));
     }

@@ -4,8 +4,8 @@
 /**
  * AMReX port of the RRTMGP shortwave kernels that the LW does not share, from the
  * RRTMGP_ENABLE_KOKKOS paths under Submodules/RRTMGP/cpp: compute_tau_rayleigh and
- * combine_and_reorder_2str (mo_gas_optics_kernels.h), the 2-stream combine of the
- * cloud optics (mo_cloud_optics.h), delta-scaling and the 2-stream increments
+ * combine_and_reorder_2str without its reorder (mo_gas_optics_kernels.h), the
+ * 2-stream combine of the cloud optics (mo_cloud_optics.h), delta-scaling and the 2-stream increments
  * (mo_optical_props_kernels.h), and sw_two_stream, sw_source_2str, adding and
  * sw_solver_2stream (mo_rte_solver_kernels.h). Also the 2-stream subcolumn sampling
  * of the clouds, and the surface albedos and broadband surface fluxes by band, from
@@ -27,7 +27,7 @@
 namespace rrtmgp::amrex_port {
 
 /**
- * Rayleigh scattering optical depths, tau_rayleigh(ngpt,nlay,ncol), from krayl
+ * Rayleigh scattering optical depths, tau_rayleigh(ncol,nlay,ngpt), from krayl
  * (ngpt,neta,ntemp,2)
  */
 template <typename RealT>
@@ -39,7 +39,7 @@ compute_tau_rayleigh (int ncol, int nlay, int ngpt,
                       Array<bool const,2> const& tropo, Array<int const,2> const& jtemp,
                       Array<RealT,3> const& tau_rayleigh)
 {
-    flat_for(ngpt, ncol, nlay, [=] AMREX_GPU_DEVICE (int igpt, int icol, int ilay) noexcept
+    flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
     {
         int itropo = tropo(icol,ilay) ? 0 : 1; // itropo = 0 lower atmosphere; itropo = 1 upper atmosphere
         int iflav = gpoint_flavor(itropo, igpt);
@@ -48,28 +48,27 @@ compute_tau_rayleigh (int ncol, int nlay, int ngpt,
                   fminor(1,0,iflav,icol,ilay) * krayl(igpt, jeta(0,iflav,icol,ilay)+1, jtemp(icol,ilay)  ,itropo) +
                   fminor(0,1,iflav,icol,ilay) * krayl(igpt, jeta(1,iflav,icol,ilay)  , jtemp(icol,ilay)+1,itropo) +
                   fminor(1,1,iflav,icol,ilay) * krayl(igpt, jeta(1,iflav,icol,ilay)+1, jtemp(icol,ilay)+1,itropo);
-        tau_rayleigh(igpt,ilay,icol) =  k * (col_gas(icol,ilay,idx_h2o+1)+col_dry(icol,ilay));
+        tau_rayleigh(icol,ilay,igpt) =  k * (col_gas(icol,ilay,idx_h2o+1)+col_dry(icol,ilay));
     });
 }
 
 /**
- * Combine the absorption and Rayleigh optical depths (ngpt,nlay,ncol) into tau, ssa
- * and g (ncol,nlay,ngpt)
+ * Add the Rayleigh optical depths to the absorption ones in tau, and set ssa and g,
+ * all (ncol,nlay,ngpt)
  */
 template <typename RealT>
 void
-combine_and_reorder_2str (int ncol, int nlay, int ngpt,
-                          Array<RealT const,3> const& tau_abs, Array<RealT const,3> const& tau_rayleigh,
-                          Array<RealT,3> const& tau, Array<RealT,3> const& ssa, Array<RealT,3> const& g)
+combine_2str (int ncol, int nlay, int ngpt, Array<RealT const,3> const& tau_rayleigh,
+              Array<RealT,3> const& tau, Array<RealT,3> const& ssa, Array<RealT,3> const& g)
 {
     RealT tiny = std::numeric_limits<RealT>::min();
     flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
     {
-        RealT t = tau_abs(igpt,ilay,icol) + tau_rayleigh(igpt,ilay,icol);
+        RealT t = tau(icol,ilay,igpt) + tau_rayleigh(icol,ilay,igpt);
         tau(icol,ilay,igpt) = t;
         g  (icol,ilay,igpt) = 0.;
         if(t > 2. * tiny) {
-            ssa(icol,ilay,igpt) = tau_rayleigh(igpt,ilay,icol) / t;
+            ssa(icol,ilay,igpt) = tau_rayleigh(icol,ilay,igpt) / t;
         } else {
             ssa(icol,ilay,igpt) = 0.;
         }

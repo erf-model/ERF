@@ -265,10 +265,9 @@ gas_optics_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     ScratchArray<RealT, 1> g0_s     (ncol);
     ScratchArray<RealT, 2> col_dry_s(ncol, nlay);
     ScratchArray<RealT, 3> col_gas_s(ncol, nlay, ngas+1);
-    ScratchArray<RealT, 3> tau_s    (ngpt, nlay, ncol);
     auto const& vmr     = vmr_s.array();
     auto const& col_gas = col_gas_s.array();
-    auto const& tau     = tau_s.array();
+    auto const& tau     = optics_tau;
 
     for (int igas = 0; igas < ngas; ++igas) {
         const int igas_desc = find_name(k.gas_names[igas], conc_names);
@@ -325,24 +324,14 @@ gas_optics_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
                                         jtemp, tau);
     }
 
-    // The LW combine_and_reorder is a reorder of tau
-    reorder123x321<RealT>(ngpt, nlay, ncol, tau, optics_tau);
-
-    // Planck source functions, then transposed to (ncol,nlay,ngpt)
-    ScratchArray<RealT, 3> lay_source_t_s    (ngpt, nlay, ncol);
-    ScratchArray<RealT, 3> lev_source_inc_t_s(ngpt, nlay, ncol);
-    ScratchArray<RealT, 3> lev_source_dec_t_s(ngpt, nlay, ncol);
-    ScratchArray<RealT, 2> sfc_source_t_s    (ngpt, ncol);
+    // Planck source functions. RRTMGP computes tau and the sources by g-point and
+    // then transposes them to (ncol,nlay,ngpt); here they are written that way.
     const int sfc_lay = top_at_1 ? nlay-1 : 0;
     compute_Planck_source<RealT>(ncol, nlay, nband, ngpt, k.nPlanckTemp, tlay, tlev, tsfc, sfc_lay,
                                  fmajor, jeta, tropo, jtemp, jpress, k.gpoint_bands.array(),
                                  k.planck_frac.array(), k.temp_ref_min, k.totplnk_delta, k.totplnk.array(),
-                                 k.gpoint_flavor.array(), sfc_source_t_s.array(), lay_source_t_s.array(),
-                                 lev_source_inc_t_s.array(), lev_source_dec_t_s.array());
-    transpose_sfc_source<RealT>(ncol, ngpt, sfc_source_t_s.array(), sfc_source);
-    reorder123x321<RealT>(ngpt, nlay, ncol, lay_source_t_s.array()    , lay_source);
-    reorder123x321<RealT>(ngpt, nlay, ncol, lev_source_inc_t_s.array(), lev_source_inc);
-    reorder123x321<RealT>(ngpt, nlay, ncol, lev_source_dec_t_s.array(), lev_source_dec);
+                                 k.gpoint_flavor.array(), sfc_source, lay_source,
+                                 lev_source_inc, lev_source_dec);
 }
 
 /**
