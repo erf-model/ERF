@@ -154,12 +154,11 @@ gas_optics_sw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     const int idx_h2o = find_name("h2o", k.gas_names);
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(idx_h2o >= 0, "rrtmgp: the k-distribution has no h2o");
 
-    // The volume mixing ratios, the dry air column and the gas columns, and tau zeroed
+    // The volume mixing ratios, the dry air column and the gas columns
     ScratchArray<RealT, 3> vmr_s         (ncol, nlay, ngas);
     ScratchArray<RealT, 1> g0_s          (ncol);
     ScratchArray<RealT, 2> col_dry_s     (ncol, nlay);
     ScratchArray<RealT, 3> col_gas_s     (ncol, nlay, ngas+1);
-    ScratchArray<RealT, 3> tau_rayleigh_s(ncol, nlay, ngpt);
     auto const& vmr     = vmr_s.array();
     auto const& col_gas = col_gas_s.array();
     auto const& tau     = optics_tau;
@@ -176,7 +175,6 @@ gas_optics_sw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     get_col_dry<RealT>(ncol, nlev, vmr, idx_h2o, plev, g0_s.array(), col_dry_s.array(),
                        k.grav, k.m_dry, k.m_h2o, k.avogad);
     fill_col_gas<RealT>(ncol, nlay, ngas, vmr, col_dry_s.array(), col_gas);
-    set_value(tau, RealT(0));
 
     // Interpolation coefficients
     ScratchArray<int, 2>   jtemp_s  (ncol, nlay);
@@ -203,33 +201,14 @@ gas_optics_sw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     ScratchArray<int, 2> itropo_upper_s(ncol, 2);
     tropo_layer_limits<RealT>(ncol, nlay, top_at_1, tropo, play, itropo_lower_s.array(), itropo_upper_s.array());
 
-    // Major species
-    gas_optical_depths_major<RealT>(ncol, nlay, ngpt, k.gpoint_flavor.array(), k.kmajor.array(),
-                                    col_mix_s.array(), fmajor, jeta, tropo, jtemp, jpress, tau);
-
-    // Minor species - lower, then upper
-    for (int idx_tropo = 0; idx_tropo < 2; ++idx_tropo) {
-        auto const& m = k.minor[idx_tropo];
-        gas_optical_depths_minor<RealT>(ncol, nlay, idx_h2o, idx_tropo, k.gpoint_flavor.array(),
-                                        m.kminor.array(), m.minor_limits_gpt.array(),
-                                        m.minor_scales_with_density.array(), m.scale_by_complement.array(),
-                                        m.idx_minor.array(), m.idx_minor_scaling.array(), m.kminor_start.array(),
-                                        play, tlay, col_gas, fminor_s.array(), jeta,
-                                        (idx_tropo == 0 ? itropo_lower_s : itropo_upper_s).array(),
-                                        jtemp, tau);
-    }
-
-    // Rayleigh scattering, and the 2-stream optical properties
-    const bool has_rayleigh = (k.krayl.extent(0) > 0);
-    if (has_rayleigh) {
-        compute_tau_rayleigh<RealT>(ncol, nlay, ngpt, k.gpoint_flavor.array(), k.krayl.array(), idx_h2o,
-                                    col_dry_s.array(), col_gas, fminor_s.array(), jeta, tropo, jtemp,
-                                    tau_rayleigh_s.array());
-        combine_2str<RealT>(ncol, nlay, ngpt, tau_rayleigh_s.array(), optics_tau, optics_ssa, optics_g);
-    } else {
-        set_value(optics_ssa, RealT(0));
-        set_value(optics_g  , RealT(0));
-    }
+    // The optical depths, absorption and Rayleigh, and the 2-stream optical
+    // properties, in one kernel by g-point
+    gas_optics_kernel_sw<RealT>(ncol, nlay, ngpt, idx_h2o, play, tlay, col_dry_s.array(), col_gas,
+                                fmajor, fminor_s.array(), col_mix_s.array(), jeta, tropo, jtemp, jpress,
+                                k.gpoint_flavor.array(), k.kmajor.array(),
+                                minor_species<RealT>(k.minor[0], itropo_lower_s.array()),
+                                minor_species<RealT>(k.minor[1], itropo_upper_s.array()),
+                                k.krayl.array(), tau, optics_ssa, optics_g);
 
     // External source function is constant
     sw_driver_detail::set_toa_src<RealT>(ncol, ngpt, k.solar_src.array(), toa_src);

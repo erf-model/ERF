@@ -601,6 +601,7 @@ load_tables (std::string const& kdist_file, std::string const& cloud_file,
     load_gas_optics(*t, kdist_file, available_gases, lw);
     load_cloud_optics(*t, cloud_file);
     order_by_gpoint(*t);
+    index_minors_by_gpoint(*t);
     return t;
 }
 

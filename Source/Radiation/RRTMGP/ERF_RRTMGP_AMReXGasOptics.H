@@ -11,11 +11,17 @@
  * sources by g-point first, (ngpt,nlay,ncol), and then transposes them, these
  * write them in the (ncol,nlay,ngpt) layout of the solvers, so no transposes are
  * needed; that changes only where each value is stored.
+ *
+ * The optical depths of the major and minor species, and the Planck sources (LW) or
+ * the Rayleigh scattering and the 2-stream properties (SW), are computed in one
+ * kernel by (column, layer, g-point), gas_optics_kernel_lw or _sw, which makes the
+ * sums of the separate RRTMGP kernels in the same order.
  */
 
 #include "ERF_RRTMGP_AMReXArray.H"
 
 #include <AMReX_Algorithm.H>
+#include <AMReX_GpuLaunch.H>
 
 #include <cmath>
 #include <limits>
@@ -103,136 +109,6 @@ interpolation (int ncol, int nlay, int nflav, int neta, int npres, int ntemp,
 }
 
 /**
- * Optical depth of the major species, added into tau(ncol,nlay,ngpt), from the
- * interpolation coefficients computed by interpolation(). The table kmajor is
- * (ntemp, npres+1, neta, ngpt), the reverse of RRTMGP's order (see order_by_gpoint);
- * fmajor is (2,2,2,nflav,ncol,nlay).
- */
-template <typename RealT>
-void
-gas_optical_depths_major (int ncol, int nlay, int ngpt,
-                          Array<int const, 2>   const& gpoint_flavor,
-                          Array<RealT const, 4> const& kmajor,
-                          Array<RealT const, 4> const& col_mix,
-                          Array<RealT const, 6> const& fmajor,
-                          Array<int const, 4>   const& jeta,
-                          Array<bool const, 2>  const& tropo,
-                          Array<int const, 2>   const& jtemp,
-                          Array<int const, 2>   const& jpress,
-                          Array<RealT, 3>       const& tau)
-{
-    flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
-    {
-        int itropo = tropo(icol,ilay) ? 0 : 1;
-
-        // binary species parameter (eta) and col_mix depend on band flavor
-        int iflav = gpoint_flavor(itropo, igpt);
-        // interpolation in temperature, pressure, and eta
-        int jpress_loc = jpress(icol,ilay)+itropo;
-        int jtemp_loc  = jtemp (icol,ilay);
-
-        // inlined interpolate3D
-        RealT tau_major = col_mix(0,iflav,icol,ilay) * (
-          fmajor(0,0,0,iflav,icol,ilay) * kmajor(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay), igpt) +
-          fmajor(1,0,0,iflav,icol,ilay) * kmajor(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay)+1, igpt) +
-          fmajor(0,1,0,iflav,icol,ilay) * kmajor(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay), igpt) +
-          fmajor(1,1,0,iflav,icol,ilay) * kmajor(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay)+1, igpt) ) +
-          col_mix(1,iflav,icol,ilay) * (
-            fmajor(0,0,1,iflav,icol,ilay) * kmajor(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay), igpt) +
-            fmajor(1,0,1,iflav,icol,ilay) * kmajor(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay)+1, igpt) +
-            fmajor(0,1,1,iflav,icol,ilay) * kmajor(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay), igpt) +
-            fmajor(1,1,1,iflav,icol,ilay) * kmajor(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay)+1, igpt) );
-
-        tau(icol,ilay,igpt) += tau_major;
-    });
-}
-
-/**
- * Optical depth of the minor species in the lower (idx_tropo = 0) or upper
- * (idx_tropo = 1) atmosphere, added into tau(ncol,nlay,ngpt). The Kokkos version
- * is a 2D MDRangePolicy over (icol, ilay) with ilay fastest for LayoutRight,
- * which flat_for(ncol, nlay) reproduces. Each (icol, ilay) owns its tau entries,
- * and the loops over minor gases and g-points stay serial inside it, so the sums
- * happen in the same order.
- */
-template <typename RealT>
-void
-gas_optical_depths_minor (int ncol, int nlay, int idx_h2o, int idx_tropo,
-                          Array<int const, 2>   const& gpt_flv,
-                          Array<RealT const, 3> const& kminor,
-                          Array<int const, 2>   const& minor_limits_gpt,
-                          Array<bool const, 1>  const& minor_scales_with_density,
-                          Array<bool const, 1>  const& scale_by_complement,
-                          Array<int const, 1>   const& idx_minor,
-                          Array<int const, 1>   const& idx_minor_scaling,
-                          Array<int const, 1>   const& kminor_start,
-                          Array<RealT const, 2> const& play,
-                          Array<RealT const, 2> const& tlay,
-                          Array<RealT const, 3> const& col_gas,
-                          Array<RealT const, 5> const& fminor,
-                          Array<int const, 4>   const& jeta,
-                          Array<int const, 2>   const& layer_limits,
-                          Array<int const, 2>   const& jtemp,
-                          Array<RealT, 3>       const& tau)
-{
-    RealT constexpr PaTohPa = 0.01;
-
-    int extent = scale_by_complement.extent(0);
-
-    flat_for(ncol, nlay, [=] AMREX_GPU_DEVICE (int icol, int ilay) noexcept
-    {
-        // This check skips individual columns with no pressures in range
-        if ( layer_limits(icol,0) <= -1 || ilay < layer_limits(icol,0) || ilay > layer_limits(icol,1) ) {
-        } else {
-            RealT myplay  = play (icol,ilay);
-            RealT mytlay  = tlay (icol,ilay);
-            int  myjtemp = jtemp(icol,ilay);
-            RealT mycol_gas_h2o = col_gas(icol,ilay,idx_h2o+1);
-            RealT mycol_gas_0   = col_gas(icol,ilay,0);
-
-            for (int imnr=0; imnr<extent; imnr++) {
-                RealT scaling = col_gas(icol,ilay,idx_minor(imnr)+1);
-                if (minor_scales_with_density(imnr)) {
-                    // NOTE: P needed in hPa to properly handle density scaling.
-                    scaling = scaling * (PaTohPa * myplay/mytlay);
-
-                    if (idx_minor_scaling(imnr) > -1) {  // there is a second gas that affects this gas's absorption
-                        RealT mycol_gas_imnr = col_gas(icol,ilay,idx_minor_scaling(imnr)+1);
-                        RealT vmr_fact = 1. / mycol_gas_0;
-                        RealT dry_fact = 1. / (1. + mycol_gas_h2o * vmr_fact);
-                        // scale by density of special gas
-                        if (scale_by_complement(imnr)) { // scale by densities of all gases but the special one
-                            scaling = scaling * (1. - mycol_gas_imnr * vmr_fact * dry_fact);
-                        } else {
-                            scaling = scaling *       mycol_gas_imnr * vmr_fact * dry_fact;
-                        }
-                    }
-                } // minor_scales_with_density(imnr)
-
-                // What is the starting point in the stored array of minor absorption coefficients?
-                int minor_start = kminor_start(imnr);
-                // Which gpoint range does this minor gas affect?
-                int gptS = minor_limits_gpt(0,imnr);
-                int gptE = minor_limits_gpt(1,imnr);
-                for (int igpt=gptS; igpt<=gptE; igpt++) {
-                    // Interpolation of absorption coefficient and calculation of optical depth
-                    int iflav = gpt_flv(idx_tropo,igpt); // eta interpolation depends on flavor
-                    int minor_loc = minor_start + (igpt - gptS); // add offset to starting point
-                    // Inlined interpolate2D
-                    RealT kminor_loc =
-                      fminor(0,0,iflav,icol,ilay) * kminor(myjtemp, jeta(0,iflav,icol,ilay), minor_loc) +
-                      fminor(1,0,iflav,icol,ilay) * kminor(myjtemp, jeta(0,iflav,icol,ilay)+1, minor_loc) +
-                      fminor(0,1,iflav,icol,ilay) * kminor(myjtemp+1, jeta(1,iflav,icol,ilay), minor_loc) +
-                      fminor(1,1,iflav,icol,ilay) * kminor(myjtemp+1, jeta(1,iflav,icol,ilay)+1, minor_loc);
-                    RealT tau_minor = kminor_loc * scaling;
-                    tau(icol,ilay,igpt) += tau_minor;
-                }
-            }
-        }
-    });
-}
-
-/**
  * One dimensional interpolation in the table, returning all values along its second
  * dimension. The Kokkos version writes through a subview res(:) of
  * planck_function(:, ilev, icol); here the indices are passed instead, and res is
@@ -253,97 +129,277 @@ interpolate1D (RealT val, RealT offset, RealT delta, Array<RealT const, 2> const
 }
 
 /**
- * Planck source functions at the surface (ncol,ngpt) and the layers and levels
- * (ncol,nlay,ngpt): the fraction of each band's Planck irradiance in each g-point,
+ * The minor-species tables of the lower (0) or upper (1) atmosphere, as in RadTables,
+ * with the layer limits (ncol,2) of that part of the atmosphere in each column
+ */
+template <typename RealT>
+struct MinorSpecies
+{
+    Array<RealT const, 3> kminor;            // (ntemp,neta,the g-points of the minor gases)
+    Array<int const, 2>   minor_limits_gpt;  // (2,nminor)
+    Array<bool const, 1>  minor_scales_with_density;
+    Array<bool const, 1>  scale_by_complement;
+    Array<int const, 1>   idx_minor;
+    Array<int const, 1>   idx_minor_scaling;
+    Array<int const, 1>   kminor_start;
+    Array<int const, 1>   gpt_minor_offset;  // (ngpt+1), see index_minors_by_gpoint
+    Array<int const, 1>   gpt_minors;
+    Array<int const, 2>   layer_limits;      // (ncol,2)
+};
+
+/**
+ * The two halves, at jtemp and jtemp+1, of the inlined interpolate3D of the
+ * Kokkos version in the table (ntemp,npres+1,neta,ngpt), the reverse of RRTMGP's
+ * order (see order_by_gpoint), with the weights fmajor (2,2,2,nflav,ncol,nlay)
+ */
+template <typename RealT>
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+void
+interpolate3D_halves (Array<RealT const, 4> const& table, Array<RealT const, 6> const& fmajor,
+                      Array<int const, 4> const& jeta, int iflav, int icol, int ilay,
+                      int jtemp_loc, int jpress_loc, int igpt, RealT& h0, RealT& h1) noexcept
+{
+    h0 = fmajor(0,0,0,iflav,icol,ilay) * table(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay), igpt) +
+         fmajor(1,0,0,iflav,icol,ilay) * table(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay)+1, igpt) +
+         fmajor(0,1,0,iflav,icol,ilay) * table(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay), igpt) +
+         fmajor(1,1,0,iflav,icol,ilay) * table(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay)+1, igpt);
+    h1 = fmajor(0,0,1,iflav,icol,ilay) * table(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay), igpt) +
+         fmajor(1,0,1,iflav,icol,ilay) * table(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay)+1, igpt) +
+         fmajor(0,1,1,iflav,icol,ilay) * table(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay), igpt) +
+         fmajor(1,1,1,iflav,icol,ilay) * table(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay)+1, igpt);
+}
+
+/**
+ * Add into tau the optical depth of the minor species of the lower (idx_tropo = 0)
+ * or upper (idx_tropo = 1) atmosphere at (icol, ilay, igpt), as
+ * gas_optical_depths_minor of the Kokkos version does: it loops over the minor
+ * gases and their g-points, and so adds those of each g-point in the order of the
+ * gases, which is the order of m.gpt_minors.
+ */
+template <typename RealT>
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+void
+add_tau_minor (RealT& tau, MinorSpecies<RealT> const& m, int idx_tropo, int idx_h2o,
+               Array<int const, 2> const& gpt_flv, Array<RealT const, 2> const& play,
+               Array<RealT const, 2> const& tlay, Array<RealT const, 3> const& col_gas,
+               Array<RealT const, 5> const& fminor, Array<int const, 4> const& jeta,
+               Array<int const, 2> const& jtemp, int icol, int ilay, int igpt) noexcept
+{
+    RealT constexpr PaTohPa = 0.01;
+
+    // This check skips individual columns with no pressures in range
+    if ( m.layer_limits(icol,0) <= -1 || ilay < m.layer_limits(icol,0) || ilay > m.layer_limits(icol,1) ) {
+        return;
+    }
+    RealT myplay  = play (icol,ilay);
+    RealT mytlay  = tlay (icol,ilay);
+    int  myjtemp = jtemp(icol,ilay);
+    RealT mycol_gas_h2o = col_gas(icol,ilay,idx_h2o+1);
+    RealT mycol_gas_0   = col_gas(icol,ilay,0);
+
+    for (int j = m.gpt_minor_offset(igpt); j < m.gpt_minor_offset(igpt+1); j++) {
+        const int imnr = m.gpt_minors(j);
+        RealT scaling = col_gas(icol,ilay,m.idx_minor(imnr)+1);
+        if (m.minor_scales_with_density(imnr)) {
+            // NOTE: P needed in hPa to properly handle density scaling.
+            scaling = scaling * (PaTohPa * myplay/mytlay);
+
+            if (m.idx_minor_scaling(imnr) > -1) {  // there is a second gas that affects this gas's absorption
+                RealT mycol_gas_imnr = col_gas(icol,ilay,m.idx_minor_scaling(imnr)+1);
+                RealT vmr_fact = 1. / mycol_gas_0;
+                RealT dry_fact = 1. / (1. + mycol_gas_h2o * vmr_fact);
+                // scale by density of special gas
+                if (m.scale_by_complement(imnr)) { // scale by densities of all gases but the special one
+                    scaling = scaling * (1. - mycol_gas_imnr * vmr_fact * dry_fact);
+                } else {
+                    scaling = scaling *       mycol_gas_imnr * vmr_fact * dry_fact;
+                }
+            }
+        } // minor_scales_with_density(imnr)
+
+        // What is the starting point in the stored array of minor absorption coefficients?
+        int minor_start = m.kminor_start(imnr);
+        // Which gpoint range does this minor gas affect?
+        int gptS = m.minor_limits_gpt(0,imnr);
+        // Interpolation of absorption coefficient and calculation of optical depth
+        int iflav = gpt_flv(idx_tropo,igpt); // eta interpolation depends on flavor
+        int minor_loc = minor_start + (igpt - gptS); // add offset to starting point
+        // Inlined interpolate2D
+        RealT kminor_loc =
+          fminor(0,0,iflav,icol,ilay) * m.kminor(myjtemp, jeta(0,iflav,icol,ilay), minor_loc) +
+          fminor(1,0,iflav,icol,ilay) * m.kminor(myjtemp, jeta(0,iflav,icol,ilay)+1, minor_loc) +
+          fminor(0,1,iflav,icol,ilay) * m.kminor(myjtemp+1, jeta(1,iflav,icol,ilay), minor_loc) +
+          fminor(1,1,iflav,icol,ilay) * m.kminor(myjtemp+1, jeta(1,iflav,icol,ilay)+1, minor_loc);
+        RealT tau_minor = kminor_loc * scaling;
+        tau += tau_minor;
+    }
+}
+
+/**
+ * The absorption optical depth at (icol, ilay, igpt): that of the major species,
+ * from kmajor (ntemp,npres+1,neta,ngpt) and the interpolation coefficients of
+ * interpolation(), plus those of the minor species of the lower and then the upper
+ * atmosphere. These are the sums of gas_optical_depths_major and
+ * gas_optical_depths_minor of the Kokkos version, in the same order.
+ */
+template <typename RealT>
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+RealT
+tau_absorption (Array<RealT const, 4> const& kmajor, Array<RealT const, 4> const& col_mix,
+                Array<RealT const, 6> const& fmajor, Array<int const, 4> const& jeta,
+                MinorSpecies<RealT> const& lower, MinorSpecies<RealT> const& upper, int idx_h2o,
+                Array<int const, 2> const& gpoint_flavor, Array<RealT const, 2> const& play,
+                Array<RealT const, 2> const& tlay, Array<RealT const, 3> const& col_gas,
+                Array<RealT const, 5> const& fminor, Array<int const, 2> const& jtemp,
+                int icol, int ilay, int igpt, int iflav, int jtemp_loc, int jpress_loc) noexcept
+{
+    // inlined interpolate3D
+    RealT h0, h1;
+    interpolate3D_halves(kmajor, fmajor, jeta, iflav, icol, ilay, jtemp_loc, jpress_loc, igpt, h0, h1);
+    RealT tau_major = col_mix(0,iflav,icol,ilay) * h0 + col_mix(1,iflav,icol,ilay) * h1;
+
+    RealT tau = 0;
+    tau += tau_major;
+    add_tau_minor(tau, lower, 0, idx_h2o, gpoint_flavor, play, tlay, col_gas, fminor, jeta, jtemp, icol, ilay, igpt);
+    add_tau_minor(tau, upper, 1, idx_h2o, gpoint_flavor, play, tlay, col_gas, fminor, jeta, jtemp, icol, ilay, igpt);
+    return tau;
+}
+
+/**
+ * The LW gas optics by (column, layer, g-point) in one kernel: the absorption
+ * optical depth tau (ncol,nlay,ngpt), see tau_absorption, and the Planck sources,
+ * the surface one (ncol,ngpt) and those of the layers and levels (ncol,nlay,ngpt).
+ * The sources are the fraction of each band's Planck irradiance in each g-point,
  * interpolated from pfracin (ntemp,npres+1,neta,ngpt), times the band's Planck
- * irradiance at the local temperature, interpolated from totplnk.
+ * irradiance at the local temperature, interpolated from totplnk, as in
+ * compute_Planck_source of the Kokkos version.
  */
 template <typename RealT>
 void
-compute_Planck_source (int ncol, int nlay, int nbnd, int ngpt, int nPlanckTemp,
-                       Array<RealT const, 2> const& tlay,
-                       Array<RealT const, 2> const& tlev,
-                       Array<RealT const, 1> const& tsfc,
-                       int sfc_lay,
-                       Array<RealT const, 6> const& fmajor,
-                       Array<int const, 4>   const& jeta,
-                       Array<bool const, 2>  const& tropo,
-                       Array<int const, 2>   const& jtemp,
-                       Array<int const, 2>   const& jpress,
-                       Array<int const, 1>   const& gpoint_bands,
-                       Array<RealT const, 4> const& pfracin,
-                       RealT temp_ref_min, RealT totplnk_delta,
-                       Array<RealT const, 2> const& totplnk,
-                       Array<int const, 2>   const& gpoint_flavor,
-                       Array<RealT, 2>       const& sfc_src,
-                       Array<RealT, 3>       const& lay_src,
-                       Array<RealT, 3>       const& lev_src_inc,
-                       Array<RealT, 3>       const& lev_src_dec)
+gas_optics_kernel_lw (int ncol, int nlay, int nbnd, int ngpt, int nPlanckTemp, int idx_h2o,
+                      Array<RealT const, 2> const& play, Array<RealT const, 2> const& tlay,
+                      Array<RealT const, 2> const& tlev, Array<RealT const, 1> const& tsfc, int sfc_lay,
+                      Array<RealT const, 3> const& col_gas,
+                      Array<RealT const, 6> const& fmajor, Array<RealT const, 5> const& fminor,
+                      Array<RealT const, 4> const& col_mix, Array<int const, 4> const& jeta,
+                      Array<bool const, 2> const& tropo, Array<int const, 2> const& jtemp,
+                      Array<int const, 2> const& jpress,
+                      Array<int const, 2> const& gpoint_flavor, Array<int const, 1> const& gpoint_bands,
+                      Array<RealT const, 4> const& kmajor,
+                      MinorSpecies<RealT> const& lower, MinorSpecies<RealT> const& upper,
+                      Array<RealT const, 4> const& pfracin,
+                      RealT temp_ref_min, RealT totplnk_delta, Array<RealT const, 2> const& totplnk,
+                      Array<RealT, 3> const& tau,
+                      Array<RealT, 2> const& sfc_src, Array<RealT, 3> const& lay_src,
+                      Array<RealT, 3> const& lev_src_inc, Array<RealT, 3> const& lev_src_dec)
 {
-    ScratchArray<RealT,3> pfrac_s          (ncol, nlay  , ngpt);
-    ScratchArray<RealT,3> planck_function_s(ncol, nlay+1, nbnd);
-    auto const& pfrac           = pfrac_s.array();
-    auto const& planck_function = planck_function_s.array();
+    // Planck function by band for the surface, the layers and the levels
+    ScratchArray<RealT,3> planck_sfc_s(ncol, 1     , nbnd);
+    ScratchArray<RealT,3> planck_lay_s(ncol, nlay  , nbnd);
+    ScratchArray<RealT,3> planck_lev_s(ncol, nlay+1, nbnd);
+    auto const& planck_sfc = planck_sfc_s.array();
+    auto const& planck_lay = planck_lay_s.array();
+    auto const& planck_lev = planck_lev_s.array();
+    amrex::ParallelFor(ncol, [=] AMREX_GPU_DEVICE (int icol) noexcept
+    {
+        interpolate1D(tsfc(icol), temp_ref_min, totplnk_delta, totplnk, planck_sfc, 0, icol, nPlanckTemp, nbnd);
+        interpolate1D(tlev(icol,0), temp_ref_min, totplnk_delta, totplnk, planck_lev, 0, icol, nPlanckTemp, nbnd);
+    });
+    flat_for(ncol, nlay, [=] AMREX_GPU_DEVICE (int icol, int ilay) noexcept
+    {
+        interpolate1D(tlay(icol,ilay), temp_ref_min, totplnk_delta, totplnk, planck_lay, ilay, icol, nPlanckTemp, nbnd);
+        interpolate1D(tlev(icol,ilay+1), temp_ref_min, totplnk_delta, totplnk, planck_lev, ilay+1, icol, nPlanckTemp, nbnd);
+    });
 
-    // Calculation of fraction of band's Planck irradiance associated with each g-point
     flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
     {
         // itropo = 0 lower atmosphere; itropo = 1 upper atmosphere
         int itropo = tropo(icol,ilay) ? 0 : 1;
-        int iflav = gpoint_flavor(itropo, igpt); //eta interpolation depends on band's flavor
+        // binary species parameter (eta) and col_mix depend on band flavor
+        int iflav = gpoint_flavor(itropo, igpt);
         // interpolation in temperature, pressure, and eta
         int jpress_loc = jpress(icol,ilay)+itropo;
-        int jtemp_loc  = jtemp(icol,ilay);
+        int jtemp_loc  = jtemp (icol,ilay);
 
-        // inlining interpolate3D
-        pfrac(icol,ilay,igpt) = (
-           fmajor(0,0,0,iflav,icol,ilay) * pfracin(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay), igpt) +
-           fmajor(1,0,0,iflav,icol,ilay) * pfracin(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay)+1, igpt) +
-           fmajor(0,1,0,iflav,icol,ilay) * pfracin(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay), igpt) +
-           fmajor(1,1,0,iflav,icol,ilay) * pfracin(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay)+1, igpt) ) +
-         ( fmajor(0,0,1,iflav,icol,ilay) * pfracin(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay), igpt) +
-           fmajor(1,0,1,iflav,icol,ilay) * pfracin(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay)+1, igpt) +
-           fmajor(0,1,1,iflav,icol,ilay) * pfracin(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay), igpt) +
-           fmajor(1,1,1,iflav,icol,ilay) * pfracin(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay)+1, igpt) );
-    });
+        tau(icol,ilay,igpt) = tau_absorption(kmajor, col_mix, fmajor, jeta, lower, upper, idx_h2o,
+                                             gpoint_flavor, play, tlay, col_gas, fminor, jtemp,
+                                             icol, ilay, igpt, iflav, jtemp_loc, jpress_loc);
 
-    // Planck function by band for the surface
-    amrex::ParallelFor(ncol, [=] AMREX_GPU_DEVICE (int icol) noexcept
-    {
-        interpolate1D(tsfc(icol), temp_ref_min, totplnk_delta, totplnk, planck_function, 0, icol, nPlanckTemp, nbnd);
-    });
-    // Map to g-points
-    flat_for(ncol, ngpt, [=] AMREX_GPU_DEVICE (int icol, int igpt) noexcept
-    {
-        sfc_src(icol,igpt) = pfrac(icol,sfc_lay,igpt) * planck_function(icol, 0, gpoint_bands(igpt));
-    });
+        // Fraction of band's Planck irradiance associated with each g-point
+        RealT h0, h1;
+        interpolate3D_halves(pfracin, fmajor, jeta, iflav, icol, ilay, jtemp_loc, jpress_loc, igpt, h0, h1);
+        const RealT pfrac = h0 + h1;
 
-    // Layer source irradiance for g-point, equals band irradiance x fraction for g-point
-    flat_for(ncol, nlay, [=] AMREX_GPU_DEVICE (int icol, int ilay) noexcept
-    {
-        interpolate1D(tlay(icol,ilay), temp_ref_min, totplnk_delta, totplnk, planck_function, ilay, icol, nPlanckTemp, nbnd);
+        // Source irradiances for the g-point: the band's irradiance times the fraction
+        const int ibnd = gpoint_bands(igpt);
+        lay_src    (icol,ilay,igpt) = pfrac * planck_lay(icol,ilay  ,ibnd);
+        lev_src_dec(icol,ilay,igpt) = pfrac * planck_lev(icol,ilay  ,ibnd);
+        lev_src_inc(icol,ilay,igpt) = pfrac * planck_lev(icol,ilay+1,ibnd);
+        if (ilay == sfc_lay) {
+            sfc_src(icol,igpt) = pfrac * planck_sfc(icol,0,ibnd);
+        }
     });
-    // Map to g-points
+}
+
+/**
+ * The SW gas optics by (column, layer, g-point) in one kernel: the absorption
+ * optical depth, see tau_absorption, and, when krayl is not empty, the Rayleigh
+ * scattering optical depth from krayl (2,ntemp,neta,ngpt), the reverse of RRTMGP's
+ * order (see order_by_gpoint), combined into the 2-stream tau, ssa and g
+ * (ncol,nlay,ngpt), as compute_tau_rayleigh and combine_and_reorder_2str of the
+ * Kokkos version
+ */
+template <typename RealT>
+void
+gas_optics_kernel_sw (int ncol, int nlay, int ngpt, int idx_h2o,
+                      Array<RealT const, 2> const& play, Array<RealT const, 2> const& tlay,
+                      Array<RealT const, 2> const& col_dry, Array<RealT const, 3> const& col_gas,
+                      Array<RealT const, 6> const& fmajor, Array<RealT const, 5> const& fminor,
+                      Array<RealT const, 4> const& col_mix, Array<int const, 4> const& jeta,
+                      Array<bool const, 2> const& tropo, Array<int const, 2> const& jtemp,
+                      Array<int const, 2> const& jpress, Array<int const, 2> const& gpoint_flavor,
+                      Array<RealT const, 4> const& kmajor,
+                      MinorSpecies<RealT> const& lower, MinorSpecies<RealT> const& upper,
+                      Array<RealT const, 4> const& krayl,
+                      Array<RealT, 3> const& tau, Array<RealT, 3> const& ssa, Array<RealT, 3> const& g)
+{
+    const bool has_rayleigh = (krayl.extent(0) > 0);
+    RealT tiny = std::numeric_limits<RealT>::min();
     flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
     {
-        lay_src(icol,ilay,igpt) = pfrac(icol,ilay,igpt) * planck_function(icol,ilay,gpoint_bands(igpt));
-    });
+        // itropo = 0 lower atmosphere; itropo = 1 upper atmosphere
+        int itropo = tropo(icol,ilay) ? 0 : 1;
+        // binary species parameter (eta) and col_mix depend on band flavor
+        int iflav = gpoint_flavor(itropo, igpt);
+        // interpolation in temperature, pressure, and eta
+        int jpress_loc = jpress(icol,ilay)+itropo;
+        int jtemp_loc  = jtemp (icol,ilay);
 
-    // Level source irradiances for each g-point, one each for upward and downward paths
-    amrex::ParallelFor(ncol, [=] AMREX_GPU_DEVICE (int icol) noexcept
-    {
-        interpolate1D(tlev(icol,0), temp_ref_min, totplnk_delta, totplnk, planck_function, 0, icol, nPlanckTemp, nbnd);
-    });
-    flat_for(ncol, nlay, [=] AMREX_GPU_DEVICE (int icol, int ilay) noexcept
-    {
-        interpolate1D(tlev(icol,ilay+1), temp_ref_min, totplnk_delta, totplnk, planck_function, ilay+1, icol, nPlanckTemp, nbnd);
-    });
-    // Map to g-points. The Kokkos version also writes icol+1 from every icol, which
-    // writes the same values twice; here each is written once.
-    flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
-    {
-        lev_src_dec(icol,ilay,igpt) = pfrac(icol,ilay,igpt) * planck_function(icol,ilay  ,gpoint_bands(igpt));
-        lev_src_inc(icol,ilay,igpt) = pfrac(icol,ilay,igpt) * planck_function(icol,ilay+1,gpoint_bands(igpt));
+        const RealT tau_abs = tau_absorption(kmajor, col_mix, fmajor, jeta, lower, upper, idx_h2o,
+                                             gpoint_flavor, play, tlay, col_gas, fminor, jtemp,
+                                             icol, ilay, igpt, iflav, jtemp_loc, jpress_loc);
+        if (has_rayleigh) {
+            // Inlining interpolate2D
+            RealT k = fminor(0,0,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay), jeta(0,iflav,icol,ilay), igpt) +
+                      fminor(1,0,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay), jeta(0,iflav,icol,ilay)+1, igpt) +
+                      fminor(0,1,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay)+1, jeta(1,iflav,icol,ilay), igpt) +
+                      fminor(1,1,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay)+1, jeta(1,iflav,icol,ilay)+1, igpt);
+            const RealT tau_rayleigh = k * (col_gas(icol,ilay,idx_h2o+1)+col_dry(icol,ilay));
+
+            // Add the Rayleigh optical depth to the absorption one, and set ssa and g
+            RealT t = tau_abs + tau_rayleigh;
+            tau(icol,ilay,igpt) = t;
+            g  (icol,ilay,igpt) = 0.;
+            if(t > 2. * tiny) {
+                ssa(icol,ilay,igpt) = tau_rayleigh / t;
+            } else {
+                ssa(icol,ilay,igpt) = 0.;
+            }
+        } else {
+            tau(icol,ilay,igpt) = tau_abs;
+            ssa(icol,ilay,igpt) = 0.;
+            g  (icol,ilay,igpt) = 0.;
+        }
     });
 }
 

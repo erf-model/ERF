@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -152,6 +153,8 @@ struct RadTables
         DeviceArray<int, 1>   idx_minor;
         DeviceArray<int, 1>   idx_minor_scaling;
         DeviceArray<int, 1>   kminor_start;
+        DeviceArray<int, 1>   gpt_minor_offset;  // (ngpt+1), see index_minors_by_gpoint
+        DeviceArray<int, 1>   gpt_minors;
     };
     Minor minor[2];
 
@@ -183,6 +186,56 @@ order_by_gpoint (RadTables<RealT>& t)
     t.krayl.reverse_dims();
     t.minor[0].kminor.reverse_dims();
     t.minor[1].kminor.reverse_dims();
+}
+
+/**
+ * For each g-point, the minor gases of the lower and of the upper atmosphere whose
+ * g-point ranges include it, in their order in the tables: gpt_minors[
+ * gpt_minor_offset(igpt) : gpt_minor_offset(igpt+1) ]. The fused gas-optics kernels
+ * use these to add the minor optical depths of each g-point in the order RRTMGP
+ * adds them.
+ */
+template <typename RealT>
+void
+index_minors_by_gpoint (RadTables<RealT>& t)
+{
+    for (auto& m : t.minor) {
+        const int nminor = m.minor_limits_gpt.extent(1);
+        const std::vector<char> bytes = m.minor_limits_gpt.host_bytes();
+        std::vector<int> limits(bytes.size() / sizeof(int));
+        if (!bytes.empty()) { std::memcpy(limits.data(), bytes.data(), bytes.size()); }
+        std::vector<int> offset(t.ngpt+1, 0);
+        std::vector<int> minors;
+        for (int igpt = 0; igpt < t.ngpt; ++igpt) {
+            offset[igpt] = static_cast<int>(minors.size());
+            for (int imnr = 0; imnr < nminor; ++imnr) {
+                // limits is (2,nminor)
+                if (limits[imnr] <= igpt && igpt <= limits[nminor + imnr]) { minors.push_back(imnr); }
+            }
+        }
+        offset[t.ngpt] = static_cast<int>(minors.size());
+        m.gpt_minor_offset.define(offset.data(), {t.ngpt+1});
+        m.gpt_minors.define(minors.data(), {static_cast<int>(minors.size())});
+    }
+}
+
+/** The minor-species tables m with the layer limits (ncol,2), for the gas-optics kernels */
+template <typename RealT>
+MinorSpecies<RealT>
+minor_species (typename RadTables<RealT>::Minor const& m, Array<int const, 2> const& layer_limits)
+{
+    MinorSpecies<RealT> r;
+    r.kminor                    = m.kminor.array();
+    r.minor_limits_gpt          = m.minor_limits_gpt.array();
+    r.minor_scales_with_density = m.minor_scales_with_density.array();
+    r.scale_by_complement       = m.scale_by_complement.array();
+    r.idx_minor                 = m.idx_minor.array();
+    r.idx_minor_scaling         = m.idx_minor_scaling.array();
+    r.kminor_start              = m.kminor_start.array();
+    r.gpt_minor_offset          = m.gpt_minor_offset.array();
+    r.gpt_minors                = m.gpt_minors.array();
+    r.layer_limits              = layer_limits;
+    return r;
 }
 
 /**
@@ -304,7 +357,7 @@ gas_optics_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     const int idx_h2o = find_name("h2o", k.gas_names);
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(idx_h2o >= 0, "rrtmgp: the k-distribution has no h2o");
 
-    // The volume mixing ratios, the dry air column and the gas columns, and tau zeroed
+    // The volume mixing ratios, the dry air column and the gas columns
     ScratchArray<RealT, 3> vmr_s    (ncol, nlay, ngas);
     ScratchArray<RealT, 1> g0_s     (ncol);
     ScratchArray<RealT, 2> col_dry_s(ncol, nlay);
@@ -325,7 +378,6 @@ gas_optics_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     get_col_dry<RealT>(ncol, nlev, vmr, idx_h2o, plev, g0_s.array(), col_dry_s.array(),
                        k.grav, k.m_dry, k.m_h2o, k.avogad);
     fill_col_gas<RealT>(ncol, nlay, ngas, vmr, col_dry_s.array(), col_gas);
-    set_value(tau, RealT(0));
 
     // Interpolation coefficients
     ScratchArray<int, 2>   jtemp_s  (ncol, nlay);
@@ -352,30 +404,18 @@ gas_optics_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     ScratchArray<int, 2> itropo_upper_s(ncol, 2);
     tropo_layer_limits<RealT>(ncol, nlay, top_at_1, tropo, play, itropo_lower_s.array(), itropo_upper_s.array());
 
-    // Major species
-    gas_optical_depths_major<RealT>(ncol, nlay, ngpt, k.gpoint_flavor.array(), k.kmajor.array(),
-                                    col_mix_s.array(), fmajor, jeta, tropo, jtemp, jpress, tau);
-
-    // Minor species - lower, then upper
-    for (int idx_tropo = 0; idx_tropo < 2; ++idx_tropo) {
-        auto const& m = k.minor[idx_tropo];
-        gas_optical_depths_minor<RealT>(ncol, nlay, idx_h2o, idx_tropo, k.gpoint_flavor.array(),
-                                        m.kminor.array(), m.minor_limits_gpt.array(),
-                                        m.minor_scales_with_density.array(), m.scale_by_complement.array(),
-                                        m.idx_minor.array(), m.idx_minor_scaling.array(), m.kminor_start.array(),
-                                        play, tlay, col_gas, fminor_s.array(), jeta,
-                                        (idx_tropo == 0 ? itropo_lower_s : itropo_upper_s).array(),
-                                        jtemp, tau);
-    }
-
-    // Planck source functions. RRTMGP computes tau and the sources by g-point and
-    // then transposes them to (ncol,nlay,ngpt); here they are written that way.
+    // The optical depths and the Planck sources, in one kernel by g-point. RRTMGP
+    // computes them by g-point and then transposes them to (ncol,nlay,ngpt); here
+    // they are written that way.
     const int sfc_lay = top_at_1 ? nlay-1 : 0;
-    compute_Planck_source<RealT>(ncol, nlay, nband, ngpt, k.nPlanckTemp, tlay, tlev, tsfc, sfc_lay,
-                                 fmajor, jeta, tropo, jtemp, jpress, k.gpoint_bands.array(),
-                                 k.planck_frac.array(), k.temp_ref_min, k.totplnk_delta, k.totplnk.array(),
-                                 k.gpoint_flavor.array(), sfc_source, lay_source,
-                                 lev_source_inc, lev_source_dec);
+    gas_optics_kernel_lw<RealT>(ncol, nlay, nband, ngpt, k.nPlanckTemp, idx_h2o, play, tlay, tlev, tsfc,
+                                sfc_lay, col_gas, fmajor, fminor_s.array(), col_mix_s.array(), jeta,
+                                tropo, jtemp, jpress, k.gpoint_flavor.array(), k.gpoint_bands.array(),
+                                k.kmajor.array(),
+                                minor_species<RealT>(k.minor[0], itropo_lower_s.array()),
+                                minor_species<RealT>(k.minor[1], itropo_upper_s.array()),
+                                k.planck_frac.array(), k.temp_ref_min, k.totplnk_delta, k.totplnk.array(),
+                                tau, sfc_source, lay_source, lev_source_inc, lev_source_dec);
 }
 
 /**

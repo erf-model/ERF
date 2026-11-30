@@ -3,12 +3,11 @@
 
 /**
  * AMReX port of the RRTMGP shortwave kernels that the LW does not share, from the
- * RRTMGP_ENABLE_KOKKOS paths under Submodules/RRTMGP/cpp: compute_tau_rayleigh and
- * combine_and_reorder_2str without its reorder (mo_gas_optics_kernels.h), the
- * 2-stream combine of the cloud optics (mo_cloud_optics.h), delta-scaling and the 2-stream increments
+ * RRTMGP_ENABLE_KOKKOS paths under Submodules/RRTMGP/cpp: the 2-stream combine of
+ * the cloud optics (mo_cloud_optics.h), delta-scaling and the 2-stream increments
  * (mo_optical_props_kernels.h), and sw_solver_2stream with sw_two_stream,
  * sw_source_2str and adding (mo_rte_solver_kernels.h), fused into one kernel that
- * also makes the increments. Also the 2-stream subcolumn sampling of the clouds,
+ * also makes the increments. The SW gas optics are in ERF_RRTMGP_AMReXGasOptics.H. Also the 2-stream subcolumn sampling of the clouds,
  * and the surface albedos and broadband surface fluxes by band, from
  * ERF_RRTMGP_Interface.cpp.
  *
@@ -26,55 +25,6 @@
 #include <limits>
 
 namespace rrtmgp::amrex_port {
-
-/**
- * Rayleigh scattering optical depths, tau_rayleigh(ncol,nlay,ngpt), from krayl
- * (2,ntemp,neta,ngpt), the reverse of RRTMGP's order (see order_by_gpoint)
- */
-template <typename RealT>
-void
-compute_tau_rayleigh (int ncol, int nlay, int ngpt,
-                      Array<int const,2> const& gpoint_flavor, Array<RealT const,4> const& krayl, int idx_h2o,
-                      Array<RealT const,2> const& col_dry, Array<RealT const,3> const& col_gas,
-                      Array<RealT const,5> const& fminor, Array<int const,4> const& jeta,
-                      Array<bool const,2> const& tropo, Array<int const,2> const& jtemp,
-                      Array<RealT,3> const& tau_rayleigh)
-{
-    flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
-    {
-        int itropo = tropo(icol,ilay) ? 0 : 1; // itropo = 0 lower atmosphere; itropo = 1 upper atmosphere
-        int iflav = gpoint_flavor(itropo, igpt);
-        // Inlining interpolate2D
-        RealT k = fminor(0,0,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay), jeta(0,iflav,icol,ilay), igpt) +
-                  fminor(1,0,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay), jeta(0,iflav,icol,ilay)+1, igpt) +
-                  fminor(0,1,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay)+1, jeta(1,iflav,icol,ilay), igpt) +
-                  fminor(1,1,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay)+1, jeta(1,iflav,icol,ilay)+1, igpt);
-        tau_rayleigh(icol,ilay,igpt) =  k * (col_gas(icol,ilay,idx_h2o+1)+col_dry(icol,ilay));
-    });
-}
-
-/**
- * Add the Rayleigh optical depths to the absorption ones in tau, and set ssa and g,
- * all (ncol,nlay,ngpt)
- */
-template <typename RealT>
-void
-combine_2str (int ncol, int nlay, int ngpt, Array<RealT const,3> const& tau_rayleigh,
-              Array<RealT,3> const& tau, Array<RealT,3> const& ssa, Array<RealT,3> const& g)
-{
-    RealT tiny = std::numeric_limits<RealT>::min();
-    flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
-    {
-        RealT t = tau(icol,ilay,igpt) + tau_rayleigh(icol,ilay,igpt);
-        tau(icol,ilay,igpt) = t;
-        g  (icol,ilay,igpt) = 0.;
-        if(t > 2. * tiny) {
-            ssa(icol,ilay,igpt) = tau_rayleigh(icol,ilay,igpt) / t;
-        } else {
-            ssa(icol,ilay,igpt) = 0.;
-        }
-    });
-}
 
 /**
  * SW (2-stream) cloud optical properties by band, tau, ssa and g (ncol,nlay,nbnd),
