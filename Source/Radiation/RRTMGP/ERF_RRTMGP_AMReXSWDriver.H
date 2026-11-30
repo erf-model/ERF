@@ -321,7 +321,7 @@ template <typename RealT>
 void
 rrtmgp_sw (RadTables<RealT> const& k, int ncol, int nlay,
            Array<RealT const, 2> const& p_lay, Array<RealT const, 2> const& t_lay,
-           Array<RealT const, 2> const& p_lev, Array<RealT const, 2> const& t_lev,
+           Array<RealT const, 2> const& p_lev, Array<RealT const, 2> const& /*t_lev*/,
            Array<RealT const, 3> const& concs, std::vector<std::string> const& conc_names,
            Array<RealT const, 2> const& sfc_alb_dir, Array<RealT const, 2> const& sfc_alb_dif,
            Array<RealT const, 1> const& mu0,
