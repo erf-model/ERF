@@ -41,6 +41,7 @@ def surface_fields():
         "ZNT": 0.01 + 0.01 * j + 0.001 * i,
         "ALBEDO": 0.1 + 0.02 * i + 0.001 * j,
         "ALBBCK": 0.15 + 0.01 * i + 0.002 * j,
+        "EMISS": 0.9 + 0.005 * i + 0.002 * j,
         "SEAICE": seaice,
         "SNOW": 2.0 * j + 0.125 * i,
         "SNOWH": 0.01 * j + 0.0005 * i,
