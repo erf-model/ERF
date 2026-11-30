@@ -55,7 +55,7 @@ def read_csv(filename):
                  "beta_s_unstable": float(r["beta_s_unstable"]), "note": r["note"]}
                 for r in csv.DictReader(f)]
 
-def make_plot(results_meso, results_les):
+def make_plot(results_meso, results_les, filename, show):
 
     fig, ax = plt.subplots(figsize=(6, 5))
     s = np.linspace(0.0, 1.0, 200)
@@ -95,17 +95,17 @@ def make_plot(results_meso, results_les):
     ax.grid(alpha=0.3)
     ax.legend(frameon=False, loc="upper left")
     fig.tight_layout()
-    filename = "erf_beta_s_min.png"
     fig.savefig(filename, dpi=300)
     print(f"Wrote {filename}")
-    plt.show()
+    if show:
+        plt.show()
 
 def main():
     args = parse_args()
     results_meso = read_csv(args.csv_meso)
     results_les  = read_csv(args.csv_les)
 
-    make_plot(results_meso, results_les)
+    make_plot(results_meso, results_les, args.plot, args.show)
 
 
 if __name__ == "__main__":
