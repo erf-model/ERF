@@ -85,13 +85,15 @@ ERF-specific boundary type for a specified variable gradient. It is supported fo
 On a terrain-fitted mesh, a scalar with ``foextrap`` at the bottom or top of the domain diffuses
 nothing through that face: the condition is taken as zero flux along the face normal, which on
 sloping terrain is not the same as a zero vertical gradient.
-On a terrain-fitted mesh with terrain that slopes at a lateral ``foextrap`` or ``open`` face, the
-ghost cells sit at a different height than the cells they are copied from. There the base state
-of the ghost cells is rebuilt at their own height, and the conserved state is extrapolated as a
-perturbation from it: the ghost density is the interior density perturbation added to the
-ghost cell's base density, and every other conserved variable keeps the interior cell's mixing
-ratio. An atmosphere at rest in hydrostatic balance then stays at rest, and a uniform scalar
-stays uniform. The
+On a terrain-fitted mesh with terrain that slopes at a lateral ``outflow`` or ``open`` face
+(``xlo.type = "Outflow"``, ``xhi.type = "Open"``, and so on), the ghost cells sit at a different
+height than the cells they are copied from. There the base state of the ghost cells is rebuilt at
+their own height, and the conserved state is extrapolated as a perturbation from it: the ghost
+density is the interior density perturbation added to the ghost cell's base density, and every
+other conserved variable keeps the interior cell's mixing ratio. An atmosphere at rest in
+hydrostatic balance then stays at rest, and a uniform scalar stays uniform. ``ho_outflow`` faces
+(a linear extrapolation) and the outflow part of ``inflow_outflow`` faces are not treated this
+way. The
 ``surface_layer`` condition is an ERF-specific
 boundary type that employs the above set of boundary conditions but also directly specifies the
 subgrid scale diffusive fluxes; see :ref:`sec:surface_layer` for more information.

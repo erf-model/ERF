@@ -1542,8 +1542,12 @@ ERF::make_physbcs (int lev)
                                                             l_use_real_bcs, zvel_bc_data[lev].data());
     // the terrain-following inflow profiles of the lateral faces (xlo.inflow_profile)
     physbcs_cons[lev]->set_inflow_profiles(&m_inflow_profiles);
-    // the base state the state outside the foextrap and open lateral faces is extrapolated from
-    physbcs_cons[lev]->set_base_state(&base_state[lev]);
+    // the base state the state outside the foextrap and open lateral faces is extrapolated from:
+    //    on a moving mesh the one the stages advance with the mesh (base_state_new, equal to
+    //    base_state at the start of each step), so that the fill at the start of a stage uses the
+    //    base state of the mesh the stage starts on, as the dycore does
+    physbcs_cons[lev]->set_base_state((solverChoice.terrain_type == TerrainType::MovingFittedMesh)
+                                      ? &base_state_new[lev] : &base_state[lev]);
     // the lateral inflow faces of a pseudo-incompressible level that give a primitive theta
     //    (<face>.theta, or a theta dirichlet_file read as primitive): see set_pi_inflow_faces
     {

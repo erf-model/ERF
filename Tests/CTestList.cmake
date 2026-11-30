@@ -1298,7 +1298,13 @@ endfunction()
 # At-rest test: a hydrostatic atmosphere over terrain must stay at rest with lateral
 # outflow boundaries, where the mesh is extrapolated past the domain and the base state in
 # the ghost cells has to be built at the height the mesh puts them at rather than copied.
+# An optional fifth argument, FACES, is "x" (the default) or "xy": which lateral boundaries the
+# runner sets to symmetry and to outflow.
 function(add_test_at_rest_terrain_outflow TEST_NAME PLTFILE TOLERANCE GRADP_TOLERANCE)
+    set(FACES "x")
+    if(ARGC GREATER 4)
+        set(FACES "${ARGV4}")
+    endif()
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
     add_test(${TEST_NAME} ${CMAKE_COMMAND}
@@ -1313,6 +1319,7 @@ function(add_test_at_rest_terrain_outflow TEST_NAME PLTFILE TOLERANCE GRADP_TOLE
         "-DPLTFILE=${PLTFILE}"
         "-DTOLERANCE=${TOLERANCE}"
         "-DGRADP_TOLERANCE=${GRADP_TOLERANCE}"
+        "-DFACES=${FACES}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunAtRestTerrainOutflow.cmake)
     set_tests_properties(${TEST_NAME}
         PROPERTIES
@@ -1882,10 +1889,12 @@ set_tests_properties(SHOC_Unstable_Cloud_SatAdj_vs_NoCond
     LABELS "regression;shoc;microphysics")
 # execute_process needs mpiexec, and does not expand the executable globs used on Windows
 if(NOT WIN32)
-add_test_at_rest_terrain_outflow(AtRestTerrainOutflow "plt00400" 1.0e-8 0.1)
-# The same with acoustic substepping: the conserved state outside an outflow face over sloping
-# terrain is a perturbation from the base state the ghost cells hold at their own height
-add_test_at_rest_terrain_outflow(AtRestTerrainOutflow_Substep "plt00400" 1.0e-8 0.1)
+# A round hill with outflow on all four lateral faces, so that the corner ghost cells lie outside
+# two faces at once, a stratified, moist base state (theta_0 and qv_0 vary with height, and qv
+# enters the equation of state), and acoustic substepping: the conserved state outside an outflow
+# face over sloping terrain is a perturbation from the base state the ghost cells hold at their
+# own height
+add_test_at_rest_terrain_outflow(AtRestTerrainOutflow "plt00200" 1.0e-8 0.1 "xy")
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it

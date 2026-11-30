@@ -130,6 +130,22 @@ public:
      */
     void set_base_state (const amrex::MultiFab* base_state) { m_base_state = base_state; }
 
+    /** Per component and for the density, the lateral faces (bits by orientation) to carry
+     *  the perturbation across in impose_lateral_cons_pert_extrap */
+    struct PertExtrapFaces {
+        amrex::GpuArray<int,NVAR_max> comp{};
+        int rho = 0;
+    };
+
+    /**
+     * The faces impose_lateral_cons_pert_extrap carries the perturbation across, for the
+     * components icomp to icomp+ncomp-1.
+     *
+     * @param[in] icomp starting component
+     * @param[in] ncomp number of components
+     */
+    PertExtrapFaces pert_extrap_faces (int icomp, int ncomp) const;
+
     /**
      * Make the copies a foextrap or open lateral face leaves in its ghost cells perturbations
      * from the base state there rather than full values.
@@ -141,11 +157,13 @@ public:
      * @param[in]     icomp    starting component
      * @param[in]     ncomp    number of components
      * @param[in]     ng       number of ghost cells
+     * @param[in]     faces    the faces to carry the perturbation across (pert_extrap_faces)
      */
     void impose_lateral_cons_pert_extrap (const amrex::Array4<amrex::Real>& dest_arr,
                                           const amrex::Array4<amrex::Real const>& base_arr,
                                           const amrex::Box& bx, const amrex::Box& domain,
-                                          int icomp, int ncomp, amrex::IntVect ng);
+                                          int icomp, int ncomp, amrex::IntVect ng,
+                                          const PertExtrapFaces& faces);
 
     /** Overwrite the lateral ghost cells of profiled inflow faces (theta, tke) */
     void impose_inflow_profile_cons (const amrex::Array4<amrex::Real>& dest_arr,

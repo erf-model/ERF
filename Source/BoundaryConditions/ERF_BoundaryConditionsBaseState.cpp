@@ -273,7 +273,10 @@ void ERFPhysBCFunct_base::impose_lateral_basestate_bcs (const Array4<Real>& dest
     // follow from the equation of state so that it holds exactly in the ghost cell.
     //
     // This is done only where the boundary is foextrap or open: the reflecting and hoextrap
-    // conditions above are not copies of a single cell and are left alone.  It reduces to the
+    // conditions above are not copies of a single cell and are left alone.  The conserved state
+    // in the same ghost cells is extrapolated as a perturbation from the base state built here
+    // (ERFPhysBCFunct_cons::impose_lateral_cons_pert_extrap, with the faces chosen by
+    // pert_extrap_faces); the two make the same test of which faces and cells this applies to.  It reduces to the
     // identity, bit for bit, wherever the two heights agree -- every constant-dz mesh, and any
     // terrain that is flat at the boundary -- so it changes nothing there.
     //
