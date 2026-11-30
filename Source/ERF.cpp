@@ -5135,7 +5135,7 @@ ERF::ReadParameters ()
 
         pp.queryAdd("plot_lsm", plot_lsm);
 
-#ifdef ERF_USE_RRTMGP
+#ifdef ERF_USE_NETCDF
         pp.queryAdd("plot_rad", plot_rad);
 #endif
         pp.queryAdd("profile_rad_int", rad_datalog_int);

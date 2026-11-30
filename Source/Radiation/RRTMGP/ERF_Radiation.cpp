@@ -4,10 +4,10 @@
  *                        https://github.com/earth-system-radiation/rte-rrtmgp
  * Please reference to the following paper,
  *                        https://agupubs.onlinelibrary.wiley.com/doi/Real(10.1029)/2019MS001621
- * NOTE: we use the C++ version of RTE-RRTMGP, which is reimplemented the original Fortran
- * code using C++ KOKKOS for CUDA, HiP and SYCL application by E3SM ECP team, the C++ version
- * of the rte-rrtmgp code is located at:
+ * NOTE: ERF runs either the C++ version of RTE-RRTMGP, which is reimplemented the original
+ * Fortran code using C++ KOKKOS for CUDA, HiP and SYCL application by E3SM ECP team, located at:
  *                       https://github.com/E3SM-Project/rte-rrtmgp
+ * or ERF's AMReX port of it, as erf.rrtmgp_backend chooses (see ERF_RRTMGP_Backend.H)
  * The RTE-RRTMGP uses BSD-3-Clause Open Source License, if you want to make changes,
  * and modifications to the code, please refer to BSD-3-Clause Open Source License.
  */
@@ -26,6 +26,50 @@
 using namespace amrex;
 
 namespace {
+// Set every entry of a column buffer to val
+template <typename View>
+void
+fill_buffer (View const& v, Real val)
+{
+    Real* p = v.data();
+    ParallelFor(static_cast<Long>(v.size()), [=] AMREX_GPU_DEVICE (Long i) noexcept
+    {
+        p[i] = val;
+    });
+}
+
+/*
+ * Layer-integrated cloud mass per unit area from the mixing ratio, with the in-cloud
+ * mixing ratio limited to 0.005 kg/kg (thresholds from E3SM, for consistency)
+ */
+void
+mixing_ratio_to_cloud_mass (const rrtmgp::amrex_port::Array<Real,2>& mixing_ratio,
+                            const rrtmgp::amrex_port::Array<Real,2>& cloud_fraction,
+                            const rrtmgp::amrex_port::Array<Real,2>& rho,
+                            const rrtmgp::amrex_port::Array<Real,2>& dz,
+                            const rrtmgp::amrex_port::Array<Real,2>& cloud_mass)
+{
+    const int ncol = mixing_ratio.extent(0);
+    const int nlay = mixing_ratio.extent(1);
+    Table2D<Real const,Order::C> q_tab (mixing_ratio.data()  , {0,0}, {ncol,nlay});
+    Table2D<Real const,Order::C> cf_tab(cloud_fraction.data(), {0,0}, {ncol,nlay});
+    Table2D<Real const,Order::C> r_tab (rho.data()           , {0,0}, {ncol,nlay});
+    Table2D<Real const,Order::C> dz_tab(dz.data()            , {0,0}, {ncol,nlay});
+    Table2D<Real,Order::C>       m_tab (cloud_mass.data()    , {0,0}, {ncol,nlay});
+    ParallelFor(ncol*nlay, [=] AMREX_GPU_DEVICE (int idx) noexcept
+    {
+        const int icol = idx / nlay;
+        const int ilay = idx % nlay;
+        if (cf_tab(icol,ilay) > 0) {
+            auto incloud_mixing_ratio = std::min(q_tab(icol,ilay) /
+                                                 std::max(Real(0.0001), cf_tab(icol,ilay)), Real(0.005));
+            m_tab(icol,ilay) = incloud_mixing_ratio * r_tab(icol,ilay) * dz_tab(icol,ilay);
+        } else {
+            m_tab(icol,ilay) = 0;
+        }
+    });
+}
+
 /**
  * Verify that the directory named by erf.rrtmgp_file_path exists and holds the four
  * netCDF lookup tables RRTMGP needs. Without this check, a missing directory or file
@@ -86,8 +130,6 @@ check_rrtmgp_data_files (const std::string& path,
 Radiation::Radiation (const int& lev,
                       SolverChoice& sc)
 {
-    // Note that Kokkos is now initialized in main.cpp
-
     // Stored now, not only in set_grids, so it is valid from construction on
     m_lev = lev;
 
@@ -131,6 +173,29 @@ Radiation::Radiation (const int& lev,
         "It controls the number of columns processed per RRTMGP kernel launch; "
         "a value of 0 or negative would produce an infinite loop.");
     m_ncol_chunk = m_ncol_chunk_requested;
+
+    // The implementation of RRTMGP (see ERF_RRTMGP_Backend.H): the AMReX port, the
+    // RRTMGP library's Kokkos classes, or both, which keeps the Kokkos answer and reports
+    // how far the AMReX one is from it. Kokkos is only initialized if it is used.
+    std::string backend_name;
+    if (pp.query("rrtmgp_backend", backend_name)) {
+        if (backend_name == "amrex") {
+            rrtmgp::backend = rrtmgp::Backend::AMReX;
+        } else if (backend_name == "kokkos") {
+            rrtmgp::backend = rrtmgp::Backend::Kokkos;
+        } else if (backend_name == "both") {
+            rrtmgp::backend = rrtmgp::Backend::Both;
+        } else {
+            Abort("erf.rrtmgp_backend must be amrex, kokkos or both");
+        }
+        if (rrtmgp::backend != rrtmgp::Backend::AMReX && !rrtmgp::have_kokkos_backend()) {
+            Abort("erf.rrtmgp_backend = " + backend_name + " needs the RRTMGP library, which this"
+                  " build does not have: build with USE_RRTMGP=TRUE, or use erf.rrtmgp_backend = amrex");
+        }
+    }
+
+    // Print the time each radiation update spends in the SW and LW
+    pp.query("rrtmgp_timing", rrtmgp::report_timing);
 
     // Flag to write fluxes to plt file
     pp.queryAdd("rad_write_fluxes", m_rad_write_fluxes);
@@ -313,8 +378,8 @@ Radiation::set_grids (int& level,
         // Allocate the buffer arrays
         alloc_buffers();
 
-        // Fill the KOKKOS Views from AMReX MFs
-        mf_to_kokkos_buffers(lmask, t_surf, lsm_input_ptrs);
+        // Fill the column buffers from AMReX MFs
+        mf_to_buffers(lmask, t_surf, lsm_input_ptrs);
 
         // (Re)define the datalog MF whenever the grids change; this must always
         // match the layout of cons_in since populateDatalogMF() iterates over it
@@ -344,143 +409,127 @@ void
 Radiation::alloc_buffers ()
 {
     // 1d size (m_ngas)
-    const Real* mol_weight_gas_p = m_mol_weight_gas.data();
-    const std::string* gas_names_p = m_gas_names.data();
-    m_gas_mol_weights = real1d_k("m_gas_mol_weights", m_ngas);
-    realHost1d_k m_gas_mol_weights_h("m_gas_mol_weights_h", m_ngas);
-    gas_names_offset.clear(); gas_names_offset.resize(m_ngas);
-    std::string* gas_names_offset_p = gas_names_offset.data();
-    Kokkos::parallel_for(Kokkos::RangePolicy<Kokkos::Serial>(0, m_ngas),
-                         [&] (int igas)
-    {
-        m_gas_mol_weights_h(igas) = mol_weight_gas_p[igas];
-        gas_names_offset_p[igas]  = gas_names_p[igas];
-    });
-    Kokkos::deep_copy(m_gas_mol_weights, m_gas_mol_weights_h);
+    gas_names_offset = m_gas_names;
 
     // 1d size (1 or nlay)
     m_o3_size = m_o3vmr.size();
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(((m_o3_size==1) || (m_o3_size==m_nlay)),
                                      "erf.o3vmr must have 1 or nlay values");
-    Real* o3vmr_p = m_o3vmr.data();
-    o3_lay = real1d_k("o3_lay", m_o3_size);
-    realHost1d_k o3_lay_h("o3_lay_h", m_o3_size);
-    Kokkos::parallel_for(Kokkos::RangePolicy<Kokkos::Serial>(0, m_o3_size),
-                         [&] (int io3)
-    {
-        o3_lay_h(io3) = o3vmr_p[io3];
-    });
-    Kokkos::deep_copy(o3_lay, o3_lay_h);
+    o3_lay = make_buffer<1>(m_o3_size);
+    Gpu::copyAsync(Gpu::hostToDevice, m_o3vmr.begin(), m_o3vmr.end(), o3_lay.data());
 
     // 1d size (ncol)
-    mu0              = real1d_k("mu0"             , m_ncol);
-    sfc_alb_dir_vis  = real1d_k("sfc_alb_dir_vis" , m_ncol);
-    sfc_alb_dir_nir  = real1d_k("sfc_alb_dir_nir" , m_ncol);
-    sfc_alb_dif_vis  = real1d_k("sfc_alb_dif_vis" , m_ncol);
-    sfc_alb_dif_nir  = real1d_k("sfc_alb_dif_nir" , m_ncol);
-    sfc_flux_dir_vis = real1d_k("sfc_flux_dir_vis", m_ncol);
-    sfc_flux_dir_nir = real1d_k("sfc_flux_dir_nir", m_ncol);
-    sfc_flux_dif_vis = real1d_k("sfc_flux_dif_vis", m_ncol);
-    sfc_flux_dif_nir = real1d_k("sfc_flux_dif_nir", m_ncol);
-    lat              = real1d_k("lat"             , m_ncol);
-    lon              = real1d_k("lon"             , m_ncol);
-    sfc_emis         = real1d_k("sfc_emis"        , m_ncol);
-    t_sfc            = real1d_k("t_sfc"           , m_ncol);
-    lw_src           = real1d_k("lw_src"          , m_ncol);
+    mu0              = make_buffer<1>(m_ncol);
+    sfc_alb_dir_vis  = make_buffer<1>(m_ncol);
+    sfc_alb_dir_nir  = make_buffer<1>(m_ncol);
+    sfc_alb_dif_vis  = make_buffer<1>(m_ncol);
+    sfc_alb_dif_nir  = make_buffer<1>(m_ncol);
+    sfc_flux_dir_vis = make_buffer<1>(m_ncol);
+    sfc_flux_dir_nir = make_buffer<1>(m_ncol);
+    sfc_flux_dif_vis = make_buffer<1>(m_ncol);
+    sfc_flux_dif_nir = make_buffer<1>(m_ncol);
+    lat              = make_buffer<1>(m_ncol);
+    lon              = make_buffer<1>(m_ncol);
+    sfc_emis         = make_buffer<1>(m_ncol);
+    t_sfc            = make_buffer<1>(m_ncol);
+    lw_src           = make_buffer<1>(m_ncol);
 
     // 2d size (ncol, nlay)
-    r_lay         = real2d_k("r_lay"        , m_ncol, m_nlay);
-    p_lay         = real2d_k("p_lay"        , m_ncol, m_nlay);
-    t_lay         = real2d_k("t_lay"        , m_ncol, m_nlay);
-    z_del         = real2d_k("z_del"        , m_ncol, m_nlay);
-    qv_lay        = real2d_k("qv"           , m_ncol, m_nlay);
-    qc_lay        = real2d_k("qc"           , m_ncol, m_nlay);
-    qi_lay        = real2d_k("qi"           , m_ncol, m_nlay);
-    cldfrac_tot   = real2d_k("cldfrac_tot"  , m_ncol, m_nlay);
-    eff_radius_qc = real2d_k("eff_radius_qc", m_ncol, m_nlay);
-    eff_radius_qi = real2d_k("eff_radius_qi", m_ncol, m_nlay);
-    lwp           = real2d_k("lwp"          , m_ncol, m_nlay);
-    iwp           = real2d_k("iwp"          , m_ncol, m_nlay);
-    sw_heating    = real2d_k("sw_heating"   , m_ncol, m_nlay);
-    lw_heating    = real2d_k("lw_heating"   , m_ncol, m_nlay);
+    r_lay         = make_buffer<2>(m_ncol, m_nlay);
+    p_lay         = make_buffer<2>(m_ncol, m_nlay);
+    t_lay         = make_buffer<2>(m_ncol, m_nlay);
+    z_del         = make_buffer<2>(m_ncol, m_nlay);
+    qv_lay        = make_buffer<2>(m_ncol, m_nlay);
+    qc_lay        = make_buffer<2>(m_ncol, m_nlay);
+    qi_lay        = make_buffer<2>(m_ncol, m_nlay);
+    cldfrac_tot   = make_buffer<2>(m_ncol, m_nlay);
+    eff_radius_qc = make_buffer<2>(m_ncol, m_nlay);
+    eff_radius_qi = make_buffer<2>(m_ncol, m_nlay);
+    lwp           = make_buffer<2>(m_ncol, m_nlay);
+    iwp           = make_buffer<2>(m_ncol, m_nlay);
+    sw_heating    = make_buffer<2>(m_ncol, m_nlay);
+    lw_heating    = make_buffer<2>(m_ncol, m_nlay);
     if (datalog_int > 0) {
-        sw_clrsky_heating = real2d_k("sw_clrsky_heating", m_ncol, m_nlay);
-        lw_clrsky_heating = real2d_k("lw_clrsky_heating", m_ncol, m_nlay);
+        sw_clrsky_heating = make_buffer<2>(m_ncol, m_nlay);
+        lw_clrsky_heating = make_buffer<2>(m_ncol, m_nlay);
     }
 
     // 2d size (ncol, nlay+1)
-    d_tint                   = real2d_k("d_tint"               , m_ncol, m_nlay+1);
-    p_lev                    = real2d_k("p_lev"                , m_ncol, m_nlay+1);
-    t_lev                    = real2d_k("t_lev"                , m_ncol, m_nlay+1);
+    d_tint                   = make_buffer<2>(m_ncol, m_nlay+1);
+    p_lev                    = make_buffer<2>(m_ncol, m_nlay+1);
+    t_lev                    = make_buffer<2>(m_ncol, m_nlay+1);
 
-    sw_flux_up               = real2d_k("sw_flux_up"           , m_ncol, m_nlay+1);
-    sw_flux_dn               = real2d_k("sw_flux_dn"           , m_ncol, m_nlay+1);
-    sw_flux_dn_dir           = real2d_k("sw_flux_dn_dir"       , m_ncol, m_nlay+1);
+    sw_flux_up               = make_buffer<2>(m_ncol, m_nlay+1);
+    sw_flux_dn               = make_buffer<2>(m_ncol, m_nlay+1);
+    sw_flux_dn_dir           = make_buffer<2>(m_ncol, m_nlay+1);
 
-    lw_flux_up               = real2d_k("lw_flux_up"           , m_ncol, m_nlay+1);
-    lw_flux_dn               = real2d_k("lw_flux_dn"           , m_ncol, m_nlay+1);
+    lw_flux_up               = make_buffer<2>(m_ncol, m_nlay+1);
+    lw_flux_dn               = make_buffer<2>(m_ncol, m_nlay+1);
 
     // Clear-sky flux arrays are always needed
     if (datalog_int > 0) {
-        sw_clrsky_flux_up        = real2d_k("sw_clrsky_flux_up"    , m_ncol, m_nlay+1);
-        sw_clrsky_flux_dn        = real2d_k("sw_clrsky_flux_dn"    , m_ncol, m_nlay+1);
-        sw_clrsky_flux_dn_dir    = real2d_k("sw_clrsky_flux_dn_dir", m_ncol, m_nlay+1);
-        lw_clrsky_flux_up        = real2d_k("lw_clrsky_flux_up"    , m_ncol, m_nlay+1);
-        lw_clrsky_flux_dn        = real2d_k("lw_clrsky_flux_dn"    , m_ncol, m_nlay+1);
+        sw_clrsky_flux_up        = make_buffer<2>(m_ncol, m_nlay+1);
+        sw_clrsky_flux_dn        = make_buffer<2>(m_ncol, m_nlay+1);
+        sw_clrsky_flux_dn_dir    = make_buffer<2>(m_ncol, m_nlay+1);
+        lw_clrsky_flux_up        = make_buffer<2>(m_ncol, m_nlay+1);
+        lw_clrsky_flux_dn        = make_buffer<2>(m_ncol, m_nlay+1);
     } else {
         // Use m_ncol_chunk_requested to prevent pool shrinkage after regrid
-        sw_clrsky_flux_up        = real2d_k("sw_clrsky_flux_up"    , m_ncol_chunk_requested, m_nlay+1);
-        sw_clrsky_flux_dn        = real2d_k("sw_clrsky_flux_dn"    , m_ncol_chunk_requested, m_nlay+1);
-        sw_clrsky_flux_dn_dir    = real2d_k("sw_clrsky_flux_dn_dir", m_ncol_chunk_requested, m_nlay+1);
-        lw_clrsky_flux_up        = real2d_k("lw_clrsky_flux_up"    , m_ncol_chunk_requested, m_nlay+1);
-        lw_clrsky_flux_dn        = real2d_k("lw_clrsky_flux_dn"    , m_ncol_chunk_requested, m_nlay+1);
+        sw_clrsky_flux_up        = make_buffer<2>(m_ncol_chunk_requested, m_nlay+1);
+        sw_clrsky_flux_dn        = make_buffer<2>(m_ncol_chunk_requested, m_nlay+1);
+        sw_clrsky_flux_dn_dir    = make_buffer<2>(m_ncol_chunk_requested, m_nlay+1);
+        lw_clrsky_flux_up        = make_buffer<2>(m_ncol_chunk_requested, m_nlay+1);
+        lw_clrsky_flux_dn        = make_buffer<2>(m_ncol_chunk_requested, m_nlay+1);
     }
 
     // Clean-clear-sky diagnostic fluxes (only when enabled)
     if (m_extra_clnclrsky_diag) {
-        sw_clnclrsky_flux_up     = real2d_k("sw_clnclrsky_flux_up"    , m_ncol, m_nlay+1);
-        sw_clnclrsky_flux_dn     = real2d_k("sw_clnclrsky_flux_dn"    , m_ncol, m_nlay+1);
-        sw_clnclrsky_flux_dn_dir = real2d_k("sw_clnclrsky_flux_dn_dir", m_ncol, m_nlay+1);
-        lw_clnclrsky_flux_up     = real2d_k("lw_clnclrsky_flux_up"    , m_ncol, m_nlay+1);
-        lw_clnclrsky_flux_dn     = real2d_k("lw_clnclrsky_flux_dn"    , m_ncol, m_nlay+1);
+        sw_clnclrsky_flux_up     = make_buffer<2>(m_ncol, m_nlay+1);
+        sw_clnclrsky_flux_dn     = make_buffer<2>(m_ncol, m_nlay+1);
+        sw_clnclrsky_flux_dn_dir = make_buffer<2>(m_ncol, m_nlay+1);
+        lw_clnclrsky_flux_up     = make_buffer<2>(m_ncol, m_nlay+1);
+        lw_clnclrsky_flux_dn     = make_buffer<2>(m_ncol, m_nlay+1);
     } else {
-        sw_clnclrsky_flux_up     = real2d_k("sw_clnclrsky_flux_up"    , 1, 1);
-        sw_clnclrsky_flux_dn     = real2d_k("sw_clnclrsky_flux_dn"    , 1, 1);
-        sw_clnclrsky_flux_dn_dir = real2d_k("sw_clnclrsky_flux_dn_dir", 1, 1);
-        lw_clnclrsky_flux_up     = real2d_k("lw_clnclrsky_flux_up"    , 1, 1);
-        lw_clnclrsky_flux_dn     = real2d_k("lw_clnclrsky_flux_dn"    , 1, 1);
+        sw_clnclrsky_flux_up     = make_buffer<2>(1, 1);
+        sw_clnclrsky_flux_dn     = make_buffer<2>(1, 1);
+        sw_clnclrsky_flux_dn_dir = make_buffer<2>(1, 1);
+        lw_clnclrsky_flux_up     = make_buffer<2>(1, 1);
+        lw_clnclrsky_flux_dn     = make_buffer<2>(1, 1);
     }
 
     // Clean-sky diagnostic fluxes (only when enabled)
     if (m_extra_clnsky_diag) {
-        sw_clnsky_flux_up        = real2d_k("sw_clnsky_flux_up"       , m_ncol, m_nlay+1);
-        sw_clnsky_flux_dn        = real2d_k("sw_clnsky_flux_dn"       , m_ncol, m_nlay+1);
-        sw_clnsky_flux_dn_dir    = real2d_k("sw_clnsky_flux_dn_dir"   , m_ncol, m_nlay+1);
-        lw_clnsky_flux_up        = real2d_k("lw_clnsky_flux_up"       , m_ncol, m_nlay+1);
-        lw_clnsky_flux_dn        = real2d_k("lw_clnsky_flux_dn"       , m_ncol, m_nlay+1);
+        sw_clnsky_flux_up        = make_buffer<2>(m_ncol, m_nlay+1);
+        sw_clnsky_flux_dn        = make_buffer<2>(m_ncol, m_nlay+1);
+        sw_clnsky_flux_dn_dir    = make_buffer<2>(m_ncol, m_nlay+1);
+        lw_clnsky_flux_up        = make_buffer<2>(m_ncol, m_nlay+1);
+        lw_clnsky_flux_dn        = make_buffer<2>(m_ncol, m_nlay+1);
     } else {
-        sw_clnsky_flux_up        = real2d_k("sw_clnsky_flux_up"       , 1, 1);
-        sw_clnsky_flux_dn        = real2d_k("sw_clnsky_flux_dn"       , 1, 1);
-        sw_clnsky_flux_dn_dir    = real2d_k("sw_clnsky_flux_dn_dir"   , 1, 1);
-        lw_clnsky_flux_up        = real2d_k("lw_clnsky_flux_up"       , 1, 1);
-        lw_clnsky_flux_dn        = real2d_k("lw_clnsky_flux_dn"       , 1, 1);
+        sw_clnsky_flux_up        = make_buffer<2>(1, 1);
+        sw_clnsky_flux_dn        = make_buffer<2>(1, 1);
+        sw_clnsky_flux_dn_dir    = make_buffer<2>(1, 1);
+        lw_clnsky_flux_up        = make_buffer<2>(1, 1);
+        lw_clnsky_flux_dn        = make_buffer<2>(1, 1);
     }
 
     // 3d size (ncol_chunk, nlay+1, nswbands)
     // Use m_ncol_chunk_requested to prevent pool shrinkage after regrid
-    sw_bnd_flux_up  = real3d_k("sw_bnd_flux_up" , m_ncol_chunk_requested, m_nlay+1, m_nswbands);
-    sw_bnd_flux_dn  = real3d_k("sw_bnd_flux_dn" , m_ncol_chunk_requested, m_nlay+1, m_nswbands);
-    sw_bnd_flux_dir = real3d_k("sw_bnd_flux_dir", m_ncol_chunk_requested, m_nlay+1, m_nswbands);
-    sw_bnd_flux_dif = real3d_k("sw_bnd_flux_dif", m_ncol_chunk_requested, m_nlay+1, m_nswbands);
+    sw_bnd_flux_up  = make_buffer<3>(m_ncol_chunk_requested, m_nlay+1, m_nswbands);
+    sw_bnd_flux_dn  = make_buffer<3>(m_ncol_chunk_requested, m_nlay+1, m_nswbands);
+    sw_bnd_flux_dir = make_buffer<3>(m_ncol_chunk_requested, m_nlay+1, m_nswbands);
+    sw_bnd_flux_dif = make_buffer<3>(m_ncol_chunk_requested, m_nlay+1, m_nswbands);
 
     // 3d size (ncol_chunk, nlay+1, nlwbands)
     // Use m_ncol_chunk_requested to prevent pool shrinkage after regrid
-    lw_bnd_flux_up = real3d_k("lw_bnd_flux_up" , m_ncol_chunk_requested, m_nlay+1, m_nlwbands);
-    lw_bnd_flux_dn = real3d_k("lw_bnd_flux_dn" , m_ncol_chunk_requested, m_nlay+1, m_nlwbands);
+    lw_bnd_flux_up = make_buffer<3>(m_ncol_chunk_requested, m_nlay+1, m_nlwbands);
+    lw_bnd_flux_dn = make_buffer<3>(m_ncol_chunk_requested, m_nlay+1, m_nlwbands);
 
     // 2d size (ncol, nswbands)
-    sfc_alb_dir = real2d_k("sfc_alb_dir", m_ncol, m_nswbands);
-    sfc_alb_dif = real2d_k("sfc_alb_dif", m_ncol, m_nswbands);
+    sfc_alb_dir = make_buffer<2>(m_ncol, m_nswbands);
+    sfc_alb_dif = make_buffer<2>(m_ncol, m_nswbands);
+
+    // 3d size (ncol, nlay, ngas)
+    vmr_lay = make_buffer<3>(m_ncol, m_nlay, m_ngas);
 
     // Aerosol optical properties — allocated only when aerosol coupling is on.
     // The flag gates allocation so today (coupling not implemented, abort fires
@@ -488,10 +537,10 @@ Radiation::alloc_buffers ()
     // future aerosol scheme populates them, hook up the plumbing into
     // rrtmgp_main as well.
     if (m_do_aerosol_rad) {
-        aero_tau_sw = real3d_k("aero_tau_sw", m_ncol, m_nlay, m_nswbands);
-        aero_ssa_sw = real3d_k("aero_ssa_sw", m_ncol, m_nlay, m_nswbands);
-        aero_g_sw   = real3d_k("aero_g_sw",   m_ncol, m_nlay, m_nswbands);
-        aero_tau_lw = real3d_k("aero_tau_lw", m_ncol, m_nlay, m_nlwbands);
+        aero_tau_sw = make_buffer<3>(m_ncol, m_nlay, m_nswbands);
+        aero_ssa_sw = make_buffer<3>(m_ncol, m_nlay, m_nswbands);
+        aero_g_sw   = make_buffer<3>(m_ncol, m_nlay, m_nswbands);
+        aero_tau_lw = make_buffer<3>(m_ncol, m_nlay, m_nlwbands);
     }
 }
 
@@ -499,96 +548,101 @@ void
 Radiation::dealloc_buffers ()
 {
     // 1d size (m_ngas)
-    m_gas_mol_weights = real1d_k();
 
     // 1d size (1 or nlay)
-    o3_lay = real1d_k();
+    o3_lay = {};
 
     // 1d size (ncol)
-    mu0              = real1d_k();
-    sfc_alb_dir_vis  = real1d_k();
-    sfc_alb_dir_nir  = real1d_k();
-    sfc_alb_dif_vis  = real1d_k();
-    sfc_alb_dif_nir  = real1d_k();
-    sfc_flux_dir_vis = real1d_k();
-    sfc_flux_dir_nir = real1d_k();
-    sfc_flux_dif_vis = real1d_k();
-    sfc_flux_dif_nir = real1d_k();
-    lat              = real1d_k();
-    lon              = real1d_k();
-    sfc_emis         = real1d_k();
-    t_sfc            = real1d_k();
-    lw_src           = real1d_k();
+    mu0              = {};
+    sfc_alb_dir_vis  = {};
+    sfc_alb_dir_nir  = {};
+    sfc_alb_dif_vis  = {};
+    sfc_alb_dif_nir  = {};
+    sfc_flux_dir_vis = {};
+    sfc_flux_dir_nir = {};
+    sfc_flux_dif_vis = {};
+    sfc_flux_dif_nir = {};
+    lat              = {};
+    lon              = {};
+    sfc_emis         = {};
+    t_sfc            = {};
+    lw_src           = {};
 
     // 2d size (ncol, nlay)
-    r_lay             = real2d_k();
-    p_lay             = real2d_k();
-    t_lay             = real2d_k();
-    z_del             = real2d_k();
-    qv_lay            = real2d_k();
-    qc_lay            = real2d_k();
-    qi_lay            = real2d_k();
-    cldfrac_tot       = real2d_k();
-    eff_radius_qc     = real2d_k();
-    eff_radius_qi     = real2d_k();
-    lwp               = real2d_k();
-    iwp               = real2d_k();
-    sw_heating        = real2d_k();
-    lw_heating        = real2d_k();
-    sw_clrsky_heating = real2d_k();
-    lw_clrsky_heating = real2d_k();
+    r_lay             = {};
+    p_lay             = {};
+    t_lay             = {};
+    z_del             = {};
+    qv_lay            = {};
+    qc_lay            = {};
+    qi_lay            = {};
+    cldfrac_tot       = {};
+    eff_radius_qc     = {};
+    eff_radius_qi     = {};
+    lwp               = {};
+    iwp               = {};
+    sw_heating        = {};
+    lw_heating        = {};
+    sw_clrsky_heating = {};
+    lw_clrsky_heating = {};
 
     // 2d size (ncol, nlay+1)
-    d_tint                   = real2d_k();
-    p_lev                    = real2d_k();
-    t_lev                    = real2d_k();
-    sw_flux_up               = real2d_k();
-    sw_flux_dn               = real2d_k();
-    sw_flux_dn_dir           = real2d_k();
-    lw_flux_up               = real2d_k();
-    lw_flux_dn               = real2d_k();
-    sw_clnclrsky_flux_up     = real2d_k();
-    sw_clnclrsky_flux_dn     = real2d_k();
-    sw_clnclrsky_flux_dn_dir = real2d_k();
-    sw_clrsky_flux_up        = real2d_k();
-    sw_clrsky_flux_dn        = real2d_k();
-    sw_clrsky_flux_dn_dir    = real2d_k();
-    sw_clnsky_flux_up        = real2d_k();
-    sw_clnsky_flux_dn        = real2d_k();
-    sw_clnsky_flux_dn_dir    = real2d_k();
-    lw_clnclrsky_flux_up     = real2d_k();
-    lw_clnclrsky_flux_dn     = real2d_k();
-    lw_clrsky_flux_up        = real2d_k();
-    lw_clrsky_flux_dn        = real2d_k();
-    lw_clnsky_flux_up        = real2d_k();
-    lw_clnsky_flux_dn        = real2d_k();
+    d_tint                   = {};
+    p_lev                    = {};
+    t_lev                    = {};
+    sw_flux_up               = {};
+    sw_flux_dn               = {};
+    sw_flux_dn_dir           = {};
+    lw_flux_up               = {};
+    lw_flux_dn               = {};
+    sw_clnclrsky_flux_up     = {};
+    sw_clnclrsky_flux_dn     = {};
+    sw_clnclrsky_flux_dn_dir = {};
+    sw_clrsky_flux_up        = {};
+    sw_clrsky_flux_dn        = {};
+    sw_clrsky_flux_dn_dir    = {};
+    sw_clnsky_flux_up        = {};
+    sw_clnsky_flux_dn        = {};
+    sw_clnsky_flux_dn_dir    = {};
+    lw_clnclrsky_flux_up     = {};
+    lw_clnclrsky_flux_dn     = {};
+    lw_clrsky_flux_up        = {};
+    lw_clrsky_flux_dn        = {};
+    lw_clnsky_flux_up        = {};
+    lw_clnsky_flux_dn        = {};
 
     // 3d size (ncol, nlay+1, nswbands)
-    sw_bnd_flux_up  = real3d_k();
-    sw_bnd_flux_dn  = real3d_k();
-    sw_bnd_flux_dir = real3d_k();
-    sw_bnd_flux_dif = real3d_k();
+    sw_bnd_flux_up  = {};
+    sw_bnd_flux_dn  = {};
+    sw_bnd_flux_dir = {};
+    sw_bnd_flux_dif = {};
 
     // 3d size (ncol, nlay+1, nlwbands)
-    lw_bnd_flux_up = real3d_k();
-    lw_bnd_flux_dn = real3d_k();
+    lw_bnd_flux_up = {};
+    lw_bnd_flux_dn = {};
 
     // 2d size (ncol, nswbands)
-    sfc_alb_dir = real2d_k();
-    sfc_alb_dif = real2d_k();
+    sfc_alb_dir = {};
+    sfc_alb_dif = {};
 
     // Aerosol scaffolding (no-op unless m_do_aerosol_rad enabled allocation above)
-    aero_tau_sw = real3d_k();
-    aero_ssa_sw = real3d_k();
-    aero_g_sw   = real3d_k();
-    aero_tau_lw = real3d_k();
+    aero_tau_sw = {};
+    aero_ssa_sw = {};
+    aero_g_sw   = {};
+    aero_tau_lw = {};
+
+    // 3d size (ncol, nlay, ngas)
+    vmr_lay = {};
+
+    // The memory of all of them
+    m_buffer_mem.clear();
 }
 
 
 void
-Radiation::mf_to_kokkos_buffers (iMultiFab* lmask,
-                                 MultiFab*  t_surf,
-                                 const Vector<const MultiFab*>& lsm_input_ptrs)
+Radiation::mf_to_buffers (iMultiFab* lmask,
+                          MultiFab*  t_surf,
+                          const Vector<const MultiFab*>& lsm_input_ptrs)
 {
     Table2D<Real,Order::C> r_lay_tab(r_lay.data(), {0,0}, {static_cast<int>(r_lay.extent(0)),static_cast<int>(r_lay.extent(1))});
     Table2D<Real,Order::C> p_lay_tab(p_lay.data(), {0,0}, {static_cast<int>(p_lay.extent(0)),static_cast<int>(p_lay.extent(1))});
@@ -725,22 +779,22 @@ Radiation::mf_to_kokkos_buffers (iMultiFab* lmask,
     // Populate vars LSM would provide
     if (!has_lsm && !has_surflayer) {
         // Parsed surface temp
-        Kokkos::deep_copy(t_sfc, rad_t_sfc);
+        fill_buffer(t_sfc, rad_t_sfc);
 
         // EAMXX dummy atmos constants
-        Kokkos::deep_copy(sfc_alb_dir_vis, Real(0.06));
-        Kokkos::deep_copy(sfc_alb_dir_nir, Real(0.06));
-        Kokkos::deep_copy(sfc_alb_dif_vis, Real(0.06));
-        Kokkos::deep_copy(sfc_alb_dif_nir, Real(0.06));
+        fill_buffer(sfc_alb_dir_vis, Real(0.06));
+        fill_buffer(sfc_alb_dir_nir, Real(0.06));
+        fill_buffer(sfc_alb_dif_vis, Real(0.06));
+        fill_buffer(sfc_alb_dif_nir, Real(0.06));
 
         // AML NOTE: These are not used in current EAMXX, I've left
         //           the code to plug into these if we need it.
         //
         // Current EAMXX constants
-        Kokkos::deep_copy(sfc_emis, Real(0.98));
-        Kokkos::deep_copy(lw_src  , zero );
+        fill_buffer(sfc_emis, Real(0.98));
+        fill_buffer(lw_src  , zero );
     } else {
-        Vector<real1d_k> rrtmgp_in_vars = {t_sfc, sfc_emis,
+        Vector<Buffer<1>> rrtmgp_in_vars = {t_sfc, sfc_emis,
                                            sfc_alb_dir_vis, sfc_alb_dir_nir,
                                            sfc_alb_dif_vis, sfc_alb_dif_nir};
         Vector<Real> rrtmgp_default_vals = {rad_t_sfc, Real(0.98),
@@ -748,9 +802,9 @@ Radiation::mf_to_kokkos_buffers (iMultiFab* lmask,
                                             Real(0.06), Real(0.06)};
         for (int ivar(0); ivar<lsm_input_ptrs.size(); ivar++) {
             auto rrtmgp_default_val = rrtmgp_default_vals[ivar];
-            auto rrtmgp_to_fill_k   = rrtmgp_in_vars[ivar];
-            amrex::Table1D<amrex::Real> rrtmgp_to_fill(rrtmgp_to_fill_k.data(),
-                                                       0, rrtmgp_to_fill_k.extent(0));
+            auto rrtmgp_to_fill_buf   = rrtmgp_in_vars[ivar];
+            amrex::Table1D<amrex::Real> rrtmgp_to_fill(rrtmgp_to_fill_buf.data(),
+                                                       0, rrtmgp_to_fill_buf.extent(0));
             for (MFIter mfi(*m_cons_in); mfi.isValid(); ++mfi) {
                 const auto& vbx  = mfi.validbox();
                 const auto& sbx  = makeSlab(vbx,2,vbx.smallEnd(2));
@@ -821,12 +875,11 @@ Radiation::mf_to_kokkos_buffers (iMultiFab* lmask,
                 });
             } //mfi
         } // ivar
-        Kokkos::deep_copy(lw_src, zero );
+        fill_buffer(lw_src, zero );
     } // have lsm
 
     // Enforce consistency between t_sfc and t_lev at bottom surface
-    Kokkos::parallel_for(Kokkos::RangePolicy(0, ncol),
-                         KOKKOS_LAMBDA (int icol)
+    ParallelFor(ncol, [=] AMREX_GPU_DEVICE (int icol)
     {
         t_lev_tab(icol,0) = t_sfc_tab(icol);
     });
@@ -834,17 +887,11 @@ Radiation::mf_to_kokkos_buffers (iMultiFab* lmask,
 
 
 void
-Radiation::kokkos_buffers_to_mf (const Vector<MultiFab*>& lsm_output_ptrs)
+Radiation::buffers_to_mf (const Vector<MultiFab*>& lsm_output_ptrs)
 {
-    // The heating rates and fluxes read below were written by Kokkos kernels in run_impl().
-    // Kokkos launches on its own default instance while the ParallelFors here launch on
-    // amrex::Gpu::gpuStream(), and nothing orders the consumer against the producer: MFIter
-    // synchronizes the streams it used, but only after its own kernels, which is too late.
-    // This is the same cross-stream race that made radqrclw vary run to run in the datalog
-    // path (see section 7 of RRTMGP_Memory_Reduction.md); that fence guarded one call site,
-    // this one guards the hand-off that feeds qheating_rates and rad_fluxes back into the
-    // solution.  No-op on a CPU build.
-    Kokkos::fence();
+    // The heating rates and fluxes read below were written in run_impl() by the backend,
+    // which returns with no work left on any stream (its Kokkos kernels, if any, run on
+    // Kokkos's own stream), so no fence is needed here.
 
     // Heating rate, fluxes, zenith, lsm ptrs
 
@@ -1131,7 +1178,7 @@ void Radiation::populateDatalogMF ()
             put( mu0_tab(icol) );
 
             // Clear sky heating rates, converted from dT/dt to dTheta/dt to match the
-            // all-sky rates, which kokkos_buffers_to_mf() has already converted
+            // all-sky rates, which buffers_to_mf() has already converted
             const Real iexner = rrtmgp::inverse_exner(Real(p_lay_tab(icol,ilay)), rdOcp);
             put( sw_clrsky_heating_tab(icol, ilay) * iexner );
             put( lw_clrsky_heating_tab(icol, ilay) * iexner );
@@ -1291,9 +1338,6 @@ void Radiation::WriteDataLog (const double &time)
 void
 Radiation::initialize_impl ()
 {
-    // Initialize gas concentrations for this step
-    m_gas_concs.init(gas_names_offset, m_ncol, m_nlay);
-
     // Load k-distribution and cloud optics data only once.
     // These are static lookup tables that never change.
     // Size the memory pool for the requested chunk size (not the effective one, and
@@ -1301,14 +1345,17 @@ Radiation::initialize_impl ()
     // grows after regridding/load balancing. The pool is created once and never
     // resized, whereas the effective chunk size is recomputed at every Init() and is
     // bounded above by the request.
-    if (!rrtmgp::initialized) {
-        gas_concs_t gas_concs_pool;
-        gas_concs_pool.init(gas_names_offset, m_ncol_chunk_requested, m_nlay);
-        rrtmgp::rrtmgp_initialize(gas_concs_pool,
-                                  rrtmgp_coeffs_file_sw      , rrtmgp_coeffs_file_lw      ,
-                                  rrtmgp_cloud_optics_file_sw, rrtmgp_cloud_optics_file_lw,
-                                  m_rad_nvar);
-        gas_concs_pool.reset();
+    if (!rrtmgp::is_initialized()) {
+        rrtmgp::Setup setup;
+        setup.kdist_file_sw = rrtmgp_coeffs_file_sw;
+        setup.kdist_file_lw = rrtmgp_coeffs_file_lw;
+        setup.cloud_file_sw = rrtmgp_cloud_optics_file_sw;
+        setup.cloud_file_lw = rrtmgp_cloud_optics_file_lw;
+        setup.gas_names     = gas_names_offset;
+        setup.ncol          = m_ncol_chunk_requested;
+        setup.nlay          = m_nlay;
+        setup.nvar          = m_rad_nvar;
+        rrtmgp::initialize(setup);
     }
 }
 
@@ -1324,7 +1371,6 @@ Radiation::run_impl ()
     // Local copies
     const auto ncol     = m_ncol;
     const auto nlay     = m_nlay;
-    const auto nswbands = m_nswbands;
 
     // Compute orbital parameters; these are used both for computing
     // the solar zenith angle and also for computing total solar
@@ -1353,87 +1399,94 @@ Radiation::run_impl ()
        eccf = fixed_total_solar_irradiance/Real(1360.9);
     }
 
-    // Precompute volume mixing ratio (VMR) for all gases
+    // Precompute volume mixing ratio (VMR) for all gases, into vmr_lay(:,:,igas)
     //
     // H2O is obtained from qv.
     // O3 may be a constant or a 1D vector
     // All other comps are set to constants for now
-    Vector<real2d_k> vmr_full_vec(m_ngas);
-    for (int igas(0); igas < m_ngas; ++igas) {
-        auto name = m_gas_names[igas];
-        vmr_full_vec[igas] = real2d_k("vmr_full_" + name, ncol, nlay);
-        auto tmp2d = vmr_full_vec[igas];
-        auto gas_mol_weight = m_mol_weight_gas[igas];
+    const int ngas = m_ngas;
+    Table3D<Real,Order::C> vmr_tab(vmr_lay.data(), {0,0,0}, {ncol,nlay,ngas});
+    Table2D<Real const,Order::C> qv_tab(qv_lay.data(), {0,0}, {ncol,nlay});
+    const Real* o3_p = o3_lay.data();
+    for (int igas(0); igas < ngas; ++igas) {
+        const auto& name = m_gas_names[igas];
+        const Real gas_mol_weight = m_mol_weight_gas[igas];
+        // Set from qv (0), from o3_lay (1), or to the constant val (2)
+        int  how = 2;
+        Real val = 0;
         if (name == "H2O") {
-            auto qv_lay_d = qv_lay;
-            Kokkos::parallel_for(Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {ncol, nlay}),
-                                 KOKKOS_LAMBDA (int icol, int ilay)
-            {
-                tmp2d(icol,ilay) = qv_lay_d(icol,ilay) * mwdair/gas_mol_weight;
-            });
+            how = 0;
         } else if (name == "CO2") {
-            Kokkos::deep_copy(tmp2d, m_co2vmr);
+            val = m_co2vmr;
         } else if (name == "O3")  {
             if (m_o3_size==1) {
-                Kokkos::deep_copy(tmp2d, m_o3vmr[0] );
+                val = m_o3vmr[0];
             } else {
-                auto o3_lay_d = o3_lay;
-                Kokkos::parallel_for(Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {ncol, nlay}),
-                                     KOKKOS_LAMBDA (int icol, int ilay)
-                {
-                    tmp2d(icol,ilay) = o3_lay_d(ilay);
-                });
+                how = 1;
             }
         } else if (name == "N2O") {
-            Kokkos::deep_copy(tmp2d, m_n2ovmr);
+            val = m_n2ovmr;
         } else if (name == "CO")  {
-            Kokkos::deep_copy(tmp2d, m_covmr );
+            val = m_covmr;
         } else if (name == "CH4") {
-            Kokkos::deep_copy(tmp2d, m_ch4vmr);
+            val = m_ch4vmr;
         } else if (name == "O2") {
-            Kokkos::deep_copy(tmp2d, m_o2vmr );
+            val = m_o2vmr;
         } else if (name == "N2") {
-            Kokkos::deep_copy(tmp2d, m_n2vmr );
+            val = m_n2vmr;
         } else {
             Abort("Radiation: Unknown gas component.");
         }
+        ParallelFor(ncol*nlay, [=] AMREX_GPU_DEVICE (int idx) noexcept
+        {
+            const int icol = idx / nlay;
+            const int ilay = idx % nlay;
+            if (how == 0) {
+                vmr_tab(icol,ilay,igas) = qv_tab(icol,ilay) * mwdair/gas_mol_weight;
+            } else if (how == 1) {
+                vmr_tab(icol,ilay,igas) = o3_p[ilay];
+            } else {
+                vmr_tab(icol,ilay,igas) = val;
+            }
+        });
     }
 
     // Determine the cosine zenith angle.
     // Populate mu0 1D array
     // This must be done on HOST and copied to device.
-    auto h_mu0 = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), mu0);
+    Gpu::HostVector<Real> h_mu0(ncol);
     if (m_fixed_solar_zenith_angle > 0) {
-        Kokkos::deep_copy(h_mu0, m_fixed_solar_zenith_angle);
+        std::fill(h_mu0.begin(), h_mu0.end(), Real(m_fixed_solar_zenith_angle));
     } else {
-        auto h_lat = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), lat);
-        auto h_lon = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), lon);
+        Gpu::HostVector<Real> h_lat(ncol), h_lon(ncol);
+        Gpu::copy(Gpu::deviceToHost, lat.data(), lat.data() + ncol, h_lat.begin());
+        Gpu::copy(Gpu::deviceToHost, lon.data(), lon.data() + ncol, h_lon.begin());
         double dt  = double(m_dt);
         auto rad_freq_in_steps = m_rad_freq_in_steps;
-        Kokkos::parallel_for(Kokkos::RangePolicy<Kokkos::Serial>(0, ncol),
-                             [&,PI_d=PI] (int icol)
-        {
+        const double PI_d = PI;
+        for (int icol = 0; icol < ncol; ++icol) {
             // Convert lat/lon to radians
-            double lat_col = h_lat(icol)*PI_d/Real(180.0);
-            double lon_col = h_lon(icol)*PI_d/Real(180.0);
+            double lat_col = h_lat[icol]*PI_d/Real(180.0);
+            double lon_col = h_lon[icol]*PI_d/Real(180.0);
             double lcalday = calday;
             double ldelta  = delta;
             double dt_avg  = static_cast<double>(rad_freq_in_steps) * dt;
-            h_mu0(icol)    = Real(orbital_cos_zenith(lcalday, lat_col, lon_col, ldelta, dt_avg));
-        });
+            h_mu0[icol]    = Real(orbital_cos_zenith(lcalday, lat_col, lon_col, ldelta, dt_avg));
+        }
     }
-    Kokkos::deep_copy(mu0, h_mu0);
+    Gpu::copy(Gpu::hostToDevice, h_mu0.begin(), h_mu0.end(), mu0.data());
 
     // Compute layer cloud mass per unit area (populates lwp/iwp)
-    rrtmgp::mixing_ratio_to_cloud_mass(qc_lay, cldfrac_tot, r_lay, z_del, lwp);
-    rrtmgp::mixing_ratio_to_cloud_mass(qi_lay, cldfrac_tot, r_lay, z_del, iwp);
+    mixing_ratio_to_cloud_mass(qc_lay, cldfrac_tot, r_lay, z_del, lwp);
+    mixing_ratio_to_cloud_mass(qi_lay, cldfrac_tot, r_lay, z_del, iwp);
 
     // Convert to g/m2 (needed by RRTMGP)
     Table2D<Real,Order::C> lwp_tab(lwp.data(), {0,0}, {static_cast<int>(lwp.extent(0)),static_cast<int>(lwp.extent(1))});
     Table2D<Real,Order::C> iwp_tab(iwp.data(), {0,0}, {static_cast<int>(iwp.extent(0)),static_cast<int>(iwp.extent(1))});
-    Kokkos::parallel_for(Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {ncol, nlay}),
-                         KOKKOS_LAMBDA (int icol, int ilay)
+    ParallelFor(ncol*nlay, [=] AMREX_GPU_DEVICE (int idx) noexcept
     {
+        const int icol = idx / nlay;
+        const int ilay = idx % nlay;
         lwp_tab(icol,ilay) *= Real(1.e3);
         iwp_tab(icol,ilay) *= Real(1.e3);
     });
@@ -1444,169 +1497,94 @@ Radiation::run_impl ()
     // chunking produces bit-identical results.
     // -----------------------------------------------------------------------
     const int ncol_chunk = std::min(m_ncol_chunk, ncol);
-    const int kbot = 0;
+    const bool clnclrsky = m_extra_clnclrsky_diag;
+    const bool clnsky    = m_extra_clnsky_diag;
+    using rrtmgp::rows;
 
     for (int col_s = 0; col_s < ncol; col_s += ncol_chunk) {
         const int ncol_c = std::min(ncol_chunk, ncol - col_s);
 
-        // --- Chunk subviews: 1D (ncol) ---
-        real1d_k mu0_c              (mu0.data()              + col_s, ncol_c);
-        real1d_k sfc_alb_dir_vis_c  (sfc_alb_dir_vis.data()  + col_s, ncol_c);
-        real1d_k sfc_alb_dir_nir_c  (sfc_alb_dir_nir.data()  + col_s, ncol_c);
-        real1d_k sfc_alb_dif_vis_c  (sfc_alb_dif_vis.data()  + col_s, ncol_c);
-        real1d_k sfc_alb_dif_nir_c  (sfc_alb_dif_nir.data()  + col_s, ncol_c);
-        real1d_k sfc_flux_dir_vis_c (sfc_flux_dir_vis.data() + col_s, ncol_c);
-        real1d_k sfc_flux_dir_nir_c (sfc_flux_dir_nir.data() + col_s, ncol_c);
-        real1d_k sfc_flux_dif_vis_c (sfc_flux_dif_vis.data() + col_s, ncol_c);
-        real1d_k sfc_flux_dif_nir_c (sfc_flux_dif_nir.data() + col_s, ncol_c);
-        real1d_k t_sfc_c            (t_sfc.data()            + col_s, ncol_c);
-        real1d_k sfc_emis_c         (sfc_emis.data()         + col_s, ncol_c);
-        real1d_k lw_src_c           (lw_src.data()           + col_s, ncol_c);
+        // Buffers of the whole level are viewed at the chunk's columns; those of one chunk
+        // (the fluxes by band, and the clear-sky fluxes without a datalog) at their first
+        // ncol_c columns; the 1x1 buffers of disabled diagnostics are passed as they are
+        auto chunk = [&] (auto const& b) { return rows(b, col_s, ncol_c); };
+        auto first = [&] (auto const& b) { return rows(b, 0, ncol_c); };
+        auto clrsky_chunk = [&] (auto const& b) { return (datalog_int > 0) ? chunk(b) : first(b); };
+        auto diag_chunk = [&] (auto const& b, bool on) { return on ? chunk(b) : b; };
 
-        // --- Chunk subviews: 2D (ncol, nlay) via LayoutRight pointer offset ---
-        const int stride2_nlay   = nlay;
-        const int stride2_nlayp1 = nlay + 1;
-        real2d_k p_lay_c        (p_lay.data()         + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k t_lay_c        (t_lay.data()         + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k r_lay_c        (r_lay.data()         + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k z_del_c        (z_del.data()         + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k lwp_c          (lwp.data()           + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k iwp_c          (iwp.data()           + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k eff_radius_qc_c(eff_radius_qc.data() + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k eff_radius_qi_c(eff_radius_qi.data() + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k cldfrac_tot_c  (cldfrac_tot.data()   + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k sw_heating_c   (sw_heating.data()    + col_s*stride2_nlay, ncol_c, nlay);
-        real2d_k lw_heating_c   (lw_heating.data()    + col_s*stride2_nlay, ncol_c, nlay);
+        // --- Chunk inputs ---
+        rrtmgp::Columns c;
+        c.ncol            = ncol_c;
+        c.nlay            = nlay;
+        c.p_lay           = chunk(p_lay);
+        c.t_lay           = chunk(t_lay);
+        c.r_lay           = chunk(r_lay);
+        c.z_del           = chunk(z_del);
+        c.p_lev           = chunk(p_lev);
+        c.t_lev           = chunk(t_lev);
+        c.vmr             = chunk(vmr_lay);
+        c.gas_names       = gas_names_offset;
+        c.lwp             = chunk(lwp);
+        c.iwp             = chunk(iwp);
+        c.rel             = chunk(eff_radius_qc);
+        c.rei             = chunk(eff_radius_qi);
+        c.cldfrac         = chunk(cldfrac_tot);
+        c.mu0             = chunk(mu0);
+        c.t_sfc           = chunk(t_sfc);
+        c.sfc_emis        = chunk(sfc_emis);
+        c.lw_src          = chunk(lw_src);
+        c.sfc_alb_dir_vis = chunk(sfc_alb_dir_vis);
+        c.sfc_alb_dir_nir = chunk(sfc_alb_dir_nir);
+        c.sfc_alb_dif_vis = chunk(sfc_alb_dif_vis);
+        c.sfc_alb_dif_nir = chunk(sfc_alb_dif_nir);
+        c.tsi_scaling          = eccf;
+        c.do_subcol_sampling   = m_do_subcol_sampling;
+        c.extra_clnclrsky_diag = clnclrsky;
+        c.extra_clnsky_diag    = clnsky;
 
-        // --- Chunk subviews: 2D (ncol, nlay+1) ---
-        real2d_k p_lev_c                   (p_lev.data()                 + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        real2d_k t_lev_c                   (t_lev.data()                 + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        real2d_k sw_flux_up_c              (sw_flux_up.data()            + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        real2d_k sw_flux_dn_c              (sw_flux_dn.data()            + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        real2d_k sw_flux_dn_dir_c          (sw_flux_dn_dir.data()        + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        real2d_k lw_flux_up_c              (lw_flux_up.data()            + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        real2d_k lw_flux_dn_c              (lw_flux_dn.data()            + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        // Clear-sky flux subviews (always active)
-        // NOTE: once on m_ncol_chunk if not writing a datalog
-        real2d_k sw_clrsky_flux_up_c, sw_clrsky_flux_dn_c, sw_clrsky_flux_dn_dir_c;
-        real2d_k lw_clrsky_flux_up_c, lw_clrsky_flux_dn_c;
-        if (datalog_int > 0) {
-            sw_clrsky_flux_up_c     = real2d_k(sw_clrsky_flux_up.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            sw_clrsky_flux_dn_c     = real2d_k(sw_clrsky_flux_dn.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            sw_clrsky_flux_dn_dir_c = real2d_k(sw_clrsky_flux_dn_dir.data() + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            lw_clrsky_flux_up_c     = real2d_k(lw_clrsky_flux_up.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            lw_clrsky_flux_dn_c     = real2d_k(lw_clrsky_flux_dn.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        } else {
-            sw_clrsky_flux_up_c     = real2d_k(sw_clrsky_flux_up.data()     , ncol_c, nlay+1);
-            sw_clrsky_flux_dn_c     = real2d_k(sw_clrsky_flux_dn.data()     , ncol_c, nlay+1);
-            sw_clrsky_flux_dn_dir_c = real2d_k(sw_clrsky_flux_dn_dir.data() , ncol_c, nlay+1);
-            lw_clrsky_flux_up_c     = real2d_k(lw_clrsky_flux_up.data()     , ncol_c, nlay+1);
-            lw_clrsky_flux_dn_c     = real2d_k(lw_clrsky_flux_dn.data()     , ncol_c, nlay+1);
-        }
+        // --- SW: albedos by band, fluxes, heating rate, diffuse band fluxes and broadband surface fluxes ---
+        rrtmgp::SWOutputs sw;
+        sw.sfc_alb_dir = chunk(sfc_alb_dir);
+        sw.sfc_alb_dif = chunk(sfc_alb_dif);
+        auto& swf = sw.fluxes;
+        swf.flux_up               = chunk(sw_flux_up);
+        swf.flux_dn               = chunk(sw_flux_dn);
+        swf.flux_dn_dir           = chunk(sw_flux_dn_dir);
+        swf.bnd_flux_up           = first(sw_bnd_flux_up);
+        swf.bnd_flux_dn           = first(sw_bnd_flux_dn);
+        swf.bnd_flux_dn_dir       = first(sw_bnd_flux_dir);
+        swf.clrsky_flux_up        = clrsky_chunk(sw_clrsky_flux_up);
+        swf.clrsky_flux_dn        = clrsky_chunk(sw_clrsky_flux_dn);
+        swf.clrsky_flux_dn_dir    = clrsky_chunk(sw_clrsky_flux_dn_dir);
+        swf.clnclrsky_flux_up     = diag_chunk(sw_clnclrsky_flux_up, clnclrsky);
+        swf.clnclrsky_flux_dn     = diag_chunk(sw_clnclrsky_flux_dn, clnclrsky);
+        swf.clnclrsky_flux_dn_dir = diag_chunk(sw_clnclrsky_flux_dn_dir, clnclrsky);
+        swf.clnsky_flux_up        = diag_chunk(sw_clnsky_flux_up, clnsky);
+        swf.clnsky_flux_dn        = diag_chunk(sw_clnsky_flux_dn, clnsky);
+        swf.clnsky_flux_dn_dir    = diag_chunk(sw_clnsky_flux_dn_dir, clnsky);
+        sw.bnd_flux_dif     = first(sw_bnd_flux_dif);
+        sw.sfc_flux_dir_vis = chunk(sfc_flux_dir_vis);
+        sw.sfc_flux_dir_nir = chunk(sfc_flux_dir_nir);
+        sw.sfc_flux_dif_vis = chunk(sfc_flux_dif_vis);
+        sw.sfc_flux_dif_nir = chunk(sfc_flux_dif_nir);
+        sw.heating          = chunk(sw_heating);
+        rrtmgp::sw(c, sw);
 
-        // Diagnostic flux subviews (placeholder when disabled)
-        real2d_k sw_clnclrsky_flux_up_c, sw_clnclrsky_flux_dn_c, sw_clnclrsky_flux_dn_dir_c;
-        real2d_k lw_clnclrsky_flux_up_c, lw_clnclrsky_flux_dn_c;
-        if (m_extra_clnclrsky_diag) {
-            sw_clnclrsky_flux_up_c     = real2d_k(sw_clnclrsky_flux_up.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            sw_clnclrsky_flux_dn_c     = real2d_k(sw_clnclrsky_flux_dn.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            sw_clnclrsky_flux_dn_dir_c = real2d_k(sw_clnclrsky_flux_dn_dir.data() + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            lw_clnclrsky_flux_up_c     = real2d_k(lw_clnclrsky_flux_up.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            lw_clnclrsky_flux_dn_c     = real2d_k(lw_clnclrsky_flux_dn.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        } else {
-            sw_clnclrsky_flux_up_c     = real2d_k("sw_clnclrsky_flux_up_c"    , 1, 1);
-            sw_clnclrsky_flux_dn_c     = real2d_k("sw_clnclrsky_flux_dn_c"    , 1, 1);
-            sw_clnclrsky_flux_dn_dir_c = real2d_k("sw_clnclrsky_flux_dn_dir_c", 1, 1);
-            lw_clnclrsky_flux_up_c     = real2d_k("lw_clnclrsky_flux_up_c"    , 1, 1);
-            lw_clnclrsky_flux_dn_c     = real2d_k("lw_clnclrsky_flux_dn_c"    , 1, 1);
-        }
-
-        real2d_k sw_clnsky_flux_up_c, sw_clnsky_flux_dn_c, sw_clnsky_flux_dn_dir_c;
-        real2d_k lw_clnsky_flux_up_c, lw_clnsky_flux_dn_c;
-        if (m_extra_clnsky_diag) {
-            sw_clnsky_flux_up_c     = real2d_k(sw_clnsky_flux_up.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            sw_clnsky_flux_dn_c     = real2d_k(sw_clnsky_flux_dn.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            sw_clnsky_flux_dn_dir_c = real2d_k(sw_clnsky_flux_dn_dir.data() + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            lw_clnsky_flux_up_c     = real2d_k(lw_clnsky_flux_up.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-            lw_clnsky_flux_dn_c     = real2d_k(lw_clnsky_flux_dn.data()     + col_s*stride2_nlayp1, ncol_c, nlay+1);
-        } else {
-            sw_clnsky_flux_up_c     = real2d_k("sw_clnsky_flux_up_c"    , 1, 1);
-            sw_clnsky_flux_dn_c     = real2d_k("sw_clnsky_flux_dn_c"    , 1, 1);
-            sw_clnsky_flux_dn_dir_c = real2d_k("sw_clnsky_flux_dn_dir_c", 1, 1);
-            lw_clnsky_flux_up_c     = real2d_k("lw_clnsky_flux_up_c"    , 1, 1);
-            lw_clnsky_flux_dn_c     = real2d_k("lw_clnsky_flux_dn_c"    , 1, 1);
-        }
-
-        // --- Chunk subviews: 2D (ncol, nswbands) ---
-        real2d_k sfc_alb_dir_c(sfc_alb_dir.data() + col_s*nswbands, ncol_c, nswbands);
-        real2d_k sfc_alb_dif_c(sfc_alb_dif.data() + col_s*nswbands, ncol_c, nswbands);
-
-        // --- Chunk subviews: 3D (ncol, nlay+1, nbands) ---
-        // NOTE: Allocate these once on m_ncol_chunk and use what we need in the chunk loop
-        real3d_k sw_bnd_flux_up_c (sw_bnd_flux_up.data() , ncol_c, nlay+1, nswbands);
-        real3d_k sw_bnd_flux_dn_c (sw_bnd_flux_dn.data() , ncol_c, nlay+1, nswbands);
-        real3d_k sw_bnd_flux_dir_c(sw_bnd_flux_dir.data(), ncol_c, nlay+1, nswbands);
-        real3d_k sw_bnd_flux_dif_c(sw_bnd_flux_dif.data(), ncol_c, nlay+1, nswbands);
-        real3d_k lw_bnd_flux_up_c (lw_bnd_flux_up.data() , ncol_c, nlay+1, m_nlwbands);
-        real3d_k lw_bnd_flux_dn_c (lw_bnd_flux_dn.data() , ncol_c, nlay+1, m_nlwbands);
-
-        // --- Create chunk gas concentrations by subsetting from pre-fetched VMR ---
-        gas_concs_t gas_concs_c;
-        gas_concs_c.init(gas_names_offset, ncol_c, nlay);
-        for (int igas = 0; igas < m_ngas; ++igas) {
-            real2d_k vmr_c("vmr_c", ncol_c, nlay);
-            auto vmr_full = vmr_full_vec[igas];
-            auto cs = col_s;
-            Kokkos::parallel_for(Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {ncol_c, nlay}),
-                                 KOKKOS_LAMBDA (int i, int j) {
-                vmr_c(i, j) = vmr_full(cs + i, j);
-            });
-            gas_concs_c.set_vmr(m_gas_names[igas], vmr_c);
-        }
-
-        // Expand surface albedos along nswbands for this chunk
-        rrtmgp::compute_band_by_band_surface_albedos(ncol_c, nswbands,
-                                                     sfc_alb_dir_vis_c, sfc_alb_dir_nir_c,
-                                                     sfc_alb_dif_vis_c, sfc_alb_dif_nir_c,
-                                                     sfc_alb_dir_c    , sfc_alb_dif_c);
-
-        // Run RRTMGP driver for this column chunk
-        rrtmgp::rrtmgp_main(ncol_c, m_nlay,
-                            p_lay_c, t_lay_c,
-                            p_lev_c, t_lev_c,
-                            gas_concs_c,
-                            sfc_alb_dir_c, sfc_alb_dif_c, mu0_c,
-                            t_sfc_c, sfc_emis_c, lw_src_c,
-                            lwp_c, iwp_c, eff_radius_qc_c, eff_radius_qi_c, cldfrac_tot_c,
-                            sw_flux_up_c, sw_flux_dn_c, sw_flux_dn_dir_c,
-                            lw_flux_up_c, lw_flux_dn_c,
-                            sw_clnclrsky_flux_up_c, sw_clnclrsky_flux_dn_c, sw_clnclrsky_flux_dn_dir_c,
-                            sw_clrsky_flux_up_c, sw_clrsky_flux_dn_c, sw_clrsky_flux_dn_dir_c,
-                            sw_clnsky_flux_up_c, sw_clnsky_flux_dn_c, sw_clnsky_flux_dn_dir_c,
-                            lw_clnclrsky_flux_up_c, lw_clnclrsky_flux_dn_c,
-                            lw_clrsky_flux_up_c, lw_clrsky_flux_dn_c,
-                            lw_clnsky_flux_up_c, lw_clnsky_flux_dn_c,
-                            sw_bnd_flux_up_c, sw_bnd_flux_dn_c, sw_bnd_flux_dir_c,
-                            lw_bnd_flux_up_c, lw_bnd_flux_dn_c,
-                            eccf, m_do_subcol_sampling,
-                            m_extra_clnclrsky_diag, m_extra_clnsky_diag);
-
-        // Compute heating rates for this chunk
-        rrtmgp::compute_heating_rate(sw_flux_up_c, sw_flux_dn_c, r_lay_c, z_del_c, sw_heating_c);
-        rrtmgp::compute_heating_rate(lw_flux_up_c, lw_flux_dn_c, r_lay_c, z_del_c, lw_heating_c);
-
-        // Compute diffuse band fluxes and broadband surface fluxes for this chunk
-        Kokkos::parallel_for(Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {ncol_c, nlay+1, nswbands}),
-                             KOKKOS_LAMBDA (int icol, int ilay, int ibnd)
-        {
-            sw_bnd_flux_dif_c(icol,ilay,ibnd) = sw_bnd_flux_dn_c(icol,ilay,ibnd) - sw_bnd_flux_dir_c(icol,ilay,ibnd);
-        });
-        rrtmgp::compute_broadband_surface_fluxes(ncol_c, kbot, nswbands,
-                                                 sw_bnd_flux_dir_c , sw_bnd_flux_dif_c ,
-                                                 sfc_flux_dir_vis_c, sfc_flux_dir_nir_c,
-                                                 sfc_flux_dif_vis_c, sfc_flux_dif_nir_c);
-
-        gas_concs_c.reset();
+        // --- LW: fluxes and heating rate ---
+        rrtmgp::LWOutputs lw;
+        auto& lwf = lw.fluxes;
+        lwf.flux_up           = chunk(lw_flux_up);
+        lwf.flux_dn           = chunk(lw_flux_dn);
+        lwf.bnd_flux_up       = first(lw_bnd_flux_up);
+        lwf.bnd_flux_dn       = first(lw_bnd_flux_dn);
+        lwf.clrsky_flux_up    = clrsky_chunk(lw_clrsky_flux_up);
+        lwf.clrsky_flux_dn    = clrsky_chunk(lw_clrsky_flux_dn);
+        lwf.clnclrsky_flux_up = diag_chunk(lw_clnclrsky_flux_up, clnclrsky);
+        lwf.clnclrsky_flux_dn = diag_chunk(lw_clnclrsky_flux_dn, clnclrsky);
+        lwf.clnsky_flux_up    = diag_chunk(lw_clnsky_flux_up, clnsky);
+        lwf.clnsky_flux_dn    = diag_chunk(lw_clnsky_flux_dn, clnsky);
+        lw.heating = chunk(lw_heating);
+        rrtmgp::lw(c, lw);
     } // end column chunk loop
 }
 
@@ -1614,20 +1592,16 @@ Radiation::run_impl ()
 void
 Radiation::finalize_impl (const Vector<MultiFab*>& lsm_output_ptrs)
 {
-    // Reset gas concentrations (k-dist data persists across steps)
-    m_gas_concs.reset();
-
-    // Fill the AMReX MFs from Kokkos Views
-    kokkos_buffers_to_mf(lsm_output_ptrs);
+    // Fill the AMReX MFs from the buffers
+    buffers_to_mf(lsm_output_ptrs);
 
     // Write fluxes if requested
     if (m_rad_write_fluxes) { write_rrtmgp_fluxes(); }
 
     // Fill output data for datalog before deallocating
     if (datalog_int > 0) {
-        rrtmgp::compute_heating_rate(sw_clrsky_flux_up, sw_clrsky_flux_dn, r_lay, z_del, sw_clrsky_heating);
-        rrtmgp::compute_heating_rate(lw_clrsky_flux_up, lw_clrsky_flux_dn, r_lay, z_del, lw_clrsky_heating);
-        Kokkos::fence();
+        rrtmgp::heating_rate(sw_clrsky_flux_up, sw_clrsky_flux_dn, r_lay, z_del, sw_clrsky_heating);
+        rrtmgp::heating_rate(lw_clrsky_flux_up, lw_clrsky_flux_dn, r_lay, z_del, lw_clrsky_heating);
         populateDatalogMF();
     }
 

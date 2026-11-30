@@ -5515,12 +5515,17 @@ describes both models and their runtime configuration.
 RRTMGP Radiation Model
 ----------------------
 
-ERF allows for radiative heating computations with the RRTMGP library.
-If building with cmake, the following flags must be enabled:
-``-DERF_ENABLE_RRTMGP:BOOL=ON``, ``-DERF_ENABLE_NETCDF:BOOL=ON``, and ``-DERF_ENABLE_HDF5:BOOL=ON``;
-see **ERF/Build/cmake_with_radiation.sh**.
+ERF allows for radiative heating computations with RRTMGP, in one of two implementations
+chosen by ``erf.rrtmgp_backend``, which give the same answers bit for bit: ERF's AMReX port
+(``amrex``), which needs neither Kokkos nor the RRTMGP library, or the RRTMGP library's
+Kokkos classes (``kokkos``).
 
-If building with gmake, set ``USE_RRTMGP = TRUE`` and ``USE_NETCDF = TRUE`` in the GNUmakefile.
+The AMReX backend is in every build with netCDF, which it uses to read the lookup tables:
+with cmake, ``-DERF_ENABLE_NETCDF:BOOL=ON``; with gmake, ``USE_NETCDF = TRUE``.
+
+The Kokkos backend also needs, with cmake, ``-DERF_ENABLE_RRTMGP:BOOL=ON`` and
+``-DERF_ENABLE_HDF5:BOOL=ON`` (see **ERF/Build/cmake_with_radiation.sh**), or with gmake
+``USE_RRTMGP = TRUE`` in the GNUmakefile. Kokkos is initialized at run time only when it is used.
 
 Notes
 -----
@@ -5562,6 +5567,21 @@ List of Parameters
 | **erf.rad_ncol_chunk**                | Columns per RRTMGP kernel launch. Controls peak GPU      | Integer >= 1       | 1024. Lower values reduce peak GPU |
 |                                       | memory by processing radiation in batches of this size.  |                    | memory; higher values reduce       |
 |                                       |                                                          |                    | kernel launch overhead.            |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rrtmgp_backend**                | The implementation of RRTMGP: ``amrex``, ERF's AMReX     | amrex, kokkos,     | kokkos when built with             |
+|                                       | port, which needs neither Kokkos nor the RRTMGP library  | both               | ``USE_RRTMGP = TRUE``, otherwise   |
+|                                       | and is in every build with netCDF; ``kokkos``, the       |                    | amrex                              |
+|                                       | RRTMGP library's Kokkos classes, which needs             |                    |                                    |
+|                                       | ``USE_RRTMGP = TRUE``; or ``both``, which runs the two,  |                    |                                    |
+|                                       | keeps the Kokkos answer, checks that their lookup        |                    |                                    |
+|                                       | tables are the same and prints, after each radiation     |                    |                                    |
+|                                       | update, the largest relative difference of the SW and    |                    |                                    |
+|                                       | LW outputs. The two give the same answers bit for bit.   |                    |                                    |
+|                                       | Kokkos is initialized only for ``kokkos`` and ``both``.  |                    |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rrtmgp_timing**                 | Print the time each radiation update spends in the SW    | Boolean            | false; ``both`` always prints them |
+|                                       | and LW, and in the clear-sky heating rates of the        |                    |                                    |
+|                                       | datalog (rank 0)                                         |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_write_fluxes**              | Write radiation fluxes to plotfiles                      | Boolean            | false                              |
 |                                       | named ``plt_rad_lev<L>_<step>``, one single-level        |                    |                                    |
