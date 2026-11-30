@@ -6266,15 +6266,37 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_soil_porosity (MAXSMC). Not 14 (water)                 |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type**              | Noah-MP land-use category (modified IGBP MODIS;            | Integer 1-20 but   | 0                |
-|                                                    | ERF_NoahMPVegetationTable.H). The vegetated fraction       | not 15-17, 0 =     |                  |
-|                                                    | transpires through Noah's big-leaf Jarvis canopy           | unset              |                  |
+|                                                    | ERF_NoahMPVegetationTable.H). The vegetated fraction       | not 13, 15-17, 20, |                  |
+|                                                    | transpires through Noah's big-leaf Jarvis canopy           | 0 = unset          |                  |
 |                                                    | resistance on Noah-MP's RS, RGL, HS, TOPT, RSMAX and the   |                    |                  |
 |                                                    | leaf area index; the rest evaporates through Noah-MP's     |                    |                  |
 |                                                    | bare-soil resistance. Needs                                |                    |                  |
-|                                                    | seb_surface_layer_uses_moisture and seb_soil_type. 15, 16  |                    |                  |
-|                                                    | and 17 (snow and ice, barren, water) have no vegetation    |                    |                  |
-|                                                    | in the table and stop at start-up: leave it at 0 for bare  |                    |                  |
-|                                                    | land                                                       |                    |                  |
+|                                                    | seb_surface_layer_uses_moisture and seb_soil_type. 13,     |                    |                  |
+|                                                    | 15, 16, 17 and 20 (urban, snow and ice, barren, water,     |                    |                  |
+|                                                    | barren tundra) have no vegetation in the table (LAI 0 all  |                    |                  |
+|                                                    | year) and stop at start-up: leave it at 0 for bare land    |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_type_from_file**          | Each land column takes the soil category of the wrfinput   | Boolean            | false            |
+|                                                    | file's ISLTYP in place of seb_soil_type for its surface    |                    |                  |
+|                                                    | moisture: WLTSMC, REFSMC, MAXSMC, BB and SATPSI of the     |                    |                  |
+|                                                    | bare-soil resistance, pore-air humidity and soil-water     |                    |                  |
+|                                                    | factor. Needs seb_surface_layer_uses_moisture,             |                    |                  |
+|                                                    | seb_soil_type (kept for water columns, the hydrology, the  |                    |                  |
+|                                                    | heat capacity and the roughness), erf.init_type =          |                    |                  |
+|                                                    | WRFInput and no land-surface, urban or surface model. A    |                    |                  |
+|                                                    | land column of category 14 (water) or outside 1-19 stops   |                    |                  |
+|                                                    | at start-up                                                |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_vegetation_type_from_file**    | Each land column takes the land-use category of the        | Boolean            | false            |
+|                                                    | wrfinput file's IVGTYP in place of seb_vegetation_type for |                    |                  |
+|                                                    | its canopy: RS, RSMAX, RGL, TOPT and HS; 13, 15, 16, 17    |                    |                  |
+|                                                    | and 20 give the column no vegetation (bare ground). Needs  |                    |                  |
+|                                                    | seb_surface_layer_uses_moisture, seb_vegetation_type       |                    |                  |
+|                                                    | (seb_vegetation_fraction, seb_leaf_area_index and the      |                    |                  |
+|                                                    | roughness stay one value), erf.init_type = WRFInput and no |                    |                  |
+|                                                    | land-surface, urban or surface model. A land column outside|                    |                  |
+|                                                    | 1-20, or a file whose MMINLU is not a MODIS table, stops at|                    |                  |
+|                                                    | start-up; a file without MMINLU is read as MODIS           |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_fraction**          | Vegetated fraction of the surface. Used only with          | Real [0,1]         | 1.0              |
 |                                                    | seb_vegetation_type; giving it otherwise stops at start-up |                    |                  |

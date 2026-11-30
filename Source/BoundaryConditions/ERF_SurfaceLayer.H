@@ -1793,21 +1793,19 @@ public:
    *                            where the field's VegetationFraction is positive, the
    *                            canopy's (two_source_surface_mixing_ratio), not from the
    *                            soil-water factor alone:
-   *                            the two-stream balance passes true whenever it has a soil type
-   * @param[in] hs              the canopy's vapor-deficit parameter [1/(kg/kg)]; 0 without
-   *                            vegetation
+   *                            the two-stream balance passes true whenever it has a soil type;
+   *                            the canopy's vapor-deficit parameter is then the field's
+   *                            VapourDeficitParameter, column by column
    */
   void set_skin_moisture (const int& lev, const amrex::MultiFab* moisture,
-                          bool use_resistances = false, amrex::Real hs = amrex::Real(0))
+                          bool use_resistances = false)
   {
       if (lev >= static_cast<int>(m_skin_moisture_lev.size())) {
           m_skin_moisture_lev.resize(lev + 1, nullptr);
           m_skin_moisture_resistances_lev.resize(lev + 1, 0);
-          m_skin_moisture_hs_lev.resize(lev + 1, amrex::Real(0));
       }
       m_skin_moisture_lev[lev] = moisture;
       m_skin_moisture_resistances_lev[lev] = use_resistances ? 1 : 0;
-      m_skin_moisture_hs_lev[lev] = hs;
   }
 
   /**
@@ -2320,7 +2318,6 @@ private:
   // field, per level (set_skin_moisture), so setting one level never changes another's.
   amrex::Vector<const amrex::MultiFab*> m_skin_moisture_lev;
   amrex::Vector<int> m_skin_moisture_resistances_lev;
-  amrex::Vector<amrex::Real> m_skin_moisture_hs_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_data_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_flux_lev;
   amrex::Vector<std::string> m_lsm_data_name;

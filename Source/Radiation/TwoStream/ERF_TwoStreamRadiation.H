@@ -19,6 +19,7 @@
 #include <ERF_ForceRestoreHydrologyState.H>
 #include <ERF_ForceRestoreSnowState.H>
 #include <ERF_SEBSurfaceMaps.H>
+#include <ERF_SEBTypeMaps.H>
 #include <ERF_SurfacePrecipitation.H>
 
 /**
@@ -244,15 +245,40 @@ public:
      * erf_surface_moisture::Component: the soil-water factor (seb_moisture_availability
      * of the current q_s); with erf.radiation.seb_soil_type, the bare-soil resistance and
      * the relative humidity of its pore air at the skin temperature; and
-     * with erf.radiation.seb_vegetation_type as well, the vegetated fraction and the canopy
+     * with erf.radiation.seb_vegetation_type as well, the vegetated fraction, the canopy
      * resistance without its vapor-deficit factor (from the net shortwave the balance
      * holds divided by (1 - surface albedo) -- the sweep's with seb_use_radiation_fluxes,
-     * seb_sw_flux_default otherwise -- and the skin temperature). Absent pieces are a
-     * fraction of 0 and resistances of 1e6 s/m. nullptr
+     * seb_sw_flux_default otherwise -- and the skin temperature) and the canopy's
+     * vapor-deficit parameter HS. Absent pieces are a fraction of 0, resistances of
+     * 1e6 s/m and an HS of 0. nullptr
      * when the option is off or the level has not been built. Recomputed on every call,
      * on the valid cells; the halo is not filled.
+     *
+     * @param lev  level
+     * @param maps with erf.radiation.seb_soil_type_from_file and
+     *             seb_vegetation_type_from_file, the level's soil and land-use categories:
+     *             a column of a usable soil category takes that category's soil
+     *             parameters, and a column of a land-use category takes its canopy
+     *             parameters, or no vegetation for 13, 15, 16, 17 and 20 (ERF_SEBTypeMaps.H);
+     *             other columns (water) keep the one category of the inputs. Null
+     *             pointers: every column keeps the one category.
      */
-    [[nodiscard]] const amrex::MultiFab* seb_surface_moisture (int lev);
+    [[nodiscard]] const amrex::MultiFab* seb_surface_moisture (int lev,
+                                                               const SEBTypeMaps& maps = SEBTypeMaps{});
+
+    /**
+     * @brief The field seb_surface_moisture last computed for level lev, for the output;
+     * nullptr when the option is off or the level has not been built. Before the first
+     * call it holds zeros.
+     */
+    [[nodiscard]] const amrex::MultiFab* seb_surface_moisture_field (int lev) const
+    {
+        if (!active() || !m_rad->seb_enable || !m_rad->seb_surface_layer_uses_moisture ||
+            lev >= static_cast<int>(m_moisture.size())) {
+            return nullptr;
+        }
+        return m_moisture[lev].get();
+    }
 
     /**
      * @brief Every field of the force-restore state of @p lev that evolves and so must
@@ -294,6 +320,14 @@ public:
      * erf.radiation.seb_t_deep_default at a radiation step, it is one of
      * seb_prognostic_fields and it is written to the checkpoint and read back.
      */
+    /** @brief True when seb_surface_moisture forms a canopy resistance, which reads the
+     *  shortwave down at the surface: erf.radiation.seb_surface_layer_uses_moisture with a
+     *  soil and a vegetation type (RadChoice::init_params requires the soil type then). */
+    [[nodiscard]] bool canopy_reads_shortwave () const {
+        return m_rad && m_rad->seb_enable && m_rad->seb_surface_layer_uses_moisture &&
+               m_rad->seb_vegetation_type != 0 && m_rad->seb_soil_type != 0;
+    }
+
     [[nodiscard]] bool seb_t_deep_is_state () const {
         return active() && m_rad->seb_enable &&
                (m_rad->seb_deep_prognostic_enable ||
@@ -656,6 +690,8 @@ private:
     ForceRestoreHydrology m_hydro;                                  // rain, runoff, drainage (ERF_ForceRestoreHydrologyState.H)
     ForceRestoreSnow m_snow;                                        // snow water equivalent (ERF_ForceRestoreSnowState.H)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_moisture;    // seb_surface_moisture (seb_surface_layer_uses_moisture)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_down_restart; // shortwave down of the checkpoint, until the first advance (read_checkpoint)
+    std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;            // the category tables of seb_surface_moisture, in device memory
 
     // What the sweep hands to a land-surface model (2D: i,j), allocated when
     // define_level is asked to supply it. These are the DOWNWELLING fluxes, as opposed to
