@@ -1,0 +1,15 @@
+
+Acoustic energy decay of a Gaussian pulse over a triangular ridge ("Spline" custom terrain).
+
+This case uses the standard executable built in ERF/Exec (erf.prob_name = "Acoustic Energy Spline"),
+so there is nothing to build here. Run it with
+
+   mpirun -n 1 /path/to/ERF/Exec/ERF3d.gnu.TEST.MPI.ex inputs_spline
+
+Gravity is off and the base state is uniform, so the only dynamics are the acoustics of the
+initial pulse. The volume integral of the linear acoustic energy is written every erf.sum_interval
+steps to erf.acoustic_energy_data_log (columns: time, Ea_pot, Ea_kin, Ea_tot).
+
+Fit the decay rate of the energy, E ~ exp(sigma t), with
+
+   python fit_acoustic_energy.py acoustic_energy.log [--tmin T] [--tmax T] [--column tot|pot|kin]
