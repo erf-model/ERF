@@ -5533,12 +5533,17 @@ describes both models and their runtime configuration.
 RRTMGP Radiation Model
 ----------------------
 
-ERF allows for radiative heating computations with the RRTMGP library.
-If building with cmake, the following flags must be enabled:
-``-DERF_ENABLE_RRTMGP:BOOL=ON``, ``-DERF_ENABLE_NETCDF:BOOL=ON``, and ``-DERF_ENABLE_HDF5:BOOL=ON``;
-see **ERF/Build/cmake_with_radiation.sh**.
+ERF allows for radiative heating computations with RRTMGP, in one of two implementations
+chosen by ``erf.rrtmgp_backend``, which give the same answers bit for bit: ERF's AMReX port
+(``amrex``), which needs neither Kokkos nor the RRTMGP library, or the RRTMGP library's
+Kokkos classes (``kokkos``).
 
-If building with gmake, set ``USE_RRTMGP = TRUE`` and ``USE_NETCDF = TRUE`` in the GNUmakefile.
+The AMReX backend is in every build with netCDF, which it uses to read the lookup tables:
+with cmake, ``-DERF_ENABLE_NETCDF:BOOL=ON``; with gmake, ``USE_NETCDF = TRUE``.
+
+The Kokkos backend also needs, with cmake, ``-DERF_ENABLE_RRTMGP:BOOL=ON`` and
+``-DERF_ENABLE_HDF5:BOOL=ON`` (see **ERF/Build/cmake_with_radiation.sh**), or with gmake
+``USE_RRTMGP = TRUE`` in the GNUmakefile. Kokkos is initialized at run time only when it is used.
 
 Notes
 -----
@@ -5580,6 +5585,21 @@ List of Parameters
 | **erf.rad_ncol_chunk**                | Columns per RRTMGP kernel launch. Controls peak GPU      | Integer >= 1       | 1024. Lower values reduce peak GPU |
 |                                       | memory by processing radiation in batches of this size.  |                    | memory; higher values reduce       |
 |                                       |                                                          |                    | kernel launch overhead.            |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rrtmgp_backend**                | The implementation of RRTMGP: ``amrex``, ERF's AMReX     | amrex, kokkos,     | kokkos when built with             |
+|                                       | port, which needs neither Kokkos nor the RRTMGP library  | both               | ``USE_RRTMGP = TRUE``, otherwise   |
+|                                       | and is in every build with netCDF; ``kokkos``, the       |                    | amrex                              |
+|                                       | RRTMGP library's Kokkos classes, which needs             |                    |                                    |
+|                                       | ``USE_RRTMGP = TRUE``; or ``both``, which runs the two,  |                    |                                    |
+|                                       | keeps the Kokkos answer, checks that their lookup        |                    |                                    |
+|                                       | tables are the same and prints, after each radiation     |                    |                                    |
+|                                       | update, the largest relative difference of the SW and    |                    |                                    |
+|                                       | LW outputs. The two give the same answers bit for bit.   |                    |                                    |
+|                                       | Kokkos is initialized only for ``kokkos`` and ``both``.  |                    |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rrtmgp_timing**                 | Print the time each radiation update spends in the SW    | Boolean            | false; ``both`` always prints them |
+|                                       | and LW, and in the clear-sky heating rates of the        |                    |                                    |
+|                                       | datalog (rank 0)                                         |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_write_fluxes**              | Write radiation fluxes to plotfiles                      | Boolean            | false                              |
 |                                       | named ``plt_rad_lev<L>_<step>``, one single-level        |                    |                                    |
@@ -6284,15 +6304,37 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_soil_porosity (MAXSMC). Not 14 (water)                 |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type**              | Noah-MP land-use category (modified IGBP MODIS;            | Integer 1-20 but   | 0                |
-|                                                    | ERF_NoahMPVegetationTable.H). The vegetated fraction       | not 15-17, 0 =     |                  |
-|                                                    | transpires through Noah's big-leaf Jarvis canopy           | unset              |                  |
+|                                                    | ERF_NoahMPVegetationTable.H). The vegetated fraction       | not 13, 15-17, 20, |                  |
+|                                                    | transpires through Noah's big-leaf Jarvis canopy           | 0 = unset          |                  |
 |                                                    | resistance on Noah-MP's RS, RGL, HS, TOPT, RSMAX and the   |                    |                  |
 |                                                    | leaf area index; the rest evaporates through Noah-MP's     |                    |                  |
 |                                                    | bare-soil resistance. Needs                                |                    |                  |
-|                                                    | seb_surface_layer_uses_moisture and seb_soil_type. 15, 16  |                    |                  |
-|                                                    | and 17 (snow and ice, barren, water) have no vegetation    |                    |                  |
-|                                                    | in the table and stop at start-up: leave it at 0 for bare  |                    |                  |
-|                                                    | land                                                       |                    |                  |
+|                                                    | seb_surface_layer_uses_moisture and seb_soil_type. 13,     |                    |                  |
+|                                                    | 15, 16, 17 and 20 (urban, snow and ice, barren, water,     |                    |                  |
+|                                                    | barren tundra) have no vegetation in the table (LAI 0 all  |                    |                  |
+|                                                    | year) and stop at start-up: leave it at 0 for bare land    |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_type_from_file**          | Each land column takes the soil category of the wrfinput   | Boolean            | false            |
+|                                                    | file's ISLTYP in place of seb_soil_type for its surface    |                    |                  |
+|                                                    | moisture: WLTSMC, REFSMC, MAXSMC, BB and SATPSI of the     |                    |                  |
+|                                                    | bare-soil resistance, pore-air humidity and soil-water     |                    |                  |
+|                                                    | factor. Needs seb_surface_layer_uses_moisture,             |                    |                  |
+|                                                    | seb_soil_type (kept for water columns, the hydrology, the  |                    |                  |
+|                                                    | heat capacity and the roughness), erf.init_type =          |                    |                  |
+|                                                    | WRFInput and no land-surface, urban or surface model. A    |                    |                  |
+|                                                    | land column of category 14 (water) or outside 1-19 stops   |                    |                  |
+|                                                    | at start-up                                                |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_vegetation_type_from_file**    | Each land column takes the land-use category of the        | Boolean            | false            |
+|                                                    | wrfinput file's IVGTYP in place of seb_vegetation_type for |                    |                  |
+|                                                    | its canopy: RS, RSMAX, RGL, TOPT and HS; 13, 15, 16, 17    |                    |                  |
+|                                                    | and 20 give the column no vegetation (bare ground). Needs  |                    |                  |
+|                                                    | seb_surface_layer_uses_moisture, seb_vegetation_type       |                    |                  |
+|                                                    | (seb_vegetation_fraction, seb_leaf_area_index and the      |                    |                  |
+|                                                    | roughness stay one value), erf.init_type = WRFInput and no |                    |                  |
+|                                                    | land-surface, urban or surface model. A land column outside|                    |                  |
+|                                                    | 1-20, or a file whose MMINLU is not a MODIS table, stops at|                    |                  |
+|                                                    | start-up; a file without MMINLU is read as MODIS           |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_fraction**          | Vegetated fraction of the surface. Used only with          | Real [0,1]         | 1.0              |
 |                                                    | seb_vegetation_type; giving it otherwise stops at start-up |                    |                  |

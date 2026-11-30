@@ -264,6 +264,8 @@ TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
         "seb_t_deep", "seb_q_deep", "seb_albedo", "seb_emissivity", "seb_rain_rate", "seb_rain_total",
         "seb_runoff_total", "seb_drainage_total", "seb_deficit_total",
         "seb_snow_swe", "seb_snowfall_total", "seb_snow_sublimation_total", "seb_snow_melt_total",
+        "seb_soil_factor", "seb_veg_fraction", "seb_canopy_resistance", "seb_soil_resistance",
+        "seb_ground_rh", "seb_canopy_hs",
         "sens_flux", "laten_flux",
         "surf_pres",
         "sea_level_pressure",

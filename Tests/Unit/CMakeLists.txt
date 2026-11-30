@@ -356,6 +356,12 @@ target_sources(${erf_exe_name}
     # absorbed shortwave in the ratio of (1 - albedo) and absorbed longwave in the ratio
     # of the emissivity between two columns under the same sky.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSurfaceMaps.cpp
+    # Motivation: with erf.radiation.seb_soil_type_from_file and
+    # seb_vegetation_type_from_file each column's moisture must take the Noah-MP
+    # parameters of its own soil and land-use category from the file, a water or unknown
+    # category the inputs' one category, bare categories (13, 15-17, 20) no canopy, and maps of the
+    # inputs' categories must leave the field bit-identical.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBTypeMaps.cpp
     # Motivation: with erf.ibseb.sun_mode = two_stream the building faces must
     # see the two-stream columns' sun: the same zenith, a morning sun in the
     # east, and the start date read the same way.

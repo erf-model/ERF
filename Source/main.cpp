@@ -324,14 +324,6 @@ auto finalize_mpi_and_return = [](int code) {
         CheckForDuplicateInputs(argv[1]);
     }
 
-#ifdef ERF_USE_KOKKOS
-    // Initialize kokkos
-    if (!Kokkos::is_initialized()) {
-        Kokkos::initialize(Kokkos::InitializationSettings()
-                           .set_device_id(amrex::Gpu::Device::deviceId()));
-    }
-#endif
-
     // Save the inputs file name for later.
     if (!strchr(argv[1], '=')) {
       inputs_name = argv[1];
@@ -371,7 +363,11 @@ auto finalize_mpi_and_return = [](int code) {
 #endif
 
 #ifdef ERF_USE_KOKKOS
-    Kokkos::finalize();
+    // Kokkos is initialized only by what uses it (the Kokkos backend of RRTMGP), so
+    // only then is it finalized; by now everything that holds Kokkos views is gone
+    if (Kokkos::is_initialized()) {
+        Kokkos::finalize();
+    }
 #endif
 
     amrex::Finalize();

@@ -279,8 +279,9 @@ TEST(SEBSoilMoisture, DayOfYearCountsFromZeroAsNoahMP)
 
 TEST(SEBSoilMoisture, UnvegetatedCategoriesHaveNoRoughness)
 {
-    // Snow and ice, barren and water: Z0MVT = 0 and no leaf area all year, which is why
-    // erf.radiation.seb_vegetation_type stops at start-up on them.
+    // Snow and ice, barren and water: Z0MVT = 0 and no leaf area all year. With urban (13)
+    // and barren tundra (20), which have no leaf area but Z0MVT > 0, they are the categories
+    // on which erf.radiation.seb_vegetation_type stops at start-up.
     for (int category : {15, 16, 17}) {
         const NoahMPVegetationParams* veg = noahmp_vegetation_params(category);
         ASSERT_NE(veg, nullptr);
@@ -292,6 +293,22 @@ TEST(SEBSoilMoisture, UnvegetatedCategoriesHaveNoRoughness)
         if (category >= 15 && category <= 17) { continue; }
         EXPECT_GT(noahmp_vegetation_params(category)->z0, Real(0.0)) << "category " << category;
     }
+}
+
+TEST(SEBSoilMoisture, CategoriesWithoutLeafAreaHaveNoVegetation)
+{
+    // NoahmpTable.TBL, MODIS: LAI_JAN ... LAI_DEC and SAI_JAN ... SAI_DEC are 0 in every
+    // month for urban (13), snow and ice (15), barren (16), water (17) and barren tundra
+    // (20), and Noah-MP treats a surface without leaf or stem area as bare ground.
+    for (int category = 1; category <= 20; ++category) {
+        const bool bare = (category == 13 || category == 15 || category == 16 ||
+                           category == 17 || category == 20);
+        EXPECT_EQ(noahmp_has_vegetation(*noahmp_vegetation_params(category)), !bare)
+            << "category " << category;
+    }
+    // Deciduous categories with LAI 0 in winter still have vegetation.
+    EXPECT_EQ(noahmp_vegetation_params(3)->lai[0], Real(0.0));
+    EXPECT_TRUE(noahmp_has_vegetation(*noahmp_vegetation_params(3)));
 }
 
 TEST(SEBSoilMoisture, BareSoilAtTheWiltingPointDoesNotEvaporate)

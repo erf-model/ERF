@@ -651,6 +651,16 @@ public:
     //! InitData_post
     void init_seb_surface_maps (int lev);
 
+    //! With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file, the
+    //! soil and land-use categories of level lev (ISLTYP, IVGTYP) for the moisture of the
+    //! two-stream balance (null pointers without the inputs)
+    [[nodiscard]] SEBTypeMaps seb_type_maps (int lev) const;
+
+    //! With either input, check that every land column of level lev holds a category of
+    //! the tables and report how many columns hold each; called once per level from
+    //! InitData_post
+    void init_seb_type_maps (int lev);
+
     //! With erf.radiation.seb_surface_layer_uses_skin, hand the two-stream surface energy
     //! balance's skin temperature of level lev to the zlo surface layer before it
     //! computes its fluxes

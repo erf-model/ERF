@@ -3,6 +3,7 @@
  */
 #include "ERF.H"
 #include "ERF_Plotfile2DCatalog.H"
+#include "ERF_SurfaceMoisture.H"
 #include "ERF_Plotfile2DFill.H"
 #include "ERF_Plotfile2DMetadata.H"
 #include "ERF_Plotfile2DInterpolator.H"
@@ -628,6 +629,9 @@ ERF::FillPlot2DVars (int lev,
         // The snow layer (ERF_ForceRestoreSnow.H): -999 without erf.radiation.seb_snow_enable.
         const MultiFab* snow_swe = ts ? two_stream_rad.snow_swe(lev) : nullptr;
         const MultiFab* snow_totals = ts ? two_stream_rad.snow_totals(lev) : nullptr;
+        // The surface moisture of the balance (erf.radiation.seb_surface_layer_uses_moisture),
+        // as last handed to the surface layer.
+        const MultiFab* moisture = ts ? two_stream_rad.seb_surface_moisture_field(lev) : nullptr;
         const struct { const char* name; const MultiFab* src; int comp; } hydro_vars[] = {
             {"seb_t_deep",         ts ? two_stream_rad.seb_t_deep(lev) : nullptr, 0},
             {"seb_q_deep",         ts ? two_stream_rad.seb_q_deep(lev) : nullptr, 0},
@@ -642,6 +646,12 @@ ERF::FillPlot2DVars (int lev,
             {"seb_snowfall_total", snow_totals, ForceRestoreSnow::Snowfall},
             {"seb_snow_sublimation_total", snow_totals, ForceRestoreSnow::Sublimation},
             {"seb_snow_melt_total", snow_totals, ForceRestoreSnow::Melt},
+            {"seb_soil_factor", moisture, erf_surface_moisture::SoilFactor},
+            {"seb_veg_fraction", moisture, erf_surface_moisture::VegetationFraction},
+            {"seb_canopy_resistance", moisture, erf_surface_moisture::CanopyResistanceWithoutVPD},
+            {"seb_soil_resistance", moisture, erf_surface_moisture::SoilResistance},
+            {"seb_ground_rh", moisture, erf_surface_moisture::GroundRelativeHumidity},
+            {"seb_canopy_hs", moisture, erf_surface_moisture::VapourDeficitParameter},
         };
         for (const auto& v : hydro_vars) {
             if (containerHasElement(plot_var_names, v.name)) {

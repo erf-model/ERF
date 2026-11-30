@@ -7,34 +7,6 @@
 
 namespace rrtmgp {
 
-template<class View1, class View2, class View3, class View4, class View5>
-void
-mixing_ratio_to_cloud_mass (View1 const& mixing_ratio  ,
-                            View2 const& cloud_fraction,
-                            View3 const& rho           ,
-                            View4 const& dz            ,
-                            View5 const& cloud_mass)
-{
-    const int ncol = mixing_ratio.extent(0);
-    const int nlay = mixing_ratio.extent(1);
-    Kokkos::parallel_for(Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {ncol, nlay}),
-                         KOKKOS_LAMBDA (int icol, int ilay)
-    {
-        // Compute in-cloud mixing ratio (mixing ratio of the cloudy part of the layer)
-        // NOTE: these thresholds (from E3SM) seem arbitrary, but included here for consistency
-        // This limits in-cloud mixing ratio to amrex::Real(0.005) kg/kg. According to note in cloud_diagnostics
-        // in EAM, this is consistent with limits in MG2. Is this true for P3?
-        if (cloud_fraction(icol,ilay) > 0) {
-            // Compute layer-integrated cloud mass (per unit area)
-            auto incloud_mixing_ratio = std::min(mixing_ratio(icol,ilay) /
-                                                 std::max(amrex::Real(0.0001), cloud_fraction(icol,ilay)), amrex::Real(0.005));
-            cloud_mass(icol,ilay) = incloud_mixing_ratio * rho(icol,ilay) * dz(icol,ilay);
-        } else {
-            cloud_mass(icol,ilay) = 0;
-        }
-    });
-}
-
 // 1D limiting
 template<typename InT, typename OutT, typename T>
 void
