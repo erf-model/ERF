@@ -2,6 +2,7 @@
 #include "ERF_RRTMGP_AMReXLoad.H"
 
 #include <AMReX_BLProfiler.H>
+#include <AMReX_CArena.H>
 
 /*
  * The AMReX backend (erf.rrtmgp_backend = amrex): the drivers of
@@ -17,6 +18,11 @@ namespace rrtmgp::amrex_backend {
 namespace {
 std::unique_ptr<ap::RadTables<Real>> sw_tables;
 std::unique_ptr<ap::RadTables<Real>> lw_tables;
+
+#ifndef AMREX_USE_GPU
+// The scratch memory on CPU, kept between calls (see set_scratch_arena)
+std::unique_ptr<amrex::CArena> scratch_arena;
+#endif
 
 // The constants of get_col_dry, the defaults of RRTMGP's rrtmgp_constants, which ERF
 // does not change
@@ -38,6 +44,10 @@ initialize (Setup const& setup)
     lw_tables = ap::load_tables(setup.kdist_file_lw, setup.cloud_file_lw, setup.gas_names, true);
     set_constants(*sw_tables);
     set_constants(*lw_tables);
+#ifndef AMREX_USE_GPU
+    scratch_arena = std::make_unique<amrex::CArena>();
+    ap::set_scratch_arena(scratch_arena.get());
+#endif
 }
 
 void
@@ -45,6 +55,10 @@ finalize ()
 {
     sw_tables = nullptr;
     lw_tables = nullptr;
+#ifndef AMREX_USE_GPU
+    ap::set_scratch_arena(nullptr);
+    scratch_arena = nullptr;
+#endif
 }
 
 ap::RadTables<Real> const&

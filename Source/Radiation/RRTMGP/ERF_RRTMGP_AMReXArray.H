@@ -69,10 +69,39 @@ struct Array
     }
 };
 
+namespace detail {
+inline amrex::Arena*&
+scratch_arena_ptr () noexcept
+{
+    static amrex::Arena* arena = nullptr;
+    return arena;
+}
+} // namespace detail
+
 /**
- * Owning scratch array from The_Async_Arena, which plays the role of RRTMGP's
- * MemPoolSingleton. The memory is released in stream order, so it is safe to let
- * it go out of scope while kernels that use it are still queued.
+ * Use arena for the scratch arrays, or The_Async_Arena when it is null. On CPU,
+ * The_Async_Arena is malloc and free, which return large blocks to the operating
+ * system, so every call would fault its scratch memory in again; the AMReX backend
+ * therefore gives a caching arena here on CPU.
+ */
+inline void
+set_scratch_arena (amrex::Arena* arena) noexcept
+{
+    detail::scratch_arena_ptr() = arena;
+}
+
+/** The arena of the scratch arrays */
+inline amrex::Arena*
+scratch_arena () noexcept
+{
+    amrex::Arena* arena = detail::scratch_arena_ptr();
+    return (arena != nullptr) ? arena : amrex::The_Async_Arena();
+}
+
+/**
+ * Owning scratch array from scratch_arena(), which plays the role of RRTMGP's
+ * MemPoolSingleton. On GPU the memory is released in stream order, so it is safe
+ * to let it go out of scope while kernels that use it are still queued.
  */
 template <typename T, int N>
 class ScratchArray
@@ -83,11 +112,11 @@ public:
     {
         long size = 1;
         for (int e : {static_cast<int>(a_n)...}) { size *= e; }
-        T* p = static_cast<T*>(amrex::The_Async_Arena()->alloc(sizeof(T) * size));
+        T* p = static_cast<T*>(scratch_arena()->alloc(sizeof(T) * size));
         m_arr = Array<T, N>(p, a_n...);
     }
 
-    ~ScratchArray () { amrex::The_Async_Arena()->free(m_arr.p); }
+    ~ScratchArray () { scratch_arena()->free(m_arr.p); }
 
     ScratchArray (const ScratchArray&) = delete;
     ScratchArray& operator= (const ScratchArray&) = delete;
