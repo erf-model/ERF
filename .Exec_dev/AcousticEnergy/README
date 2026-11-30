@@ -13,3 +13,19 @@ steps to erf.acoustic_energy_data_log (columns: time, Ea_pot, Ea_kin, Ea_tot).
 Fit the decay rate of the energy, E ~ exp(sigma t), with
 
    python fit_acoustic_energy.py acoustic_energy.log [--tmin T] [--tmax T] [--column tot|pot|kin]
+
+As committed, inputs_spline runs without acoustic substepping (erf.timestepping_type = RK3_NoSubstepping,
+erf.fixed_dt = 0.01) on the LES grid (erf.initial_dz = 10).
+
+Stability sweeps over the terrain slope prob.s_x. Both scripts set the time stepping, dt, initial_dz
+and (for beta_s) the off-centering on the command line, so they do not depend on those settings in
+inputs_spline. They look for the executable in ERF/Exec by default (override with --exe), run each case
+under mpirun (override with --mpirun), and are driven by drive_beta_min.sh and drive_dt_max.sh
+(set PYTHON to choose the interpreter; numpy and matplotlib are required):
+
+   find_beta_s_min.py --regime meso|les   minimum stable erf.beta_s with RK3_ImplicitSubstep
+                                          (meso: initial_dz = 1, les: initial_dz = 10)
+   find_dt_max.py                         maximum stable erf.fixed_dt with RK3_NoSubstepping
+
+Results go to runs_<regime>/ and beta_s_min_<regime>.{csv,png}, or runs_dt/ and its csv/png;
+rerun with --plot-only to replot an existing csv.

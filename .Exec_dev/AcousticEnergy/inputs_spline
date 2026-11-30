@@ -80,7 +80,7 @@ erf.terrain_smoothing = 2
 # PROBLEM PARAMETERS
 prob.custom_terrain_type = "Spline" # triangular ridge: z = s_x*(a - |x|) for |x| < a
 prob.a                   = 1000.0   # half width of the ridge base [m]
-prob.s_x                 = 0.5      # slope dz/dx of the ridge flanks -> peak height s_x*a = 1200 m
+prob.s_x                 = 0.5      # slope dz/dx of the ridge flanks -> peak height s_x*a = 500 m
 prob.T_0                 = 280.0    # uniform background theta [K] (matches sounding surface value)
 prob.p_inf               = 1.0e5    # uniform background pressure [Pa] -> rho_0 = p_inf/(R_d T_0) = 1.244
 

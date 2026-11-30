@@ -45,7 +45,8 @@ from pathlib import Path
 
 import numpy as np
 
-from find_beta_s_min import PLOT_STYLE, first_energy, last_energy, stop_time_from_inputs
+from find_beta_s_min import (PLOT_STYLE, check_exe, default_exe, first_energy, last_energy,
+                             stop_time_from_inputs)
 from fit_acoustic_energy import fit_log_energy, read_log
 
 HERE = Path(__file__).resolve().parent
@@ -58,7 +59,7 @@ def parse_args():
     parser.add_argument("--sx", type=float, nargs="+",
                         default=[round(0.1 * i, 1) for i in range(1, 9)],
                         help="terrain slopes to test (default: 0.1 ... 0.8)")
-    parser.add_argument("--exe", default=str(HERE / "ERF3d.gnu.TEST.MPI.NC.ex"))
+    parser.add_argument("--exe", default=default_exe(), help="default: ERF/Exec/ERF3d.*.ex")
     parser.add_argument("--inputs", default=str(HERE / "inputs_spline"))
     parser.add_argument("--rundir", default=str(HERE / "runs_dt"))
     parser.add_argument("--np", type=int, default=1, help="MPI ranks per run")
@@ -279,7 +280,7 @@ def main():
         make_plot(read_csv(args.csv), args.plot, args.show, args.c0, args.dx, dz)
         return
 
-    args.exe = str(Path(args.exe).resolve())
+    args.exe = check_exe(args.exe)
     args.inputs = str(Path(args.inputs).resolve())
     stop_time = args.stop_time or stop_time_from_inputs(args.inputs)
     print(f"initial_dz = {dz:g} m, stop_time = {stop_time:g} s, s_x = {args.sx}, "

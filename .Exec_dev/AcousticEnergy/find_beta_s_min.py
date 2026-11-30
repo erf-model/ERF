@@ -50,6 +50,18 @@ from fit_acoustic_energy import fit_log_energy, read_log
 HERE = Path(__file__).resolve().parent
 LOGNAME = "acoustic_energy.log"
 
+
+def default_exe():
+    """The ERF executable built in ERF/Exec (any build flavor), if there is one"""
+    exes = sorted((HERE.parents[1] / "Exec").glob("ERF3d.*.ex"))
+    return str(exes[0]) if exes else None
+
+
+def check_exe(exe):
+    if exe is None or not Path(exe).is_file():
+        raise SystemExit(f"ERF executable not found ({exe}); build it in ERF/Exec or pass --exe")
+    return str(Path(exe).resolve())
+
 # erf.initial_dz used for each regime
 INITIAL_DZ = {"meso": 1.0, "les": 10.0}
 
@@ -88,7 +100,7 @@ def parse_args():
     parser.add_argument("--sx", type=float, nargs="+",
                         default=[round(0.1 * i, 1) for i in range(1, 9)],
                         help="terrain slopes to test (default: 0.1 ... 0.8)")
-    parser.add_argument("--exe", default=str(HERE / "ERF3d.gnu.TEST.MPI.NC.ex"))
+    parser.add_argument("--exe", default=default_exe(), help="default: ERF/Exec/ERF3d.*.ex")
     parser.add_argument("--inputs", default=str(HERE / "inputs_spline"))
     parser.add_argument("--rundir", default=None, help="default: runs_<regime>")
     parser.add_argument("--initial-dz", type=float, default=None,
@@ -344,7 +356,7 @@ def main():
         make_plot(read_csv(args.csv), args.plot, args.show, args.regime, args.initial_dz)
         return
 
-    args.exe = str(Path(args.exe).resolve())
+    args.exe = check_exe(args.exe)
     args.inputs = str(Path(args.inputs).resolve())
     stop_time = args.stop_time or stop_time_from_inputs(args.inputs)
     print(f"regime = {args.regime}, initial_dz = {args.initial_dz:g} m, "
