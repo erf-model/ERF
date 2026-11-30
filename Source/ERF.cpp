@@ -647,20 +647,9 @@ ERF::check_seb_surface_layer ()
               "land-surface, urban or surface model: it owns the surface, and the two-stream "
               "balance does not advance its soil water then");
     }
-    // The sweep takes the albedo and the emissivity of a surface model before the
-    // two-stream model's own fields, so the file's maps would not be used. A land-surface
-    // or urban model is refused in init_seb_surface_maps, which runs before the surface
-    // model is built.
-    if (rc.seb_albedo_from_file && m_SurfaceModel) {
-        Abort("erf.radiation.seb_albedo_from_file = true cannot be used with a land-surface, "
-              "urban or surface model: it supplies the albedo of the surface, and the file's "
-              "map would not be used");
-    }
-    if (rc.seb_emissivity_from_file && m_SurfaceModel) {
-        Abort("erf.radiation.seb_emissivity_from_file = true cannot be used with a "
-              "land-surface, urban or surface model: it supplies the emissivity of the "
-              "surface, and the file's map would not be used");
-    }
+    // erf.radiation.seb_albedo_from_file and seb_emissivity_from_file with a land-surface
+    // or urban model are refused in init_seb_surface_maps, which runs before this check.
+    // The surface model exists only with one of those two, so there is no stop here.
     SurfaceLayer* surface_layer = m_SurfaceLayer[Orientation::zlo()].get();
 
     // The balance takes H and LE from the surface layer wherever it has a flux field,
@@ -1006,8 +995,8 @@ ERF::init_seb_surface_maps (int lev)
     const RadChoice& rc = solverChoice.radChoice;
     // With a land-surface or urban model the reader hands the file's fields to that model
     // and wrf_surface_fields holds none, so seb_surface_maps would blame the file. Checked
-    // here, once at the start, and not at every call of the model. A surface model is
-    // built later and is refused in check_seb_surface_layer.
+    // here, once at the start, and not at every call of the model. The surface model is
+    // built only with one of those two, so this stop covers it.
     if (solverChoice.rad_type == RadiationType::TwoStream &&
         (rc.seb_albedo_from_file || rc.seb_emissivity_from_file) &&
         (solverChoice.lsm_type != LandSurfaceType::None ||

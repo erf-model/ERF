@@ -234,9 +234,9 @@ TEST(SEBSurfaceMaps, ApplyRefusesAMapOnOtherGrids)
     wide.setVal(Real(0.5));
     EXPECT_THROW(seb_apply_surface_map(field, wide, "albedo"), amrex::RuntimeError);
 
-    MultiFab two(L.ba2d, L.dm, 2, 0);
-    two.setVal(Real(0.5));
-    EXPECT_THROW(seb_apply_surface_map(field, two, "albedo"), amrex::RuntimeError);
+    MultiFab two_comp(L.ba2d, L.dm, 2, 0);
+    two_comp.setVal(Real(0.5));
+    EXPECT_THROW(seb_apply_surface_map(field, two_comp, "albedo"), amrex::RuntimeError);
     // Nothing was copied.
     EXPECT_EQ(field.min(0), Real(0.3));
     EXPECT_EQ(field.max(0), Real(0.3));

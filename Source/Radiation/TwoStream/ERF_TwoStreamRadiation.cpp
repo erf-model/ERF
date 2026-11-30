@@ -1168,9 +1168,10 @@ TwoStreamRadiation::advance (int lev,
 
         if (seb_active) {
             fill_or_copy_seb_field(m_alb_sw[lev].get(), lsm, lev, lsm_broadband_albedo_name, rad_choice.surface_albedo_sw);
-            // With erf.radiation.seb_albedo_from_file the file's snow-free albedo of each
-            // column replaces the one domain value just written; the snow below blends
-            // onto it. ERF refuses the input with a land-surface model.
+            // With erf.radiation.seb_albedo_from_file the file's albedo of each column
+            // replaces the one domain value just written. With the snow layer it is the
+            // snow-free ALBBCK (ERF requires it then), and the snow below blends onto it;
+            // without, it can be ALBEDO. ERF refuses the input with a land-surface model.
             if (surface_maps.albedo) {
                 seb_apply_surface_map(*m_alb_sw[lev], *surface_maps.albedo, "albedo");
             }

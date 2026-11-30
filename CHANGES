@@ -96,7 +96,7 @@
        file has it and writes it to the checkpoint (WRFSfc_EMISS), also with both inputs
        off. An executable built before this change does not know that entry: reading such a
        checkpoint, it prints a warning and drops the surface fields of that checkpoint.
-       Checkpoints written before this change are read as before
+       Checkpoints written before this change are read as before.
 
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)
