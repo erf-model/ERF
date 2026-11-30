@@ -72,7 +72,8 @@ and registers itself under the name the deck gives in ``erf.flood.engine``:
 what it must do, and compiles as an engine that does nothing. The required
 methods are :cpp:`name`, :cpp:`verify_prerequisites`, :cpp:`initialize` and
 :cpp:`advance`. The others have defaults: :cpp:`start_run`,
-:cpp:`wants_surface_precip` (true), :cpp:`write_checkpoint` (nothing is
+:cpp:`wants_surface_precip` (true), :cpp:`wants_surface_pressure` (false),
+:cpp:`write_checkpoint` (nothing is
 saved), :cpp:`read_checkpoint` (a restart from a checkpoint with flood state
 stops, naming the engine), :cpp:`write_plotfile` (no plotfile),
 :cpp:`plot_var_names` and :cpp:`plot_var` (no fields in the ERF plotfile).
@@ -106,7 +107,8 @@ input to change:
   under MultiBlock; the default is -1), since the flood grid is built once.
 
 A refinement level over part of the flood grid is allowed: the flood then
-reads the precipitation and wind of its own level, and a note is printed.
+reads the precipitation, wind and surface pressure of its own level, and a
+note is printed.
 
 What the engine is handed
 -------------------------
@@ -131,6 +133,10 @@ Each step of the flood grid's level, after the dycore and the microphysics,
        on the :math:`k = 0` slab of each box: component 0 liquid, component 1
        frozen (see below for what each scheme counts as frozen). ``nullptr``
        when :cpp:`wants_surface_precip` returns false.
+   * - ``surface_pressure_k0``
+     - The pressure at the ground after the step [Pa] on the :math:`k = 0`
+       slab of each box (see below). ``nullptr`` unless
+       :cpp:`wants_surface_pressure` returns true.
 
 The precipitation is the change of the microphysics surface accumulators over
 the step,
@@ -176,6 +182,50 @@ counted as liquid.
 An engine that reads the precipitation needs a moisture model that accumulates
 it (Kessler, SAM, Morrison, WSM6, WDM6 with precipitation); with any other the
 run stops at start-up.
+
+Surface pressure
+~~~~~~~~~~~~~~~~
+
+An engine driven by the air pressure, such as a storm surge, returns true from
+:cpp:`wants_surface_pressure`. Each step the coupling then computes, from the
+state after the dycore and the microphysics,
+
+.. math::
+
+   p_s = p(\rho\theta, q_v)\big|_{k=0} + \rho\, g\, z_{\mathrm{agl}} ,
+
+with :math:`p(\rho\theta, q_v)` the pressure of the lowest cell from ERF's
+equation of state, :math:`\rho` its dry density, :math:`g` the gravity and
+:math:`z_{\mathrm{agl}}` the height of its center above the ground (half the
+cell size on a flat mesh). This is WRF's PSFC and the same function
+(``fill_surface_pressure``, ``Source/Utils/ERF_SurfacePressure.H``) that fills
+the 2D plotfile field ``surf_pres``, so the two are the same numbers at the
+same state. With the dry density the extrapolation is about 4 Pa (0.4 mm of
+inverse-barometer level) below one with the moist density at
+:math:`q_v = 0.0125` and :math:`z_{\mathrm{agl}} = 25` m.
+
+:math:`p_s` is the flood level's state at the end of its own step. With
+``erf.coupling_type = TwoWay``:
+
+* With the flood on the finest level, the average-down at the end of the step
+  moves the state by round-off after the engine was handed :math:`p_s`, so
+  ``surf_pres`` written then may differ in the last digits.
+* With the flood on a level under a finer one (``erf.flood.anchor_level``),
+  the engine is handed that level's own prediction, before the finer level
+  averages down onto it. Unlike the precipitation, nothing carries the
+  difference to the next step. In the example engine over a 60 m hill it is up
+  to 18.6 Pa under the finer level after 20 steps.
+
+With ``MovingFittedMesh`` the height :math:`z_{\mathrm{agl}}` comes from the
+mesh at the start of the step, as for ``z_phys_cc``.
+
+**Why at the ground.** It is the one pressure every engine can use, without a
+choice of datum. Over ground of varying height it also carries the change of
+the hydrostatic pressure with that height, about 12 Pa per m. An engine that
+needs the horizontal gradient of the pressure on one level (a surge model)
+reduces :math:`p_s` to that level itself, from the ground height it is given at
+:cpp:`initialize`. Engines that return false cost nothing: no pressure is
+computed.
 
 Checkpoints and restarts
 ------------------------

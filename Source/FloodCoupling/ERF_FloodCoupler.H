@@ -15,6 +15,21 @@
 class ERF;
 
 /**
+ * @brief Where the coupler finds the surface pressure of a step
+ *        (FloodForcing::surface_pressure_k0), on the flood grid's level
+ *
+ * Read only when the engine asks for the pressure
+ * (FloodEngine::wants_surface_pressure); cons is then required.
+ */
+struct FloodSurfacePressureSources
+{
+    const amrex::MultiFab* cons     = nullptr;  ///< Conserved state after the dycore and microphysics
+    const amrex::MultiFab* z_nd     = nullptr;  ///< Nodal height of the mesh [m], or nullptr for a flat mesh
+    const amrex::MultiFab* z_sfc_nd = nullptr;  ///< Nodal height of the ground [m]; required with z_nd
+    bool                   moist    = false;    ///< The state carries water vapor in RhoQ1_comp
+};
+
+/**
  * @file ERF_FloodCoupler.H
  * @brief The atmosphere side of the flood coupling, shared by every flood engine
  *
@@ -24,7 +39,8 @@ class ERF;
  *   the level it refines (erf.flood.anchor_level);
  * - keeps the microphysics surface precipitation accumulation it saw last, and
  *   each step of that level hands the engine the change since then (liquid and
- *   frozen), with the wind after the dycore (FloodForcing);
+ *   frozen), with the wind after the dycore and, when the engine asks for
+ *   it, the surface pressure (FloodForcing);
  * - writes the engine's fields into the ERF plotfile on request;
  * - records the flood grid in the checkpoint and refuses a restart onto
  *   another one.
@@ -100,11 +116,14 @@ public:
      * @param[in] xvel, yvel      Face velocities after the dycore [m/s]
      * @param[in] z_phys_cc       Cell-center height of the level [m]
      * @param[in] precip_sources  The microphysics surface precipitation accumulators of the level
+     * @param[in] pres_sources    The state and heights the surface pressure is computed from
+     *                            (read only when the engine asks for the pressure)
      */
     void advance (double time, double dt,
                   const amrex::MultiFab& xvel, const amrex::MultiFab& yvel,
                   const amrex::MultiFab& z_phys_cc,
-                  const SurfacePrecipAccumulationSources& precip_sources);
+                  const SurfacePrecipAccumulationSources& precip_sources,
+                  const FloodSurfacePressureSources& pres_sources = {});
 
     /**
      * @brief Write the flood to a checkpoint: the engine's state

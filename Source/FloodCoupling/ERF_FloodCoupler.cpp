@@ -3,6 +3,7 @@
 #include <ERF_FloodEngineTemplate.H>
 #include <ERF_FloodPrerequisites.H>
 #include <ERF.H>
+#include <ERF_SurfacePressure.H>
 #include <AMReX_ParallelDescriptor.H>
 #include <AMReX_Print.H>
 #include <AMReX_Utility.H>
@@ -25,7 +26,7 @@ namespace {
 
 // Where the flood grid sits, printed once at start-up, and the note when a
 // finer level covers part of it: the flood then reads that level's coarser
-// precipitation and wind.
+// precipitation, wind and surface pressure.
 void report_flood_region (const ERF& erf, int lev, const FloodGrid& fg)
 {
     const Geometry& g = fg.geom;
@@ -37,7 +38,7 @@ void report_flood_region (const ERF& erf, int lev, const FloodGrid& fg)
     if (lev < erf.finestLevel()) {
         amrex::Print() << "[FLOOD] NOTE: the flood grid is on level " << lev << " but the finest level is "
                        << erf.finestLevel() << " (erf.flood.anchor_level = " << lev << "); the flood reads the "
-                       << "precipitation and wind of level " << lev << ". Leave erf.flood.anchor_level unset "
+                       << "precipitation, wind and surface pressure of level " << lev << ". Leave erf.flood.anchor_level unset "
                        << "to put the flood grid on the finest level.\n";
     }
 }
@@ -119,7 +120,8 @@ void
 FloodCoupler::advance (double time_d, double dt_d,
                        const MultiFab& xvel, const MultiFab& yvel,
                        const MultiFab& z_phys_cc,
-                       const SurfacePrecipAccumulationSources& precip_sources)
+                       const SurfacePrecipAccumulationSources& precip_sources,
+                       const FloodSurfacePressureSources& pres_sources)
 {
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_grid_set, "[FLOOD] FloodCoupler: set_flood_grid() before advance()");
     // ERF keeps its time and step in double; the engine takes the time in
@@ -147,7 +149,17 @@ FloodCoupler::advance (double time_d, double dt_d,
         }
     }
 
-    const FloodForcing forcing{time, dt, xvel, yvel, z_phys_cc, precip.get()};
+    // The pressure at the ground after this step, as ERF's surf_pres
+    std::unique_ptr<MultiFab> pres;
+    if (m_engine->wants_surface_pressure()) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(pres_sources.cons,
+            "[FLOOD] FloodCoupler: the engine reads the surface pressure but advance() was given no state");
+        pres = std::make_unique<MultiFab>(m_ba_cols, m_dm_cols, 1, 0);
+        fill_surface_pressure(*pres, 0, *pres_sources.cons, pres_sources.z_nd, pres_sources.z_sfc_nd,
+                              pres_sources.moist, m_geom_atm.CellSize(2), m_geom_atm.Domain().smallEnd(2));
+    }
+
+    const FloodForcing forcing{time, dt, xvel, yvel, z_phys_cc, precip.get(), pres.get()};
     m_engine->advance(forcing);
     // time + dt[lev] in double, as ERF::timeStep sets t_new[lev]
     m_fields_time = time_d + dt_d;

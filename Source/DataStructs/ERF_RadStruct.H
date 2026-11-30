@@ -511,6 +511,32 @@ public:
   bool seb_init_soil_moisture_from_file = false;
 
   /**
+   * @brief The shortwave albedo of the ground is, column by column, the background
+   * (snow-free) albedo of the wrfinput file (ALBBCK; ALBEDO when the file holds no usable
+   * ALBBCK) in place of the one value surface_albedo_sw. Land and water columns alike: the
+   * file holds a value for both. The sweep and the balance read it every step; with
+   * seb_snow_enable the snow albedo is blended onto it as onto surface_albedo_sw, which
+   * needs ALBBCK (ALBEDO already holds the snow of the file's time). A level without a file
+   * of its own takes the columns of the level below it, and a restart takes the field from
+   * the checkpoint. Requires seb_prognostic_enable (the wrfinput reader keeps the field only
+   * then), no land-surface, urban or surface model, and a file whose field is finite and in
+   * [0, 1] on every column; a level without the field stops the run. With
+   * seb_use_radiation_fluxes = false the balance takes its net fluxes from the
+   * seb_*_flux_default inputs, and the field then acts on the sweep only. Default false:
+   * the albedo is surface_albedo_sw in every column.
+   */
+  bool seb_albedo_from_file = false;
+
+  /**
+   * @brief The longwave emissivity of the ground is, column by column, the EMISS of the
+   * wrfinput file in place of the one value surface_emissivity_lw. A wrfinput file written
+   * by real.exe holds no EMISS; a wrfout file does. The rules are those of
+   * seb_albedo_from_file. Default false: the emissivity is surface_emissivity_lw in every
+   * column.
+   */
+  bool seb_emissivity_from_file = false;
+
+  /**
    * @brief Two-way coupling of moisture as well: the surface layer takes its land surface
    * mixing ratio from the balance's surface water, so its moisture flux follows the soil
    * and dries as the balance's q_s does. Without seb_soil_type it is
@@ -989,6 +1015,8 @@ public:
    * - erf.radiation.seb_init_skin_from_file (bool, optional, default false)
    * - erf.radiation.seb_init_t_deep_from_file (bool, optional, default false)
    * - erf.radiation.seb_init_soil_moisture_from_file (bool, optional, default false)
+   * - erf.radiation.seb_albedo_from_file (bool, optional, default false)
+   * - erf.radiation.seb_emissivity_from_file (bool, optional, default false)
    * - erf.radiation.seb_surface_layer_uses_moisture (bool, optional, default false)
    * - erf.radiation.seb_soil_moisture_wilt (real, optional, default 0.066, 0 <= wilt < fc)
    * - erf.radiation.seb_soil_moisture_fc (real, optional, default 0.329, wilt < fc <= 1)
@@ -1368,6 +1396,8 @@ public:
       pp.query("radiation.seb_init_skin_from_file", seb_init_skin_from_file);
       pp.query("radiation.seb_init_t_deep_from_file", seb_init_t_deep_from_file);
       pp.query("radiation.seb_init_soil_moisture_from_file", seb_init_soil_moisture_from_file);
+      pp.query("radiation.seb_albedo_from_file", seb_albedo_from_file);
+      pp.query("radiation.seb_emissivity_from_file", seb_emissivity_from_file);
       pp.query("radiation.seb_surface_layer_uses_moisture", seb_surface_layer_uses_moisture);
       pp.query("radiation.seb_soil_moisture_wilt", seb_soil_moisture_wilt);
       pp.query("radiation.seb_soil_moisture_fc", seb_soil_moisture_fc);
@@ -1557,6 +1587,26 @@ public:
           amrex::Abort("erf.radiation.seb_init_soil_moisture_from_file = true needs "
                        "erf.radiation.seb_prognostic_enable = true: without it the soil "
                        "water is erf.radiation.seb_q_sfc_default at every radiation step");
+      }
+
+      // The wrfinput reader keeps the file's land fields (ALBBCK, ALBEDO, EMISS) only for
+      // the prognostic balance without a land model; without it there is no map to take.
+      if (seb_albedo_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_albedo_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: the wrfinput reader "
+                       "keeps the file's albedo only for the prognostic balance");
+      }
+      if (seb_emissivity_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_emissivity_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: the wrfinput reader "
+                       "keeps the file's emissivity only for the prognostic balance");
+      }
+      // The file holds one broadband albedo. A given diffuse albedo would stay one value
+      // over the domain while the direct one follows the file.
+      if (seb_albedo_from_file && surface_albedo_sw_diffuse >= 0.0) {
+          amrex::Abort("erf.radiation.surface_albedo_sw_diffuse cannot be given with "
+                       "erf.radiation.seb_albedo_from_file = true: the file holds one "
+                       "broadband albedo for the direct and the diffuse beam");
       }
 
       // Moisture coupling: the surface mixing ratio is q_sat at the skin temperature, so

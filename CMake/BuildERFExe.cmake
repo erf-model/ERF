@@ -644,6 +644,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Radiation/TwoStream/ERF_SEBTurbulentFlux.cpp
        ${SRC_DIR}/Radiation/TwoStream/ERF_SEBSkinInit.cpp
        ${SRC_DIR}/Radiation/TwoStream/ERF_SEBSoilInit.cpp
+       ${SRC_DIR}/Radiation/TwoStream/ERF_SEBSurfaceMaps.cpp
        ${SRC_DIR}/Radiation/TwoStream/ERF_ForceRestoreHydrologyState.cpp
        ${SRC_DIR}/Radiation/TwoStream/ERF_ForceRestorePrecipRate.cpp
        ${SRC_DIR}/Radiation/TwoStream/ERF_ForceRestoreSnowState.cpp
@@ -688,6 +689,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Utils/ERF_ChopGrids.cpp
        ${SRC_DIR}/Utils/ERF_ColumnBands.cpp
        ${SRC_DIR}/Utils/ERF_LatLonMap.cpp
+       ${SRC_DIR}/Utils/ERF_SurfacePressure.cpp
        ${SRC_DIR}/Utils/ERF_TerrainSurfaceSlab.cpp
        ${SRC_DIR}/Utils/ERF_TerrainFileChecks.cpp
        ${SRC_DIR}/Utils/ERF_ConvertForProjection.cpp

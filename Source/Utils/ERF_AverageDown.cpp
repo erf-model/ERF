@@ -384,9 +384,14 @@ ERF::AverageDownTo (int crse_lev, int scomp, int ncomp, bool do_full_state_and_m
     // averaged-down rho, but satisfies div(beta rho u) = S on the coarse level only to within
     // the variation of beta along a coarse face, since the coarse beta is not the fine one
     if (SolverChoice::terrain_type != TerrainType::EB) {
-        // Anelastic or pseudo-incompressible over terrain, or on a flat mesh with map factors other
-        // than one: the momenta as mass fluxes (see average_down_mass_flux)
-        if (solverChoice.compressibility_type[crse_lev] != CompressibilityType::FullyCompressible && cf_interp_mass_flux(crse_lev+1)) {
+        // Over terrain, whatever the equation set, and anelastic or pseudo-incompressible on a flat
+        // mesh with map factors other than one: the momenta as mass fluxes (see
+        // average_down_mass_flux).  Over terrain the plain average of (rho w) does not fit the
+        // coarse (rho u), (rho v) and metric terms, so the covered coarse cells would start each
+        // step with a vertical flux Omega that is not the mean of the fine fluxes; on a compressible
+        // level the divergence this leaves next to a coarse/fine face on sloping ground drives the
+        // flow there
+        if (SolverChoice::mesh_type == MeshType::VariableDz || cf_interp_mass_flux(crse_lev+1)) {
             average_down_mass_flux(crse_lev);
         } else if (has_nonunit_mapfac(crse_lev+1)) {
             // The momenta as mass fluxes: weighted by the face area over the map factor of the

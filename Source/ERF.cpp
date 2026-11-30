@@ -28,6 +28,7 @@
 #include "ERF_SEBLandFill.H"
 #include "ERF_SEBSkinInit.H"
 #include "ERF_SEBSoilInit.H"
+#include "ERF_SEBSurfaceMaps.H"
 #include "ERF_TerrainMetrics.H"
 #include "ERF_TerrainFileChecks.H"
 #include "ERF_SrcHeaders.H"
@@ -605,6 +606,18 @@ ERF::check_seb_surface_layer ()
                   "erf.radiation_model = TwoStream: the soil water it sets belongs to the "
                   "two-stream balance");
         }
+        bool albedo_from_file = false;
+        pp.query("radiation.seb_albedo_from_file", albedo_from_file);
+        if (albedo_from_file) {
+            Abort("erf.radiation.seb_albedo_from_file = true needs erf.radiation_model = "
+                  "TwoStream: the albedo it sets is the two-stream model's");
+        }
+        bool emissivity_from_file = false;
+        pp.query("radiation.seb_emissivity_from_file", emissivity_from_file);
+        if (emissivity_from_file) {
+            Abort("erf.radiation.seb_emissivity_from_file = true needs erf.radiation_model = "
+                  "TwoStream: the emissivity it sets is the two-stream model's");
+        }
     }
     if (solverChoice.rad_type != RadiationType::TwoStream || !rc.seb_enable) { return; }
     // Checked here and not in init_seb_skin_from_file, so that a restart is checked too, and
@@ -635,6 +648,9 @@ ERF::check_seb_surface_layer ()
               "land-surface, urban or surface model: it owns the surface, and the two-stream "
               "balance does not advance its soil water then");
     }
+    // erf.radiation.seb_albedo_from_file and seb_emissivity_from_file with a land-surface
+    // or urban model are refused in init_seb_surface_maps, which runs before this check.
+    // The surface model exists only with one of those two, so there is no stop here.
     SurfaceLayer* surface_layer = m_SurfaceLayer[Orientation::zlo()].get();
 
     // The balance takes H and LE from the surface layer wherever it has a flux field,
@@ -892,6 +908,162 @@ ERF::init_seb_skin_from_file (int lev)
         Print() << ", up to " << far << " K from the values set";
     }
     Print() << "; the skin relaxes toward it.\n";
+}
+
+// The ground's albedo and emissivity of the two-stream model, column by column from the
+// initial file, with erf.radiation.seb_albedo_from_file and
+// erf.radiation.seb_emissivity_from_file (ERF_SEBSurfaceMaps.H).
+//
+// The fields are those wrf_surface_fields holds as the wrfinput file gave them
+// (erf.init_type = WRFInput): ALBBCK, the background (snow-free) albedo, or ALBEDO when the
+// level holds no ALBBCK, and EMISS. They are not copied into state of the balance: the
+// holder carries them through a regrid (piecewise constant from the level below onto
+// columns a level did not hold), gives a level without a file those of the level below, and
+// writes them to the checkpoint. So this is asked for at every call of the two-stream
+// model, on a fresh start and a restart alike, and returns what the holder has then.
+//
+// Null pointers without the inputs, and for another radiation model.
+SEBSurfaceMaps
+ERF::seb_surface_maps (int lev) const
+{
+    SEBSurfaceMaps maps;
+    const RadChoice& rc = solverChoice.radChoice;
+    if (solverChoice.rad_type != RadiationType::TwoStream) { return maps; }
+    if (!rc.seb_albedo_from_file && !rc.seb_emissivity_from_file) { return maps; }
+
+    // The text of a stop; built only then, since this runs at every call of the model.
+    const auto stop = [&] (const std::string& input, const std::string& missing)
+    {
+        Abort(input + ": " + ((restart_chkfile.empty())
+                  ? "the initial file gave level " + std::to_string(lev)
+                  : "the checkpoint holds for level " + std::to_string(lev)) +
+              " no usable " + missing + ". It needs erf.init_type = WRFInput with the field "
+              "in the wrfinput file of level 0 and of every finer level that has a file of "
+              "its own, on every column and inside [0, 1] (see the reader's report), and on "
+              "a restart a checkpoint of a run that read it");
+    };
+    if (rc.seb_albedo_from_file) {
+        maps.albedo = wrf_surface_fields.get(lev, WRFSurfaceFields::Field::ALBBCK);
+        if (!maps.albedo) {
+            // ALBEDO is the albedo of the file's time, snow included: the snow layer of
+            // the balance would count the snow a second time.
+            if (rc.seb_snow_enable) {
+                stop("erf.radiation.seb_albedo_from_file = true with "
+                     "erf.radiation.seb_snow_enable = true",
+                     "ALBBCK, the snow-free albedo the snow albedo is blended onto");
+            }
+            maps.albedo = wrf_surface_fields.get(lev, WRFSurfaceFields::Field::ALBEDO);
+        }
+        if (!maps.albedo) {
+            stop("erf.radiation.seb_albedo_from_file = true", "ALBBCK or ALBEDO");
+        }
+    }
+    if (rc.seb_emissivity_from_file) {
+        maps.emissivity = wrf_surface_fields.get(lev, WRFSurfaceFields::Field::EMISS);
+        if (!maps.emissivity) {
+            stop("erf.radiation.seb_emissivity_from_file = true",
+                 "EMISS (a wrfinput file written by real.exe holds none; a wrfout file does)");
+        }
+    }
+    return maps;
+}
+
+// Give the maps of seb_surface_maps to the two-stream model outside its advance: its
+// albedo and emissivity then hold them wherever define_level has just written the one
+// domain value. That is at the start, before the first sweep (the output of step 0), and
+// after a regrid made or moved the level (MakeNewLevelFromCoarse, RemakeLevel), before the
+// surface layer and the output read the fields and before the next sweep. A level that
+// takes its radiation from its parent (rad_level_needs_interpolation) never sweeps, and
+// this is then the only place its two output fields are set.
+//
+// Nothing runs without the inputs. A level without the field stops the run here.
+void
+ERF::apply_seb_surface_maps (int lev)
+{
+    const SEBSurfaceMaps maps = seb_surface_maps(lev);
+    if (!maps.albedo && !maps.emissivity) { return; }
+    two_stream_rad.apply_surface_maps(lev, maps);
+}
+
+// apply_seb_surface_maps when the run starts, with a report of the range of each field.
+// Called from InitData_post for every level, after the levels without a file have taken
+// the fields of the level below; on a restart too, after the checkpoint's fields are read.
+//
+// Nothing runs without the inputs.
+void
+ERF::init_seb_surface_maps (int lev)
+{
+    const RadChoice& rc = solverChoice.radChoice;
+    // With a land-surface or urban model the reader hands the file's fields to that model
+    // and wrf_surface_fields holds none, so seb_surface_maps would blame the file. Checked
+    // here, once at the start, and not at every call of the model. The surface model is
+    // built only with one of those two, so this stop covers it.
+    if (solverChoice.rad_type == RadiationType::TwoStream &&
+        (rc.seb_albedo_from_file || rc.seb_emissivity_from_file) &&
+        (solverChoice.lsm_type != LandSurfaceType::None ||
+         solverChoice.urban_type != UrbanType::None)) {
+        Abort(std::string("erf.radiation.seb_") +
+              (rc.seb_albedo_from_file ? "albedo" : "emissivity") + "_from_file = true cannot "
+              "be used with a land-surface, urban or surface model: it supplies the albedo and "
+              "the emissivity of the surface, and the file's map would not be used");
+    }
+    const SEBSurfaceMaps maps = seb_surface_maps(lev);
+    if (!maps.albedo && !maps.emissivity) { return; }
+    apply_seb_surface_maps(lev);
+
+    const bool own = (lev == 0) || has_own_init_file(lev);
+    const auto report = [&] (const MultiFab& map, const char* input, const std::string& field,
+                             const char* scalar, Real scalar_value)
+    {
+        SEBSurfaceMapRange r = seb_surface_map_range(map);
+        // Three collectives per map, only with the input and once per level at the start.
+        ParallelDescriptor::ReduceLongSum(r.n_columns);
+        ParallelDescriptor::ReduceRealMin(r.v_min);
+        ParallelDescriptor::ReduceRealMax(r.v_max);
+        Print() << "ERF::init_seb_surface_maps: level " << lev << ": " << input
+                << " = true: the ground of " << r.n_columns << " column(s), land and water, "
+                << "takes the " << field << " of "
+                << (!restart_chkfile.empty() ? "the checkpoint"
+                    : (own ? "the initial file" : "the level below"))
+                << " (" << r.v_min << " to " << r.v_max << ") in place of " << scalar << " = "
+                << scalar_value << ".\n";
+    };
+    if (maps.albedo) {
+        const bool bck = maps.albedo == wrf_surface_fields.get(lev, WRFSurfaceFields::Field::ALBBCK);
+        report(*maps.albedo, "erf.radiation.seb_albedo_from_file", bck ? "ALBBCK" : "ALBEDO",
+               "erf.radiation.surface_albedo_sw", rc.surface_albedo_sw);
+        // ALBBCK is snow-free and ALBEDO includes the snow of the file's time: say so
+        // when this level and the one below hold different kinds. The level below has
+        // passed seb_surface_maps, so it holds one of the two.
+        if (lev > 0) {
+            const bool bck_below =
+                wrf_surface_fields.get(lev-1, WRFSurfaceFields::Field::ALBBCK) != nullptr;
+            if (bck != bck_below) {
+                Print() << "WARNING: erf.radiation.seb_albedo_from_file = true: level " << lev
+                        << " takes " << (bck ? "ALBBCK" : "ALBEDO") << " and level " << lev-1
+                        << " takes " << (bck_below ? "ALBBCK" : "ALBEDO") << ". ALBBCK is the "
+                        << "snow-free albedo and ALBEDO includes the snow on the ground at "
+                        << "the file's time, so the two levels can differ where there was "
+                        << "snow.\n";
+            }
+        }
+    }
+    if (maps.emissivity) {
+        report(*maps.emissivity, "erf.radiation.seb_emissivity_from_file", "EMISS",
+               "erf.radiation.surface_emissivity_lw", rc.surface_emissivity_lw);
+    }
+    if (rad_level_needs_interpolation(lev)) {
+        Print() << "NOTE: level " << lev << " takes its radiation from level " << lev-1
+                << " (its boxes do not span the column): the two fields are held for the "
+                << "output of the level, and its sweep and balance are those of level "
+                << lev-1 << ".\n";
+    }
+    if (lev == 0 && !rc.seb_use_radiation_fluxes) {
+        Print() << "NOTE: erf.radiation.seb_use_radiation_fluxes = false: the balance takes "
+                << "its net shortwave and longwave from erf.radiation.seb_sw_flux_default and "
+                << "seb_lw_flux_default, so the fields of the file act on the sweep (the "
+                << "heating rates and the upward fluxes) and not on the balance.\n";
+    }
 }
 
 // The first value of the two-stream force-restore balance's deep (restoring) temperature
@@ -2119,6 +2291,11 @@ ERF::InitData_post ()
         wrf_surface_fields.remake(lev, ba2d[lev], dmap[lev], geom[lev].periodicity(),
                                   refRatio(lev-1), !has_own_init_file(lev), verbose);
     } // lev
+
+    // With erf.radiation.seb_albedo_from_file or seb_emissivity_from_file: the two-stream
+    // model's albedo and emissivity take the wrfinput maps before the first sweep. Here,
+    // where every level holds its fields: from its file, the level below or the checkpoint.
+    for (int lev = 0; lev <= finest_level; ++lev) { init_seb_surface_maps(lev); }
 
 #ifdef ERF_USE_WW3_COUPLING
     // read_waves rewrites the land mask from the wave height every step. The average-down
