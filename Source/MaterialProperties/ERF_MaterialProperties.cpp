@@ -1,7 +1,8 @@
 #include "ERF_MaterialProperties.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_Constants.H"
+#include "ERF_DataStruct.H"
 
 using namespace amrex;
 
@@ -21,6 +22,7 @@ namespace saturation_funcs
                                             const MultiFab& a_mf_temperature)
     {
         const auto& gvec = a_mf_sat_pressure.nGrowVect();
+        const SatMethod sat_method = SolverChoice::saturation_method;
         for (MFIter mfi(a_mf_sat_pressure, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             Box bx = mfi.tilebox();
             bx.grow(gvec);
@@ -28,7 +30,7 @@ namespace saturation_funcs
             const Array4<Real const>& temperature_arr = a_mf_temperature.array(mfi);
 
             ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-                            { psat_arr(i,j,k,0) = erf_esatw(temperature_arr(i,j,k,0))*Real(100); } );
+                            { psat_arr(i,j,k,0) = erf_esatw(temperature_arr(i,j,k,0), sat_method)*Real(100); } );
                               // formula gives pressure in hPa; we will save it in Pa.
         }
     }
@@ -38,6 +40,7 @@ namespace saturation_funcs
                                             const MultiFab& a_mf_temperature)
     {
         const auto& gvec = a_mf_sat_pressure.nGrowVect();
+        const SatMethod sat_method = SolverChoice::saturation_method;
         for (MFIter mfi(a_mf_sat_pressure, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             Box bx = mfi.tilebox();
             bx.grow(gvec);
@@ -45,7 +48,7 @@ namespace saturation_funcs
             const Array4<Real const>& temperature_arr = a_mf_temperature.array(mfi);
 
             ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-                            { psat_arr(i,j,k,0) = erf_esati(temperature_arr(i,j,k,0))*Real(100); } );
+                            { psat_arr(i,j,k,0) = erf_esati(temperature_arr(i,j,k,0), sat_method)*Real(100); } );
                               // formula gives pressure in hPa; we will save it in Pa.
         }
     }
@@ -66,6 +69,7 @@ namespace saturation_funcs
                                           const MultiFab&    a_mf_pressure )
     {
         const auto& gvec = a_mf_sat_vapfrac.nGrowVect();
+        const SatMethod sat_method = SolverChoice::saturation_method;
         for (MFIter mfi(a_mf_sat_vapfrac, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             Box bx = mfi.tilebox();
             bx.grow(gvec);
@@ -78,7 +82,7 @@ namespace saturation_funcs
                                 // pressure is in Pa; formula takes pressure in hPa
                                 erf_qsatw(  temperature_arr(i,j,k,0),
                                             pressure_arr(i,j,k,0)/Real(100.0),
-                                            qsat_arr(i,j,k,0) );
+                                            qsat_arr(i,j,k,0), sat_method );
                             } );
         }
     }
@@ -89,6 +93,7 @@ namespace saturation_funcs
                                           const MultiFab&    a_mf_pressure )
     {
         const auto& gvec = a_mf_sat_vapfrac.nGrowVect();
+        const SatMethod sat_method = SolverChoice::saturation_method;
         for (MFIter mfi(a_mf_sat_vapfrac, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             Box bx = mfi.tilebox();
             bx.grow(gvec);
@@ -101,7 +106,7 @@ namespace saturation_funcs
                                 // pressure is in Pa; formula takes pressure in hPa
                                 erf_qsati(  temperature_arr(i,j,k,0),
                                             pressure_arr(i,j,k,0)/amrex::Real(100.0),
-                                            qsat_arr(i,j,k,0) );
+                                            qsat_arr(i,j,k,0), sat_method );
                             } );
         }
     }

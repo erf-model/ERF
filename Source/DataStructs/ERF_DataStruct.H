@@ -24,6 +24,7 @@
 #include "ERF_ShocTransportStruct.H"
 #include "ERF_CanopyTurbStruct.H"
 #include "ERF_MOSTUtils.H"
+#include "ERF_SaturationUtils.H"
 
 /**
  * Enum of possible plotfile types.
@@ -814,6 +815,12 @@ struct SolverChoice {
         }
 
         pp.query_enum_case_insensitive("moisture_model",moisture_type);
+
+        // Saturation vapor pressure correlation used throughout ERF. Morrison, WSM6
+        // and WDM6 keep their own correlations (and their Fortran agreement) unless
+        // override_native_saturation is set.
+        pp.query_enum_case_insensitive("saturation_method",saturation_method);
+        pp.queryAdd("override_native_saturation",override_native_saturation);
 
 #ifdef ERF_SBM_AMR_QUALIFICATION
         pp.queryAdd("sbm_amr_qualification_test", sbm_amr_qualification_test);
@@ -2819,6 +2826,11 @@ struct SolverChoice {
         } else {
             amrex::Print() << "Moisture Model: None" << std::endl;
         }
+        amrex::Print() << "Saturation Method: " << amrex::getEnumNameString(saturation_method);
+        if (override_native_saturation) {
+            amrex::Print() << " (overrides the Morrison/WSM6/WDM6 correlations)";
+        }
+        amrex::Print() << std::endl;
 
         if (terrain_type == TerrainType::StaticFittedMesh) {
             amrex::Print() << "Terrain Type: StaticFittedMesh" << std::endl;
@@ -3002,6 +3014,16 @@ struct SolverChoice {
 
     inline static
     MeshType mesh_type = MeshType::ConstantDz;
+
+    // Saturation vapor pressure correlation (erf.saturation_method). Static so
+    // that code without a SolverChoice in scope can read it on the host; copy it
+    // to a local before capturing it in a GPU kernel.
+    inline static
+    SatMethod saturation_method = SatMethod::Flatau;
+
+    // Let saturation_method replace the native Morrison/WSM6/WDM6 correlations
+    inline static
+    bool override_native_saturation = false;
 
     /**
      * @brief Override the globally selected mesh type.

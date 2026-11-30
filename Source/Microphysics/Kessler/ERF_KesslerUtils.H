@@ -11,6 +11,7 @@
 #include <ERF_NumericalConstants.H>
 #include <ERF_MicrophysicsConstants.H>
 #include <ERF_MicrophysicsUtils.H>
+#include <ERF_SaturationUtils.H>
 
 struct KesslerSourceTerms {
     amrex::Real dq_vapor_to_cloud;

@@ -5,6 +5,8 @@
 #include <AMReX_GpuQualifiers.H>
 #include <AMReX_REAL.H>
 
+#include "ERF_SaturationUtils.H"
+
 #include <type_traits>
 
 namespace erf_wall_thermodynamics {
@@ -87,6 +89,7 @@ struct FaceWall {
     ThermalBoundary thermal;
     MoistureMode moisture = MoistureMode::LegacyNumerical;
     amrex::Real wetness = amrex::Real(1.0); // Prescribed RH over liquid on wet walls.
+    SatMethod sat_method = SatMethod::Flatau; // Saturation correlation on wet walls.
     MomentumTransfer momentum;
     ScalarTransfer heat;
     ScalarTransfer vapor;

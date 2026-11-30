@@ -10,7 +10,7 @@
 #include <AMReX_Math.H>
 
 #include "ERF_Constants.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_MaterialProperties.H"
 #include "ERF_SuperDropletPCMassChange.H"
 

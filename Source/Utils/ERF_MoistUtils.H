@@ -2,7 +2,7 @@
 #define ERF_MOISTUTILS_H_
 
 #include "ERF_EOS.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_Constants.H"
 

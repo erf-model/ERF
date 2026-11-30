@@ -9,7 +9,8 @@
 #include <AMReX_MultiFab.H>
 #include <AMReX_Geometry.H>
 #include <AMReX_MFIter.H>
-#include <ERF_MicrophysicsUtils.H>
+#include <ERF_SaturationUtils.H>
+#include <ERF_DataStruct.H>
 #include <ERF_EOS.H>
 #include <ERF_IndexDefines.H>
 #include <ERF_Constants.H>
@@ -51,6 +52,7 @@ void compute_rh_from_conservative(amrex::MultiFab& RH_out,
         Array4<const Real> S_arr  = S_atm.const_array(mfi);
 
         // Kernel to compute RH at k=0
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(bx, [=] AMREX_GPU_DEVICE(const IntVect& iv) {
             int i = iv[0];
             int j = iv[1];
@@ -83,7 +85,7 @@ void compute_rh_from_conservative(amrex::MultiFab& RH_out,
             Real T_K = theta * exner;
 
             // Compute saturation vapor pressure [mbar]
-            Real e_sat = erf_esatw(T_K, false);  // Use Flatau polynomial
+            Real e_sat = erf_esatw(T_K, sat_method);
 
             // Compute saturation mixing ratio [kg/kg]
             Real q_sat = erf_qsat_from_esat(e_sat, p_mbar);

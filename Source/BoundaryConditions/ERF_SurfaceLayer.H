@@ -27,6 +27,7 @@
 #include "ERF_SurfaceModel.H"
 #include "ERF_SurfaceTemperature.H"
 #include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_EB.H"
 
 namespace erf_surface_layer {

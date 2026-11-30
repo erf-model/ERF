@@ -12,6 +12,7 @@
 #include "ERF_Constants.H"
 
 #include "ERF_EOS.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF.H"
 #include "AMReX_buildInfo.H"
 #include "AMReX_FileSystem.H"
@@ -5661,11 +5662,11 @@ void
 ERF::check_for_low_temp (amrex::MultiFab& S)
 {
     // *****************************************************************************
-    // Test for low temp (low is defined as beyond the microphysics range of validity)
+    // Test for low temp (low is defined as colder than any saturation vapor pressure
+    // correlation is fit to; see sat_min_fit_t in Source/Utils/ERF_SaturationUtils.H)
     // *****************************************************************************
     //
-    // This value is defined in erf_dtesati in Source/Utils/ERF_MicrophysicsUtils.H
-    Real t_low = Real(273.16) - Real(85.);
+    Real t_low = sat_min_fit_t;
     //
     // A device-side Abort() is only an assert, so it does nothing at all in an
     // optimized GPU build.  Record the first failing cell on the device instead, then

@@ -61,7 +61,8 @@ SAM::Precip (const SolverChoice& sc)
         powg1,
         powr2,
         pows2,
-        powg2};
+        powg2,
+        sc.saturation_method};
     // get the temperature, density, theta, qt and qp from input
     for ( MFIter mfi(*(mic_fab_vars[MicVar::tabs]),TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         auto rho_array   = mic_fab_vars[MicVar::rho]->array(mfi);

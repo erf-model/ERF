@@ -59,11 +59,6 @@ constexpr amrex::Real CpoRd        = Cp_d / R_d;
 constexpr amrex::Real RvoRd        = R_v / R_d;
 constexpr amrex::Real RdoRv        = R_d / R_v;
 
-// epsilo / omeps are the CAM spellings of RdoRv and its complement; they appear
-// in the saturation-vapor-pressure formulas in Utils/ERF_SatMethods.H.
-constexpr amrex::Real epsilo       = RdoRv;
-constexpr amrex::Real omeps        = one - epsilo;
-
 constexpr amrex::Real L_v          = amrex::Real(2.5e6);    // latent heat of vaporization (J / kg)
 
 constexpr amrex::Real p_0          = amrex::Real(1.0e5);    // reference surface pressure [Pa]

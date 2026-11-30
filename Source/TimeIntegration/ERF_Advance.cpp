@@ -341,8 +341,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
         check_vels_for_nans(rU_old[lev],rV_old[lev],rW_old[lev]);
     }
 
-    // We only test on low temp if we have a moisture model because we are protecting against
-    //    the test on low temp inside the moisture models
+    // We only test on low temp if we have a moisture model, whose saturation vapor
+    //    pressure correlations are only fit down to sat_min_fit_t
     if (solverChoice.moisture_type != MoistureType::None) {
         if (verbose > 1) {
             amrex::Print() << "Testing on low temperature before dycore" << std::endl;
@@ -376,8 +376,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
         check_vels_for_nans(rU_new[lev],rV_new[lev],rW_new[lev]);
     }
 
-    // We only test on low temp if we have a moisture model because we are protecting against
-    //    the test on low temp inside the moisture models
+    // We only test on low temp if we have a moisture model, whose saturation vapor
+    //    pressure correlations are only fit down to sat_min_fit_t
     if (solverChoice.moisture_type != MoistureType::None) {
         if (verbose > 1) {
             amrex::Print() << "Testing on low temperature after dycore" << std::endl;
