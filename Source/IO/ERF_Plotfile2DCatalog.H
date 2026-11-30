@@ -47,6 +47,8 @@ enum class DiagnosticID
     IbsebGroundWallView,
     SebTDeep,
     SebQDeep,
+    SebAlbedo,
+    SebEmissivity,
     SebRainRate,
     SebRainTotal,
     SebRunoffTotal,

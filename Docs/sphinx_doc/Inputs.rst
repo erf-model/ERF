@@ -6208,6 +6208,45 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | column begins at seb_q_sfc_default and holds               |                    |                  |
 |                                                    | seb_q_deep_default                                         |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_albedo_from_file**             | The shortwave albedo of the ground of every column, land   | Boolean            | false            |
+|                                                    | and water, is taken from the wrfinput file in place of the |                    |                  |
+|                                                    | one value surface_albedo_sw: ALBBCK, the snow-free albedo, |                    |                  |
+|                                                    | when the reader holds it, and otherwise ALBEDO, level by   |                    |                  |
+|                                                    | level (the log names the one taken). The sweep and the     |                    |                  |
+|                                                    | balance use it at every radiation step, for the direct and |                    |                  |
+|                                                    | the diffuse beam. With seb_use_radiation_fluxes = false    |                    |                  |
+|                                                    | the balance takes its net fluxes from the                  |                    |                  |
+|                                                    | seb_*_flux_default inputs, and the field then acts on the  |                    |                  |
+|                                                    | sweep only (a NOTE says so). With seb_snow_enable the snow |                    |                  |
+|                                                    | albedo is blended onto it, and the file must then hold     |                    |                  |
+|                                                    | ALBBCK. A finer level with a wrfinput file of its own      |                    |                  |
+|                                                    | takes that file's field; a level without one, also one     |                    |                  |
+|                                                    | made or moved by a regrid, takes the value of the coarser  |                    |                  |
+|                                                    | column it lies in. The field is not averaged down. The     |                    |                  |
+|                                                    | checkpoint holds it, and a restart takes it from there:    |                    |                  |
+|                                                    | keep the input set on the restart. Needs the TwoStream     |                    |                  |
+|                                                    | model, seb_prognostic_enable, no land-surface, urban or    |                    |                  |
+|                                                    | surface model, no surface_albedo_sw_diffuse, erf.init_type |                    |                  |
+|                                                    | = WRFInput and the field on every column of the file of    |                    |                  |
+|                                                    | every level that has one, with every value in [0, 1]; the  |                    |                  |
+|                                                    | run stops otherwise. Output: seb_albedo in the 2D          |                    |                  |
+|                                                    | plotfile. false: the albedo is surface_albedo_sw in every  |                    |                  |
+|                                                    | column                                                     |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_emissivity_from_file**         | The longwave emissivity of the ground of every column,     | Boolean            | false            |
+|                                                    | land and water, is taken from EMISS of the wrfinput file   |                    |                  |
+|                                                    | in place of the one value surface_emissivity_lw. A         |                    |                  |
+|                                                    | wrfinput file written by real.exe holds no EMISS; a wrfout |                    |                  |
+|                                                    | file does. Levels, regrids, checkpoint, restart and        |                    |                  |
+|                                                    | seb_use_radiation_fluxes as for seb_albedo_from_file.      |                    |                  |
+|                                                    | Needs the TwoStream model, seb_prognostic_enable, no       |                    |                  |
+|                                                    | land-surface, urban or surface model, erf.init_type =      |                    |                  |
+|                                                    | WRFInput and EMISS on every column of the file of every    |                    |                  |
+|                                                    | level that has one, with every value in [0, 1]; the run    |                    |                  |
+|                                                    | stops otherwise. Output: seb_emissivity in the 2D          |                    |                  |
+|                                                    | plotfile. false: the emissivity is surface_emissivity_lw   |                    |                  |
+|                                                    | in every column                                            |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_surface_layer_uses_moisture**  | Two-way coupling of moisture as well: the zlo surface      | Boolean            | false            |
 |                                                    | layer takes its land surface mixing ratio from the         |                    |                  |
 |                                                    | balance's soil water q_s, and the balance drains q_s by    |                    |                  |

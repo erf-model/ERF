@@ -20,5 +20,6 @@ TEST(FloodEngineExample, RegisteredAndDeclaresItsField)
     ASSERT_NE(engine, nullptr) << "the example engine is not compiled into this executable";
     EXPECT_STREQ(engine->name(), "example");
     EXPECT_TRUE(engine->wants_surface_precip());
+    EXPECT_FALSE(engine->wants_surface_pressure());
     EXPECT_EQ(engine->plot_var_names(), std::vector<std::string>{"flood_depth"});
 }

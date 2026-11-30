@@ -681,7 +681,8 @@ void ERF::RegisterCoarseMomentumCF (int levc, const MultiFab& xold, const MultiF
  * coarse/fine face it would replace the projected coarse momentum with another one, and the
  * uncovered coarse cell next to it would start the next step with a divergence.  The fine
  * coarse/fine faces end each step on the coarse mass flux (cf_anelastic_stage_registration), so
- * here the coarse/fine faces get back the flux they had.  Faces the fine level does not cover
+ * here the coarse/fine faces get back the flux they had.  Over terrain this is also how a
+ * compressible level averages its momenta down (AverageDownTo).  Faces the fine level does not cover
  * are left as they are.  On a flat mesh whose map factors are not all one (cf_flat_mapfac) the
  * vertical is averaged as the flux (rho w) / (m_x m_y) instead.
  *
@@ -1172,8 +1173,8 @@ void ERF::FillSetZMomentumCF (int lev, double time_d, MultiFab& zmom)
 
 /**
  * Set a refined level's momenta on its coarse/fine faces from the coarse level (FillSet), and on
- * an anelastic or pseudo-incompressible level over terrain give its faces in z the (rho w) whose Omega is the coarse
- * Omega,  rho w = WFromOmega(Omega_coarse, rho u, rho v),  with the layer of (rho u), (rho v)
+ * a level over terrain (a compressible one only where it is not refined in z) give its faces in z
+ * the (rho w) whose Omega is the coarse Omega,  rho w = WFromOmega(Omega_coarse, rho u, rho v),  with the layer of (rho u), (rho v)
  * outside the level taken from the coarse level too.  Every fine-level fill of the momenta goes
  * through here, before any ghost fill or FillBoundary, so every copy of these faces (the box's own
  * and its neighbors' ghost copies) gets the same value, and the time step transports theta and
@@ -1195,7 +1196,13 @@ void ERF::FillSetMomentaCF (int lev, double time_d, MultiFab& xmom, MultiFab& ym
     FillSetZMomentumCF(lev, time_d, zmom);
     set_cf_fill_options(lev, false);
 
-    if ((solverChoice.compressibility_type[lev] == CompressibilityType::FullyCompressible) || solverChoice.mesh_type != MeshType::VariableDz) { return; }
+    // Over terrain: an anelastic or pseudo-incompressible level always, and a compressible level
+    // where it is not refined in z (the coarse faces in z are then split only horizontally, and the
+    // plain interpolation of (rho w) leaves the fine fluxes over a coarse face over sloping ground
+    // not adding up to the coarse Omega)
+    if (solverChoice.mesh_type != MeshType::VariableDz) { return; }
+    if (solverChoice.compressibility_type[lev] == CompressibilityType::FullyCompressible &&
+        refRatio(lev-1)[2] != 1) { return; }
 
     MultiFab omega_t, rhou_g, rhov_g;
     Vector<int> slab_box;

@@ -18,6 +18,7 @@
 #include <ERF_TwoStreamCanopyForcing.H>
 #include <ERF_ForceRestoreHydrologyState.H>
 #include <ERF_ForceRestoreSnowState.H>
+#include <ERF_SEBSurfaceMaps.H>
 #include <ERF_SurfacePrecipitation.H>
 
 /**
@@ -178,7 +179,35 @@ public:
                   const amrex::MultiFab* lon_m,
                   double epoch_time,
                   bool have_datetime,
-                  const amrex::iMultiFab* land_mask = nullptr);
+                  const amrex::iMultiFab* land_mask = nullptr,
+                  const SEBSurfaceMaps& surface_maps = {});
+
+    /**
+     * @brief Copy the maps of @p lev over the ground's albedo and emissivity
+     * (erf.radiation.seb_albedo_from_file, erf.radiation.seb_emissivity_from_file).
+     *
+     * advance() does this each time it fills the two fields, from the maps it is handed,
+     * so the fields follow a regrid and a restart with no state of their own. ERF calls
+     * this as well at the start and after a regrid made or moved the level, where
+     * define_level has just written the one value of the inputs: the fields then hold the
+     * maps before the next sweep (the output of step 0, the surface layer's read after a
+     * regrid, a level that takes its radiation from its parent). A null map leaves that
+     * field as it is.
+     */
+    void apply_surface_maps (int lev, const SEBSurfaceMaps& surface_maps);
+
+    /**
+     * @brief The ground's shortwave albedo [1] and longwave emissivity [1] of @p lev as
+     * the two-stream model holds them, or nullptr without the balance. Read-only: for
+     * output. Before the first sweep of a level: the one domain value or the file's map;
+     * after it, with erf.radiation.seb_snow_enable, the albedo includes the snow.
+     */
+    [[nodiscard]] const amrex::MultiFab* seb_albedo (int lev) const {
+        return (active() && m_rad->seb_enable && lev < static_cast<int>(m_alb_sw.size())) ? m_alb_sw[lev].get() : nullptr;
+    }
+    [[nodiscard]] const amrex::MultiFab* seb_emissivity (int lev) const {
+        return (active() && m_rad->seb_enable && lev < static_cast<int>(m_emiss_lw.size())) ? m_emiss_lw[lev].get() : nullptr;
+    }
 
     /**
      * @brief The prognostic surface state of one level, or nullptr when the SEB is
