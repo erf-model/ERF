@@ -39,12 +39,18 @@ struct SatVaporPressure {
 // The correlations extrapolate below it, but a moist run that gets this cold
 // has left the range of every fit, so ERF::check_for_low_temp aborts there.
 constexpr amrex::Real sat_min_fit_t      = amrex::Real(110.0);
+// Colder than this a moist run is likely going unstable rather than resolving
+// real atmosphere, so ERF::check_for_low_temp warns (once) below it [K]
+constexpr amrex::Real sat_warn_t         = amrex::Real(160.0);
 // Freezing point that separates the ice branch (0 above it) [K]
 constexpr amrex::Real sat_ice_max_t      = amrex::Real(273.16);
 // Flatau fit ranges in dtt = T - 273.16 [C]
 constexpr amrex::Real flatau_water_min_dtt = -amrex::Real(70.0);
 constexpr amrex::Real flatau_water_max_dtt = amrex::Real(70.0);
-constexpr amrex::Real flatau_ice_min_dtt   = -amrex::Real(90.0);
+// The Flatau ice fit is published down to -90 C, but it runs up to ~28% low
+// there; ERF switches to Murphy & Koop at -60 C, where the two cross (they
+// differ by <0.01% in value and ~0.1% in derivative), so there is no step.
+constexpr amrex::Real flatau_ice_min_dtt   = -amrex::Real(60.0);
 // Coldest temperature of the other fits before the Murphy & Koop fallback [K]
 constexpr amrex::Real goff_gratch_water_min_t = amrex::Real(203.15);
 constexpr amrex::Real goff_gratch_ice_min_t   = amrex::Real(173.15);
@@ -254,10 +260,8 @@ SatVaporPressure erf_esatw_flatau (amrex::Real t)
     return (dtt < amrex::Real(0.0)) ? erf_esatw_murphy_koop(t) : erf_esatw_bolton(t);
 }
 
-// Flatau ice: the polynomials over [-90, 0] C, Murphy & Koop colder than that.
-// The derivative fit is stated down to -85 C; over [-90, -85) C it is extended,
-// which stays within a few percent of Murphy & Koop where differentiating the
-// value polynomial would be off by up to ~40%.
+// Flatau ice: the polynomials over [-60, 0] C, Murphy & Koop colder than that
+// (see flatau_ice_min_dtt).
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 SatVaporPressure erf_esati_flatau (amrex::Real t)
 {

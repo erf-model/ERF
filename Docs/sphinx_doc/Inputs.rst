@@ -5348,7 +5348,10 @@ List of Parameters
 | **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
 |                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |
 |                                   | diagnostic routines; colder than its fit range each      | Huang                |                  |
-|                                   | correlation falls back to Murphy & Koop (2005). See      |                      |                  |
+|                                   | correlation falls back to Murphy & Koop (2005). Flatau   |                      |                  |
+|                                   | keeps prior ERF results and is accurate in the           |                      |                  |
+|                                   | troposphere; MurphyKoop is the most accurate for very    |                      |                  |
+|                                   | cold conditions; the others match other models. See      |                      |                  |
 |                                   | :ref:`saturation-vapor-pressure`                         |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.override_native_saturation**| If true, Morrison, WSM6 and WDM6 use                     | Boolean              | false            |

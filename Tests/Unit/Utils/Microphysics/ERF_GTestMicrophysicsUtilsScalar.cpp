@@ -200,30 +200,27 @@ TEST(MicrophysicsIceSaturation, DerivativeMatchesFiniteDifferenceWithinContract)
     }
 }
 
-// Motivation: The Flatau ice value fit is valid down to about 183.16 K and
-// falls back to Murphy & Koop below that instead of aborting.
+// Motivation: Flatau ice uses its polynomials down to the -60 C switch and
+// Murphy & Koop below it instead of aborting.
 TEST(MicrophysicsIceSaturation, ValueColdContract)
 {
-    const amrex::Real inside = amrex::Real(183.16) + amrex::Real(1.0e-3);
-    const amrex::Real below  = amrex::Real(183.16) - amrex::Real(1.0e-3);
+    const amrex::Real t_switch = flatau_ice_min_dtt + amrex::Real(273.16);
+    const amrex::Real inside   = t_switch + amrex::Real(1.0e-3);
+    const amrex::Real below    = t_switch - amrex::Real(1.0e-3);
     EXPECT_EQ(erf_esati(inside), erf_esati_flatau_poly(inside - amrex::Real(273.16)));
     EXPECT_EQ(erf_esati(below), erf_esati_murphy_koop(below).esat);
     EXPECT_GT(erf_esati(below), amrex::Real(0.0));
 }
 
-// Motivation: The derivative fit is stated down to about 188.16 K and is
-// extended to the 183.16 K value-fit limit. Over that gap it must stay close to
-// Murphy & Koop, unlike the analytic derivative of the value polynomial.
-TEST(MicrophysicsIceSaturation, DerivativeColdContract)
+// Motivation: The switch sits where the Flatau ice polynomial crosses Murphy &
+// Koop, so neither the value nor the derivative steps noticeably there.
+TEST(MicrophysicsIceSaturation, SwitchIsNearlyContinuous)
 {
-    EXPECT_GT(erf_dtesati(amrex::Real(188.16) + amrex::Real(1.0e-3)), amrex::Real(0.0));
-
-    for (const amrex::Real temperature : {amrex::Real(183.2), amrex::Real(185.0), amrex::Real(188.16)}) {
-        SCOPED_TRACE(std::to_string(temperature));
-        EXPECT_EQ(erf_dtesati(temperature), erf_dtesati_flatau_poly(temperature - amrex::Real(273.16)));
-        const amrex::Real reference = erf_esati_murphy_koop(temperature).dtesat;
-        EXPECT_NEAR(erf_dtesati(temperature), reference, amrex::Real(5.0e-2) * reference);
-    }
+    const amrex::Real t_switch = flatau_ice_min_dtt + amrex::Real(273.16);
+    const SatVaporPressure above = erf_esati_and_dt(t_switch + amrex::Real(1.0e-3));
+    const SatVaporPressure below = erf_esati_and_dt(t_switch - amrex::Real(1.0e-3));
+    EXPECT_NEAR(above.esat,   below.esat,   amrex::Real(1.0e-3) * below.esat);
+    EXPECT_NEAR(above.dtesat, below.dtesat, amrex::Real(5.0e-3) * below.dtesat);
 }
 
 // Motivation: Below freezing, saturation vapor pressure over ice should stay
@@ -546,14 +543,7 @@ TEST(MicrophysicsSatMethods, ColdFallbackStaysPositiveAndMonotonic)
             const amrex::Real esw = erf_esatw(temperature, method);
             const amrex::Real esi = erf_esati(temperature, method);
             EXPECT_GT(esw, prev_w);
-            // The Flatau ice polynomial runs low near its -90 C limit, so the value
-            // steps down where it takes over from Murphy & Koop
-            const bool flatau_ice_switch = (method == SatMethod::Flatau) &&
-                                           (temperature - amrex::Real(1.0) < flatau_ice_min_dtt + amrex::Real(273.16)) &&
-                                           (temperature >= flatau_ice_min_dtt + amrex::Real(273.16));
-            if (!flatau_ice_switch) {
-                EXPECT_GT(esi, prev_i);
-            }
+            EXPECT_GT(esi, prev_i);
             EXPECT_GT(erf_dtesatw(temperature, method), amrex::Real(0.0));
             EXPECT_GT(erf_dtesati(temperature, method), amrex::Real(0.0));
             prev_w = esw;

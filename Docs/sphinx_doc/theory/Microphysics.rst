@@ -760,7 +760,7 @@ surface layer, the land surface model, the PBL schemes, the moist initialization
      - Ice
    * - ``Flatau`` (default)
      - Flatau et al. (1992) polynomial over (-70, 70) C; Bolton above
-     - Flatau et al. (1992) polynomial over [-90, 0] C
+     - Flatau et al. (1992) polynomial over [-60, 0] C
    * - ``MurphyKoop``
      - Murphy & Koop (2005), fit over 123-332 K
      - Murphy & Koop (2005), fit down to 110 K
@@ -775,17 +775,29 @@ surface layer, the land surface model, the PBL schemes, the moist initialization
      - Huang (2018) down to -100 C
 
 Colder than the range listed, every correlation falls back to Murphy & Koop (2005), which is evaluated
-unchanged below its own fit limits. A run with a moisture model still aborts if any cell drops below 110 K,
-the coldest temperature any correlation is fit to (the Murphy & Koop ice fit). The fallback is not blended, so the
-value and its derivative can jump slightly at the switch. Above freezing (273.16 K) the ice saturation
-pressure is 0, except in Morrison, WSM6 and WDM6, which follow the water curve there.
+unchanged below its own fit limits. The fallback is not blended, so the value and its derivative can jump
+slightly at the switch. The Flatau ice polynomial is published down to -90 C but runs up to ~28% low below
+about -75 C, so ERF switches to Murphy & Koop at -60 C, where the two curves cross (they differ there by less
+than 0.01% in value and about 0.1% in derivative). Above freezing (273.16 K) the ice saturation pressure is 0,
+except in Morrison, WSM6 and WDM6, which follow the water curve there.
+
+A run with a moisture model prints a one-time warning when any cell drops below 160 K, which is colder than
+any real tropopause and usually means the run is going unstable, and aborts below 110 K, the coldest
+temperature any correlation is fit to (the Murphy & Koop ice fit).
+
+``Flatau`` is the default because it is the correlation ERF has always used, so existing results are
+unchanged, and its polynomials are inexpensive to evaluate and match Murphy & Koop to within about 1%
+between -40 and 40 C. ``MurphyKoop`` is the most accurate choice over the widest range and
+is recommended for very cold (upper-troposphere, stratosphere or polar) conditions. ``GoffGratch``,
+``Bolton`` and ``Huang`` are available to match other models or reference solutions that use them; for
+example, the moist bubble, squall line and supercell initializations use Huang (2018) whenever
+``prob.use_empirical_psat = true``.
 
 Morrison, WSM6 and WDM6 keep their own correlations by default, so the native C++ schemes stay bit-for-bit
 with their Fortran originals: Morrison uses the Flatau polynomials with Goff-Gratch below 195.8 K (ice) and
 202 K (water), and WSM6/WDM6 integrate the Clausius-Clapeyron relation with a temperature-dependent latent
 heat. Setting ``erf.override_native_saturation = true`` makes them use ``erf.saturation_method`` instead;
-it requires their native C++ implementation. The moist bubble, squall line and supercell initializations
-use Huang (2018) whenever ``prob.use_empirical_psat = true``.
+it requires their native C++ implementation.
 
 Virtual Temperature Effects (MoistNoCondensation) Microphysics Model
 --------------------------------------------------------------------
