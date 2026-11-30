@@ -114,6 +114,9 @@ entire columns, so they cannot be used on a level whose grids do not span the do
    The value should be the checkpoint directory name (relative to the run
    directory or an absolute path). When set, ERF reads the velocity fields from
    that checkpoint and uses the usual initialization pathway for all other fields.
+   The checkpoint may have been written on other grids or with a different number
+   of MPI ranks; its grids at each level only need to cover the new run's grids
+   at that level.
 
 In any of these cases, the user can specify any perturbations from the
 base state by editing the routines that live in the ``Source/Prob`` directory
@@ -252,6 +255,10 @@ changes with a land model too: every soil layer of the file is read (see below).
      - 1
      - 0 to 1
      - Background (snow-free) albedo
+   * - ``EMISS``
+     - 1
+     - 0 to 1
+     - Surface longwave emissivity
    * - ``SEAICE``
      - 1
      - 0 to 1
@@ -310,8 +317,8 @@ were cut at the number of atmospheric levels; this also holds for a run with a l
 model, where it is the intended behavior: the soil arrays of a land model have the
 file's number of soil layers.
 
-A ``wrfinput`` file written by ``real.exe`` holds ``ALBBCK`` and does not hold ``ALBEDO``
-or ``ZNT``; those two are in ``wrfout`` files and in hand-built files. This was checked on
+A ``wrfinput`` file written by ``real.exe`` holds ``ALBBCK`` and does not hold ``ALBEDO``,
+``EMISS`` or ``ZNT``; those three are in ``wrfout`` files and in hand-built files. This was checked on
 one file written by ``real.exe`` of WRF V4.8.0.
 
 The fields are kept per level in ``WRFSurfaceFields``
@@ -346,9 +353,17 @@ The fields are kept per level in ``WRFSurfaceFields``
    * - Level without a file of its own (made by tagging, at the start or by a regrid)
      - Every field of the next coarser level, and its soil layer depths, in the same way
 
-No part of ERF uses them yet; the force-restore balance will take its albedo, roughness,
-deep temperature, soil moisture and snow from them in later changes. Until then the cost
-is the read of up to thirteen more variables at the start, the memory of up to eleven
+The force-restore balance takes its deep temperature from ``TMN`` with
+``erf.radiation.seb_init_t_deep_from_file`` and its soil water from ``SMOIS`` and ``DZS``
+with ``erf.radiation.seb_init_soil_moisture_from_file``
+(:ref:`sec:TwoStreamForceRestoreSpinUp` gives a recipe for a run that starts from these
+fields). The two-stream radiation takes the ground's albedo from ``ALBBCK`` or ``ALBEDO``
+with ``erf.radiation.seb_albedo_from_file`` and its emissivity from ``EMISS`` with
+``erf.radiation.seb_emissivity_from_file`` (:ref:`sec:TwoStreamSurfaceMaps`). No part of
+ERF uses the other fields yet, and
+the balance will take its roughness and snow from them in later
+changes. Until then the cost
+is the read of up to fourteen more variables at the start, the memory of up to twelve
 two-dimensional fields per level, and their files in each checkpoint.
 
 .. _sec:nested-wrfinput:

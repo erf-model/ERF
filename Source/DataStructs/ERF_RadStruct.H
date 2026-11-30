@@ -469,6 +469,74 @@ public:
   bool seb_surface_layer_uses_skin = false;
 
   /**
+   * @brief At a fresh start, the skin temperature T_s of a land column begins at the skin
+   * temperature of the initial file (TSK of a wrfinput file, SKINTEMP of a metgrid file)
+   * in place of rad_t_sfc. A water column keeps rad_t_sfc. Requires seb_prognostic_enable
+   * (without it T_s is reset to rad_t_sfc at every radiation step) and an initial file
+   * with the field; a land value that is not finite or lies outside
+   * [seb_prognostic_t_min_k, seb_prognostic_t_max_k] stops the run. Not used on a restart:
+   * the checkpoint holds T_s. Default false: every column begins at rad_t_sfc.
+   */
+  bool seb_init_skin_from_file = false;
+
+  /**
+   * @brief At a fresh start, the deep (restoring) temperature T_deep of a land column is
+   * the deep soil temperature of the wrfinput file (TMN) in place of seb_t_deep_default. A
+   * water column keeps seb_t_deep_default. T_deep is then part of the state of the
+   * balance: it is not reset to seb_t_deep_default, it follows the grids through a regrid
+   * and it is written to the checkpoint and read back. Without seb_deep_prognostic_enable
+   * a column holds its value for the run; with it the file's value is the first value of
+   * the evolving T_deep. Requires seb_prognostic_enable and a wrfinput file with TMN; a
+   * land value that is not finite or lies outside [seb_prognostic_t_min_k,
+   * seb_prognostic_t_max_k] stops the run. Default false: T_deep is seb_t_deep_default in
+   * every column.
+   */
+  bool seb_init_t_deep_from_file = false;
+
+  /**
+   * @brief At a fresh start, the soil water of a land column is the soil moisture profile
+   * of the wrfinput file (SMOIS, with the layer thicknesses DZS) in place of
+   * seb_q_sfc_default and seb_q_deep_default: q_s is the thickness-weighted mean over the
+   * top seb_moisture_layer_depth_m, q_deep the mean over the top seb_deep_layer_depth_m
+   * (ERF_SEBSoilInit.H). A water column keeps the defaults. q_deep is then part of the
+   * state of the balance: it is not reset to seb_q_deep_default, it follows the grids
+   * through a regrid and it is written to the checkpoint and read back. Without
+   * seb_deep_prognostic_enable a column holds its q_deep for the run; with it the file's
+   * value is the first value of the reservoir. Requires seb_prognostic_enable and a
+   * wrfinput file with SMOIS and DZS whose layers reach seb_deep_layer_depth_m; a land
+   * mean that is not finite, lies outside [seb_prognostic_q_min, seb_prognostic_q_max] or,
+   * with a porosity, above it stops the run. Default false: q_s and q_deep begin at the
+   * defaults in every column.
+   */
+  bool seb_init_soil_moisture_from_file = false;
+
+  /**
+   * @brief The shortwave albedo of the ground is, column by column, the background
+   * (snow-free) albedo of the wrfinput file (ALBBCK; ALBEDO when the file holds no usable
+   * ALBBCK) in place of the one value surface_albedo_sw. Land and water columns alike: the
+   * file holds a value for both. The sweep and the balance read it every step; with
+   * seb_snow_enable the snow albedo is blended onto it as onto surface_albedo_sw, which
+   * needs ALBBCK (ALBEDO already holds the snow of the file's time). A level without a file
+   * of its own takes the columns of the level below it, and a restart takes the field from
+   * the checkpoint. Requires seb_prognostic_enable (the wrfinput reader keeps the field only
+   * then), no land-surface, urban or surface model, and a file whose field is finite and in
+   * [0, 1] on every column; a level without the field stops the run. With
+   * seb_use_radiation_fluxes = false the balance takes its net fluxes from the
+   * seb_*_flux_default inputs, and the field then acts on the sweep only. Default false:
+   * the albedo is surface_albedo_sw in every column.
+   */
+  bool seb_albedo_from_file = false;
+
+  /**
+   * @brief The longwave emissivity of the ground is, column by column, the EMISS of the
+   * wrfinput file in place of the one value surface_emissivity_lw. A wrfinput file written
+   * by real.exe holds no EMISS; a wrfout file does. The rules are those of
+   * seb_albedo_from_file. Default false: the emissivity is surface_emissivity_lw in every
+   * column.
+   */
+  bool seb_emissivity_from_file = false;
+
+  /**
    * @brief Two-way coupling of moisture as well: the surface layer takes its land surface
    * mixing ratio from the balance's surface water, so its moisture flux follows the soil
    * and dries as the balance's q_s does. Without seb_soil_type it is
@@ -576,7 +644,8 @@ public:
   amrex::Real seb_q_sfc_default = 0.0;
 
   /**
-   * @brief Fallback SEB deep soil temperature [K].
+   * @brief SEB deep soil temperature [K] of every column; with seb_init_t_deep_from_file,
+   * of the water columns and of a restart from a checkpoint without the deep temperature.
    */
   amrex::Real seb_t_deep_default = 300.0;
 
@@ -703,9 +772,10 @@ public:
   bool seb_deep_prognostic_enable = false;
 
   /**
-   * @brief Depth d_2 [m] of the soil column of seb_deep_prognostic_enable. Default 1 m.
-   * Must be finite and deeper than seb_moisture_layer_depth_m; giving it without
-   * seb_deep_prognostic_enable stops at start-up.
+   * @brief Depth d_2 [m] of the soil column of seb_deep_prognostic_enable, and the depth
+   * over which seb_init_soil_moisture_from_file averages the file's soil moisture for
+   * q_deep. Default 1 m. Must be finite and deeper than seb_moisture_layer_depth_m; giving
+   * it without either input stops at start-up.
    */
   amrex::Real seb_deep_layer_depth_m = 1.0;
 
@@ -729,7 +799,8 @@ public:
   /**
    * @brief One bulk snow layer on the force-restore surface (ERF_ForceRestoreSnow.H): the
    * snow routine of the ISBA scheme as in Douville, Royer and Mahfouf (1995), Sec. 2.1, for
-   * bare ground. Frozen surface precipitation (snow, graupel, hail) builds a snow water
+   * bare ground. Frozen surface precipitation (snow, graupel, hail; for WSM6 and WDM6 also
+   * the cloud ice that fell out) builds a snow water
    * equivalent; the snow raises the surface albedo, sublimates, and melts where the balance
    * takes T_s above 273.16 K, with the melt water going to the soil as rain. Needs
    * seb_prognostic_enable, seb_use_radiation_fluxes, seb_precipitation_source = microphysics,
@@ -941,6 +1012,11 @@ public:
    * - erf.radiation.seb_lw_flux_default (real, optional, default 0.0)
    * - erf.radiation.seb_turbulent_flux_source (string "surface_layer"|"defaults", optional, default "surface_layer")
    * - erf.radiation.seb_surface_layer_uses_skin (bool, optional, default false)
+   * - erf.radiation.seb_init_skin_from_file (bool, optional, default false)
+   * - erf.radiation.seb_init_t_deep_from_file (bool, optional, default false)
+   * - erf.radiation.seb_init_soil_moisture_from_file (bool, optional, default false)
+   * - erf.radiation.seb_albedo_from_file (bool, optional, default false)
+   * - erf.radiation.seb_emissivity_from_file (bool, optional, default false)
    * - erf.radiation.seb_surface_layer_uses_moisture (bool, optional, default false)
    * - erf.radiation.seb_soil_moisture_wilt (real, optional, default 0.066, 0 <= wilt < fc)
    * - erf.radiation.seb_soil_moisture_fc (real, optional, default 0.329, wilt < fc <= 1)
@@ -1317,6 +1393,11 @@ public:
                        "or defaults, not '" + value + "'");
       }
       pp.query("radiation.seb_surface_layer_uses_skin", seb_surface_layer_uses_skin);
+      pp.query("radiation.seb_init_skin_from_file", seb_init_skin_from_file);
+      pp.query("radiation.seb_init_t_deep_from_file", seb_init_t_deep_from_file);
+      pp.query("radiation.seb_init_soil_moisture_from_file", seb_init_soil_moisture_from_file);
+      pp.query("radiation.seb_albedo_from_file", seb_albedo_from_file);
+      pp.query("radiation.seb_emissivity_from_file", seb_emissivity_from_file);
       pp.query("radiation.seb_surface_layer_uses_moisture", seb_surface_layer_uses_moisture);
       pp.query("radiation.seb_soil_moisture_wilt", seb_soil_moisture_wilt);
       pp.query("radiation.seb_soil_moisture_fc", seb_soil_moisture_fc);
@@ -1484,6 +1565,50 @@ public:
           }
       }
 
+      // The skin of the initial file is a first value of a field that evolves. Without the
+      // prognostic balance the skin is set back to rad_t_sfc at every radiation step.
+      if (seb_init_skin_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_init_skin_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: without it the skin "
+                       "temperature is erf.rad_t_sfc at every radiation step");
+      }
+
+      // The deep temperature is read only by the prognostic update of the skin, and the
+      // wrfinput reader holds TMN only when that update runs.
+      if (seb_init_t_deep_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_init_t_deep_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: only the prognostic "
+                       "skin temperature restores toward the deep temperature");
+      }
+
+      // The soil water of the file is a first value of q_s, which evolves only in the
+      // prognostic balance; without it q_s is seb_q_sfc_default at every radiation step.
+      if (seb_init_soil_moisture_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_init_soil_moisture_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: without it the soil "
+                       "water is erf.radiation.seb_q_sfc_default at every radiation step");
+      }
+
+      // The wrfinput reader keeps the file's land fields (ALBBCK, ALBEDO, EMISS) only for
+      // the prognostic balance without a land model; without it there is no map to take.
+      if (seb_albedo_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_albedo_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: the wrfinput reader "
+                       "keeps the file's albedo only for the prognostic balance");
+      }
+      if (seb_emissivity_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_emissivity_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: the wrfinput reader "
+                       "keeps the file's emissivity only for the prognostic balance");
+      }
+      // The file holds one broadband albedo. A given diffuse albedo would stay one value
+      // over the domain while the direct one follows the file.
+      if (seb_albedo_from_file && surface_albedo_sw_diffuse >= 0.0) {
+          amrex::Abort("erf.radiation.surface_albedo_sw_diffuse cannot be given with "
+                       "erf.radiation.seb_albedo_from_file = true: the file holds one "
+                       "broadband albedo for the direct and the diffuse beam");
+      }
+
       // Moisture coupling: the surface mixing ratio is q_sat at the skin temperature, so
       // it needs the skin coupling; and beta needs a wilting point below field capacity.
       // The wilting point and field capacity: checked whenever they are given or used. The
@@ -1534,7 +1659,11 @@ public:
                            "mixing ratio is the saturation value at the balance's skin "
                            "temperature");
           }
-          if (seb_q_sfc_default <= seb_soil_moisture_wilt &&
+          // With seb_init_soil_moisture_from_file the land columns start from the file and
+          // the defaults are the values of the water columns, where the balance does not
+          // run: the two NOTEs below would then describe a soil the run does not have.
+          if (!seb_init_soil_moisture_from_file &&
+              seb_q_sfc_default <= seb_soil_moisture_wilt &&
               amrex::ParallelDescriptor::IOProcessor()) {
               amrex::Print() << "NOTE: erf.radiation.seb_surface_layer_uses_moisture: the soil "
                                 "starts at or below the wilting point (seb_q_sfc_default = "
@@ -1550,7 +1679,8 @@ public:
           }
           // q_s restores toward q_deep, which defaults to 0: a forgotten q_deep dries the soil
           // over seb_moisture_restore_timescale_s.
-          if (seb_q_deep_default < seb_soil_moisture_wilt &&
+          if (!seb_init_soil_moisture_from_file &&
+              seb_q_deep_default < seb_soil_moisture_wilt &&
               amrex::ParallelDescriptor::IOProcessor()) {
               amrex::Print() << "NOTE: erf.radiation.seb_surface_layer_uses_moisture: "
                                 "seb_q_deep_default = " << seb_q_deep_default
@@ -1667,9 +1797,20 @@ public:
                        "erf.radiation.seb_deep_prognostic_enable = true: the drainage leaves "
                        "the bottom of the deep soil column (Mahfouf and Noilhan 1996, Eq. 4)");
       }
-      if (pp.contains("radiation.seb_deep_layer_depth_m") && !seb_deep_prognostic_enable) {
+      if (pp.contains("radiation.seb_deep_layer_depth_m") && !seb_deep_prognostic_enable &&
+          !seb_init_soil_moisture_from_file) {
           amrex::Abort("erf.radiation.seb_deep_layer_depth_m is used only with "
-                       "erf.radiation.seb_deep_prognostic_enable = true");
+                       "erf.radiation.seb_deep_prognostic_enable = true or "
+                       "erf.radiation.seb_init_soil_moisture_from_file = true");
+      }
+      // The depth is the reservoir's and the averaging depth of the file's soil moisture
+      if ((seb_deep_prognostic_enable || seb_init_soil_moisture_from_file) &&
+          !(std::isfinite(seb_deep_layer_depth_m) &&
+            seb_deep_layer_depth_m > seb_moisture_layer_depth_m)) {
+          amrex::Abort("erf.radiation.seb_deep_layer_depth_m must be deeper than "
+                       "seb_moisture_layer_depth_m (" + std::to_string(seb_moisture_layer_depth_m) +
+                       " m): the column contains the surface layer; got " +
+                       std::to_string(seb_deep_layer_depth_m));
       }
       if (pp.contains("radiation.seb_drainage_c3_m") && !seb_drainage_enable) {
           amrex::Abort("erf.radiation.seb_drainage_c3_m is used only with "
@@ -1682,14 +1823,6 @@ public:
       }
       if (!hydrology) { return; }
 
-      if (seb_deep_prognostic_enable &&
-          !(std::isfinite(seb_deep_layer_depth_m) &&
-            seb_deep_layer_depth_m > seb_moisture_layer_depth_m)) {
-          amrex::Abort("erf.radiation.seb_deep_layer_depth_m must be deeper than "
-                       "seb_moisture_layer_depth_m (" + std::to_string(seb_moisture_layer_depth_m) +
-                       " m): the column contains the surface layer; got " +
-                       std::to_string(seb_deep_layer_depth_m));
-      }
       if (seb_drainage_enable && seb_soil_type == 0 &&
           !pp.contains("radiation.seb_soil_moisture_fc")) {
           amrex::Abort("erf.radiation.seb_drainage_enable needs a field capacity: give "

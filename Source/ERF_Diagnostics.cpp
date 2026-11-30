@@ -13,7 +13,7 @@ using namespace amrex;
 void
 ERF::compute_max_pressure_gradient_diagnostic (int lev)
 {
-    // We don't require HSE when anelastic because the pressure gradient
+    // We don't require HSE when anelastic or pseudo-incompressible because the pressure gradient
     //    is computed from the Poisson solve
     if (solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible) return;
 
@@ -117,7 +117,7 @@ ERF::compute_max_pressure_gradient_diagnostic (int lev)
     // Now compute pressure gradients for base state pressure
     // *******************************************************************************
 
-    compute_gradp(p_hse, geom[lev], *z_phys_nd[lev].get(), *z_phys_cc[lev].get(), mapfac[lev],
+    compute_gradp(lev, p_hse, geom[lev], *z_phys_cc[lev].get(), mapfac[lev],
                   get_eb(lev), gradp_temp, solverChoice);
 
     Real min_gpx = gradp_temp[0].min(xface_domain,comp);
@@ -239,7 +239,7 @@ ERF::compute_max_pressure_gradient_diagnostic (int lev)
                     pp_arr(i,j,k) = getPgivenRTh(cell_data(i,j,k,RhoTheta_comp),qv_for_p);
                 });
             }
-            compute_gradp(p, geom[lev], *z_phys_nd[lev].get(), *z_phys_cc[lev].get(), mapfac[lev],
+            compute_gradp(lev, p, geom[lev], *z_phys_cc[lev].get(), mapfac[lev],
                           get_eb(lev), gradp_temp, solverChoice);
 
             min_gpx = gradp_temp[0].min(xface_domain,comp);
@@ -300,7 +300,7 @@ ERF::compute_max_pressure_gradient_diagnostic (int lev)
             }
             Print() << " " << std::endl;
         } // if moist
-    } // if !anelastic
+    } // if FullyCompressible
 }
 
 void
@@ -339,7 +339,7 @@ ERF::compute_max_buoyancy_gradp_diagnostic (int lev)
     }
 
     make_gradp_pert(lev, solverChoice, geom[lev], lev_new, base_state[lev], qt,
-                    *z_phys_nd[lev].get(), *z_phys_cc[lev].get(), mapfac[lev],
+                    *z_phys_cc[lev].get(), mapfac[lev],
                     get_eb(lev), lgradp);
 
     // *******************************************************************************

@@ -17,8 +17,8 @@ using namespace amrex;
 
 namespace {
 
-// Map a level's host integrator onto an auxiliary stage recipe; any anelastic
-// integrator without a recipe aborts instead of borrowing another one's.
+// Map a level's host integrator onto an auxiliary stage recipe; any integrator of an anelastic or
+// pseudo-incompressible level without a recipe aborts instead of borrowing another one's.
 erf_auxiliary::HostIntegrator
 auxiliary_host_integrator (const SolverChoice& solverChoice, const int level)
 {
@@ -237,6 +237,8 @@ void erf_slow_rhs_post (int level, int finest_level,
     const erf_wall_thermodynamics::Boundary chamber_walls =
         use_physical_chamber_wall_flux ? cloud_chamber_config->transport_boundary() :
                                          erf_wall_thermodynamics::Boundary{};
+    const auto chamber_bands = use_physical_chamber_wall_flux ? cloud_chamber_config->temperature_band_views() :
+                                        erf_wall_thermodynamics::SidewallBandViews{};
 
     std::unique_ptr<MultiFab> dflux_x;
     std::unique_ptr<MultiFab> dflux_y;
@@ -287,7 +289,7 @@ void erf_slow_rhs_post (int level, int finest_level,
     //       components come from the LES model or are left as zero.
     // *************************************************************************
 
-    // Anelastic: the slow scalars are advected with the momenta (EB)AdvectionSrcForRho set in
+    // Anelastic and pseudo-incompressible: the slow scalars are advected with the momenta (EB)AdvectionSrcForRho set in
     // erf_slow_rhs_pre from the start of this stage (ax rho_u / mf_uy, ay rho_v / mf_vx,
     // az Omega / (mf_mx mf_my); with EB the area fractions are applied to the fluxes instead),
     // the same faces that advect theta.  These momenta are already projected, by the previous
@@ -322,7 +324,7 @@ void erf_slow_rhs_post (int level, int finest_level,
         if (sbm_transport->mixes_particles()) {
             sbm_mixing_inputs = erf_sbm::make_stage_mixing_inputs(
                 *sbm_transport, eddyDiffs, mapfac, ax.get(), ay.get(),
-                stretched_dz_d.data());
+                stretched_dz_d.data(), z_phys_nd.get(), z_phys_cc.get());
             sbm_mixing = &sbm_mixing_inputs;
         }
         sbm_transport->advance_stage_from_host(
@@ -668,7 +670,7 @@ void erf_slow_rhs_post (int level, int finest_level,
                             const Array4<Real> diffusion_z = dflux_z->array(mfi, flux_comp);
 
                         if (solverChoice.mesh_type == MeshType::StretchedDz) {
-                            DiffusionSrcForState_S(tbx, domain, diffusion_start, diffusion_num,
+                            DiffusionSrcForState_S(tbx, domain, diffusion_start, diffusion_num, u, v,
                                                    new_cons, cur_prim, cell_rhs,
                                                    diffusion_x, diffusion_y, diffusion_z,
                                                    stretched_dz_d, dxInv,
@@ -680,7 +682,7 @@ void erf_slow_rhs_post (int level, int finest_level,
                                                    l_apply_surface_layer_fluxes_in_diffusion, SurfLayer, l_vert_implicit_fac,
                                                    l_reflux_diffusion);
                         } else if (l_use_terrain) {
-                            DiffusionSrcForState_T(tbx, domain, diffusion_start, diffusion_num, l_rotate,
+                            DiffusionSrcForState_T(tbx, domain, diffusion_start, diffusion_num, l_rotate, u, v,
                                                    new_cons, cur_prim, cell_rhs,
                                                    diffusion_x, diffusion_y, diffusion_z,
                                                    z_nd, z_cc, ax_arr, ay_arr, az_arr,
@@ -730,7 +732,7 @@ void erf_slow_rhs_post (int level, int finest_level,
                                 cloud_chamber_base_state->const_array(mfi), u, v, w, cell_rhs,
                                 diffflux_x, diffflux_y, diffflux_z, dxInv,
                                 chamber_walls, dc.alpha_T, dc.alpha_C,
-                                solverChoice.rdOcp, cloud_chamber_config->has_moisture);
+                                solverChoice.rdOcp, cloud_chamber_config->has_moisture, chamber_bands);
                         }
                         }
                     } // use_diff
@@ -813,7 +815,7 @@ void erf_slow_rhs_post (int level, int finest_level,
                         }
                     });
 
-                } else if (l_anelastic && l_anelastic_rk2 && (nrk == 1)) { // not moving and ( (anelastic) and second RK stage) )
+                } else if (l_anelastic && l_anelastic_rk2 && (nrk == 1)) { // not moving and ( (anelastic or pseudo-incompressible RK2) and second RK stage) )
 
                     erf_sbm::require_host_write_range_allowed(
                         sbm_active, start_comp, num_comp, erf_sbm::HostWritePath::Positivity);
@@ -835,7 +837,7 @@ void erf_slow_rhs_post (int level, int finest_level,
                         }
                     });
 
-                } else { // not moving and ( (not anelastic) or (first RK stage) )
+                } else { // not moving and ( (not anelastic / pseudo-incompressible RK2) or (first RK stage) )
 
                     erf_sbm::require_host_write_range_allowed(
                         sbm_active, start_comp, num_comp, erf_sbm::HostWritePath::Positivity);
@@ -850,7 +852,7 @@ void erf_slow_rhs_post (int level, int finest_level,
                         }
                     });
 
-                } // moving, anelastic or neither?
+                } // moving, anelastic / pseudo-incompressible RK2, or neither?
 
             } // is_valid
         } // ivar
@@ -901,12 +903,12 @@ void erf_slow_rhs_post (int level, int finest_level,
 
         {
         BL_PROFILE("rhs_post_10()");
-        if (l_anelastic && terrain_blank) { // explicitly set fully immersed cells to have 0 velocities for anelastic (unstable for fully compressible).
+        if (l_anelastic && terrain_blank) { // explicitly set fully immersed cells to have 0 velocities for anelastic and pseudo-incompressible (unstable for fully compressible).
             // With erf.if_implicit_projection the drag of the solid is inside the projection, which
             // already left these momenta divergence free; zeroing the faces between solid cells here
             // would leave the surface faces unbalanced (a mass sink in the solid cells next to them,
             // under a terrain surface or behind building walls and roofs).
-            const bool l_freeze_mom = !solverChoice.if_implicit_projection;
+            const bool l_freeze_mom = !solverChoice.if_drag_in_projection(level);
             ParallelFor(xtbx, ytbx, ztbx,
             [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
                 // Use face-centered terrain_blanking if available, otherwise average from cell centers

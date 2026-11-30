@@ -155,8 +155,10 @@ factor, :math:`\omega_0 = \sum_i \omega_i \tau_i / \tau` and :math:`g = \sum_i g
 (dry and vapor absorption with :math:`\omega = 0`, Rayleigh scattering with :math:`\omega = 1, g = 0`, cloud water
 with ``sw_cloud_omega`` and ``sw_cloud_g``; ``sw_kext_cloud`` :math:`\approx 3 / (2 \rho_w r_{\text{eff}})`,
 i.e. :math:`1500 / r_{\text{eff}}` m²/kg with :math:`r_{\text{eff}}` in µm, gives 150 m²/kg for 10 µm droplets). The prescribed cloud band, the moisture
-coefficients and the aerosol term are added on top as before. The column optical depth is then a property of
-the atmosphere, not of the grid, and the longwave band uses the mass path described below.
+coefficients and the aerosol term are added on top as before. The mass-path terms are then a property of
+the atmosphere, not of the grid; the prescribed cloud band, the moisture coefficients and a constant aerosol
+profile are still added per layer, so they keep a dependence on the vertical resolution (see
+:ref:`sec:TwoStreamVsRRTMGP`). The longwave band uses the mass path described below.
 The diffuse (scattered) shortwave field has upward and downward streams and is solved with the
 two-stream approximation. Each layer :math:`k` with optical depth :math:`\tau`, single-scattering albedo
 :math:`\omega_0` and asymmetry factor :math:`g`,
@@ -259,7 +261,8 @@ each layer,
 
    \tau_{\text{lw}}(k) = \rho \, \Delta z \left( k_{\text{dry}} + k_{\text{v}} q_v + k_{\text{c}} q_c \right),
 
-so the column optical depth is independent of the vertical resolution, water vapor and cloud water
+so this part of the column optical depth is independent of the vertical resolution (terms added per
+layer, listed in :ref:`sec:TwoStreamVsRRTMGP`, are not), water vapor and cloud water
 have a real greenhouse effect, and the cloud term reproduces the Stephens (1978) emissivity
 :math:`\epsilon_c = 1 - e^{-0.158 \, \text{LWP}}` (LWP in g/m²). The cloud-band, moisture-coefficient
 and aerosol additions of the previous equation still apply on top of this base.
@@ -406,7 +409,8 @@ diagnostic SEB residual is reported per level. Because the prognostic surface te
 the longwave boundary condition, the levels must not be allowed to hold different temperatures
 for one physical surface, so ERF keeps them consistent in three places:
 
-- **A new level starts from its parent.** ``t_sfc`` and ``q_sfc`` are interpolated from the
+- **A new level starts from its parent.** ``t_sfc`` and ``q_sfc`` (and ``t_deep`` and
+  ``q_deep`` when the balance carries them per column) are interpolated from the
   coarse level when a level is created, so a fine level begins from the surface its parent has
   already reached rather than from ``erf.rad_t_sfc``. Where the parent column or one of its
   eight neighbors is a water column of the land mask, no slope is used, and a fine land column
@@ -455,9 +459,208 @@ Limitations
   before it enters the :math:`\sigma T_s^4` emission; with a
   surface layer present, ``erf.rad_t_sfc`` is the initial value of the prognostic surface
   temperature when the surface energy balance evolves one, and unused otherwise.
+- **First skin temperature from the initial file.** One value for every column is a poor first
+  guess over real terrain: the skin of a mountain and of a valley can differ by tens of kelvin,
+  and the restoring term alone brings the skin back over the time :math:`\tau/2\pi`, 3.8 hours
+  for a restoring period :math:`\tau` of one day. With
+  ``erf.radiation.seb_init_skin_from_file = true`` and the prognostic balance, a land column
+  :math:`(i,j)` of a level that read an initial file begins at that file's skin temperature,
+
+  .. math::
+
+     T_s(i,j,t_0) =
+     \begin{cases}
+       T_{\text{file}}(i,j), & \text{land (mask} \neq 0\text{)} \\
+       T_{\text{rad}},      & \text{water (mask} = 0\text{)}
+     \end{cases}
+
+  where :math:`T_{\text{file}}` is ``TSK`` of a wrfinput file or ``SKINTEMP`` of a metgrid file,
+  an absolute temperature in kelvin, and :math:`T_{\text{rad}}` is ``erf.rad_t_sfc`` at level 0
+  and, at a finer level, the value the fill from its parent gave the column. The balance
+  does not run on a water column, so its value there is not used, except by a fine land column
+  with no coarse land column next to it, which takes the held coarse value as described above.
+  A level without a file of its own is filled from its parent as described above, and so starts
+  from the parent's file values. So does a finer level that has a file when it takes its
+  radiation from its parent, or when ``erf.nc_low_file`` is set without ``erf.nc_low_file_<lev>``:
+  the level's surface temperature then follows its parent's, and a line in the log says so.
+  Only the first value changes: the balance, its restoring temperature ``seb_t_deep_default``
+  and the surface layer are as before. Unless ``seb_init_t_deep_from_file`` is set, the
+  restoring temperature :math:`T_{\text{deep}}` stays one
+  value for every column, so a column whose file value differs from it by :math:`\Delta T` feels
+  the restoring flux :math:`C_s (2\pi/\tau)\,\Delta T` from the first step, with :math:`C_s` the
+  skin heat capacity per area: 1.45 W m\ :sup:`-2` per kelvin for
+  :math:`C_s = 2\times10^{4}` J m\ :sup:`-2` K\ :sup:`-1` and :math:`\tau` of one day. A
+  column that starts at 270 K with the default :math:`T_{\text{deep}}` of 300 K is pulled back
+  by about 43 W m\ :sup:`-2`, over the time :math:`\tau/2\pi` of 3.8 hours, so a start far
+  from ``seb_t_deep_default`` relaxes toward it and the per-column start is partly lost. Set
+  ``seb_t_deep_default`` near the mean of the file's land values; the log line of each level
+  prints the largest difference, or set the deep temperature per column from the file as
+  described next. A real file can hold land values outside
+  the default range of 200 K to 340 K (a hot desert, a polar plateau); the two range inputs
+  widen it. Without
+  ``erf.radiation.seb_surface_layer_uses_skin`` the surface layer keeps using the file's skin
+  temperature on land for the whole run, while the balance's skin evolves from it. The run stops
+  when the file of level 0, or of a finer level that takes its own file's value, lacks the field,
+  when the radiation model is not the two-stream one, when a land-surface, urban or surface
+  model is on, and when a land
+  value is not finite or lies outside ``[seb_prognostic_t_min_k, seb_prognostic_t_max_k]``, the
+  range the balance holds :math:`T_s` in. A level made later in the run is filled from its
+  parent, whose skin has evolved by then, also when it has a file. A restart takes :math:`T_s`
+  from the checkpoint, or ``erf.rad_t_sfc`` when the checkpoint was written without the balance.
+- **Deep temperature from the initial file.** The restoring term of the balance,
+  :math:`-C_s (2\pi/\tau)(T_s - T_{\text{deep}})`, pulls the skin of every column toward the
+  deep temperature :math:`T_{\text{deep}}`, which is the one value ``seb_t_deep_default``
+  unless this input is set. Over real terrain one value cannot be near the skin of both a
+  mountain and a valley. A wrfinput file carries ``TMN``, the soil temperature at the lower
+  boundary of WRF's soil column [K], in every column. With ``erf.radiation.seb_init_t_deep_from_file = true`` and the prognostic
+  balance,
+
+  .. math::
+
+     T_{\text{deep}}(i,j,t_0) =
+     \begin{cases}
+       T_{\text{TMN}}(i,j), & \text{land (mask} \neq 0\text{)} \\
+       T_{\text{deep,0}},   & \text{water (mask} = 0\text{)}
+     \end{cases}
+
+  where :math:`T_{\text{TMN}}` is the file's ``TMN`` and :math:`T_{\text{deep,0}}` is
+  ``seb_t_deep_default`` at level 0 and, at a finer level, the value the fill from its parent
+  gave the column. The balance does not run on a water column, so the value there is not used,
+  except as described for the skin above.
+
+  **What changes in the balance.** Without the input ERF sets :math:`T_{\text{deep}}` to
+  ``seb_t_deep_default`` before every step. With it :math:`T_{\text{deep}}` is part of the
+  surface state, like :math:`T_s`: it is not reset, a new level takes it from its parent,
+  fine levels are averaged down onto the coarse level under two-way coupling, a regrid keeps
+  it, and the checkpoint holds it (see `Multiple Levels`_ for the three rules). Without
+  ``seb_deep_prognostic_enable`` it then keeps the file's value for the whole run, apart from
+  the averaging down under a finer level. With ``seb_deep_prognostic_enable`` the file's value
+  is the first value of the evolving :math:`T_{\text{deep}}` (`Force-Restore Hydrology`_), in
+  place of ``seb_t_deep_default``.
+
+  **Levels.** A finer level that read a wrfinput file of its own takes that file's ``TMN`` on
+  land. A level without a file is filled from its parent, and so holds the parent's ``TMN``,
+  interpolated. So is a level that takes its radiation from its parent, and a level made
+  later in the run, also when it has a file. Unlike the skin temperature, ``TMN`` does not
+  depend on ``erf.nc_low_file``: ERF reads it from the initial file only.
+
+  **When the run stops.** The reader keeps ``TMN`` only when every column of the level has a
+  value between 0 K and 1000 K, water columns included, and reports a field it does not keep.
+  The run stops when the file of level 0, or of a finer level that has a file, gave no ``TMN``
+  the reader kept (so also with ``erf.init_type`` other than ``WRFInput``), when the radiation
+  model is not the two-stream one, when the balance is not prognostic, when a land-surface,
+  urban or surface model is on, and when a land value is not finite or lies outside
+  ``[seb_prognostic_t_min_k, seb_prognostic_t_max_k]``. The last range is the one the balance
+  holds :math:`T_s` in: a skin cannot reach a deep temperature outside it.
+
+  **What the file's value stands for.** With :math:`\tau` of one day the term restores the
+  skin toward :math:`T_{\text{deep}}` over a few hours, so a :math:`T_{\text{deep}}` that
+  differs from the mean of the skin over the day by :math:`\Delta T` adds the steady flux
+  :math:`C_s (2\pi/\tau)\,\Delta T` to the balance, 1.45 W m\ :sup:`-2` per kelvin with the
+  defaults. ERF takes ``TMN`` as the file gives it and does not test how near it is to that
+  mean. Without ``seb_deep_prognostic_enable`` the difference acts for the whole run. With
+  it :math:`T_{\text{deep}}` relaxes toward the skin with the e-folding time :math:`\tau`,
+  so the file's value is mostly replaced after a few days.
+
+  **Restart.** The file is not read on a restart. :math:`T_{\text{deep}}` comes from
+  ``TwoStream_TDeep`` of the checkpoint, so a restarted run continues bit for bit. A checkpoint
+  written without the input has no such file: every column then holds ``seb_t_deep_default``,
+  which is what that run used, and a NOTE says so. A fine land column with no coarse land column next to it also holds
+  ``seb_t_deep_default``, as described for the skin. The input must stay set on the restart;
+  without it ERF again sets :math:`T_{\text{deep}}` to ``seb_t_deep_default`` before every
+  step, and a NOTE says that the checkpoint's field is not read.
+- **Soil water from the initial file.** The balance holds two water contents per column
+  [m\ :sup:`3`/m\ :sup:`3`]: :math:`q_s`, the mean of the top :math:`d_1` =
+  ``seb_moisture_layer_depth_m`` of soil, and :math:`q_{\text{deep}}`, which :math:`q_s`
+  restores toward. Without this input every column starts at ``seb_q_sfc_default`` and holds
+  ``seb_q_deep_default``. A wrfinput file carries ``SMOIS``, the water content of :math:`N`
+  soil layers per column, the top one first, and ``DZS``, their thicknesses
+  :math:`\Delta z_n` [m]. With ``erf.radiation.seb_init_soil_moisture_from_file = true`` and
+  the prognostic balance, a land column starts from the means of the file's profile,
+
+  .. math::
+
+     q_s(i,j,t_0) = \overline{q}(d_1), \qquad q_{\text{deep}}(i,j,t_0) = \overline{q}(d_2),
+     \qquad
+     \overline{q}(d) = \sum_{n=1}^{N} w_n(d)\,\text{SMOIS}_n(i,j), \qquad
+     w_n(d) = \frac{o_n(d)}{\sum_{m=1}^{N} o_m(d)}, \qquad
+     o_n(d) = \max\left(0, \min(z_n, d) - z_{n-1}\right),
+
+  where :math:`z_0 = 0` and :math:`z_n = z_{n-1} + \Delta z_n` are the layer bottoms,
+  :math:`o_n` is the part of layer :math:`n` inside the top :math:`d` (the parts sum to
+  :math:`d` when the layers reach it), and
+  :math:`d_2` = ``seb_deep_layer_depth_m`` is the depth of the soil column, which contains
+  the top layer. A water column keeps ``seb_q_sfc_default`` and ``seb_q_deep_default`` at
+  level 0 and, at a finer level, what the fill from its parent gave it; the balance does not
+  run there.
+
+  **Why a thickness-weighted mean.** :math:`\rho_w d\,\overline{q}(d)` is the water the
+  file holds in the top :math:`d` of soil [kg m\ :sup:`-2`], so the balance starts with the
+  file's amount of water in each of its two depths. The weights are not negative and sum to
+  one: a mean lies between the smallest and the largest layer value it reads. A layer below
+  :math:`d` has no weight and is not read (to the rounding of the layer bottoms).
+
+  **What changes in the balance.** Without the input ERF sets :math:`q_{\text{deep}}` to
+  ``seb_q_deep_default`` before every step (unless ``seb_deep_prognostic_enable`` evolves
+  it). With it :math:`q_{\text{deep}}` is part of the surface state, like :math:`q_s`: it is
+  not reset, a new level takes it from its parent, fine levels are averaged down onto the
+  coarse level under two-way coupling, a regrid keeps it, and the checkpoint holds it (see
+  `Multiple Levels`_ for the three rules). Without ``seb_deep_prognostic_enable`` it then
+  keeps the file's value for the whole run, apart from the averaging down under a finer
+  level, and :math:`q_s` restores toward it. With ``seb_deep_prognostic_enable`` the file's
+  value is the first value of the reservoir (`Force-Restore Hydrology`_), in place of
+  ``seb_q_deep_default``. ``seb_deep_layer_depth_m`` may be given with either of the two.
+
+  **Levels.** A finer level that read a wrfinput file of its own takes the means of that
+  file's ``SMOIS`` on land, with that file's ``DZS``. A level without a file is filled from
+  its parent. So is a level that takes its radiation from its parent, and a level made later
+  in the run, also when it has a file.
+
+  **When the run stops.** The reader keeps ``SMOIS`` only when every value of the level,
+  water columns included, lies between 0 and 1, and reports a field it does not keep. The
+  run stops when the file of level 0, or of a finer level that has a file, gave no ``SMOIS``
+  or no ``DZS`` the reader kept (so also with ``erf.init_type`` other than ``WRFInput``),
+  when the layers of the file together are shallower than :math:`d_2` (the mean would need
+  water the file does not hold; a relative shortfall of :math:`10^{-5}`, which
+  single-precision thicknesses can leave, is accepted), when the radiation model is not the
+  two-stream one, when the balance is not prognostic, when a land-surface, urban or surface
+  model is on, and when a land mean is not finite or lies outside
+  ``[seb_prognostic_q_min, seb_prognostic_q_max]``, or above ``seb_soil_porosity`` when a
+  porosity is set. The message gives the number of such columns for each depth and the
+  largest mean above the range. ERF does not clamp a file's value into the range. The
+  file's values are single-precision, so a mean within a relative :math:`10^{-6}` of a
+  bound counts as on it and the column starts at the bound: a soil the file holds
+  saturated at the porosity is usable. A single-precision build allows ten of its own
+  rounding units, :math:`1.2 \times 10^{-6}`. The same range applies to :math:`q_s` and
+  :math:`q_{\text{deep}}`.
+
+  **What the file's values stand for.** ``SMOIS`` is a volumetric water content that
+  belongs with the soil properties of whatever made the file. ERF takes it as the file
+  gives it. Two
+  consequences follow. The wilting point, field capacity and porosity of ``seb_soil_type``
+  may differ from those of the file's soil, so the same water content can stand for a
+  different wetness. And a land column where the file holds a value above the porosity
+  (some files hold 1 in columns without soil; check the file) stops the run when
+  a porosity is set. The porosity is one value for the domain, so with the hydrology
+  (``seb_precipitation_source`` or ``seb_deep_prognostic_enable``) set
+  ``seb_soil_porosity`` at or above the largest mean the message gives, or run without the
+  hydrology. Two inputs still use the defaults: with ``seb_soil_type`` and no
+  ``seb_surface_heat_capacity`` given, the heat capacity is evaluated at
+  ``seb_q_sfc_default``, not at the file's values, so set that default to a representative
+  water content of the land; and the start-up checks of ``seb_q_sfc_default`` and
+  ``seb_q_deep_default`` against the porosity still apply. See
+  :ref:`sec:TwoStreamForceRestoreSpinUp` for how long the file's values last in a run.
+
+  **Restart.** The file is not read on a restart. :math:`q_s` and :math:`q_{\text{deep}}`
+  come from the checkpoint (``TwoStream_QSfc`` and ``TwoStream_QDeep``), so a restarted run
+  continues bit for bit. A checkpoint written without the input, and without the deep
+  reservoir, has no ``TwoStream_QDeep``: every column then holds ``seb_q_deep_default``,
+  which is what that run used, and a NOTE says so. The input must stay set on the restart;
+  without it ERF again sets :math:`q_{\text{deep}}` to ``seb_q_deep_default`` before every
+  step, and a NOTE says that the checkpoint's field is not read.
 - **Call cadence.** The sweep runs once every slow step, from the old state, and there is no
-  call-frequency input: one gray sweep per column costs about a millisecond per ten thousand
-  cells, so unlike RRTMGP (``erf.rad_freq_in_steps``) it is not worth skipping steps.
+  call-frequency input: the two-stream model costs about 1.2 ms per step for seven thousand
+  cells (see :ref:`sec:TwoStreamVsRRTMGP`), so unlike RRTMGP (``erf.rad_freq_in_steps``) it is not worth skipping steps.
 - **Diagnostics file.** The diagnostics are off by default. Setting
   ``erf.radiation.diag_enable = true`` writes ``radiation_diag.dat``
   (``erf.radiation.diag_file``) in the run directory, with a ``pre_dycore`` and a
@@ -467,6 +670,232 @@ Limitations
   report -- so on a refined run the rows present are those of the sweeping levels, not one
   set per level in the hierarchy. The file is appended to rather than truncated, as ERF's other
   data logs are, so a rerun in the same directory extends the previous run's rows.
+
+.. _sec:TwoStreamForceRestoreSpinUp:
+
+Starting the Force-Restore Soil From Data, and Spin-Up
+------------------------------------------------------
+
+The force-restore balance carries four fields per land column: the skin temperature
+:math:`T_s`, the deep temperature :math:`T_{\text{deep}}`, the top-layer water
+:math:`q_s` and the deep water :math:`q_{\text{deep}}`. Each has an input that starts it
+from a wrfinput file. This section lists them, gives the time each field takes to adjust,
+derived from the equations above, and gives a recipe for a run that starts from data.
+
+.. list-table:: The first value of each field, and how fast the balance changes it
+   :header-rows: 1
+   :widths: 12 24 22 42
+
+   * - Field
+     - Input
+     - File variable
+     - Adjustment in the run
+   * - :math:`T_s`
+     - ``seb_init_skin_from_file``
+     - ``TSK`` (``SKINTEMP`` of a metgrid file)
+     - Restores toward :math:`T_{\text{deep}}` with the e-folding time
+       :math:`\tau / 2\pi` of the restoring term alone: 3.8 h for
+       ``seb_restore_timescale_s`` = 86400 s. The fluxes damp it too, so this is an upper
+       bound
+   * - :math:`T_{\text{deep}}`
+     - ``seb_init_t_deep_from_file``
+     - ``TMN``
+     - None without ``seb_deep_prognostic_enable``. With it, relaxes toward :math:`T_s`
+       with the e-folding time :math:`\tau`: 1 day
+   * - :math:`q_s`
+     - ``seb_init_soil_moisture_from_file``
+     - ``SMOIS``, ``DZS``
+     - Restores toward :math:`q_{\text{deep}}` with the e-folding time :math:`\tau_q`:
+       1 day for ``seb_moisture_restore_timescale_s`` = 86400 s
+   * - :math:`q_{\text{deep}}`
+     - ``seb_init_soil_moisture_from_file``
+     - ``SMOIS``, ``DZS``
+     - None without ``seb_deep_prognostic_enable``. With it, changes at
+       :math:`(P - E)/(\rho_w d_2)`, by drainage above the field capacity and by runoff
+       above the porosity; no restoring term below the field capacity
+
+**The top layer forgets its first value.** With a latent heat flux LE and a fixed
+:math:`q_{\text{deep}}`, the equation of :math:`q_s` has the solution
+
+.. math::
+
+   q_s(t) = q_{s,\infty} + \left(q_s(t_0) - q_{s,\infty}\right) e^{-(t - t_0)/\tau_q},
+   \qquad
+   q_{s,\infty} = q_{\text{deep}} - \frac{\tau_q\,\text{LE}}{L_v \rho_w d_1},
+
+for a constant LE (with ``seb_surface_layer_uses_moisture`` LE falls as :math:`q_s`
+falls, so the approach is not a single exponential). Here :math:`d_1` is the depth
+``seb_moisture_layer_depth_m``, written :math:`d_s` further down this page. The file's top-layer value is 63 % replaced after :math:`\tau_q` and
+95 % after :math:`3\tau_q`. What remains is set by :math:`q_{\text{deep}}` and the
+evaporation: with the defaults (:math:`\tau_q` = 1 day, :math:`d_1` = 0.1 m) a mean LE of
+100 W m\ :sup:`-2` holds :math:`q_s` 0.035 m\ :sup:`3`/m\ :sup:`3` below
+:math:`q_{\text{deep}}`. So for a run of more than a day the value that matters most is
+:math:`q_{\text{deep}}`, and it should come from data.
+
+**The deep water does not spin up.** With the deep reservoir, a mean LE of
+100 W m\ :sup:`-2` (:math:`E` = 3.5 mm per day) lowers :math:`q_{\text{deep}}` by
+0.0035 m\ :sup:`3`/m\ :sup:`3` per day for :math:`d_2` = 1 m. Below the field capacity nothing restores it. Above the field
+capacity ``seb_drainage_enable`` relaxes it toward the field capacity, and water above the
+porosity runs off, so a file mean above the field capacity of ``seb_soil_type`` does not
+last. A wrong first value below the field capacity therefore stays for the whole of a run
+of days, and no spin-up of that length removes it: the first value has to come from data
+that describe the soil before the run.
+
+**Recipe.**
+
+1. Make the wrfinput file from an analysis that carries soil water and soil temperature
+   (for example ERA5 or a WRF run, through WPS and ``real.exe``), so that the file holds
+   ``TSK``, ``TMN``, ``SMOIS``, ``DZS`` and ``LANDMASK``. ERF reports each field it keeps
+   and each it does not at the start (:ref:`subsec:wrfinput-surface-fields`).
+2. Set ``erf.radiation.seb_prognostic_enable = true`` and the three inputs
+   ``seb_init_skin_from_file``, ``seb_init_t_deep_from_file`` and
+   ``seb_init_soil_moisture_from_file``. Leave ``seb_moisture_layer_depth_m`` and
+   ``seb_deep_layer_depth_m`` at depths the file's layers reach; the run stops when they do
+   not.
+3. Read the report lines of the three inputs in the log: each gives the number of land
+   columns set and the range of the values. A range that is not that of the region is a
+   sign of a file that does not describe the case. With ``seb_soil_type``, set
+   ``seb_q_sfc_default`` to a water content inside the reported range of :math:`q_s`: the
+   surface heat capacity is evaluated there. If the run stops because a land mean is above
+   the porosity, give ``seb_soil_porosity`` at or above the mean the message names, or run
+   without the hydrology.
+4. Start the run at least :math:`3\,\tau/2\pi` (about half a day with the defaults) before
+   the period of interest, so that :math:`T_s` has left the file's instantaneous skin
+   value and follows the balance's own fluxes. Starting :math:`3\tau_q` (three days) before
+   lets :math:`q_s` reach its balance with :math:`q_{\text{deep}}` and the evaporation as
+   well. The atmosphere's own spin-up is a separate matter.
+5. Check the spin-up in the 2D plotfile (``seb_t_sfc``, ``seb_q_sfc``, ``seb_t_deep``,
+   ``seb_q_deep``): compare the mean over the land columns at the same hour of two
+   successive days. The fields are spun up when that difference is small against the
+   signal of interest.
+6. To reuse a spin-up, restart from its checkpoint: it holds all four fields per column.
+   Keep the three inputs set on the restart.
+
+ERF has no case yet that compares a run started this way with observations of soil water
+or surface fluxes. The times above follow from the equations of the balance and are not a
+measure of accuracy.
+
+.. _sec:TwoStreamVsRRTMGP:
+
+Comparison with RRTMGP
+--------------------------------------
+
+The two-stream model is a gray, broadband scheme. RRTMGP is a k-distribution model with gas
+optics from lookup tables. The table below lists what each one represents in ERF, and what the
+two-stream model leaves out. It describes the models; it is not a measurement of accuracy.
+No case in ERF yet compares the fluxes or heating rates of the two models. Two-stream keys are
+read under ``erf.radiation.``; RRTMGP keys are written in full.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 28 28 28
+
+   * - Aspect
+     - Two-stream
+     - RRTMGP
+     - Limitation of the two-stream model
+   * - Spectral resolution
+     - One gray shortwave band and one gray longwave band
+     - 224 shortwave and 256 longwave g-points
+     - No water-vapor window and no CO\ :sub:`2` band. Absorption does not depend on pressure
+       or temperature, and longwave scattering is not included. Longwave cooling-to-space and
+       heating-rate profiles are therefore approximate.
+   * - Gases
+     - Dry air and water vapor only, through user coefficients
+       (``tau_sw_coeff_qv`` and ``tau_lw_coeff_qv`` with ``per_layer``; ``sw_kabs_vapor`` and
+       ``lw_kabs_vapor`` with ``mass``; ``lw_kabs_vapor`` also with ``per_layer`` when
+       ``lw_mass_absorption_enable`` is true)
+     - H\ :sub:`2`\ O, CO\ :sub:`2`, O\ :sub:`3`, N\ :sub:`2`\ O, CO, CH\ :sub:`4`,
+       O\ :sub:`2`, N\ :sub:`2`
+     - No CO\ :sub:`2`, ozone or methane. With ``per_layer`` water vapor has no radiative
+       effect unless ``tau_sw_dynamic_enable`` / ``tau_lw_dynamic_enable`` are true and the
+       coefficients are set, or (longwave only) ``lw_mass_absorption_enable`` is true. All are
+       off or zero by default.
+   * - Optical depth
+     - ``tau_model = per_layer`` (default) or ``mass``
+     - Computed from the gas state
+     - With ``per_layer`` the column optical depth grows with the number of vertical cells
+       (42 cells with the default longwave value give a column optical depth of 42), so its
+       coefficients must be tuned again when the grid changes. ``mass`` removes this dependence
+       for the gas and ``qc`` terms (``lw_mass_absorption_enable`` does the same for the
+       longwave clear-sky term with ``per_layer``). Three terms are still added per layer in
+       both modes: the ``tau_*_coeff_*`` terms, the cloud band ``cloud_tau_per_layer``
+       (``tau_profile_type = cloud_layer``), and the constant aerosol profile
+       ``aerosol_tau_per_layer``. With any of these, the column optical depth still changes
+       when the grid is refined. The mass
+       coefficients are flux coefficients (no diffusivity factor), to be tuned rather than
+       taken from line data.
+   * - Cloud phase
+     - Liquid water (``qc``) only, and only through an option that reads it: ``tau_model =
+       mass``, ``lw_mass_absorption_enable`` (longwave), the ``tau_*_coeff_qc`` terms with
+       dynamic optical depth, or ``cloud_fraction_prog_enable`` (with ``tau_profile_type = cloud_layer`` and
+       ``cloud_fraction > 0``). With ``per_layer`` and none of
+       these on (the default), ``qc`` has no radiative effect, and clouds are only the
+       prescribed height band (``tau_profile_type = cloud_layer``).
+     - Liquid, and ice when the moisture model carries cloud ice
+     - Ice and mixed-phase clouds are not represented. By default, the model's clouds do not
+       follow the resolved cloud water.
+   * - Cloud fraction and overlap
+     - Clear and cloudy fluxes blended linearly by one domain-wide value, ``cloud_fraction``
+       (default 0, so only the clear column is computed; with ``mass`` that column already
+       includes the resolved ``qc``, and ``cloud_fraction`` blends in only the prescribed band). The fraction diagnosed from RH and
+       ``qc`` (``cloud_fraction_prog_enable``; see `Cloud Fraction Diagnosis`_) does not
+       change this blend; it only scales the cloud-band optical depth in the cloudy column.
+     - Cloud fraction 1 where :math:`q_c + q_i > 0`, else 0. McICA with maximum-random overlap
+       is coded, but with this fraction ``erf.rad_do_subcol_sampling`` has no effect (#5212).
+     - The overlap of cloud layers is not represented, and the blend weight does not vary in
+       space. With ``cloud_fraction = 0``, setting ``cloud_fraction_prog_enable = true`` gives
+       clear-sky fluxes only. Neither model represents overlap in ERF today; only the
+       two-stream model represents partial cloud cover.
+   * - Cloud optics
+     - Cloud band, both modes and both bands: ``cloud_tau_per_layer``, with
+       ``cloud_single_scattering_albedo`` and ``cloud_asymmetry_factor`` in the shortwave.
+       ``mass`` only: ``qc`` with ``sw_kext_cloud``, ``sw_cloud_omega`` and ``sw_cloud_g`` in the
+       shortwave, and ``lw_kabs_cloud`` in the longwave, which gives the Stephens (1978)
+       emissivity :math:`1 - e^{-0.158\,\text{LWP}}` (also with ``lw_mass_absorption_enable``)
+     - Cloud-optics lookup tables
+     - The result depends on the chosen cloud parameters and mode. The ``sw_*`` cloud keys have
+       no effect with ``per_layer``; the ``lw_kabs_*`` keys act with ``mass`` or with
+       ``lw_mass_absorption_enable``.
+   * - Aerosol
+     - Prescribed aerosol optical depth (``aerosol_enable``, default false)
+     - Not supported (``erf.rad_do_aerosol = true`` stops the run)
+     - --
+   * - Surface coupling
+     - Direct and diffuse broadband albedo, and emissivity
+     - Direct and diffuse albedo in the visible and near-infrared bands, and surface emissivity
+       (from the land-surface model or surface layer when present, else 0.98)
+     - No visible / near-infrared split. The two-stream model forces Noah-MP with broadband
+       fluxes but cannot force SLM (see `Radiative Forcing of a Land-Surface Model`_).
+   * - Top of the domain
+     - Taken as the top of the atmosphere: no downward longwave, full solar beam
+     - Same: no layer is added above the domain top
+     - Shared by both models. Nothing is emitted, absorbed or scattered above the top. With
+       ``mass`` and the default coefficients, a gray-column estimate gives a downward longwave
+       flux at the surface about 11% too small for a 2 km top (28% for 1 km), and a surface
+       direct beam about 9% too large for a 2 km top with the sun overhead. With
+       ``per_layer`` the column is usually opaque, so the longwave effect is small.
+   * - Solar geometry
+     - Instantaneous :math:`\cos\theta_z` at each step
+     - :math:`\cos\theta_z` averaged over ``erf.rad_freq_in_steps`` steps (one step by
+       default)
+     - Small difference that grows with ``erf.rad_freq_in_steps``; both use the same orbital
+       code.
+   * - Cost
+     - One column sweep per step (the ``post_dycore`` call reuses the ``pre_dycore`` sweep);
+       about 1.2 ms per step for 7,056 cells
+     - About 350 to 360 times the two-stream cost per step on one CPU core; called every
+       ``erf.rad_freq_in_steps`` steps
+     - --
+
+The cost row comes from ``Exec/CanonicalTests/Radiation/TwoStream_vs_RRTMGP_Timing``
+(one CPU core, the same grid, sounding and moisture model for both; measured in November 2026;
+cost scales linearly with cell count from 7,056 to 56,448 cells for both). RRTMGP is designed for GPUs, so the ratio on a GPU
+is expected to differ. The top-of-domain numbers come from a standalone gray-column calculation
+with a standard atmosphere, not from an ERF run. The two-stream checks in
+``Exec/CanonicalTests/Radiation/TwoStream_Benchmark_Suite`` compare against closed-form
+solutions (clear-sky shortwave, isothermal longwave) and qualitative checks (cloud layers,
+time stepping), not against RRTMGP.
 
 Surface Energy Balance
 --------------------------------------
@@ -525,8 +954,9 @@ the surface layer keeps its own temperature there.
 
 **Soil moisture.** With the prognostic balance, :math:`q_s` is the volumetric water content
 [m\ :sup:`3`/m\ :sup:`3`] of the top ``seb_moisture_layer_depth_m`` :math:`d_s` of soil: the latent
-heat flux drains it, and it restores to ``seb_q_deep_default`` over
-``seb_moisture_restore_timescale_s`` :math:`\tau_q`,
+heat flux drains it, and it restores to ``seb_q_deep_default`` (or, with
+``seb_init_soil_moisture_from_file``, to the column's own :math:`q_\text{deep}` from the
+initial file) over ``seb_moisture_restore_timescale_s`` :math:`\tau_q`,
 
 .. math::
 
@@ -589,7 +1019,7 @@ day of the year counted from 0 at 00:00 on 1 January and shifted half a year whe
 
 with :math:`SW_\downarrow` the net shortwave the balance holds divided by
 :math:`1 - \alpha` (the sweep's with ``seb_use_radiation_fluxes``). :math:`r_c` is capped at
-:math:`10^6` s/m after the vapour-deficit factor. Noah-MP applies the same factors per sunlit
+:math:`10^6` s/m after the vapor-deficit factor. Noah-MP applies the same factors per sunlit
 and shaded leaf, with absorbed PAR, the canopy temperature and canopy-air humidity and a
 root-zone soil-water factor, so the two agree in form, not in every detail. The bare soil (the whole surface without a vegetation type)
 evaporates through Noah-MP's soil resistance (ground-evaporation option 1, Sakaguchi and Zeng),
@@ -614,7 +1044,9 @@ transpiration included, act on it, where Noah-MP draws transpiration from the ro
 :math:`d_s` = 0.1 m the layer loses about 0.005 m\ :sup:`3`/m\ :sup:`3` per hour. Over several
 days, though, the canopy shuts down as the top layer dries, even over a wet root zone.
 :math:`q_s` also restores toward ``seb_q_deep_default``, which defaults to 0; ERF prints a
-NOTE at start-up when it is below the wilting point.
+NOTE at start-up when it is below the wilting point. With
+``seb_init_soil_moisture_from_file`` a land column restores toward its own
+:math:`q_{\text{deep}}` from the file and the NOTE is not printed.
 
 With the skin coupling and a soil type, the surface layer's land roughness length, unless
 ``erf.most.z0`` is given, comes from Noah-MP's tables: :math:`f_\text{veg}\, z_{0,\text{veg}} + (1 - f_\text{veg})\, z_{0,\text{soil}}`
@@ -823,7 +1255,8 @@ The default is off, and the results are then unchanged. The state is the snow wa
 
 where :math:`P_n` is the frozen precipitation, :math:`E_n` the sublimation and :math:`F_n` the
 melt, all in kg m\ :sup:`-2` s\ :sup:`-1`. :math:`P_n` is the change over the step of the
-microphysics scheme's snow, graupel and hail accumulations at the surface. With the snow layer
+microphysics scheme's snow, graupel and hail accumulations at the surface; for WSM6 and WDM6
+it is the change of the total less the rain, which also counts the cloud ice that fell out. With the snow layer
 on, the hydrology's rain :math:`P` is the rest: the scheme's total minus the frozen part (the
 rain accumulation for a scheme without a total), so the two always add up to what the
 hydrology takes without the snow layer. A scheme without those accumulations (Kessler,
@@ -940,6 +1373,99 @@ above the melting point.
 
 Reference: Douville, H., J.-F. Royer and J.-F. Mahfouf, 1995, Climate Dynamics, 12, 21-35.
 
+.. _sec:TwoStreamSurfaceMaps:
+
+Albedo and Emissivity per Column from a File
+----------------------------------------------
+
+Without a land-surface model the ground of every column has one shortwave albedo
+:math:`\alpha_g` (``surface_albedo_sw``) and one longwave emissivity
+:math:`\epsilon_{\text{lw}}` (``surface_emissivity_lw``). Two inputs replace them, each on
+its own, with a field of the ``wrfinput`` file
+(:ref:`subsec:wrfinput-surface-fields`):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 20 40
+
+   * - Input (``erf.radiation.``)
+     - Field of the file
+     - Replaces
+   * - ``seb_albedo_from_file``
+     - ``ALBBCK``, else ``ALBEDO``
+     - ``surface_albedo_sw``
+   * - ``seb_emissivity_from_file``
+     - ``EMISS``
+     - ``surface_emissivity_lw``
+
+**What changes.** Nothing in the equations: the column sweep and the balance read
+:math:`\alpha_g(x, y)` and :math:`\epsilon_{\text{lw}}(x, y)` where they read the two
+numbers. At the ground of a column
+
+.. math::
+
+   S_{\text{net}} = S^\downarrow_{\text{dir}}\,(1 - \alpha_{\text{dir}})
+                  + S^\downarrow_{\text{dif}}\,(1 - \alpha_{\text{dif}}), \qquad
+   L_{\text{net}} = \epsilon_{\text{lw}}\,\bigl(L^\downarrow - \sigma T_s^4\bigr),
+
+with :math:`S^\downarrow_{\text{dir}}` and :math:`S^\downarrow_{\text{dif}}` the direct and
+diffuse shortwave that reach the ground [W m\ :sup:`-2`], :math:`L^\downarrow` the downward
+longwave there [W m\ :sup:`-2`], :math:`\sigma` the Stefan-Boltzmann constant and
+:math:`T_s` the skin temperature [K]. The file holds one broadband albedo, so
+:math:`\alpha_{\text{dir}} = \alpha_{\text{dif}} = \alpha_g(x, y)` and
+``surface_albedo_sw_diffuse`` cannot be given with ``seb_albedo_from_file``.
+:math:`S_{\text{net}}` and :math:`L_{\text{net}}` are the outputs ``seb_sw_net`` and
+``seb_lw_net``; the fields themselves are ``seb_albedo`` and ``seb_emissivity``.
+
+**Which albedo.** ``ALBBCK`` is the snow-free (background) albedo and ``ALBEDO`` the albedo
+of the file's time, which includes the snow on the ground then. ``ALBBCK`` is taken when the
+file holds it, and ``ALBEDO`` otherwise; the log names the one taken. With the snow layer
+(:ref:`sec:TwoStreamForceRestoreSnow`) the field is the :math:`\alpha_g` the snow albedo is
+blended onto, per column, and the file must hold ``ALBBCK``: with ``ALBEDO`` the snow of
+the file's time would be counted twice.
+
+**Where.** Every column, land and water. The sweep runs over water too, and the file's
+fields hold a water albedo and emissivity there. Building footprints (IBSEB) keep the
+file's value as they kept the input's.
+
+**Levels and time.** The fields are data of the initial time and do not evolve. A finer
+level with a ``wrfinput`` file of its own takes that file's fields. A level without one,
+also one made or moved by a regrid, takes the value of the coarser column it lies in. The
+fields are not averaged down from a finer level. The checkpoint holds them, and a restart
+takes them from there, so the input must stay set on the restart.
+
+**Limits.**
+
+- A ``wrfinput`` file written by ``real.exe`` holds ``ALBBCK`` and no ``EMISS``; ``EMISS``
+  is in ``wrfout`` files.
+- A field with a value outside [0, 1], or one that does not cover every column, is not held
+  (:ref:`subsec:wrfinput-surface-fields`), and the run then stops at start-up with a message that names
+  the input. When ``ALBBCK`` is not held and ``ALBEDO`` is, ``ALBEDO`` is taken, also when
+  ``ALBBCK`` is in the file with a value outside [0, 1]. The choice is made level by level,
+  so a nest whose file has no ``ALBBCK`` can hold ``ALBEDO`` over a parent that holds
+  ``ALBBCK``; the log line of each level names the field, and a WARNING names the two
+  levels when a level and the one below it hold different kinds.
+- ERF takes the values of the file as they are. Adjustments another model makes to these
+  fields when it starts are not made here.
+- A level whose boxes do not span the column takes its radiation from its parent and does
+  not sweep. Its ``seb_albedo`` and ``seb_emissivity`` hold the file's values, and the
+  fluxes it receives were computed with the parent's (a NOTE says so).
+- With ``sw_enabled = false`` the albedo has no effect, and with ``lw_enabled = false`` the
+  emissivity has none.
+- The analytic building modes of IBSEB keep their own ground albedo and emissivity inputs.
+- A run that sets neither input still reads ``EMISS`` when the file has it and writes it to
+  the checkpoint, as it does the other surface fields. An executable built before ``EMISS``
+  was added does not know that entry of the checkpoint: it prints a warning and drops the
+  surface fields of that checkpoint.
+- With the snow layer, ``seb_albedo`` of a level made or moved by a regrid shows the file's
+  snow-free albedo until the next radiation call, which writes the blend with the snow.
+- Both inputs need ``seb_prognostic_enable`` and no land-surface, urban or surface model: the
+  reader holds the fields only then.
+- With ``seb_use_radiation_fluxes = false`` the balance takes its net fluxes from the
+  ``seb_*_flux_default`` inputs, so the fields then act on the sweep (the heating rates and
+  the upward fluxes) and not on the balance.
+- The albedo does not depend on the solar zenith angle, on soil moisture or on the season.
+
 External Surface-Temperature Provider Ownership
 -------------------------------------------------
 
@@ -1005,6 +1531,176 @@ it takes its land state from level 0 (see :doc:`../CouplingToNoahMP`). Without a
 stores nothing extra and its results are unchanged. The case
 ``Exec/RegTests/NoahMP_Ideal/inputs_noahmp_twostream`` exercises the coupling.
 
+.. _sec:ForceRestoreVsSLMNoahMP:
+
+Comparison with SLM and Noah-MP
+-------------------------------------------------
+
+ERF has three ways to evolve the land surface: the force-restore balance described above, the
+Simplified Land Model (:doc:`../SLM`) and Noah-MP (:doc:`../CouplingToNoahMP`). The table lists
+what each represents in ERF today. The last column states what the simpler models leave out.
+Force-restore keys carry the ``erf.radiation.`` prefix and SLM keys the ``slm.`` prefix; other
+keys are written in full.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 13 22 22 22 21
+
+   * - Aspect
+     - Force-restore
+     - SLM
+     - Noah-MP
+     - Limitation
+   * - Selection and build
+     - ``seb_prognostic_enable`` (it also turns on ``seb_enable`` and ``seb_diagnostic_enable``),
+       with ``erf.radiation_model = TwoStream``. ``seb_enable`` or ``seb_diagnostic_enable``
+       alone only reports the balance; the skin does not evolve. Part of the standard build.
+     - ``erf.land_surface_model = SLM``. Part of the standard build; needs a moisture model.
+     - ``erf.land_surface_model = NOAHMP``. Needs ``-DERF_ENABLE_NOAHMP=ON`` (Fortran, NetCDF,
+       parallel NetCDF) and, in the run directory, ``namelist.erf``, ``NoahmpTable.TBL`` and a
+       land setup file.
+     - The ``seb_*`` keys are read only with the two-stream radiation model. With any other
+       model they are ignored without a message, except ``seb_init_*_from_file``, which abort.
+       Force-restore is an alternative to a land model, not an addition: with SLM or Noah-MP the
+       balance's skin does not evolve, and its hydrology and file initialization abort.
+   * - Soil column
+     - One surface layer (``seb_moisture_layer_depth_m``, 0.1 m), restored toward a deep
+       temperature. An optional deep water reservoir (``seb_deep_prognostic_enable``,
+       ``seb_deep_layer_depth_m``, 1.0 m).
+     - ``slm.nsoil`` layers (default 7) with temperature and soil wetness in each.
+       ``slm.soil_dz`` is required for an idealized run; real cases take the file's layers.
+     - ``erf.lsm_nsoil`` layers (default 4, must equal ``NSOIL`` in ``namelist.erf``) with
+       temperature, total water and liquid water in each.
+     - Force-restore has no soil temperature profile. The deep temperature is
+       ``seb_t_deep_default`` (300 K), reset every step, unless the deep reservoir is on or
+       ``seb_init_t_deep_from_file`` reads ``TMN``.
+   * - Surface temperature
+     - Force-restore equation, explicit, one step per ERF step, with one bulk heat capacity
+       (``seb_surface_heat_capacity``, 2.0e4 J/m²/K, or from ``seb_soil_type``). With
+       ``seb_prognostic_enable``, clamped after each step to [``seb_prognostic_t_min_k``,
+       ``seb_prognostic_t_max_k``] = [200, 340] K without a message; the upper bound is not applied
+       under snow.
+     - Ground-skin energy balance solved by Newton iteration (at most 5 iterations, each change
+       capped at 5 K, tolerance 0.01 K), with a separate canopy temperature. Running out of
+       iterations does not stop the run; a non-finite residual does.
+     - Noah-MP's energy balance over vegetated and bare parts of the cell, every
+       ``NOAH_TIMESTEP`` (required in ``namelist.erf``).
+     - No check that the explicit force-restore step is stable. With skin coupling, a wet surface
+       and the default heat capacity, the step must stay below about 80 s; usual ERF steps are far
+       below that.
+   * - Sensible and latent heat
+     - From the surface layer (``seb_turbulent_flux_source = surface_layer``, default) or from
+       ``seb_hfx_default`` / ``seb_lh_default`` (``defaults``). The skin temperature reaches the
+       surface layer only with ``seb_surface_layer_uses_skin``; the skin moisture only with
+       ``seb_surface_layer_uses_moisture``.
+     - SLM's own bulk Monin-Obukhov fluxes. On land the surface layer rebuilds
+       :math:`u_*`, :math:`\theta_*` and :math:`q_*` from them. SLM's surface temperature always
+       reaches the surface layer.
+     - Noah-MP's fluxes, used by the surface layer in the same way. Noah-MP's skin temperature
+       sets the surface-layer temperature only with
+       ``erf.most.use_lsm_skin_temperature = true`` (default false).
+     - With ``seb_surface_layer_uses_skin = false`` (default) the balance does not change the
+       atmosphere; it only reports a skin temperature.
+   * - Radiation
+     - Broadband. The two-stream fluxes enter only with ``seb_use_radiation_fluxes = true``;
+       otherwise ``seb_sw_flux_default`` and ``seb_lw_flux_default`` (both 0). Broadband
+       albedo and emissivity.
+     - Visible and near-infrared, direct and diffuse, from RRTMGP only, or from
+       ``slm.rad_input_file``. The two-stream model does not feed SLM.
+     - ``SWDOWN``, ``GLW`` and ``COSZEN`` from RRTMGP or the two-stream model.
+     - With the defaults the force-restore balance gets no radiation. SLM run without RRTMGP or
+       a radiation file gets zero radiation and no warning.
+   * - Soil water and evaporation
+     - One surface water content with a soil-water factor between wilting point and field
+       capacity. With ``seb_vegetation_type`` and ``seb_soil_type``, Jarvis canopy and soil
+       resistances from Noah-MP's tables.
+     - Water in each layer, moved by an implicit (Thomas algorithm) diffusion and gravity solve.
+       The bottom is closed except for water above saturation.
+     - Noah-MP's soil water, runoff and groundwater options, set in ``namelist.erf``.
+     - Force-restore has one water bucket and the Jarvis form only. SLM has no gravity drainage
+       out of the bottom layer below saturation.
+   * - Precipitation and runoff
+     - ``seb_precipitation_source = microphysics`` (default ``none``). Runoff above saturation;
+       optional drainage (``seb_drainage_enable``).
+     - Microphysics surface precipitation, canopy interception, infiltration, and pond runoff
+       above ``slm.mws_mx0``.
+     - Microphysics surface precipitation. Runoff is computed but not routed in ERF.
+     - Without microphysics none of the three gets precipitation.
+   * - Vegetation
+     - Optional ``seb_vegetation_type`` (MODIS 1-20 except 15-17), ``seb_vegetation_fraction``
+       and ``seb_leaf_area_index``. No canopy temperature or interception.
+     - ``slm.landtype0`` (MODIS 0-16) and ``slm.LAI0``, or the file's land use and ``LAI``.
+       Jarvis stomata, canopy temperature, interception.
+     - Canopy from ``NoahmpTable.TBL``. Stomata Ball-Berry (option 1, default) or Jarvis
+       (option 2); optional dynamic vegetation.
+     - SLM's defaults (``slm.landtype0 = 16``, ``slm.LAI0 = 0``) give bare soil.
+   * - Snow and frozen soil
+     - Optional single snow bucket on bare ground (``seb_snow_enable``, default false). No
+       frozen soil.
+     - No snow. No latent heat of soil freezing; no water moves between a frozen layer and its
+       neighbor. Stops if the canopy of a vegetated cell is at or below 273.15 K.
+     - Several snow layers (``NSNOW``); frozen soil and supercooled water.
+     - Force-restore snow has no density, heat capacity or aging and no vegetation masking.
+   * - Water and sea ice
+     - Columns with land mask 0 (``LANDMASK`` or ``erf.is_land``) and building footprints are
+       skipped. No sea-ice test.
+     - Cells whose land-use category is water (0, 17 or lake) are skipped; SLM sets this mask
+       itself.
+     - Cells the driver does not process (open water, sea ice) are skipped.
+     - None of the three models a lake, ocean or sea-ice surface; the surface layer's own
+       values apply there.
+   * - Initial state
+     - ``erf.rad_t_sfc`` and the ``seb_*_default`` values, or ``TSK`` / ``SKINTEMP``
+       (``seb_init_skin_from_file``), ``TMN`` (``seb_init_t_deep_from_file``, WRFInput only)
+       and ``SMOIS`` (``seb_init_soil_moisture_from_file``, WRFInput only).
+       Albedo and emissivity per column from ``ALBBCK`` and ``EMISS``
+       (:ref:`sec:TwoStreamSurfaceMaps`, WRFInput only).
+       All need ``seb_prognostic_enable``; a restart uses the checkpoint
+       (:ref:`sec:TwoStreamForceRestoreSpinUp`).
+     - Uniform ``slm.*`` values, WRFInput or metgrid.
+     - A wrfinput-format setup file per level, named in ``namelist.erf``.
+     - --
+   * - Mesh refinement
+     - Runs on every level whose boxes span the domain in z; a level that does not keeps the
+       values it was built with. New and regridded levels are filled from the coarser level, and
+       kept cells retain their values. With two-way coupling a fine level is averaged down (land
+       columns only when water is present).
+     - Runs on every level. New and regridded levels are interpolated from the coarser level
+       (land and water separately), and kept cells retain their state. No average-down.
+       Restart and regrid are tested on two levels.
+     - Levels 0 to 2 can run their own driver with their own setup file; other levels take
+       level 0's fields. No average-down. Level 0 cannot be remade (this stops a restart with
+       ``erf.regrid_level_0_on_restart``, or with more ranks than level-0 boxes), and a level with
+       its own driver cannot be regridded.
+     - --
+   * - GPU
+     - Runs on the device.
+     - Runs on the device.
+     - Runs on the host (Fortran); fields are copied through pinned memory.
+     - --
+   * - Tests
+     - Unit tests against closed forms (Noilhan and Planton 1989, Mahfouf and Noilhan 1996,
+       Douville et al. 1995). CTests for soil moisture, hydrology, snow and the land mask; the
+       multi-level, regrid, restart and surface-layer-flux CTests are registered but disabled.
+     - Restart, regrid, two-level and new-level CTests (bitwise), and a frozen-canopy abort test.
+       The gold-file cases need ``ERF_TEST_ENABLE_EXTRA_LSM_TESTS`` and files from
+       ``ERF_TEST_EXTRA_FILES_DIRECTORY``.
+     - ``Exec/RegTests/NoahMP_Ideal`` (not a CTest). ``TwoStream_NoahMPLevels`` is registered
+       only when built with ``ERF_ENABLE_NOAHMP`` (no CI job has parallel NetCDF), and is
+       disabled with the other two-stream CTests.
+     - None of the three is compared with observations in ERF.
+
+The case ``Exec/CanonicalTests/Radiation/TwoStream_NoahMP_vs_ForceRestore`` runs the
+force-restore balance and Noah-MP side by side under the same two-stream radiation, on
+grassland, dry bare soil and moist bare soil. Against Noah-MP with Jarvis stomata (option 2),
+the force-restore skin temperature is within about 2 K, its sensible heat within about 11 %, its
+latent heat within about 5 %, and the boundary-layer depth within about 6 %. Against Noah-MP's
+default Ball-Berry stomata (option 1), the force-restore latent heat over grass near its peak
+(3.8 h) is 2.4 times higher. Over the dry bare soil both latent heat fluxes are below
+5 W/m². The case uses a soil-derived heat capacity (about 1.2e5 J/m²/K), not
+the 2.0e4 J/m²/K default. No case
+compares SLM with either model.
+
 Cloud Fraction Diagnosis
 --------------------------------
 
@@ -1029,6 +1725,10 @@ where :math:`\epsilon = 0.622`, :math:`p` is the pressure and :math:`T_c = T - 2
 in Celsius (Magnus formula, WMO 2008 coefficients). :math:`q_{c,\text{scale}}`
 (``erf.radiation.cloud_fraction_qc_scale``, default :math:`1 \times 10^{-3}` kg/kg) is the cloud water at
 which the liquid-water term alone reaches 1.
+
+This :math:`C_f` scales the prescribed cloud-band optical depth (``tau_profile_type = cloud_layer``)
+level by level inside the cloudy column. It does not replace ``erf.radiation.cloud_fraction``,
+which sets the clear/cloudy blend; with ``cloud_fraction = 0`` the cloudy column is not computed.
 
 Solar Geometry and Diurnal Cycle
 --------------------------------

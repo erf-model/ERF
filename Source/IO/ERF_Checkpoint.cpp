@@ -128,7 +128,8 @@ ERF::WriteCheckpointFile () const
             schema << erf_sbm::restart_schema(sbm_state_manager->layout(),
                                               boundaries.identity(),
                                               erf_sbm::particle_mixing_schema(
-                                                  sbm_transport->particle_mixing()));
+                                                  sbm_transport->particle_mixing(), boundaries,
+                                                  sbm_transport->mixing_mesh()));
             if (!schema.good()) FileOpenFailed(schema_file);
             if (!boundaries.all_periodic()) {
                 const std::string ledger_file = checkpointname + "/SBM_BoundaryLedger";
@@ -263,6 +264,28 @@ ERF::WriteCheckpointFile () const
                    LsmStepFile << lsm.Get_LSM_Step(lev) << " ";
                }
                LsmStepFile << "\n";
+           }
+       }
+
+       // The CFL limit of erf.fixed_dt (ERF::CheckFixedDtCFLLimit): erf.cfl, and per level the
+       // fixed dt and fixed fast dt given in the inputs and those the run reached (lower if the
+       // limit lowered them), so a restart with the same inputs continues with exactly the
+       // same dt and does not check the restored grids again
+       if (fixed_dt_cfl_limit && fixed_dt_input[0] > 0.0) {
+           std::string FixedDtFileName(checkpointname + "/fixed_dt_cfl_limit");
+           std::ofstream FixedDtFile;
+           FixedDtFile.open(FixedDtFileName.c_str(), std::ofstream::out   |
+                                                     std::ofstream::trunc |
+                                                     std::ofstream::binary);
+           if(! FixedDtFile.good()) {
+               FileOpenFailed(FixedDtFileName);
+           } else {
+               FixedDtFile.precision(17);
+               FixedDtFile << static_cast<double>(cfl) << " " << max_level+1 << "\n";
+               for (int lev = 0; lev <= max_level; ++lev) {
+                   FixedDtFile << fixed_dt_input[lev] << " " << fixed_fast_dt_input[lev] << " "
+                               << fixed_dt[lev]       << " " << fixed_fast_dt[lev]       << "\n";
+               }
            }
        }
 
@@ -753,7 +776,7 @@ ERF::WriteCheckpointFile () const
 
         if (solverChoice.use_real_bcs && solverChoice.init_type == InitType::WRFInput) {
             if (lev == 0) {
-                amrex::Print() << "Writing C1H/C2H/RDNW/MUB/PHB variables at level " << lev << std::endl;
+                amrex::Print() << "Writing C1H/C2H/C1F/C2F/RDNW/MUB/PHB variables at level " << lev << std::endl;
                 MultiFab tmp1d(ba1d[0],dmap[0],1,0);
 
                 MultiFab::Copy(tmp1d,*wrf_C1H,0,0,1,0);
@@ -761,6 +784,14 @@ ERF::WriteCheckpointFile () const
 
                 MultiFab::Copy(tmp1d,*wrf_C2H,0,0,1,0);
                 VisMF::Write(tmp1d, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "C2H"));
+
+                MultiFab tmp1d_nd(convert(ba1d[0],IntVect(0,0,1)),dmap[0],1,0);
+
+                MultiFab::Copy(tmp1d_nd,*wrf_C1F,0,0,1,0);
+                VisMF::Write(tmp1d_nd, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "C1F"));
+
+                MultiFab::Copy(tmp1d_nd,*wrf_C2F,0,0,1,0);
+                VisMF::Write(tmp1d_nd, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "C2F"));
 
                 MultiFab::Copy(tmp1d,*wrf_RDNW,0,0,1,0);
                 VisMF::Write(tmp1d, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "RDNW"));
@@ -790,6 +821,14 @@ ERF::WriteCheckpointFile () const
     }
 #endif
 
+#ifdef ERF_USE_FLOOD
+    // The flood: the engine's state (FloodEngine::write_checkpoint), then the
+    // flood grid it belongs to (Level_<lev>/FloodGrid)
+    if (m_flood_coupler) {
+        m_flood_coupler->write_checkpoint(checkpointname);
+    }
+#endif
+
 #ifdef ERF_USE_DUST
     // The dust model's own state (DustModel::write_checkpoint), which
     // DustModel::initialize reads back on a restart
@@ -806,6 +845,10 @@ ERF::WriteCheckpointFile () const
         write_structure_coarse_source_checkpoint(checkpointname);
     }
 #endif
+
+    // The impulse of the last momentum reflux, which the next coarse step gives
+    // (erf.momentum_reflux, ERF_MomentumReflux.cpp)
+    write_momentum_reflux_checkpoint(checkpointname);
 
     if (m_SurfaceModel) {
         m_SurfaceModel->WriteCheckpoint(checkpointname);
@@ -1345,7 +1388,8 @@ ERF::ReadCheckpointFile ()
         if (!erf_sbm::restart_schema_matches(sbm_state_manager->layout(), persisted_schema,
                                              boundaries.identity(),
                                              erf_sbm::particle_mixing_schema(
-                                                 sbm_transport->particle_mixing()))) {
+                                                 sbm_transport->particle_mixing(), boundaries,
+                                                 sbm_transport->mixing_mesh()))) {
             Abort("SBM restart schema does not exactly match the active spectral layout, "
                   "M3 transport, physical boundary identity and particle mixing");
         }
@@ -1614,7 +1658,7 @@ ERF::ReadCheckpointFile ()
             //
             // The grids a fresh start would build.  MakeBaseGrids keeps every box inside the
             // domain when a direction has an odd number of cells (it then does not coarsen
-            // that direction before splitting), and it honours amr.no_box_split_dir.
+            // that direction before splitting), and it honors amr.no_box_split_dir.
             //
             BoxArray new_ba = MakeBaseGrids();
 
@@ -1657,6 +1701,15 @@ ERF::ReadCheckpointFile ()
             unsupported.push_back("the fire model (its fire grid is built from the run's level "
                                   "boxes and its state is still read onto them; refused whichever "
                                   "level the fire grid is on)");
+        }
+#endif
+#ifdef ERF_USE_FLOOD
+        // As for the fire: the flood grid is built from the level's boxes and
+        // the engine's state is read onto them.
+        if (m_flood_coupler) {
+            unsupported.push_back("the flood coupling (its flood grid is built from the run's level "
+                                  "boxes and the engine's state is read onto them; refused whichever "
+                                  "level the flood grid is on)");
         }
 #endif
 
@@ -2064,6 +2117,13 @@ ERF::ReadCheckpointFile ()
                 0, 0, 1, ng, /*src_ghosts=*/true, erf_checkpoint::lateral_periodicity(geom[lev]));
             update_terrain_arrays(lev);
 
+            // update_terrain_arrays made z_phys_cc from the nodes; a nested base state needs the
+            //    heights that hold it in balance.  They are placed by rebuilding it, which gives
+            //    the base state the checkpoint holds (it depends only on the level's columns)
+            if (nested_base_state(lev)) {
+                build_nested_base_state(lev, base_state[lev]);
+            }
+
 #if 0
             if ( (solverChoice.init_type != InitType::WRFInput) && (solverChoice.init_type != InitType::Metgrid) ) {
                 check_mesh_type(lev);
@@ -2072,6 +2132,11 @@ ERF::ReadCheckpointFile ()
         } else {
             // z_phys_nd keeps the heights init_stuff gave it, but z_sfc_nd is made from it only here
             update_zsfc_nd(lev);
+
+            // As above, for a nested base state on a flat ConstantDz mesh
+            if (nested_base_state(lev)) {
+                build_nested_base_state(lev, base_state[lev]);
+            }
         }
 
         // Level creation may initially see placeholder metric fields. Rebuild
@@ -2088,12 +2153,15 @@ ERF::ReadCheckpointFile ()
                     *mapfac[lev][MapFacType::m_y], diagnostic)) {
                 amrex::Abort("SBM M3 restart mapped measure: " + diagnostic);
             }
+            if (!sbm_transport->admit_terrain_geometry(lev, *z_phys_nd[lev], diagnostic)) {
+                amrex::Abort(diagnostic);
+            }
         }
 
         // The min dz the microphysics sizes its sedimentation substeps with, for
         // every mesh type as init_zphys does on a fresh start. Set only on fitted
         // meshes before, so a restart on a constant-dz mesh left Kessler's (and
-        // SAM's, Morrison's) dzmin uninitialised and the substep count unbounded:
+        // SAM's, Morrison's) dzmin uninitialized and the substep count unbounded:
         // the first restarted step of a raining run never finished.
         {
             Real dzmin = get_dzmin_terrain(*z_phys_nd[lev]);
@@ -2462,7 +2530,7 @@ ERF::ReadCheckpointFile ()
 
         if (solverChoice.use_real_bcs && solverChoice.init_type == InitType::WRFInput) {
             if (lev == 0) {
-                amrex::Print() << "Reading C1H/C2H/RDNW/MUB/PHB variables at level " << lev << std::endl;
+                amrex::Print() << "Reading C1H/C2H/C1F/C2F/RDNW/MUB/PHB variables at level " << lev << std::endl;
                 //
                 // These are 1-D columns and 2-D/3-D fields on the level-0 grids; all of them
                 // are redistributed the same way, so a changed level-0 decomposition carries
@@ -2472,6 +2540,18 @@ ERF::ReadCheckpointFile ()
                                    lev, 0, 0, 1, IntVect(0), /*src_ghosts=*/true);
                 read_checkpoint_mf(*wrf_C2H,  MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "C2H"),
                                    lev, 0, 0, 1, IntVect(0), /*src_ghosts=*/true);
+                // Checkpoints written before C1F/C2F were stored keep the c1f = 1, c2f = 0
+                // set when the arrays were made; C1H/C2H cannot rebuild them
+                bool has_cf = read_checkpoint_mf_if_present(*wrf_C1F, MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "C1F"),
+                                                            lev, 0, 0, 1, IntVect(0), /*src_ghosts=*/true);
+                has_cf = read_checkpoint_mf_if_present(*wrf_C2F, MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "C2F"),
+                                                       lev, 0, 0, 1, IntVect(0), /*src_ghosts=*/true) && has_cf;
+                if (!has_cf) {
+                    wrf_C1F->setVal(one);
+                    wrf_C2F->setVal(zero);
+                    amrex::Warning("Checkpoint has no C1F/C2F; using c1f = 1, c2f = 0 to decouple the wrfbdy "
+                                   "geopotential, which is right only for hybrid_opt = 0");
+                }
                 read_checkpoint_mf(*wrf_RDNW, MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "RDNW"),
                                    lev, 0, 0, 1, IntVect(0), /*src_ghosts=*/true);
                 read_checkpoint_mf(*wrf_MUB,  MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MUB"),
@@ -2483,6 +2563,12 @@ ERF::ReadCheckpointFile ()
 #endif
     } // for lev
 
+    // The impulse of the last momentum reflux before the checkpoint, which the first coarse
+    // step of this run gives (erf.momentum_reflux, ERF_MomentumReflux.cpp)
+    for (int lev = 0; lev < finest_level; ++lev) {
+        read_momentum_reflux_checkpoint(lev);
+    }
+
     // The wrfinput land and soil fields that no land model takes: data of the initial time,
     // restored onto this run's grids. A checkpoint written before they were stored leaves
     // the holder empty.
@@ -2492,6 +2578,45 @@ ERF::ReadCheckpointFile ()
         for (int lev = 0; lev <= finest_level; ++lev) { period[lev] = geom[lev].periodicity(); }
         wrf_surface_fields.read_checkpoint(restart_chkfile, finest_level+1, ba2d, dmap,
                                            ng_sfc, period, refRatio());
+    }
+
+    // The fixed dt of the run that wrote the checkpoint, if the inputs still give the same fixed
+    // dt on every level: restored exactly (lowered if the CFL limit lowered it).  With the same
+    // erf.cfl the restored grids are taken as checked, so the restart continues exactly as the
+    // run would have; with a different erf.cfl, ComputeDt checks them again
+    if (fixed_dt_cfl_limit && fixed_dt[0] > zero &&
+        amrex::FileExists(restart_chkfile + "/fixed_dt_cfl_limit")) {
+        Vector<char> FixedDtCharPtr;
+        ParallelDescriptor::ReadAndBcastFile(restart_chkfile + "/fixed_dt_cfl_limit", FixedDtCharPtr);
+        std::istringstream fixed_dt_is(std::string(FixedDtCharPtr.dataPtr()), std::istringstream::in);
+        double chk_cfl = -1.0;
+        int chk_nlevs = 0;
+        fixed_dt_is >> chk_cfl >> chk_nlevs;
+        bool same_inputs = (chk_nlevs == max_level+1);
+        Vector<double> chk_dt(max_level+1), chk_fast_dt(max_level+1);
+        for (int lev = 0; same_inputs && lev <= max_level; ++lev) {
+            double given_dt = 0.0, given_fast_dt = 0.0;
+            fixed_dt_is >> given_dt >> given_fast_dt >> chk_dt[lev] >> chk_fast_dt[lev];
+            same_inputs = !fixed_dt_is.fail() && given_dt == fixed_dt[lev] && given_fast_dt == fixed_fast_dt[lev] &&
+                          chk_dt[lev] > 0.0 && chk_dt[lev] <= fixed_dt[lev];
+        }
+        if (same_inputs) {
+            if (chk_dt[0] < fixed_dt[0]) {
+                fixed_dt      = chk_dt;
+                fixed_fast_dt = chk_fast_dt;
+                Print() << "Restored the fixed dt lowered to the CFL limit from the checkpoint: "
+                        << fixed_dt[0] << " at level 0" << std::endl;
+            }
+            if (chk_cfl == static_cast<double>(cfl)) {
+                fixed_dt_check_grids.resize(finest_level+1);
+                for (int lev = 0; lev <= finest_level; ++lev) {
+                    fixed_dt_check_grids[lev] = grids[lev];
+                }
+            } else {
+                Print() << "erf.cfl = " << cfl << " differs from the " << chk_cfl
+                        << " of the checkpoint; checking the fixed dt against it again" << std::endl;
+            }
+        }
     }
 
     // erf.use_variable_beta_s, if it was turned on during the run that wrote the checkpoint and
@@ -2727,34 +2852,33 @@ ERF::ReadVelsOnlyFromCheckpointFile (int lev_to_fill, std::string& chkfile_for_v
 {
     Print() << "Reading vels only from native checkpoint " << chkfile_for_vels << " at level " << lev_to_fill << "\n";
 
-    // Header
-    std::string File(chkfile_for_vels + "/Header");
-
-    VisMF::IO_Buffer io_buffer(VisMF::GetIOBufferSize());
-
-    Vector<char> fileCharPtr;
-    ParallelDescriptor::ReadAndBcastFile(File, fileCharPtr);
-    std::string fileCharPtrString(fileCharPtr.dataPtr());
-    std::istringstream is(fileCharPtrString, std::istringstream::in);
-
     AMREX_ALWAYS_ASSERT(lev_to_fill >= 0 && lev_to_fill <= finest_level);
 
     int lev = lev_to_fill;
 
-    MultiFab xvel(convert(grids[lev],IntVect(1,0,0)),dmap[lev],1,0);
-    VisMF::Read(xvel, MultiFabFileFullPrefix(lev, chkfile_for_vels, "Level_", "XFace"));
-    MultiFab::Copy(vars_new[lev][Vars::xvel],xvel,0,0,1,0);
-    vars_new[lev][Vars::xvel].setBndry(bogus_large_value);
+    // The checkpoint may have been written on other grids (other ranks, max_grid_size or
+    // regridding), so each velocity is read on the grids stored with it, then copied onto
+    // this level's grids. The checkpoint's grids must cover this level's.
+    const int ivel[3] = {Vars::xvel, Vars::yvel, Vars::zvel};
+    const char* face_name[3] = {"XFace", "YFace", "ZFace"};
+    for (int idir = 0; idir < 3; ++idir) {
+        const std::string mf_name = MultiFabFileFullPrefix(lev, chkfile_for_vels, "Level_", face_name[idir]);
+        if (!FileExists(mf_name + "_H")) {
+            Abort("erf.init_vels_from_checkpoint: " + mf_name + "_H not found; does " + chkfile_for_vels +
+                  " have level " + std::to_string(lev) + "?");
+        }
 
-    MultiFab yvel(convert(grids[lev],IntVect(0,1,0)),dmap[lev],1,0);
-    VisMF::Read(yvel, MultiFabFileFullPrefix(lev, chkfile_for_vels, "Level_", "YFace"));
-    MultiFab::Copy(vars_new[lev][Vars::yvel],yvel,0,0,1,0);
-    vars_new[lev][Vars::yvel].setBndry(bogus_large_value);
+        MultiFab vel;
+        VisMF::Read(vel, mf_name);
 
-    MultiFab zvel(convert(grids[lev],IntVect(0,0,1)),dmap[lev],1,0);
-    VisMF::Read(zvel, MultiFabFileFullPrefix(lev, chkfile_for_vels, "Level_", "ZFace"));
-    MultiFab::Copy(vars_new[lev][Vars::zvel],zvel,0,0,1,0);
-    vars_new[lev][Vars::zvel].setBndry(bogus_large_value);
+        MultiFab& dst = vars_new[lev][ivel[idir]];
+        if (!vel.boxArray().contains(dst.boxArray())) {
+            Abort("erf.init_vels_from_checkpoint: the level " + std::to_string(lev) + " grids in " +
+                  chkfile_for_vels + " do not cover the level " + std::to_string(lev) + " grids of this run");
+        }
+        dst.ParallelCopy(vel,0,0,1,IntVect(0),IntVect(0));
+        dst.setBndry(bogus_large_value);
+    }
 }
 
 /**

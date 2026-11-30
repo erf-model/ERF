@@ -1,8 +1,15 @@
 #include "ERF_SBMParticleMixing.H"
 #include "ERF_SBMCanonicalIdentity.H"
 #include "ERF_IndexDefines.H"
+#include "ERF_TerrainDiffusionLimits.H"
+
+#include <AMReX_ParallelContext.H>
+#include <AMReX_ParallelReduce.H>
+#include <AMReX_Reduce.H>
 
 #include <cmath>
+#include <limits>
+#include <sstream>
 
 namespace erf_sbm {
 
@@ -95,7 +102,17 @@ validate_particle_mixing_host (const ParticleMixingConfig& config,
                                const std::vector<TurbChoice>& turbulence,
                                const MolecDiffType molecular,
                                const MeshType mesh,
-                               const int max_level,
+                               std::string& reason)
+{
+    return validate_particle_mixing_host(config, turbulence, molecular, mesh, false, reason);
+}
+
+bool
+validate_particle_mixing_host (const ParticleMixingConfig& config,
+                               const std::vector<TurbChoice>& turbulence,
+                               const MolecDiffType molecular,
+                               const MeshType mesh,
+                               const bool terrain_qualification,
                                std::string& reason)
 {
     if (!validate_particle_mixing_config(config, reason)) { return false; }
@@ -148,10 +165,12 @@ validate_particle_mixing_host (const ParticleMixingConfig& config,
     }
     if (config.policy == ParticleMixingPolicy::None) { return true; }
     erf_auxiliary::DiffusionMesh diffusion_mesh = erf_auxiliary::DiffusionMesh::ConstantDz;
-    if (!particle_mixing_mesh(mesh, diffusion_mesh, reason)) { return false; }
-    if (max_level > 0) {
-        reason = "SBM particle mixing " + policy + " is not yet qualified with AMR "
-                 "(amr.max_level > 0)";
+    if (!particle_mixing_mesh(mesh, diffusion_mesh, reason, terrain_qualification)) {
+        return false;
+    }
+    if (diffusion_mesh == erf_auxiliary::DiffusionMesh::VariableDz && turbulence.size() != 1) {
+        reason = "SBM particle mixing on a terrain-fitted (VariableDz) mesh is qualified on "
+                 "one level only";
         return false;
     }
     return true;
@@ -163,13 +182,24 @@ validate_particle_mixing_boundaries (const ParticleMixingConfig& config,
                                      std::string& reason)
 {
     reason.clear();
-    if (config.policy == ParticleMixingPolicy::None) { return true; }
     for (int face = 0; face < physical_face_count; ++face) {
         const auto kind = boundaries.kind[static_cast<std::size_t>(face)];
-        if (kind != AdvectionFaceKind::Periodic && kind != AdvectionFaceKind::ImpermeableWall) {
+        const auto diffusion = boundaries.diffusion[static_cast<std::size_t>(face)];
+        if (diffusion != erf_auxiliary::DiffusionFaceKind::Closed &&
+            kind != AdvectionFaceKind::PrescribedInflow) {
+            reason = std::string("SBM particle mixing can exchange only through an inflow "
+                                 "face, not the ") + face_kind_name(kind) + " face " +
+                     face_name(face);
+            return false;
+        }
+    }
+    if (config.policy == ParticleMixingPolicy::None) { return true; }
+    for (const int face : {2, 2 + AMREX_SPACEDIM}) {
+        if (boundaries.diffusion[static_cast<std::size_t>(face)] ==
+            erf_auxiliary::DiffusionFaceKind::DirichletWhereInward) {
             reason = std::string("SBM particle mixing ") + particle_mixing_name(config.policy) +
-                     " is qualified with periodic and wall faces only, not the " +
-                     face_kind_name(kind) + " face " + face_name(face);
+                     " does not support an inflow_outflow " + face_name(face) +
+                     " face: ERF's vertical scalar diffusion has no inward-only rule to follow";
             return false;
         }
     }
@@ -181,6 +211,36 @@ particle_mixing_schema (const ParticleMixingConfig& config)
 {
     if (config.policy == ParticleMixingPolicy::None) { return {}; }
     return config.identity() + "\ndiffusion=two-point-low-host-high-group-fct-v1";
+}
+
+std::string
+particle_mixing_schema (const ParticleMixingConfig& config,
+                        const SBMPhysicalBoundaryConfig& boundaries)
+{
+    std::string schema = particle_mixing_schema(config);
+    if (schema.empty() || !boundaries.has_inflow_or_outflow_face()) { return schema; }
+    schema += "\nboundary-diffusion=open-faces-v1";
+    for (const int face : {0, 3, 1, 4, 2, 5}) {
+        const auto kind = boundaries.kind[static_cast<std::size_t>(face)];
+        if (kind == AdvectionFaceKind::Periodic || kind == AdvectionFaceKind::ImpermeableWall) {
+            continue;
+        }
+        schema += std::string(";") + face_name(face) + '=' +
+                  diffusion_face_kind_name(boundaries.diffusion[static_cast<std::size_t>(face)]);
+    }
+    return schema;
+}
+
+std::string
+particle_mixing_schema (const ParticleMixingConfig& config,
+                        const SBMPhysicalBoundaryConfig& boundaries,
+                        const erf_auxiliary::DiffusionMesh mesh)
+{
+    std::string schema = particle_mixing_schema(config, boundaries);
+    if (schema.empty() || mesh != erf_auxiliary::DiffusionMesh::VariableDz) { return schema; }
+    return schema + "\nterrain-diffusion=diagonal-low-matched-native-high-v1;"
+                    "walls=complete-mapped-closure,quadratic-height-ghosts;"
+                    "sides=face-trace";
 }
 
 bool
@@ -217,9 +277,14 @@ particle_mixing_coefficients (const ParticleMixingConfig& config,
 bool
 particle_mixing_mesh (const MeshType mesh_type,
                       erf_auxiliary::DiffusionMesh& mesh,
-                      std::string& reason)
+                      std::string& reason,
+                      const bool terrain_qualification)
 {
     reason.clear();
+    if (mesh_type == MeshType::VariableDz && terrain_qualification) {
+        mesh = erf_auxiliary::DiffusionMesh::VariableDz;
+        return true;
+    }
     if (mesh_type == MeshType::ConstantDz) {
         mesh = erf_auxiliary::DiffusionMesh::ConstantDz;
         return true;
@@ -228,9 +293,9 @@ particle_mixing_mesh (const MeshType mesh_type,
         mesh = erf_auxiliary::DiffusionMesh::StretchedDz;
         return true;
     }
-    reason = "SBM particle mixing has no qualified monotone low-order operator on a "
-             "terrain-fitted (VariableDz) mesh: its centred cross-diffusion stencil "
-             "is not positive, and the terrain design gate is open";
+    reason = "SBM particle mixing on a terrain-fitted (VariableDz) mesh has not passed its "
+             "release gates; erf.sbm_particle_mixing_terrain_qualification enables it for "
+             "qualification only";
     return false;
 }
 
@@ -242,6 +307,23 @@ build_particle_mixing_transmissibility (
     const amrex::MultiFab& density,
     const int density_component,
     const amrex::MultiFab* eddy_diffusivity,
+    erf_auxiliary::MappedFaceTransmissibility& transmissibility,
+    std::string& diagnostic)
+{
+    return build_particle_mixing_transmissibility(
+        config, geom, metrics, density, density_component, eddy_diffusivity,
+        erf_auxiliary::MappedDiffusionBoundary{}, transmissibility, diagnostic);
+}
+
+bool
+build_particle_mixing_transmissibility (
+    const ParticleMixingConfig& config,
+    const amrex::Geometry& geom,
+    const erf_auxiliary::MappedDiffusionMetrics& metrics,
+    const amrex::MultiFab& density,
+    const int density_component,
+    const amrex::MultiFab* eddy_diffusivity,
+    const erf_auxiliary::MappedDiffusionBoundary& boundary,
     erf_auxiliary::MappedFaceTransmissibility& transmissibility,
     std::string& diagnostic)
 {
@@ -258,12 +340,98 @@ build_particle_mixing_transmissibility (
     if (!particle_mixing_coefficients(config, coefficients, diagnostic)) { return false; }
     if (!erf_auxiliary::BuildMappedDiffusionTransmissibility(
             transmissibility, geom, metrics, coefficients, density, density_component,
-            eddy_diffusivity, diagnostic)) {
+            eddy_diffusivity, boundary, diagnostic)) {
         diagnostic = std::string("SBM particle mixing ") +
                      particle_mixing_name(config.policy) + ": " + diagnostic;
         return false;
     }
     return true;
+}
+
+namespace {
+
+// The unclamped drop of cell (i,j,k) in cell thicknesses, or infinity where
+// the thickness is not positive or the drop not finite.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
+terrain_cell_drop (const amrex::Array4<const amrex::Real>& z,
+                   const int i, const int j, const int k) noexcept
+{
+    const TerrainCellDrops d = ComputeTerrainCellDrops(i, j, k, z);
+    const amrex::Real drop = std::sqrt(d.dx_drop * d.dx_drop + d.dy_drop * d.dy_drop) / d.dz;
+    return (amrex::Math::isfinite(drop) && d.dz > amrex::Real(0.0))
+               ? drop : std::numeric_limits<amrex::Real>::infinity();
+}
+
+} // namespace
+
+bool
+admit_terrain_mixing_geometry (const amrex::MultiFab& z_nd,
+                               const amrex::BoxArray& cells,
+                               const amrex::Real max_drop,
+                               std::string& reason)
+{
+    reason.clear();
+    if (z_nd.boxArray() != amrex::convert(cells, amrex::IntVect(1))) {
+        reason = "the terrain admission requires nodal heights on the cell layout";
+        return false;
+    }
+    // The worst drop, with -1 for a nonfinite or nonpositive thickness, then
+    // the first cell (in a fixed linear order) attaining it.
+    const amrex::Box domain = cells.minimalBox();
+    const auto lo = amrex::lbound(domain);
+    const auto len = amrex::length(domain);
+    amrex::ReduceOps<amrex::ReduceOpMax> max_op;
+    amrex::ReduceData<amrex::Real> max_data(max_op);
+    for (amrex::MFIter mfi(z_nd, false); mfi.isValid(); ++mfi) {
+        const auto z = z_nd.const_array(mfi);
+        max_op.eval(amrex::enclosedCells(mfi.validbox()), max_data,
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept -> amrex::GpuTuple<amrex::Real> {
+                return {terrain_cell_drop(z, i, j, k)};
+            });
+    }
+    amrex::Real worst = amrex::get<0>(max_data.value(max_op));
+    amrex::ParallelAllReduce::Max(worst, amrex::ParallelContext::CommunicatorSub());
+    if (worst <= max_drop) { return true; }
+
+    amrex::ReduceOps<amrex::ReduceOpMin> min_op;
+    amrex::ReduceData<amrex::Long> min_data(min_op);
+    for (amrex::MFIter mfi(z_nd, false); mfi.isValid(); ++mfi) {
+        const auto z = z_nd.const_array(mfi);
+        min_op.eval(amrex::enclosedCells(mfi.validbox()), min_data,
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept -> amrex::GpuTuple<amrex::Long> {
+                const amrex::Real drop = terrain_cell_drop(z, i, j, k);
+                const amrex::Long index = (i - lo.x) + amrex::Long(len.x) *
+                                          ((j - lo.y) + amrex::Long(len.y) * (k - lo.z));
+                return {drop >= worst ? index : std::numeric_limits<amrex::Long>::max()};
+            });
+    }
+    amrex::Long first = amrex::get<0>(min_data.value(min_op));
+    amrex::ParallelAllReduce::Min(first, amrex::ParallelContext::CommunicatorSub());
+    const amrex::Long i = first % len.x;
+    const amrex::Long j = (first / len.x) % len.y;
+    const amrex::Long k = first / (amrex::Long(len.x) * len.y);
+    std::ostringstream message;
+    message.precision(6);
+    message << "SBM terrain particle mixing is qualified for terrain dropping at most "
+            << max_drop << " cell thickness across a cell; cell (" << i + lo.x << ","
+            << j + lo.y << "," << k + lo.z << ") drops ";
+    if (std::isfinite(worst)) {
+        message << worst;
+    } else {
+        message << "with a nonfinite or nonpositive thickness";
+    }
+    reason = message.str();
+    return false;
+}
+
+erf_auxiliary::MappedDiffusionBoundary
+particle_mixing_boundary (const SBMPhysicalBoundaryConfig& boundaries,
+                          const std::array<const amrex::MultiFab*, AMREX_SPACEDIM>& carrier)
+{
+    erf_auxiliary::MappedDiffusionBoundary boundary;
+    boundary.kind = boundaries.diffusion;
+    boundary.carrier = carrier;
+    return boundary;
 }
 
 } // namespace erf_sbm

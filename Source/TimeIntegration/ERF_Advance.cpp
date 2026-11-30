@@ -487,8 +487,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
 
             state_old[IntVars::zmom].FillBoundary(geom[lev].periodicity());
             state_new[IntVars::zmom].FillBoundary(geom[lev].periodicity());
-            FPr_w[lev].RegisterCoarseData({&state_old[IntVars::zmom], &state_new[IntVars::zmom]},
-                                          {time, time+dt_lev});
+            RegisterCoarseZMomentumCF(lev, state_old[IntVars::zmom], state_new[IntVars::zmom],
+                                      {time, time+dt_lev});
         }
 
             //
@@ -559,6 +559,26 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     }
 #endif
 
+#ifdef ERF_USE_FLOOD
+    // Advance the flood on the level its grid refines (erf.flood.anchor_level),
+    // with the wind after the dycore and, when the engine asks for them, the
+    // surface precipitation of this step's microphysics and the surface
+    // pressure of the state after it. Nothing returns.
+    if (m_flood_coupler && lev == m_flood_coupler->level()) {
+        const SurfacePrecipAccumulationSources precip_sources =
+            micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
+                  : SurfacePrecipAccumulationSources{};
+        FloodSurfacePressureSources pres_sources;
+        pres_sources.cons     = &vars_new[lev][Vars::cons];
+        pres_sources.z_nd     = z_phys_nd[lev].get();
+        pres_sources.z_sfc_nd = (z_phys_nd[lev]) ? z_sfc_nd[lev].get() : nullptr;
+        pres_sources.moist    = (solverChoice.moisture_type != MoistureType::None);
+        m_flood_coupler->advance(time, dt_lev,
+                                 vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel],
+                                 *z_phys_cc[lev], precip_sources, pres_sources);
+    }
+#endif
+
     // ***********************************************************************************************
     // Two-stream radiation, post-dycore call: reports the cached flux
     // diagnostics and advances the force-restore surface state by dt_lev.
@@ -596,7 +616,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                                qheating_rates[lev].get(), rad_fluxes[lev].get(),
                                t_surf, sfc_sens_flux, sfc_laten_flux, lat_ptr, lon_ptr,
                                time + dt_lev + start_time, use_datetime,
-                               lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get());
+                               lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get(),
+                               seb_surface_maps(lev));
     }
     if (solverChoice.compute_mean_vars) {
         // The interval window is shared by all AMR levels.  Reset it before

@@ -69,6 +69,13 @@ ERF::initHSE (int lev)
         {
             prob->erf_init_const_dens_hse(dens);
         }
+        else if (solverChoice.init_type == InitType::Input_Sounding &&
+                 solverChoice.sounding_type == SoundingType::ConstantDensity)
+        {
+            // The density init_state_from_input_sounding gives the state, so that the base
+            //    state matches it and nests across levels
+            dens.setVal(one);
+        }
         else if (solverChoice.init_type == InitType::Uniform)
         {
             AMREX_ALWAYS_ASSERT(!solverChoice.use_gravity || solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible);
@@ -191,6 +198,14 @@ ERF::initHSE (int lev)
         // Now copy back into the original arrays
         base_state[lev].ParallelCopy(new_base_state,0,0,base_state[lev].nComp(),
                                      base_state[lev].nGrowVect(),base_state[lev].nGrowVect());
+    }
+
+    //
+    // Below the finest level the run allows, the base state is the average of that level's,
+    //   with the cell-center heights placed to hold it in balance (ERF_NestedBaseState.cpp)
+    //
+    if (nested_base_state(lev)) {
+        build_nested_base_state(lev, base_state[lev]);
     }
 
     //
