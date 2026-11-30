@@ -6101,8 +6101,277 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
           "@PY@ nested plt2d00000 --log @LOG@ --count 78 --count 62" 3)
       add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_Restart_MPI "" "" restart "${_soil_restart}" 3)
     endif()
+
+    # The ground's albedo and emissivity per column from the wrfinput file, with
+    # erf.radiation.seb_albedo_from_file and erf.radiation.seb_emissivity_from_file.
+    # Tests/test_files/WRFInput_SEBSurfaceMaps/make_wrfinput.py writes
+    # ALBBCK = 0.125 + 0.03125 i + 0.015625 j, ALBEDO = ALBBCK + 0.0625 and
+    # EMISS = 0.875 + 0.0078125 i - 0.00390625 j, with a block of water columns in both
+    # boxes; the deck's inputs are 0.75 and 0.5, values the file never takes. check_maps.py
+    # compares seb_albedo and seb_emissivity of every column with the formulas, at the start
+    # and after a step, and the absorbed fluxes with the closed forms: over the land columns,
+    # which share the sky and the first skin temperature, seb_sw_net / (1 - albedo) and
+    # seb_lw_net / emissivity are each one value. The legs: both inputs on; off, when every
+    # column holds the deck's inputs as before; each input alone; a file without ALBBCK,
+    # which gives ALBEDO; a uniform file against a run with the same two values as inputs,
+    # bit for bit after two steps; a tagged level without a file, also made and moved by
+    # regrids, with boxes that span the column and with boxes that do not; a nest with a
+    # file; a restart; the balance on its default fluxes; the snow layer, whose albedo is blended onto
+    # the file's; and the stops: no ALBBCK and no ALBEDO, a
+    # value outside [0, 1], no EMISS, no EMISS in the nest's file or in the checkpoint of
+    # a restart, no ALBBCK with the snow layer, a diffuse albedo, no
+    # file, another radiation model and the balance not prognostic; with MPI, four ranks on
+    # two boxes, the nest and the regrid on small boxes and the restart.
+    function(add_test_wrfinput_seb_maps TEST_NAME MAKE_OPTIONS RUNTIME_OPTIONS EXPECT CHECK)
+      set(_launch "")
+      set(_np 1)
+      if(ARGC GREATER 5)
+        set(_np ${ARGV5})
+        set(_launch "${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${ARGV5} ${MPIEXEC_PREFLAGS} ")
+      endif()
+      set(TEST_FILES_DIR WRFInput_SEBSurfaceMaps)
+      setup_test()
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_first ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}_first.log)
+      set(_make "${ERF_TEST_PYTHON} make_wrfinput.py ${MAKE_OPTIONS} > generate.log")
+      set(_exe "${_launch}${TEST_EXE} WRFInput_SEBSurfaceMaps.i amrex.call_addr2line=0")
+      set(_py "${ERF_TEST_PYTHON} check_maps.py")
+      if("${EXPECT}" STREQUAL "runs")
+        set(_run "( ${_exe} ${RUNTIME_OPTIONS} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+      elseif("${EXPECT}" STREQUAL "stops")
+        # The run must stop; CHECK then finds the message in the log
+        set(_run "( ! ${_exe} ${RUNTIME_OPTIONS} > ${_log} 2>&1 )")
+      elseif("${EXPECT}" STREQUAL "restart")
+        # A run of two steps with a checkpoint after the first, then a restart from it
+        set(_two "max_step=2 erf.check_file=chk erf.check_int=1")
+        set(_run "rm -rf chk0000? && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.restart=chk00001 erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+      elseif("${EXPECT}" STREQUAL "restart_stops")
+        # A run with RUNTIME_OPTIONS writes a checkpoint; the restart from it, with the
+        # deck as it is, must stop
+        set(_run "rm -rf chk0000? && ( ${_exe} ${RUNTIME_OPTIONS} erf.check_file=chk erf.check_int=1 > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ! ${_exe} erf.restart=chk00001 > ${_log} 2>&1 )")
+      else()
+        # "pair": two runs of two steps on the same file. The first takes the file's fields;
+        # the second holds RUNTIME_OPTIONS, the same values as inputs, and no map.
+        set(_off "erf.radiation.seb_albedo_from_file=false erf.radiation.seb_emissivity_from_file=false")
+        set(_run "( ${_exe} max_step=2 erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} max_step=2 ${_off} ${RUNTIME_OPTIONS} erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+      endif()
+      string(REPLACE "@PY@" "${_py}" _check "${CHECK}")
+      string(REPLACE "@LOG@" "${_log}" _check "${_check}")
+      add_test(${TEST_NAME} sh -c "rm -rf plt2d* && ${_make} && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${_np}
+          WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+          LABELS "regression;wrfinput" ATTACHED_FILES_ON_FAIL "${_log}")
+    endfunction(add_test_wrfinput_seb_maps)
+    set(_maps_alb "erf.radiation.seb_albedo_from_file")
+    set(_maps_eps "erf.radiation.seb_emissivity_from_file")
+    # At the start, after the step, and the absorbed fluxes of the step
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps "" "" runs
+        "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 && @PY@ fluxes plt2d00001")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Off "" "${_maps_alb}=false ${_maps_eps}=false" runs
+        "@PY@ file plt2d00000 --albedo input --emissivity input --log @LOG@ && @PY@ file plt2d00001 --albedo input --emissivity input")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_AlbedoOnly "--no-emiss" "${_maps_eps}=false" runs
+        "@PY@ file plt2d00000 --emissivity input --log @LOG@ --count 96 && @PY@ file plt2d00001 --emissivity input")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_EmissivityOnly "--no-albbck --no-albedo" "${_maps_alb}=false" runs
+        "@PY@ file plt2d00000 --albedo input --log @LOG@ --count 96 && @PY@ file plt2d00001 --albedo input")
+    # A file without the snow-free albedo: the albedo of the file's time
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_NoALBBCK "--no-albbck" "" runs
+        "@PY@ file plt2d00000 --albedo ALBEDO --log @LOG@ --count 96 && @PY@ file plt2d00001 --albedo ALBEDO")
+    # The map reaches the sweep and the balance as the input does: a uniform file against
+    # the same two values as inputs
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_UniformAsInputs "--uniform"
+        "erf.radiation.surface_albedo_sw=0.25 erf.radiation.surface_emissivity_lw=0.9375" pair
+        "@PY@ same plt2dA00002 plt2dB00002 --uniform")
+    set(_maps_two_levels "amr.max_level=1 amr.ref_ratio_vect=2 2 1 amr.n_error_buf=0 amr.blocking_factor=2 erf.boxa.max_level=1 erf.boxa.in_box_lo=2000.0 2000.0 erf.boxa.in_box_hi=6000.0 6000.0")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_TaggedLevel ""
+        "${_maps_two_levels} erf.regrid_int=-1 erf.refinement_indicators=boxa" runs
+        "@PY@ tagged plt2d00000 --log @LOG@ --count 96 --count 64 && @PY@ tagged plt2d00001 && @PY@ log @LOG@ 'of the level below'")
+    # The level is made by a regrid after the first step and moved by one after the second
+    set(_maps_regrid "${_maps_two_levels} max_step=3 erf.regrid_int=1 erf.refinement_indicators=boxa boxb erf.boxa.start_time=0.5 erf.boxa.end_time=1.5 erf.boxb.max_level=1 erf.boxb.in_box_lo=4000.0 2000.0 erf.boxb.in_box_hi=10000.0 6000.0 erf.boxb.start_time=1.5")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Regrid "" "${_maps_regrid}" runs
+        "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ tagged plt2d00002 && @PY@ tagged plt2d00003")
+    # The same two regrids for a level whose boxes do not span the column: it never sweeps
+    # and takes its radiation from level 0, so only the copy after the regrid sets its fields
+    set(_maps_partial "${_maps_two_levels} max_step=3 erf.regrid_int=1 erf.refinement_indicators=boxa boxb erf.boxa.in_box_lo=2000.0 2000.0 0.0 erf.boxa.in_box_hi=6000.0 6000.0 300.0 erf.boxa.start_time=0.5 erf.boxa.end_time=1.5 erf.boxb.max_level=1 erf.boxb.in_box_lo=4000.0 2000.0 0.0 erf.boxb.in_box_hi=10000.0 6000.0 300.0 erf.boxb.start_time=1.5")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_PartialDepthRegrid "" "${_maps_partial}" runs
+        "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ tagged plt2d00002 && @PY@ tagged plt2d00003")
+    set(_maps_nest "amr.max_level=1 amr.ref_ratio_vect='2 2 1' erf.nc_init_file_1=wrfinput_d02 erf.nc_low_file_1=wrflowinp_d02")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested "--nest" "${_maps_nest}" runs
+        "@PY@ nested plt2d00000 --log @LOG@ --count 96 --count 64 && @PY@ nested plt2d00001")
+    # The nest's file holds ALBEDO and no ALBBCK under a parent with ALBBCK: the run goes
+    # on with the file's values and the log warns that the two levels hold different kinds
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_MixedAlbedo "--nest --nest-albedo-only" "${_maps_nest}" runs
+        "@PY@ nested plt2d00000 --count 96 --count 64 --nest-albedo ALBEDO --log @LOG@ && @PY@ log @LOG@ 'WARNING: ${_maps_alb} = true: level 1 takes ALBEDO and level 0 takes ALBBCK' && @PY@ log ${CMAKE_CURRENT_BINARY_DIR}/test_files/WRFInput_SEBSurfaceMaps_Nested/WRFInput_SEBSurfaceMaps_Nested.log 'WARNING: ${_maps_alb}' --absent")
+    set_tests_properties(WRFInput_SEBSurfaceMaps_Nested_MixedAlbedo PROPERTIES DEPENDS WRFInput_SEBSurfaceMaps_Nested)
+    # The nest's file has no EMISS: level 1 does not fall back on level 0
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_NoEMISS "--nest --nest-no-emiss" "${_maps_nest}" stops
+        "@PY@ log @LOG@ '${_maps_eps} = true: the initial file gave level 1 no usable EMISS'")
+    set(_maps_restart "@PY@ same plt2dA00002 plt2dB00002 && @PY@ file plt2dB00002 --log @LOG@ --count 96 && @PY@ log @LOG@ 'takes the ALBBCK of the checkpoint' && @PY@ log @LOG@ 'takes the EMISS of the checkpoint'")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Restart "" "" restart "${_maps_restart}")
+    # The input set for the first time on a restart, from a checkpoint without the field
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Restart_NoEMISS "--no-emiss" "${_maps_eps}=false" restart_stops
+        "@PY@ log @LOG@ '${_maps_eps} = true: the checkpoint holds for level 0 no usable EMISS'")
+    # Without seb_use_radiation_fluxes the fields still come from the file; the log says
+    # that they act on the sweep and not on the balance
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_FluxDefaults "" "erf.radiation.seb_use_radiation_fluxes=false" runs
+        "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 && @PY@ log @LOG@ 'NOTE: erf.radiation.seb_use_radiation_fluxes = false: the balance takes its net shortwave and longwave from'")
+    # One ALBBCK outside [0, 1] with ALBEDO in the file: the reader drops ALBBCK and the
+    # albedo is ALBEDO
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_ALBBCKOutside "--bad ALBBCK 1.5" "" runs
+        "@PY@ file plt2d00000 --albedo ALBEDO --log @LOG@ --count 96 && @PY@ file plt2d00001 --albedo ALBEDO")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_NoAlbedo "--no-albbck --no-albedo" "" stops
+        "@PY@ log @LOG@ '${_maps_alb} = true: the initial file gave level 0 no usable ALBBCK or ALBEDO'")
+    # One value outside [0, 1]: the reader does not keep the field
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_AlbedoOutside "--bad ALBBCK 1.5 --no-albedo" "" stops
+        "@PY@ log @LOG@ '${_maps_alb} = true: the initial file gave level 0 no usable ALBBCK or ALBEDO'")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_EmissivityOutside "--bad EMISS -0.5" "" stops
+        "@PY@ log @LOG@ '${_maps_eps} = true: the initial file gave level 0 no usable EMISS'")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_NoEMISS "--no-emiss" "" stops
+        "@PY@ log @LOG@ '${_maps_eps} = true: the initial file gave level 0 no usable EMISS (a wrfinput file written by real.exe holds none; a wrfout file does)'")
+    # The snow layer blends its albedo onto the file's snow-free albedo of each land column:
+    # with 30 kg/m^2 of snow and a critical 10 kg/m^2 the covered fraction is 0.75 in the
+    # first sweep. The fields at the start are the file's. A file without ALBBCK must stop:
+    # ALBEDO may already hold the snow of the file's time.
+    set(_maps_snow "erf.radiation.seb_snow_enable=true erf.radiation.seb_precipitation_source=microphysics erf.moisture_model=Kessler erf.radiation.seb_soil_porosity=0.45 erf.radiation.seb_snow_initial_swe_kg_m2=30.0 erf.radiation.seb_snow_albedo=0.7 erf.radiation.seb_snow_critical_swe_kg_m2=10.0")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Snow "" "${_maps_snow}" runs
+        "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 --snow 30.0")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Snow_NoALBBCK "--no-albbck" "${_maps_snow}" stops
+        "@PY@ log @LOG@ 'erf.radiation.seb_snow_enable = true: the initial file gave level 0 no usable ALBBCK, the snow-free albedo the snow albedo is blended onto'")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_DiffuseAlbedo "" "erf.radiation.surface_albedo_sw_diffuse=0.2" stops
+        "@PY@ log @LOG@ 'erf.radiation.surface_albedo_sw_diffuse cannot be given with ${_maps_alb} = true'")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_NoFile "" "erf.init_type=Uniform" stops
+        "@PY@ log @LOG@ '${_maps_alb} = true: the initial file gave level 0 no usable ALBBCK or ALBEDO'")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_NotTwoStream "" "erf.radiation_model=None" stops
+        "@PY@ log @LOG@ '${_maps_alb} = true needs erf.radiation_model = TwoStream'")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_NotPrognostic "" "erf.radiation.seb_prognostic_enable=false" stops
+        "@PY@ log @LOG@ '${_maps_alb} = true needs erf.radiation.seb_prognostic_enable = true'")
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_EmissivityNotPrognostic "" "${_maps_alb}=false erf.radiation.seb_prognostic_enable=false" stops
+        "@PY@ log @LOG@ '${_maps_eps} = true needs erf.radiation.seb_prognostic_enable = true'")
+    if(ERF_ENABLE_MPI)
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_MPI "" "" runs
+          "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 && @PY@ fluxes plt2d00001" 4)
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_MPI "--nest" "${_maps_nest} amr.max_grid_size=4" runs
+          "@PY@ nested plt2d00000 --log @LOG@ --count 96 --count 64 && @PY@ nested plt2d00001" 3)
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Regrid_MPI "" "${_maps_regrid} amr.max_grid_size=4" runs
+          "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ tagged plt2d00002 && @PY@ tagged plt2d00003" 3)
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Restart_MPI "" "" restart "${_maps_restart}" 3)
+    endif()
+
+    # The soil and land-use categories per column from the wrfinput file, with
+    # erf.radiation.seb_soil_type_from_file and erf.radiation.seb_vegetation_type_from_file.
+    # Tests/test_files/WRFInput_SEBTypeMaps/make_wrfinput.py writes a different ISLTYP and
+    # IVGTYP in neighbouring land columns, every STAS category but water (14) and every
+    # MODIS category, with a block of water columns in both boxes; the deck's categories
+    # are 6 and 10. check_types.py recomputes the six moisture fields of every column from
+    # Noah-MP's tables at the column's own water content, skin and shortwave, and checks
+    # the start-up report against the file's categories. The legs: both inputs on; off,
+    # when every column holds the deck's categories as before; each input alone; a file of
+    # the deck's categories against a run without the inputs, bit for bit after two steps;
+    # a tagged level and a regrid, whose columns take the categories of the level below; a
+    # nest with its own file; a restart; and the stops: no moisture coupling, no
+    # seb_soil_type or seb_vegetation_type, water soil or an unknown category on a land
+    # column, a file of USGS land uses, another init_type, a land-surface model and
+    # another radiation model; with MPI, four ranks on two boxes, the nest and the restart.
+    function(add_test_wrfinput_seb_types TEST_NAME MAKE_OPTIONS RUNTIME_OPTIONS EXPECT CHECK)
+      set(_launch "")
+      set(_np 1)
+      if(ARGC GREATER 5)
+        set(_np ${ARGV5})
+        set(_launch "${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${ARGV5} ${MPIEXEC_PREFLAGS} ")
+      endif()
+      set(TEST_FILES_DIR WRFInput_SEBTypeMaps)
+      setup_test()
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_first ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}_first.log)
+      set(_make "${ERF_TEST_PYTHON} make_wrfinput.py ${MAKE_OPTIONS} > generate.log")
+      set(_exe "${_launch}${TEST_EXE} WRFInput_SEBTypeMaps.i amrex.call_addr2line=0")
+      set(_py "${ERF_TEST_PYTHON} check_types.py")
+      if("${EXPECT}" STREQUAL "runs")
+        set(_run "( ${_exe} ${RUNTIME_OPTIONS} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+      elseif("${EXPECT}" STREQUAL "stops")
+        set(_run "( ! ${_exe} ${RUNTIME_OPTIONS} > ${_log} 2>&1 )")
+      elseif("${EXPECT}" STREQUAL "restart")
+        # A run of two steps with a checkpoint after the first, then a restart from it
+        set(_two "max_step=2 erf.check_file=chk erf.check_int=1")
+        set(_run "rm -rf chk0000? && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.restart=chk00001 erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+      else()
+        # "pair": two runs of two steps on the same file. The first takes the file's
+        # categories; the second holds RUNTIME_OPTIONS and neither input.
+        set(_off "erf.radiation.seb_soil_type_from_file=false erf.radiation.seb_vegetation_type_from_file=false")
+        set(_run "( ${_exe} max_step=2 erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} max_step=2 ${_off} ${RUNTIME_OPTIONS} erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+      endif()
+      string(REPLACE "@PY@" "${_py}" _check "${CHECK}")
+      string(REPLACE "@LOG@" "${_log}" _check "${_check}")
+      add_test(${TEST_NAME} sh -c "rm -rf plt2d* && ${_make} && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${_np}
+          WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+          LABELS "regression;wrfinput" ATTACHED_FILES_ON_FAIL "${_log}")
+    endfunction(add_test_wrfinput_seb_types)
+    set(_types_soil "erf.radiation.seb_soil_type_from_file")
+    set(_types_veg "erf.radiation.seb_vegetation_type_from_file")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps "" "" runs
+        "@PY@ file plt2d00000 --log @LOG@ && @PY@ file plt2d00001 --params-only")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Off "" "${_types_soil}=false ${_types_veg}=false" runs
+        "@PY@ file plt2d00000 --soil input --veg input --log @LOG@ && @PY@ file plt2d00001 --soil input --veg input --params-only")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_SoilOnly "" "${_types_veg}=false" runs
+        "@PY@ file plt2d00000 --veg input --log @LOG@")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_VegetationOnly "" "${_types_soil}=false" runs
+        "@PY@ file plt2d00000 --soil input --log @LOG@")
+    # A file of the deck's categories leaves the run as it is without the inputs
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_UniformAsInputs "--uniform" "" pair
+        "@PY@ same plt2dA00002 plt2dB00002 --uniform")
+    set(_types_two_levels "amr.max_level=1 amr.ref_ratio_vect=2 2 1 amr.n_error_buf=0 amr.blocking_factor=2 erf.boxa.max_level=1 erf.boxa.in_box_lo=2000.0 2000.0 erf.boxa.in_box_hi=6000.0 6000.0")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_TaggedLevel ""
+        "${_types_two_levels} erf.regrid_int=-1 erf.refinement_indicators=boxa" runs
+        "@PY@ file plt2d00000 --level1 tagged --log @LOG@")
+    # The level is made by a regrid after the first step and moved by one after the second
+    set(_types_regrid "${_types_two_levels} max_step=3 erf.regrid_int=1 erf.refinement_indicators=boxa boxb erf.boxa.start_time=0.5 erf.boxa.end_time=1.5 erf.boxb.max_level=1 erf.boxb.in_box_lo=4000.0 2000.0 erf.boxb.in_box_hi=10000.0 6000.0 erf.boxb.start_time=1.5")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Regrid "" "${_types_regrid}" runs
+        "@PY@ file plt2d00000 --log @LOG@ && @PY@ file plt2d00002 --params-only --level1 tagged && @PY@ file plt2d00003 --params-only --level1 tagged")
+    set(_types_nest "amr.max_level=1 amr.ref_ratio_vect='2 2 1' erf.nc_init_file_1=wrfinput_d02 erf.nc_low_file_1=wrflowinp_d02")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Nested "--nest" "${_types_nest}" runs
+        "@PY@ file plt2d00000 --level1 nested --log @LOG@ && @PY@ file plt2d00001 --params-only --level1 nested")
+    set(_types_restart "@PY@ same plt2dA00002 plt2dB00002 && @PY@ file plt2dB00002 --params-only --log @LOG@ && @PY@ log @LOG@ 'take the soil category of the checkpoint'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Restart "" "" restart "${_types_restart}")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_NoMoisture "" "erf.radiation.seb_surface_layer_uses_moisture=false" stops
+        "@PY@ log @LOG@ '${_types_soil} = true needs erf.radiation.seb_surface_layer_uses_moisture = true'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_NoSoilType "" "${_types_veg}=false erf.radiation.seb_vegetation_type=0 erf.radiation.seb_soil_type=0" stops
+        "@PY@ log @LOG@ '${_types_soil} = true needs erf.radiation.seb_soil_type'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_NoVegetationType "" "erf.radiation.seb_vegetation_type=0" stops
+        "@PY@ log @LOG@ '${_types_veg} = true needs erf.radiation.seb_vegetation_type'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_WaterSoilOnLand "--land-soil 14" "" stops
+        "@PY@ log @LOG@ '${_types_soil} = true: level 0 has land columns (land mask >= 1) whose soil category from the initial file is not a Noah-MP STAS category' && @PY@ log @LOG@ 'category: columns 14: 1'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_UnknownSoil "--land-soil 0" "${_types_veg}=false" stops
+        "@PY@ log @LOG@ '1 column(s) outside 1-19'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_UnknownLandUse "--land-veg 21" "${_types_soil}=false" stops
+        "@PY@ log @LOG@ '${_types_veg} = true: level 0 has 1 land column(s) (land mask >= 1) whose land-use category from the initial file is not a Noah-MP MODIS category (1-20)'")
+    # The domain category must have vegetation: urban (13) and barren tundra (20) have LAI 0
+    # all year in Noah-MP's table, like 15-17
+    foreach(_bare 13 20)
+        add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_BareDomainVegetation${_bare} "" "${_types_veg}=false erf.radiation.seb_vegetation_type=${_bare}" stops
+            "@PY@ log @LOG@ 'erf.radiation.seb_vegetation_type = ${_bare}' && @PY@ log @LOG@ 'has no vegetation in Noah-MP'")
+    endforeach()
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_USGS "--mminlu USGS" "" stops
+        "@PY@ log @LOG@ 'numbers its land uses in the categories of MMINLU = \"USGS\"'")
+    # Without MMINLU the categories are taken as MODIS ones
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_NoMMINLU "--mminlu ''" "" runs
+        "@PY@ file plt2d00000 --log @LOG@")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_LandSurfaceModel "" "erf.land_surface_model=SLM" stops
+        "@PY@ log @LOG@ '${_types_soil} = true cannot be used with a land-surface'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_NotTwoStream "" "erf.radiation_model=None" stops
+        "@PY@ log @LOG@ '${_types_soil} = true needs erf.radiation_model = TwoStream'")
+    if(ERF_ENABLE_MPI)
+      add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_MPI "" "" runs
+          "@PY@ file plt2d00000 --log @LOG@ && @PY@ file plt2d00001 --params-only" 4)
+      add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Nested_MPI "--nest" "${_types_nest} amr.max_grid_size=4" runs
+          "@PY@ file plt2d00000 --level1 nested --log @LOG@" 3)
+      add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Restart_MPI "" "" restart "${_types_restart}" 3)
+    endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, and WRFInput_SEBSoilInit: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
   endif()
 endif()
 
@@ -7028,6 +7297,35 @@ if(ERF_ENABLE_MPI AND NOT WIN32 AND ERF_ENABLE_FLOOD AND _fex_in_build)
     set_tests_properties(Flood_ExampleEngine_UnderFinerLevel PROPERTIES
         LABELS "regression;flood" TIMEOUT 600 PROCESSORS 2
         ATTACHED_FILES_ON_FAIL "${_fex_uf_dir}/straight.log;${_fex_uf_dir}/restart.log")
+
+    # _SurfacePressure: with flood.example.surface_pressure = 1 the engine asks for the
+    # surface pressure (FloodForcing::surface_pressure_k0) and puts the last step's in the
+    # ERF plotfile as flood_surface_pressure. After 20 steps it must equal ERF's surf_pres
+    # of the 2D plotfile on every column, exactly (check_pressure.py): on the flat mesh,
+    # over a 60 m Cos4Hill on a terrain-fitted mesh (the pressure then spans about 900 Pa),
+    # and with the flood on a level-1 box over the hill. On level 1 the average-down after
+    # the step multiplies the fine state by detJ / (m_x m_y) and later by the separately rounded
+    # reciprocal, in place, which moves it by
+    # a few units in the last place after the engine was handed the pressure, so that case
+    # is checked to 1e-14 relative.
+    set(_fex_sp_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Flood_ExampleEngine_SurfacePressure)
+    file(MAKE_DIRECTORY ${_fex_sp_dir})
+    file(COPY ${_fex_src}/inputs_flood_example ${_fex_src}/sounding_moist ${_fex_src}/check_pressure.py ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION ${_fex_sp_dir})
+    set(_fex_sp_opts "max_step=20 erf.check_int=-1 erf.plot_int_1=20 erf.plot2d_int_1=20 erf.plot_vars_1=density flood_surface_pressure erf.plot2d_vars_1=surf_pres flood.example.surface_pressure=1 amrex.call_addr2line=0")
+    set(_fex_sp_hill "erf.terrain_type=StaticFittedMesh erf.terrain_smoothing=0 prob.custom_terrain_type=Cos4Hill prob.hmax=60 prob.L=300")
+    set(_fex_sp_cmd
+        "rm -rf flat hill fine && mkdir flat hill fine"
+        "cd flat && ${_fex_mpi} ${_fex_exe} ../inputs_flood_example erf.input_sounding_file=../sounding_moist ${_fex_sp_opts} > run.log 2>&1 && cd .."
+        "${Python3_EXECUTABLE} check_pressure.py --plt flat/plt00020 --plt2d flat/plt2d00020 --flood flat/plt_flood_00000 --min-spread 10 > flat.txt"
+        "cd hill && ${_fex_mpi} ${_fex_exe} ../inputs_flood_example erf.input_sounding_file=../sounding_moist ${_fex_sp_opts} ${_fex_sp_hill} > run.log 2>&1 && cd .."
+        "${Python3_EXECUTABLE} check_pressure.py --plt hill/plt00020 --plt2d hill/plt2d00020 --flood hill/plt_flood_00000 --min-spread 500 > hill.txt"
+        "cd fine && ${_fex_mpi} ${_fex_exe} ../inputs_flood_example erf.input_sounding_file=../sounding_moist ${_fex_sp_opts} ${_fex_sp_hill} amr.max_level=1 erf.refinement_indicators=box1 erf.box1.max_level=1 erf.box1.in_box_lo=400 400 0 erf.box1.in_box_hi=1200 1200 1024 > run.log 2>&1 && cd .."
+        "${Python3_EXECUTABLE} check_pressure.py --plt fine/plt00020 --plt2d fine/plt2d00020 --flood fine/plt_flood_00000 --level 1 --min-spread 100 --rtol 1e-14 > fine.txt")
+    list(JOIN _fex_sp_cmd " && " _fex_sp_cmd)
+    add_test(NAME Flood_ExampleEngine_SurfacePressure COMMAND sh -c "${_fex_sp_cmd}" WORKING_DIRECTORY ${_fex_sp_dir})
+    set_tests_properties(Flood_ExampleEngine_SurfacePressure PROPERTIES
+        LABELS "regression;flood" TIMEOUT 600 PROCESSORS 2
+        ATTACHED_FILES_ON_FAIL "${_fex_sp_dir}/flat/run.log;${_fex_sp_dir}/hill/run.log;${_fex_sp_dir}/fine/run.log;${_fex_sp_dir}/flat.txt;${_fex_sp_dir}/hill.txt;${_fex_sp_dir}/fine.txt")
   endif()
 
   # Start-up refusals, each naming the input to change
@@ -7046,6 +7344,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32 AND ERF_ENABLE_FLOOD AND _fex_in_build)
   add_test_abort(Flood_Abort_GridRatio ${_fex_src} inputs_flood_example
                  "erf.flood.grid_ratio must be >= 1, got 0"
                  "erf.flood.grid_ratio=0")
+  add_test_abort(Flood_Abort_ExampleSurfacePressure ${_fex_src} inputs_flood_example
+                 "flood.example.surface_pressure = 2 must be 0 or 1"
+                 "flood.example.surface_pressure=2")
 endif()
 
 # The structure coupling (erf.structures.model, Source/MovingBodies/Coupling) with the

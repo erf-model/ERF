@@ -215,7 +215,7 @@ Set build variables in the ``GNUmakefile``:
         - FALSE
         - TRUE/FALSE
       * - ``USE_RRTMGP``
-        - Enables RRTMGP radiation model (sets ``USE_KOKKOS=TRUE``, ``USE_NETCDF=TRUE``)
+        - Adds the Kokkos backend of RRTMGP radiation, the RRTMGP library (sets ``USE_KOKKOS=TRUE``, ``USE_NETCDF=TRUE``); its AMReX backend is in every build with ``USE_NETCDF=TRUE``
         - FALSE
         - TRUE/FALSE
       * - Native SHOC
@@ -620,7 +620,7 @@ CMake can also generate makefiles for the Ninja build system for faster compilat
      - OFF
      - ON/OFF
    * - ``ERF_ENABLE_RRTMGP``
-     - Enables RRTMGP radiation model (requires ``ERF_ENABLE_NETCDF=ON``, ``ERF_ENABLE_MPI=ON``)
+     - Adds the Kokkos backend of RRTMGP radiation, the RRTMGP library (requires ``ERF_ENABLE_NETCDF=ON``, ``ERF_ENABLE_MPI=ON``); its AMReX backend is in every build with ``ERF_ENABLE_NETCDF=ON``
      - OFF
      - ON/OFF
    * - Native SHOC (no option)
@@ -668,7 +668,7 @@ CMake can also generate makefiles for the Ninja build system for faster compilat
 
    **Physics Packages**
 
-   * ``ERF_ENABLE_RRTMGP`` - RRTMGP radiation model
+   * ``ERF_ENABLE_RRTMGP`` - the Kokkos backend of the RRTMGP radiation model (its AMReX backend needs only ``ERF_ENABLE_NETCDF``)
 
      - Requires ``ERF_ENABLE_NETCDF=ON`` and ``ERF_ENABLE_MPI=ON``
      - Automatically enables Kokkos, from ``Submodules/kokkos`` or from the install that ``-DKokkos_ROOT`` points at

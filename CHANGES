@@ -89,6 +89,26 @@
        on every level. Those PBL heights come from the PBL scheme, so with any other
        erf.pbl_type the height kept its initial bogus value.
 
+    -- New inputs erf.radiation.seb_albedo_from_file and erf.radiation.seb_emissivity_from_file
+       (default false) take the ground albedo and emissivity of the two-stream surface energy
+       balance per column from the wrfinput file (ALBBCK, else ALBEDO; EMISS). EMISS joins
+       the wrfinput surface fields: every run that holds those fields now reads it when the
+       file has it and writes it to the checkpoint (WRFSfc_EMISS), also with both inputs
+       off. An executable built before this change does not know that entry: reading such a
+       checkpoint, it prints a warning and drops the surface fields of that checkpoint.
+       Checkpoints written before this change are read as before.
+
+    -- New inputs erf.radiation.seb_soil_type_from_file and
+       erf.radiation.seb_vegetation_type_from_file (default false) take the soil and
+       vegetation category of each land column of the two-stream surface energy balance from
+       the wrfinput file (ISLTYP, IVGTYP). A vegetation category now has vegetation when its
+       leaf area is above zero in some month; it was its roughness Z0MVT. So
+       erf.radiation.seb_vegetation_type = 13 (urban) or 20 (barren tundra) now stops at
+       start-up; those categories are bare, as 15, 16 and 17 already were. With a vegetation
+       type, the checkpoint now holds the downward shortwave the canopy resistance reads
+       (TwoStream_SWDown), so a restart continues bit for bit; it did not since #4197. A
+       checkpoint written before this change restarts with a note (#5417)
+
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)
 

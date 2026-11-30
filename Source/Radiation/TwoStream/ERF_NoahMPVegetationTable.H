@@ -88,6 +88,22 @@ noahmp_vegetation_params (int category) noexcept
 }
 
 /**
+ * @brief Whether category @p params has vegetation: a leaf area index above zero in some
+ * month of the table. Noah-MP treats a surface whose leaf and stem area are zero as bare
+ * ground. In the MODIS table the categories with LAI 0 all year (13 urban, 15 snow and ice,
+ * 16 barren, 17 water, 20 barren tundra) also have stem area (SAI) 0 all year, so the LAI
+ * alone decides. Z0MVT is not the test: urban (13) and barren tundra (20) have Z0MVT > 0.
+ */
+[[nodiscard]] inline bool
+noahmp_has_vegetation (const NoahMPVegetationParams& params) noexcept
+{
+    for (const amrex::Real lai : params.lai) {
+        if (lai > amrex::Real(0.0)) { return true; }
+    }
+    return false;
+}
+
+/**
  * @brief Leaf area index of @p params on day of year @p day, interpolated between the
  * monthly values as Noah-MP does for its table-LAI options (PhenologyMainMod): month
  * index 12 * day / days_in_year, linear between the two nearest months, wrapping December

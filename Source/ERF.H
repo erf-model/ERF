@@ -637,6 +637,30 @@ public:
     //! SMOIS, averaged over the depths of the balance with the layer thicknesses DZS
     void init_seb_soil_moisture_from_file (int lev);
 
+    //! With erf.radiation.seb_albedo_from_file and erf.radiation.seb_emissivity_from_file,
+    //! the wrfinput albedo and emissivity of level lev for the two-stream model (null
+    //! pointers without the inputs); stops when an input is set and the level holds no field
+    [[nodiscard]] SEBSurfaceMaps seb_surface_maps (int lev) const;
+
+    //! With either input, copy the maps of level lev over the two-stream model's albedo
+    //! and emissivity: at the start and after a regrid made or moved the level, where
+    //! define_level has just written the one value of the inputs
+    void apply_seb_surface_maps (int lev);
+
+    //! apply_seb_surface_maps with a report of the ranges; called once per level from
+    //! InitData_post
+    void init_seb_surface_maps (int lev);
+
+    //! With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file, the
+    //! soil and land-use categories of level lev (ISLTYP, IVGTYP) for the moisture of the
+    //! two-stream balance (null pointers without the inputs)
+    [[nodiscard]] SEBTypeMaps seb_type_maps (int lev) const;
+
+    //! With either input, check that every land column of level lev holds a category of
+    //! the tables and report how many columns hold each; called once per level from
+    //! InitData_post
+    void init_seb_type_maps (int lev);
+
     //! With erf.radiation.seb_surface_layer_uses_skin, hand the two-stream surface energy
     //! balance's skin temperature of level lev to the zlo surface layer before it
     //! computes its fluxes
@@ -1737,7 +1761,7 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> lat_m, lon_m;
 
     // The land and soil fields of the wrfinput file that no land model takes (LAI, VEGFRA,
-    // TMN, ZNT, ALBEDO, ALBBCK, SEAICE, SNOW, SNOWH, TSLB, SMOIS, ZS, DZS), as read at the initial
+    // TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, TSLB, SMOIS, ZS, DZS), as read at the initial
     // time. Filled by init_from_wrfinput when the two-stream force-restore balance runs
     // without a land model; empty otherwise. Written to the checkpoint and read back on a
     // restart; carried onto the new grids by RemakeLevel.

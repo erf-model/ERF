@@ -1,0 +1,157 @@
+#ifndef ERF_SEB_TYPE_MAPS_H_
+#define ERF_SEB_TYPE_MAPS_H_
+
+#include <AMReX_GpuContainers.H>
+#include <AMReX_GpuQualifiers.H>
+#include <AMReX_INT.H>
+#include <AMReX_REAL.H>
+#include <AMReX_MultiFab.H>
+#include <AMReX_iMultiFab.H>
+
+#include <array>
+
+#include "ERF_NoahMPSoilTable.H"
+#include "ERF_NoahMPVegetationTable.H"
+
+/**
+ * @file ERF_SEBTypeMaps.H
+ * @brief The soil and vegetation categories of the two-stream balance's moisture coupling,
+ * column by column from the initial file, with erf.radiation.seb_soil_type_from_file and
+ * erf.radiation.seb_vegetation_type_from_file.
+ *
+ * Without the inputs every column takes the parameters of the one category
+ * erf.radiation.seb_soil_type and erf.radiation.seb_vegetation_type. With them the moisture
+ * field of the balance (TwoStreamRadiation::seb_surface_moisture) takes, column by column,
+ * the parameters of the category the wrfinput file gives there (ISLTYP, IVGTYP). The
+ * categories are held by ERF (soil_type_lev, land_type_lev), which carries them through a
+ * regrid and a restart; they are not state of the balance.
+ *
+ * Only the surface's moisture uses the maps: the wilting point, field capacity, porosity,
+ * Clapp-Hornberger b and saturated matric potential of the bare-soil resistance and of the
+ * pore air's relative humidity, and the canopy's RS, RSMAX, RGL, TOPT and HS. The
+ * hydrology's porosity and field capacity, the soil's heat capacity, the roughness length,
+ * the vegetated fraction and the leaf area index keep the values of the one category.
+ */
+
+/** One soil category's parameters used by the moisture of the balance. */
+struct SEBSoilColumnParams
+{
+    amrex::Real wilt = 0;     ///< WLTSMC wilting point [m^3/m^3]
+    amrex::Real fc = 0;       ///< REFSMC field capacity [m^3/m^3]
+    amrex::Real smc_max = 0;  ///< MAXSMC porosity [m^3/m^3]
+    amrex::Real bb = 0;       ///< BB Clapp-Hornberger b [1]
+    amrex::Real psi_sat = 0;  ///< SATPSI saturated matric potential [m]
+    int usable = 0;           ///< 1 when the category exists and REFSMC > WLTSMC (not 14, water)
+};
+
+/** One land-use category's canopy parameters used by the moisture of the balance. */
+struct SEBVegetationColumnParams
+{
+    amrex::Real rs_min = 0;  ///< RS minimum stomatal resistance [s/m]
+    amrex::Real rs_max = 0;  ///< RSMAX maximum stomatal resistance [s/m]
+    amrex::Real rgl = 0;     ///< RGL radiation stress parameter [W/m^2]
+    amrex::Real t_opt = 0;   ///< TOPT optimum transpiration air temperature [K]
+    amrex::Real hs = 0;      ///< HS vapor pressure deficit parameter [1/(kg/kg)]
+    int valid = 0;           ///< 1 when the category exists (1-20)
+    int vegetated = 0;       ///< 1 when it has vegetation (LAI > 0 in some month; not 13, 15, 16, 17, 20)
+};
+
+/**
+ * The parameters of every soil and land-use category, indexed by the category number (entry
+ * 0 is an invalid category). About 2 KB in double precision: a kernel reads it through
+ * SEBTypeTablesOnDevice rather than capturing it, since SYCL devices may limit a kernel's
+ * arguments to 2 KB.
+ */
+struct SEBTypeTables
+{
+    static constexpr int n_soil = noahmp_num_soil_categories + 1;
+    static constexpr int n_veg = noahmp_num_vegetation_categories + 1;
+    SEBSoilColumnParams soil[n_soil];
+    SEBVegetationColumnParams veg[n_veg];
+
+    /** @brief The soil entry of category @p c, or entry 0 (not usable) outside 1-19. */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    const SEBSoilColumnParams& soil_of (int c) const noexcept
+    {
+        return (c >= 1 && c < n_soil) ? soil[c] : soil[0];
+    }
+
+    /** @brief The land-use entry of category @p c, or entry 0 (not valid) outside 1-20. */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    const SEBVegetationColumnParams& veg_of (int c) const noexcept
+    {
+        return (c >= 1 && c < n_veg) ? veg[c] : veg[0];
+    }
+};
+
+/** @brief The tables of ERF_NoahMPSoilTable.H and ERF_NoahMPVegetationTable.H, by category. */
+[[nodiscard]] SEBTypeTables make_seb_type_tables ();
+
+/**
+ * @brief One copy of make_seb_type_tables() in device memory (host memory in a CPU build),
+ * for kernels to read through data(). The owner must outlive the kernels that read it.
+ */
+class SEBTypeTablesOnDevice
+{
+public:
+    SEBTypeTablesOnDevice ();
+    [[nodiscard]] const SEBTypeTables* data () const noexcept { return m_tables.data(); }
+private:
+    amrex::Gpu::DeviceVector<SEBTypeTables> m_tables;
+};
+
+/**
+ * @brief The categories of one level for the moisture of the balance. A null map keeps
+ * the one category of the inputs in every column.
+ *
+ * Each field is on the level's 2D grids with one component (ERF's soil_type_lev and
+ * land_type_lev).
+ */
+struct SEBTypeMaps
+{
+    const amrex::iMultiFab* soil = nullptr;        //!< STAS soil category (ISLTYP)
+    const amrex::iMultiFab* vegetation = nullptr;  //!< MODIS land-use category (IVGTYP)
+    //! ERF's land mask (lmask_lev): the maps apply where it is >= 1 (land and building
+    //! columns), and a water column keeps the categories of the inputs. Null applies the
+    //! maps in every column.
+    const amrex::iMultiFab* land_mask = nullptr;
+};
+
+/**
+ * @brief How many land columns of this rank hold each category. Index c counts category c;
+ * index 0 counts the categories outside the table (0, negative or too large).
+ */
+struct SEBTypeCounts
+{
+    std::array<amrex::Long, SEBTypeTables::n_soil> soil{};
+    std::array<amrex::Long, SEBTypeTables::n_veg> veg{};
+};
+
+/**
+ * @brief Count the land columns (@p land_mask >= 1) of each category of @p soil and
+ * @p vegetation on this rank, on the valid columns. A null map leaves its counts at 0. The
+ * caller reduces the counts over the ranks.
+ */
+[[nodiscard]] SEBTypeCounts seb_type_counts (const amrex::iMultiFab* soil,
+                                             const amrex::iMultiFab* vegetation,
+                                             const amrex::iMultiFab& land_mask);
+
+/**
+ * @brief Count the land columns (@p land_mask >= 1, or every column without a mask) of this
+ * rank whose soil water @p q exceeds the porosity (MAXSMC) of their usable soil category in
+ * @p soil, on the valid columns, and find the largest such excess. Columns of an unusable
+ * category are not counted. The caller reduces over the ranks (sum, max).
+ *
+ * The moisture of such a column is that of saturated soil: the dry layer of the bare-soil
+ * resistance has no thickness and its pore air is near saturation.
+ */
+struct SEBAbovePorosity
+{
+    amrex::Long n_columns = 0;     //!< columns above their porosity
+    amrex::Real max_excess = 0;    //!< largest q - MAXSMC among them [m^3/m^3]
+};
+[[nodiscard]] SEBAbovePorosity seb_above_porosity (const amrex::MultiFab& q,
+                                                   const amrex::iMultiFab& soil,
+                                                   const amrex::iMultiFab* land_mask);
+
+#endif

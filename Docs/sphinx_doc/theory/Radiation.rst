@@ -1018,7 +1018,12 @@ day of the year counted from 0 at 00:00 on 1 January and shifted half a year whe
    F_\text{vpd} = \frac{1}{1 + h_s \max(0, q_\text{sat} - q_\text{air})},
 
 with :math:`SW_\downarrow` the net shortwave the balance holds divided by
-:math:`1 - \alpha` (the sweep's with ``seb_use_radiation_fluxes``). :math:`r_c` is capped at
+:math:`1 - \alpha` (the sweep's with ``seb_use_radiation_fluxes``). The surface layer forms
+:math:`r_c` before the step's sweep, so :math:`SW_\downarrow` is that of the previous step. The
+checkpoint holds it (``TwoStream_SWDown``), so a restarted run continues bit for bit. A
+checkpoint without it gives the net shortwave ``seb_sw_flux_default`` and the albedo of the
+start of a run (``surface_albedo_sw``, or the map with ``seb_albedo_from_file``) until the
+first radiation step of each level, and a NOTE says so. :math:`r_c` is capped at
 :math:`10^6` s/m after the vapor-deficit factor. Noah-MP applies the same factors per sunlit
 and shaded leaf, with absorbed PAR, the canopy temperature and canopy-air humidity and a
 root-zone soil-water factor, so the two agree in form, not in every detail. The bare soil (the whole surface without a vegetation type)
@@ -1060,8 +1065,13 @@ moisture use the same :math:`z_0` as momentum (the surface layer's kernel has no
 :math:`z_{0h}`), where Noah-MP's bare-ground exchange takes a smaller thermal roughness
 (Chen-Zilitinkevich): a further difference over bare soil.
 
-Categories 15, 16 and 17 (snow and ice, barren, water) have no vegetation in the table
-(Z0MVT = 0) and stop at start-up. Bare land leaves the vegetation type at 0.
+Categories 13, 15, 16, 17 and 20 (urban, snow and ice, barren, water, barren tundra) have
+no vegetation in the table (LAI and SAI 0 in every month) and stop at start-up. Urban and
+barren tundra have Z0MVT > 0; their leaf area, not their roughness, decides. Bare land
+leaves the vegetation type at 0. With ``seb_vegetation_type_from_file`` a column of these
+categories is bare ground over the soil of its own category. Noah-MP treats urban and
+snow-and-ice columns with surface physics of its own, which the force-restore balance does
+not reproduce.
 
 Over bare soil the roughness matters as much as the moisture: with the surface layer's
 default 0.1 m, the surface sheds its heat far more easily than Noah-MP's bare soil does.
@@ -1373,6 +1383,175 @@ above the melting point.
 
 Reference: Douville, H., J.-F. Royer and J.-F. Mahfouf, 1995, Climate Dynamics, 12, 21-35.
 
+.. _sec:TwoStreamSurfaceMaps:
+
+Albedo and Emissivity per Column from a File
+----------------------------------------------
+
+Without a land-surface model the ground of every column has one shortwave albedo
+:math:`\alpha_g` (``surface_albedo_sw``) and one longwave emissivity
+:math:`\epsilon_{\text{lw}}` (``surface_emissivity_lw``). Two inputs replace them, each on
+its own, with a field of the ``wrfinput`` file
+(:ref:`subsec:wrfinput-surface-fields`):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 20 40
+
+   * - Input (``erf.radiation.``)
+     - Field of the file
+     - Replaces
+   * - ``seb_albedo_from_file``
+     - ``ALBBCK``, else ``ALBEDO``
+     - ``surface_albedo_sw``
+   * - ``seb_emissivity_from_file``
+     - ``EMISS``
+     - ``surface_emissivity_lw``
+
+**What changes.** Nothing in the equations: the column sweep and the balance read
+:math:`\alpha_g(x, y)` and :math:`\epsilon_{\text{lw}}(x, y)` where they read the two
+numbers. At the ground of a column
+
+.. math::
+
+   S_{\text{net}} = S^\downarrow_{\text{dir}}\,(1 - \alpha_{\text{dir}})
+                  + S^\downarrow_{\text{dif}}\,(1 - \alpha_{\text{dif}}), \qquad
+   L_{\text{net}} = \epsilon_{\text{lw}}\,\bigl(L^\downarrow - \sigma T_s^4\bigr),
+
+with :math:`S^\downarrow_{\text{dir}}` and :math:`S^\downarrow_{\text{dif}}` the direct and
+diffuse shortwave that reach the ground [W m\ :sup:`-2`], :math:`L^\downarrow` the downward
+longwave there [W m\ :sup:`-2`], :math:`\sigma` the Stefan-Boltzmann constant and
+:math:`T_s` the skin temperature [K]. The file holds one broadband albedo, so
+:math:`\alpha_{\text{dir}} = \alpha_{\text{dif}} = \alpha_g(x, y)` and
+``surface_albedo_sw_diffuse`` cannot be given with ``seb_albedo_from_file``.
+:math:`S_{\text{net}}` and :math:`L_{\text{net}}` are the outputs ``seb_sw_net`` and
+``seb_lw_net``; the fields themselves are ``seb_albedo`` and ``seb_emissivity``.
+
+**Which albedo.** ``ALBBCK`` is the snow-free (background) albedo and ``ALBEDO`` the albedo
+of the file's time, which includes the snow on the ground then. ``ALBBCK`` is taken when the
+file holds it, and ``ALBEDO`` otherwise; the log names the one taken. With the snow layer
+(:ref:`sec:TwoStreamForceRestoreSnow`) the field is the :math:`\alpha_g` the snow albedo is
+blended onto, per column, and the file must hold ``ALBBCK``: with ``ALBEDO`` the snow of
+the file's time would be counted twice.
+
+**Where.** Every column, land and water. The sweep runs over water too, and the file's
+fields hold a water albedo and emissivity there. Building footprints (IBSEB) keep the
+file's value as they kept the input's.
+
+**Levels and time.** The fields are data of the initial time and do not evolve. A finer
+level with a ``wrfinput`` file of its own takes that file's fields. A level without one,
+also one made or moved by a regrid, takes the value of the coarser column it lies in. The
+fields are not averaged down from a finer level. The checkpoint holds them, and a restart
+takes them from there, so the input must stay set on the restart.
+
+**Limits.**
+
+- A ``wrfinput`` file written by ``real.exe`` holds ``ALBBCK`` and no ``EMISS``; ``EMISS``
+  is in ``wrfout`` files.
+- A field with a value outside [0, 1], or one that does not cover every column, is not held
+  (:ref:`subsec:wrfinput-surface-fields`), and the run then stops at start-up with a message that names
+  the input. When ``ALBBCK`` is not held and ``ALBEDO`` is, ``ALBEDO`` is taken, also when
+  ``ALBBCK`` is in the file with a value outside [0, 1]. The choice is made level by level,
+  so a nest whose file has no ``ALBBCK`` can hold ``ALBEDO`` over a parent that holds
+  ``ALBBCK``; the log line of each level names the field, and a WARNING names the two
+  levels when a level and the one below it hold different kinds.
+- ERF takes the values of the file as they are. Adjustments another model makes to these
+  fields when it starts are not made here.
+- A level whose boxes do not span the column takes its radiation from its parent and does
+  not sweep. Its ``seb_albedo`` and ``seb_emissivity`` hold the file's values, and the
+  fluxes it receives were computed with the parent's (a NOTE says so).
+- With ``sw_enabled = false`` the albedo has no effect, and with ``lw_enabled = false`` the
+  emissivity has none.
+- The analytic building modes of IBSEB keep their own ground albedo and emissivity inputs.
+- A run that sets neither input still reads ``EMISS`` when the file has it and writes it to
+  the checkpoint, as it does the other surface fields. An executable built before ``EMISS``
+  was added does not know that entry of the checkpoint: it prints a warning and drops the
+  surface fields of that checkpoint.
+- With the snow layer, ``seb_albedo`` of a level made or moved by a regrid shows the file's
+  snow-free albedo until the next radiation call, which writes the blend with the snow.
+- Both inputs need ``seb_prognostic_enable`` and no land-surface, urban or surface model: the
+  reader holds the fields only then.
+- With ``seb_use_radiation_fluxes = false`` the balance takes its net fluxes from the
+  ``seb_*_flux_default`` inputs, so the fields then act on the sweep (the heating rates and
+  the upward fluxes) and not on the balance.
+- The albedo does not depend on the solar zenith angle, on soil moisture or on the season.
+
+.. _sec:TwoStreamTypeMaps:
+
+Soil and Vegetation Categories per Column from a File
+-------------------------------------------------------
+
+With the moisture coupling (``seb_surface_layer_uses_moisture``) the surface's moisture uses
+the parameters of one Noah-MP soil category (``seb_soil_type``) and one land-use category
+(``seb_vegetation_type``) in every column. Two inputs give each land column the category of
+the ``wrfinput`` file instead, each on its own:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 20 40
+
+   * - Input (``erf.radiation.``)
+     - Field of the file
+     - Parameters per column
+   * - ``seb_soil_type_from_file``
+     - ``ISLTYP`` (STAS)
+     - WLTSMC :math:`\theta_\text{wilt}`, REFSMC :math:`\theta_\text{fc}`, MAXSMC
+       :math:`\theta_\text{sat}`, BB :math:`b`, SATPSI :math:`\psi_\text{sat}`
+   * - ``seb_vegetation_type_from_file``
+     - ``IVGTYP`` (MODIS)
+     - RS, RSMAX, RGL, TOPT, HS, and whether the category has vegetation
+
+**What changes.** Nothing in the equations above. In a column :math:`(x, y)` the soil-water
+factor :math:`\beta_\text{soil}`, the bare-soil resistance :math:`r_\text{soil}`, the
+pore-air humidity :math:`\text{RH}_g`, the canopy resistance :math:`r_c` and the
+vapour-deficit factor take the parameters of the column's own categories where they took
+those of ``seb_soil_type`` and ``seb_vegetation_type``:
+
+.. math::
+
+   \beta_\text{soil}(x, y) = \min\left(1, \max\left(0,
+       \frac{q_s - \theta_\text{wilt}(x, y)}{\theta_\text{fc}(x, y) - \theta_\text{wilt}(x, y)}\right)\right),
+
+and likewise for the others, with :math:`q_s` the column's surface water content
+[m\ :sup:`3`/m\ :sup:`3`]. A land-use category without vegetation in the table (13 urban,
+15 snow and ice, 16 barren, 17 water, 20 barren tundra; LAI 0 all year) gives the column no
+canopy:
+:math:`f_\text{veg} = 0` there, so it evaporates as bare soil. The outputs
+``seb_soil_factor``, ``seb_veg_fraction``, ``seb_canopy_resistance``,
+``seb_soil_resistance``, ``seb_ground_rh`` and ``seb_canopy_hs`` show the fields per column. The rule is
+that of ``seb_vegetation_type``.
+
+**Why.** A wrfinput file holds the categories of every column, and the soil decides how
+fast the ground dries; one category for the domain spreads one soil over sand and clay
+alike.
+
+**What stays one value.** The categories feed only the surface's moisture. The
+hydrology's porosity and field capacity, the soil's heat capacity, the surface layer's
+roughness, the vegetated fraction ``seb_vegetation_fraction`` and the leaf area index
+``seb_leaf_area_index`` keep the values of ``seb_soil_type`` and ``seb_vegetation_type``,
+so each input needs the one category of its kind. A water column (land mask 0) keeps them
+too; the balance does not run there.
+
+**Checks at start-up.** A land column whose soil category is water (14) or outside 1-19, or
+whose land-use category is outside 1-20, stops the run: the land mask and the categories of
+the file disagree there. A file whose ``MMINLU`` names a table other than MODIS stops the
+vegetation input; a file without ``MMINLU`` is read as MODIS. The log lists, per level, how many land columns hold each category. With
+``seb_init_soil_moisture_from_file`` a NOTE counts the land columns that start above the
+porosity of their own category; such a column has the moisture of saturated soil
+(:math:`r_\text{soil} = 0`, :math:`\text{RH}_g \approx 1`).
+
+**Levels and time.** The categories are data of the initial time. A finer level with a
+``wrfinput`` file of its own takes that file's; a level without one, also one made or moved
+by a regrid, takes those of the coarser column it lies in. The checkpoint holds them.
+
+**Limits.**
+
+- Both inputs need ``erf.init_type = WRFInput`` and no land-surface, urban or surface model.
+- A level whose boxes do not span the column takes its radiation from its parent; its
+  surface layer keeps its own surface moisture there (a NOTE says so).
+- A level with a ``wrfinput`` file of its own that is first made after the start is not
+  checked at start-up.
+
 External Surface-Temperature Provider Ownership
 -------------------------------------------------
 
@@ -1534,7 +1713,7 @@ keys are written in full.
      - Microphysics surface precipitation. Runoff is computed but not routed in ERF.
      - Without microphysics none of the three gets precipitation.
    * - Vegetation
-     - Optional ``seb_vegetation_type`` (MODIS 1-20 except 15-17), ``seb_vegetation_fraction``
+     - Optional ``seb_vegetation_type`` (MODIS 1-20 except 13, 15-17 and 20), ``seb_vegetation_fraction``
        and ``seb_leaf_area_index``. No canopy temperature or interception.
      - ``slm.landtype0`` (MODIS 0-16) and ``slm.LAI0``, or the file's land use and ``LAI``.
        Jarvis stomata, canopy temperature, interception.
@@ -1560,6 +1739,8 @@ keys are written in full.
      - ``erf.rad_t_sfc`` and the ``seb_*_default`` values, or ``TSK`` / ``SKINTEMP``
        (``seb_init_skin_from_file``), ``TMN`` (``seb_init_t_deep_from_file``, WRFInput only)
        and ``SMOIS`` (``seb_init_soil_moisture_from_file``, WRFInput only).
+       Albedo and emissivity per column from ``ALBBCK`` and ``EMISS``
+       (:ref:`sec:TwoStreamSurfaceMaps`, WRFInput only).
        All need ``seb_prognostic_enable``; a restart uses the checkpoint
        (:ref:`sec:TwoStreamForceRestoreSpinUp`).
      - Uniform ``slm.*`` values, WRFInput or metgrid.

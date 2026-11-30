@@ -977,6 +977,11 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     // the same order.
     fill_seb_from_coarse(lev);
 
+    // define_level also wrote the one albedo and emissivity of the inputs; with
+    // erf.radiation.seb_albedo_from_file or seb_emissivity_from_file the level holds the
+    // file's fields again from here, which remake above has put on these grids.
+    apply_seb_surface_maps(lev);
+
     // ********************************************************************************************
     // Initialize the integrator class
     // ********************************************************************************************
@@ -1660,6 +1665,10 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     wrf_surface_fields.remake(lev, ba2d[lev], dm, geom[lev].periodicity(),
                               (lev > 0) ? refRatio(lev-1) : IntVect(1),
                               !has_own_init_file(lev), verbose);
+    // define_level (inside init_stuff) wrote the one albedo and emissivity of the inputs on
+    // the new grids; with erf.radiation.seb_albedo_from_file or seb_emissivity_from_file
+    // the level holds the file's fields again from here.
+    apply_seb_surface_maps(lev);
     if (lat_m[lev]) {
         lat_m[lev].reset();
     }

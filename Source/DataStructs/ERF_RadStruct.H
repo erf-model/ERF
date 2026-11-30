@@ -511,6 +511,32 @@ public:
   bool seb_init_soil_moisture_from_file = false;
 
   /**
+   * @brief The shortwave albedo of the ground is, column by column, the background
+   * (snow-free) albedo of the wrfinput file (ALBBCK; ALBEDO when the file holds no usable
+   * ALBBCK) in place of the one value surface_albedo_sw. Land and water columns alike: the
+   * file holds a value for both. The sweep and the balance read it every step; with
+   * seb_snow_enable the snow albedo is blended onto it as onto surface_albedo_sw, which
+   * needs ALBBCK (ALBEDO already holds the snow of the file's time). A level without a file
+   * of its own takes the columns of the level below it, and a restart takes the field from
+   * the checkpoint. Requires seb_prognostic_enable (the wrfinput reader keeps the field only
+   * then), no land-surface, urban or surface model, and a file whose field is finite and in
+   * [0, 1] on every column; a level without the field stops the run. With
+   * seb_use_radiation_fluxes = false the balance takes its net fluxes from the
+   * seb_*_flux_default inputs, and the field then acts on the sweep only. Default false:
+   * the albedo is surface_albedo_sw in every column.
+   */
+  bool seb_albedo_from_file = false;
+
+  /**
+   * @brief The longwave emissivity of the ground is, column by column, the EMISS of the
+   * wrfinput file in place of the one value surface_emissivity_lw. A wrfinput file written
+   * by real.exe holds no EMISS; a wrfout file does. The rules are those of
+   * seb_albedo_from_file. Default false: the emissivity is surface_emissivity_lw in every
+   * column.
+   */
+  bool seb_emissivity_from_file = false;
+
+  /**
    * @brief Two-way coupling of moisture as well: the surface layer takes its land surface
    * mixing ratio from the balance's surface water, so its moisture flux follows the soil
    * and dries as the balance's q_s does. Without seb_soil_type it is
@@ -567,6 +593,39 @@ public:
    * default): bare soil, the soil's resistance alone (f_veg = 0).
    */
   int seb_vegetation_type = 0;
+
+  /**
+   * @brief The soil of the moisture coupling is, column by column, the STAS category of the
+   * wrfinput file (ISLTYP) in place of the one category seb_soil_type: each land column
+   * takes that category's wilting point, field capacity, porosity, Clapp-Hornberger b and
+   * saturated matric potential (ERF_SEBTypeMaps.H) in its soil-water factor, its bare-soil
+   * resistance and its pore air's relative humidity. A water column keeps seb_soil_type's.
+   * The hydrology's porosity and field capacity, the soil's heat capacity and the roughness
+   * length keep seb_soil_type's too. A level without a file of its own takes the categories
+   * of the level below, and a restart takes them from the checkpoint. Requires
+   * seb_surface_layer_uses_moisture, seb_soil_type, erf.init_type = WRFInput and no
+   * land-surface or urban model; a land column whose category is not 1-19, or is 14 (water),
+   * stops the run at start-up. Default false: every column takes seb_soil_type's values.
+   */
+  bool seb_soil_type_from_file = false;
+
+  /**
+   * @brief The canopy of the moisture coupling is, column by column, the MODIS land-use
+   * category of the wrfinput file (IVGTYP) in place of the one category
+   * seb_vegetation_type: each land column takes that category's RS, RSMAX, RGL, TOPT and
+   * HS, and a column of a category without vegetation (LAI 0 all year in Noah-MP's table:
+   * 13 urban, 15 snow and ice, 16 barren, 17 water, 20 barren tundra) is bare ground
+   * (vegetated fraction 0). The other land columns keep
+   * seb_vegetation_fraction and seb_leaf_area_index, one value for the domain, and a water
+   * column keeps seb_vegetation_type's values. The roughness length keeps
+   * seb_vegetation_type's. Holder, levels and restart as for seb_soil_type_from_file.
+   * Requires seb_surface_layer_uses_moisture, seb_vegetation_type (so seb_soil_type too),
+   * erf.init_type = WRFInput with the MODIS land-use categories (the file's MMINLU, when it
+   * has one) and no land-surface or urban model; a land column whose category is not 1-20
+   * stops the run at start-up. Default false: every column takes seb_vegetation_type's
+   * values.
+   */
+  bool seb_vegetation_type_from_file = false;
 
   /**
    * @brief Vegetated fraction of the surface [0, 1] (seb_vegetation_type; giving it otherwise
@@ -989,13 +1048,17 @@ public:
    * - erf.radiation.seb_init_skin_from_file (bool, optional, default false)
    * - erf.radiation.seb_init_t_deep_from_file (bool, optional, default false)
    * - erf.radiation.seb_init_soil_moisture_from_file (bool, optional, default false)
+   * - erf.radiation.seb_albedo_from_file (bool, optional, default false)
+   * - erf.radiation.seb_emissivity_from_file (bool, optional, default false)
    * - erf.radiation.seb_surface_layer_uses_moisture (bool, optional, default false)
    * - erf.radiation.seb_soil_moisture_wilt (real, optional, default 0.066, 0 <= wilt < fc)
    * - erf.radiation.seb_soil_moisture_fc (real, optional, default 0.329, wilt < fc <= 1)
    * - erf.radiation.seb_soil_type (int, optional, default 0 = unset; 1-19, a Noah-MP STAS soil category)
-   * - erf.radiation.seb_vegetation_type (int, optional, default 0 = unset; 1-20 except 15-17 (no vegetation), a Noah-MP MODIS land-use category)
+   * - erf.radiation.seb_vegetation_type (int, optional, default 0 = unset; 1-20 except 13, 15, 16, 17 and 20 (LAI 0 all year: no vegetation), a Noah-MP MODIS land-use category)
    * - erf.radiation.seb_vegetation_fraction (real, optional, default 1, in [0, 1])
    * - erf.radiation.seb_leaf_area_index (real, optional, default from the table at the start date, >= 0)
+   * - erf.radiation.seb_soil_type_from_file (bool, optional, default false)
+   * - erf.radiation.seb_vegetation_type_from_file (bool, optional, default false)
    * - erf.radiation.seb_hfx_default (real, optional, default 0.0)
    * - erf.radiation.seb_lh_default (real, optional, default 0.0)
    * - erf.radiation.seb_grdflx_default (real, optional, default 0.0)
@@ -1368,7 +1431,21 @@ public:
       pp.query("radiation.seb_init_skin_from_file", seb_init_skin_from_file);
       pp.query("radiation.seb_init_t_deep_from_file", seb_init_t_deep_from_file);
       pp.query("radiation.seb_init_soil_moisture_from_file", seb_init_soil_moisture_from_file);
+      pp.query("radiation.seb_albedo_from_file", seb_albedo_from_file);
+      pp.query("radiation.seb_emissivity_from_file", seb_emissivity_from_file);
       pp.query("radiation.seb_surface_layer_uses_moisture", seb_surface_layer_uses_moisture);
+      // Checked here, before the checks of seb_soil_type and seb_vegetation_type, which also
+      // need the moisture coupling, so that the message names the input that was set.
+      pp.query("radiation.seb_soil_type_from_file", seb_soil_type_from_file);
+      pp.query("radiation.seb_vegetation_type_from_file", seb_vegetation_type_from_file);
+      if ((seb_soil_type_from_file || seb_vegetation_type_from_file) &&
+          !seb_surface_layer_uses_moisture) {
+          amrex::Abort(std::string("erf.radiation.seb_") +
+                       (seb_soil_type_from_file ? "soil" : "vegetation") +
+                       "_type_from_file = true needs "
+                       "erf.radiation.seb_surface_layer_uses_moisture = true: only the "
+                       "surface's moisture uses the categories of the file");
+      }
       pp.query("radiation.seb_soil_moisture_wilt", seb_soil_moisture_wilt);
       pp.query("radiation.seb_soil_moisture_fc", seb_soil_moisture_fc);
       pp.query("radiation.seb_soil_type", seb_soil_type);
@@ -1398,11 +1475,12 @@ public:
                            " is not a Noah-MP MODIS land-use category (1-20; see "
                            "ERF_NoahMPVegetationTable.H)");
           }
-          // Snow and ice (15), barren (16) and water (17) have no vegetation in the table
-          // (Z0MVT = 0, LAI 0 all year): Noah-MP treats such a surface as bare ground.
-          if (!(veg->z0 > 0.0)) {
+          // Urban (13), snow and ice (15), barren (16), water (17) and barren tundra (20)
+          // have LAI and SAI 0 all year in the table: Noah-MP treats such a surface as bare
+          // ground. Urban and barren tundra have Z0MVT > 0, so Z0MVT is not the test.
+          if (!noahmp_has_vegetation(*veg)) {
               amrex::Abort("erf.radiation.seb_vegetation_type = " + std::to_string(seb_vegetation_type) +
-                           " has no vegetation in Noah-MP's table (Z0MVT = 0, LAI 0 all year). "
+                           " has no vegetation in Noah-MP's table (LAI 0 all year). "
                            "For bare land leave seb_vegetation_type at 0: the soil's resistance "
                            "and roughness (Z0SOIL) then apply.");
           }
@@ -1443,6 +1521,22 @@ public:
                                  << ", fixed for the run.\n";
               }
           }
+      }
+      // The categories from the file feed only the surface's moisture, and each refines the
+      // one category of its kind, which still sets what the maps do not (the hydrology,
+      // the heat capacity, the roughness, the vegetated fraction and leaf area index, and
+      // the values of the water columns).
+      if (seb_soil_type_from_file && seb_soil_type == 0) {
+          amrex::Abort("erf.radiation.seb_soil_type_from_file = true needs "
+                       "erf.radiation.seb_soil_type: it sets the soil of the water columns, "
+                       "the hydrology, the heat capacity and the roughness, which the file's "
+                       "categories do not");
+      }
+      if (seb_vegetation_type_from_file && seb_vegetation_type == 0) {
+          amrex::Abort("erf.radiation.seb_vegetation_type_from_file = true needs "
+                       "erf.radiation.seb_vegetation_type: it sets the vegetated fraction, "
+                       "the leaf area index and the roughness, which the file's categories "
+                       "do not");
       }
       pp.query("radiation.seb_hfx_default", seb_hfx_default);
       pp.query("radiation.seb_lh_default", seb_lh_default);
@@ -1557,6 +1651,26 @@ public:
           amrex::Abort("erf.radiation.seb_init_soil_moisture_from_file = true needs "
                        "erf.radiation.seb_prognostic_enable = true: without it the soil "
                        "water is erf.radiation.seb_q_sfc_default at every radiation step");
+      }
+
+      // The wrfinput reader keeps the file's land fields (ALBBCK, ALBEDO, EMISS) only for
+      // the prognostic balance without a land model; without it there is no map to take.
+      if (seb_albedo_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_albedo_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: the wrfinput reader "
+                       "keeps the file's albedo only for the prognostic balance");
+      }
+      if (seb_emissivity_from_file && !seb_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_emissivity_from_file = true needs "
+                       "erf.radiation.seb_prognostic_enable = true: the wrfinput reader "
+                       "keeps the file's emissivity only for the prognostic balance");
+      }
+      // The file holds one broadband albedo. A given diffuse albedo would stay one value
+      // over the domain while the direct one follows the file.
+      if (seb_albedo_from_file && surface_albedo_sw_diffuse >= 0.0) {
+          amrex::Abort("erf.radiation.surface_albedo_sw_diffuse cannot be given with "
+                       "erf.radiation.seb_albedo_from_file = true: the file holds one "
+                       "broadband albedo for the direct and the diffuse beam");
       }
 
       // Moisture coupling: the surface mixing ratio is q_sat at the skin temperature, so
@@ -1675,7 +1789,8 @@ public:
           const amrex::Real f_veg = veg ? seb_vegetation_fraction : amrex::Real(0.0);
           seb_land_roughness = f_veg * (veg ? veg->z0 : amrex::Real(0.0)) +
                                (amrex::Real(1.0) - f_veg) * noahmp_soil_roughness;
-          // At least min(Z0MVT, Z0SOIL) > 0: the categories with Z0MVT = 0 stop above.
+          // At least min(Z0MVT, Z0SOIL) > 0: the categories without vegetation stop above,
+          // which include all those with Z0MVT = 0 (15, 16, 17).
           AMREX_ALWAYS_ASSERT_WITH_MESSAGE(seb_land_roughness > 0.0,
               "erf.radiation.seb_*: the land roughness from Noah-MP's tables is not positive");
       }

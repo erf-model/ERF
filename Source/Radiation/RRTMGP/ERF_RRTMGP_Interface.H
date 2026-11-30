@@ -113,28 +113,11 @@ compute_broadband_surface_fluxes (const int ncol, const int kbot, const int nswb
                                   real1d_k& sfc_flux_dif_vis, real1d_k& sfc_flux_dif_nir);
 
 
+/**
+ * Make RRTMGP's memory pool large enough for ncol columns of nlay layers; it never shrinks
+ */
 void
-rrtmgp_main (const int ncol, const int nlay,
-             real2d_k& p_lay, real2d_k& t_lay,
-             real2d_k& p_lev, real2d_k& t_lev,
-             gas_concs_t& gas_concs,
-             real2d_k& sfc_alb_dir, real2d_k& sfc_alb_dif, real1d_k& mu0,
-             real1d_k& t_sfc      , real1d_k& sfc_emis   , real1d_k& lw_src,
-             real2d_k& lwp        , real2d_k& iwp        ,
-             real2d_k& rel        , real2d_k& rei        , real2d_k& cldfrac,
-             real2d_k& sw_flux_up    , real2d_k& sw_flux_dn    , real2d_k& sw_flux_dn_dir,
-             real2d_k& lw_flux_up    , real2d_k& lw_flux_dn    ,
-             real2d_k& sw_clnclrsky_flux_up, real2d_k& sw_clnclrsky_flux_dn, real2d_k& sw_clnclrsky_flux_dn_dir,
-             real2d_k& sw_clrsky_flux_up   , real2d_k& sw_clrsky_flux_dn   , real2d_k& sw_clrsky_flux_dn_dir,
-             real2d_k& sw_clnsky_flux_up   , real2d_k& sw_clnsky_flux_dn   , real2d_k& sw_clnsky_flux_dn_dir,
-             real2d_k& lw_clnclrsky_flux_up, real2d_k& lw_clnclrsky_flux_dn,
-             real2d_k& lw_clrsky_flux_up   , real2d_k& lw_clrsky_flux_dn   ,
-             real2d_k& lw_clnsky_flux_up   , real2d_k& lw_clnsky_flux_dn   ,
-             real3d_k& sw_bnd_flux_up      , real3d_k& sw_bnd_flux_dn      , real3d_k& sw_bnd_flux_dn_dir,
-             real3d_k& lw_bnd_flux_up      , real3d_k& lw_bnd_flux_dn,
-             const RealT tsi_scaling,
-             const bool do_subcol_sampling,
-             const bool extra_clnclrsky_diag = false, const bool extra_clnsky_diag = false);
+rrtmgp_resize_pool (const int ncol, const int nlay);
 
 
 void
