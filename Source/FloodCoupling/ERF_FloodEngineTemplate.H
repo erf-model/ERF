@@ -63,12 +63,16 @@ public:
      * Advance over [forcing.time, forcing.time + forcing.dt]. forcing.precip_k0
      * holds this step's liquid and frozen precipitation per atmospheric column
      * [kg/m2]; fill_flood_from_atm_k0 (ERF_FloodGrid.H) copies a component onto
-     * the flood grid.
+     * the flood grid. forcing.surface_pressure_k0 holds the ground pressure
+     * per column [Pa] when wants_surface_pressure() returns true.
      */
     void advance (const FloodForcing& forcing) override;
 
     /// Optional: false for an engine that reads no precipitation (default true).
     bool wants_surface_precip () const override;
+
+    /// Optional: true for an engine that reads the surface pressure (default false).
+    bool wants_surface_pressure () const override;
 
     /// Optional: the engine's state under checkpointname/Level_<lev>/.
     void write_checkpoint (const std::string& checkpointname) const override;

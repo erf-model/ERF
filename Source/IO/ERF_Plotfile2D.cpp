@@ -18,6 +18,7 @@
 #include "ERF_PlanarBoundary.H"
 #include "ERF_SrcHeaders.H"
 #include "ERF_StormDiagnostics.H"
+#include "ERF_SurfacePressure.H"
 #include "ERF_SurfaceTemperature.H"
 #include "ERF_TerrainMetrics.H"
 #include "ERF_Utils.H"
@@ -666,31 +667,12 @@ ERF::FillPlot2DVars (int lev,
         // The pressure at the ground, as WRF's PSFC: the lowest cell's pressure plus
         //    rho g times the height of that cell's center above the ground, the same
         //    surface pressure the radiation and surface layer use
-        bool moist = (solverChoice.moisture_type != MoistureType::None);
-        const Real dz = geom[lev].CellSize(2);
-        const MultiFab* cons_ground = at_ground(&vars_new[lev][Vars::cons]);
-        const MultiFab* z_ground    = at_ground(z_phys_nd[lev].get());
-#ifdef _OPENMP
-#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
-#endif
-        for ( MFIter mfi(mf_dst,TilingIfNotGPU()); mfi.isValid(); ++mfi)
-        {
-            const Box& bx = mfi.tilebox();
-            const auto& derdat   = mf_dst.array(mfi);
-            const auto& cons_arr = cons_ground->const_array(mfi);
-            const auto& z_arr    = (z_ground) ? z_ground->const_array(mfi)
-                                              : Array4<const Real>{};
-            const auto& zsfc_arr = (z_ground) ? z_sfc_nd[lev]->const_array(mfi)
-                                              : Array4<const Real>{};
-            ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
-                const Real rho = cons_arr(i,j,klo,Rho_comp);
-                const Real qv  = (moist) ? cons_arr(i,j,klo,RhoQ1_comp)/rho : zero;
-                const Real z_cc_agl = (z_arr) ? Compute_Zrel_AtCellCenter(i,j,klo,zsfc_arr,z_arr)
-                                              : myhalf*dz;
-                derdat(i, j, k, mf_comp) = erf_surface_temperature::pressure_at_surface(
-                    rho, cons_arr(i,j,klo,RhoTheta_comp), qv, z_cc_agl);
-            });
-        }
+        //    (fill_surface_pressure, also the flood coupling's surface pressure)
+        const bool moist = (solverChoice.moisture_type != MoistureType::None);
+        const MultiFab* z_ground = at_ground(z_phys_nd[lev].get());
+        fill_surface_pressure(mf_dst, mf_comp, *at_ground(&vars_new[lev][Vars::cons]),
+                              z_ground, (z_ground) ? z_sfc_nd[lev].get() : nullptr,
+                              moist, geom[lev].CellSize(2), klo);
         mf_comp++;
     } // surf_pres
 
