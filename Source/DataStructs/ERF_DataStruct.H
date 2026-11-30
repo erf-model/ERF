@@ -2054,15 +2054,13 @@ struct SolverChoice {
         // the balance does not supply the surface's moisture then. Checked here, before any
         // level is made: the land model reads the initial file when the level is made, and
         // would stop first on the soil fields it needs.
-        for (const bool on : {radChoice.seb_soil_type_from_file,
-                              radChoice.seb_vegetation_type_from_file}) {
-            if (on && (lsm_type != LandSurfaceType::None || urban_type != UrbanType::None)) {
-                amrex::Abort(std::string("erf.radiation.seb_") +
-                             (radChoice.seb_soil_type_from_file ? "soil" : "vegetation") +
-                             "_type_from_file = true cannot be used with a land-surface, urban "
-                             "or surface model: it owns the surface, and the two-stream balance "
-                             "does not supply the surface's moisture");
-            }
+        if ((radChoice.seb_soil_type_from_file || radChoice.seb_vegetation_type_from_file) &&
+            (lsm_type != LandSurfaceType::None || urban_type != UrbanType::None)) {
+            amrex::Abort(std::string("erf.radiation.seb_") +
+                         (radChoice.seb_soil_type_from_file ? "soil" : "vegetation") +
+                         "_type_from_file = true cannot be used with a land-surface, urban "
+                         "or surface model: it owns the surface, and the two-stream balance "
+                         "does not supply the surface's moisture");
         }
         if (rad_type == RadiationType::RRTMGP) {
             rrtmgpSolarChoice.read(pp_prefix);
