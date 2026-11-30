@@ -182,11 +182,11 @@ void fill_whole (WRFSurfaceFields& f, const Level& L, Field id, const FArrayBox&
 TEST(WRFSurfaceFields, CatalogNamesKindsAndBounds)
 {
     const auto& cat = WRFSurfaceFields::catalog();
-    constexpr int nf = 13;
-    const char* names[nf] = {"LAI", "VEGFRA", "TMN", "ZNT", "ALBEDO", "ALBBCK", "SEAICE", "SNOW", "SNOWH",
+    constexpr int nf = 14;
+    const char* names[nf] = {"LAI", "VEGFRA", "TMN", "ZNT", "ALBEDO", "ALBBCK", "EMISS", "SEAICE", "SNOW", "SNOWH",
                              "TSLB", "SMOIS", "ZS", "DZS"};
-    const char* units[nf] = {"m2/m2", "%", "K", "m", "1", "1", "1", "kg/m2", "m", "K", "m3/m3", "m", "m"};
-    const Real  hi[nf]    = {Real(100.0), Real(100.0), Real(1000.0), Real(100.0), Real(1.0), Real(1.0), Real(1.0),
+    const char* units[nf] = {"m2/m2", "%", "K", "m", "1", "1", "1", "1", "kg/m2", "m", "K", "m3/m3", "m", "m"};
+    const Real  hi[nf]    = {Real(100.0), Real(100.0), Real(1000.0), Real(100.0), Real(1.0), Real(1.0), Real(1.0), Real(1.0),
                              Real(1.0e6), Real(1.0e4), Real(1000.0), Real(1.0), Real(1.0e4), Real(1.0e4)};
     ASSERT_EQ(static_cast<int>(cat.size()), nf);
     ASSERT_EQ(WRFSurfaceFields::num_fields, nf);
@@ -196,10 +196,10 @@ TEST(WRFSurfaceFields, CatalogNamesKindsAndBounds)
         EXPECT_EQ(static_cast<int>(cat[n].id), n);
         EXPECT_EQ(cat[n].lo, Real(0.0));
         EXPECT_EQ(cat[n].hi, hi[n]) << names[n];
-        const Kind kind = (n < 9) ? Kind::Surface : ((n < 11) ? Kind::SoilField : Kind::LayerColumn);
+        const Kind kind = (n < 10) ? Kind::Surface : ((n < 12) ? Kind::SoilField : Kind::LayerColumn);
         EXPECT_EQ(cat[n].kind, kind) << names[n];
         EXPECT_EQ(WRFSurfaceFields::find(names[n]), &cat[n]);
-        EXPECT_EQ(WRFSurfaceFields::has_soil_layers(names[n]), n >= 9) << names[n];
+        EXPECT_EQ(WRFSurfaceFields::has_soil_layers(names[n]), n >= 10) << names[n];
     }
     EXPECT_EQ(WRFSurfaceFields::find("TSK"), nullptr);
     EXPECT_EQ(WRFSurfaceFields::find("albedo"), nullptr);

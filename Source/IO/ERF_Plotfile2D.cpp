@@ -631,6 +631,8 @@ ERF::FillPlot2DVars (int lev,
         const struct { const char* name; const MultiFab* src; int comp; } hydro_vars[] = {
             {"seb_t_deep",         ts ? two_stream_rad.seb_t_deep(lev) : nullptr, 0},
             {"seb_q_deep",         ts ? two_stream_rad.seb_q_deep(lev) : nullptr, 0},
+            {"seb_albedo",         ts ? two_stream_rad.seb_albedo(lev) : nullptr, 0},
+            {"seb_emissivity",     ts ? two_stream_rad.seb_emissivity(lev) : nullptr, 0},
             {"seb_rain_rate",      ts ? two_stream_rad.hydrology_rain_rate(lev) : nullptr, 0},
             {"seb_rain_total",     totals, ForceRestoreHydrology::Rain},
             {"seb_runoff_total",   totals, ForceRestoreHydrology::Runoff},

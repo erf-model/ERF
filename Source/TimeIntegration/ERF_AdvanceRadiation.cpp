@@ -481,7 +481,8 @@ void ERF::advance_radiation (int lev,
                                qheating_rates[lev].get(), rad_fluxes[lev].get(),
                                t_surf, sfc_sens_flux, sfc_laten_flux, lat_ptr, lon_ptr,
                                t_old[lev] + start_time, use_datetime,
-                               lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get());
+                               lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get(),
+                               seb_surface_maps(lev));
 
         // Hand the land-surface model the surface forcing of this sweep, as RRTMGP does
         // through lsm_output_ptrs. The two-stream model sweeps on every step, so this is
