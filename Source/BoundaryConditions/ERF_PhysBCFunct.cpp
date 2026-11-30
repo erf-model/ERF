@@ -113,6 +113,20 @@ void ERFPhysBCFunct_cons::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yv
         }
     }
 
+    // On a terrain-fitted mesh the base state outside a foextrap or open lateral face is at the
+    // ghost cells' own height, and the copies of the state there are made perturbations from it.
+    // That needs the base state on the layout of mf, and the density in component Rho_comp of
+    // mf: every caller passes a state (or, from the projection, rho and rho0 theta0, or the
+    // density alone) that holds it there.
+    const bool pert_extrap = m_base_state && terrain_is_fitted(m_terrain_type) &&
+                             mf.boxArray()        == m_base_state->boxArray() &&
+                             mf.DistributionMap() == m_base_state->DistributionMap();
+    PertExtrapFaces pert_faces;
+    if (pert_extrap) {
+        AMREX_ALWAYS_ASSERT(mf.nComp() > Rho_comp);
+        pert_faces = pert_extrap_faces(icomp, ncomp);
+    }
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -152,6 +166,11 @@ void ERFPhysBCFunct_cons::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yv
                 if (!m_use_real_bcs) {
                     // We send a box with ghost cells in the lateral directions only
                     impose_lateral_cons_bcs(cons_arr,velx_arr,vely_arr,cbx1,domain,icomp,ncomp,nghost,time);
+                    if (pert_extrap) {
+                        impose_lateral_cons_pert_extrap(cons_arr,m_base_state->const_array(mfi),
+                                                        velx_arr,vely_arr,
+                                                        cbx1,domain,icomp,ncomp,nghost,pert_faces);
+                    }
                     impose_inflow_profile_cons(cons_arr,velx_arr,vely_arr,z_nd_arr,cbx1,domain,icomp,ncomp);
                 }
 

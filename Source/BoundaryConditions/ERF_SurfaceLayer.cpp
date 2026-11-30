@@ -3472,7 +3472,6 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
     const Real dz = m_geom[lev].CellSize(2);
     const bool have_rho_qv = cons_in.nComp() > RhoQ1_comp;
     const bool use_resistances = m_skin_moisture_resistances_lev[lev] != 0;
-    const Real hs = m_skin_moisture_hs_lev[lev];
     const auto *const qvm_ptr  = m_ma.get_average(lev, 4); // reference-height mixing ratio
     const auto *const umm_ptr  = m_ma.get_average(lev, 6); // horizontal velocity magnitude
     const auto *const zref_ptr = m_ma.get_zref(lev);       // reference height
@@ -3561,7 +3560,8 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                     sfuns, zref_arr(li,lj,k), z0_arr(li,lj,k), ustar_arr(li,lj,k),
                     olen_arr(li,lj,k), umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
                 const Real r_c = canopy_resistance(
-                    moist_arr(li,lj,k,CanopyResistanceWithoutVPD), hs, q_sat, q_air);
+                    moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
+                    moist_arr(li,lj,k,VapourDeficitParameter), q_sat, q_air);
                 q_surf_value = two_source_surface_mixing_ratio(
                     r_a, r_c, moist_arr(li,lj,k,SoilResistance),
                     moist_arr(li,lj,k,VegetationFraction), q_sat,

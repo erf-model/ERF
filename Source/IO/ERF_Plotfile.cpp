@@ -2352,7 +2352,7 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
         m_SurfaceModel->write_output(finest_level, tnew, "plt_surf_", istep, refRatio());
     }
 
-#ifdef ERF_USE_RRTMGP
+#ifdef ERF_USE_NETCDF
     /*
     // write additional RRTMGP data
     // TODO: currently single level only

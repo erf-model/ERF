@@ -241,8 +241,7 @@ rrtmgp_initialize (gas_concs_t& gas_concs_k,
                    const std::string& cloud_optics_file_lw,
                    const int& nvar)
 {
-    // Initialize Kokkos
-    if (!Kokkos::is_initialized()) {  Kokkos::initialize(); }
+    // Kokkos is initialized by rrtmgp::kokkos_backend::initialize, with the device AMReX uses
 
     // Create objects for static ptrs
     k_dist_sw_k = std::make_unique<gas_optics_t>();
@@ -392,27 +391,7 @@ compute_broadband_surface_fluxes (const int ncol,
 
 
 void
-rrtmgp_main (const int ncol, const int nlay,
-             real2d_k& p_lay, real2d_k& t_lay,
-             real2d_k& p_lev, real2d_k& t_lev,
-             gas_concs_t& gas_concs,
-             real2d_k& sfc_alb_dir, real2d_k& sfc_alb_dif, real1d_k& mu0,
-             real1d_k& t_sfc      , real1d_k& sfc_emis   , real1d_k& lw_src,
-             real2d_k& lwp, real2d_k& iwp,
-             real2d_k& rel, real2d_k& rei, real2d_k& cldfrac,
-             real2d_k& sw_flux_up, real2d_k& sw_flux_dn, real2d_k& sw_flux_dn_dir,
-             real2d_k& lw_flux_up, real2d_k& lw_flux_dn,
-             real2d_k& sw_clnclrsky_flux_up, real2d_k& sw_clnclrsky_flux_dn, real2d_k& sw_clnclrsky_flux_dn_dir,
-             real2d_k& sw_clrsky_flux_up   , real2d_k& sw_clrsky_flux_dn   , real2d_k& sw_clrsky_flux_dn_dir,
-             real2d_k& sw_clnsky_flux_up   , real2d_k& sw_clnsky_flux_dn   , real2d_k& sw_clnsky_flux_dn_dir,
-             real2d_k& lw_clnclrsky_flux_up, real2d_k& lw_clnclrsky_flux_dn,
-             real2d_k& lw_clrsky_flux_up   , real2d_k& lw_clrsky_flux_dn   ,
-             real2d_k& lw_clnsky_flux_up   , real2d_k& lw_clnsky_flux_dn   ,
-             real3d_k& sw_bnd_flux_up      , real3d_k& sw_bnd_flux_dn      , real3d_k& sw_bnd_flux_dn_dir,
-             real3d_k& lw_bnd_flux_up      , real3d_k& lw_bnd_flux_dn      ,
-             const RealT tsi_scaling,
-             const bool do_subcol_sampling,
-             const bool extra_clnclrsky_diag, const bool extra_clnsky_diag)
+rrtmgp_resize_pool (const int ncol, const int nlay)
 {
     // Check if we need to reinitialize the memory pool for larger ncol or nlay
     // This happens with vertical refinement (more layers) or regridding (more columns per chunk)
@@ -431,96 +410,6 @@ rrtmgp_main (const int ncol, const int nlay,
         pool_max_ncol = new_max_ncol;
         pool_max_nlay = new_max_nlay;
     }
-
-    // Setup pointers to RRTMGP SW fluxes
-    fluxes_t fluxes_sw;
-    fluxes_sw.flux_up = sw_flux_up;
-    fluxes_sw.flux_dn = sw_flux_dn;
-    fluxes_sw.flux_dn_dir = sw_flux_dn_dir;
-    fluxes_sw.bnd_flux_up = sw_bnd_flux_up;
-    fluxes_sw.bnd_flux_dn = sw_bnd_flux_dn;
-    fluxes_sw.bnd_flux_dn_dir = sw_bnd_flux_dn_dir;
-    // Clean-clear-sky
-    fluxes_broadband_t clnclrsky_fluxes_sw;
-    clnclrsky_fluxes_sw.flux_up = sw_clnclrsky_flux_up;
-    clnclrsky_fluxes_sw.flux_dn = sw_clnclrsky_flux_dn;
-    clnclrsky_fluxes_sw.flux_dn_dir = sw_clnclrsky_flux_dn_dir;
-    // Clear-sky
-    fluxes_broadband_t clrsky_fluxes_sw;
-    clrsky_fluxes_sw.flux_up = sw_clrsky_flux_up;
-    clrsky_fluxes_sw.flux_dn = sw_clrsky_flux_dn;
-    clrsky_fluxes_sw.flux_dn_dir = sw_clrsky_flux_dn_dir;
-    // Clean-sky
-    fluxes_broadband_t clnsky_fluxes_sw;
-    clnsky_fluxes_sw.flux_up = sw_clnsky_flux_up;
-    clnsky_fluxes_sw.flux_dn = sw_clnsky_flux_dn;
-    clnsky_fluxes_sw.flux_dn_dir = sw_clnsky_flux_dn_dir;
-
-    // Setup pointers to RRTMGP LW fluxes
-    fluxes_t fluxes_lw;
-    fluxes_lw.flux_up = lw_flux_up;
-    fluxes_lw.flux_dn = lw_flux_dn;
-    fluxes_lw.bnd_flux_up = lw_bnd_flux_up;
-    fluxes_lw.bnd_flux_dn = lw_bnd_flux_dn;
-    // Clean-clear-sky
-    fluxes_broadband_t clnclrsky_fluxes_lw;
-    clnclrsky_fluxes_lw.flux_up = lw_clnclrsky_flux_up;
-    clnclrsky_fluxes_lw.flux_dn = lw_clnclrsky_flux_dn;
-    // Clear-sky
-    fluxes_broadband_t clrsky_fluxes_lw;
-    clrsky_fluxes_lw.flux_up = lw_clrsky_flux_up;
-    clrsky_fluxes_lw.flux_dn = lw_clrsky_flux_dn;
-    // Clean-sky
-    fluxes_broadband_t clnsky_fluxes_lw;
-    clnsky_fluxes_lw.flux_up = lw_clnsky_flux_up;
-    clnsky_fluxes_lw.flux_dn = lw_clnsky_flux_dn;
-
-    auto nswbands = k_dist_sw_k->get_nband();
-    auto nlwbands = k_dist_lw_k->get_nband();
-
-    // Setup aerosol optical properties
-    optical_props2_t aerosol_sw;
-    optical_props1_t aerosol_lw;
-    aerosol_sw.init(k_dist_sw_k->get_band_lims_wavenumber());
-    aerosol_sw.alloc_2str(ncol, nlay);
-    aerosol_lw.init(k_dist_lw_k->get_band_lims_wavenumber());
-    aerosol_lw.alloc_1scl(ncol, nlay);
-
-    // Convert cloud physical properties to optical properties for input to RRTMGP
-    optical_props2_t clouds_sw = get_cloud_optics_sw(ncol, nlay,
-                                                     *cloud_optics_sw_k, *k_dist_sw_k,
-                                                     lwp, iwp, rel, rei);
-    optical_props1_t clouds_lw = get_cloud_optics_lw(ncol, nlay,
-                                                     *cloud_optics_lw_k, *k_dist_lw_k,
-                                                     lwp, iwp, rel, rei);
-    // Do subcolumn sampling to map bands -> gpoints based on cloud fraction and overlap assumption;
-    // This implements the Monte Carlo Independent Column Approximation by mapping only a single
-    // subcolumn (cloud state) to each gpoint.
-    auto nswgpts = k_dist_sw_k->get_ngpt();
-    auto clouds_sw_gpt = get_subsampled_clouds(ncol, nlay, nswbands, nswgpts,
-                                               clouds_sw, *k_dist_sw_k, cldfrac, p_lay,
-                                               do_subcol_sampling);
-    // Longwave
-    auto nlwgpts = k_dist_lw_k->get_ngpt();
-    auto clouds_lw_gpt = get_subsampled_clouds(ncol, nlay, nlwbands, nlwgpts,
-                                               clouds_lw, *k_dist_lw_k, cldfrac, p_lay,
-                                               do_subcol_sampling);
-
-  // Do shortwave
-  rrtmgp_sw(ncol, nlay,
-            *k_dist_sw_k, p_lay, t_lay, p_lev, t_lev, gas_concs,
-            sfc_alb_dir, sfc_alb_dif, mu0, aerosol_sw, clouds_sw_gpt,
-            fluxes_sw, clnclrsky_fluxes_sw, clrsky_fluxes_sw, clnsky_fluxes_sw,
-            tsi_scaling, extra_clnclrsky_diag, extra_clnsky_diag);
-
-  // Do longwave
-  rrtmgp_lw(ncol, nlay,
-            *k_dist_lw_k, p_lay, t_lay, p_lev, t_lev,
-            t_sfc, sfc_emis, lw_src,
-            gas_concs, aerosol_lw, clouds_lw_gpt,
-            fluxes_lw, clnclrsky_fluxes_lw, clrsky_fluxes_lw, clnsky_fluxes_lw,
-            extra_clnclrsky_diag, extra_clnsky_diag);
-
 }
 
 
