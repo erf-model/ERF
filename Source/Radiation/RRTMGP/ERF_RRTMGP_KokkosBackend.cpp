@@ -377,6 +377,8 @@ tables (bool lw)
     copy_table(t->lut_ssaice, co.lut_ssaice);
     copy_table(t->lut_asyice, co.lut_asyice);
 
+    // In the order of the AMReX tables, to compare them
+    ap::order_by_gpoint(*t);
     return t;
 }
 

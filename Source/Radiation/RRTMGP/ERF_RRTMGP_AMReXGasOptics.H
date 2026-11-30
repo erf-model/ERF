@@ -105,7 +105,8 @@ interpolation (int ncol, int nlay, int nflav, int neta, int npres, int ntemp,
 /**
  * Optical depth of the major species, added into tau(ncol,nlay,ngpt), from the
  * interpolation coefficients computed by interpolation(). The table kmajor is
- * (ngpt, neta, npres+1, ntemp); fmajor is (2,2,2,nflav,ncol,nlay).
+ * (ntemp, npres+1, neta, ngpt), the reverse of RRTMGP's order (see order_by_gpoint);
+ * fmajor is (2,2,2,nflav,ncol,nlay).
  */
 template <typename RealT>
 void
@@ -132,15 +133,15 @@ gas_optical_depths_major (int ncol, int nlay, int ngpt,
 
         // inlined interpolate3D
         RealT tau_major = col_mix(0,iflav,icol,ilay) * (
-          fmajor(0,0,0,iflav,icol,ilay) * kmajor(igpt, jeta(0,iflav,icol,ilay)  , jpress_loc-1, jtemp_loc  ) +
-          fmajor(1,0,0,iflav,icol,ilay) * kmajor(igpt, jeta(0,iflav,icol,ilay)+1, jpress_loc-1, jtemp_loc  ) +
-          fmajor(0,1,0,iflav,icol,ilay) * kmajor(igpt, jeta(0,iflav,icol,ilay)  , jpress_loc  , jtemp_loc  ) +
-          fmajor(1,1,0,iflav,icol,ilay) * kmajor(igpt, jeta(0,iflav,icol,ilay)+1, jpress_loc  , jtemp_loc  ) ) +
+          fmajor(0,0,0,iflav,icol,ilay) * kmajor(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay), igpt) +
+          fmajor(1,0,0,iflav,icol,ilay) * kmajor(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay)+1, igpt) +
+          fmajor(0,1,0,iflav,icol,ilay) * kmajor(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay), igpt) +
+          fmajor(1,1,0,iflav,icol,ilay) * kmajor(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay)+1, igpt) ) +
           col_mix(1,iflav,icol,ilay) * (
-            fmajor(0,0,1,iflav,icol,ilay) * kmajor(igpt, jeta(1,iflav,icol,ilay)  , jpress_loc-1, jtemp_loc+1) +
-            fmajor(1,0,1,iflav,icol,ilay) * kmajor(igpt, jeta(1,iflav,icol,ilay)+1, jpress_loc-1, jtemp_loc+1) +
-            fmajor(0,1,1,iflav,icol,ilay) * kmajor(igpt, jeta(1,iflav,icol,ilay)  , jpress_loc  , jtemp_loc+1) +
-            fmajor(1,1,1,iflav,icol,ilay) * kmajor(igpt, jeta(1,iflav,icol,ilay)+1, jpress_loc  , jtemp_loc+1) );
+            fmajor(0,0,1,iflav,icol,ilay) * kmajor(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay), igpt) +
+            fmajor(1,0,1,iflav,icol,ilay) * kmajor(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay)+1, igpt) +
+            fmajor(0,1,1,iflav,icol,ilay) * kmajor(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay), igpt) +
+            fmajor(1,1,1,iflav,icol,ilay) * kmajor(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay)+1, igpt) );
 
         tau(icol,ilay,igpt) += tau_major;
     });
@@ -219,10 +220,10 @@ gas_optical_depths_minor (int ncol, int nlay, int idx_h2o, int idx_tropo,
                     int minor_loc = minor_start + (igpt - gptS); // add offset to starting point
                     // Inlined interpolate2D
                     RealT kminor_loc =
-                      fminor(0,0,iflav,icol,ilay) * kminor(minor_loc, jeta(0,iflav,icol,ilay)  , myjtemp  ) +
-                      fminor(1,0,iflav,icol,ilay) * kminor(minor_loc, jeta(0,iflav,icol,ilay)+1, myjtemp  ) +
-                      fminor(0,1,iflav,icol,ilay) * kminor(minor_loc, jeta(1,iflav,icol,ilay)  , myjtemp+1) +
-                      fminor(1,1,iflav,icol,ilay) * kminor(minor_loc, jeta(1,iflav,icol,ilay)+1, myjtemp+1);
+                      fminor(0,0,iflav,icol,ilay) * kminor(myjtemp, jeta(0,iflav,icol,ilay), minor_loc) +
+                      fminor(1,0,iflav,icol,ilay) * kminor(myjtemp, jeta(0,iflav,icol,ilay)+1, minor_loc) +
+                      fminor(0,1,iflav,icol,ilay) * kminor(myjtemp+1, jeta(1,iflav,icol,ilay), minor_loc) +
+                      fminor(1,1,iflav,icol,ilay) * kminor(myjtemp+1, jeta(1,iflav,icol,ilay)+1, minor_loc);
                     RealT tau_minor = kminor_loc * scaling;
                     tau(icol,ilay,igpt) += tau_minor;
                 }
@@ -253,10 +254,9 @@ interpolate1D (RealT val, RealT offset, RealT delta, Array<RealT const, 2> const
 
 /**
  * Planck source functions at the surface (ncol,ngpt) and the layers and levels
- * (ncol,nlay,ngpt):
- * the fraction of each band's Planck irradiance in each g-point, interpolated from
- * pfracin, times the band's Planck irradiance at the local temperature,
- * interpolated from totplnk.
+ * (ncol,nlay,ngpt): the fraction of each band's Planck irradiance in each g-point,
+ * interpolated from pfracin (ntemp,npres+1,neta,ngpt), times the band's Planck
+ * irradiance at the local temperature, interpolated from totplnk.
  */
 template <typename RealT>
 void
@@ -297,14 +297,14 @@ compute_Planck_source (int ncol, int nlay, int nbnd, int ngpt, int nPlanckTemp,
 
         // inlining interpolate3D
         pfrac(icol,ilay,igpt) = (
-           fmajor(0,0,0,iflav,icol,ilay) * pfracin(igpt, jeta(0,iflav,icol,ilay)  , jpress_loc-1, jtemp_loc  ) +
-           fmajor(1,0,0,iflav,icol,ilay) * pfracin(igpt, jeta(0,iflav,icol,ilay)+1, jpress_loc-1, jtemp_loc  ) +
-           fmajor(0,1,0,iflav,icol,ilay) * pfracin(igpt, jeta(0,iflav,icol,ilay)  , jpress_loc  , jtemp_loc  ) +
-           fmajor(1,1,0,iflav,icol,ilay) * pfracin(igpt, jeta(0,iflav,icol,ilay)+1, jpress_loc  , jtemp_loc  ) ) +
-         ( fmajor(0,0,1,iflav,icol,ilay) * pfracin(igpt, jeta(1,iflav,icol,ilay)  , jpress_loc-1, jtemp_loc+1) +
-           fmajor(1,0,1,iflav,icol,ilay) * pfracin(igpt, jeta(1,iflav,icol,ilay)+1, jpress_loc-1, jtemp_loc+1) +
-           fmajor(0,1,1,iflav,icol,ilay) * pfracin(igpt, jeta(1,iflav,icol,ilay)  , jpress_loc  , jtemp_loc+1) +
-           fmajor(1,1,1,iflav,icol,ilay) * pfracin(igpt, jeta(1,iflav,icol,ilay)+1, jpress_loc  , jtemp_loc+1) );
+           fmajor(0,0,0,iflav,icol,ilay) * pfracin(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay), igpt) +
+           fmajor(1,0,0,iflav,icol,ilay) * pfracin(jtemp_loc, jpress_loc-1, jeta(0,iflav,icol,ilay)+1, igpt) +
+           fmajor(0,1,0,iflav,icol,ilay) * pfracin(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay), igpt) +
+           fmajor(1,1,0,iflav,icol,ilay) * pfracin(jtemp_loc, jpress_loc, jeta(0,iflav,icol,ilay)+1, igpt) ) +
+         ( fmajor(0,0,1,iflav,icol,ilay) * pfracin(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay), igpt) +
+           fmajor(1,0,1,iflav,icol,ilay) * pfracin(jtemp_loc+1, jpress_loc-1, jeta(1,iflav,icol,ilay)+1, igpt) +
+           fmajor(0,1,1,iflav,icol,ilay) * pfracin(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay), igpt) +
+           fmajor(1,1,1,iflav,icol,ilay) * pfracin(jtemp_loc+1, jpress_loc, jeta(1,iflav,icol,ilay)+1, igpt) );
     });
 
     // Planck function by band for the surface

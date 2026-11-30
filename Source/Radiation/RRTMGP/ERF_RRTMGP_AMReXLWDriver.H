@@ -70,6 +70,32 @@ public:
 
     [[nodiscard]] int extent (int d) const noexcept { return m_n[d]; }
 
+    /** Reverse the order of the dimensions, so a(i,j,k) becomes a(k,j,i) */
+    void reverse_dims ()
+    {
+        const std::array<int, N> n = m_n;
+        std::reverse(m_n.begin(), m_n.end());
+        const long size = static_cast<long>(m_data.size());
+        if (size == 0) { return; }
+        amrex::Gpu::DeviceVector<T> out(size);
+        T const* src = m_data.data();
+        T* dst = out.data();
+        amrex::ParallelFor(size, [=] AMREX_GPU_DEVICE (long i) noexcept
+        {
+            // The index of the first dimension of the input is that of the last one
+            // of the output, whose stride is the product of the other extents
+            long r = i;
+            int idx[N];
+            for (int d = N-1; d >= 0; --d) { idx[d] = static_cast<int>(r % n[d]); r /= n[d]; }
+            long j = 0;
+            long stride = 1;
+            for (int d = 0; d < N; ++d) { j += idx[d] * stride; stride *= n[d]; }
+            dst[j] = src[i];
+        });
+        amrex::Gpu::streamSynchronize();
+        m_data = std::move(out);
+    }
+
     [[nodiscard]] std::array<int, N> const& extents () const noexcept { return m_n; }
 
     /** The bytes of the data, copied to the host, to compare two tables */
@@ -110,17 +136,17 @@ struct RadTables
     DeviceArray<RealT, 1> press_ref_log;
     DeviceArray<RealT, 1> temp_ref;
     DeviceArray<RealT, 3> vmr_ref;
-    DeviceArray<RealT, 4> kmajor;
-    DeviceArray<RealT, 4> planck_frac;
+    DeviceArray<RealT, 4> kmajor;            // (ntemp,npres+1,neta,ngpt), see order_by_gpoint
+    DeviceArray<RealT, 4> planck_frac;       // (ntemp,npres+1,neta,ngpt)
     DeviceArray<RealT, 2> totplnk;
-    DeviceArray<RealT, 4> krayl;             // (ngpt,neta,ntemp,2)
+    DeviceArray<RealT, 4> krayl;             // (2,ntemp,neta,ngpt)
     DeviceArray<RealT, 1> solar_src;         // (ngpt)
     DeviceArray<RealT, 2> band_lims_wvn;     // (2,nband)
 
     // Minor species, lower (0) and upper (1) atmosphere
     struct Minor
     {
-        DeviceArray<RealT, 3> kminor;
+        DeviceArray<RealT, 3> kminor;        // (ntemp,neta,the g-points of the minor gases)
         DeviceArray<int, 2>   minor_limits_gpt;
         DeviceArray<bool, 1>  minor_scales_with_density;
         DeviceArray<bool, 1>  scale_by_complement;
@@ -140,6 +166,25 @@ struct RadTables
     DeviceArray<RealT, 2> lut_extliq, lut_ssaliq, lut_asyliq;  // (nsize_liq,nband)
     DeviceArray<RealT, 3> lut_extice, lut_ssaice, lut_asyice;  // (nsize_ice,nband,nrghice)
 };
+
+/**
+ * Reverse the dimensions of the absorption and Planck-fraction tables, which RRTMGP
+ * stores with the g-point first: kmajor and planck_frac (ngpt,neta,npres+1,ntemp)
+ * become (ntemp,npres+1,neta,ngpt), krayl (ngpt,neta,ntemp,2) becomes
+ * (2,ntemp,neta,ngpt) and kminor (ngpt,neta,ntemp) becomes (ntemp,neta,ngpt). The
+ * gas-optics kernels loop over the g-points fastest, so they then read consecutive
+ * entries of the tables. The values are not changed.
+ */
+template <typename RealT>
+void
+order_by_gpoint (RadTables<RealT>& t)
+{
+    t.kmajor.reverse_dims();
+    t.planck_frac.reverse_dims();
+    t.krayl.reverse_dims();
+    t.minor[0].kminor.reverse_dims();
+    t.minor[1].kminor.reverse_dims();
+}
 
 /**
  * The LW fluxes that ERF asks for, (ncol,nlay+1) and by band (ncol,nlay+1,nband).

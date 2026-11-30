@@ -28,7 +28,7 @@ namespace rrtmgp::amrex_port {
 
 /**
  * Rayleigh scattering optical depths, tau_rayleigh(ncol,nlay,ngpt), from krayl
- * (ngpt,neta,ntemp,2)
+ * (2,ntemp,neta,ngpt), the reverse of RRTMGP's order (see order_by_gpoint)
  */
 template <typename RealT>
 void
@@ -44,10 +44,10 @@ compute_tau_rayleigh (int ncol, int nlay, int ngpt,
         int itropo = tropo(icol,ilay) ? 0 : 1; // itropo = 0 lower atmosphere; itropo = 1 upper atmosphere
         int iflav = gpoint_flavor(itropo, igpt);
         // Inlining interpolate2D
-        RealT k = fminor(0,0,iflav,icol,ilay) * krayl(igpt, jeta(0,iflav,icol,ilay)  , jtemp(icol,ilay)  ,itropo) +
-                  fminor(1,0,iflav,icol,ilay) * krayl(igpt, jeta(0,iflav,icol,ilay)+1, jtemp(icol,ilay)  ,itropo) +
-                  fminor(0,1,iflav,icol,ilay) * krayl(igpt, jeta(1,iflav,icol,ilay)  , jtemp(icol,ilay)+1,itropo) +
-                  fminor(1,1,iflav,icol,ilay) * krayl(igpt, jeta(1,iflav,icol,ilay)+1, jtemp(icol,ilay)+1,itropo);
+        RealT k = fminor(0,0,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay), jeta(0,iflav,icol,ilay), igpt) +
+                  fminor(1,0,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay), jeta(0,iflav,icol,ilay)+1, igpt) +
+                  fminor(0,1,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay)+1, jeta(1,iflav,icol,ilay), igpt) +
+                  fminor(1,1,iflav,icol,ilay) * krayl(itropo, jtemp(icol,ilay)+1, jeta(1,iflav,icol,ilay)+1, igpt);
         tau_rayleigh(icol,ilay,igpt) =  k * (col_gas(icol,ilay,idx_h2o+1)+col_dry(icol,ilay));
     });
 }
