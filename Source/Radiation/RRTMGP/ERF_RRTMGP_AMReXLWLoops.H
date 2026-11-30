@@ -5,9 +5,8 @@
  * AMReX port of the remaining loops of the RRTMGP longwave path, around the kernels
  * ported in the other ERF_RRTMGP_AMReX*.H headers: the set-up in ERF's rrtmgp_lw,
  * the column amounts of gas optics, the tropopause limits of
- * compute_tau_absorption, the increments of optical properties, the subcolumn
- * sampling of the clouds, the reduction of the spectral fluxes and the LW heating
- * rate. They come from ERF_RRTMGP_Interface.cpp, ERF_RRTMGP_Utils.H and, under
+ * compute_tau_absorption, the subcolumn sampling of the clouds, the reduction of
+ * the spectral fluxes and the LW heating rate. They come from ERF_RRTMGP_Interface.cpp, ERF_RRTMGP_Utils.H and, under
  * Submodules/RRTMGP/cpp (RRTMGP_ENABLE_KOKKOS path), mo_gas_optics_rrtmgp.h,
  * mo_gas_concentrations.h, mo_optical_props_kernels.h, mo_fluxes_broadband_kernels.h,
  * mo_fluxes_byband_kernels.h and conv::Random in rrtmgp_conversion.h.
@@ -207,18 +206,6 @@ tropo_layer_limits (int ncol, int nlay, bool top_at_1, Array<bool const,2> const
     }  // top_at_1
 }
 
-/** tau1 += tau2, both by g-point */
-template <typename RealT>
-void
-increment_1scalar_by_1scalar (int ncol, int nlay, int ngpt, Array<RealT,3> const& tau1,
-                              Array<RealT const,3> const& tau2)
-{
-    flat_for(ncol, nlay, ngpt, [=] AMREX_GPU_DEVICE (int icol, int ilay, int igpt) noexcept
-    {
-        tau1(icol,ilay,igpt) = tau1(icol,ilay,igpt) + tau2(icol,ilay,igpt);
-    });
-}
-
 /** Spectral reduction over all g-points */
 template <typename RealT>
 void
@@ -232,6 +219,43 @@ sum_broadband (int ncol, int nlev, int ngpt, Array<RealT const,3> const& spectra
             bb_flux_s += spectral_flux(icol, ilev, igpt);
         }
         broadband_flux(icol, ilev) = bb_flux_s;
+    });
+}
+
+/**
+ * sum_broadband of the upward and downward fluxes (ncol,nlev,ngpt) and, when
+ * bnd_flux_up.p is not null, sum_byband of both, in one pass. The bands are
+ * consecutive ranges of g-points from 0 (load_tables checks it), so going through
+ * them in order adds the g-points of every sum in the same order as those do.
+ */
+template <typename RealT>
+void
+sum_fluxes (int ncol, int nlev, int nbnd, Array<int const,2> const& bnd_lims,
+            Array<RealT const,3> const& gpt_flux_up, Array<RealT const,3> const& gpt_flux_dn,
+            Array<RealT,2> const& flux_up, Array<RealT,2> const& flux_dn,
+            Array<RealT,3> const& bnd_flux_up, Array<RealT,3> const& bnd_flux_dn)
+{
+    const bool by_band = (bnd_flux_up.p != nullptr);
+    flat_for(ncol, nlev, [=] AMREX_GPU_DEVICE (int icol, int ilev) noexcept
+    {
+        RealT bb_flux_up = 0.0;
+        RealT bb_flux_dn = 0.0;
+        for (int ibnd=0; ibnd<nbnd; ibnd++) {
+            RealT bnd_up = 0.0;
+            RealT bnd_dn = 0.0;
+            for (int igpt=bnd_lims(0,ibnd); igpt<=bnd_lims(1,ibnd); igpt++) {
+                bb_flux_up += gpt_flux_up(icol,ilev,igpt);
+                bb_flux_dn += gpt_flux_dn(icol,ilev,igpt);
+                bnd_up     += gpt_flux_up(icol,ilev,igpt);
+                bnd_dn     += gpt_flux_dn(icol,ilev,igpt);
+            }
+            if (by_band) {
+                bnd_flux_up(icol,ilev,ibnd) = bnd_up;
+                bnd_flux_dn(icol,ilev,ibnd) = bnd_dn;
+            }
+        }
+        flux_up(icol,ilev) = bb_flux_up;
+        flux_dn(icol,ilev) = bb_flux_dn;
     });
 }
 

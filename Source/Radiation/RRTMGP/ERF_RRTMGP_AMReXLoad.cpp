@@ -396,6 +396,13 @@ load_gas_optics (RadTables<RealT>& t, std::string const& file,
     }
     t.nband = band2gpt.n[1];
     t.ngpt  = *std::max_element(band2gpt.v.begin(), band2gpt.v.end()) + 1;
+    // The bands are consecutive ranges of g-points from 0, which sum_fluxes relies on
+    for (int iband = 0; iband < t.nband; ++iband) {
+        const int first = (iband == 0) ? 0 : band2gpt(1,iband-1) + 1;
+        if (band2gpt(0,iband) != first || band2gpt(1,iband) < band2gpt(0,iband)) {
+            amrex::Abort("rrtmgp: the bands of " + file + " are not consecutive ranges of g-points");
+        }
+    }
     auto gpt2band = make_host<int, 1>({t.ngpt});
     for (int iband = 0; iband < t.nband; ++iband) {
         for (int i = band2gpt(0,iband); i <= band2gpt(1,iband); ++i) { gpt2band(i) = iband; }

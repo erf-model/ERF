@@ -28,7 +28,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -381,14 +380,14 @@ gas_optics_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
 
 /**
  * RRTMGP's rte_lw with one quadrature angle: the solve and the reduction of the
- * spectral fluxes to
- * broadband fluxes and, when bnd_flux_up.p is not null, fluxes by band
+ * spectral fluxes to broadband fluxes and, when bnd_flux_up.p is not null, fluxes by
+ * band. When tau_add.p is not null, the optical depth is tau + tau_add.
  */
 template <typename RealT>
 void
 rte_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
         Array<RealT const, 1> const& Ds, Array<RealT const, 1> const& wts,
-        Array<RealT const, 3> const& tau,
+        Array<RealT const, 3> const& tau, Array<RealT const, 3> const& tau_add,
         Array<RealT const, 3> const& lay_source, Array<RealT const, 3> const& lev_source_inc,
         Array<RealT const, 3> const& lev_source_dec, Array<RealT const, 2> const& sfc_source,
         Array<RealT const, 2> const& emis_sfc_T,
@@ -413,17 +412,13 @@ rte_lw (RadTables<RealT> const& k, int ncol, int nlay, bool top_at_1,
     // Upper boundary condition: zero incident diffuse flux
     apply_BC<RealT>(ncol, nlay, ngpt, top_at_1, gpt_flux_dn);
 
-    lw_solver_noscat_GaussQuad<RealT>(ncol, nlay, ngpt, top_at_1, 1, Ds, wts, tau,
+    lw_solver_noscat_GaussQuad<RealT>(ncol, nlay, ngpt, top_at_1, 1, Ds, wts, tau, tau_add,
                                       lay_source, lev_source_inc, lev_source_dec,
                                       sfc_emis_gpt_s.array(), sfc_source, gpt_flux_up, gpt_flux_dn);
 
     // ...and reduce spectral fluxes to desired output quantities
-    sum_broadband<RealT>(ncol, nlev, ngpt, gpt_flux_up, flux_up);
-    sum_broadband<RealT>(ncol, nlev, ngpt, gpt_flux_dn, flux_dn);
-    if (bnd_flux_up.p != nullptr) {
-        sum_byband<RealT>(ncol, nlev, nband, k.band_lims_gpoint.array(), gpt_flux_up, bnd_flux_up);
-        sum_byband<RealT>(ncol, nlev, nband, k.band_lims_gpoint.array(), gpt_flux_dn, bnd_flux_dn);
-    }
+    sum_fluxes<RealT>(ncol, nlev, nband, k.band_lims_gpoint.array(), gpt_flux_up, gpt_flux_dn,
+                      flux_up, flux_dn, bnd_flux_up, bnd_flux_dn);
 }
 
 /**
@@ -515,48 +510,39 @@ rrtmgp_lw (RadTables<RealT> const& k, int ncol, int nlay,
     ScratchArray<RealT, 3> lev_source_inc_s(ncol, nlay, ngpt);
     ScratchArray<RealT, 3> lev_source_dec_s(ncol, nlay, ngpt);
     ScratchArray<RealT, 2> sfc_source_s    (ncol, ngpt);
-    auto do_gas_optics = [&] (Array<RealT, 3> const& optics_out) {
-        gas_optics_lw<RealT>(k, ncol, nlay, top_at_1, p_lay, p_lev, t_lay_limited_s.array(),
-                             t_lev_limited_s.array(), t_sfc, concs, conc_names, optics_out,
-                             lay_source_s.array(), lev_source_inc_s.array(), lev_source_dec_s.array(),
-                             sfc_source_s.array());
-    };
     auto const& optics = optics_s.array();
-    do_gas_optics(optics);
-    // Optical properties without aerosols
-    std::optional<ScratchArray<RealT, 3>> optics_no_aerosols_s;
-    if (extra_clnsky_diag) {
-        optics_no_aerosols_s.emplace(ncol, nlay, ngpt);
-        do_gas_optics(optics_no_aerosols_s->array());
-    }
+    gas_optics_lw<RealT>(k, ncol, nlay, top_at_1, p_lay, p_lev, t_lay_limited_s.array(),
+                         t_lev_limited_s.array(), t_sfc, concs, conc_names, optics,
+                         lay_source_s.array(), lev_source_inc_s.array(), lev_source_dec_s.array(),
+                         sfc_source_s.array());
 
-    auto solve = [&] (Array<RealT const, 3> const& tau, Array<RealT, 2> const& up, Array<RealT, 2> const& dn,
+    // The clouds are not added into optics: the solves that include them add
+    // clouds_tau to it as they read it, which gives the same optical depths as the
+    // increment of the Kokkos version. So optics stays the gas optics, which the
+    // Kokkos version computes a second time for the clean-sky fluxes (it would add
+    // aerosols to the first, and ERF has none).
+    auto const& clouds_tau = clouds_tau_s.array();
+    auto solve = [&] (Array<RealT const, 3> const& tau_add, Array<RealT, 2> const& up, Array<RealT, 2> const& dn,
                       Array<RealT, 3> const& bnd_up, Array<RealT, 3> const& bnd_dn) {
-        rte_lw<RealT>(k, ncol, nlay, top_at_1, Ds_s.array(), wts_s.array(), tau,
+        rte_lw<RealT>(k, ncol, nlay, top_at_1, Ds_s.array(), wts_s.array(), optics, tau_add,
                       lay_source_s.array(), lev_source_inc_s.array(), lev_source_dec_s.array(),
                       sfc_source_s.array(), emis_sfc_T_s.array(), up, dn, bnd_up, bnd_dn);
     };
 
     if (extra_clnclrsky_diag) {
         // Compute clean-clear-sky fluxes before we add in aerosols and clouds
-        solve(optics, fluxes.clnclrsky_flux_up, fluxes.clnclrsky_flux_dn, {}, {});
+        solve({}, fluxes.clnclrsky_flux_up, fluxes.clnclrsky_flux_dn, {}, {});
     }
 
     // Compute clear-sky fluxes before we add in clouds
-    solve(optics, fluxes.clrsky_flux_up, fluxes.clrsky_flux_dn, {}, {});
+    solve({}, fluxes.clrsky_flux_up, fluxes.clrsky_flux_dn, {}, {});
 
-    // Combine gas and cloud optics
-    increment_1scalar_by_1scalar<RealT>(ncol, nlay, ngpt, optics, clouds_tau_s.array());
-
-    // Compute allsky fluxes
-    solve(optics, fluxes.flux_up, fluxes.flux_dn, fluxes.bnd_flux_up, fluxes.bnd_flux_dn);
+    // Compute allsky fluxes, with the clouds
+    solve(clouds_tau, fluxes.flux_up, fluxes.flux_dn, fluxes.bnd_flux_up, fluxes.bnd_flux_dn);
 
     if (extra_clnsky_diag) {
-        // First increment clouds in optics_no_aerosols
-        auto const& optics_no_aerosols = optics_no_aerosols_s->array();
-        increment_1scalar_by_1scalar<RealT>(ncol, nlay, ngpt, optics_no_aerosols, clouds_tau_s.array());
-        // Compute clean-sky fluxes
-        solve(optics_no_aerosols, fluxes.clnsky_flux_up, fluxes.clnsky_flux_dn, {}, {});
+        // Compute clean-sky fluxes, the gas optics without aerosols and with the clouds
+        solve(clouds_tau, fluxes.clnsky_flux_up, fluxes.clnsky_flux_dn, {}, {});
     }
 }
 
