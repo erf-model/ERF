@@ -7016,6 +7016,35 @@ if(ERF_ENABLE_MPI AND NOT WIN32 AND ERF_ENABLE_FLOOD AND _fex_in_build)
     set_tests_properties(Flood_ExampleEngine_UnderFinerLevel PROPERTIES
         LABELS "regression;flood" TIMEOUT 600 PROCESSORS 2
         ATTACHED_FILES_ON_FAIL "${_fex_uf_dir}/straight.log;${_fex_uf_dir}/restart.log")
+
+    # _SurfacePressure: with flood.example.surface_pressure = 1 the engine asks for the
+    # surface pressure (FloodForcing::surface_pressure_k0) and puts the last step's in the
+    # ERF plotfile as flood_surface_pressure. After 20 steps it must equal ERF's surf_pres
+    # of the 2D plotfile on every column, exactly (check_pressure.py): on the flat mesh,
+    # over a 60 m Cos4Hill on a terrain-fitted mesh (the pressure then spans about 900 Pa),
+    # and with the flood on a level-1 box over the hill. On level 1 the average-down after
+    # the step multiplies the fine state by detJ / (m_x m_y) and later by the separately rounded
+    # reciprocal, in place, which moves it by
+    # a few units in the last place after the engine was handed the pressure, so that case
+    # is checked to 1e-14 relative.
+    set(_fex_sp_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Flood_ExampleEngine_SurfacePressure)
+    file(MAKE_DIRECTORY ${_fex_sp_dir})
+    file(COPY ${_fex_src}/inputs_flood_example ${_fex_src}/sounding_moist ${_fex_src}/check_pressure.py ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION ${_fex_sp_dir})
+    set(_fex_sp_opts "max_step=20 erf.check_int=-1 erf.plot_int_1=20 erf.plot2d_int_1=20 erf.plot_vars_1=density flood_surface_pressure erf.plot2d_vars_1=surf_pres flood.example.surface_pressure=1 amrex.call_addr2line=0")
+    set(_fex_sp_hill "erf.terrain_type=StaticFittedMesh erf.terrain_smoothing=0 prob.custom_terrain_type=Cos4Hill prob.hmax=60 prob.L=300")
+    set(_fex_sp_cmd
+        "rm -rf flat hill fine && mkdir flat hill fine"
+        "cd flat && ${_fex_mpi} ${_fex_exe} ../inputs_flood_example erf.input_sounding_file=../sounding_moist ${_fex_sp_opts} > run.log 2>&1 && cd .."
+        "${Python3_EXECUTABLE} check_pressure.py --plt flat/plt00020 --plt2d flat/plt2d00020 --flood flat/plt_flood_00000 --min-spread 10 > flat.txt"
+        "cd hill && ${_fex_mpi} ${_fex_exe} ../inputs_flood_example erf.input_sounding_file=../sounding_moist ${_fex_sp_opts} ${_fex_sp_hill} > run.log 2>&1 && cd .."
+        "${Python3_EXECUTABLE} check_pressure.py --plt hill/plt00020 --plt2d hill/plt2d00020 --flood hill/plt_flood_00000 --min-spread 500 > hill.txt"
+        "cd fine && ${_fex_mpi} ${_fex_exe} ../inputs_flood_example erf.input_sounding_file=../sounding_moist ${_fex_sp_opts} ${_fex_sp_hill} amr.max_level=1 erf.refinement_indicators=box1 erf.box1.max_level=1 erf.box1.in_box_lo=400 400 0 erf.box1.in_box_hi=1200 1200 1024 > run.log 2>&1 && cd .."
+        "${Python3_EXECUTABLE} check_pressure.py --plt fine/plt00020 --plt2d fine/plt2d00020 --flood fine/plt_flood_00000 --level 1 --min-spread 100 --rtol 1e-14 > fine.txt")
+    list(JOIN _fex_sp_cmd " && " _fex_sp_cmd)
+    add_test(NAME Flood_ExampleEngine_SurfacePressure COMMAND sh -c "${_fex_sp_cmd}" WORKING_DIRECTORY ${_fex_sp_dir})
+    set_tests_properties(Flood_ExampleEngine_SurfacePressure PROPERTIES
+        LABELS "regression;flood" TIMEOUT 600 PROCESSORS 2
+        ATTACHED_FILES_ON_FAIL "${_fex_sp_dir}/flat/run.log;${_fex_sp_dir}/hill/run.log;${_fex_sp_dir}/fine/run.log;${_fex_sp_dir}/flat.txt;${_fex_sp_dir}/hill.txt;${_fex_sp_dir}/fine.txt")
   endif()
 
   # Start-up refusals, each naming the input to change
@@ -7034,6 +7063,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32 AND ERF_ENABLE_FLOOD AND _fex_in_build)
   add_test_abort(Flood_Abort_GridRatio ${_fex_src} inputs_flood_example
                  "erf.flood.grid_ratio must be >= 1, got 0"
                  "erf.flood.grid_ratio=0")
+  add_test_abort(Flood_Abort_ExampleSurfacePressure ${_fex_src} inputs_flood_example
+                 "flood.example.surface_pressure = 2 must be 0 or 1"
+                 "flood.example.surface_pressure=2")
 endif()
 
 # The structure coupling (erf.structures.model, Source/MovingBodies/Coupling) with the
