@@ -13,6 +13,10 @@ allowing refinement in one coordinate direction but not another.
 
 We utilize two-way coupling, in which the coarse solution is used to provide boundary conditions for the fine solution
 and the fine solution is averaged down onto the coarser level.  In addition, we reflux all advected scalars to ensure conservation.
+Over terrain the momenta are averaged down as mass fluxes, with every equation set: the horizontal ones weighted by
+the face areas, and the vertical one as the flux :math:`\Omega` through the terrain-following faces, from which the
+coarse :math:`\rho w` is rebuilt with the coarse metric terms. The covered coarse cells so carry the fine mass fluxes;
+a plain average of :math:`\rho w` would not fit the coarse :math:`\rho u` and metric terms on sloping ground.
 (With immersed forcing, ``erf.if_average_down = fluid_mass`` weights that average by the fluid mass of the fine cells,
 which gives up conservation over the covered partial cells; see :ref:`Forcings <Forcings>`.)
 For coarse-to-fine communication we provide "ghost cell" data for cell-centered data and tangential momentum components to

@@ -681,7 +681,8 @@ void ERF::RegisterCoarseMomentumCF (int levc, const MultiFab& xold, const MultiF
  * coarse/fine face it would replace the projected coarse momentum with another one, and the
  * uncovered coarse cell next to it would start the next step with a divergence.  The fine
  * coarse/fine faces end each step on the coarse mass flux (cf_anelastic_stage_registration), so
- * here the coarse/fine faces get back the flux they had.  Faces the fine level does not cover
+ * here the coarse/fine faces get back the flux they had.  Over terrain this is also how a
+ * compressible level averages its momenta down (AverageDownTo).  Faces the fine level does not cover
  * are left as they are.  On a flat mesh whose map factors are not all one (cf_flat_mapfac) the
  * vertical is averaged as the flux (rho w) / (m_x m_y) instead.
  *
