@@ -1883,6 +1883,9 @@ set_tests_properties(SHOC_Unstable_Cloud_SatAdj_vs_NoCond
 # execute_process needs mpiexec, and does not expand the executable globs used on Windows
 if(NOT WIN32)
 add_test_at_rest_terrain_outflow(AtRestTerrainOutflow "plt00400" 1.0e-8 0.1)
+# The same with acoustic substepping: the conserved state outside an outflow face over sloping
+# terrain is a perturbation from the base state the ghost cells hold at their own height
+add_test_at_rest_terrain_outflow(AtRestTerrainOutflow_Substep "plt00400" 1.0e-8 0.1)
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it

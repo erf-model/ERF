@@ -444,6 +444,123 @@ void ERFPhysBCFunct_cons::impose_lateral_cons_bcs (const Array4<Real>& dest_arr,
 }
 
 /**
+ * Extrapolate the conserved state across the foextrap and open lateral faces as a perturbation
+ * from the base state, on a mesh whose ghost cells there sit at a different height than the
+ * cells they are copied from (a terrain-fitted mesh with terrain that slopes at the boundary).
+ *
+ * ERFPhysBCFunct_base rebuilds the base state of those ghost cells at their own height, so a
+ * full-value copy of rho and rho theta leaves a ghost cell out of hydrostatic balance with its
+ * base state by rho g times the height offset, and a resting atmosphere is pulled out through
+ * the face. Here the ghost density carries the interior density perturbation on the ghost
+ * cell's own base density, and every other component keeps the interior cell's mixing ratio
+ * (theta, the moisture, the passive scalars): a resting state is then exactly the base state in
+ * the ghost cells, and a uniform scalar stays uniform.
+ *
+ * Wherever the ghost cell's base density is that of the cell it was copied from -- a mesh that
+ * is flat at the boundary -- the copy is left alone, bit for bit.
+ *
+ * @param[in,out] dest_arr cell-centered data, its lateral ghost cells already filled
+ * @param[in]     base_arr base state on the same box, its lateral ghost cells filled
+ * @param[in]     bx       box holding data to be filled
+ * @param[in]     domain   simulation domain
+ * @param[in]     icomp    index of the first component filled
+ * @param[in]     ncomp    number of components filled
+ * @param[in]     ng       number of ghost cells in each coordinate direction
+ */
+void ERFPhysBCFunct_cons::impose_lateral_cons_pert_extrap (const Array4<Real>& dest_arr,
+                                                           const Array4<Real const>& base_arr,
+                                                           const Box& bx, const Box& domain,
+                                                           int icomp, int ncomp, IntVect ng)
+{
+    BL_PROFILE("impose_lateral_cons_pert_extrap()");
+
+    GeometryData const& geomdata = m_geom.data();
+    const bool is_periodic_in_x = geomdata.isPeriodic(0);
+    const bool is_periodic_in_y = geomdata.isPeriodic(1);
+
+    auto is_ext_bc = [] (int bc_type) {
+        return (bc_type == ERFBCType::foextrap || bc_type == ERFBCType::open);
+    };
+
+    // Per component, a bit per lateral face (by orientation) that the component copies across
+    const int lateral[4] = {0, 1, 3, 4};
+    Vector<int> ext_face(ncomp, 0);
+    for (int nc = 0; nc < ncomp; nc++) {
+        int bc_comp = (icomp+nc >= RhoScalar_comp && icomp+nc < RhoScalar_comp+NSCALARS) ?
+                       BCVars::RhoScalar_bc_comp : icomp+nc;
+        if (bc_comp > BCVars::RhoScalar_bc_comp) bc_comp -= (NSCALARS-1);
+        for (int ori : lateral) {
+            const int dir = ori % 3;
+            const int t = (ori < 3) ? m_domain_bcs_type[bc_comp].lo(dir) : m_domain_bcs_type[bc_comp].hi(dir);
+            if (is_ext_bc(t)) { ext_face[nc] |= (1 << ori); }
+        }
+    }
+
+    // The density itself has to be copied across a face for its perturbation to be carried over
+    int rho_ext = 0;
+    for (int ori : lateral) {
+        const int dir = ori % 3;
+        const int t = (ori < 3) ? m_domain_bcs_type[BCVars::Rho_bc_comp].lo(dir)
+                                : m_domain_bcs_type[BCVars::Rho_bc_comp].hi(dir);
+        if (is_ext_bc(t)) { rho_ext |= (1 << ori); }
+    }
+    if (is_periodic_in_x) { rho_ext &= ~((1 << 0) | (1 << 3)); }
+    if (is_periodic_in_y) { rho_ext &= ~((1 << 1) | (1 << 4)); }
+    if (rho_ext == 0) { return; }
+
+    Gpu::DeviceVector<int> ext_face_d(ncomp);
+    Gpu::copyAsync(Gpu::hostToDevice, ext_face.begin(), ext_face.end(), ext_face_d.begin());
+    const int* ext_ptr = ext_face_d.data();
+
+    const auto& dom_lo = lbound(domain);
+    const auto& dom_hi = ubound(domain);
+
+    // The cells the lateral passes filled, as there: grown in z where the box is not at the
+    // bottom or top of the domain, but not beyond it (the vertical pass fills those after us)
+    Box gbx(bx);
+    if (gbx.smallEnd(2) != domain.smallEnd(2)) gbx.growLo(2,ng[2]);
+    if (gbx.bigEnd(2)   != domain.bigEnd(2))   gbx.growHi(2,ng[2]);
+    gbx.setSmall(2, amrex::max(gbx.smallEnd(2), dom_lo.z));
+    gbx.setBig  (2, amrex::min(gbx.bigEnd(2)  , dom_hi.z));
+
+    ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+    {
+        // The non-periodic faces this cell lies outside of, which must all copy the density
+        // across (a periodic ghost cell holds its periodic image, and is copied from there)
+        int outside = 0;
+        if (!is_periodic_in_x && i < dom_lo.x) { outside |= (1 << 0); }
+        if (!is_periodic_in_y && j < dom_lo.y) { outside |= (1 << 1); }
+        if (!is_periodic_in_x && i > dom_hi.x) { outside |= (1 << 3); }
+        if (!is_periodic_in_y && j > dom_hi.y) { outside |= (1 << 4); }
+        if (outside == 0 || (outside & ~rho_ext) != 0) { return; }
+
+        // The cell this one was copied from
+        const int ir = (is_periodic_in_x) ? i : amrex::min(amrex::max(i,dom_lo.x),dom_hi.x);
+        const int jr = (is_periodic_in_y) ? j : amrex::min(amrex::max(j,dom_lo.y),dom_hi.y);
+        if (!base_arr.contains(i,j,k) || !base_arr.contains(ir,jr,k)) { return; }
+
+        const Real r0_ghost = base_arr(i ,j ,k,BaseState::r0_comp);
+        const Real r0_ref   = base_arr(ir,jr,k,BaseState::r0_comp);
+
+        // Same base state as the cell we copied from: the copy is already right. A base state
+        // not built yet (zero) has nothing to carry the perturbation on.
+        if (r0_ghost == r0_ref || !(r0_ghost > Real(0.0)) || !(r0_ref > Real(0.0))) { return; }
+
+        const Real rho_ref   = dest_arr(ir,jr,k,Rho_comp);
+        if (!(rho_ref > Real(0.0))) { return; }
+        const Real rho_ghost = rho_ref + (r0_ghost - r0_ref);
+        const Real ratio     = rho_ghost / rho_ref;
+
+        for (int n = 0; n < ncomp; n++) {
+            if ((outside & ~ext_ptr[n]) != 0) { continue; }
+            const int nc = icomp + n;
+            dest_arr(i,j,k,nc) = (nc == Rho_comp) ? rho_ghost : ratio * dest_arr(ir,jr,k,nc);
+        }
+    });
+    Gpu::streamSynchronize();
+}
+
+/**
  * Impose vertical boundary conditions on conserved scalars (at cell centers)
  *
  * @param[in,out] dest_arr              the Array4 of the quantity to be filled

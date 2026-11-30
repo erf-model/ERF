@@ -123,6 +123,30 @@ public:
         m_pi_inflow_theta = theta;
     }
 
+    /**
+     * The base state of this level. Its ghost cells outside a foextrap or open lateral face are
+     * rebuilt at the ghost cell's own height (ERFPhysBCFunct_base), and the conserved state
+     * there is extrapolated as a perturbation from it: see impose_lateral_cons_pert_extrap.
+     */
+    void set_base_state (const amrex::MultiFab* base_state) { m_base_state = base_state; }
+
+    /**
+     * Make the copies a foextrap or open lateral face leaves in its ghost cells perturbations
+     * from the base state there rather than full values.
+     *
+     * @param[in,out] dest_arr cell-centered data, its lateral ghost cells already filled
+     * @param[in]     base_arr base state on the same box, its lateral ghost cells filled
+     * @param[in]     bx       box holding data to be filled
+     * @param[in]     domain   simulation domain
+     * @param[in]     icomp    starting component
+     * @param[in]     ncomp    number of components
+     * @param[in]     ng       number of ghost cells
+     */
+    void impose_lateral_cons_pert_extrap (const amrex::Array4<amrex::Real>& dest_arr,
+                                          const amrex::Array4<amrex::Real const>& base_arr,
+                                          const amrex::Box& bx, const amrex::Box& domain,
+                                          int icomp, int ncomp, amrex::IntVect ng);
+
     /** Overwrite the lateral ghost cells of profiled inflow faces (theta, tke) */
     void impose_inflow_profile_cons (const amrex::Array4<amrex::Real>& dest_arr,
                                      const amrex::Array4<amrex::Real const>& xvel_arr,
@@ -222,6 +246,7 @@ private:
     bool             m_use_real_bcs;
     amrex::Real*     m_th_bc_data;
     const amrex::Array<InflowProfile,2*AMREX_SPACEDIM>* m_inflow_profiles = nullptr;
+    const amrex::MultiFab* m_base_state = nullptr;
     amrex::GpuArray<int,AMREX_SPACEDIM*2> m_th_file_face;
     amrex::GpuArray<int,AMREX_SPACEDIM*2> m_pi_inflow_face{};
     amrex::GpuArray<amrex::Real,AMREX_SPACEDIM*2> m_pi_inflow_theta{};

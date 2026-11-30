@@ -1542,6 +1542,8 @@ ERF::make_physbcs (int lev)
                                                             l_use_real_bcs, zvel_bc_data[lev].data());
     // the terrain-following inflow profiles of the lateral faces (xlo.inflow_profile)
     physbcs_cons[lev]->set_inflow_profiles(&m_inflow_profiles);
+    // the base state the state outside the foextrap and open lateral faces is extrapolated from
+    physbcs_cons[lev]->set_base_state(&base_state[lev]);
     // the lateral inflow faces of a pseudo-incompressible level that give a primitive theta
     //    (<face>.theta, or a theta dirichlet_file read as primitive): see set_pi_inflow_faces
     {
