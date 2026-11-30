@@ -393,6 +393,13 @@ level over terrain has not been tested yet.
 the coarse :math:`\Omega` come in the :math:`\rho u` scaling of the level's own momenta, and are
 multiplied by the level's :math:`\beta` with them, as on the side faces.
 
+**Compressible runs** over terrain set the :math:`\rho w` on these faces the same way in the
+fine-level fills, where the level is not refined in z: from the coarse :math:`\Omega`, with the
+horizontal momenta just outside the level from the coarse level.  The fine faces over a coarse
+face lie over different slopes, so the interpolated coarse :math:`\rho w` would give them fluxes
+that do not average to the coarse :math:`\Omega`.  A level refined in z takes the interpolated
+:math:`\rho w`.
+
 .. _subsec:moving-boxes:
 
 Moving Refinement Regions
