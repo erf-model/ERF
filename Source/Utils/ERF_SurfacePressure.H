@@ -8,9 +8,8 @@
  * @file ERF_SurfacePressure.H
  * @brief The pressure at the ground of each column, as WRF's PSFC
  *
- * The lowest cell's pressure (ERF's EOS, getPgivenRTh) plus rho g (rho the
- * dry density) times the
- * height of that cell's center above the ground
+ * The lowest cell's pressure (ERF's EOS, getPgivenRTh) plus rho g times the
+ * height of that cell's center above the ground, with rho the dry density
  * (erf_surface_temperature::pressure_at_surface): the surface pressure the
  * radiation and the surface layer use. The 2D plotfile field surf_pres and the
  * flood coupling's FloodForcing::surface_pressure_k0 are both filled here, so
