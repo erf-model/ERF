@@ -124,17 +124,20 @@ public:
     }
 
     /**
-     * The base state of this level. Its ghost cells outside a foextrap or open lateral face are
-     * rebuilt at the ghost cell's own height (ERFPhysBCFunct_base), and the conserved state
-     * there is extrapolated as a perturbation from it: see impose_lateral_cons_pert_extrap.
+     * The base state of this level. Its ghost cells outside a lateral face that extrapolates
+     * (foextrap, open, hoextrap, and inflow_outflow where the flow leaves) are rebuilt at the
+     * ghost cell's own height (ERFPhysBCFunct_base), and the conserved state there is
+     * extrapolated as a perturbation from it: see impose_lateral_cons_pert_extrap.
      */
     void set_base_state (const amrex::MultiFab* base_state) { m_base_state = base_state; }
 
     /** Per component and for the density, the lateral faces (bits by orientation) to carry
      *  the perturbation across in impose_lateral_cons_pert_extrap */
     struct PertExtrapFaces {
-        amrex::GpuArray<int,NVAR_max> comp{};
-        int rho = 0;
+        enum { none = 0, order0, linear, upwind };
+        amrex::GpuArray<int,AMREX_SPACEDIM*2> rho_type{};  // the density's condition per face
+        amrex::GpuArray<int,AMREX_SPACEDIM*2> mode{};      // the extrapolation per face
+        amrex::GpuArray<int,NVAR_max> comp{};              // per component, the faces it shares
     };
 
     /**
@@ -147,11 +150,14 @@ public:
     PertExtrapFaces pert_extrap_faces (int icomp, int ncomp) const;
 
     /**
-     * Make the copies a foextrap or open lateral face leaves in its ghost cells perturbations
-     * from the base state there rather than full values.
+     * Make the extrapolations a foextrap, open or hoextrap lateral face (or an inflow_outflow face
+     * where the flow leaves) leaves in its ghost cells perturbations from the base state there
+     * rather than full values.
      *
      * @param[in,out] dest_arr cell-centered data, its lateral ghost cells already filled
      * @param[in]     base_arr base state on the same box, its lateral ghost cells filled
+     * @param[in]     xvel_arr x-velocity, which decides where the flow leaves an inflow_outflow face
+     * @param[in]     yvel_arr y-velocity, likewise
      * @param[in]     bx       box holding data to be filled
      * @param[in]     domain   simulation domain
      * @param[in]     icomp    starting component
@@ -161,6 +167,8 @@ public:
      */
     void impose_lateral_cons_pert_extrap (const amrex::Array4<amrex::Real>& dest_arr,
                                           const amrex::Array4<amrex::Real const>& base_arr,
+                                          const amrex::Array4<amrex::Real const>& xvel_arr,
+                                          const amrex::Array4<amrex::Real const>& yvel_arr,
                                           const amrex::Box& bx, const amrex::Box& domain,
                                           int icomp, int ncomp, amrex::IntVect ng,
                                           const PertExtrapFaces& faces);

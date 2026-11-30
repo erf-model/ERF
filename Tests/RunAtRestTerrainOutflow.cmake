@@ -1,5 +1,5 @@
-# Run the at-rest terrain deck twice, with symmetry lateral boundaries and with outflow lateral
-# boundaries, and require both to stay at rest.
+# Run the at-rest terrain deck three times, with symmetry, outflow and ho_outflow lateral
+# boundaries, and require all three to stay at rest.
 #
 # The exact solution of this deck is that nothing happens: a dry, constant-theta atmosphere
 # at rest over a hill, with no forcing, no diffusion and no damping.  Any w that appears is
@@ -116,7 +116,9 @@ else()
     set(FACE_TEXT "x")
 endif()
 
-foreach(RUN IN ITEMS "symmetry|Symmetry" "outflow|Outflow")
+# The control, and the two boundaries that extrapolate the state past the domain: outflow
+# (zero order) and ho_outflow (linear)
+foreach(RUN IN ITEMS "symmetry|Symmetry" "outflow|Outflow" "ho_outflow|HO_Outflow")
     string(REPLACE "|" ";" RUN "${RUN}")
     list(GET RUN 0 RUN_NAME)
     list(GET RUN 1 BC_TYPE)
@@ -144,19 +146,23 @@ endforeach()
 
 max_abs_w(symmetry W_SYMMETRY)
 max_abs_w(outflow  W_OUTFLOW)
+max_abs_w(ho_outflow W_HO_OUTFLOW)
 
 max_abs_dp0dx(symmetry G_SYMMETRY)
 max_abs_dp0dx(outflow  G_OUTFLOW)
+max_abs_dp0dx(ho_outflow G_HO_OUTFLOW)
 
 file(WRITE "${WORKING_DIRECTORY}/at_rest.log"
      "max|w| with symmetry ${FACE_TEXT} boundaries = ${W_SYMMETRY}\n"
      "max|w| with outflow  ${FACE_TEXT} boundaries = ${W_OUTFLOW}\n"
+     "max|w| with ho_outflow ${FACE_TEXT} boundaries = ${W_HO_OUTFLOW}\n"
      "tolerance                              = ${TOLERANCE}\n"
      "max|dp0/dx| with symmetry ${FACE_TEXT} boundaries = ${G_SYMMETRY}\n"
      "max|dp0/dx| with outflow  ${FACE_TEXT} boundaries = ${G_OUTFLOW}\n"
+     "max|dp0/dx| with ho_outflow ${FACE_TEXT} boundaries = ${G_HO_OUTFLOW}\n"
      "gradp tolerance                        = ${GRADP_TOLERANCE}\n")
-message(STATUS "max|w| symmetry = ${W_SYMMETRY}, outflow = ${W_OUTFLOW}, tolerance = ${TOLERANCE}")
-message(STATUS "max|dp0/dx| symmetry = ${G_SYMMETRY}, outflow = ${G_OUTFLOW}, tolerance = ${GRADP_TOLERANCE}")
+message(STATUS "max|w| symmetry = ${W_SYMMETRY}, outflow = ${W_OUTFLOW}, ho_outflow = ${W_HO_OUTFLOW}, tolerance = ${TOLERANCE}")
+message(STATUS "max|dp0/dx| symmetry = ${G_SYMMETRY}, outflow = ${G_OUTFLOW}, ho_outflow = ${G_HO_OUTFLOW}, tolerance = ${GRADP_TOLERANCE}")
 
 # The control failing means the deck stopped measuring the boundary -- it picked up forcing,
 # diffusion or a nonzero initial state -- rather than that the boundary went wrong.
@@ -170,6 +176,12 @@ if(W_OUTFLOW GREATER TOLERANCE)
     message(FATAL_ERROR
         "Outflow ${FACE_TEXT} boundaries are not well balanced at rest over terrain: max|w| = ${W_OUTFLOW} "
         "exceeds ${TOLERANCE}, against ${W_SYMMETRY} under symmetry.")
+endif()
+
+if(W_HO_OUTFLOW GREATER TOLERANCE)
+    message(FATAL_ERROR
+        "ho_outflow ${FACE_TEXT} boundaries are not well balanced at rest over terrain: max|w| = "
+        "${W_HO_OUTFLOW} exceeds ${TOLERANCE}, against ${W_SYMMETRY} under symmetry.")
 endif()
 
 if(G_SYMMETRY GREATER GRADP_TOLERANCE)
@@ -187,4 +199,10 @@ if(G_OUTFLOW GREATER GRADP_TOLERANCE)
         "${G_OUTFLOW} exceeds ${GRADP_TOLERANCE}, against ${G_SYMMETRY} under symmetry.  An "
         "outflow boundary extrapolates the mesh, so the base state in the ghost cells has to "
         "be built at the height the mesh puts them at rather than copied outward.")
+endif()
+
+if(G_HO_OUTFLOW GREATER GRADP_TOLERANCE)
+    message(FATAL_ERROR
+        "The base state has a horizontal gradient at an ho_outflow boundary: max|dp0/dx| = "
+        "${G_HO_OUTFLOW} exceeds ${GRADP_TOLERANCE}, against ${G_SYMMETRY} under symmetry.")
 endif()

@@ -1889,8 +1889,8 @@ set_tests_properties(SHOC_Unstable_Cloud_SatAdj_vs_NoCond
     LABELS "regression;shoc;microphysics")
 # execute_process needs mpiexec, and does not expand the executable globs used on Windows
 if(NOT WIN32)
-# A round hill with outflow on all four lateral faces, so that the corner ghost cells lie outside
-# two faces at once, a stratified, moist base state (theta_0 and qv_0 vary with height, and qv
+# A round hill with outflow (and then ho_outflow) on all four lateral faces, so that the corner
+# ghost cells lie outside two faces at once, a stratified, moist base state (theta_0 and qv_0 vary with height, and qv
 # enters the equation of state), and acoustic substepping: the conserved state outside an outflow
 # face over sloping terrain is a perturbation from the base state the ghost cells hold at their
 # own height

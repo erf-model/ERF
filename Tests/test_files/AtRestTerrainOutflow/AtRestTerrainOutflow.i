@@ -13,10 +13,11 @@
 # conserved state copied into those ghost cells has to be a perturbation from the
 # base state they hold at their own height, with the interior theta and qv.
 #
-# The runner drives this deck twice, with the x and y boundaries symmetry and with
-# them outflow, and compares max|w|.  Under symmetry the extension of the mesh past
-# the domain is an exact mirror and the run is well balanced by construction -- it
-# is the control.
+# The runner drives this deck three times, with the x and y boundaries symmetry,
+# outflow and ho_outflow, and compares max|w|.  Under symmetry the extension of the
+# mesh past the domain is an exact mirror and the run is well balanced by
+# construction -- it is the control.  Outflow extrapolates the state past the
+# domain at zero order, ho_outflow linearly.
 #
 erf.prob_name = "Hydrostatic atmosphere at rest over terrain"
 

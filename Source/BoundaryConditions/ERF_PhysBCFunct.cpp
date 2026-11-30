@@ -168,6 +168,7 @@ void ERFPhysBCFunct_cons::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yv
                     impose_lateral_cons_bcs(cons_arr,velx_arr,vely_arr,cbx1,domain,icomp,ncomp,nghost,time);
                     if (pert_extrap) {
                         impose_lateral_cons_pert_extrap(cons_arr,m_base_state->const_array(mfi),
+                                                        velx_arr,vely_arr,
                                                         cbx1,domain,icomp,ncomp,nghost,pert_faces);
                     }
                     impose_inflow_profile_cons(cons_arr,velx_arr,vely_arr,z_nd_arr,cbx1,domain,icomp,ncomp);
