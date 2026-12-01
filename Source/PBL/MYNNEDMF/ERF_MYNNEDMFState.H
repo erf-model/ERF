@@ -61,7 +61,11 @@ public:
         pp.query("edmf",       m_opt.edmf);
         pp.query("edmf_mom",   m_opt.edmf_mom);
         pp.query("edmf_tke",   m_opt.edmf_tke);
+        // ERF mixes the number concentrations by default (WRF's default, 0, leaves them
+        // unmixed; with tendency coupling ERF would not mix them either)
+        m_opt.mixscalars = 1;
         pp.query("mixscalars", m_opt.mixscalars);
+        pp.query("mix_tracers", m_mix_tracers);
         pp.query("cloudmix",   m_opt.cloudmix);
         pp.query("mixqt",      m_opt.mixqt);
         pp.query("icloud_bl",  m_opt.icloud_bl);
@@ -155,6 +159,7 @@ public:
     [[nodiscard]] int max_columns_per_chunk () const { return m_max_columns_per_chunk; }
     [[nodiscard]] bool with_diagnostics () const { return m_with_diagnostics; }
     [[nodiscard]] int verbose () const { return m_verbose; }
+    [[nodiscard]] bool mix_tracers () const { return m_mix_tracers; }
 
     amrex::MultiFab& state () { return m_state; }
     amrex::MultiFab& columns () { return m_columns; }
@@ -178,6 +183,7 @@ private:
 #endif
     bool m_with_diagnostics = false;
     int m_verbose = 0;
+    bool m_mix_tracers = true;
 
     amrex::MultiFab m_state;
     amrex::MultiFab m_columns;

@@ -397,3 +397,52 @@ TEST(MYNNEDMFState, RegridCarriesStateAndMarksNewColumns)
     mynn.ensure_storage(ba_new, dm_new);
     EXPECT_EQ(mynn.columns().sum(ColumnComp::initialized), Real(0)) << "a cleared level starts afresh";
 }
+
+// mynn_mix_scalar, the eddy diffusion of the tracers MYNN-EDMF's column solve does not carry
+// (passive scalars, aerosol number) with tendency coupling: a uniform field and zero K leave
+// the tracer unchanged, a spike spreads without overshoot, and the column's rho*phi is
+// conserved (no flux through the ground; the top value is held, zero here)
+TEST(MYNNEDMFTracers, MixScalarConservesAndSmooths)
+{
+    constexpr int nz = 30;
+    std::vector<std::vector<Real>> v(6, std::vector<Real>(nz + 1, Real(0)));
+    auto col = [&](int n) { return MYNNCol{v[n].data(), 1}; };
+    MYNNCol dz = col(0), rho = col(1), kh = col(2), phi = col(3), dphi = col(4);
+    std::vector<Real> wsdata(std::size_t(mynn_mix_scalar_nwork)*(nz + 1));
+    MYNNWorkspace ws;
+    ws.base = wsdata.data(); ws.kstride = 1; ws.cstride = nz + 1; ws.nz = nz; ws.ncol = mynn_mix_scalar_nwork;
+
+    for (int k = 0; k < nz; ++k) {
+        dz(k)  = Real(20.0) + Real(2.0)*k;
+        rho(k) = Real(1.2)*std::exp(-Real(1.e-4)*Real(20.0)*k);
+        kh(k)  = (k == 0) ? Real(0) : Real(50.0)*std::sin(Real(3.14159)*k/nz) + Real(1.0);
+    }
+    const Real dt = Real(30.0);
+
+    // Uniform field: no tendency
+    for (int k = 0; k < nz; ++k) { phi(k) = Real(2.5); }
+    mynn_mix_scalar(nz, dt, dz, rho, kh, phi, dphi, ws);
+    for (int k = 0; k < nz; ++k) { EXPECT_NEAR(dphi(k), Real(0), Real(1.e-12)); }
+
+    // A spike at k = 10: conserved, smoothed, no new extremes
+    for (int k = 0; k < nz; ++k) { phi(k) = (k == 10) ? Real(1.0) : Real(0.0); }
+    Real mass0 = 0, mass1 = 0;
+    for (int k = 0; k < nz; ++k) { mass0 += rho(k)*phi(k)*dz(k); }
+    mynn_mix_scalar(nz, dt, dz, rho, kh, phi, dphi, ws);
+    Real maxv = 0, minv = 1;
+    for (int k = 0; k < nz; ++k) {
+        const Real p1 = phi(k) + dt*dphi(k);
+        mass1 += rho(k)*p1*dz(k);
+        maxv = amrex::max(maxv, p1); minv = amrex::min(minv, p1);
+    }
+    EXPECT_NEAR(mass1, mass0, Real(1.e-12)*mass0);
+    EXPECT_LT(maxv, Real(1.0));
+    EXPECT_GE(minv, Real(-1.e-14));
+    EXPECT_GT(phi(9) + dt*dphi(9), Real(0));
+    EXPECT_GT(phi(11) + dt*dphi(11), Real(0));
+
+    // No diffusivity: no tendency
+    for (int k = 0; k < nz; ++k) { kh(k) = 0; }
+    mynn_mix_scalar(nz, dt, dz, rho, kh, phi, dphi, ws);
+    for (int k = 0; k < nz; ++k) { EXPECT_EQ(dphi(k), Real(0)); }
+}

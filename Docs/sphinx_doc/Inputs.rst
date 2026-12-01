@@ -6630,9 +6630,13 @@ diffusivities, since ERF's own vertical ones are then zero.
      - 0, 1
      - 0
    * - **erf.mynnedmf.mixscalars**
-     - Mix number concentrations and aerosols (``bl_mynn_mixscalars``); none are passed in yet
+     - Mix the cloud-water and cloud-ice number concentrations (``nc``, ``ni``) with the column solve, plumes included (``bl_mynn_mixscalars``; WRF's default is 0, which with ``coupling = tendency`` leaves them unmixed)
      - 0, 1
-     - 0
+     - 1
+   * - **erf.mynnedmf.mix_tracers**
+     - With ``coupling = tendency``: eddy-diffuse the passive scalars and the aerosol number ``nn``, which the column solve does not carry, with the scheme's K_h (no plume transport). Rain, snow, graupel and their numbers are not mixed, as in WRF.
+     - Boolean
+     - true
    * - **erf.mynnedmf.cloudmix**
      - Mix cloud water and ice with tendency coupling (``bl_mynn_cloudmix``)
      - 0, 1

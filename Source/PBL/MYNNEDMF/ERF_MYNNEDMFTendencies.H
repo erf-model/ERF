@@ -486,6 +486,49 @@ void mynn_tendencies (int nz, Real delt,
     }
 }
 
+constexpr int mynn_mix_scalar_nwork = 10;
+
+/**
+ * Implicit eddy diffusion of one more scalar (mixing ratio phi) over delt with the
+ * scheme's heat diffusivity, for the fields WRF mixes outside mynn_tendencies (tracers, as
+ * mynn_mix_chem does without emission or deposition): the same solve as the scalars of
+ * mynn_tendencies, without the mass flux (DMP_mf carries no plume value for them), with no
+ * flux through the ground and the top value held, as there.
+ *
+ * @param[in]  exch_h  K_h (m2/s) on the faces 1..nz-1 (face k below cell k), as
+ *                     MYNNColumnOutput::exch_h
+ * @param[out] dphi    tendency of phi (1/s)
+ */
+AMREX_GPU_HOST_DEVICE inline
+void mynn_mix_scalar (int nz, Real delt, MYNNCol dz, MYNNCol rho, MYNNCol exch_h,
+                      MYNNCol phi, MYNNCol dphi, MYNNWorkspace& ws) noexcept
+{
+    const int kte = nz - 1;
+    MYNNWorkspaceScope scope(ws);
+    MYNNCol dtz = ws.get(), rhoinv = ws.get(), khdz = ws.get();
+    MYNNCol a = ws.get(), b = ws.get(), cc = ws.get(), d = ws.get(), x = ws.get();
+    const MYNNCol none{};
+
+    // As in mynn_tendencies, with dfh = K_h/dzk on the faces and no diffusion through the ground
+    dtz(0)    = delt/dz(0);
+    rhoinv(0) = Real(1.)/rho(0);
+    khdz(0)   = Real(0.);
+    for (int k = 1; k <= kte; ++k) {
+        dtz(k)    = delt/dz(k);
+        Real rhoz = (rho(k)*dz(k-1) + rho(k-1)*dz(k))/(dz(k-1) + dz(k));
+        rhoz      = amrex::max(rhoz, Real(1E-4));
+        rhoinv(k) = Real(1.)/amrex::max(rho(k), Real(1E-4));
+        const Real dzk = Real(0.5)*(dz(k) + dz(k-1));
+        khdz(k)   = rhoz*exch_h(k)/dzk;
+    }
+    // (khdz above the top cell is not used: the top value is held)
+
+    detail::tend_solve_scalar(nz, delt, phi, x, dtz, khdz, rhoinv, none, none, none, none,
+                              false, Real(0.), Real(0.), none, none, none, none,
+                              a, b, cc, d, ws);
+    for (int k = 0; k < nz; ++k) { dphi(k) = (x(k) - phi(k))/delt; }
+}
+
 } // namespace mynnedmf
 
 #endif

@@ -37,7 +37,7 @@ namespace {
 
 // Components of the column-input scratch box
 struct InComp {
-    enum { dz = 0, u, v, w, th, tk, p, exner, rho, sqv, sqc, sqi, qke, NumComps };
+    enum { dz = 0, u, v, w, th, tk, p, exner, rho, sqv, sqc, sqi, qke, qnc, qni, NumComps };
 };
 
 // Components of the exchange-coefficient scratch box
@@ -47,7 +47,7 @@ struct ExchComp {
 
 // Components of the tendency scratch box
 struct TendComp {
-    enum { du = 0, dv, dth, dqv, dqc, dqi, NumComps };
+    enum { du = 0, dv, dth, dqv, dqc, dqi, dqnc, dqni, NumComps };
 };
 
 /**
@@ -86,11 +86,29 @@ run_columns (Real dt,
     const int iqv = use_moisture ? moisture_indices.qv : MoistureComponentIndices::absent;
     const int iqc = use_moisture ? moisture_indices.qc : MoistureComponentIndices::absent;
     const int iqi = use_moisture ? moisture_indices.qi : MoistureComponentIndices::absent;
+    // Number concentrations (rho * number per kg): mixed, plumes included, with
+    // bl_mynn_mixscalars, as WRF mixes qnc and qni
+    const int inc = use_moisture ? moisture_indices.nc : MoistureComponentIndices::absent;
+    const int ini = use_moisture ? moisture_indices.ni : MoistureComponentIndices::absent;
     const bool mix_condensate = opt.cloudmix > 0;
+    const bool mix_numbers    = mix_condensate && opt.mixscalars > 0;
 
     MYNNTendFlags flag;
-    flag.qc = (iqc >= 0);
-    flag.qi = (iqi >= 0);
+    flag.qc  = (iqc >= 0);
+    flag.qi  = (iqi >= 0);
+    flag.qnc = (inc >= 0);
+    flag.qni = (ini >= 0);
+
+    // Fields the column solve does not carry but that ERF no longer diffuses vertically with
+    // tendency coupling: the passive scalars and the aerosol number, eddy-diffused with K_h
+    // (mynn_mix_scalar).  The precipitating species and their numbers are not mixed, as in WRF.
+    constexpr int max_tracers = NSCALARS + 1;
+    amrex::GpuArray<int, max_tracers> tracer_comp{};
+    int ntracer = 0;
+    if (tendencies && mynn.mix_tracers()) {
+        for (int n = 0; n < NSCALARS; ++n) { tracer_comp[ntracer++] = RhoScalar_comp + n; }
+        if (use_moisture && moisture_indices.nn >= 0) { tracer_comp[ntracer++] = moisture_indices.nn; }
+    }
 
     // Surface layer: fluxes, the Obukhov length and the reference-height average of theta
     MultiFab* u_star_mf = SurfLayer.get_u_star(level);
@@ -105,7 +123,7 @@ run_columns (Real dt,
     const bool moist_flux = use_moisture && (q_star_mf != nullptr);
 
     const int nstep = tendencies ? mynn_column_step_nwork : mynn_column_step_k_only_nwork;
-    const int nwork = amrex::max(nstep, mynn_column_init_nwork);
+    const int nwork = amrex::max(amrex::max(nstep, mynn_column_init_nwork), 2 + mynn_mix_scalar_nwork);
     const int side  = amrex::max(1, int(std::sqrt(Real(mynn.max_columns_per_chunk()))));
 
     MultiFab& state_mf  = mynn.state();
@@ -211,6 +229,9 @@ run_columns (Real dt,
                 in(i,j,k,InComp::sqi)   = qi/(one + qv);
                 // ERF carries TKE = q^2/2; MYNN's qke is q^2
                 in(i,j,k,InComp::qke)   = amrex::max(two*cons(i,j,k,RhoKE_comp)/rho, closure::qkemin);
+                // Number concentrations per kg, as WRF passes qnc and qni
+                in(i,j,k,InComp::qnc)   = (inc >= 0) ? amrex::max(cons(i,j,k,inc)/rho, Real(0)) : Real(0);
+                in(i,j,k,InComp::qni)   = (ini >= 0) ? amrex::max(cons(i,j,k,ini)/rho, Real(0)) : Real(0);
             });
 
             ParallelFor(cbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
@@ -226,6 +247,7 @@ run_columns (Real dt,
                 cin.w   = icol(InComp::w);   cin.th    = icol(InComp::th);    cin.tk  = icol(InComp::tk);
                 cin.p   = icol(InComp::p);   cin.exner = icol(InComp::exner); cin.rho = icol(InComp::rho);
                 cin.sqv = icol(InComp::sqv); cin.sqc   = icol(InComp::sqc);   cin.sqi = icol(InComp::sqi);
+                cin.qnc = icol(InComp::qnc); cin.qni   = icol(InComp::qni);
 
                 // Surface forcing from the surface layer's fluxes: hfx and qfx are formed so
                 // that the scheme's kinematic fluxes are -u* theta* and -u* q* exactly.
@@ -274,6 +296,7 @@ run_columns (Real dt,
                     out.du  = tcol(TendComp::du);  out.dv  = tcol(TendComp::dv);
                     out.dth = tcol(TendComp::dth); out.dqv = tcol(TendComp::dqv);
                     out.dqc = tcol(TendComp::dqc); out.dqi = tcol(TendComp::dqi);
+                    out.dqnc = tcol(TendComp::dqnc); out.dqni = tcol(TendComp::dqni);
                 }
                 if (with_diag) {
                     out.edmf_a   = MYNNCol{&dg(i,j,klo,DiagComp::edmf_a),   dg.get_stride<2>()};
@@ -318,6 +341,7 @@ run_columns (Real dt,
                         K_turb(i,j,k,EddyDiff::Mom_v)   = rho*km;
                         K_turb(i,j,k,EddyDiff::Theta_v) = rho*kh;
                         K_turb(i,j,k,EddyDiff::Q_v)     = rho*kh;
+                        K_turb(i,j,k,EddyDiff::Scalar_v) = rho*kh;  // passive scalars
                         // WRF diffuses qke with sqfac*dfq (mym_predict)
                         K_turb(i,j,k,EddyDiff::KE_v)    = rho*closure::sqfac*kq;
                         // el is on faces (el(0) = 0 at the ground), as WRF pairs it with
@@ -344,11 +368,31 @@ run_columns (Real dt,
                         if (mix_condensate && iqi >= 0) {
                             cons_new(i,j,k,iqi) = amrex::max(cons_new(i,j,k,iqi) + rho*dt*out.dqi(kk)*to_mr, Real(0));
                         }
+                        // Numbers per kg: WRF's wrapper applies these unconverted
+                        if (mix_numbers && inc >= 0) {
+                            cons_new(i,j,k,inc) = amrex::max(cons_new(i,j,k,inc) + rho*dt*out.dqnc(kk), Real(0));
+                        }
+                        if (mix_numbers && ini >= 0) {
+                            cons_new(i,j,k,ini) = amrex::max(cons_new(i,j,k,ini) + rho*dt*out.dqni(kk), Real(0));
+                        }
                         // The TKE as mym_predict left it (production, dissipation, vertical
                         // diffusion and, with edmf_tke, mass-flux transport)
                         cons_new(i,j,k,RhoKE_comp) = rho*myhalf*cst.qke(kk);
                         du_arr(i,j,k) = out.du(kk);
                         dv_arr(i,j,k) = out.dv(kk);
+                    }
+                }
+
+                // Tracers: eddy diffusion with the step's K_h
+                for (int n = 0; n < ntracer; ++n) {
+                    const int comp = tracer_comp[n];
+                    MYNNWorkspaceScope tscope(ws);
+                    MYNNCol phi  = ws.get();
+                    MYNNCol dphi = ws.get();
+                    for (int kk = 0; kk < nz; ++kk) { phi(kk) = cons_new(i,j,klo+kk,comp)/cin.rho(kk); }
+                    mynn_mix_scalar(nz, dt, cin.dz, cin.rho, exh, phi, dphi, ws);
+                    for (int kk = 0; kk < nz; ++kk) {
+                        cons_new(i,j,klo+kk,comp) += cin.rho(kk)*dt*dphi(kk);
                     }
                 }
 

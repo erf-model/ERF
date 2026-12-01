@@ -67,11 +67,14 @@ Fortran automatic arrays come from a per-column stack of work columns in a scrat
   diffusion terms, its vertical implicit solve and its PBL TKE sources are then off
   (`TurbChoice::pbl_owns_vertical_mixing`).  Moisture tendencies are converted from
   specific contents to ERF's mixing ratios as WRF's MYNN wrapper does; momentum
-  tendencies are averaged from cells to faces.
+  tendencies are averaged from cells to faces.  The cloud number concentrations `nc`, `ni`
+  are mixed by the column solve (`mixscalars`, 1 in ERF), the passive scalars and the
+  aerosol number `nn` by an eddy-diffusion solve with K_h (`mynn_mix_scalar`,
+  `mix_tracers`); precipitating species are not mixed, as in WRF.
 
 ## Options
 
-`erf.mynnedmf.<name>`: `coupling` (`diffusivity` or `tendency`), `thermo` (`erf` or `wrf`); after the WRF namelist
+`erf.mynnedmf.<name>`: `coupling` (`diffusivity` or `tendency`), `thermo` (`erf` or `wrf`), `mix_tracers`; after the WRF namelist
 entries, with WRF's defaults:
 `closure` (2.6), `mixlength` (1), `cloudpdf` (2), `edmf` (1), `edmf_mom` (1),
 `edmf_tke` (0), `mixscalars` (0), `cloudmix` (1), `mixqt` (0), `icloud_bl` (1),
