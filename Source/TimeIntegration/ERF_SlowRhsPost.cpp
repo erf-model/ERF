@@ -210,6 +210,8 @@ void erf_slow_rhs_post (int level, int finest_level,
     if (tc.uses_native_shoc()) {
         AMREX_ALWAYS_ASSERT(native_shoc_lev != nullptr);
         l_apply_surface_layer_fluxes_in_diffusion = false;
+    } else if (tc.pbl_owns_vertical_mixing()) {
+        l_apply_surface_layer_fluxes_in_diffusion = false;
     }
 
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom.InvCellSizeArray();

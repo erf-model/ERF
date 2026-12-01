@@ -136,6 +136,37 @@ ComputeDiffusivityMYNNEDMF (amrex::Real dt,
                             mynnedmf::MYNNEDMFState* mynn_state);
 
 /**
+ * Update the state over dt with MYNN-EDMF's own column solve (erf.mynnedmf.coupling =
+ * tendency): theta, the water species and the TKE in cons, and the face velocities from
+ * the cell-centered momentum tendencies.  Called once per level step, before the dycore.
+ *
+ * @param[in] dt Time step
+ * @param[inout] cons Cell-centered conserved state
+ * @param[inout] xvel, yvel Face velocities
+ * @param[in] zvel Face vertical velocity (reduces the plumes)
+ * @param[in] geom Level geometry
+ * @param[in] SurfLayer Surface layer at zlo, with the fluxes of this step
+ * @param[in] use_moisture Whether water species are carried
+ * @param[in] level Level index
+ * @param[in] z_phys_nd Physical heights of the nodes, or null
+ * @param[in] moisture_indices Indices of the water species in cons
+ * @param[inout] mynn_state Per-level MYNN-EDMF state and options
+ */
+void
+ApplyMYNNEDMFTendencies (amrex::Real dt,
+                         amrex::MultiFab& cons,
+                         amrex::MultiFab& xvel,
+                         amrex::MultiFab& yvel,
+                         const amrex::MultiFab& zvel,
+                         const amrex::Geometry& geom,
+                         SurfaceLayer& SurfLayer,
+                         bool use_moisture,
+                         int level,
+                         const amrex::MultiFab* z_phys_nd,
+                         const MoistureComponentIndices& moisture_indices,
+                         mynnedmf::MYNNEDMFState& mynn_state);
+
+/**
  * Compute eddy diffusivities of momentum (eddy viscosity) and heat using the
  * Medium Range Forecast (MRF) boundary layer scheme based on Hong and Pan (1996).
  * Reference: Hong, S. Y., and H.-L. Pan, 1996: Nonlocal Boundary Layer Vertical

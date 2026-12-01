@@ -52,19 +52,27 @@ Fortran automatic arrays come from a per-column stack of work columns in a scrat
 
 ## Coupling
 
-Stage 1 (current): the scheme diagnoses the vertical eddy diffusivities of momentum,
-heat, moisture and TKE and the master length scale; ERF's own vertical diffusion and TKE
-equation (`ComputeQKESourceTerms`) use them.  WRF's diffusivities live on faces; ERF's are
-cell-centered, so each cell takes the mean of its two faces, which ERF averages back to
-faces.  The mass flux enters only through the plume statistics in `mym_length`.
+`erf.mynnedmf.coupling` chooses how the scheme acts on ERF's state:
 
-Stage 2 (planned): apply the scheme's own implicit column solve (`mynn_tendencies`),
-including the mass-flux transport, as a time-split update, as native SHOC does, with ERF's
-vertical diffusion switched off for the mixed fields.
+- `diffusivity` (default): the scheme diagnoses the vertical eddy diffusivities of
+  momentum, heat, moisture and TKE and the master length scale; ERF's own vertical
+  diffusion and TKE equation (`ComputeQKESourceTerms`) use them.  WRF's diffusivities and
+  length scale live on faces; ERF's are cell-centered, so each cell takes the mean of its
+  two faces, which ERF averages back to faces.  The mass flux enters only through the
+  plume statistics in `mym_length`.
+- `tendency`: once per step, before the dycore (`ERF::Advance`, as for native SHOC), the
+  scheme's own implicit column solve (`mynn_tendencies`, mass-flux transport included)
+  and TKE prediction (`mym_predict`) update theta, the water species, the TKE and the
+  horizontal velocities, as in WRF.  ERF's vertical diffusion, its surface fluxes in the
+  diffusion terms, its vertical implicit solve and its PBL TKE sources are then off
+  (`TurbChoice::pbl_owns_vertical_mixing`).  Moisture tendencies are converted from
+  specific contents to ERF's mixing ratios as WRF's MYNN wrapper does; momentum
+  tendencies are averaged from cells to faces.
 
 ## Options
 
-`erf.mynnedmf.<name>`, after the WRF namelist entries, with WRF's defaults:
+`erf.mynnedmf.<name>`: `coupling` (`diffusivity` or `tendency`); after the WRF namelist
+entries, with WRF's defaults:
 `closure` (2.6), `mixlength` (1), `cloudpdf` (2), `edmf` (1), `edmf_mom` (1),
 `edmf_tke` (0), `mixscalars` (0), `cloudmix` (1), `mixqt` (0), `icloud_bl` (1),
 `scaleaware` (true); plus `max_columns_per_chunk` and `diagnostics` (keep the

@@ -1,9 +1,15 @@
 /**
- * ERF coupling of the native MYNN-EDMF scheme, stage 1: the scheme diagnoses the vertical
- * eddy diffusivities and the master length scale, and ERF mixes with them (vertical
- * diffusion of momentum, theta, moisture and TKE; TKE production and dissipation from
- * ComputeQKESourceTerms).  The mass flux shapes the diffusivities through the plume
- * area and velocity in mym_length but is not yet applied as transport.
+ * ERF coupling of the native MYNN-EDMF scheme (erf.mynnedmf.coupling):
+ *
+ *  - "diffusivity" (stage 1): the scheme diagnoses the vertical eddy diffusivities and the
+ *    master length scale, and ERF mixes with them (vertical diffusion of momentum, theta,
+ *    moisture and TKE; TKE production and dissipation from ComputeQKESourceTerms).  The
+ *    mass flux shapes the diffusivities through the plume statistics in mym_length only.
+ *
+ *  - "tendency" (stage 2): once per step, before the dycore, the scheme's own implicit
+ *    column solve (mynn_tendencies, mass-flux transport included) and TKE prediction
+ *    (mym_predict) update the state, as in WRF; ERF's vertical diffusion, surface fluxes
+ *    and TKE sources are off (TurbChoice::pbl_owns_vertical_mixing).
  *
  * The scheme runs column by column (ERF_MYNNEDMFDriver.H): a box is processed in chunks
  * of at most erf.mynnedmf.max_columns_per_chunk columns, each with scratch FArrayBoxes
@@ -39,36 +45,34 @@ struct ExchComp {
     enum { m = 0, h, q, NumComps };
 };
 
-} // namespace
+// Components of the tendency scratch box
+struct TendComp {
+    enum { du = 0, dv, dth, dqv, dqc, dqi, NumComps };
+};
 
+/**
+ * Run the scheme on every column of cons.  With eddyViscosity the diffusivities and the
+ * length scale are written there; with cons_out (tendency coupling) theta, the water
+ * species and the TKE of cons_out are updated over dt and the momentum tendencies are
+ * returned in du_cc, dv_cc (cell centers).
+ */
 void
-ComputeDiffusivityMYNNEDMF (Real dt,
-                            const MultiFab& xvel,
-                            const MultiFab& yvel,
-                            const MultiFab& cons_in,
-                            MultiFab& eddyViscosity,
-                            const Geometry& geom,
-                            const TurbChoice& /*turbChoice*/,
-                            std::unique_ptr<SurfaceLayer>& SurfLayer,
-                            bool /*use_terrain_fitted_coords*/,
-                            bool use_moisture,
-                            int level,
-                            const BCRec* /*bc_ptr*/,
-                            bool /*vert_only*/,
-                            const std::unique_ptr<MultiFab>& z_phys_nd,
-                            const std::unique_ptr<MultiFab>& /*z_sfc_nd*/,
-                            const std::unique_ptr<MultiFab>& /*z_phys_cc*/,
-                            const MoistureComponentIndices& moisture_indices,
-                            MYNNEDMFState* mynn)
+run_columns (Real dt,
+             const MultiFab& xvel, const MultiFab& yvel, const MultiFab* zvel,
+             const MultiFab& cons_in, MultiFab* eddyViscosity,
+             MultiFab* cons_out, MultiFab* du_cc, MultiFab* dv_cc,
+             const Geometry& geom, SurfaceLayer& SurfLayer,
+             bool use_moisture, int level,
+             const MultiFab* z_phys_nd,
+             const MoistureComponentIndices& moisture_indices,
+             MYNNEDMFState& mynn)
 {
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(mynn != nullptr,
-        "erf.pbl_type = MYNNEDMF needs the per-level MYNN-EDMF state");
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(SurfLayer != nullptr,
-        "erf.pbl_type = MYNNEDMF needs zlo.type = surface_layer");
+    const bool tendencies = (cons_out != nullptr);
+    AMREX_ALWAYS_ASSERT(tendencies ? (du_cc && dv_cc) : (eddyViscosity != nullptr));
 
-    const bool initialize = mynn->ensure_storage(cons_in.boxArray(), cons_in.DistributionMap());
-    const MYNNOptions opt  = mynn->options();
-    const MYNNConstants c  = mynn->constants();
+    const bool initialize = mynn.ensure_storage(cons_in.boxArray(), cons_in.DistributionMap());
+    const MYNNOptions opt  = mynn.options();
+    const MYNNConstants c  = mynn.constants();
 
     const Box& domain = geom.Domain();
     const int klo = domain.smallEnd(2);
@@ -76,35 +80,37 @@ ComputeDiffusivityMYNNEDMF (Real dt,
     const Real dz_uniform = geom.CellSize(2);
     const Real dx_grid = std::sqrt(geom.CellSize(0)*geom.CellSize(1));  // WRF dx
     const bool has_z_nd = (z_phys_nd != nullptr);
+    const bool has_w    = (zvel != nullptr);
 
     // Water species: ERF carries rho*q mixing ratios
     const int iqv = use_moisture ? moisture_indices.qv : MoistureComponentIndices::absent;
     const int iqc = use_moisture ? moisture_indices.qc : MoistureComponentIndices::absent;
     const int iqi = use_moisture ? moisture_indices.qi : MoistureComponentIndices::absent;
+    const bool mix_condensate = opt.cloudmix > 0;
 
     MYNNTendFlags flag;
     flag.qc = (iqc >= 0);
     flag.qi = (iqi >= 0);
 
     // Surface layer: fluxes, the Obukhov length and the reference-height average of theta
-    MultiFab* u_star_mf = SurfLayer->get_u_star(level);
-    MultiFab* t_star_mf = SurfLayer->get_t_star(level);
-    MultiFab* q_star_mf = SurfLayer->get_q_star(level);
-    MultiFab* olen_mf   = SurfLayer->get_olen(level);
-    MultiFab* zref_mf   = SurfLayer->get_zref(level);
-    const MultiFab* z0_mf    = SurfLayer->get_z0(level);
-    const MultiFab* th_mean  = SurfLayer->get_mac_avg(level, 3);
-    iMultiFab* lmask_mf = SurfLayer->get_lmask(level);
-    const similarity_funs sfuns = SurfLayer->similarity_functions();
+    MultiFab* u_star_mf = SurfLayer.get_u_star(level);
+    MultiFab* t_star_mf = SurfLayer.get_t_star(level);
+    MultiFab* q_star_mf = SurfLayer.get_q_star(level);
+    MultiFab* olen_mf   = SurfLayer.get_olen(level);
+    MultiFab* zref_mf   = SurfLayer.get_zref(level);
+    const MultiFab* z0_mf    = SurfLayer.get_z0(level);
+    const MultiFab* th_mean  = SurfLayer.get_mac_avg(level, 3);
+    iMultiFab* lmask_mf = SurfLayer.get_lmask(level);
+    const similarity_funs sfuns = SurfLayer.similarity_functions();
     const bool moist_flux = use_moisture && (q_star_mf != nullptr);
 
-    const int nwork = initialize ? amrex::max(mynn_column_step_k_only_nwork, mynn_column_init_nwork)
-                                 : mynn_column_step_k_only_nwork;
-    const int side  = amrex::max(1, int(std::sqrt(Real(mynn->max_columns_per_chunk()))));
+    const int nstep = tendencies ? mynn_column_step_nwork : mynn_column_step_k_only_nwork;
+    const int nwork = initialize ? amrex::max(nstep, mynn_column_init_nwork) : nstep;
+    const int side  = amrex::max(1, int(std::sqrt(Real(mynn.max_columns_per_chunk()))));
 
-    MultiFab& state_mf  = mynn->state();
-    MultiFab& column_mf = mynn->columns();
-    MultiFab* diag_mf   = mynn->diagnostics();
+    MultiFab& state_mf  = mynn.state();
+    MultiFab& column_mf = mynn.columns();
+    MultiFab* diag_mf   = mynn.diagnostics();
 
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -119,7 +125,11 @@ ComputeDiffusivityMYNNEDMF (Real dt,
         const Array4<Real const> cons = cons_in.const_array(mfi);
         const Array4<Real const> uarr = xvel.const_array(mfi);
         const Array4<Real const> varr = yvel.const_array(mfi);
-        const Array4<Real> K_turb = eddyViscosity.array(mfi);
+        const Array4<Real const> warr = has_w ? zvel->const_array(mfi) : Array4<Real const>{};
+        const Array4<Real> K_turb = eddyViscosity ? eddyViscosity->array(mfi) : Array4<Real>{};
+        const Array4<Real> cons_new = tendencies ? cons_out->array(mfi) : Array4<Real>{};
+        const Array4<Real> du_arr   = tendencies ? du_cc->array(mfi) : Array4<Real>{};
+        const Array4<Real> dv_arr   = tendencies ? dv_cc->array(mfi) : Array4<Real>{};
         const Array4<Real const> z_nd = has_z_nd ? z_phys_nd->const_array(mfi) : Array4<Real const>{};
 
         const Array4<Real const> ustar = u_star_mf->const_array(mfi);
@@ -148,9 +158,11 @@ ComputeDiffusivityMYNNEDMF (Real dt,
 
             FArrayBox in_fab(cbx3, InComp::NumComps, The_Async_Arena());
             FArrayBox ex_fab(cbx3, ExchComp::NumComps, The_Async_Arena());
+            FArrayBox td_fab(cbx3, tendencies ? int(TendComp::NumComps) : 1, The_Async_Arena());
             FArrayBox wk_fab(cbx3, nwork, The_Async_Arena());
             const Array4<Real> in = in_fab.array();
             const Array4<Real> ex = ex_fab.array();
+            const Array4<Real> td = td_fab.array();
             const Array4<Real> wk = wk_fab.array();
 
             // Column inputs in WRF's conventions
@@ -173,18 +185,18 @@ ComputeDiffusivityMYNNEDMF (Real dt,
                 in(i,j,k,InComp::dz)    = dz;
                 in(i,j,k,InComp::u)     = myhalf*(uarr(i,j,k) + uarr(i+1,j,k));
                 in(i,j,k,InComp::v)     = myhalf*(varr(i,j,k) + varr(i,j+1,k));
-                in(i,j,k,InComp::w)     = Real(0);   // resolved w (reduces the plumes) not passed in yet
+                // Resolved w reduces the plumes (DMP_mf); not passed in with diffusivity coupling
+                in(i,j,k,InComp::w)     = has_w ? myhalf*(warr(i,j,k) + warr(i,j,k+1)) : Real(0);
                 in(i,j,k,InComp::th)    = th;
                 in(i,j,k,InComp::tk)    = th*exner;
                 in(i,j,k,InComp::p)     = p;
                 in(i,j,k,InComp::exner) = exner;
                 in(i,j,k,InComp::rho)   = rho;
-                // Specific contents, as WRF's PBL driver passes them: q/(1 + qv)
+                // Specific contents, as WRF's MYNN wrapper passes them: q/(1 + qv)
                 in(i,j,k,InComp::sqv)   = qv/(one + qv);
                 in(i,j,k,InComp::sqc)   = qc/(one + qv);
                 in(i,j,k,InComp::sqi)   = qi/(one + qv);
-                // ERF carries TKE = q^2/2; MYNN's qke is q^2.  A copy: stage 1 leaves the
-                // TKE to ERF's own equation.
+                // ERF carries TKE = q^2/2; MYNN's qke is q^2
                 in(i,j,k,InComp::qke)   = amrex::max(two*cons(i,j,k,RhoKE_comp)/rho, closure::qkemin);
             });
 
@@ -193,6 +205,7 @@ ComputeDiffusivityMYNNEDMF (Real dt,
                 auto icol = [&](int n) { return MYNNCol{&in(i,j,klo,n), in.get_stride<2>()}; };
                 auto scol = [&](int n) { return MYNNCol{&st(i,j,klo,n), st.get_stride<2>()}; };
                 auto ecol = [&](int n) { return MYNNCol{&ex(i,j,klo,n), ex.get_stride<2>()}; };
+                auto tcol = [&](int n) { return MYNNCol{&td(i,j,klo,n), td.get_stride<2>()}; };
 
                 MYNNColumnInput cin;
                 cin.dz = icol(InComp::dz); cin.u = icol(InComp::u); cin.v = icol(InComp::v);
@@ -239,6 +252,11 @@ ComputeDiffusivityMYNNEDMF (Real dt,
 
                 MYNNColumnOutput out;
                 out.exch_m = ecol(ExchComp::m); out.exch_h = ecol(ExchComp::h); out.exch_q = ecol(ExchComp::q);
+                if (tendencies) {
+                    out.du = tcol(TendComp::du); out.dv = tcol(TendComp::dv);
+                    out.dth = tcol(TendComp::dth); out.dqv = tcol(TendComp::dqv);
+                    out.dqc = tcol(TendComp::dqc); out.dqi = tcol(TendComp::dqi);
+                }
                 if (with_diag) {
                     out.edmf_a   = MYNNCol{&dg(i,j,klo,DiagComp::edmf_a),   dg.get_stride<2>()};
                     out.edmf_w   = MYNNCol{&dg(i,j,klo,DiagComp::edmf_w),   dg.get_stride<2>()};
@@ -253,13 +271,13 @@ ComputeDiffusivityMYNNEDMF (Real dt,
 
                 // ERF carries the TKE, so it is not reinitialized (WRF's INITIALIZE_QKE)
                 if (initialize) { mynn_column_init(nz, cin, cst, opt, flag.qi, false, ws, c); }
-                mynn_column_step(nz, dt, cin, cst, out, flag, opt, false, ws, c);
+                mynn_column_step(nz, dt, cin, cst, out, flag, opt, tendencies, ws, c);
 
-                // Diffusivities on cells from WRF's face values (face k is below cell k;
-                // face 0 is the surface, whose flux the surface layer supplies): the mean of
-                // the two faces, or the one interior face at the bottom and top
                 const auto exm = ecol(ExchComp::m), exh = ecol(ExchComp::h), exq = ecol(ExchComp::q);
                 for (int kk = 0; kk < nz; ++kk) {
+                    // Diffusivities on cells from WRF's face values (face k is below cell k;
+                    // face 0 is the surface, whose flux the surface layer supplies): the
+                    // mean of the two faces, or the one interior face at the bottom and top
                     Real km, kh, kq;
                     if (nz == 1) {
                         km = kh = kq = Real(0);
@@ -274,15 +292,39 @@ ComputeDiffusivityMYNNEDMF (Real dt,
                     }
                     const int k = klo + kk;
                     const Real rho = cin.rho(kk);
-                    K_turb(i,j,k,EddyDiff::Mom_v)   = rho*km;
-                    K_turb(i,j,k,EddyDiff::Theta_v) = rho*kh;
-                    K_turb(i,j,k,EddyDiff::Q_v)     = rho*kh;
-                    // WRF diffuses qke with sqfac*dfq (mym_predict)
-                    K_turb(i,j,k,EddyDiff::KE_v)    = rho*closure::sqfac*kq;
-                    K_turb(i,j,k,EddyDiff::Turb_lengthscale) = cst.el(kk);
+                    if (K_turb) {
+                        K_turb(i,j,k,EddyDiff::Mom_v)   = rho*km;
+                        K_turb(i,j,k,EddyDiff::Theta_v) = rho*kh;
+                        K_turb(i,j,k,EddyDiff::Q_v)     = rho*kh;
+                        // WRF diffuses qke with sqfac*dfq (mym_predict)
+                        K_turb(i,j,k,EddyDiff::KE_v)    = rho*closure::sqfac*kq;
+                        // el is on faces (el(0) = 0 at the ground), as WRF pairs it with
+                        // cell values: the mean of the cell's two faces
+                        K_turb(i,j,k,EddyDiff::Turb_lengthscale) =
+                            (kk < nz-1) ? myhalf*(cst.el(kk) + cst.el(kk+1)) : cst.el(kk);
+                    }
                     if (with_diag) {
                         dg(i,j,k,DiagComp::exch_m) = km;
                         dg(i,j,k,DiagComp::exch_h) = kh;
+                    }
+                    if (tendencies) {
+                        // WRF's wrapper: mixing-ratio tendency = specific-content tendency/(1 - sqv)
+                        const Real to_mr = one/(one - cin.sqv(kk));
+                        cons_new(i,j,k,RhoTheta_comp) += rho*dt*out.dth(kk);
+                        if (iqv >= 0) {
+                            cons_new(i,j,k,iqv) = amrex::max(cons_new(i,j,k,iqv) + rho*dt*out.dqv(kk)*to_mr, Real(0));
+                        }
+                        if (mix_condensate && iqc >= 0) {
+                            cons_new(i,j,k,iqc) = amrex::max(cons_new(i,j,k,iqc) + rho*dt*out.dqc(kk)*to_mr, Real(0));
+                        }
+                        if (mix_condensate && iqi >= 0) {
+                            cons_new(i,j,k,iqi) = amrex::max(cons_new(i,j,k,iqi) + rho*dt*out.dqi(kk)*to_mr, Real(0));
+                        }
+                        // The TKE as mym_predict left it (production, dissipation, vertical
+                        // diffusion and, with edmf_tke, mass-flux transport)
+                        cons_new(i,j,k,RhoKE_comp) = rho*myhalf*cst.qke(kk);
+                        du_arr(i,j,k) = out.du(kk);
+                        dv_arr(i,j,k) = out.dv(kk);
                     }
                 }
 
@@ -297,5 +339,130 @@ ComputeDiffusivityMYNNEDMF (Real dt,
         }
     }
 
-    if (initialize) { mynn->set_initialized(); }
+    if (initialize) { mynn.set_initialized(); }
+}
+
+// Neighbor cell of a face, clamped to the domain along a non-periodic direction
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+int face_neighbor (int i, int lo, int hi, bool periodic) noexcept
+{
+    return periodic ? i : amrex::min(amrex::max(i, lo), hi);
+}
+
+} // namespace
+
+void
+ComputeDiffusivityMYNNEDMF (Real dt,
+                            const MultiFab& xvel,
+                            const MultiFab& yvel,
+                            const MultiFab& cons_in,
+                            MultiFab& eddyViscosity,
+                            const Geometry& geom,
+                            const TurbChoice& turbChoice,
+                            std::unique_ptr<SurfaceLayer>& SurfLayer,
+                            bool /*use_terrain_fitted_coords*/,
+                            bool use_moisture,
+                            int level,
+                            const BCRec* /*bc_ptr*/,
+                            bool /*vert_only*/,
+                            const std::unique_ptr<MultiFab>& z_phys_nd,
+                            const std::unique_ptr<MultiFab>& /*z_sfc_nd*/,
+                            const std::unique_ptr<MultiFab>& /*z_phys_cc*/,
+                            const MoistureComponentIndices& moisture_indices,
+                            MYNNEDMFState* mynn)
+{
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(mynn != nullptr,
+        "erf.pbl_type = MYNNEDMF needs the per-level MYNN-EDMF state");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(SurfLayer != nullptr,
+        "erf.pbl_type = MYNNEDMF needs zlo.type = surface_layer");
+
+    if (turbChoice.mynnedmf_tendencies) {
+        // The scheme mixed the column itself this step (ApplyMYNNEDMFTendencies): no
+        // vertical diffusion by ERF; the length scale is kept for output
+        const bool have_state = mynn->state().ok() &&
+                                mynn->state().boxArray() == cons_in.boxArray() &&
+                                mynn->state().DistributionMap() == cons_in.DistributionMap();
+        for (MFIter mfi(eddyViscosity, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            const Box& bx = mfi.tilebox();
+            const Array4<Real> K_turb = eddyViscosity.array(mfi);
+            const Array4<Real const> st = have_state ? mynn->state().const_array(mfi) : Array4<Real const>{};
+            const int khi = cons_in.boxArray().minimalBox().bigEnd(2);
+            ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                K_turb(i,j,k,EddyDiff::Mom_v)   = Real(0);
+                K_turb(i,j,k,EddyDiff::Theta_v) = Real(0);
+                K_turb(i,j,k,EddyDiff::Q_v)     = Real(0);
+                K_turb(i,j,k,EddyDiff::KE_v)    = Real(0);
+                K_turb(i,j,k,EddyDiff::Scalar_v) = Real(0);
+                // el is on faces: the mean of the cell's two faces (see run_columns)
+                K_turb(i,j,k,EddyDiff::Turb_lengthscale) = !st ? Real(0) :
+                    (k < khi) ? myhalf*(st(i,j,k,StateComp::el) + st(i,j,k+1,StateComp::el))
+                              : st(i,j,k,StateComp::el);
+            });
+        }
+        return;
+    }
+
+    run_columns(dt, xvel, yvel, nullptr, cons_in, &eddyViscosity, nullptr, nullptr, nullptr,
+                geom, *SurfLayer, use_moisture, level, z_phys_nd.get(), moisture_indices, *mynn);
+}
+
+void
+ApplyMYNNEDMFTendencies (Real dt,
+                         MultiFab& cons,
+                         MultiFab& xvel,
+                         MultiFab& yvel,
+                         const MultiFab& zvel,
+                         const Geometry& geom,
+                         SurfaceLayer& SurfLayer,
+                         bool use_moisture,
+                         int level,
+                         const MultiFab* z_phys_nd,
+                         const MoistureComponentIndices& moisture_indices,
+                         MYNNEDMFState& mynn)
+{
+    BL_PROFILE("ApplyMYNNEDMFTendencies()");
+
+    // Momentum tendencies at cell centers, with a ghost cell for the averages to faces
+    MultiFab du_cc(cons.boxArray(), cons.DistributionMap(), 1, 1);
+    MultiFab dv_cc(cons.boxArray(), cons.DistributionMap(), 1, 1);
+    du_cc.setVal(0.0);
+    dv_cc.setVal(0.0);
+
+    // The columns read the state before any of it is updated: cons is both input and
+    // output, but each column reads and writes only itself
+    run_columns(dt, xvel, yvel, &zvel, cons, nullptr, &cons, &du_cc, &dv_cc,
+                geom, SurfLayer, use_moisture, level, z_phys_nd, moisture_indices, mynn);
+
+    du_cc.FillBoundary(geom.periodicity());
+    dv_cc.FillBoundary(geom.periodicity());
+
+    const Box& dom = geom.Domain();
+    const int ilo = dom.smallEnd(0), ihi = dom.bigEnd(0);
+    const int jlo = dom.smallEnd(1), jhi = dom.bigEnd(1);
+    const bool xper = geom.isPeriodic(0), yper = geom.isPeriodic(1);
+
+    for (MFIter mfi(cons, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box xbx = mfi.nodaltilebox(0);
+        const Box ybx = mfi.nodaltilebox(1);
+        const Array4<Real const> du = du_cc.const_array(mfi);
+        const Array4<Real const> dv = dv_cc.const_array(mfi);
+        const Array4<Real> u = xvel.array(mfi);
+        const Array4<Real> v = yvel.array(mfi);
+        ParallelFor(xbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            const int il = face_neighbor(i-1, ilo, ihi, xper);
+            const int ir = face_neighbor(i,   ilo, ihi, xper);
+            u(i,j,k) += dt*myhalf*(du(il,j,k) + du(ir,j,k));
+        });
+        ParallelFor(ybx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            const int jb = face_neighbor(j-1, jlo, jhi, yper);
+            const int jt = face_neighbor(j,   jlo, jhi, yper);
+            v(i,j,k) += dt*myhalf*(dv(i,jb,k) + dv(i,jt,k));
+        });
+    }
+    // Faces shared by two boxes get the same value from both
+    xvel.OverrideSync(geom.periodicity());
+    yvel.OverrideSync(geom.periodicity());
 }
