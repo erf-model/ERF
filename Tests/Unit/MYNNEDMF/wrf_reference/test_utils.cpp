@@ -129,12 +129,14 @@ MYNN_TEST(erf_thermo_vs_wrf)
         }
     }
     const similarity_funs sf{};
+    const similarity_funs& sf_j = sf;
     for (int i = 0; i <= 4000; ++i) {
         const double z = -20. + 0.01*i;
         if (std::abs(z) < 1e-9) { continue; }
         const std::string w = "zet=" + std::to_string(z);
-        drift.cmp("phim (ERF vs WRF)", f_phim(z), mynnedmf::phim(z, ce), 1e-30, w);
-        drift.cmp("phih (ERF vs WRF)", f_phih(z), mynnedmf::phih(z, ce), 1e-30, w);
+        // WRF's phim/phih are the Jimenez pair's gradient functions, up to truncated constants
+        drift.cmp("phim (Jimenez vs WRF)", f_phim(z), sf_j.calc_phi_m2(z), 1e-30, w);
+        drift.cmp("phih (Jimenez vs WRF)", f_phih(z), sf_j.calc_phi_h2(z), 1e-30, w);
         // phi = 1 - zeta dpsi/dzeta, with a centered difference of the psi pair
         const double h = 1e-5*std::max(1.0, std::abs(z));
         if (z - h < 0. && z + h > 0.) { continue; }

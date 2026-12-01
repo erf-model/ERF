@@ -72,7 +72,9 @@ run_columns (Real dt,
 
     mynn.ensure_storage(cons_in.boxArray(), cons_in.DistributionMap());
     const MYNNOptions opt  = mynn.options();
-    const MYNNConstants c  = mynn.constants();
+    MYNNConstants c        = mynn.constants();
+    // With ERF's thermodynamics, the surface layer's gradient functions too
+    if (c.thermo == MYNNThermo::ERF) { c.sfuns = SurfLayer.similarity_functions(); }
 
     const Box& domain = geom.Domain();
     const int klo = domain.smallEnd(2);

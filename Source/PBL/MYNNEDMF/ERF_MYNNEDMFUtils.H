@@ -183,21 +183,23 @@ namespace detail {
 }
 
 /**
- * Similarity function for momentum, phi_m(z/L) (bl_mynn_stfunc = 1): WRF's phim, or the
- * companion of ERF's Jimenez psi_m (similarity_funs::calc_phi_m2), the same function
- * without WRF's truncated constants
+ * Similarity function for momentum, phi_m(z/L), for the surface boundary condition of the
+ * TKE: WRF's phim (bl_mynn_stfunc = 1, the gradient function of the Jimenez 2012 pair), or
+ * the one ERF's surface layer uses (c.sfuns.calc_phi_m: Businger-Dyer, or QNSE when
+ * stable), the companion of the psi_m its fluxes came from -- as ERF's TKE source for
+ * MYNN25 does (ComputeQKESourceTerms)
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real phim (Real zet, const MYNNConstants& c) noexcept
 {
-    return (c.thermo == MYNNThermo::WRF) ? detail::wrf_phim(zet) : similarity_funs{}.calc_phi_m2(zet);
+    return (c.thermo == MYNNThermo::WRF) ? detail::wrf_phim(zet) : c.sfuns.calc_phi_m(zet);
 }
 
 /** Similarity function for heat, phi_h(z/L); see phim */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real phih (Real zet, const MYNNConstants& c) noexcept
 {
-    return (c.thermo == MYNNThermo::WRF) ? detail::wrf_phih(zet) : similarity_funs{}.calc_phi_h2(zet);
+    return (c.thermo == MYNNThermo::WRF) ? detail::wrf_phih(zet) : c.sfuns.calc_phi_h(zet);
 }
 
 /**

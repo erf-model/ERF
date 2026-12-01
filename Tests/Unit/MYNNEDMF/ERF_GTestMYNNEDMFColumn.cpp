@@ -246,9 +246,10 @@ TEST(MYNNEDMFColumn, ConvectiveMoistClosure3) { run_fixture("closure3.0_conv-moi
 TEST(MYNNEDMFColumn, ConvectiveMoistScalars)  { run_fixture("all-scalars_conv-moist-32.txt"); }
 TEST(MYNNEDMFColumn, ConvectiveDryMixLength2) { run_fixture("mixlength2_conv-dry-27.txt"); }
 
-// The gradient functions of ERF's Jimenez (2012) pair that MYNN-EDMF uses with
-// erf.mynnedmf.thermo = erf are the companions of the psi pair, phi = 1 - zeta dpsi/dzeta,
-// and stay within 1e-3 of WRF's phim/phih, which truncate some constants
+// The gradient functions of ERF's Jimenez (2012) pair are the companions of the psi pair,
+// phi = 1 - zeta dpsi/dzeta, and stay within 1e-3 of WRF's phim/phih (the same functions,
+// with some constants truncated); with erf.mynnedmf.thermo = erf MYNN-EDMF takes the
+// surface layer's own gradient functions instead
 TEST(MYNNEDMFThermo, JimenezPhiIsCompanionOfPsi)
 {
     const similarity_funs sf{};
@@ -263,8 +264,10 @@ TEST(MYNNEDMFThermo, JimenezPhiIsCompanionOfPsi)
         const Real dph = (sf.calc_psi_h2(z + h) - sf.calc_psi_h2(z - h))/(2*h);
         EXPECT_NEAR(sf.calc_phi_m2(z), one - z*dpm, Real(1.e-6)*std::abs(sf.calc_phi_m2(z))) << "zeta=" << z;
         EXPECT_NEAR(sf.calc_phi_h2(z), one - z*dph, Real(1.e-6)*std::abs(sf.calc_phi_h2(z))) << "zeta=" << z;
-        EXPECT_NEAR(phim(z, ce), phim(z, cw), Real(1.e-3)*std::abs(phim(z, cw))) << "zeta=" << z;
-        EXPECT_NEAR(phih(z, ce), phih(z, cw), Real(1.e-3)*std::abs(phih(z, cw))) << "zeta=" << z;
+        EXPECT_NEAR(sf.calc_phi_m2(z), phim(z, cw), Real(1.e-3)*std::abs(phim(z, cw))) << "zeta=" << z;
+        EXPECT_NEAR(sf.calc_phi_h2(z), phih(z, cw), Real(1.e-3)*std::abs(phih(z, cw))) << "zeta=" << z;
+        EXPECT_EQ(phim(z, ce), ce.sfuns.calc_phi_m(z)) << "zeta=" << z;
+        EXPECT_EQ(phih(z, ce), ce.sfuns.calc_phi_h(z)) << "zeta=" << z;
     }
 }
 

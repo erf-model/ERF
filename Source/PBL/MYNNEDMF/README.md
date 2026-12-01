@@ -72,6 +72,14 @@ Fortran automatic arrays come from a per-column stack of work columns in a scrat
   aerosol number `nn` by an eddy-diffusion solve with K_h (`mynn_mix_scalar`,
   `mix_tracers`); precipitating species are not mixed, as in WRF.
 
+## Radiation
+
+With `icloud_bl > 0` (the default) the subgrid clouds reach the radiation as in WRF's
+radiation driver (`IRadiation::set_subgrid_clouds`, `merge_subgrid_cloud`): RRTMGP takes
+the scheme's cloud fraction where it has one, and both RRTMGP and Simple add the subgrid
+liquid and ice where the grid holds almost none.  Radiation runs before the PBL scheme in a
+step, so it sees the clouds of the previous step (none on the first step).
+
 ## Options
 
 `erf.mynnedmf.<name>`: `coupling` (`diffusivity` or `tendency`), `thermo` (`erf` or `wrf`), `mix_tracers`; after the WRF namelist
@@ -85,12 +93,13 @@ exchange coefficients and plume profiles).
 
 - `erf.mynnedmf.thermo = erf` (default): the saturation vapor pressure comes from ERF's
   correlation (`ERF_SaturationUtils.H`, `SolverChoice::saturation_method`) inside WRF's
-  liquid/ice blend, and phi_m, phi_h from the companions of ERF's Jimenez psi pair
-  (`similarity_funs::calc_phi_m2/h2`, `ERF_MOSTUtils.H`).  They differ from WRF's fits by
-  up to 0.2% (saturation) and 8e-4 (phi).  `thermo = wrf` (the default of `MYNNConstants`,
-  used by the WRF comparisons) keeps WRF's fits.
-- The other physical constants are WRF's (`MYNNConstants`), e.g. von Kármán 0.4; ERF's
-  surface layer uses 0.41.
+  liquid/ice blend; phi_m, phi_h for the surface TKE condition are the surface layer's
+  (`similarity_funs::calc_phi_m/h`), as `ComputeQKESourceTerms` uses; and the von Kármán
+  constant (0.41), r_v, cpv and cliq are ERF's (`MYNNConstants::use_erf_values`).
+  `thermo = wrf` (the default of `MYNNConstants`, used by the WRF comparisons) keeps WRF's
+  fits and constants; WRF's phim/phih are the gradient functions of the Jimenez pair
+  (`similarity_funs::calc_phi_m2/h2`).
+- The latent heats of sublimation and fusion stay WRF's, which ERF does not define.
 - Not ported: top-down cloud mixing (`bl_mynn_topdown`), JPL downdrafts
   (`bl_mynn_edmf_dd`), chemistry mixing (`mynn_mix_chem`) and SPP stochastic
   perturbations; the first three are off by default in WRF.

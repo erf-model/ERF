@@ -397,6 +397,20 @@ void ERF::advance_radiation (int lev,
         //
         // Enter radiation class driver
         double time_for_rad = t_old[lev] + start_time;
+        // Subgrid clouds of MYNN-EDMF, from its last step (WRF icloud_bl: radiation runs
+        //    before the PBL scheme, so on the first step and after a regrid there are none)
+        SubgridClouds sgc;
+        if (mynnedmf_state[lev] && mynnedmf_state[lev]->initialized() &&
+            mynnedmf_state[lev]->options().icloud_bl > 0 &&
+            mynnedmf_state[lev]->state().boxArray() == cons.boxArray() &&
+            mynnedmf_state[lev]->state().DistributionMap() == cons.DistributionMap()) {
+            sgc.mf      = &mynnedmf_state[lev]->state();
+            sgc.cf_comp = mynnedmf::StateComp::cldfra_bl;
+            sgc.qc_comp = mynnedmf::StateComp::qc_bl;
+            sgc.qi_comp = mynnedmf::StateComp::qi_bl;
+        }
+        rad[lev]->set_subgrid_clouds(sgc);
+
         rad[lev]->Run(lev, istep[lev], time_for_rad, dt_advance,
                       cons.boxArray(), geom[lev], &(cons),
                       lmask_lev[lev][0].get(), t_surf,

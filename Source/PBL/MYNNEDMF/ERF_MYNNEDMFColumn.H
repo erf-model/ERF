@@ -28,6 +28,7 @@
 #include <AMReX_BLassert.H>
 
 #include "ERF_SaturationUtils.H"
+#include "ERF_MOSTUtils.H"
 
 #include <cmath>
 #include <limits>
@@ -138,8 +139,8 @@ struct MYNNWorkspaceScope
  * Source of the saturation vapor pressure and of the surface-layer gradient functions:
  * WRF's own fits (module_bl_mynn.F esat_blend/qsat_blend, phim/phih), which reproduce WRF
  * exactly, or ERF's (ERF_SaturationUtils.H with SolverChoice::saturation_method, and the
- * Jimenez pair of ERF_MOSTUtils.H), which keep the scheme consistent with the rest of ERF.
- * They differ by up to ~0.2% in saturation and ~5e-4 in phi.
+ * gradient functions of ERF's surface layer, MYNNConstants::sfuns), which keep the scheme
+ * consistent with the rest of ERF.  The saturation fits differ by up to ~0.2%.
  */
 enum struct MYNNThermo { WRF, ERF };
 
@@ -152,6 +153,7 @@ struct MYNNConstants
 {
     MYNNThermo thermo = MYNNThermo::WRF;
     SatMethod sat_method = SatMethod::Flatau;  // with thermo = ERF
+    similarity_funs sfuns{};                   // with thermo = ERF: the surface layer's
 
     // mym_condensation keeps no subgrid clouds above the tropopause; in a column without
     // one (shallower than 4 km, or without a stable layer) WRF falls back to cutting them
@@ -177,6 +179,19 @@ struct MYNNConstants
     Real tref    = Real(300.0);
     Real tkmin   = Real(253.0);
     Real tice    = Real(240.0);
+
+    /**
+     * ERF's values where ERF_Constants.H has them (von Karman constant, r_v, cpv, cliq;
+     * r_d, cp, cice, grav and xlv agree), so the scheme matches ERF's thermodynamics and
+     * surface layer; xls and xlf stay WRF's, which ERF does not define
+     */
+    void use_erf_values () noexcept
+    {
+        karman = KAPPA;
+        r_v    = R_v;
+        cpv    = Cp_v;
+        cliq   = Cp_l;
+    }
 
     // Derived, as in module_bl_mynn_common
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE Real rcp    () const noexcept { return r_d/cp; }

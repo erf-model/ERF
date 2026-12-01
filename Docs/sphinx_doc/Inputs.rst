@@ -6602,7 +6602,7 @@ diffusivities, since ERF's own vertical ones are then zero.
      - diffusivity, tendency
      - diffusivity
    * - **erf.mynnedmf.thermo**
-     - Saturation vapor pressure and surface-layer gradient functions: ``erf`` (ERF's correlation, ``erf.saturation_method``, and the Jimenez pair of the surface layer, so that the scheme agrees with the microphysics) or ``wrf`` (WRF's own fits, to reproduce WRF). They differ by up to 0.2% in saturation.
+     - Thermodynamics and surface-layer consistency: ``erf`` (ERF's saturation correlation, ``erf.saturation_method``; the gradient functions of ERF's surface layer for the surface TKE condition, as ERF's own TKE source uses; and ERF's von Karman constant, 0.41, and water constants R_v, c_pv, c_liq) or ``wrf`` (WRF's fits and constants, to reproduce WRF). The saturation fits differ by up to 0.2%.
      - erf, wrf
      - erf
    * - **erf.mynnedmf.closure**
@@ -6646,7 +6646,7 @@ diffusivities, since ERF's own vertical ones are then zero.
      - 0, 1, 2
      - 0
    * - **erf.mynnedmf.icloud_bl**
-     - Keep the subgrid clouds between steps (``icloud_bl``)
+     - Keep the subgrid clouds between steps and give them to the radiation (RRTMGP, Simple) as WRF does (``icloud_bl``): the cloud fraction becomes the scheme's where it has one, and the subgrid condensate is added where the grid holds almost none
      - 0, 1
      - 1
    * - **erf.mynnedmf.scaleaware**

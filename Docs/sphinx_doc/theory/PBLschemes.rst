@@ -160,12 +160,14 @@ The scheme couples to ERF in one of two ways, chosen with ``erf.mynnedmf.couplin
    vertical diffusion, its surface fluxes in the diffusion terms and its vertical implicit
    solve are then off, as for native SHOC.
 
-The saturation vapor pressure is ERF's (``erf.saturation_method``), used in WRF's blend
-between liquid and ice, and the surface-layer gradient functions are the companions of the
-Jimenez et al. (2012) pair of ERF's surface layer, which WRF's MYNN also uses; with
-``erf.mynnedmf.thermo = wrf`` both are WRF's own fits instead, which differ by up to 0.2%
-in saturation.  The other physical constants are WRF's (von Karman constant 0.4, for
-instance, where ERF's surface layer uses 0.41).  Not ported: top-down cloud mixing, the JPL downdrafts, the chemistry
+By default (``erf.mynnedmf.thermo = erf``) the scheme follows ERF's thermodynamics and
+surface layer: the saturation vapor pressure is ERF's (``erf.saturation_method``), used in
+WRF's blend between liquid and ice; the surface boundary condition of the TKE takes the
+gradient functions of ERF's surface layer, the companions of the stability functions its
+fluxes come from; and the von Karman constant (0.41) and the water constants are ERF's.
+``erf.mynnedmf.thermo = wrf`` keeps WRF's fits (Flatau polynomials; the gradient functions
+of the Jimenez et al. 2012 pair, now also in ERF_MOSTUtils.H) and constants (von Karman
+0.4).  Not ported: top-down cloud mixing, the JPL downdrafts, the chemistry
 mixing and the stochastic parameter perturbations (the first three are off by default in
 WRF).  See :ref:`inputs-mynnedmf` for the inputs.
 

@@ -52,6 +52,7 @@ public:
                                          "erf.mynnedmf.thermo must be erf or wrf");
         m_const.thermo = (thermo == "wrf") ? MYNNThermo::WRF : MYNNThermo::ERF;
         m_const.sat_method = sat_method;
+        if (m_const.thermo == MYNNThermo::ERF) { m_const.use_erf_values(); }
         // ERF's domains are often shallower than the troposphere (BOMEX: 4 km)
         m_const.wrf_tropopause_fallback = false;
 
