@@ -2220,7 +2220,7 @@ struct SolverChoice {
 
         // A PBL scheme with its own column solve (SHOC, MYNN-EDMF with tendency coupling)
         // owns whatever vertical diffusion the host does not
-        if (use_pbl_column_mixing) {
+        if (uses_shoc_family() || use_pbl_column_mixing) {
             const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion();
             const bool host_owns_momentum = host_owns_vertical_momentum_diffusion();
             if (!host_owns_scalars &&
@@ -3406,8 +3406,8 @@ struct SolverChoice {
      */
     bool host_owns_vertical_momentum_diffusion () const noexcept
     {
-        if (!use_pbl_column_mixing) { return true; }
-        if (!use_native_shoc) { return false; }  // MYNN-EDMF always mixes momentum
+        // MYNN-EDMF's column solve (use_pbl_column_mixing without SHOC) always mixes momentum
+        if (!use_native_shoc) { return !use_pbl_column_mixing; }
         return shoc_disables_momentum_transport(shoc_momentum_transport);
     }
 
@@ -3417,7 +3417,7 @@ struct SolverChoice {
      */
     bool host_owns_vertical_scalar_diffusion () const noexcept
     {
-        if (!use_pbl_column_mixing) { return true;  }
+        if (!use_native_shoc && !use_pbl_column_mixing) { return true; }
         return false;
     }
 
