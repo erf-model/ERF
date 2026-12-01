@@ -1132,6 +1132,10 @@ public:
     // Rebuild base_state[lev] in hydrostatic balance from the coarser level alone
     void rebuild_base_state_from_coarse (int lev);
 
+    // Continue the discrete hydrostatic balance of a refined level's base state into the
+    //   vertical ghost cells of its grids that lie inside the domain
+    void continue_base_state_hse_vertical (int lev, amrex::MultiFab& bs);
+
     // A copy of bs, a base state of level lev, on the boxes of bs's BoxArray grown laterally
     //    by grow, with ng ghost cells, and level lev's heights on the same boxes (z_nd_g nodal,
     //    z_cc_g cell-centered, both with ng ghost cells).  Building a base state there builds

@@ -2957,6 +2957,9 @@ ERF::rebuild_base_state_from_wrfinput (int lev, MultiFab& base_state_mf)
     pi_hse.FillBoundary(geom[lev].periodicity());
     th_hse.FillBoundary(geom[lev].periodicity());
     qv_hse.FillBoundary(geom[lev].periodicity());
+
+    // The vertical ghost cells inside the domain, in balance with the grid next to them
+    continue_base_state_hse_vertical(lev, base_state_mf);
 }
 
 /**

@@ -1895,6 +1895,11 @@ if(NOT WIN32)
 # face over sloping terrain is a perturbation from the base state the ghost cells hold at their
 # own height
 add_test_at_rest_terrain_outflow(AtRestTerrainOutflow "plt00200" 1.0e-8 0.1 "xy")
+# The same atmosphere at rest with a refined level over the hill that stops at mid-height: the base
+# state of the refined level in its ghost cells above its top, which the state there is a
+# perturbation from, must be in discrete hydrostatic balance with the level's top cells.  Without
+# that, max|w| reaches 4e-8 by step 200 (the coordinate surfaces keep the terrain's shape aloft)
+add_test_field_bounds(AtRestTerrain2LevPartialDepth "plt00200" z_velocity -1.0e-10 1.0e-10)
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it
