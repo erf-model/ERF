@@ -59,23 +59,23 @@ Problem::Problem (const Real* problo, const Real* probhi)
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real compute_saturation_pressure (const Real T_b)
+Real compute_saturation_pressure (const Real T_b, const SatMethod sat_method)
 {
-    return erf_esatw(T_b)*Real(100.0);
+    return erf_esatw(T_b, sat_method)*Real(100.0);
 }
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real compute_relative_humidity (bool /*use_empirical*/)
+Real compute_relative_humidity (SatMethod /*sat_method*/)
 {
     return 1.0;
 }
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real vapor_mixing_ratio (const Real p_b, const Real T_b, const Real RH)
+Real vapor_mixing_ratio (const Real p_b, const Real T_b, const Real RH, const SatMethod sat_method)
 {
-    Real p_s = compute_saturation_pressure(T_b);
+    Real p_s = compute_saturation_pressure(T_b, sat_method);
     Real p_v = compute_vapor_pressure(p_s, RH);
     Real q_v = RdoRv*p_v/(p_b - p_v);
     return q_v;

@@ -799,6 +799,7 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
             });
         }
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(xybx_work, [=, zero_d=zero, one_d=one, CONST_GRAV_d=CONST_GRAV] AMREX_GPU_DEVICE(int i, int j, int) noexcept
         {
             const int  ksrf = ksurf_arr(i, j, 0);   // local surface: first fluid cell of the column
@@ -933,7 +934,7 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                                               qv_klo);
                 Real p_klo = getPgivenRTh(cell_data(i, j, ksrf, RhoTheta_comp), qv_klo) * Real(0.01);
                 Real qsat_klo = zero;
-                erf_qsatw(T_klo, p_klo, qsat_klo);
+                erf_qsatw(T_klo, p_klo, qsat_klo, sat_method);
                 Real rh_klo = (qsat_klo > Real(1.0e-10)) ? (qv_klo / qsat_klo) : zero;
                 if (rh_klo > Real(0.95)) {
                     Real rh_scaling = amrex::max(zero_d, (one - rh_klo) / Real(0.05));

@@ -12,6 +12,7 @@
 #include "ERF_Constants.H"
 
 #include "ERF_EOS.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF.H"
 #include "AMReX_buildInfo.H"
 #include "AMReX_FileSystem.H"
@@ -6032,11 +6033,12 @@ void
 ERF::check_for_low_temp (amrex::MultiFab& S)
 {
     // *****************************************************************************
-    // Test for low temp (low is defined as beyond the microphysics range of validity)
+    // Test for low temp (low is defined as colder than any saturation vapor pressure
+    // correlation is fit to; see sat_min_fit_t in Source/Utils/ERF_SaturationUtils.H)
     // *****************************************************************************
     //
-    // This value is defined in erf_dtesati in Source/Utils/ERF_MicrophysicsUtils.H
-    Real t_low = Real(273.16) - Real(85.);
+    Real t_low  = sat_min_fit_t;
+    Real t_warn = sat_warn_t;
     //
     // A device-side Abort() is only an assert, so it does nothing at all in an
     // optimized GPU build.  Record the first failing cell on the device instead, then
@@ -6050,6 +6052,11 @@ ERF::check_for_low_temp (amrex::MultiFab& S)
     // temp, rhotheta, rho, qv
     amrex::Gpu::DeviceVector<Real> d_state(4, 0.);
 
+    // The same for the first cell colder than t_warn: i, j, k, temp
+    amrex::Gpu::DeviceScalar<int>  d_cold(0);
+    amrex::Gpu::DeviceVector<int>  d_cold_info(3, -1);
+    amrex::Gpu::DeviceVector<Real> d_cold_temp(1, 0.);
+
     for (MFIter mfi(S); mfi.isValid(); ++mfi)
     {
         Box bx = mfi.tilebox();
@@ -6058,6 +6065,10 @@ ERF::check_for_low_temp (amrex::MultiFab& S)
         int*  found = d_found.dataPtr();
         int*  info  = d_info.dataPtr();
         Real* state = d_state.dataPtr();
+
+        int*  cold      = d_cold.dataPtr();
+        int*  cold_info = d_cold_info.dataPtr();
+        Real* cold_temp = d_cold_temp.dataPtr();
 
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
@@ -6085,6 +6096,14 @@ ERF::check_for_low_temp (amrex::MultiFab& S)
                     state[2] = rho;
                     state[3] = qv;
                 }
+            } else if (temp < t_warn && *cold == 0) {
+                if (amrex::Gpu::Atomic::CAS(cold,0,1) == 0)
+                {
+                    cold_info[0] = i;
+                    cold_info[1] = j;
+                    cold_info[2] = k;
+                    cold_temp[0] = temp;
+                }
             }
         });
     }
@@ -6105,6 +6124,24 @@ ERF::check_for_low_temp (amrex::MultiFab& S)
                   << h_state[2] << " " << h_state[3] << "\n";
 
         amrex::Abort("Temperature too low or not finite in check_for_low_temp");
+    }
+
+    // The abort above is set by the saturation fits, not by what is physically
+    // sensible, so warn (once per rank, to keep the output readable) when a run
+    // gets cold enough that it may be going unstable.
+    static bool warned_cold = false;
+    if (!warned_cold && d_cold.dataValue())
+    {
+        amrex::Vector<int>  h_cold_info(3);
+        amrex::Vector<Real> h_cold_temp(1);
+        amrex::Gpu::copy(amrex::Gpu::deviceToHost, d_cold_info.begin(), d_cold_info.end(), h_cold_info.begin());
+        amrex::Gpu::copy(amrex::Gpu::deviceToHost, d_cold_temp.begin(), d_cold_temp.end(), h_cold_temp.begin());
+
+        amrex::AllPrint() << "WARNING: temperature " << h_cold_temp[0] << " K is below " << t_warn
+                          << " K in cell " << h_cold_info[0] << " " << h_cold_info[1] << " " << h_cold_info[2]
+                          << "; the run aborts below " << t_low << " K."
+                          << " This warning is not repeated." << std::endl;
+        warned_cold = true;
     }
 }
 

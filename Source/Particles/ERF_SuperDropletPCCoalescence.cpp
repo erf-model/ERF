@@ -1,6 +1,7 @@
 #include "ERF_Constants.H"
 #include "ERF_MicrophysicsConstants.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
+#include "ERF_DataStruct.H"
 #include "ERF_SuperDropletPC.H"
 #include "ERF_SuperDropletPCCoalescence.H"
 #include "ERF_SuperDropletPCMassChange.H"
@@ -264,7 +265,8 @@ static void rime_update_attribs (const int a_i, /*!< index of particle */
                                  const int a_n_sp, /*!< number of species */
                                  const SDSpeciesMassArr& a_sp_m, /*!< species masses*/
                                  const int a_n_ae, /*!< number of aerosols */
-                                 const SDAerosolMassArr& a_ae_m /*!< aerosol masses*/)
+                                 const SDAerosolMassArr& a_ae_m, /*!< aerosol masses*/
+                                 const SatMethod a_sat_method /*!< saturation correlation */)
 {
     AMREX_ALWAYS_ASSERT(a_gamma[a_i] == a_gamma[a_j]);
     AMREX_ALWAYS_ASSERT(a_rmndr[a_i] >= ParticleReal(0.0));
@@ -346,7 +348,7 @@ static void rime_update_attribs (const int a_i, /*!< index of particle */
                                                           a_vterm[id_water], a_vterm[id_ice],
                                                           a_rho_water,
                                                           a_D, a_dmdt,
-                                                          a_T, a_rhom, a_P, a_qv );
+                                                          a_T, a_rhom, a_P, a_qv, a_sat_method );
         auto V_new = ParticleReal(four_thirds_pi) * ( gamma_ice * a_a[id_ice]*a_a[id_ice]*a_c[id_ice]
                                     + gamma_water * a_radius[id_water]*a_radius[id_water]*a_radius[id_water]
                                                   * (a_rho_water/rho_rime) );
@@ -945,6 +947,7 @@ void SuperDropletPC::Coalescence ( int   a_lev,
                                  static_cast<ParticleReal>(mat_prop_core.m_Rv),
                                  static_cast<ParticleReal>(mat_prop_core.m_density) };
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor( np, [=] AMREX_GPU_DEVICE (int i)
         {
             const auto j = partner_idx_ptr[i];
@@ -1041,7 +1044,8 @@ void SuperDropletPC::Coalescence ( int   a_lev,
                                      num_sp,
                                      ptrs.sp_mass_ptrs,
                                      num_ae,
-                                     ptrs.ae_mass_ptrs );
+                                     ptrs.ae_mass_ptrs,
+                                     sat_method );
             }
 
         } );

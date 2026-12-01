@@ -2929,6 +2929,7 @@ SurfaceLayer::fill_qsurf_with_qsat (const int& lev,
         const bool z_face = (dir == 2);
         const bool low_face = m_face.isLow();
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (fail->skip_qsat) { return; }
@@ -2963,7 +2964,7 @@ SurfaceLayer::fill_qsurf_with_qsat (const int& lev,
                 Real t_absolute = t_surface;
                 if (erf_surface_temperature::theta_to_temperature(
                         t_surface, pressure.pressure, rdOcp, t_absolute)) {
-                    erf_qsatw(t_absolute, pressure.pressure * Real(0.01), q_surf_arr(i,j,k));
+                    erf_qsatw(t_absolute, pressure.pressure * Real(0.01), q_surf_arr(i,j,k), sat_method);
                 } else {
                     erf_surface_temperature::record_conversion_failure(fail, authoritative, erf_surface_temperature::ConversionError::bad_theta_to_temperature,
                         i, j, k, rho, rho_theta, rho_qv, t_surface,
@@ -3506,6 +3507,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         const auto ustar_arr = u_star[lev]->const_array(mfi);
         const auto olen_arr = olen[lev]->const_array(mfi);
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             const int li = amrex::min(amrex::max(i, i_lo), i_hi);
@@ -3544,7 +3546,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                 return;
             }
             Real q_sat = Real(0.0);
-            erf_qsatw(t_skin, pressure.pressure * Real(0.01), q_sat);
+            erf_qsatw(t_skin, pressure.pressure * Real(0.01), q_sat, sat_method);
 
             Real q_surf_value = Real(0.0);
             if (use_resistances) {

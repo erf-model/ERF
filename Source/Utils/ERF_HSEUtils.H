@@ -3,7 +3,7 @@
 
 #include <AMReX_Math.H>
 
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_Constants.H"
 #include "ERF_EOS.H"
 
@@ -444,20 +444,20 @@ namespace HSEutils
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real compute_saturation_pressure (const Real T_b, const bool use_empirical)
+Real compute_saturation_pressure (const Real T_b, const SatMethod sat_method)
 {
-    Real p_s = erf_esatw(T_b,use_empirical);
+    Real p_s = erf_esatw(T_b,sat_method);
     return p_s * Real(100.0);
 }
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real compute_relative_humidity (const Real p_b, const Real T_b, const bool use_empirical,
+Real compute_relative_humidity (const Real p_b, const Real T_b, const SatMethod sat_method,
                                 const int which_zone, const Real scaled_height)
 {
     if (which_zone > 0) {
         if (which_zone == 1) { // z <= height
-            Real p_s = compute_saturation_pressure(T_b, use_empirical);
+            Real p_s = compute_saturation_pressure(T_b, sat_method);
             Real q_s = RdoRv*p_s/(p_b - p_s);
             return Real(0.014)/q_s;
         } else if (which_zone == 2) { // z > height and z <= z_tr; scaled_height = z/z_tr
@@ -472,10 +472,10 @@ Real compute_relative_humidity (const Real p_b, const Real T_b, const bool use_e
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real vapor_mixing_ratio (const Real p_b, const Real T_b, const Real RH, const bool use_empirical,
+Real vapor_mixing_ratio (const Real p_b, const Real T_b, const Real RH, const SatMethod sat_method,
                          int which_zone)
 {
-    Real p_s = compute_saturation_pressure(T_b,use_empirical);
+    Real p_s = compute_saturation_pressure(T_b,sat_method);
     Real p_v = compute_vapor_pressure(p_s, RH);
     Real q_v = RdoRv*p_v/(p_b - p_v);
 
@@ -489,12 +489,12 @@ Real vapor_mixing_ratio (const Real p_b, const Real T_b, const Real RH, const bo
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
 Real compute_F_for_temp_in_zone (const Real T_b, const Real p_b, const Real q_t, const Real eq_pot_temp,
-                                 const bool use_empirical, const int which_zone, const Real scaled_height)
+                                 const SatMethod sat_method, const int which_zone, const Real scaled_height)
 {
     Real fac = Cp_d + Cp_l*q_t;
-    Real RH  = compute_relative_humidity(p_b, T_b, use_empirical, which_zone, scaled_height);
-    Real q_v = vapor_mixing_ratio(p_b, T_b, RH, use_empirical, which_zone);
-    Real p_s = compute_saturation_pressure(T_b, use_empirical);
+    Real RH  = compute_relative_humidity(p_b, T_b, sat_method, which_zone, scaled_height);
+    Real q_v = vapor_mixing_ratio(p_b, T_b, RH, sat_method, which_zone);
+    Real p_s = compute_saturation_pressure(T_b, sat_method);
     Real p_v = compute_vapor_pressure(p_s, RH);
     // Relative-humidity factor H^(-r_v R_v / fac) of Emanuel (1994, eq. 4.5.11);
     // exactly 1 in saturated zones (RH = 1)
@@ -506,7 +506,7 @@ Real compute_F_for_temp_in_zone (const Real T_b, const Real p_b, const Real q_t,
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real compute_temperature (const Real p_b, const Real q_t, const Real eq_pot_temp, const bool use_empirical,
+Real compute_temperature (const Real p_b, const Real q_t, const Real eq_pot_temp, const SatMethod sat_method,
                           const int which_zone, const Real scaled_height)
 {
     Real T_b = Real(200.0), delta_T; // Initial guess
@@ -518,8 +518,8 @@ Real compute_temperature (const Real p_b, const Real q_t, const Real eq_pot_temp
 #endif
     for (int iter=0; iter<20; iter++)
     {
-        Real F         = compute_F_for_temp_in_zone(T_b    , p_b, q_t, eq_pot_temp, use_empirical, which_zone, scaled_height);
-        Real F_plus_dF = compute_F_for_temp_in_zone(T_b+eps, p_b, q_t, eq_pot_temp, use_empirical, which_zone, scaled_height);
+        Real F         = compute_F_for_temp_in_zone(T_b    , p_b, q_t, eq_pot_temp, sat_method, which_zone, scaled_height);
+        Real F_plus_dF = compute_F_for_temp_in_zone(T_b+eps, p_b, q_t, eq_pot_temp, sat_method, which_zone, scaled_height);
         Real F_prime   = (F_plus_dF - F)/eps;
         delta_T = -F/F_prime;
         T_b = T_b + delta_T;
@@ -562,7 +562,7 @@ Real compute_theta (const Real scaled_height, const Real theta_0,
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
 void compute_rho (const Real& pressure, Real& theta, Real& rho, Real& q_v, Real& T_dp, Real& T_b,
-                  const Real q_t, const Real eq_pot_temp, const bool use_empirical, const int which_zone,
+                  const Real q_t, const Real eq_pot_temp, const SatMethod sat_method, const int which_zone,
                   const Real scaled_height, const bool T_from_theta,
                   const Real theta_0, const Real theta_tr, const Real z_tr, const Real T_tr)
 {
@@ -571,13 +571,13 @@ void compute_rho (const Real& pressure, Real& theta, Real& rho, Real& q_v, Real&
         theta   = compute_theta(scaled_height, theta_0, theta_tr, z_tr, T_tr);
         T_b     = getTgivenPandTh(pressure, theta, RdoCp);
     } else {
-        T_b     = compute_temperature(pressure, q_t, eq_pot_temp, use_empirical, which_zone, scaled_height);
+        T_b     = compute_temperature(pressure, q_t, eq_pot_temp, sat_method, which_zone, scaled_height);
         theta   = getThgivenTandP(T_b, pressure, RdoCp);
     }
 
-    Real RH = compute_relative_humidity(pressure, T_b, use_empirical, which_zone, scaled_height);
+    Real RH = compute_relative_humidity(pressure, T_b, sat_method, which_zone, scaled_height);
 
-    q_v     = vapor_mixing_ratio(pressure, T_b, RH, use_empirical, which_zone);
+    q_v     = vapor_mixing_ratio(pressure, T_b, RH, sat_method, which_zone);
 
     rho     = getRhogivenTandPress(T_b, pressure, q_v);
 
@@ -594,13 +594,13 @@ AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
 Real compute_F (const Real& p_k, const Real& p_k_minus_1, Real &theta_k, Real& rho_k, Real& q_v_k,
                 Real& T_dp, Real& T_b, const Real& dz, const Real& rho_k_minus_1, const Real q_t,
-                const Real eq_pot_temp, const bool use_empirical,
+                const Real eq_pot_temp, const SatMethod sat_method,
                 const int which_zone, const Real scaled_height, const bool T_from_theta,
                 const Real theta_0, const Real theta_tr, const Real z_tr, const Real T_tr)
 {
     Real F;
 
-    compute_rho(p_k, theta_k, rho_k, q_v_k, T_dp, T_b, q_t, eq_pot_temp, use_empirical, which_zone, scaled_height,
+    compute_rho(p_k, theta_k, rho_k, q_v_k, T_dp, T_b, q_t, eq_pot_temp, sat_method, which_zone, scaled_height,
                 T_from_theta, theta_0, theta_tr, z_tr, T_tr);
 
     if(rho_k_minus_1 == amrex::Real(0)) // This loop is for the first point above the ground
@@ -619,7 +619,7 @@ AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
 Real compute_p_k_in_zone (Real &p_k, const Real p_k_minus_1, Real &theta_k, Real& rho_k, Real& q_v_k,
                           Real& T_dp, Real& T_b, const Real dz, const Real rho_k_minus_1, const Real q_t,
-                          const Real eq_pot_temp, const bool use_empirical,
+                          const Real eq_pot_temp, const SatMethod sat_method,
                           const int which_zone, const Real scaled_height, const bool T_from_theta,
                           const Real theta_0, const Real theta_tr, const Real z_tr, const Real T_tr)
 {
@@ -641,10 +641,10 @@ Real compute_p_k_in_zone (Real &p_k, const Real p_k_minus_1, Real &theta_k, Real
     for(int iter=0; iter<20; iter++)
     {
         Real F         = compute_F(p_k      , p_k_minus_1, theta_k, rho_k, q_v_k, T_dp, T_b, dz, rho_k_minus_1,
-                                   q_t, eq_pot_temp, use_empirical, which_zone, scaled_height, T_from_theta,
+                                   q_t, eq_pot_temp, sat_method, which_zone, scaled_height, T_from_theta,
                                    theta_0, theta_tr, z_tr, T_tr);
         Real F_plus_dF = compute_F(p_k+eps, p_k_minus_1, theta_k, rho_k, q_v_k, T_dp, T_b, dz, rho_k_minus_1,
-                                   q_t, eq_pot_temp, use_empirical, which_zone, scaled_height, T_from_theta,
+                                   q_t, eq_pot_temp, sat_method, which_zone, scaled_height, T_from_theta,
                                    theta_0, theta_tr, z_tr, T_tr);
         Real F_prime   = (F_plus_dF - F)/eps;
         delta_p_k = -F/F_prime;
@@ -687,7 +687,7 @@ void
 init_isentropic_hse_no_terrain_column (Real *theta, Real* r, Real* p, Real *q_v,
                                        ZccFunc const& z_cc, DzFunc const& dz_cc,
                                        const int& khi, const Real q_t,
-                                       const Real eq_pot_temp, const bool use_empirical,
+                                       const Real eq_pot_temp, const SatMethod sat_method,
                                        const bool T_from_theta,
                                        const Real z_tr_1, const Real z_tr_2,
                                        const Real theta_0, const Real theta_tr, const Real T_tr)
@@ -716,7 +716,7 @@ init_isentropic_hse_no_terrain_column (Real *theta, Real* r, Real* p, Real *q_v,
     }
 
     compute_p_k_in_zone(p[0], p_0, theta[0], r[0], q_v[0], T_dp, T_b, dz_cc(0), amrex::Real(0), q_t, eq_pot_temp,
-                        use_empirical, which_zone, scaled_height, T_from_theta,
+                        sat_method, which_zone, scaled_height, T_from_theta,
                         theta_0, theta_tr, z_tr_2, T_tr);
 
     for (int k=1; k<=khi; k++)
@@ -736,7 +736,7 @@ init_isentropic_hse_no_terrain_column (Real *theta, Real* r, Real* p, Real *q_v,
         }
 
         compute_p_k_in_zone(p[k], p[k-1], theta[k], r[k], q_v[k], T_dp, T_b, dz_cc(k), r[k-1], q_t, eq_pot_temp,
-                            use_empirical, which_zone, scaled_height, T_from_theta,
+                            sat_method, which_zone, scaled_height, T_from_theta,
                             theta_0, theta_tr, z_tr_2, T_tr);
     }
 
@@ -755,7 +755,7 @@ init_isentropic_hse_no_terrain_column (Real *theta, Real* r, Real* p, Real *q_v,
  * @param[in] khi Top index of the domain.
  * @param[in] q_t Total water mixing ratio.
  * @param[in] eq_pot_temp Equilibrium potential temperature.
- * @param[in] use_empirical Use empirical saturation formulas.
+ * @param[in] sat_method Saturation vapor pressure correlation.
  * @param[in] T_from_theta Whether temperature is derived from potential temperature.
  * @param[in] z_tr_1 First transition height.
  * @param[in] z_tr_2 Second transition height.
@@ -768,7 +768,7 @@ AMREX_GPU_HOST_DEVICE
 void
 init_isentropic_hse_no_terrain (Real *theta, Real* r, Real* p, Real *q_v,
                                 const Real& dz, const Real& z_bot, const int& khi, const Real q_t,
-                                const Real eq_pot_temp, const bool use_empirical,
+                                const Real eq_pot_temp, const SatMethod sat_method,
                                 const bool T_from_theta = false,
                                 const Real z_tr_1 = -one, const Real z_tr_2 = -one,
                                 const Real theta_0 = amrex::Real(300), const Real theta_tr = amrex::Real(300), const Real T_tr = amrex::Real(300))
@@ -776,7 +776,7 @@ init_isentropic_hse_no_terrain (Real *theta, Real* r, Real* p, Real *q_v,
     init_isentropic_hse_no_terrain_column(theta, r, p, q_v,
         [=] (int k) { return (k == 0) ? myhalf * dz : (k+myhalf) * dz; },
         [=] (int k) { return (k == 0) ? two * (z_bot + myhalf * dz) : dz; },
-        khi, q_t, eq_pot_temp, use_empirical, T_from_theta,
+        khi, q_t, eq_pot_temp, sat_method, T_from_theta,
         z_tr_1, z_tr_2, theta_0, theta_tr, T_tr);
 }
 
@@ -793,7 +793,7 @@ AMREX_GPU_HOST_DEVICE
 void
 init_isentropic_hse_no_terrain (Real *theta, Real* r, Real* p, Real *q_v,
                                 const Real* zlevels, const int& khi, const Real q_t,
-                                const Real eq_pot_temp, const bool use_empirical,
+                                const Real eq_pot_temp, const SatMethod sat_method,
                                 const bool T_from_theta = false,
                                 const Real z_tr_1 = -one, const Real z_tr_2 = -one,
                                 const Real theta_0 = amrex::Real(300), const Real theta_tr = amrex::Real(300), const Real T_tr = amrex::Real(300))
@@ -802,7 +802,7 @@ init_isentropic_hse_no_terrain (Real *theta, Real* r, Real* p, Real *q_v,
     init_isentropic_hse_no_terrain_column(theta, r, p, q_v,
         z_cc,
         [=] (int k) { return (k == 0) ? zlevels[0] + zlevels[1] : z_cc(k) - z_cc(k-1); },
-        khi, q_t, eq_pot_temp, use_empirical, T_from_theta,
+        khi, q_t, eq_pot_temp, sat_method, T_from_theta,
         z_tr_1, z_tr_2, theta_0, theta_tr, T_tr);
 }
 

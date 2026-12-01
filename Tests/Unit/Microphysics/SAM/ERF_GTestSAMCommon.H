@@ -16,6 +16,7 @@
 #include <ERF_EOS.H>
 #include <ERF_IndexDefines.H>
 #include <ERF_MicrophysicsUtils.H>
+#include <ERF_SaturationUtils.H>
 #include <ERF_SAM.H>
 #include <ERF_SAMUtils.H>
 

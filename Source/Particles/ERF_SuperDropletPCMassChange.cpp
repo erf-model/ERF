@@ -1,4 +1,5 @@
 #include "ERF_SuperDropletPC.H"
+#include "ERF_DataStruct.H"
 #include <AMReX_GpuAtomic.H>
 #include <AMReX_GpuBuffer.H>
 #include <AMReX_TracerParticle_mod_K.H>
@@ -6,7 +7,7 @@
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_SuperDropletPCMassChange.H"
 #include "ERF_InterpolationUtils.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 
 #ifdef ERF_USE_PARTICLES
 
@@ -276,7 +277,7 @@ void SuperDropletPC::MassChange_SL (  int                                       
     const MaterialPropertiesCore& water_core = water_mat;
     const ParticleReal melt_L_f = static_cast<ParticleReal>(water_core.m_lat_fus);
     const ParticleReal melt_D   = static_cast<ParticleReal>(diffelq); // vapor diffusivity (water)
-    const ParticleReal e_sat_w_T0 = static_cast<ParticleReal>(erf_esatw(static_cast<Real>(tmelt))*Real(100));
+    const ParticleReal e_sat_w_T0 = static_cast<ParticleReal>(erf_esatw(static_cast<Real>(tmelt), SolverChoice::saturation_method)*Real(100));
     SDMassChangeUtils_SV::dMdt<ParticleReal> dmelt{ static_cast<ParticleReal>(water_core.m_lat_vap),
                                                     static_cast<ParticleReal>(therco),
                                                     static_cast<ParticleReal>(water_core.m_Rv),
@@ -294,6 +295,7 @@ void SuperDropletPC::MassChange_SL (  int                                       
         const auto& temperature_arr = a_temperature[grid].array();
         const auto& moist_density_arr = a_moist_density[grid].array();
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(ptrs.num_particles, [=] AMREX_GPU_DEVICE (int i)
         {
             ParticleType& p = p_pbox[i];
@@ -346,7 +348,7 @@ void SuperDropletPC::MassChange_SL (  int                                       
 
                     // Gradual melting (Seifert-Beheng 2006): meltwater accumulates on the
                     // particle, which becomes a mixed ice-water (wet) super-droplet.
-                    auto e_sat_w_T = static_cast<ParticleReal>(erf_esatw(static_cast<Real>(temperature))*Real(100));
+                    auto e_sat_w_T = static_cast<ParticleReal>(erf_esatw(static_cast<Real>(temperature), sat_method)*Real(100));
                     auto e_inf = sat_ratio * e_sat_w_T;
                     auto mdot = dmelt.meltRate( ptrs.a_ptr[i], ptrs.c_ptr[i], ptrs.vterm_ptr[i],
                                                 temperature, e_inf, e_sat_w_T0,
