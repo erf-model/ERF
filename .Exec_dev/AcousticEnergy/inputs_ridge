@@ -1,7 +1,7 @@
 # ------------------  INPUTS TO MAIN PROGRAM  -------------------
 erf.prob_name = "Acoustic Energy"
 
-stop_time = 400. # 10 * L / 335
+stop_time = 200. # 5 * L / 335
 
 amrex.fpe_trap_invalid = 0
 
@@ -22,15 +22,15 @@ zhi.type = "SlipWall"
 
 
 # TIME STEP CONTROL
-#erf.beta_s              = 0.01
-erf.beta_d              = 0.0
-#erf.use_variable_beta_s = true
-#erf.fixed_mri_dt_ratio  = 4
+erf.fixed_dt_cfl_limit  = false # force retainment of fixed dt
+erf.use_variable_beta_s = false # force not to use variable beta
+erf.beta_d              = 0.0   # no divergence damping to match theory
+
+erf.fixed_mri_dt_ratio  = 4
 #erf.fixed_dt            = 0.63 # CFL = 0.7 based upon \Delta \tau
 
 erf.timestepping_type = RK3_NoSubstepping
 erf.fixed_dt = 0.01
-erf.fixed_dt_cfl_limit = false # keep erf.fixed_dt even above the CFL limit; the sweeps rely on it
 
 
 # DIAGNOSTICS & VERBOSITY
