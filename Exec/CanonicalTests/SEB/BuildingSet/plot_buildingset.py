@@ -5,10 +5,10 @@
 
   tskin_buildings.png   mean skin temperature of each building against solar time
   shadow_buildings.png  shadow fraction of each building (mutual shading)
-  faces_map.png         the faces at the last dump coloured by skin temperature,
+  faces_map.png         the faces at the last dump colored by skin temperature,
                         seen from above (walls drawn at their positions)
   tskin_slice.png       yt slice of ibseb_tskin at 25 m from the plotfile (needs yt)
-  shading_maps.png      every face coloured by the incident direct beam at three solar
+  shading_maps.png      every face colored by the incident direct beam at three solar
                         times, seen from the south-east, with the sun position in the
                         titles (zero = cast shadow or facing away from the sun)
   shading_top.png       the same from above: roofs as squares, wall columns as the

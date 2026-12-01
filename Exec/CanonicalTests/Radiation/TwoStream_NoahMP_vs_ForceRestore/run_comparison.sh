@@ -37,7 +37,7 @@ esac
 here=$(cd "$(dirname "$0")" && pwd)
 erf_home=$(cd "$here/../../../.." && pwd)
 table="$erf_home/Submodules/Noah-MP/parameters/NoahmpTable.TBL"
-[ -f "$table" ] || { echo "Noah-MP's parameter table is missing: $table (initialise Submodules/Noah-MP)"; exit 1; }
+[ -f "$table" ] || { echo "Noah-MP's parameter table is missing: $table (initialize Submodules/Noah-MP)"; exit 1; }
 
 land_option=""
 force_restore_deck=inputs_force_restore

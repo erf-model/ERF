@@ -1186,7 +1186,7 @@ void run_terrain_counterexample ()
 }
 
 // Static affine terrain z = height zeta + slope_x xi + slope_y eta on the unit
-// computational cube: analytic nodal heights, with the cell-centre heights,
+// computational cube: analytic nodal heights, with the cell-center heights,
 // Jacobian and side areas ERF derives from them. Every face then has
 // h_xi = slope_x, h_eta = slope_y and J = height.
 struct TerrainOptions

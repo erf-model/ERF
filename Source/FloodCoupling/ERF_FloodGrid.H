@@ -72,7 +72,7 @@ inline bool flood_pairs_with_atm (const amrex::MultiFab& flood_mf, const amrex::
     return surface_pairs_with_atm(flood_mf, atm_mf, fg);
 }
 
-/// surface_fill_boundary: exchange the ghost cells of a cell-centred
+/// surface_fill_boundary: exchange the ghost cells of a cell-centered
 /// flood-grid MultiFab and fill the ones outside a non-periodic face.
 inline void flood_fill_boundary (amrex::MultiFab& mf, const amrex::Geometry& geom)
 {

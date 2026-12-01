@@ -13,7 +13,7 @@ per-level lists that may be a single value) and classifies the run:
 * ``substepping``         -- "Implicit" when level 0 is RK3_ImplicitSubstep, else "None"
 * ``init_mode``           -- "real" for WRFInput / Metgrid / NCFile / HindCast,
                              "ideal" otherwise
-* ``terrain``             -- the ``erf.terrain_type`` value, normalised
+* ``terrain``             -- the ``erf.terrain_type`` value, normalized
 """
 
 import math

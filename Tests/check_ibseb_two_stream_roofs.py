@@ -6,7 +6,7 @@ With the input, a column under a building is the column of the layers above the 
 a surface with the roof face's albedo, emissivity and skin temperature; without it the
 column passes through the building's cells down to the held ground under it. The expected
 values come from the column solvers of check_ibseb_two_stream_provider.py (the adding
-method and the grey longwave written again in Python) run on the shorter column, and from
+method and the gray longwave written again in Python) run on the shorter column, and from
 the face dumps.
 
  1. the legs ran with the same faces, and the cube has roofs;
@@ -18,7 +18,7 @@ the face dumps.
  3. longwave under a sky that neither absorbs nor emits: the outgoing longwave over every
     building column is emissivity sigma T_roof^4 of its own roof face with the input (the
     skin temperature the faces held before the sweep), and the held ground's without it;
-    under an absorbing sky, that of the grey column of the layers above the roof over the
+    under an absorbing sky, that of the gray column of the layers above the roof over the
     roof's temperature and emissivity (the air's temperatures from the wall faces), and,
     as that sky hides the surface from the top, the longwave the walls above a lower roof
     take from the roof's column at their own height;
@@ -169,7 +169,7 @@ def main():
           # (the two runs must stand apart by several times the bound the walls are held to,
           # in either precision)
           not bad_lw and over and not bad_wall and max(apart) > 4 * lw_tol * sample,
-          f"{len(bcols) - len(bad_lw)} of {len(bcols)} building columns send out the longwave of the grey column of the layers "
+          f"{len(bcols) - len(bad_lw)} of {len(bcols)} building columns send out the longwave of the gray column of the layers "
           f"above their roof ({sample:.3f} W/m2 on the last); {len(over) - len(bad_wall)} of the {len(over)} walls above a lower "
           f"roof take that column's longwave at their height, up to {max(apart):.2f} W/m2 from the run without the input")
 

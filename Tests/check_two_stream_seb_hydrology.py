@@ -76,9 +76,9 @@ def cell_values(fextract, plotfile, variable, out_path):
 
 
 def on_cells(points, xs):
-    """The value of POINTS at each x of XS: the cell centre nearest x. Where a plotfile is
-    coarser than XS this is the coarse cell that contains x (centres of a coarser grid are at
-    least half a coarse cell from a fine centre in a neighbouring coarse cell)."""
+    """The value of POINTS at each x of XS: the cell center nearest x. Where a plotfile is
+    coarser than XS this is the coarse cell that contains x (centers of a coarser grid are at
+    least half a coarse cell from a fine center in a neighboring coarse cell)."""
     return [min(points, key=lambda p: abs(p[0] - x))[1] for x in xs]
 
 

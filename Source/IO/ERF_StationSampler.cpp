@@ -335,8 +335,8 @@ StationSampler::StationSampler (const std::string& pp_prefix)
         }
         if (pps.contains("height")) {
             Abort("Station '" + name + "': erf." + name + ".height is not a key; say "
-                  "erf." + name + ".height_agl for metres above the local terrain, or erf." +
-                  name + ".height_abs for metres in the model's z coordinate");
+                  "erf." + name + ".height_agl for meters above the local terrain, or erf." +
+                  name + ".height_abs for meters in the model's z coordinate");
         }
 
         station.heights_are_agl = (n_abs == 0);
@@ -473,7 +473,7 @@ StationSampler::writeHeader (const Station& station, std::ostream& os) const
             os << ", height=" << height
                << (station_heights_are_agl ? " m above local terrain" : " m (absolute, model z)");
             if (height < loc.first_cc_height) {
-                os << " -- below the first cell centre, so sampled there, at height="
+                os << " -- below the first cell center, so sampled there, at height="
                    << loc.first_cc_height << " m when this file was started";
             }
         }
@@ -504,8 +504,8 @@ StationSampler::writeHeader (const Station& station, std::ostream& os) const
     os << "# Values are bilinearly interpolated in the horizontal and linearly\n";
     os << "# interpolated in the vertical, from the finest level that covers the\n";
     os << "# interpolation stencil.\n";
-    os << "# A requested height below the first cell centre of that level is\n";
-    os << "# reported as the value at the first cell centre; the columns where that\n";
+    os << "# A requested height below the first cell center of that level is\n";
+    os << "# reported as the value at the first cell center; the columns where that\n";
     os << "# happens say so above.  Their sampled height is the one when this file\n";
     os << "# was started, and can change if regridding changes the level sampled from.\n";
 }
@@ -1276,8 +1276,8 @@ ERF::resolve_station_stencils ()
                     if (below_first_cell && !station_sampler->lowHeightWarned()) {
                         station_sampler->setLowHeightWarned();
                         Warning("Station '" + station.name + "': a requested height is below the "
-                                "first cell centre of the level it is sampled from, so it is "
-                                "reported as the value at that cell centre -- there is no "
+                                "first cell center of the level it is sampled from, so it is "
+                                "reported as the value at that cell center -- there is no "
                                 "similarity extrapolation to the requested height.  For 2 m or "
                                 "10 m quantities, request the 2D diagnostics (temperature_2m, "
                                 "water_vapor_mixing_ratio_2m, u_10m, v_10m, u_east_10m, "

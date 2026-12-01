@@ -11,7 +11,7 @@ ERF writes the volume integral of the linear acoustic energy density
 
 with p' = p - p_0 from the base state and u' = u (erf.acoustic_energy_ref_vel = 0).
 For each plotfile:row pair this script computes Ea_pot and Ea_kin from the plotfile's
-pressure, pres_hse, dens_hse, cell-centred velocities and detJ on a single-level mesh
+pressure, pres_hse, dens_hse, cell-centered velocities and detJ on a single-level mesh
 with unit map factors, and compares them with data row <row> of the log (1 = the first;
 -1 = the last), which carries 6 significant digits. It then requires that Ea_tot never
 exceeds (1 + G) Ea_tot(0), and, with --expect-pot0, that Ea_pot(0) is within the

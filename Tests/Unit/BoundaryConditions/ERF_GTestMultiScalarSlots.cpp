@@ -59,7 +59,7 @@ TEST(MultiScalarSlots, ThePlaneReaderTakesEachVariableFromTheSlotItWasStoredIn)
     EXPECT_EQ(ReadBndryPlanes::plane_slot("pressure"), -1);
 }
 
-TEST(MultiScalarSlots, TheWrfBoundaryMapsReadNoScalarAndPutTheVapourInQ1)
+TEST(MultiScalarSlots, TheWrfBoundaryMapsReadNoScalarAndPutTheVaporInQ1)
 {
     for (bool read_density : {false, true}) {
         const RealBdyConsMaps m = real_bdy_cons_maps(read_density);

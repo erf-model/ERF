@@ -1895,6 +1895,11 @@ if(NOT WIN32)
 # face over sloping terrain is a perturbation from the base state the ghost cells hold at their
 # own height
 add_test_at_rest_terrain_outflow(AtRestTerrainOutflow "plt00200" 1.0e-8 0.1 "xy")
+# The same atmosphere at rest with a refined level over the hill that stops at mid-height: the base
+# state of the refined level in its ghost cells above its top, which the state there is a
+# perturbation from, must be in discrete hydrostatic balance with the level's top cells.  Without
+# that, max|w| reaches 4e-8 by step 200 (the coordinate surfaces keep the terrain's shape aloft)
+add_test_field_bounds(AtRestTerrain2LevPartialDepth "plt00200" z_velocity -1.0e-10 1.0e-10)
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it
@@ -6083,7 +6088,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_RangeRaised "--land 0 0.5" "" runs
         "@PY@ file plt2d00000 --land 0 0.5 --log @LOG@ --count 78")
     # The top layer holds less than 0.09375 in 18 land columns (i + 2 j < 8); the lowest mean
-    # of the top metre is 0.10546875
+    # of the top meter is 0.10546875
     add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_BelowRange "" "erf.radiation.seb_prognostic_q_min=0.09375" stops
         "${_soil_named} && @PY@ log @LOG@ '[0.093750, 1.000000] m3/m3 on 18 land column(s) over the top 0.100000 m and on 0 over the top 1.000000 m' && @PY@ log @LOG@ 'the largest such mean' --absent")
     add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_NoSMOIS "--omit SMOIS" "" stops
@@ -6278,7 +6283,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     # The soil and land-use categories per column from the wrfinput file, with
     # erf.radiation.seb_soil_type_from_file and erf.radiation.seb_vegetation_type_from_file.
     # Tests/test_files/WRFInput_SEBTypeMaps/make_wrfinput.py writes a different ISLTYP and
-    # IVGTYP in neighbouring land columns, every STAS category but water (14) and every
+    # IVGTYP in neighboring land columns, every STAS category but water (14) and every
     # MODIS category, with a block of water columns in both boxes; the deck's categories
     # are 6 and 10. check_types.py recomputes the six moisture fields of every column from
     # Noah-MP's tables at the column's own water content, skin and shortwave, and checks
@@ -7339,7 +7344,7 @@ endif()
 # The flood coupling (erf.flood.*, Source/FloodCoupling) with the example flood engine
 # directory (Tests/FloodEngineExample) compiled in: Kessler rain for 60 s (120 steps of
 # 0.5 s) in a laterally periodic layer, made to vary about threefold over the columns by
-# a cool bubble off the centre, on 2 ranks with erf.flood.grid_ratio = 2. The example
+# a cool bubble off the center, on 2 ranks with erf.flood.grid_ratio = 2. The example
 # engine keeps all the water that falls, so on every flood cell its depth times 1000 kg/m3
 # must equal the surface rain accumulated in the column above it (check_depth.py, 1e-9
 # relative); a flood cell that read another column would fail. The ERF plotfile carries

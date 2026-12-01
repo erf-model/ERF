@@ -116,7 +116,7 @@ table AMReX prints at exit with ``amr.v = 1``, which lists every key nothing rea
 Choosing a domain for a case driven by HRRR
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``Exec/Tools/erfdomainadvisor.py`` suggests a domain for a run initialised from HRRR
+``Exec/Tools/erfdomainadvisor.py`` suggests a domain for a run initialized from HRRR
 through WPS ``metgrid`` (``erf.init_type = Metgrid``). It takes a point of interest and a
 phenomenon, and returns the outer domain size, the base cell size, the number of refined
 levels and the box of each level. Every value is a best guess from common

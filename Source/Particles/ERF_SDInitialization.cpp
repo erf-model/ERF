@@ -294,7 +294,7 @@ void SDInitProperties::printParameters ( const MatVec& a_species_mat,
     Print() << "    Multiplicity type: " << amrex::getEnumNameString(m_mult_type) << "\n";
     Print() << "    Particles per cell: " << m_ppc << "\n";
 
-    Print() << "    Vapour/Condensate Species material:\n";
+    Print() << "    Vapor/Condensate Species material:\n";
     for (unsigned long i=0; i < a_species_mat.size(); i++) {
         Print() << "        "
                 << getEnumNameString(a_species_mat[i]->m_name)
