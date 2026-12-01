@@ -476,6 +476,62 @@ ERF::rad_level_needs_interpolation (int lev) const
     return !rad_boxes_span_column(grids[lev], geom[lev].Domain());
 }
 
+// The two-stream ground balance runs on every level that sweeps, and on a level above 0 that
+// takes its radiation from its parent when all of its boxes start on the ground
+// (TwoStreamRadiation::balance_on_nest() has the conditions). There it forms its net
+// radiation from the parent's downwelling (fill_seb_nest_forcing()), so it evolves a skin of
+// its own, the surface layer couples to it, and the state averages down as on any level that
+// sweeps. A nest aloft, or one with buildings or a land-surface model, keeps none: those
+// places test this rather than rad_level_needs_interpolation().
+//
+// The buildings are asked through the input (erf.ibseb.two_stream_buildings), which puts a
+// building cover on every level, and not through TwoStreamRadiation::has_building_cover():
+// the cover is set in init_ibseb (InitData_post), after the file reads of the level
+// (init_seb_skin_from_file and the others) have already asked this.
+bool
+ERF::seb_balance_runs (int lev) const
+{
+    if (!rad_level_needs_interpolation(lev)) { return true; }
+    // The parent supplies the downwelling the nest's balance takes, so the parent's balance
+    // must run too. With the conditions above it always does (a nest on the ground cannot
+    // sit inside a nest aloft, and the buildings and the land model apply to every level);
+    // the test keeps the rule explicit.
+    return solverChoice.rad_type == RadiationType::TwoStream &&
+           !ibseb_two_stream_buildings() &&
+           two_stream_rad.balance_on_nest(lev, grids[lev], geom[lev].Domain()) &&
+           seb_balance_runs(lev-1);
+}
+
+// The downwelling radiation at the ground of the parent (beam, diffuse shortwave, longwave;
+// TwoStreamRadiation::surface_downwelling()) interpolated onto a nest on the ground, before
+// its balance step. The parent advanced first in this step, so it is the parent's radiation
+// of this step, or, under subcycling, of the parent step that contains it -- the step whose
+// heating rates interp_rad_from_coarse gives the nest. Conservative interpolation in x and y
+// with limited slopes, so it makes no new extremes and no negative flux. Returns false when
+// the parent has no field yet (the first step of a parent built from coarse), and the nest
+// then takes no balance step; true also when the nest's balance takes no radiation
+// (erf.radiation.seb_use_radiation_fluxes = false), with nothing to fill.
+bool
+ERF::fill_seb_nest_forcing (int lev)
+{
+    AMREX_ALWAYS_ASSERT(lev > 0);
+    MultiFab* fine = two_stream_rad.nest_downwelling(lev);
+    if (!fine) { return true; }
+    if (!two_stream_rad.surface_downwelling(lev-1)) { return false; }
+    MultiFab* crse = two_stream_rad.nest_downwelling(lev-1);
+    // The coarse halo feeds the stencil, as in fill_seb_from_coarse.
+    seb_extend_halo(*crse, geom[lev-1]);
+    const IntVect rr2d(refRatio(lev-1)[0], refRatio(lev-1)[1], 1);
+    const Vector<BCRec> bcs(fine->nComp(), domain_bcs_type[BCVars::cons_bc]);
+    InterpFromCoarseLevel(*fine, fine->nGrowVect(),
+                          IntVect(0,0,0),          // no ghosts outside the domain
+                          *crse, 0, 0, fine->nComp(),
+                          geom[lev-1], geom[lev],
+                          rr2d, &cell_cons_interp,
+                          bcs, 0);
+    return true;
+}
+
 // Called from init_stuff, so on every level build (from scratch, from coarse, and regrid) and
 // before any radiation model sees the grids, which makes it the one place every model rejects
 // a level 0 split in z.
@@ -533,10 +589,11 @@ ERF::check_rad_level_grids (int lev, const BoxArray& ba)
 // balance removes -- responds to the skin. Called before every update_fluxes on the zlo
 // face, and it sets the pointer every time, since RemakeLevel reallocates the skin field.
 //
-// A level that takes its radiation from its parent never evolves a skin of its own (see
-// rad_level_needs_interpolation), so its surface layer keeps its own temperature there.
-// That is warned once per level each time a level stops coupling, so a regrid that turns
-// another level into a nested patch is reported too.
+// A level whose balance does not run (a nest aloft, or one with buildings or a land-surface
+// model; see seb_balance_runs) evolves no skin of its own, so its surface layer keeps its own
+// temperature there. A nest on the ground runs its balance and couples like any other level.
+// The uncoupled case is warned once per level each time a level stops coupling, so a regrid
+// that turns another level into such a nest is reported too.
 void
 ERF::set_surface_layer_skin (int lev)
 {
@@ -553,11 +610,13 @@ ERF::set_surface_layer_skin (int lev)
     if (lev >= static_cast<int>(m_skin_uncoupled_warned.size())) {
         m_skin_uncoupled_warned.resize(lev + 1, 0);
     }
-    if (rad_level_needs_interpolation(lev)) {
+    if (!seb_balance_runs(lev)) {
         if (!m_skin_uncoupled_warned[lev]) {
             Print() << "WARNING: erf.radiation.seb_surface_layer_uses_skin: level " << lev
-                    << " takes its radiation from its parent and evolves no skin temperature, "
-                       "so its surface layer keeps its own surface temperature.\n";
+                    << " takes its radiation from its parent and runs no ground balance (a "
+                       "box that does not start on the ground, or "
+                       "erf.ibseb.two_stream_buildings), so it evolves no skin temperature "
+                       "and its surface layer keeps its own surface temperature.\n";
             m_skin_uncoupled_warned[lev] = 1;
         }
         surface_layer->set_skin_temperature(lev, nullptr);
@@ -851,8 +910,8 @@ ERF::init_seb_skin_from_file (int lev)
     // The combinations the input cannot be used in are refused in check_seb_surface_layer.
     if (lev > 0) {
         if (!has_own_init_file(lev)) { return; }
-        // A level that takes its radiation from its parent does not advance a skin.
-        if (rad_level_needs_interpolation(lev)) { return; }
+        // A level whose balance does not run does not advance a skin.
+        if (!seb_balance_runs(lev)) { return; }
         // With erf.nc_low_file and no erf.nc_low_file_<lev>, init_fine_low_slices replaced the
         // skin temperature the level read from its file by the parent's, interpolated, which
         // holds the sea surface temperature in the parent's water columns. That is not the
@@ -986,8 +1045,9 @@ ERF::seb_surface_maps (int lev) const
 // domain value. That is at the start, before the first sweep (the output of step 0), and
 // after a regrid made or moved the level (MakeNewLevelFromCoarse, RemakeLevel), before the
 // surface layer and the output read the fields and before the next sweep. A level that
-// takes its radiation from its parent (rad_level_needs_interpolation) never sweeps, and
-// this is then the only place its two output fields are set.
+// takes its radiation from its parent (rad_level_needs_interpolation) never sweeps; on one
+// whose balance does not run either (seb_balance_runs) this is then the only place its two
+// output fields are set.
 //
 // Nothing runs without the inputs. A level without the field stops the run here.
 void
@@ -1065,9 +1125,11 @@ ERF::init_seb_surface_maps (int lev)
         report(*maps.emissivity, "erf.radiation.seb_emissivity_from_file", "EMISS",
                "erf.radiation.surface_emissivity_lw", rc.surface_emissivity_lw);
     }
-    if (rad_level_needs_interpolation(lev)) {
+    if (!seb_balance_runs(lev)) {
         Print() << "NOTE: level " << lev << " takes its radiation from level " << lev-1
-                << " (its boxes do not span the column): the two fields are held for the "
+                << " and runs no ground balance (a box that does not start on the ground, "
+                << "erf.ibseb.two_stream_buildings, or a land-surface model): the two fields "
+                << "are held for the "
                 << "output of the level, and its sweep and balance are those of level "
                 << lev-1 << ".\n";
     }
@@ -1233,9 +1295,11 @@ ERF::init_seb_type_maps (int lev)
                 << "roughness keeps seb_vegetation_type unless erf.most.roughness_type_land = "
                 << "vegetation_table.\n";
     }
-    if (rad_level_needs_interpolation(lev)) {
+    if (!seb_balance_runs(lev)) {
         Print() << "NOTE: level " << lev << " takes its radiation from level " << lev-1
-                << " (its boxes do not span the column): its surface layer keeps its own "
+                << " and runs no ground balance (a box that does not start on the ground, "
+                << "erf.ibseb.two_stream_buildings, or a land-surface model): its surface "
+                << "layer keeps its own "
                 << "surface moisture, and the categories act on level " << lev-1 << " only.\n";
     }
 }
@@ -1331,7 +1395,7 @@ ERF::init_seb_roughness_map (int lev)
 // finer level. The balance does not run on water, so that value is not used there.
 //
 // A finer level takes TMN only when it read an initial file of its own. One that did not,
-// or that takes its radiation from its parent, keeps what fill_seb_from_coarse gave it:
+// or whose balance does not run (seb_balance_runs), keeps what fill_seb_from_coarse gave it:
 // the parent's deep temperature, which is the parent's TMN on land. The erf.nc_low_file
 // case of init_seb_skin_from_file does not apply: the level's TMN is its own file's.
 //
@@ -1348,7 +1412,7 @@ ERF::init_seb_t_deep_from_file (int lev)
     // The combinations the input cannot be used in are refused in check_seb_surface_layer.
     if (lev > 0) {
         if (!has_own_init_file(lev)) { return; }
-        if (rad_level_needs_interpolation(lev)) { return; }
+        if (!seb_balance_runs(lev)) { return; }
     }
 
     // With a land-surface or urban model the reader hands the file's soil fields to that
@@ -1424,7 +1488,7 @@ ERF::init_seb_t_deep_from_file (int lev)
 // balance does not run on water.
 //
 // A finer level takes the file's values only when it read an initial file of its own and
-// runs its own radiation, as in init_seb_t_deep_from_file. Otherwise it keeps what
+// runs its own balance, as in init_seb_t_deep_from_file. Otherwise it keeps what
 // fill_seb_from_coarse gave it: the parent's values.
 //
 // With the input q_deep is carried state of the balance
@@ -1441,7 +1505,7 @@ ERF::init_seb_soil_moisture_from_file (int lev)
     // The combinations the input cannot be used in are refused in check_seb_surface_layer.
     if (lev > 0) {
         if (!has_own_init_file(lev)) { return; }
-        if (rad_level_needs_interpolation(lev)) { return; }
+        if (!seb_balance_runs(lev)) { return; }
     }
 
     // check_seb_surface_layer also refuses a land-surface or urban model, but InitData calls
@@ -1724,17 +1788,20 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
             // z index. Note the force-restore ODE is nonlinear in T_s, so the mean of
             // the fine temperatures is not the temperature the coarse column would have
             // reached on its own; defining the coarse value as that mean is the ordinary
-            // AMR compromise.
-            // ... but only off a level that actually advanced it. A level no box of which
-            // spans the domain in z never sweeps: TwoStreamRadiation::advance returns at
-            // its top and advance_radiation interpolates that level's fields from its
-            // parent instead. Its t_sfc and q_sfc therefore sit frozen at whatever
-            // fill_seb_from_coarse wrote when the level was built, and averaging that down
-            // would overwrite the coarse level's own evolving surface underneath the nest
-            // -- pinning the longwave boundary condition there at its level-creation value.
+            // AMR compromise. The coarse column's next longwave emission then uses
+            // sigma*mean(T)^4 where mean(sigma*T^4) would be exact: about 0.03, 0.2 and
+            // 0.75 W/m^2 low for fine skins spread by +-1, +-2.5 and +-5 K.
+            // ... but only off a level that actually advanced it (seb_balance_runs): every
+            // level that sweeps, and a nest on the ground, whose balance runs on its
+            // parent's downwelling radiation. A nest aloft, or one under
+            // erf.ibseb.two_stream_buildings, never advances it: TwoStreamRadiation::advance returns at its top. Its t_sfc and
+            // q_sfc therefore sit frozen at whatever fill_seb_from_coarse wrote when the
+            // level was built, and averaging that down would overwrite the coarse level's
+            // own evolving surface underneath the nest -- pinning the longwave boundary
+            // condition there at its level-creation value.
             if (solverChoice.rad_type == RadiationType::TwoStream &&
                 two_stream_rad.seb_prognostic_active() &&
-                !rad_level_needs_interpolation(lev+1))
+                seb_balance_runs(lev+1))
             {
                 // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and
                 // running totals (seb_prognostic_fields).
