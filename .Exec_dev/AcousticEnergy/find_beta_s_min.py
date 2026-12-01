@@ -133,7 +133,7 @@ def parse_args():
                         help="largest fitted growth rate [1/s] still counted as stable")
     parser.add_argument("--fit-frac", type=float, default=0.5,
                         help="fit sigma over this trailing fraction of the run")
-    parser.add_argument("--kill-factor", type=float, default=10.0,
+    parser.add_argument("--kill-factor", type=float, default=2.0,
                         help="kill a run once E exceeds this multiple of E(t=0)")
     parser.add_argument("--csv", default=None, help="default: beta_s_min_<regime>.csv")
     parser.add_argument("--plot", default=None, help="default: beta_s_min_<regime>.png")
