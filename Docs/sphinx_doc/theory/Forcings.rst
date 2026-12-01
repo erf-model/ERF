@@ -393,9 +393,7 @@ variable-coefficient equation follows the mesh
 The choice follows the build and the mesh, not ``erf.use_fft``. Refined regions that meet
 across a periodic boundary are solved as one region with multigrid on the level's periodic
 geometry: with the second solver on a constant :math:`\Delta z`, and with the multigrid for
-regions that are not rectangles otherwise (:ref:`subsec:LinearSolvers`). The third solver
-multiplies the largest real number by 1.5 while it sets up its coarse levels, so a run with
-``amrex.fpe_trap_overflow = 1`` stops there; run it with that trap off.
+regions that are not rectangles otherwise (:ref:`subsec:LinearSolvers`).
 
 Thin immersed bodies (``erf.zero_xflux_faces``, ``erf.zero_yflux_faces``, ``erf.zero_zflux_faces``)
 have their own projection, which does not take :math:`\sigma`. The option is refused with them
