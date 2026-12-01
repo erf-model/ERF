@@ -40,7 +40,8 @@ has the harness that made them.
 | `ERF_MYNNEDMFPredict.H` | `mym_predict` |
 | `ERF_MYNNEDMFCondensation.H` | `mym_condensation` |
 | `ERF_MYNNEDMFMassFlux.H` | `DMP_mf` |
-| `ERF_MYNNEDMFTendencies.H` | `mynn_tendencies`, `moisture_check` |
+| `ERF_MYNNEDMFTendencies.H` | `mynn_tendencies`, `moisture_check`, `mynn_mix_scalar` (tracers) |
+| `ERF_MYNNEDMFTopdown.H` | `topdown_cloudrad` |
 | `ERF_MYNNEDMFDriver.H` | one column of `mynn_bl_driver` (`mynn_column_init`, `mynn_column_step`) |
 | `ERF_MYNNEDMFState.H` | per-level state, diagnostics and `erf.mynnedmf.*` options |
 | `ERF_MYNNEDMFCoupling.cpp` | `ComputeDiffusivityMYNNEDMF`: ERF fields to columns and back |
@@ -82,7 +83,7 @@ step, so it sees the clouds of the previous step (none on the first step).
 
 ## Options
 
-`erf.mynnedmf.<name>`: `coupling` (`diffusivity` or `tendency`), `thermo` (`erf` or `wrf`), `mix_tracers`; after the WRF namelist
+`erf.mynnedmf.<name>`: `coupling` (`diffusivity` or `tendency`), `thermo` (`erf` or `wrf`), `mix_tracers`, `topdown`; after the WRF namelist
 entries, with WRF's defaults:
 `closure` (2.6), `mixlength` (1), `cloudpdf` (2), `edmf` (1), `edmf_mom` (1),
 `edmf_tke` (0), `mixscalars` (0), `cloudmix` (1), `mixqt` (0), `icloud_bl` (1),
@@ -100,9 +101,11 @@ exchange coefficients and plume profiles).
   fits and constants; WRF's phim/phih are the gradient functions of the Jimenez pair
   (`similarity_funs::calc_phi_m2/h2`).
 - The latent heats of sublimation and fusion stay WRF's, which ERF does not define.
-- Not ported: top-down cloud mixing (`bl_mynn_topdown`), JPL downdrafts
-  (`bl_mynn_edmf_dd`), chemistry mixing (`mynn_mix_chem`) and SPP stochastic
-  perturbations; the first three are off by default in WRF.
+- Top-down mixing (`topdown_cloudrad`, `ERF_MYNNEDMFTopdown.H`) is a run-time option,
+  `erf.mynnedmf.topdown` (a compile-time 0 in WRF), driven by ERF's radiative heating rates.
+- Not ported: JPL downdrafts (`bl_mynn_edmf_dd`), chemistry mixing with emission and
+  deposition (`mynn_mix_chem`; tracers are eddy-diffused, see Coupling) and SPP stochastic
+  perturbations; the first two are off by default in WRF.
 - Where WRF reads past a column (`mym_length` integrations above the top, `GET_PBLH` in a
   column under 200 m deep, the environmental-subsidence surface term of `DMP_mf`), the
   port stops at the column top.

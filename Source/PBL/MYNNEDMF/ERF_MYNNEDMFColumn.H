@@ -221,6 +221,7 @@ struct MYNNOptions
     int mixqt         = 0;          // bl_mynn_mixqt
     int tke_budget    = 0;          // tke_budget
     int icloud_bl     = 1;          // icloud_bl: keep the subgrid clouds between steps
+    int topdown       = 0;          // bl_mynn_topdown: cloud-top radiatively driven mixing
     int spp_pbl       = 0;          // stochastic parameter perturbations (not ported)
     bool scaleaware   = true;       // scaleaware > 0 in WRF
 };

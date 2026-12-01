@@ -37,7 +37,7 @@ namespace {
 
 // Components of the column-input scratch box
 struct InComp {
-    enum { dz = 0, u, v, w, th, tk, p, exner, rho, sqv, sqc, sqi, qke, qnc, qni, NumComps };
+    enum { dz = 0, u, v, w, th, tk, p, exner, rho, sqv, sqc, sqi, qke, qnc, qni, rthraten, NumComps };
 };
 
 // Components of the exchange-coefficient scratch box
@@ -65,6 +65,7 @@ run_columns (Real dt,
              bool use_moisture, int level,
              const MultiFab* z_phys_nd,
              const MoistureComponentIndices& moisture_indices,
+             const MultiFab* qheating_rates,
              MYNNEDMFState& mynn)
 {
     const bool tendencies = (cons_out != nullptr);
@@ -83,6 +84,9 @@ run_columns (Real dt,
     const Real dx_grid = std::sqrt(geom.CellSize(0)*geom.CellSize(1));  // WRF dx
     const bool has_z_nd = (z_phys_nd != nullptr);
     const bool has_w    = (zvel != nullptr);
+    // Radiative tendency of theta for top-down mixing: the shortwave and longwave heating
+    // rates (theta tendencies, K/s) radiation left in qheating_rates
+    const bool has_rad  = (opt.topdown > 0) && (qheating_rates != nullptr);
 
     // Water species: ERF carries rho*q mixing ratios
     const int iqv = use_moisture ? moisture_indices.qv : MoistureComponentIndices::absent;
@@ -163,6 +167,7 @@ run_columns (Real dt,
         const Array4<Real> du_arr     = tendencies ? du_cc->array(mfi) : Array4<Real>{};
         const Array4<Real> dv_arr     = tendencies ? dv_cc->array(mfi) : Array4<Real>{};
         const Array4<Real const> z_nd = has_z_nd ? z_phys_nd->const_array(mfi) : Array4<Real const>{};
+        const Array4<Real const> qrad = has_rad ? qheating_rates->const_array(mfi) : Array4<Real const>{};
 
         const Array4<Real const> ustar = u_star_mf->const_array(mfi);
         const Array4<Real const> tstar = t_star_mf->const_array(mfi);
@@ -234,6 +239,7 @@ run_columns (Real dt,
                 // Number concentrations per kg, as WRF passes qnc and qni
                 in(i,j,k,InComp::qnc)   = (inc >= 0) ? amrex::max(cons(i,j,k,inc)/rho, Real(0)) : Real(0);
                 in(i,j,k,InComp::qni)   = (ini >= 0) ? amrex::max(cons(i,j,k,ini)/rho, Real(0)) : Real(0);
+                in(i,j,k,InComp::rthraten) = has_rad ? qrad(i,j,k,0) + qrad(i,j,k,1) : Real(0);
             });
 
             ParallelFor(cbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
@@ -250,6 +256,7 @@ run_columns (Real dt,
                 cin.p   = icol(InComp::p);   cin.exner = icol(InComp::exner); cin.rho = icol(InComp::rho);
                 cin.sqv = icol(InComp::sqv); cin.sqc   = icol(InComp::sqc);   cin.sqi = icol(InComp::sqi);
                 cin.qnc = icol(InComp::qnc); cin.qni   = icol(InComp::qni);
+                if (has_rad) { cin.rthraten = icol(InComp::rthraten); }
 
                 // Surface forcing from the surface layer's fluxes: hfx and qfx are formed so
                 // that the scheme's kinematic fluxes are -u* theta* and -u* q* exactly.
@@ -438,6 +445,7 @@ ComputeDiffusivityMYNNEDMF (Real dt,
                             const std::unique_ptr<MultiFab>& /*z_sfc_nd*/,
                             const std::unique_ptr<MultiFab>& /*z_phys_cc*/,
                             const MoistureComponentIndices& moisture_indices,
+                            const MultiFab* qheating_rates,
                             MYNNEDMFState* mynn)
 {
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(mynn != nullptr,
@@ -473,7 +481,8 @@ ComputeDiffusivityMYNNEDMF (Real dt,
     }
 
     run_columns(dt, xvel, yvel, nullptr, cons_in, &eddyViscosity, nullptr, nullptr, nullptr,
-                geom, *SurfLayer, use_moisture, level, z_phys_nd.get(), moisture_indices, *mynn);
+                geom, *SurfLayer, use_moisture, level, z_phys_nd.get(), moisture_indices,
+                qheating_rates, *mynn);
 }
 
 void
@@ -488,6 +497,7 @@ ApplyMYNNEDMFTendencies (Real dt,
                          int level,
                          const MultiFab* z_phys_nd,
                          const MoistureComponentIndices& moisture_indices,
+                         const MultiFab* qheating_rates,
                          MYNNEDMFState& mynn)
 {
     BL_PROFILE("ApplyMYNNEDMFTendencies()");
@@ -501,7 +511,8 @@ ApplyMYNNEDMFTendencies (Real dt,
     // The columns read the state before any of it is updated: cons is both input and
     // output, but each column reads and writes only itself
     run_columns(dt, xvel, yvel, &zvel, cons, nullptr, &cons, &du_cc, &dv_cc,
-                geom, SurfLayer, use_moisture, level, z_phys_nd, moisture_indices, mynn);
+                geom, SurfLayer, use_moisture, level, z_phys_nd, moisture_indices,
+                qheating_rates, mynn);
 
     du_cc.FillBoundary(geom.periodicity());
     dv_cc.FillBoundary(geom.periodicity());

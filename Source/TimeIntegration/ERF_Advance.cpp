@@ -300,7 +300,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                                 *m_SurfaceLayer[Orientation::zlo()],
                                 (solverChoice.moisture_type != MoistureType::None), lev,
                                 z_phys_nd[lev].get(), solverChoice.moisture_indices,
-                                *mynnedmf_state[lev]);
+                                qheating_rates[lev].get(), *mynnedmf_state[lev]);
 
         // As for SHOC: re-fill the updated state and velocities, and the momenta, so the
         // dycore sees coherent fields

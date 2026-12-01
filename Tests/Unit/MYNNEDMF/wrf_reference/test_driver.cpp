@@ -15,7 +15,8 @@ extern "C" void f_mynn_driver(int nz, int initflag, double delt, double dx, doub
     double* dqnbca, double* dozone,
     double* edmf_a, double* edmf_w, double* edmf_qt, double* edmf_thl, double* edmf_ent,
     double* edmf_qc, double* sub_thl, double* sub_sqv, double* det_thl, double* det_sqv,
-    double* maxwidth, double* maxmf, double* ztop, int* ktop, int* iopt, double closure, int* iflag);
+    double* maxwidth, double* maxmf, double* ztop, int* ktop, int* iopt, double closure, int* iflag,
+    double* rthraten);
 
 namespace {
 
@@ -55,11 +56,11 @@ struct DriverRun
 
 struct Inputs
 {
-    Vec sqi, sqs, qnc, qni, qnwfa, qnifa, qnbca, ozone;
+    Vec sqi, sqs, qnc, qni, qnwfa, qnifa, qnbca, ozone, rthraten;
     explicit Inputs (const Case& cs)
     {
         const int nz = cs.nz;
-        for (Vec* v : {&sqi, &sqs, &qnc, &qni, &qnwfa, &qnifa, &qnbca, &ozone}) { v->assign(nz + 1, 0.0); }
+        for (Vec* v : {&sqi, &sqs, &qnc, &qni, &qnwfa, &qnifa, &qnbca, &ozone, &rthraten}) { v->assign(nz + 1, 0.0); }
         for (int k = 0; k < nz; ++k) {
             const double z = 0.5*(cs.zw[k] + cs.zw[k+1]);
             sqi[k]   = (z > 0.6*cs.h_ml && z < 1.2*cs.h_ml) ? 2e-6*(1 + std::sin(0.7*k)) : 0.;
@@ -70,6 +71,8 @@ struct Inputs
             qnifa[k] = 1e6*std::exp(-z/3000.);
             qnbca[k] = 1e7*std::exp(-z/1500.);
             ozone[k] = 5e-8*(1. + z/5000.);
+            // longwave cooling of a few K/day at the top of the moist layer, weak elsewhere
+            rthraten[k] = (z > 0.8*cs.h_ml && z < 1.1*cs.h_ml) ? -1e-4 : -1e-5;
         }
     }
 };
@@ -80,6 +83,9 @@ std::vector<OptionSet> option_sets ()
 {
     std::vector<OptionSet> sets;
     mynnedmf::MYNNOptions base;
+#ifdef MYNN_WRF_TOPDOWN
+    base.topdown = 1;   // the WRF module is built with bl_mynn_topdown = 1 (make TOPDOWN=1)
+#endif
     mynnedmf::MYNNTendFlags fl;
     fl.qc = true; fl.qi = true;
     sets.push_back({"default", base, fl});
@@ -118,7 +124,8 @@ void run_fortran_step (Case& cs, Inputs& ex, DriverRun& F, int step, double delt
                     F.dqnifa.data(), F.dqnbca.data(), F.dozone.data(),
                     F.edmf_a.data(), F.edmf_w.data(), F.edmf_qt.data(), F.edmf_thl.data(), F.edmf_ent.data(),
                     F.edmf_qc.data(), F.sub_thl.data(), F.sub_sqv.data(), F.det_thl.data(), F.det_sqv.data(),
-                    &F.maxwidth, &F.maxmf, &F.ztop, &F.ktop, iopt, closure, iflag);
+                    &F.maxwidth, &F.maxmf, &F.ztop, &F.ktop, iopt, closure, iflag,
+                    ex.rthraten.data());
 }
 
 } // namespace
@@ -156,7 +163,7 @@ MYNN_TEST(mynn_column_driver)
                 in.rho = col(cs.rho); in.sqv = col(cs.sqv); in.sqc = col(cs.sqc);
                 in.sqi = col(ex.sqi); in.sqs = col(ex.sqs); in.qnc = col(ex.qnc); in.qni = col(ex.qni);
                 in.qnwfa = col(ex.qnwfa); in.qnifa = col(ex.qnifa); in.qnbca = col(ex.qnbca);
-                in.ozone = col(ex.ozone);
+                in.ozone = col(ex.ozone); in.rthraten = col(ex.rthraten);
                 in.dx = cs.dx; in.xland = cs.xland; in.ust = cs.ust; in.hfx = cs.hfx; in.qfx = cs.qfx;
                 in.ts = cs.ts; in.ps = cs.ps; in.wspd = wspd;
 
@@ -282,12 +289,21 @@ MYNN_TEST(write_fixtures)
         std::abort();
     };
     struct Pick { Regime r; bool moist; const char* set; };
+#ifdef MYNN_WRF_TOPDOWN
+    // Built with bl_mynn_topdown = 1 (make TOPDOWN=1): only the top-down fixtures
+    const Pick picks[] = {
+        {Regime::Convective, true,  "default"},    {Regime::Stable,     true,  "default"},
+    };
+    const std::string prefix = "topdown_";
+#else
+    const std::string prefix = "";
     const Pick picks[] = {
         {Regime::Convective, true,  "default"},    {Regime::Convective, false, "default"},
         {Regime::Stable,     false, "default"},    {Regime::Stable,     true,  "default"},
         {Regime::Neutral,    true,  "default"},    {Regime::Convective, true,  "closure3.0"},
         {Regime::Convective, true,  "all-scalars"},{Regime::Convective, false, "mixlength2"},
     };
+#endif
     constexpr int nsteps = 2;
     const double delt = 30.0;
     int nwritten = 0;
@@ -303,11 +319,20 @@ MYNN_TEST(write_fixtures)
         Case best; int best_nz = 1 << 30;
         for (int seed = 0; seed < 40; ++seed) {
             Case cs = make_case(seed, pk.r, pk.moist, c);
+            if (!prefix.empty()) { cs.xland = 2.0; }   // top-down mixing is (nearly) off over land
             if (cs.nz >= best_nz) { continue; }
-            if (pk.r == Regime::Convective && opt.edmf > 0) {
+            if ((pk.r == Regime::Convective && opt.edmf > 0) || !prefix.empty()) {
                 Inputs ex(cs); DriverRun F(cs);
                 run_fortran_step(cs, ex, F, 0, delt, std::max(std::hypot(cs.u[0], cs.v[0]), 0.1), iopt, opt.closure, iflag);
-                if (F.ktop <= 0) { continue; }
+                if (pk.r == Regime::Convective && opt.edmf > 0 && F.ktop <= 0) { continue; }
+                if (!prefix.empty()) {
+                    // topdown_cloudrad's trigger: cloud within kpbl-2..kpbl+3 (1-based)
+                    bool cloud = false;
+                    for (int k = std::max(0, F.kpbl-3); k <= std::min(F.kpbl+2, cs.nz-1); ++k) {
+                        cloud = cloud || cs.sqc[k] > 1e-6 || F.cldfra_bl[k] > 0.5;
+                    }
+                    if (!cloud) { continue; }
+                }
             }
             best = cs; best_nz = cs.nz;
         }
@@ -316,7 +341,7 @@ MYNN_TEST(write_fixtures)
         DriverRun F(cs);
         const double wspd = std::max(std::hypot(cs.u[0], cs.v[0]), 0.1);
 
-        const std::string path = std::string(dir) + "/" + pk.set + "_" + cs.label + ".txt";
+        const std::string path = std::string(dir) + "/" + prefix + pk.set + "_" + cs.label + ".txt";
         std::FILE* f = std::fopen(path.c_str(), "w");
         std::fprintf(f, "# WRF v4.6.1 mynn_bl_driver (module_bl_mynn.F, double precision), one column,\n"
                         "# %d steps of %g s from initflag = 1.  Generated by the MYNN-EDMF port harness.\n"
@@ -328,6 +353,7 @@ MYNN_TEST(write_fixtures)
         put(f, "qfx", cs.qfx); put(f, "ts", cs.ts); put(f, "ps", cs.ps); put(f, "wspd", wspd);
         put(f, "rmol", cs.rmol);
         put(f, "closure", opt.closure);
+        put(f, "topdown", opt.topdown);
         for (int n = 0; n < 10; ++n) {
             static const char* on[10] = {"cloudpdf", "mixlength", "icloud_bl", "edmf", "edmf_mom",
                                          "edmf_tke", "mixscalars", "cloudmix", "mixqt", "tke_budget"};
@@ -346,6 +372,7 @@ MYNN_TEST(write_fixtures)
         put(f, "sqs", ex.sqs, nz, g); put(f, "qnc", ex.qnc, nz, g); put(f, "qni", ex.qni, nz, g);
         put(f, "qnwfa", ex.qnwfa, nz, g); put(f, "qnifa", ex.qnifa, nz, g);
         put(f, "qnbca", ex.qnbca, nz, g); put(f, "ozone", ex.ozone, nz, g);
+        put(f, "rthraten", ex.rthraten, nz, g);
 
         const char* o = "%.13e";
         for (int step = 0; step < nsteps; ++step) {

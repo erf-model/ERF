@@ -63,8 +63,8 @@ double scalar (const Fixture& fx, const std::string& key) { return get(fx, key).
 
 // Components of the input, state and output boxes
 const char* const in_names[] = {"dz", "u", "v", "w", "th", "tk", "p", "exner", "rho", "sqv", "sqc",
-                                "sqi", "sqs", "qnc", "qni", "qnwfa", "qnifa", "qnbca", "ozone"};
-constexpr int n_in = 19;
+                                "sqi", "sqs", "qnc", "qni", "qnwfa", "qnifa", "qnbca", "ozone", "rthraten"};
+constexpr int n_in = 20;   // rthraten (top-down fixtures only) is optional
 const char* const st_names[] = {"qke", "el", "sh", "sm", "tsq", "qsq", "cov", "qc_bl", "qi_bl", "cldfra_bl"};
 constexpr int n_st = 10;
 const char* const out_names[] = {"exch_m", "exch_h", "du", "dv", "dth", "dqv", "dqc", "edmf_a", "edmf_w", "edmf_thl"};
@@ -108,6 +108,7 @@ void run_fixture (const std::string& file)
     opt.edmf_mom   = int(scalar(fx, "edmf_mom"));   opt.edmf_tke   = int(scalar(fx, "edmf_tke"));
     opt.mixscalars = int(scalar(fx, "mixscalars")); opt.cloudmix   = int(scalar(fx, "cloudmix"));
     opt.mixqt      = int(scalar(fx, "mixqt"));      opt.tke_budget = int(scalar(fx, "tke_budget"));
+    opt.topdown    = get(fx, "topdown").empty() ? 0 : int(scalar(fx, "topdown"));
     MYNNTendFlags flag;
     flag.qc = scalar(fx, "flag_qc") != 0;       flag.qi = scalar(fx, "flag_qi") != 0;
     flag.qnc = scalar(fx, "flag_qnc") != 0;     flag.qni = scalar(fx, "flag_qni") != 0;
@@ -131,6 +132,7 @@ void run_fixture (const std::string& file)
     const auto ih = in_h.array();
     for (int n = 0; n < n_in; ++n) {
         const auto& v = get(fx, in_names[n]);
+        if (v.empty() && std::string(in_names[n]) == "rthraten") { continue; }  // zero
         ASSERT_EQ(int(v.size()), nz) << in_names[n];
         for (int j = 0; j < ncy; ++j) { for (int i = 0; i < ncx; ++i) {
             for (int k = 0; k < nz; ++k) { ih(i,j,k,n) = Real(v[k]); }
@@ -166,6 +168,7 @@ void run_fixture (const std::string& file)
             in.rho = in_col(8); in.sqv = in_col(9); in.sqc = in_col(10); in.sqi = in_col(11);
             in.sqs = in_col(12); in.qnc = in_col(13); in.qni = in_col(14); in.qnwfa = in_col(15);
             in.qnifa = in_col(16); in.qnbca = in_col(17); in.ozone = in_col(18);
+            in.rthraten = in_col(19);
             in.dx = dx; in.xland = xland; in.ust = ust; in.hfx = hfx; in.qfx = qfx;
             in.ts = ts; in.ps = ps; in.wspd = wspd;
 
@@ -245,6 +248,9 @@ TEST(MYNNEDMFColumn, NeutralMoistDefault)     { run_fixture("default_neut-moist-
 TEST(MYNNEDMFColumn, ConvectiveMoistClosure3) { run_fixture("closure3.0_conv-moist-32.txt"); }
 TEST(MYNNEDMFColumn, ConvectiveMoistScalars)  { run_fixture("all-scalars_conv-moist-32.txt"); }
 TEST(MYNNEDMFColumn, ConvectiveDryMixLength2) { run_fixture("mixlength2_conv-dry-27.txt"); }
+// Top-down mixing (WRF built with bl_mynn_topdown = 1), ocean columns with cloud at the PBL top
+TEST(MYNNEDMFColumn, TopdownConvectiveMoist)  { run_fixture("topdown_default_conv-moist-32.txt"); }
+TEST(MYNNEDMFColumn, TopdownStableMoist)      { run_fixture("topdown_default_stbl-moist-9.txt"); }
 
 // The gradient functions of ERF's Jimenez (2012) pair are the companions of the psi pair,
 // phi = 1 - zeta dpsi/dzeta, and stay within 1e-3 of WRF's phim/phih (the same functions,

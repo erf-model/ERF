@@ -70,6 +70,7 @@ public:
         pp.query("cloudmix",   m_opt.cloudmix);
         pp.query("mixqt",      m_opt.mixqt);
         pp.query("icloud_bl",  m_opt.icloud_bl);
+        pp.query("topdown",    m_opt.topdown);
         pp.query("scaleaware", m_opt.scaleaware);
         pp.query("max_columns_per_chunk", m_max_columns_per_chunk);
         pp.query("diagnostics", m_with_diagnostics);

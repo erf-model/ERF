@@ -25,6 +25,15 @@ ifdef POISON
 CXXFLAGS += -DMYNN_WORKSPACE_POISON
 endif
 
+# make TOPDOWN=1: build WRF's module with bl_mynn_topdown = 1 (a compile-time parameter in
+# WRF) and run the driver comparison with top-down mixing on (make clean when switching)
+ifdef TOPDOWN
+CXXFLAGS += -DMYNN_WRF_TOPDOWN
+MYNN_F = module_bl_mynn_topdown.F
+else
+MYNN_F = $(WRF)/module_bl_mynn.F
+endif
+
 WRAPS = $(sort $(wildcard wrap_*.F90))
 TESTS = $(sort $(wildcard test_*.cpp))
 FOBJ  = stubs.o module_bl_mynn_common.o module_bl_mynn.o $(WRAPS:.F90=.o)
@@ -37,8 +46,11 @@ stubs.o: stubs.F90
 	$(FC) $(FFLAGS) -c $<
 module_bl_mynn_common.o: $(WRF)/module_bl_mynn_common.F stubs.o
 	$(FC) $(FFLAGS) -c $<
-module_bl_mynn.o: $(WRF)/module_bl_mynn.F module_bl_mynn_common.o
-	$(FC) $(FFLAGS) -c $<
+module_bl_mynn_topdown.F: $(WRF)/module_bl_mynn.F
+	sed 's/integer, parameter :: bl_mynn_topdown = 0/integer, parameter :: bl_mynn_topdown = 1/' $< > $@
+	grep -q 'bl_mynn_topdown = 1' $@
+module_bl_mynn.o: $(MYNN_F) module_bl_mynn_common.o
+	$(FC) $(FFLAGS) -c $< -o $@
 wrap_%.o: wrap_%.F90 module_bl_mynn.o
 	$(FC) $(FFLAGS) -c $<
 %.o: %.cpp $(HDRS)
@@ -49,5 +61,5 @@ fixtures: harness
 	MYNN_FIXTURE_DIR=$(abspath $(CURDIR)/../fixtures) ./harness write_fixtures
 
 clean:
-	rm -f *.o *.mod harness
+	rm -f *.o *.mod harness module_bl_mynn_topdown.F
 .PHONY: clean fixtures

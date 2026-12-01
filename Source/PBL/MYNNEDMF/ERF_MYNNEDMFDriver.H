@@ -21,6 +21,7 @@
 #include "ERF_MYNNEDMFCondensation.H"
 #include "ERF_MYNNEDMFMassFlux.H"
 #include "ERF_MYNNEDMFTendencies.H"
+#include "ERF_MYNNEDMFTopdown.H"
 
 namespace mynnedmf {
 
@@ -30,6 +31,7 @@ struct MYNNColumnInput
     MYNNCol dz, u, v, w, th, tk, p, exner, rho;
     MYNNCol sqv, sqc, sqi, sqs;
     MYNNCol qnc, qni, qnwfa, qnifa, qnbca, ozone;
+    MYNNCol rthraten;  // radiative tendency of theta (K/s), for top-down mixing; may be null
 
     Real dx    = 0;  // horizontal grid spacing (m)
     Real xland = 1;  // 1 land, 2 water
@@ -224,8 +226,19 @@ void mynn_column_step (int nz, Real delt, const MYNNColumnInput& in, MYNNColumnS
                      qc_bl, qi_bl, cldfra_bl, st.pblh, vt, vq, in.th, sgm,
                      opt.spp_pbl, rstoch, c);
 
-    // Mass flux (top-down mixing and downdrafts are off: bl_mynn_topdown = bl_mynn_edmf_dd = 0)
-    MYNNCol tkeprodtd = ws.get_zeroed();  // no top-down mixing
+    // Top-down mixing driven by cloud-top radiative cooling (bl_mynn_topdown): TKE
+    // production for mym_turbulence; WRF computes KHtopdown but does not use it
+    MYNNCol tkeprodtd = ws.get_zeroed();
+    if (opt.topdown > 0 && in.rthraten.valid()) {
+        MYNNWorkspaceScope tdscope(ws);
+        MYNNCol khtopdown = ws.get();
+        Real maxkhtopdown;
+        topdown_cloudrad(nz, in.dz, zw, fltv, in.xland, st.kpbl, st.pblh, in.sqc, sqi, sqw, thl,
+                         in.th, in.exner, in.p, in.rho, thetav, cldfra_bl, in.rthraten,
+                         maxkhtopdown, khtopdown, tkeprodtd, c);
+    }
+
+    // Mass flux (downdrafts are off: bl_mynn_edmf_dd = 0)
     DMPMFOutput mf;
     mf.edmf_a   = detail::or_work(out.edmf_a, ws);
     mf.edmf_w   = detail::or_work(out.edmf_w, ws);

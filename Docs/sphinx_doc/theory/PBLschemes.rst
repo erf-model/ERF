@@ -167,9 +167,10 @@ gradient functions of ERF's surface layer, the companions of the stability funct
 fluxes come from; and the von Karman constant (0.41) and the water constants are ERF's.
 ``erf.mynnedmf.thermo = wrf`` keeps WRF's fits (Flatau polynomials; the gradient functions
 of the Jimenez et al. 2012 pair, now also in ERF_MOSTUtils.H) and constants (von Karman
-0.4).  Not ported: top-down cloud mixing, the JPL downdrafts, the chemistry
-mixing and the stochastic parameter perturbations (the first three are off by default in
-WRF).  See :ref:`inputs-mynnedmf` for the inputs.
+0.4).  Top-down mixing driven by cloud-top radiative cooling (``erf.mynnedmf.topdown``) is
+available, driven by ERF's radiative heating rates.  Not ported: the JPL downdrafts, the
+chemistry mixing with emission and deposition, and the stochastic parameter
+perturbations.  See :ref:`inputs-mynnedmf` for the inputs.
 
 .. _MYJ:
 

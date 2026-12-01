@@ -6605,6 +6605,10 @@ diffusivities, since ERF's own vertical ones are then zero.
      - Thermodynamics and surface-layer consistency: ``erf`` (ERF's saturation correlation, ``erf.saturation_method``; the gradient functions of ERF's surface layer for the surface TKE condition, as ERF's own TKE source uses; and ERF's von Karman constant, 0.41, and water constants R_v, c_pv, c_liq) or ``wrf`` (WRF's fits and constants, to reproduce WRF). The saturation fits differ by up to 0.2%.
      - erf, wrf
      - erf
+   * - **erf.mynnedmf.topdown**
+     - Top-down mixing driven by cloud-top radiative cooling (``bl_mynn_topdown``, ``topdown_cloudrad``): where a cloud sits near the PBL top, the radiative cooling there (from ``erf.radiation_model``) adds TKE production, which deepens the mixing and the entrainment of stratocumulus-topped layers. Needs a radiation model; 0 in WRF.
+     - 0, 1
+     - 0
    * - **erf.mynnedmf.closure**
      - Closure level (WRF ``bl_mynn_closure``)
      - 2.5, 2.6, 3.0

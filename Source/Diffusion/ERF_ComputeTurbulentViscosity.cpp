@@ -1060,7 +1060,7 @@ void ComputeTurbulentViscosity (double dt,
                                    geom, turbChoice, SurfLayer,
                                    use_terrain_fitted_coords, use_moisture,
                                    level, bc_ptr, vert_only, z_phys_nd, z_sfc_nd, z_phys_cc,
-                                   solverChoice.moisture_indices, mynnedmf_state);
+                                   solverChoice.moisture_indices, qheating_rates, mynnedmf_state);
     } else if (turbChoice.pbl_type == PBLType::MRF) {
         ComputeDiffusivityMRF(xvel, yvel, cons_in, eddyViscosity,
                               geom, turbChoice, SurfLayer,

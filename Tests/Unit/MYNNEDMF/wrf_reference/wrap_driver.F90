@@ -11,7 +11,7 @@ contains
        qke, tsq, qsq, cov, el, sh, sm, qc_bl, qi_bl, cldfra_bl, rmol, pblh, kpbl, &
        exch_m, exch_h, du, dv, dth, dqv, dqc, dqi, dqs, dqnc, dqni, dqnwfa, dqnifa, dqnbca, dozone, &
        edmf_a, edmf_w, edmf_qt, edmf_thl, edmf_ent, edmf_qc, sub_thl, sub_sqv, det_thl, det_sqv, &
-       maxwidth, maxmf, ztop, ktop, iopt, closure, iflag) bind(C, name="f_mynn_driver")
+       maxwidth, maxmf, ztop, ktop, iopt, closure, iflag, rth) bind(C, name="f_mynn_driver")
     integer(c_int), value :: nz, initflag
     real(c_double), value :: delt, dx, xland, ust, hfx, qfx, ts, ps, wspd, uoce, voce, closure
     real(c_double), dimension(1,nz) :: dz, u, v, w, th, sqv, sqc, sqi, sqs, qnc, qni, &
@@ -28,6 +28,7 @@ contains
     integer(c_int), dimension(10) :: iopt  ! cloudpdf, mixlength, icloud_bl, edmf, edmf_mom,
                                            ! edmf_tke, mixscalars, cloudmix, mixqt, tke_budget
     integer(c_int), dimension(9) :: iflag  ! qc, qi, qnc, qni, qs, qnwfa, qnifa, qnbca, ozone
+    real(c_double), dimension(1,nz) :: rth  ! radiative theta tendency (K/s), for top-down mixing
 
     real(kind_phys), dimension(1) :: a_dx, a_xland, a_ust, a_hfx, a_qfx, a_ts, a_ps, a_wspd, &
          a_uoce, a_voce, a_znt, a_ch, a_qsfc, a_rmol, a_pblh, a_maxwidth, a_maxmf, a_ztop
@@ -40,7 +41,7 @@ contains
     a_dx = dx; a_xland = xland; a_ust = ust; a_hfx = hfx; a_qfx = qfx; a_ts = ts; a_ps = ps
     a_wspd = wspd; a_uoce = uoce; a_voce = voce; a_znt = 0.1; a_ch = 0.; a_qsfc = 0.
     a_rmol = rmol; a_pblh = pblh; a_kpbl = kpbl
-    qke_adv = qke; rthraten = 0.; pattern = 0.; dqke = 0.; qwt = 0.; qshear = 0.; qbuoy = 0.
+    qke_adv = qke; rthraten = rth; pattern = 0.; dqke = 0.; qwt = 0.; qshear = 0.; qbuoy = 0.
     qdiss = 0.; chem3d = 0.; vdep = 0.; frp = 0.; emis = 0.
 
     call mynn_bl_driver( &

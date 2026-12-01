@@ -113,6 +113,7 @@ ComputeDiffusivityMYNN25 (const amrex::MultiFab& xvel,
  * @param[in] z_sfc_nd  Nodal heights of the bottom of the domain
  * @param[in] z_phys_cc Physical location of cell centers
  * @param[in] moisture_indices Indices of the water species in cons_in
+ * @param[in] qheating_rates Radiative heating rates (theta tendencies; SW, LW), for top-down mixing
  * @param[inout] mynn_state Per-level MYNN-EDMF state and options
  */
 void
@@ -133,6 +134,7 @@ ComputeDiffusivityMYNNEDMF (amrex::Real dt,
                             const std::unique_ptr<amrex::MultiFab>& z_sfc_nd,
                             const std::unique_ptr<amrex::MultiFab>& z_phys_cc,
                             const MoistureComponentIndices& moisture_indices,
+                            const amrex::MultiFab* qheating_rates,
                             mynnedmf::MYNNEDMFState* mynn_state);
 
 /**
@@ -150,6 +152,7 @@ ComputeDiffusivityMYNNEDMF (amrex::Real dt,
  * @param[in] level Level index
  * @param[in] z_phys_nd Physical heights of the nodes, or null
  * @param[in] moisture_indices Indices of the water species in cons
+ * @param[in] qheating_rates Radiative heating rates (theta tendencies; SW, LW), or null
  * @param[inout] mynn_state Per-level MYNN-EDMF state and options
  */
 void
@@ -164,6 +167,7 @@ ApplyMYNNEDMFTendencies (amrex::Real dt,
                          int level,
                          const amrex::MultiFab* z_phys_nd,
                          const MoistureComponentIndices& moisture_indices,
+                         const amrex::MultiFab* qheating_rates,
                          mynnedmf::MYNNEDMFState& mynn_state);
 
 /**
