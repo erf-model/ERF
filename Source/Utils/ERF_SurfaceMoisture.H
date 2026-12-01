@@ -37,7 +37,7 @@ enum Component : int {
     CanopyResistanceWithoutVPD,
     SoilResistance,
     GroundRelativeHumidity,
-    VapourDeficitParameter,
+    VaporDeficitParameter,
     NumComponents
 };
 
@@ -68,7 +68,7 @@ surface_mixing_ratio (const amrex::Real beta,
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real
-vapour_deficit_factor (const amrex::Real hs,
+vapor_deficit_factor (const amrex::Real hs,
                        const amrex::Real q_sat,
                        const amrex::Real q_air)
 {
@@ -103,7 +103,7 @@ canopy_resistance (const amrex::Real r_c_without_vpd,
     // A local copy: amrex::min takes references, which CUDA cannot bind to
     // a namespace constexpr in device code
     const amrex::Real r_max = no_flux_resistance;
-    return amrex::min(r_max, r_c_without_vpd / vapour_deficit_factor(hs, q_sat, q_air));
+    return amrex::min(r_max, r_c_without_vpd / vapor_deficit_factor(hs, q_sat, q_air));
 }
 
 /**

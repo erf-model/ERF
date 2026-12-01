@@ -4,7 +4,7 @@
 Usage: check_line_zcc.py ZCC NZ DZ LINE NROWS_COARSE
 
 ZCC is the plt_line_lev*.zcc file of the level: it must hold one row, the heights of the NZ
-cell centres of a full-depth column on a mesh of spacing DZ. LINE is the text file of a
+cell centers of a full-depth column on a mesh of spacing DZ. LINE is the text file of a
 variable of the line along that column: its first NROWS_COARSE rows, sampled before the
 level was made, hold the coarse column, and every later row must hold NZ values, sampled on
 the new level, so the check cannot pass if the level was never made.
@@ -31,7 +31,7 @@ def main(argv):
     expected = [(k + 0.5) * dz for k in range(nz)]
     if len(rows) != 1 or len(rows[0]) != nz or any(
             abs(a - b) > 1.0e-5 * abs(b) for a, b in zip(rows[0], expected)):
-        print("%s: expected one row of the %d cell-centre heights (k + 1/2) * %g"
+        print("%s: expected one row of the %d cell-center heights (k + 1/2) * %g"
               % (zcc, nz, dz))
         failed += 1
     try:

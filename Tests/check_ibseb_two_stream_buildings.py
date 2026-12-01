@@ -9,7 +9,7 @@ Reads the legs Tests/RunIBSEBTwoStreamBuildings.cmake ran (one directory each) w
 erf.ibseb.two_stream_buildings: the 2D plotfiles (seb_sw_net, ibseb_ground_shadow,
 seb_t_sfc) and the 3D plotfiles (terrain_IB_mask, qsrc_sw, qsrc_lw). The buildings are
 taken from the blanking of the 3D plotfile (terrain_IB_mask >= 0.5); the shadow they cast
-is computed here on its own, by intersecting the ray from the centre of each column's
+is computed here on its own, by intersecting the ray from the center of each column's
 ground with every solid column as a box (slab method, the periodic images included),
 not by the code's column walk. Each check names the defect it guards; the exit code is
 the number of failed checks.
@@ -176,7 +176,7 @@ def tops_from_mask(mask, dz):
 
 
 def geometric_shadow(columns, tops, nx, ny, dx, dy, s, periodic=(True, True)):
-    """{column: (shadow, grazing)} for the given (i, j) columns: the ray from the centre of
+    """{column: (shadow, grazing)} for the given (i, j) columns: the ray from the center of
     the column's ground along s meets the box [x, x + dx] x [y, y + dy] x [0, top] of a
     solid column, or of a periodic image, below its top on entry (slab method); grazing
     when it passes within a grazing band of a box's top or crosses one in less than that band

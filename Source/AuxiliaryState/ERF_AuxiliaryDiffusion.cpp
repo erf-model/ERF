@@ -371,7 +371,7 @@ bool BuildMappedDiffusionTransmissibility (
             return false;
         }
         if (geom.isPeriodic(2)) {
-            diagnostic = "stretched diffusion transmissibility has no cell-centre spacing "
+            diagnostic = "stretched diffusion transmissibility has no cell-center spacing "
                          "across a periodic z face";
             return false;
         }

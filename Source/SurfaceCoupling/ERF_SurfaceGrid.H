@@ -92,7 +92,7 @@ inline bool surface_same_columns (const amrex::BoxArray& a, const amrex::BoxArra
 /**
  * True when box n of the surface grid refines the columns of box n of the
  * atmospheric level (shifted by -atm_lo, refined by {C, C, 1}) for every n,
- * the two have the same owners, and both are cell-centred (the maps loop over
+ * the two have the same owners, and both are cell-centered (the maps loop over
  * the valid cells, so a nodal box would reach one column past its pair).
  */
 inline bool surface_pairs_with_atm (const amrex::MultiFab& surf_mf, const amrex::MultiFab& atm_mf,
@@ -119,7 +119,7 @@ inline bool surface_pairs_with_atm (const amrex::MultiFab& surf_mf, const amrex:
 }
 
 /**
- * Exchange the ghost cells of a cell-centred MultiFab on a surface grid (or
+ * Exchange the ghost cells of a cell-centered MultiFab on a surface grid (or
  * on the atmospheric columns it covers) and fill the ones outside a
  * non-periodic face of the domain by copying the nearest interior value.
  *
@@ -132,7 +132,7 @@ inline void surface_fill_boundary (amrex::MultiFab& mf, const amrex::Geometry& g
 {
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(mf.ixType().cellCentered(),
         (names.tag() + " Filling the ghost cells of the " + names.grid()
-         + ": the MultiFab must be cell-centred").c_str());
+         + ": the MultiFab must be cell-centered").c_str());
     mf.FillBoundary(geom.periodicity());
     const auto ng = mf.nGrowVect();
     const bool px = geom.isPeriodic(0) || ng[0] == 0;

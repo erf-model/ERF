@@ -57,7 +57,7 @@ def report(plan, tstats=None, twarn=(), dem_name=None):
     out.append("")
     out.append("Resolution       : finest %s m, base %s m, %d refined level(s), ratio %d"
                % (_g(plan.target_dx), _g(plan.base_dx), len(plan.levels) - 1, plan.ratio))
-    out.append("Outer domain     : %.1f x %.1f km, centre %.4f, %.4f"
+    out.append("Outer domain     : %.1f x %.1f km, center %.4f, %.4f"
                % (f.lx / 1000, f.ly / 1000, f.ref_lat, f.ref_lon))
     out.append("Point in ERF     : x = %.0f m, y = %.0f m" % plan.point_xy)
     out.append("Projection       : Lambert, truelat %g, stand_lon %g%s"

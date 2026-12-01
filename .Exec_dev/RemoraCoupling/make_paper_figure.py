@@ -30,7 +30,7 @@ RUN = sys.argv[1] if len(sys.argv) > 1 else "run_oneway"
 OUT = "perlin_validation.pdf"
 
 # --- traced from Perlin et al. (2007), 25 km offshore, uncoupled ------------
-# Grey (uncoupled) curve.  Where it is hidden under the black (coupled) curve
+# Gray (uncoupled) curve.  Where it is hidden under the black (coupled) curve
 # the two coincide to within the line width and the black value is used.
 P = {
     "theta": ([286.02, 286.04, 286.07, 286.10, 286.13, 286.18, 286.27, 286.34,

@@ -971,7 +971,7 @@ void set_theta_jump (MultiFab& cons, const int k_jump = 2)
 
 // The same jump of 2 K in theta_v made by water vapor alone: theta = 300 K everywhere, and qv
 // steps from zero to 2 / (300 epsv) at k = 2.  The estimator only sees it if it is handed qv.
-void set_vapour_jump (MultiFab& cons)
+void set_vapor_jump (MultiFab& cons)
 {
     const Real qv_above = Real(2.0) / (Real(300.0) * epsv);
     for (MFIter mfi(cons); mfi.isValid(); ++mfi) {
@@ -1009,13 +1009,13 @@ std::pair<Real,Real> valid_min_max (const MultiFab& mf)
 }
 
 Real pblh_on_layout (const bool single_box, const IntVect& max_size, int& nplanar,
-                     std::pair<Real,Real>& range, const bool vapour_jump = false)
+                     std::pair<Real,Real>& range, const bool vapor_jump = false)
 {
     const Orientation zlo(Direction::z, Orientation::low);
     SurfaceLayerFields fields(single_box, max_size);
     MoistureComponentIndices moisture_indices;
-    if (vapour_jump) {
-        set_vapour_jump(fields.cons);
+    if (vapor_jump) {
+        set_vapor_jump(fields.cons);
         moisture_indices.qv = RhoQ1_comp;
     } else {
         set_theta_jump(fields.cons);

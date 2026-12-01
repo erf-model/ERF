@@ -20,7 +20,7 @@ margin (see README.md). Footprint corners fall on multiples of --align (the
 coarse cell size, so both levels resolve the same footprints) and heights
 on multiples of --dz (the cell height, so every roof is a cell face). Two
 buildings are never closer than --gap, so every street is resolved and the
-4-connected labelling of the balance sees each box as its own building.
+4-connected labeling of the balance sees each box as its own building.
 
 The balance numbers buildings in scan order over the columns (i outer, j
 inner), so a building's number is its rank in (x_lo, y_lo) among the set;

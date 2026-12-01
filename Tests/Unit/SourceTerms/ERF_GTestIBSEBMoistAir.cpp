@@ -188,7 +188,7 @@ void check_faces (const std::string& lw_mode, bool moist, int& n_faces, Real& ma
 
 } // namespace
 
-TEST(IBSEBMoistAir, GrayLongwaveTakesTheVapour)
+TEST(IBSEBMoistAir, GrayLongwaveTakesTheVapor)
 {
     int n = 0, n_clip = 0; Real dT = 0.0;
     check_faces("gray", true, n, dT, n_clip);
@@ -199,7 +199,7 @@ TEST(IBSEBMoistAir, GrayLongwaveTakesTheVapour)
     EXPECT_GT(n_clip, 2);
 }
 
-TEST(IBSEBMoistAir, TwoStreamLongwaveTakesTheVapour)
+TEST(IBSEBMoistAir, TwoStreamLongwaveTakesTheVapor)
 {
     int n = 0, n_clip = 0; Real dT = 0.0;
     check_faces("two_stream", true, n, dT, n_clip);
@@ -209,7 +209,7 @@ TEST(IBSEBMoistAir, TwoStreamLongwaveTakesTheVapour)
 }
 
 // No moisture model: the state has no vapor component, and the faces must not read one.
-TEST(IBSEBMoistAir, DryStateHasNoVapour)
+TEST(IBSEBMoistAir, DryStateHasNoVapor)
 {
     int n = 0, n_clip = 0; Real dT = 0.0;
     check_faces("gray", false, n, dT, n_clip);

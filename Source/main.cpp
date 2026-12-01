@@ -207,7 +207,7 @@ void install_exit_trap ()
             std::cerr.flush();
             erf_flush_fortran_units();
             std::fflush(nullptr);
-            std::fputs("ERF: exit() was called while AMReX was still initialised, so the run "
+            std::fputs("ERF: exit() was called while AMReX was still initialized, so the run "
                        "stopped before finishing; the reason should be printed above (a "
                        "Fortran STOP in a coupled library such as Noah-MP, an error exit in "
                        "ERF, or an amrex::Abort under an MPI whose MPI_Abort calls exit()). "

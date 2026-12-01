@@ -417,7 +417,7 @@ add_high_order_mixing (erf_auxiliary::MappedFaceFluxRate& high,
 // Terrain mixing only. In every column of each fab within the domain (or
 // across a periodic side), the cell below the bottom wall and the cell above
 // the top one are extended quadratically in physical height through the three
-// nearest interior centres. These ghosts feed only the native high-order
+// nearest interior centers. These ghosts feed only the native high-order
 // stencil next to a wall, whose mapped wall transfer is suppressed: they are
 // neither donor states nor persisted, and need not be positive. Returns the
 // number of columns whose heights are nonfinite, not monotone away from the
@@ -557,7 +557,7 @@ build_terrain_high_order_mixing (erf_auxiliary::MappedFaceFluxRate& diffusive,
     const int bad_columns = extend_wall_ghosts(scalar, ncomp, *inputs.z_cc, geometry);
     if (bad_columns != 0) {
         amrex::Abort("SBM terrain particle mixing cannot extend the stage input past a wall in " +
-                     std::to_string(bad_columns) + " columns: the three cell-centre heights "
+                     std::to_string(bad_columns) + " columns: the three cell-center heights "
                      "nearest each wall must be finite, increase away from it, and have gaps "
                      "within a factor of 4 of the ghost cell's");
     }
@@ -2690,7 +2690,7 @@ SBMTransport::advance_stage (const int level,
         } else if (z_cc == nullptr || !erf_auxiliary::SameCellLayout(*z_cc, data.target) ||
                    !z_cc->nGrowVect().allGE(amrex::IntVect(2)) || z_nd == nullptr ||
                    !z_nd->nGrowVect().allGE(amrex::IntVect(1))) {
-            reason = "requires ERF's cell-centre heights with two ghost cells and nodal "
+            reason = "requires ERF's cell-center heights with two ghost cells and nodal "
                      "heights with one";
         }
         if (reason.empty() && !data.terrain_metrics_checked) {

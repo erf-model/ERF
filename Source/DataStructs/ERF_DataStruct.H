@@ -1620,7 +1620,7 @@ struct SolverChoice {
                     amrex::Abort("erf.if_surf_moist_flux and erf.if_surf_moist: give one surface moisture condition, not both");
                 }
                 if (moisture_indices.qv == MoistureComponentIndices::absent) {
-                    amrex::Abort("erf.if_surf_moist_flux / erf.if_surf_moist need a moisture model that carries water vapour "
+                    amrex::Abort("erf.if_surf_moist_flux / erf.if_surf_moist need a moisture model that carries water vapor "
                                  "(erf.moisture_model)");
                 }
                 if (!(std::abs(if_surf_moist_flux) <= amrex::Real(0.01))) {
@@ -1628,7 +1628,7 @@ struct SolverChoice {
                                  "0.0001 is a strong evaporation)");
                 }
                 if (moist_surf_set && !(if_surf_moist <= amrex::Real(0.1))) {
-                    amrex::Abort("erf.if_surf_moist must be in [0, 0.1] kg/kg (a surface water vapour mixing ratio)");
+                    amrex::Abort("erf.if_surf_moist must be in [0, 0.1] kg/kg (a surface water vapor mixing ratio)");
                 }
             }
         }
@@ -1994,7 +1994,7 @@ struct SolverChoice {
             // the moist TKE buoyancy of the k-eqn RANS reads the water vapor and its flux
             if (turbChoice[lev].rans_moist_buoyancy &&
                 moisture_indices.qv == MoistureComponentIndices::absent) {
-                amrex::Abort("erf.rans_moist_buoyancy needs a moisture model that carries water vapour "
+                amrex::Abort("erf.rans_moist_buoyancy needs a moisture model that carries water vapor "
                              "(erf.moisture_model; level " + std::to_string(lev) + ")");
             }
             // the log-consistent shear of the k-eqn RANS assumes the log law of the ground below

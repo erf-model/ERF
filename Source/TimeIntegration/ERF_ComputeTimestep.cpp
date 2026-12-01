@@ -1120,7 +1120,7 @@ ERF::ComputeSubstepRatio (int level, double estdt_comp_T, long& dt_fast_ratio) c
             //
             // Check dt_sub_max BEFORE dividing by it, and the quotient before casting it.
             // Converting a non-finite or wildly out-of-range double to long is undefined
-            // behaviour and in practice traps, and the division itself raises on a zero
+            // behavior and in practice traps, and the division itself raises on a zero
             // denominator under erf's FPE trapping.  A level handed corrupted state
             // arrives here with an enormous sound speed, hence a vanishing estdt_comp_T
             // and a vanishing dt_sub_max; without this the first symptom is a bare signal
@@ -1178,7 +1178,7 @@ ERF::ComputeSubstepRatio (int level, double estdt_comp_T, long& dt_fast_ratio) c
 
 /**
  * CFL limit of a fixed dt.  On each level from lev_min to finest_level with a new set of grids
- * (at initialisation, on restart unless the checkpoint holds the fixed dt, and after a regrid
+ * (at initialization, on restart unless the checkpoint holds the fixed dt, and after a regrid
  * that changes the cells the level covers; a new box layout over the same cells is not new),
  * a fixed dt above the Courant number min(erf.cfl, 0.8) is lowered, on all levels, to that Courant
  * number on the most constrained level; erf.fixed_fast_dt is scaled with it.  The dt then stays

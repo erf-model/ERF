@@ -150,7 +150,7 @@ RULES: List[Rule] = [
     (lambda s: s.setup == "wrfinput" and not s.moist,
      "--setup wrfinput needs a moisture model; ERF stops with --moisture none"),
     (lambda s: s.real and s.forcing != "none",
-     "--forcing {forcing} is an idealised driver; a real-data case is driven by its boundary file"),
+     "--forcing {forcing} is an idealized driver; a real-data case is driven by its boundary file"),
     # ERF_DataStruct.H:1057-1063: the SAM schemes stop on a terrain-fitted or stretched mesh
     (lambda s: s.moisture.startswith("sam") and s.method == "fitted" and s.terrain != "none",
      "--moisture {moisture} does not run on a terrain-fitted mesh; use kessler, morrison, wsm6 or wdm6"),
@@ -170,7 +170,7 @@ RULES: List[Rule] = [
      "--canopy file cannot be used with --terrain-method immersed; ERF stops"),
     # ERF_SurfaceLayer.H:841: the reference height (first cell center) must exceed the roughness length
     (lambda s: s.zlo_most and 0.5 * s.dz_first <= s.z0,
-     "--z0 {z0} m is not below the first cell centre, {half_first} m; ERF stops. Lower --z0 or thicken the first cell"),
+     "--z0 {z0} m is not below the first cell center, {half_first} m; ERF stops. Lower --z0 or thicken the first cell"),
     # Source/LinearSolvers/ERF_PoissonWallDist.cpp: the wall-distance solve needs a no-slip or surface-layer face
     (lambda s: s.turbulence == "keqn" and s.surface == "slip" and s.method != "immersed",
      "--turbulence keqn needs a solid boundary for its wall distance; use --surface noslip or most"),
@@ -208,7 +208,7 @@ RULES: List[Rule] = [
      "state; remove --roughness file"),
     (lambda s: s.terrain == "analytic" and s.hill == "cos4" and not s.ridge
      and 8.0 * s.hill_width > min(s.hi[0] - s.lo[0], s.hi[1] - s.lo[1]),
-     "--hill cos4 ends at 4 x --hill-width from its centre; that must fit in the domain"),
+     "--hill cos4 ends at 4 x --hill-width from its center; that must fit in the domain"),
     (lambda s: s.amr > 0 and s.method in ("eb",),
      "--amr with --terrain-method eb is not covered by this tool"),
     (lambda s: s.amr > 0 and s.refine == "box" and (s.n[0] % 4 or s.n[1] % 4),

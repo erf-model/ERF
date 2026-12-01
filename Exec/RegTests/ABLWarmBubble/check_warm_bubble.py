@@ -14,7 +14,7 @@ short run the plotfile must show:
 2. Compressible runs: the bubble is made at constant pressure, so the density is
    rho_hse theta_0 / (theta_0 + theta') and the pressure perturbation in the
    bubble is small (0.5 Pa). A bubble made by raising rho*theta at fixed density
-   starts with gamma p theta'/theta = 230 Pa at the centre and no density deficit;
+   starts with gamma p theta'/theta = 230 Pa at the center and no density deficit;
    after the 0.5 s run that leaves 14 Pa, a 1.7e-4 density error, and a heat
    content off by 3.2 times the surface gain.
    Runs with a fixed density (anelastic): the density is rho_hse.
