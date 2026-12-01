@@ -11,10 +11,6 @@
 	path = Submodules/Noah-MP
 	url = https://github.com/erf-model/noahmp.git
 	shallow = false
-[submodule "Submodules/WW3"]
-	path = Submodules/WW3
-	url = https://github.com/erf-model/WW3
-	shallow = true
 [submodule "Submodules/googletest"]
 	path = Submodules/googletest
 	url = https://github.com/google/googletest.git

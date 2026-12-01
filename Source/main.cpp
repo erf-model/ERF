@@ -13,11 +13,6 @@
 #include "ERF_InputsName.H"
 #include "ERF_InputPreflight.H"
 
-#ifdef ERF_USE_WW3_COUPLING
-#include <mpi.h>
-#include <AMReX_MPMD.H>
-#endif
-
 #ifdef ERF_USE_KOKKOS
 #include <Kokkos_Core.hpp>
 #endif
@@ -237,8 +232,8 @@ void install_exit_trap ()
 int main (int argc, char* argv[])
 {
 
-// For the early exits below, which all come before amrex::Initialize (and, with
-// WW3 coupling, before amrex::MPMD::Initialize): MPI is ours to finalize.
+// For the early exits below, which all come before amrex::Initialize: MPI is ours
+// to finalize.
 auto finalize_mpi_and_return = [](int code) {
 #ifdef AMREX_USE_MPI
     MPI_Finalize();
@@ -310,12 +305,7 @@ auto finalize_mpi_and_return = [](int code) {
         return finalize_mpi_and_return(1);
     }
 
-#ifdef ERF_USE_WW3_COUPLING
-    MPI_Comm comm = amrex::MPMD::Initialize(argc, argv);
-    amrex::Initialize(argc,argv,true,comm,add_par);
-#else
     amrex::Initialize(argc,argv,true,MPI_COMM_WORLD,add_par);
-#endif
 
     install_exit_trap();
 
@@ -358,9 +348,6 @@ auto finalize_mpi_and_return = [](int code) {
 
     // destroy timer for profiling
     BL_PROFILE_VAR_STOP(pmain);
-#ifdef ERF_USE_WW3_COUPLING
-    MPI_Barrier(MPI_COMM_WORLD);
-#endif
 
 #ifdef ERF_USE_KOKKOS
     // Kokkos is initialized only by what uses it (the Kokkos backend of RRTMGP), so
@@ -372,11 +359,6 @@ auto finalize_mpi_and_return = [](int code) {
 
     amrex::Finalize();
 #ifdef AMREX_USE_MPI
-#ifdef ERF_USE_WW3_COUPLING
-    // MPI was initialized above, before amrex::MPMD::Initialize, so MPMD::Finalize
-    // frees its communicator but leaves MPI_Finalize to us.
-    amrex::MPMD::Finalize();
-#endif
     MPI_Finalize();
 #endif
 }

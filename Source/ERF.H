@@ -197,6 +197,31 @@ public:
     // Sets lmask to nullptr if unavailable.
     void GetLandMask (const amrex::iMultiFab*& lmask) const;
 
+    // Wave coupling through a driver that exchanges with a wave model (COASTER with WW3).
+    // EnableDriverWaveCoupling must be called before InitData: it has ERF allocate the
+    // level-0 significant wave height and mean wavelength that the surface layer reads
+    // with erf.most.roughness_type_sea = wave_coupled. They hold zero until the first
+    // SetWaveFields. ERF does not change its land mask from the wave fields; checking
+    // the two against each other is left to the driver.
+    void EnableDriverWaveCoupling ();
+    [[nodiscard]] bool DriverWaveCouplingEnabled () const { return m_driver_supplies_waves; }
+
+    // Copy the significant wave height and mean wavelength [m] into level 0, from any
+    // 2D cell-centered layout (k = 0) whose boxes cover the level-0 domain -- a single
+    // box on one rank, for instance -- and fill their ghost cells.
+    void SetWaveFields (const amrex::MultiFab& hs, const amrex::MultiFab& lwave);
+
+    // The level-0 wave fields the surface layer reads, on ba2d[0]; nullptr when they
+    // are not allocated.
+    void GetWaveFields (const amrex::MultiFab*& hs, const amrex::MultiFab*& lwave) const;
+
+    // The wind a wave model is forced with, defined here on ba2d[0]: speed [m s^-1] and
+    // direction [rad, counterclockwise from the grid x axis, in (-pi/2, 3pi/2)] at the
+    // cell centers of the highest level-0 cell whose center is at or below 10 m (the
+    // lowest cell when dz >= 10 m). The components are along the grid axes, not turned
+    // to east and north. Needs a uniform dz.
+    void GetWaveForcingWind (amrex::MultiFab& wind_speed, amrex::MultiFab& wind_dir) const;
+
     // True when a radiation model is *configured* at level 0. A coupling driver
     // needs this to know whether the SWrad/LWrad lanes it would hand an ocean
     // model carry real values or just zeros: passing zeros is worse than passing
@@ -927,16 +952,10 @@ public:
     // option is on; called by ComputeDt for every new set of grids
     void WarnSteepTerrainAtOpenFaces (int lev);
 
-#ifdef ERF_USE_WW3_COUPLING
-    //amrex::Print() <<  " About to call send_to_ww3 from ERF.H" << std::endl;
-    void send_to_ww3 (int lev);
-    //amrex::Print() <<  " About to call read_waves from ERF.H" << std::endl;
-    void read_waves (int lev);
-    //void send_to_ww3 (int lev);
-    //void read_waves (int lev);
-
-    //void send_to_ww3 (int lev);
-#endif
+    // The work behind GetWaveForcingWind and SetWaveFields at level lev
+    // (Coupling/ERF_WaveCoupling.cpp); public because they launch device lambdas.
+    void wave_forcing_wind (int lev, amrex::MultiFab& wind_speed, amrex::MultiFab& wind_dir) const;
+    void copy_wave_fields (int lev, const amrex::MultiFab& hs, const amrex::MultiFab& lwave);
 
     // Interface for advancing the data at one level by one "slow" timestep
     void advance_dycore (int level,
@@ -1448,6 +1467,9 @@ public:
     bool m_driver_has_atm2ocn_coupling = false;
     bool m_driver_uses_two_way_coupling = false;
     bool m_driver_atm2ocn_uses_state_contract = true;
+
+    // Set by EnableDriverWaveCoupling: a driver supplies Hwave/Lwave at level 0
+    bool m_driver_supplies_waves = false;
 
     // Coupled sea-surface temperature and its per-cell coverage flag, on the
     // layout reported by GetOceanToAtmosSurfaceLayout. Allocated on the first
@@ -2204,9 +2226,6 @@ private:
     // Wave coupling data
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> Hwave;
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> Lwave;
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> Hwave_onegrid;
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> Lwave_onegrid;
-    bool finished_wave = false;
 
     // array of flux registers
     amrex::Vector<std::unique_ptr<amrex::YAFluxRegister>> advflux_reg;
