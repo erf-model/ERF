@@ -81,12 +81,12 @@ def parse_args():
                         help="stop bisecting when dt_unstable/dt_max - 1 is below this")
     parser.add_argument("--sigma-tol", type=float, default=0.0,
                         help="largest fitted growth rate [1/s] still counted as stable")
-    parser.add_argument("--growth-tol", type=float, default=0.01,
+    parser.add_argument("--growth-tol", type=float, default=0.05,
                         help="a positive sigma only counts as unstable once E exceeds "
                              "(1 + growth_tol) * E(t=0) in the fit window")
     parser.add_argument("--fit-frac", type=float, default=0.5,
                         help="fit sigma over this trailing fraction of the run")
-    parser.add_argument("--kill-factor", type=float, default=10.0,
+    parser.add_argument("--kill-factor", type=float, default=2.0,
                         help="kill a run once E exceeds this multiple of E(t=0)")
     parser.add_argument("--initial-dz", type=float, default=10.0,
                         help="erf.initial_dz [m] passed to every run")
