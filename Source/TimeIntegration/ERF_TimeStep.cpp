@@ -295,16 +295,6 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                        << " with dt = " << dt[lev] << std::endl;
     }
 
-#ifdef ERF_USE_WW3_COUPLING
-    amrex::Print() <<  " About to call send_to_ww3 from ERF_Timestep" << std::endl;
-    send_to_ww3(lev);
-    amrex::Print() <<  " About to call read_waves from ERF_Timestep"  << std::endl;
-    read_waves(lev);
-    //send_to_ww3(lev);
-    //read_waves(lev);
-    //send_to_ww3(lev);
-#endif
-
     // Start each SBM coarse/fine register interval before the coarse step.
     // It remains pending until the coarse advance and every fine substep are
     // accepted below; only then may post_timestep consume it.

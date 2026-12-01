@@ -498,9 +498,11 @@ ifeq ($(USE_FFT),TRUE)
     DEFINES += -DERF_USE_FFT
 endif
 
-ifeq ($(USE_WW3_COUPLING), TRUE)
-    DEFINES += -DERF_USE_WW3_COUPLING
-endif
+# The ERF side of the coupling to a wave model, which a driver (COASTER) runs
+ERF_COUPLING_DIR = $(ERF_SOURCE_DIR)/Coupling
+include $(ERF_COUPLING_DIR)/Make.package
+VPATH_LOCATIONS   += $(ERF_COUPLING_DIR)
+INCLUDE_LOCATIONS += $(ERF_COUPLING_DIR)
 
 ERF_LSM_DIR = $(ERF_SOURCE_DIR)/LandSurfaceModel
 include $(ERF_LSM_DIR)/Make.package

@@ -266,7 +266,7 @@ only: a water column starts from the checkpoint's :math:`z_0`, and with
 ``constant`` at the restart. In a domain with no water column,
 ``erf.most.z0`` with ``roughness_type_sea = constant`` is still needed, though it acts on no column.
 
-If the ``charnock`` method is employed, the :math:`a` constant may be specified with ``erf.most.charnock_constant`` (defaults to 0.0185). If the ``modified_charnock`` method is employed, the depth :math:`d` may be specified with ``erf.most.modified_charnock_depth`` (defaults to 30 m). If the ``wave_coupled`` method is employed, the user must provide wave height and mean wavelength data.
+If the ``charnock`` method is employed, the :math:`a` constant may be specified with ``erf.most.charnock_constant`` (defaults to 0.0185). If the ``modified_charnock`` method is employed, the depth :math:`d` may be specified with ``erf.most.modified_charnock_depth`` (defaults to 30 m). If the ``wave_coupled`` method is employed, the significant wave height and mean wavelength come from a wave model (see :ref:`CouplingToWW3`): a driver such as COASTER supplies them at level 0 only, and the run stops when they are missing on a level where the sea roughness is computed.
 
 While the MOST methods relevant to air-sea interfaces (``charnock``, ``modified_charnock``, and ``wave_coupled``) dynamically compute :math:`z_{0}`, the ``constant`` case can also allow for spatially varying :math:`z_{0}` if an inputs file is employed. More specifically, one may specify
 

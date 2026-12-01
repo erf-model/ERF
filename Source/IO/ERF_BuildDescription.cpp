@@ -151,11 +151,6 @@ void write_description (std::ostream& os, erf_description::Format format)
 #else
     writer.value("multiblock", false);
 #endif
-#ifdef ERF_USE_WW3_COUPLING
-    writer.value("ww3_coupling", true);
-#else
-    writer.value("ww3_coupling", false);
-#endif
 #ifdef ERF_USE_TERRAIN_VELOCITY
     writer.value("terrain_velocity", true);
 #else
