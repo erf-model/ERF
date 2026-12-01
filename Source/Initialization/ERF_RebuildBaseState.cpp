@@ -416,7 +416,237 @@ ERF::rebuild_base_state_from_coarse (int lev)
     // Back into the valid region and the lateral ghost cells
     base_state[lev].ParallelCopy(work, 0, 0, ncomp, IntVect(0), IntVect(ngb[0],ngb[1],0));
 
+    // The vertical ghost cells inside the domain, in balance with the grid next to them
+    continue_base_state_hse_vertical(lev, base_state[lev]);
+
     (*physbcs_base[lev])(base_state[lev],0,base_state[lev].nComp(),base_state[lev].nGrowVect());
+}
+
+/**
+ * Continue the discrete hydrostatic balance of a refined level's base state into the cells
+ * inside the domain that are next to the level's grids in z but in none of them.
+ *
+ * A grid that stops below the top of the domain (or starts above its bottom) has ghost cells
+ * above (below) it that no grid of the level covers. The constructions of the base state
+ * balance the valid cells only (rebalance_columns integrates each column from the bottom of its
+ * grid to its top), and leave in those cells what the coarser level was interpolated to or the
+ * sounding sampled there, which is not in discrete balance with the cell next to it: over a
+ * 500 m hill the face between the top valid cell and the cell above was out by 50 Pa. The state
+ * in those cells is filled as a perturbation from this base state, so a resting atmosphere
+ * holds the same imbalance in its full pressure, and on a terrain-fitted mesh the horizontal
+ * pressure gradient of the top cells, which reaches into those cells through the slope of the
+ * coordinate surfaces, then drives a flow along them.
+ *
+ * Each such cell is given one value for the whole level, whichever grid holds it as a ghost
+ * cell (a cell below one grid can be a lateral ghost cell of the grid next to it, which starts
+ * lower): the columns are taken over the full height of the domain, and in each column a cell
+ * no grid covers, within the base state's ghost cells in z of a covered cell, is integrated from
+ * the nearer of the covered cells below and above it (the one below if they are as near) --
+ * so that between two grids stacked in a column with a gap between them the one face that
+ * cannot be in balance with both lies in the middle of the gap -- holding theta_0 and qv_0, by the same discrete relation
+ * rebalance_columns uses between two cells, with the density each covered cell holds; p_0 and
+ * pi_0 follow from the equation of state. Those cells only are then written into every grid
+ * that holds them; every other cell is left as it was.
+ *
+ * Not done on level 0 (every cell inside the domain is in a grid), without gravity, on EB, and
+ * for the init types whose base state is not built in hydrostatic balance.
+ *
+ * @param[in]     lev level of bs (nothing is done on level 0)
+ * @param[in,out] bs  base state on lev's grids, its valid cells balanced
+ */
+void
+ERF::continue_base_state_hse_vertical (int lev, MultiFab& bs)
+{
+    if (lev == 0 || !solverChoice.use_gravity) { return; }
+    if (solverChoice.terrain_type == TerrainType::EB) { return; }
+    if (solverChoice.init_type == InitType::Uniform ||
+        solverChoice.init_type == InitType::ConstantDensityLinearTheta) { return; }
+
+    const Box&    domain = geom[lev].Domain();
+    const IntVect ngb    = bs.nGrowVect();
+    const int     ngz    = ngb[2];
+    const int     nc     = bs.nComp();
+    if (ngz == 0) { return; }
+
+    const Real grav  = CONST_GRAV;
+    const Real rdOcp = solverChoice.rdOcp;
+#ifdef AMREX_USE_FLOAT
+    const Real tol   = Real(1.0e-6);
+#else
+    const Real tol   = Real(1.0e-10);
+#endif
+
+    // Every grid's ghost cells that are valid cells of another grid hold those values
+    bs.FillBoundary(geom[lev].periodicity());
+
+    // Which cells a grid of the level covers, in every grid's valid and ghost cells
+    iMultiFab covered(bs.boxArray(), bs.DistributionMap(), 1, ngb);
+    covered.setVal(0);
+    covered.setVal(1, 0);   // the valid cells only
+    covered.FillBoundary(geom[lev].periodicity());
+
+    // The columns: the grids grown laterally by the base state's ghost cells, inside the
+    //    domain, over its full height
+    BoxList bl;
+    for (int n = 0; n < static_cast<int>(bs.boxArray().size()); ++n) {
+        Box c = bs.boxArray()[n];
+        c.grow(0, ngb[0]); c.grow(1, ngb[1]);
+        c.setRange(2, domain.smallEnd(2), domain.length(2));
+        bl.push_back(c & domain);
+    }
+    BoxArray ba_col(std::move(bl));
+    ba_col.removeOverlap();
+    const DistributionMapping dm_col(ba_col);
+
+    // Each grid with its lateral ghost cells inside the domain, over the grid's own range in z:
+    //    the cells the constructions build as columns of the grid (the same in every grid they
+    //    are a ghost cell of), which start the columns no grid covers
+    BoxList bl_side;
+    for (int n = 0; n < static_cast<int>(bs.boxArray().size()); ++n) {
+        Box c = bs.boxArray()[n];
+        c.grow(0, ngb[0]); c.grow(1, ngb[1]);
+        bl_side.push_back(c & domain);
+    }
+    const BoxArray ba_side(std::move(bl_side));
+    MultiFab  side(ba_side, bs.DistributionMap(), nc, 0);
+    iMultiFab side_one(ba_side, bs.DistributionMap(), 1, 0);
+    side_one.setVal(1);
+    for (MFIter mfi(bs); mfi.isValid(); ++mfi) {
+        const Box sb = ba_side[mfi.index()];
+        side[mfi].template copy<RunOn::Device>(bs[mfi], sb, 0, sb, 0, nc);
+    }
+
+    MultiFab  col(ba_col, dm_col, nc, 0);
+    iMultiFab col_cov(ba_col, dm_col, 1, 0);
+    iMultiFab col_side(ba_col, dm_col, 1, 0);
+    iMultiFab col_set(ba_col, dm_col, 1, 0);
+    col.setVal(zero);
+    col_cov.setVal(0);
+    col_side.setVal(0);
+    col_set.setVal(0);
+    col.ParallelCopy(bs, 0, 0, nc, ngb, IntVect(0));
+    col.ParallelCopy(side, 0, 0, nc, IntVect(0), IntVect(0));
+    col_cov.ParallelCopy(covered, 0, 0, 1, ngb, IntVect(0));
+    col_side.ParallelCopy(side_one, 0, 0, 1, IntVect(0), IntVect(0));
+
+    // The heights of the cell centers, from the nodes as rebalance_columns forms them, or from
+    //    dz on a mesh without them
+    const bool use_nodes = (SolverChoice::mesh_type != MeshType::ConstantDz);
+    std::unique_ptr<MultiFab> col_znd;
+    if (use_nodes) {
+        BoxArray ba_nd(ba_col); ba_nd.surroundingNodes();
+        col_znd = std::make_unique<MultiFab>(ba_nd, dm_col, 1, 0);
+        col_znd->setVal(zero);
+        col_znd->ParallelCopy(*z_phys_nd[lev], 0, 0, 1, z_phys_nd[lev]->nGrowVect(), IntVect(0));
+    }
+    const Real z_lo = geom[lev].ProbLo(2);
+    const Real dz0  = geom[lev].CellSize(2);
+
+    for (MFIter mfi(col); mfi.isValid(); ++mfi)
+    {
+        const Box& cb = mfi.validbox();
+        const int  dlo = cb.smallEnd(2);
+        const int  dhi = cb.bigEnd(2);
+        Box slab = cb; slab.setRange(2, dlo);
+
+        const Array4<Real>        b   = col.array(mfi);
+        const Array4<int const>   cov_g = col_cov.const_array(mfi);
+        const Array4<int const>   sid   = col_side.const_array(mfi);
+        const Array4<int>         set   = col_set.array(mfi);
+        const Array4<Real const>  zn  = (use_nodes) ? col_znd->const_array(mfi) : Array4<Real const>{};
+
+        ParallelFor(slab, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+        {
+            // The cells the column starts from: those a grid covers, or in a column no grid
+            //    covers (a lateral ghost column of the level) those built as a grid's columns
+            bool has_valid = false;
+            for (int k = dlo; k <= dhi; ++k) { if (cov_g(i,j,k)) { has_valid = true; break; } }
+            auto cov = [=] (int ii, int jj, int kk) {
+                return (has_valid) ? (cov_g(ii,jj,kk) != 0) : (sid(ii,jj,kk) != 0);
+            };
+            // In such a column those cells are made the same in every grid that holds them
+            if (!has_valid) {
+                for (int k = dlo; k <= dhi; ++k) { if (sid(i,j,k)) { set(i,j,k) = 1; } }
+            }
+
+            auto zcc = [=] (int k) {
+                if (!zn) { return z_lo + (Real(k) + myhalf) * dz0; }
+                return Real(0.125) * (zn(i,j,k  ) + zn(i+1,j,k  ) + zn(i,j+1,k  ) + zn(i+1,j+1,k  )
+                                     +zn(i,j,k+1) + zn(i+1,j,k+1) + zn(i,j+1,k+1) + zn(i+1,j+1,k+1));
+            };
+
+            // Cell k from cell kn next to it, holding theta_0 and qv_0 in cell k.  The density of
+            //    cell kn is the one it holds, which is what the balance is measured with (not
+            //    every construction leaves it exactly the equation of state of p_0 and theta_0)
+            auto balance = [=] (int k, int kn) {
+                const Real qv_n = b(i,j,kn,BaseState::qv0_comp);
+                const Real p_n  = b(i,j,kn,BaseState::p0_comp);
+                const Real r_n  = b(i,j,kn,BaseState::r0_comp);
+                const Real th   = b(i,j,k ,BaseState::th0_comp);
+                const Real qv   = b(i,j,k ,BaseState::qv0_comp);
+                if (!(p_n > zero) || !(r_n > zero) || !(th > zero)) { return false; }
+                const Real dz   = zcc(k) - zcc(kn);
+                const Real C    = -p_n + myhalf * r_n * (one + qv_n) * grav * dz;
+
+                Real P = p_n;
+                Real T = getTgivenPandTh(P, th, rdOcp);
+                Real R = getRhogivenThetaPress(th, P, rdOcp, qv);
+                Real F = P + myhalf * R * (one + qv) * grav * dz + C;
+                HSEutils::Newton_Raphson_hse(tol, rdOcp, dz, grav, C, th, T, qv, qv, P, R, F, true);
+
+                b(i,j,k,BaseState::r0_comp ) = R;
+                b(i,j,k,BaseState::p0_comp ) = P;
+                b(i,j,k,BaseState::pi0_comp) = getExnergivenP(P, rdOcp);
+                return true;
+            };
+
+            // The distance from cell k to the nearest covered cell below (dir -1) or above (+1),
+            //    if it is within ngz cells
+            const int far = ngz + 1;
+            auto dist = [=] (int k, int dir) {
+                for (int m = 1; m <= ngz; ++m) {
+                    const int kk = k + dir*m;
+                    if (kk < dlo || kk > dhi) { break; }
+                    if (cov(i,j,kk)) { return m; }
+                }
+                return far;
+            };
+
+            // Each cell no grid covers is integrated from the nearer of the covered cells below
+            //    and above it (the one below if they are as near), so that between two grids
+            //    stacked in a column the one face that cannot be in balance with both lies in
+            //    the middle of the gap.  Up from below first, then down from above.
+            for (int k = dlo; k <= dhi; ++k) {
+                if (cov(i,j,k)) { continue; }
+                const int db = dist(k,-1);
+                if (db <= ngz && db <= dist(k,+1) && balance(k, k-1)) { set(i,j,k) = 1; }
+            }
+            for (int k = dhi; k >= dlo; --k) {
+                if (cov(i,j,k) || set(i,j,k)) { continue; }
+                const int da = dist(k,+1);
+                if (da <= ngz && da < dist(k,-1) && balance(k, k+1)) { set(i,j,k) = 1; }
+            }
+        });
+    }
+
+    // Into every grid's copy of the cells set above, and nothing else
+    MultiFab  tmp(bs.boxArray(), bs.DistributionMap(), nc, ngb);
+    iMultiFab tmp_set(bs.boxArray(), bs.DistributionMap(), 1, ngb);
+    tmp.setVal(zero);
+    tmp_set.setVal(0);
+    tmp.ParallelCopy(col, 0, 0, nc, IntVect(0), ngb, geom[lev].periodicity());
+    tmp_set.ParallelCopy(col_set, 0, 0, 1, IntVect(0), ngb, geom[lev].periodicity());
+
+    for (MFIter mfi(bs); mfi.isValid(); ++mfi)
+    {
+        const Array4<Real>       d  = bs.array(mfi);
+        const Array4<Real const> t  = tmp.const_array(mfi);
+        const Array4<int  const> ts = tmp_set.const_array(mfi);
+        ParallelFor(mfi.fabbox(), nc, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+        {
+            if (ts(i,j,k)) { d(i,j,k,n) = t(i,j,k,n); }
+        });
+    }
 }
 
 /**
@@ -426,9 +656,14 @@ ERF::rebuild_base_state_from_coarse (int lev)
  * The residual is dp_0/dz + rho_0 (1 + qv_0) |g| between vertically adjacent cells of the
  * same grid, with dz the distance between the cell centers (z_phys_cc), which is the balance
  * rebalance_columns and the initializations enforce (and, below the finest level of a nested
- * base state, build_nested_base_state).  It is checked over the valid region,
- * as compute_max_pressure_gradient_diagnostic does.  The tolerance is the one
- * compute_max_pressure_gradient_diagnostic uses.
+ * base state, build_nested_base_state).  It is checked over the valid region, as
+ * compute_max_pressure_gradient_diagnostic does, and on a refined level also on the face between
+ * a grid's top cell and the cell above it, and between its bottom cell and the cell below it,
+ * where that cell is inside the domain, in no grid of the level, and given its base state from
+ * this grid (continue_base_state_hse_vertical; the cell below is not when the cell below it is
+ * covered, the cell between two grids being integrated from the lower one).  The state there is a
+ * perturbation from that base state, and the top and bottom cells reach into it.  The tolerance is
+ * the one compute_max_pressure_gradient_diagnostic uses.
  *
  * Not checked: runs without gravity, EB (covered cells hold no meaningful base state), and
  * the init types whose base state is not built in hydrostatic balance (Uniform and
@@ -454,23 +689,55 @@ ERF::check_base_state_hse (int lev, const std::string& when, bool abort_if_fail)
     const MultiFab& zcc = *z_phys_cc[lev];
     const Real grav    = CONST_GRAV;
 
-    // The residual on each face, kept per cell so that its largest value can be located
-    MultiFab res(bs.boxArray(), bs.DistributionMap(), 1, 0);
+    // The residual on each face, kept per cell (the upper one) so that its largest value can
+    //    be located; the ghost cells hold the faces outside the grid
+    const int  ngz = bs.nGrowVect()[2];
+    const Box& domain = geom[lev].Domain();
+    MultiFab res(bs.boxArray(), bs.DistributionMap(), 1, ngz);
     res.setVal(zero);
+
+    // Which cells a grid of the level covers, for the faces outside the grids
+    iMultiFab covered(bs.boxArray(), bs.DistributionMap(), 1, IntVect(0,0,ngz));
+    covered.setVal(0);
+    covered.setVal(1, 0);
+    covered.FillBoundary(geom[lev].periodicity());
 
     for (MFIter mfi(bs); mfi.isValid(); ++mfi)
     {
-        // Faces between cells k-1 and k of this grid
-        Box bx = mfi.validbox();
+        // Faces between cells k-1 and k of this grid, and on a refined level the faces between
+        //    the grid and the cells just above and below it (see above)
+        const Box& vb = mfi.validbox();
+        const int  klo = vb.smallEnd(2);
+        const int  khi = vb.bigEnd(2);
+        Box bx = vb;
+        if (lev > 0) {
+            if (klo   > domain.smallEnd(2)) { bx.growLo(2,1); }
+            if (khi   < domain.bigEnd(2))   { bx.growHi(2,1); }
+        }
         bx.growLo(2,-1);
         if (!bx.ok()) { continue; }
 
         const Array4<Real const>& b = bs.const_array(mfi);
         const Array4<Real const>& zc = zcc.const_array(mfi);
         const Array4<Real      >& r = res.array(mfi);
+        const Array4<int  const>& cv = covered.const_array(mfi);
+        const int dlo = domain.smallEnd(2);
 
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
+            // The face above the grid's top cell, where the cell above is in no grid
+            if (k == khi+1 && cv(i,j,k)) { return; }
+            // The face below its bottom cell, where the cell below is in no grid and the cell
+            //    below that is not covered either (else it is integrated from there)
+            if (k == klo && k-1 < klo) {
+                // k == klo is the face between klo-1 and klo
+                if (cv(i,j,k-1)) { return; }
+                if (k-2 >= dlo && cv.contains(i,j,k-2) && cv(i,j,k-2)) { return; }
+            }
+
+            // (z_phys_cc may hold fewer ghost cells in z than the base state)
+            if (!zc.contains(i,j,k) || !zc.contains(i,j,k-1)) { return; }
+
             // The distance between the cell centers, which the vertical pressure gradient uses:
             //    the average of the nodes, as rebalance_columns forms it, except below the
             //    finest level where the base state is nested (ERF_NestedBaseState.cpp)
@@ -482,8 +749,8 @@ ERF::check_base_state_hse (int lev, const std::string& when, bool abort_if_fail)
         });
     }
 
-    const Real max_res   = res.max(0, 0);
-    const IntVect loc    = res.maxIndex(0);
+    const Real max_res   = res.max(0, ngz);
+    const IntVect loc    = res.maxIndex(0, ngz);
 
     // As in compute_max_pressure_gradient_diagnostic: a fixed bound, or the roundoff in p_0
     // spread over one vertical cell where that is larger (single precision)
