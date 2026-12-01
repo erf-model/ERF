@@ -3,7 +3,7 @@
 # (erf.radiation.seb_vegetation_type) for the ground of every column. With
 # erf.radiation.seb_soil_type_from_file and erf.radiation.seb_vegetation_type_from_file a
 # land column takes those of the ISLTYP and IVGTYP of the wrfinput file. make_wrfinput.py
-# writes a different pair of categories in neighbouring columns, every category but water
+# writes a different pair of categories in neighboring columns, every category but water
 # soil (14) on land; the deck's two categories, 6 and 10, stand for the rest. check_types.py
 # recomputes every column of the moisture fields in the 2D plotfiles from Noah-MP's tables.
 max_step = 1

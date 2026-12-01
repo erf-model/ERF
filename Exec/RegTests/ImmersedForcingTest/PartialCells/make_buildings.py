@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write cube_40m_10m_32x32.txt: one 40 m cube at the centre of a 320 m domain.
+"""Write cube_40m_10m_32x32.txt: one 40 m cube at the center of a 320 m domain.
 
 ERF terrain text format on 10 m nodes: nx, ny, then the x coordinates, the y
 coordinates and the heights z[ix*ny + iy], one value per line. The cube

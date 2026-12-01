@@ -2841,10 +2841,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                                     "${if_hb_lshape} amr.n_cell='16 8 80' erf.box1.in_box_hi_indices_crse='11 7 19' erf.box2.in_box_hi_indices_crse='13 7 31'" multilevel)
   # The same case on a stretched mesh (ratio 1.05 from 20 m): the implicit projection is solved with
   # the multigrid of the terrain Poisson solver, sigma in its face area factors (erf-model/ERF#4887).
-  # Measured: 1.5e-8 K implicit, 0.010 K with the freeze, whose hybrid FFT solve needs a build with
-  # FFT. amrex.fpe_trap_overflow=0: the coarsening set-up of that multigrid multiplies the largest
-  # Real by 1.5 when no direction can be coarsened further, which the deck's overflow trap stops.
-  set(if_hb_stretched "erf.grid_stretching_ratio=1.05 erf.initial_dz=20.0 amrex.fpe_trap_overflow=0")
+  # Measured: 1.5e-8 K implicit, 0.010 K with the freeze, whose hybrid FFT solve needs a build
+  # with FFT.
+  set(if_hb_stretched "erf.grid_stretching_ratio=1.05 erf.initial_dz=20.0")
   add_test_immersed_cf_heat_balance(ImmersedLES2LevHeatBalance_Stretched ImmersedLES2LevHeatBalance 300.0 1.0e-6 OFF OFF
                                     "${if_hb_stretched}" multilevel)
   if(ERF_ENABLE_FFT)
@@ -2882,7 +2881,7 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
   # treatments are solved with the multigrid of the terrain Poisson solver, the implicit one with
   # sigma in its face area factors (erf-model/ERF#4887). Measured: 6e-9 K implicit, -0.022 K with the
   # explicit treatment.
-  set(if_hb_mapfac "erf.test_mapfactor_amp=0.1 amrex.fpe_trap_overflow=0 ${if_hb_fft_option}")
+  set(if_hb_mapfac "erf.test_mapfactor_amp=0.1 ${if_hb_fft_option}")
   add_test_immersed_cf_heat_balance(ImmersedBuildingHeatBalance_MapFactor ImmersedBuildingHeatBalance 300.0 1.0e-6 OFF OFF
                                     "${if_hb_mapfac}" "")
   add_test_immersed_cf_heat_balance(ImmersedBuildingHeatBalance_MapFactor_Freeze ImmersedBuildingHeatBalance 300.0 1.0e-6 ON OFF
@@ -2893,7 +2892,7 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
   # before). Measured: 4e-9 K implicit and 0.032 K with the freeze; the L-shaped region -3e-7 K;
   # the stretched mesh 9e-9 K; two fine regions that meet across the periodic boundary in x
   # (solved as one region with solve_with_flat_mlmg) 2e-8 K, and 0.032 K with the freeze.
-  set(if_hb_2lev_mapfac "erf.test_mapfactor_amp=0.1 amrex.fpe_trap_overflow=0")
+  set(if_hb_2lev_mapfac "erf.test_mapfactor_amp=0.1")
   set(if_hb_wrap "erf.refinement_indicators='box1 box2' erf.box1.in_box_lo_indices_crse='0 0 0' erf.box1.in_box_hi_indices_crse='3 7 4' erf.box2.max_level=1 erf.box2.in_box_lo_indices_crse='12 0 0' erf.box2.in_box_hi_indices_crse='15 7 4' amr.grid_eff=1.0 amr.n_error_buf=0")
   # Double precision only: in single precision the round-off of the mean of theta = 300 K is
   # 1e-5 K, above the tolerance.
@@ -2925,11 +2924,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
   # the periodic boundary 2e-11 (1e-3); level 0 anelastic under a pseudo-incompressible level 1
   # 1e-8. Two-way: 3e-8 (1e-3), and 3e-8 with map factors; there the reflux and the average-down
   # leave a drift of their own (5e-8 in the same case without immersed forcing).
-  # Double precision only, as the other drift tests. The overflow trap of the decks is off: a
-  # pseudo-incompressible level is projected with the terrain Poisson multigrid (see
-  # if_hb_stretched above).
+  # Double precision only, as the other drift tests.
   if(ERF_PRECISION STREQUAL "DOUBLE")
-    set(if_pi "erf.compressibility_type=PseudoIncompressible erf.sum_interval=1 amrex.fpe_trap_overflow=0")
+    set(if_pi "erf.compressibility_type=PseudoIncompressible erf.sum_interval=1")
     set(if_pi_strat "${if_pi} erf.input_sounding_file=input_sounding_stratified erf.les_type=None")
     add_test_pi_drift(ImmersedBuildingHeatBalance_PseudoIncompressible ImmersedBuildingHeatBalance -8
         OPTIONS "${if_pi} ${if_hb_fft_option}" LABELS "immersed")
@@ -2951,7 +2948,7 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     add_test_pi_drift(ImmersedLES2LevHeatBalance_PseudoIncompressible_Wrap_OneWay_Freeze ImmersedLES2LevHeatBalance -4
         OPTIONS "${if_pi} ${if_hb_wrap} erf.coupling_type=OneWay erf.if_implicit_projection=false" LABELS "${if_pi_2lev_labels}" EXPECT_ABOVE)
     add_test_pi_drift(ImmersedLES2LevHeatBalance_AnelasticPseudoIncompressible_OneWay ImmersedLES2LevHeatBalance -7
-        OPTIONS "erf.compressibility_type='Anelastic PseudoIncompressible' erf.sum_interval=1 amrex.fpe_trap_overflow=0 erf.coupling_type=OneWay" LABELS "${if_pi_2lev_labels}")
+        OPTIONS "erf.compressibility_type='Anelastic PseudoIncompressible' erf.sum_interval=1 erf.coupling_type=OneWay" LABELS "${if_pi_2lev_labels}")
     add_test_pi_drift(ImmersedLES2LevHeatBalance_PseudoIncompressible ImmersedLES2LevHeatBalance -6
         OPTIONS "${if_pi}" LABELS "${if_pi_2lev_labels}")
     add_test_pi_drift(ImmersedLES2LevHeatBalance_PseudoIncompressible_Freeze ImmersedLES2LevHeatBalance -4
@@ -3159,6 +3156,26 @@ if(NOT WIN32 AND ERF_TEST_PYTHON)
   unset(TEST_FILES_DIR)
   add_test(${TEST_NAME} sh -c
     "rm -f ${CURRENT_TEST_BINARY_DIR}/energy.log && ${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/MoistBubble.i max_step=20 erf.plot_int_1=20 erf.check_int=-1 erf.moisture_model=Kessler 'erf.plot_vars_1=density qv qc qrain temp x_velocity y_velocity z_velocity' erf.energy_data_log=energy.log erf.sum_interval=1 erf.v=1 > ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log 2>&1 && ${ERF_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/check_energy_log.py ${CURRENT_TEST_BINARY_DIR}/plt00020 ${CURRENT_TEST_BINARY_DIR}/energy.log --row -1 --require-rain --tol ${_energy_tol}")
+  set_tests_properties(${TEST_NAME} PROPERTIES
+      TIMEOUT 600 PROCESSORS ${NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression" ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
+  unset(TEST_NAME)
+endif()
+# erf.acoustic_energy_data_log and the TriangularRidge terrain (#5419): a Gaussian acoustic
+# pulse over a ridge of slope 0.5 with substepping and beta_s above its stability limit
+# (a short, coarse .Exec_dev/AcousticEnergy/inputs_ridge). The logged Ea_pot and Ea_kin at
+# t = 0 and after 20 steps must match the sums from plt00000 and plt00020, Ea_tot must not
+# grow by more than 1 %, and Ea_pot(0) must be within 5 % of the analytical integral of
+# the pulse, p_amp^2/(2 gamma p_0) * (pi R^2/2) * L_y = 5.61e6 J
+# (Tests/check_acoustic_energy_log.py). 20 steps are too few to see the instability below
+# the beta_s limit (beta_s = 0 also passes), so this guards the diagnostic, the terrain and
+# the pulse, not the stability limit. ERF appends to the log, so the test removes it first.
+if(NOT WIN32 AND ERF_TEST_PYTHON)
+  set(TEST_NAME AcousticEnergy_Ridge)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  add_test(${TEST_NAME} sh -c
+    "rm -f ${CURRENT_TEST_BINARY_DIR}/acoustic_energy.log && ${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.i > ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log 2>&1 && ${ERF_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/check_acoustic_energy_log.py ${CURRENT_TEST_BINARY_DIR}/acoustic_energy.log ${CURRENT_TEST_BINARY_DIR}/plt00000:1 ${CURRENT_TEST_BINARY_DIR}/plt00020:-1 --tol ${_energy_tol} --expect-pot0 5.61e6")
   set_tests_properties(${TEST_NAME} PROPERTIES
       TIMEOUT 600 PROCESSORS ${NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
       LABELS "regression" ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
@@ -6071,7 +6088,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_RangeRaised "--land 0 0.5" "" runs
         "@PY@ file plt2d00000 --land 0 0.5 --log @LOG@ --count 78")
     # The top layer holds less than 0.09375 in 18 land columns (i + 2 j < 8); the lowest mean
-    # of the top metre is 0.10546875
+    # of the top meter is 0.10546875
     add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_BelowRange "" "erf.radiation.seb_prognostic_q_min=0.09375" stops
         "${_soil_named} && @PY@ log @LOG@ '[0.093750, 1.000000] m3/m3 on 18 land column(s) over the top 0.100000 m and on 0 over the top 1.000000 m' && @PY@ log @LOG@ 'the largest such mean' --absent")
     add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_NoSMOIS "--omit SMOIS" "" stops
@@ -6266,7 +6283,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     # The soil and land-use categories per column from the wrfinput file, with
     # erf.radiation.seb_soil_type_from_file and erf.radiation.seb_vegetation_type_from_file.
     # Tests/test_files/WRFInput_SEBTypeMaps/make_wrfinput.py writes a different ISLTYP and
-    # IVGTYP in neighbouring land columns, every STAS category but water (14) and every
+    # IVGTYP in neighboring land columns, every STAS category but water (14) and every
     # MODIS category, with a block of water columns in both boxes; the deck's categories
     # are 6 and 10. check_types.py recomputes the six moisture fields of every column from
     # Noah-MP's tables at the column's own water content, skin and shortwave, and checks
@@ -7202,7 +7219,7 @@ endif()
 # The flood coupling (erf.flood.*, Source/FloodCoupling) with the example flood engine
 # directory (Tests/FloodEngineExample) compiled in: Kessler rain for 60 s (120 steps of
 # 0.5 s) in a laterally periodic layer, made to vary about threefold over the columns by
-# a cool bubble off the centre, on 2 ranks with erf.flood.grid_ratio = 2. The example
+# a cool bubble off the center, on 2 ranks with erf.flood.grid_ratio = 2. The example
 # engine keeps all the water that falls, so on every flood cell its depth times 1000 kg/m3
 # must equal the surface rain accumulated in the column above it (check_depth.py, 1e-9
 # relative); a flood cell that read another column would fail. The ERF plotfile carries

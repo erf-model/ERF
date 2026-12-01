@@ -1328,7 +1328,7 @@ Notes
          **erf.force_stage1_single_substep** = 0, to the next multiple of 6).
 
 -  | A fixed timestep must respect the CFL limit.  Whenever a level has a new set of grids (at
-     initialisation, and right after a regrid), the Courant number of the fixed timestep on that
+     initialization, and right after a regrid), the Courant number of the fixed timestep on that
      level is computed from the same estimate as the adaptive timestep (for compressible flow the
      advective and acoustic speeds, with a third of the horizontal acoustic speed only when
      substepping, also with EB; for anelastic flow the advective speeds).  The limit is
@@ -1595,6 +1595,16 @@ List of Parameters
 |                                     | internal energy with constant heat capacities, from      |                    |                  |
 |                                     | liquid water at the triple point, plus kinetic and       |                    |                  |
 |                                     | potential energy; ERF does not conserve it exactly       |                    |                  |
++-------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.acoustic_energy_data_log**    | Output filename for the volume integral (all levels) of  | One string         | NONE             |
+|                                     | the linear acoustic energy, p'^2/(2 rho_0 c_0^2) and     |                    |                  |
+|                                     | rho_0 |u'|^2/2, with p' = p - p_0 measured from the base |                    |                  |
+|                                     | state and c_0^2 = gamma p_0/rho_0. Columns are time,     |                    |                  |
+|                                     | Ea_pot, Ea_kin and Ea_tot, written every                 |                    |                  |
+|                                     | erf.sum_interval steps or erf.sum_period seconds         |                    |                  |
++-------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.acoustic_energy_ref_vel**     | Background velocity [m/s] subtracted from u to give u'   | Three Reals        | 0 0 0            |
+|                                     | in the acoustic energy                                   |                    |                  |
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.profile_int**                 | Interval (number) of steps between outputs               | Integer            | -1               |
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -4362,7 +4372,21 @@ List of Parameters
 |                                  | terrain                                                  |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **prob.z_offset**                | vertical offset [m] applied by the ``WoA``,              | Real               | 0.0              |
-|                                  | ``RaisedFlat`` and ``Cos4Hill`` custom terrain           |                    |                  |
+|                                  | ``RaisedFlat``, ``Cos4Hill`` and ``TriangularRidge``     |                    |                  |
+|                                  | custom terrain                                           |                    |                  |
++----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **prob.ridge_half_width**        | half width [m] of the base of the ``TriangularRidge``    | Real > 0           | 1000.0           |
+|                                  | custom terrain, a ridge in x with height                 |                    |                  |
+|                                  | ``ridge_slope*(ridge_half_width-|x-ridge_xc|)``          |                    |                  |
+|                                  | where that is positive                                   |                    |                  |
++----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **prob.ridge_slope**             | slope dz/dx of the flanks of the ``TriangularRidge``     | Real               | 0.1              |
+|                                  | custom terrain; the peak height is                       |                    |                  |
+|                                  | ``ridge_slope*ridge_half_width``                         |                    |                  |
++----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **prob.ridge_xc**                | x position [m] of the peak of the ``TriangularRidge``    | Real               | domain center    |
+|                                  | custom terrain, in physical coordinates (x divided       |                    |                  |
+|                                  | by the map factor)                                       |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **prob.Ampl**                    | amplitude [m] of the ``MovingSineWave`` custom terrain   | Real               | 0.0              |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -4556,7 +4580,9 @@ building combinations.
 |                                   | FFT build, rectangular refined regions), otherwise       |                    |                  |
 |                                   | multigrid. A FullyCompressible                           |                    |                  |
 |                                   | level keeps the drag in the momentum source.             |                    |                  |
-|                                   | Refused with thin immersed bodies (zero-flux faces)      |                    |                  |
+|                                   | Refused with thin immersed bodies (zero-flux faces).     |                    |                  |
+|                                   | Off by default; recommended for Anelastic and            |                    |                  |
+|                                   | PseudoIncompressible runs.                               |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.if_z0**                     | roughness length [m] used by the immersed forcing wall   | Real > 0           | 0.1              |
 |                                   | model                                                    |                    |                  |
@@ -5344,6 +5370,21 @@ List of Parameters
 | **erf.moisture_tight_coupling**   | If true, advance microphysics after every slow step in   | Boolean              | false            |
 |                                   | the dycore; otherwise, update after the dycore has been  |                      |                  |
 |                                   | advanced at each timestep                                |                      |                  |
++-----------------------------------+----------------------------------------------------------+----------------------+------------------+
+| **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
+|                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |
+|                                   | diagnostic routines; colder than its fit range each      | Huang                |                  |
+|                                   | correlation falls back to Murphy & Koop (2005). Flatau   |                      |                  |
+|                                   | keeps prior ERF results and is accurate in the           |                      |                  |
+|                                   | troposphere; MurphyKoop is the most accurate for very    |                      |                  |
+|                                   | cold conditions; the others match other models. See      |                      |                  |
+|                                   | :ref:`saturation-vapor-pressure`                         |                      |                  |
++-----------------------------------+----------------------------------------------------------+----------------------+------------------+
+| **erf.override_native_saturation**| If true, Morrison, WSM6 and WDM6 use                     | Boolean              | false            |
+|                                   | ``erf.saturation_method`` instead of their own           |                      |                  |
+|                                   | correlations. Requires their native C++ implementation   |                      |                  |
+|                                   | (``erf.use_*_cpp_answer = true``); the default keeps     |                      |                  |
+|                                   | bit-for-bit agreement with the Fortran schemes           |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.morrison_ndcnst**           | Constant cloud-droplet number concentration for Morrison | Positive real        | 250 (cm^-3)      |
 |                                   | when constant droplet number is active                   | (cm^-3)              |                  |

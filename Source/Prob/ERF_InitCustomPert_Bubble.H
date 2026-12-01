@@ -48,6 +48,8 @@
 
     bool use_empirical = false;
     pp_prob.query("use_empirical_psat",use_empirical);
+    // The legacy empirical fit is Huang (2018); otherwise use erf.saturation_method
+    const SatMethod sat_method = use_empirical ? SatMethod::Huang : SolverChoice::saturation_method;
 
     if (do_moist_bubble) {
         Vector<Real> h_r(khi+2);
@@ -62,10 +64,10 @@
 
         if (use_z_phys) {
             HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(),h_p.data(),h_q_v.data(),m_zlevels_stag[lev].data(),khi,
-                                                     qt_init,eq_pot_temp,use_empirical,false);
+                                                     qt_init,eq_pot_temp,sat_method,false);
         } else {
             HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(),h_p.data(),h_q_v.data(),dz,geomdata.ProbLo(2),khi,
-                                                     qt_init,eq_pot_temp,use_empirical,false);
+                                                     qt_init,eq_pot_temp,sat_method,false);
         }
 
         Gpu::copyAsync(Gpu::hostToDevice, h_r.begin(), h_r.end(), d_r.begin());
@@ -122,8 +124,8 @@
             theta_total  = theta_back[k]*(delta_theta/amrex::Real(300.0) + 1);
             Real T = getTgivenPandTh(p_back[k], theta_total, RdoCp);
             rho    = p_back[k]/(R_d*T*(one_d + RvoRd*q_v_back[k]));
-            RH     = compute_relative_humidity(use_empirical);
-            Real q_v_hot = vapor_mixing_ratio(p_back[k], T, RH);
+            RH     = compute_relative_humidity(sat_method);
+            Real q_v_hot = vapor_mixing_ratio(p_back[k], T, RH, sat_method);
 
             // Compute background quantities
             Real T_back   = getTgivenPandTh(p_back[k], theta_back[k], RdoCp);

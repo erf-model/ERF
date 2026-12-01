@@ -180,7 +180,7 @@ void expect_column (const MultiFab& m, int ic, const Expected& e, const char* wh
     EXPECT_NEAR(value_at(m, ic, CanopyResistanceWithoutVPD), e.r_canopy, tol * e.r_canopy) << what;
     EXPECT_NEAR(value_at(m, ic, SoilResistance), e.r_soil, tol * (Real(1.0) + e.r_soil)) << what;
     EXPECT_NEAR(value_at(m, ic, GroundRelativeHumidity), e.rh, tol) << what;
-    EXPECT_EQ(value_at(m, ic, VapourDeficitParameter), e.hs) << what;
+    EXPECT_EQ(value_at(m, ic, VaporDeficitParameter), e.hs) << what;
 }
 
 } // namespace

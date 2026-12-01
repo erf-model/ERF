@@ -24,6 +24,7 @@
 #include "ERF_ShocTransportStruct.H"
 #include "ERF_CanopyTurbStruct.H"
 #include "ERF_MOSTUtils.H"
+#include "ERF_SaturationUtils.H"
 
 /**
  * Enum of possible plotfile types.
@@ -814,6 +815,12 @@ struct SolverChoice {
         }
 
         pp.query_enum_case_insensitive("moisture_model",moisture_type);
+
+        // Saturation vapor pressure correlation used throughout ERF. Morrison, WSM6
+        // and WDM6 keep their own correlations (and their Fortran agreement) unless
+        // override_native_saturation is set.
+        pp.query_enum_case_insensitive("saturation_method",saturation_method);
+        pp.queryAdd("override_native_saturation",override_native_saturation);
 
 #ifdef ERF_SBM_AMR_QUALIFICATION
         pp.queryAdd("sbm_amr_qualification_test", sbm_amr_qualification_test);
@@ -1613,7 +1620,7 @@ struct SolverChoice {
                     amrex::Abort("erf.if_surf_moist_flux and erf.if_surf_moist: give one surface moisture condition, not both");
                 }
                 if (moisture_indices.qv == MoistureComponentIndices::absent) {
-                    amrex::Abort("erf.if_surf_moist_flux / erf.if_surf_moist need a moisture model that carries water vapour "
+                    amrex::Abort("erf.if_surf_moist_flux / erf.if_surf_moist need a moisture model that carries water vapor "
                                  "(erf.moisture_model)");
                 }
                 if (!(std::abs(if_surf_moist_flux) <= amrex::Real(0.01))) {
@@ -1621,7 +1628,7 @@ struct SolverChoice {
                                  "0.0001 is a strong evaporation)");
                 }
                 if (moist_surf_set && !(if_surf_moist <= amrex::Real(0.1))) {
-                    amrex::Abort("erf.if_surf_moist must be in [0, 0.1] kg/kg (a surface water vapour mixing ratio)");
+                    amrex::Abort("erf.if_surf_moist must be in [0, 0.1] kg/kg (a surface water vapor mixing ratio)");
                 }
             }
         }
@@ -1987,7 +1994,7 @@ struct SolverChoice {
             // the moist TKE buoyancy of the k-eqn RANS reads the water vapor and its flux
             if (turbChoice[lev].rans_moist_buoyancy &&
                 moisture_indices.qv == MoistureComponentIndices::absent) {
-                amrex::Abort("erf.rans_moist_buoyancy needs a moisture model that carries water vapour "
+                amrex::Abort("erf.rans_moist_buoyancy needs a moisture model that carries water vapor "
                              "(erf.moisture_model; level " + std::to_string(lev) + ")");
             }
             // the log-consistent shear of the k-eqn RANS assumes the log law of the ground below
@@ -2833,6 +2840,11 @@ struct SolverChoice {
         } else {
             amrex::Print() << "Moisture Model: None" << std::endl;
         }
+        amrex::Print() << "Saturation Method: " << amrex::getEnumNameString(saturation_method);
+        if (override_native_saturation) {
+            amrex::Print() << " (overrides the Morrison/WSM6/WDM6 correlations)";
+        }
+        amrex::Print() << std::endl;
 
         if (terrain_type == TerrainType::StaticFittedMesh) {
             amrex::Print() << "Terrain Type: StaticFittedMesh" << std::endl;
@@ -3016,6 +3028,16 @@ struct SolverChoice {
 
     inline static
     MeshType mesh_type = MeshType::ConstantDz;
+
+    // Saturation vapor pressure correlation (erf.saturation_method). Static so
+    // that code without a SolverChoice in scope can read it on the host; copy it
+    // to a local before capturing it in a GPU kernel.
+    inline static
+    SatMethod saturation_method = SatMethod::Flatau;
+
+    // Let saturation_method replace the native Morrison/WSM6/WDM6 correlations
+    inline static
+    bool override_native_saturation = false;
 
     /**
      * @brief Override the globally selected mesh type.

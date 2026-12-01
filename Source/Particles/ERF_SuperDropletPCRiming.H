@@ -10,7 +10,7 @@
 
 #include "ERF_NumericalConstants.H"
 #include "ERF_MicrophysicsConstants.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_SuperDropletPCMassChange.H"
 
 #ifdef ERF_USE_PARTICLES
@@ -107,13 +107,15 @@ namespace SDRiming
                                         const ParticleReal a_P, /*!< pressure */
                                         const ParticleReal a_qv, /*!< vapor fraction */
                                         const ParticleReal a_D, /*!< diffusivity coeff */
-                                        const SDMassChangeUtils_SV::dMdt<ParticleReal>& a_dmdt /*!< mass change utilities */)
+                                        const SDMassChangeUtils_SV::dMdt<ParticleReal>& a_dmdt, /*!< mass change utilities */
+                                        const SatMethod a_sat_method = SatMethod::Flatau /*!< saturation correlation */)
     {
         // erf_qsati takes pressure in mbar and erf_esati returns mbar; a_P arrives in Pa
-        Real qsat_r = Real(zero); erf_qsati(a_T, a_P/Real(100.0), qsat_r);
+        const Real esi = erf_esati(a_T, a_sat_method);
+        Real qsat_r = erf_qsat_from_esat(esi, a_P/Real(100.0));
         ParticleReal qsat = ParticleReal(qsat_r);
         auto sup_sat  = a_qv/qsat - ParticleReal(one);
-        auto drho  = sup_sat / (a_D * a_dmdt.Fk_plus_Fd(a_T, ParticleReal(erf_esati(a_T)*Real(100.0)), a_D));
+        auto drho  = sup_sat / (a_D * a_dmdt.Fk_plus_Fd(a_T, ParticleReal(esi*Real(100.0)), a_D));
         auto dT = (a_dmdt.L * a_D / a_dmdt.K) * drho;
         return a_T + dT;
     }
@@ -145,7 +147,8 @@ namespace SDRiming
                                            const ParticleReal a_T,           /*!< temperature [K] */
                                            const ParticleReal a_rhom,        /*!< moist air density [kg/m^3] */
                                            const ParticleReal a_P,           /*!< pressure [Pa] */
-                                           const ParticleReal a_qv           /*!< water vapor mixing ratio [kg/kg] */)
+                                           const ParticleReal a_qv,          /*!< water vapor mixing ratio [kg/kg] */
+                                           const SatMethod a_sat_method = SatMethod::Flatau /*!< saturation correlation */)
     {
         auto r_um = a_radius * ParticleReal(1.0e6);
         auto mu = viscCoeff(a_T);
@@ -158,7 +161,7 @@ namespace SDRiming
         auto v_impact_ratio = impactVelocity_RasmussenHeymsfield1985(Re,St);
         auto v_impact = std::abs(a_vz_i - a_vz_w) * v_impact_ratio;
 
-        auto T_surf = std::min(ParticleReal(-0.01), iceSurfaceTemperature(a_T,a_P,a_qv,a_D,a_dmdt) - ParticleReal(tmelt));
+        auto T_surf = std::min(ParticleReal(-0.01), iceSurfaceTemperature(a_T,a_P,a_qv,a_D,a_dmdt,a_sat_method) - ParticleReal(tmelt));
         auto var_Y = -r_um * v_impact/T_surf;
 
         ParticleReal rho_rime = ParticleReal(zero);

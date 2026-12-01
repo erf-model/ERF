@@ -393,13 +393,16 @@ variable-coefficient equation follows the mesh
 The choice follows the build and the mesh, not ``erf.use_fft``. Refined regions that meet
 across a periodic boundary are solved as one region with multigrid on the level's periodic
 geometry: with the second solver on a constant :math:`\Delta z`, and with the multigrid for
-regions that are not rectangles otherwise (:ref:`subsec:LinearSolvers`). The third solver
-multiplies the largest real number by 1.5 while it sets up its coarse levels, so a run with
-``amrex.fpe_trap_overflow = 1`` stops there; run it with that trap off.
+regions that are not rectangles otherwise (:ref:`subsec:LinearSolvers`).
 
 Thin immersed bodies (``erf.zero_xflux_faces``, ``erf.zero_yflux_faces``, ``erf.zero_zflux_faces``)
 have their own projection, which does not take :math:`\sigma`. The option is refused with them
 when the inputs are read.
+
+The option is off by default, so existing inputs keep their answers. It is recommended for
+anelastic and pseudo-incompressible runs with immersed forcing. In the 40 m hill test of
+`erf-model/ERF#4887 <https://github.com/erf-model/ERF/issues/4887>`_ (one level, 60 steps), the
+largest change of :math:`\theta` in the fluid fell from 9.0 K to :math:`2 \times 10^{-7}` K with it.
 
 On a pseudo-incompressible level (:ref:`PseudoIncompressibleEquations`) the projection acts on
 :math:`m = \beta_{pi}\,(\rho\mathbf{u})` with :math:`\beta_{pi} = \rho_0\theta_0/\rho` on the

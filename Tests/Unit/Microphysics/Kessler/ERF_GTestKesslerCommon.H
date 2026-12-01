@@ -27,7 +27,7 @@
 #include <ERF_IndexDefines.H>
 #include <ERF_Kessler.H>
 #include <ERF_KesslerUtils.H>
-#include <ERF_MicrophysicsUtils.H>
+#include <ERF_SaturationUtils.H>
 
 namespace kessler_test {
 

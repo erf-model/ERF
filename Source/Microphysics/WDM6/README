@@ -154,7 +154,7 @@ check that distinguishes real coverage from a no-op:
 - `inputs_BF02_moist_bubble_wdm6_water` (`erf.is_land=0`) — maritime autoconversion
   threshold
 
-The third, honouring physical cell thickness on a stretched mesh, is **not
+The third, honoring physical cell thickness on a stretched mesh, is **not
 covered**: see "Gotchas".
 
 **Both literal-precision configurations are viable.** The default reproduces the
@@ -297,7 +297,7 @@ by watching a metric.
 
 **4. `erf.init_type = MoistBaseState` on a stretched mesh.** This combination used
 to stop at an `AMREX_ALWAYS_ASSERT(mesh_type == ConstantDz)` in
-`Source/Initialization/ERF_Init1D.cpp`, so the code path that honours physical cell
+`Source/Initialization/ERF_Init1D.cpp`, so the code path that honors physical cell
 thickness could not be exercised on Bubble. The moist base state is now integrated
 over the stretched levels, so a stretched Bubble run is possible; on a uniform mesh
 the result is bit-identical to the old `CellSize(2)` shortcut.
@@ -319,7 +319,7 @@ passed through. Testing `== 2` would treat building cells as maritime.
 **7. Diagnostic prints are not observationally neutral.** Removing debug prints that
 *read* intermediate expressions (`log(tr)`, `exp(log(tr)*(xa))`) changed this
 scheme's Fortran answer by ~1e-18 at step 1, growing to ~4e-11 by step 100. The
-likely mechanism is that materialising those intermediates for printing inhibits
+likely mechanism is that materializing those intermediates for printing inhibits
 gfortran's default `-ffp-contract=fast`, so removing the print lets the compiler
 fuse into an FMA. Prints that consume already-stored variables showed no such
 effect. Do not assume adding or removing instrumentation is free.

@@ -696,7 +696,7 @@ void WDM6::Advance (const Real& dt_advance,
 }
 
 void WDM6::AdvanceColumns (const Real& dt_advance,
-                           const SolverChoice& /*solverChoice*/)
+                           const SolverChoice& solverChoice)
 {
     // ---------------------------------------------------------------
     // Dual-mode implementation following WSM6 pattern:
@@ -753,6 +753,17 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!run_wdm6_fort || m_columns.boxes_span_domain(),
         "WDM6: the Fortran bridge (erf.use_wdm6_cpp_answer = false) requires every box to span "
         "the domain in z (no grids split in z, and no refined levels short of the domain top or bottom)");
+#endif
+
+    // The shared saturation correlation replaces the native Clausius-Clapeyron form
+    // only on request, so the default C++ answer stays bit-for-bit with the Fortran
+    // scheme. Above freezing its ice value follows the water curve, as the native one does.
+    const bool use_shared_sat = solverChoice.override_native_saturation;
+    const SatMethod sat_method = solverChoice.saturation_method;
+#ifdef ERF_USE_WDM6_FORT
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!(use_shared_sat && run_wdm6_fort),
+        "WDM6: erf.override_native_saturation = true requires erf.use_wdm6_cpp_answer = true; "
+        "the Fortran scheme always uses its own saturation pressure");
 #endif
 
     // Physical constants
@@ -1329,7 +1340,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     const Real tr = ttp / t_arr(i,j,k);
 
                     // Saturation over water
-                    Real qsw = Real(psat) * std::exp(std::log(tr) * xa) * std::exp(xb * (Real(1.0) - tr));
+                    Real qsw = use_shared_sat
+                        ? Real(100.0) * erf_esatw(t_arr(i,j,k), sat_method)
+                        : Real(psat) * std::exp(std::log(tr) * xa) * std::exp(xb * (Real(1.0) - tr));
                     qsw = amrex::min(qsw, wdm6_literal(0.99) * p_arr(i,j,k));
                     qsw = Real(ep2) * qsw / (p_arr(i,j,k) - qsw);
                     qsw = amrex::max(qsw, Real(qmin));
@@ -1337,7 +1350,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     rhw_arr(i,j,k) = amrex::max(qv_arr(i,j,k) / qsw, Real(qmin));
 
                     // Saturation over ice
-                    Real qsi = (t_arr(i,j,k) < ttp)
+                    Real qsi = use_shared_sat
+                        ? Real(100.0) * erf_esati_or_esatw(t_arr(i,j,k), sat_method)
+                        : (t_arr(i,j,k) < ttp)
                         ? Real(psat) * std::exp(std::log(tr) * xai) * std::exp(xbi * (Real(1.0) - tr))
                         : Real(psat) * std::exp(std::log(tr) * xa) * std::exp(xb * (Real(1.0) - tr));
                     qsi = amrex::min(qsi, wdm6_literal(0.99) * p_arr(i,j,k));
@@ -3190,7 +3205,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
             ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real tr = ttp / t_arr(i,j,k);
-                Real qsw = Real(psat) * std::exp(std::log(tr) * xa)
+                Real qsw = use_shared_sat
+                         ? Real(100.0) * erf_esatw(t_arr(i,j,k), sat_method)
+                         : Real(psat) * std::exp(std::log(tr) * xa)
                                      * std::exp(xb * (Real(1.) - tr));
                 qsw = amrex::min(qsw, wdm6_literal(0.99) * p_arr(i,j,k));
                 qsw = Real(ep2) * qsw / (p_arr(i,j,k) - qsw);
@@ -3198,7 +3215,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 qsatw_arr(i,j,k) = qsw;
 
                 Real qsi;
-                if (t_arr(i,j,k) < ttp) {
+                if (use_shared_sat) {
+                    qsi = Real(100.0) * erf_esati_or_esatw(t_arr(i,j,k), sat_method);
+                } else if (t_arr(i,j,k) < ttp) {
                     qsi = Real(psat) * std::exp(std::log(tr) * xai)
                         * std::exp(xbi * (Real(1.) - tr));
                 } else {
@@ -3319,7 +3338,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 }
 
                 const Real tr = ttp / t_arr(i,j,k);
-                Real qsw = Real(psat) * std::exp(std::log(tr) * xa)
+                Real qsw = use_shared_sat
+                         ? Real(100.0) * erf_esatw(t_arr(i,j,k), sat_method)
+                         : Real(psat) * std::exp(std::log(tr) * xa)
                                      * std::exp(xb * (Real(1.0) - tr));
                 qsw = amrex::min(qsw, wdm6_literal(0.99) * p_arr(i,j,k));
                 qsw = Real(ep2) * qsw / (p_arr(i,j,k) - qsw);

@@ -128,7 +128,7 @@ TEST(SEBSoilMoisture, SoilResistanceFollowsSakaguchiZeng)
                                               Real(0.1), noahmp_soil_resistance_exponent), Real(1.0e6));
 }
 
-TEST(SEBSoilMoisture, TwoSourceSurfaceMixingRatioAndVapourDeficit)
+TEST(SEBSoilMoisture, TwoSourceSurfaceMixingRatioAndVaporDeficit)
 {
     using namespace erf_surface_moisture;
     const Real q_sat = Real(0.020);
@@ -153,10 +153,10 @@ TEST(SEBSoilMoisture, TwoSourceSurfaceMixingRatioAndVapourDeficit)
                                                 q_sat, Real(0.2), q_air),
                 q_air + Real(0.1) * (Real(0.2) * q_sat - q_air), tol);
     // The vapor-deficit factor: 1 with no deficit, smaller with one, floored at 0.01.
-    EXPECT_EQ(vapour_deficit_factor(Real(36.35), Real(0.010), Real(0.012)), Real(1.0));
-    EXPECT_NEAR(vapour_deficit_factor(Real(36.35), Real(0.020), Real(0.010)),
+    EXPECT_EQ(vapor_deficit_factor(Real(36.35), Real(0.010), Real(0.012)), Real(1.0));
+    EXPECT_NEAR(vapor_deficit_factor(Real(36.35), Real(0.020), Real(0.010)),
                 Real(1.0) / (Real(1.0) + Real(0.3635)), tol);
-    EXPECT_EQ(vapour_deficit_factor(Real(1.0e6), Real(0.020), Real(0.010)), Real(0.01));
+    EXPECT_EQ(vapor_deficit_factor(Real(1.0e6), Real(0.020), Real(0.010)), Real(0.01));
     // The canopy resistance divides by that factor and is capped after the divide, so a
     // resistance below the cap cannot exceed it once the factor is applied.
     EXPECT_NEAR(canopy_resistance(Real(200.0), Real(36.35), Real(0.020), Real(0.010)),

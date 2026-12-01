@@ -17,6 +17,7 @@ using namespace amrex;
 void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 {
     bool do_cond = m_do_cond;
+    const SatMethod sat_method = solverChoice.saturation_method;
     auto tabs    = mic_fab_vars[MicVar_Kess::tabs];
     auto domain  = m_geom.Domain();
     int k_lo = domain.smallEnd(2);
@@ -58,8 +59,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                 Real qsat_local, dtqsat_local;
                 Real pressure = pres_array(i,j,k);
                 // Kessler stores pressure in mbar / hPa for the qsat helpers.
-                erf_qsatw(tabs_array(i,j,k), pressure, qsat_local);
-                erf_dtqsatw(tabs_array(i,j,k), pressure, dtqsat_local);
+                erf_qsatw_dtqsatw(tabs_array(i,j,k), pressure, qsat_local, dtqsat_local, sat_method);
 
                 if (qsat_local <= Real(0)) {
                     amrex::Warning("qsat computed as non-positive; setting to Real(0)!");
@@ -310,8 +310,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 
                 Real pressure = pres_array(i,j,k);
                 // Kessler stores pressure in mbar / hPa for the qsat helpers.
-                erf_qsatw(tabs_array(i,j,k), pressure, qsat);
-                erf_dtqsatw(tabs_array(i,j,k), pressure, dtqsat);
+                erf_qsatw_dtqsatw(tabs_array(i,j,k), pressure, qsat, dtqsat, sat_method);
 
                 const KesslerSaturationAdjustment saturation_adjustment =
                     kessler_saturation_adjustment(qv_array(i,j,k), qc_array(i,j,k), qsat, dtqsat,

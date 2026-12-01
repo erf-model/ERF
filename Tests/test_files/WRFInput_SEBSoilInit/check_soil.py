@@ -2,8 +2,8 @@
 """Compare the balance's soil water in a 2D plotfile with the layer means of make_wrfinput.py.
 
 The fields are seb_q_sfc (q_s) and seb_q_deep (q_deep). On land with the input, q_s starts
-at the mean of the file's SMOIS over the top --d1 metres and q_deep is the mean over the top
---d2 metres; on water they are the deck's defaults. This script works the means out on its
+at the mean of the file's SMOIS over the top --d1 meters and q_deep is the mean over the top
+--d2 meters; on water they are the deck's defaults. This script works the means out on its
 own from the layer thicknesses: it does not read ERF's weights.
 
   check_soil.py file PLT [--all-land] [--d1 M] [--d2 M] [--dzs A B C D]
@@ -52,7 +52,7 @@ REPORT = re.compile(r"ERF::init_seb_soil_moisture_from_file: level (\d+): the so
 
 
 def weights(dzs, depth):
-    """The share of each layer in the top `depth` metres: overlap / sum of the overlaps."""
+    """The share of each layer in the top `depth` meters: overlap / sum of the overlaps."""
     out, top = [], 0.0
     for dz in dzs:
         out.append(max(0.0, min(top + dz, depth) - top))

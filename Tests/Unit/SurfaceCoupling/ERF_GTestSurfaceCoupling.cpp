@@ -174,7 +174,7 @@ TEST(SurfaceGrid, ChecksNameTheCoupling)
     MultiFab nodal(convert(sg.ba, IntVect(1, 0, 0)), sg.dm, 1, 1);
     EXPECT_FALSE(surface_pairs_with_atm(nodal, atm_ok, sg));
     msg = erf_gtest::abort_message([&] { surface_fill_boundary(nodal, sg.geom, test_names()); });
-    EXPECT_NE(msg.find("[FIRE] Filling the ghost cells of the fire grid: the MultiFab must be cell-centred"),
+    EXPECT_NE(msg.find("[FIRE] Filling the ghost cells of the fire grid: the MultiFab must be cell-centered"),
               std::string::npos) << msg;
 }
 

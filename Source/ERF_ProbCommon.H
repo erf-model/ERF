@@ -633,7 +633,7 @@ public:
                     std::string reason =
                         (map_proj == 6)
                         ? "; latitude/longitude WPS grids are not supported because their "
-                          "DX/DY are in degrees rather than metres"
+                          "DX/DY are in degrees rather than meters"
                         : "; supported projections are 1 (Lambert), 2 (polar), "
                           "and 3 (Mercator)";
                     amrex::Abort("WPS terrain file '" + fname + "' uses unsupported MAP_PROJ=" +

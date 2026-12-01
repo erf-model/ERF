@@ -6,8 +6,8 @@ Usage: check_thin_body_gradp.py <plotfile> [--tol T]
 
 project_velocity_tb adds each corrector pass's pressure increment phi to pp_inc
 (plotted as pert_pres when erf.compressibility_type = Anelastic) and its face gradient to gradp
-(plotted, averaged to cell centres, as dpdx, dpdy, dpdz). The average of the two
-face gradients around a cell is the centred difference of the cell values, so in
+(plotted, averaged to cell centers, as dpdx, dpdy, dpdz). The average of the two
+face gradients around a cell is the centered difference of the cell values, so in
 every interior cell
 
     dpdx(i,j,k) = (pert_pres(i+1,j,k) - pert_pres(i-1,j,k)) / (2 dx)
@@ -59,7 +59,7 @@ def main(argv):
         return 2
     rel = [e / gmax for e in err]
     for c, f in enumerate(("dpdx", "dpdy", "dpdz")):
-        print("%s vs centred difference of pert_pres: max error %.3e (relative %.3e)"
+        print("%s vs centered difference of pert_pres: max error %.3e (relative %.3e)"
               % (f, err[c], rel[c]))
     worst = max(rel)
     if worst > a.tol:

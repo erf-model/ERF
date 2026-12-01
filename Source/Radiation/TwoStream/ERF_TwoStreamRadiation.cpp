@@ -737,7 +737,7 @@ TwoStreamRadiation::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             out_arr(i, j, k, CanopyResistanceWithoutVPD) = r_c;
             out_arr(i, j, k, SoilResistance) = r_soil;
             out_arr(i, j, k, GroundRelativeHumidity) = rh_ground;
-            out_arr(i, j, k, VapourDeficitParameter) = c_vegetated ? c_hs : Real(0.0);
+            out_arr(i, j, k, VaporDeficitParameter) = c_vegetated ? c_hs : Real(0.0);
         });
     }
     return m_moisture[lev].get();

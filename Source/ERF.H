@@ -731,6 +731,7 @@ public:
     void sum_integrated_quantities (double time);
     void sum_derived_quantities (double time);
     void sum_energy_quantities (double time);
+    void sum_acoustic_energy (double time);
 
     void write_1D_profiles (double time);
     void write_1D_profiles_stag (double time);
@@ -2947,6 +2948,19 @@ private:
         amrex::ParallelDescriptor::Barrier("ERF::setRecordEnergyDataInfo");
     }
 
+    void setRecordAcousticDataInfo (const std::string& filename) // NOLINT
+    {
+        if (amrex::ParallelDescriptor::IOProcessor())
+        {
+            acoustic_datalog = std::make_unique<std::fstream>();
+            acoustic_datalog->open(filename.c_str(),std::ios::out|std::ios::app);
+            if (!acoustic_datalog->good()) {
+                amrex::FileOpenFailed(filename);
+            }
+        }
+        amrex::ParallelDescriptor::Barrier("ERF::setRecordAcousticDataInfo");
+    }
+
     // Data sampler for line and plane output
     int line_sampling_interval = -1;
     int plane_sampling_interval = -1;
@@ -2981,6 +2995,12 @@ private:
     amrex::Vector<std::string>       datalogname;
     amrex::Vector<std::string>   der_datalogname;
     amrex::Vector<std::string> tot_e_datalogname;
+
+    // Volume-integrated acoustic energy; u' is measured relative to acoustic_ref_vel
+    bool do_acoustic_datalog = false;
+    std::unique_ptr<std::fstream> acoustic_datalog;
+    std::string acoustic_datalogname;
+    amrex::GpuArray<amrex::Real,AMREX_SPACEDIM> acoustic_ref_vel{{amrex::Real(0),amrex::Real(0),amrex::Real(0)}};
 
     //! The filename of the ith datalog file.
     [[nodiscard]] std::string DataLogName (int i) const noexcept { return datalogname[i]; }

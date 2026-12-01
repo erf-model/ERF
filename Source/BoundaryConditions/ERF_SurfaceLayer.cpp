@@ -2929,6 +2929,7 @@ SurfaceLayer::fill_qsurf_with_qsat (const int& lev,
         const bool z_face = (dir == 2);
         const bool low_face = m_face.isLow();
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (fail->skip_qsat) { return; }
@@ -2963,7 +2964,7 @@ SurfaceLayer::fill_qsurf_with_qsat (const int& lev,
                 Real t_absolute = t_surface;
                 if (erf_surface_temperature::theta_to_temperature(
                         t_surface, pressure.pressure, rdOcp, t_absolute)) {
-                    erf_qsatw(t_absolute, pressure.pressure * Real(0.01), q_surf_arr(i,j,k));
+                    erf_qsatw(t_absolute, pressure.pressure * Real(0.01), q_surf_arr(i,j,k), sat_method);
                 } else {
                     erf_surface_temperature::record_conversion_failure(fail, authoritative, erf_surface_temperature::ConversionError::bad_theta_to_temperature,
                         i, j, k, rho, rho_theta, rho_qv, t_surface,
@@ -3506,6 +3507,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         const auto ustar_arr = u_star[lev]->const_array(mfi);
         const auto olen_arr = olen[lev]->const_array(mfi);
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             const int li = amrex::min(amrex::max(i, i_lo), i_hi);
@@ -3544,7 +3546,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                 return;
             }
             Real q_sat = Real(0.0);
-            erf_qsatw(t_skin, pressure.pressure * Real(0.01), q_sat);
+            erf_qsatw(t_skin, pressure.pressure * Real(0.01), q_sat, sat_method);
 
             Real q_surf_value = Real(0.0);
             if (use_resistances) {
@@ -3559,7 +3561,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                     olen_arr(li,lj,k), umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
                 const Real r_c = canopy_resistance(
                     moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
-                    moist_arr(li,lj,k,VapourDeficitParameter), q_sat, q_air);
+                    moist_arr(li,lj,k,VaporDeficitParameter), q_sat, q_air);
                 q_surf_value = two_source_surface_mixing_ratio(
                     r_a, r_c, moist_arr(li,lj,k,SoilResistance),
                     moist_arr(li,lj,k,VegetationFraction), q_sat,

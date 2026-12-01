@@ -10,13 +10,13 @@ level L, whose column indices are those of level L.
 
 For each line, PREFIX+LINE.z (last row) must be the target heights above sea level, and
 PREFIX+LINE.cons_3 (rho times the scalar, rhoadv_0 in the plotfile) must be rhoadv_0 of the
-column interpolated linearly in height between the two cell centres (z_phys) that bracket the
-target: the lowest cell centre's value between the ground and it, the top cell centre's between
+column interpolated linearly in height between the two cell centers (z_phys) that bracket the
+target: the lowest cell center's value between the ground and it, the top cell center's between
 it and the domain top, and COVERED below the ground or above the top.  The interpolation here is
 independent of ERF's.
 
-The ground is estimated from the cell centres: the deck's levels start at 20 m and are
-stretched by 1.2, so the two lowest centres are 10 s and 32 s above the ground (s is the
+The ground is estimated from the cell centers: the deck's levels start at 20 m and are
+stretched by 1.2, so the two lowest centers are 10 s and 32 s above the ground (s is the
 squeeze of the column), on every level (the refinement is in x and y only).
 """
 import os
@@ -33,12 +33,12 @@ TOL = 2.0e-5
 
 
 def column_ground(zc):
-    """The ground under a column, from its two lowest cell centres (see the docstring)."""
+    """The ground under a column, from its two lowest cell centers (see the docstring)."""
     return zc[0] - (zc[1] - zc[0]) * 10.0 / 22.0
 
 
 def interp(zc, f, z, top, covered):
-    """f of a column at height z: linear between the cell centres around it, clamped."""
+    """f of a column at height z: linear between the cell centers around it, clamped."""
     if z < column_ground(zc) or z > top:
         return covered
     if z <= zc[0]:

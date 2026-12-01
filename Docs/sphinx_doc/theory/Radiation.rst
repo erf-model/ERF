@@ -1504,7 +1504,7 @@ the ``wrfinput`` file instead, each on its own:
 **What changes.** Nothing in the equations above. In a column :math:`(x, y)` the soil-water
 factor :math:`\beta_\text{soil}`, the bare-soil resistance :math:`r_\text{soil}`, the
 pore-air humidity :math:`\text{RH}_g`, the canopy resistance :math:`r_c` and the
-vapour-deficit factor take the parameters of the column's own categories where they took
+vapor-deficit factor take the parameters of the column's own categories where they took
 those of ``seb_soil_type`` and ``seb_vegetation_type``:
 
 .. math::

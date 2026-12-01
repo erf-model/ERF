@@ -27,7 +27,7 @@ using MappedFaceTransmissibility = MappedFaceField<MappedFaceTransmissibilityTag
  * Host meshes. ConstantDz and StretchedDz are orthogonal, with a two-point
  * host diffusion stencil. VariableDz is static terrain-fitted: its low-order
  * exchange is the diagonal of the mapped diffusion tensor, which the host's
- * centred cross-diffusion stencil is not.
+ * centered cross-diffusion stencil is not.
  */
 enum class DiffusionMesh { ConstantDz, StretchedDz, VariableDz };
 

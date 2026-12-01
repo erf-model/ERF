@@ -27,6 +27,7 @@
     Real eq_pot_temp = amrex::Real(320.0); pp_prob.query("eq_pot_temp",eq_pot_temp);
     Real qt_init = amrex::Real(0.02); pp_prob.query("qt_init", qt_init);
     bool use_empirical = false; pp_prob.query("use_empirical_psat",use_empirical);
+    const SatMethod sat_method = use_empirical ? SatMethod::Huang : SolverChoice::saturation_method;
 
     std::vector<std::string> m_species;
     int m_num_species = 0;
@@ -83,10 +84,10 @@
 
         if (use_z_phys) {
             HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(), h_p.data(),
-                                                     h_q_v.data(), m_zlevels_stag[lev].data(), khi, qt_init, eq_pot_temp, use_empirical);
+                                                     h_q_v.data(), m_zlevels_stag[lev].data(), khi, qt_init, eq_pot_temp, sat_method);
         } else {
             HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(), h_p.data(),
-                                                     h_q_v.data(), dz, geomdata.ProbLo(2), khi, qt_init, eq_pot_temp, use_empirical);
+                                                     h_q_v.data(), dz, geomdata.ProbLo(2), khi, qt_init, eq_pot_temp, sat_method);
         }
 
         Gpu::copy(Gpu::hostToDevice, h_r.begin(), h_r.end(), d_r.begin());
@@ -130,7 +131,7 @@
             Real T = getTgivenPandTh(p_back[k], theta_total, RdoCp);
             rho    = p_back[k]/(R_d*T*(one + RvoRd*q_v_back[k]));
             RH     = one; // compute_relative_humidity();
-            Real q_v_hot = HSEutils::vapor_mixing_ratio(p_back[k], T, RH, use_empirical, which_zone);
+            Real q_v_hot = HSEutils::vapor_mixing_ratio(p_back[k], T, RH, sat_method, which_zone);
 
             // Compute background quantities
             Real T_back   = getTgivenPandTh(p_back[k], theta_back[k], RdoCp);

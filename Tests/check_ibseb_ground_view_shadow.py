@@ -31,7 +31,7 @@ by the code's column walk: the solid columns are boxes from the ground to the ro
 of the dump; each of the face's n_az x n_el hemisphere rays (the stratified, cosine-weighted
 sampling of the view fractions) is intersected with those boxes and their periodic images
 and with the ground; a ray that reaches the ground lands in a column, and the ray from the
-centre of that column toward the sun is intersected with the boxes again. A ray that lands
+center of that column toward the sun is intersected with the boxes again. A ray that lands
 within 1e-6 m of the line between two columns may be counted in either.
 
 The checks, and the defect each one catches:
@@ -142,7 +142,7 @@ class Buildings:
         return False
 
     def shaded(self, ci, cj, sun):
-        """Whether the centre of the ground of column (ci, cj) is in the buildings' shadow."""
+        """Whether the center of the ground of column (ci, cj) is in the buildings' shadow."""
         if sun[2] <= 0.0:
             return True
         if (ci % self.nx, cj % self.ny) in self.tops:

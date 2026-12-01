@@ -651,7 +651,7 @@ ERF::FillPlot2DVars (int lev,
             {"seb_canopy_resistance", moisture, erf_surface_moisture::CanopyResistanceWithoutVPD},
             {"seb_soil_resistance", moisture, erf_surface_moisture::SoilResistance},
             {"seb_ground_rh", moisture, erf_surface_moisture::GroundRelativeHumidity},
-            {"seb_canopy_hs", moisture, erf_surface_moisture::VapourDeficitParameter},
+            {"seb_canopy_hs", moisture, erf_surface_moisture::VaporDeficitParameter},
         };
         for (const auto& v : hydro_vars) {
             if (containerHasElement(plot_var_names, v.name)) {

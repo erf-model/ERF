@@ -36,7 +36,7 @@ namespace erf_moist_perturbation {
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void
-perturb_temperature_and_vapour (const amrex::Real rho, const amrex::Real rhotheta,
+perturb_temperature_and_vapor (const amrex::Real rho, const amrex::Real rhotheta,
                                 const amrex::Real rhoqv, const amrex::Real dT,
                                 const amrex::Real dqv, const bool perturb_T,
                                 const bool moist, const amrex::Real rdOcp,

@@ -382,7 +382,7 @@ def _check_aux(s, outdir: str, failures, label) -> None:
         if not r or any(len(x) != 8 or x[0] not in ("1", "2") for x in r):
             failures.append("%s: forest.txt needs rows of 8 numbers starting with tree type 1 or 2" % label)
         elif not (s.lo[0] < float(r[0][1]) < s.hi[0] and s.lo[1] < float(r[0][2]) < s.hi[1]):
-            failures.append("%s: forest.txt patch centre is outside the domain" % label)
+            failures.append("%s: forest.txt patch center is outside the domain" % label)
     if s.windfarm != "none":
         r = rows("windturbines_loc_x_y.txt")
         if not r or any(len(x) != 2 for x in r) or not s.lo[0] < float(r[0][0]) < s.hi[0]:
@@ -428,7 +428,7 @@ def _check_deck(s, outdir: str, failures, label, needed=(), dummies=()) -> None:
         return
     report = Report(path)
     run_all_checks(deck, RunContext(deck), report)
-    # the checker must recognise the case: every dummy is reported as a placeholder, every file to supply as missing
+    # the checker must recognize the case: every dummy is reported as a placeholder, every file to supply as missing
     placeholder = set(f.key for f in report.findings if f.checker == "generated" and f.severity == Severity.WARNING)
     for key in dummies:
         if key not in placeholder:

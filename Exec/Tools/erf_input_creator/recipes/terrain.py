@@ -30,7 +30,7 @@ def terrain(deck, s) -> None:
     sec.blank()
 
     sec.note("Terrain height. ERF takes the first that is set: terrain_file_name_nc, terrain_file_name,")
-    sec.note("terrain_file_name_USGS, prob.custom_terrain_type. Hills from custom_terrain_type sit at the domain centre.")
+    sec.note("terrain_file_name_USGS, prob.custom_terrain_type. Hills from custom_terrain_type sit at the domain center.")
     if s.terrain == "file":
         sec.user("erf.terrain_file_name", TERRAIN_FILE, "table of x, y and heights [m]; replace the dummy file")
     else:

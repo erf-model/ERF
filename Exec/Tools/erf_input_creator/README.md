@@ -38,7 +38,7 @@ missing, and the values marked `USER:`. Once a dummy is replaced, its warning go
 | `constraints.py` | option ranges and refused combinations, each with its reason |
 | `recipes/grid.py` | problem name, domain, refinement, boundary faces, time step, equation set, advection |
 | `recipes/terrain.py` | terrain type and source, vertical stretching, immersed-forcing wall keys, buildings |
-| `recipes/physics.py` | turbulence closure, surface layer, forcing, damping and sponge, initial state (idealised and real-data) |
+| `recipes/physics.py` | turbulence closure, surface layer, forcing, damping and sponge, initial state (idealized and real-data) |
 | `recipes/models.py` | moisture, radiation, land surface, forest canopy, wind farm |
 | `recipes/output.py` | logs, plotfiles, checkpoints, samplers, post-processing notes |
 | `auxfiles.py` | dummy files, each in the layout its ERF reader expects, and the files that cannot be generated |
@@ -75,9 +75,9 @@ its options, so `--case-file my_case/case.json` writes the same deck again.
 |--------|---------|--------|
 | `--preset` | unset | a named set of options, for example `abl_neutral_les`, `hill_immersed`, `urban_les`, `real_wrf` |
 | `--case-file` | unset | a JSON file of options |
-| `--setup` | `abl` | idealised: `abl`, `hill`, `bubble`, `density_current`; real-data: `wrfinput`, `metgrid`. Sets `erf.prob_name`, the domain and the defaults of the options below |
+| `--setup` | `abl` | idealized: `abl`, `hill`, `bubble`, `density_current`; real-data: `wrfinput`, `metgrid`. Sets `erf.prob_name`, the domain and the defaults of the options below |
 | `--case` | from the setup | `ideal` or `real`; must agree with `--setup` |
-| `--init` | from the setup | idealised only: `sounding` (`Input_Sounding`), `uniform`, `isentropic` |
+| `--init` | from the setup | idealized only: `sounding` (`Input_Sounding`), `uniform`, `isentropic` |
 | `--dycore` | `compressible` | `compressible` or `anelastic` |
 | `--terrain` | from the setup | `none`, `analytic` (with `--hill woa`, `schar`, `cos4`, `--hill-height`, `--hill-width`), `file`, `file_usgs` |
 | `--terrain-method` | `fitted` | `fitted` (`StaticFittedMesh`), `immersed` (`ImmersedForcing`), `eb` (`EB`; ridges with the anelastic set only) |
@@ -94,7 +94,7 @@ its options, so `--case-file my_case/case.json` writes the same deck again.
 | `--canopy` | `none` | `file`: forest drag from a table of tree patches |
 | `--windfarm` | `none` | `fitch`, `ewp`, `simplead` |
 | `--amr` | 0 | refined levels, 0 to 2 (x and y refined, ratio 2; y is not refined when `--ny 1`) |
-| `--refine` | `box` | with `--amr`: `box`, nested static boxes at the domain centre; or `field`, cells tagged by field tests (erf-model/ERF#5036) |
+| `--refine` | `box` | with `--amr`: `box`, nested static boxes at the domain center; or `field`, cells tagged by field tests (erf-model/ERF#5036) |
 | `--refine-on` | from the setup | with `--refine field`: one or more conditions `FIELD:TEST:VALUE`. Fields: density, theta, scalar, qv, qc, qi, qr, qs, qg, qt, vorticity, helicity, max_reflectivity, u, v, w, omega, terrain_blanking. Tests: `greater`, `less`, `gradient` (`value_greater`, `value_less`, `adjacent_difference_greater`). Several conditions go under `erf.<indicator>.conditions` |
 | `--refine-combine` | `and` | with several conditions: tag where all hold, or `or` where any holds |
 | `--refine-box` | unset | with `--refine field`: restrict the tests to `XLO YLO XHI YHI` or `XLO YLO ZLO XHI YHI ZHI` [m] |
@@ -109,7 +109,7 @@ its options, so `--case-file my_case/case.json` writes the same deck again.
 | `--stop-time` | from the setup | run length [s], positive |
 | `--wind U V` | from the setup | initial and driving wind [m/s] |
 | `--theta` | 300 | reference potential temperature [K], positive |
-| `--z0` | 0.1 | roughness length [m], positive and below the first cell centre |
+| `--z0` | 0.1 | roughness length [m], positive and below the first cell center |
 | `--output` | `plt,chk,logs` | active outputs among `plt`, `plt2d`, `netcdf`, `chk`, `logs`, `profiles`, `line`, `plane`, `stations`, `subvol`; the others are written as comments |
 | `--outdir`, `--name` | `erf_case`, `inputs` | where the case is written; the name must not be one of the generated file names |
 | `--force` | off | overwrite an existing case |
@@ -143,9 +143,9 @@ script prints about each one.
 | `geo_wind_table.txt` | `erf.abl_geo_wind_table` | `z Ug Vg`, z spanning the domain | uniform wind |
 | `terrain.txt` | `erf.terrain_file_name` | one number per line: nx, ny, the x values, the y values, then heights with y fastest | one smooth hill (a ridge with fewer than 16 cells in y), zero at the lateral faces |
 | `terrain_usgs.txt` | `erf.terrain_file_name_USGS` | `lon lat`; `nx ny`; then `x y height`, x fastest | the same hill |
-| `buildings.txt` | `erf.buildings_file_name` | as `terrain.txt`; heights above the ground | one block at the centre |
-| `forest.txt` | `erf.forest_file` | `type xc yc height diameter cd lai laimax` per patch | one patch at the centre |
-| `windturbines_loc_x_y.txt` | `erf.windfarm_loc_table` | `x y` [m] per turbine | one turbine at the centre |
+| `buildings.txt` | `erf.buildings_file_name` | as `terrain.txt`; heights above the ground | one block at the center |
+| `forest.txt` | `erf.forest_file` | `type xc yc height diameter cd lai laimax` per patch | one patch at the center |
+| `windturbines_loc_x_y.txt` | `erf.windfarm_loc_table` | `x y` [m] per turbine | one turbine at the center |
 | `windturbines_spec.tbl` | `erf.windfarm_spec_table` | row count; `hub_height rotor_diameter standing_Ct nominal_power`; then `wind_speed Ct power` | a 4-row curve, not a real turbine |
 
 ## Files the tool cannot generate
@@ -173,7 +173,7 @@ Each rule in `constraints.py` carries the source line or the test run behind it.
 | a PBL scheme other than `myj` without `--surface most` | ERF stops: the scheme reads the surface-layer fluxes |
 | `--turbulence ysu` without a negative `--heat-flux` | ERF stops unless the surface layer is stable |
 | `--turbulence keqn` with `--surface slip` | ERF stops: the wall distance needs a solid boundary |
-| `--z0` at or above the first cell centre | ERF stops |
+| `--z0` at or above the first cell center | ERF stops |
 | `--dz0` too thin for the cell count | ERF's solve for the stretching ratio does not converge |
 | `--forcing geostrophic` or `geo_table` without `--coriolis` | ERF reads the geostrophic wind only with the Coriolis force on |
 | `--terrain-method eb` with `deardorff` or `keqn`, `--roughness file`, `--surface-heat file` or `--buildings file` | ERF stops |
@@ -244,9 +244,9 @@ every 2 steps. The three review passes ran about 430 further cases.
 Not run: a WRF-input case with a wrfbdy file (none is in the repository), RRTMGP and Noah-MP (their builds and
 data were not available). Those decks are checked against the schema and the inputs checker only.
 
-ERF behaviours found with the generated cases, and where they stand:
+ERF behaviors found with the generated cases, and where they stand:
 
-| Behaviour | Issue | Now |
+| Behavior | Issue | Now |
 |---|---|---|
 | anelastic multigrid did not converge on cells with aspect ratios of 4:1 and more | erf-model/ERF#5064 | fixed by erf-model/ERF#5075 (coarsening per direction): the three failing cases ran with multigrid at 80427a4c3; the decks still use the FFT solve |
 | a build with `ERF_ENABLE_WINDFARM` stopped on every case without a wind farm | erf-model/ERF#5066 | fixed by erf-model/ERF#5070 |
@@ -274,4 +274,4 @@ ERF behaviours found with the generated cases, and where they stand:
 SuperDroplets and spectral-bin microphysics, SHOC, GeneralAD wind farms, STL
 buildings, NetCDF terrain and gridded forest files, moving terrain, boundary
 plane input and output, nudging and large-scale forcing files, hindcast
-initialisation, particles, the fire and moving-body couplings.
+initialization, particles, the fire and moving-body couplings.

@@ -22,7 +22,7 @@ def _point(ax, plan, scale=1e-3):
 
 
 def _wind(ax, plan, lx, ly, scale=1e-3):
-    """An arrow blowing toward the domain centre from the side the wind comes from (north up;
+    """An arrow blowing toward the domain center from the side the wind comes from (north up;
     the grid's north differs by the Lambert rotation, a few degrees)."""
     wf = plan.settings.wind_from
     if wf is None:
@@ -105,7 +105,7 @@ def write(plan, terrain, caution, limit, outdir, dem_name=None):
     fig.savefig("%s/domain.png" % outdir, dpi=110)
     plt.close(fig)
 
-    # ---- slopes.png: slope on each level, coloured against the caution and limit values ----
+    # ---- slopes.png: slope on each level, colored against the caution and limit values ----
     if terrain:
         n = len(plan.levels)
         fig, axes = plt.subplots(1, n, figsize=(4.2 * n + 1, 4.4), constrained_layout=True,

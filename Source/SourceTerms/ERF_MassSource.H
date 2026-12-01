@@ -154,7 +154,7 @@ public:
             ms->read_rate_file(fname);
         }
 
-        amrex::Print() << "Mass source: centre (" << ms->m_x0 << ", " << ms->m_y0 << ") m, radius "
+        amrex::Print() << "Mass source: center (" << ms->m_x0 << ", " << ms->m_y0 << ") m, radius "
                        << ms->m_radius << " m, up to " << ms->m_height << " m above the ground; ";
         if (ms->m_constant) {
             amrex::Print() << "constant rate " << ms->m_mdot[0] << " kg/s";
@@ -287,7 +287,7 @@ public:
         }
 
         if (!(m_volume > 0)) {
-            amrex::Abort("erf.mass_source: no cell centre lies inside the source region on any level; "
+            amrex::Abort("erf.mass_source: no cell center lies inside the source region on any level; "
                          "make radius or height larger, or check that center is inside the domain");
         }
         amrex::Print() << "Mass source: region volume " << m_volume << " m^3 on the composite grid";
