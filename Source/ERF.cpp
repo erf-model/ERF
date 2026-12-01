@@ -5935,6 +5935,13 @@ ERF::Define_ERFFillPatchers (int lev)
     FPr_w[lev-1].Define(convert(ba_fine, IntVect(0,0,1)), dm_fine, geom[lev]  ,
                         convert(ba_crse, IntVect(0,0,1)), dm_crse, geom[lev-1],
                         -cf_width, -cf_set_width, 1, &face_cons_linear_interp);
+
+    // With two-way coupling the average-down overwrites the coarse faces under the fine level, so
+    //    the face fill leaves those out of its slopes (ERFFillPatcher::InterpFace)
+    const bool two_way = (solverChoice.coupling_type == CouplingType::TwoWay);
+    FPr_u[lev-1].SetSkipCoveredSlopes(two_way);
+    FPr_v[lev-1].SetSkipCoveredSlopes(two_way);
+    FPr_w[lev-1].SetSkipCoveredSlopes(two_way);
 }
 
 bool

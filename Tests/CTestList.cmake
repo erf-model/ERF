@@ -8149,6 +8149,14 @@ if(NOT WIN32 AND ERF_TEST_PYTHON AND ERF_PRECISION STREQUAL "DOUBLE")
   add_test_anelastic_scalar_advection(AnelasticScalarAdvection_Flat_LShaped_VaryingMapFactor inputs_flat 30
       RUNTIME_OPTIONS "${_flat_l} erf.test_mapfactor_amp=0.2"
       CHECK check_uniform_scalar.py PLOTFILES ${_hill_amr_tol} --require-level)
+  # The same L, two-way.  The coarse/fine faces next to the corner where the two boxes meet are
+  # filled with tangential slopes from the coarse faces around them, and there one of those lies
+  # inside the region the level covers, which the two-way average-down overwrites: without leaving
+  # it out of the slope (cf_interp_face_reg) each coarse step started with a divergence of 3e-6 at
+  # the corner, and the scalar drifted by 1.3e-6
+  add_test_anelastic_scalar_advection(AnelasticScalarAdvection_Flat_LShaped_TwoWay inputs_flat 30
+      RUNTIME_OPTIONS "${_flat_l} erf.coupling_type=TwoWay"
+      CHECK check_uniform_scalar.py PLOTFILES ${_hill_amr_tol} --require-level)
   # A refined level one cell wide in the periodic y direction (ratio 1 in y).  The y-faces at
   # j = 0 and j = 1 are periodic images of each other; the coarse/fine mask used to take j = 1
   # for a coarse/fine face and fill it from the coarse level, and the y-fluxes no longer
