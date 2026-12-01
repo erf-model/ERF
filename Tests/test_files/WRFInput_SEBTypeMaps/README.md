@@ -27,7 +27,7 @@ the run stops, with a message that names the input, when the inputs cannot be us
 | File | Role |
 | --- | --- |
 | `WRFInput_SEBTypeMaps.i` | One level, 12 x 8 x 8 cells in two boxes, `max_step = 1`, the MRF boundary layer over a surface layer (`erf.most.surf_moist = 0.01`, which the balance replaces over land), two-stream radiation with the prognostic force-restore balance coupled to the surface layer (`seb_surface_layer_uses_skin`, `seb_surface_layer_uses_moisture`), water content 0.18, `seb_soil_type = 6`, `seb_vegetation_type = 10`, `seb_vegetation_fraction = 0.75`, `seb_leaf_area_index = 2`, both inputs on; writes the six moisture fields and `seb_q_sfc`, `seb_t_sfc`, `seb_sw_net`, `seb_albedo`, `seb_lh` to the 2D plotfiles `plt2d00000` and `plt2d00001` |
-| `make_wrfinput.py` | Writes `wrfinput_d01` and `wrflowinp_d01`; `--uniform` writes the deck's categories on all land; `--land-soil C` and `--land-veg C` put category C in the land column (8, 5); `--mminlu NAME` sets `MMINLU` (`""` leaves it out); `--nest` also writes `wrfinput_d02` and `wrflowinp_d02` for a second level |
+| `make_wrfinput.py` | Writes `wrfinput_d01` and `wrflowinp_d01`; `--uniform` writes the deck's categories on all land; `--all-land C` writes no water and category C in every column; `--land-soil C` and `--land-veg C` put category C in the land column (8, 5); `--mminlu NAME` sets `MMINLU` (`""` leaves it out); `--nest` also writes `wrfinput_d02` and `wrflowinp_d02` for a second level |
 | `check_types.py` | Holds its own copy of the STAS and MODIS table rows; recomputes the six fields of every land column of a plotfile from the column's water content, skin temperature and shortwave; checks the start-up report against the file's categories; compares two plotfiles; looks for a message in a log |
 
 ## Data and acknowledgements
@@ -77,7 +77,8 @@ ERF::init_seb_type_maps: level 0: erf.radiation.seb_vegetation_type_from_file = 
     18: 4, 19: 3, 20: 3) in place of erf.radiation.seb_vegetation_type = 10 for their canopy;
     20 of them have no vegetation (13, 15, 16, 17, 20) and are bare ground.
     erf.radiation.seb_vegetation_fraction = 0.75 and seb_leaf_area_index = 2 stay one value for
-    the vegetated columns; the roughness keeps seb_vegetation_type.
+    the vegetated columns; the roughness keeps seb_vegetation_type unless
+    erf.most.roughness_type_land = vegetation_table.
 ```
 
 **Per column.** `check_types.py file` recomputes, for each land column, the soil-water
@@ -125,6 +126,37 @@ The run stops at start-up, with the message below, when
 
 A file without `MMINLU` runs: its categories are taken as MODIS ones.
 
+**The land roughness per column.** With `erf.most.roughness_type_land = vegetation_table`
+the surface layer's z0 of a land column takes the roughness of its land-use category:
+
+- a category with vegetation: `seb_vegetation_fraction * Z0MVT + (1 - seb_vegetation_fraction) * Z0SOIL`,
+  the rule of the one domain roughness;
+- urban (13) and barren tundra (20), without vegetation but with `Z0MVT > 0`: `Z0MVT`;
+- snow and ice (15), barren (16) and water (17), with `Z0MVT = 0`: `Z0SOIL = 0.002 m`.
+
+A water column keeps the sea roughness. The deck adds `z0` to the 2D plotfile, and
+`check_types.py roughness` recomputes every land column from its own copy of `Z0MVT`. With
+`--water Z0` it also checks the water columns: the legs set
+`erf.most.roughness_type_sea = constant`, so they hold the one value
+`0.75 * 0.12 + 0.25 * 0.002 = 0.0905 m`, or the value of `erf.most.z0` when it is given. It requires at least 15 distinct land values, so
+that a run that falls back to one value fails. The map is checked at the start and after a
+step, on a tagged level, after a regrid, on a nested level, after a restart, and on 4 ranks
+with the grid split in z. A restart from a checkpoint of one land roughness with the map
+turned on gives the map over land. The log reports the range:
+
+```
+ERF::init_seb_roughness_map: level 0: erf.most.roughness_type_land = vegetation_table: the
+    land columns take the roughness of their land-use category (Noah-MP Z0MVT and Z0SOIL,
+    seb_vegetation_fraction = 0.75): 0.002 m to 1 m; the water columns keep the sea roughness.
+```
+
+| Case | Message holds |
+| --- | --- |
+| with `erf.most.z0` and a sea roughness other than `constant` | `erf.most.roughness_type_land = vegetation_table cannot be used with erf.most.z0 unless erf.most.roughness_type_sea = constant` |
+| with `erf.most.roughness_file_name` | `erf.most.roughness_type_land = vegetation_table cannot be used with erf.most.roughness_file_name` |
+| without the land-use map | `erf.most.roughness_type_land = vegetation_table needs erf.radiation_model = TwoStream and erf.radiation.seb_vegetation_type_from_file = true` |
+| an unknown value | `Undefined MOST roughness type for land: forest (constant or vegetation_table)` |
+
 Not covered here:
 
 - The stop for `erf.init_type` other than `WRFInput`: the deck reads its state from the file.
@@ -147,7 +179,16 @@ Not covered here:
 | `WRFInput_SEBTypeMaps_NoMoisture`, `_NoSoilType`, `_NoVegetationType` | an input the categories need is missing | the run stops with the message |
 | `WRFInput_SEBTypeMaps_WaterSoilOnLand`, `_UnknownSoil`, `_UnknownLandUse`, `_USGS` | the file's categories cannot be used | the run stops with the message |
 | `WRFInput_SEBTypeMaps_LandSurfaceModel`, `_NotTwoStream` | a land-surface model; another radiation model | the run stops with the message |
+| `WRFInput_SEBTypeMaps_Roughness` | `vegetation_table`, constant sea roughness | z0 of every column at steps 0 and 1; the report |
+| `WRFInput_SEBTypeMaps_RoughnessOff` | constant sea roughness only | every column holds 0.0905 m; no report |
+| `WRFInput_SEBTypeMaps_RoughnessTaggedLevel`, `_RoughnessRegrid`, `_RoughnessNested` | a second level, as above | z0 on both levels |
+| `WRFInput_SEBTypeMaps_RoughnessRestart` | checkpoint after step 1, restart | z0 at step 2 of both runs |
+| `WRFInput_SEBTypeMaps_RoughnessUniform` | `--all-land 13` (z0 = 1 m in every column), two levels made and moved by regrids; a second run with `erf.most.z0=1.0` | `z0`, `u_star`, `t_star`, `Olen` at steps 0 and 3 and the velocities and `theta` at step 3 equal the second run's, bit for bit: the map is set before the first fluxes, and in the ghost columns at the coarse/fine boundary |
+| `WRFInput_SEBTypeMaps_RoughnessWaterZ0` | `vegetation_table`, constant sea roughness, `erf.most.z0=0.0002`, two levels moved by regrids | the water columns hold 0.0002 m and the land columns the map, on both levels at steps 2 and 3 |
+| `WRFInput_SEBTypeMaps_RoughnessRestartOn` | a checkpoint without the map, restarted with it | the map over land after the restart; one value before |
+| `WRFInput_SEBTypeMaps_RoughnessWithZ0`, `_RoughnessWithFile`, `_RoughnessNoTypes`, `_RoughnessUnknown` | an input the map cannot be used with | the run stops with the message |
 | `WRFInput_SEBTypeMaps_MPI`, `_Nested_MPI`, `_Restart_MPI` | 4, 3 and 3 ranks | as the serial tests |
+| `WRFInput_SEBTypeMaps_Roughness_MPI`, `_RoughnessRegrid_MPI` | 4 ranks (grid split in z), 3 ranks | as the serial tests |
 
 ```bash
 ctest -R WRFInput_SEBTypeMaps

@@ -661,6 +661,17 @@ public:
     //! InitData_post
     void init_seb_type_maps (int lev);
 
+    //! With erf.most.roughness_type_land = vegetation_table, give the land columns of level
+    //! lev the roughness of their land-use category (seb_roughness_map): after the zlo
+    //! surface layer is made or remade (which sets one z0 everywhere) and after a checkpoint
+    //! is read. Nothing runs without the input.
+    void apply_seb_roughness_map (int lev);
+
+    //! The start-up checks of erf.most.roughness_type_land = vegetation_table, then
+    //! apply_seb_roughness_map with a report of the range; called once per level from
+    //! InitData_post, after the surface layers are made (and the checkpoint is read)
+    void init_seb_roughness_map (int lev);
+
     //! With erf.radiation.seb_surface_layer_uses_skin, hand the two-stream surface energy
     //! balance's skin temperature of level lev to the zlo surface layer before it
     //! computes its fluxes

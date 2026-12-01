@@ -41,10 +41,11 @@ erf.check_int = -1
 erf.plot_int_1 = -1
 
 # The moisture of the ground of every column, what it is formed from, and the latent heat
-# flux, at the start and after the step
+# flux, at the start and after the step; and the roughness length of the surface layer
+# (erf.most.roughness_type_land = vegetation_table)
 erf.plot2d_file_1 = plt2d
 erf.plot2d_int_1 = 1
-erf.plot2d_vars_1 = seb_soil_factor seb_veg_fraction seb_canopy_resistance seb_soil_resistance seb_ground_rh seb_canopy_hs seb_q_sfc seb_t_sfc seb_sw_net seb_albedo seb_lh
+erf.plot2d_vars_1 = seb_soil_factor seb_veg_fraction seb_canopy_resistance seb_soil_resistance seb_ground_rh seb_canopy_hs seb_q_sfc seb_t_sfc seb_sw_net seb_albedo seb_lh z0
 
 # The force-restore balance coupled with the surface layer, without a land model. The
 # cosine of the solar zenith angle is 0.5

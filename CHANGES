@@ -109,6 +109,19 @@
        (TwoStream_SWDown), so a restart continues bit for bit; it did not since #4197. A
        checkpoint written before this change restarts with a note (#5417)
 
+    -- New value erf.most.roughness_type_land = vegetation_table (default constant): each land
+       column of the surface layer takes the roughness of its land-use category from Noah-MP's
+       table, seb_vegetation_fraction * Z0MVT + (1 - seb_vegetation_fraction) * Z0SOIL with
+       vegetation, Z0MVT for 13 and 20, Z0SOIL for 15, 16 and 17. It needs TwoStream radiation
+       and erf.radiation.seb_vegetation_type_from_file = true, and stops with
+       erf.most.roughness_file_name. Water columns keep the sea roughness; with
+       erf.most.roughness_type_sea = constant, erf.most.z0 sets it (and is refused with any
+       other sea roughness)
+
+    -- erf.most.roughness_type_sea = constant now runs: a water column keeps the one domain
+       roughness and takes the land formulas for momentum and heat. The value was accepted
+       when read but stopped the run at the first step with "Unknown value for rough_type_sea"
+
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)
 

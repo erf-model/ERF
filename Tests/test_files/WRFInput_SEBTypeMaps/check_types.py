@@ -16,10 +16,17 @@
         skin and shortwave have moved on since the moisture was formed.
         --level1 tagged: a level 1 column takes the categories of the level 0 column under
         it; nested: those of wrfinput_d02 (all land).
-  check_types.py same PLT_A PLT_B [--uniform]
+  check_types.py same PLT_A PLT_B [--uniform] [--fields F1,F2,...]
         The two plotfiles hold the same fields, bit for bit, on every level, and level 0
         holds more than one seb_canopy_hs (the categories show); --uniform, for a file of one
-        pair of categories, leaves that out.
+        pair of categories, leaves that out. --fields compares those fields instead (and
+        leaves out the seb_canopy_hs check).
+  check_types.py roughness PLT [--z0 Z0] [--water Z0] [--level1 tagged|nested]
+        Every land column of the z0 field holds the roughness of its land-use category with
+        erf.most.roughness_type_land = vegetation_table (or, with --z0, the one value Z0):
+        F_VEG * Z0MVT + (1 - F_VEG) * Z0SOIL for a category with vegetation; Z0MVT for one
+        without vegetation whose Z0MVT > 0 (13, 20); Z0SOIL = 0.002 m for 15, 16 and 17.
+        With --water, every water column holds Z0 (a constant sea roughness).
   check_types.py log LOG TEXT [--absent]
         LOG holds TEXT (or does not, with --absent).
 
@@ -116,6 +123,40 @@ def expected(sc, vc, q, t, sw_down):
     return out
 
 
+Z0SOIL = 0.002   # Noah-MP's bare-soil roughness length (Z0SOIL) [m]
+
+
+def column_roughness(vc):
+    """The land roughness of a column of land-use category vc (vegetation_table)."""
+    z0mvt = VEG[vc][5]
+    if vc not in NO_LEAF_AREA:
+        return F_VEG * z0mvt + (1.0 - F_VEG) * Z0SOIL
+    return z0mvt if z0mvt > 0.0 else Z0SOIL
+
+
+def check_roughness(plotfile, level, z0_const, water_z0, veg_of, water_of):
+    hdr, data = erf_plotfile.read_fields(plotfile, ["z0"], level=level)
+    lo, hi = hdr["domains"][level]
+    boxes = erf_plotfile.level_boxes(plotfile, level) if level > 0 else None
+    errors, n, values = [], 0, set()
+    for i in range(lo[0], hi[0] + 1):
+        for j in range(lo[1], hi[1] + 1):
+            if boxes is not None and not any(b[0][0] <= i <= b[1][0] and b[0][1] <= j <= b[1][1] for b in boxes):
+                continue
+            n += 1
+            got = data["z0"][i - lo[0]][j - lo[1]][0]
+            if water_of(i, j):
+                if water_z0 is None:
+                    continue
+                want = water_z0
+            else:
+                want = z0_const if z0_const is not None else column_roughness(veg_of(i, j))
+                values.add(want)
+            if not abs(got - want) <= 1.0e-14 * abs(want):
+                errors.append(f"level {level} column ({i}, {j}): z0 = {got!r}, expected {want!r}")
+    return n, values, errors
+
+
 def column_categories(i, j, soil_from, veg_from, soil_of, veg_of, water_of):
     if water_of(i, j):
         return mw.SOIL_INPUT, mw.VEG_INPUT
@@ -152,7 +193,7 @@ def check_level(plotfile, level, soil_from, veg_from, params_only, soil_of, veg_
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("file", "same", "log"))
+    parser.add_argument("mode", choices=("file", "same", "log", "roughness"))
     parser.add_argument("args", nargs="+")
     parser.add_argument("--soil", choices=("file", "input"), default="file")
     parser.add_argument("--veg", choices=("file", "input"), default="file")
@@ -161,6 +202,9 @@ def main():
     parser.add_argument("--absent", action="store_true")
     parser.add_argument("--uniform", action="store_true")
     parser.add_argument("--log")
+    parser.add_argument("--z0", type=float)
+    parser.add_argument("--water", type=float)
+    parser.add_argument("--fields")
     a = parser.parse_args()
 
     errors = []
@@ -169,18 +213,42 @@ def main():
         found = text in open(log_path).read()
         if found == a.absent:
             errors.append(f"{log_path}: '{text}' " + ("is present" if found else "is not present"))
+    elif a.mode == "roughness":
+        plotfile = a.args[0]
+        n, values, errors = check_roughness(plotfile, 0, a.z0, a.water, mw.veg, mw.is_water)
+        if n != mw.NX * mw.NY:
+            errors.append(f"level 0 has {n} columns, expected {mw.NX * mw.NY}")
+        # The check must see the table: the roughness of most land-use categories
+        if a.z0 is None and len(values) < 15:
+            errors.append(f"only {len(values)} land roughness values on level 0: the check shows little")
+        print(f"level 0: {n} columns, {len(values)} land roughness values")
+        if a.level1:
+            if erf_plotfile.finest_level(plotfile) != 1:
+                errors.append("the plotfile has no level 1")
+            else:
+                if a.level1 == "tagged":
+                    veg_of = lambda i, j: mw.veg(i // 2, j // 2)  # noqa: E731
+                    water_of = lambda i, j: mw.is_water(i // 2, j // 2)  # noqa: E731
+                else:
+                    veg_of, water_of = mw.nest_veg, (lambda i, j: False)
+                n1, values1, e1 = check_roughness(plotfile, 1, a.z0, a.water, veg_of, water_of)
+                errors += e1
+                if n1 == 0:
+                    errors.append("level 1 has no column")
+                print(f"level 1: {n1} columns, {len(values1)} land roughness values")
     elif a.mode == "same":
         finest = erf_plotfile.finest_level(a.args[0])
         if finest != erf_plotfile.finest_level(a.args[1]):
             errors.append("the two plotfiles do not have the same levels")
             finest = -1
+        fields = a.fields.split(",") if a.fields else VARS
         for level in range(finest + 1):
-            _, da = erf_plotfile.read_fields(a.args[0], VARS, level=level)
-            _, db = erf_plotfile.read_fields(a.args[1], VARS, level=level)
-            for name in VARS:
+            _, da = erf_plotfile.read_fields(a.args[0], fields, level=level)
+            _, db = erf_plotfile.read_fields(a.args[1], fields, level=level)
+            for name in fields:
                 if da[name] != db[name]:
                     errors.append(f"level {level}: {a.args[0]} and {a.args[1]} hold different {name}")
-            if level == 0 and not a.uniform and len({v[0] for row in da["seb_canopy_hs"] for v in row}) < 2:
+            if level == 0 and not a.fields and not a.uniform and len({v[0] for row in da["seb_canopy_hs"] for v in row}) < 2:
                 errors.append("seb_canopy_hs takes one value: the comparison does not see the categories")
         print(f"{finest + 1} level(s) compared")
     else:

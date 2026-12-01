@@ -7,6 +7,7 @@
 */
 
 #include <algorithm>
+#include <limits>
 #include <filesystem>
 #include <memory>
 #include "ERF_Constants.H"
@@ -1229,13 +1230,97 @@ ERF::init_seb_type_maps (int lev)
                 << "are bare ground. erf.radiation.seb_vegetation_fraction = "
                 << rc.seb_vegetation_fraction << " and seb_leaf_area_index = "
                 << rc.seb_leaf_area_index << " stay one value for the vegetated columns; the "
-                << "roughness keeps seb_vegetation_type.\n";
+                << "roughness keeps seb_vegetation_type unless erf.most.roughness_type_land = "
+                << "vegetation_table.\n";
     }
     if (rad_level_needs_interpolation(lev)) {
         Print() << "NOTE: level " << lev << " takes its radiation from level " << lev-1
                 << " (its boxes do not span the column): its surface layer keeps its own "
                 << "surface moisture, and the categories act on level " << lev-1 << " only.\n";
     }
+}
+
+// With erf.most.roughness_type_land = vegetation_table, the land columns of level lev take
+// the roughness of their land-use category (IVGTYP, land_type_lev) from Noah-MP's table
+// (seb_roughness_map); the water columns keep their sea roughness. Called where the zlo
+// surface layer has just set one z0 everywhere: InitData_post (through
+// init_seb_roughness_map, and again after a checkpoint's z0 is read), MakeNewLevelFromCoarse
+// and RemakeLevel.
+void
+ERF::apply_seb_roughness_map (int lev)
+{
+    if (m_SurfaceLayer.empty()) { return; }
+    SurfaceLayer* sl = m_SurfaceLayer[Orientation::zlo()].get();
+    if (!sl || !sl->land_roughness_from_map()) { return; }
+    const SEBTypeMaps maps = seb_type_maps(lev);
+    if (!maps.vegetation || !maps.land_mask) {
+        Abort("erf.most.roughness_type_land = vegetation_table: level " + std::to_string(lev) +
+              " holds no land-use categories or land mask");
+    }
+    const MultiFab z0 = seb_roughness_map(*maps.vegetation, *maps.land_mask,
+                                          solverChoice.radChoice.seb_vegetation_fraction);
+    sl->set_land_roughness(lev, z0);
+}
+
+// The start-up checks of erf.most.roughness_type_land = vegetation_table, then
+// apply_seb_roughness_map with a report of the range. Called from InitData_post for every
+// level, after init_seb_type_maps has checked the categories and right after the zlo surface
+// layer is made, before its first fluxes.
+void
+ERF::init_seb_roughness_map (int lev)
+{
+    if (m_SurfaceLayer.empty()) { return; }
+    SurfaceLayer* sl = m_SurfaceLayer[Orientation::zlo()].get();
+    if (!sl || !sl->land_roughness_from_map()) { return; }
+    const std::string input = "erf.most.roughness_type_land = vegetation_table";
+    if (solverChoice.rad_type != RadiationType::TwoStream ||
+        !solverChoice.radChoice.seb_vegetation_type_from_file) {
+        Abort(input + " needs erf.radiation_model = TwoStream and "
+              "erf.radiation.seb_vegetation_type_from_file = true: the roughness is that of "
+              "each column's land-use category (IVGTYP)");
+    }
+    const SEBTypeMaps maps = seb_type_maps(lev);
+    if (!maps.vegetation || !maps.land_mask) {
+        Abort(input + ": level " + std::to_string(lev) + " holds no land-use categories or "
+              "land mask");
+    }
+    const Real f_veg = solverChoice.radChoice.seb_vegetation_fraction;
+    const MultiFab z0 = seb_roughness_map(*maps.vegetation, *maps.land_mask, f_veg);
+    sl->set_land_roughness(lev, z0);
+
+    // The range over the land columns, for the report.
+    Real z0_min = std::numeric_limits<Real>::max();
+    Real z0_max = -std::numeric_limits<Real>::max();
+    {
+        ReduceOps<ReduceOpMin, ReduceOpMax> reduce_op;
+        ReduceData<Real, Real> reduce_data(reduce_op);
+        using ReduceTuple = typename decltype(reduce_data)::Type;
+        for (MFIter mfi(z0, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            const auto a = z0.const_array(mfi);
+            reduce_op.eval(mfi.tilebox(), reduce_data,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
+            {
+                const Real v = a(i, j, k);
+                return (v > Real(0.0)) ? ReduceTuple{v, v}
+                                       : ReduceTuple{std::numeric_limits<Real>::max(),
+                                                     -std::numeric_limits<Real>::max()};
+            });
+        }
+        const ReduceTuple r = reduce_data.value(reduce_op);
+        z0_min = amrex::get<0>(r);
+        z0_max = amrex::get<1>(r);
+    }
+    ParallelDescriptor::ReduceRealMin(z0_min);
+    ParallelDescriptor::ReduceRealMax(z0_max);
+    Print() << "ERF::init_seb_roughness_map: level " << lev << ": " << input
+            << ": the land columns take the roughness of their land-use category (Noah-MP "
+            << "Z0MVT and Z0SOIL, seb_vegetation_fraction = " << f_veg << "): ";
+    if (z0_max > Real(0.0)) {
+        Print() << z0_min << " m to " << z0_max << " m";
+    } else {
+        Print() << "no land column";
+    }
+    Print() << "; the water columns keep the sea roughness.\n";
 }
 
 // The first value of the two-stream force-restore balance's deep (restoring) temperature
@@ -2808,7 +2893,12 @@ ERF::InitData_post ()
                 solverChoice.radChoice.seb_land_roughness > 0.0) {
                 const Real z0 = solverChoice.radChoice.seb_land_roughness;
                 const bool taken = m_SurfaceLayer[ori]->set_default_roughness(z0);
-                Print() << "NOTE: the zlo surface layer's land roughness is "
+                Print() << "NOTE: the zlo surface layer's "
+                        << (m_SurfaceLayer[ori]->land_roughness_from_map()
+                            ? "one roughness (that of a water column with a constant sea "
+                              "roughness; the land columns take erf.most.roughness_type_land = "
+                              "vegetation_table) is "
+                            : "land roughness is ")
                         << m_SurfaceLayer[ori]->roughness() << " m"
                         << (taken ? ", from Noah-MP's tables for the surface energy balance's "
                                     "soil and vegetation"
@@ -2834,6 +2924,13 @@ ERF::InitData_post ()
                                                                 Hwave[lev].get(),Lwave[lev].get(),eddyDiffs_lev[lev].get(),
                                                                 lsm_data[lev], lsm_data_name, lsm_flux[lev], lsm_flux_name,
                                                                 sst_lev[lev], tsk_lev[lev], lmask_lev[lev], &mapfac[lev]);
+            }
+
+            // The land roughness of each column from its land-use category
+            // (erf.most.roughness_type_land = vegetation_table), before the first fluxes
+            // below use z0.
+            if (static_cast<int>(ori) == Orientation::zlo()) {
+                for (int lev = 0; lev <= finest_level; ++lev) { init_seb_roughness_map(lev); }
             }
 
             // The custom and rico flux types prescribe u*, T* and q* directly: these are
@@ -3013,6 +3110,12 @@ ERF::InitData_post ()
     if (!restart_chkfile.empty()) {
         // All active faces now exist, so restore every surface-layer field once.
         ReadCheckpointFileSurfaceLayer();
+    }
+
+    // A checkpoint's z0 replaces the map set when the surface layers were made: set it
+    // again over land (the same values unless the categories or table changed).
+    if (!restart_chkfile.empty()) {
+        for (int lev = 0; lev <= finest_level; ++lev) { apply_seb_roughness_map(lev); }
     }
 
     // Initialize the fire coupling and its engine once every surface layer

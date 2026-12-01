@@ -12,6 +12,8 @@ check_types.py imports the same formulas.
 
   --uniform            ISLTYP = 6 and IVGTYP = 10, the deck's seb_soil_type and
                        seb_vegetation_type, in every land column
+  --all-land C         no water: LANDMASK 1 and IVGTYP = C in every column (ISLTYP as
+                       for land above)
   --land-soil C        ISLTYP of the land column (8, 5) is C
   --land-veg C         IVGTYP of the land column (8, 5) is C
   --mminlu NAME        MMINLU is NAME ("" leaves the attribute out)
@@ -131,6 +133,7 @@ def write_low_file(path, nx, ny):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--uniform", action="store_true")
+    parser.add_argument("--all-land", type=int)
     parser.add_argument("--land-soil", type=int)
     parser.add_argument("--land-veg", type=int)
     parser.add_argument("--mminlu", default=MODIS)
@@ -144,6 +147,10 @@ def main():
     else:
         isltyp = np.array([[soil(i, j) for i in range(NX)] for j in range(NY)])
         ivgtyp = np.array([[veg(i, j) for i in range(NX)] for j in range(NY)])
+    if args.all_land is not None:
+        landmask = np.ones((NY, NX))
+        isltyp = np.array([[LAND_SOIL[(i + 5 * j) % 18] for i in range(NX)] for j in range(NY)])
+        ivgtyp = np.full((NY, NX), args.all_land)
     if args.land_soil is not None:
         isltyp[BAD_COLUMN[1], BAD_COLUMN[0]] = args.land_soil
     if args.land_veg is not None:
