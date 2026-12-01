@@ -247,17 +247,24 @@ flux type on the z-low face and no EB terrain, and it cannot be combined with
 
 With ``vegetation_table`` and ``roughness_type_sea = constant``, ``erf.most.z0`` is the
 roughness of the water columns only (a lake or calm sea, for instance
-:math:`2 \times 10^{-4}` m). Without it a water column takes the roughness of
-``erf.radiation.seb_vegetation_type`` (or 0.1 m), which is that of land; the log says
-which. With any other sea roughness ``erf.most.z0`` would act on no column, and the run
+:math:`2 \times 10^{-4}` m), and the run stops without it: the one land roughness of
+``erf.radiation.seb_vegetation_type`` (or 0.1 m) would otherwise stand for water. With any other sea roughness ``erf.most.z0`` would act on no column, and the run
 stops. Urban columns take :math:`z_0` = 1 m: the run stops when
-the reference height (half the first cell) is not above the largest roughness, and below
-:math:`e \, z_0` (about 2.7 m for urban) the surface layer bounds
-:math:`\ln(z_\mathrm{ref}/z_0)` from below, which limits the drag. Keep the first cell
-centre well above the largest roughness of the map; a level refined in z, made at a
+the reference height (half the first cell) is not above the largest roughness. The
+surface layer bounds :math:`C - \psi_m`, with :math:`C = \ln(z_\mathrm{ref}/z_0)`, from
+below by :math:`\max(\min(C/2, 1), 1/2)` (``most_bracket_floor``), which caps
+:math:`u_*`. Near the ground the floor is 1/2 and the cap :math:`2 \kappa U`: in neutral and
+stable flow this holds below :math:`e^{1/2} z_0` (about 1.65 m for urban), and in
+unstable flow also at greater heights once :math:`z/L` is negative enough (at
+:math:`z_\mathrm{ref} = e \, z_0` from :math:`z/L \approx -0.2`). Keep the first cell
+center well above the largest roughness of the map; a level refined in z, made at a
 regrid, is checked when it is made. A checkpoint holds :math:`z_0`: a restart without
 ``vegetation_table`` keeps the map's values from the checkpoint, as a restart with a new
-``erf.most.z0`` keeps the old one.
+``erf.most.z0`` keeps the old one. A restart with the map re-applies it to the land columns
+only: a water column starts from the checkpoint's :math:`z_0`, and with
+``roughness_type_sea = constant`` keeps it, also when the sea roughness type changes to
+``constant`` at the restart. In a domain with no water column,
+``erf.most.z0`` with ``roughness_type_sea = constant`` is still needed, though it acts on no column.
 
 If the ``charnock`` method is employed, the :math:`a` constant may be specified with ``erf.most.charnock_constant`` (defaults to 0.0185). If the ``modified_charnock`` method is employed, the depth :math:`d` may be specified with ``erf.most.modified_charnock_depth`` (defaults to 30 m). If the ``wave_coupled`` method is employed, the user must provide wave height and mean wavelength data.
 

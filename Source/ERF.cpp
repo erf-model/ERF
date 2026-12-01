@@ -1246,20 +1246,22 @@ ERF::init_seb_type_maps (int lev)
 // surface layer has just set one z0 everywhere: InitData_post (through
 // init_seb_roughness_map, and again after a checkpoint's z0 is read), MakeNewLevelFromCoarse
 // and RemakeLevel.
-void
+MultiFab
 ERF::apply_seb_roughness_map (int lev)
 {
-    if (m_SurfaceLayer.empty()) { return; }
+    if (m_SurfaceLayer.empty()) { return MultiFab{}; }
     SurfaceLayer* sl = m_SurfaceLayer[Orientation::zlo()].get();
-    if (!sl || !sl->land_roughness_from_map()) { return; }
+    if (!sl || !sl->land_roughness_from_map()) { return MultiFab{}; }
     const SEBTypeMaps maps = seb_type_maps(lev);
     if (!maps.vegetation || !maps.land_mask) {
-        Abort("erf.most.roughness_type_land = vegetation_table: level " + std::to_string(lev) +
+        Abort(sl->pp_prefix() + ".most.roughness_type_land = vegetation_table: level " +
+              std::to_string(lev) +
               " holds no land-use categories or land mask");
     }
-    const MultiFab z0 = seb_roughness_map(*maps.vegetation, *maps.land_mask,
-                                          solverChoice.radChoice.seb_vegetation_fraction);
+    MultiFab z0 = seb_roughness_map(*maps.vegetation, *maps.land_mask,
+                                    solverChoice.radChoice.seb_vegetation_fraction);
     sl->set_land_roughness(lev, z0);
+    return z0;
 }
 
 // The start-up checks of erf.most.roughness_type_land = vegetation_table, then
@@ -1272,21 +1274,15 @@ ERF::init_seb_roughness_map (int lev)
     if (m_SurfaceLayer.empty()) { return; }
     SurfaceLayer* sl = m_SurfaceLayer[Orientation::zlo()].get();
     if (!sl || !sl->land_roughness_from_map()) { return; }
-    const std::string input = "erf.most.roughness_type_land = vegetation_table";
+    const std::string input = sl->pp_prefix() + ".most.roughness_type_land = vegetation_table";
     if (solverChoice.rad_type != RadiationType::TwoStream ||
         !solverChoice.radChoice.seb_vegetation_type_from_file) {
         Abort(input + " needs erf.radiation_model = TwoStream and "
               "erf.radiation.seb_vegetation_type_from_file = true: the roughness is that of "
               "each column's land-use category (IVGTYP)");
     }
-    const SEBTypeMaps maps = seb_type_maps(lev);
-    if (!maps.vegetation || !maps.land_mask) {
-        Abort(input + ": level " + std::to_string(lev) + " holds no land-use categories or "
-              "land mask");
-    }
     const Real f_veg = solverChoice.radChoice.seb_vegetation_fraction;
-    const MultiFab z0 = seb_roughness_map(*maps.vegetation, *maps.land_mask, f_veg);
-    sl->set_land_roughness(lev, z0);
+    const MultiFab z0 = apply_seb_roughness_map(lev);
 
     // The range over the land columns, for the report.
     Real z0_min = std::numeric_limits<Real>::max();
@@ -2894,11 +2890,15 @@ ERF::InitData_post ()
                 const Real z0 = solverChoice.radChoice.seb_land_roughness;
                 const bool taken = m_SurfaceLayer[ori]->set_default_roughness(z0);
                 Print() << "NOTE: the zlo surface layer's "
-                        << (m_SurfaceLayer[ori]->land_roughness_from_map()
-                            ? "one roughness (that of a water column with a constant sea "
-                              "roughness; the land columns take erf.most.roughness_type_land = "
-                              "vegetation_table) is "
-                            : "land roughness is ")
+                        << (!m_SurfaceLayer[ori]->land_roughness_from_map()
+                            ? "land roughness is "
+                            : m_SurfaceLayer[ori]->sea_roughness_is_constant()
+                            ? "one roughness (that of the water columns, with "
+                              "erf.most.roughness_type_sea = constant; the land columns take "
+                              "erf.most.roughness_type_land = vegetation_table) is "
+                            : "one roughness (the starting value of the water columns, whose "
+                              "roughness follows erf.most.roughness_type_sea; the land columns "
+                              "take erf.most.roughness_type_land = vegetation_table) is ")
                         << m_SurfaceLayer[ori]->roughness() << " m"
                         << (taken ? ", from Noah-MP's tables for the surface energy balance's "
                                     "soil and vegetation"
@@ -3113,7 +3113,8 @@ ERF::InitData_post ()
     }
 
     // A checkpoint's z0 replaces the map set when the surface layers were made: set it
-    // again over land (the same values unless the categories or table changed).
+    // again over land (the same values unless the categories, the table or
+    // erf.radiation.seb_vegetation_fraction changed).
     if (!restart_chkfile.empty()) {
         for (int lev = 0; lev <= finest_level; ++lev) { apply_seb_roughness_map(lev); }
     }

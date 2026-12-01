@@ -137,8 +137,9 @@ the surface layer's z0 of a land column takes the roughness of its land-use cate
 A water column keeps the sea roughness. The deck adds `z0` to the 2D plotfile, and
 `check_types.py roughness` recomputes every land column from its own copy of `Z0MVT`. With
 `--water Z0` it also checks the water columns: the legs set
-`erf.most.roughness_type_sea = constant`, so they hold the one value
-`0.75 * 0.12 + 0.25 * 0.002 = 0.0905 m`, or the value of `erf.most.z0` when it is given. It requires at least 15 distinct land values, so
+`erf.most.roughness_type_sea = constant`, so they hold `erf.most.z0`, which the map then
+needs: `0.75 * 0.12 + 0.25 * 0.002 = 0.0905 m`, the one value of the deck's soil and
+vegetation, or 0.0002 m. It requires at least 15 distinct land values, so
 that a run that falls back to one value fails. The map is checked at the start and after a
 step, on a tagged level, after a regrid, on a nested level, after a restart, and on 4 ranks
 with the grid split in z. A restart from a checkpoint of one land roughness with the map
@@ -153,6 +154,8 @@ ERF::init_seb_roughness_map: level 0: erf.most.roughness_type_land = vegetation_
 | Case | Message holds |
 | --- | --- |
 | with `erf.most.z0` and a sea roughness other than `constant` | `erf.most.roughness_type_land = vegetation_table cannot be used with erf.most.z0 unless erf.most.roughness_type_sea = constant` |
+| with a constant sea roughness and no `erf.most.z0` | `erf.most.roughness_type_land = vegetation_table with erf.most.roughness_type_sea = constant needs erf.most.z0` |
+| with `erf.most.use_sfc_fluxes` | `erf.most.roughness_type_land = vegetation_table cannot be used with erf.most.use_sfc_fluxes` |
 | with `erf.most.roughness_file_name` | `erf.most.roughness_type_land = vegetation_table cannot be used with erf.most.roughness_file_name` |
 | without the land-use map | `erf.most.roughness_type_land = vegetation_table needs erf.radiation_model = TwoStream and erf.radiation.seb_vegetation_type_from_file = true` |
 | an unknown value | `Undefined MOST roughness type for land: forest (constant or vegetation_table)` |
@@ -186,7 +189,8 @@ Not covered here:
 | `WRFInput_SEBTypeMaps_RoughnessUniform` | `--all-land 13` (z0 = 1 m in every column), two levels made and moved by regrids; a second run with `erf.most.z0=1.0` | `z0`, `u_star`, `t_star`, `Olen` at steps 0 and 3 and the velocities and `theta` at step 3 equal the second run's, bit for bit: the map is set before the first fluxes, and in the ghost columns at the coarse/fine boundary |
 | `WRFInput_SEBTypeMaps_RoughnessWaterZ0` | `vegetation_table`, constant sea roughness, `erf.most.z0=0.0002`, two levels moved by regrids | the water columns hold 0.0002 m and the land columns the map, on both levels at steps 2 and 3 |
 | `WRFInput_SEBTypeMaps_RoughnessRestartOn` | a checkpoint without the map, restarted with it | the map over land after the restart; one value before |
-| `WRFInput_SEBTypeMaps_RoughnessWithZ0`, `_RoughnessWithFile`, `_RoughnessNoTypes`, `_RoughnessUnknown` | an input the map cannot be used with | the run stops with the message |
+| `WRFInput_SEBTypeMaps_RoughnessBelowZref` | `--all-land 10`, `seb_vegetation_type = 1` (one roughness 0.818 m), `erf.most.zref = 0.5` | the run goes on: every column holds the map's 0.0905 m, below z_ref, and the report gives 0.818 m |
+| `WRFInput_SEBTypeMaps_RoughnessWithZ0`, `_RoughnessSeaNoZ0`, `_RoughnessSfcFluxes`, `_RoughnessWithFile`, `_RoughnessNoTypes`, `_RoughnessUnknown` | an input the map cannot be used with, or a missing one | the run stops with the message |
 | `WRFInput_SEBTypeMaps_MPI`, `_Nested_MPI`, `_Restart_MPI` | 4, 3 and 3 ranks | as the serial tests |
 | `WRFInput_SEBTypeMaps_Roughness_MPI`, `_RoughnessRegrid_MPI` | 4 ranks (grid split in z), 3 ranks | as the serial tests |
 

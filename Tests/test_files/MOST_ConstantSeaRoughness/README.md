@@ -4,8 +4,9 @@
 
 `erf.most.roughness_type_sea = constant` was read and accepted, but the surface layer's sea
 fluxes had branches only for `charnock`, `modified_charnock`, `donelan` and `wave_coupled`.
-A run with a water column and `constant` stopped at the first step with
-`Unknown value for rough_type_sea`. The value has been parsed since commit 4361ac731c
+Every `moeng` or `rotate` run without EB terrain that set `constant` stopped at the first
+step with `Unknown value for rough_type_sea`, all-land runs included: the sea branches run
+whether or not the domain has a water column. The value has been parsed since commit 4361ac731c
 (2025-06-05).
 
 With the fix a water column keeps `erf.most.z0` and takes the fluxes of the land formulas,

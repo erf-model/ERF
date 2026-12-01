@@ -664,8 +664,9 @@ public:
     //! With erf.most.roughness_type_land = vegetation_table, give the land columns of level
     //! lev the roughness of their land-use category (seb_roughness_map): after the zlo
     //! surface layer is made or remade (which sets one z0 everywhere) and after a checkpoint
-    //! is read. Nothing runs without the input.
-    void apply_seb_roughness_map (int lev);
+    //! is read. Returns the map (-1 in water columns), or an empty MultiFab when nothing
+    //! runs (without the input).
+    amrex::MultiFab apply_seb_roughness_map (int lev);
 
     //! The start-up checks of erf.most.roughness_type_land = vegetation_table, then
     //! apply_seb_roughness_map with a report of the range; called once per level from

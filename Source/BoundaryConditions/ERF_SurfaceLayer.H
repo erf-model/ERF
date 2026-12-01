@@ -484,6 +484,15 @@ public:
                        "roughness from the vegetation table, and most.z0 is then the roughness "
                        "of the water columns only");
       }
+      // ... and with a constant sea roughness it must be given: the one land roughness of
+      // Noah-MP's tables (or 0.1 m) would otherwise stand for water.
+      if (rough_type_land == RoughCalcType::VEGETATION_TABLE && !m_z0_given &&
+          rough_type_sea == RoughCalcType::CONSTANT) {
+          amrex::Abort(a_pp_prefix + ".most.roughness_type_land = vegetation_table with " +
+                       a_pp_prefix + ".most.roughness_type_sea = constant needs " +
+                       a_pp_prefix + ".most.z0, the roughness of the water columns (for "
+                       "instance 2e-4 m for a lake or calm sea)");
+      }
 
       // use skin temperature instead of sea-surface temperature
       // (wrfinput data may have lower resolution SST data)
@@ -710,6 +719,13 @@ public:
       // canonical SurfaceLayer theta field at the z-low surface.
       pp.queryAdd("most.use_sfc_fluxes", m_use_sfc_fluxes);
       pp.queryAdd("most.use_sfc_sst", m_use_sfc_sst);
+      // most.use_sfc_fluxes turns the flux type into custom below, after the constructor's
+      // check of the flux type for the map.
+      if (land_roughness_from_map() && m_use_sfc_fluxes) {
+          amrex::Abort(m_pp_prefix + ".most.roughness_type_land = vegetation_table cannot be "
+                       "used with " + m_pp_prefix + ".most.use_sfc_fluxes: the prescribed "
+                       "fluxes use no roughness length over land");
+      }
       if (m_use_sfc_fluxes && m_use_sfc_sst) {
           amrex::Abort("Only one of most.use_sfc_fluxes and most.use_sfc_sst may be enabled");
       }
@@ -961,7 +977,9 @@ public:
           read_custom_roughness(lev, fname);
       }
 
-      check_zref_above_z0(lev);
+      // With the map, z0 still holds z0_const in every column here; set_land_roughness makes
+      // the check once the land columns hold their own values.
+      if (!land_roughness_from_map()) { check_zref_above_z0(lev); }
 
       // 2D MFs for U*, T*, T_surf
       //--------------------------------------------------------
@@ -1875,6 +1893,15 @@ public:
   [[nodiscard]] bool land_roughness_from_map () const
   {
       return rough_type_land == RoughCalcType::VEGETATION_TABLE;
+  }
+
+  /** The ParmParse prefix of this face's inputs (erf, or erf.zlo with face inputs). */
+  [[nodiscard]] const std::string& pp_prefix () const { return m_pp_prefix; }
+
+  /** Whether the water columns keep z0_const (most.roughness_type_sea = constant). */
+  [[nodiscard]] bool sea_roughness_is_constant () const
+  {
+      return rough_type_sea == RoughCalcType::CONSTANT;
   }
 
   /** Whether the land roughness is not iterated: constant, or per column from the map. */

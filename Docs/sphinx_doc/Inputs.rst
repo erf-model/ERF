@@ -5130,14 +5130,15 @@ the ones marked **Required** abort the run if they are not given.
 |                                       | erf.radiation_model = TwoStream and                      |                     |                  |
 |                                       | erf.radiation.seb_vegetation_type_from_file = true, the  |                     |                  |
 |                                       | moeng or rotate flux type on the z-low face and no EB    |                     |                  |
-|                                       | terrain; it stops with most.roughness_file_name, and     |                     |                  |
-|                                       | with erf.most.z0 unless roughness_type_sea = constant    |                     |                  |
+|                                       | terrain; it stops with most.roughness_file_name, with    |                     |                  |
+|                                       | erf.most.z0 unless roughness_type_sea = constant, and    |                     |                  |
+|                                       | without erf.most.z0 when roughness_type_sea = constant   |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.roughness_type_sea**       | how the roughness length is computed over water.         | charnock, coare3.0, | charnock         |
-|                                       | constant: erf.most.z0 (with roughness_type_land =        | donelan,            |                  |
-|                                       | vegetation_table and no erf.most.z0, the roughness of    | modified_charnock,  |                  |
-|                                       | seb_vegetation_type), with the land formulas for         | wave_coupled,       |                  |
-|                                       | momentum and heat                                        | constant            |                  |
+|                                       | constant: erf.most.z0 (needed with roughness_type_land = | donelan,            |                  |
+|                                       | vegetation_table), with the land formulas for momentum   | modified_charnock,  |                  |
+|                                       | and heat                                                 | wave_coupled,       |                  |
+|                                       |                                                          | constant            |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.smooth_flow_viscosity**    | include the viscous term in the variable roughness       | Boolean             | true             |
 |                                       | models used over sea?                                    |                     |                  |

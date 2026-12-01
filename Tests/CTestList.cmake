@@ -6168,11 +6168,6 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         # A run with RUNTIME_OPTIONS writes a checkpoint; the restart from it, with the
         # deck as it is, must stop
         set(_run "rm -rf chk0000? && ( ${_exe} ${RUNTIME_OPTIONS} erf.check_file=chk erf.check_int=1 > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ! ${_exe} erf.restart=chk00001 > ${_log} 2>&1 )")
-      elseif("${EXPECT}" STREQUAL "versus")
-        # Two runs of three steps on the same file: the first with RUNTIME_OPTIONS, the
-        # second with SEB_VERSUS_OPTIONS (set by the caller); each writes plt2dA/B and pltA/B
-        set(_two "max_step=3 erf.plot_int_1=1 erf.plot_vars_1=x_velocity y_velocity z_velocity theta erf.plot2d_vars_1=z0 u_star t_star Olen")
-        set(_run "rm -rf plt0* pltA* pltB* && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.plot_file_1=pltA erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} ${SEB_VERSUS_OPTIONS} ${_two} erf.plot_file_1=pltB erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
       else()
         # "pair": two runs of two steps on the same file. The first takes the file's fields;
         # the second holds RUNTIME_OPTIONS, the same values as inputs, and no map.
@@ -6398,12 +6393,14 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     # The land roughness per column, with erf.most.roughness_type_land = vegetation_table:
     # check_types.py roughness recomputes the z0 of every land column from Noah-MP's Z0MVT,
     # Z0SOIL and the deck's seb_vegetation_fraction, and with a constant sea roughness
-    # (erf.most.roughness_type_sea = constant) the z0 of every water column, the one value
-    # of the deck's soil and vegetation, 0.75 * 0.12 + 0.25 * 0.002 = 0.0905 m. The legs: on;
-    # off, when every column holds that one value as before; a tagged level, a regrid and a
-    # nest; a restart, and a restart that turns it on; and the stops.
-    set(_rough "erf.most.roughness_type_land=vegetation_table erf.most.roughness_type_sea=constant")
+    # (erf.most.roughness_type_sea = constant) the z0 of every water column, erf.most.z0,
+    # here the one value of the deck's soil and vegetation, 0.75 * 0.12 + 0.25 * 0.002 =
+    # 0.0905 m. The legs: on; off, when every column holds that one value as before; a
+    # tagged level, a regrid and a nest; a restart, and a restart that turns it on; and the
+    # stops.
     set(_rough_z0 "0.0905")
+    set(_rough_sea "erf.most.roughness_type_land=vegetation_table erf.most.roughness_type_sea=constant")
+    set(_rough "${_rough_sea} erf.most.z0=${_rough_z0}")
     add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Roughness "" "${_rough}" runs
         "@PY@ roughness plt2d00000 --water ${_rough_z0} && @PY@ roughness plt2d00001 --water ${_rough_z0} && @PY@ log @LOG@ 'take the roughness of their land-use category (Noah-MP Z0MVT and Z0SOIL, seb_vegetation_fraction = 0.75): 0.002 m to 1 m'")
     # Without vegetation_table: one value in every column, the constant sea roughness too
@@ -6436,17 +6433,30 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     set(_rough_key "erf.most.roughness_type_land = vegetation_table")
     # erf.most.z0 with vegetation_table is the roughness of the water columns of a
     # constant sea roughness: the land columns keep the map, on both levels after regrids
-    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessWaterZ0 "" "${_rough} erf.most.z0=0.0002 ${_types_regrid}" runs
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessWaterZ0 "" "${_rough_sea} erf.most.z0=0.0002 ${_types_regrid}" runs
         "@PY@ roughness plt2d00002 --level1 tagged --water 0.0002 && @PY@ roughness plt2d00003 --level1 tagged --water 0.0002")
     # With any other sea roughness erf.most.z0 would act nowhere: the run stops
     add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessWithZ0 "" "erf.most.roughness_type_land=vegetation_table erf.most.z0=0.1" stops
         "@PY@ log @LOG@ '${_rough_key} cannot be used with erf.most.z0 unless erf.most.roughness_type_sea = constant'")
+    # ... and with a constant sea roughness it must be given, not taken from the land
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessSeaNoZ0 "" "${_rough_sea}" stops
+        "@PY@ log @LOG@ '${_rough_key} with erf.most.roughness_type_sea = constant needs erf.most.z0'")
     add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessWithFile "" "${_rough} erf.most.roughness_file_name=z0.txt" stops
         "@PY@ log @LOG@ '${_rough_key} cannot be used with erf.most.roughness_file_name'")
     add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessNoTypes "" "${_rough} ${_types_veg}=false" stops
         "@PY@ log @LOG@ '${_rough_key} needs erf.radiation_model = TwoStream and ${_types_veg} = true'")
     add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessUnknown "" "erf.most.roughness_type_land=forest" stops
         "@PY@ log @LOG@ 'Undefined MOST roughness type for land: forest (constant or vegetation_table)'")
+    # Prescribed surface fluxes use no roughness over land: the run stops before the file
+    # (most.sfc_file) is read
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessSfcFluxes "" "${_rough} erf.most.use_sfc_fluxes=true" stops
+        "@PY@ log @LOG@ '${_rough_key} cannot be used with erf.most.use_sfc_fluxes'")
+    # The one roughness of seb_vegetation_type = 1 (0.75 * 1.09 + 0.25 * 0.002 = 0.818 m)
+    # lies above erf.most.zref = 0.5 m, the map's grassland (0.0905 m) below it: the run must
+    # not stop on the one value, which no column keeps
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessBelowZref "--all-land 10"
+        "erf.most.roughness_type_land=vegetation_table erf.radiation.seb_vegetation_type=1 erf.most.zref=0.5" runs
+        "@PY@ roughness plt2d00000 --z0 0.0905 --water 0.0905 && @PY@ roughness plt2d00001 --z0 0.0905 --water 0.0905 && @PY@ log @LOG@ 'take erf.most.roughness_type_land = vegetation_table) is 0.818 m'")
     if(ERF_ENABLE_MPI)
       add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_MPI "" "" runs
           "@PY@ file plt2d00000 --log @LOG@ && @PY@ file plt2d00001 --params-only" 4)
