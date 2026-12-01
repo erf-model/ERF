@@ -3,7 +3,7 @@
 #include <ERF_EOS.H>
 #include <ERF_IndexDefines.H>
 #include <ERF_LatLonMap.H>
-#include <ERF_MicrophysicsUtils.H>
+#include <ERF_SaturationUtils.H>
 #include <Diagnostics/ERF_SurfaceFluxDiagnostics.H>
 #include <ERF_SurfacePrecipitation.H>
 
@@ -793,12 +793,13 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
                 Box bx = mfi.tilebox();
                 auto const& c = cons.const_array(mfi);
                 auto         t = tmp.array(mfi);
+                const SatMethod sat_method = SolverChoice::saturation_method;
                 ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     const Real qv = c(i,j,k,RhoQ1_comp) / c(i,j,k,Rho_comp);
                     const Real p_pa = getPgivenRTh(c(i,j,k,RhoTheta_comp), qv);
                     const Real temp = getTgivenRandRTh(c(i,j,k,Rho_comp), c(i,j,k,RhoTheta_comp), qv);
                     Real qsat = Real(0.0);
-                    erf_qsatw(temp, p_pa * Real(0.01), qsat);
+                    erf_qsatw(temp, p_pa * Real(0.01), qsat, sat_method);
                     t(i,j,k) = amrex::max(Real(0.0), amrex::min(Real(1.0),
                                                                  qv / amrex::max(qsat, Real(1.0e-12))));
                 });

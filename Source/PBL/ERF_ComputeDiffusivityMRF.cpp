@@ -580,6 +580,7 @@ Real fire_kbfs_max      = Real(0);
         // WRF reference (module_bl_mrf.F lines 857-880):
         // https://github.com/wrf-model/WRF/blob/master/phys/module_bl_mrf.F#L857-L880
         //
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(xybx_work, [=,zero_d=zero] AMREX_GPU_DEVICE(int i, int j, int) noexcept
         {
             const int  ksrf = ksurf_arr(i, j, 0);   // local surface: first fluid cell of the column
@@ -665,7 +666,7 @@ Real fire_kbfs_max      = Real(0);
                                                   cell_data(i, j, ksrf, RhoTheta_comp), qv_klo);
                     Real p_klo = getPgivenRTh(cell_data(i, j, ksrf, RhoTheta_comp), qv_klo) * Real(0.01);
                     Real qsat_klo = zero_d;
-                    erf_qsatw(T_klo, p_klo, qsat_klo);
+                    erf_qsatw(T_klo, p_klo, qsat_klo, sat_method);
                     Real rh_klo = (qsat_klo > Real(1.0e-10)) ? (qv_klo / qsat_klo) : Real(0);
                     if (rh_klo > Real(0.95)) {
                         Real rh_scaling = amrex::max(zero_d, (Real(1) - rh_klo) / Real(0.05));
@@ -939,7 +940,7 @@ Real fire_kbfs_max      = Real(0);
                                                   cell_data(i, j, ksrf, RhoTheta_comp), qv_klo);
                     Real p_klo = getPgivenRTh(cell_data(i, j, ksrf, RhoTheta_comp), qv_klo) * Real(0.01);
                     Real qsat_klo = Real(0);
-                    erf_qsatw(T_klo, p_klo, qsat_klo);
+                    erf_qsatw(T_klo, p_klo, qsat_klo, sat_method);
                     Real rh_klo = (qsat_klo > Real(1.0e-10)) ? (qv_klo / qsat_klo) : Real(0);
                     if (rh_klo > Real(0.95)) {
                         Real rh_scaling = amrex::max(Real(0), (Real(1) - rh_klo) / Real(0.05));

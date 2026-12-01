@@ -24,6 +24,7 @@
 #include "ERF_ShocTransportStruct.H"
 #include "ERF_CanopyTurbStruct.H"
 #include "ERF_MOSTUtils.H"
+#include "ERF_SaturationUtils.H"
 
 /**
  * Enum of possible plotfile types.
@@ -815,6 +816,12 @@ struct SolverChoice {
 
         pp.query_enum_case_insensitive("moisture_model",moisture_type);
 
+        // Saturation vapor pressure correlation used throughout ERF. Morrison, WSM6
+        // and WDM6 keep their own correlations (and their Fortran agreement) unless
+        // override_native_saturation is set.
+        pp.query_enum_case_insensitive("saturation_method",saturation_method);
+        pp.queryAdd("override_native_saturation",override_native_saturation);
+
 #ifdef ERF_SBM_AMR_QUALIFICATION
         pp.queryAdd("sbm_amr_qualification_test", sbm_amr_qualification_test);
         pp.queryAdd("sbm_amr_qualification_expect_zero_flow",
@@ -1006,11 +1013,12 @@ struct SolverChoice {
         rad_type = RadiationType::None; // Default
         pp.query_enum_case_insensitive("radiation_model", rad_type);
 
-        // Verify that radiation model cannot be RRTMGP if ERF was not compiled with RRTMGP
-#ifndef ERF_USE_RRTMGP
+        // RRTMGP radiation reads its lookup tables with netCDF. Its AMReX backend needs
+        // nothing else; its Kokkos backend also needs USE_RRTMGP (see ERF_RRTMGP_Backend.H)
+#ifndef ERF_USE_NETCDF
         if (rad_type == RadiationType::RRTMGP)
         {
-            amrex::Error("ERF was not compiled with RRTMGP enabled!");
+            amrex::Error("RRTMGP radiation needs ERF compiled with netCDF (USE_NETCDF=TRUE)");
         }
 #endif
 
@@ -2049,6 +2057,19 @@ struct SolverChoice {
         // erf.radiation_model = TwoStream selects the two-stream model; its
         // erf.radiation.* sub-options are read only then.
         radChoice.init_params(rad_type == RadiationType::TwoStream, pp_prefix);
+        // The soil and land-use categories per column from the file feed the two-stream
+        // balance's surface moisture. A land-surface or urban model owns the surface, and
+        // the balance does not supply the surface's moisture then. Checked here, before any
+        // level is made: the land model reads the initial file when the level is made, and
+        // would stop first on the soil fields it needs.
+        if ((radChoice.seb_soil_type_from_file || radChoice.seb_vegetation_type_from_file) &&
+            (lsm_type != LandSurfaceType::None || urban_type != UrbanType::None)) {
+            amrex::Abort(std::string("erf.radiation.seb_") +
+                         (radChoice.seb_soil_type_from_file ? "soil" : "vegetation") +
+                         "_type_from_file = true cannot be used with a land-surface, urban "
+                         "or surface model: it owns the surface, and the two-stream balance "
+                         "does not supply the surface's moisture");
+        }
         if (rad_type == RadiationType::RRTMGP) {
             rrtmgpSolarChoice.read(pp_prefix);
         }
@@ -2819,6 +2840,11 @@ struct SolverChoice {
         } else {
             amrex::Print() << "Moisture Model: None" << std::endl;
         }
+        amrex::Print() << "Saturation Method: " << amrex::getEnumNameString(saturation_method);
+        if (override_native_saturation) {
+            amrex::Print() << " (overrides the Morrison/WSM6/WDM6 correlations)";
+        }
+        amrex::Print() << std::endl;
 
         if (terrain_type == TerrainType::StaticFittedMesh) {
             amrex::Print() << "Terrain Type: StaticFittedMesh" << std::endl;
@@ -3002,6 +3028,16 @@ struct SolverChoice {
 
     inline static
     MeshType mesh_type = MeshType::ConstantDz;
+
+    // Saturation vapor pressure correlation (erf.saturation_method). Static so
+    // that code without a SolverChoice in scope can read it on the host; copy it
+    // to a local before capturing it in a GPU kernel.
+    inline static
+    SatMethod saturation_method = SatMethod::Flatau;
+
+    // Let saturation_method replace the native Morrison/WSM6/WDM6 correlations
+    inline static
+    bool override_native_saturation = false;
 
     /**
      * @brief Override the globally selected mesh type.

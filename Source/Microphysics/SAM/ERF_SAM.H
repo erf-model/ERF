@@ -20,7 +20,7 @@
 
 #include "ERF_Constants.H"
 #include "ERF_MicrophysicsConstants.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_IndexDefines.H"
 #include "ERF_DataStruct.H"
 #include "ERF_NullMoist.H"
@@ -226,7 +226,8 @@ public:
                    const amrex::Array4<amrex::Real>& qc_array,
                    const amrex::Array4<amrex::Real>& qi_array,
                    const amrex::Array4<amrex::Real>& qn_array,
-                   const amrex::Array4<amrex::Real>& qt_array)
+                   const amrex::Array4<amrex::Real>& qt_array,
+                   const SatMethod sat_method = SatMethod::Flatau)
     {
         // Solution tolerance
 #ifdef AMREX_USE_FLOAT
@@ -255,9 +256,9 @@ public:
         amrex::Real tabs = tabs_array(i,j,k);
         amrex::Real pres = pres_array(i,j,k);
 
-        // Mixed saturation moisture fractions
-        erf_qsatw(tabs, pres, qsatw);
-        erf_qsati(tabs, pres, qsati);
+        // Mixed saturation moisture fractions and their temperature derivatives
+        erf_qsatw_dtqsatw(tabs, pres, qsatw, dqsatw, sat_method);
+        erf_qsati_dtqsati(tabs, pres, qsati, dqsati, sat_method);
         omn   = sam_cloud_liquid_fraction(SAM_moisture_type, tabs, an, bn);
         qsatm = sam_mixed_qsat(omn, qsatw, qsati);
 
@@ -267,8 +268,6 @@ public:
              (tabs < tbgmax) && (tabs > tbgmin) ) {
             domn = an;
         }
-        erf_dtqsatw(tabs, pres, dqsatw);
-        erf_dtqsati(tabs, pres, dqsati);
         dqsatm = sam_mixed_dqsat_dT(omn, domn, qsatw, qsati, dqsatw, dqsati);
 
         // Enforce omega splitting
@@ -288,9 +287,9 @@ public:
             // Update the temperature
             tabs -= F/dFdT;
 
-            // Mixed saturation moisture fractions
-            erf_qsatw(tabs, pres, qsatw);
-            erf_qsati(tabs, pres, qsati);
+            // Mixed saturation moisture fractions and their temperature derivatives
+            erf_qsatw_dtqsatw(tabs, pres, qsatw, dqsatw, sat_method);
+            erf_qsati_dtqsati(tabs, pres, qsati, dqsati, sat_method);
             omn   = sam_cloud_liquid_fraction(SAM_moisture_type, tabs, an, bn);
             qsatm = sam_mixed_qsat(omn, qsatw, qsati);
 
@@ -300,8 +299,6 @@ public:
                  (tabs < tbgmax) && (tabs > tbgmin) ) {
                 domn = an;
             }
-            erf_dtqsatw(tabs, pres, dqsatw);
-            erf_dtqsati(tabs, pres, dqsati);
             dqsatm = sam_mixed_dqsat_dT(omn, domn, qsatw, qsati, dqsatw, dqsati);
 
             // Enforce omega splitting

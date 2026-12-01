@@ -276,6 +276,36 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``kg/m^2``
      - ``FillMinus999WhenUnavailable``
      - Snow melted on the two-stream force-restore surface since the start (the melt water goes to the soil as rain)
+   * - ``seb_soil_factor``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Soil-water factor of the two-stream surface energy balance's surface moisture, clamp((q_s - wilting point) / (field capacity - wilting point), 0, 1), as last handed to the surface layer (erf.radiation.seb_surface_layer_uses_moisture; the soil of erf.radiation.seb_soil_type, or of each column with erf.radiation.seb_soil_type_from_file)
+   * - ``seb_veg_fraction``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Vegetated fraction of the two-stream surface energy balance's surface moisture: erf.radiation.seb_vegetation_fraction, 0 without erf.radiation.seb_vegetation_type and on the columns whose land use has no vegetation with erf.radiation.seb_vegetation_type_from_file
+   * - ``seb_canopy_resistance``
+     - ``Radiation``
+     - ``s/m``
+     - ``FillMinus999WhenUnavailable``
+     - Canopy resistance to transpiration of the two-stream surface energy balance without its vapor-deficit factor, as last handed to the surface layer (1e6 without vegetation)
+   * - ``seb_soil_resistance``
+     - ``Radiation``
+     - ``s/m``
+     - ``FillMinus999WhenUnavailable``
+     - Bare-soil resistance to evaporation of the two-stream surface energy balance (Noah-MP's Sakaguchi-Zeng form), as last handed to the surface layer (1e6 without erf.radiation.seb_soil_type)
+   * - ``seb_ground_rh``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Relative humidity of the bare soil's pore air in the two-stream surface energy balance, as last handed to the surface layer (1 without erf.radiation.seb_soil_type)
+   * - ``seb_canopy_hs``
+     - ``Radiation``
+     - ``1/(kg/kg)``
+     - ``FillMinus999WhenUnavailable``
+     - Vapor-deficit parameter HS of the canopy resistance of the two-stream surface energy balance, as last handed to the surface layer (0 without vegetation)
    * - ``sens_flux``
      - ``SurfaceFlux``
      - ``kg K m^-2 s^-1``

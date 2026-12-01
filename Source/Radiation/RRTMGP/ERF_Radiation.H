@@ -7,10 +7,11 @@
  *                        https://github.com/earth-system-radiation/rte-rrtmgp
  * Please reference to the following paper,
  *                        https://agupubs.onlinelibrary.wiley.com/doi/amrex::Real(10.1029)/2019MS001621
- * NOTE: we use the C++ version of RTE-RRTMGP, which is the implementation of the original Fortran
- * code using C++ KOKKOS for CUDA, HiP and SYCL application by E3SM ECP team, the C++ version
- * of the rte-rrtmgp code is located at:
+ * NOTE: ERF runs either the C++ version of RTE-RRTMGP, which is the implementation of the original
+ * Fortran code using C++ KOKKOS for CUDA, HiP and SYCL application by E3SM ECP team, located at:
  *                       https://github.com/E3SM-Project/rte-rrtmgp
+ * or ERF's AMReX port of it, as erf.rrtmgp_backend chooses (see ERF_RRTMGP_Backend.H). This
+ * class does not use Kokkos, so that the AMReX port can be built without it.
  * The RTE-RRTMGP uses BSD-3-Clause Open Source License, if you want to make changes,
  * and modifications to the code, please refer to BSD-3-Clause Open Source License.
  */
@@ -20,20 +21,16 @@
 #include <vector>
 #include <memory>
 
-#include <mo_gas_concentrations.h>
-
-#include <Kokkos_Core.hpp>
-
 #include <AMReX_ParmParse.H>
 #include <AMReX_FArrayBox.H>
+#include <AMReX_GpuContainers.H>
 #include <AMReX_Geometry.H>
 #include <AMReX_TableData.H>
 #include <AMReX_MultiFabUtil.H>
 #include <AMReX_PlotFileUtil.H>
 
 #include <ERF_RadiationInterface.H>
-#include <ERF_RRTMGP_Interface.H>
-#include <ERF_RRTMGP_Utils.H>
+#include <ERF_RRTMGP_Backend.H>
 #include <ERF_OrbCosZenith.H>
 #include <ERF_IndexDefines.H>
 #include <ERF_DataStruct.H>
@@ -44,8 +41,6 @@
 class Radiation : public IRadiation {
 public:
 
-    #include <ERF_Kokkos.H>
-
     // Constructor
     Radiation (const int& lev,
                SolverChoice& sc);
@@ -53,11 +48,11 @@ public:
     // Destructor
     ~Radiation ()
     {
-        // Release k-distribution data and memory pool
-        if (rrtmgp::initialized) {
-            rrtmgp::rrtmgp_finalize();
+        // Release the lookup tables (and RRTMGP's memory pool)
+        if (rrtmgp::is_initialized()) {
+            rrtmgp::finalize();
         }
-        // Note that Kokkos is now finalized in main.cpp
+        // Note that Kokkos, if the Kokkos backend initialized it, is finalized in main.cpp
     }
 
     virtual
@@ -180,7 +175,7 @@ public:
 
     bool radiation_updated () const override { return m_update_rad && !m_is_nested_patch; }
 
-    // Set the grid info for columnar data in KOKKOS
+    // Set the grid info for the column buffers
     void
     set_grids (int& level,
                int& step,
@@ -208,15 +203,15 @@ public:
     void
     dealloc_buffers ();
 
-    // Fill KOKKOS Views from AMReX MultiFabs
+    // Fill the column buffers from AMReX MultiFabs
     void
-    mf_to_kokkos_buffers (amrex::iMultiFab* lmask,
+    mf_to_buffers (amrex::iMultiFab* lmask,
                          amrex::MultiFab*  t_surf,
                          const amrex::Vector<const amrex::MultiFab*>& lsm_input_ptrs);
 
-    // Fill AMReX MultiFabs from KOKKOS Views
+    // Fill AMReX MultiFabs from the column buffers
     void
-    kokkos_buffers_to_mf (const amrex::Vector<amrex::MultiFab*>& lsm_output_ptrs);
+    buffers_to_mf (const amrex::Vector<amrex::MultiFab*>& lsm_output_ptrs);
 
     // Write the rrtmgp fluxes
     void
@@ -245,6 +240,7 @@ public:
             this->run_impl();
             this->finalize_impl(lsm_output_ptrs);
             amrex::Print() << "DONE\n";
+            rrtmgp::report_stats();
         }
     }
 
@@ -351,7 +347,7 @@ private:
     amrex::Real m_lat_cons;
     amrex::Real m_lon_cons;
 
-    // Holds output from KOKKOS views used in the datalog: cell-centered profiles, and the
+    // Holds output from the column buffers used in the datalog: cell-centered profiles, and the
     // fluxes on the surface and top-of-atmosphere faces (one cell thick in z)
     amrex::MultiFab datalog_mf;
     amrex::MultiFab datalog_bdy_mf;
@@ -417,10 +413,7 @@ private:
     //amrex::Real m_f12vmr = amrex::Real(531.2820e-12);
 
     int m_o3_size;
-    real1d_k  m_gas_mol_weights;
     std::vector<std::string> gas_names_offset;
-
-    GasConcsK<amrex::Real, layout_t, KokkosDefaultDevice> m_gas_concs;
 
     // Process interface vars modeled after EAMXX
     //===================================================================================
@@ -429,7 +422,7 @@ private:
     int m_ncol;
     int m_nlay;
 
-    // Offsets for MultiFab <-> KOKKOS transfer
+    // Offsets for MultiFab <-> column buffer transfer
     amrex::Vector<int> m_col_offsets;
 
     // Whether we use aerosol forcing in radiation.
@@ -495,81 +488,101 @@ private:
     // Whether or not to do subcolumn sampling of cloud state for MCICA
     bool m_do_subcol_sampling = true;
 
+    // The column buffers below are N-dimensional row-major views of memory that
+    // AMReX owns, in m_buffer_mem; the backends take views of their chunks
+    template <int N>
+    using Buffer = rrtmgp::amrex_port::Array<amrex::Real, N>;
+
+    amrex::Vector<amrex::Gpu::DeviceVector<amrex::Real>> m_buffer_mem;
+
+    // A buffer of extents n, set to zero, in new memory in m_buffer_mem
+    template <int N, typename... Ints>
+    Buffer<N>
+    make_buffer (Ints... n)
+    {
+        const long size = (static_cast<long>(n) * ...);
+        m_buffer_mem.emplace_back(size, amrex::Real(0));
+        return Buffer<N>(m_buffer_mem.back().data(), n...);
+    }
+
     // 1d size (1 or nlay)
-    real1d_k o3_lay;
+    Buffer<1> o3_lay;
 
     // 1d size (ncol)
-    real1d_k mu0;
-    real1d_k sfc_alb_dir_vis;
-    real1d_k sfc_alb_dir_nir;
-    real1d_k sfc_alb_dif_vis;
-    real1d_k sfc_alb_dif_nir;
-    real1d_k sfc_flux_dir_vis;
-    real1d_k sfc_flux_dir_nir;
-    real1d_k sfc_flux_dif_vis;
-    real1d_k sfc_flux_dif_nir;
-    real1d_k lat;
-    real1d_k lon;
-    real1d_k sfc_emis;
-    real1d_k t_sfc;
-    real1d_k lw_src;
+    Buffer<1> mu0;
+    Buffer<1> sfc_alb_dir_vis;
+    Buffer<1> sfc_alb_dir_nir;
+    Buffer<1> sfc_alb_dif_vis;
+    Buffer<1> sfc_alb_dif_nir;
+    Buffer<1> sfc_flux_dir_vis;
+    Buffer<1> sfc_flux_dir_nir;
+    Buffer<1> sfc_flux_dif_vis;
+    Buffer<1> sfc_flux_dif_nir;
+    Buffer<1> lat;
+    Buffer<1> lon;
+    Buffer<1> sfc_emis;
+    Buffer<1> t_sfc;
+    Buffer<1> lw_src;
 
     // 2d size (ncol, nlay)
-    real2d_k r_lay;
-    real2d_k p_lay;
-    real2d_k t_lay;
-    real2d_k z_del;
-    real2d_k qv_lay;
-    real2d_k qc_lay;
-    real2d_k qi_lay;
-    real2d_k cldfrac_tot;
-    real2d_k eff_radius_qc;
-    real2d_k eff_radius_qi;
-    real2d_k lwp;
-    real2d_k iwp;
-    real2d_k sw_heating;
-    real2d_k lw_heating;
-    real2d_k sw_clrsky_heating;
-    real2d_k lw_clrsky_heating;
+    Buffer<2> r_lay;
+    Buffer<2> p_lay;
+    Buffer<2> t_lay;
+    Buffer<2> z_del;
+    Buffer<2> qv_lay;
+    Buffer<2> qc_lay;
+    Buffer<2> qi_lay;
+    Buffer<2> cldfrac_tot;
+    Buffer<2> eff_radius_qc;
+    Buffer<2> eff_radius_qi;
+    Buffer<2> lwp;
+    Buffer<2> iwp;
+    Buffer<2> sw_heating;
+    Buffer<2> lw_heating;
+    Buffer<2> sw_clrsky_heating;
+    Buffer<2> lw_clrsky_heating;
 
     // 2d size (ncol, nlay+1)
-    real2d_k d_tint;
-    real2d_k p_lev;
-    real2d_k t_lev;
-    real2d_k sw_flux_up;
-    real2d_k sw_flux_dn;
-    real2d_k sw_flux_dn_dir;
-    real2d_k lw_flux_up;
-    real2d_k lw_flux_dn;
-    real2d_k sw_clnclrsky_flux_up;
-    real2d_k sw_clnclrsky_flux_dn;
-    real2d_k sw_clnclrsky_flux_dn_dir;
-    real2d_k sw_clrsky_flux_up;
-    real2d_k sw_clrsky_flux_dn;
-    real2d_k sw_clrsky_flux_dn_dir;
-    real2d_k sw_clnsky_flux_up;
-    real2d_k sw_clnsky_flux_dn;
-    real2d_k sw_clnsky_flux_dn_dir;
-    real2d_k lw_clnclrsky_flux_up;
-    real2d_k lw_clnclrsky_flux_dn;
-    real2d_k lw_clrsky_flux_up;
-    real2d_k lw_clrsky_flux_dn;
-    real2d_k lw_clnsky_flux_up;
-    real2d_k lw_clnsky_flux_dn;
+    Buffer<2> d_tint;
+    Buffer<2> p_lev;
+    Buffer<2> t_lev;
+    Buffer<2> sw_flux_up;
+    Buffer<2> sw_flux_dn;
+    Buffer<2> sw_flux_dn_dir;
+    Buffer<2> lw_flux_up;
+    Buffer<2> lw_flux_dn;
+    Buffer<2> sw_clnclrsky_flux_up;
+    Buffer<2> sw_clnclrsky_flux_dn;
+    Buffer<2> sw_clnclrsky_flux_dn_dir;
+    Buffer<2> sw_clrsky_flux_up;
+    Buffer<2> sw_clrsky_flux_dn;
+    Buffer<2> sw_clrsky_flux_dn_dir;
+    Buffer<2> sw_clnsky_flux_up;
+    Buffer<2> sw_clnsky_flux_dn;
+    Buffer<2> sw_clnsky_flux_dn_dir;
+    Buffer<2> lw_clnclrsky_flux_up;
+    Buffer<2> lw_clnclrsky_flux_dn;
+    Buffer<2> lw_clrsky_flux_up;
+    Buffer<2> lw_clrsky_flux_dn;
+    Buffer<2> lw_clnsky_flux_up;
+    Buffer<2> lw_clnsky_flux_dn;
 
     // 3d size (ncol, nlay+1, nswbands)
-    real3d_k sw_bnd_flux_up;
-    real3d_k sw_bnd_flux_dn;
-    real3d_k sw_bnd_flux_dir;
-    real3d_k sw_bnd_flux_dif;
+    Buffer<3> sw_bnd_flux_up;
+    Buffer<3> sw_bnd_flux_dn;
+    Buffer<3> sw_bnd_flux_dir;
+    Buffer<3> sw_bnd_flux_dif;
 
     // 3d size (ncol, nlay+1, nlwbands)
-    real3d_k lw_bnd_flux_up;
-    real3d_k lw_bnd_flux_dn;
+    Buffer<3> lw_bnd_flux_up;
+    Buffer<3> lw_bnd_flux_dn;
 
     // 2d size (ncol, nswbands)
-    real2d_k sfc_alb_dir;
-    real2d_k sfc_alb_dif;
+    Buffer<2> sfc_alb_dir;
+    Buffer<2> sfc_alb_dif;
+
+    // 3d size (ncol, nlay, ngas): the volume mixing ratios of m_gas_names
+    Buffer<3> vmr_lay;
 
     // Aerosol optical properties. Dormant scaffolding kept so a future aerosol
     // coupling (e.g. SPA, prescribed aerosol climatology) can populate these
@@ -578,9 +591,9 @@ private:
     // wired in, remove the abort and pass these into rrtmgp_main.
     //
     // 3d size (ncol, nlay, n[sw,lw]bands)
-    real3d_k aero_tau_sw;
-    real3d_k aero_ssa_sw;
-    real3d_k aero_g_sw;
-    real3d_k aero_tau_lw;
+    Buffer<3> aero_tau_sw;
+    Buffer<3> aero_ssa_sw;
+    Buffer<3> aero_g_sw;
+    Buffer<3> aero_tau_lw;
 };
 #endif
