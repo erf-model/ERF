@@ -556,6 +556,30 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
         SurfaceDataInterpolation(lev, t_new[0], z_phys_nd, regrid_forces_file_read);
     }
 
+    // Wave height and wavelength for erf.most.roughness_type_sea = wave_coupled, filled
+    //    by a driver (EnableDriverWaveCoupling) at level 0, or at every level by the
+    //    MPMD exchange with WW3 when built with ERF_USE_WW3_COUPLING
+#ifdef ERF_USE_WW3_COUPLING
+    const bool make_wave_fields = true;
+#else
+    const bool make_wave_fields = m_driver_supplies_waves && lev == 0;
+#endif
+    if (make_wave_fields) {
+        auto Hwave_new = std::make_unique<MultiFab>(ba2d[lev],dm,1,IntVect(3,3,0));
+        auto Lwave_new = std::make_unique<MultiFab>(ba2d[lev],dm,1,IntVect(3,3,0));
+        Hwave_new->setVal(0.);
+        Lwave_new->setVal(0.);
+        // A remade level keeps the values of the last exchange until the next one
+        if (Hwave[lev] && Lwave[lev]) {
+            Hwave_new->ParallelCopy(*Hwave[lev]);
+            Lwave_new->ParallelCopy(*Lwave[lev]);
+            Hwave_new->FillBoundary(geom[lev].periodicity());
+            Lwave_new->FillBoundary(geom[lev].periodicity());
+        }
+        Hwave[lev] = std::move(Hwave_new);
+        Lwave[lev] = std::move(Lwave_new);
+    }
+
 #ifdef ERF_USE_WW3_COUPLING
     // create a new BoxArray and DistributionMapping for a MultiFab with 1 box
     BoxArray ba_onegrid(geom[lev].Domain());
@@ -570,17 +594,6 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
 
     Hwave_onegrid[lev] = std::make_unique<MultiFab>(ba2d_onegrid,dm_onegrid,1,IntVect(1,1,0));
     Lwave_onegrid[lev] = std::make_unique<MultiFab>(ba2d_onegrid,dm_onegrid,1,IntVect(1,1,0));
-
-    BoxList bl2d_wave = ba.boxList();
-    for (auto& b : bl2d_wave) { b.setRange(2,b.smallEnd(2)); }
-    BoxArray ba2d_wave(std::move(bl2d_wave));
-
-    Hwave[lev] = std::make_unique<MultiFab>(ba2d_wave,dm,1,IntVect(3,3,0));
-    Lwave[lev] = std::make_unique<MultiFab>(ba2d_wave,dm,1,IntVect(3,3,0));
-
-    std::cout<<ba_onegrid<<std::endl;
-    std::cout<<ba2d_onegrid<<std::endl;
-    std::cout<<dm_onegrid<<std::endl;
 #endif
 
 

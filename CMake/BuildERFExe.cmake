@@ -513,6 +513,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/BoundaryConditions/ERF_BoundaryConditionsInflowProfile.cpp
        ${SRC_DIR}/BoundaryConditions/ERF_InflowProfile.cpp
        ${SRC_DIR}/Coupling/ERF_ReadWaves.cpp
+       ${SRC_DIR}/Coupling/ERF_WaveCoupling.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForMom.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForMom_EB.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForState_N.cpp
