@@ -88,7 +88,7 @@
 
         if (rand_T || sin_T || rand_qv || sin_qv) {
             Real drho, drhoqv;
-            erf_moist_perturbation::perturb_temperature_and_vapour(
+            erf_moist_perturbation::perturb_temperature_and_vapor(
                 state(i,j,k,Rho_comp), state(i,j,k,RhoTheta_comp),
                 use_moisture ? state(i,j,k,RhoQ1_comp) : zero, dT, dqv,
                 rand_T || sin_T, use_moisture, rdOcp, drho, drhoqv);

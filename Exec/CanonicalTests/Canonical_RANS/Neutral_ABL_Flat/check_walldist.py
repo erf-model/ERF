@@ -3,8 +3,8 @@
 
 Usage: check_walldist.py [--smoke] <plotfile>
 
-The plotfile must hold walldist, and z_phys (cell-centre height) on a
-stretched mesh; a constant-dz mesh does not plot z_phys, and its cell-centre
+The plotfile must hold walldist, and z_phys (cell-center height) on a
+stretched mesh; a constant-dz mesh does not plot z_phys, and its cell-center
 height is prob_lo[2] + (k + 1/2) dz. On a flat mesh the wall distance is
 the height above the bottom wall, z_cc - prob_lo[2], on a constant-dz mesh
 and on a stretched one alike, whatever the box layout.

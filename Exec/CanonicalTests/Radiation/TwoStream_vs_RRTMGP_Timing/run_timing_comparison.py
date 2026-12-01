@@ -167,7 +167,7 @@ def make_plot(path, two, rr):
     The point of the figure is to let a user pick a solver for a given run, not
     to rank them: RRTMGP resolves hundreds of spectral g-points while the
     two-stream solver does one gray sweep, so the gap is the price of spectral
-    detail rather than a defect. The right panel normalises by cell count to
+    detail rather than a defect. The right panel normalizes by cell count to
     show that both scale linearly, which is the property that lets you
     extrapolate either one to your own problem size.
     """

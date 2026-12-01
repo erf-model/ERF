@@ -1211,7 +1211,7 @@ struct LineSampler
         // An interpolated line is sampled on the finest level that holds every cell it reads
         auto interp_plan = [&] (int iline, int ilev) -> const InterpPlan& {
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(ilev < static_cast<int>(z_cc_lev.size()) && z_cc_lev[ilev] != nullptr,
-                "Line sampling with erf.sample_line_interp needs the cell-centre heights of each level");
+                "Line sampling with erf.sample_line_interp needs the cell-center heights of each level");
             const amrex::MultiFab* z_nd = ilev < static_cast<int>(z_nd_lev.size()) ? z_nd_lev[ilev] : nullptr;
             return cachedInterpPlan(iline, ilev, geom[ilev], geom[0], *z_cc_lev[ilev], z_nd,
                                     level_ptr(volfrac_lev, ilev), level_ptr(ground_lev, ilev), ground_nd);
@@ -1272,7 +1272,7 @@ struct LineSampler
             if (containerHasElement(m_varnames, std::string("z"))) {
                 amrex::MultiFab* z_cc = ilev < static_cast<int>(z_cc_lev.size()) ? z_cc_lev[ilev] : nullptr;
                 AMREX_ALWAYS_ASSERT_WITH_MESSAGE(z_cc != nullptr,
-                    "Line sampling of z needs the cell-centre heights of each level");
+                    "Line sampling of z needs the cell-center heights of each level");
                 amrex::MultiFab::Copy(mf_cc_data, *z_cc, 0, mf_comp, 1, 0);
                 z_comp = mf_comp;
                 mf_comp += 1;

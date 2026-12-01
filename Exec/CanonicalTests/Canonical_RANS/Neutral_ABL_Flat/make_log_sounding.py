@@ -4,7 +4,7 @@
 Usage: make_log_sounding.py [output file]
 
 u = (u_* / kappa) ln((z + z0) / z0), v = 0, with u_* = 0.4 m/s, kappa = 0.41 and
-z0 = 0.1 m (erf.most.z0 of inputs_neutral). The levels are the cell centres of
+z0 = 0.1 m (erf.most.z0 of inputs_neutral). The levels are the cell centers of
 the deck (dz = 15.625 m, 64 cells), so the interpolation of the sounding to the
 mesh returns the profile itself; theta is that of input_sounding. Used by the
 CTest RANS_Neutral_ABL_Flat_LogShear (check_log_shear.py).

@@ -319,7 +319,7 @@ def build(s: Settings) -> Plan:
 
     nlev, base = level_chain(target, s.ratio, s.max_base_dx)
     if abs(base - round(base, -1)) <= 0.005 * base:
-        # 33.3 m typed for 900/27 m: keep the base a round number of metres
+        # 33.3 m typed for 900/27 m: keep the base a round number of meters
         base = round(base, -1)
         target = base / s.ratio ** nlev
     if HRRR_DX / base > 5.0 + 1e-9:
@@ -346,7 +346,7 @@ def build(s: Settings) -> Plan:
         warnings.append("Near the equator a Mercator projection (map_proj = 'mercator') suits WPS "
                         "better than Lambert; change namelist.wps by hand.")
 
-    # Region of interest (the finest box) around the point, in grid metres from the point.
+    # Region of interest (the finest box) around the point, in grid meters from the point.
     hx, hy = finest[0] / 2, finest[1] / 2
     box = [-hx, -hy, hx, hy]
     if s.wind_from is not None:
@@ -397,7 +397,7 @@ def build(s: Settings) -> Plan:
         ref_lat, ref_lon = proj.inverse(xp + ocx, yp + ocy)
         frame = DomainFrame(ref_lat, ref_lon, lx, ly, truelat, stand_lon)
         px, py = frame.to_erf(s.lat, lon)
-        # Grid metres from the point -> ERF coordinates.  The frame is centred on the outer centre,
+        # Grid meters from the point -> ERF coordinates.  The frame is centered on the outer center,
         # so this offset is exact up to round-off, which is removed (to 1 mm) so that a box edge
         # on a cell face is not snapped differently on different levels.
         offx, offy = round(px, 3), round(py, 3)
@@ -451,7 +451,7 @@ def build(s: Settings) -> Plan:
     gray = [lv.lev for lv in levels[1:] if lv.regime == "gray zone"]
     if gray:
         warnings.append("Level(s) %s lie in the gray zone (0.2 zi <= dx < zi, zi = %g m): the "
-                        "boundary layer is neither parameterised well nor resolved. Keep those "
+                        "boundary layer is neither parameterized well nor resolved. Keep those "
                         "boxes small; they only carry the flow to the next level."
                         % (", ".join(map(str, gray)), p.zi))
     if levels[-1].regime != "LES" and target < p.zi:

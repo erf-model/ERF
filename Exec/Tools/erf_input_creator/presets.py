@@ -67,7 +67,7 @@ PRESETS: Dict[str, dict] = {
         setup="abl", canopy="file", turbulence="keqn", surface="most", forcing="pressure_gradient",
         output="plt,chk,logs,profiles"),
     "windfarm_fitch": dict(
-        about="Fitch wind-farm parameterisation with the MYNN PBL scheme (needs a wind-farm build)",
+        about="Fitch wind-farm parameterization with the MYNN PBL scheme (needs a wind-farm build)",
         setup="abl", windfarm="fitch", turbulence="mynn25", surface="most", coriolis=True, forcing="geostrophic",
         domain=[16000.0, 16000.0, 4000.0], nx=32, ny=32, nz=40, output="plt,chk,logs"),
     # ---- buoyant and moist idealized cases -------------------------------------------------

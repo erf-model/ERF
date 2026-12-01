@@ -1328,7 +1328,7 @@ Notes
          **erf.force_stage1_single_substep** = 0, to the next multiple of 6).
 
 -  | A fixed timestep must respect the CFL limit.  Whenever a level has a new set of grids (at
-     initialisation, and right after a regrid), the Courant number of the fixed timestep on that
+     initialization, and right after a regrid), the Courant number of the fixed timestep on that
      level is computed from the same estimate as the adaptive timestep (for compressible flow the
      advective and acoustic speeds, with a third of the horizontal acoustic speed only when
      substepping, also with EB; for anelastic flow the advective speeds).  The limit is

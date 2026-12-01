@@ -1,6 +1,6 @@
 # The example flood engine (ERF_FloodEngineExample.cpp) under Kessler rain from a
 # supersaturated layer below 150 m (sounding_moist, as in the RegridKeepsPrecipAccum
-# test) in a laterally periodic box. A cool bubble off the centre (1 K, wider in x
+# test) in a laterally periodic box. A cool bubble off the center (1 K, wider in x
 # than in y) makes the rain vary over the columns, about threefold. The engine keeps
 # all the water that falls on each flood cell, so its depth flood_depth [m] must
 # equal the microphysics' surface rain accumulation precip_rain_accum [kg/m2] of its

@@ -329,7 +329,7 @@ TEST(FireWindColumnZ0, NonPeriodicEdgeIgnoresGhostRing)
 }
 
 // Periodic in x and y: the ghost ring holds the periodic images (as FillBoundary fills it),
-// and an edge column's neighbour across the face uses the image's roughness
+// and an edge column's neighbor across the face uses the image's roughness
 TEST(FireWindColumnZ0, PeriodicEdgeUsesImageRoughness)
 {
     Sampler s(IntVect(0, 0, 0), true);

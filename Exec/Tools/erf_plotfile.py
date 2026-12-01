@@ -1,8 +1,8 @@
 """Minimal reader for single-level AMReX (ERF) plotfiles.
 
 Standard library only, so the regression check scripts run on a bare CI
-runner. Returns planar (x-y) averages of cell-centred fields as a function
-of the vertical index, plus the cell-centre heights of a flat mesh.
+runner. Returns planar (x-y) averages of cell-centered fields as a function
+of the vertical index, plus the cell-center heights of a flat mesh.
 
 Limitations: one AMR level, except read_fields, which reads any one level of
 a multi-level plotfile. Single/double precision and byte order are read from

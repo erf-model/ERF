@@ -1736,7 +1736,7 @@ public:
                              << (seb_soil_type != 0
                                  ? "no transpiration, and the bare soil's pore air is nearly "
                                    "dry (Noah-MP's relative humidity exp(psi g / (R_v T))), so it "
-                                   "hardly evaporates and may take up vapour."
+                                   "hardly evaporates and may take up vapor."
                                  : "no evaporation at all.")
                              << " Set seb_q_sfc_default (and seb_q_deep_default, which q_s "
                                 "restores to) to the soil's water content if that is not meant.\n";

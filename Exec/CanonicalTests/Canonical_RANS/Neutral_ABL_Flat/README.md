@@ -78,11 +78,11 @@ own data, an undefined value (300 m off in the build where this was measured).
 
 ## Shear stencil of the production of k
 
-The production of k uses the vertical shear at the cell centre. The default
+The production of k uses the vertical shear at the cell center. The default
 (`erf.rans_shear_stencil = central`) is the average of the shears on the two
 faces of the cell, on uniform layers the central difference
 (u_k+1 - u_k-1) / (2 dz). For a logarithmic profile that difference is larger
-than du/dz at the centre: by 20 %, 6 % and 3 % in the cells 2, 3 and 4 of
+than du/dz at the center: by 20 %, 6 % and 3 % in the cells 2, 3 and 4 of
 this deck (erf-model/ERF#5261). With `erf.rans_shear_stencil = log_law` the
 shear above the wall cell and below the top cell is
 
@@ -96,7 +96,7 @@ the production of k"). The stencil follows the `log_law` option of GUST
 
 `RANS_Neutral_ABL_Flat_LogShear` runs the deck for one step of 0.05 s from
 `input_sounding_log`, u = (u_* / kappa) ln((z + z0) / z0) with u_* = 0.4 m/s
-at the cell centres (written by `make_log_sounding.py`), once with each
+at the cell centers (written by `make_log_sounding.py`), once with each
 stencil. `check_log_shear.py` reads the plotfiles of step 0 and step 1 of
 both runs:
 
@@ -150,7 +150,7 @@ u_* is 0.3931 m/s with `central` and 0.3897 m/s with `log_law`. With `central`
 k rises from the wall cell to the second cell; with `log_law` it falls
 monotonically. Both runs pass `check_neutral.py --physics`.
 
-The converged wind is not the log profile at the cell centres, because the
+The converged wind is not the log profile at the cell centers, because the
 momentum equations keep their central stress divergence. The shear the
 production uses, times l / u_*, is
 

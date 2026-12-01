@@ -1,4 +1,4 @@
-"""Assemble the deck of one case, write it with its dummy files, and summarise it."""
+"""Assemble the deck of one case, write it with its dummy files, and summarize it."""
 
 import hashlib
 import json

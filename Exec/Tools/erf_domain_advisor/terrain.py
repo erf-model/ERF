@@ -34,7 +34,7 @@ class TerrainError(Exception):
 
 
 # --------------------------------------------------------------------------------------------
-# PNG decoding (8-bit greyscale, RGB or RGBA, not interlaced), enough for terrarium tiles.
+# PNG decoding (8-bit grayscale, RGB or RGBA, not interlaced), enough for terrarium tiles.
 # --------------------------------------------------------------------------------------------
 
 def decode_png(data):
@@ -58,7 +58,7 @@ def _decode_png(data):
         if ctype == b"IHDR":
             width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", chunk)
             if depth != 8 or color not in (0, 2, 6) or interlace != 0:
-                raise TerrainError("PNG layout not supported (depth %d, colour %d, interlace %d)"
+                raise TerrainError("PNG layout not supported (depth %d, color %d, interlace %d)"
                                    % (depth, color, interlace))
             nch = {0: 1, 2: 3, 6: 4}[color]
         elif ctype == b"IDAT":
@@ -245,7 +245,7 @@ class AnalyticDEM:
 
 
 def despike(h, threshold):
-    """Replace pixels more than threshold [m] from the median of their 3 x 3 neighbourhood by that
+    """Replace pixels more than threshold [m] from the median of their 3 x 3 neighborhood by that
     median (the tiles carry isolated spikes and holes).  Returns (field, pixels replaced)."""
     import numpy as np
     pad = np.pad(h, 1, mode="edge")
@@ -323,7 +323,7 @@ def level_terrain(frame, lv, dem, latc):
 
 def cell_slope(h, dx):
     """Slope magnitude per cell from one-cell drops, as the grid sees them: in each direction the
-    larger of the drops to the two neighbours over dx, then the magnitude of the two."""
+    larger of the drops to the two neighbors over dx, then the magnitude of the two."""
     import numpy as np
     gx = np.zeros_like(h, dtype=float)
     gy = np.zeros_like(h, dtype=float)

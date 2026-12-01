@@ -214,7 +214,7 @@ step.
 **Water.** The latent flux is the energy of the water vapor the fire
 releases. The coupling turns it into a vapor mass flux
 :math:`F_q = Q_{lat} / L_v` [kg/m²/s], with :math:`L_v` the latent heat of
-vaporisation of ``ERF_Constants.H``, and injects it into
+vaporization of ``ERF_Constants.H``, and injects it into
 :math:`\rho_d q_v` with the vertical profile of the heat. An engine that
 computes a mass flux multiplies it by that same :math:`L_v`, so the water the
 atmosphere receives is exactly the water the engine released.
@@ -320,7 +320,7 @@ the profile between its own faces; on a grid stretched by a constant ratio
 depth :math:`2\alpha_g/(1+r)`, which places slightly more of the heat in the
 lowest cells (about 1 % of the flux moves down at :math:`r = 1.05`). The latent
 flux is distributed the same way into the vapor equation (divided by the
-latent heat of vaporisation) when :cpp:`erf.fire.inject_latent` is true and a
+latent heat of vaporization) when :cpp:`erf.fire.inject_latent` is true and a
 moisture model is active.
 
 :cpp:`erf.fire.heat_profile = bottom_cell` replaces the profile: the whole
@@ -348,7 +348,7 @@ with neither factor (the factors multiply it by the profile-weighted mean of
 :math:`\rho`, of :math:`1/\Pi`, or of :math:`\rho/\Pi` with both, essentially
 their values near the surface). The Exner factor applies only to sensible
 heating. The latent flux is converted to a water-mass flux by dividing by
-the latent heat of vaporisation :math:`L_v` of ``ERF_Constants.H`` and enters the conserved water-vapor source
+the latent heat of vaporization :math:`L_v` of ``ERF_Constants.H`` and enters the conserved water-vapor source
 without Exner scaling. The optional legacy density multiplier still scales
 both the sensible and water-vapor tendencies.
 

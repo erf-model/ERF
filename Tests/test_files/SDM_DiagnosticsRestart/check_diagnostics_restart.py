@@ -6,7 +6,7 @@ every --interval steps ("straight"), then again from each checkpoint in --restar
 File names use --digits digits (erf.file_name_digits). Checks:
 
 - each run writes the g(ln R) file of every multiple of --interval from its own first
-  step on, labelled with the step of the state it holds (a restart from a multiple
+  step on, labeled with the step of the state it holds (a restart from a multiple
   writes that step at start-up, a restart from another step writes nothing then);
 - the restarted runs' g(ln R) files equal the straight run's (phase change makes the
   distribution change from step to step);
