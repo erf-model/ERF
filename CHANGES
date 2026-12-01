@@ -116,11 +116,11 @@
        and erf.radiation.seb_vegetation_type_from_file = true, and stops with
        erf.most.roughness_file_name. Water columns keep the sea roughness; with
        erf.most.roughness_type_sea = constant, erf.most.z0 sets it (and is refused with any
-       other sea roughness)
+       other sea roughness) (#5422)
 
     -- erf.most.roughness_type_sea = constant now runs: a water column keeps the one domain
        roughness and takes the land formulas for momentum and heat. The value was accepted
-       when read but stopped the run at the first step with "Unknown value for rough_type_sea"
+       when read but stopped the run at the first step with "Unknown value for rough_type_sea" (#5422)
 
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)
