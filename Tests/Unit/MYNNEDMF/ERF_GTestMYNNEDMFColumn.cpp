@@ -1,0 +1,243 @@
+// Unit tests for the native MYNN-EDMF column driver (Source/PBL/MYNNEDMF) against WRF
+// v4.6.1 mynn_bl_driver.  Each fixture holds one column, its options and WRF's results for
+// two steps from initflag = 1 (README.md here says how they were made).  The column is
+// copied into several columns of a box and stepped inside a ParallelFor, so the test runs
+// the device code path, with the column views and work columns strided as in the driver.
+
+#include <AMReX_FArrayBox.H>
+#include <AMReX_Gpu.H>
+
+#include <ERF_MYNNEDMFDriver.H>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace amrex;
+using namespace mynnedmf;
+
+namespace {
+
+using Fixture = std::map<std::string, std::vector<double>>;
+
+Fixture read_fixture (const std::string& name)
+{
+    const std::string path = std::string(ERF_MYNNEDMF_FIXTURE_DIR) + "/" + name;
+    std::ifstream ifs(path);
+    Fixture fx;
+    std::string line;
+    while (std::getline(ifs, line)) {
+        const auto hash = line.find('#');
+        if (hash != std::string::npos) { line.erase(hash); }
+        const auto colon = line.find(':');
+        if (colon == std::string::npos) { continue; }
+        std::string key = line.substr(0, colon);
+        key.erase(std::remove_if(key.begin(), key.end(), [](unsigned char ch) { return std::isspace(ch); }),
+                  key.end());
+        std::istringstream iss(line.substr(colon + 1));
+        double x;
+        while (iss >> x) { fx[key].push_back(x); }
+    }
+    return fx;
+}
+
+const std::vector<double>& get (const Fixture& fx, const std::string& key)
+{
+    static const std::vector<double> empty;
+    const auto it = fx.find(key);
+    return it == fx.end() ? empty : it->second;
+}
+
+double scalar (const Fixture& fx, const std::string& key) { return get(fx, key).at(0); }
+
+// Components of the input, state and output boxes
+const char* const in_names[] = {"dz", "u", "v", "w", "th", "tk", "p", "exner", "rho", "sqv", "sqc",
+                                "sqi", "sqs", "qnc", "qni", "qnwfa", "qnifa", "qnbca", "ozone"};
+constexpr int n_in = 19;
+const char* const st_names[] = {"qke", "el", "sh", "sm", "tsq", "qsq", "cov", "qc_bl", "qi_bl", "cldfra_bl"};
+constexpr int n_st = 10;
+const char* const out_names[] = {"exch_m", "exch_h", "du", "dv", "dth", "dqv", "dqc", "edmf_a", "edmf_w", "edmf_thl"};
+constexpr int n_out = 10;
+constexpr int n_out_all = 25;   // plus dqi .. dozone, exch_q, edmf_qt/ent/qc, sub/det
+const char* const sc_names[] = {"pblh", "kpbl", "rmol", "ktop", "maxmf"};
+constexpr int n_sc = 5;
+
+struct FieldTol { const char* name; double floor; };
+
+// Differences are judged against the largest |value| in the column, or the floor where
+// that is smaller: tendencies are (new - old)/dt and inherit the roundoff of the state
+constexpr FieldTol tols[] = {
+    {"qke", 1e-6}, {"el", 1e-3}, {"sh", 1e-6}, {"sm", 1e-6}, {"tsq", 1e-12}, {"qsq", 1e-16},
+    {"cov", 1e-14}, {"qc_bl", 1e-12}, {"qi_bl", 1e-12}, {"cldfra_bl", 1e-6},
+    {"exch_m", 1e-6}, {"exch_h", 1e-6}, {"du", 1e-9}, {"dv", 1e-9}, {"dth", 1e-9},
+    {"dqv", 1e-12}, {"dqc", 1e-12}, {"edmf_a", 1e-8}, {"edmf_w", 1e-6}, {"edmf_thl", 1e-3},
+};
+constexpr double rtol = (sizeof(Real) == 8) ? 1e-8 : 1e-3;
+
+double floor_of (const std::string& name)
+{
+    for (const auto& t : tols) { if (name == t.name) { return t.floor; } }
+    return 1e-30;
+}
+
+void run_fixture (const std::string& file)
+{
+    if (sizeof(Real) != 8) { GTEST_SKIP() << "WRF fixtures are double precision"; }
+
+    const Fixture fx = read_fixture(file);
+    ASSERT_FALSE(fx.empty()) << "could not read fixture " << file;
+    const int nz     = int(scalar(fx, "nz"));
+    const int nsteps = int(scalar(fx, "nsteps"));
+    const Real delt  = Real(scalar(fx, "delt"));
+
+    MYNNOptions opt;
+    opt.closure    = Real(scalar(fx, "closure"));
+    opt.cloudpdf   = int(scalar(fx, "cloudpdf"));   opt.mixlength  = int(scalar(fx, "mixlength"));
+    opt.icloud_bl  = int(scalar(fx, "icloud_bl"));  opt.edmf       = int(scalar(fx, "edmf"));
+    opt.edmf_mom   = int(scalar(fx, "edmf_mom"));   opt.edmf_tke   = int(scalar(fx, "edmf_tke"));
+    opt.mixscalars = int(scalar(fx, "mixscalars")); opt.cloudmix   = int(scalar(fx, "cloudmix"));
+    opt.mixqt      = int(scalar(fx, "mixqt"));      opt.tke_budget = int(scalar(fx, "tke_budget"));
+    MYNNTendFlags flag;
+    flag.qc = scalar(fx, "flag_qc") != 0;       flag.qi = scalar(fx, "flag_qi") != 0;
+    flag.qnc = scalar(fx, "flag_qnc") != 0;     flag.qni = scalar(fx, "flag_qni") != 0;
+    flag.qs = scalar(fx, "flag_qs") != 0;       flag.qnwfa = scalar(fx, "flag_qnwfa") != 0;
+    flag.qnifa = scalar(fx, "flag_qnifa") != 0; flag.qnbca = scalar(fx, "flag_qnbca") != 0;
+    flag.ozone = scalar(fx, "flag_ozone") != 0;
+
+    const Real dx = Real(scalar(fx, "dx")), xland = Real(scalar(fx, "xland"));
+    const Real ust = Real(scalar(fx, "ust")), hfx = Real(scalar(fx, "hfx")), qfx = Real(scalar(fx, "qfx"));
+    const Real ts = Real(scalar(fx, "ts")), ps = Real(scalar(fx, "ps")), wspd = Real(scalar(fx, "wspd"));
+    const Real rmol0 = Real(scalar(fx, "rmol"));
+
+    // Several copies of the column, so neighboring threads stride through the boxes as in ERF
+    constexpr int ncx = 3, ncy = 2;
+    const Box box(IntVect(0, 0, 0), IntVect(ncx-1, ncy-1, nz));
+    const Box xybox(IntVect(0, 0, 0), IntVect(ncx-1, ncy-1, 0));
+    const int nwork = amrex::max(mynn_column_step_nwork, mynn_column_init_nwork);
+
+    FArrayBox in_h(box, n_in, The_Pinned_Arena());
+    in_h.setVal<RunOn::Host>(0.0);
+    const auto ih = in_h.array();
+    for (int n = 0; n < n_in; ++n) {
+        const auto& v = get(fx, in_names[n]);
+        ASSERT_EQ(int(v.size()), nz) << in_names[n];
+        for (int j = 0; j < ncy; ++j) { for (int i = 0; i < ncx; ++i) {
+            for (int k = 0; k < nz; ++k) { ih(i,j,k,n) = Real(v[k]); }
+        }}
+    }
+
+    FArrayBox in_d(box, n_in, The_Arena()), st_d(box, n_st, The_Arena());
+    FArrayBox out_d(box, n_out_all, The_Arena()), work_d(box, nwork, The_Arena());
+    FArrayBox sc_d(xybox, n_sc + 1, The_Arena());   // pblh, kpbl (0-based), rmol, ktop, maxmf, kpbl
+    Gpu::htod_memcpy(in_d.dataPtr(), in_h.dataPtr(), in_h.nBytes());
+    st_d.setVal<RunOn::Device>(0.0);
+    out_d.setVal<RunOn::Device>(0.0);
+    work_d.setVal<RunOn::Device>(0.0);
+    sc_d.setVal<RunOn::Device>(0.0);
+
+    const auto ia = in_d.const_array();
+    const auto sa = st_d.array();
+    const auto oa = out_d.array();
+    const auto wa = work_d.array();
+    const auto ca = sc_d.array();
+    const MYNNConstants c;
+
+    for (int step = 0; step < nsteps; ++step) {
+        ParallelFor(xybox, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+        {
+            auto in_col = [&](int n) { return MYNNCol{const_cast<Real*>(&ia(i,j,0,n)), ia.get_stride<2>()}; };
+            auto st_col = [&](int n) { return MYNNCol{&sa(i,j,0,n), sa.get_stride<2>()}; };
+            auto o_col  = [&](int n) { return MYNNCol{&oa(i,j,0,n), oa.get_stride<2>()}; };
+
+            MYNNColumnInput in;
+            in.dz = in_col(0); in.u = in_col(1); in.v = in_col(2); in.w = in_col(3);
+            in.th = in_col(4); in.tk = in_col(5); in.p = in_col(6); in.exner = in_col(7);
+            in.rho = in_col(8); in.sqv = in_col(9); in.sqc = in_col(10); in.sqi = in_col(11);
+            in.sqs = in_col(12); in.qnc = in_col(13); in.qni = in_col(14); in.qnwfa = in_col(15);
+            in.qnifa = in_col(16); in.qnbca = in_col(17); in.ozone = in_col(18);
+            in.dx = dx; in.xland = xland; in.ust = ust; in.hfx = hfx; in.qfx = qfx;
+            in.ts = ts; in.ps = ps; in.wspd = wspd;
+
+            MYNNColumnState st;
+            st.qke = st_col(0); st.el = st_col(1); st.sh = st_col(2); st.sm = st_col(3);
+            st.tsq = st_col(4); st.qsq = st_col(5); st.cov = st_col(6);
+            st.qc_bl = st_col(7); st.qi_bl = st_col(8); st.cldfra_bl = st_col(9);
+            st.pblh = ca(i,j,0,0); st.kpbl = int(ca(i,j,0,1));
+            st.rmol = (step == 0) ? rmol0 : ca(i,j,0,2);
+
+            MYNNColumnOutput out;
+            out.exch_m = o_col(0); out.exch_h = o_col(1); out.du = o_col(2); out.dv = o_col(3);
+            out.dth = o_col(4); out.dqv = o_col(5); out.dqc = o_col(6);
+            out.edmf_a = o_col(7); out.edmf_w = o_col(8); out.edmf_thl = o_col(9);
+            out.dqi = o_col(10); out.dqs = o_col(11); out.dqnc = o_col(12); out.dqni = o_col(13);
+            out.dqnwfa = o_col(14); out.dqnifa = o_col(15); out.dqnbca = o_col(16);
+            out.dozone = o_col(17); out.exch_q = o_col(18); out.edmf_qt = o_col(19);
+            out.edmf_ent = o_col(20); out.edmf_qc = o_col(21); out.sub_thl = o_col(22);
+            out.sub_sqv = o_col(23); out.det_thl = o_col(24);
+
+            MYNNWorkspace ws;
+            ws.base = &wa(i,j,0,0); ws.kstride = wa.get_stride<2>(); ws.cstride = wa.get_stride<3>();
+            ws.nz = nz; ws.ncol = nwork;
+
+            if (step == 0) { mynn_column_init(nz, in, st, opt, flag.qi, true, ws, c); }
+            mynn_column_step(nz, delt, in, st, out, flag, opt, true, ws, c);
+
+            // kpbl is carried 0-based; ktop and kpbl are compared as WRF's 1-based indices
+            ca(i,j,0,0) = st.pblh; ca(i,j,0,1) = Real(st.kpbl); ca(i,j,0,2) = st.rmol;
+            ca(i,j,0,3) = Real(out.ktop + 1); ca(i,j,0,4) = out.maxmf;
+            ca(i,j,0,5) = Real(st.kpbl + 1);
+        });
+        Gpu::streamSynchronize();
+
+        FArrayBox st_h(box, n_st, The_Pinned_Arena()), out_h(box, n_out_all, The_Pinned_Arena());
+        FArrayBox sc_h(xybox, n_sc + 1, The_Pinned_Arena());
+        Gpu::dtoh_memcpy(st_h.dataPtr(), st_d.dataPtr(), st_d.nBytes());
+        Gpu::dtoh_memcpy(out_h.dataPtr(), out_d.dataPtr(), out_d.nBytes());
+        Gpu::dtoh_memcpy(sc_h.dataPtr(), sc_d.dataPtr(), sc_d.nBytes());
+        const auto sh = st_h.const_array();
+        const auto oh = out_h.const_array();
+        const auto ch = sc_h.const_array();
+
+        const std::string s = "s" + std::to_string(step) + "_";
+        auto check_col = [&](const char* name, auto arr, int n, int i, int j) {
+            const auto& ref = get(fx, s + name);
+            ASSERT_EQ(int(ref.size()), nz) << s << name;
+            double scale = floor_of(name);
+            for (int k = 0; k < nz; ++k) { scale = std::max(scale, std::abs(ref[k])); }
+            for (int k = 0; k < nz; ++k) {
+                EXPECT_NEAR(double(arr(i,j,k,n)), ref[k], rtol*scale)
+                    << file << " step " << step << " " << name << " column (" << i << "," << j << ") k=" << k;
+            }
+        };
+        for (int j = 0; j < ncy; ++j) { for (int i = 0; i < ncx; ++i) {
+            for (int n = 0; n < n_st; ++n) { check_col(st_names[n], sh, n, i, j); }
+            for (int n = 0; n < n_out; ++n) {
+                if (opt.edmf == 0 && n >= 7) { continue; }
+                check_col(out_names[n], oh, n, i, j);
+            }
+            EXPECT_NEAR(ch(i,j,0,0), scalar(fx, s + "pblh"), rtol*std::abs(scalar(fx, s + "pblh"))) << file;
+            EXPECT_EQ(int(ch(i,j,0,5)), int(scalar(fx, s + "kpbl"))) << file;
+            EXPECT_NEAR(ch(i,j,0,2), scalar(fx, s + "rmol"), rtol*std::max(std::abs(scalar(fx, s + "rmol")), 1e-6)) << file;
+            EXPECT_EQ(int(ch(i,j,0,3)), int(scalar(fx, s + "ktop"))) << file;
+            EXPECT_NEAR(ch(i,j,0,4), scalar(fx, s + "maxmf"), rtol*std::max(std::abs(scalar(fx, s + "maxmf")), 1e-6)) << file;
+        }}
+    }
+}
+
+} // namespace
+
+TEST(MYNNEDMFColumn, ConvectiveMoistDefault)  { run_fixture("default_conv-moist-32.txt"); }
+TEST(MYNNEDMFColumn, ConvectiveDryDefault)    { run_fixture("default_conv-dry-27.txt"); }
+TEST(MYNNEDMFColumn, StableDryDefault)        { run_fixture("default_stbl-dry-14.txt"); }
+TEST(MYNNEDMFColumn, StableMoistDefault)      { run_fixture("default_stbl-moist-9.txt"); }
+TEST(MYNNEDMFColumn, NeutralMoistDefault)     { run_fixture("default_neut-moist-17.txt"); }
+TEST(MYNNEDMFColumn, ConvectiveMoistClosure3) { run_fixture("closure3.0_conv-moist-32.txt"); }
+TEST(MYNNEDMFColumn, ConvectiveMoistScalars)  { run_fixture("all-scalars_conv-moist-32.txt"); }
+TEST(MYNNEDMFColumn, ConvectiveDryMixLength2) { run_fixture("mixlength2_conv-dry-27.txt"); }

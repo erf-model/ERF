@@ -520,6 +520,13 @@ ERF::ERF_shared ()
         }
     }
 
+    mynnedmf_state.resize(nlevs_max);
+    for (int lev = 0; lev <= max_level; ++lev) {
+        if (solverChoice.turbChoice[lev].pbl_type == PBLType::MYNNEDMF) {
+            mynnedmf_state[lev] = std::make_unique<mynnedmf::MYNNEDMFState>(lev);
+        }
+    }
+
     rad.resize(nlevs_max);
     for (int lev = 0; lev <= max_level; ++lev) {
         if (solverChoice.rad_type == RadiationType::RRTMGP) {

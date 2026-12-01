@@ -1,0 +1,14 @@
+CEXE_sources += ERF_MYNNEDMFCoupling.cpp
+
+CEXE_headers += ERF_MYNNEDMFColumn.H
+CEXE_headers += ERF_MYNNEDMFCondensation.H
+CEXE_headers += ERF_MYNNEDMFDriver.H
+CEXE_headers += ERF_MYNNEDMFInitialize.H
+CEXE_headers += ERF_MYNNEDMFLength.H
+CEXE_headers += ERF_MYNNEDMFLevel2.H
+CEXE_headers += ERF_MYNNEDMFMassFlux.H
+CEXE_headers += ERF_MYNNEDMFPredict.H
+CEXE_headers += ERF_MYNNEDMFTendencies.H
+CEXE_headers += ERF_MYNNEDMFTurbulence.H
+CEXE_headers += ERF_MYNNEDMFUtils.H
+CEXE_headers += ERF_MYNNEDMFState.H

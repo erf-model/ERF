@@ -103,6 +103,7 @@
 #include <ERF_RadiationModels.H>
 
 #include "ERF_ShocDriver.H"
+#include "ERF_MYNNEDMFState.H"
 #include "AuxiliaryState/ERF_AuxiliaryInertTracer.H"
 
 #include <iostream>
@@ -2007,6 +2008,7 @@ private:
     TopographicShading topographic_radiation;
 
     amrex::Vector<std::unique_ptr<ShocDriver>> native_shoc_driver; // Native SHOC model at each level
+    amrex::Vector<std::unique_ptr<mynnedmf::MYNNEDMFState>> mynnedmf_state; // MYNN-EDMF state at each level
 
     bool plot_rad = false;
     int rad_datalog_int = -1;

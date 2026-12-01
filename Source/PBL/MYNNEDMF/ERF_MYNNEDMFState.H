@@ -1,0 +1,125 @@
+#ifndef ERF_MYNNEDMF_STATE_H_
+#define ERF_MYNNEDMF_STATE_H_
+
+/**
+ * Per-level state of the native MYNN-EDMF scheme: the fields WRF keeps between steps
+ * (el_pbl, sh3d, sm3d, tsq, qsq, cov, qc_bl, qi_bl, cldfra_bl), the column diagnostics
+ * (pblh, kpbl, the plume summary) and the runtime options.
+ *
+ * Storage is defined on the first call and again whenever the grids change; the columns
+ * are then initialized afresh (WRF's initflag), from the TKE ERF carries.  The state is
+ * not checkpointed: a restart initializes it the same way.
+ */
+
+#include <AMReX_MultiFab.H>
+#include <AMReX_ParmParse.H>
+
+#include "ERF_MYNNEDMFColumn.H"
+
+namespace mynnedmf {
+
+/** Components of the 3-D state */
+struct StateComp {
+    enum { el = 0, sh, sm, tsq, qsq, cov, qc_bl, qi_bl, cldfra_bl, NumComps };
+};
+
+/** Components of the 2-D column diagnostics */
+struct ColumnComp {
+    enum { pblh = 0, kpbl, rmol, maxmf, ktop, ztop, maxwidth, NumComps };
+};
+
+/** Components of the optional 3-D diagnostics */
+struct DiagComp {
+    enum { exch_m = 0, exch_h, edmf_a, edmf_w, edmf_qt, edmf_thl, edmf_qc, NumComps };
+};
+
+class MYNNEDMFState
+{
+public:
+    explicit MYNNEDMFState (int lev)
+        : m_lev(lev)
+    {
+        amrex::ParmParse pp("erf.mynnedmf");
+        pp.query("closure",    m_opt.closure);
+        pp.query("mixlength",  m_opt.mixlength);
+        pp.query("cloudpdf",   m_opt.cloudpdf);
+        pp.query("edmf",       m_opt.edmf);
+        pp.query("edmf_mom",   m_opt.edmf_mom);
+        pp.query("edmf_tke",   m_opt.edmf_tke);
+        pp.query("mixscalars", m_opt.mixscalars);
+        pp.query("cloudmix",   m_opt.cloudmix);
+        pp.query("mixqt",      m_opt.mixqt);
+        pp.query("icloud_bl",  m_opt.icloud_bl);
+        pp.query("scaleaware", m_opt.scaleaware);
+        pp.query("max_columns_per_chunk", m_max_columns_per_chunk);
+        pp.query("diagnostics", m_with_diagnostics);
+
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_opt.closure == amrex::Real(2.5) ||
+                                         m_opt.closure == amrex::Real(2.6) ||
+                                         m_opt.closure == amrex::Real(3.0),
+                                         "erf.mynnedmf.closure must be 2.5, 2.6 or 3.0");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_opt.mixlength >= 0 && m_opt.mixlength <= 2,
+                                         "erf.mynnedmf.mixlength must be 0, 1 or 2");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_opt.cloudpdf >= -2 && m_opt.cloudpdf <= 2,
+                                         "erf.mynnedmf.cloudpdf must be between -2 and 2");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_opt.edmf == 0 || m_opt.edmf == 1,
+                                         "erf.mynnedmf.edmf must be 0 or 1 (DMP mass flux)");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_max_columns_per_chunk > 0,
+                                         "erf.mynnedmf.max_columns_per_chunk must be positive");
+    }
+
+    /**
+     * Define the storage on the grids of cons (whose boxes must span the column);
+     * returns true when the columns need initializing
+     */
+    bool ensure_storage (const amrex::BoxArray& ba, const amrex::DistributionMapping& dm)
+    {
+        if (m_state.ok() && m_state.boxArray() == ba && m_state.DistributionMap() == dm) {
+            return !m_initialized;
+        }
+        m_state.define(ba, dm, StateComp::NumComps, 0);
+        m_state.setVal(0.0);
+        amrex::BoxList bl2d = ba.boxList();
+        for (auto& b : bl2d) { b.setRange(2, 0); }
+        m_columns.define(amrex::BoxArray(std::move(bl2d)), dm, ColumnComp::NumComps, 0);
+        m_columns.setVal(0.0);
+        if (m_with_diagnostics) {
+            m_diag.define(ba, dm, DiagComp::NumComps, 0);
+            m_diag.setVal(0.0);
+        }
+        m_initialized = false;
+        return true;
+    }
+
+    void set_initialized () { m_initialized = true; }
+
+    [[nodiscard]] int level () const { return m_lev; }
+    [[nodiscard]] const MYNNOptions& options () const { return m_opt; }
+    [[nodiscard]] const MYNNConstants& constants () const { return m_const; }
+    [[nodiscard]] int max_columns_per_chunk () const { return m_max_columns_per_chunk; }
+    [[nodiscard]] bool with_diagnostics () const { return m_with_diagnostics; }
+
+    amrex::MultiFab& state () { return m_state; }
+    amrex::MultiFab& columns () { return m_columns; }
+    amrex::MultiFab* diagnostics () { return m_with_diagnostics ? &m_diag : nullptr; }
+
+private:
+    int m_lev;
+    MYNNOptions m_opt;
+    MYNNConstants m_const;
+#ifdef AMREX_USE_GPU
+    int m_max_columns_per_chunk = 16384;
+#else
+    int m_max_columns_per_chunk = 1024;
+#endif
+    bool m_with_diagnostics = false;
+    bool m_initialized = false;
+
+    amrex::MultiFab m_state;
+    amrex::MultiFab m_columns;
+    amrex::MultiFab m_diag;
+};
+
+} // namespace mynnedmf
+
+#endif
