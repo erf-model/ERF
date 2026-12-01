@@ -357,9 +357,13 @@ boxes printed if it is not.
 
 The base state is built independently on each level, against that level's own heights,
 and its vertical integration is causal upward -- so a level that stops partway up gets
-exactly the base state it would have had if it had been refined to the model top.  See
-:ref:`subsec:base-state-refined` for that, and :ref:`sec:nested-wrfinput` for the
-wrfinput-specific details.
+exactly the base state it would have had if it had been refined to the model top.  The
+integration is also carried on into the level's ghost cells above its top (and below its bottom)
+that lie inside the domain: the state there is filled from the coarser level as a perturbation
+from this base state, and over terrain the horizontal pressure gradient of the level's top cells
+reaches into those ghost cells, so a base state there out of balance with the top cells would
+drive a flow in an atmosphere at rest.  See :ref:`subsec:base-state-refined` for that, and
+:ref:`sec:nested-wrfinput` for the wrfinput-specific details.
 
 The restrictions are the same for both pathways: the PBL models and the column-integral
 derived quantities need entire columns and cannot be used on a level whose grids do not

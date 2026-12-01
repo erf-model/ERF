@@ -285,6 +285,9 @@ ERF::build_base_state_from_input_sounding (int lev, MultiFab& base_state_mf)
     // Into the valid and ghost cells; the grown boxes cover the lateral ghost cells
     copy_base_state_from_grown_boxes(lev, base_state_mf, bs_g);
 
+    // The vertical ghost cells inside the domain, in balance with the grid next to them
+    continue_base_state_hse_vertical(lev, base_state_mf);
+
     // Below the finest level the run allows, the base state is the average of that level's
     //    and the cell-center heights are placed to hold it in balance (ERF_NestedBaseState.cpp)
     if (nested_base_state(lev)) {
