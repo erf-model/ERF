@@ -254,13 +254,13 @@ compute_ensemble_mean(const int da_iter,
                       const std::string& pf_name,
                       const amrex::Vector<std::string>& varnames_ens);
 
-void Apply_H(const amrex::MultiFab& x_mf, 
+void Apply_H(const amrex::MultiFab& x_mf,
              amrex::MultiFab& y_mf,
              const amrex::Vector<std::string>& varnames_obs);
 
 void read_in_observations(const int& da_iter,
                           const amrex::Vector<std::string>& varnames_ens,
-                          const amrex::Vector<std::string>& varnames_obs,  
+                          const amrex::Vector<std::string>& varnames_obs,
                           amrex::MultiFab& y_obs);
 
 std::vector<std::string> get_plotfile_list(const int da_iter);
