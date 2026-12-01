@@ -8157,6 +8157,13 @@ if(NOT WIN32 AND ERF_TEST_PYTHON AND ERF_PRECISION STREQUAL "DOUBLE")
   add_test_anelastic_scalar_advection(AnelasticScalarAdvection_Flat_LShaped_TwoWay inputs_flat 30
       RUNTIME_OPTIONS "${_flat_l} erf.coupling_type=TwoWay"
       CHECK check_uniform_scalar.py PLOTFILES ${_hill_amr_tol} --require-level)
+  # A staircase in z, two-way: two boxes side by side in x, the second stopping lower, so the
+  # level's top steps down.  The coarse/fine z-faces on the lower top next to the step take their
+  # x-slope from a coarse z-face inside the taller box, the same corner as the L's in a vertical
+  # plane: 5.6e-7 without cf_interp_face_reg leaving it out, 8.2e-12 with it (one-way 8.3e-12)
+  add_test_anelastic_scalar_advection(AnelasticScalarAdvection_Flat_ZStaircase_TwoWay inputs_flat 30
+      RUNTIME_OPTIONS "amr.max_level=1 'amr.ref_ratio_vect=2 2 2' 'erf.refinement_indicators=box1 box2' erf.box1.max_level=1 erf.box2.max_level=1 'erf.box1.in_box_lo_indices_crse=8 12 2' 'erf.box1.in_box_hi_indices_crse=19 23 8' 'erf.box2.in_box_lo_indices_crse=20 12 2' 'erf.box2.in_box_hi_indices_crse=27 23 5' amr.grid_eff=1.0 erf.coupling_type=TwoWay erf.poisson_reltol=1e-12 erf.poisson_abstol=1e-12"
+      CHECK check_uniform_scalar.py PLOTFILES ${_hill_amr_tol} --require-level)
   # A refined level one cell wide in the periodic y direction (ratio 1 in y).  The y-faces at
   # j = 0 and j = 1 are periodic images of each other; the coarse/fine mask used to take j = 1
   # for a coarse/fine face and fill it from the coarse level, and the y-fluxes no longer
