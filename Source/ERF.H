@@ -425,6 +425,29 @@ public:
     //     came from that file rather than from its parent
     bool has_own_init_file (int lev) const;
 
+    // How many of the init files at lev define a nest box: every wrfinput file, but
+    //     only the first met_em file (the others are later times of the same nest)
+    int num_nest_init_files (int lev) const;
+
+    // Seconds after the start of level 0's first init file at which each nest init
+    //     file starts (erf.nc_init_file_<lev>, entries 0 .. num_nest_init_files(lev)-1)
+    void set_nest_start_times ();
+
+    // True if a nest init file at lev has started by the elapsed time t but its
+    //     box has not been tagged yet
+    bool nest_start_due (int lev, double t) const;
+
+    // True if nest_start_due holds at any level whose parent exists, so level 0
+    //     must regrid now (as at the start of the run, from level 0 up)
+    bool any_nest_start_due (double t) const;
+
+    // On a restart: the nests that had started by the checkpoint's time t are in its grids
+    void mark_started_nests_tagged (double t);
+
+    // The first nest init file at a level in [lev_lo, lev_hi] that starts after the run
+    //     does, so that the level is made or remade during the run; empty if there is none
+    std::string delayed_nest_file (int lev_lo, int lev_hi) const;
+
     // Did the user supply a wrflowinp file for this level (erf.nc_low_file_<lev>, lev > 0)?
     bool has_own_low_file (int lev) const;
 
@@ -2565,6 +2588,10 @@ private:
     // NetCDF initialization (wrfinput) file
     static amrex::Vector<amrex::Vector<std::string>> nc_init_file;
     static amrex::Vector<amrex::Vector<int>> have_read_nc_init_file;
+    // When each nest init file starts, relative to level 0 (see set_nest_start_times),
+    //     and whether ErrorEst has tagged its box since it started
+    static amrex::Vector<amrex::Vector<double>> nc_init_file_start;
+    static amrex::Vector<amrex::Vector<int>> have_tagged_nc_init_file;
 
     // NetCDF initialization (wrfbdy/met_em) file
     static std::string nc_bdy_file;

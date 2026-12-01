@@ -43,7 +43,8 @@ void verify_flood_precip_source (const std::string& engine_name,
  *
  * Checks, in order:
  * 1. 0 <= lev <= finest level
- * 2. On a level above 0: static refinement (erf.regrid_int <= 0)
+ * 2. On a level above 0: static refinement (erf.regrid_int <= 0, and no init
+ *    file at levels 1 to lev that starts after the run)
  * 3. Every box of the level spans its full height (no z decomposition), so
  *    the level's k = 0 slabs are one box per atmospheric box
  * 4. The level's boxes cover one rectangle in x and y

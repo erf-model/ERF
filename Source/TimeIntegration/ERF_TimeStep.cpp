@@ -164,7 +164,15 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                            {&S_new, &rU_new[lev], &rV_new[lev], &rW_new[lev]});
     }
 
-    if (regrid_int > 0)  // We may need to regrid
+    // We may need to regrid: every regrid_int steps, or when a nest read from an init file
+    //     reaches its start time, which ErrorEst compares with t_new (= time here) as well.
+    //     The second needs no regrid_int, so a nest that starts after the run does not
+    //     force a regrid on every step. It regrids level 0, at the start of a coarse step,
+    //     as the gridding at the start of the run does: a regrid from the nest's parent
+    //     could only clip the nest to fit inside the parent's grids.
+    const bool nest_due = (lev == 0) && (lev < max_level) && any_nest_start_due(t_new[lev]);
+
+    if (regrid_int > 0 || nest_due)
     {
         // help keep track of whether a level was already regridded
         // from a coarser level call to regrid
@@ -175,7 +183,9 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
         // it was taken care of during a coarser regrid
         if (lev < max_level)
         {
-            if ( (istep[lev] % regrid_int == 0) && (istep[lev] > last_regrid_step[lev]) )
+            const bool periodic_regrid = (regrid_int > 0) && (istep[lev] % regrid_int == 0) &&
+                                         (istep[lev] > last_regrid_step[lev]);
+            if (periodic_regrid || nest_due)
             {
                 // regrid could add newly refine levels (if finest_level < max_level)
                 // so we save the previous finest level index
@@ -207,6 +217,16 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
 #endif
 
                 regrid(lev, static_cast<Real>(time));
+
+                // A nest whose parent this regrid has just made can only be tagged now that
+                //    the parent exists: regrid again while that adds a level
+                if (nest_due) {
+                    int made_finest = old_finest;
+                    while (finest_level > made_finest && any_nest_start_due(t_new[lev])) {
+                        made_finest = finest_level;
+                        regrid(lev, static_cast<Real>(time));
+                    }
+                }
 
 #ifdef ERF_USE_PARTICLES
                 if (Microphysics::modelType(solverChoice.moisture_type) == MoistureModelType::Lagrangian) {

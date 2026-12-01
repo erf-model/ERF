@@ -144,6 +144,8 @@ PlotFileType ERF::plotfile2d_type_2  = PlotFileType::None;
 // NetCDF wrfinput (initialization) file(s)
 Vector<Vector<std::string>> ERF::nc_init_file = {{""}}; // Must provide via input
 Vector<Vector<int>>         ERF::have_read_nc_init_file = {{0}};
+Vector<Vector<double>>      ERF::nc_init_file_start;
+Vector<Vector<int>>         ERF::have_tagged_nc_init_file;
 
 // NetCDF wrfbdy (lateral boundary) file
 std::string ERF::nc_bdy_file; // Must provide via input
@@ -3752,6 +3754,118 @@ ERF::has_own_init_file (int lev) const
 }
 
 //
+// The init files at a level that define a nest box.  Each wrfinput file is a nest of its
+// own, but the met_em files at a level are successive times of one nest, so only the first
+// one places it.
+//
+int
+ERF::num_nest_init_files (int lev) const
+{
+    if (lev < 0 || lev >= static_cast<int>(nc_init_file.size())) { return 0; }
+    const int num_files = static_cast<int>(nc_init_file[lev].size());
+    return (solverChoice.init_type == InitType::Metgrid) ? amrex::min(1, num_files) : num_files;
+}
+
+//
+// When each nest starts, in seconds after the start of level 0's first init file, which is
+// the origin of the elapsed time t_new.  The files are read once here so that neither
+// ErrorEst nor the regrid trigger in timeStep opens them again.  Every start is measured
+// from level 0, not from the parent level's file, because t_new on every level -- including
+// one created after the run began -- is the elapsed time of the whole run.
+//
+void
+ERF::set_nest_start_times ()
+{
+    nc_init_file_start.assign(max_level+1, Vector<double>{});
+    have_tagged_nc_init_file.assign(max_level+1, Vector<int>{});
+
+#ifdef ERF_USE_NETCDF
+    if ((solverChoice.init_type != InitType::WRFInput) &&
+        (solverChoice.init_type != InitType::Metgrid)) { return; }
+
+    const double level0_start = read_start_time_from_wrfinput(0, nc_init_file[0][0]);
+
+    for (int lev = 1; lev <= max_level; ++lev) {
+        const int num_files = num_nest_init_files(lev);
+        nc_init_file_start[lev].resize(num_files);
+        have_tagged_nc_init_file[lev].assign(num_files, 0);
+        for (int i = 0; i < num_files; ++i) {
+            nc_init_file_start[lev][i] = read_start_time_from_wrfinput(lev, nc_init_file[lev][i]) - level0_start;
+            Print() << "Nest init file " << nc_init_file[lev][i] << " at level " << lev
+                    << " starts at t = " << nc_init_file_start[lev][i] << " s" << std::endl;
+        }
+    }
+#endif
+}
+
+//
+// Whether a nest at lev has reached its start time by the elapsed time t without its box
+// having been tagged yet.
+//
+bool
+ERF::nest_start_due (int lev, double t) const
+{
+    if (lev < 1 || lev >= static_cast<int>(nc_init_file_start.size())) { return false; }
+    for (int i = 0; i < static_cast<int>(nc_init_file_start[lev].size()); ++i) {
+        if (!have_tagged_nc_init_file[lev][i] && nc_init_file_start[lev][i] <= t) { return true; }
+    }
+    return false;
+}
+
+//
+// On a restart, count every nest that had started by the checkpoint's time t as tagged, so
+// that it does not regrid the levels the checkpoint holds.  The boxes of those nests are not
+// in the checkpoint; ErrorEst places them again, in order, at the next regrid.
+//
+void
+ERF::mark_started_nests_tagged (double t)
+{
+    for (int lev = 1; lev < static_cast<int>(nc_init_file_start.size()); ++lev) {
+        for (int i = 0; i < static_cast<int>(nc_init_file_start[lev].size()); ++i) {
+            if (nc_init_file_start[lev][i] <= t) { have_tagged_nc_init_file[lev][i] = 1; }
+        }
+    }
+}
+
+//
+// Whether a nest at any level whose parent exists has reached its start time by t.  timeStep
+// then regrids level 0, whatever erf.regrid_int is, so that a nest which starts after the run
+// does not need erf.regrid_int = 1.  The regrid starts at level 0, as the gridding at the start
+// of the run does, so a nest gets the same grids whenever it starts.
+//
+bool
+ERF::any_nest_start_due (double t) const
+{
+    for (int lev = 1; lev <= amrex::min(finest_level+1, max_level); ++lev) {
+        if (nest_start_due(lev, t)) { return true; }
+    }
+    return false;
+}
+
+//
+// A nest that starts after the run adds its box to its level during the run, which makes
+// the level -- or changes its boxes -- and remakes the next finer level.  Couplings that
+// build their data once from a level's boxes refuse such a nest just as they refuse
+// erf.regrid_int > 0.
+//
+std::string
+ERF::delayed_nest_file (int lev_lo, int lev_hi) const
+{
+    const int lo = amrex::max(lev_lo, 1);
+    const int hi = amrex::min(lev_hi, static_cast<int>(nc_init_file_start.size()) - 1);
+    for (int lev = lo; lev <= hi; ++lev) {
+        for (int i = 0; i < static_cast<int>(nc_init_file_start[lev].size()); ++i) {
+            if (nc_init_file_start[lev][i] > 0.0) {
+                return "erf.nc_init_file_" + std::to_string(lev) + " entry " + std::to_string(i)
+                       + " (" + nc_init_file[lev][i] + "), which starts at t = "
+                       + std::to_string(nc_init_file_start[lev][i]) + " s";
+            }
+        }
+    }
+    return {};
+}
+
+//
 // Did the user supply a wrflowinp file of its own for this level (erf.nc_low_file_<lev>)?
 // Level 0 reads erf.nc_low_file, so this is only ever true for lev > 0.
 //
@@ -4481,6 +4595,10 @@ ERF::restart ()
     auto dRestartTime0 = amrex::second();
 
     ReadCheckpointFile();
+
+    // A nest that had started by the time of the checkpoint is already in its grids, which
+    // the run keeps: only a nest that starts later regrids (see any_nest_start_due).
+    mark_started_nests_tagged(t_new[0]);
 
 #ifdef ERF_USE_NETCDF
     //
@@ -5543,6 +5661,9 @@ ERF::ReadParameters ()
             } // j
         } // lev
     } // InitType
+
+    // When each nest starts, now that its file is known to exist
+    set_nest_start_times();
 
     // Same check for the lateral (wrfbdy) and lower (wrflow) boundary files, which are
     // used whenever a name has been given for them

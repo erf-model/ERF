@@ -5543,6 +5543,27 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run.log;${CURRENT_TEST_BINARY_DIR}/run.err;${CURRENT_TEST_BINARY_DIR}/restart.log;${CURRENT_TEST_BINARY_DIR}/restart.err")
     unset(TEST_NAME)
 
+    # Three generated levels whose nests start after the run, d02 2 s and d03 4 s after d01
+    # (Tests/RunWRFInputDelayedNest.cmake, test_files/WRFInput_DelayedNest). Each level
+    # appears on the step that reaches its start without erf.regrid_int, byte for byte as with
+    # erf.regrid_int = 1 and across a restart; a d03 that starts with d02 appears with it; and
+    # a d03 inside d02's proper-nesting buffer stops the run.
+    set(TEST_NAME WRFInput_DelayedNest)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+      "-DPYTHON=${ERF_TEST_PYTHON}"
+      "-DTEST_DIR=${CURRENT_TEST_BINARY_DIR}"
+      "-DRUN_DIR=${CURRENT_TEST_BINARY_DIR}"
+      "-DERF_EXECUTABLE=${TEST_EXE}"
+      "-DPLOTFILE_READER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFInputDelayedNest.cmake")
+    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+      LABELS "regression;wrfinput"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/noregrid/run.log;${CURRENT_TEST_BINARY_DIR}/regrid1/run.log;${CURRENT_TEST_BINARY_DIR}/restart/run.log;${CURRENT_TEST_BINARY_DIR}/same/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.err")
+    unset(TEST_NAME)
+
     # The two-stream force-restore balance on a wrfinput land mask with a shore, with a
     # level 1 that has no file of its own and takes its parent's mask. The fill of the new
     # level's surface fields reads that mask: a level 1 column over coarse water keeps the
@@ -6393,7 +6414,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Restart_MPI "" "" restart "${_types_restart}" 3)
     endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
   endif()
 endif()
 

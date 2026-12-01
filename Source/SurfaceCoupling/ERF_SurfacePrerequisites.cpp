@@ -54,6 +54,18 @@ verify_surface_grid_level (const ERF& erf, int lev, const SurfaceCouplingNames& 
     // Check 2: static refinement, with regrid_int read the way ERF reads it
     verify_surface_static_refinement(lev, erf.pp_prefix, names);
 
+    // Check 2b: static refinement, part two. A nest init file that starts after the run
+    // regrids its level when it starts, whatever regrid_int is: at the grid's level that
+    // changes its boxes, and at any coarser level it can remake this one. A nest that
+    // starts later on a finer level only adds a level above this one.
+    const std::string delayed = erf.delayed_nest_file(1, lev);
+    if (!delayed.empty()) {
+        Abort(tag + " The " + grid + " on level " + std::to_string(lev) + " is built once from that "
+              "level's boxes, so the refinement at and below it must not change, but " + delayed
+              + ", after the run, and the level it belongs to is made or regridded then. Give every "
+                "init file at levels 1 to " + std::to_string(lev) + " the start time of level 0.");
+    }
+
     // Check 3: no z decomposition. The grid pairs one surface slab with each
     // box of the level.
     const BoxArray& ba = erf.boxArray(lev);
