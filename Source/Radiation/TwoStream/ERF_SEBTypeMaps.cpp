@@ -32,6 +32,7 @@ make_seb_type_tables ()
         v.rgl = p->rgl;
         v.t_opt = p->t_opt;
         v.hs = p->hs;
+        v.z0 = p->z0;
         v.valid = 1;
         // The rule of erf.radiation.seb_vegetation_type: urban (13), snow and ice (15),
         // barren (16), water (17) and barren tundra (20) have LAI 0 all year in the table.
@@ -124,4 +125,34 @@ seb_above_porosity (const MultiFab& q, const iMultiFab& soil, const iMultiFab* l
     out.n_columns = amrex::get<0>(result);
     out.max_excess = amrex::get<1>(result);
     return out;
+}
+
+MultiFab
+seb_roughness_map (const iMultiFab& vegetation, const iMultiFab& land_mask, Real f_veg)
+{
+    AMREX_ALWAYS_ASSERT(vegetation.boxArray() == land_mask.boxArray() &&
+                        vegetation.DistributionMap() == land_mask.DistributionMap());
+    // The ghost columns too, where both maps hold them (coarse/fine and periodic ghosts
+    // of a level's land maps are filled): the surface layer iterates on its grown boxes.
+    const IntVect ng = amrex::min(vegetation.nGrowVect(), land_mask.nGrowVect());
+    MultiFab z0(vegetation.boxArray(), vegetation.DistributionMap(), 1, ng);
+    // The kernels read the tables through a pointer: the synchronize below waits for them
+    // before the tables go.
+    const SEBTypeTablesOnDevice device_tables;
+    const SEBTypeTables* const tables = device_tables.data();
+    const Real z0_soil = noahmp_soil_roughness;
+    for (MFIter mfi(z0, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.growntilebox(ng);
+        const auto v = vegetation.const_array(mfi);
+        const auto m = land_mask.const_array(mfi);
+        const auto out = z0.array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            out(i, j, k) = (m(i, j, k) < 1)
+                ? Real(-1.0)
+                : seb_column_roughness(tables->veg_of(v(i, j, k)), f_veg, z0_soil);
+        });
+    }
+    Gpu::streamSynchronize();
+    return z0;
 }

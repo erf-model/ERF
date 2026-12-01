@@ -6315,10 +6315,20 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         set(_run "( ${_exe} ${RUNTIME_OPTIONS} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
       elseif("${EXPECT}" STREQUAL "stops")
         set(_run "( ! ${_exe} ${RUNTIME_OPTIONS} > ${_log} 2>&1 )")
+      elseif("${EXPECT}" STREQUAL "restart_switch")
+        # A run of two steps without RUNTIME_OPTIONS, with a checkpoint after the first, then
+        # a restart from it with them
+        set(_two "max_step=2 erf.check_file=chk erf.check_int=1")
+        set(_run "rm -rf chk0000? && ( ${_exe} ${_two} erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.restart=chk00001 erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
       elseif("${EXPECT}" STREQUAL "restart")
         # A run of two steps with a checkpoint after the first, then a restart from it
         set(_two "max_step=2 erf.check_file=chk erf.check_int=1")
         set(_run "rm -rf chk0000? && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.restart=chk00001 erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+      elseif("${EXPECT}" STREQUAL "versus")
+        # Two runs of three steps on the same file: the first with RUNTIME_OPTIONS, the
+        # second with SEB_VERSUS_OPTIONS (set by the caller); each writes plt2dA/B and pltA/B
+        set(_two "max_step=3 erf.plot_int_1=1 erf.plot_vars_1=x_velocity y_velocity z_velocity theta erf.plot2d_vars_1=z0 u_star t_star Olen")
+        set(_run "rm -rf plt0* pltA* pltB* && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.plot_file_1=pltA erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} ${SEB_VERSUS_OPTIONS} ${_two} erf.plot_file_1=pltB erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
       else()
         # "pair": two runs of two steps on the same file. The first takes the file's
         # categories; the second holds RUNTIME_OPTIONS and neither input.
@@ -6385,16 +6395,131 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "@PY@ log @LOG@ '${_types_soil} = true cannot be used with a land-surface'")
     add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_NotTwoStream "" "erf.radiation_model=None" stops
         "@PY@ log @LOG@ '${_types_soil} = true needs erf.radiation_model = TwoStream'")
+    # The land roughness per column, with erf.most.roughness_type_land = vegetation_table:
+    # check_types.py roughness recomputes the z0 of every land column from Noah-MP's Z0MVT,
+    # Z0SOIL and the deck's seb_vegetation_fraction, and with a constant sea roughness
+    # (erf.most.roughness_type_sea = constant) the z0 of every water column, erf.most.z0,
+    # here the one value of the deck's soil and vegetation, 0.75 * 0.12 + 0.25 * 0.002 =
+    # 0.0905 m. The legs: on; off, when every column holds that one value as before; a
+    # tagged level, a regrid and a nest; a restart, and a restart that turns it on; and the
+    # stops.
+    set(_rough_z0 "0.0905")
+    set(_rough_sea "erf.most.roughness_type_land=vegetation_table erf.most.roughness_type_sea=constant")
+    set(_rough "${_rough_sea} erf.most.z0=${_rough_z0}")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Roughness "" "${_rough}" runs
+        "@PY@ roughness plt2d00000 --water ${_rough_z0} && @PY@ roughness plt2d00001 --water ${_rough_z0} && @PY@ log @LOG@ 'take the roughness of their land-use category (Noah-MP Z0MVT and Z0SOIL, seb_vegetation_fraction = 0.75): 0.002 m to 1 m'")
+    # Without vegetation_table: one value in every column, the constant sea roughness too
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessOff "" "erf.most.roughness_type_sea=constant" runs
+        "@PY@ roughness plt2d00001 --z0 ${_rough_z0} --water ${_rough_z0} && @PY@ log @LOG@ 'init_seb_roughness_map' --absent")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessTaggedLevel ""
+        "${_rough} ${_types_two_levels} erf.regrid_int=-1 erf.refinement_indicators=boxa" runs
+        "@PY@ roughness plt2d00000 --level1 tagged --water ${_rough_z0}")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessRegrid "" "${_rough} ${_types_regrid}" runs
+        "@PY@ roughness plt2d00002 --level1 tagged --water ${_rough_z0} && @PY@ roughness plt2d00003 --level1 tagged --water ${_rough_z0}")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessNested "--nest" "${_rough} ${_types_nest}" runs
+        "@PY@ roughness plt2d00000 --level1 nested --water ${_rough_z0} && @PY@ roughness plt2d00001 --level1 nested --water ${_rough_z0}")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessRestart "" "${_rough}" restart
+        "@PY@ roughness plt2dA00002 --water ${_rough_z0} && @PY@ roughness plt2dB00002 --water ${_rough_z0}")
+    # A checkpoint of one land roughness, restarted with vegetation_table: the map replaces
+    # it over land (the water columns keep the checkpoint's Charnock roughness)
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessRestartOn "" "${_rough}" restart_switch
+        "@PY@ roughness plt2dB00002 && @PY@ roughness plt2dA00002 --z0 ${_rough_z0}")
+    # A domain all of urban land (13, no vegetation: z0 = Z0MVT = 1 m exactly) on two
+    # levels, made by a regrid after the first step and moved by one after the second: the
+    # map must give the run of erf.most.z0 = 1, bit for bit, from the first fluxes (the
+    # plotfiles of step 0) and in the ghost columns of the fine level at the coarse/fine
+    # boundary (the velocities of step 3, the first step on the moved level)
+    set(SEB_VERSUS_OPTIONS "erf.most.z0=1.0 ${_types_regrid}")
+    set(_rough_vs "--fields z0,u_star,t_star,Olen")
+    set(_rough_vs3 "--fields x_velocity,y_velocity,z_velocity,theta")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessUniform "--all-land 13"
+        "erf.most.roughness_type_land=vegetation_table ${_types_regrid}" versus
+        "@PY@ same plt2dA00000 plt2dB00000 ${_rough_vs} && @PY@ same plt2dA00003 plt2dB00003 ${_rough_vs} && @PY@ same pltA00003 pltB00003 ${_rough_vs3}")
+    set(_rough_key "erf.most.roughness_type_land = vegetation_table")
+    # erf.most.z0 with vegetation_table is the roughness of the water columns of a
+    # constant sea roughness: the land columns keep the map, on both levels after regrids
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessWaterZ0 "" "${_rough_sea} erf.most.z0=0.0002 ${_types_regrid}" runs
+        "@PY@ roughness plt2d00002 --level1 tagged --water 0.0002 && @PY@ roughness plt2d00003 --level1 tagged --water 0.0002")
+    # With any other sea roughness erf.most.z0 would act nowhere: the run stops
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessWithZ0 "" "erf.most.roughness_type_land=vegetation_table erf.most.z0=0.1" stops
+        "@PY@ log @LOG@ '${_rough_key} cannot be used with erf.most.z0 unless erf.most.roughness_type_sea = constant'")
+    # ... and with a constant sea roughness it must be given, not taken from the land
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessSeaNoZ0 "" "${_rough_sea}" stops
+        "@PY@ log @LOG@ '${_rough_key} with erf.most.roughness_type_sea = constant needs erf.most.z0'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessWithFile "" "${_rough} erf.most.roughness_file_name=z0.txt" stops
+        "@PY@ log @LOG@ '${_rough_key} cannot be used with erf.most.roughness_file_name'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessNoTypes "" "${_rough} ${_types_veg}=false" stops
+        "@PY@ log @LOG@ '${_rough_key} needs erf.radiation_model = TwoStream and ${_types_veg} = true'")
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessUnknown "" "erf.most.roughness_type_land=forest" stops
+        "@PY@ log @LOG@ 'Undefined MOST roughness type for land: forest (constant or vegetation_table)'")
+    # Prescribed surface fluxes use no roughness over land: the run stops before the file
+    # (most.sfc_file) is read
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessSfcFluxes "" "${_rough} erf.most.use_sfc_fluxes=true" stops
+        "@PY@ log @LOG@ '${_rough_key} cannot be used with erf.most.use_sfc_fluxes'")
+    # The one roughness of seb_vegetation_type = 1 (0.75 * 1.09 + 0.25 * 0.002 = 0.818 m)
+    # lies above erf.most.zref = 0.5 m, the map's grassland (0.0905 m) below it: the run must
+    # not stop on the one value, which no column keeps
+    add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessBelowZref "--all-land 10"
+        "erf.most.roughness_type_land=vegetation_table erf.radiation.seb_vegetation_type=1 erf.most.zref=0.5" runs
+        "@PY@ roughness plt2d00000 --z0 0.0905 --water 0.0905 && @PY@ roughness plt2d00001 --z0 0.0905 --water 0.0905 && @PY@ log @LOG@ 'take erf.most.roughness_type_land = vegetation_table) is 0.818 m'")
     if(ERF_ENABLE_MPI)
       add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_MPI "" "" runs
           "@PY@ file plt2d00000 --log @LOG@ && @PY@ file plt2d00001 --params-only" 4)
       add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Nested_MPI "--nest" "${_types_nest} amr.max_grid_size=4" runs
           "@PY@ file plt2d00000 --level1 nested --log @LOG@" 3)
       add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Restart_MPI "" "" restart "${_types_restart}" 3)
+      # Four ranks on boxes of 4 cells, split in z too (duplicate planar boxes)
+      add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_Roughness_MPI "" "${_rough} amr.max_grid_size=4" runs
+          "@PY@ roughness plt2d00000 --water ${_rough_z0} && @PY@ roughness plt2d00001 --water ${_rough_z0}" 4)
+      add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessRegrid_MPI "" "${_rough} ${_types_regrid} amr.max_grid_size=4" runs
+          "@PY@ roughness plt2d00002 --level1 tagged --water ${_rough_z0} && @PY@ roughness plt2d00003 --level1 tagged --water ${_rough_z0}" 3)
     endif()
   else()
     message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
   endif()
+endif()
+
+#=============================================================================
+# A constant sea roughness (erf.most.roughness_type_sea = constant,
+# Tests/test_files/MOST_ConstantSeaRoughness): the deck runs all-water (erf.is_land = 0)
+# and again over land (erf.is_land = 1) with the same options. A water column keeps
+# erf.most.z0 and takes the land formulas, so the two runs must agree bit for bit, in the
+# 3D and the 2D plotfiles, for each of the three surface temperature branches. The
+# Charnock leg shows that the deck's columns are water: there z0 moves off erf.most.z0.
+#=============================================================================
+if(ERF_TEST_PYTHON)
+    function(add_test_most_constant_sea TEST_NAME RUNTIME_OPTIONS CHECK)
+      set(TEST_FILES_DIR MOST_ConstantSeaRoughness)
+      setup_test()
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_exe "${TEST_EXE} MOST_ConstantSeaRoughness.i amrex.call_addr2line=0 ${RUNTIME_OPTIONS}")
+      set(_sea ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}_sea.log)
+      set(_land ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}_land.log)
+      set(_run "( ${_exe} erf.is_land=0 erf.plot_file_1=pltS erf.plot2d_file_1=plt2dS > ${_sea} 2>&1 || ( tail -n 40 ${_sea} && false ) )")
+      if(NOT "${CHECK}" STREQUAL "sea_only")
+        set(_run "${_run} && ( ${_exe} erf.is_land=1 erf.plot_file_1=pltL erf.plot2d_file_1=plt2dL > ${_land} 2>&1 || ( tail -n 40 ${_land} && false ) )")
+      endif()
+      set(_py "${ERF_TEST_PYTHON} check_sea_roughness.py")
+      if("${CHECK}" STREQUAL "sea_only")
+        set(_check "${_py} z0 plt2dS00003 --z0 0.1 --not")
+      else()
+        set(_check "${_py} z0 plt2dS00003 --z0 0.1 && ${_py} same pltS00003 pltL00003 && ${_py} same plt2dS00003 plt2dL00003")
+      endif()
+      add_test(${TEST_NAME} sh -c "rm -rf pltS* pltL* plt2dS* plt2dL* && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300
+          WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+          LABELS "regression" ATTACHED_FILES_ON_FAIL "${_sea};${_land}")
+    endfunction(add_test_most_constant_sea)
+    add_test_most_constant_sea(MOST_ConstantSeaRoughness_HeatFlux "erf.most.surf_temp_flux=0.1" land)
+    # the sounding's surface potential temperature, warmed by the heating rate
+    add_test_most_constant_sea(MOST_ConstantSeaRoughness_SurfaceTemperature
+        "erf.most.pot_surf_temp=300.0 erf.most.surf_heating_rate=36.0" land)
+    add_test_most_constant_sea(MOST_ConstantSeaRoughness_Adiabatic "" land)
+    add_test_most_constant_sea(MOST_ConstantSeaRoughness_Charnock
+        "erf.most.roughness_type_sea=charnock erf.most.surf_temp_flux=0.1" sea_only)
+else()
+    message(STATUS "Skipping MOST_ConstantSeaRoughness: Python 3 is required")
 endif()
 
 #=============================================================================
