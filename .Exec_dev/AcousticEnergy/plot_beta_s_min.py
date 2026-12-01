@@ -17,26 +17,10 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 
-plt.rcParams.update({
-    "text.usetex": True,
-    "figure.figsize": (6,4.8),
-    "font.family": "serif",
-    "font.serif": ["Computer Modern Roman"],
-    "font.size": 26,
-    "font.weight": "bold",
-    "lines.linewidth": 2,
-    "lines.markeredgewidth": 2.0,
-    "lines.markersize": 10,
-    "axes.titlesize": 30,
-    "axes.labelsize": 30,
-    "axes.linewidth": 2.5,
-    "xtick.major.width": 1.5,
-    "xtick.minor.width": 1.0,
-    "ytick.major.width": 1.5,
-    "ytick.minor.width": 1.0,
-    "legend.fontsize": 18,
-    "legend.title_fontsize": 18
-})
+from find_beta_s_min import PLOT_STYLE
+
+plt.rcParams.update(PLOT_STYLE)
+plt.rcParams["figure.figsize"] = (6, 4.8)
 
 plt.close('all')
 

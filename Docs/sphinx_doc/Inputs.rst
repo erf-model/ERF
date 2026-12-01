@@ -4372,15 +4372,21 @@ List of Parameters
 |                                  | terrain                                                  |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **prob.z_offset**                | vertical offset [m] applied by the ``WoA``,              | Real               | 0.0              |
-|                                  | ``RaisedFlat``, ``Cos4Hill`` and ``Spline`` custom       |                    |                  |
-|                                  | terrain                                                  |                    |                  |
+|                                  | ``RaisedFlat``, ``Cos4Hill`` and ``TriangularRidge``     |                    |                  |
+|                                  | custom terrain                                           |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **prob.a**                       | half width [m] of the base of the ``Spline`` custom      | Real > 0           | 1000.0           |
-|                                  | terrain, a triangular ridge in x with height             |                    |                  |
-|                                  | ``s_x*(a-|x|)`` for ``|x| < a``                          |                    |                  |
+| **prob.ridge_half_width**        | half width [m] of the base of the ``TriangularRidge``    | Real > 0           | 1000.0           |
+|                                  | custom terrain, a ridge in x with height                 |                    |                  |
+|                                  | ``ridge_slope*(ridge_half_width-|x-ridge_xc|)``          |                    |                  |
+|                                  | where that is positive                                   |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **prob.s_x**                     | slope dz/dx of the flanks of the ``Spline`` custom       | Real               | 0.1              |
-|                                  | terrain; the peak height is ``s_x*a``                    |                    |                  |
+| **prob.ridge_slope**             | slope dz/dx of the flanks of the ``TriangularRidge``     | Real               | 0.1              |
+|                                  | custom terrain; the peak height is                       |                    |                  |
+|                                  | ``ridge_slope*ridge_half_width``                         |                    |                  |
++----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **prob.ridge_xc**                | x position [m] of the peak of the ``TriangularRidge``    | Real               | domain center    |
+|                                  | custom terrain, in physical coordinates (x divided       |                    |                  |
+|                                  | by the map factor)                                       |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **prob.Ampl**                    | amplitude [m] of the ``MovingSineWave`` custom terrain   | Real               | 0.0              |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+

@@ -8,10 +8,11 @@
     pp_for_pert_vels.query("V_0", V_0);
 
     // Optional Gaussian pulse in x-velocity (same shape as the pressure pulse
-    // set in ERF_InitCustomPert_AcousticEnergy.H):
+    // set in ERF_InitCustomPert_AcousticEnergy.H, in the same physical coordinates):
     //    u'(x,z) = pert_u_amp * exp(-((x-pert_xc)^2 + (z-pert_zc)^2) / pert_radius^2)
     Real pert_u_amp  = zero;               pp_for_pert_vels.query("pert_u_amp" , pert_u_amp);
-    Real pert_xc     = zero;               pp_for_pert_vels.query("pert_xc"    , pert_xc);
+    Real pert_xc     = myhalf * (geomdata.ProbLo(0) + geomdata.ProbHi(0));
+                                           pp_for_pert_vels.query("pert_xc"    , pert_xc);
     Real pert_zc     = amrex::Real(3000.); pp_for_pert_vels.query("pert_zc"    , pert_zc);
     Real pert_radius = amrex::Real(1000.); pp_for_pert_vels.query("pert_radius", pert_radius);
 
@@ -22,7 +23,7 @@
         if (pert_u_amp != zero) {
             const auto prob_lo = geomdata.ProbLo();
             const auto dx      = geomdata.CellSize();
-            const Real x = prob_lo[0] + i * dx[0];
+            const Real x = ( prob_lo[0] + i * dx[0] ) / mf_u(i,j,0);
             const Real z = (z_nd) ? fourth * ( z_nd(i,j,k  ) + z_nd(i,j+1,k  )
                                              + z_nd(i,j,k+1) + z_nd(i,j+1,k+1) )
                                   : prob_lo[2] + (k + myhalf) * dx[2];

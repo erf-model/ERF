@@ -3159,6 +3159,26 @@ if(NOT WIN32 AND ERF_TEST_PYTHON)
       LABELS "regression" ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
   unset(TEST_NAME)
 endif()
+# erf.acoustic_energy_data_log and the TriangularRidge terrain (#5419): a Gaussian acoustic
+# pulse over a ridge of slope 0.5 with substepping and beta_s above its stability limit
+# (a short, coarse .Exec_dev/AcousticEnergy/inputs_ridge). The logged Ea_pot and Ea_kin at
+# t = 0 and after 20 steps must match the sums from plt00000 and plt00020, Ea_tot must not
+# grow by more than 1 %, and Ea_pot(0) must be within 5 % of the analytical integral of
+# the pulse, p_amp^2/(2 gamma p_0) * (pi R^2/2) * L_y = 5.61e6 J
+# (Tests/check_acoustic_energy_log.py). 20 steps are too few to see the instability below
+# the beta_s limit (beta_s = 0 also passes), so this guards the diagnostic, the terrain and
+# the pulse, not the stability limit. ERF appends to the log, so the test removes it first.
+if(NOT WIN32 AND ERF_TEST_PYTHON)
+  set(TEST_NAME AcousticEnergy_Ridge)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  add_test(${TEST_NAME} sh -c
+    "rm -f ${CURRENT_TEST_BINARY_DIR}/acoustic_energy.log && ${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.i > ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log 2>&1 && ${ERF_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/check_acoustic_energy_log.py ${CURRENT_TEST_BINARY_DIR}/acoustic_energy.log ${CURRENT_TEST_BINARY_DIR}/plt00000:1 ${CURRENT_TEST_BINARY_DIR}/plt00020:-1 --tol ${_energy_tol} --expect-pot0 5.61e6")
+  set_tests_properties(${TEST_NAME} PROPERTIES
+      TIMEOUT 600 PROCESSORS ${NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression" ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
+  unset(TEST_NAME)
+endif()
 # The moist bubble with Kessler rain (the MoistBubble deck with erf.moisture_model=Kessler
 # and the rain fields in the plotfile), restarted from step 4 to step 8 on its constant-dz
 # mesh: the restart path set the microphysics' minimum dz only on fitted meshes, so the

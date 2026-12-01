@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Find, for each terrain slope s_x, the maximum fixed time step dt that keeps the
-volume-integrated acoustic energy of the inputs_spline problem from growing (or
+volume-integrated acoustic energy of the inputs_ridge problem from growing (or
 the run from crashing) when the acoustic substepping is turned off
 (erf.timestepping_type = RK3_NoSubstepping), so dt is limited by the explicit
 acoustic CFL condition. Every run sets erf.initial_dz = --initial-dz (10.0 by
@@ -60,7 +60,7 @@ def parse_args():
                         default=[round(0.1 * i, 1) for i in range(1, 9)],
                         help="terrain slopes to test (default: 0.1 ... 0.8)")
     parser.add_argument("--exe", default=default_exe(), help="default: ERF/Exec/ERF3d.*.ex")
-    parser.add_argument("--inputs", default=str(HERE / "inputs_spline"))
+    parser.add_argument("--inputs", default=str(HERE / "inputs_ridge"))
     parser.add_argument("--rundir", default=str(HERE / "runs_dt"))
     parser.add_argument("--np", type=int, default=1, help="MPI ranks per run")
     parser.add_argument("--mpirun", default="mpirun",
@@ -115,7 +115,7 @@ def run_case(args, s_x, dt, stop_time):
 
     cmd = shlex.split(args.mpirun) + ["-n", str(args.np)] if args.mpirun else []
     cmd += [args.exe, args.inputs,
-            f"prob.s_x={s_x}", f"erf.fixed_dt={dt}", f"erf.initial_dz={args.initial_dz}",
+            f"prob.ridge_slope={s_x}", f"erf.fixed_dt={dt}", f"erf.initial_dz={args.initial_dz}",
             "erf.timestepping_type=RK3_NoSubstepping",
             f"erf.acoustic_energy_data_log={LOGNAME}",
             f"stop_time={stop_time}"] + shlex.split(args.extra)

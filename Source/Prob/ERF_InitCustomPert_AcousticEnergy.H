@@ -1,9 +1,12 @@
     // Optional Gaussian acoustic pulse in pressure:
     //    p'(x,z) = pert_p_amp * exp(-((x-pert_xc)^2 + (z-pert_zc)^2) / pert_radius^2)
-    // The pulse is isentropic, so theta is unchanged and rho' = (rho theta)' / theta
+    // The pulse is isentropic, so theta is unchanged and rho' = (rho theta)' / theta.
+    // x and pert_xc are physical (x / mf_m), the same coordinates as prob.ridge_xc
+    // of the TriangularRidge terrain; pert_xc defaults to the domain center.
     ParmParse pp("prob");
     Real pert_p_amp  = zero;              pp.query("pert_p_amp" , pert_p_amp);
-    Real pert_xc     = zero;              pp.query("pert_xc"    , pert_xc);
+    Real pert_xc     = myhalf * (geomdata.ProbLo(0) + geomdata.ProbHi(0));
+                                          pp.query("pert_xc"    , pert_xc);
     Real pert_zc     = Real(3000.);       pp.query("pert_zc"    , pert_zc);
     Real pert_radius = Real(1000.);       pp.query("pert_radius", pert_radius);
 

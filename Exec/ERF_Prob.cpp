@@ -203,8 +203,7 @@ Problem::init_custom_pert (
     else if  (my_prob_name_ci == "sinusoidalmassflux") {
 #include "Prob/ERF_InitCustomPert_Bomex.H"
     }
-    else if ( (my_prob_name_ci == "acoustic energy") ||
-              (my_prob_name_ci == "acoustic energy spline") ) {
+    else if (my_prob_name_ci == "acoustic energy") {
 #include "Prob/ERF_InitCustomPert_AcousticEnergy.H"
     }
     else if (my_prob_name_ci == "bellforest") {
@@ -288,8 +287,7 @@ Problem::init_custom_pert_vels (
               (my_prob_name_ci == "bellforest") ) {
 #include "Prob/ERF_InitCustomPertVels_WitchOfAgnesi.H"
     }
-    else if ( (my_prob_name_ci == "acoustic energy") ||
-              (my_prob_name_ci == "acoustic energy spline") ) {
+    else if (my_prob_name_ci == "acoustic energy") {
 #include "Prob/ERF_InitCustomPertVels_AcousticEnergy.H"
     }
     else if (my_prob_name_ci == "moving terrain") {

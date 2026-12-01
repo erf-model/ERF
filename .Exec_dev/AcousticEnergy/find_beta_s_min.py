@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Find, for each terrain slope s_x, the minimum vertical off-centering beta_s that
-keeps the volume-integrated acoustic energy of the inputs_spline problem from
+keeps the volume-integrated acoustic energy of the inputs_ridge problem from
 growing (or the run from crashing), with acoustic substepping on
 (erf.timestepping_type = RK3_ImplicitSubstep, erf.fixed_dt = --dt).
 
@@ -37,6 +37,7 @@ import json
 import math
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -65,13 +66,18 @@ def check_exe(exe):
 # erf.initial_dz used for each regime
 INITIAL_DZ = {"meso": 1.0, "les": 10.0}
 
-# shared matplotlib style for the stability plots (also used by find_dt_max.py)
+# shared matplotlib style for the stability plots (also used by find_dt_max.py and
+# plot_beta_s_min.py). Text is rendered with LaTeX when a latex binary is on the PATH,
+# and with matplotlib's mathtext in Computer Modern otherwise (cmr10 has no bold face).
+_USETEX = shutil.which("latex") is not None
 PLOT_STYLE = {
-    "text.usetex": True,
+    "text.usetex": _USETEX,
+    "mathtext.fontset": "cm",
     "font.family": "serif",
-    "font.serif": ["Computer Modern Roman"],
+    "font.serif": ["Computer Modern Roman", "cmr10", "DejaVu Serif"],
+    "axes.formatter.use_mathtext": True,
     "font.size": 26,
-    "font.weight": "bold",
+    "font.weight": "bold" if _USETEX else "normal",
     "lines.linewidth": 2,
     "lines.markeredgewidth": 2.0,
     "lines.markersize": 10,
@@ -101,7 +107,7 @@ def parse_args():
                         default=[round(0.1 * i, 1) for i in range(1, 9)],
                         help="terrain slopes to test (default: 0.1 ... 0.8)")
     parser.add_argument("--exe", default=default_exe(), help="default: ERF/Exec/ERF3d.*.ex")
-    parser.add_argument("--inputs", default=str(HERE / "inputs_spline"))
+    parser.add_argument("--inputs", default=str(HERE / "inputs_ridge"))
     parser.add_argument("--rundir", default=None, help="default: runs_<regime>")
     parser.add_argument("--initial-dz", type=float, default=None,
                         help="erf.initial_dz passed to every run "
@@ -189,7 +195,7 @@ def run_case(args, s_x, beta_s, stop_time):
 
     cmd = shlex.split(args.mpirun) + ["-n", str(args.np)] if args.mpirun else []
     cmd += [args.exe, args.inputs,
-            f"prob.s_x={s_x}", f"erf.beta_s={beta_s}",
+            f"prob.ridge_slope={s_x}", f"erf.beta_s={beta_s}",
             f"erf.initial_dz={args.initial_dz}",
             "erf.timestepping_type=RK3_ImplicitSubstep", f"erf.fixed_dt={args.dt}",
             f"erf.acoustic_energy_data_log={LOGNAME}",

@@ -12,24 +12,24 @@ map stability limits against the terrain slope `s_x`:
 The case uses the standard executable built in `ERF/Exec`, so there is nothing to
 build here.
 
-## Setup (`inputs_spline`)
+## Setup (`inputs_ridge`)
 
 | | |
 |---|---|
-| Problem | `erf.prob_name = "Acoustic Energy Spline"` |
+| Problem | `erf.prob_name = "Acoustic Energy"` |
 | Domain | x in [-6400, 6400] m (periodic), y in [0, 400] m (periodic), z in [0, 6400] m; 128 x 4 x 128 cells |
 | Vertical grid | stretched, `erf.initial_dz = 10` m (the "LES" grid); 1 m is the "meso" grid |
 | Boundaries | `SlipWall` at the bottom and top |
-| Terrain | `prob.custom_terrain_type = "Spline"`: z = `s_x` (`a` - \|x\|) for \|x\| < `a`, with `prob.a = 1000` m and `prob.s_x = 0.5` (500 m peak) |
+| Terrain | `prob.custom_terrain_type = "TriangularRidge"`: z = s_x (a - \|x - x_r\|) for \|x - x_r\| < a, with s_x = `prob.ridge_slope = 0.5`, a = `prob.ridge_half_width = 1000` m and x_r = `prob.ridge_xc = 0` (500 m peak) |
 | Base state | `erf.init_type = "uniform"`, theta_0 = 280 K, p_0 = 1e5 Pa (rho_0 = 1.244 kg/m^3, c_0 = 335 m/s) |
-| Pulse | p' = 100 Pa and u' = 0.24 m/s, which is about p'/(rho_0 c_0), both Gaussian with a 500 m radius centered at (x, z) = (0, 2000) m |
+| Pulse | p' = 100 Pa and u' = 0.24 m/s, which is about p'/(rho_0 c_0), both Gaussian with a 500 m radius centered at (x, z) = (`prob.pert_xc`, `prob.pert_zc`) = (0, 2000) m. x is physical (divided by the map factor) for both the pulse and the ridge |
 | Numerics | 3rd-order upwind advection, no diffusion or LES, `erf.beta_d = 0` |
-| Time stepping | `RK3_NoSubstepping`, `erf.fixed_dt = 0.01`, `stop_time = 400` s (about 10 domain crossings) |
+| Time stepping | `RK3_NoSubstepping`, `erf.fixed_dt = 0.01`, `stop_time = 400` s (about 10 domain crossings). `erf.fixed_dt_cfl_limit = false`, so ERF keeps the given `dt` even above its CFL limit instead of lowering it to Courant 0.8; both sweeps depend on this |
 
 Run it directly with
 
 ```
-mpirun -n 1 /path/to/ERF/Exec/ERF3d.gnu.TEST.MPI.ex inputs_spline
+mpirun -n 1 /path/to/ERF/Exec/ERF3d.gnu.TEST.MPI.ex inputs_ridge
 ```
 
 ## Acoustic energy diagnostic
@@ -49,7 +49,10 @@ the columns `time Ea_pot Ea_kin Ea_tot`.
 
 ## Scripts
 
-You need Python 3 with numpy and matplotlib.
+You need Python 3 with numpy and matplotlib. The three plotting scripts share one
+style (`PLOT_STYLE` in `find_beta_s_min.py`): they render text with LaTeX when a
+`latex` binary is on the `PATH`, and with matplotlib's built-in mathtext otherwise,
+so a TeX installation is optional.
 
 ### `fit_acoustic_energy.py`: growth rate of one run
 
@@ -118,7 +121,7 @@ Both searches assume that stability is monotonic in the parameter being searched
 |---|---|
 | `--sx` | slopes to test (default 0.1 ... 0.8) |
 | `--exe` | ERF executable (default: the first `ERF3d.*.ex` in `ERF/Exec`) |
-| `--inputs` | inputs file (default `inputs_spline`) |
+| `--inputs` | inputs file (default `inputs_ridge`) |
 | `--np`, `--mpirun` | ranks per run and the launcher (`--mpirun ''` runs the executable directly) |
 | `--jobs` | how many `s_x` searches run at the same time |
 | `--stop-time` | overrides `stop_time` from the inputs file |
@@ -126,9 +129,9 @@ Both searches assume that stability is monotonic in the parameter being searched
 | `--csv`, `--plot` | output paths |
 | `--plot-only` | replots an existing csv without running anything |
 
-The scripts pass `prob.s_x`, the time stepping type, `erf.fixed_dt`,
+The scripts pass `prob.ridge_slope` (s_x), the time stepping type, `erf.fixed_dt`,
 `erf.initial_dz`, `erf.beta_s` (for `find_beta_s_min.py`) and the energy log name
-on the command line, so they override those settings in `inputs_spline`.
+on the command line, so they override those settings in `inputs_ridge`.
 
 Each run's verdict is cached in `result.json` in its run directory, so if you rerun
 an interrupted sweep it picks up where it stopped. Delete the run directory to
@@ -137,8 +140,7 @@ force a recompute.
 ### `plot_beta_s_min.py`: meso and LES on one figure
 
 Reads `beta_s_min_meso.csv` and `beta_s_min_les.csv` (`--csv_meso`, `--csv_les`)
-and plots both against the small-z and large-z theory curves. It renders text with
-LaTeX (`text.usetex`), so it needs a TeX installation. It writes the figure to
+and plots both against the small-z and large-z theory curves. It writes the figure to
 `--plot` (default `beta_s_comp.png` in this directory). Pass `--show` to also open it
 in a window.
 
