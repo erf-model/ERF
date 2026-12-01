@@ -6572,8 +6572,12 @@ by the ``erf.pbl_mynn_*`` inputs of MYNN Level 2.5; ``erf.pbl_mynn_B1`` only ent
 TKE dissipation ERF computes with ``coupling = diffusivity``.
 
 The scheme's state between steps (length scale, stability functions, second moments,
-subgrid clouds, PBL height) is written to checkpoints and read back on restart; a
-checkpoint without it, or a regrid, starts it afresh.
+subgrid clouds, PBL height) is written to checkpoints and read back on restart, onto new
+grids if the restart re-makes them.  When a level is regridded (moving or re-tagged
+refinement, load balancing) the state is carried over wherever the old and new grids
+overlap; the columns that were not covered before are initialized, as on the first step,
+from the TKE ERF has interpolated there.  A checkpoint without the state starts it
+afresh.
 
 Plot variables: ``pblh`` is the scheme's own (hybrid theta_v / TKE) PBL height;
 ``mynn_cldfrac``, ``mynn_qc_bl`` and ``mynn_qi_bl`` are its subgrid cloud fraction and
@@ -6649,6 +6653,10 @@ diffusivities, since ERF's own vertical ones are then zero.
      - Most columns processed at once in a box; bounds the scratch memory, about 120 columns of ``nz`` + 1 values (some 100 kB at ``nz`` = 100) per column
      - Integer > 0
      - 4096 (GPU), 256 (CPU)
+   * - **erf.mynnedmf.v**
+     - Verbosity: 1 reports how many columns are initialized at each step that has any (the first step, a regrid)
+     - Integer
+     - 0
    * - **erf.mynnedmf.diagnostics**
      - Keep the exchange coefficients and the plume area, velocity, total water, theta_l and condensate profiles
      - Boolean

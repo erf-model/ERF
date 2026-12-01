@@ -7,7 +7,11 @@
 #include <AMReX_FArrayBox.H>
 #include <AMReX_Gpu.H>
 
+#include <AMReX_MultiFab.H>
+#include <AMReX_ParallelDescriptor.H>
+
 #include <ERF_MYNNEDMFDriver.H>
+#include <ERF_MYNNEDMFState.H>
 
 #include <gtest/gtest.h>
 
@@ -328,4 +332,68 @@ TEST(MYNNEDMFCondensation, NoTropopauseFallbackKeepsCloudsInShallowColumns)
             EXPECT_GT(cf(10), Real(0.5)) << "saturated layer at 1 km keeps its cloud fraction";
         }
     }
+}
+
+// Regrid: when the grids change the per-level state is carried over where the old and new
+// grids overlap, and the columns outside the old grids are marked for initialization;
+// ClearLevel's clear() drops it all
+TEST(MYNNEDMFState, RegridCarriesStateAndMarksNewColumns)
+{
+    const Box old_region(IntVect(0, 0, 0), IntVect(11, 15, 9));   // 12 x 16 columns
+    const Box new_region(IntVect(0, 0, 0), IntVect(15, 15, 9));   // 16 x 16 columns
+    BoxArray ba_old(old_region); ba_old.maxSize(IntVect(8, 8, 10));
+    BoxArray ba_new(new_region); ba_new.maxSize(IntVect(4, 16, 10));
+    const DistributionMapping dm_old(ba_old), dm_new(ba_new);
+
+    MYNNEDMFState mynn(0, SatMethod::Flatau);
+    mynn.ensure_storage(ba_old, dm_old);
+    ASSERT_TRUE(mynn.initialized());
+    EXPECT_EQ(mynn.columns().sum(ColumnComp::initialized), Real(0)) << "nothing initialized yet";
+
+    auto value = [] AMREX_GPU_HOST_DEVICE (int i, int j, int k) { return Real(i + 100*j + 10000*k + 1); };
+    for (MFIter mfi(mynn.state()); mfi.isValid(); ++mfi) {
+        const auto st = mynn.state().array(mfi);
+        const auto co = mynn.columns().array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            st(i,j,k,StateComp::el) = value(i,j,k);
+            if (k == 0) {
+                co(i,j,0,ColumnComp::pblh) = value(i,j,0);
+                co(i,j,0,ColumnComp::initialized) = Real(1);
+            }
+        });
+    }
+
+    mynn.ensure_storage(ba_new, dm_new);
+    ASSERT_EQ(mynn.state().boxArray(), ba_new);
+
+    // Copy to the host to check every cell
+    MultiFab st_h(ba_new, dm_new, StateComp::NumComps, 0, MFInfo().SetArena(The_Pinned_Arena()));
+    MultiFab co_h(mynn.columns().boxArray(), dm_new, ColumnComp::NumComps, 0, MFInfo().SetArena(The_Pinned_Arena()));
+    st_h.ParallelCopy(mynn.state(), 0, 0, StateComp::NumComps);
+    co_h.ParallelCopy(mynn.columns(), 0, 0, ColumnComp::NumComps);
+    Gpu::streamSynchronize();
+    long nnew = 0;
+    for (MFIter mfi(st_h); mfi.isValid(); ++mfi) {
+        const auto st = st_h.const_array(mfi);
+        const auto co = co_h.const_array(mfi);
+        const Box& b = mfi.validbox();
+        for (int k = b.smallEnd(2); k <= b.bigEnd(2); ++k) {
+        for (int j = b.smallEnd(1); j <= b.bigEnd(1); ++j) {
+        for (int i = b.smallEnd(0); i <= b.bigEnd(0); ++i) {
+            const bool was_covered = old_region.contains(IntVect(i, j, k));
+            EXPECT_EQ(st(i,j,k,StateComp::el), was_covered ? value(i,j,k) : Real(0)) << i << " " << j << " " << k;
+            if (k == 0) {
+                EXPECT_EQ(co(i,j,0,ColumnComp::initialized), was_covered ? Real(1) : Real(0));
+                EXPECT_EQ(co(i,j,0,ColumnComp::pblh), was_covered ? value(i,j,0) : Real(0));
+                if (!was_covered) { ++nnew; }
+            }
+        }}}
+    }
+    ParallelDescriptor::ReduceLongSum(nnew);
+    EXPECT_EQ(nnew, 4*16) << "the 4 x 16 new columns wait for initialization";
+
+    mynn.clear();
+    EXPECT_FALSE(mynn.initialized());
+    mynn.ensure_storage(ba_new, dm_new);
+    EXPECT_EQ(mynn.columns().sum(ColumnComp::initialized), Real(0)) << "a cleared level starts afresh";
 }

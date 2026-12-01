@@ -104,5 +104,8 @@ exchange coefficients and plume profiles).
 - With the TKE carried by ERF, the first step does not reinitialize it (WRF's
   `INITIALIZE_QKE`).
 - The state (`el`, `sh`, `sm`, `tsq`, `qsq`, `cov`, the subgrid clouds, the PBL height) is
-  checkpointed (`MYNNEDMF_State`, `MYNNEDMF_Columns`); after a regrid, or a restart from a
-  checkpoint without it, it is initialized afresh.
+  checkpointed (`MYNNEDMF_State`, `MYNNEDMF_Columns`).  A regrid carries it over where the
+  old and new grids overlap (`MYNNEDMFState::ensure_storage`); each column has an
+  `initialized` flag, and a column without state (the first step, newly refined, or a
+  restart from a checkpoint without the state) is initialized on its own, as WRF does at
+  `initflag`.  `ERF::ClearLevel` drops a level's state.

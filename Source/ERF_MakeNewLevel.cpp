@@ -1894,6 +1894,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
 void
 ERF::ClearLevel (int lev)
 {
+    if (lev < static_cast<int>(mynnedmf_state.size()) && mynnedmf_state[lev]) {
+        mynnedmf_state[lev]->clear();
+    }
     if (micro) {
         micro->ClearLevel(lev);
         if (lev < static_cast<int>(qmoist.size())) { qmoist[lev].clear(); }

@@ -6,9 +6,9 @@
  * (el_pbl, sh3d, sm3d, tsq, qsq, cov, qc_bl, qi_bl, cldfra_bl), the column diagnostics
  * (pblh, kpbl, the plume summary) and the runtime options.
  *
- * Storage is defined on the first call and again whenever the grids change; the columns
- * are then initialized afresh (WRF's initflag), from the TKE ERF carries.  The state is
- * not checkpointed: a restart initializes it the same way.
+ * Storage is defined on the first call and again whenever the grids change, carrying the
+ * state over where the grids overlap; a column with no state yet is initialized (WRF's
+ * initflag) from the TKE ERF carries.  The state is checkpointed.
  */
 
 #include <AMReX_MultiFab.H>
@@ -26,7 +26,8 @@ struct StateComp {
 
 /** Components of the 2-D column diagnostics */
 struct ColumnComp {
-    enum { pblh = 0, kpbl, rmol, maxmf, ktop, ztop, maxwidth, NumComps };
+    // initialized: 1 once the column has been initialized (WRF's initflag), 0 before
+    enum { pblh = 0, kpbl, rmol, maxmf, ktop, ztop, maxwidth, initialized, NumComps };
 };
 
 /** Components of the optional 3-D diagnostics */
@@ -67,6 +68,7 @@ public:
         pp.query("scaleaware", m_opt.scaleaware);
         pp.query("max_columns_per_chunk", m_max_columns_per_chunk);
         pp.query("diagnostics", m_with_diagnostics);
+        pp.query("v", m_verbose);
 
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_opt.closure == amrex::Real(2.5) ||
                                          m_opt.closure == amrex::Real(2.6) ||
@@ -83,34 +85,50 @@ public:
     }
 
     /**
-     * Define the storage on the grids of cons (whose boxes must span the column);
-     * returns true when the columns need initializing
+     * Define the storage on the grids of cons (whose boxes must span the column).  When
+     * the grids change (regrid, load balancing) the state is carried over wherever the old
+     * and new grids overlap; the columns outside the old grids are marked for
+     * initialization (ColumnComp::initialized = 0), which run_columns does column by
+     * column, from the TKE ERF has interpolated there.
      */
-    bool ensure_storage (const amrex::BoxArray& ba, const amrex::DistributionMapping& dm)
+    void ensure_storage (const amrex::BoxArray& ba, const amrex::DistributionMapping& dm)
     {
         if (m_state.ok() && m_state.boxArray() == ba && m_state.DistributionMap() == dm) {
-            return !m_initialized;
+            return;
         }
-        m_state.define(ba, dm, StateComp::NumComps, 0);
-        m_state.setVal(0.0);
+        amrex::MultiFab state(ba, dm, StateComp::NumComps, 0);
         amrex::BoxList bl2d = ba.boxList();
         for (auto& b : bl2d) { b.setRange(2, 0); }
-        m_columns.define(amrex::BoxArray(std::move(bl2d)), dm, ColumnComp::NumComps, 0);
-        m_columns.setVal(0.0);
-        m_exch.define(ba, dm, 2, 0);
-        m_exch.setVal(0.0);
+        amrex::MultiFab columns(amrex::BoxArray(std::move(bl2d)), dm, ColumnComp::NumComps, 0);
+        amrex::MultiFab exch(ba, dm, 2, 0);
+        state.setVal(0.0);
+        columns.setVal(0.0);
+        exch.setVal(0.0);
+        if (m_state.ok()) {
+            state.ParallelCopy(m_state, 0, 0, StateComp::NumComps);
+            columns.ParallelCopy(m_columns, 0, 0, ColumnComp::NumComps);
+            exch.ParallelCopy(m_exch, 0, 0, 2);
+        }
+        m_state   = std::move(state);
+        m_columns = std::move(columns);
+        m_exch    = std::move(exch);
         if (m_with_diagnostics) {
             m_diag.define(ba, dm, DiagComp::NumComps, 0);
             m_diag.setVal(0.0);
         }
-        m_initialized = false;
-        return true;
     }
 
-    void set_initialized () { m_initialized = true; }
+    /** Drop the state (ERF::ClearLevel): a level made again starts afresh */
+    void clear ()
+    {
+        m_state.clear();
+        m_columns.clear();
+        m_exch.clear();
+        m_diag.clear();
+    }
 
-    /** Whether there is a state worth checkpointing */
-    [[nodiscard]] bool initialized () const { return m_initialized && m_state.ok(); }
+    /** Whether there is a state (worth checkpointing and plotting) */
+    [[nodiscard]] bool initialized () const { return m_state.ok(); }
 
     /**
      * Restore the state from a checkpoint onto the grids of cons (ba, dm); the columns
@@ -119,12 +137,16 @@ public:
     void restore (const amrex::BoxArray& ba, const amrex::DistributionMapping& dm,
                   const amrex::MultiFab& state_chk, const amrex::MultiFab& columns_chk)
     {
+        // Checkpoints written before the initialized flag carry one component fewer;
+        // every column in them had been initialized
+        const bool has_flag = columns_chk.nComp() == ColumnComp::NumComps;
         AMREX_ALWAYS_ASSERT(state_chk.nComp() == StateComp::NumComps &&
-                            columns_chk.nComp() == ColumnComp::NumComps);
+                            (has_flag || columns_chk.nComp() == ColumnComp::NumComps - 1));
+        clear();
         ensure_storage(ba, dm);
         m_state.ParallelCopy(state_chk, 0, 0, StateComp::NumComps);
-        m_columns.ParallelCopy(columns_chk, 0, 0, ColumnComp::NumComps);
-        m_initialized = true;
+        m_columns.ParallelCopy(columns_chk, 0, 0, columns_chk.nComp());
+        if (!has_flag) { m_columns.setVal(1.0, ColumnComp::initialized, 1); }
     }
 
     [[nodiscard]] int level () const { return m_lev; }
@@ -132,6 +154,7 @@ public:
     [[nodiscard]] const MYNNConstants& constants () const { return m_const; }
     [[nodiscard]] int max_columns_per_chunk () const { return m_max_columns_per_chunk; }
     [[nodiscard]] bool with_diagnostics () const { return m_with_diagnostics; }
+    [[nodiscard]] int verbose () const { return m_verbose; }
 
     amrex::MultiFab& state () { return m_state; }
     amrex::MultiFab& columns () { return m_columns; }
@@ -154,7 +177,7 @@ private:
     int m_max_columns_per_chunk = 256;    // per OpenMP thread
 #endif
     bool m_with_diagnostics = false;
-    bool m_initialized = false;
+    int m_verbose = 0;
 
     amrex::MultiFab m_state;
     amrex::MultiFab m_columns;

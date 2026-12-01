@@ -70,7 +70,7 @@ run_columns (Real dt,
     const bool tendencies = (cons_out != nullptr);
     AMREX_ALWAYS_ASSERT(tendencies ? (du_cc && dv_cc) : (eddyViscosity != nullptr));
 
-    const bool initialize = mynn.ensure_storage(cons_in.boxArray(), cons_in.DistributionMap());
+    mynn.ensure_storage(cons_in.boxArray(), cons_in.DistributionMap());
     const MYNNOptions opt  = mynn.options();
     const MYNNConstants c  = mynn.constants();
 
@@ -98,20 +98,31 @@ run_columns (Real dt,
     MultiFab* q_star_mf = SurfLayer.get_q_star(level);
     MultiFab* olen_mf   = SurfLayer.get_olen(level);
     MultiFab* zref_mf   = SurfLayer.get_zref(level);
-    const MultiFab* z0_mf    = SurfLayer.get_z0(level);
-    const MultiFab* th_mean  = SurfLayer.get_mac_avg(level, 3);
-    iMultiFab* lmask_mf = SurfLayer.get_lmask(level);
+    const MultiFab* z0_mf       = SurfLayer.get_z0(level);
+    const MultiFab* th_mean     = SurfLayer.get_mac_avg(level, 3);
+    iMultiFab* lmask_mf         = SurfLayer.get_lmask(level);
     const similarity_funs sfuns = SurfLayer.similarity_functions();
     const bool moist_flux = use_moisture && (q_star_mf != nullptr);
 
     const int nstep = tendencies ? mynn_column_step_nwork : mynn_column_step_k_only_nwork;
-    const int nwork = initialize ? amrex::max(nstep, mynn_column_init_nwork) : nstep;
+    const int nwork = amrex::max(nstep, mynn_column_init_nwork);
     const int side  = amrex::max(1, int(std::sqrt(Real(mynn.max_columns_per_chunk()))));
 
     MultiFab& state_mf  = mynn.state();
     MultiFab& column_mf = mynn.columns();
     MultiFab* diag_mf   = mynn.diagnostics();
     MultiFab& exch_mf   = mynn.vertical_exchange();
+
+    // Columns still to be initialized (the first step; outside the old grids after a regrid)
+    if (mynn.verbose() > 0) {
+        const Real ncol = Real(column_mf.boxArray().numPts());
+        const Real ndone = column_mf.sum(ColumnComp::initialized);
+        if (ndone < ncol) {
+            amrex::Print() << "MYNN-EDMF level " << level << ": initializing "
+                           << static_cast<long>(ncol - ndone) << " of " << static_cast<long>(ncol)
+                           << " columns" << std::endl;
+        }
+    }
 
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -127,10 +138,10 @@ run_columns (Real dt,
         const Array4<Real const> uarr = xvel.const_array(mfi);
         const Array4<Real const> varr = yvel.const_array(mfi);
         const Array4<Real const> warr = has_w ? zvel->const_array(mfi) : Array4<Real const>{};
-        const Array4<Real> K_turb = eddyViscosity ? eddyViscosity->array(mfi) : Array4<Real>{};
-        const Array4<Real> cons_new = tendencies ? cons_out->array(mfi) : Array4<Real>{};
-        const Array4<Real> du_arr   = tendencies ? du_cc->array(mfi) : Array4<Real>{};
-        const Array4<Real> dv_arr   = tendencies ? dv_cc->array(mfi) : Array4<Real>{};
+        const Array4<Real> K_turb     = eddyViscosity ? eddyViscosity->array(mfi) : Array4<Real>{};
+        const Array4<Real> cons_new   = tendencies ? cons_out->array(mfi) : Array4<Real>{};
+        const Array4<Real> du_arr     = tendencies ? du_cc->array(mfi) : Array4<Real>{};
+        const Array4<Real> dv_arr     = tendencies ? dv_cc->array(mfi) : Array4<Real>{};
         const Array4<Real const> z_nd = has_z_nd ? z_phys_nd->const_array(mfi) : Array4<Real const>{};
 
         const Array4<Real const> ustar = u_star_mf->const_array(mfi);
@@ -204,16 +215,17 @@ run_columns (Real dt,
 
             ParallelFor(cbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
             {
+                // In, MYNN state, exchange, tendency
                 auto icol = [&](int n) { return MYNNCol{&in(i,j,klo,n), in.get_stride<2>()}; };
                 auto scol = [&](int n) { return MYNNCol{&st(i,j,klo,n), st.get_stride<2>()}; };
                 auto ecol = [&](int n) { return MYNNCol{&ex(i,j,klo,n), ex.get_stride<2>()}; };
                 auto tcol = [&](int n) { return MYNNCol{&td(i,j,klo,n), td.get_stride<2>()}; };
 
                 MYNNColumnInput cin;
-                cin.dz = icol(InComp::dz); cin.u = icol(InComp::u); cin.v = icol(InComp::v);
-                cin.w = icol(InComp::w); cin.th = icol(InComp::th); cin.tk = icol(InComp::tk);
-                cin.p = icol(InComp::p); cin.exner = icol(InComp::exner); cin.rho = icol(InComp::rho);
-                cin.sqv = icol(InComp::sqv); cin.sqc = icol(InComp::sqc); cin.sqi = icol(InComp::sqi);
+                cin.dz  = icol(InComp::dz);  cin.u     = icol(InComp::u);     cin.v   = icol(InComp::v);
+                cin.w   = icol(InComp::w);   cin.th    = icol(InComp::th);    cin.tk  = icol(InComp::tk);
+                cin.p   = icol(InComp::p);   cin.exner = icol(InComp::exner); cin.rho = icol(InComp::rho);
+                cin.sqv = icol(InComp::sqv); cin.sqc   = icol(InComp::sqc);   cin.sqi = icol(InComp::sqi);
 
                 // Surface forcing from the surface layer's fluxes: hfx and qfx are formed so
                 // that the scheme's kinematic fluxes are -u* theta* and -u* q* exactly.
@@ -246,10 +258,12 @@ run_columns (Real dt,
 
                 MYNNColumnState cst;
                 cst.qke = icol(InComp::qke);
+                
                 cst.el = scol(StateComp::el); cst.sh = scol(StateComp::sh); cst.sm = scol(StateComp::sm);
                 cst.tsq = scol(StateComp::tsq); cst.qsq = scol(StateComp::qsq); cst.cov = scol(StateComp::cov);
                 cst.qc_bl = scol(StateComp::qc_bl); cst.qi_bl = scol(StateComp::qi_bl);
                 cst.cldfra_bl = scol(StateComp::cldfra_bl);
+                
                 cst.pblh = col(i,j,0,ColumnComp::pblh);
                 cst.kpbl = int(col(i,j,0,ColumnComp::kpbl));
                 cst.rmol = (std::abs(L) < Real(1.e30)) ? one/L : Real(0);
@@ -257,7 +271,7 @@ run_columns (Real dt,
                 MYNNColumnOutput out;
                 out.exch_m = ecol(ExchComp::m); out.exch_h = ecol(ExchComp::h); out.exch_q = ecol(ExchComp::q);
                 if (tendencies) {
-                    out.du = tcol(TendComp::du); out.dv = tcol(TendComp::dv);
+                    out.du  = tcol(TendComp::du);  out.dv  = tcol(TendComp::dv);
                     out.dth = tcol(TendComp::dth); out.dqv = tcol(TendComp::dqv);
                     out.dqc = tcol(TendComp::dqc); out.dqi = tcol(TendComp::dqi);
                 }
@@ -273,8 +287,12 @@ run_columns (Real dt,
                 ws.base = &wk(i,j,klo,0); ws.kstride = wk.get_stride<2>(); ws.cstride = wk.get_stride<3>();
                 ws.nz = nz; ws.ncol = nwork;
 
-                // ERF carries the TKE, so it is not reinitialized (WRF's INITIALIZE_QKE)
-                if (initialize) { mynn_column_init(nz, cin, cst, opt, flag.qi, false, ws, c); }
+                // A column with no state yet is initialized (WRF's initflag); ERF carries
+                // the TKE, so that is not reinitialized (WRF's INITIALIZE_QKE)
+                if (col(i,j,0,ColumnComp::initialized) == Real(0)) {
+                    mynn_column_init(nz, cin, cst, opt, flag.qi, false, ws, c);
+                    col(i,j,0,ColumnComp::initialized) = Real(1);
+                }
                 mynn_column_step(nz, dt, cin, cst, out, flag, opt, tendencies, ws, c);
 
                 const auto exm = ecol(ExchComp::m), exh = ecol(ExchComp::h), exq = ecol(ExchComp::q);
@@ -345,7 +363,6 @@ run_columns (Real dt,
         }
     }
 
-    if (initialize) { mynn.set_initialized(); }
 }
 
 // Neighbor cell of a face, clamped to the domain along a non-periodic direction
@@ -385,9 +402,9 @@ ComputeDiffusivityMYNNEDMF (Real dt,
     if (turbChoice.mynnedmf_tendencies) {
         // The scheme mixed the column itself this step (ApplyMYNNEDMFTendencies): no
         // vertical diffusion by ERF; the length scale is kept for output
-        const bool have_state = mynn->state().ok() &&
-                                mynn->state().boxArray() == cons_in.boxArray() &&
-                                mynn->state().DistributionMap() == cons_in.DistributionMap();
+        // ApplyMYNNEDMFTendencies ran this step, on these grids
+        const bool have_state = mynn->initialized() &&
+                                mynn->state().boxArray() == cons_in.boxArray();
         for (MFIter mfi(eddyViscosity, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             const Box& bx = mfi.tilebox();
             const Array4<Real> K_turb = eddyViscosity.array(mfi);
