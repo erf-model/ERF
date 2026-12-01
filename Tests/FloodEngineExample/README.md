@@ -27,7 +27,7 @@ last step's on the flood grid and offers it to the ERF plotfile as `flood_surfac
 | `ERFFloodEngine.cmake` | CMake hook (`erf_flood_engine_add`, `erf_flood_engine_add_unit_tests`) |
 | `Make.package` | GNU make hook |
 | `ERF_GTestFloodEngineExample.cpp` | Unit test: the engine is registered and declares `flood_depth` |
-| `inputs_flood_example` | Kessler rain in a laterally periodic layer, 60 s, with a cool bubble off the centre so the rain varies about threefold over the columns |
+| `inputs_flood_example` | Kessler rain in a laterally periodic layer, 60 s, with a cool bubble off the center so the rain varies about threefold over the columns |
 | `check_depth.py` | Compares every flood cell with the rain of its own column; uses `Exec/Tools/erf_plotfile.py` |
 | `check_pressure.py` | Compares `flood_surface_pressure` with ERF's `surf_pres` on every column under the flood grid (exactly, or to `--rtol`) |
 | `sounding_moist` | The moist sounding (a copy of `Tests/test_files/RegridKeepsPrecipAccum/sounding_moist`) |

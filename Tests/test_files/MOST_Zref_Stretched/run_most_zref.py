@@ -37,12 +37,12 @@ reference heights must be half of each column's first-cell thickness, from the
 BTF mapping z = h + zeta (1 - h / z_top), and u*(0) the mean over the columns
 of the log law with the wind of each column's first cell.  That wind is what
 ERF puts there: the sounding is first resampled onto the flat level-0 cell
-centres (ERF_InputSoundingData.H), each x face is then given the wind of that
+centers (ERF_InputSoundingData.H), each x face is then given the wind of that
 table at its own physical height, and the first-cell wind of a column is the
 mean of its two faces (erf_face_wind, column_winds).  On the ridge the crest
 face lies between two resampled nodes that straddle the ramp's kink at 50 m, so
 its wind is 1 % below the ramp value; the flat cases are exact with the ramp
-only because their cell centres are the resampled nodes.  Before #4935 these
+only because their cell centers are the resampled nodes.  Before #4935 these
 cases queried 10 m above the ground and took the wind of the second cell.
 
 Before the fix the two fitted cases aborted at start-up (the default 10 m query
@@ -184,16 +184,16 @@ def flat_levels():
 
 def erf_sounding_table(snd):
     """The wind table ERF interpolates from: the sounding resampled onto the flat cell
-    centres, with the surface value first and the value at the top last."""
+    centers, with the surface value first and the value at the top last."""
     zlev = flat_levels()
     z = [0.0] + [0.5 * (zlev[k] + zlev[k + 1]) for k in range(NZ)] + [zlev[-1]]
     return z, [wind_at(snd, zq) for zq in z]
 
 
 def column_winds(snd):
-    """First-cell wind of each ridge column as ERF initialises it: each x face takes the
+    """First-cell wind of each ridge column as ERF initializes it: each x face takes the
     resampled table's wind at its own height, h_n + dz0/2 (1 - h_n / ztop), and the
-    cell-centred wind is the mean of the column's two faces."""
+    cell-centered wind is the mean of the column's two faces."""
     table = erf_sounding_table(snd)
     xc = 0.5 * NX * DX
     h = [HILL_HMAX / (1.0 + ((n * DX - xc) / HILL_L) ** 2) for n in range(NX + 1)]
@@ -203,10 +203,10 @@ def column_winds(snd):
 
 def hill_columns():
     """Per column of the ridge decks: (first-cell height above the ground, absolute height of
-    the first cell centre, the same for the second cell).
+    the first cell center, the same for the second cell).
 
     ERF puts the ridge on the nodes, h(x) = hmax / (1 + ((x - xc) / L)^2) with xc the domain
-    centre, and maps the stretched levels with BTF, z(h, zeta) = h + zeta (1 - h / ztop).
+    center, and maps the stretched levels with BTF, z(h, zeta) = h + zeta (1 - h / ztop).
     The MOST lookups average the four nodes of a column, and the mapping is linear in h, so
     a column's faces are those of the mean nodal height."""
     xc = 0.5 * NX * DX

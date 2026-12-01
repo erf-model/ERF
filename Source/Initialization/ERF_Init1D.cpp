@@ -200,6 +200,9 @@ ERF::initHSE (int lev)
                                      base_state[lev].nGrowVect(),base_state[lev].nGrowVect());
     }
 
+    // The vertical ghost cells inside the domain, in balance with the grid next to them
+    continue_base_state_hse_vertical(lev, base_state[lev]);
+
     //
     // Below the finest level the run allows, the base state is the average of that level's,
     //   with the cell-center heights placed to hold it in balance (ERF_NestedBaseState.cpp)

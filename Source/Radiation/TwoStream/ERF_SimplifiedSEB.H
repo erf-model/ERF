@@ -243,7 +243,7 @@ amrex::Real seb_moisture_availability (amrex::Real q_s,
  *
  * F_soil the soil-water factor (seb_moisture_availability) and F_vpd the vapor-deficit
  * factor, which needs the air's humidity and is applied by the surface layer
- * (erf_surface_moisture::vapour_deficit_factor); this returns r_c * F_vpd. F_sw and F_T
+ * (erf_surface_moisture::vapor_deficit_factor); this returns r_c * F_vpd. F_sw and F_T
  * are floored at 1e-4 as in Noah-MP, F_soil at 1e-6 (Noah-MP's MinThr).
  *
  * @return r_c * F_vpd [s/m], capped at 1e6 (no transpiration), which is also the value

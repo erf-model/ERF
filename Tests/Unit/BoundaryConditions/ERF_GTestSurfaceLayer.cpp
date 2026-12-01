@@ -954,7 +954,7 @@ TEST(SurfaceLayer, SkinMoistureFormIsPerLevel)
     moisture.setVal(no_flux_resistance, CanopyResistanceWithoutVPD, 1);
     moisture.setVal(no_flux_resistance, SoilResistance, 1);
     moisture.setVal(Real(1.0), GroundRelativeHumidity, 1);
-    moisture.setVal(Real(0.0), VapourDeficitParameter, 1);
+    moisture.setVal(Real(0.0), VaporDeficitParameter, 1);
     layer->get_mac_avg_ptr(0, 4)->setVal(q_air);      // reference-height mixing ratio
     layer->get_mac_avg_ptr(0, 6)->setVal(Real(5.0));  // wind speed
     layer->get_u_star(0)->setVal(Real(0.3));

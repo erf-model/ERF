@@ -9,8 +9,8 @@ ERF writes the domain means of the total mass rho_d (1 + q_t) and of the total e
             + (1 + q_t) (|u|^2 / 2 + g z) ],   E0v = L_v - R_v T_trip, E0s = L_f
 
 (Romps 2008) with q_v, q_l (cloud water + rain), q_i the mixing ratios and z the
-cell-centre height. This script computes both from the plotfile's density, qv, qc,
-qrain (if plotted), temp and cell-centred velocities on a flat, single-level, uniform
+cell-center height. This script computes both from the plotfile's density, qv, qc,
+qrain (if plotted), temp and cell-centered velocities on a flat, single-level, uniform
 mesh, and compares them with data row N of the log (1 = the first; -1 = the last),
 which carries 6 significant digits. It stops if the plotfile has no cloud water, or
 no rain with --require-rain, since those terms would then go unchecked.

@@ -3,7 +3,7 @@
 
 The 32 x 32 x 8 grid of 1 km cells is at rest under a flat top at 800 m. It is
 flat, with 100 m levels, or with --hill its ground rises 20 m per cell in i
-(ground() at a cell centre) and its 8 levels are spaced evenly from the ground
+(ground() at a cell center) and its 8 levels are spaced evenly from the ground
 to the top. Its latitude and longitude are linear in (i, j) but turned from the
 grid axes, so a row of cells is not a line of constant latitude.
 theta = 300 + 0.1 i + 0.001 j names the column a sample comes from, and
@@ -27,7 +27,7 @@ GRAV = 9.81
 
 def latlon(fi, fj):
     """Latitude and longitude at fractional cell coordinates (fi, fj); a cell
-    centre is at (i + 0.5, j + 0.5)."""
+    center is at (i + 0.5, j + 0.5)."""
     return (40.0 + 0.009 * fj + 0.002 * fi,
             -105.0 + 0.0117 * fi - 0.002 * fj)
 

@@ -72,7 +72,7 @@ def _refine_by_field(sec, s) -> None:
     sec.set("erf.refinement_indicators", name, "the criterion below; keys erf.%s.*" % name)
     sec.set(pre + "max_level", s.levels, "tag up to this level")
     sec.note("Fields: " + ", ".join(REFINE_FIELDS) + ".")
-    sec.note("Tests: value_greater, value_less, adjacent_difference_greater (difference between neighbouring cells).")
+    sec.note("Tests: value_greater, value_less, adjacent_difference_greater (difference between neighboring cells).")
     if len(s.conditions) == 1:
         field, test, value = s.conditions[0]
         sec.user(pre + "field_name", field, "the field tested")
@@ -96,7 +96,7 @@ def _refine_by_field(sec, s) -> None:
         if half == 3:
             sec.choice(pre + "box_z_coordinate", s.refine_z, ["above_ground", "physical"],
                        describe={"above_ground": "the z extent is height above the ground (default); not with immersed or EB terrain",
-                                 "physical": "the z extent is the physical height of the cell centre"})
+                                 "physical": "the z extent is the physical height of the cell center"})
     else:
         lx, ly = s.hi[0] - s.lo[0], s.hi[1] - s.lo[1]
         sec.alt(pre + "in_box_lo", (s.lo[0] + 0.25 * lx, s.lo[1] + 0.25 * ly), "[m] restrict the tests to a region: x y, or x y z")
@@ -254,5 +254,5 @@ def advection(deck, s) -> None:
     sec.set("erf.dryscal_horiz_adv_type", "Upwind_3rd", "TKE and passive scalars (default)")
     sec.set("erf.dryscal_vert_adv_type", "Upwind_3rd", "(default)")
     sec.alt("erf.dycore_horiz_adv_type", "Upwind_5th", "less numerical diffusion for LES")
-    sec.alt("erf.dycore_horiz_upw_frac", 1.0, "only with a Blended_* type: 1 = upwind, 0 = centred")
+    sec.alt("erf.dycore_horiz_upw_frac", 1.0, "only with a Blended_* type: 1 = upwind, 0 = centered")
     sec.alt("erf.use_efficient_advection", "true", "cheaper stencil evaluation (default false)")

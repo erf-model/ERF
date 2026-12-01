@@ -135,7 +135,7 @@ value is clamped.
   hotter and ERF may lower the step there.  Fine levels subcycle by the ratio.  `erf.fixed_dt` keeps the
   15-minute output on a step; the deck says how to switch to `erf.cfl`.
 * **Terrain.**  Cell means on each level's grid, with water clipped at 0 m.  The slope of a cell
-  is taken from one-cell drops (the larger of the two neighbours in x and in y), as the
+  is taken from one-cell drops (the larger of the two neighbors in x and in y), as the
   terrain-following grid sees it.  The slope note is at 0.3, the warning at 0.6.  A level
   with more than 4 million cells is sampled every few cells, and the report says so.  The
   report also gives ERF's terrain slope factor alpha = slope dx / dz1, with dz1 = dz0 (top - h) / top

@@ -141,7 +141,7 @@ class BoundaryChecker(Checker):
                            "Lower z0 or use a thinner first cell / larger erf.most.zref.")
             elif zref and zref < 5 * z0:
                 self.advise("erf.most.z0", "z0 = %g m is within a factor 5 of the reference height %g m; the log law is poorly resolved" % (z0, zref),
-                            "Most ABL setups keep the first cell centre at least 10 z0 above the surface.")
+                            "Most ABL setups keep the first cell center at least 10 z0 above the surface.")
         if (self.str_("erf.molec_diff_type", "None") or "None").lower() == "none" and not self._eddy():
             self.warn("zlo.type", "surface_layer with no diffusion operator (molec_diff_type, les_type, rans_type and pbl_type all None): the surface fluxes enter through the diffusive stress, so they have no effect",
                       "Add a closure, or erf.molec_diff_type = ConstantAlpha with zero coefficients if only the surface fluxes are wanted.")

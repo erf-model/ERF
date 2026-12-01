@@ -3561,7 +3561,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                     olen_arr(li,lj,k), umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
                 const Real r_c = canopy_resistance(
                     moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
-                    moist_arr(li,lj,k,VapourDeficitParameter), q_sat, q_air);
+                    moist_arr(li,lj,k,VaporDeficitParameter), q_sat, q_air);
                 q_surf_value = two_source_surface_mixing_ratio(
                     r_a, r_c, moist_arr(li,lj,k,SoilResistance),
                     moist_arr(li,lj,k,VegetationFraction), q_sat,

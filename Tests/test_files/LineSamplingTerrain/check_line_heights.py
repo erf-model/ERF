@@ -9,9 +9,9 @@ cell holding zhi, each clamped to the column.  With AGL = 1, zlo and zhi are hei
 ground.  A LINE:x:j:z spec is a line in x through row j: it must be the cells of every column
 of the row at the level k of cells that holds z (or z above the ground) in column (0,j).
 
-The faces are estimated from the cell centres: the deck's levels start at 20 m and are
-stretched by 1.2, so the two lowest centres are 10 s and 32 s above the ground (s is the
-squeeze of the column), and the faces above are midway between centres.
+The faces are estimated from the cell centers: the deck's levels start at 20 m and are
+stretched by 1.2, so the two lowest centers are 10 s and 32 s above the ground (s is the
+squeeze of the column), and the faces above are midway between centers.
 """
 import os
 import sys
@@ -26,7 +26,7 @@ TOL = 1.0e-4
 
 
 def column_ground(col):
-    """The ground under a column, from its two lowest cell centres (see the docstring)."""
+    """The ground under a column, from its two lowest cell centers (see the docstring)."""
     return col[0] - (col[1] - col[0]) * 10.0 / 22.0
 
 

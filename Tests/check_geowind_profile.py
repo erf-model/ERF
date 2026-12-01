@@ -5,7 +5,7 @@ Usage: check_geowind_profile.py <plotfile> [--f F] [--dt DT] [--tol T]
 
 The deck (Tests/test_files/GeoWindTable_TwoLevel) starts at rest with Vg = 0 and
 Ug = 2 + z/100 m/s. Over the first step the only force is the geostrophic one, so
-v = f dt Ug(z) at every cell centre, on the coarse level and on the fine level,
+v = f dt Ug(z) at every cell center, on the coarse level and on the fine level,
 which is refined in z as well. The neglected terms are of relative size (f dt)^2.
 The check needs a level 1 with twice the coarse cells in z (otherwise the level's
 own z levels and level 0's would be the same and the check could not fail).

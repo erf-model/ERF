@@ -7,9 +7,9 @@ Writes, in the run directory:
   random_buildings_map.png     the last 2D plotfile seen from above: the
                                force-restore skin of the open ground, level 1
                                over the refined area and level 0 around it
-                               (grey under and around the buildings), the building
+                               (gray under and around the buildings), the building
                                footprints, the level-1 box, and the roofs
-                               coloured by their skin temperature;
+                               colored by their skin temperature;
   random_buildings_tskin.png   the mean skin temperature of every building on
                                both levels against time, the open ground's
                                force-restore skin over the refined area (from
