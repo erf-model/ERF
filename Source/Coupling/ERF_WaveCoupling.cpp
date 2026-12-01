@@ -3,8 +3,8 @@
  *
  * The ERF side of the coupling to a wave model: the wind ERF hands the wave model and
  * the wave height and wavelength it takes back for erf.most.roughness_type_sea =
- * wave_coupled. How they travel between the two models is up to the caller -- a driver
- * such as COASTER, or the MPMD exchange of ERF_ReadWaves.cpp.
+ * wave_coupled. How they travel between the two models is up to the driver that runs
+ * ERF, such as COASTER.
  */
 #include <ERF.H>
 #include <ERF_NumericalConstants.H>

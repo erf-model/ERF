@@ -557,13 +557,8 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     }
 
     // Wave height and wavelength for erf.most.roughness_type_sea = wave_coupled, filled
-    //    by a driver (EnableDriverWaveCoupling) at level 0, or at every level by the
-    //    MPMD exchange with WW3 when built with ERF_USE_WW3_COUPLING
-#ifdef ERF_USE_WW3_COUPLING
-    const bool make_wave_fields = true;
-#else
+    //    at level 0 by a driver (EnableDriverWaveCoupling)
     const bool make_wave_fields = m_driver_supplies_waves && lev == 0;
-#endif
     if (make_wave_fields) {
         auto Hwave_new = std::make_unique<MultiFab>(ba2d[lev],dm,1,IntVect(3,3,0));
         auto Lwave_new = std::make_unique<MultiFab>(ba2d[lev],dm,1,IntVect(3,3,0));
@@ -580,21 +575,6 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
         Lwave[lev] = std::move(Lwave_new);
     }
 
-#ifdef ERF_USE_WW3_COUPLING
-    // create a new BoxArray and DistributionMapping for a MultiFab with 1 box
-    BoxArray ba_onegrid(geom[lev].Domain());
-    BoxList bl2d_onegrid = ba_onegrid.boxList();
-    for (auto& b : bl2d_onegrid) { b.setRange(2,b.smallEnd(2)); }
-    BoxArray ba2d_onegrid(std::move(bl2d_onegrid));
-    Vector<int> pmap;
-    pmap.resize(1);
-    pmap[0]=0;
-    DistributionMapping dm_onegrid(ba2d_onegrid);
-    dm_onegrid.define(pmap);
-
-    Hwave_onegrid[lev] = std::make_unique<MultiFab>(ba2d_onegrid,dm_onegrid,1,IntVect(1,1,0));
-    Lwave_onegrid[lev] = std::make_unique<MultiFab>(ba2d_onegrid,dm_onegrid,1,IntVect(1,1,0));
-#endif
 
 
     //*********************************************************
