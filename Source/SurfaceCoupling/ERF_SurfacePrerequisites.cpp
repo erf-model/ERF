@@ -66,6 +66,24 @@ verify_surface_grid_level (const ERF& erf, int lev, const SurfaceCouplingNames& 
                 "init file at levels 1 to " + std::to_string(lev) + " the start time of level 0.");
     }
 
+    // Check 2c: with anchor_level unset the grid is on the finest level at the start. A nest
+    // that starts later on a finer level makes a level above the grid's, which is then not
+    // the finest: with TwoWay the average-down from it replaces the heated cells under it,
+    // and on a restart after it anchor_level = -1 names another level than the checkpoint's.
+    int anchor_level = -1;
+    ParmParse pp_coupling(std::string("erf.") + names.lower);
+    pp_coupling.query("anchor_level", anchor_level);
+    if (anchor_level < 0) {
+        const std::string above = erf.delayed_nest_file(lev+1, erf.maxLevel());
+        if (!above.empty()) {
+            Abort(tag + " " + names.key("anchor_level") + " is unset, so the " + grid + " is on the "
+                  "finest level at the start, level " + std::to_string(lev) + ", but " + above
+                  + ", after the run, and makes a finer level then. Set " + names.key("anchor_level")
+                  + " = " + std::to_string(lev) + " to keep the " + grid + " on level "
+                  + std::to_string(lev) + ", or give that init file the start time of level 0.");
+        }
+    }
+
     // Check 3: no z decomposition. The grid pairs one surface slab with each
     // box of the level.
     const BoxArray& ba = erf.boxArray(lev);

@@ -9,7 +9,13 @@ Each leg ran in its own directory under run_dir and wrote a plotfile every step:
             plotfiles, byte for byte
   restart   restarted from the noregrid checkpoint at step 3, when d02 exists and d03 does
             not yet: the same plotfiles as noregrid, byte for byte
+  restart2  restarted from step 2, at the end of the step before d02 starts, so the
+            checkpoint has neither nest: the same plotfiles as noregrid, byte for byte
+  restart4  restarted from step 4, at the end of the step before d03 starts, so the
+            checkpoint has d02 and not d03: the same plotfiles as noregrid, byte for byte
   same      d03 starts with d02: both appear on the step that starts at t = 2 s
+  dt02      steps of 0.2 s, whose sum after ten is 1.9999999999999998 s: d02 and d03
+            must still appear on the steps that start at 2 s and 4 s
 """
 
 import argparse
@@ -98,16 +104,18 @@ def main():
     noregrid = args.run_dir / "noregrid"
     check_timing(noregrid, (2.0, 4.0), _read_cell_h)
     check_timing(args.run_dir / "same", (2.0, 2.0), _read_cell_h)
+    check_timing(args.run_dir / "dt02", (2.0, 4.0), _read_cell_h)
 
     names = [p.name for p in plotfiles(noregrid)]
     n = same_files(noregrid, args.run_dir / "regrid1", names)
     print(f"regrid1: {n} plotfile files equal to noregrid, byte for byte")
 
-    restarted = [p.name for p in plotfiles(args.run_dir / "restart")]
-    if not restarted or max(restarted) != max(names):
-        raise AssertionError(f"restart wrote {restarted}, expected up to {max(names)}")
-    n = same_files(noregrid, args.run_dir / "restart", restarted)
-    print(f"restart: {n} plotfile files equal to noregrid, byte for byte")
+    for leg in ("restart", "restart2", "restart4"):
+        restarted = [p.name for p in plotfiles(args.run_dir / leg)]
+        if not restarted or max(restarted) != max(names):
+            raise AssertionError(f"{leg} wrote {restarted}, expected up to {max(names)}")
+        n = same_files(noregrid, args.run_dir / leg, restarted)
+        print(f"{leg}: {n} plotfile files equal to noregrid, byte for byte")
 
 
 if __name__ == "__main__":

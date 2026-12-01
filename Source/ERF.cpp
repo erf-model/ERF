@@ -3903,6 +3903,21 @@ ERF::set_nest_start_times ()
 }
 
 //
+// Whether nest init file i at lev has reached its start time by the elapsed time t.  The
+// tolerance is the one ComputeDt gives stop_time, a thousandth of the level-0 step: t_new is
+// a sum of steps, so with erf.fixed_dt = 0.1 it is 0.9999999999999999 after ten of them, and
+// a nest that starts at 1 s would otherwise be made one step late.  dt still holds its
+// placeholder during the gridding at the start of the run, where t is 0 and none is needed.
+//
+bool
+ERF::nest_started (int lev, int i, double t) const
+{
+    const double dt0 = dt[0];
+    const double tol = (dt0 > 0.0 && dt0 < static_cast<double>(bogus_large_value)) ? 1.e-3*dt0 : 0.0;
+    return nc_init_file_start[lev][i] <= t + tol;
+}
+
+//
 // Whether a nest at lev has reached its start time by the elapsed time t without its box
 // having been tagged yet.
 //
@@ -3911,31 +3926,38 @@ ERF::nest_start_due (int lev, double t) const
 {
     if (lev < 1 || lev >= static_cast<int>(nc_init_file_start.size())) { return false; }
     for (int i = 0; i < static_cast<int>(nc_init_file_start[lev].size()); ++i) {
-        if (!have_tagged_nc_init_file[lev][i] && nc_init_file_start[lev][i] <= t) { return true; }
+        if (!have_tagged_nc_init_file[lev][i] && nest_started(lev, i, t)) { return true; }
     }
     return false;
 }
 
 //
-// On a restart, count every nest that had started by the checkpoint's time t as tagged, so
-// that it does not regrid the levels the checkpoint holds.  The boxes of those nests are not
-// in the checkpoint; ErrorEst places them again, in order, at the next regrid.
+// On a restart, count as tagged only the nests the checkpoint's grids are sure to hold: those
+// that start with level 0, on a level the checkpoint has.  Such a nest is tagged whenever its
+// parent exists, so it was placed when its level was made.  A nest that starts later is left
+// untagged even if it had started by the checkpoint's time: the checkpoint is written at the
+// end of a step and a nest is made by the regrid at the start of the next one, so one that
+// started in the last step is not in it yet.  The first step then regrids from level 0, and
+// ErrorEst places every started nest again, in order; AmrCore::regrid does not remake a level
+// whose boxes have not changed, so a nest that is in the checkpoint keeps its data.  Marking
+// the nests that start with level 0 keeps a restart without a later nest from regridding at
+// all, which the couplings that build their data once from a level's boxes rely on.
 //
 void
-ERF::mark_started_nests_tagged (double t)
+ERF::mark_started_nests_tagged ()
 {
-    for (int lev = 1; lev < static_cast<int>(nc_init_file_start.size()); ++lev) {
+    for (int lev = 1; lev <= amrex::min(finest_level, static_cast<int>(nc_init_file_start.size()) - 1); ++lev) {
         for (int i = 0; i < static_cast<int>(nc_init_file_start[lev].size()); ++i) {
-            if (nc_init_file_start[lev][i] <= t) { have_tagged_nc_init_file[lev][i] = 1; }
+            if (nc_init_file_start[lev][i] <= 0.0) { have_tagged_nc_init_file[lev][i] = 1; }
         }
     }
 }
 
 //
 // Whether a nest at any level whose parent exists has reached its start time by t.  timeStep
-// then regrids level 0, whatever erf.regrid_int is, so that a nest which starts after the run
-// does not need erf.regrid_int = 1.  The regrid starts at level 0, as the gridding at the start
-// of the run does, so a nest gets the same grids whenever it starts.
+// then regrids from level 0, whatever erf.regrid_int is, so that a nest which starts after the
+// run does not need erf.regrid_int = 1.  The regrid starts at level 0, as the gridding at the
+// start of the run does, so a nest gets the same grids whenever it starts.
 //
 bool
 ERF::any_nest_start_due (double t) const
@@ -4700,9 +4722,9 @@ ERF::restart ()
 
     ReadCheckpointFile();
 
-    // A nest that had started by the time of the checkpoint is already in its grids, which
-    // the run keeps: only a nest that starts later regrids (see any_nest_start_due).
-    mark_started_nests_tagged(t_new[0]);
+    // The nests that start with level 0 are in the checkpoint's grids; any other nest that
+    // has started is placed again by the first regrid (see mark_started_nests_tagged).
+    mark_started_nests_tagged();
 
 #ifdef ERF_USE_NETCDF
     //

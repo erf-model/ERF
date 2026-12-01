@@ -442,7 +442,9 @@ Dynamically created tagging functions are based on runtime data specified in the
 These dynamically generated functions test on either state variables or quantities derived
 from them; the fields available are listed under ``erf.<indicator>.field_name`` in :ref:`inputs-regridding`.
 (We note that static refinement can also be achieved by using the refinement criteria as specified below
-but setting ``erf.regrid_int`` to a number greater than the total number of steps that will be taken.)
+but setting ``erf.regrid_int`` to a number greater than the total number of steps that will be taken.
+A wrfinput or met_em nest that starts after the run regrids from level 0 when it starts, whatever
+``erf.regrid_int`` is, so such a run does not keep its grids fixed; see :ref:`sec:nested-wrfinput`.)
 
 Available tests include
 

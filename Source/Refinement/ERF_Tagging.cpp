@@ -105,7 +105,7 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
 
                     // Both sides are measured from the start of level 0 (see
                     //     set_nest_start_times), so a parent that itself started late is fine
-                    if ( nc_init_file_start[levc+1][isub] <= t_new[levc] ) {
+                    if ( nest_started(levc+1, isub, t_new[levc]) ) {
                         have_tagged_nc_init_file[levc+1][isub] = 1;
                         if (solverChoice.init_type == InitType::WRFInput) {
                             amrex::Print() << " WRFInput file to read: " << nc_init_file[levc+1][isub] << std::endl;
@@ -195,19 +195,40 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
                         //    still read for the whole box.
                         //
                         //    The buffer is the one AmrMesh::MakeNewGrids keeps: nProper() blocks
-                        //    of blocking_factor(levc+1) / ref_ratio(levc) cells of level levc (at
-                        //    least one cell), counted on the parent's grids and the nest's box
-                        //    coarsened to those blocks.
+                        //    of bfLev(levc) cells of level levc, counted on the parent's grids and
+                        //    the nest's box coarsened to those blocks.  bfLev is
+                        //    blocking_factor(levc+1) / ref_ratio(levc) (at least one cell), lowered
+                        //    in a periodic direction whose length it does not divide; there the
+                        //    buffer wraps across the boundary, as AmrMesh::ProjPeriodic wraps it.
                         if (solverChoice.init_type == InitType::WRFInput && levc > 0) {
-                            IntVect bf(1);
-                            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-                                bf[d] = amrex::max(1, blockingFactor(levc+1)[d] / ref_ratio[levc][d]);
-                            }
-                            const Box needed_blocks = amrex::grow(amrex::coarsen(coarsened_bx, bf), nProper())
-                                                    & amrex::coarsen(geom[levc].Domain(), bf);
+                            const IntVect bf = bfLev(levc);
+                            const Box crse_domain = amrex::coarsen(geom[levc].Domain(), bf);
+                            const Box grown_blocks = amrex::grow(amrex::coarsen(coarsened_bx, bf), nProper());
+                            const Box needed_blocks = grown_blocks & crse_domain;
                             BoxArray parent_blocks(grids[levc]);
                             parent_blocks.coarsen(bf);
-                            if (!parent_blocks.contains(needed_blocks)) {
+                            // The buffer inside the domain, then its periodic images
+                            BoxList needed_list(needed_blocks);
+                            IntVect lo_shift(0), hi_shift(0);
+                            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                                if (geom[levc].isPeriodic(d)) { lo_shift[d] = -1; hi_shift[d] = 1; }
+                            }
+                            for (int si = lo_shift[0]; si <= hi_shift[0]; ++si) {
+                            for (int sj = lo_shift[1]; sj <= hi_shift[1]; ++sj) {
+                            for (int sk = lo_shift[2]; sk <= hi_shift[2]; ++sk) {
+                                if (si == 0 && sj == 0 && sk == 0) { continue; }
+                                const IntVect shift(si*crse_domain.length(0), sj*crse_domain.length(1),
+                                                    sk*crse_domain.length(2));
+                                const Box image = amrex::shift(grown_blocks, shift) & crse_domain;
+                                if (image.ok()) { needed_list.push_back(image); }
+                            }
+                            }
+                            }
+                            bool fits = true;
+                            for (const Box& b : needed_list) {
+                                if (b.ok() && !parent_blocks.contains(b)) { fits = false; }
+                            }
+                            if (!fits) {
                                 const Box needed = amrex::refine(needed_blocks, bf) & geom[levc].Domain();
                                 amrex::Print() << "\n";
                                 amrex::Print() << "Box to refine at level " << levc+1 << "             "

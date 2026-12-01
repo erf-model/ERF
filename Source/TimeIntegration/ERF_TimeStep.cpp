@@ -167,7 +167,7 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
     // We may need to regrid: every regrid_int steps, or when a nest read from an init file
     //     reaches its start time, which ErrorEst compares with t_new (= time here) as well.
     //     The second needs no regrid_int, so a nest that starts after the run does not
-    //     force a regrid on every step. It regrids level 0, at the start of a coarse step,
+    //     force a regrid on every step. It regrids from level 0, at the start of a coarse step,
     //     as the gridding at the start of the run does: a regrid from the nest's parent
     //     could only clip the nest to fit inside the parent's grids.
     const bool nest_due = (lev == 0) && (lev < max_level) && any_nest_start_due(t_new[lev]);

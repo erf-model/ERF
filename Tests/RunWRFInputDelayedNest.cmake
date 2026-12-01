@@ -37,15 +37,24 @@ function(run_leg name expect)
   endif()
 endfunction()
 
-# erf.regrid_int unset, with the checkpoint the restart leg starts from
+# erf.regrid_int unset, with the checkpoints the restart legs start from
 run_leg(noregrid pass erf.check_int=1)
-if(NOT EXISTS "${RUN_DIR}/noregrid/chk00003/Header")
-  message(FATAL_ERROR "The noregrid leg did not write chk00003")
-endif()
+foreach(chk chk00002 chk00003 chk00004)
+  if(NOT EXISTS "${RUN_DIR}/noregrid/${chk}/Header")
+    message(FATAL_ERROR "The noregrid leg did not write ${chk}")
+  endif()
+endforeach()
 # The old way to catch a nest that starts late
 run_leg(regrid1 pass erf.regrid_int=1)
 # From step 3, when d02 exists and d03 does not yet
 run_leg(restart pass erf.restart=../noregrid/chk00003)
+# From the checkpoints written at the end of the step before each nest starts: the nest is
+# made by the regrid at the start of the next step, so neither checkpoint holds it yet
+run_leg(restart2 pass erf.restart=../noregrid/chk00002)
+run_leg(restart4 pass erf.restart=../noregrid/chk00004)
+# Ten steps of 0.2 s sum to 1.9999999999999998 s: d02 must still be made at the step that
+# starts there, not one step late
+run_leg(dt02 pass erf.fixed_dt=0.2 max_step=24)
 # d03 starts with d02: it can only be tagged once level 1 exists
 run_leg(same pass erf.nc_init_file_2=wrfinput_d03_same)
 # d03 closer to d02's corner than the proper-nesting buffer: stop, do not clip or grow d02

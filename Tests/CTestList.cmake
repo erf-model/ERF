@@ -5546,8 +5546,9 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     # Three generated levels whose nests start after the run, d02 2 s and d03 4 s after d01
     # (Tests/RunWRFInputDelayedNest.cmake, test_files/WRFInput_DelayedNest). Each level
     # appears on the step that reaches its start without erf.regrid_int, byte for byte as with
-    # erf.regrid_int = 1 and across a restart; a d03 that starts with d02 appears with it; and
-    # a d03 inside d02's proper-nesting buffer stops the run.
+    # erf.regrid_int = 1 and across a restart from each of steps 2, 3 and 4; it appears on time
+    # with steps of 0.2 s too, whose sum falls short of the start by round-off; a d03 that
+    # starts with d02 appears with it; and a d03 inside d02's proper-nesting buffer stops the run.
     set(TEST_NAME WRFInput_DelayedNest)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -5561,7 +5562,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
       WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
       LABELS "regression;wrfinput"
-      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/noregrid/run.log;${CURRENT_TEST_BINARY_DIR}/regrid1/run.log;${CURRENT_TEST_BINARY_DIR}/restart/run.log;${CURRENT_TEST_BINARY_DIR}/same/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.err")
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/noregrid/run.log;${CURRENT_TEST_BINARY_DIR}/regrid1/run.log;${CURRENT_TEST_BINARY_DIR}/restart/run.log;${CURRENT_TEST_BINARY_DIR}/restart2/run.log;${CURRENT_TEST_BINARY_DIR}/restart4/run.log;${CURRENT_TEST_BINARY_DIR}/same/run.log;${CURRENT_TEST_BINARY_DIR}/dt02/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.err")
     unset(TEST_NAME)
 
     # The two-stream force-restore balance on a wrfinput land mask with a shore, with a

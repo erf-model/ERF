@@ -433,16 +433,21 @@ public:
     //     file starts (erf.nc_init_file_<lev>, entries 0 .. num_nest_init_files(lev)-1)
     void set_nest_start_times ();
 
+    // True if nest init file i at lev has started by the elapsed time t, to within
+    //     a thousandth of the level-0 step
+    bool nest_started (int lev, int i, double t) const;
+
     // True if a nest init file at lev has started by the elapsed time t but its
     //     box has not been tagged yet
     bool nest_start_due (int lev, double t) const;
 
-    // True if nest_start_due holds at any level whose parent exists, so level 0
-    //     must regrid now (as at the start of the run, from level 0 up)
+    // True if nest_start_due holds at any level whose parent exists, so the run
+    //     must regrid from level 0 now (as at the start of the run)
     bool any_nest_start_due (double t) const;
 
-    // On a restart: the nests that had started by the checkpoint's time t are in its grids
-    void mark_started_nests_tagged (double t);
+    // On a restart: the nests that start with level 0, on the levels the checkpoint
+    //     holds, are in its grids; every other started nest is placed again
+    void mark_started_nests_tagged ();
 
     // The first nest init file at a level in [lev_lo, lev_hi] that starts after the run
     //     does, so that the level is made or remade during the run; empty if there is none

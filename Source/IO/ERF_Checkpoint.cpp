@@ -1103,24 +1103,31 @@ ERF::convert_legacy_surface_temperature (
             has_own_init_file(lev) ? static_cast<int>(nc_init_file[lev].size()) : 0;
 
         // Whether an init file after the first, of a finer level that reads its own, had
-        // started by the time of the checkpoint, timed as ErrorEst times it, from the start
-        // of level 0 (see set_nest_start_times): without its start time, it may have
+        // started by the time of the checkpoint, as the binary that wrote the checkpoint timed
+        // it: ErrorEst then measured it from the first init file of the coarser level, not from
+        // level 0 as it does now, which differs for a level of 2 or more whose parent started
+        // late. Without the coarser level's file, it may have
         bool later_init_file_started = false;
         std::string started_file;
         if (lev > 0 && num_own_init_files > 1 && (nc_low_file.empty() || has_own_low_file(lev))) {
             later_init_file_started = true;
-            if (static_cast<int>(nc_init_file_start[lev].size()) == num_own_init_files) {
+            if (has_own_init_file(lev-1) &&
+                static_cast<int>(nc_init_file_start[lev].size()) == num_own_init_files &&
+                (lev-1 == 0 || !nc_init_file_start[lev-1].empty()))
+            {
+                // Both measured from the start of level 0 (set_nest_start_times)
                 const std::vector<double> start_times(nc_init_file_start[lev].begin(),
                                                       nc_init_file_start[lev].end());
+                const double coarser_start = (lev-1 == 0) ? 0.0 : nc_init_file_start[lev-1][0];
                 const int started =
-                    cst::first_started_later_init_file(start_times, 0.0, t_new[lev-1]);
+                    cst::first_started_later_init_file(start_times, coarser_start, t_new[lev-1]);
                 later_init_file_started = (started > 0);
                 if (later_init_file_started) {
                     std::ostringstream os;
                     os << nc_init_file[lev][started] << ", after the first, had started by "
                        << "the time of the checkpoint (it starts at t = "
-                       << start_times[started] << " s at level 0, and the checkpoint is at t = "
-                       << t_new[lev-1] << " s)";
+                       << start_times[started] - coarser_start << " s at level " << lev-1
+                       << ", and the checkpoint is at t = " << t_new[lev-1] << " s)";
                     started_file = os.str();
                 }
             }

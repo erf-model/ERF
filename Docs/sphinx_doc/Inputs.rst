@@ -349,9 +349,10 @@ List of Parameters
 |                                    |                                                          | coordinate         |                  |
 |                                    |                                                          | direction          |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **amr.regrid_int**                 | how often to regrid                                      | Integer > 0 (if    | -1               |
-|                                    |                                                          | negative, no       |                  |
-|                                    |                                                          | regridding)        |                  |
+| **erf.regrid_int**                 | how often to regrid. A wrfinput or met_em nest that      | Integer > 0 (if    | -1               |
+|                                    | starts after the run regrids from level 0 when it        | negative, no       |                  |
+|                                    | starts, whatever this is (see                            | regridding)        |                  |
+|                                    | :ref:`sec:nested-wrfinput`)                              |                    |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **amr.regrid_on_restart**          | should we regrid immediately after restarting            | 0 or 1             | 0                |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -365,7 +366,7 @@ List of Parameters
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Note: if **amr.max_level** = 0 then you do not need to set
-**amr.ref_ratio** or **amr.regrid_int**.
+**amr.ref_ratio** or **erf.regrid_int**.
 
 .. _examples-of-usage-2:
 
@@ -407,7 +408,7 @@ Examples of Usage
      **erf.init_type** = WRFInput, the third slot also decides whether the wrfinput
      data is refined in the vertical as it is read; see :ref:`sec:nested-wrfinput`.
 
--  | **amr.regrid_int** = 2 2
+-  | **erf.regrid_int** = 2
    | tells the code to regrid every 2 steps. Thus in this example, new
      level-1 grids will be created every 2 level-0 time steps, and new
      level-2 grids will be created every 2 level-1 time steps.
@@ -4729,7 +4730,8 @@ buildings; see :ref:`sec:IBSEB` for the formulation. They need
 forcing (``erf.terrain_type = ImmersedForcing`` is not supported: every solid
 column would be taken for a building), a uniform vertical grid (no
 ``erf.terrain_z_levels`` or stretched mesh) and no regridding
-(``erf.regrid_int`` unset); they are off by default.
+(``erf.regrid_int`` unset, and no ``erf.nc_init_file_<lev>`` that starts after
+the run, since such a nest regrids when it starts); they are off by default.
 
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
 | Parameter                         | Definition                                               | Acceptable         | Default                |
@@ -7068,9 +7070,11 @@ besides.
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.anchor_level**                      | AMR level whose grid the fire grid refines; -1 is the      | -1, or 0 to the finest level   | -1                     |
 |                                                | finest level at start-up. Above level 0 the level must     |                                |                        |
-|                                                | keep its boxes (erf.regrid_int = -1) and cover one         |                                |                        |
-|                                                | rectangle of full-height columns; a level below the        |                                |                        |
-|                                                | finest prints a warning                                    |                                |                        |
+|                                                | keep its boxes (erf.regrid_int = -1, and no                |                                |                        |
+|                                                | erf.nc_init_file_<lev> at that level or below that starts  |                                |                        |
+|                                                | after the run) and cover one rectangle of full-height      |                                |                        |
+|                                                | columns; with -1, no such file may start after the run     |                                |                        |
+|                                                | above it either; a level below the finest prints a warning |                                |                        |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.coupling_type**                     | Wind used by the fire and whether its heat is injected     | "passive", "lagged",           | "lagged"               |
 |                                                |                                                            | "synchronous"                  |                        |
@@ -7148,9 +7152,12 @@ A flood engine reads its own inputs besides.
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.flood.anchor_level**                     | AMR level whose grid the flood grid refines; -1 is the     | -1, or 0 to the finest level   | -1                     |
 |                                                | finest level at start-up. Above level 0 the level must     |                                |                        |
-|                                                | keep its boxes (erf.regrid_int = -1); on every level the   |                                |                        |
-|                                                | boxes must span the full height and cover one rectangle;   |                                |                        |
-|                                                | a level below the finest prints a note                     |                                |                        |
+|                                                | keep its boxes (erf.regrid_int = -1, and no                |                                |                        |
+|                                                | erf.nc_init_file_<lev> at that level or below that starts  |                                |                        |
+|                                                | after the run); with -1, no such file may start after the  |                                |                        |
+|                                                | run above it either; on every level the boxes must span    |                                |                        |
+|                                                | the full height and cover one rectangle; a level below the |                                |                        |
+|                                                | finest prints a note                                       |                                |                        |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.flood.plot_file**                        | Prefix of the engine's flood plotfile                      | String                         | ``plt_flood_``         |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+

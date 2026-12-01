@@ -41,7 +41,9 @@ void verify_surface_precip_source (const std::string& engine_name,
  * 2. Above level 0, the level keeps its boxes (regrid_int <= 0, read with
  *    ERF's own ParmParse prefix): the grid is built once
  *    (verify_surface_static_refinement). For the same reason no init file at
- *    levels 1 to lev starts after the run (ERF::delayed_nest_file).
+ *    levels 1 to lev starts after the run (ERF::delayed_nest_file), and with
+ *    anchor_level unset (the finest level) none at a finer level does either:
+ *    it would make a level above the grid's during the run.
  * 3. Every box spans the level's full height: the grid pairs one surface slab
  *    with each box, and reads whole columns.
  * 4. The boxes cover one rectangle: the grid treats its edges as domain edges.

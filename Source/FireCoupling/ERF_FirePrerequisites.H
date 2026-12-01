@@ -72,7 +72,8 @@ void verify_fire_precip_source(const std::string& engine_name,
  *    needs_surface_layer is false (FireEngine::needs_surface_layer)
  * 2-7b, 11. verify_surface_grid_level: 0 <= lev <= finest level; on a level
  *    above 0 static refinement (erf.regrid_int <= 0, and no init file at levels
- *    1 to lev that starts after the run); every box of the level
+ *    1 to lev that starts after the run); with erf.fire.anchor_level unset, no
+ *    init file above lev that starts after the run; every box of the level
  *    spans its full height (no z-decomposition); the level's boxes cover one
  *    rectangle in x and y; the domain starts at index 0
  * 8. grid_ratio >= 1
