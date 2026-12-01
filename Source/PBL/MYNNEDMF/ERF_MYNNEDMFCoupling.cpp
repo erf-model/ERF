@@ -111,6 +111,7 @@ run_columns (Real dt,
     MultiFab& state_mf  = mynn.state();
     MultiFab& column_mf = mynn.columns();
     MultiFab* diag_mf   = mynn.diagnostics();
+    MultiFab& exch_mf   = mynn.vertical_exchange();
 
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -144,6 +145,7 @@ run_columns (Real dt,
         const Array4<Real> st  = state_mf.array(mfi);
         const Array4<Real> col = column_mf.array(mfi);
         const Array4<Real> dg  = diag_mf ? diag_mf->array(mfi) : Array4<Real>{};
+        const Array4<Real> kx  = exch_mf.array(mfi);
         const bool with_diag = (diag_mf != nullptr);
 
         // Chunks of the horizontal plane of this tile
@@ -305,6 +307,8 @@ run_columns (Real dt,
                         K_turb(i,j,k,EddyDiff::Turb_lengthscale) =
                             (kk < nz-1) ? myhalf*(cst.el(kk) + cst.el(kk+1)) : cst.el(kk);
                     }
+                    kx(i,j,k,0) = rho*km;
+                    kx(i,j,k,1) = rho*kh;
                     if (with_diag) {
                         dg(i,j,k,DiagComp::exch_m) = km;
                         dg(i,j,k,DiagComp::exch_h) = kh;

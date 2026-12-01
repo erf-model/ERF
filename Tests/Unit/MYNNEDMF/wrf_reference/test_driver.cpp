@@ -40,6 +40,17 @@ struct DriverRun
         }
         rmol = cs.rmol; pblh = 0.; kpbl = 0;
     }
+#ifdef MYNN_WORKSPACE_POISON
+    // ERF hands the step uninitialized output columns: every output it is compared on must
+    // be written
+    void poison_outputs () {
+        for (Vec* v : {&exch_m, &exch_h, &du, &dv, &dth, &dqv, &dqc, &dqi, &dqs, &dqnc, &dqni,
+                       &dqnwfa, &dqnifa, &dqnbca, &dozone, &edmf_a, &edmf_w, &edmf_qt, &edmf_thl,
+                       &edmf_ent, &edmf_qc, &sub_thl, &sub_sqv, &det_thl, &det_sqv}) {
+            for (int k = 0; k < nz; ++k) { (*v)[k] = std::nan(""); }
+        }
+    }
+#endif
 };
 
 struct Inputs
@@ -155,6 +166,15 @@ MYNN_TEST(mynn_column_driver)
                 st.qc_bl = col(C.qc_bl); st.qi_bl = col(C.qi_bl); st.cldfra_bl = col(C.cldfra_bl);
                 st.pblh = C.pblh; st.rmol = C.rmol; st.kpbl = C.kpbl;
 
+#ifdef MYNN_WORKSPACE_POISON
+                C.poison_outputs();
+                // ERF's input box has an unfilled slot at k = nz
+                for (Vec* pv : {&cs.dz, &cs.u, &cs.v, &cs.w, &cs.th, &cs.tk, &cs.p, &cs.exner, &cs.rho,
+                                &cs.sqv, &cs.sqc, &ex.sqi, &ex.sqs, &ex.qnc, &ex.qni, &ex.qnwfa,
+                                &ex.qnifa, &ex.qnbca, &ex.ozone}) {
+                    (*pv)[cs.nz] = std::nan("");
+                }
+#endif
                 mynnedmf::MYNNColumnOutput out;
                 out.exch_m = col(C.exch_m); out.exch_h = col(C.exch_h);
                 out.du = col(C.du); out.dv = col(C.dv); out.dth = col(C.dth); out.dqv = col(C.dqv);

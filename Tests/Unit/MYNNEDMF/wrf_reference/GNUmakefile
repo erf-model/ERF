@@ -5,6 +5,7 @@
 #   ./fetch_wrf.sh            # once: downloads the WRF v4.6.1 sources into ./wrf-v4.6.1
 #   make AMREX_CONFIG_DIR=<dir holding AMReX_Config.H, e.g. build/Submodules/AMReX>
 #   ./harness [name filter]
+#   make clean && make POISON=1 && ./harness   # check that no work column is read unwritten
 
 ERF  ?= $(abspath $(CURDIR)/../../../..)
 WRF  ?= $(CURDIR)/wrf-v4.6.1
@@ -16,6 +17,13 @@ FFLAGS   = -cpp -ffree-form -ffree-line-length-none -fdefault-real-8 -fdefault-d
 CXXFLAGS = -std=c++20 -O1 -g -ffp-contract=off -fno-fast-math -Wall -Wno-unused-function -Werror=vla \
            -I$(ERF)/Source/PBL/MYNNEDMF -I$(ERF)/Source -I$(ERF)/Source/Utils -I$(ERF)/Source/BoundaryConditions \
            -I$(ERF)/Submodules/AMReX/Src/Base -I$(ERF)/Submodules/AMReX/Src/Base/Parser -I$(AMREX_CONFIG_DIR)
+
+# make POISON=1: fill new work columns with NaN instead of leaving them uninitialized,
+# so a routine that reads a work value it never wrote fails the comparisons (make clean
+# when switching)
+ifdef POISON
+CXXFLAGS += -DMYNN_WORKSPACE_POISON
+endif
 
 WRAPS = $(sort $(wildcard wrap_*.F90))
 TESTS = $(sort $(wildcard test_*.cpp))

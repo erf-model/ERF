@@ -6575,6 +6575,16 @@ The scheme's state between steps (length scale, stability functions, second mome
 subgrid clouds, PBL height) is written to checkpoints and read back on restart; a
 checkpoint without it, or a regrid, starts it afresh.
 
+Plot variables: ``pblh`` is the scheme's own (hybrid theta_v / TKE) PBL height;
+``mynn_cldfrac``, ``mynn_qc_bl`` and ``mynn_qi_bl`` are its subgrid cloud fraction and
+condensate; with ``erf.mynnedmf.diagnostics = true``, ``mynn_edmf_a``, ``mynn_edmf_w``,
+``mynn_edmf_qt``, ``mynn_edmf_thl`` and ``mynn_edmf_qc`` are the plume area fraction,
+velocity, total water, liquid-water potential temperature and condensate, and
+``mynn_ztop`` and ``mynn_maxmf`` the plume top and largest mass flux of each column
+(negative when the plumes make no cloud), written down the column.  Unavailable fields
+are -999.  With ``coupling = tendency``, ``Kmv``, ``Khv`` and ``nut`` show the scheme's
+diffusivities, since ERF's own vertical ones are then zero.
+
 .. list-table::
    :header-rows: 1
    :widths: 30 46 14 10

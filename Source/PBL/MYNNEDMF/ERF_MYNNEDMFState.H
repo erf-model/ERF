@@ -97,6 +97,8 @@ public:
         for (auto& b : bl2d) { b.setRange(2, 0); }
         m_columns.define(amrex::BoxArray(std::move(bl2d)), dm, ColumnComp::NumComps, 0);
         m_columns.setVal(0.0);
+        m_exch.define(ba, dm, 2, 0);
+        m_exch.setVal(0.0);
         if (m_with_diagnostics) {
             m_diag.define(ba, dm, DiagComp::NumComps, 0);
             m_diag.setVal(0.0);
@@ -135,6 +137,13 @@ public:
     amrex::MultiFab& columns () { return m_columns; }
     amrex::MultiFab* diagnostics () { return m_with_diagnostics ? &m_diag : nullptr; }
 
+    /**
+     * The scheme's eddy diffusivities rho K_m (comp 0) and rho K_h (comp 1) on cells, as
+     * ERF's eddyDiffs holds them; with tendency coupling the host's vertical ones are zero,
+     * so the plotfile reads these instead
+     */
+    amrex::MultiFab& vertical_exchange () { return m_exch; }
+
 private:
     int m_lev;
     MYNNOptions m_opt;
@@ -150,6 +159,7 @@ private:
     amrex::MultiFab m_state;
     amrex::MultiFab m_columns;
     amrex::MultiFab m_diag;
+    amrex::MultiFab m_exch;
 };
 
 } // namespace mynnedmf

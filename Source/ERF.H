@@ -2478,6 +2478,10 @@ private:
                                                     "wqls_sec", "wthv_sec", "w_sec",
                                                     "thl_sec", "qw_sec", "qwthl_sec", "wthl_sec", "wqw_sec", "w3",
                                                     "brunt", "isotropy", "shear_prod", "buoy_prod", "diss_tke",
+                                                    // MYNN-EDMF diagnostics (subgrid clouds; plumes with erf.mynnedmf.diagnostics)
+                                                    "mynn_cldfrac", "mynn_qc_bl", "mynn_qi_bl",
+                                                    "mynn_edmf_a", "mynn_edmf_w", "mynn_edmf_qt", "mynn_edmf_thl", "mynn_edmf_qc",
+                                                    "mynn_ztop", "mynn_maxmf",
                                                     // wall distance
                                                     "walldist",
                                                     // dissipation

@@ -13,6 +13,8 @@
  *     neighboring addresses;
  *   - the Fortran automatic arrays come out of a per-column MYNNWorkspace, a stack of
  *     columns in a scratch FArrayBox that each routine pushes on entry and pops on exit.
+ *     Like Fortran's, they start uninitialized (get); get_zeroed is for the few that must
+ *     start at zero.
  *
  * Index convention: k = 0 is the lowest cell (Fortran kts), k = nz-1 the highest (kte);
  * face (w-level) arrays such as zw run 0..nz.  Every work column holds nz+1 values.
@@ -28,6 +30,7 @@
 #include "ERF_SaturationUtils.H"
 
 #include <cmath>
+#include <limits>
 
 namespace mynnedmf {
 
@@ -63,13 +66,28 @@ struct MYNNWorkspace
     int ncol = 0;              // work columns available
     int next = 0;              // first free work column
 
-    /** A zeroed work column of nz+1 values */
+    /**
+     * A work column of nz+1 values, uninitialized like a Fortran automatic array: the
+     * routine writes every value it reads.  (The harness poisons these with NaN, see
+     * MYNN_WORKSPACE_POISON, to check that.)
+     */
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     MYNNCol get () noexcept
     {
         AMREX_ASSERT(next < ncol);
         MYNNCol c{base + next*cstride, kstride};
         ++next;
+#ifdef MYNN_WORKSPACE_POISON
+        for (int k = 0; k <= nz; ++k) { c(k) = std::numeric_limits<Real>::quiet_NaN(); }
+#endif
+        return c;
+    }
+
+    /** A work column of nz+1 zeros, for the ones WRF zeroes or that stand for zero */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    MYNNCol get_zeroed () noexcept
+    {
+        MYNNCol c = get();
         for (int k = 0; k <= nz; ++k) { c(k) = Real(0.0); }
         return c;
     }
@@ -92,7 +110,7 @@ struct MYNNBlock
     MYNNCol column (int m) const noexcept { return MYNNCol{p + m*cs, s}; }
 };
 
-/** n zeroed work columns as one block */
+/** n work columns as one block (uninitialized, like get) */
 [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 MYNNBlock get_block (MYNNWorkspace& ws, int n) noexcept
 {

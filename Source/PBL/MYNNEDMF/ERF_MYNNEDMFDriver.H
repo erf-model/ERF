@@ -70,7 +70,7 @@ struct MYNNColumnOutput
 
 namespace detail {
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    MYNNCol or_work (MYNNCol c, MYNNWorkspace& ws) noexcept { return c.valid() ? c : ws.get(); }
+    MYNNCol or_work (MYNNCol c, MYNNWorkspace& ws) noexcept { return c.valid() ? c : ws.get_zeroed(); }
 
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     MYNNCol or_zero (bool use, MYNNCol c, MYNNCol zero) noexcept { return (use && c.valid()) ? c : zero; }
@@ -106,15 +106,15 @@ void mynn_column_init (int nz, const MYNNColumnInput& in, MYNNColumnState& st,
                        MYNNWorkspace& ws, const MYNNConstants& c) noexcept
 {
     MYNNWorkspaceScope scope(ws);
-    MYNNCol zero   = ws.get();
+    MYNNCol zero   = ws.get_zeroed();
     MYNNCol sqi    = detail::or_zero(flag_qi, in.sqi, zero);
     MYNNCol zw     = ws.get();
     MYNNCol sqw    = ws.get();
     MYNNCol thl    = ws.get();
     MYNNCol thetav = ws.get();
-    MYNNCol edmf_w = ws.get();
-    MYNNCol edmf_a = ws.get();
-    MYNNCol rstoch = ws.get();
+    MYNNCol edmf_w = ws.get_zeroed();  // no plumes yet
+    MYNNCol edmf_a = ws.get_zeroed();
+    MYNNCol rstoch = ws.get_zeroed();  // SPP is not ported: zero pattern
 
     for (int k = 0; k < nz; ++k) {
         st.sh(k) = st.sm(k) = st.el(k) = Real(0.);
@@ -166,7 +166,7 @@ void mynn_column_step (int nz, Real delt, const MYNNColumnInput& in, MYNNColumnS
 {
     MYNNWorkspaceScope scope(ws);
 
-    MYNNCol zero = ws.get();
+    MYNNCol zero = ws.get_zeroed();
     // Snow is not mixed: WRF passes kzero for qs and sqs to mynn_tendencies
     MYNNCol sqi   = detail::or_zero(flag.qi, in.sqi, zero);
     MYNNCol sqs   = detail::or_zero(flag.qs, in.sqs, zero);
@@ -217,15 +217,15 @@ void mynn_column_step (int nz, Real delt, const MYNNColumnInput& in, MYNNColumnS
     // Subgrid clouds and the buoyancy coefficients
     MYNNCol vt  = ws.get();
     MYNNCol vq  = ws.get();
-    MYNNCol sgm = ws.get();
-    MYNNCol rstoch = ws.get();  // SPP is not ported: zero pattern
+    MYNNCol sgm = ws.get_zeroed();     // inout; mym_condensation leaves the top cell
+    MYNNCol rstoch = ws.get_zeroed();  // SPP is not ported: zero pattern
     mym_condensation(nz, in.dz, in.xland, thl, sqw, in.sqv, in.sqc, sqi, sqs, in.p, in.exner,
                      st.tsq, st.qsq, st.cov, st.sh, st.el, opt.cloudpdf,
                      qc_bl, qi_bl, cldfra_bl, st.pblh, vt, vq, in.th, sgm,
                      opt.spp_pbl, rstoch, c);
 
     // Mass flux (top-down mixing and downdrafts are off: bl_mynn_topdown = bl_mynn_edmf_dd = 0)
-    MYNNCol tkeprodtd = ws.get();
+    MYNNCol tkeprodtd = ws.get_zeroed();  // no top-down mixing
     DMPMFOutput mf;
     mf.edmf_a   = detail::or_work(out.edmf_a, ws);
     mf.edmf_w   = detail::or_work(out.edmf_w, ws);
@@ -237,10 +237,13 @@ void mynn_column_step (int nz, Real delt, const MYNNColumnInput& in, MYNNColumnS
         mf.edmf_a(k) = mf.edmf_w(k) = mf.edmf_qt(k) = Real(0.);
         mf.edmf_thl(k) = mf.edmf_ent(k) = mf.edmf_qc(k) = Real(0.);
     }
-    mf.s_aw = ws.get(); mf.s_awthl = ws.get(); mf.s_awqt = ws.get(); mf.s_awqv = ws.get();
-    mf.s_awqc = ws.get(); mf.s_awu = ws.get(); mf.s_awv = ws.get(); mf.s_awqke = ws.get();
-    mf.s_awqnc = ws.get(); mf.s_awqni = ws.get(); mf.s_awqnwfa = ws.get();
-    mf.s_awqnifa = ws.get(); mf.s_awqnbca = ws.get();
+    // Zero, as WRF sets them, since mym_predict and mynn_tendencies read them with or
+    // without the mass flux
+    mf.s_aw = ws.get_zeroed(); mf.s_awthl = ws.get_zeroed(); mf.s_awqt = ws.get_zeroed();
+    mf.s_awqv = ws.get_zeroed(); mf.s_awqc = ws.get_zeroed(); mf.s_awu = ws.get_zeroed();
+    mf.s_awv = ws.get_zeroed(); mf.s_awqke = ws.get_zeroed(); mf.s_awqnc = ws.get_zeroed();
+    mf.s_awqni = ws.get_zeroed(); mf.s_awqnwfa = ws.get_zeroed();
+    mf.s_awqnifa = ws.get_zeroed(); mf.s_awqnbca = ws.get_zeroed();
     mf.sub_thl = detail::or_work(out.sub_thl, ws);
     mf.sub_sqv = detail::or_work(out.sub_sqv, ws);
     mf.det_thl = detail::or_work(out.det_thl, ws);
@@ -248,8 +251,8 @@ void mynn_column_step (int nz, Real delt, const MYNNColumnInput& in, MYNNColumnS
     for (int k = 0; k < nz; ++k) {
         mf.sub_thl(k) = mf.sub_sqv(k) = mf.det_thl(k) = mf.det_sqv(k) = Real(0.);
     }
-    mf.sub_u = ws.get(); mf.sub_v = ws.get(); mf.det_sqc = ws.get();
-    mf.det_u = ws.get(); mf.det_v = ws.get();
+    mf.sub_u = ws.get_zeroed(); mf.sub_v = ws.get_zeroed(); mf.det_sqc = ws.get_zeroed();
+    mf.det_u = ws.get_zeroed(); mf.det_v = ws.get_zeroed();
 
     out.maxwidth = Real(0.); out.maxmf = Real(0.); out.ztop = Real(0.); out.ktop = -1;
     if (opt.edmf > 0) {
@@ -264,7 +267,8 @@ void mynn_column_step (int nz, Real delt, const MYNNColumnInput& in, MYNNColumnS
     MYNNCol dfm = ws.get(), dfh = ws.get(), dfq = ws.get();
     MYNNCol tcd = ws.get(), qcd = ws.get();
     MYNNCol pdk = ws.get(), pdt = ws.get(), pdq = ws.get(), pdc = ws.get();
-    MYNNCol qshear = ws.get(), qbuoy = ws.get(), qwt = ws.get(), qdiss = ws.get();
+    // tke_budget outputs: written only with tke_budget = 1
+    MYNNCol qshear = ws.get_zeroed(), qbuoy = ws.get_zeroed(), qwt = ws.get_zeroed(), qdiss = ws.get_zeroed();
     mym_turbulence(nz, in.xland, opt.closure, in.dz, in.dx, zw, in.u, in.v, thl, thetav,
                    in.sqc, sqw, st.qke, st.tsq, st.qsq, st.cov, vt, vq,
                    st.rmol, flt, fltv, flq, st.pblh, in.th, st.sh, st.sm, st.el,

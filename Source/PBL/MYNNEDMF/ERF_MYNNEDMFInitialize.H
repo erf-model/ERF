@@ -47,8 +47,11 @@ void mym_initialize (int nz, Real xland, MYNNCol dz, Real dx, MYNNCol zw,
     MYNNCol gm  = ws.get();
     MYNNCol gh  = ws.get();
     MYNNCol qkw = ws.get();
-    MYNNCol vt  = ws.get();  // ql, vt and vq are zero
+    MYNNCol vt  = ws.get();
     MYNNCol vq  = ws.get();
+
+    // No clouds yet: ql, vt and vq are zero, as WRF sets them
+    for (int k = 0; k <= nz; ++k) { ql(k) = vt(k) = vq(k) = Real(0.0); }
 
     const int kte = nz - 1;
     constexpr Real pmz = Real(1.), phh = Real(1.);
