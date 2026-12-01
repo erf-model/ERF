@@ -2516,18 +2516,49 @@ ERF::ReadCheckpointFile ()
             // Legacy checkpoints without this directory fall back to cold-init.
             std::string LsmRestartDir(restart_chkfile + "/noahmp_restart");
             for (int lev = 0; lev <= finest_level; ++lev) {
-                std::string LsmRestartFile = LsmRestartDir + "/Level_" + std::to_string(lev) + ".nc";
-                if (amrex::FileExists(LsmRestartFile)) {
-                    lsm.Read_Lsm_Restart(lev, LsmRestartDir);
-                    Print() << "Restored full NoahMP prognostic state from "
-                            << LsmRestartFile << " at level " << lev << std::endl;
-                } else {
-                    Print() << "NoahMP restart file " << LsmRestartFile << " is not present at level " << lev << std::endl;
-                    if (lev == 0) {
-                        Print() << "WARNING: NoahMP will cold-initialize from wrfinput at level " << lev << std::endl;
+                const int num_nests =
+                    (lev < static_cast<int>(nc_init_file.size()) && nc_init_file[lev].size() > 1)
+                        ? static_cast<int>(nc_init_file[lev].size())
+                        : 1;
+                if (num_nests > 1) {
+                    int found = 0;
+                    std::string missing_files;
+                    for (int n = 0; n < num_nests; ++n) {
+                        std::string f = LsmRestartDir + "/Level_" + std::to_string(lev) +
+                                        "_" + std::to_string(n) + ".nc";
+                        if (amrex::FileExists(f)) {
+                            ++found;
+                        } else {
+                            if (!missing_files.empty()) { missing_files += ", "; }
+                            missing_files += f;
+                        }
+                    }
+                    if (found == num_nests) {
+                        lsm.Read_Lsm_Restart(lev, LsmRestartDir);
+                        Print() << "Restored full NoahMP prognostic state from " << num_nests
+                                << " sibling nest files (" << LsmRestartDir << "/Level_" << lev
+                                << "_0.." << (num_nests - 1) << ".nc) at level " << lev << std::endl;
+                    } else if (found > 0) {
+                        amrex::Abort("Incomplete NoahMP multi-nest restart checkpoint at level " +
+                                     std::to_string(lev) + ": missing " + missing_files);
                     } else {
-                        Print() << "NOTE: NoahMP will cold-initialize if a wrfinput file is present at level " << lev
-                                << " or it will interpolate from coarse if the file does not exist." << std::endl;
+                        Print() << "NoahMP sibling-nest restart files are not present at level "
+                                << lev << "; cold-initializing from wrfinput files." << std::endl;
+                    }
+                } else {
+                    std::string LsmRestartFile = LsmRestartDir + "/Level_" + std::to_string(lev) + ".nc";
+                    if (amrex::FileExists(LsmRestartFile)) {
+                        lsm.Read_Lsm_Restart(lev, LsmRestartDir);
+                        Print() << "Restored full NoahMP prognostic state from "
+                                << LsmRestartFile << " at level " << lev << std::endl;
+                    } else {
+                        Print() << "NoahMP restart file " << LsmRestartFile << " is not present at level " << lev << std::endl;
+                        if (lev == 0) {
+                            Print() << "WARNING: NoahMP will cold-initialize from wrfinput at level " << lev << std::endl;
+                        } else {
+                            Print() << "NOTE: NoahMP will cold-initialize if a wrfinput file is present at level " << lev
+                                    << " or it will interpolate from coarse if the file does not exist." << std::endl;
+                        }
                     }
                 }
             } // lev
