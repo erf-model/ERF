@@ -356,8 +356,8 @@ relevant section.
       of six hydrometeor species.  See :ref:`Microphysics`.
 
    WW3
-      WAVEWATCH III -- the ocean surface wave model that ERF can couple to.  See
-      :ref:`CouplingToWW3`.
+      WAVEWATCH III -- the ocean surface wave model that ERF can couple to, through
+      COASTER.  See :ref:`CouplingToWW3`.
 
    YSU
       Yonsei University -- a nonlocal PBL scheme with countergradient mixing.  See

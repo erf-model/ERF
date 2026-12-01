@@ -802,21 +802,9 @@ ERF::ERF_shared ()
     base_state.resize(nlevs_max);
     base_state_new.resize(nlevs_max);
 
-    // Wave coupling data
+    // Wave coupling data, allocated only when a driver supplies it
     Hwave.resize(nlevs_max);
     Lwave.resize(nlevs_max);
-    for (int lev = 0; lev < max_level; ++lev)
-    {
-        Hwave[lev] = nullptr;
-        Lwave[lev] = nullptr;
-    }
-    Hwave_onegrid.resize(nlevs_max);
-    Lwave_onegrid.resize(nlevs_max);
-    for (int lev = 0; lev < max_level; ++lev)
-    {
-        Hwave_onegrid[lev] = nullptr;
-        Lwave_onegrid[lev] = nullptr;
-    }
 
     // Theta prim for MOST
     Theta_prim.resize(nlevs_max);

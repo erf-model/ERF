@@ -5969,10 +5969,6 @@ file holds ``LANDMASK``. Every other level, a metgrid level with no file or with
 has no ``LANDMASK`` included, takes ``erf.is_land`` of its level (default 1), so a level 1 over
 a level 0 of water is land unless ``erf.is_land`` says otherwise.
 
-The WW3 coupling rewrites the land mask from the wave height at every step. A column that turns
-from water to land would resume the balance from the state it held as water, so a build with the
-WW3 coupling stops at the start when ``erf.radiation.seb_prognostic_enable`` is true.
-
 A run with no water column is unchanged. These runs change: a ``seb_enable`` run with
 ``erf.is_land = 0`` on a level, a ``seb_enable`` run whose ``wrfinput`` or metgrid ``LANDMASK``
 has zeros, and a restart of such a run from a checkpoint written before this behavior (the water

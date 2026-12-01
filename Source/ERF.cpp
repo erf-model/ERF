@@ -782,8 +782,7 @@ ERF::fill_seb_from_coarse (int lev)
     iMultiFab* crse_lmask = lmask_lev[lev-1].empty() ? nullptr : lmask_lev[lev-1][0].get();
     const iMultiFab* fine_lmask = lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get();
     const bool crse_has_water = seb_land_mask_has_water(crse_lmask);
-    // The 3 x 3 test reads the mask's ghost columns; the WW3 coupling rewrites the valid
-    // columns only.
+    // The 3 x 3 test reads the mask's ghost columns
     if (crse_has_water) { crse_lmask->FillBoundary(geom[lev-1].periodicity()); }
     Long n_no_land_source = 0;
     bool counted = false;
@@ -2574,24 +2573,6 @@ ERF::InitData_post ()
     // With erf.radiation.seb_soil_type_from_file or seb_vegetation_type_from_file: check
     // that every land column holds a category of the tables, and report them.
     for (int lev = 0; lev <= finest_level; ++lev) { init_seb_type_maps(lev); }
-
-#ifdef ERF_USE_WW3_COUPLING
-    // read_waves rewrites the land mask from the wave height every step. The average-down
-    // and the fill of the force-restore balance follow the mask as it is. A column that
-    // turns from water to land would resume the balance from the state it held while it
-    // was water, so the two are not combined.
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
-        solverChoice.radChoice.seb_prognostic_enable) {
-        amrex::Abort("erf.radiation.seb_prognostic_enable = true is not supported with the WW3 "
-                     "coupling: the coupling rewrites the land mask during the run");
-    }
-    int my_lev = 0;
-    amrex::Print() <<  " About to call send_to_ww3 from ERF.cpp" << std::endl;
-    send_to_ww3(my_lev);
-    amrex::Print() <<  " About to call read_waves from ERF.cpp"  << std::endl;
-    read_waves(my_lev);
-   // send_to_ww3(my_lev);
-#endif
 
     // Create wall distance field for RANS model
     for (int lev = 0; lev <= finest_level; lev++) {
@@ -6182,6 +6163,13 @@ ERF::Define_ERFFillPatchers (int lev)
     FPr_w[lev-1].Define(convert(ba_fine, IntVect(0,0,1)), dm_fine, geom[lev]  ,
                         convert(ba_crse, IntVect(0,0,1)), dm_crse, geom[lev-1],
                         -cf_width, -cf_set_width, 1, &face_cons_linear_interp);
+
+    // With two-way coupling the average-down overwrites the coarse faces under the fine level, so
+    //    the face fill leaves those out of its slopes (ERFFillPatcher::InterpFace)
+    const bool two_way = (solverChoice.coupling_type == CouplingType::TwoWay);
+    FPr_u[lev-1].SetSkipCoveredSlopes(two_way);
+    FPr_v[lev-1].SetSkipCoveredSlopes(two_way);
+    FPr_w[lev-1].SetSkipCoveredSlopes(two_way);
 }
 
 bool
