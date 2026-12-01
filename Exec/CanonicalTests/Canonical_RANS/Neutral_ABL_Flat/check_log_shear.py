@@ -29,7 +29,7 @@ velocity both the closure and the production of k saw.
 
        (rho k_log - rho k_central) / (DT Kmv) = S_log^2 - S_central^2.
 
-With --stretched the layers are not uniform: the heights of the cell centres
+With --stretched the layers are not uniform: the heights of the cell centers
 are read from the plotfile (z_phys), the central stencil is the mean of the
 differences over the two faces of the cell, as ComputeStrain_S forms it, and
 the checks against the closed form and the pinned ratios are left out (the

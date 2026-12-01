@@ -128,7 +128,7 @@ TEST(SEBSoilMoisture, SoilResistanceFollowsSakaguchiZeng)
                                               Real(0.1), noahmp_soil_resistance_exponent), Real(1.0e6));
 }
 
-TEST(SEBSoilMoisture, TwoSourceSurfaceMixingRatioAndVapourDeficit)
+TEST(SEBSoilMoisture, TwoSourceSurfaceMixingRatioAndVaporDeficit)
 {
     using namespace erf_surface_moisture;
     const Real q_sat = Real(0.020);
@@ -153,10 +153,10 @@ TEST(SEBSoilMoisture, TwoSourceSurfaceMixingRatioAndVapourDeficit)
                                                 q_sat, Real(0.2), q_air),
                 q_air + Real(0.1) * (Real(0.2) * q_sat - q_air), tol);
     // The vapor-deficit factor: 1 with no deficit, smaller with one, floored at 0.01.
-    EXPECT_EQ(vapour_deficit_factor(Real(36.35), Real(0.010), Real(0.012)), Real(1.0));
-    EXPECT_NEAR(vapour_deficit_factor(Real(36.35), Real(0.020), Real(0.010)),
+    EXPECT_EQ(vapor_deficit_factor(Real(36.35), Real(0.010), Real(0.012)), Real(1.0));
+    EXPECT_NEAR(vapor_deficit_factor(Real(36.35), Real(0.020), Real(0.010)),
                 Real(1.0) / (Real(1.0) + Real(0.3635)), tol);
-    EXPECT_EQ(vapour_deficit_factor(Real(1.0e6), Real(0.020), Real(0.010)), Real(0.01));
+    EXPECT_EQ(vapor_deficit_factor(Real(1.0e6), Real(0.020), Real(0.010)), Real(0.01));
     // The canopy resistance divides by that factor and is capped after the divide, so a
     // resistance below the cap cannot exceed it once the factor is applied.
     EXPECT_NEAR(canopy_resistance(Real(200.0), Real(36.35), Real(0.020), Real(0.010)),
@@ -279,8 +279,9 @@ TEST(SEBSoilMoisture, DayOfYearCountsFromZeroAsNoahMP)
 
 TEST(SEBSoilMoisture, UnvegetatedCategoriesHaveNoRoughness)
 {
-    // Snow and ice, barren and water: Z0MVT = 0 and no leaf area all year, which is why
-    // erf.radiation.seb_vegetation_type stops at start-up on them.
+    // Snow and ice, barren and water: Z0MVT = 0 and no leaf area all year. With urban (13)
+    // and barren tundra (20), which have no leaf area but Z0MVT > 0, they are the categories
+    // on which erf.radiation.seb_vegetation_type stops at start-up.
     for (int category : {15, 16, 17}) {
         const NoahMPVegetationParams* veg = noahmp_vegetation_params(category);
         ASSERT_NE(veg, nullptr);
@@ -292,6 +293,22 @@ TEST(SEBSoilMoisture, UnvegetatedCategoriesHaveNoRoughness)
         if (category >= 15 && category <= 17) { continue; }
         EXPECT_GT(noahmp_vegetation_params(category)->z0, Real(0.0)) << "category " << category;
     }
+}
+
+TEST(SEBSoilMoisture, CategoriesWithoutLeafAreaHaveNoVegetation)
+{
+    // NoahmpTable.TBL, MODIS: LAI_JAN ... LAI_DEC and SAI_JAN ... SAI_DEC are 0 in every
+    // month for urban (13), snow and ice (15), barren (16), water (17) and barren tundra
+    // (20), and Noah-MP treats a surface without leaf or stem area as bare ground.
+    for (int category = 1; category <= 20; ++category) {
+        const bool bare = (category == 13 || category == 15 || category == 16 ||
+                           category == 17 || category == 20);
+        EXPECT_EQ(noahmp_has_vegetation(*noahmp_vegetation_params(category)), !bare)
+            << "category " << category;
+    }
+    // Deciduous categories with LAI 0 in winter still have vegetation.
+    EXPECT_EQ(noahmp_vegetation_params(3)->lai[0], Real(0.0));
+    EXPECT_TRUE(noahmp_has_vegetation(*noahmp_vegetation_params(3)));
 }
 
 TEST(SEBSoilMoisture, BareSoilAtTheWiltingPointDoesNotEvaporate)

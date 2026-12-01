@@ -217,6 +217,8 @@ erf_init_dens_hse_moist (amrex::MultiFab& rho_hse,
 
     bool use_empirical = false;
     pp.query("use_empirical_psat",use_empirical);
+    // The legacy empirical fit is Huang (2018); otherwise use erf.saturation_method
+    const SatMethod sat_method = use_empirical ? SatMethod::Huang : SolverChoice::saturation_method;
 
     amrex::Real z_tr_1 = -one;
     amrex::Real z_tr_2 = -one;
@@ -238,11 +240,11 @@ erf_init_dens_hse_moist (amrex::MultiFab& rho_hse,
     if (use_physical_z()) {
         HSEutils::init_isentropic_hse_no_terrain( h_t.data(), h_r.data(), h_p.data(),
                                                   h_q_v.data(), zlevels_stag.data(), khi, q_t, eq_pot_temp,
-                                                  use_empirical, T_from_theta, z_tr_1, z_tr_2,
+                                                  sat_method, T_from_theta, z_tr_1, z_tr_2,
                                                   theta_0, theta_tr, T_tr);
     } else {
         HSEutils::init_isentropic_hse_no_terrain( h_t.data(), h_r.data(), h_p.data(),
-                                                  h_q_v.data(), dz, geom.ProbLo(2), khi, q_t, eq_pot_temp, use_empirical,
+                                                  h_q_v.data(), dz, geom.ProbLo(2), khi, q_t, eq_pot_temp, sat_method,
                                                   T_from_theta, z_tr_1, z_tr_2,
                                                   theta_0, theta_tr, T_tr);
     }

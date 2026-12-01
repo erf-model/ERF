@@ -5,7 +5,7 @@
 #include "ERF_TileNoZ.H"
 #include "ERF_Constants.H"
 #include "ERF_PlanarBoundary.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_TypedInterp.H"
 #include <AMReX_PlotFileUtil.H>
 #include "ERF.H"
@@ -2325,6 +2325,7 @@ void SLM::init_slm_vars (bool reset_soil_targets)
         auto pref_arr  = lsm_fab_vars[LsmVar_SLM::pref]->const_array(mfi);
 
         //auto landtype_arr = landtype.const_array(mfi);
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int)
         {
             if (landmask_arr(i, j, 0) == 1)
@@ -2334,11 +2335,11 @@ void SLM::init_slm_vars (bool reset_soil_targets)
                 // soil surface specific humidity
                 if (tsurf_arr(i, j, 0) > tfriz)
                 {
-                    erf_qsatw(tsurf_arr(i, j, 0), pref_arr(i, j, 0), q_ground);
+                    erf_qsatw(tsurf_arr(i, j, 0), pref_arr(i, j, 0), q_ground, sat_method);
                 }
                 else
                 {
-                    erf_qsati(tsurf_arr(i, j, 0), pref_arr(i, j, 0), q_ground);
+                    erf_qsati(tsurf_arr(i, j, 0), pref_arr(i, j, 0), q_ground, sat_method);
                 }
                 q_ground *= soilw_arr(i, j, d_khi_lsm);
                 q_gr_arr(i, j, 0) = q_ground;
@@ -2496,6 +2497,7 @@ void SLM::rebuild_restart_fields ()
         auto t_cas_arr = t_cas.const_array(mfi);
         auto q_cas_arr = q_cas.const_array(mfi);
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
         {
             if (landmask_arr(i, j, 0) != 1) {
@@ -2509,7 +2511,7 @@ void SLM::rebuild_restart_fields ()
             amrex::Real q_ground;
             amrex::Real dew_factor = one;
             if (t_ground_skin_arr(i, j, 0) >= tfriz) {
-                erf_qsatw(t_ground_skin_arr(i, j, 0), pref_arr(i, j, 0), q_ground);
+                erf_qsatw(t_ground_skin_arr(i, j, 0), pref_arr(i, j, 0), q_ground, sat_method);
                 if (mws_arr(i, j, 0) == zero) {
                     const amrex::Real humidity_factor = fh_calc(
                         t_ground_skin_arr(i, j, 0),
@@ -2520,7 +2522,7 @@ void SLM::rebuild_restart_fields ()
                     q_ground *= humidity_factor;
                 }
             } else {
-                erf_qsati(t_ground_skin_arr(i, j, 0), pref_arr(i, j, 0), q_ground);
+                erf_qsati(t_ground_skin_arr(i, j, 0), pref_arr(i, j, 0), q_ground, sat_method);
             }
 
             q_gr_arr(i, j, 0) = q_ground;
@@ -3336,6 +3338,7 @@ SLM::AdvanceSLM ()
         // NOAHMP radiation calculation
         radiation_noahmp(mfi);
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int)
         {
             if (landmask_arr(i, j, 0) != 1) {
@@ -3403,7 +3406,7 @@ SLM::AdvanceSLM ()
                 // Specific humidity at top soil
                 if (soilt_arr(i, j, d_khi_lsm) > tfriz)
                 {
-                    erf_qsatw(soilt_arr(i, j, d_khi_lsm), pref_arr(i, j, 0), q_gr_arr(i, j, 0));
+                    erf_qsatw(soilt_arr(i, j, d_khi_lsm), pref_arr(i, j, 0), q_gr_arr(i, j, 0), sat_method);
                     sdew_arr(i, j, 0) = one;
                     if (mws_arr(i, j, 0) == zero)
                     {
@@ -3421,7 +3424,7 @@ SLM::AdvanceSLM ()
                 }
                 else
                 {
-                    erf_qsati(soilt_arr(i, j, d_khi_lsm), pref_arr(i, j, 0), q_gr_arr(i, j, 0));
+                    erf_qsati(soilt_arr(i, j, d_khi_lsm), pref_arr(i, j, 0), q_gr_arr(i, j, 0), sat_method);
                     sdew_arr(i, j, 0) = one;
                 }
                 q_sfc_arr(i, j, 0) = q_gr_arr(i, j, 0);
@@ -3494,11 +3497,11 @@ SLM::AdvanceSLM ()
             amrex::Real qsat_canop;
             if (t_canop_arr(i, j, 0) >= tfriz)
             {
-                erf_qsatw(t_canop_arr(i, j, 0), pref_arr(i, j, 0), qsat_canop);
+                erf_qsatw(t_canop_arr(i, j, 0), pref_arr(i, j, 0), qsat_canop, sat_method);
             }
             else
             {
-                erf_qsati(t_canop_arr(i, j, 0), pref_arr(i, j, 0), qsat_canop);
+                erf_qsati(t_canop_arr(i, j, 0), pref_arr(i, j, 0), qsat_canop, sat_method);
             }
 
             q_gr_loc = q_gr_arr(i, j, 0);
@@ -3859,6 +3862,7 @@ void SLM::resistances (const amrex::MFIter &mfi)
     }
     const amrex::Real d_cwpvt_default = one;  // default value if not from table
 
+    const SatMethod sat_method = SolverChoice::saturation_method;
     ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int)
     {
         if (landmask_arr(i, j, 0) != 1) {
@@ -4028,7 +4032,7 @@ void SLM::resistances (const amrex::MFIter &mfi)
             // Noah uses VPD in mixing ratio units (kg/kg), not vapor pressure (hPa)
             // Reference: Noah LSM CANRES subroutine, Chen et al. (1996, 2001)
             amrex::Real qsatw;
-            erf_qsatw(t_cas_arr(i, j, 0), pref_arr(i, j, 0), qsatw);
+            erf_qsatw(t_cas_arr(i, j, 0), pref_arr(i, j, 0), qsatw, sat_method);
             amrex::Real VPD_mixratio = qsatw - q_cas_arr(i, j, 0); // VPD in mixing ratio [kg/kg]
             rc_fac_vpd = one / (one + hs_rc_arr(i, j, 0) * VPD_mixratio);
             rc_fac_vpd = std::max(rc_fac_vpd, amrex::Real(0.01));
@@ -4037,7 +4041,7 @@ void SLM::resistances (const amrex::MFIter &mfi)
             // Above is modified following changes in gSAM-SLM
             amrex::Real e_cas, es_cas;
             e_cas = q_cas_arr(i, j, 0) * pref_arr(i, j ,0)/(0.622+0.388*q_cas_arr(i, j, 0)); //vapor pressure in hPa (mb)
-            es_cas = erf_esatw(t_cas_arr(i, j, 0));
+            es_cas = erf_esatw(t_cas_arr(i, j, 0), sat_method);
             // NoahMP Jarvis form: hyperbolic response to VPD
             rc_fac_vpd = one / (one + hs_rc_arr(i, j, 0) * (es_cas - e_cas));
             *///
@@ -4145,6 +4149,7 @@ void SLM::fluxes_canopy (const amrex::MFIter &mfi)
 
     auto prsfc_arr  = lsm_fab_vars[LsmVar_SLM::prsfc]->array(mfi);
 
+    const SatMethod sat_method = SolverChoice::saturation_method;
     ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int)
     {
         if (landmask_arr(i, j, 0) != 1) {
@@ -4172,7 +4177,7 @@ void SLM::fluxes_canopy (const amrex::MFIter &mfi)
                 // Evaporation from canopy. SLM treats only a canopy above freezing:
                 // check_canopy_above_freezing stops the run otherwise.
 
-                erf_qsatw(t_canop_arr(i, j, 0), pref_arr(i, j, 0), qsat_canop);
+                erf_qsatw(t_canop_arr(i, j, 0), pref_arr(i, j, 0), qsat_canop, sat_method);
 
                 // direct evaporation from the water held on canopy
                 // evaporation/dew only possible if canopy temperature is above freezing
@@ -4322,6 +4327,7 @@ void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi)
     const amrex::Real d_rsurf_exp = rsurf_exp;
 
 
+    const SatMethod sat_method = SolverChoice::saturation_method;
     ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int)
     {
         if (landmask_arr(i, j, 0) != 1) {
@@ -4347,7 +4353,7 @@ void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi)
         /* Legacy SLM soil diffusion and resistance formulation:
         amrex::Real q_ground_guess;
         if (t_ground_skin_arr(i, j, 0) >= tfriz) {
-            erf_qsatw(t_ground_skin_arr(i, j, 0), pref_arr(i, j, 0), q_ground_guess);
+            erf_qsatw(t_ground_skin_arr(i, j, 0), pref_arr(i, j, 0), q_ground_guess, sat_method);
             if (mws_arr(i, j, 0) == zero) {
                 q_ground_guess *= fh_calc(t_ground_skin_arr(i, j, 0),
                                           m_pot_sat_arr(i, j, d_khi_lsm),
@@ -4355,7 +4361,7 @@ void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi)
                                           Bconst_arr(i, j, d_khi_lsm));
             }
         } else {
-            erf_qsati(t_ground_skin_arr(i, j, 0), pref_arr(i, j, 0), q_ground_guess);
+            erf_qsati(t_ground_skin_arr(i, j, 0), pref_arr(i, j, 0), q_ground_guess, sat_method);
         }
         amrex::Real soil_diff;
         if (soilw_arr(i, j, d_khi_lsm) >= w_s_FC_arr(i,j,d_khi_lsm) ||
@@ -4430,7 +4436,7 @@ void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi)
             amrex::Real q_ground;
             amrex::Real dew_factor = one;
             if (tg >= tfriz) {
-                erf_qsatw(tg, pref_arr(i, j, 0), q_ground);
+                erf_qsatw(tg, pref_arr(i, j, 0), q_ground, sat_method);
                 if (mws_arr(i, j, 0) == zero) {
                     const amrex::Real humidity_factor = fh_calc(tg,
                         m_pot_sat_arr(i, j, d_khi_lsm), soilw_arr(i, j, d_khi_lsm),
@@ -4439,7 +4445,7 @@ void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi)
                     q_ground *= humidity_factor;
                 }
             } else {
-                erf_qsati(tg, pref_arr(i, j, 0), q_ground);
+                erf_qsati(tg, pref_arr(i, j, 0), q_ground, sat_method);
             }
             const amrex::Real sensible = vegetated
                 ? (tg - t_cas_arr(i, j, 0)) * rhow * cp / r_d_arr(i, j, 0)
@@ -4475,7 +4481,7 @@ void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi)
         amrex::Real q_ground;
         amrex::Real dew_factor = one;
         if (tg >= tfriz) {
-            erf_qsatw(tg, pref_arr(i, j, 0), q_ground);
+            erf_qsatw(tg, pref_arr(i, j, 0), q_ground, sat_method);
             if (mws_arr(i, j, 0) == zero) {
                 const amrex::Real humidity_factor = fh_calc(tg,
                     m_pot_sat_arr(i, j, d_khi_lsm), soilw_arr(i, j, d_khi_lsm),
@@ -4484,7 +4490,7 @@ void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi)
                 q_ground *= humidity_factor;
             }
         } else {
-            erf_qsati(tg, pref_arr(i, j, 0), q_ground);
+            erf_qsati(tg, pref_arr(i, j, 0), q_ground, sat_method);
         }
         const amrex::Real sensible = vegetated
             ? (tg - t_cas_arr(i, j, 0)) * rhow * cp / r_d_arr(i, j, 0)

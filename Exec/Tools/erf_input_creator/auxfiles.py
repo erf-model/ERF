@@ -102,7 +102,7 @@ def _nodes(s):
 
 
 def dummy_hill(s, x: float, y: float) -> float:
-    """A cos^2 hill at the domain centre, 5 percent of the depth high, zero on the lateral faces.
+    """A cos^2 hill at the domain center, 5 percent of the depth high, zero on the lateral faces.
 
     Zero at the faces keeps the table periodic.  With fewer than 16 cells in y it is a ridge across x.
     """
@@ -114,7 +114,7 @@ def dummy_hill(s, x: float, y: float) -> float:
 
 
 def dummy_building(s, x: float, y: float) -> float:
-    """One block at the domain centre: a tenth of the depth high, an eighth of the extent wide."""
+    """One block at the domain center: a tenth of the depth high, an eighth of the extent wide."""
     lx, ly, lz = (s.hi[k] - s.lo[k] for k in range(3))
     inside_x = abs(x - 0.5 * (s.lo[0] + s.hi[0])) <= lx / 16.0 + 1e-9
     inside_y = abs(y - 0.5 * (s.lo[1] + s.hi[1])) <= ly / 16.0 + 1e-9 or s.ridge
@@ -135,7 +135,7 @@ _TABLE_FORMAT = [
     "  line 1: nx (number of x values); line 2: ny",
     "  next nx lines: x [m], strictly increasing; next ny lines: y [m], strictly increasing",
     "  next nx*ny lines: height [m], y fastest: value n belongs to (x[n // ny], y[n % ny])",
-    "x and y are metres in the ERF domain, not longitude and latitude. ERF interpolates bilinearly,",
+    "x and y are meters in the ERF domain, not longitude and latitude. ERF interpolates bilinearly,",
     "so the table need not match the grid.",
 ]
 
@@ -143,7 +143,7 @@ _TABLE_FORMAT = [
 def terrain_table(s) -> AuxFile:
     """erf.terrain_file_name; reader: Source/Utils/ERF_TerrainFileChecks.cpp."""
     return AuxFile(TERRAIN_FILE, "erf.terrain_file_name", _table(s, dummy_hill), [
-        "Dummy content: one smooth hill, %g m high, at the domain centre; zero at the lateral faces."
+        "Dummy content: one smooth hill, %g m high, at the domain center; zero at the lateral faces."
         % (0.05 * (s.hi[2] - s.lo[2])),
     ] + _TABLE_FORMAT + [
         "The table must cover the domain: each end may stop at most one table spacing inside it.",
@@ -157,7 +157,7 @@ def terrain_usgs(s) -> AuxFile:
     rows = ["0.0 0.0", "%d %d" % (len(xs), len(ys))]
     rows += ["%s %s %.6f" % (num(float(x)), num(float(y)), dummy_hill(s, x, y)) for y in ys for x in xs]
     return AuxFile(TERRAIN_USGS_FILE, "erf.terrain_file_name_USGS", "\n".join(rows) + "\n", [
-        "Dummy content: one smooth hill, %g m high, at the domain centre; origin longitude and latitude 0, 0."
+        "Dummy content: one smooth hill, %g m high, at the domain center; origin longitude and latitude 0, 0."
         % (0.05 * (s.hi[2] - s.lo[2])),
         "Format:",
         "  line 1: longitude and latitude [deg] of the table origin",
@@ -170,7 +170,7 @@ def terrain_usgs(s) -> AuxFile:
 def buildings_table(s) -> AuxFile:
     """erf.buildings_file_name; same reader as the terrain table, without the coverage check."""
     return AuxFile(BUILDINGS_FILE, "erf.buildings_file_name", _table(s, dummy_building), [
-        "Dummy content: one block, %g m high, at the domain centre." % (0.1 * (s.hi[2] - s.lo[2])),
+        "Dummy content: one block, %g m high, at the domain center." % (0.1 * (s.hi[2] - s.lo[2])),
     ] + _TABLE_FORMAT + [
         "Heights are building heights above the ground; zero means no building.",
         "The table may cover only part of the domain; outside it there are no buildings.",
@@ -184,7 +184,7 @@ def forest(s) -> AuxFile:
     height, diameter = min(20.0, 0.1 * lz), 0.25 * min(lx, ly)
     row = "1 %s %s %s %s 0.2 6.0 0.8" % tuple(num(float(v)) for v in (xc, yc, height, diameter))
     return AuxFile(FOREST_FILE, "erf.forest_file", row + "\n", [
-        "Dummy content: one patch of trees, %g m tall and %g m across, at the domain centre." % (height, diameter),
+        "Dummy content: one patch of trees, %g m tall and %g m across, at the domain center." % (height, diameter),
         "Format: no header; one row of 8 numbers per patch:",
         "  type (1 or 2), xc [m], yc [m], tree height [m], patch diameter [m], drag coefficient cd,",
         "  leaf area index lai, laimax (fraction of the height where the leaf area density peaks)",
@@ -196,7 +196,7 @@ def windfarm_loc(s) -> AuxFile:
     """erf.windfarm_loc_table with windfarm_loc_type = x_y; reader: ERF_WindFarm.cpp."""
     xc, yc = 0.5 * (s.lo[0] + s.hi[0]), 0.5 * (s.lo[1] + s.hi[1])
     return AuxFile(WINDFARM_LOC_FILE, "erf.windfarm_loc_table", "%s %s\n" % (num(float(xc)), num(float(yc))), [
-        "Dummy content: one turbine at the domain centre.",
+        "Dummy content: one turbine at the domain center.",
         "Format: no header; one row 'x y' [m] per turbine, in the ERF domain.",
     ])
 

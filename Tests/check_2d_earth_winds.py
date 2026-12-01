@@ -5,7 +5,7 @@ Usage: check_2d_earth_winds.py <plt2d> <plt3d> --k K --truelat1 T1 --truelat2 T2
                                --stand-lon L0 [--tol-rad R] [--min-alpha DEG]
 
 The 2D plotfile must hold lon_m, u_east_k_<K> and v_north_k_<K>; the 3D plotfile
-x_velocity and y_velocity (cell centred). On a Lambert-conformal grid the grid x
+x_velocity and y_velocity (cell centered). On a Lambert-conformal grid the grid x
 axis is at
 
     alpha = -n (lon - L0),   n = ln(cos T1 / cos T2) / ln(tan(45 - T1/2) / tan(45 - T2/2))

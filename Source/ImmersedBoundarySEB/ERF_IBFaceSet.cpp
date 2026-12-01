@@ -499,7 +499,7 @@ IBFaceSet::build (const MultiFab& blanking, const Geometry& geom)
             auto const& a = L.array();
             for (int n = m_fab_start[li]; n < m_fab_start[li + 1]; ++n) {
                 h_bid[n] = a(h_nbi[n], h_nbj[n], klo);
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(h_bid[n] >= 1, "erf.ibseb: a face's solid neighbour has no building id");
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(h_bid[n] >= 1, "erf.ibseb: a face's solid neighbor has no building id");
             }
         }
     }
@@ -536,7 +536,7 @@ IBFaceSet::build (const MultiFab& blanking, const Geometry& geom)
     // level rebuilds it with the levels below (add_outside_occluders()).
     build_ray_map({});
     if (m_params.debug) {
-        Print() << "[IBSEB DEBUG] lev=" << m_lev << " buildings labelled in " << n_rounds << " exchange round(s)\n";
+        Print() << "[IBSEB DEBUG] lev=" << m_lev << " buildings labeled in " << n_rounds << " exchange round(s)\n";
     }
     if (m_lev == 0) { warn_fixed_sun_below_floor(); }
 
@@ -879,7 +879,7 @@ IBFaceSet::map_buildings_to_level0 (const IBFaceSet& coarser, const IntVect& rat
     if (!unmapped.empty() && coarser.m_nbld > 0) {
         std::ostringstream os;
         os << "erf.ibseb: level " << m_lev << " has " << unmapped.size()
-           << " building(s) that no labelled column of the level below lies under (level " << m_lev << " number";
+           << " building(s) that no labeled column of the level below lies under (level " << m_lev << " number";
         for (int b : unmapped) { os << " " << b; }
         os << "); they take erf.ibseb.material_default and building_level0 = 0 in the report";
         // Every rank holds the same votes and reaches the same verdict.

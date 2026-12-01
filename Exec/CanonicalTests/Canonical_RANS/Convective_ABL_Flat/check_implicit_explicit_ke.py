@@ -9,7 +9,7 @@ The buoyancy production of k is g/theta_0 times the vertical heat flux of the
 theta diffusion, averaged from the two faces of the cell. Those are the full
 face fluxes whether the vertical diffusion is explicit or implicit, so the
 source must not depend on that choice. The two runs therefore differ only by the time
-discretisation of the diffusion, and the largest planar-mean difference in KE,
+discretization of the diffusion, and the largest planar-mean difference in KE,
 relative to the largest KE of the explicit run, must stay below TOL. If the
 buoyancy term depended on the diffusion of theta (for example on the face flux
 scaled by the explicit fraction, which is zero with the implicit solve), the

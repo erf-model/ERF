@@ -954,6 +954,7 @@ TEST(SurfaceLayer, SkinMoistureFormIsPerLevel)
     moisture.setVal(no_flux_resistance, CanopyResistanceWithoutVPD, 1);
     moisture.setVal(no_flux_resistance, SoilResistance, 1);
     moisture.setVal(Real(1.0), GroundRelativeHumidity, 1);
+    moisture.setVal(Real(0.0), VaporDeficitParameter, 1);
     layer->get_mac_avg_ptr(0, 4)->setVal(q_air);      // reference-height mixing ratio
     layer->get_mac_avg_ptr(0, 6)->setVal(Real(5.0));  // wind speed
     layer->get_u_star(0)->setVal(Real(0.3));
@@ -961,7 +962,7 @@ TEST(SurfaceLayer, SkinMoistureFormIsPerLevel)
     std::unique_ptr<MultiFab> z_phys_nd;
 
     layer->set_skin_temperature(0, &skin);
-    layer->set_skin_moisture(0, &moisture, true, Real(0.0));
+    layer->set_skin_moisture(0, &moisture, true);
     layer->set_skin_moisture(1, nullptr);
     qsurf->setVal(Real(-1.0));
     layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);

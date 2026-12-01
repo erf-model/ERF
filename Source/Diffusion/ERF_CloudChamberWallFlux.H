@@ -11,7 +11,7 @@
 #include "ERF_DataStruct.H"
 #include "ERF_EOS.H"
 #include "ERF_IndexDefines.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "BoundaryConditions/ERF_MOSTUtils.H"
 #include "BoundaryConditions/ERF_WallThermodynamics.H"
 
@@ -463,7 +463,7 @@ wet_wall_qv (const erf_wall_thermodynamics::FaceWall& wall, amrex::Real p_hse) n
 {
     // Apply RH to vapor pressure (hPa) before the capped mixing-ratio conversion.
     // At RH=1 this is the same calculation as erf_qsatw.
-    const amrex::Real e = wall.wetness * erf_esatw(wall.thermal.temperature_K);
+    const amrex::Real e = wall.wetness * erf_esatw(wall.thermal.temperature_K, wall.sat_method);
     return erf_qsat_from_esat(e, p_hse * amrex::Real(0.01));
 }
 

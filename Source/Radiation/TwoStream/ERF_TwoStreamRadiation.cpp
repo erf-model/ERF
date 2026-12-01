@@ -249,6 +249,7 @@ TwoStreamRadiation::resize (int nlevs_max)
     m_t_deep.resize(nlevs_max);
     m_q_deep.resize(nlevs_max);
     m_moisture.resize(nlevs_max);
+    m_sw_down_restart.resize(nlevs_max);
     m_canopy.resize(nlevs_max);
     m_canopy_cosz.resize(nlevs_max);
     m_canopy_alb.resize(nlevs_max);
@@ -339,6 +340,8 @@ TwoStreamRadiation::define_level (int lev,
         } else {
             m_moisture[lev].reset();
         }
+        // Made again only by read_checkpoint; a level defined anew starts without it.
+        m_sw_down_restart[lev].reset();
         // The precipitation rate of the step, and the hydrology's running totals (each a
         // no-op when it is off).
         m_precip.define_level(lev, rad_choice, ba2d, dm);
@@ -603,7 +606,7 @@ copy_surface_plane (const MultiFab& src2d, MultiFab& dst)
 }
 
 const MultiFab*
-TwoStreamRadiation::seb_surface_moisture (int lev)
+TwoStreamRadiation::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
 {
     if (!active() || !m_rad->seb_enable || !m_rad->seb_surface_layer_uses_moisture ||
         lev >= static_cast<int>(m_moisture.size()) || !m_moisture[lev] || !m_q_sfc[lev]) {
@@ -629,6 +632,7 @@ TwoStreamRadiation::seb_surface_moisture (int lev)
     const Real rs_max = vegetated ? veg->rs_max : Real(0.0);
     const Real rgl = vegetated ? veg->rgl : Real(0.0);
     const Real t_opt = vegetated ? veg->t_opt : Real(0.0);
+    const Real hs = vegetated ? veg->hs : Real(0.0);
     const Real smc_max = has_soil ? soil->smc_max : Real(0.0);
     const Real bb = has_soil ? soil->bb : Real(0.0);
     const Real psi_sat = has_soil ? soil->psi_sat : Real(0.0);
@@ -636,11 +640,34 @@ TwoStreamRadiation::seb_surface_moisture (int lev)
     const Real resistance_exponent = noahmp_soil_resistance_exponent;
 
     MultiFab& out = *m_moisture[lev];
+
+    // The categories of the file (erf.radiation.seb_soil_type_from_file and
+    // seb_vegetation_type_from_file). Each needs the one category of its kind, which
+    // RadChoice::init_params checked; a map without it is not used.
+    const bool soil_map = (maps.soil != nullptr) && has_soil;
+    const bool veg_map = (maps.vegetation != nullptr) && vegetated;
+    const bool use_mask = (soil_map || veg_map) && (maps.land_mask != nullptr);
+    for (const iMultiFab* m : {soil_map ? maps.soil : nullptr, veg_map ? maps.vegetation : nullptr,
+                               use_mask ? maps.land_mask : nullptr}) {
+        if (m && (m->boxArray() != out.boxArray() || m->DistributionMap() != out.DistributionMap())) {
+            Abort("TwoStreamRadiation::seb_surface_moisture: the soil or land-use categories or "
+                  "the land mask of "
+                  "level " + std::to_string(lev) + " are not on the grids of the surface fields");
+        }
+    }
+    // The tables in device memory, made once; the kernel reads them through a pointer.
+    if (!m_type_tables) { m_type_tables = std::make_unique<SEBTypeTablesOnDevice>(); }
+    const SEBTypeTables* const tables = m_type_tables->data();
+
     const MultiFab& q_s = *m_q_sfc[lev];
     const MultiFab& t_s = *m_t_sfc[lev];
     // The shortwave down at the surface, from the net the balance holds and the albedo.
     const MultiFab* sw_net = m_sw_flux_sfc[lev].get();
     const MultiFab* albedo = m_alb_sw[lev].get();
+    // Right after a restart, until the first call of advance refills the net shortwave:
+    // the shortwave down of the checkpoint (see write_checkpoint).
+    const MultiFab* sw_down_chk = (lev < static_cast<int>(m_sw_down_restart.size()))
+                                ? m_sw_down_restart[lev].get() : nullptr;
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -651,29 +678,66 @@ TwoStreamRadiation::seb_surface_moisture (int lev)
         const auto t_arr = t_s.const_array(mfi);
         const auto sw_arr = (vegetated && sw_net) ? sw_net->const_array(mfi) : Array4<const Real>{};
         const auto alb_arr = (vegetated && albedo) ? albedo->const_array(mfi) : Array4<const Real>{};
+        const auto chk_arr = (vegetated && sw_down_chk) ? sw_down_chk->const_array(mfi) : Array4<const Real>{};
+        const auto soil_arr = soil_map ? maps.soil->const_array(mfi) : Array4<const int>{};
+        const auto veg_arr = veg_map ? maps.vegetation->const_array(mfi) : Array4<const int>{};
+        const auto mask_arr = use_mask ? maps.land_mask->const_array(mfi) : Array4<const int>{};
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
-            const Real soil_factor = seb_moisture_availability(q_arr(i, j, k), q_wilt, q_fc);
+            // The maps apply on land (land mask >= 1); a water column keeps the inputs'.
+            const bool land = !use_mask || mask_arr(i, j, k) >= 1;
+            // The column's soil: its category's where the map holds a usable one, the one
+            // category of the inputs elsewhere.
+            Real c_wilt = q_wilt, c_fc = q_fc, c_smc_max = smc_max, c_bb = bb, c_psi_sat = psi_sat;
+            if (soil_map && land) {
+                const SEBSoilColumnParams& sp = tables->soil_of(soil_arr(i, j, k));
+                if (sp.usable) {
+                    c_wilt = sp.wilt;
+                    c_fc = sp.fc;
+                    c_smc_max = sp.smc_max;
+                    c_bb = sp.bb;
+                    c_psi_sat = sp.psi_sat;
+                }
+            }
+            // The column's canopy: its category's where the map holds one, with no
+            // vegetation for a category without (13, 15, 16, 17, 20).
+            bool c_vegetated = vegetated;
+            Real c_rs_min = rs_min, c_rs_max = rs_max, c_rgl = rgl, c_t_opt = t_opt, c_hs = hs;
+            if (veg_map && land) {
+                const SEBVegetationColumnParams& vp = tables->veg_of(veg_arr(i, j, k));
+                if (vp.valid) {
+                    c_vegetated = (vp.vegetated != 0);
+                    c_rs_min = vp.rs_min;
+                    c_rs_max = vp.rs_max;
+                    c_rgl = vp.rgl;
+                    c_t_opt = vp.t_opt;
+                    c_hs = c_vegetated ? vp.hs : Real(0.0);
+                }
+            }
+
+            const Real soil_factor = seb_moisture_availability(q_arr(i, j, k), c_wilt, c_fc);
             out_arr(i, j, k, SoilFactor) = soil_factor;
-            out_arr(i, j, k, VegetationFraction) = f_veg;
+            out_arr(i, j, k, VegetationFraction) = c_vegetated ? f_veg : Real(0.0);
             Real r_c = no_flux_resistance;
             Real r_soil = no_flux_resistance;
-            if (vegetated) {
+            if (c_vegetated) {
                 const Real a = (alb_arr) ? alb_arr(i, j, k) : Real(0.0);
-                const Real sw_down = (sw_arr && a < Real(1.0)) ? sw_arr(i, j, k) / (Real(1.0) - a) : Real(0.0);
-                r_c = seb_canopy_resistance_without_vpd(rs_min, rs_max, rgl, t_opt, lai, sw_down,
-                                                        t_arr(i, j, k), soil_factor);
+                const Real sw_down = chk_arr ? chk_arr(i, j, k)
+                                   : ((sw_arr && a < Real(1.0)) ? sw_arr(i, j, k) / (Real(1.0) - a) : Real(0.0));
+                r_c = seb_canopy_resistance_without_vpd(c_rs_min, c_rs_max, c_rgl, c_t_opt, lai,
+                                                        sw_down, t_arr(i, j, k), soil_factor);
             }
             Real rh_ground = Real(1.0);
             if (has_soil) {
-                r_soil = seb_soil_evaporation_resistance(q_arr(i, j, k), smc_max, q_wilt, bb, d1,
+                r_soil = seb_soil_evaporation_resistance(q_arr(i, j, k), c_smc_max, c_wilt, c_bb, d1,
                                                          resistance_exponent);
-                rh_ground = seb_soil_surface_relative_humidity(q_arr(i, j, k), smc_max, psi_sat,
-                                                               bb, t_arr(i, j, k));
+                rh_ground = seb_soil_surface_relative_humidity(q_arr(i, j, k), c_smc_max, c_psi_sat,
+                                                               c_bb, t_arr(i, j, k));
             }
             out_arr(i, j, k, CanopyResistanceWithoutVPD) = r_c;
             out_arr(i, j, k, SoilResistance) = r_soil;
             out_arr(i, j, k, GroundRelativeHumidity) = rh_ground;
+            out_arr(i, j, k, VaporDeficitParameter) = c_vegetated ? c_hs : Real(0.0);
         });
     }
     return m_moisture[lev].get();
@@ -722,6 +786,35 @@ TwoStreamRadiation::write_checkpoint (int lev, const std::string& checkpointname
     if (seb_q_deep_is_state() && m_q_deep[lev]) {
         VisMF::Write(*m_q_deep[lev],
                      MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_QDeep"));
+    }
+    // The shortwave down at the surface that the canopy resistance reads
+    // (seb_surface_moisture). The surface layer forms the resistance before the step's sweep,
+    // from the net shortwave and the albedo of the previous step, and neither is part of the
+    // state above; without this a restarted run would take seb_sw_flux_default for one step.
+    // The down flux is written, not the albedo, since the albedo maps are applied again at
+    // the start of a run (ERF::init_seb_surface_maps) and would replace a snow-covered one.
+    if (canopy_reads_shortwave() && m_sw_flux_sfc[lev] && m_alb_sw[lev]) {
+        const MultiFab& net = *m_sw_flux_sfc[lev];
+        const MultiFab& alb = *m_alb_sw[lev];
+        MultiFab down(net.boxArray(), net.DistributionMap(), 1, 0);
+        const MultiFab* restored = m_sw_down_restart[lev].get();
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+        for (MFIter mfi(down, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            const Box& bx = mfi.tilebox();
+            const auto d = down.array(mfi);
+            const auto n = net.const_array(mfi);
+            const auto a = alb.const_array(mfi);
+            const auto r = restored ? restored->const_array(mfi) : Array4<const Real>{};
+            // The same expression as seb_surface_moisture, so a restart reads the same value
+            ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                d(i, j, k) = r ? r(i, j, k)
+                           : ((a(i, j, k) < Real(1.0)) ? n(i, j, k) / (Real(1.0) - a(i, j, k)) : Real(0.0));
+            });
+        }
+        VisMF::Write(down, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_SWDown"));
     }
     m_hydro.write_checkpoint(lev, checkpointname);
     m_snow.write_checkpoint(lev, checkpointname);
@@ -825,6 +918,23 @@ TwoStreamRadiation::read_checkpoint (int lev, const std::string& restart_chkfile
                           "neither erf.radiation.seb_deep_prognostic_enable nor "
                           "erf.radiation.seb_init_soil_moisture_from_file is set, and the "
                           "deep moisture is erf.radiation.seb_q_deep_default in every column\n";
+    }
+    // The shortwave down the canopy resistance read in the step before the checkpoint
+    // (see write_checkpoint). It is used until the first call of advance; a checkpoint
+    // without it leaves the net shortwave and the albedo of define_level, as before.
+    const std::string swdown_name =
+        MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SWDown");
+    m_sw_down_restart[lev].reset();
+    if (canopy_reads_shortwave() && m_sw_flux_sfc[lev] && amrex::FileExists(swdown_name + "_H")) {
+        m_sw_down_restart[lev] = std::make_unique<MultiFab>(m_sw_flux_sfc[lev]->boxArray(),
+                                                            m_sw_flux_sfc[lev]->DistributionMap(), 1, 0);
+        erf_checkpoint::read_checkpoint_multifab(*m_sw_down_restart[lev], swdown_name, 0, 0, 1,
+                                                 IntVect(0), false, period);
+    } else if (canopy_reads_shortwave() && m_sw_flux_sfc[lev] && lev == 0) {
+        amrex::Print() << "NOTE: the checkpoint has no TwoStream_SWDown: until the first "
+                          "radiation step the canopy resistance reads "
+                          "erf.radiation.seb_sw_flux_default = " << m_rad->seb_sw_flux_default
+                       << " W/m^2, so this restart does not continue the run bit for bit\n";
     }
     m_hydro.read_checkpoint(lev, restart_chkfile, period);
     m_snow.read_checkpoint(lev, restart_chkfile, period);
@@ -932,6 +1042,10 @@ TwoStreamRadiation::advance (int lev,
     // Only proceed if TwoStream radiation is enabled
     if (!active()) { return; }
     const RadChoice& rad_choice = *m_rad;
+
+    // The checkpoint's shortwave down served the surface layer until now; from here the
+    // net shortwave and the albedo this call writes take over (see read_checkpoint).
+    if (lev < static_cast<int>(m_sw_down_restart.size())) { m_sw_down_restart[lev].reset(); }
 
     // A level on which no box holds a whole column has nothing for the sweep or the surface
     // state to work on; ERF::advance_radiation interpolates its fields from the parent

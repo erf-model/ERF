@@ -3,7 +3,9 @@
 
 #include "ERF_RadiationInterface.H"
 
-#ifdef ERF_USE_RRTMGP
+// RRTMGP radiation needs netCDF for its lookup tables; its Kokkos backend also needs
+// ERF_USE_RRTMGP, but its AMReX backend does not
+#ifdef ERF_USE_NETCDF
 #include "ERF_Radiation.H"
 #endif
 

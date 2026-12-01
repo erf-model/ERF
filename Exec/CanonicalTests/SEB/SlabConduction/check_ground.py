@@ -8,7 +8,7 @@
 
 thick: the slab starts at the skin temperature (320 K) and the interior
     boundary is 20 K colder, so a thermal wave enters from the interior side.
-    Over 20 s it travels a few millimetres into a 32 mm slab of 1 mm layers:
+    Over 20 s it travels a few millimeters into a 32 mm slab of 1 mm layers:
     the flux through the skin must stay zero, the top layer must stay at the
     skin temperature, and the bottom layer must follow the semi-infinite
     erfc solution for a step at a boundary.

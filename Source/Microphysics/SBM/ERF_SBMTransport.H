@@ -92,7 +92,7 @@ struct SBMAMRStageParent {
  * Host fields of a stage that mixes particles: ERF's eddy diffusivity as
  * prepared for the current step (HostPassiveScalar only) and the level's
  * metrics, whose mesh must be the one installed with the mixing policy. A
- * terrain-fitted (VariableDz) stage also reads ERF's cell-centre heights,
+ * terrain-fitted (VariableDz) stage also reads ERF's cell-center heights,
  * with two ghost cells, which its native high-order stencil reads.
  */
 struct SBMStageMixingInputs {
@@ -106,7 +106,7 @@ class SBMTransport;
 /**
  * Stage mixing inputs from ERF's level fields: map factors indexed by
  * MapFacType, the face areas of a stretched or terrain-fitted mesh, the
- * vertical spacing of a stretched one, the nodal and cell-centre heights of a
+ * vertical spacing of a stretched one, the nodal and cell-center heights of a
  * terrain-fitted one, and the eddy diffusivity, which only HostPassiveScalar
  * reads.
  */

@@ -651,6 +651,16 @@ public:
     //! InitData_post
     void init_seb_surface_maps (int lev);
 
+    //! With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file, the
+    //! soil and land-use categories of level lev (ISLTYP, IVGTYP) for the moisture of the
+    //! two-stream balance (null pointers without the inputs)
+    [[nodiscard]] SEBTypeMaps seb_type_maps (int lev) const;
+
+    //! With either input, check that every land column of level lev holds a category of
+    //! the tables and report how many columns hold each; called once per level from
+    //! InitData_post
+    void init_seb_type_maps (int lev);
+
     //! With erf.radiation.seb_surface_layer_uses_skin, hand the two-stream surface energy
     //! balance's skin temperature of level lev to the zlo surface layer before it
     //! computes its fluxes
@@ -721,6 +731,7 @@ public:
     void sum_integrated_quantities (double time);
     void sum_derived_quantities (double time);
     void sum_energy_quantities (double time);
+    void sum_acoustic_energy (double time);
 
     void write_1D_profiles (double time);
     void write_1D_profiles_stag (double time);
@@ -1121,6 +1132,10 @@ public:
 
     // Rebuild base_state[lev] in hydrostatic balance from the coarser level alone
     void rebuild_base_state_from_coarse (int lev);
+
+    // Continue the discrete hydrostatic balance of a refined level's base state into the
+    //   vertical ghost cells of its grids that lie inside the domain
+    void continue_base_state_hse_vertical (int lev, amrex::MultiFab& bs);
 
     // A copy of bs, a base state of level lev, on the boxes of bs's BoxArray grown laterally
     //    by grow, with ng ghost cells, and level lev's heights on the same boxes (z_nd_g nodal,
@@ -2933,6 +2948,19 @@ private:
         amrex::ParallelDescriptor::Barrier("ERF::setRecordEnergyDataInfo");
     }
 
+    void setRecordAcousticDataInfo (const std::string& filename) // NOLINT
+    {
+        if (amrex::ParallelDescriptor::IOProcessor())
+        {
+            acoustic_datalog = std::make_unique<std::fstream>();
+            acoustic_datalog->open(filename.c_str(),std::ios::out|std::ios::app);
+            if (!acoustic_datalog->good()) {
+                amrex::FileOpenFailed(filename);
+            }
+        }
+        amrex::ParallelDescriptor::Barrier("ERF::setRecordAcousticDataInfo");
+    }
+
     // Data sampler for line and plane output
     int line_sampling_interval = -1;
     int plane_sampling_interval = -1;
@@ -2967,6 +2995,12 @@ private:
     amrex::Vector<std::string>       datalogname;
     amrex::Vector<std::string>   der_datalogname;
     amrex::Vector<std::string> tot_e_datalogname;
+
+    // Volume-integrated acoustic energy; u' is measured relative to acoustic_ref_vel
+    bool do_acoustic_datalog = false;
+    std::unique_ptr<std::fstream> acoustic_datalog;
+    std::string acoustic_datalogname;
+    amrex::GpuArray<amrex::Real,AMREX_SPACEDIM> acoustic_ref_vel{{amrex::Real(0),amrex::Real(0),amrex::Real(0)}};
 
     //! The filename of the ith datalog file.
     [[nodiscard]] std::string DataLogName (int i) const noexcept { return datalogname[i]; }

@@ -1,0 +1,387 @@
+#include <array>
+#include <cmath>
+#include <utility>
+
+#include <AMReX.H>
+#include <AMReX_Geometry.H>
+#include <AMReX_MultiFab.H>
+#include <AMReX_iMultiFab.H>
+#include <AMReX_Reduce.H>
+
+#include <gtest/gtest.h>
+
+#include <ERF_NoahMPSoilTable.H>
+#include <ERF_NoahMPVegetationTable.H>
+#include <ERF_RadStruct.H>
+#include <ERF_SEBTypeMaps.H>
+#include <ERF_SimplifiedSEB.H>
+#include <ERF_SurfaceMoisture.H>
+#include <ERF_TwoStreamRadiation.H>
+
+// The soil and land-use categories per column from the initial file, with
+// erf.radiation.seb_soil_type_from_file and erf.radiation.seb_vegetation_type_from_file.
+// ERF hands the moisture field of the balance (TwoStreamRadiation::seb_surface_moisture)
+// the file's ISLTYP and IVGTYP (SEBTypeMaps). What is tested here:
+//   - the tables hold Noah-MP's parameters by category, with water soil (14) unusable and
+//     the land-use categories without vegetation (13, 15, 16, 17, 20) bare;
+//   - each column of the moisture field is what the one-category formulas give for that
+//     column's own category, a water or unknown category taking the inputs' one category;
+//   - without the maps, or with maps that hold the inputs' categories everywhere, the field
+//     is bit-identical to the one-category field;
+//   - the start-up counts and the porosity check.
+//
+// A 4 x 1 level of surface columns, every column with the same skin temperature, water
+// content and shortwave, so the columns differ only through their categories.
+
+namespace {
+
+using namespace amrex;
+using namespace erf_surface_moisture;
+
+constexpr int domain_soil = 3;          // sandy loam
+constexpr int domain_veg = 5;           // mixed forests
+constexpr Real t_skin = Real(295.0);
+constexpr Real q_soil = Real(0.30);     // below the porosity of every land category
+constexpr Real sw_net = Real(400.0);
+constexpr Real albedo = Real(0.20);
+constexpr Real lai = Real(2.0);
+constexpr Real f_veg = Real(0.7);
+
+class ScopedThrowOnAbort
+{
+public:
+    ScopedThrowOnAbort () : m_saved(amrex::system::throw_exception)
+    {
+        amrex::system::throw_exception = true;
+    }
+    ~ScopedThrowOnAbort () { amrex::system::throw_exception = m_saved; }
+    ScopedThrowOnAbort (const ScopedThrowOnAbort&) = delete;
+    ScopedThrowOnAbort& operator= (const ScopedThrowOnAbort&) = delete;
+private:
+    int m_saved;
+};
+
+BoxArray collapse_z (const BoxArray& ba)
+{
+    BoxList boxes = ba.boxList();
+    for (auto& box : boxes) { box.setRange(2, 0); }
+    return BoxArray(std::move(boxes));
+}
+
+struct Level
+{
+    Box domain{IntVect(0, 0, 0), IntVect(3, 0, 3)};
+    BoxArray ba{domain};
+    BoxArray ba2d{collapse_z(ba)};
+    DistributionMapping dm{ba};
+};
+
+// The value of component @p comp of a field in the column (ic, 0).
+Real value_at (const MultiFab& mf, int ic, int comp = 0)
+{
+    ReduceOps<ReduceOpSum> reduce_op;
+    ReduceData<Real> reduce_data(reduce_op);
+    const Box point_box(IntVect(ic, 0, 0), IntVect(ic, 0, 0));
+    for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        const Box overlap = point_box & mfi.validbox();
+        if (overlap.isEmpty()) { continue; }
+        const auto array = mf.const_array(mfi);
+        reduce_op.eval(overlap, reduce_data,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<Real> { return {array(i, j, k, comp)}; });
+    }
+    Gpu::streamSynchronize();
+    Real value = amrex::get<0>(reduce_data.value());
+    ParallelDescriptor::ReduceRealSum(value);
+    return value;
+}
+
+// An integer field with one value per column, ghost columns included.
+iMultiFab column_field (const Level& L, const std::array<int, 4>& values, int ngrow = 1)
+{
+    iMultiFab mf(L.ba2d, L.dm, 1, IntVect(ngrow, ngrow, 0));
+    for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        const auto a = mf.array(mfi);
+        const int v0 = values[0], v1 = values[1], v2 = values[2], v3 = values[3];
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            a(i, j, k) = (i <= 0) ? v0 : (i == 1) ? v1 : (i == 2) ? v2 : v3;
+        });
+    }
+    Gpu::streamSynchronize();
+    return mf;
+}
+
+RadChoice moisture_balance (int soil_type, int veg_type)
+{
+    RadChoice rad;
+    rad.enabled = true;
+    rad.surface_albedo_sw = albedo;
+    rad.rad_t_sfc = t_skin;
+    rad.seb_enable = true;
+    rad.seb_sw_flux_default = sw_net;
+    rad.seb_q_sfc_default = q_soil;
+    rad.seb_surface_layer_uses_moisture = true;
+    rad.seb_soil_type = soil_type;
+    rad.seb_vegetation_type = veg_type;
+    rad.seb_vegetation_fraction = f_veg;
+    rad.seb_leaf_area_index = lai;
+    // What RadChoice::init_params sets from the soil category.
+    if (soil_type != 0) {
+        rad.seb_soil_moisture_wilt = noahmp_soil_params(soil_type)->smc_wilt;
+        rad.seb_soil_moisture_fc = noahmp_soil_params(soil_type)->smc_ref;
+    }
+    return rad;
+}
+
+// The moisture field of one level for the categories of @p rad and the maps.
+MultiFab moisture_field (const RadChoice& rad, const iMultiFab* soil, const iMultiFab* veg,
+                         const iMultiFab* land_mask = nullptr)
+{
+    const Level L{};
+    TwoStreamRadiation radiation;
+    radiation.resize(1);
+    radiation.define_level(0, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
+    const MultiFab* out = radiation.seb_surface_moisture(0, SEBTypeMaps{soil, veg, land_mask});
+    AMREX_ALWAYS_ASSERT(out != nullptr);
+    MultiFab copy(out->boxArray(), out->DistributionMap(), out->nComp(), 0);
+    MultiFab::Copy(copy, *out, 0, 0, out->nComp(), 0);
+    return copy;
+}
+
+// One column's moisture as the one-category formulas give it for soil category @p sc and
+// land-use category @p vc (0 for none).
+struct Expected { Real soil_factor, veg_fraction, r_canopy, r_soil, rh, hs; };
+Expected one_category (int sc, int vc)
+{
+    const NoahMPSoilParams* s = noahmp_soil_params(sc);
+    const NoahMPVegetationParams* v = (vc != 0) ? noahmp_vegetation_params(vc) : nullptr;
+    // The land uses with LAI 0 all year in NoahmpTable.TBL, listed here rather than taken
+    // from noahmp_has_vegetation, so that a change of that rule shows up as a failure.
+    const bool bare = (vc == 13 || vc == 15 || vc == 16 || vc == 17 || vc == 20);
+    const bool vegetated = (v != nullptr) && !bare;
+    Expected e{};
+    e.soil_factor = seb_moisture_availability(q_soil, s->smc_wilt, s->smc_ref);
+    e.veg_fraction = vegetated ? f_veg : Real(0.0);
+    e.r_canopy = vegetated
+               ? seb_canopy_resistance_without_vpd(v->rs_min, v->rs_max, v->rgl, v->t_opt, lai,
+                                                   sw_net / (Real(1.0) - albedo), t_skin, e.soil_factor)
+               : no_flux_resistance;
+    e.r_soil = seb_soil_evaporation_resistance(q_soil, s->smc_max, s->smc_wilt, s->bb, Real(0.1),
+                                               noahmp_soil_resistance_exponent);
+    e.rh = seb_soil_surface_relative_humidity(q_soil, s->smc_max, s->psi_sat, s->bb, t_skin);
+    e.hs = vegetated ? v->hs : Real(0.0);
+    return e;
+}
+
+void expect_column (const MultiFab& m, int ic, const Expected& e, const char* what)
+{
+    const Real tol = sizeof(Real) == 8 ? Real(1.0e-12) : Real(1.0e-5);
+    EXPECT_NEAR(value_at(m, ic, SoilFactor), e.soil_factor, tol) << what;
+    EXPECT_EQ(value_at(m, ic, VegetationFraction), e.veg_fraction) << what;
+    EXPECT_NEAR(value_at(m, ic, CanopyResistanceWithoutVPD), e.r_canopy, tol * e.r_canopy) << what;
+    EXPECT_NEAR(value_at(m, ic, SoilResistance), e.r_soil, tol * (Real(1.0) + e.r_soil)) << what;
+    EXPECT_NEAR(value_at(m, ic, GroundRelativeHumidity), e.rh, tol) << what;
+    EXPECT_EQ(value_at(m, ic, VaporDeficitParameter), e.hs) << what;
+}
+
+} // namespace
+
+TEST(SEBTypeMaps, DefaultsAreOffAndTheMapsAreEmpty)
+{
+    const RadChoice rad{};
+    EXPECT_FALSE(rad.seb_soil_type_from_file);
+    EXPECT_FALSE(rad.seb_vegetation_type_from_file);
+    const SEBTypeMaps maps{};
+    EXPECT_EQ(maps.soil, nullptr);
+    EXPECT_EQ(maps.vegetation, nullptr);
+    EXPECT_EQ(maps.land_mask, nullptr);
+}
+
+TEST(SEBTypeMaps, TablesHoldNoahMPByCategory)
+{
+    const SEBTypeTables t = make_seb_type_tables();
+    ASSERT_EQ(SEBTypeTables::n_soil, noahmp_num_soil_categories + 1);
+    ASSERT_EQ(SEBTypeTables::n_veg, noahmp_num_vegetation_categories + 1);
+    EXPECT_EQ(t.soil[0].usable, 0);
+    EXPECT_EQ(t.veg[0].valid, 0);
+    for (int c = 1; c < SEBTypeTables::n_soil; ++c) {
+        const NoahMPSoilParams* p = noahmp_soil_params(c);
+        EXPECT_EQ(t.soil[c].wilt, p->smc_wilt) << c;
+        EXPECT_EQ(t.soil[c].fc, p->smc_ref) << c;
+        EXPECT_EQ(t.soil[c].smc_max, p->smc_max) << c;
+        EXPECT_EQ(t.soil[c].bb, p->bb) << c;
+        EXPECT_EQ(t.soil[c].psi_sat, p->psi_sat) << c;
+        EXPECT_EQ(t.soil[c].usable, (c == 14) ? 0 : 1) << c;
+    }
+    for (int c = 1; c < SEBTypeTables::n_veg; ++c) {
+        const NoahMPVegetationParams* p = noahmp_vegetation_params(c);
+        EXPECT_EQ(t.veg[c].rs_min, p->rs_min) << c;
+        EXPECT_EQ(t.veg[c].rs_max, p->rs_max) << c;
+        EXPECT_EQ(t.veg[c].rgl, p->rgl) << c;
+        EXPECT_EQ(t.veg[c].t_opt, p->t_opt) << c;
+        EXPECT_EQ(t.veg[c].hs, p->hs) << c;
+        EXPECT_EQ(t.veg[c].valid, 1) << c;
+        // Urban, snow and ice, barren, water and barren tundra have LAI 0 all year in
+        // NoahmpTable.TBL, and no vegetation; urban (13) and barren tundra (20) have
+        // Z0MVT > 0, so a roughness test would count them as vegetated.
+        const bool bare = (c == 13 || c == 15 || c == 16 || c == 17 || c == 20);
+        EXPECT_EQ(t.veg[c].vegetated, bare ? 0 : 1) << c;
+    }
+    // Categories outside the tables take entry 0.
+    EXPECT_EQ(t.soil_of(0).usable, 0);
+    EXPECT_EQ(t.soil_of(-3).usable, 0);
+    EXPECT_EQ(t.soil_of(SEBTypeTables::n_soil).usable, 0);
+    EXPECT_EQ(t.veg_of(0).valid, 0);
+    EXPECT_EQ(t.veg_of(SEBTypeTables::n_veg).valid, 0);
+    EXPECT_EQ(t.soil_of(8).smc_max, noahmp_soil_params(8)->smc_max);
+}
+
+// Each column takes its own categories. Column 0: silty clay loam under grassland.
+// Column 1: water soil (14) and water land use (17), so the inputs' soil and no canopy.
+// Column 2: sand (1) and barren (16), so sand with no canopy. Column 3: categories outside
+// the tables (0), so the inputs' soil and canopy.
+TEST(SEBTypeMaps, EachColumnTakesItsOwnCategories)
+{
+    const Level L{};
+    const RadChoice rad = moisture_balance(domain_soil, domain_veg);
+    const iMultiFab soil = column_field(L, {8, 14, 1, 0});
+    const iMultiFab veg = column_field(L, {10, 17, 16, 0});
+    const MultiFab m = moisture_field(rad, &soil, &veg);
+    expect_column(m, 0, one_category(8, 10), "column 0: soil 8, grassland");
+    expect_column(m, 1, one_category(domain_soil, 0), "column 1: water soil, water land use");
+    expect_column(m, 2, one_category(1, 0), "column 2: sand, barren");
+    expect_column(m, 3, one_category(domain_soil, domain_veg), "column 3: unknown categories");
+}
+
+// One map without the other: the other kind keeps the inputs' category.
+TEST(SEBTypeMaps, OneMapAloneKeepsTheOtherKindsCategory)
+{
+    const Level L{};
+    const RadChoice rad = moisture_balance(domain_soil, domain_veg);
+    const iMultiFab soil = column_field(L, {8, 1, 12, 3});
+    const MultiFab ms = moisture_field(rad, &soil, nullptr);
+    expect_column(ms, 0, one_category(8, domain_veg), "soil map: column 0");
+    expect_column(ms, 1, one_category(1, domain_veg), "soil map: column 1");
+    expect_column(ms, 2, one_category(12, domain_veg), "soil map: column 2");
+
+    // Urban (13) has no leaf area: it is bare, like barren (16).
+    const iMultiFab veg = column_field(L, {10, 2, 16, 13});
+    const MultiFab mv = moisture_field(rad, nullptr, &veg);
+    expect_column(mv, 0, one_category(domain_soil, 10), "vegetation map: column 0");
+    expect_column(mv, 1, one_category(domain_soil, 2), "vegetation map: column 1");
+    expect_column(mv, 2, one_category(domain_soil, 0), "vegetation map: barren column");
+    expect_column(mv, 3, one_category(domain_soil, 0), "vegetation map: urban column");
+}
+
+// Without the maps, and with maps holding the inputs' categories in every column, the
+// field is that of the one category, bit for bit.
+TEST(SEBTypeMaps, MapsOfTheInputsCategoriesAreBitIdentical)
+{
+    const Level L{};
+    const RadChoice rad = moisture_balance(domain_soil, domain_veg);
+    const MultiFab none = moisture_field(rad, nullptr, nullptr);
+    const iMultiFab soil = column_field(L, {domain_soil, domain_soil, domain_soil, domain_soil});
+    const iMultiFab veg = column_field(L, {domain_veg, domain_veg, domain_veg, domain_veg});
+    const MultiFab same = moisture_field(rad, &soil, &veg);
+    for (int comp = 0; comp < NumComponents; ++comp) {
+        for (int ic = 0; ic < 4; ++ic) {
+            EXPECT_EQ(value_at(same, ic, comp), value_at(none, ic, comp)) << "component " << comp;
+        }
+    }
+    expect_column(none, 0, one_category(domain_soil, domain_veg), "no maps");
+}
+
+// A map of a kind without the inputs' category of that kind is not used: a vegetation
+// map over bare land (seb_vegetation_type = 0). RadChoice::init_params stops such a run;
+// the kernel does not depend on it.
+TEST(SEBTypeMaps, AVegetationMapOverBareLandIsNotUsed)
+{
+    const Level L{};
+    const RadChoice rad = moisture_balance(domain_soil, 0);
+    const iMultiFab veg = column_field(L, {10, 2, 5, 13});
+    const MultiFab m = moisture_field(rad, nullptr, &veg);
+    for (int ic = 0; ic < 4; ++ic) {
+        expect_column(m, ic, one_category(domain_soil, 0), "bare land");
+    }
+}
+
+// With the land mask the maps apply on land only (mask >= 1, building columns included): a
+// water column (0) keeps the inputs' categories, whatever the file holds there. Without the
+// mask, column 1 of EachColumnTakesItsOwnCategories takes the file's water land use.
+TEST(SEBTypeMaps, AWaterColumnKeepsTheInputsCategories)
+{
+    const Level L{};
+    const RadChoice rad = moisture_balance(domain_soil, domain_veg);
+    const iMultiFab soil = column_field(L, {8, 8, 1, 3});
+    const iMultiFab veg = column_field(L, {10, 17, 16, 2});
+    const iMultiFab mask = column_field(L, {1, 0, 2, 1});
+    const MultiFab m = moisture_field(rad, &soil, &veg, &mask);
+    expect_column(m, 0, one_category(8, 10), "land column");
+    expect_column(m, 1, one_category(domain_soil, domain_veg), "water column");
+    expect_column(m, 2, one_category(1, 0), "building column: sand, barren");
+    expect_column(m, 3, one_category(3, 2), "land column 3");
+    const MultiFab no_mask = moisture_field(rad, &soil, &veg);
+    expect_column(no_mask, 1, one_category(8, 0), "water column without the mask");
+}
+
+TEST(SEBTypeMaps, AMapOnOtherGridsStopsTheRun)
+{
+    const ScopedThrowOnAbort throw_on_abort;
+    const RadChoice rad = moisture_balance(domain_soil, domain_veg);
+    const BoxArray other(Box(IntVect(0, 0, 0), IntVect(7, 0, 0)));
+    iMultiFab wide(other, DistributionMapping(other), 1, 0);
+    wide.setVal(8);
+    EXPECT_THROW((void)moisture_field(rad, &wide, nullptr), amrex::RuntimeError);
+    EXPECT_THROW((void)moisture_field(rad, nullptr, &wide), amrex::RuntimeError);
+    const Level L{};
+    const iMultiFab soil = column_field(L, {8, 8, 8, 8});
+    EXPECT_THROW((void)moisture_field(rad, &soil, nullptr, &wide), amrex::RuntimeError);
+}
+
+// The start-up counts: land columns only, categories outside the tables in entry 0.
+TEST(SEBTypeMaps, CountsTakeTheLandColumns)
+{
+    const Level L{};
+    const iMultiFab soil = column_field(L, {8, 14, 8, 25});
+    const iMultiFab veg = column_field(L, {10, 17, 0, 16});
+    // Column 1 is water (0), column 2 a building column (2); a ghost column of value 1
+    // must not count.
+    const iMultiFab mask = column_field(L, {1, 0, 2, 1});
+    const SEBTypeCounts c = seb_type_counts(&soil, &veg, mask);
+    Long total_soil = 0, total_veg = 0;
+    for (Long n : c.soil) { total_soil += n; }
+    for (Long n : c.veg) { total_veg += n; }
+    EXPECT_EQ(total_soil, 3);
+    EXPECT_EQ(total_veg, 3);
+    EXPECT_EQ(c.soil[8], 2);
+    EXPECT_EQ(c.soil[14], 0);
+    EXPECT_EQ(c.soil[0], 1);    // 25 is outside the table
+    EXPECT_EQ(c.veg[10], 1);
+    EXPECT_EQ(c.veg[0], 1);     // 0 is outside the table
+    EXPECT_EQ(c.veg[16], 1);
+
+    const SEBTypeCounts only_soil = seb_type_counts(&soil, nullptr, mask);
+    EXPECT_EQ(only_soil.soil[8], 2);
+    for (Long n : only_soil.veg) { EXPECT_EQ(n, 0); }
+}
+
+// Land columns of a usable category whose water exceeds that category's porosity.
+TEST(SEBTypeMaps, AbovePorosityCountsUsableLandColumns)
+{
+    const Level L{};
+    // Sand (1) has MAXSMC 0.339, silty clay loam (8) 0.464.
+    const iMultiFab soil = column_field(L, {1, 8, 14, 1});
+    const iMultiFab mask = column_field(L, {1, 1, 1, 0});
+    MultiFab q(L.ba2d, L.dm, 1, 0);
+    q.setVal(Real(0.40));
+    const SEBAbovePorosity a = seb_above_porosity(q, soil, &mask);
+    // Column 0 only: column 1 is below its porosity, column 2 is water soil, column 3 is
+    // a water column.
+    EXPECT_EQ(a.n_columns, 1);
+    EXPECT_NEAR(a.max_excess, Real(0.40) - noahmp_soil_params(1)->smc_max, Real(1.0e-6));
+
+    const SEBAbovePorosity no_mask = seb_above_porosity(q, soil, nullptr);
+    EXPECT_EQ(no_mask.n_columns, 2);
+
+    q.setVal(Real(0.20));
+    EXPECT_EQ(seb_above_porosity(q, soil, &mask).n_columns, 0);
+}

@@ -736,15 +736,68 @@ The implemented branch structure is
         set qc = qt - qv
   update theta from the adjusted T and diagnosed pressure
 
-In the implementation, :math:`q_{sat}` and :math:`dq_{sat}/dT` are evaluated with ERF's internal thermodynamic
-utilities. For warm-water saturation pressure, ERF uses the Flatau polynomial on the current positive selected
-interval, about [-70, 70] C, and otherwise falls back to a Magnus-style closed-form exponential approximation.
-That fallback is commonly motivated by simplified integrations of the Clausius-Clapeyron relation, but the
-helper does not perform a direct Clausius-Clapeyron integration. Pressure is passed in mbar for saturation
-calls, and pressure is converted back to Pa when recomputing :math:`\theta` from :math:`T`.
+In the implementation, :math:`q_{sat}` and :math:`dq_{sat}/dT` are evaluated together, from a single
+evaluation of the saturation vapor pressure correlation selected by ``erf.saturation_method`` (see
+:ref:`saturation-vapor-pressure`). Pressure is passed in mbar for saturation calls, and pressure is converted
+back to Pa when recomputing :math:`\theta` from :math:`T`.
 
 When SHOC is enabled, SatAdj condensation is disabled so that SHOC owns the phase-change adjustment and ERF
 does not double-apply condensation tendencies.
+
+.. _saturation-vapor-pressure:
+
+Saturation Vapor Pressure
+-------------------------
+ERF computes the saturation vapor pressures over water, :math:`e_{sw}(T)`, and ice, :math:`e_{si}(T)`, with
+the correlation selected by ``erf.saturation_method``. The same choice is used by the microphysics schemes, the
+surface layer, the land surface model, the PBL schemes, the moist initializations and the diagnostics.
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``erf.saturation_method``
+     - Water
+     - Ice
+   * - ``Flatau`` (default)
+     - Flatau et al. (1992) polynomial over (-70, 70) C; Bolton above
+     - Flatau et al. (1992) polynomial over [-60, 0] C
+   * - ``MurphyKoop``
+     - Murphy & Koop (2005), fit over 123-332 K
+     - Murphy & Koop (2005), fit down to 110 K
+   * - ``GoffGratch``
+     - Goff & Gratch (1946) down to -70 C
+     - Goff & Gratch (1946) down to -100 C
+   * - ``Bolton``
+     - Bolton (1980) down to -35 C
+     - none; Murphy & Koop throughout
+   * - ``Huang``
+     - Huang (2018) down to -80 C
+     - Huang (2018) down to -100 C
+
+Colder than the range listed, every correlation falls back to Murphy & Koop (2005), which is evaluated
+unchanged below its own fit limits. The fallback is not blended, so the value and its derivative can jump
+slightly at the switch. The Flatau ice polynomial is published down to -90 C but runs up to ~28% low below
+about -75 C, so ERF switches to Murphy & Koop at -60 C, where the two curves cross (they differ there by less
+than 0.01% in value and about 0.1% in derivative). Above freezing (273.16 K) the ice saturation pressure is 0,
+except in Morrison, WSM6 and WDM6, which follow the water curve there.
+
+A run with a moisture model prints a one-time warning when any cell drops below 160 K, which is colder than
+any real tropopause and usually means the run is going unstable, and aborts below 110 K, the coldest
+temperature any correlation is fit to (the Murphy & Koop ice fit).
+
+``Flatau`` is the default because it is the correlation ERF has always used, so existing results are
+unchanged, and its polynomials are inexpensive to evaluate and match Murphy & Koop to within about 1%
+between -40 and 40 C. ``MurphyKoop`` is the most accurate choice over the widest range and
+is recommended for very cold (upper-troposphere, stratosphere or polar) conditions. ``GoffGratch``,
+``Bolton`` and ``Huang`` are available to match other models or reference solutions that use them; for
+example, the moist bubble, squall line and supercell initializations use Huang (2018) whenever
+``prob.use_empirical_psat = true``.
+
+Morrison, WSM6 and WDM6 keep their own correlations by default, so the native C++ schemes stay bit-for-bit
+with their Fortran originals: Morrison uses the Flatau polynomials with Goff-Gratch below 195.8 K (ice) and
+202 K (water), and WSM6/WDM6 integrate the Clausius-Clapeyron relation with a temperature-dependent latent
+heat. Setting ``erf.override_native_saturation = true`` makes them use ``erf.saturation_method`` instead;
+it requires their native C++ implementation.
 
 Virtual Temperature Effects (MoistNoCondensation) Microphysics Model
 --------------------------------------------------------------------

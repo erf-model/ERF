@@ -15,6 +15,7 @@
 #include "ERF_EOS.H"
 #include "ERF_IndexDefines.H"
 #include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 
 struct SAMPhaseFractions {
     amrex::Real omn{one};
@@ -84,6 +85,7 @@ struct SAMPrecipConfig {
     amrex::Real powr2{zero};
     amrex::Real pows2{zero};
     amrex::Real powg2{zero};
+    SatMethod sat_method{SatMethod::Flatau};
 };
 
 struct SAMPrecipCellDiagnostics {
@@ -752,8 +754,8 @@ SAMCellState sam_precip_cell_update (SAMCellState state,
 
     amrex::Real qsatw;
     amrex::Real qsati;
-    erf_qsatw(state.tabs, state.pres_mbar, qsatw);
-    erf_qsati(state.tabs, state.pres_mbar, qsati);
+    erf_qsatw(state.tabs, state.pres_mbar, qsatw, config.sat_method);
+    erf_qsati(state.tabs, state.pres_mbar, qsati, config.sat_method);
     const amrex::Real qsat = sam_mixed_qsat(omn, qsatw, qsati);
     if (diagnostics != nullptr) {
         diagnostics->qsat = qsat;
@@ -810,14 +812,15 @@ SAMCoefficientRow sam_compute_coefficient_row (const amrex::Real& rho,
                                                const amrex::Real& gams1,
                                                const amrex::Real& gams2,
                                                const amrex::Real& gamg1,
-                                               const amrex::Real& gamg2) noexcept
+                                               const amrex::Real& gamg2,
+                                               const SatMethod sat_method = SatMethod::Flatau) noexcept
 {
     // Preserve the SAM baseline formula ordering in these closure rows.
     SAMCoefficientRow row{};
     amrex::Real prefactor;
     amrex::Real pratio = std::sqrt(amrex::Real(1.29) / rho);
-    amrex::Real estw = amrex::Real(100.0) * erf_esatw(tabs);
-    amrex::Real esti = amrex::Real(100.0) * erf_esati(tabs);
+    amrex::Real estw = amrex::Real(100.0) * erf_esatw(tabs, sat_method);
+    amrex::Real esti = amrex::Real(100.0) * erf_esati(tabs, sat_method);
 
     amrex::Real coef1 = fourth * PI * nzeros * a_snow * gams1 * pratio
         / std::pow((PI * rhos * nzeros / rho), ((three + b_snow) / amrex::Real(4.0)));

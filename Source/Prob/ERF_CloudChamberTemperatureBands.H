@@ -38,7 +38,7 @@ public:
             if (edges[n+1] <= edges[n]) { return "temperature_height_edges must be strictly increasing"; }
         }
         if (std::abs(edges.front()) > tol || std::abs(edges.back()-H) > tol) {
-            return "temperature_height_edges must cover 0 to the chamber height (metres above floor)";
+            return "temperature_height_edges must cover 0 to the chamber height (meters above floor)";
         }
         if (values.size() > 1 && (edges[1] <= 0 || edges[values.size()-1] >= H)) {
             return "interior temperature_height_edges must lie strictly inside the chamber";

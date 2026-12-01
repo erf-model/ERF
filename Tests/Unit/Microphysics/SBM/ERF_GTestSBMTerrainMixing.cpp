@@ -439,7 +439,7 @@ make_run (const Options& options)
 
     run->z_nd.define(amrex::convert(ba, IntVect(1)), dm, 1, 2);
     fill_heights(run->z_nd, options);
-    // ERF's cell-centre heights, averaged from the analytic nodes in every
+    // ERF's cell-center heights, averaged from the analytic nodes in every
     // ghost cell too: the tilted slab is translation invariant but not
     // periodic, so its periodic ghost columns must not take the images'.
     run->z_cc.define(ba, dm, 1, 2);
@@ -829,7 +829,7 @@ void run_split_boxes ()
 // Into an empty domain at rest on the planar terrain z = zeta + s xi, one
 // stage gives the edge cells of the inflow face its face-trace transfer,
 // (8/3) K z_in dx_inv per unit area, and not the two-point exchange with the
-// trace as a ghost centre. Its interpolation to the k faces of that column,
+// trace as a ghost center. Its interpolation to the k faces of that column,
 // -s / 2 of it on every interior k face, moves material down the column; the
 // walls suppress their whole transfer, so only the bottom cell gains and the
 // top cell loses that cross term. All other cells stay empty.
@@ -993,14 +993,14 @@ void run_terrain_envelope ()
     });
     EXPECT_NE(message.find("requires three cells in each column"), std::string::npos) << message;
 
-    // The cell-centre heights are required.
+    // The cell-center heights are required.
     auto missing = make_run(Options{});
     missing->inputs.z_cc = nullptr;
     begin_step(*missing, 0.0);
     const std::string heights = abort_message([&] {
         stage(*missing, HostIntegrator::CompressibleRK3, 0, 0.0, 0.0, 0.001, 0.001);
     });
-    EXPECT_NE(heights.find("cell-centre heights"), std::string::npos) << heights;
+    EXPECT_NE(heights.find("cell-center heights"), std::string::npos) << heights;
 
     // A periodic face whose two copies read map factors one roundoff apart:
     // matching could then give them different rates and lose conservation.
@@ -1953,7 +1953,7 @@ void run_les_damping ()
     const char* marks_text = std::getenv("ERF_M6B_LES_MARKS");
     if (plotfile == nullptr || checkpoint == nullptr || center_text == nullptr) {
         GTEST_SKIP() << "set ERF_M6B_LES_PLOTFILE, ERF_M6B_LES_CHECKPOINT and "
-                        "ERF_M6B_LES_CENTER (i,j,k of the window centre)";
+                        "ERF_M6B_LES_CENTER (i,j,k of the window center)";
     }
     std::vector<double> marks{0.001, 0.01, 0.1, 1.0};
     if (marks_text != nullptr) {

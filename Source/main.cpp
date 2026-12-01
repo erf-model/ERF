@@ -207,7 +207,7 @@ void install_exit_trap ()
             std::cerr.flush();
             erf_flush_fortran_units();
             std::fflush(nullptr);
-            std::fputs("ERF: exit() was called while AMReX was still initialised, so the run "
+            std::fputs("ERF: exit() was called while AMReX was still initialized, so the run "
                        "stopped before finishing; the reason should be printed above (a "
                        "Fortran STOP in a coupled library such as Noah-MP, an error exit in "
                        "ERF, or an amrex::Abort under an MPI whose MPI_Abort calls exit()). "
@@ -324,14 +324,6 @@ auto finalize_mpi_and_return = [](int code) {
         CheckForDuplicateInputs(argv[1]);
     }
 
-#ifdef ERF_USE_KOKKOS
-    // Initialize kokkos
-    if (!Kokkos::is_initialized()) {
-        Kokkos::initialize(Kokkos::InitializationSettings()
-                           .set_device_id(amrex::Gpu::Device::deviceId()));
-    }
-#endif
-
     // Save the inputs file name for later.
     if (!strchr(argv[1], '=')) {
       inputs_name = argv[1];
@@ -371,7 +363,11 @@ auto finalize_mpi_and_return = [](int code) {
 #endif
 
 #ifdef ERF_USE_KOKKOS
-    Kokkos::finalize();
+    // Kokkos is initialized only by what uses it (the Kokkos backend of RRTMGP), so
+    // only then is it finalized; by now everything that holds Kokkos views is gone
+    if (Kokkos::is_initialized()) {
+        Kokkos::finalize();
+    }
 #endif
 
     amrex::Finalize();

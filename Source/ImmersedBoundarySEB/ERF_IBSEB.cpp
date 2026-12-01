@@ -85,7 +85,7 @@ ERF::init_ibseb ()
     // The face list is built once here from the blanking; a regrid would
     // leave it indexing the old boxes.
     if (regrid_int > 0) {
-        Abort("erf.ibseb.enable does not support regridding (erf.regrid_int > 0): the face list is built once at initialisation");
+        Abort("erf.ibseb.enable does not support regridding (erf.regrid_int > 0): the face list is built once at initialization");
     }
     // The immersed forcing's own surface-temperature conditions would fight
     // the face balance for the same cells.
