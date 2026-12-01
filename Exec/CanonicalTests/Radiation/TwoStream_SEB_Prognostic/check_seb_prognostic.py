@@ -239,9 +239,9 @@ def seb_tendency(t_s):
 def check_time_integration(post_rows):
     """Each post_dycore row must advance T_s by dt * dT_s/dt(T_s_old), where dt
     is the time between consecutive rows. The CSV carries six significant
-    digits, so T_s near 300 K is quantised to 1e-4 K; the per-step test
+    digits, so T_s near 300 K is quantized to 1e-4 K; the per-step test
     therefore allows one quantum on top of 2%, and the cumulative test over
-    the whole run (where the quantisation averages out) uses 2% alone. A
+    the whole run (where the quantization averages out) uses 2% alone. A
     driver that multiplies the tendency by the absolute simulation time
     instead of the step size (as the original implementation did) fails both
     from the second row on."""

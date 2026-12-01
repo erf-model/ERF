@@ -94,7 +94,7 @@ SolverChoice scheme_choice (MoistureType t)
     return sc;
 }
 
-// Initialise a scheme on the test boxes and set its accumulators to one step of unit fallout
+// Initialize a scheme on the test boxes and set its accumulators to one step of unit fallout
 template <typename Scheme>
 SurfacePrecipAccumulationSources unit_fallout_sources (Scheme& scheme, MoistureType t)
 {

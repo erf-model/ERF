@@ -28,7 +28,7 @@ interp  no level-1 land file.
 
 Fields are read along an x slice through the middle row of level 0 (on level 1, the first
 fine row inside that coarse row) with amrex_fextract -c 0 -f L, keeping the rows at level
-L's cell centres; with a refinement ratio of 2 no coarser centre is one of them.
+L's cell centers; with a refinement ratio of 2 no coarser center is one of them.
 """
 
 import argparse
@@ -83,7 +83,7 @@ def extract(fextract, plotfile, variable, level, out_path):
 
 
 def parent_x(x, prob_lo_x, dx_coarse):
-    """Cell centre of the level-0 cell that contains x."""
+    """Cell center of the level-0 cell that contains x."""
     i = int((x - prob_lo_x) // dx_coarse)
     return prob_lo_x + (i + 0.5) * dx_coarse
 

@@ -4,7 +4,7 @@ temperature profile of one face over time, from the face dumps.
 
     python3 plot_ground.py faces_thin [--out plots]
 
-  G_faces.png     G of every face against its height, coloured by building
+  G_faces.png     G of every face against its height, colored by building
 Reads the per-rank dump(s) <prefix>.rank*.csv; needs matplotlib.
 """
 import argparse, glob, os

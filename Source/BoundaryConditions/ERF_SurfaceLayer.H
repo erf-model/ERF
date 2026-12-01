@@ -1811,7 +1811,7 @@ public:
    *                            soil-water factor alone:
    *                            the two-stream balance passes true whenever it has a soil type;
    *                            the canopy's vapor-deficit parameter is then the field's
-   *                            VapourDeficitParameter, column by column
+   *                            VaporDeficitParameter, column by column
    */
   void set_skin_moisture (const int& lev, const amrex::MultiFab* moisture,
                           bool use_resistances = false)

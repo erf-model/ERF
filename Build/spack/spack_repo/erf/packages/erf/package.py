@@ -551,7 +551,7 @@ class Erf(CMakePackage, CudaPackage, ROCmPackage):
     @staticmethod
     def _move_into_place(src, dst):
         """Move a staged resource onto the submodule path ERF's CMake expects."""
-        # An uninitialised submodule leaves an empty directory behind.
+        # An uninitialized submodule leaves an empty directory behind.
         if os.path.isdir(dst) and not os.listdir(dst):
             os.rmdir(dst)
         if os.path.exists(dst):

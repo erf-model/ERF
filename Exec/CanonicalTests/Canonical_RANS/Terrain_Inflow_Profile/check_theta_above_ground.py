@@ -5,7 +5,7 @@ Usage: check_theta_above_ground.py [--smoke] <plotfile>
 
 The flag sets the initial theta, so the comparisons read the step-0 plotfile
 (plt00000 next to the given one). ERF resamples an input sounding onto the flat
-mesh's cell-centre heights, and the ground and top of the domain, before it
+mesh's cell-center heights, and the ground and top of the domain, before it
 interpolates; the reference here is the same table, looked up at each cell's
 height above the local ground (the column that inflow_profile_inversion.txt
 imposes on the inflow face). The checks:
@@ -49,7 +49,7 @@ def sounding_theta(z):
 
 
 def resampled_table(nz, top):
-    """ERF's InputSoundingData table: ground, the flat cell centres, the top."""
+    """ERF's InputSoundingData table: ground, the flat cell centers, the top."""
     dz = top / nz
     zs = [0.0] + [(k + 0.5) * dz for k in range(nz)] + [top]
     return zs, [sounding_theta(z) for z in zs]

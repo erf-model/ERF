@@ -84,7 +84,7 @@
                 amrex::Abort("prob.bubble_x_c/y_c/z_c/x_r/y_r/z_r are set but prob.bubble_dT is not: "
                              "set prob.bubble_dT (the bubble's theta excess in K) or remove them");
             } else if (bubble_reporter) {
-                amrex::AllPrint() << "WARNING: prob.bubble_dT = 0, so the prob.bubble_* centre and "
+                amrex::AllPrint() << "WARNING: prob.bubble_dT = 0, so the prob.bubble_* center and "
                                   << "radii are not used" << std::endl;
             }
         }

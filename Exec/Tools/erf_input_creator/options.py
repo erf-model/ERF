@@ -99,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = ap.add_argument_group("case")
     g.add_argument("--case", choices=CASES, default=None,
-                   help="idealised or real-data case; follows --setup when unset")
+                   help="idealized or real-data case; follows --setup when unset")
     g.add_argument("--setup", choices=SETUPS, default="abl", help="problem setup (erf.prob_name)")
     g.add_argument("--init", choices=INITS, default=None, help="base state and initial profiles")
     g.add_argument("--dycore", choices=DYCORES, default="compressible", help="equation set")
@@ -134,10 +134,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--lsm", choices=LSM, default="none", help="land-surface model")
     g.add_argument("--canopy", choices=CANOPY, default="none", help="forest canopy drag from a table of tree patches")
     g.add_argument("--windfarm", choices=WINDFARM, default="none",
-                   help="wind-farm parameterisation; needs a build with ERF_ENABLE_WINDFARM")
+                   help="wind-farm parameterization; needs a build with ERF_ENABLE_WINDFARM")
     g.add_argument("--amr", type=int, default=0, help="number of refined levels (0 to 2)")
     g.add_argument("--refine", choices=REFINE, default="box",
-                   help="with --amr: static nested boxes at the domain centre, or cells tagged by field tests")
+                   help="with --amr: static nested boxes at the domain center, or cells tagged by field tests")
     g.add_argument("--refine-on", nargs="+", default=None, metavar="FIELD:TEST:VALUE",
                    help="with --refine field: one or more conditions, each a field (%s), a test (%s) and a value, "
                         "for example theta:less:299 w:greater:2" % (", ".join(REFINE_FIELDS), ", ".join(REFINE_TESTS)))

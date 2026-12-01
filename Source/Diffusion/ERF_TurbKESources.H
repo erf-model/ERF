@@ -128,7 +128,7 @@ AddTurbKESources (const amrex::Box& bx, const amrex::Box& domain,
         const int  l_qv_prim    = solverChoice.moisture_indices.qv - 1;   // PrimQ1_comp = RhoQ1_comp - 1
         if (l_moist_buoy) {
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(qfx1_z && l_qv_prim >= 0,
-                "erf.rans_moist_buoyancy needs the water vapour flux (a moisture model that carries qv)");
+                "erf.rans_moist_buoyancy needs the water vapor flux (a moisture model that carries qv)");
             AMREX_ASSERT(qfx1_z.contains(bx.smallEnd(0), bx.smallEnd(1), bx.smallEnd(2)) &&
                          qfx1_z.contains(bx.bigEnd(0),   bx.bigEnd(1),   bx.bigEnd(2)+1));
         }

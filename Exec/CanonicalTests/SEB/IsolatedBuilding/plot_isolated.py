@@ -79,7 +79,7 @@ def main():
         p.set_axes_unit("code_length"); p.set_origin("native"); p.set_log(("gas", "theta_pert"), False); p.swap_axes()
         # yt swaps the labels along with the axes, so the names are given crosswise.
         p.set_xlabel("z [m]"); p.set_ylabel("x [m]"); p.set_cmap(("gas", "theta_pert"), "RdBu_r"); p.set_zlim(("gas", "theta_pert"), -0.5, 0.5)
-        p.annotate_title("theta - 300 K through the cube's centre at 14:00, wind from the left")
+        p.annotate_title("theta - 300 K through the cube's center at 14:00, wind from the left")
         p.save(os.path.join(a.out, "theta_slice.png")); print(f"wrote {a.out}/tskin_slice.png theta_slice.png")
 
 if __name__ == "__main__":

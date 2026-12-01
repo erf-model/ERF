@@ -6083,7 +6083,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_RangeRaised "--land 0 0.5" "" runs
         "@PY@ file plt2d00000 --land 0 0.5 --log @LOG@ --count 78")
     # The top layer holds less than 0.09375 in 18 land columns (i + 2 j < 8); the lowest mean
-    # of the top metre is 0.10546875
+    # of the top meter is 0.10546875
     add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_BelowRange "" "erf.radiation.seb_prognostic_q_min=0.09375" stops
         "${_soil_named} && @PY@ log @LOG@ '[0.093750, 1.000000] m3/m3 on 18 land column(s) over the top 0.100000 m and on 0 over the top 1.000000 m' && @PY@ log @LOG@ 'the largest such mean' --absent")
     add_test_wrfinput_seb_soil(WRFInput_SEBSoilInit_NoSMOIS "--omit SMOIS" "" stops
@@ -6283,7 +6283,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     # The soil and land-use categories per column from the wrfinput file, with
     # erf.radiation.seb_soil_type_from_file and erf.radiation.seb_vegetation_type_from_file.
     # Tests/test_files/WRFInput_SEBTypeMaps/make_wrfinput.py writes a different ISLTYP and
-    # IVGTYP in neighbouring land columns, every STAS category but water (14) and every
+    # IVGTYP in neighboring land columns, every STAS category but water (14) and every
     # MODIS category, with a block of water columns in both boxes; the deck's categories
     # are 6 and 10. check_types.py recomputes the six moisture fields of every column from
     # Noah-MP's tables at the column's own water content, skin and shortwave, and checks
@@ -7329,7 +7329,7 @@ endif()
 # The flood coupling (erf.flood.*, Source/FloodCoupling) with the example flood engine
 # directory (Tests/FloodEngineExample) compiled in: Kessler rain for 60 s (120 steps of
 # 0.5 s) in a laterally periodic layer, made to vary about threefold over the columns by
-# a cool bubble off the centre, on 2 ranks with erf.flood.grid_ratio = 2. The example
+# a cool bubble off the center, on 2 ranks with erf.flood.grid_ratio = 2. The example
 # engine keeps all the water that falls, so on every flood cell its depth times 1000 kg/m3
 # must equal the surface rain accumulated in the column above it (check_depth.py, 1e-9
 # relative); a flood cell that read another column would fail. The ERF plotfile carries
