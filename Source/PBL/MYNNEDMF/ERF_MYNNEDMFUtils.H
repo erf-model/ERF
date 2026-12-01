@@ -8,14 +8,15 @@
  */
 
 #include "ERF_MYNNEDMFColumn.H"
+#include "ERF_MOSTUtils.H"
 
 namespace mynnedmf {
 
 namespace detail {
-    // Flatau et al. (1992) polynomials for saturation vapor pressure (Pa) over liquid
-    // (J) and ice (K), as functions of T - t0c (C)
+    // WRF's Flatau et al. (1992) polynomials for the saturation vapor pressure (Pa) over
+    // liquid (J) and ice (K), as functions of xc = max(-80, T - t0c) (C)
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    Real esat_liq (Real xc) noexcept
+    Real wrf_esat_liq (Real xc) noexcept
     {
         constexpr Real J0 = Real( .611583699E03), J1 = Real( .444606896E02), J2 = Real( .143177157E01);
         constexpr Real J3 = Real( .264224321E-1), J4 = Real( .299291081E-3), J5 = Real( .203154182E-5);
@@ -24,12 +25,36 @@ namespace detail {
     }
 
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    Real esat_ice (Real xc) noexcept
+    Real wrf_esat_ice (Real xc) noexcept
     {
         constexpr Real K0 = Real( .609868993E03), K1 = Real( .499320233E02), K2 = Real( .184672631E01);
         constexpr Real K3 = Real( .402737184E-1), K4 = Real( .565392987E-3), K5 = Real( .521693933E-5);
         constexpr Real K6 = Real( .307839583E-7), K7 = Real( .105785160E-9), K8 = Real( .161444444E-12);
         return K0+xc*(K1+xc*(K2+xc*(K3+xc*(K4+xc*(K5+xc*(K6+xc*(K7+xc*K8)))))));
+    }
+
+    // Saturation vapor pressure (Pa) over liquid and over ice, from WRF's fits or from
+    // ERF's correlation (erf_esatw/erf_esati are in hPa)
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    Real sat_liq (Real t, const MYNNConstants& c) noexcept
+    {
+        return (c.thermo == MYNNThermo::WRF) ? wrf_esat_liq(amrex::max(Real(-80.), t - c.t0c()))
+                                             : Real(100.)*erf_esatw(t, c.sat_method);
+    }
+
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    Real sat_ice (Real t, const MYNNConstants& c) noexcept
+    {
+        // (erf_esati is zero above freezing, but sat_ice is only used below t0c - 6)
+        return (c.thermo == MYNNThermo::WRF) ? wrf_esat_ice(amrex::max(Real(-80.), t - c.t0c()))
+                                             : Real(100.)*erf_esati(t, c.sat_method);
+    }
+
+    // Ratio of the gas constants in the saturation mixing ratio
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    Real sat_eps (const MYNNConstants& c) noexcept
+    {
+        return (c.thermo == MYNNThermo::WRF) ? Real(0.622) : RdoRv;
     }
 }
 
@@ -38,14 +63,13 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real esat_blend (Real t, const MYNNConstants& c) noexcept
 {
     const Real t0c = c.t0c();
-    const Real xc  = amrex::max(Real(-80.), t - t0c);
     if (t >= (t0c - Real(6.))) {
-        return detail::esat_liq(xc);
+        return detail::sat_liq(t, c);
     } else if (t <= c.tice) {
-        return detail::esat_ice(xc);
+        return detail::sat_ice(t, c);
     } else {
-        const Real esl = detail::esat_liq(xc);
-        const Real esi = detail::esat_ice(xc);
+        const Real esl = detail::sat_liq(t, c);
+        const Real esi = detail::sat_ice(t, c);
         const Real chi = ((t0c - Real(6.)) - t)/((t0c - Real(6.)) - c.tice);
         return (Real(1.) - chi)*esl + chi*esi;
     }
@@ -56,19 +80,19 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real qsat_blend (Real t, Real p, const MYNNConstants& c) noexcept
 {
     const Real t0c = c.t0c();
-    const Real xc  = amrex::max(Real(-80.), t - t0c);
+    const Real eps = detail::sat_eps(c);
     if (t >= (t0c - Real(6.))) {
         // Even with P = 1050 mb and T = 55 C, the saturation vapor pressure is only ~15% of P
-        const Real esl = amrex::min(detail::esat_liq(xc), p*Real(0.15));
-        return Real(0.622)*esl/amrex::max(p - esl, Real(1e-5));
+        const Real esl = amrex::min(detail::sat_liq(t, c), p*Real(0.15));
+        return eps*esl/amrex::max(p - esl, Real(1e-5));
     } else if (t <= c.tice) {
-        const Real esi = amrex::min(detail::esat_ice(xc), p*Real(0.15));
-        return Real(0.622)*esi/amrex::max(p - esi, Real(1e-5));
+        const Real esi = amrex::min(detail::sat_ice(t, c), p*Real(0.15));
+        return eps*esi/amrex::max(p - esi, Real(1e-5));
     } else {
-        const Real esl  = amrex::min(detail::esat_liq(xc), p*Real(0.15));
-        const Real esi  = amrex::min(detail::esat_ice(xc), p*Real(0.15));
-        const Real rslf = Real(0.622)*esl/amrex::max(p - esl, Real(1e-5));
-        const Real rsif = Real(0.622)*esi/amrex::max(p - esi, Real(1e-5));
+        const Real esl  = amrex::min(detail::sat_liq(t, c), p*Real(0.15));
+        const Real esi  = amrex::min(detail::sat_ice(t, c), p*Real(0.15));
+        const Real rslf = eps*esl/amrex::max(p - esl, Real(1e-5));
+        const Real rsif = eps*esi/amrex::max(p - esi, Real(1e-5));
         const Real chi  = ((t0c - Real(6.)) - t)/((t0c - Real(6.)) - c.tice);
         return (Real(1.) - chi)*rslf + chi*rsif;
     }
@@ -92,10 +116,11 @@ Real xl_blend (Real t, const MYNNConstants& c) noexcept
 }
 
 namespace detail {
-    // Shared unstable branch of phim/phih: blends the Kansas-type function phi_k
-    // (psi_k its integral) with the free-convection limit, coefficient a_unst
+    // WRF's unstable branch of phim/phih, with its truncated constants: blends the
+    // Kansas-type function phi_k (psi_k its integral) with the free-convection limit,
+    // coefficient a_unst
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    Real phi_unstable_blend (Real zet, Real phi_k, Real psi_k, Real a_unst) noexcept
+    Real wrf_phi_unstable_blend (Real zet, Real phi_k, Real psi_k, Real a_unst) noexcept
     {
         Real d0  = Real(1.) - a_unst*zet;
         Real d1  = std::pow(d0, Real(0.333333));                       // y
@@ -113,48 +138,66 @@ namespace detail {
         d22 = -d11*(psi_k + d0*d4)*d1*d1;
         return Real(1.) - zet*(d2 + d22);
     }
-}
 
-/** Similarity function for momentum, phi_m(z/L) */
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real phim (Real zet) noexcept
-{
-    constexpr Real am_st = Real(6.1), bm_st = Real(2.5), rbm_st = Real(1.)/bm_st;
-    constexpr Real am_unst = Real(10.);
-    if (zet >= Real(0.0)) {
-        const Real d0  = Real(1.) + std::pow(zet, bm_st);
-        const Real d1  = zet + std::pow(d0, rbm_st);
-        const Real d11 = Real(1.) + std::pow(d0, rbm_st - Real(1.))*std::pow(zet, bm_st - Real(1.));
-        const Real d2  = (-am_st/d1)*d11;
-        return Real(1.) - zet*d2;
-    } else {
-        const Real d0    = std::pow(Real(1.0) - closure::cphm_unst*zet, Real(0.25));
-        const Real phi_k = Real(1.)/d0;
-        const Real psi_k = Real(2.)*std::log(Real(0.5)*(Real(1.) + d0))
-                         + std::log(Real(0.5)*(Real(1.) + std::pow(d0, Real(2))))
-                         - Real(2.)*std::atan(d0) + Real(1.570796);
-        return detail::phi_unstable_blend(zet, phi_k, psi_k, am_unst);
+    // WRF module_bl_mynn.F phim
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    Real wrf_phim (Real zet) noexcept
+    {
+        constexpr Real am_st = Real(6.1), bm_st = Real(2.5), rbm_st = Real(1.)/bm_st;
+        constexpr Real am_unst = Real(10.);
+        if (zet >= Real(0.0)) {
+            const Real d0  = Real(1.) + std::pow(zet, bm_st);
+            const Real d1  = zet + std::pow(d0, rbm_st);
+            const Real d11 = Real(1.) + std::pow(d0, rbm_st - Real(1.))*std::pow(zet, bm_st - Real(1.));
+            const Real d2  = (-am_st/d1)*d11;
+            return Real(1.) - zet*d2;
+        } else {
+            const Real d0    = std::pow(Real(1.0) - closure::cphm_unst*zet, Real(0.25));
+            const Real phi_k = Real(1.)/d0;
+            const Real psi_k = Real(2.)*std::log(Real(0.5)*(Real(1.) + d0))
+                             + std::log(Real(0.5)*(Real(1.) + std::pow(d0, Real(2))))
+                             - Real(2.)*std::atan(d0) + Real(1.570796);
+            return wrf_phi_unstable_blend(zet, phi_k, psi_k, am_unst);
+        }
+    }
+
+    // WRF module_bl_mynn.F phih
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    Real wrf_phih (Real zet) noexcept
+    {
+        constexpr Real ah_st = Real(5.3), bh_st = Real(1.1), rbh_st = Real(1.)/bh_st;
+        constexpr Real ah_unst = Real(34.);
+        if (zet >= Real(0.0)) {
+            const Real d0  = Real(1.) + std::pow(zet, bh_st);
+            const Real d1  = zet + std::pow(d0, rbh_st);
+            const Real d11 = Real(1.) + std::pow(d0, rbh_st - Real(1.))*std::pow(zet, bh_st - Real(1.));
+            const Real d2  = (-ah_st/d1)*d11;
+            return Real(1.) - zet*d2;
+        } else {
+            const Real d0    = std::pow(Real(1.0) - closure::cphh_unst*zet, Real(0.5));
+            const Real phi_k = Real(1.)/d0;
+            const Real psi_k = Real(2.)*std::log(Real(0.5)*(Real(1.) + d0));
+            return wrf_phi_unstable_blend(zet, phi_k, psi_k, ah_unst);
+        }
     }
 }
 
-/** Similarity function for heat, phi_h(z/L) */
+/**
+ * Similarity function for momentum, phi_m(z/L) (bl_mynn_stfunc = 1): WRF's phim, or the
+ * companion of ERF's Jimenez psi_m (similarity_funs::calc_phi_m2), the same function
+ * without WRF's truncated constants
+ */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real phih (Real zet) noexcept
+Real phim (Real zet, const MYNNConstants& c) noexcept
 {
-    constexpr Real ah_st = Real(5.3), bh_st = Real(1.1), rbh_st = Real(1.)/bh_st;
-    constexpr Real ah_unst = Real(34.);
-    if (zet >= Real(0.0)) {
-        const Real d0  = Real(1.) + std::pow(zet, bh_st);
-        const Real d1  = zet + std::pow(d0, rbh_st);
-        const Real d11 = Real(1.) + std::pow(d0, rbh_st - Real(1.))*std::pow(zet, bh_st - Real(1.));
-        const Real d2  = (-ah_st/d1)*d11;
-        return Real(1.) - zet*d2;
-    } else {
-        const Real d0    = std::pow(Real(1.0) - closure::cphh_unst*zet, Real(0.5));
-        const Real phi_k = Real(1.)/d0;
-        const Real psi_k = Real(2.)*std::log(Real(0.5)*(Real(1.) + d0));
-        return detail::phi_unstable_blend(zet, phi_k, psi_k, ah_unst);
-    }
+    return (c.thermo == MYNNThermo::WRF) ? detail::wrf_phim(zet) : similarity_funs{}.calc_phi_m2(zet);
+}
+
+/** Similarity function for heat, phi_h(z/L); see phim */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+Real phih (Real zet, const MYNNConstants& c) noexcept
+{
+    return (c.thermo == MYNNThermo::WRF) ? detail::wrf_phih(zet) : similarity_funs{}.calc_phi_h2(zet);
 }
 
 /**

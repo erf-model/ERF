@@ -25,6 +25,8 @@
 #include <AMReX_Algorithm.H>
 #include <AMReX_BLassert.H>
 
+#include "ERF_SaturationUtils.H"
+
 #include <cmath>
 
 namespace mynnedmf {
@@ -115,12 +117,29 @@ struct MYNNWorkspaceScope
 };
 
 /**
+ * Source of the saturation vapor pressure and of the surface-layer gradient functions:
+ * WRF's own fits (module_bl_mynn.F esat_blend/qsat_blend, phim/phih), which reproduce WRF
+ * exactly, or ERF's (ERF_SaturationUtils.H with SolverChoice::saturation_method, and the
+ * Jimenez pair of ERF_MOSTUtils.H), which keep the scheme consistent with the rest of ERF.
+ * They differ by up to ~0.2% in saturation and ~5e-4 in phi.
+ */
+enum struct MYNNThermo { WRF, ERF };
+
+/**
  * Physical constants, with the WRF values (share/module_model_constants.F and
  * phys/module_bl_mynn_common.F) by default so that the scheme reproduces WRF.  Several
  * differ from ERF_Constants.H (karman 0.4 vs 0.41, r_v 461.6 vs 461.505, cpv, cliq).
  */
 struct MYNNConstants
 {
+    MYNNThermo thermo = MYNNThermo::WRF;
+    SatMethod sat_method = SatMethod::Flatau;  // with thermo = ERF
+
+    // mym_condensation keeps no subgrid clouds above the tropopause; in a column without
+    // one (shallower than 4 km, or without a stable layer) WRF falls back to cutting them
+    // off above the second level.  False: no cutoff in such a column.
+    bool wrf_tropopause_fallback = true;
+
     Real grav    = Real(9.81);
     Real karman  = Real(0.4);
     Real r_d     = Real(287.0);

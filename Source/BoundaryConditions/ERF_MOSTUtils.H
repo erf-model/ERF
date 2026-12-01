@@ -134,6 +134,91 @@ struct similarity_funs
         }
     }
 
+    /**
+     * Momentum gradient function of the Jimenez (2012) pair, the exact companion of
+     * calc_psi_m2: phi_m2(zeta) = 1 - zeta dpsi_m2/dzeta.  This is the phim of WRF's MYNN
+     * (bl_mynn_stfunc = 1), up to the constants WRF truncates.
+     *
+     * Unstable side: with psi = (psi_k + zeta^2 psi_c)/(1 + zeta^2), psi_k' = (1 - phi_k)/zeta
+     * for the Kansas form phi_k = (1 - 16 zeta)^(-1/4), and, with y = (1 - 10 zeta)^(1/3),
+     * psi_c' = -10 / (y (y^2 + y + 1)).
+     *
+     * @param[in] zeta stability coordinate z/L
+     */
+    AMREX_GPU_HOST_DEVICE
+    AMREX_FORCE_INLINE
+    amrex::Real
+    calc_phi_m2 (amrex::Real zeta) const
+    {
+        if (zeta >= 0) {
+            const amrex::Real x    = std::pow(one + std::pow(zeta, amrex::Real(2.5)), one/amrex::Real(2.5));
+            const amrex::Real dxdz = std::pow(one + std::pow(zeta, amrex::Real(2.5)), one/amrex::Real(2.5) - one)
+                                   * std::pow(zeta, amrex::Real(1.5));
+            return one + amrex::Real(6.1)*zeta*(one + dxdz)/(zeta + x);
+        } else {
+            const amrex::Real phi_k = one/std::pow(one - amrex::Real(16.0)*zeta, fourth);
+            return phi_unstable_blend(zeta, phi_k, calc_psi_m2_kansas(zeta), amrex::Real(10.0));
+        }
+    }
+
+    /**
+     * Heat gradient function of the Jimenez (2012) pair, the exact companion of
+     * calc_psi_h2: phi_h2(zeta) = 1 - zeta dpsi_h2/dzeta (WRF MYNN's phih); see calc_phi_m2,
+     * with phi_k = (1 - 16 zeta)^(-1/2) and the coefficient 34.
+     *
+     * @param[in] zeta stability coordinate z/L
+     */
+    AMREX_GPU_HOST_DEVICE
+    AMREX_FORCE_INLINE
+    amrex::Real
+    calc_phi_h2 (amrex::Real zeta) const
+    {
+        if (zeta >= 0) {
+            const amrex::Real x    = std::pow(one + std::pow(zeta, amrex::Real(1.1)), one/amrex::Real(1.1));
+            const amrex::Real dxdz = std::pow(one + std::pow(zeta, amrex::Real(1.1)), one/amrex::Real(1.1) - one)
+                                   * std::pow(zeta, amrex::Real(0.1));
+            return one + amrex::Real(5.3)*zeta*(one + dxdz)/(zeta + x);
+        } else {
+            const amrex::Real x = std::sqrt(one - amrex::Real(16.0)*zeta);
+            const amrex::Real phi_k = one/x;
+            const amrex::Real psi_k = two * std::log(myhalf * (one + x));
+            return phi_unstable_blend(zeta, phi_k, psi_k, amrex::Real(34.0));
+        }
+    }
+
+    // Kansas (Businger-Dyer, gamma = 16) momentum psi, the first part of calc_psi_m2
+    AMREX_GPU_HOST_DEVICE
+    AMREX_FORCE_INLINE
+    static amrex::Real
+    calc_psi_m2_kansas (amrex::Real zeta)
+    {
+        const amrex::Real x = std::pow(one - amrex::Real(16.0)*zeta, fourth);
+        return two * std::log(myhalf * (one + x)) + std::log(myhalf * (one + x * x)) -
+               two * std::atan(x) + PIoTwo;
+    }
+
+    // phi = 1 - zeta dpsi/dzeta for the unstable blend psi = (psi_k + zeta^2 psi_c)/(1 + zeta^2)
+    // of the Jimenez pair, given the Kansas phi_k and psi_k and the free-convection
+    // coefficient a of psi_c (10 for momentum, 34 for heat)
+    AMREX_GPU_HOST_DEVICE
+    AMREX_FORCE_INLINE
+    static amrex::Real
+    phi_unstable_blend (amrex::Real zeta, amrex::Real phi_k, amrex::Real psi_k, amrex::Real a)
+    {
+        const amrex::Real y     = std::pow(one - a*zeta, one/three);
+        const amrex::Real yy    = y*y + y + one;
+        const amrex::Real psi_c = (three/two)*std::log(yy/three)
+                                - std::sqrt(three)*std::atan((two*y + one)/std::sqrt(three))
+                                + PI/std::sqrt(three);
+        const amrex::Real dpsi_k = (one - phi_k)/zeta;
+        const amrex::Real dpsi_c = -a/(y*yy);
+        const amrex::Real z2     = zeta*zeta;
+        const amrex::Real den    = one + z2;
+        const amrex::Real dpsi   = (dpsi_k + two*zeta*psi_c + z2*dpsi_c)/den
+                                 - two*zeta*(psi_k + z2*psi_c)/(den*den);
+        return one - zeta*dpsi;
+    }
+
 
     //
     // Similarity functions from Businger & Dyer (1966); stable side Businger-Dyer or QNSE

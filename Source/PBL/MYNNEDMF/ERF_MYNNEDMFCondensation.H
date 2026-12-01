@@ -68,7 +68,10 @@ void mym_condensation (int nz, MYNNCol dz, Real xland,
             break;
         }
     }
-    const int k_tropo = amrex::max(2, k + 2);
+    // Without a tropopause in the column (it tops out below 4 km, or has no stable layer)
+    // WRF falls through to k = kts-1, so k_tropo = 2 and no subgrid clouds are kept above
+    // the second level; see MYNNConstants::wrf_tropopause_fallback
+    const int k_tropo = (k >= 0 || c.wrf_tropopause_fallback) ? amrex::max(2, k + 2) : nz;
 
     if (cloudpdf == 0 || cloudpdf == 1 || cloudpdf == -1)
     {

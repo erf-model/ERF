@@ -35,8 +35,8 @@ MYNN_TEST(thermo_and_similarity)
         const double z = -20. + 0.01*i;  // z/L from -20 to 20
         if (z == 0.) { continue; }
         const std::string w = "zet=" + std::to_string(z);
-        rep.cmp("phim", f_phim(z), mynnedmf::phim(z), 1e-30, w);
-        rep.cmp("phih", f_phih(z), mynnedmf::phih(z), 1e-30, w);
+        rep.cmp("phim", f_phim(z), mynnedmf::phim(z, c), 1e-30, w);
+        rep.cmp("phih", f_phih(z), mynnedmf::phih(z, c), 1e-30, w);
     }
     for (const auto& cs : cases) {
         for (int k = 0; k < cs.nz; ++k) {
@@ -111,4 +111,39 @@ MYNN_TEST(mym_level2)
         for (int n = 0; n < 7; ++n) { rep.cmp_col(names[n], f[n], g[n], 1, nz-1, 1e-14, cs.label); }
     }
     return rep.print(kTol);
+}
+
+// ERF's saturation correlation and similarity functions (thermo = ERF) against WRF's
+// fits: documents the drift, and checks that calc_phi_*2 are the companions of calc_psi_*2
+MYNN_TEST(erf_thermo_vs_wrf)
+{
+    MYNNConstants ce = c;
+    ce.thermo = mynnedmf::MYNNThermo::ERF;
+    Report drift, companion;
+    for (int i = 0; i <= 3200; ++i) {
+        const double t = 200. + 0.04*i;
+        const std::string w = "t=" + std::to_string(t);
+        drift.cmp("esat_blend (ERF vs WRF)", f_esat_blend(t), mynnedmf::esat_blend(t, ce), 1e-30, w);
+        for (double p : {50000., 70000., 101325.}) {
+            drift.cmp("qsat_blend (ERF vs WRF)", f_qsat_blend(t, p), mynnedmf::qsat_blend(t, p, ce), 1e-30, w);
+        }
+    }
+    const similarity_funs sf{};
+    for (int i = 0; i <= 4000; ++i) {
+        const double z = -20. + 0.01*i;
+        if (std::abs(z) < 1e-9) { continue; }
+        const std::string w = "zet=" + std::to_string(z);
+        drift.cmp("phim (ERF vs WRF)", f_phim(z), mynnedmf::phim(z, ce), 1e-30, w);
+        drift.cmp("phih (ERF vs WRF)", f_phih(z), mynnedmf::phih(z, ce), 1e-30, w);
+        // phi = 1 - zeta dpsi/dzeta, with a centered difference of the psi pair
+        const double h = 1e-5*std::max(1.0, std::abs(z));
+        if (z - h < 0. && z + h > 0.) { continue; }
+        const double dpm = (sf.calc_psi_m2(z + h) - sf.calc_psi_m2(z - h))/(2*h);
+        const double dph = (sf.calc_psi_h2(z + h) - sf.calc_psi_h2(z - h))/(2*h);
+        companion.cmp("phi_m2 = 1 - z psi_m2'", 1. - z*dpm, sf.calc_phi_m2(z), 1e-30, w);
+        companion.cmp("phi_h2 = 1 - z psi_h2'", 1. - z*dph, sf.calc_phi_h2(z), 1e-30, w);
+    }
+    const bool ok_drift = drift.print(3e-3);
+    const bool ok_comp  = companion.print(1e-7);
+    return ok_drift && ok_comp;
 }

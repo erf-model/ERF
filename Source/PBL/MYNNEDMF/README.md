@@ -32,7 +32,7 @@ has the harness that made them.
 | File | WRF routines |
 |---|---|
 | `ERF_MYNNEDMFColumn.H` | column views, work-column stack, constants, options |
-| `ERF_MYNNEDMFUtils.H` | `esat_blend`, `qsat_blend`, `xl_blend`, `phim`, `phih`, `condensation_edmf`, `SCALE_AWARE`, `tridiag2` |
+| `ERF_MYNNEDMFUtils.H` | `esat_blend`, `qsat_blend` (WRF fits or ERF's correlation), `xl_blend`, `phim`, `phih` (WRF or ERF's Jimenez pair), `condensation_edmf`, `SCALE_AWARE`, `tridiag2` |
 | `ERF_MYNNEDMFLevel2.H` | `GET_PBLH`, `mym_level2` |
 | `ERF_MYNNEDMFLength.H` | `boulac_length`, `mym_length` |
 | `ERF_MYNNEDMFInitialize.H` | `mym_initialize` |
@@ -71,7 +71,7 @@ Fortran automatic arrays come from a per-column stack of work columns in a scrat
 
 ## Options
 
-`erf.mynnedmf.<name>`: `coupling` (`diffusivity` or `tendency`); after the WRF namelist
+`erf.mynnedmf.<name>`: `coupling` (`diffusivity` or `tendency`), `thermo` (`erf` or `wrf`); after the WRF namelist
 entries, with WRF's defaults:
 `closure` (2.6), `mixlength` (1), `cloudpdf` (2), `edmf` (1), `edmf_mom` (1),
 `edmf_tke` (0), `mixscalars` (0), `cloudmix` (1), `mixqt` (0), `icloud_bl` (1),
@@ -80,17 +80,29 @@ exchange coefficients and plume profiles).
 
 ## Differences from WRF
 
-- Physical constants are WRF's (`MYNNConstants`), e.g. von Kármán 0.4; ERF's surface layer
-  uses 0.41.
+- `erf.mynnedmf.thermo = erf` (default): the saturation vapor pressure comes from ERF's
+  correlation (`ERF_SaturationUtils.H`, `SolverChoice::saturation_method`) inside WRF's
+  liquid/ice blend, and phi_m, phi_h from the companions of ERF's Jimenez psi pair
+  (`similarity_funs::calc_phi_m2/h2`, `ERF_MOSTUtils.H`).  They differ from WRF's fits by
+  up to 0.2% (saturation) and 8e-4 (phi).  `thermo = wrf` (the default of `MYNNConstants`,
+  used by the WRF comparisons) keeps WRF's fits.
+- The other physical constants are WRF's (`MYNNConstants`), e.g. von Kármán 0.4; ERF's
+  surface layer uses 0.41.
 - Not ported: top-down cloud mixing (`bl_mynn_topdown`), JPL downdrafts
   (`bl_mynn_edmf_dd`), chemistry mixing (`mynn_mix_chem`) and SPP stochastic
   perturbations; the first three are off by default in WRF.
 - Where WRF reads past a column (`mym_length` integrations above the top, `GET_PBLH` in a
   column under 200 m deep, the environmental-subsidence surface term of `DMP_mf`), the
   port stops at the column top.
+- `mym_condensation` keeps no subgrid clouds above the tropopause; in a column without one
+  (shallower than 4 km, or with no stable layer) WRF cuts them off above the second level,
+  which in ERF's often shallow domains (BOMEX: 4 km) would remove them altogether.  ERF runs
+  apply no cutoff there (`MYNNConstants::wrf_tropopause_fallback = false`); the WRF
+  comparisons keep WRF's fallback.
 - The plume arrays of `DMP_mf` are not stored; plumes are marched with scalars, which
   reorders sums in the plume averages at roundoff.
 - With the TKE carried by ERF, the first step does not reinitialize it (WRF's
   `INITIALIZE_QKE`).
-- The state (`el`, `tsq`, `qsq`, `cov`, the subgrid clouds) is not checkpointed and is
-  initialized afresh after a restart or a regrid.
+- The state (`el`, `sh`, `sm`, `tsq`, `qsq`, `cov`, the subgrid clouds, the PBL height) is
+  checkpointed (`MYNNEDMF_State`, `MYNNEDMF_Columns`); after a regrid, or a restart from a
+  checkpoint without it, it is initialized afresh.

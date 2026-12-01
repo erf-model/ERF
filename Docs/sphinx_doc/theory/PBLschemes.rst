@@ -20,8 +20,8 @@ for any quantity :math:`\phi`). PBL schemes may be used in
 conjunction with an LES model that specifies horizontal turbulent transport, in
 which case the vertical component of the LES model is ignored.
 
-Right now, ERF supports several PBL schemes: MYNN Level 2.5, MYJ, native SHOC,
-MRF, and YSU.
+Right now, ERF supports several PBL schemes: MYNN Level 2.5, MYNN-EDMF, MYJ, native
+SHOC, MRF, and YSU.
 
 The MYNN Level 2.5 model is the Mellor-Yamada-Nakanishi-Niino Level 2.5 model, largely matching the original forumulation proposed by Nakanishi and Niino in a series of papers from 2001 to 2009.
 
@@ -119,14 +119,55 @@ the implementation of MYNN PBL models in ERF.
 
 .. _MYNNEDMF:
 
-MYNN-EDMF Level 2.5 PBL Model
------------------------------
+MYNN-EDMF PBL Model
+-------------------
 
-.. warning::
+``erf.pbl_type = MYNNEDMF`` selects a native C++ port of the MYNN eddy-diffusivity /
+mass-flux (EDMF) scheme of WRF v4.6.1 (``phys/module_bl_mynn.F``), described in
+`Olson et al. (2019) <https://doi.org/10.25923/n9wm-be49>`_.  Beyond the level-2.5 closure
+above, it carries
 
-   Implementation is in progress with basic support.
+- the WRF master length scale (``bl_mynn_mixlength`` 0, 1 or 2: the original MYNN, the
+  RAP/HRRR blend, or the BouLac-based variant), aware of the plume area and velocity;
+- the closure levels 2.5, 2.6 and 3.0 (``bl_mynn_closure``), with the temperature and
+  moisture variances and their covariance diagnosed (2.5, 2.6) or prognosed (3.0);
+- partial condensation with a subgrid cloud PDF (``bl_mynn_cloudpdf``), which also sets
+  the buoyancy coefficients of the moist closure;
+- the dynamic multi-plume (DMP) mass flux of up to eight updrafts launched from the surface
+  layer, which transport heat, moisture, momentum and optionally TKE, entrain and detrain,
+  and form shallow cumulus;
+- WRF's hybrid theta_v / TKE PBL height and scale-aware partition functions.
 
-More recent advancements that add significant complexity to the MYNN scheme have been incorporated into WRF, as described in Olson et al. 2019. These advancements are not included in ERF, but may be in the future.
+Every column routine and the whole column driver were compared with WRF's Fortran
+compiled in double precision; the driver agrees with ``mynn_bl_driver`` to 1e-11 relative
+or better over several steps and option sets.  The unit tests in ``Tests/Unit/MYNNEDMF``
+keep that comparison, with the harness that made their fixtures.  All routines are
+``AMREX_GPU_HOST_DEVICE`` and run one column per thread.
+
+The scheme couples to ERF in one of two ways, chosen with ``erf.mynnedmf.coupling``:
+
+``diffusivity`` (default)
+   The scheme diagnoses the vertical eddy diffusivities of momentum, heat, moisture and
+   TKE and the master length scale; ERF's own vertical diffusion and TKE equation use them,
+   as for MYNN Level 2.5.  WRF computes these on cell faces; each ERF cell takes the mean
+   of its two faces.  The mass flux shapes the diffusivities through the length scale but
+   does not transport anything.
+
+``tendency``
+   Once per step, before the dynamics, the scheme's own implicit column solve (with the
+   mass-flux transport and the surface fluxes) and its TKE prediction update the potential
+   temperature, the water species, the TKE and the horizontal velocity, as in WRF.  ERF's
+   vertical diffusion, its surface fluxes in the diffusion terms and its vertical implicit
+   solve are then off, as for native SHOC.
+
+The saturation vapor pressure is ERF's (``erf.saturation_method``), used in WRF's blend
+between liquid and ice, and the surface-layer gradient functions are the companions of the
+Jimenez et al. (2012) pair of ERF's surface layer, which WRF's MYNN also uses; with
+``erf.mynnedmf.thermo = wrf`` both are WRF's own fits instead, which differ by up to 0.2%
+in saturation.  The other physical constants are WRF's (von Karman constant 0.4, for
+instance, where ERF's surface layer uses 0.41).  Not ported: top-down cloud mixing, the JPL downdrafts, the chemistry
+mixing and the stochastic parameter perturbations (the first three are off by default in
+WRF).  See :ref:`inputs-mynnedmf` for the inputs.
 
 .. _MYJ:
 

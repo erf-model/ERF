@@ -14,7 +14,8 @@ CXX  = mpicxx
 
 FFLAGS   = -cpp -ffree-form -ffree-line-length-none -fdefault-real-8 -fdefault-double-8 -O1 -g -ffp-contract=off -fno-fast-math
 CXXFLAGS = -std=c++20 -O1 -g -ffp-contract=off -fno-fast-math -Wall -Wno-unused-function -Werror=vla \
-           -I$(ERF)/Source/PBL/MYNNEDMF -I$(ERF)/Submodules/AMReX/Src/Base -I$(AMREX_CONFIG_DIR)
+           -I$(ERF)/Source/PBL/MYNNEDMF -I$(ERF)/Source -I$(ERF)/Source/Utils -I$(ERF)/Source/BoundaryConditions \
+           -I$(ERF)/Submodules/AMReX/Src/Base -I$(ERF)/Submodules/AMReX/Src/Base/Parser -I$(AMREX_CONFIG_DIR)
 
 WRAPS = $(sort $(wildcard wrap_*.F90))
 TESTS = $(sort $(wildcard test_*.cpp))

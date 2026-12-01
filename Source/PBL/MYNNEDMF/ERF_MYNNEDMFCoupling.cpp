@@ -214,11 +214,13 @@ run_columns (Real dt,
                 cin.sqv = icol(InComp::sqv); cin.sqc = icol(InComp::sqc); cin.sqi = icol(InComp::sqi);
 
                 // Surface forcing from the surface layer's fluxes: hfx and qfx are formed so
-                // that the scheme's kinematic fluxes are -u* theta* and -u* q* exactly
+                // that the scheme's kinematic fluxes are -u* theta* and -u* q* exactly.
+                // (ERF does not allow MYNN-EDMF with surface_layer.flux_type = custom or
+                // rico, whose stars are not similarity scales.)
+                const Real rho0  = cin.rho(0);
                 const Real us    = ustar(i,j,0);
                 const Real flt   = -us*tstar(i,j,0);
                 const Real flq   = moist_flux ? -us*qstar(i,j,0) : Real(0);
-                const Real rho0  = cin.rho(0);
                 const Real qv1   = cin.sqv(0)/(one - cin.sqv(0));
                 const Real cpm   = c.cp*(one + Real(0.84)*qv1);
 

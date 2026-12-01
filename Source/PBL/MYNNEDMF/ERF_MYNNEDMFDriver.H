@@ -210,9 +210,9 @@ void mynn_column_step (int nz, Real delt, const MYNNColumnInput& in, MYNNColumnS
     st.rmol = -c.karman*c.gtr()*fltv/amrex::max(std::pow(in.ust, Real(3)), Real(1.0e-6));
     Real zet = Real(0.5)*in.dz(0)*st.rmol;
     zet = amrex::min(amrex::max(zet, Real(-20.)), Real(20.));
-    const Real phi_m = phim(zet);
+    const Real phi_m = phim(zet, c);
     const Real pmz   = phi_m - zet;
-    const Real phh   = phih(zet);
+    const Real phh   = phih(zet, c);
 
     // Subgrid clouds and the buoyancy coefficients
     MYNNCol vt  = ws.get();

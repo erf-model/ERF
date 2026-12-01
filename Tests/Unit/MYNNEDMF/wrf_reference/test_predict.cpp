@@ -41,7 +41,7 @@ MYNN_TEST(mym_predict)
         // Surface similarity, as the WRF driver does
         double zet = 0.5*cs.dz[0]*cs.rmol;
         zet = std::min(std::max(zet, -20.), 20.);
-        const double pmz = mynnedmf::phim(zet) - zet, phh = mynnedmf::phih(zet);
+        const double pmz = mynnedmf::phim(zet, c) - zet, phh = mynnedmf::phih(zet, c);
 
         const double closures[3] = {2.5, 2.6, 3.0};
         const double delts[3] = {1., 10., 60.};

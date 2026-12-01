@@ -13,6 +13,7 @@
 
 #include <AMReX_MultiFab.H>
 #include <AMReX_ParmParse.H>
+#include <AMReX_String.H>
 
 #include "ERF_MYNNEDMFColumn.H"
 
@@ -36,10 +37,23 @@ struct DiagComp {
 class MYNNEDMFState
 {
 public:
-    explicit MYNNEDMFState (int lev)
+    MYNNEDMFState (int lev, SatMethod sat_method)
         : m_lev(lev)
     {
         amrex::ParmParse pp("erf.mynnedmf");
+
+        // ERF's saturation correlation and similarity functions by default, so that the
+        // scheme agrees with the microphysics; "wrf" keeps WRF's own fits
+        std::string thermo = "erf";
+        pp.query("thermo", thermo);
+        thermo = amrex::toLower(thermo);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(thermo == "erf" || thermo == "wrf",
+                                         "erf.mynnedmf.thermo must be erf or wrf");
+        m_const.thermo = (thermo == "wrf") ? MYNNThermo::WRF : MYNNThermo::ERF;
+        m_const.sat_method = sat_method;
+        // ERF's domains are often shallower than the troposphere (BOMEX: 4 km)
+        m_const.wrf_tropopause_fallback = false;
+
         pp.query("closure",    m_opt.closure);
         pp.query("mixlength",  m_opt.mixlength);
         pp.query("cloudpdf",   m_opt.cloudpdf);
@@ -93,6 +107,24 @@ public:
 
     void set_initialized () { m_initialized = true; }
 
+    /** Whether there is a state worth checkpointing */
+    [[nodiscard]] bool initialized () const { return m_initialized && m_state.ok(); }
+
+    /**
+     * Restore the state from a checkpoint onto the grids of cons (ba, dm); the columns
+     * then continue from it instead of being initialized afresh
+     */
+    void restore (const amrex::BoxArray& ba, const amrex::DistributionMapping& dm,
+                  const amrex::MultiFab& state_chk, const amrex::MultiFab& columns_chk)
+    {
+        AMREX_ALWAYS_ASSERT(state_chk.nComp() == StateComp::NumComps &&
+                            columns_chk.nComp() == ColumnComp::NumComps);
+        ensure_storage(ba, dm);
+        m_state.ParallelCopy(state_chk, 0, 0, StateComp::NumComps);
+        m_columns.ParallelCopy(columns_chk, 0, 0, ColumnComp::NumComps);
+        m_initialized = true;
+    }
+
     [[nodiscard]] int level () const { return m_lev; }
     [[nodiscard]] const MYNNOptions& options () const { return m_opt; }
     [[nodiscard]] const MYNNConstants& constants () const { return m_const; }
@@ -108,9 +140,9 @@ private:
     MYNNOptions m_opt;
     MYNNConstants m_const;
 #ifdef AMREX_USE_GPU
-    int m_max_columns_per_chunk = 16384;
+    int m_max_columns_per_chunk = 4096;   // ~100 kB of scratch per column at nz = 100
 #else
-    int m_max_columns_per_chunk = 1024;
+    int m_max_columns_per_chunk = 256;    // per OpenMP thread
 #endif
     bool m_with_diagnostics = false;
     bool m_initialized = false;

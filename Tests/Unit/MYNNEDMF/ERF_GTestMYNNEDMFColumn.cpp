@@ -241,3 +241,91 @@ TEST(MYNNEDMFColumn, NeutralMoistDefault)     { run_fixture("default_neut-moist-
 TEST(MYNNEDMFColumn, ConvectiveMoistClosure3) { run_fixture("closure3.0_conv-moist-32.txt"); }
 TEST(MYNNEDMFColumn, ConvectiveMoistScalars)  { run_fixture("all-scalars_conv-moist-32.txt"); }
 TEST(MYNNEDMFColumn, ConvectiveDryMixLength2) { run_fixture("mixlength2_conv-dry-27.txt"); }
+
+// The gradient functions of ERF's Jimenez (2012) pair that MYNN-EDMF uses with
+// erf.mynnedmf.thermo = erf are the companions of the psi pair, phi = 1 - zeta dpsi/dzeta,
+// and stay within 1e-3 of WRF's phim/phih, which truncate some constants
+TEST(MYNNEDMFThermo, JimenezPhiIsCompanionOfPsi)
+{
+    const similarity_funs sf{};
+    MYNNConstants cw;                       // WRF
+    MYNNConstants ce; ce.thermo = MYNNThermo::ERF;
+    for (int i = 0; i <= 400; ++i) {
+        const Real z = Real(-20.0) + Real(0.1)*i;
+        if (std::abs(z) < Real(1.e-6)) { continue; }
+        const Real h = Real(1.e-5)*amrex::max(Real(1.0), std::abs(z));
+        if (z - h < 0 && z + h > 0) { continue; }
+        const Real dpm = (sf.calc_psi_m2(z + h) - sf.calc_psi_m2(z - h))/(2*h);
+        const Real dph = (sf.calc_psi_h2(z + h) - sf.calc_psi_h2(z - h))/(2*h);
+        EXPECT_NEAR(sf.calc_phi_m2(z), one - z*dpm, Real(1.e-6)*std::abs(sf.calc_phi_m2(z))) << "zeta=" << z;
+        EXPECT_NEAR(sf.calc_phi_h2(z), one - z*dph, Real(1.e-6)*std::abs(sf.calc_phi_h2(z))) << "zeta=" << z;
+        EXPECT_NEAR(phim(z, ce), phim(z, cw), Real(1.e-3)*std::abs(phim(z, cw))) << "zeta=" << z;
+        EXPECT_NEAR(phih(z, ce), phih(z, cw), Real(1.e-3)*std::abs(phih(z, cw))) << "zeta=" << z;
+    }
+}
+
+// With erf.mynnedmf.thermo = erf the saturation mixing ratio comes from ERF's correlation
+// (SolverChoice::saturation_method) in WRF's liquid/ice blend; it stays within 0.3% of
+// WRF's own fits, and every ERF correlation keeps it positive and increasing with T
+// (up to 310 K: above about 323 K at 800 hPa WRF's cap e <= 0.15 p holds it constant)
+TEST(MYNNEDMFThermo, SaturationFollowsErfCorrelation)
+{
+    MYNNConstants cw;
+    for (SatMethod m : {SatMethod::Flatau, SatMethod::MurphyKoop, SatMethod::GoffGratch}) {
+        MYNNConstants ce; ce.thermo = MYNNThermo::ERF; ce.sat_method = m;
+        Real prev = 0;
+        for (int i = 0; i <= 110; ++i) {
+            const Real t = Real(200.0) + Real(1.0)*i;
+            const Real q = qsat_blend(t, Real(80000.0), ce);
+            EXPECT_GT(q, prev) << "T=" << t;
+            prev = q;
+            if (m == SatMethod::Flatau && t > Real(215.0)) {
+                EXPECT_NEAR(q, qsat_blend(t, Real(80000.0), cw), Real(3.e-3)*qsat_blend(t, Real(80000.0), cw)) << "T=" << t;
+            }
+        }
+    }
+}
+
+// In a column with no tropopause (here 4 km deep, as in BOMEX) WRF's mym_condensation
+// keeps no subgrid clouds above the second level; ERF's runs turn that fallback off
+// (MYNNConstants::wrf_tropopause_fallback), so a moist layer aloft keeps its clouds
+TEST(MYNNEDMFCondensation, NoTropopauseFallbackKeepsCloudsInShallowColumns)
+{
+    constexpr int nz = 40;   // 100 m cells to 4 km
+    std::vector<std::vector<Real>> v(20, std::vector<Real>(nz + 1, Real(0)));
+    auto col = [&](int n) { return MYNNCol{v[n].data(), 1}; };
+    MYNNCol dz = col(0), thl = col(1), qw = col(2), qc = col(3), qi = col(4), qs = col(5);
+    MYNNCol p = col(6), ex = col(7), tsq = col(8), qsq = col(9), cov = col(10), sh = col(11);
+    MYNNCol el = col(12), qc_bl = col(13), qi_bl = col(14), cf = col(15), vt = col(16);
+    MYNNCol vq = col(17), th = col(18), sgm = col(19);
+
+    const MYNNConstants wrf;
+    Real pk = Real(100000.0);
+    for (int k = 0; k < nz; ++k) {
+        const Real z = (k + Real(0.5))*Real(100.0);
+        dz(k) = Real(100.0);
+        th(k) = Real(298.0) + Real(0.003)*z;          // under 10 K per 1.5 km: no tropopause
+        p(k)  = pk*std::exp(-Real(9.81)*Real(50.0)/(Real(287.0)*Real(290.0)));
+        pk    = p(k)*std::exp(-Real(9.81)*Real(50.0)/(Real(287.0)*Real(290.0)));
+        ex(k) = std::pow(p(k)/Real(1.e5), wrf.rcp());
+        thl(k) = th(k);
+        // saturated at 1 km, drier elsewhere
+        const Real qsat = qsat_blend(th(k)*ex(k), p(k), wrf);
+        qw(k) = qsat*((std::abs(z - Real(1000.0)) < Real(200.0)) ? Real(1.01) : Real(0.7));
+        sh(k) = Real(0.4); el(k) = Real(50.0);
+    }
+
+    for (bool fallback : {true, false}) {
+        MYNNConstants c;
+        c.wrf_tropopause_fallback = fallback;
+        mym_condensation(nz, dz, Real(2.0), thl, qw, qw, qc, qi, qs, p, ex, tsq, qsq, cov, sh, el, 2,
+                         qc_bl, qi_bl, cf, Real(600.0), vt, vq, th, sgm, 0, MYNNCol{}, c);
+        Real cf_aloft = 0;
+        for (int k = 2; k < nz; ++k) { cf_aloft = amrex::max(cf_aloft, cf(k)); }
+        if (fallback) {
+            EXPECT_EQ(cf_aloft, Real(0)) << "WRF fallback: no subgrid clouds above the second level";
+        } else {
+            EXPECT_GT(cf(10), Real(0.5)) << "saturated layer at 1 km keeps its cloud fraction";
+        }
+    }
+}
