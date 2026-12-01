@@ -2657,12 +2657,11 @@ ERF::InitData_post ()
                 if (idx >= 0) { m_SurfaceModel->register_radiation_input(input.first, {idx, -1}); }
             }
             if (solverChoice.rad_feeds_lsm()) {
-                // RRTMGP writes all seven. The two-stream model is broadband and writes
-                // the three Noah-MP integrates on (TwoStreamRadiation::write_land_forcing);
-                // registering the spectral split as well would publish outputs that nothing
-                // ever fills.
+                // RRTMGP writes all seven. TwoStream writes the broadband three
+                // for Noah-MP, or a gray direct/diffuse VIS/NIR approximation for SLM.
                 const amrex::Vector<std::string> rad_output_names =
-                    (solverChoice.rad_type == RadiationType::TwoStream)
+                    (solverChoice.rad_type == RadiationType::TwoStream &&
+                     solverChoice.lsm_type != LandSurfaceType::SLM)
                     ? amrex::Vector<std::string>{"cos_zenith_angle", "sw_flux_dn", "lw_flux_dn"}
                     : amrex::Vector<std::string>{
                           "cos_zenith_angle", "sw_flux_dn", "sw_flux_dn_dir_vis",

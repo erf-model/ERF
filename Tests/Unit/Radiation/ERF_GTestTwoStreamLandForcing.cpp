@@ -202,3 +202,41 @@ TEST(TwoStreamLandForcing, CopySurfacePlaneFillsGhostSurfacePlane)
     amrex::ParallelDescriptor::ReduceLongSum(grown_cells);
     EXPECT_EQ(count_equal(dst, kSentinel), grown_cells - ba2d.numPts());
 }
+
+TEST(TwoStreamLandForcing, SLMShortwavePartitionPreservesBroadbandFlux)
+{
+    const auto [ba2d, ba_soil] = two_box_layout();
+    const amrex::DistributionMapping dm(ba2d);
+
+    amrex::MultiFab total(ba2d, dm, 1, 0);
+    amrex::MultiFab direct(ba2d, dm, 1, 0);
+    total.setVal(amrex::Real(200.0));
+    direct.setVal(amrex::Real(80.0));
+
+    amrex::MultiFab dir_vis(ba_soil, dm, 1, amrex::IntVect(1, 1, 1));
+    amrex::MultiFab dir_nir(ba_soil, dm, 1, amrex::IntVect(1, 1, 1));
+    amrex::MultiFab dif_vis(ba_soil, dm, 1, amrex::IntVect(1, 1, 1));
+    amrex::MultiFab dif_nir(ba_soil, dm, 1, amrex::IntVect(1, 1, 1));
+    dir_vis.setVal(kSentinel);
+    dir_nir.setVal(kSentinel);
+    dif_vis.setVal(kSentinel);
+    dif_nir.setVal(kSentinel);
+
+    write_slm_shortwave_plane(total, direct, amrex::Real(0.4),
+                              &dir_vis, &dir_nir, &dif_vis, &dif_nir);
+
+    EXPECT_EQ(count_equal(dir_vis, amrex::Real(32.0)), ba2d.numPts());
+    EXPECT_EQ(count_equal(dir_nir, amrex::Real(48.0)), ba2d.numPts());
+    EXPECT_EQ(count_equal(dif_vis, amrex::Real(48.0)), ba2d.numPts());
+    EXPECT_EQ(count_equal(dif_nir, amrex::Real(72.0)), ba2d.numPts());
+
+    // If roundoff or inconsistent inputs put the beam above the total, all
+    // shortwave remains direct and the diffuse components stay nonnegative.
+    direct.setVal(amrex::Real(250.0));
+    write_slm_shortwave_plane(total, direct, amrex::Real(0.4),
+                              &dir_vis, &dir_nir, &dif_vis, &dif_nir);
+    EXPECT_EQ(count_equal(dir_vis, amrex::Real(80.0)), ba2d.numPts());
+    EXPECT_EQ(count_equal(dir_nir, amrex::Real(120.0)), ba2d.numPts());
+    EXPECT_EQ(count_equal(dif_vis, amrex::Real(0.0)), ba2d.numPts());
+    EXPECT_EQ(count_equal(dif_nir, amrex::Real(0.0)), ba2d.numPts());
+}

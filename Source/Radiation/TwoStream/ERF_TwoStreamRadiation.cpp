@@ -243,6 +243,7 @@ TwoStreamRadiation::resize (int nlevs_max)
     m_lh_sfc.resize(nlevs_max);
     m_grdflx_sfc.resize(nlevs_max);
     m_sw_dn_sfc.resize(nlevs_max);
+    m_sw_dir_sfc.resize(nlevs_max);
     m_lw_dn_sfc.resize(nlevs_max);
     m_cos_zenith.resize(nlevs_max);
     m_q_sfc.resize(nlevs_max);
@@ -286,9 +287,12 @@ TwoStreamRadiation::define_level (int lev,
                                   const DistributionMapping& dm,
                                   const BoxArray& ba,
                                   const Box& domain,
-                                  bool supply_land_forcing)
+                                  bool supply_land_forcing,
+                                  bool split_shortwave_for_slm)
 {
     if (!rad_choice.enabled) { return; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!split_shortwave_for_slm || supply_land_forcing,
+        "SLM shortwave partition requires land-model radiation forcing");
     m_rad = &rad_choice;
     m_rdOcp = rdOcp;
 
@@ -363,8 +367,15 @@ TwoStreamRadiation::define_level (int lev,
         m_sw_dn_sfc[lev]->setVal(lsm_undefined);
         m_lw_dn_sfc[lev]->setVal(lsm_undefined);
         m_cos_zenith[lev]->setVal(lsm_undefined);
+        if (split_shortwave_for_slm) {
+            m_sw_dir_sfc[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
+            m_sw_dir_sfc[lev]->setVal(lsm_undefined);
+        } else {
+            m_sw_dir_sfc[lev].reset();
+        }
     } else {
         m_sw_dn_sfc[lev].reset();
+        m_sw_dir_sfc[lev].reset();
         m_lw_dn_sfc[lev].reset();
         m_cos_zenith[lev].reset();
     }
@@ -605,6 +616,58 @@ copy_surface_plane (const MultiFab& src2d, MultiFab& dst)
     }
 }
 
+// The gray sweep has one SW band. Publish its real direct/diffuse split using
+// an assumed VIS fraction; the NIR components are residuals, so the four
+// fields reconstruct the broadband downwelling flux (up to rounding).
+void
+write_slm_shortwave_plane (const MultiFab& sw2d, const MultiFab& beam2d,
+                           Real visible_fraction, MultiFab* dir_vis, MultiFab* dir_nir,
+                           MultiFab* dif_vis, MultiFab* dif_nir)
+{
+    if (!dir_vis && !dir_nir && !dif_vis && !dif_nir) return;
+    auto validate = [&] (const MultiFab* dst) {
+        if (!dst) return;
+        BoxList flat = dst->boxArray().boxList();
+        for (Box& b : flat) b.setRange(2, 0);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(BoxArray(std::move(flat)) == sw2d.boxArray() &&
+                                         dst->DistributionMap() == sw2d.DistributionMap(),
+            "TwoStream SLM shortwave destination grids differ from the sweep's surface grids");
+    };
+    validate(dir_vis); validate(dir_nir); validate(dif_vis); validate(dif_nir);
+    for (MFIter mfi(sw2d); mfi.isValid(); ++mfi) {
+        auto output = [&] (MultiFab* dst) -> Array4<Real> {
+            if (!dst) return {};
+            const Box& fab_box = (*dst)[mfi].box();
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(fab_box.smallEnd(2) <= 0 && fab_box.bigEnd(2) >= 0,
+                "TwoStream SLM shortwave destination does not contain the k = 0 surface plane");
+            return dst->array(mfi);
+        };
+        const bool have_dv = dir_vis != nullptr, have_dn = dir_nir != nullptr;
+        const bool have_fv = dif_vis != nullptr, have_fn = dif_nir != nullptr;
+        const auto dv = output(dir_vis), dn = output(dir_nir);
+        const auto fv = output(dif_vis), fn = output(dif_nir);
+        const auto sw = sw2d.const_array(mfi), beam = beam2d.const_array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            const Real total = sw(i, j, k), direct_raw = beam(i, j, k);
+            Real direct_vis = lsm_undefined, direct_nir = lsm_undefined;
+            Real diffuse_vis = lsm_undefined, diffuse_nir = lsm_undefined;
+            if (amrex::Math::isfinite(total) && total >= 0.0 &&
+                amrex::Math::isfinite(direct_raw) && direct_raw >= 0.0) {
+                const Real direct = amrex::min(direct_raw, total);
+                const Real diffuse = total - direct;
+                direct_vis = visible_fraction * direct;
+                direct_nir = direct - direct_vis;
+                diffuse_vis = visible_fraction * diffuse;
+                diffuse_nir = diffuse - diffuse_vis;
+            }
+            if (have_dv) dv(i, j, k) = direct_vis;
+            if (have_dn) dn(i, j, k) = direct_nir;
+            if (have_fv) fv(i, j, k) = diffuse_vis;
+            if (have_fn) fn(i, j, k) = diffuse_nir;
+        });
+    }
+}
+
 const MultiFab*
 TwoStreamRadiation::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
 {
@@ -747,7 +810,11 @@ void
 TwoStreamRadiation::write_land_forcing (int lev,
                                         MultiFab* sw_flux_dn,
                                         MultiFab* lw_flux_dn,
-                                        MultiFab* cos_zenith_angle) const
+                                        MultiFab* cos_zenith_angle,
+                                        MultiFab* sw_dir_vis,
+                                        MultiFab* sw_dir_nir,
+                                        MultiFab* sw_dif_vis,
+                                        MultiFab* sw_dif_nir) const
 {
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(supplies_land_forcing(lev),
         "TwoStreamRadiation::write_land_forcing: level " + std::to_string(lev) +
@@ -755,6 +822,12 @@ TwoStreamRadiation::write_land_forcing (int lev,
     if (sw_flux_dn != nullptr)       { copy_surface_plane(*m_sw_dn_sfc[lev], *sw_flux_dn); }
     if (lw_flux_dn != nullptr)       { copy_surface_plane(*m_lw_dn_sfc[lev], *lw_flux_dn); }
     if (cos_zenith_angle != nullptr) { copy_surface_plane(*m_cos_zenith[lev], *cos_zenith_angle); }
+    if (sw_dir_vis || sw_dir_nir || sw_dif_vis || sw_dif_nir) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_sw_dir_sfc[lev] != nullptr,
+            "TwoStream SLM shortwave outputs need direct-beam storage");
+        write_slm_shortwave_plane(*m_sw_dn_sfc[lev], *m_sw_dir_sfc[lev], m_rad->sw_visible_fraction,
+                                  sw_dir_vis, sw_dir_nir, sw_dif_vis, sw_dif_nir);
+    }
 }
 
 void
@@ -1425,6 +1498,14 @@ TwoStreamRadiation::advance (int lev,
             // night (Noah-MP has no albedo without sunlight) falls back to the default.
             bool has_hetero_alb_sw = false;
             Array4<const amrex::Real> hetero_alb_sw_arr;
+            const bool slm_albedo_split = m_sw_dir_sfc[lev] && radiation_inputs.size() > 5 &&
+                radiation_inputs[2] && radiation_inputs[3] && radiation_inputs[4] && radiation_inputs[5];
+            Array4<const amrex::Real> slm_alb_dir_nir_arr, slm_alb_dif_vis_arr, slm_alb_dif_nir_arr;
+            if (slm_albedo_split) {
+                slm_alb_dir_nir_arr = radiation_inputs[3]->const_array(mfi);
+                slm_alb_dif_vis_arr = radiation_inputs[4]->const_array(mfi);
+                slm_alb_dif_nir_arr = radiation_inputs[5]->const_array(mfi);
+            }
             {
                 const MultiFab* lsm_albedo = noahmp_active
                                            ? lsm_field(lsm, lev, lsm_broadband_albedo_name)
@@ -1545,11 +1626,13 @@ TwoStreamRadiation::advance (int lev,
             // What a land-surface model integrates on, written by the same kernel: the
             // surface-interface values of the (blended) fluxes, and the sun the sweep used.
             const bool supply_land = supplies_land_forcing(lev);
-            Array4<amrex::Real> sw_dn_out, lw_dn_out, coszen_out;
+            const bool supply_split = m_sw_dir_sfc[lev] != nullptr;
+            Array4<amrex::Real> sw_dn_out, sw_dir_out, lw_dn_out, coszen_out;
             if (supply_land) {
                 sw_dn_out  = m_sw_dn_sfc[lev]->array(mfi);
                 lw_dn_out  = m_lw_dn_sfc[lev]->array(mfi);
                 coszen_out = m_cos_zenith[lev]->array(mfi);
+                if (supply_split) sw_dir_out = m_sw_dir_sfc[lev]->array(mfi);
             }
 
             // What the building faces take (erf.ibseb.radiation = two_stream) besides the
@@ -1701,8 +1784,16 @@ TwoStreamRadiation::advance (int lev,
                         has_surface_layer, &surface_layer_theta_arr,
                         has_latlon, &lat_arr, &lon_arr,
                         write_fluxes ? &rad_flux_clear_arr : nullptr,
-                        &cos_zenith_col, keep_beam ? &sw_beam_clear : nullptr, roof_ptr);
+                        &cos_zenith_col,
+                        keep_beam ? &sw_beam_clear : nullptr,
+                        roof_ptr,
+                        slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
+                        slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
+                        slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
 
+                    const amrex::Real beam_clear = (supply_split && sw_on && cos_zenith_col > 0.0)
+                        ? scratch_arr(i, j, bx.smallEnd(2), TwoStreamScratch::F_DIR) : 0.0;
+                    amrex::Real beam_col = beam_clear;
                     // The scratch holds this evaluation's beam until the cloudy one overwrites it.
                     if (supply_canopy) {
                         two_stream_canopy_beam(i, j, bx.smallEnd(2), m_canopy_top, scratch_arr,
@@ -1741,7 +1832,12 @@ TwoStreamRadiation::advance (int lev,
                             has_surface_layer, &surface_layer_theta_arr,
                             has_latlon, &lat_arr, &lon_arr,
                             write_fluxes ? &rad_flux_cloudy_arr : nullptr,
-                            nullptr, keep_beam ? &sw_beam_cloudy : nullptr, roof_ptr);
+                            nullptr,
+                            keep_beam ? &sw_beam_cloudy : nullptr,
+                            roof_ptr,
+                            slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
+                            slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
+                            slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
 
                         // Blend clear-sky and cloudy-column results
                         sw_flux_col = (1.0 - cloud_fraction) * sw_flux_clear +
@@ -1754,6 +1850,11 @@ TwoStreamRadiation::advance (int lev,
                                     cloud_fraction * lw_up_cloudy;
                         sw_beam_col = (1.0 - cloud_fraction) * sw_beam_clear +
                                       cloud_fraction * sw_beam_cloudy;
+                        if (supply_split) {
+                            const amrex::Real beam_cloudy = (sw_on && cos_zenith_col > 0.0)
+                                ? scratch_arr(i, j, bx.smallEnd(2), TwoStreamScratch::F_DIR) : 0.0;
+                            beam_col = (1.0 - cloud_fraction) * beam_clear + cloud_fraction * beam_cloudy;
+                        }
                         max_heating_col = std::max(max_heating_clear, max_heating_cloudy);
                         if (supply_canopy) {
                             two_stream_canopy_beam(i, j, bx.smallEnd(2), m_canopy_top, scratch_arr,
@@ -1821,6 +1922,10 @@ TwoStreamRadiation::advance (int lev,
                         two_stream_land_forcing(i, j, bx.smallEnd(2), rad_flux_clear_arr,
                                                 cos_zenith_col, sw_dn_out(i, j, 0),
                                                 lw_dn_out(i, j, 0), coszen_out(i, j, 0));
+                        if (supply_split) {
+                            sw_dir_out(i, j, 0) = amrex::min(amrex::max(beam_col, amrex::Real(0.0)),
+                                                               amrex::max(sw_dn_out(i, j, 0), amrex::Real(0.0)));
+                        }
                     }
 
                     // After the clear/cloudy blend: the longwave down at the ground, and the

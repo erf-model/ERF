@@ -1588,9 +1588,15 @@ land model's checkpointed data, and a restarted run refills them before its firs
 Until a sweep has run on a level the stored fields hold the land model's undefined sentinel
 rather than zero, so a copy made before one is caught by Noah-MP's missing-input check
 instead of being taken as a dark, 0 K sky.
-The two-stream model is broadband, so the visible / near-infrared direct / diffuse split that
-RRTMGP also provides is not written; Noah-MP does not read it. SLM does, so the two-stream model
-does not feed SLM.
+With ``erf.land_surface_model = SLM``, the sweep also retains the direct beam at the
+surface. Downwelling shortwave minus that beam is diffuse shortwave; both are partitioned
+into visible and near-infrared using ``erf.radiation.sw_visible_fraction`` (default 0.5).
+The four components sum to the sweep's total downwelling shortwave, up to rounding. This
+is a gray-model spectral approximation: TwoStream does not solve distinct visible and
+near-infrared atmospheric bands. SLM receives these four fields, downwelling longwave,
+and the sweep's cosine zenith every step. It returns skin temperature and emissivity, and
+its visible/near-infrared direct and diffuse albedos are combined with the same fraction
+for the gray sweep. Invalid surface values fall back to the radiation defaults.
 
 In the other direction the sweep reads Noah-MP's surface: its broadband ``albedo``
 (reflected over incident shortwave, so the shortwave the sweep reflects at the ground is the
@@ -1613,8 +1619,10 @@ On a refined run every level hands its own Noah-MP its forcing. A level whose bo
 domain in z writes the fluxes of its own sweep. A nested patch, which does not sweep, takes
 its parent's, interpolated (piecewise constant) with the rest of its radiation fields. A
 finer level runs Noah-MP on that forcing only if it has a land setup file of its own; otherwise
-it takes its land state from level 0 (see :doc:`../CouplingToNoahMP`). Without a land model, or with SLM, the two-stream model
-stores nothing extra and its results are unchanged. The case
+it takes its land state from level 0 (see :doc:`../CouplingToNoahMP`). SLM's four
+shortwave fields and longwave/cosine fields follow the same interpolation path on a
+shallow fine patch, including its first step after delayed creation. Without a land
+model, the two-stream model stores nothing extra. The case
 ``Exec/RegTests/NoahMP_Ideal/inputs_noahmp_twostream`` exercises the coupling.
 
 .. _sec:ForceRestoreVsSLMNoahMP:

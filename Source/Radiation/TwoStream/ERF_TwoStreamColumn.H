@@ -72,6 +72,7 @@ struct TwoStreamParams
 
     amrex::Real surface_albedo_sw = 0.3;
     amrex::Real surface_albedo_sw_diffuse = -1.0;
+    amrex::Real sw_visible_fraction = 0.5;
     amrex::Real surface_emissivity_lw = 0.99;
     amrex::Real t_sfc_default = 300.0;   // erf.rad_t_sfc
     amrex::Real rdOcp = RdoCp;
@@ -142,6 +143,7 @@ inline TwoStreamParams make_two_stream_params (const RadChoice& rc,
     p.cloud_asymmetry_factor = rc.cloud_asymmetry_factor;
     p.surface_albedo_sw = rc.surface_albedo_sw;
     p.surface_albedo_sw_diffuse = rc.surface_albedo_sw_diffuse;
+    p.sw_visible_fraction = rc.sw_visible_fraction;
     p.surface_emissivity_lw = rc.surface_emissivity_lw;
     p.t_sfc_default = rc.rad_t_sfc;
     p.rdOcp = rdOcp;
@@ -258,6 +260,14 @@ amrex::Real resolve_surface_albedo_sw (
     }
 
     return alb;
+}
+
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool valid_surface_albedo (int i, int j, const amrex::Array4<const amrex::Real>* a) noexcept
+{
+    return a != nullptr && a->contains(i, j, 0) &&
+           amrex::Math::isfinite((*a)(i, j, 0, 0)) &&
+           (*a)(i, j, 0, 0) >= 0.0 && (*a)(i, j, 0, 0) <= 1.0;
 }
 
 /**
@@ -1033,7 +1043,10 @@ void vertical_two_stream_sweep (
     const amrex::Array4<amrex::Real>* rad_flux_out = nullptr,
     amrex::Real* cos_zenith_out = nullptr,
     amrex::Real* sw_beam_absorbed_out = nullptr,
-    const TwoStreamRoof* roof = nullptr)
+    const TwoStreamRoof* roof = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dir_nir = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dif_vis = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dif_nir = nullptr)
 {
     // Grid bounds: kbot is the box's bottom layer, kmin the layer on the column's lower
     // boundary (the ground, or the first layer above a roof), kmax the top layer.
@@ -1158,10 +1171,23 @@ void vertical_two_stream_sweep (
     // Direct-beam albedo (per column, LSM field or fallback) and diffuse albedo
     // (surface_albedo_sw_diffuse, or the direct value when negative).
     // A roof reflects the beam and the diffuse light alike (one albedo per face).
-    const amrex::Real alb_dir = on_roof ? roof->albedo
+    amrex::Real alb_dir = on_roof ? roof->albedo
                               : resolve_surface_albedo_sw(i, j, hetero_alb_sw, rad_choice, has_hetero_alb_sw);
-    const amrex::Real alb_dif = on_roof ? roof->albedo
+    amrex::Real alb_dif = on_roof ? roof->albedo
                               : resolve_surface_albedo_sw_diffuse(alb_dir, rad_choice.surface_albedo_sw_diffuse);
+    // SLM supplies four band/direction albedos. The atmosphere remains gray,
+    // so use the same prescribed spectral weights as its forcing partition. A roof owns
+    // its boundary properties and must not inherit the underlying land column's albedos.
+    if (!on_roof && valid_surface_albedo(i, j, hetero_alb_sw) &&
+        valid_surface_albedo(i, j, slm_alb_dir_nir)) {
+        alb_dir = rad_choice.sw_visible_fraction * (*hetero_alb_sw)(i, j, 0, 0) +
+                  (1.0 - rad_choice.sw_visible_fraction) * (*slm_alb_dir_nir)(i, j, 0, 0);
+    }
+    if (!on_roof && valid_surface_albedo(i, j, slm_alb_dif_vis) &&
+        valid_surface_albedo(i, j, slm_alb_dif_nir)) {
+        alb_dif = rad_choice.sw_visible_fraction * (*slm_alb_dif_vis)(i, j, 0, 0) +
+                  (1.0 - rad_choice.sw_visible_fraction) * (*slm_alb_dif_nir)(i, j, 0, 0);
+    }
 
     if (rad_choice.sw_enabled && cos_zenith > 0.0) {
 

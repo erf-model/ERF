@@ -391,7 +391,8 @@ target_sources(${erf_exe_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSnow.cpp
     # Motivation: the forcing the two-stream model hands Noah-MP must be the
     # downwelling SW and LW at the surface interface and a zenith cosine floored
-    # at zero, copied into the land model's k = 0 plane and nowhere else.
+    # at zero; for SLM its gray direct/diffuse shortwave partition must preserve
+    # broadband flux. Outputs are copied into the land model's k = 0 plane only.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamLandForcing.cpp
     # Motivation: the building faces (erf.ibseb.radiation = two_stream) must get the
     # Beer-Lambert beam at every interface up to the highest one they read, blended

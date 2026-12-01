@@ -98,6 +98,8 @@ public:
      *                   cos(zenith) fields the sweep fills for a land-surface model
      *                   (SolverChoice::rad_feeds_lsm()); off, the sweep does no
      *                   extra work and the fields do not exist
+     * @param split_shortwave_for_slm retain the surface direct beam so SLM can
+     *                   receive direct/diffuse VIS/NIR forcing from the gray sweep
      */
     void define_level (int lev,
                        const RadChoice& rad_choice,
@@ -106,7 +108,8 @@ public:
                        const amrex::DistributionMapping& dm,
                        const amrex::BoxArray& ba,
                        const amrex::Box& domain,
-                       bool supply_land_forcing = false);
+                       bool supply_land_forcing = false,
+                       bool split_shortwave_for_slm = false);
 
     /**
      * @brief One radiation call at one level.
@@ -426,15 +429,19 @@ public:
 
     /**
      * @brief Copy the surface forcing of the last sweep on @p lev into a land-surface
-     * model's radiation inputs (SurfaceModel's "sw_flux_dn", "lw_flux_dn" and
-     * "cos_zenith_angle" outputs). A null destination is skipped. Each destination
+     * model's radiation inputs. SLM additionally receives the four approximate
+     * direct/diffuse VIS/NIR fields. A null destination is skipped. Each destination
      * must lie on this level's horizontal grids; see copy_surface_plane. Before the
      * level's first sweep this copies the lsm_undefined sentinel, not zero.
      */
     void write_land_forcing (int lev,
                              amrex::MultiFab* sw_flux_dn,
                              amrex::MultiFab* lw_flux_dn,
-                             amrex::MultiFab* cos_zenith_angle) const;
+                             amrex::MultiFab* cos_zenith_angle,
+                             amrex::MultiFab* sw_dir_vis = nullptr,
+                             amrex::MultiFab* sw_dir_nir = nullptr,
+                             amrex::MultiFab* sw_dif_vis = nullptr,
+                             amrex::MultiFab* sw_dif_nir = nullptr) const;
 
     /**
      * @brief Have every later sweep on @p lev write what the building faces need
@@ -698,6 +705,7 @@ private:
     // the net fluxes above that the SEB consumes: a land model applies its own albedo
     // and emissivity, so they cannot be recovered from the net fields.
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_dn_sfc;   // downwelling shortwave at the surface [W/m^2]
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_dir_sfc;  // direct horizontal beam at the surface [W/m^2], SLM only
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_lw_dn_sfc;   // downwelling longwave at the surface [W/m^2]
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_cos_zenith;  // cosine of the solar zenith angle, >= 0 [1]
 
@@ -761,6 +769,21 @@ private:
  * data built from the same level grids, and is asserted rather than assumed.
  */
 void copy_surface_plane (const amrex::MultiFab& src2d, amrex::MultiFab& dst);
+
+/**
+ * @brief Partition gray direct and diffuse shortwave into SLM's VIS/NIR fields.
+ *
+ * The four destinations may independently be null. Their valid horizontal cells at
+ * k = 0 are written; other cells are left alone. The direct beam is clamped to the
+ * total downwelling shortwave so the four outputs preserve broadband flux closure.
+ */
+void write_slm_shortwave_plane (const amrex::MultiFab& sw2d,
+                                const amrex::MultiFab& beam2d,
+                                amrex::Real visible_fraction,
+                                amrex::MultiFab* dir_vis,
+                                amrex::MultiFab* dir_nir,
+                                amrex::MultiFab* dif_vis,
+                                amrex::MultiFab* dif_nir);
 
 /** @brief RRTMGP's reference total solar irradiance [W/m^2], scaled by the date's Earth-Sun distance factor. */
 inline constexpr amrex::Real two_stream_tsi_reference = 1360.9;
