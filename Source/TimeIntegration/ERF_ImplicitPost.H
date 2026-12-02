@@ -20,6 +20,9 @@
                 }
                 const bool l_use_SurfLayer = false;
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
                 for ( MFIter mfi(S_new[IntVars::cons],TileNoZ()); mfi.isValid(); ++mfi)
                 {
                     Box bx  = mfi.tilebox();
@@ -66,12 +69,35 @@
             if ( (l_do_implicit_moist) &&
                  (solverChoice.moisture_type != MoistureType::None) ) {
 
-                // BCs for moisture (Neumann values are filled per species below)
+                // BCs for moisture (Neumann values are gathered per species below)
                 const BCRec* bc_ptr_h = domain_bcs_type.data();
                 const bool l_use_SurfLayer = (m_SurfaceLayer[Orientation(Direction::z, Orientation::low)] != nullptr);
 
                 const bool l_sbm = (solverChoice.moisture_type == MoistureType::SBM);
 
+                // Check each species and gather its Neumann values once, outside the
+                // threaded loop, rather than once per tile
+                Vector<int> moist_comps;
+                Vector<GpuArray<Real, AMREX_SPACEDIM*2>> moist_bc_neumann_vals;
+                for (int m_comp : implicit_post_comps) {
+                    if (m_comp < RhoQ1_comp) { continue; }
+                    AMREX_ALWAYS_ASSERT(m_comp < S_new[IntVars::cons].nComp());
+                    erf_sbm::require_host_write_range_allowed(
+                        l_sbm, m_comp, 1, erf_sbm::HostWritePath::Diffusion);
+                    // Neumann values are stored by BC variable, not by state component
+                    const int l_bc_comp =
+                        ResolveNativeScalarDiffusionPolicy(m_comp, solverChoice.diffChoice).bc_comp;
+                    GpuArray<Real, AMREX_SPACEDIM*2> l_bc_neumann_vals_d;
+                    for (int ori = 0; ori < 2*AMREX_SPACEDIM; ori++) {
+                        l_bc_neumann_vals_d[ori] = m_bc_neumann_vals[l_bc_comp][ori];
+                    }
+                    moist_comps.push_back(m_comp);
+                    moist_bc_neumann_vals.push_back(l_bc_neumann_vals_d);
+                }
+
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
                 for ( MFIter mfi(S_new[IntVars::cons],TileNoZ()); mfi.isValid(); ++mfi)
                 {
                     Box bx  = mfi.tilebox();
@@ -88,18 +114,9 @@
 
                     const Array4<const Real>& mu_turb = l_use_turb ? eddyDiffs->const_array(mfi) :
                                                                      Array4<const Real>{};
-                    for (int m_comp : implicit_post_comps) {
-                        if (m_comp < RhoQ1_comp) { continue; }
-                        AMREX_ALWAYS_ASSERT(m_comp < S_new[IntVars::cons].nComp());
-                        erf_sbm::require_host_write_range_allowed(
-                            l_sbm, m_comp, 1, erf_sbm::HostWritePath::Diffusion);
-                        // Neumann values are stored by BC variable, not by state component
-                        const int l_bc_comp =
-                            ResolveNativeScalarDiffusionPolicy(m_comp, solverChoice.diffChoice).bc_comp;
-                        GpuArray<Real, AMREX_SPACEDIM*2> l_bc_neumann_vals_d;
-                        for (int ori = 0; ori < 2*AMREX_SPACEDIM; ori++) {
-                            l_bc_neumann_vals_d[ori] = m_bc_neumann_vals[l_bc_comp][ori];
-                        }
+                    for (int n = 0; n < static_cast<int>(moist_comps.size()); ++n) {
+                        const int m_comp = moist_comps[n];
+                        const auto& l_bc_neumann_vals_d = moist_bc_neumann_vals[n];
 
                         const bool is_q1 = (m_comp == RhoQ1_comp);
                         const Array4<const Real>& mfx_z = (is_q1 && Q1fx3) ? Q1fx3->const_array(mfi)
@@ -144,6 +161,9 @@
                 // erf_slow_rhs_post did before the solves
                 if (solverChoice.if_fraction_stress && terrain_blank) {
                     const DiffChoice l_diff_choice = solverChoice.diffChoice;
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
                     for ( MFIter mfi(S_new[IntVars::cons],TileNoZ()); mfi.isValid(); ++mfi)
                     {
                         const Box bx = mfi.tilebox();
