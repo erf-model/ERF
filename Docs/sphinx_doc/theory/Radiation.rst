@@ -466,7 +466,12 @@ spreads sideways and the effect is smaller. In the longwave the sweep does not s
 model. The heating rates of the level stay its parent's: the lowest air layer does not absorb
 the extra longwave a warmer patch emits. The level's skin, soil moisture and surface layer coupling then evolve as on a level that
 sweeps, and its state is averaged down. It writes no rows of its own to ``erf.radiation.diag_file``,
-whose radiative fluxes are its parent's: its surface fluxes and residual are not reported. A nest aloft (a box that does not start on the ground),
+whose radiative fluxes are its parent's: its surface fluxes and residual are not reported.
+With ``erf.radiation.seb_surface_layer_uses_skin`` the level's surface layer takes the level's
+own skin of the previous step, converted to a potential temperature as in the two-way coupling
+of the turbulent fluxes with the surface layer (below). The regression test
+``TwoStream_PrognosticSEBShallowNestSurfaceLayer`` checks that relation on the nest and on the
+parent's uncovered cells. A nest aloft (a box that does not start on the ground),
 or one under ``erf.ibseb.two_stream_buildings`` or with a land-surface model, runs no balance and keeps the surface it was built
 with.
 
