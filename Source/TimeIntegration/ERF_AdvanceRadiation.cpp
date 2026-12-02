@@ -506,10 +506,15 @@ void ERF::advance_radiation (int lev,
         // restarted run refills them here before its first land step.
         // supplies_land_forcing(lev) is what init_stuff set from rad_feeds_lsm(): one test.
         if (m_SurfaceModel && two_stream_rad.supplies_land_forcing(lev)) {
+            const bool slm_split = solverChoice.lsm_type == LandSurfaceType::SLM;
             two_stream_rad.write_land_forcing(lev,
                 m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn"),
                 m_SurfaceModel->get_radiation_output_field(lev, "lw_flux_dn"),
-                m_SurfaceModel->get_radiation_output_field(lev, "cos_zenith_angle"));
+                m_SurfaceModel->get_radiation_output_field(lev, "cos_zenith_angle"),
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_vis") : nullptr,
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_nir") : nullptr,
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_vis") : nullptr,
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_nir") : nullptr);
             m_SurfaceModel->distribute_radiation_outputs(lev);
         }
 

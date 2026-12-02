@@ -394,7 +394,8 @@ endfunction(add_test_cloud_chamber_bulk_reject)
 # (surface at k = 0, cooling to space from the top layer).
 function(add_test_two_stream_radiation TEST_NAME PLTFILE)
     set(oneValueArgs "RUNTIME_OPTIONS" "SEB_PARITY_PLOTFILE" "SEB_PARITY_TOL" "SEB_NEST_LIKE_UNCOVERED"
-                     "SEB_SKIN_TO_SURFACE_LAYER_FROM" "SEB_MOST_SURF_TEMP")
+                     "SEB_SKIN_TO_SURFACE_LAYER_FROM" "SEB_MOST_SURF_TEMP"
+                     "SLM_SHORTWAVE_COMPONENTS" "SLM_SHORTWAVE_TOTAL")
     # CHECK_LEVELS is multi-value: as a one-value arg CMake's list semantics
     # split "0;1" into two arguments and only the first was ever seen, so the
     # fine level went unchecked and the test passed vacuously.
@@ -480,6 +481,21 @@ function(add_test_two_stream_radiation TEST_NAME PLTFILE)
         endforeach()
         string(JOIN "," tsr_seb_regridded ${tsr_seb_regridded_paths})
     endif()
+    set(tsr_slm_shortwave_components "")
+    set(tsr_slm_shortwave_total "")
+    if(DEFINED ADD_TEST_TSR_SLM_SHORTWAVE_COMPONENTS OR DEFINED ADD_TEST_TSR_SLM_SHORTWAVE_TOTAL)
+        if(NOT DEFINED ADD_TEST_TSR_SLM_SHORTWAVE_COMPONENTS OR
+           NOT DEFINED ADD_TEST_TSR_SLM_SHORTWAVE_TOTAL OR
+           "${ADD_TEST_TSR_SLM_SHORTWAVE_COMPONENTS}" STREQUAL "" OR
+           "${ADD_TEST_TSR_SLM_SHORTWAVE_TOTAL}" STREQUAL "")
+            message(FATAL_ERROR
+                "${TEST_NAME}: SLM_SHORTWAVE_COMPONENTS and SLM_SHORTWAVE_TOTAL must be given together")
+        endif()
+        set(tsr_slm_shortwave_components
+            "${CURRENT_TEST_BINARY_DIR}/${ADD_TEST_TSR_SLM_SHORTWAVE_COMPONENTS}")
+        set(tsr_slm_shortwave_total
+            "${CURRENT_TEST_BINARY_DIR}/${ADD_TEST_TSR_SLM_SHORTWAVE_TOTAL}")
+    endif()
     resolve_test_exe("" "erf_exec" TEST_EXE)
     set(test_input "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.i")
     set(test_simulation_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.simulation.log")
@@ -506,6 +522,8 @@ function(add_test_two_stream_radiation TEST_NAME PLTFILE)
         "-DSEB_MOST_SURF_TEMP=${ADD_TEST_TSR_SEB_MOST_SURF_TEMP}"
         "-DSEB_CREATED_FROM=${tsr_seb_created}"
         "-DSEB_REGRIDDED_FROM=${tsr_seb_regridded}"
+        "-DSLM_SHORTWAVE_COMPONENTS=${tsr_slm_shortwave_components}"
+        "-DSLM_SHORTWAVE_TOTAL=${tsr_slm_shortwave_total}"
         "-DSEB_PARITY_CHECKER=${TWO_STREAM_SEB_PARITY_CHECKER}"
         "-DFEXTRACT=${FEXTRACT_EXE}"
         "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
@@ -3419,6 +3437,14 @@ endif()
 # there like the other script-driven tests.
 if(ERF_ENABLE_MPI AND NOT WIN32)
   add_test_two_stream_radiation(TwoStream_ColumnHeating "plt00002")
+  # End-to-end TwoStream/SLM coupling: the sweep publishes its beam and broadband
+  # surface fluxes, SLM consumes the derived VIS/NIR direct/diffuse fields, and its
+  # four albedos feed the next gray sweep through the shared spectral combination.
+  set(TEST_FILES_DIR "TwoStream_SLM")
+  add_test_two_stream_radiation(TwoStream_SLM "plt00002"
+      SLM_SHORTWAVE_COMPONENTS "plt_lsm_00002"
+      SLM_SHORTWAVE_TOTAL "plt_lsm_2D_00002")
+  unset(TEST_FILES_DIR)
   # Same column over a Witch-of-Agnesi hill on a terrain-fitted mesh: the
   # layer thicknesses come from the nodal heights, every column differs, and
   # the runner's 1-rank vs NRANKS comparison of the diagnostics CSV has a
