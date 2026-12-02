@@ -77,6 +77,18 @@ public:
     // precip fall
     void PrecipFall (const SolverChoice& sc);
 
+    // Does any box stop short of the domain in z? Only then can a box sit on another, and
+    // only then do IceFall and PrecipFall have z ghost cells owned by another box to fill.
+    // The BoxArray is the same on every rank, so every rank gets the same answer.
+    static bool
+    sedimentation_needs_z_ghost_fill (const amrex::BoxArray& ba, const int k_lo, const int k_hi)
+    {
+        for (int ib = 0; ib < ba.size(); ++ib) {
+            if (ba[ib].smallEnd(2) > k_lo || ba[ib].bigEnd(2) < k_hi) { return true; }
+        }
+        return false;
+    }
+
     // Set up for first time
     void
     Define (SolverChoice& sc) override
