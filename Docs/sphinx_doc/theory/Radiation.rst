@@ -1700,8 +1700,8 @@ keys are written in full.
      - Broadband. The two-stream fluxes enter only with ``seb_use_radiation_fluxes = true``;
        otherwise ``seb_sw_flux_default`` and ``seb_lw_flux_default`` (both 0). Broadband
        albedo and emissivity.
-     - Visible and near-infrared, direct and diffuse, from RRTMGP only, or from
-       ``slm.rad_input_file``. The two-stream model does not feed SLM.
+     - Visible and near-infrared, direct and diffuse, from RRTMGP,
+       ``slm.rad_input_file``, or the two-stream model's gray-band partition.
      - ``SWDOWN``, ``GLW`` and ``COSZEN`` from RRTMGP or the two-stream model.
      - With the defaults the force-restore balance gets no radiation. SLM run without RRTMGP or
        a radiation file gets zero radiation and no warning.
