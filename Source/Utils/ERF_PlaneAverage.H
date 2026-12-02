@@ -249,7 +249,11 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
     //       solution.  The body is a pure reduction over the local cells, which is cheap
     //       next to the RHS, so serializing it costs little.
     //
-    for (amrex::MFIter mfi(mfab, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+    //       It is not tiled either.  Tiles that split a plane in x would sum each row of
+    //       that plane in pieces, so the profile would change in its last bits with the
+    //       tile size; whole boxes keep the order of an untiled run.
+    //
+    for (amrex::MFIter mfi(mfab); mfi.isValid(); ++mfi) {
         amrex::Box tbx  = mfi.tilebox();
         if (tbx.smallEnd(m_axis) == domain.smallEnd(m_axis)) tbx.growLo(m_axis,offset);
         if (tbx.bigEnd  (m_axis) == domain.bigEnd  (m_axis)) tbx.growHi(m_axis,offset);
