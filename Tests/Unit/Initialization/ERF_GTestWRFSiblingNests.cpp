@@ -234,7 +234,7 @@ TEST(WRFSiblingNests, InitTerrainFromWrfinputReconstructTwoDisjointSiblingNests)
         }
 
         // Also check lateral ghost nodes remain within their own nest's surface range (no cross-nest overwrite).
-        const Box gbx = mfi.fabbox();
+        const Box gbx = host_z.box();
         const Box& nd_sub = is_nest0 ? nd0 : nd1;
         const Real expected_min = is_nest0 ? Real(100.0) : Real(400.0);
         const Real expected_max = is_nest0 ? Real(200.0) : Real(500.0);

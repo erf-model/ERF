@@ -1,0 +1,168 @@
+# Run Tests/test_files/WRF_SiblingNests_NoahMP across four legs under MPI:
+#
+#   cold          4 steps from synthetic wrfinput_d01/d02/d03 (avg_grid_faces_to_nodes=false)
+#                 with 2 disjoint sibling nests on level 1, writing lnd00000, chk00002,
+#                 chk00004, and plt00004.
+#   restart       restarts from cold/chk00002 to step 4; compares plt00004 via fcompare
+#                 and checks bit-tight parity of chk00004/noahmp_restart/Level_{0,1_0,1_1}.nc.
+#   avg_faces     same cold-start check with erf.avg_grid_faces_to_nodes=true.
+#   partial_chk   copies cold/chk00002 and deletes noahmp_restart/Level_1_1.nc; requires
+#                 restart to abort cleanly (fail-closed) rather than silently skipping nest 1.
+#
+# Reuses Exec/RegTests/NoahMP_Ideal/NoahmpTable.TBL (LAND_DIR) so CheckNoahmpTableCopy.cmake
+# stays authoritative.
+include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/ResolveExecutable.cmake")
+
+foreach(arg NRANKS TEST_EXE INPUT WORKING_DIRECTORY LAND_DIR FCOMPARE PYTHON_EXE
+            GENERATOR CHECKER READER_DIR)
+    if("${${arg}}" STREQUAL "")
+        message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: ${arg} must be given and non-empty")
+    endif()
+endforeach()
+if(NOT "${MPIEXEC}" STREQUAL "" AND "${MPIEXEC_NUMPROC_FLAG}" STREQUAL "")
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: MPIEXEC_NUMPROC_FLAG must be given with MPIEXEC")
+endif()
+
+erf_resolve_executable(TEST_EXE "${TEST_EXE}" CONFIG "${CONFIG}"
+    CONTEXT "RunWRFSiblingNestsNoahMP.cmake: ERF executable")
+erf_resolve_executable(FCOMPARE "${FCOMPARE}" CONFIG "${CONFIG}"
+    CONTEXT "RunWRFSiblingNestsNoahMP.cmake: fcompare")
+
+erf_mpi_launcher_command(launch
+    LAUNCHER "${MPIEXEC}"
+    NUMPROC_FLAG "${MPIEXEC_NUMPROC_FLAG}"
+    NRANKS ${NRANKS}
+    PREFLAGS "${MPIEXEC_PREFLAGS}"
+    CONTEXT "RunWRFSiblingNestsNoahMP.cmake")
+erf_mpi_launcher_command(launch_one
+    LAUNCHER "${MPIEXEC}"
+    NUMPROC_FLAG "${MPIEXEC_NUMPROC_FLAG}"
+    NRANKS 1
+    PREFLAGS "${MPIEXEC_PREFLAGS}"
+    CONTEXT "RunWRFSiblingNestsNoahMP.cmake (1 rank)")
+
+get_filename_component(input_dir "${INPUT}" DIRECTORY)
+get_filename_component(input_name "${INPUT}" NAME)
+
+# Generate synthetic wrfinput_d01/d02/d03 once in a shared inputs staging directory.
+set(GEN_DIR "${WORKING_DIRECTORY}/generated_inputs")
+file(REMOVE_RECURSE "${GEN_DIR}")
+file(MAKE_DIRECTORY "${GEN_DIR}")
+execute_process(
+    COMMAND "${PYTHON_EXE}" "${GENERATOR}"
+    WORKING_DIRECTORY "${GEN_DIR}"
+    OUTPUT_FILE "${GEN_DIR}/generate.log"
+    ERROR_FILE "${GEN_DIR}/generate.log"
+    RESULT_VARIABLE gen_result)
+if(NOT gen_result EQUAL 0)
+    file(READ "${GEN_DIR}/generate.log" gen_out)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: input generation failed (${gen_result}):\n${gen_out}")
+endif()
+
+function(stage_leg dir)
+    file(REMOVE_RECURSE "${dir}")
+    file(MAKE_DIRECTORY "${dir}")
+    file(COPY "${INPUT}" "${input_dir}/namelist.erf" "${LAND_DIR}/NoahmpTable.TBL"
+              "${GEN_DIR}/wrfinput_d01" "${GEN_DIR}/wrfinput_d02" "${GEN_DIR}/wrfinput_d03"
+         DESTINATION "${dir}")
+endfunction()
+
+function(run_leg leg expect_success)
+    set(dir "${WORKING_DIRECTORY}/${leg}")
+    execute_process(
+        COMMAND ${launch} ${TEST_EXE} ${input_name} ${ARGN}
+        WORKING_DIRECTORY "${dir}"
+        OUTPUT_FILE "${dir}/simulation.log"
+        ERROR_FILE "${dir}/simulation.log"
+        TIMEOUT 600
+        RESULT_VARIABLE _result)
+    if(expect_success AND NOT _result EQUAL 0)
+        file(READ "${dir}/simulation.log" _sim_out)
+        message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: ${leg} run failed (${_result}); see ${dir}/simulation.log\n${_sim_out}")
+    endif()
+    set(run_result "${_result}" PARENT_SCOPE)
+endfunction()
+
+# 1. Cold-start leg (default avg_grid_faces_to_nodes = false)
+set(COLD_DIR "${WORKING_DIRECTORY}/cold")
+stage_leg("${COLD_DIR}")
+run_leg(cold TRUE)
+execute_process(
+    COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode cold --run-dir "${COLD_DIR}"
+            --reader-dir "${READER_DIR}"
+    WORKING_DIRECTORY "${COLD_DIR}"
+    OUTPUT_FILE "${COLD_DIR}/checker.log"
+    ERROR_FILE "${COLD_DIR}/checker.log"
+    RESULT_VARIABLE cold_check_result)
+file(READ "${COLD_DIR}/checker.log" cold_check_out)
+message("${cold_check_out}")
+if(NOT cold_check_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: cold checker failed (${cold_check_result})")
+endif()
+
+# 2. Restart parity leg from cold/chk00002 -> step 4
+set(RESTART_DIR "${WORKING_DIRECTORY}/restart")
+stage_leg("${RESTART_DIR}")
+file(COPY "${COLD_DIR}/chk00002" DESTINATION "${RESTART_DIR}")
+run_leg(restart TRUE erf.restart=chk00002)
+
+execute_process(
+    COMMAND ${launch_one} ${FCOMPARE} --abort_if_not_all_found -r 1e-12 --abs_tol 1e-12
+            "${COLD_DIR}/plt00004" "${RESTART_DIR}/plt00004"
+    WORKING_DIRECTORY "${RESTART_DIR}"
+    OUTPUT_FILE "${RESTART_DIR}/fcompare.log"
+    ERROR_FILE "${RESTART_DIR}/fcompare.log"
+    RESULT_VARIABLE fcompare_result)
+file(READ "${RESTART_DIR}/fcompare.log" fcompare_out)
+message("${fcompare_out}")
+if(NOT fcompare_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: fcompare failed between cold and restart plt00004 (${fcompare_result})")
+endif()
+
+execute_process(
+    COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode restart --cold-dir "${COLD_DIR}"
+            --run-dir "${RESTART_DIR}" --tol 1e-12
+    WORKING_DIRECTORY "${RESTART_DIR}"
+    OUTPUT_FILE "${RESTART_DIR}/checker.log"
+    ERROR_FILE "${RESTART_DIR}/checker.log"
+    RESULT_VARIABLE restart_check_result)
+file(READ "${RESTART_DIR}/checker.log" restart_check_out)
+message("${restart_check_out}")
+if(NOT restart_check_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: restart checker failed (${restart_check_result})")
+endif()
+
+# 3. Cold-start leg with erf.avg_grid_faces_to_nodes = true
+set(AVG_DIR "${WORKING_DIRECTORY}/avg_faces")
+stage_leg("${AVG_DIR}")
+run_leg(avg_faces TRUE erf.avg_grid_faces_to_nodes=true)
+execute_process(
+    COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode cold --run-dir "${AVG_DIR}"
+            --reader-dir "${READER_DIR}" --avg-faces
+    WORKING_DIRECTORY "${AVG_DIR}"
+    OUTPUT_FILE "${AVG_DIR}/checker.log"
+    ERROR_FILE "${AVG_DIR}/checker.log"
+    RESULT_VARIABLE avg_check_result)
+file(READ "${AVG_DIR}/checker.log" avg_check_out)
+message("${avg_check_out}")
+if(NOT avg_check_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: avg_faces checker failed (${avg_check_result})")
+endif()
+
+# 4. Partial-checkpoint fail-closed leg: remove Level_1_1.nc and require clean abort
+set(PARTIAL_DIR "${WORKING_DIRECTORY}/partial_chk")
+stage_leg("${PARTIAL_DIR}")
+file(COPY "${COLD_DIR}/chk00002" DESTINATION "${PARTIAL_DIR}")
+file(REMOVE "${PARTIAL_DIR}/chk00002/noahmp_restart/Level_1_1.nc")
+run_leg(partial_chk FALSE erf.restart=chk00002 amrex.call_addr2line=0)
+file(READ "${PARTIAL_DIR}/simulation.log" partial_log)
+set(expected_abort "Incomplete NoahMP multi-nest restart checkpoint at level 1")
+if(run_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: partial_chk restart succeeded; it must abort when a sibling nest restart file is missing")
+endif()
+string(FIND "${partial_log}" "${expected_abort}" abort_found)
+if(abort_found EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: partial_chk stopped (${run_result}) without '${expected_abort}' (see ${PARTIAL_DIR}/simulation.log)")
+endif()
+message("partial_chk: aborted cleanly with '${expected_abort}'")
