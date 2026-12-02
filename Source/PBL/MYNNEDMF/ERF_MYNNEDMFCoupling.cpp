@@ -289,12 +289,12 @@ run_columns (Real dt,
 
                 MYNNColumnState cst;
                 cst.qke = icol(InComp::qke);
-                
+
                 cst.el = scol(StateComp::el); cst.sh = scol(StateComp::sh); cst.sm = scol(StateComp::sm);
                 cst.tsq = scol(StateComp::tsq); cst.qsq = scol(StateComp::qsq); cst.cov = scol(StateComp::cov);
                 cst.qc_bl = scol(StateComp::qc_bl); cst.qi_bl = scol(StateComp::qi_bl);
                 cst.cldfra_bl = scol(StateComp::cldfra_bl);
-                
+
                 cst.pblh = col(i,j,0,ColumnComp::pblh);
                 cst.kpbl = int(col(i,j,0,ColumnComp::kpbl));
                 cst.rmol = (std::abs(L) < Real(1.e30)) ? one/L : Real(0);
