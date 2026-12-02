@@ -46,7 +46,9 @@ inline void fill_or_copy (
     amrex::Real scale = 1.0,
     const char* add_field_name = nullptr)
 {
-    if (seb_mf == nullptr) return;
+    if (seb_mf == nullptr) {
+        return;
+    }
     const amrex::MultiFab* f = field(lsm, lev, field_name);
     const amrex::MultiFab* add_field = (add_field_name != nullptr)
                                      ? field(lsm, lev, add_field_name) : nullptr;

@@ -1009,8 +1009,12 @@ TwoStreamRadiation::advance (int lev,
             // Surface flux arrays the sweep fills for the SEB when asked to.
             Array4<amrex::Real> sw_sfc_out;
             Array4<amrex::Real> lw_sfc_out;
-            if (sw_flux_from_rad) sw_sfc_out = m_land->sw_net_field(lev)->array(mfi);
-            if (lw_flux_from_rad) lw_sfc_out = m_land->lw_net_field(lev)->array(mfi);
+            if (sw_flux_from_rad) {
+                sw_sfc_out = m_land->sw_net_field(lev)->array(mfi);
+            }
+            if (lw_flux_from_rad) {
+                lw_sfc_out = m_land->lw_net_field(lev)->array(mfi);
+            }
 
             // What a land-surface model integrates on, written by the same kernel: the
             // surface-interface values of the (blended) fluxes, and the sun the sweep used.
@@ -1300,9 +1304,13 @@ TwoStreamRadiation::advance (int lev,
 
                     // Surface fluxes for the SEB: absorbed shortwave, and the
                     // absorbed longwave, which is minus the net (up - down).
-                    if (sw_flux_from_rad) sw_sfc_out(i, j, 0) = sw_flux_col;
+                    if (sw_flux_from_rad) {
+                        sw_sfc_out(i, j, 0) = sw_flux_col;
+                    }
                     if (keep_beam) sw_beam_out(i, j, 0) = sw_beam_col;
-                    if (lw_flux_from_rad) lw_sfc_out(i, j, 0) = -lw_net_col;
+                    if (lw_flux_from_rad) {
+                        lw_sfc_out(i, j, 0) = -lw_net_col;
+                    }
                     // What reaches the ground, for a nest below (after the blend above). The
                     // diffuse part is the total less the beam, floored at zero against rounding.
                     if (keep_down) {
