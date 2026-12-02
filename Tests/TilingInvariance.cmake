@@ -22,8 +22,9 @@
 # every tile size splits a box in each direction it limits, keeping the cell
 # sizes of the deck so its time step stays stable.
 #
-# Not labelled "regression": the suite runs each deck six or seven times and is
-# meant for an OpenMP build.
+# Not labelled "regression": the suite runs each deck six to ten times and is
+# meant for an OpenMP build.  A plain "ctest" still runs it (labels select, they
+# do not exclude); "ctest -LE tiling" leaves it out.
 
 set(ERF_TILING_THREADS 4 CACHE STRING "OpenMP threads per rank in the tiling invariance tests")
 set(ERF_TILING_REPEATS 2 CACHE STRING "Threaded runs per tiling invariance test")

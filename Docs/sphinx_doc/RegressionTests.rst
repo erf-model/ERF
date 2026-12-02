@@ -1023,6 +1023,9 @@ times and is meant for an OpenMP build:
    cmake -DERF_ENABLE_OPENMP=ON -DERF_ENABLE_MPI=ON ...
    ctest -L tiling
 
+A label selects tests but does not exclude them, so a plain ``ctest`` runs this
+suite too. Use ``ctest -LE tiling`` to leave it out.
+
 Each test (``Tests/RunTilingInvariance.cmake``, registered in
 ``Tests/TilingInvariance.cmake``) runs one deck
 
@@ -1066,3 +1069,11 @@ size.
 
 Most decks under ``Exec`` set ``fabarray.mfiter_tile_size = 1024 1024 1024``,
 which turns tiling off. The tests override it on the command line.
+
+This suite is separate from the tiling parity tests registered with
+``add_test_tiling_parity`` (``Tests/RunTilingParity.cmake``), such as
+``ABL_MRF_Tiling`` and ``ABL_MYNN25_Tiling``. Those are part of the ``regression``
+label and run in CI. Each compares one run at the default CPU tile size with an
+untiled one, within the regression tolerance, without setting the thread count.
+They compare the 2D plotfile as well, so they cover 2D fields such as ``pblh`` and
+``u_star``. This suite does not write a 2D plotfile.
