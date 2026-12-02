@@ -334,7 +334,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           const Box& fab_box = mfi.fabbox();
 
 #if defined(ERF_USE_MORR_FORT) && defined(AMREX_USE_GPU)
-          Arena* Arena_Used = The_Pinned_Arena();
+          Arena* Arena_Used = (run_morr_fort) ? The_Pinned_Arena() : The_Async_Arena();
 #else
           Arena* Arena_Used = The_Async_Arena();
 #endif
