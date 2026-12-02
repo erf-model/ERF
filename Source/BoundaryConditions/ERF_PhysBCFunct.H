@@ -223,7 +223,11 @@ public:
      * Impose vertical boundary conditions on conserved variables.
      *
      * @param[in,out] dest_arr              cell-centered data to be filled
-     * @param[in]     bx                    box holding data to be filled
+     * @param[in]     bx                    box holding data to be filled (the grid box and its
+     *                                      ghost cells): it sets the boundary types and the
+     *                                      one-sided differences at its edges
+     * @param[in]     work                  the part of bx this call fills, so that tiles can
+     *                                      share the fill of a box; bx itself fills all of it
      * @param[in]     domain                simulation domain
      * @param[in]     z_nd                  nodal physical height
      * @param[in]     mf_x                  map factor m_x at the cell centers
@@ -235,7 +239,8 @@ public:
      * @param[in]     do_terrain_adjustment whether to apply terrain-aware Neumann adjustments
      */
     void impose_vertical_cons_bcs (const amrex::Array4<amrex::Real>& dest_arr,
-                                   const amrex::Box& bx, const amrex::Box& domain,
+                                   const amrex::Box& bx, const amrex::Box& work,
+                                   const amrex::Box& domain,
                                    const amrex::Array4<amrex::Real const>& z_nd,
                                    const amrex::Array4<amrex::Real const>& mf_x,
                                    const amrex::Array4<amrex::Real const>& mf_y,
