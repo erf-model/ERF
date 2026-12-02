@@ -40,6 +40,7 @@ geometry.is_periodic = 1 1 0
 zlo.type = "surface_layer"
 erf.most.z0        = 0.1
 erf.most.zref      = 16.0          # the lowest cell center (dz = 32 m)
+# Must equal SEB_MOST_SURF_TEMP of this test in Tests/CTestList.cmake (configure stops if not).
 erf.most.pot_surf_temp = 301.5     # warmer than the air: H > 0 (the skin, as theta ~303.4 K, is warmer still)
 zhi.type = "SlipWall"
 zhi.theta_grad = 0.003

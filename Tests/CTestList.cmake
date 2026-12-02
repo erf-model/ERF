@@ -444,6 +444,20 @@ function(add_test_two_stream_radiation TEST_NAME PLTFILE)
         if(NOT DEFINED ADD_TEST_TSR_SEB_MOST_SURF_TEMP OR "${ADD_TEST_TSR_SEB_MOST_SURF_TEMP}" STREQUAL "")
             message(FATAL_ERROR "${TEST_NAME}: SEB_SKIN_TO_SURFACE_LAYER_FROM needs SEB_MOST_SURF_TEMP")
         endif()
+        # It must be the deck's value, or the checker's guard against a vacuous pass compares
+        # with the wrong temperature. Read it from the deck and stop here if they differ.
+        file(STRINGS "${CURRENT_TEST_SOURCE_DIR}/${TEST_NAME}.i" tsr_pot_surf_lines
+             REGEX "^[ \t]*erf\\.most\\.pot_surf_temp[ \t]*=")
+        list(LENGTH tsr_pot_surf_lines tsr_pot_surf_count)
+        if(NOT tsr_pot_surf_count EQUAL 1)
+            message(FATAL_ERROR "${TEST_NAME}: the deck must set erf.most.pot_surf_temp exactly once "
+                                "for SEB_MOST_SURF_TEMP to be checked against it")
+        endif()
+        string(REGEX REPLACE "^[^=]*=[ \t]*([^ \t#]+).*$" "\\1" tsr_pot_surf_deck "${tsr_pot_surf_lines}")
+        if(NOT tsr_pot_surf_deck EQUAL ADD_TEST_TSR_SEB_MOST_SURF_TEMP)
+            message(FATAL_ERROR "${TEST_NAME}: SEB_MOST_SURF_TEMP = ${ADD_TEST_TSR_SEB_MOST_SURF_TEMP} "
+                                "is not the deck's erf.most.pot_surf_temp = ${tsr_pot_surf_deck}")
+        endif()
     endif()
     # A level created mid-run: the three 2D plotfiles (initial, and the last two before
     # the level existed) the checker extrapolates the parent's surface from. Joined with a
@@ -3919,7 +3933,7 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                                   SEB_PARITY_PLOTFILE "plt2d00006"
                                   SEB_NEST_LIKE_UNCOVERED "299.0"
                                   SEB_SKIN_TO_SURFACE_LAYER_FROM "plt2d00005"
-                                  SEB_MOST_SURF_TEMP "301.5")
+                                  SEB_MOST_SURF_TEMP "301.5")  # = erf.most.pot_surf_temp in the deck; checked at configure time
   endif()
 
   # A level created MID-RUN must start from the surface its parent has reached.
