@@ -830,7 +830,6 @@ void
 ERF::fill_seb_from_coarse (int lev)
 {
     if (lev == 0) { return; }
-    if (solverChoice.rad_type != RadiationType::TwoStream) { return; }
     if (!force_restore_land.seb_prognostic_active()) { return; }
 
     const IntVect rr2d(refRatio(lev-1)[0], refRatio(lev-1)[1], 1);
@@ -1803,8 +1802,7 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
             // level was built, and averaging that down would overwrite the coarse level's
             // own evolving surface underneath the nest -- pinning the longwave boundary
             // condition there at its level-creation value.
-            if (solverChoice.rad_type == RadiationType::TwoStream &&
-                force_restore_land.seb_prognostic_active() &&
+            if (force_restore_land.seb_prognostic_active() &&
                 seb_balance_runs(lev+1))
             {
                 // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and

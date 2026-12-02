@@ -14,8 +14,26 @@
 #include <AMReX_Gpu.H>
 #include <cmath>
 #include <limits>
+#include <string>
 
 using namespace amrex;
+
+namespace {
+/**
+ * @brief Stop when @p footprint is given and is not on the grids of @p field: step() and
+ * residual() index it with the MFIter of the land's own 2D fields.
+ * @param who the caller, named in the message
+ */
+void
+assert_footprint_layout (const MultiFab* footprint, const FabArrayBase& field, const char* who)
+{
+    if (footprint == nullptr) { return; }
+    if (footprint->boxArray() != field.boxArray() ||
+        footprint->DistributionMap() != field.DistributionMap()) {
+        Abort(std::string(who) + ": the building footprints are not on the level's 2D grids");
+    }
+}
+} // namespace
 
 /**
  * @file ERF_ForceRestoreLand.cpp
@@ -29,8 +47,9 @@ using namespace amrex;
  */
 
 void
-ForceRestoreLand::resize (int nlevs_max)
+ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
 {
+    m_rad = &rad_choice;
     m_alb_sw.resize(nlevs_max);
     m_emiss_lw.resize(nlevs_max);
     m_t_sfc.resize(nlevs_max);
@@ -58,8 +77,8 @@ ForceRestoreLand::define_level (int lev,
                                 const BoxArray& ba2d,
                                 const DistributionMapping& dm)
 {
-    if (!rad_choice.enabled || !rad_choice.seb_enable) { return; }
     m_rad = &rad_choice;
+    if (!active()) { return; }
 
     // 2D surface fields on the horizontal BoxArray, one ghost cell in x and y
     const IntVect ng_sfc{1,1,0};
@@ -135,10 +154,6 @@ ForceRestoreLand::fill_forcing (int lev,
         "ForceRestoreLand::fill_forcing called on a level define_level has not built");
     const RadChoice& rad_choice = *m_rad;
     using namespace force_restore_lsm;
-
-    // The checkpoint's shortwave down served the surface layer until now; from here the
-    // net shortwave and the albedo this call writes take over (see read_checkpoint).
-    drop_restart_shortwave(lev);
 
     fill_or_copy(m_alb_sw[lev].get(), lsm, lev, broadband_albedo_name, rad_choice.surface_albedo_sw);
     // With erf.radiation.seb_albedo_from_file the file's albedo of each column
@@ -233,6 +248,8 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
 {
     Residual out;
     if (!defined(lev)) { return out; }
+    seb_assert_land_mask_layout(land_mask, *m_sw_flux_sfc[lev], "ForceRestoreLand::residual");
+    assert_footprint_layout(footprint, *m_sw_flux_sfc[lev], "ForceRestoreLand::residual");
     // Untiled: the work below is per surface column. The boxes are the state's, flattened.
     for (MFIter mfi(*m_sw_flux_sfc[lev], false); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.validbox();
@@ -304,6 +321,8 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     if (!seb_prognostic_active()) { return stats; }
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(defined(lev),
         "ForceRestoreLand::step called on a level define_level has not built");
+    seb_assert_land_mask_layout(land_mask, *m_t_sfc[lev], "ForceRestoreLand::step");
+    assert_footprint_layout(footprint, *m_t_sfc[lev], "ForceRestoreLand::step");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(dt_step > 0.0 && std::isfinite(dt_step),
         "ForceRestoreLand: the force-restore update needs a positive, finite dt_step");
     const RadChoice& rad_choice = *m_rad;
@@ -586,7 +605,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
     // The shortwave down at the surface, from the net the balance holds and the albedo.
     const MultiFab* sw_net = m_sw_flux_sfc[lev].get();
     const MultiFab* albedo = m_alb_sw[lev].get();
-    // Right after a restart, until the first fill_forcing refills the net shortwave:
+    // Right after a restart, until the first radiation call (drop_restart_shortwave):
     // the shortwave down of the checkpoint (see write_checkpoint).
     const MultiFab* sw_down_chk = (lev < static_cast<int>(m_sw_down_restart.size()))
                                 ? m_sw_down_restart[lev].get() : nullptr;
@@ -831,7 +850,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                           "deep moisture is erf.radiation.seb_q_deep_default in every column\n";
     }
     // The shortwave down the canopy resistance read in the step before the checkpoint
-    // (see write_checkpoint). It is used until the first fill_forcing; a checkpoint
+    // (see write_checkpoint). It is used until the first radiation call; a checkpoint
     // without it leaves the net shortwave and the albedo of define_level, as before.
     const std::string swdown_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SWDown");

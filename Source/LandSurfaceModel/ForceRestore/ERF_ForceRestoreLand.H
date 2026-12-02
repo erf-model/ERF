@@ -29,11 +29,12 @@
  * The radiation model that drives it writes the net shortwave and longwave the ground
  * absorbs into sw_net_field() and lw_net_field() (or leaves the inputs' defaults there)
  * and reads the ground's albedo, emissivity and skin back for its lower boundary. ERF
- * holds one instance and calls it only after testing active(); every method here tests
- * the same predicate and returns without acting otherwise.
+ * holds one instance and calls it whatever the radiation model. Without the balance
+ * (active() false) every method returns without acting, and every accessor returns
+ * nullptr (or an empty view).
  *
  * Lifecycle:
- *  - resize(nlevs) once at construction;
+ *  - resize(nlevs, rad_choice) once at construction;
  *  - define_level(lev, rad_choice, ba2d, dm) whenever a level is (re)built, after the
  *    radiation model's own define_level;
  *  - fill_forcing(...) before the dycore, before the radiation sweep writes the net
@@ -53,10 +54,13 @@ class ForceRestoreLand
 public:
     ForceRestoreLand () = default;
 
-    /** @brief Size the per-level containers; no allocation happens here. */
-    void resize (int nlevs_max);
+    /**
+     * @brief Size the per-level containers and keep @p rad_choice, which must outlive this
+     * object; no allocation happens here.
+     */
+    void resize (int nlevs_max, const RadChoice& rad_choice);
 
-    /** @brief True once a level has been defined with the balance on. */
+    /** @brief True when the balance is on: erf.radiation.seb_enable with the radiation that drives it. */
     [[nodiscard]] bool active () const {
         return (m_rad != nullptr) && m_rad->enabled && m_rad->seb_enable;
     }
@@ -243,7 +247,7 @@ public:
     [[nodiscard]] const amrex::MultiFab* seb_surface_moisture_field (int lev) const
     {
         if (!active() || !m_rad->seb_surface_layer_uses_moisture ||
-            lev >= static_cast<int>(m_moisture.size())) {
+            lev < 0 || lev >= static_cast<int>(m_moisture.size())) {
             return nullptr;
         }
         return m_moisture[lev].get();
@@ -356,15 +360,15 @@ public:
 
     /** @brief The hydrology's rain rate of the last step [kg/m^2/s], in component 0 (nullptr without seb_precipitation_source) and running totals [kg/m^2] (nullptr without the hydrology). Read-only: for output. */
     [[nodiscard]] const amrex::MultiFab* hydrology_rain_rate (int lev) const {
-        return m_precip.rate(lev);
+        return active() ? m_precip.rate(lev) : nullptr;
     }
     [[nodiscard]] const amrex::MultiFab* hydrology_totals (int lev) {
-        return m_hydro.totals(lev);
+        return active() ? m_hydro.totals(lev) : nullptr;
     }
 
     /** @brief The snow water equivalent [kg/m^2] and the snow layer's running totals (ForceRestoreSnow::Total components) [kg/m^2]; nullptr without erf.radiation.seb_snow_enable. Read-only: for output. */
-    [[nodiscard]] const amrex::MultiFab* snow_swe (int lev) { return m_snow.swe(lev); }
-    [[nodiscard]] const amrex::MultiFab* snow_totals (int lev) { return m_snow.totals(lev); }
+    [[nodiscard]] const amrex::MultiFab* snow_swe (int lev) { return active() ? m_snow.swe(lev) : nullptr; }
+    [[nodiscard]] const amrex::MultiFab* snow_totals (int lev) { return active() ? m_snow.totals(lev) : nullptr; }
 
     /** @brief True when the force-restore state is being evolved and so needs transferring. */
     [[nodiscard]] bool seb_prognostic_active () const {
@@ -380,8 +384,8 @@ public:
      * parent to a nest (ERF::fill_seb_nest_forcing()). Read-only.
      */
     [[nodiscard]] const amrex::MultiFab* surface_downwelling (int lev) const noexcept {
-        return (lev >= 0 && lev < static_cast<int>(m_sfc_down.size()) && m_sfc_down[lev] &&
-                m_sfc_down_set[lev] != 0) ? m_sfc_down[lev].get() : nullptr;
+        return (active() && lev >= 0 && lev < static_cast<int>(m_sfc_down.size()) &&
+                m_sfc_down[lev] && m_sfc_down_set[lev] != 0) ? m_sfc_down[lev].get() : nullptr;
     }
 
     /**
@@ -389,8 +393,8 @@ public:
      * that sweeps) or ERF with the parent's (on a nest); nullptr when the level keeps none.
      */
     [[nodiscard]] amrex::MultiFab* nest_downwelling (int lev) noexcept {
-        return (lev >= 0 && lev < static_cast<int>(m_sfc_down.size())) ? m_sfc_down[lev].get()
-                                                                         : nullptr;
+        return (active() && lev >= 0 && lev < static_cast<int>(m_sfc_down.size()))
+               ? m_sfc_down[lev].get() : nullptr;
     }
 
     /** @brief Mark the downwelling of @p lev as filled (by a sweep or, on a nest, a balance step). */
@@ -424,7 +428,13 @@ public:
         return (defined(lev) && m_seb_updated[lev] != 0) ? m_lw_flux_sfc[lev].get() : nullptr;
     }
 
-    /** @brief Drop the shortwave down of the checkpoint of @p lev: from the first fill on, the net shortwave and the albedo take over (see read_checkpoint). */
+    /**
+     * @brief Drop the shortwave down of the checkpoint of @p lev: from the first radiation
+     * call on, the net shortwave and the albedo take over (see read_checkpoint). The
+     * radiation that drives the balance calls it at the top of each of its calls, on every
+     * level, including a level that takes its radiation from its parent and so never
+     * reaches fill_forcing().
+     */
     void drop_restart_shortwave (int lev) {
         if (lev >= 0 && lev < static_cast<int>(m_sw_down_restart.size())) { m_sw_down_restart[lev].reset(); }
     }
@@ -459,7 +469,7 @@ private:
     ForceRestoreHydrology m_hydro;                                  // rain, runoff, drainage (ERF_ForceRestoreHydrologyState.H)
     ForceRestoreSnow m_snow;                                        // snow water equivalent (ERF_ForceRestoreSnowState.H)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_moisture;    // seb_surface_moisture (seb_surface_layer_uses_moisture)
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_down_restart; // shortwave down of the checkpoint, until the first fill (read_checkpoint)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_down_restart; // shortwave down of the checkpoint, until the first radiation call (read_checkpoint)
     std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;            // the category tables of seb_surface_moisture, in device memory
 
     // The downwelling radiation at the ground (surface_downwelling(), SFC_DOWN_NCOMP

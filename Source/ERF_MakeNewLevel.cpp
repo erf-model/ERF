@@ -1233,8 +1233,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and running totals
     // (ForceRestoreLand::seb_prognostic_fields).
     Vector<std::unique_ptr<MultiFab>> old_seb;
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
-        force_restore_land.seb_prognostic_active())
+    if (force_restore_land.seb_prognostic_active())
     {
         auto keep = [] (MultiFab* src) -> std::unique_ptr<MultiFab> {
             if (!src) { return nullptr; }
@@ -1334,8 +1333,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // pre-regrid fields never covered -- start from the coarse surface rather than from
     // the scalar default, then copy the retained values on top wherever we still have them.
     //
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
-        force_restore_land.seb_prognostic_active())
+    if (force_restore_land.seb_prognostic_active())
     {
         if (lev > 0) { fill_seb_from_coarse(lev); }
 

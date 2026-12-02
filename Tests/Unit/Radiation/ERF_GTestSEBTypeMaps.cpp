@@ -139,9 +139,9 @@ MultiFab moisture_field (const RadChoice& rad, const iMultiFab* soil, const iMul
 {
     const Level L{};
     TwoStreamWithLand radiation;
-    radiation.resize(1);
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
-    const MultiFab* out = radiation.seb_surface_moisture(0, SEBTypeMaps{soil, veg, land_mask});
+    const MultiFab* out = radiation.land.seb_surface_moisture(0, SEBTypeMaps{soil, veg, land_mask});
     AMREX_ALWAYS_ASSERT(out != nullptr);
     MultiFab copy(out->boxArray(), out->DistributionMap(), out->nComp(), 0);
     MultiFab::Copy(copy, *out, 0, 0, out->nComp(), 0);

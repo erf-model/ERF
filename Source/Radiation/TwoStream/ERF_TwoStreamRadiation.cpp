@@ -142,19 +142,6 @@ TwoStreamSunDate two_stream_sun_date (const RadChoice& rc, TwoStreamRadiation::O
 }
 
 
-namespace {
-// Short local names for the land-surface model's fields (ERF_ForceRestoreLSMFields.H).
-const MultiFab* lsm_field (LandSurface& lsm, int lev, const char* field_name)
-{
-    return force_restore_lsm::field(lsm, lev, field_name);
-}
-bool lsm_has_field (LandSurface& lsm, int lev, const char* field_name)
-{
-    return force_restore_lsm::has_field(lsm, lev, field_name);
-}
-constexpr const char* lsm_broadband_albedo_name = force_restore_lsm::broadband_albedo_name;
-}
-
 /**
  * @file ERF_TwoStreamRadiation.cpp
  * @brief TwoStreamRadiation: the two-stream radiation model and its surface state.
@@ -690,7 +677,7 @@ TwoStreamRadiation::advance (int lev,
     // that one asks WHETHER this level sweeps at all.
     const bool has_external_surface_temperature =
         (radiation_inputs.size() > 0 && radiation_inputs[0] != nullptr) ||
-        (noahmp_active && lsm_has_field(lsm, lev, "t_sfc"));
+        (noahmp_active && force_restore_lsm::has_field(lsm, lev, "t_sfc"));
     // The column kernel would substitute placeholders (rho = 1, rho*theta of
     // 288 K) for a non-finite or non-positive density or rho*theta and carry
     // on, hiding a corrupt state behind plausible heating rates. Refuse such
@@ -824,10 +811,10 @@ TwoStreamRadiation::advance (int lev,
         // otherwise the scalar defaults.
         const bool sw_flux_from_rad = seb_active &&
                                       rad_choice.seb_use_radiation_fluxes &&
-                                      !(noahmp_active && lsm_has_field(lsm, lev, "sav"));
+                                      !(noahmp_active && force_restore_lsm::has_field(lsm, lev, "sav"));
         const bool lw_flux_from_rad = seb_active &&
                                       rad_choice.seb_use_radiation_fluxes &&
-                                      !(noahmp_active && lsm_has_field(lsm, lev, "fira"));
+                                      !(noahmp_active && force_restore_lsm::has_field(lsm, lev, "fira"));
 
         // The forcing of the force-restore balance (ForceRestoreLand::fill_forcing): the
         // ground's albedo and emissivity, the net fluxes the sweep below does not write, H,
@@ -847,6 +834,11 @@ TwoStreamRadiation::advance (int lev,
         // so this loop is deliberately untiled and works on valid boxes; the
         // horizontal ParallelFor below still provides the parallelism.
         const Box& rad_domain = geom.Domain();
+        // The ground's albedo, emissivity and skin the sweep falls back on: the same fields
+        // for every box of the level, so looked up once.
+        const MultiFab* const alb_sw_lev   = albedo_field(lev);
+        const MultiFab* const emiss_lw_lev = emissivity_field(lev);
+        const MultiFab* const skin_lev     = skin_field(lev);
         if (do_sweep) {
         for (MFIter mfi(state_cons, false); mfi.isValid(); ++mfi)
         {
@@ -885,7 +877,7 @@ TwoStreamRadiation::advance (int lev,
             // 2. Otherwise, use standalone fallback MultiFabs (allocated and constant-filled from RadChoice scalars)
             // The resolve_surface_*() helpers implement the full precedence chain with finite guards
 
-            // SW albedo. With Noah-MP, its broadband albedo (see lsm_broadband_albedo_name)
+            // SW albedo. With Noah-MP, its broadband albedo (see force_restore_lsm::broadband_albedo_name)
             // comes first: the canonical SurfaceModel input radiation_inputs[2] is the
             // visible direct-beam band of RRTMGP's four (Noah-MP's sfc_alb_dir_vis), not a
             // broadband value. Otherwise that canonical input (SLM), then the standalone
@@ -897,7 +889,7 @@ TwoStreamRadiation::advance (int lev,
             Array4<const amrex::Real> hetero_alb_sw_arr;
             {
                 const MultiFab* lsm_albedo = noahmp_active
-                                           ? lsm_field(lsm, lev, lsm_broadband_albedo_name)
+                                           ? force_restore_lsm::field(lsm, lev, force_restore_lsm::broadband_albedo_name)
                                            : nullptr;
                 if (lsm_albedo != nullptr) {
                     hetero_alb_sw_arr = lsm_albedo->const_array(mfi);
@@ -905,8 +897,8 @@ TwoStreamRadiation::advance (int lev,
                 } else if (radiation_inputs.size() > 2 && radiation_inputs[2]) {
                     hetero_alb_sw_arr = radiation_inputs[2]->const_array(mfi);
                     has_hetero_alb_sw = true;
-                } else if (albedo_field(lev)) {
-                    hetero_alb_sw_arr = albedo_field(lev)->const_array(mfi);
+                } else if (alb_sw_lev) {
+                    hetero_alb_sw_arr = alb_sw_lev->const_array(mfi);
                     has_hetero_alb_sw = true;
                 }
             }
@@ -926,8 +918,8 @@ TwoStreamRadiation::advance (int lev,
                         hetero_emiss_lw_arr = lsm_ptr->const_array(mfi);
                         has_hetero_emiss_lw = true;
                     }
-                } else if (emissivity_field(lev)) {
-                    hetero_emiss_lw_arr = emissivity_field(lev)->const_array(mfi);
+                } else if (emiss_lw_lev) {
+                    hetero_emiss_lw_arr = emiss_lw_lev->const_array(mfi);
                     has_hetero_emiss_lw = true;
                 }
             }
@@ -963,8 +955,8 @@ TwoStreamRadiation::advance (int lev,
                 // level's boundary, the balance's skin is not advanced and is not offered
                 // as a per-cell fallback.
                 if (!has_lsm_t_sfc && rad_choice.seb_prognostic_enable &&
-                    seb_active && skin_field(lev)) {
-                    seb_t_sfc_arr = skin_field(lev)->const_array(mfi);
+                    seb_active && skin_lev) {
+                    seb_t_sfc_arr = skin_lev->const_array(mfi);
                     has_seb_t_sfc = true;
                 }
                 if (t_surf != nullptr) {

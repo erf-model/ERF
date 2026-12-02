@@ -2078,8 +2078,9 @@ private:
     TwoStreamRadiation two_stream_rad;
     // The force-restore ground of the surface energy balance (erf.radiation.seb_enable):
     // its state, forcing, step, diagnostics and checkpoint. The two-stream model drives
-    // it (attached in the constructor); every call from ERF is behind a test of the
-    // radiation type or of force_restore_land.active().
+    // it (attached in the constructor). ERF's calls do not test the radiation type: each
+    // method is a no-op, and each accessor returns nullptr, without the balance
+    // (force_restore_land.active()).
     ForceRestoreLand force_restore_land;
     TopographicShading topographic_radiation;
 
