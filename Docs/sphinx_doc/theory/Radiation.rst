@@ -865,8 +865,9 @@ read under ``erf.radiation.``; RRTMGP keys are written in full.
      - Direct and diffuse broadband albedo, and emissivity
      - Direct and diffuse albedo in the visible and near-infrared bands, and surface emissivity
        (from the land-surface model or surface layer when present, else 0.98)
-     - No visible / near-infrared split. The two-stream model forces Noah-MP with broadband
-       fluxes but cannot force SLM (see `Radiative Forcing of a Land-Surface Model`_).
+     - The two-stream model forces Noah-MP with broadband fluxes. For SLM, it partitions
+       direct and diffuse shortwave into approximate visible and near-infrared components
+       (see `Radiative Forcing of a Land-Surface Model`_).
    * - Top of the domain
      - Taken as the top of the atmosphere: no downward longwave, full solar beam
      - Same: no layer is added above the domain top
