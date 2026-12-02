@@ -1669,7 +1669,8 @@ it takes its land state from level 0 (see :doc:`../CouplingToNoahMP`). SLM's fou
 shortwave fields and longwave/cosine fields follow the same interpolation path on a
 shallow fine patch, including its first step after delayed creation. Without a land
 model, the two-stream model stores nothing extra. The case
-``Exec/RegTests/NoahMP_Ideal/inputs_noahmp_twostream`` exercises the coupling.
+``Exec/RegTests/NoahMP_Ideal/inputs_noahmp_twostream`` exercises the Noah-MP
+coupling, and the short ``TwoStream_SLM`` CTest exercises the SLM coupling.
 
 .. _sec:ForceRestoreVsSLMNoahMP:
 

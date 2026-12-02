@@ -646,19 +646,22 @@ write_slm_shortwave_plane (const MultiFab& sw2d, const MultiFab& beam2d,
                            Real visible_fraction, MultiFab* dir_vis, MultiFab* dir_nir,
                            MultiFab* dif_vis, MultiFab* dif_nir)
 {
-    if (!dir_vis && !dir_nir && !dif_vis && !dif_nir) return;
+    if (!dir_vis && !dir_nir && !dif_vis && !dif_nir) { return; }
     auto validate = [&] (const MultiFab* dst) {
-        if (!dst) return;
+        if (!dst) { return; }
         BoxList flat = dst->boxArray().boxList();
-        for (Box& b : flat) b.setRange(2, 0);
+        for (Box& b : flat) { b.setRange(2, 0); }
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(BoxArray(std::move(flat)) == sw2d.boxArray() &&
                                          dst->DistributionMap() == sw2d.DistributionMap(),
             "TwoStream SLM shortwave destination grids differ from the sweep's surface grids");
     };
-    validate(dir_vis); validate(dir_nir); validate(dif_vis); validate(dif_nir);
+    validate(dir_vis);
+    validate(dir_nir);
+    validate(dif_vis);
+    validate(dif_nir);
     for (MFIter mfi(sw2d); mfi.isValid(); ++mfi) {
         auto output = [&] (MultiFab* dst) -> Array4<Real> {
-            if (!dst) return {};
+            if (!dst) { return {}; }
             const Box& fab_box = (*dst)[mfi].box();
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(fab_box.smallEnd(2) <= 0 && fab_box.bigEnd(2) >= 0,
                 "TwoStream SLM shortwave destination does not contain the k = 0 surface plane");
@@ -682,10 +685,10 @@ write_slm_shortwave_plane (const MultiFab& sw2d, const MultiFab& beam2d,
                 diffuse_vis = visible_fraction * diffuse;
                 diffuse_nir = diffuse - diffuse_vis;
             }
-            if (have_dv) dv(i, j, k) = direct_vis;
-            if (have_dn) dn(i, j, k) = direct_nir;
-            if (have_fv) fv(i, j, k) = diffuse_vis;
-            if (have_fn) fn(i, j, k) = diffuse_nir;
+            if (have_dv) { dv(i, j, k) = direct_vis; }
+            if (have_dn) { dn(i, j, k) = direct_nir; }
+            if (have_fv) { fv(i, j, k) = diffuse_vis; }
+            if (have_fn) { fn(i, j, k) = diffuse_nir; }
         });
     }
 }
@@ -1530,8 +1533,10 @@ TwoStreamRadiation::advance (int lev,
             Array4<const amrex::Real> hetero_alb_sw_arr;
             const bool slm_albedo_split = m_sw_dir_sfc[lev] && radiation_inputs.size() > 5 &&
                 radiation_inputs[2] && radiation_inputs[3] && radiation_inputs[4] && radiation_inputs[5];
-            Array4<const amrex::Real> slm_alb_dir_nir_arr, slm_alb_dif_vis_arr, slm_alb_dif_nir_arr;
+            Array4<const amrex::Real> slm_alb_dir_vis_arr, slm_alb_dir_nir_arr;
+            Array4<const amrex::Real> slm_alb_dif_vis_arr, slm_alb_dif_nir_arr;
             if (slm_albedo_split) {
+                slm_alb_dir_vis_arr = radiation_inputs[2]->const_array(mfi);
                 slm_alb_dir_nir_arr = radiation_inputs[3]->const_array(mfi);
                 slm_alb_dif_vis_arr = radiation_inputs[4]->const_array(mfi);
                 slm_alb_dif_nir_arr = radiation_inputs[5]->const_array(mfi);
@@ -1662,7 +1667,7 @@ TwoStreamRadiation::advance (int lev,
                 sw_dn_out  = m_sw_dn_sfc[lev]->array(mfi);
                 lw_dn_out  = m_lw_dn_sfc[lev]->array(mfi);
                 coszen_out = m_cos_zenith[lev]->array(mfi);
-                if (supply_split) sw_dir_out = m_sw_dir_sfc[lev]->array(mfi);
+                if (supply_split) { sw_dir_out = m_sw_dir_sfc[lev]->array(mfi); }
             }
 
             // What the building faces take (erf.ibseb.radiation = two_stream) besides the
@@ -1824,6 +1829,7 @@ TwoStreamRadiation::advance (int lev,
                         &cos_zenith_col,
                         keep_beam ? &sw_beam_clear : nullptr,
                         roof_ptr,
+                        slm_albedo_split ? &slm_alb_dir_vis_arr : nullptr,
                         slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
                         slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
                         slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
@@ -1878,6 +1884,7 @@ TwoStreamRadiation::advance (int lev,
                             nullptr,
                             keep_beam ? &sw_beam_cloudy : nullptr,
                             roof_ptr,
+                            slm_albedo_split ? &slm_alb_dir_vis_arr : nullptr,
                             slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
                             slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
                             slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
@@ -1987,11 +1994,14 @@ TwoStreamRadiation::advance (int lev,
                     // After the clear/cloudy blend: the longwave down at the ground, and the
                     // diffuse absorptance and the emissivity the sweep gave this column's ground.
                     if (keep_ground) {
-                        const amrex::Real alb_dir_g = resolve_surface_albedo_sw(i, j, &hetero_alb_sw_arr, ts_params,
-                                                                                has_hetero_alb_sw);
-                        const amrex::Real alb_dif_g = resolve_surface_albedo_sw_diffuse(alb_dir_g, ts_params.surface_albedo_sw_diffuse);
+                        const TwoStreamSurfaceAlbedos ground_albedos = resolve_two_stream_surface_albedos(
+                            i, j, &hetero_alb_sw_arr, ts_params, has_hetero_alb_sw,
+                            slm_albedo_split ? &slm_alb_dir_vis_arr : nullptr,
+                            slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
+                            slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
+                            slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
                         ground_keep_out(i, j, 0, 0) = rad_flux_clear_arr(i, j, bx.smallEnd(2), 3);
-                        ground_keep_out(i, j, 0, 1) = amrex::Real(1.0) - alb_dif_g;
+                        ground_keep_out(i, j, 0, 1) = amrex::Real(1.0) - ground_albedos.diffuse;
                         ground_keep_out(i, j, 0, 2) = resolve_surface_emissivity_lw(i, j, &hetero_emiss_lw_arr, ts_params,
                                                                                     has_hetero_emiss_lw);
                     }
@@ -2008,8 +2018,13 @@ TwoStreamRadiation::advance (int lev,
                             canopy_alb_out(i, j, 0, 0) = roof_col.albedo * roof_col.lit;
                             canopy_alb_out(i, j, 0, 1) = static_cast<amrex::Real>(roof_col.k_lower - bx.smallEnd(2));
                         } else {
-                            canopy_alb_out(i, j, 0, 0) = resolve_surface_albedo_sw(i, j, &hetero_alb_sw_arr, ts_params,
-                                                                                   has_hetero_alb_sw);
+                            const TwoStreamSurfaceAlbedos ground_albedos = resolve_two_stream_surface_albedos(
+                                i, j, &hetero_alb_sw_arr, ts_params, has_hetero_alb_sw,
+                                slm_albedo_split ? &slm_alb_dir_vis_arr : nullptr,
+                                slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
+                                slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
+                                slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
+                            canopy_alb_out(i, j, 0, 0) = ground_albedos.direct;
                             canopy_alb_out(i, j, 0, 1) = amrex::Real(0.0);
                         }
                     }

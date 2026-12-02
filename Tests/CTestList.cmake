@@ -3392,6 +3392,12 @@ endif()
 # there like the other script-driven tests.
 if(ERF_ENABLE_MPI AND NOT WIN32)
   add_test_two_stream_radiation(TwoStream_ColumnHeating "plt00002")
+  # End-to-end TwoStream/SLM coupling: the sweep publishes its beam and broadband
+  # surface fluxes, SLM consumes the derived VIS/NIR direct/diffuse fields, and its
+  # four albedos feed the next gray sweep through the shared spectral combination.
+  set(TEST_FILES_DIR "TwoStream_SLM")
+  add_test_two_stream_radiation(TwoStream_SLM "plt00002")
+  unset(TEST_FILES_DIR)
   # Same column over a Witch-of-Agnesi hill on a terrain-fitted mesh: the
   # layer thicknesses come from the nodal heights, every column differs, and
   # the runner's 1-rank vs NRANKS comparison of the diagnostics CSV has a

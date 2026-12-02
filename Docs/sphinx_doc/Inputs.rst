@@ -6028,8 +6028,8 @@ atmospheric cell), ``start_datetime`` and the
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.lw_enabled**                       | Enable longwave (thermal) radiation computation            | Boolean            | true             |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
-| **erf.radiation.sw_visible_fraction**              | Assumed visible fraction of gray shortwave, for SLM's     | Real in [0, 1]     | 0.5              |
-|                                                    | VIS/NIR forcing and broadband surface albedo              |                    |                  |
+| **erf.radiation.sw_visible_fraction**              | Assumed visible fraction of gray shortwave, for SLM's      | Real in [0, 1]     | 0.5              |
+|                                                    | VIS/NIR forcing and broadband surface albedo               |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.tau_per_layer**                    | Shortwave optical depth per layer                          | Real >= 0          | 0.05             |
 |                                                    | (Beer-Lambert direct beam); uniform for all layers         |                    |                  |
