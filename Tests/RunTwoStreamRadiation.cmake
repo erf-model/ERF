@@ -181,6 +181,15 @@ if(DEFINED SEB_PARITY_PLOTFILE AND NOT "${SEB_PARITY_PLOTFILE}" STREQUAL "")
                              "skin (its surface energy balance did not run on the "
                              "parent's fluxes), or is not averaged down")
     endif()
+    # With erf.radiation.seb_surface_layer_uses_skin: the surface layer's t_surf must be
+    # the skin of the output one step before, as a potential temperature.
+    set(seb_skin_sl_arg "")
+    if(DEFINED SEB_SKIN_TO_SURFACE_LAYER_FROM AND NOT "${SEB_SKIN_TO_SURFACE_LAYER_FROM}" STREQUAL "")
+        set(seb_skin_sl_arg --skin-to-surface-layer ${SEB_SKIN_TO_SURFACE_LAYER_FROM}
+                            --most-surf-temp ${SEB_MOST_SURF_TEMP})
+        list(APPEND seb_fail_message ", or the surface layer does not take its surface "
+                                     "temperature from the skin of its own level")
+    endif()
     set(seb_created_arg "")
     if(DEFINED SEB_CREATED_FROM AND NOT "${SEB_CREATED_FROM}" STREQUAL "")
         set(seb_created_arg --created-from ${SEB_CREATED_FROM})
@@ -199,6 +208,7 @@ if(DEFINED SEB_PARITY_PLOTFILE AND NOT "${SEB_PARITY_PLOTFILE}" STREQUAL "")
                 --fextract ${FEXTRACT}
                 --tol ${SEB_PARITY_TOL}
                 ${seb_nest_arg}
+                ${seb_skin_sl_arg}
                 ${seb_created_arg}
                 ${seb_regridded_arg}
         WORKING_DIRECTORY "${WORKING_DIRECTORY}"
