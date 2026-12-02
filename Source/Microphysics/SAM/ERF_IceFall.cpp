@@ -112,6 +112,9 @@ void SAM::IceFall (const SolverChoice& sc) {
         // sides of a shared z face see different donor values.
         qci->FillBoundary(m_geom.periodicity());
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
         for (MFIter mfi(*qci, TileNoZ()); mfi.isValid(); ++mfi) {
             auto qci_array   = qci->array(mfi);
             auto qn_array    = qn->array(mfi);

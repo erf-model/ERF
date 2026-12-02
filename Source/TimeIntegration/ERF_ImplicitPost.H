@@ -20,6 +20,9 @@
                 }
                 const bool l_use_SurfLayer = false;
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
                 for ( MFIter mfi(S_new[IntVars::cons],TileNoZ()); mfi.isValid(); ++mfi)
                 {
                     Box bx  = mfi.tilebox();
@@ -72,6 +75,9 @@
 
                 const bool l_sbm = (solverChoice.moisture_type == MoistureType::SBM);
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
                 for ( MFIter mfi(S_new[IntVars::cons],TileNoZ()); mfi.isValid(); ++mfi)
                 {
                     Box bx  = mfi.tilebox();
@@ -144,6 +150,9 @@
                 // erf_slow_rhs_post did before the solves
                 if (solverChoice.if_fraction_stress && terrain_blank) {
                     const DiffChoice l_diff_choice = solverChoice.diffChoice;
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
                     for ( MFIter mfi(S_new[IntVars::cons],TileNoZ()); mfi.isValid(); ++mfi)
                     {
                         const Box bx = mfi.tilebox();

@@ -31,6 +31,9 @@
 
                 const bool l_use_stretched_dz = (solverChoice.mesh_type == MeshType::StretchedDz);
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
                 for ( MFIter mfi(S_old[IntVars::cons],TileNoZ()); mfi.isValid(); ++mfi)
                 {
                     Box bx  = mfi.tilebox();

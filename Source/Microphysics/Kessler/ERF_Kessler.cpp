@@ -36,6 +36,9 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
         //       would apply the vertical metric twice.
         Real coef = dtn * m_geom.InvCellSize(2);
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
         for ( MFIter mfi(*tabs,TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             auto qv_array    = mic_fab_vars[MicVar_Kess::qv]->array(mfi);
             auto qc_array    = mic_fab_vars[MicVar_Kess::qcl]->array(mfi);
@@ -93,6 +96,9 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
             });
         }
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
         for ( MFIter mfi(fz, TilingIfNotGPU()); mfi.isValid(); ++mfi ){
             auto rho_array = mic_fab_vars[MicVar_Kess::rho]->array(mfi);
             auto qp_array  = mic_fab_vars[MicVar_Kess::qp]->array(mfi);
@@ -200,6 +206,9 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
             // shared z face see different donor values and the column budget does not close.
             mic_fab_vars[MicVar_Kess::qp]->FillBoundary(m_geom.periodicity());
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
             for ( MFIter mfi(*tabs, TileNoZ()); mfi.isValid(); ++mfi ){
                 auto rho_array = mic_fab_vars[MicVar_Kess::rho]->array(mfi);
                 auto qp_array  = mic_fab_vars[MicVar_Kess::qp]->array(mfi);
@@ -290,6 +299,9 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 
     if (solverChoice.moisture_type == MoistureType::Kessler_NoRain) {
         if (!do_cond) { return; }
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
         for ( MFIter mfi(*tabs,TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             auto qv_array    = mic_fab_vars[MicVar_Kess::qv]->array(mfi);
             auto qc_array    = mic_fab_vars[MicVar_Kess::qcl]->array(mfi);
