@@ -668,6 +668,16 @@ public:
     //! column -- and so takes its radiation fields by interpolation from its parent.
     [[nodiscard]] bool rad_level_needs_interpolation (int lev) const;
 
+    //! True when the two-stream ground balance runs on a level: one that sweeps its own
+    //! radiation, or a nest on the ground that takes its radiation from its parent
+    //! (TwoStreamRadiation::balance_on_nest()). It is true on any level that sweeps,
+    //! whatever erf.radiation.type is; callers check for TwoStream themselves.
+    [[nodiscard]] bool seb_balance_runs (int lev) const;
+
+    //! Hand a nest on the ground the downwelling radiation at the ground of its parent's
+    //! last step, interpolated; false when the parent has none yet.
+    bool fill_seb_nest_forcing (int lev);
+
     //! Check a level's grids against radiation's need for whole columns when the level is
     //! built: abort on a level 0 that is split in z, and warn on a fine level whose grids
     //! reach both domain ends but are cut in z, since its radiation is then interpolated

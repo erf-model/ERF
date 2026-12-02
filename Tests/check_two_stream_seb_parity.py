@@ -28,6 +28,10 @@ With --regridded-from it checks the transfer when a regrid MOVES an existing fin
 level (ERF::RemakeLevel): cells the new grids keep must carry on from the fine
 surface, and cells they add must start from the parent.  See check_regridded_from.
 
+With --nest-like-uncovered it checks a shallow nest (no box spans z): its skin
+runs on the parent's downwelling fluxes and must follow the coarse skin where no
+fine level covers it.  See check_nest_like_uncovered.
+
 The surface field in the companion test case varies in x only, so a single
 1-d slice from amrex_fextract carries the whole field.  Nothing here assumes
 otherwise, but a case with y-structure would need the full field instead.
@@ -314,6 +318,84 @@ def check_regridded_from(args):
     return 0
 
 
+def check_nest_like_uncovered(args):
+    """Assert a shallow nest's skin follows the uncovered coarse skin.
+
+    A shallow nest does not sweep. Its surface energy balance runs on the parent's
+    downwelling fluxes at the ground, with its own albedo, emissivity and skin
+    temperature. In a horizontally uniform case that gives the nest the skin the
+    coarse level computes where nothing covers it, which the sweep drives directly.
+
+    Asserts, on a 1-d x slice:
+    - the uncovered coarse cells moved away from --nest-like-uncovered (the
+      initial erf.rad_t_sfc), so the comparison is not between two constants;
+    - every fine cell matches the mean of the uncovered coarse cells to
+      --nest-tol-frac of that change;
+    - every covered coarse cell equals the mean of its fine cells on the slice to
+      --tol (the average-down ran). The fine skin differs from the uncovered one
+      only by the time splitting of the subcycled nest, so this is a round-off
+      test, which a coarse level that kept its own skin under the nest misses
+      by that splitting difference.
+
+    Subcycling the nest in time moves its skin by much less than the 1 % default;
+    a frozen nest misses by the whole change, and a nest that absorbs the
+    shortwave without its albedo misses by about 40 % of it.
+    """
+    initial = args.nest_like_uncovered
+    try:
+        xc, coarse = extract(args.fextract, args.plotfile, args.var,
+                             args.coarse_level, f'{args.scratch_prefix}_nest_c.txt')
+        xf, fine = extract(args.fextract, args.plotfile, args.var,
+                           args.fine_level, f'{args.scratch_prefix}_nest_f.txt')
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f'ERROR: {exc}', file=sys.stderr)
+        return 2
+    if len(xc) < 2:
+        print('ERROR: the coarse slice has fewer than two cells.', file=sys.stderr)
+        return 2
+    dxc = xc[1] - xc[0]
+    x0 = xc[0] - 0.5 * dxc
+    covered = {int((x - x0) // dxc) for x in xf}
+    uncovered = [v for i, v in enumerate(coarse) if i not in covered]
+    if not fine or not uncovered:
+        print(f'ERROR: level {args.fine_level} must cover part of the slice, not none or '
+              f'all of it ({len(fine)} fine cells, {len(uncovered)} uncovered coarse '
+              f'cells).', file=sys.stderr)
+        return 2
+    ref = sum(uncovered) / float(len(uncovered))
+    children = {}
+    for x, v in zip(xf, fine):
+        children.setdefault(int((x - x0) // dxc), []).append(v)
+    avg_miss = max(abs(coarse[i] - sum(vs) / float(len(vs))) for i, vs in children.items())
+    change = abs(ref - initial)
+    tol = args.nest_tol_frac * change
+    worst = max(abs(v - ref) for v in fine)
+    print(f'{args.var}: {len(fine)} cells on level {args.fine_level}, '
+          f'{len(uncovered)} uncovered cells on level {args.coarse_level}')
+    print(f'  uncovered mean            : {ref!r} (change from {initial}: {change:.6e})')
+    print(f'  worst |fine - uncovered|  : {worst:.6e}')
+    print(f'  tolerance                 : {tol:.6e}')
+    print(f'  worst |covered - mean(fine)| : {avg_miss:.6e} (tolerance {args.tol:.1e})')
+    if change <= args.tol:
+        print(f'ERROR: the uncovered coarse skin moved only {change:.3e} from {initial}; '
+              f'the comparison would be between two constants. Drive the surface harder.',
+              file=sys.stderr)
+        return 2
+    if worst > tol:
+        print(f'FAIL: the level-{args.fine_level} skin does not follow the uncovered '
+              f'level-{args.coarse_level} skin. The nest surface energy balance did not '
+              f'run, or did not use the same net fluxes.', file=sys.stderr)
+        return 1
+    if avg_miss > args.tol:
+        print(f'FAIL: a level-{args.coarse_level} cell under level {args.fine_level} is not '
+              f'the mean of its fine cells: the nest skin was not averaged down.',
+              file=sys.stderr)
+        return 1
+    print('PASS: the shallow nest skin follows the uncovered coarse skin and is averaged '
+          'down.')
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -332,12 +414,14 @@ def main():
                              'physical one (default: 1e-8)')
     parser.add_argument('--scratch-prefix', default='seb_parity_slice',
                         help='prefix for the slice files this writes')
-    parser.add_argument('--evolved-from', type=float, default=None,
-                        help='instead of comparing levels, assert every cell of the COARSE '
-                             'level has moved away from this value (the initial '
-                             'erf.rad_t_sfc). Catches a coarse surface pinned at its '
-                             'level-creation value by an average-down off a level that '
-                             'never advanced its own copy.')
+    parser.add_argument('--nest-like-uncovered', type=float, default=None, metavar='T0',
+                        help='instead of comparing levels, assert a shallow fine level '
+                             'that covers part of the slice holds the skin of the '
+                             'uncovered coarse cells, which moved away from T0 (the '
+                             'initial erf.rad_t_sfc). For horizontally uniform cases.')
+    parser.add_argument('--nest-tol-frac', type=float, default=0.01,
+                        help='tolerance for --nest-like-uncovered, as a fraction of the '
+                             'uncovered skin change from T0 (default: 0.01)')
     parser.add_argument('--created-from', default=None, metavar='INITIAL,PREV,BEFORE',
                         help='instead of comparing levels, assert the fine level in '
                              '--plotfile, created one step after BEFORE, started from the '
@@ -364,9 +448,12 @@ def main():
         parser.error('--fine-level must be above --coarse-level')
     if args.tol <= 0.0:
         parser.error('--tol must be positive')
-    if sum(a is not None for a in (args.created_from, args.evolved_from,
-                                   args.regridded_from)) > 1:
-        parser.error('--created-from, --evolved-from and --regridded-from are separate checks')
+    if sum(a is not None for a in (args.created_from, args.regridded_from,
+                                   args.nest_like_uncovered)) > 1:
+        parser.error('--created-from, --regridded-from and --nest-like-uncovered are '
+                     'separate checks')
+    if not 0.0 < args.nest_tol_frac < 1.0:
+        parser.error('--nest-tol-frac must lie strictly between 0 and 1')
     if not 0.0 < args.created_tol_frac < 1.0:
         parser.error('--created-tol-frac must lie strictly between 0 and 1')
     if not 0.0 < args.regrid_dev_frac < 1.0:
@@ -376,6 +463,8 @@ def main():
     # extraction rather than the whole-domain slices below.
     if args.regridded_from is not None:
         return check_regridded_from(args)
+    if args.nest_like_uncovered is not None:
+        return check_nest_like_uncovered(args)
 
     try:
         _, coarse = extract(args.fextract, args.plotfile, args.var,
@@ -385,24 +474,6 @@ def main():
     except (OSError, RuntimeError, ValueError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 2
-
-    # A shallow nest does not sweep, so its surface state stays frozen at what
-    # fill_seb_from_coarse wrote and there is no fine solution to compare against. What
-    # must hold instead is that the coarse level kept evolving underneath it.
-    if args.evolved_from is not None:
-        worst_cell = min(coarse, key=lambda v: abs(v - args.evolved_from))
-        gap = abs(worst_cell - args.evolved_from)
-        print(f'{args.var}: {len(coarse)} cells on level {args.coarse_level}')
-        print(f'  closest cell to {args.evolved_from}: {worst_cell!r} (gap {gap:.6e})')
-        print(f'  tolerance                         : {args.tol:.6e}')
-        if gap <= args.tol:
-            print(f'FAIL: a cell of level {args.coarse_level} is still at '
-                  f'{args.evolved_from}, its level-creation value. The coarse surface was '
-                  f'overwritten by a level that never advanced its own copy.',
-                  file=sys.stderr)
-            return 1
-        print('PASS: the coarse surface state evolved everywhere.')
-        return 0
 
     ratio = args.ref_ratio ** (args.fine_level - args.coarse_level)
     if len(fine) != ratio * len(coarse):

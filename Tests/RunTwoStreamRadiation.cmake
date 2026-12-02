@@ -172,13 +172,16 @@ if(DEFINED SEB_PARITY_PLOTFILE AND NOT "${SEB_PARITY_PLOTFILE}" STREQUAL "")
         endif()
     endforeach()
     set(seb_parity_log "${CHECKER_LOG}.seb_parity")
-    set(seb_evolved_arg "")
-    if(NOT "${SEB_EVOLVED_FROM}" STREQUAL "")
-        set(seb_evolved_arg --evolved-from ${SEB_EVOLVED_FROM})
-    endif()
-    set(seb_created_arg "")
     set(seb_fail_message "the coarse surface state is not the average of the fine one, so "
                          "the levels disagree about the ground they share")
+    set(seb_nest_arg "")
+    if(NOT "${SEB_NEST_LIKE_UNCOVERED}" STREQUAL "")
+        set(seb_nest_arg --nest-like-uncovered ${SEB_NEST_LIKE_UNCOVERED})
+        set(seb_fail_message "the shallow nest skin does not follow the uncovered coarse "
+                             "skin (its surface energy balance did not run on the "
+                             "parent's fluxes), or is not averaged down")
+    endif()
+    set(seb_created_arg "")
     if(DEFINED SEB_CREATED_FROM AND NOT "${SEB_CREATED_FROM}" STREQUAL "")
         set(seb_created_arg --created-from ${SEB_CREATED_FROM})
         set(seb_fail_message "a fine level created mid-run did not start from the surface "
@@ -195,7 +198,7 @@ if(DEFINED SEB_PARITY_PLOTFILE AND NOT "${SEB_PARITY_PLOTFILE}" STREQUAL "")
                 --plotfile ${SEB_PARITY_PLOTFILE}
                 --fextract ${FEXTRACT}
                 --tol ${SEB_PARITY_TOL}
-                ${seb_evolved_arg}
+                ${seb_nest_arg}
                 ${seb_created_arg}
                 ${seb_regridded_arg}
         WORKING_DIRECTORY "${WORKING_DIRECTORY}"

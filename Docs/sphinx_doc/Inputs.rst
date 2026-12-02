@@ -5919,9 +5919,12 @@ vertical, which ERF's default ``amr.no_box_split_dir = 2`` already prevents. The
 evolves the surface temperature that the longwave boundary condition reads -- may be combined
 with ``amr.max_level > 0``: a new level's surface state is interpolated from its parent, the
 fine levels' state is averaged down after they advance (under ``erf.coupling_type = TwoWay``),
-and a regrid keeps what the surface had reached. The average-down is skipped for a level
-whose boxes do not span the domain in :math:`z`, since such a level takes its radiation
-from its parent and never evolves a surface of its own. A fine level therefore starts from its parent's
+and a regrid keeps what the surface had reached. A level whose boxes do not span
+the domain in :math:`z` takes its radiation from its parent. When all of its boxes start on the
+ground (and there is no ``erf.ibseb.two_stream_buildings`` and no land-surface model), its balance still runs, with net fluxes
+formed from the parent's downwelling and the level's own albedo, emissivity and skin, and its
+state is averaged down. Any other such level evolves no surface of its own and is not averaged
+down. A fine level therefore starts from its parent's
 surface rather than resolving more surface structure than the coarse grid did. The fields are
 written with the 2D plotfile variables ``seb_t_sfc`` and ``seb_q_sfc``.
 
@@ -6179,8 +6182,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | a wrfinput file, SKINTEMP of a metgrid file. A water       |                    |                  |
 |                                                    | column keeps erf.rad_t_sfc. A level without a file of      |                    |                  |
 |                                                    | its own takes T_s from its parent, as before; so does      |                    |                  |
-|                                                    | one made later in the run, one that takes its radiation    |                    |                  |
-|                                                    | from its parent, and one under erf.nc_low_file without     |                    |                  |
+|                                                    | one made later in the run, one whose ground balance does   |                    |                  |
+|                                                    | not run, and one under erf.nc_low_file without             |                    |                  |
 |                                                    | erf.nc_low_file_<lev>. Needs the TwoStream model,          |                    |                  |
 |                                                    | seb_prognostic_enable, no land-surface, urban or           |                    |                  |
 |                                                    | surface model, and the field in the file of level 0 and    |                    |                  |
@@ -6200,8 +6203,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | temperature at the lower boundary. A water column keeps    |                    |                  |
 |                                                    | seb_t_deep_default. T_deep is then kept per column: it is  |                    |                  |
 |                                                    | not reset each step, a level without a file of its own,    |                    |                  |
-|                                                    | one made later in the run and one that takes its radiation |                    |                  |
-|                                                    | from its parent take it from the parent, with two-way      |                    |                  |
+|                                                    | one made later in the run and one whose ground balance     |                    |                  |
+|                                                    | does not run take it from the parent, with two-way         |                    |                  |
 |                                                    | coupling the fine values are averaged down, and the        |                    |                  |
 |                                                    | checkpoint holds it (TwoStream_TDeep). A finer level with  |                    |                  |
 |                                                    | a wrfinput file of its own takes that file's TMN. Without  |                    |                  |
@@ -6229,7 +6232,7 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_q_sfc_default and seb_q_deep_default. q_deep is then   |                    |                  |
 |                                                    | kept per column: it is not reset each step, a level        |                    |                  |
 |                                                    | without a file of its own, one made later in the run and   |                    |                  |
-|                                                    | one that takes its radiation from its parent take it from  |                    |                  |
+|                                                    | one whose ground balance does not run take it from         |                    |                  |
 |                                                    | the parent, with two-way coupling the fine values are      |                    |                  |
 |                                                    | averaged down, and the checkpoint holds it                 |                    |                  |
 |                                                    | (TwoStream_QDeep). A finer level with a wrfinput file of   |                    |                  |

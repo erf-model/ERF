@@ -402,6 +402,55 @@ public:
         return active() && m_rad->seb_enable && m_rad->seb_prognostic_enable;
     }
 
+    /**
+     * @brief True when the ground balance of @p lev runs although the level takes its
+     * radiation from its parent: a level above 0 whose boxes do not span the column
+     * (rad_boxes_span_column() false) but all start on the ground (rad_boxes_on_ground()),
+     * with the balance evolving its state (seb_prognostic_active()), no building cover and
+     * no land-surface model forcing on the level. The balance there forms its net surface
+     * fluxes from the parent's downwelling radiation (nest_downwelling()) and the level's
+     * own albedo, emissivity and skin. @p ba and @p dom are the level's grids and domain.
+     */
+    [[nodiscard]] bool balance_on_nest (int lev, const amrex::BoxArray& ba, const amrex::Box& dom) const;
+
+    /**
+     * @brief Marks the net radiation of nest @p lev as not formed for this step, so the
+     * balance step after the dycore does not run on that of an earlier step. ERF calls it
+     * when it has no parent downwelling to hand the nest (ERF::fill_seb_nest_forcing()).
+     */
+    void invalidate_nest_radiation (int lev) {
+        if (lev >= 0 && lev < static_cast<int>(m_flux_diag.size())) { m_flux_diag[lev] = FluxDiag{}; }
+    }
+
+    /**
+     * @brief The downwelling radiation at the ground of @p lev (2D: i,j; components
+     * SFC_DOWN_BEAM, SFC_DOWN_DIFFUSE, SFC_DOWN_LW, W/m^2), or nullptr when the level keeps
+     * none (no prognostic balance on the sweep's fluxes) or has not yet had a sweep or, on a
+     * nest (balance_on_nest()), a balance step. On a level that sweeps it is the last
+     * sweep's; on a nest, what its parent last handed it. ERF interpolates it from a
+     * parent to a nest (ERF::fill_seb_nest_forcing()). Read-only.
+     */
+    [[nodiscard]] const amrex::MultiFab* surface_downwelling (int lev) const noexcept {
+        return (lev >= 0 && lev < static_cast<int>(m_sfc_down.size()) && m_sfc_down[lev] &&
+                m_sfc_down_set[lev] != 0) ? m_sfc_down[lev].get() : nullptr;
+    }
+
+    /**
+     * @brief The field ERF fills with the parent's downwelling radiation before the
+     * balance step of a nest (balance_on_nest()); nullptr when the level keeps none.
+     */
+    [[nodiscard]] amrex::MultiFab* nest_downwelling (int lev) noexcept {
+        return (lev >= 0 && lev < static_cast<int>(m_sfc_down.size())) ? m_sfc_down[lev].get()
+                                                                         : nullptr;
+    }
+
+    //! Components of surface_downwelling(): the direct beam, the diffuse shortwave and
+    //! the longwave reaching the ground [W/m^2].
+    static constexpr int SFC_DOWN_BEAM = 0;
+    static constexpr int SFC_DOWN_DIFFUSE = 1;
+    static constexpr int SFC_DOWN_LW = 2;
+    static constexpr int SFC_DOWN_NCOMP = 3;
+
     /** @brief True when define_level allocated the land-model forcing fields on @p lev. */
     [[nodiscard]] bool supplies_land_forcing (int lev) const noexcept {
         return lev >= 0 && lev < static_cast<int>(m_sw_dn_sfc.size()) && m_sw_dn_sfc[lev] != nullptr;
@@ -700,6 +749,13 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_dn_sfc;   // downwelling shortwave at the surface [W/m^2]
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_lw_dn_sfc;   // downwelling longwave at the surface [W/m^2]
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_cos_zenith;  // cosine of the solar zenith angle, >= 0 [1]
+
+    // The downwelling radiation at the ground (surface_downwelling(), SFC_DOWN_NCOMP
+    // components, 2D: i,j), allocated with a prognostic balance on the sweep's fluxes: on a
+    // level that sweeps the sweep writes it, on a nest (balance_on_nest()) ERF fills it from
+    // the parent. Formed again every step, so no checkpoint holds it.
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sfc_down;
+    amrex::Vector<int> m_sfc_down_set;   // 1 once a sweep or, on a nest, a balance step has filled it
 
     // The canopy forcing of the building faces (see supply_canopy_forcing), its top
     // interface counted from the surface, and the step of the sweep that last wrote it

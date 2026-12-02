@@ -123,6 +123,16 @@
        when read but stopped every moeng or rotate run without EB terrain at the first step,
        all-land runs included, with "Unknown value for rough_type_sea" (#5422)
 
+    -- With TwoStream radiation and erf.radiation.seb_prognostic_enable, a refined level whose
+       boxes do not span the domain in z but all start on the ground now runs its ground
+       balance. It forms its net shortwave and longwave from its parent's downwelling beam,
+       diffuse and longwave at the ground and its own albedo, emissivity and skin; the skin,
+       soil moisture and rain evolve there, erf.radiation.seb_surface_layer_uses_skin couples
+       to it, and its state is averaged down. Such a level used to keep the surface it was
+       built with. A nest aloft, or one under erf.ibseb.two_stream_buildings or with a land-surface model,
+       is unchanged.
+       Answers change for runs with such a nest (TwoStream_PrognosticSEBShallowNest)
+
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)
 
