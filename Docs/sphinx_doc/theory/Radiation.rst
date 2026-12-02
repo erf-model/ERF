@@ -421,13 +421,54 @@ for one physical surface, so ERF keeps them consistent in three places:
   column keeps its values (:ref:`Inputs <sec:Inputs>`, the land mask in the balance). This runs under
   ``erf.coupling_type = TwoWay``; with ``OneWay`` the levels are left to evolve independently,
   which is what that option asks for everywhere else as well.
-  A level that cannot sweep is skipped: one whose boxes do not span the domain in
-  :math:`z` takes its radiation fields from its parent and never advances a surface state
-  of its own, so averaging its copy down would overwrite the coarse surface underneath the
-  patch with the value it was created with.
+  A level whose balance does not run is skipped (see `Nests on the ground`_ below for the
+  levels that do not sweep but still run it): averaging its copy down would overwrite the
+  coarse surface underneath the patch with the value it was created with.
 - **A regrid keeps what the surface had reached.** Rebuilding a level reallocates its surface
   fields, so the pre-regrid values are copied back onto the new grids, with cells the new grids
   added filled from the parent.
+
+.. _Nests on the ground:
+
+**Nests on the ground.** A level whose boxes do not span the domain in :math:`z` does not sweep:
+its heating rates are interpolated from its parent. When every box of the level starts on the
+ground, its ground balance still runs, provided the balance is prognostic
+(``erf.radiation.seb_prognostic_enable``), ``erf.ibseb.two_stream_buildings`` is off (it covers
+every level), the level has no land-surface model, and its parent runs the balance too. Before the level's balance step, ERF interpolates
+three downwelling fluxes at the parent's ground onto the level: the direct beam :math:`B`, the
+diffuse shortwave :math:`D` and the longwave :math:`L_\downarrow` [W/m\ :sup:`2`]. They are the
+parent's fluxes of this step (under subcycling, of the parent step that contains it). The level
+then forms its own net fluxes with its own surface:
+
+.. math::
+
+   \text{SW}_\text{net} = (1-\alpha_\text{dir})\,B + (1-\alpha_\text{dif})\,D, \qquad
+   \text{LW}_\text{net} = L_\downarrow - \left[\varepsilon \sigma T_s^4 + (1-\varepsilon)\,L_\downarrow\right],
+
+with :math:`\alpha_\text{dir}` and :math:`\alpha_\text{dif}` the level's direct and diffuse
+albedos, :math:`\varepsilon` its longwave emissivity, :math:`\sigma` the Stefan-Boltzmann constant
+and :math:`T_s` its skin temperature at the start of the step. These are the expressions the sweep
+uses at its lower boundary, so on a column whose albedo, emissivity and skin match the parent's,
+the level gets the parent's net fluxes. Where they differ (a finer albedo map, or a skin that has
+moved away from the parent's), the net fluxes follow the level's own surface. The downwelling
+does not respond to the level's surface: a brighter or warmer patch does not change the sky above
+it. In the sweep, light the ground reflects and the air scatters back down adds to the diffuse
+light at the ground, so the diffuse light depends on the ground's albedo. The level takes the
+diffuse light its parent's surface produced. Where the level's albedo exceeds the parent's by
+:math:`\Delta\alpha`, its absorbed shortwave is low by about
+:math:`(1-\alpha)\,\bar R\,\Delta\alpha\,(B+D)/(1-\bar R\alpha)`, with :math:`\bar R` the
+diffuse reflectance of the air above seen from below. That is under 1 % for
+:math:`\Delta\alpha = 0.1` and :math:`\bar R = 0.05` (clear air), and up to about 4 % for
+:math:`\Delta\alpha = 0.3` and :math:`\bar R = 0.15` (haze or cloud). These are bounds for a wide
+patch: over a patch narrower than the height at which the light scatters, the reflected light
+spreads sideways and the effect is smaller. In the longwave the sweep does not scatter, so
+:math:`L_\downarrow` does not depend on the skin and the level's net longwave is that of the
+model. The heating rates of the level stay its parent's: the lowest air layer does not absorb
+the extra longwave a warmer patch emits. The level's skin, soil moisture and surface layer coupling then evolve as on a level that
+sweeps, and its state is averaged down. It writes no rows of its own to ``erf.radiation.diag_file``,
+whose radiative fluxes are its parent's: its surface fluxes and residual are not reported. A nest aloft (a box that does not start on the ground),
+or one under ``erf.ibseb.two_stream_buildings`` or with a land-surface model, runs no balance and keeps the surface it was built
+with.
 
 The surface temperature a fine level sees is therefore its parent's wherever the fine level has
 not yet changed it, which is a real limitation: refining does not by itself give the surface
@@ -480,9 +521,10 @@ Limitations
   does not run on a water column, so its value there is not used, except by a fine land column
   with no coarse land column next to it, which takes the held coarse value as described above.
   A level without a file of its own is filled from its parent as described above, and so starts
-  from the parent's file values. So does a finer level that has a file when it takes its
-  radiation from its parent, or when ``erf.nc_low_file`` is set without ``erf.nc_low_file_<lev>``:
-  the level's surface temperature then follows its parent's, and a line in the log says so.
+  from the parent's file values. So does a finer level that has a file when its ground balance
+  does not run (`Nests on the ground`_), or when ``erf.nc_low_file`` is set without
+  ``erf.nc_low_file_<lev>``: the level's surface temperature then follows its parent's. In the
+  second case a line in the log says so.
   Only the first value changes: the balance, its restoring temperature ``seb_t_deep_default``
   and the surface layer are as before. Unless ``seb_init_t_deep_from_file`` is set, the
   restoring temperature :math:`T_{\text{deep}}` stays one
@@ -540,8 +582,8 @@ Limitations
 
   **Levels.** A finer level that read a wrfinput file of its own takes that file's ``TMN`` on
   land. A level without a file is filled from its parent, and so holds the parent's ``TMN``,
-  interpolated. So is a level that takes its radiation from its parent, and a level made
-  later in the run, also when it has a file. Unlike the skin temperature, ``TMN`` does not
+  interpolated. So is a level whose ground balance does not run (`Nests on the ground`_), and
+  a level made later in the run, also when it has a file. Unlike the skin temperature, ``TMN`` does not
   depend on ``erf.nc_low_file``: ERF reads it from the initial file only.
 
   **When the run stops.** The reader keeps ``TMN`` only when every column of the level has a
@@ -613,8 +655,8 @@ Limitations
 
   **Levels.** A finer level that read a wrfinput file of its own takes the means of that
   file's ``SMOIS`` on land, with that file's ``DZS``. A level without a file is filled from
-  its parent. So is a level that takes its radiation from its parent, and a level made later
-  in the run, also when it has a file.
+  its parent. So is a level whose ground balance does not run (`Nests on the ground`_), and a
+  level made later in the run, also when it has a file.
 
   **When the run stops.** The reader keeps ``SMOIS`` only when every value of the level,
   water columns included, lies between 0 and 1, and reports a field it does not keep. The
@@ -950,8 +992,9 @@ balance removes. The surface moisture stays the surface layer's own unless
 (``erf.most.surf_temp`` given, no ``erf.most.surf_heating_rate``), no EB terrain, no
 ``erf.use_rotate_surface_flux``, and no land-surface or surface model; ERF stops at start-up
 otherwise. On a level that takes its
-radiation from its parent (a nested patch that does not span the column), no skin evolves, and
-the surface layer keeps its own temperature there.
+radiation from its parent and runs no balance (`Nests on the ground`_ lists which do), no skin
+evolves, and the surface layer keeps its own temperature there. On a nest on the ground the
+surface layer reads the nest's own skin.
 
 **Soil moisture.** With the prognostic balance, :math:`q_s` is the volumetric water content
 [m\ :sup:`3`/m\ :sup:`3`] of the top ``seb_moisture_layer_depth_m`` :math:`d_s` of soil: the latent
@@ -1187,7 +1230,8 @@ built from a coarser one), that step's rain is carried into the next: the next s
 is the mean over both steps, and the step takes the rain of both. A rain rate is used once: a
 step that runs without a new rate (a level whose radiation is interpolated from the coarser
 level) takes no rain, and ``seb_rain_rate`` there keeps the last rate for output. A level whose
-boxes do not span the domain in :math:`z` never runs the balance and takes no rain.
+boxes do not span the domain in :math:`z` takes the rain only when its balance runs
+(`Nests on the ground`_); otherwise it takes none.
 
 **Deep reservoir** (``seb_deep_prognostic_enable``). :math:`q_{\text{deep}}` becomes
 :math:`w_2`, the mean water content of a soil column :math:`d_2` deep
@@ -1459,8 +1503,9 @@ takes them from there, so the input must stay set on the restart.
 - ERF takes the values of the file as they are. Adjustments another model makes to these
   fields when it starts are not made here.
 - A level whose boxes do not span the column takes its radiation from its parent and does
-  not sweep. Its ``seb_albedo`` and ``seb_emissivity`` hold the file's values, and the
-  fluxes it receives were computed with the parent's (a NOTE says so).
+  not sweep. On a nest on the ground whose balance runs (`Nests on the ground`_), the
+  balance forms its net fluxes with the level's own ``seb_albedo`` and ``seb_emissivity``.
+  On any other such level the two fields are held for output only (a NOTE says so).
 - With ``sw_enabled = false`` the albedo has no effect, and with ``lw_enabled = false`` the
   emissivity has none.
 - The analytic building modes of IBSEB keep their own ground albedo and emissivity inputs.
@@ -1548,8 +1593,8 @@ by a regrid, takes those of the coarser column it lies in. The checkpoint holds 
 **Limits.**
 
 - Both inputs need ``erf.init_type = WRFInput`` and no land-surface, urban or surface model.
-- A level whose boxes do not span the column takes its radiation from its parent; its
-  surface layer keeps its own surface moisture there (a NOTE says so).
+- A level whose boxes do not span the column and whose balance does not run
+  (`Nests on the ground`_) keeps its surface layer's own surface moisture (a NOTE says so).
 - A level with a ``wrfinput`` file of its own that is first made after the start is not
   checked at start-up.
 
@@ -1756,8 +1801,8 @@ keys are written in full.
      - A wrfinput-format setup file per level, named in ``namelist.erf``.
      - --
    * - Mesh refinement
-     - Runs on every level whose boxes span the domain in z; a level that does not keeps the
-       values it was built with. New and regridded levels are filled from the coarser level, and
+     - Runs on every level whose boxes span the domain in z, and on a nest whose boxes all start
+       on the ground; any other level keeps the values it was built with. New and regridded levels are filled from the coarser level, and
        kept cells retain their values. With two-way coupling a fine level is averaged down (land
        columns only when water is present).
      - Runs on every level. New and regridded levels are interpolated from the coarser level
