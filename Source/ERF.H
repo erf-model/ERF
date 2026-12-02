@@ -88,6 +88,7 @@
 #endif
 #include "ERF_Urban.H"
 #include "ERF_TwoStreamRadiation.H"
+#include "ERF_ForceRestoreRRTMGP.H"
 #include "ERF_WRFSurfaceFields.H"
 #include "ERF_Plotfile2DCloudOptics.H"
 
@@ -2078,10 +2079,13 @@ private:
     TwoStreamRadiation two_stream_rad;
     // The force-restore ground of the surface energy balance (erf.radiation.seb_enable):
     // its state, forcing, step, diagnostics and checkpoint. The two-stream model drives
-    // it (attached in the constructor). ERF's calls do not test the radiation type: each
-    // method is a no-op, and each accessor returns nullptr, without the balance
-    // (force_restore_land.active()).
+    // it (attached in the constructor), or RRTMGP through rrtmgp_land. ERF's calls do not
+    // test the radiation type: each method is a no-op, and each accessor returns nullptr,
+    // without the balance (force_restore_land.active()).
     ForceRestoreLand force_restore_land;
+    // RRTMGP as the radiation of the force-restore ground: the down fluxes held between
+    // RRTMGP calls and the ground's net radiation and step (rrtmgp_land.active()).
+    ForceRestoreRRTMGP rrtmgp_land;
     TopographicShading topographic_radiation;
 
     amrex::Vector<std::unique_ptr<ShocDriver>> native_shoc_driver; // Native SHOC model at each level

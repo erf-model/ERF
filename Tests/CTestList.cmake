@@ -3428,6 +3428,40 @@ if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
   unset(TEST_FILES_DIR)
 endif()
 
+# RRTMGP (its AMReX backend, which needs netCDF and not the RRTMGP library) driving the
+# force-restore ground, RRTMGP every third step: the down fluxes the ground holds between
+# RRTMGP calls, its net radiation from them at every step, RRTMGP's lower boundary, and a
+# restart between two calls (Tests/check_rrtmgp_seb_held_down.py). The tables come from
+# the RRTMGP submodule.
+if(ERF_ENABLE_NETCDF AND ERF_ENABLE_FCOMPARE AND ERF_TEST_PYTHON AND NOT WIN32)
+  set(TEST_NAME RRTMGP_SEBHeldDown)
+  set(TEST_FILES_DIR RRTMGP_SEBHeldDown)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+      "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+      "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+      "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+      "-DNRANKS=${NP}"
+      "-DTEST_EXE=${TEST_EXE}"
+      "-DCONFIG=$<CONFIG>"
+      "-DINPUT=${CURRENT_TEST_BINARY_DIR}/RRTMGP_SEBHeldDown.i"
+      "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+      "-DFCOMPARE=${FCOMPARE_EXE}"
+      "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+      "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/check_rrtmgp_seb_held_down.py"
+      "-DRRTMGP_ROOT=${PROJECT_SOURCE_DIR}/Submodules/RRTMGP"
+      -P ${PROJECT_SOURCE_DIR}/Tests/RunRRTMGPSEBHeldDown.cmake)
+  set_tests_properties(${TEST_NAME} PROPERTIES
+      TIMEOUT 900
+      PROCESSORS ${NP}
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression;radiation"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/coupled/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/wall/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+  unset(TEST_NAME)
+  unset(TEST_FILES_DIR)
+endif()
+
 # TwoStream radiation needs no external library and no gold plotfiles: the
 # column-physics checker verifies the vertical structure of the heating
 # rates, and the header test verifies that qsrc_sw/qsrc_lw are written.

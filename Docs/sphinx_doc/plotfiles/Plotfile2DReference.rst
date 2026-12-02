@@ -306,6 +306,16 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``1/(kg/kg)``
      - ``FillMinus999WhenUnavailable``
      - Vapor-deficit parameter HS of the canopy resistance of the two-stream surface energy balance, as last handed to the surface layer (0 without vegetation)
+   * - ``seb_sw_down``
+     - ``Radiation``
+     - ``W/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Shortwave reaching the ground at the last RRTMGP call, which the force-restore ground holds between calls (erf.radiation_model = RRTMGP with erf.radiation.seb_enable)
+   * - ``seb_lw_down``
+     - ``Radiation``
+     - ``W/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Longwave reaching the ground at the last RRTMGP call, which the force-restore ground holds between calls (erf.radiation_model = RRTMGP with erf.radiation.seb_enable)
    * - ``sens_flux``
      - ``SurfaceFlux``
      - ``kg K m^-2 s^-1``

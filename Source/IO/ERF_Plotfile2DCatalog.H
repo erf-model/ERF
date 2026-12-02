@@ -64,6 +64,8 @@ enum class DiagnosticID
     SebSoilResistance,
     SebGroundRh,
     SebCanopyHs,
+    SebSwDown,
+    SebLwDown,
     SensFlux,
     LatenFlux,
     SurfPres,

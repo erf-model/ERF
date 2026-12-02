@@ -332,6 +332,10 @@ target_sources(${erf_exe_name}
     # column keeps its state and the sweep's longwave boundary there is the surface
     # layer's sea surface temperature (sigma T_sea^4), not the balance's skin.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamLandMask.cpp
+    # Motivation: RRTMGP drives the force-restore ground: the ground keeps the down fluxes
+    # of each RRTMGP call, forms (1 - alpha) SW_dn and eps (LW_dn - sigma T_s^4) with its
+    # current skin at every step, waits for the first call, and checkpoints what it holds.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreRRTMGP.cpp
     # Motivation: with erf.radiation.seb_init_skin_from_file the balance's skin of a land
     # column starts at the initial file's TSK or SKINTEMP and a water column keeps
     # erf.rad_t_sfc; a land value that is not finite or lies outside the range the balance

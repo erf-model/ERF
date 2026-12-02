@@ -2055,8 +2055,10 @@ struct SolverChoice {
         }
 
         // erf.radiation_model = TwoStream selects the two-stream model; its
-        // erf.radiation.* sub-options are read only then.
-        radChoice.init_params(rad_type == RadiationType::TwoStream, pp_prefix);
+        // erf.radiation.* sub-options are read only then. With RRTMGP only the
+        // force-restore ground's erf.radiation.seb_* inputs are read (ForceRestoreRRTMGP).
+        radChoice.init_params(rad_type == RadiationType::TwoStream,
+                              rad_type == RadiationType::RRTMGP, pp_prefix);
         // The soil and land-use categories per column from the file feed the two-stream
         // balance's surface moisture. A land-surface or urban model owns the surface, and
         // the balance does not supply the surface's moisture then. Checked here, before any

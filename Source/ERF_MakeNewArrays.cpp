@@ -624,6 +624,9 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     // With erf.radiation.seb_enable the force-restore ground owns its own fields, on the
     // same grids; a no-op without the balance (ForceRestoreLand::active()).
     force_restore_land.define_level(lev, solverChoice.radChoice, ba2d[lev], dm);
+    // With RRTMGP driving the ground, the down fluxes it holds; unset until RRTMGP's next
+    // call on this level (a no-op otherwise).
+    rrtmgp_land.define_level(lev, ba2d[lev], dm);
 
     //*********************************************************
     // Turbulent perturbation region initialization
