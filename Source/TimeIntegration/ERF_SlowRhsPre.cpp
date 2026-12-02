@@ -391,7 +391,9 @@ void erf_slow_rhs_pre (int level, int finest_level,
     // a pass of its own because the loop below writes avg_xmom etc. on all faces of its tile
     // (in AdvectionSrcForRho) and then reads them, while the faces at the high end of a tile
     // belong to the next tile's nodaltilebox: zeroed in that loop, they could be reset by the
-    // next tile, on another thread, between this tile's write and its read.
+    // next tile, on another thread, between this tile's write and its read.  With EB,
+    // EBAdvectionSrcForRho also writes one layer of tangential faces in the neighbouring
+    // tiles, which are exposed the same way.
     if (l_anelastic) {
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
