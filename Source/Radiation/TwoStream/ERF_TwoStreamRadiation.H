@@ -435,12 +435,17 @@ public:
                 m_sfc_down_set[lev] != 0) ? m_sfc_down[lev].get() : nullptr;
     }
 
-    /** @brief The field ERF fills with the parent's downwelling radiation before the balance step of a nest (balance_on_nest()); nullptr when the level keeps none. */
+    /**
+     * @brief The field ERF fills with the parent's downwelling radiation before the
+     * balance step of a nest (balance_on_nest()); nullptr when the level keeps none.
+     */
     [[nodiscard]] amrex::MultiFab* nest_downwelling (int lev) noexcept {
-        return (lev >= 0 && lev < static_cast<int>(m_sfc_down.size())) ? m_sfc_down[lev].get() : nullptr;
+        return (lev >= 0 && lev < static_cast<int>(m_sfc_down.size())) ? m_sfc_down[lev].get()
+                                                                         : nullptr;
     }
 
-    //! Components of surface_downwelling(): the direct beam, the diffuse shortwave and the longwave reaching the ground [W/m^2].
+    //! Components of surface_downwelling(): the direct beam, the diffuse shortwave and
+    //! the longwave reaching the ground [W/m^2].
     static constexpr int SFC_DOWN_BEAM = 0;
     static constexpr int SFC_DOWN_DIFFUSE = 1;
     static constexpr int SFC_DOWN_LW = 2;

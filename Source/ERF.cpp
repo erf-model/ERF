@@ -611,6 +611,8 @@ ERF::set_surface_layer_skin (int lev)
         m_skin_uncoupled_warned.resize(lev + 1, 0);
     }
     if (!seb_balance_runs(lev)) {
+        // A land-surface or surface model is not listed here: check_seb_surface_layer
+        // aborts when one is combined with seb_surface_layer_uses_skin.
         if (!m_skin_uncoupled_warned[lev]) {
             Print() << "WARNING: erf.radiation.seb_surface_layer_uses_skin: level " << lev
                     << " takes its radiation from its parent and runs no ground balance (a "
@@ -1792,8 +1794,9 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
             // 0.75 W/m^2 low for fine skins spread by +-1, +-2.5 and +-5 K.
             // ... but only off a level that actually advanced it (seb_balance_runs): every
             // level that sweeps, and a nest on the ground, whose balance runs on its
-            // parent's downwelling radiation. A nest aloft, or one under
-            // erf.ibseb.two_stream_buildings, never advances it: TwoStreamRadiation::advance returns at its top. Its t_sfc and
+            // parent's downwelling radiation. A nest aloft, one under
+            // erf.ibseb.two_stream_buildings, or one fed by a land-surface model never
+            // advances it: TwoStreamRadiation::advance returns at its top. Its t_sfc and
             // q_sfc therefore sit frozen at whatever fill_seb_from_coarse wrote when the
             // level was built, and averaging that down would overwrite the coarse level's
             // own evolving surface underneath the nest -- pinning the longwave boundary

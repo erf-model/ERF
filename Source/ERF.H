@@ -642,7 +642,8 @@ public:
 
     //! True when the two-stream ground balance runs on a level: one that sweeps its own
     //! radiation, or a nest on the ground that takes its radiation from its parent
-    //! (TwoStreamRadiation::balance_on_nest()).
+    //! (TwoStreamRadiation::balance_on_nest()). It is true on any level that sweeps,
+    //! whatever erf.radiation.type is; callers check for TwoStream themselves.
     [[nodiscard]] bool seb_balance_runs (int lev) const;
 
     //! Hand a nest on the ground the downwelling radiation at the ground of its parent's

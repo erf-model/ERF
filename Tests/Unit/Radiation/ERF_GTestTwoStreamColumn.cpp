@@ -1,3 +1,4 @@
+#include <limits>
 #include <cmath>
 #include <vector>
 
@@ -1173,9 +1174,12 @@ TEST(TwoStreamColumn, NestNetRadiationReproducesTheSweepSurfaceFluxes)
     amrex::Real lw_net = 0.0;
     seb_nest_net_radiation(beam, diffuse, lw_down, rc.surface_albedo_sw, rc.surface_albedo_sw_diffuse,
                            rc.surface_emissivity_lw, t_skin, kSigma, sw_net, lw_net);
+    // Relative tolerance in units of the working precision, so the test holds in single
+    // precision too.
+    const amrex::Real rel = amrex::Real(1024.0) * std::numeric_limits<amrex::Real>::epsilon();
     // The sweep's absorbed shortwave, and its absorbed longwave (minus the net, up - down)
-    EXPECT_NEAR(sw_net, r.sw_surface, 1.0e-10 * r.sw_surface);
-    EXPECT_NEAR(lw_net, -r.lw_net_surface, 1.0e-10 * std::abs(r.lw_net_surface));
+    EXPECT_NEAR(sw_net, r.sw_surface, rel * r.sw_surface);
+    EXPECT_NEAR(lw_net, -r.lw_net_surface, rel * std::abs(r.lw_net_surface));
 
     // A nest surface of its own: a brighter ground absorbs less of the same light, and
     // a warmer skin emits eps sigma (T1^4 - T0^4) more.
@@ -1183,9 +1187,9 @@ TEST(TwoStreamColumn, NestNetRadiationReproducesTheSweepSurfaceFluxes)
     amrex::Real lw_warm = 0.0;
     seb_nest_net_radiation(beam, diffuse, lw_down, 0.5, 0.8, rc.surface_emissivity_lw, t_skin + 5.0,
                            kSigma, sw_bright, lw_warm);
-    EXPECT_NEAR(sw_bright, 0.5 * beam + 0.2 * diffuse, 1.0e-12 * r.flux_sw_dn[0]);
+    EXPECT_NEAR(sw_bright, 0.5 * beam + 0.2 * diffuse, rel * r.flux_sw_dn[0]);
     const amrex::Real t1 = t_skin + 5.0;
     EXPECT_NEAR(lw_net - lw_warm,
                 rc.surface_emissivity_lw * kSigma * (t1 * t1 * t1 * t1 - t_skin * t_skin * t_skin * t_skin),
-                1.0e-9 * lw_down);
+                rel * lw_down);
 }

@@ -1998,7 +1998,8 @@ TwoStreamRadiation::advance (int lev,
                         [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept -> NestTuple {
                             // The same albedo and emissivity the sweep would give this column.
                             const amrex::Real alb_dir = resolve_surface_albedo_sw(i, j, &alb, ts_params, true);
-                            const amrex::Real alb_dif = resolve_surface_albedo_sw_diffuse(alb_dir, ts_params.surface_albedo_sw_diffuse);
+                            const amrex::Real alb_dif =
+                                resolve_surface_albedo_sw_diffuse(alb_dir, ts_params.surface_albedo_sw_diffuse);
                             const amrex::Real eps = resolve_surface_emissivity_lw(i, j, &emis, ts_params, true);
                             amrex::Real sw_net = 0.0;
                             amrex::Real lw_net = 0.0;
