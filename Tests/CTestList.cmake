@@ -8740,6 +8740,9 @@ if(ERF_ENABLE_NETCDF AND NOT WIN32 AND ERF_TEST_PYTHON)
   endif()
 endif()
 
+# Tiling and OpenMP threading invariance, bit for bit (ctest -L tiling)
+include("${CMAKE_CURRENT_LIST_DIR}/TilingInvariance.cmake")
+
 #=============================================================================
 # Performance tests
 #=============================================================================
