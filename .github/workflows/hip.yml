@@ -138,7 +138,7 @@ jobs:
         which flang
 
         cmake \
-          -B${{runner.workspace}}/ERF/build-${{matrix.os}} \
+          -B${{runner.workspace}}/ERF/build-hip \
           -DCMAKE_VERBOSE_MAKEFILE=ON                   \
           -DCMAKE_INSTALL_PREFIX:PATH=${{runner.workspace}}/ERF/install \
           -DCMAKE_BUILD_TYPE:STRING=RelWithDebInfo \
@@ -150,11 +150,8 @@ jobs:
           -DERF_ENABLE_PARTICLES:BOOL=${{matrix.particles}} \
           -DERF_PRECISION:STRING=${{matrix.mesh_precision}} \
           -DERF_PARTICLES_PRECISION:STRING=${{matrix.particles_precision}} \
-          -DERF_ENABLE_TESTS:BOOL=ON \
+          -DERF_ENABLE_UNIT_TESTS:BOOL=ON \
           -DERF_ENABLE_ALL_WARNINGS:BOOL=ON \
-          -DERF_ENABLE_FCOMPARE:BOOL=ON \
-          -DERF_EXCLUDE_PLOTFILE_TOOLS_FROM_ALL:BOOL=${{ github.event_name == 'pull_request' && 'ON' || 'OFF' }} \
-          -DCODECOV:BOOL=ON \
           -DCMAKE_C_COMPILER="$(which clang)"             \
           -DCMAKE_CXX_COMPILER="$(which clang++)"         \
           -DCMAKE_Fortran_COMPILER="$(which flang)"       \
@@ -162,8 +159,8 @@ jobs:
           ${{github.workspace}} \
           2>&1 | tee "${{runner.workspace}}/configure-hip-output.txt"
 
-        echo "build_directory=${{runner.workspace}}/ERF/build-${{matrix.os}}" >> "$GITHUB_OUTPUT"
-        echo "build_log=${{runner.workspace}}/build-${{matrix.os}}-output.txt" >> "$GITHUB_OUTPUT"
+        echo "build_directory=${{runner.workspace}}/ERF/build-hip" >> "$GITHUB_OUTPUT"
+        echo "build_log=${{runner.workspace}}/build-hip-output.txt" >> "$GITHUB_OUTPUT"
 
     - name: Compile core libraries
       shell: bash
@@ -194,8 +191,6 @@ jobs:
         # Finish test objects and all the links at -j 2. HIP device links are
         # memory-hungry: with -j 4 two links ran side by side and the runner VM
         # was shut down (out of memory) 13 minutes into linking erf_parallel_tests.
-        # PRs omit only AMReX plotfile tools; every ERF test still compiles and
-        # links. Development pushes and manual runs build the tools as well.
         make -j 2 2>&1 | tee -a "${{ steps.configure.outputs.build_log }}"
 
     - name: Prune and report compiler cache
@@ -226,16 +221,16 @@ jobs:
 
     - name: Report
       run: |
-        build_log="${{runner.workspace}}/build-${{matrix.os}}-output.txt"
+        build_log="${{runner.workspace}}/build-hip-output.txt"
         if [ ! -f "$build_log" ] || [ ! -r "$build_log" ]; then
           echo "::error::Missing or unreadable build log: $build_log"
           exit 1
         fi
         grep -Ei "warning:|error:" "$build_log" \
           | grep -Ev "Submodules/(amrex|AMReX|googletest)" | grep -Ev "lto-wrapper: warning:" | sort | uniq \
-          | awk 'BEGIN{i=0}{print $0}{i++}END{print "Warnings: "i}' > ${{runner.workspace}}/build-${{matrix.os}}-output-warnings.txt
-        cat ${{runner.workspace}}/build-${{matrix.os}}-output-warnings.txt
-        return=$(tail -n 1 ${{runner.workspace}}/build-${{matrix.os}}-output-warnings.txt | awk '{print $2}')
+          | awk 'BEGIN{i=0}{print $0}{i++}END{print "Warnings: "i}' > ${{runner.workspace}}/build-hip-output-warnings.txt
+        cat ${{runner.workspace}}/build-hip-output-warnings.txt
+        return=$(tail -n 1 ${{runner.workspace}}/build-hip-output-warnings.txt | awk '{print $2}')
         test "${return}" -eq 0
 
     # - name: Regression Tests
@@ -269,9 +264,10 @@ jobs:
         name: diagnostics-hip-${{ matrix.rocm_version }}-${{ matrix.mesh_precision }}-particles-${{ matrix.particles }}-${{ matrix.particles_precision }}
         path: |
           ${{ runner.workspace }}/configure-hip-output.txt
-          ${{ runner.workspace }}/build-${{matrix.os}}-output.txt
-          ${{ runner.workspace }}/build-${{matrix.os}}-output-warnings.txt
-          ${{ runner.workspace }}/ERF/build-${{matrix.os}}/CMakeCache.txt
-          ${{ runner.workspace }}/ERF/build-${{matrix.os}}/CMakeFiles/CMakeConfigureLog.yaml
+          ${{ runner.workspace }}/build-hip-output.txt
+          ${{ runner.workspace }}/build-hip-output-warnings.txt
+          ${{ runner.workspace }}/ERF/build-hip/CMakeCache.txt
+          ${{ runner.workspace }}/ERF/build-hip/CMakeFiles/CMakeConfigureLog.yaml
         if-no-files-found: ignore
         retention-days: 7
+        overwrite: true

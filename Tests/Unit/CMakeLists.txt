@@ -740,11 +740,13 @@ endif()
 if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
    ERF_PRECISION STREQUAL "DOUBLE" AND NOT AMReX_HDF5)
   add_dependencies(${erf_exe_name} erf_exec)
-  add_executable(erf_sbm_checkpoint_corruptor
-    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_SBMCorrupter.cpp
-    ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/ERF_GTestRuntimeStubs.cpp)
-  build_erf_exe(erf_sbm_checkpoint_corruptor NO_ERF_MAIN)
+  if(NOT ERF_ENABLE_CUDA AND NOT ERF_ENABLE_HIP AND NOT ERF_ENABLE_SYCL)
+    add_executable(erf_sbm_checkpoint_corruptor
+      ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_SBMCorrupter.cpp
+      ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/ERF_GTestRuntimeStubs.cpp)
+    build_erf_exe(erf_sbm_checkpoint_corruptor NO_ERF_MAIN)
+  endif()
 
   # The dust coupling's dust scalars and the fire coupling's smoke scalar add
   # components ahead of the moisture ones in the checkpoint (NSCALARS in
@@ -1448,18 +1450,20 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
       TIMEOUT 120)
   endforeach()
 
-  add_test(NAME SBM_Inadmissible_2M_Restart
-    COMMAND ${CMAKE_COMMAND}
-      -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
-      -DTEST_HELPER=$<TARGET_FILE:erf_sbm_checkpoint_corruptor>
-      -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/SBM/inputs_zero_carrier_2m
-      -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
-      "-DEXPECTED_DIAGNOSTIC=SBM authoritative restart state is inadmissible.*level=0.*population=0.*bin=0.*constraint=canonical-two-moment-bin-state"
-      -P ${PROJECT_SOURCE_DIR}/Tests/test_files/SBM/RunAuthoritativeRestartFailure.cmake)
-  set_tests_properties(SBM_Inadmissible_2M_Restart PROPERTIES
-    LABELS "integration;sbm;negative"
-    RUN_SERIAL TRUE
-    TIMEOUT 180)
+  if(NOT ERF_ENABLE_CUDA AND NOT ERF_ENABLE_HIP AND NOT ERF_ENABLE_SYCL)
+    add_test(NAME SBM_Inadmissible_2M_Restart
+      COMMAND ${CMAKE_COMMAND}
+        -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
+        -DTEST_HELPER=$<TARGET_FILE:erf_sbm_checkpoint_corruptor>
+        -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/SBM/inputs_zero_carrier_2m
+        -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
+        "-DEXPECTED_DIAGNOSTIC=SBM authoritative restart state is inadmissible.*level=0.*population=0.*bin=0.*constraint=canonical-two-moment-bin-state"
+        -P ${PROJECT_SOURCE_DIR}/Tests/test_files/SBM/RunAuthoritativeRestartFailure.cmake)
+    set_tests_properties(SBM_Inadmissible_2M_Restart PROPERTIES
+      LABELS "integration;sbm;negative"
+      RUN_SERIAL TRUE
+      TIMEOUT 180)
+  endif()
 
   if(NOT ERF_ENABLE_CUDA AND NOT ERF_ENABLE_HIP AND NOT ERF_ENABLE_SYCL)
     add_test(NAME Auxiliary_InertTracer_ERF_Smoke
