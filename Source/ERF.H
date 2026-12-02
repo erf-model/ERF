@@ -197,6 +197,31 @@ public:
     // Sets lmask to nullptr if unavailable.
     void GetLandMask (const amrex::iMultiFab*& lmask) const;
 
+    // Wave coupling through a driver that exchanges with a wave model (COASTER with WW3).
+    // EnableDriverWaveCoupling must be called before InitData: it has ERF allocate the
+    // level-0 significant wave height and mean wavelength that the surface layer reads
+    // with erf.most.roughness_type_sea = wave_coupled. They hold zero until the first
+    // SetWaveFields. ERF does not change its land mask from the wave fields; checking
+    // the two against each other is left to the driver.
+    void EnableDriverWaveCoupling ();
+    [[nodiscard]] bool DriverWaveCouplingEnabled () const { return m_driver_supplies_waves; }
+
+    // Copy the significant wave height and mean wavelength [m] into level 0, from any
+    // 2D cell-centered layout (k = 0) whose boxes cover the level-0 domain -- a single
+    // box on one rank, for instance -- and fill their ghost cells.
+    void SetWaveFields (const amrex::MultiFab& hs, const amrex::MultiFab& lwave);
+
+    // The level-0 wave fields the surface layer reads, on ba2d[0]; nullptr when they
+    // are not allocated.
+    void GetWaveFields (const amrex::MultiFab*& hs, const amrex::MultiFab*& lwave) const;
+
+    // The wind a wave model is forced with, defined here on ba2d[0]: speed [m s^-1] and
+    // direction [rad, counterclockwise from the grid x axis, in (-pi/2, 3pi/2)] at the
+    // cell centers of the highest level-0 cell whose center is at or below 10 m (the
+    // lowest cell when dz >= 10 m). The components are along the grid axes, not turned
+    // to east and north. Needs a uniform dz.
+    void GetWaveForcingWind (amrex::MultiFab& wind_speed, amrex::MultiFab& wind_dir) const;
+
     // True when a radiation model is *configured* at level 0. A coupling driver
     // needs this to know whether the SWrad/LWrad lanes it would hand an ocean
     // model carry real values or just zeros: passing zeros is worse than passing
@@ -425,6 +450,34 @@ public:
     //     came from that file rather than from its parent
     bool has_own_init_file (int lev) const;
 
+    // How many of the init files at lev define a nest box: every wrfinput file, but
+    //     only the first met_em file (the others are later times of the same nest)
+    int num_nest_init_files (int lev) const;
+
+    // Seconds after the start of level 0's first init file at which each nest init
+    //     file starts (erf.nc_init_file_<lev>, entries 0 .. num_nest_init_files(lev)-1)
+    void set_nest_start_times ();
+
+    // True if nest init file i at lev has started by the elapsed time t, to within
+    //     a thousandth of the level-0 step
+    bool nest_started (int lev, int i, double t) const;
+
+    // True if a nest init file at lev has started by the elapsed time t but its
+    //     box has not been tagged yet
+    bool nest_start_due (int lev, double t) const;
+
+    // True if nest_start_due holds at any level whose parent exists, so the run
+    //     must regrid from level 0 now (as at the start of the run)
+    bool any_nest_start_due (double t) const;
+
+    // On a restart: the nests that start with level 0, on the levels the checkpoint
+    //     holds, are in its grids; every other started nest is placed again
+    void mark_started_nests_tagged ();
+
+    // The first nest init file at a level in [lev_lo, lev_hi] that starts after the run
+    //     does, so that the level is made or remade during the run; empty if there is none
+    std::string delayed_nest_file (int lev_lo, int lev_hi) const;
+
     // Did the user supply a wrflowinp file for this level (erf.nc_low_file_<lev>, lev > 0)?
     bool has_own_low_file (int lev) const;
 
@@ -614,6 +667,16 @@ public:
     //! True when a level cannot sweep radiation itself -- no box on it holds a whole
     //! column -- and so takes its radiation fields by interpolation from its parent.
     [[nodiscard]] bool rad_level_needs_interpolation (int lev) const;
+
+    //! True when the two-stream ground balance runs on a level: one that sweeps its own
+    //! radiation, or a nest on the ground that takes its radiation from its parent
+    //! (TwoStreamRadiation::balance_on_nest()). It is true on any level that sweeps,
+    //! whatever erf.radiation.type is; callers check for TwoStream themselves.
+    [[nodiscard]] bool seb_balance_runs (int lev) const;
+
+    //! Hand a nest on the ground the downwelling radiation at the ground of its parent's
+    //! last step, interpolated; false when the parent has none yet.
+    bool fill_seb_nest_forcing (int lev);
 
     //! Check a level's grids against radiation's need for whole columns when the level is
     //! built: abort on a level 0 that is split in z, and warn on a fine level whose grids
@@ -927,16 +990,10 @@ public:
     // option is on; called by ComputeDt for every new set of grids
     void WarnSteepTerrainAtOpenFaces (int lev);
 
-#ifdef ERF_USE_WW3_COUPLING
-    //amrex::Print() <<  " About to call send_to_ww3 from ERF.H" << std::endl;
-    void send_to_ww3 (int lev);
-    //amrex::Print() <<  " About to call read_waves from ERF.H" << std::endl;
-    void read_waves (int lev);
-    //void send_to_ww3 (int lev);
-    //void read_waves (int lev);
-
-    //void send_to_ww3 (int lev);
-#endif
+    // The work behind GetWaveForcingWind and SetWaveFields at level lev
+    // (Coupling/ERF_WaveCoupling.cpp); public because they launch device lambdas.
+    void wave_forcing_wind (int lev, amrex::MultiFab& wind_speed, amrex::MultiFab& wind_dir) const;
+    void copy_wave_fields (int lev, const amrex::MultiFab& hs, const amrex::MultiFab& lwave);
 
     // Interface for advancing the data at one level by one "slow" timestep
     void advance_dycore (int level,
@@ -1448,6 +1505,9 @@ public:
     bool m_driver_has_atm2ocn_coupling = false;
     bool m_driver_uses_two_way_coupling = false;
     bool m_driver_atm2ocn_uses_state_contract = true;
+
+    // Set by EnableDriverWaveCoupling: a driver supplies Hwave/Lwave at level 0
+    bool m_driver_supplies_waves = false;
 
     // Coupled sea-surface temperature and its per-cell coverage flag, on the
     // layout reported by GetOceanToAtmosSurfaceLayout. Allocated on the first
@@ -2013,9 +2073,15 @@ private:
     amrex::Real calday = 0.0;
 
     // Two-stream radiation model (erf.radiation_model = TwoStream): owns its
-    // surface and SEB state; every call from ERF is behind a test of
-    // solverChoice.rad_type == RadiationType::TwoStream.
+    // surface property fields and flux diagnostics; every call from ERF is behind
+    // a test of solverChoice.rad_type == RadiationType::TwoStream.
     TwoStreamRadiation two_stream_rad;
+    // The force-restore ground of the surface energy balance (erf.radiation.seb_enable):
+    // its state, forcing, step, diagnostics and checkpoint. The two-stream model drives
+    // it (attached in the constructor). ERF's calls do not test the radiation type: each
+    // method is a no-op, and each accessor returns nullptr, without the balance
+    // (force_restore_land.active()).
+    ForceRestoreLand force_restore_land;
     TopographicShading topographic_radiation;
 
     amrex::Vector<std::unique_ptr<ShocDriver>> native_shoc_driver; // Native SHOC model at each level
@@ -2204,9 +2270,6 @@ private:
     // Wave coupling data
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> Hwave;
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> Lwave;
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> Hwave_onegrid;
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> Lwave_onegrid;
-    bool finished_wave = false;
 
     // array of flux registers
     amrex::Vector<std::unique_ptr<amrex::YAFluxRegister>> advflux_reg;
@@ -2577,6 +2640,10 @@ private:
     // NetCDF initialization (wrfinput) file
     static amrex::Vector<amrex::Vector<std::string>> nc_init_file;
     static amrex::Vector<amrex::Vector<int>> have_read_nc_init_file;
+    // When each nest init file starts, relative to level 0 (see set_nest_start_times),
+    //     and whether ErrorEst has tagged its box since it started
+    static amrex::Vector<amrex::Vector<double>> nc_init_file_start;
+    static amrex::Vector<amrex::Vector<int>> have_tagged_nc_init_file;
 
     // NetCDF initialization (wrfbdy/met_em) file
     static std::string nc_bdy_file;

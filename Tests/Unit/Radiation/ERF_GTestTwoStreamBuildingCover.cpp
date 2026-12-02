@@ -14,6 +14,7 @@
 #include <ERF_LandSurface.H>
 #include <ERF_RadStruct.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 // The two-stream columns seeing the buildings (TwoStreamRadiation::set_building_cover(),
 // erf.ibseb.two_stream_buildings). A 4 x 4 level of 100 m columns in four boxes under a
@@ -148,8 +149,8 @@ TEST(TwoStreamBuildingCover, ColumnsAndGroundSeeTheBuildings)
     using namespace amrex;
     Level L;
     const RadChoice rad = cover_choice(true);
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
 
     MultiFab blank(L.ba, L.dm, 1, 1);
@@ -157,8 +158,8 @@ TEST(TwoStreamBuildingCover, ColumnsAndGroundSeeTheBuildings)
     set_at(blank, IntVect(0, 0, 0), 1.0);
     set_at(blank, IntVect(0, 0, 1), 1.0);
     set_at(blank, IntVect(3, 3, 2), 1.0);
-    radiation.set_building_cover(0, blank, L.domain);
-    ASSERT_TRUE(radiation.has_building_cover(0));
+    radiation.rad.set_building_cover(0, blank, L.domain);
+    ASSERT_TRUE(radiation.rad.has_building_cover(0));
 
     MultiFab state(L.ba, L.dm, RhoQ2_comp + 1, 0);
     state.setVal(Real(0.0));
@@ -171,8 +172,8 @@ TEST(TwoStreamBuildingCover, ColumnsAndGroundSeeTheBuildings)
     lsm.SetModel<NullSurf>();
     const Vector<const MultiFab*> radiation_inputs {};
 
-    radiation.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                      false, &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    radiation.rad.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                          false, &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
 
     // No heating in the solid cells; the air at the same heights is heated.
     for (const IntVect& p : {IntVect(0, 0, 0), IntVect(0, 0, 1), IntVect(3, 3, 2)}) {
@@ -185,15 +186,15 @@ TEST(TwoStreamBuildingCover, ColumnsAndGroundSeeTheBuildings)
     }
 
     // The shadow of this step: column (2,1) of the open ground, and the footprint.
-    MultiFab* shadow = radiation.ground_shadow_for_step(0, 1);
+    MultiFab* shadow = radiation.rad.ground_shadow_for_step(0, 1);
     ASSERT_NE(shadow, nullptr);
     shadow->setVal(0.0);
     set_at(*shadow, IntVect(2, 1, 0), 1.0);
     set_at(*shadow, IntVect(0, 0, 0), 1.0);
-    radiation.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                      false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    radiation.rad.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                          false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
 
-    const MultiFab& sw = *radiation.seb_sw_net(0);
+    const MultiFab& sw = *radiation.land.seb_sw_net(0);
     const Real sw_open = value_at(sw, IntVect(1, 2, 0), 0);
     const Real sw_shaded = value_at(sw, IntVect(2, 1, 0), 0);
     const Real beam_abs = Real(0.8) * Real(1000.0) * Real(0.5) * std::exp(Real(-0.05 * 4 / 0.5));
@@ -203,20 +204,20 @@ TEST(TwoStreamBuildingCover, ColumnsAndGroundSeeTheBuildings)
     EXPECT_EQ(value_at(sw, IntVect(0, 0, 0), 0), Real(0.0));           // the footprint
     EXPECT_EQ(value_at(sw, IntVect(3, 3, 0), 0), sw_open);             // under the overhang: no footprint, and this test sets no shadow there (compute_ground_shadow() would)
 
-    const MultiFab& t_sfc = *radiation.prognostic_surface_temperature_state(0);
+    const MultiFab& t_sfc = *radiation.rad.prognostic_surface_temperature_state(0);
     EXPECT_EQ(value_at(t_sfc, IntVect(0, 0, 0), 0), Real(300.0));      // held
     EXPECT_GT(value_at(t_sfc, IntVect(1, 2, 0), 0), Real(300.0));      // the sunlit ground warms
     EXPECT_GT(value_at(t_sfc, IntVect(3, 3, 0), 0), Real(300.0));
 
     // A second update after the same sweep takes the beam off no second time.
-    radiation.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                      false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
-    EXPECT_EQ(value_at(*radiation.seb_sw_net(0), IntVect(2, 1, 0), 0), sw_shaded);
+    radiation.rad.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                          false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    EXPECT_EQ(value_at(*radiation.land.seb_sw_net(0), IntVect(2, 1, 0), 0), sw_shaded);
 
     // A level whose rates come from its parent: the mask sets the solid cells to zero only.
     MultiFab q(L.ba, L.dm, 2, 0);
     q.setVal(1.0);
-    radiation.mask_building_heating(0, q);
+    radiation.rad.mask_building_heating(0, q);
     EXPECT_EQ(value_at(q, IntVect(0, 0, 1), 1), Real(0.0));
     EXPECT_EQ(value_at(q, IntVect(3, 3, 2), 0), Real(0.0));
     EXPECT_EQ(value_at(q, IntVect(3, 3, 1), 0), Real(1.0));
@@ -224,8 +225,8 @@ TEST(TwoStreamBuildingCover, ColumnsAndGroundSeeTheBuildings)
 
     // A rebuilt level drops the cover, as it drops the faces' canopy forcing.
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
-    EXPECT_FALSE(radiation.has_building_cover(0));
-    EXPECT_EQ(radiation.ground_shadow_for_step(0, 2), nullptr);
+    EXPECT_FALSE(radiation.rad.has_building_cover(0));
+    EXPECT_EQ(radiation.rad.ground_shadow_for_step(0, 2), nullptr);
 }
 
 // erf.ibseb.ground_sky_view: at the update after the dycore the open ground takes what
@@ -239,18 +240,18 @@ TEST(TwoStreamBuildingCover, GroundTakesWhatTheWallsSend)
     RadChoice rad = cover_choice(true);
     rad.surface_emissivity_lw = Real(0.9);
     rad.surface_albedo_sw_diffuse = Real(0.3);
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     MultiFab blank(L.ba, L.dm, 1, 1);
     blank.setVal(0.0);
     set_at(blank, IntVect(0, 0, 0), 1.0);
     // Without the request there is no field to fill.
-    radiation.set_building_cover(0, blank, L.domain);
-    EXPECT_EQ(radiation.ground_walls_for_step(0, 1), nullptr);
-    radiation.set_building_cover(0, blank, L.domain, true);
-    EXPECT_TRUE(radiation.takes_ground_walls(0));
-    EXPECT_EQ(radiation.ground_walls(0), nullptr);   // none given yet
+    radiation.rad.set_building_cover(0, blank, L.domain);
+    EXPECT_EQ(radiation.rad.ground_walls_for_step(0, 1), nullptr);
+    radiation.rad.set_building_cover(0, blank, L.domain, true);
+    EXPECT_TRUE(radiation.rad.takes_ground_walls(0));
+    EXPECT_EQ(radiation.rad.ground_walls(0), nullptr);   // none given yet
 
     MultiFab state(L.ba, L.dm, RhoQ2_comp + 1, 0);
     state.setVal(Real(0.0));
@@ -262,19 +263,19 @@ TEST(TwoStreamBuildingCover, GroundTakesWhatTheWallsSend)
     lsm.ReSize(1);
     lsm.SetModel<NullSurf>();
     const Vector<const MultiFab*> radiation_inputs {};
-    radiation.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                      false, &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    radiation.rad.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                          false, &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
     const Real lw_down = value_at(rad_fluxes, IntVect(1, 2, 0), 3);
     const Real sw_down = value_at(rad_fluxes, IntVect(1, 2, 0), 1);
     const Real beam = Real(1000.0) * Real(0.5) * std::exp(Real(-0.05 * 4 / 0.5));
     ASSERT_GT(lw_down, Real(10.0));
     ASSERT_GT(sw_down - beam, Real(1.0));
 
-    MultiFab* shadow = radiation.ground_shadow_for_step(0, 1);
+    MultiFab* shadow = radiation.rad.ground_shadow_for_step(0, 1);
     ASSERT_NE(shadow, nullptr);
     shadow->setVal(0.0);
     set_at(*shadow, IntVect(2, 1, 0), 1.0);
-    MultiFab* walls = radiation.ground_walls_for_step(0, 1);
+    MultiFab* walls = radiation.rad.ground_walls_for_step(0, 1);
     ASSERT_NE(walls, nullptr);
     ASSERT_EQ(walls->nComp(), 3);
     walls->setVal(0.0);
@@ -284,11 +285,11 @@ TEST(TwoStreamBuildingCover, GroundTakesWhatTheWallsSend)
     give_walls(*walls, IntVect(2, 1, 0), Real(0.4), Real(30.0), Real(200.0));
     give_walls(*walls, IntVect(3, 2, 0), Real(0.25), Real(60.0), Real(120.0));
     give_walls(*walls, IntVect(0, 0, 0), Real(0.5), Real(99.0), Real(99.0));
-    radiation.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                      false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    radiation.rad.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                          false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
 
-    const MultiFab& sw = *radiation.seb_sw_net(0);
-    const MultiFab& lw = *radiation.seb_lw_net(0);
+    const MultiFab& sw = *radiation.land.seb_sw_net(0);
+    const MultiFab& lw = *radiation.land.seb_lw_net(0);
     const Real tol = Real(256) * real_eps;   // a multiple of the working precision's roundoff
     const Real sw_open = value_at(sw, IntVect(1, 2, 0), 0), lw_open = value_at(lw, IntVect(1, 2, 0), 0);
     const Real dif_abs = Real(0.7) * (sw_down - beam);       // the diffuse light the open ground absorbs
@@ -303,31 +304,31 @@ TEST(TwoStreamBuildingCover, GroundTakesWhatTheWallsSend)
     // The footprint absorbs no shortwave and its longwave is the open ground's of the sweep.
     EXPECT_EQ(value_at(sw, IntVect(0, 0, 0), 0), Real(0.0));
     EXPECT_EQ(value_at(lw, IntVect(0, 0, 0), 0), lw_open);
-    EXPECT_NE(radiation.ground_walls(0), nullptr);
+    EXPECT_NE(radiation.rad.ground_walls(0), nullptr);
 
     // A second update after the same sweep takes the walls' terms no second time.
     const Real sw_once = value_at(sw, IntVect(3, 2, 0), 0), lw_once = value_at(lw, IntVect(3, 2, 0), 0);
-    radiation.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                      false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
-    EXPECT_EQ(value_at(*radiation.seb_sw_net(0), IntVect(3, 2, 0), 0), sw_once);
-    EXPECT_EQ(value_at(*radiation.seb_lw_net(0), IntVect(3, 2, 0), 0), lw_once);
+    radiation.rad.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                          false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    EXPECT_EQ(value_at(*radiation.land.seb_sw_net(0), IntVect(3, 2, 0), 0), sw_once);
+    EXPECT_EQ(value_at(*radiation.land.seb_lw_net(0), IntVect(3, 2, 0), 0), lw_once);
 
     // A rebuilt level drops the request with the cover.
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
-    EXPECT_FALSE(radiation.takes_ground_walls(0));
-    EXPECT_EQ(radiation.ground_walls_for_step(0, 2), nullptr);
+    EXPECT_FALSE(radiation.rad.takes_ground_walls(0));
+    EXPECT_EQ(radiation.rad.ground_walls_for_step(0, 2), nullptr);
 
     // With the longwave off the ground takes nothing from the walls, shortwave or longwave:
     // their longwave would arrive with no sky longwave and no emission to set against it.
     RadChoice no_lw = rad;
     no_lw.lw_enabled = false;
-    TwoStreamRadiation dark;
-    dark.resize(1);
+    TwoStreamWithLand dark;
+    dark.resize(1, no_lw);
     dark.define_level(0, no_lw, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
-    dark.set_building_cover(0, blank, L.domain, true);
-    EXPECT_FALSE(dark.takes_ground_walls(0));
-    EXPECT_EQ(dark.ground_walls_for_step(0, 1), nullptr);
-    EXPECT_NE(dark.ground_shadow_for_step(0, 1), nullptr);   // the shadow is still taken
+    dark.rad.set_building_cover(0, blank, L.domain, true);
+    EXPECT_FALSE(dark.rad.takes_ground_walls(0));
+    EXPECT_EQ(dark.rad.ground_walls_for_step(0, 1), nullptr);
+    EXPECT_NE(dark.rad.ground_shadow_for_step(0, 1), nullptr);   // the shadow is still taken
 }
 
 // erf.ibseb.two_stream_roofs: the column under a building starts on the roof the
@@ -357,23 +358,23 @@ TEST(TwoStreamBuildingCover, ColumnsStartOnTheRoofsGiven)
     const Vector<const MultiFab*> radiation_inputs {};
 
     // The columns as they are without the input: through the buildings to the ground.
-    TwoStreamRadiation through;
-    through.resize(1);
+    TwoStreamWithLand through;
+    through.resize(1, rad);
     through.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
-    through.set_building_cover(0, blank, L.domain);
-    EXPECT_FALSE(through.starts_on_roofs(0));
-    EXPECT_EQ(through.roof_cell(0), nullptr);
-    EXPECT_EQ(through.roofs_for_step(0, 1), nullptr);
+    through.rad.set_building_cover(0, blank, L.domain);
+    EXPECT_FALSE(through.rad.starts_on_roofs(0));
+    EXPECT_EQ(through.rad.roof_cell(0), nullptr);
+    EXPECT_EQ(through.rad.roofs_for_step(0, 1), nullptr);
     MultiFab q0(L.ba, L.dm, 2, 0), f0(convert(L.ba, IntVect(0, 0, 1)), L.dm, 4, 0);
-    through.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                    false, &q0, &f0, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    through.rad.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                        false, &q0, &f0, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
 
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
-    radiation.set_building_cover(0, blank, L.domain, false, true);
-    ASSERT_TRUE(radiation.starts_on_roofs(0));
-    const iMultiFab* roof_cell = radiation.roof_cell(0);
+    radiation.rad.set_building_cover(0, blank, L.domain, false, true);
+    ASSERT_TRUE(radiation.rad.starts_on_roofs(0));
+    const iMultiFab* roof_cell = radiation.rad.roof_cell(0);
     ASSERT_NE(roof_cell, nullptr);
     const auto cell_at = [&] (int i, int j) {
         int v = -99;
@@ -392,15 +393,15 @@ TEST(TwoStreamBuildingCover, ColumnsStartOnTheRoofsGiven)
     EXPECT_EQ(cell_at(3, 3), 0);   // the overhang is no roof on the ground
     EXPECT_EQ(cell_at(1, 2), 0);   // open ground
 
-    MultiFab* roofs = radiation.roofs_for_step(0, 1);
+    MultiFab* roofs = radiation.rad.roofs_for_step(0, 1);
     ASSERT_NE(roofs, nullptr);
     ASSERT_EQ(roofs->nComp(), 5);
     roofs->setVal(0.0);
     give_roof(*roofs, IntVect(0, 0, 0), Real(0.4), Real(0.85), Real(320.0));
     give_roof(*roofs, IntVect(2, 2, 0), Real(0.1), Real(0.9), Real(305.0), Real(0.0));   // in a taller building's shadow
     MultiFab q(L.ba, L.dm, 2, 0), f(convert(L.ba, IntVect(0, 0, 1)), L.dm, 4, 0);
-    radiation.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                      false, &q, &f, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    radiation.rad.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                          false, &q, &f, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
 
     const Real tol = Real(256) * real_eps;   // a multiple of the working precision's roundoff
     const Real sigma = Real(5.670374419e-8);
@@ -441,17 +442,17 @@ TEST(TwoStreamBuildingCover, ColumnsStartOnTheRoofsGiven)
     cloudy.cloud_top_height_m = Real(350.0);
     cloudy.cloud_tau_per_layer = Real(2.0);
     cloudy.cloud_fraction = Real(0.5);
-    TwoStreamRadiation half;
-    half.resize(1);
+    TwoStreamWithLand half;
+    half.resize(1, cloudy);
     half.define_level(0, cloudy, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
-    half.set_building_cover(0, blank, L.domain, false, true);
-    MultiFab* roofs_c = half.roofs_for_step(0, 1);
+    half.rad.set_building_cover(0, blank, L.domain, false, true);
+    MultiFab* roofs_c = half.rad.roofs_for_step(0, 1);
     ASSERT_NE(roofs_c, nullptr);
     roofs_c->setVal(0.0);
     give_roof(*roofs_c, IntVect(0, 0, 0), Real(0.4), Real(0.85), Real(320.0), Real(0.0));
     MultiFab qc(L.ba, L.dm, 2, 0), fc(convert(L.ba, IntVect(0, 0, 1)), L.dm, 4, 0);
-    half.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                 false, &qc, &fc, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    half.rad.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                     false, &qc, &fc, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
     for (int k = 0; k < 2; ++k) {
         for (int comp = 0; comp < 4; ++comp) { EXPECT_EQ(value_at(fc, IntVect(0, 0, k), comp), Real(0.0)) << k << " " << comp; }
     }
@@ -465,8 +466,8 @@ TEST(TwoStreamBuildingCover, ColumnsStartOnTheRoofsGiven)
 
     // A rebuilt level drops the request with the cover.
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
-    EXPECT_FALSE(radiation.starts_on_roofs(0));
-    EXPECT_EQ(radiation.roofs_for_step(0, 2), nullptr);
+    EXPECT_FALSE(radiation.rad.starts_on_roofs(0));
+    EXPECT_EQ(radiation.rad.roofs_for_step(0, 2), nullptr);
 }
 
 // Without a ground balance there is no shadow to give; the heating mask still applies.
@@ -475,19 +476,19 @@ TEST(TwoStreamBuildingCover, NoGroundBalanceNoShadowField)
     using namespace amrex;
     Level L;
     const RadChoice rad = cover_choice(false);
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     MultiFab blank(L.ba, L.dm, 1, 1);
     blank.setVal(0.0);
     set_at(blank, IntVect(1, 1, 0), 0.7);   // solid at 0.5 and above
     set_at(blank, IntVect(1, 2, 0), 0.4);
-    radiation.set_building_cover(0, blank, L.domain);
-    EXPECT_TRUE(radiation.has_building_cover(0));
-    EXPECT_EQ(radiation.ground_shadow_for_step(0, 1), nullptr);
+    radiation.rad.set_building_cover(0, blank, L.domain);
+    EXPECT_TRUE(radiation.rad.has_building_cover(0));
+    EXPECT_EQ(radiation.rad.ground_shadow_for_step(0, 1), nullptr);
     MultiFab q(L.ba, L.dm, 2, 0);
     q.setVal(1.0);
-    radiation.mask_building_heating(0, q);
+    radiation.rad.mask_building_heating(0, q);
     EXPECT_EQ(value_at(q, IntVect(1, 1, 0), 0), Real(0.0));
     EXPECT_EQ(value_at(q, IntVect(1, 2, 0), 0), Real(1.0));
 }

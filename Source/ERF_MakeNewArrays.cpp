@@ -556,32 +556,25 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
         SurfaceDataInterpolation(lev, t_new[0], z_phys_nd, regrid_forces_file_read);
     }
 
-#ifdef ERF_USE_WW3_COUPLING
-    // create a new BoxArray and DistributionMapping for a MultiFab with 1 box
-    BoxArray ba_onegrid(geom[lev].Domain());
-    BoxList bl2d_onegrid = ba_onegrid.boxList();
-    for (auto& b : bl2d_onegrid) { b.setRange(2,b.smallEnd(2)); }
-    BoxArray ba2d_onegrid(std::move(bl2d_onegrid));
-    Vector<int> pmap;
-    pmap.resize(1);
-    pmap[0]=0;
-    DistributionMapping dm_onegrid(ba2d_onegrid);
-    dm_onegrid.define(pmap);
+    // Wave height and wavelength for erf.most.roughness_type_sea = wave_coupled, filled
+    //    at level 0 by a driver (EnableDriverWaveCoupling)
+    const bool make_wave_fields = m_driver_supplies_waves && lev == 0;
+    if (make_wave_fields) {
+        auto Hwave_new = std::make_unique<MultiFab>(ba2d[lev],dm,1,IntVect(3,3,0));
+        auto Lwave_new = std::make_unique<MultiFab>(ba2d[lev],dm,1,IntVect(3,3,0));
+        Hwave_new->setVal(0.);
+        Lwave_new->setVal(0.);
+        // A remade level keeps the values of the last exchange until the next one
+        if (Hwave[lev] && Lwave[lev]) {
+            Hwave_new->ParallelCopy(*Hwave[lev]);
+            Lwave_new->ParallelCopy(*Lwave[lev]);
+            Hwave_new->FillBoundary(geom[lev].periodicity());
+            Lwave_new->FillBoundary(geom[lev].periodicity());
+        }
+        Hwave[lev] = std::move(Hwave_new);
+        Lwave[lev] = std::move(Lwave_new);
+    }
 
-    Hwave_onegrid[lev] = std::make_unique<MultiFab>(ba2d_onegrid,dm_onegrid,1,IntVect(1,1,0));
-    Lwave_onegrid[lev] = std::make_unique<MultiFab>(ba2d_onegrid,dm_onegrid,1,IntVect(1,1,0));
-
-    BoxList bl2d_wave = ba.boxList();
-    for (auto& b : bl2d_wave) { b.setRange(2,b.smallEnd(2)); }
-    BoxArray ba2d_wave(std::move(bl2d_wave));
-
-    Hwave[lev] = std::make_unique<MultiFab>(ba2d_wave,dm,1,IntVect(3,3,0));
-    Lwave[lev] = std::make_unique<MultiFab>(ba2d_wave,dm,1,IntVect(3,3,0));
-
-    std::cout<<ba_onegrid<<std::endl;
-    std::cout<<ba2d_onegrid<<std::endl;
-    std::cout<<dm_onegrid<<std::endl;
-#endif
 
 
     //*********************************************************
@@ -621,12 +614,15 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     // sees them
     check_rad_level_grids(lev, ba);
 
-    // Two-stream radiation: the model owns its 2D surface and SEB fields.
+    // Two-stream radiation: the model owns its 2D surface property fields.
     if (solverChoice.rad_type == RadiationType::TwoStream)
     {
         two_stream_rad.define_level(lev, solverChoice.radChoice, solverChoice.rdOcp, ba2d[lev], dm,
                                     ba, geom[lev].Domain(), solverChoice.rad_feeds_lsm());
     }
+    // With erf.radiation.seb_enable the force-restore ground owns its own fields, on the
+    // same grids; a no-op without the balance (ForceRestoreLand::active()).
+    force_restore_land.define_level(lev, solverChoice.radChoice, ba2d[lev], dm);
 
     //*********************************************************
     // Turbulent perturbation region initialization

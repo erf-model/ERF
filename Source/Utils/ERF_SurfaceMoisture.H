@@ -22,7 +22,7 @@ namespace erf_surface_moisture {
 
 /**
  * Components of the per-column field the balance hands the surface layer
- * (TwoStreamRadiation::seb_surface_moisture): the soil-water factor beta in [0, 1]; with a
+ * (ForceRestoreLand::seb_surface_moisture): the soil-water factor beta in [0, 1]; with a
  * soil type, the bare-soil resistance [s/m] and the relative humidity of the bare soil's
  * pore air; with a vegetation type as well, the vegetated fraction and the canopy
  * resistance without its vapor-deficit factor [s/m], and the canopy's vapor-deficit

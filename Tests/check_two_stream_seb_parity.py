@@ -28,6 +28,16 @@ With --regridded-from it checks the transfer when a regrid MOVES an existing fin
 level (ERF::RemakeLevel): cells the new grids keep must carry on from the fine
 surface, and cells they add must start from the parent.  See check_regridded_from.
 
+With --nest-like-uncovered it checks a shallow nest (no box spans z): its skin
+runs on the parent's downwelling fluxes and must follow the coarse skin where no
+fine level covers it.  See check_nest_like_uncovered.
+
+With --skin-to-surface-layer PREV (run after the check above it is given with) it
+checks the two-way coupling with the zlo surface layer
+(erf.radiation.seb_surface_layer_uses_skin): the surface layer's t_surf on every
+fine cell and every uncovered coarse cell must be the skin PREV holds, as a
+potential temperature.  See check_skin_to_surface_layer.
+
 The surface field in the companion test case varies in x only, so a single
 1-d slice from amrex_fextract carries the whole field.  Nothing here assumes
 otherwise, but a case with y-structure would need the full field instead.
@@ -36,6 +46,10 @@ otherwise, but a case with y-structure would need the full field instead.
 import argparse
 import subprocess
 import sys
+
+P0 = 1.0e5          # reference pressure [Pa], ERF's p_0
+RD = 287.0          # gas constant of dry air [J/kg/K], ERF's R_d
+CP = 1004.5         # specific heat of dry air [J/kg/K], ERF's Cp_d
 
 
 def parse_slice(path):
@@ -314,6 +328,182 @@ def check_regridded_from(args):
     return 0
 
 
+def check_nest_like_uncovered(args):
+    """Assert a shallow nest's skin follows the uncovered coarse skin.
+
+    A shallow nest does not sweep. Its surface energy balance runs on the parent's
+    downwelling fluxes at the ground, with its own albedo, emissivity and skin
+    temperature. In a horizontally uniform case that gives the nest the skin the
+    coarse level computes where nothing covers it, which the sweep drives directly.
+
+    Asserts, on a 1-d x slice:
+    - the uncovered coarse cells moved away from --nest-like-uncovered (the
+      initial erf.rad_t_sfc), so the comparison is not between two constants;
+    - every fine cell matches the mean of the uncovered coarse cells to
+      --nest-tol-frac of that change;
+    - every covered coarse cell equals the mean of its fine cells on the slice to
+      --tol (the average-down ran). The fine skin differs from the uncovered one
+      only by the time splitting of the subcycled nest, so this is a round-off
+      test, which a coarse level that kept its own skin under the nest misses
+      by that splitting difference.
+
+    Subcycling the nest in time moves its skin by much less than the 1 % default;
+    a frozen nest misses by the whole change, and a nest that absorbs the
+    shortwave without its albedo misses by about 40 % of it.
+    """
+    initial = args.nest_like_uncovered
+    try:
+        xc, coarse = extract(args.fextract, args.plotfile, args.var,
+                             args.coarse_level, f'{args.scratch_prefix}_nest_c.txt')
+        xf, fine = extract(args.fextract, args.plotfile, args.var,
+                           args.fine_level, f'{args.scratch_prefix}_nest_f.txt')
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f'ERROR: {exc}', file=sys.stderr)
+        return 2
+    if len(xc) < 2:
+        print('ERROR: the coarse slice has fewer than two cells.', file=sys.stderr)
+        return 2
+    dxc = xc[1] - xc[0]
+    x0 = xc[0] - 0.5 * dxc
+    covered = {int((x - x0) // dxc) for x in xf}
+    uncovered = [v for i, v in enumerate(coarse) if i not in covered]
+    if not fine or not uncovered:
+        print(f'ERROR: level {args.fine_level} must cover part of the slice, not none or '
+              f'all of it ({len(fine)} fine cells, {len(uncovered)} uncovered coarse '
+              f'cells).', file=sys.stderr)
+        return 2
+    ref = sum(uncovered) / float(len(uncovered))
+    children = {}
+    for x, v in zip(xf, fine):
+        children.setdefault(int((x - x0) // dxc), []).append(v)
+    avg_miss = max(abs(coarse[i] - sum(vs) / float(len(vs))) for i, vs in children.items())
+    change = abs(ref - initial)
+    tol = args.nest_tol_frac * change
+    worst = max(abs(v - ref) for v in fine)
+    print(f'{args.var}: {len(fine)} cells on level {args.fine_level}, '
+          f'{len(uncovered)} uncovered cells on level {args.coarse_level}')
+    print(f'  uncovered mean            : {ref!r} (change from {initial}: {change:.6e})')
+    print(f'  worst |fine - uncovered|  : {worst:.6e}')
+    print(f'  tolerance                 : {tol:.6e}')
+    print(f'  worst |covered - mean(fine)| : {avg_miss:.6e} (tolerance {args.tol:.1e})')
+    if change <= args.tol:
+        print(f'ERROR: the uncovered coarse skin moved only {change:.3e} from {initial}; '
+              f'the comparison would be between two constants. Drive the surface harder.',
+              file=sys.stderr)
+        return 2
+    if worst > tol:
+        print(f'FAIL: the level-{args.fine_level} skin does not follow the uncovered '
+              f'level-{args.coarse_level} skin. The nest surface energy balance did not '
+              f'run, or did not use the same net fluxes.', file=sys.stderr)
+        return 1
+    if avg_miss > args.tol:
+        print(f'FAIL: a level-{args.coarse_level} cell under level {args.fine_level} is not '
+              f'the mean of its fine cells: the nest skin was not averaged down.',
+              file=sys.stderr)
+        return 1
+    print('PASS: the shallow nest skin follows the uncovered coarse skin and is averaged '
+          'down.')
+    return 0
+
+
+def check_skin_to_surface_layer(args):
+    """Assert the zlo surface layer takes its surface temperature from the skin.
+
+    With erf.radiation.seb_surface_layer_uses_skin = true, ERF::set_surface_layer_skin
+    hands each level's skin temperature to the surface layer before update_fluxes,
+    and the surface layer converts it to a potential temperature with the surface
+    pressure. So the t_surf that --plotfile holds is the skin that the output one step
+    before (--skin-to-surface-layer PREV) holds:
+
+        t_surf(n) = T_s(n-1) (p0 / p_sfc(n-1))^(R_d / c_p)
+
+    Asserted, to --theta-rtol relative, on every cell of --fine-level and on every
+    --coarse-level cell the fine level does not cover, along a 1-d x slice. Both
+    groups must be non-empty. The fine level must exist in PREV: a level created in
+    between has no skin from the step before. A regrid between the two outputs is not
+    detected, so the deck must keep the fine grids fixed (no erf.regrid_int).
+
+    A level whose surface layer keeps its own temperature holds erf.most.pot_surf_temp
+    (--most-surf-temp) instead. The check refuses to run (exit 2) unless the skin as a
+    potential temperature sits at least 10 tolerances away from that value on every
+    compared cell, so that case always fails.
+
+    Needs the 2-d outputs t_surf, seb_t_sfc and surf_pres, and no subcycling of the
+    fine level (erf.dt_ref_ratio = 1): with substeps the fine t_surf at an output comes
+    from the skin of the last substep, which no output holds.
+    """
+    prev = args.skin_to_surface_layer
+    if finest_level(prev) < args.fine_level or finest_level(args.plotfile) < args.fine_level:
+        print(f'ERROR: {prev} and {args.plotfile} must both hold level {args.fine_level}.',
+              file=sys.stderr)
+        return 2
+
+    def slice_at(name, var, level, tag):
+        coords, values = extract(args.fextract, name, var, level,
+                                 f'{args.scratch_prefix}_sl_{tag}.txt')
+        return {round(x, 6): v for x, v in zip(coords, values)}
+
+    try:
+        fields = {}
+        for level in (args.coarse_level, args.fine_level):
+            fields[level] = (slice_at(args.plotfile, 't_surf', level, f't{level}'),
+                             slice_at(prev, args.var, level, f's{level}'),
+                             slice_at(prev, 'surf_pres', level, f'p{level}'))
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f'ERROR: {exc}', file=sys.stderr)
+        return 2
+
+    # Coarse cells under the fine level: their t_surf is the coarse surface layer's,
+    # which reads the averaged-down skin, so they are left to the average-down check.
+    xc = sorted(fields[args.coarse_level][0])
+    if len(xc) < 2:
+        print('ERROR: the coarse slice has fewer than two cells.', file=sys.stderr)
+        return 2
+    dxc = xc[1] - xc[0]
+    x0 = xc[0] - 0.5 * dxc
+    covered = {int((x - x0) // dxc) for x in fields[args.fine_level][0]}
+    cells = {args.fine_level: sorted(fields[args.fine_level][0]),
+             args.coarse_level: [x for x in xc if int((x - x0) // dxc) not in covered]}
+
+    kappa = RD / CP
+    failures = []
+    for level in (args.fine_level, args.coarse_level):
+        t_surf, t_skin, p_sfc = fields[level]
+        xs = [x for x in cells[level] if x in t_skin and x in p_sfc]
+        if not xs or len(xs) != len(cells[level]):
+            print(f'ERROR: level {level}: {len(cells[level])} cells to compare, of which '
+                  f'{len(xs)} have a skin and surface pressure in {prev}.', file=sys.stderr)
+            return 2
+        worst = 0.0
+        margin = float('inf')
+        for x in xs:
+            theta = t_skin[x] * (P0 / p_sfc[x]) ** kappa
+            worst = max(worst, abs(t_surf[x] - theta) / theta)
+            margin = min(margin, abs(theta - args.most_surf_temp) / theta)
+        label = 'uncovered cells' if level == args.coarse_level else 'cells'
+        print(f't_surf on level {level}, {len(xs)} {label}:')
+        print(f'  worst |t_surf - T_s(prev) (p0/p_sfc)^kappa| / theta : {worst:.6e}')
+        print(f'  smallest |theta - most.pot_surf_temp| / theta       : {margin:.6e}')
+        print(f'  tolerance                                           : {args.theta_rtol:.1e}')
+        if margin <= 10.0 * args.theta_rtol:
+            print(f'ERROR: on level {level} the skin as a potential temperature comes within '
+                  f'{margin:.3e} of erf.most.pot_surf_temp = {args.most_surf_temp}; a surface '
+                  f'layer that kept its own temperature would pass. Start the skin farther '
+                  f'from it.', file=sys.stderr)
+            return 2
+        if worst > args.theta_rtol:
+            failures.append(level)
+    for level in failures:
+        print(f'FAIL: the level-{level} surface layer does not take its surface temperature '
+              f'from the level-{level} skin of the step before (it keeps its own, or reads '
+              f'another level\'s).', file=sys.stderr)
+    if failures:
+        return 1
+    print('PASS: the surface layer takes the skin of the step before on the fine level and '
+          'on the uncovered coarse cells.')
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -332,12 +522,14 @@ def main():
                              'physical one (default: 1e-8)')
     parser.add_argument('--scratch-prefix', default='seb_parity_slice',
                         help='prefix for the slice files this writes')
-    parser.add_argument('--evolved-from', type=float, default=None,
-                        help='instead of comparing levels, assert every cell of the COARSE '
-                             'level has moved away from this value (the initial '
-                             'erf.rad_t_sfc). Catches a coarse surface pinned at its '
-                             'level-creation value by an average-down off a level that '
-                             'never advanced its own copy.')
+    parser.add_argument('--nest-like-uncovered', type=float, default=None, metavar='T0',
+                        help='instead of comparing levels, assert a shallow fine level '
+                             'that covers part of the slice holds the skin of the '
+                             'uncovered coarse cells, which moved away from T0 (the '
+                             'initial erf.rad_t_sfc). For horizontally uniform cases.')
+    parser.add_argument('--nest-tol-frac', type=float, default=0.01,
+                        help='tolerance for --nest-like-uncovered, as a fraction of the '
+                             'uncovered skin change from T0 (default: 0.01)')
     parser.add_argument('--created-from', default=None, metavar='INITIAL,PREV,BEFORE',
                         help='instead of comparing levels, assert the fine level in '
                              '--plotfile, created one step after BEFORE, started from the '
@@ -356,6 +548,17 @@ def main():
                         help='tolerance for --regridded-from on each kept fine cell\'s '
                              'deviation from its coarse-block mean, as a fraction of the '
                              'largest such deviation at BEFORE (default: 0.1)')
+    parser.add_argument('--skin-to-surface-layer', default=None, metavar='PREV',
+                        help='also assert the surface layer\'s t_surf in --plotfile is the '
+                             'skin of the 2-d plotfile PREV, written one step before, as '
+                             'a potential temperature, on the fine level and the uncovered '
+                             'coarse cells. Runs after --nest-like-uncovered, if given.')
+    parser.add_argument('--theta-rtol', type=float, default=None,
+                        help='relative tolerance of --skin-to-surface-layer (default: 1e-6)')
+    parser.add_argument('--most-surf-temp', type=float, default=None,
+                        help='erf.most.pot_surf_temp of the deck [K], the t_surf of an '
+                             'uncoupled surface layer; required with '
+                             '--skin-to-surface-layer')
     args = parser.parse_args()
 
     if args.ref_ratio < 2:
@@ -364,18 +567,48 @@ def main():
         parser.error('--fine-level must be above --coarse-level')
     if args.tol <= 0.0:
         parser.error('--tol must be positive')
-    if sum(a is not None for a in (args.created_from, args.evolved_from,
-                                   args.regridded_from)) > 1:
-        parser.error('--created-from, --evolved-from and --regridded-from are separate checks')
+    if sum(a is not None for a in (args.created_from, args.regridded_from,
+                                   args.nest_like_uncovered)) > 1:
+        parser.error('--created-from, --regridded-from and --nest-like-uncovered are '
+                     'separate checks')
+    if not 0.0 < args.nest_tol_frac < 1.0:
+        parser.error('--nest-tol-frac must lie strictly between 0 and 1')
     if not 0.0 < args.created_tol_frac < 1.0:
         parser.error('--created-tol-frac must lie strictly between 0 and 1')
     if not 0.0 < args.regrid_dev_frac < 1.0:
         parser.error('--regrid-dev-frac must lie strictly between 0 and 1')
+    if args.skin_to_surface_layer is None:
+        if args.theta_rtol is not None or args.most_surf_temp is not None:
+            parser.error('--theta-rtol and --most-surf-temp are used only with '
+                         '--skin-to-surface-layer')
+    else:
+        if args.theta_rtol is None:
+            args.theta_rtol = 1.0e-6
+        if not 0.0 < args.theta_rtol < 1.0e-2:
+            parser.error('--theta-rtol must lie strictly between 0 and 1e-2')
+        if args.most_surf_temp is None:
+            parser.error('--skin-to-surface-layer needs --most-surf-temp '
+                         '(the deck\'s erf.most.pot_surf_temp)')
+        if not args.most_surf_temp > 0.0:
+            parser.error('--most-surf-temp must be a positive temperature [K]')
+    if args.skin_to_surface_layer is not None and (args.created_from is not None or
+                                                   args.regridded_from is not None):
+        parser.error('--skin-to-surface-layer combines with --nest-like-uncovered only')
 
     # The fine level covers only part of the domain here, so this check does its own
     # extraction rather than the whole-domain slices below.
     if args.regridded_from is not None:
         return check_regridded_from(args)
+    if args.nest_like_uncovered is not None:
+        status = check_nest_like_uncovered(args)
+        if args.skin_to_surface_layer is None:
+            return status
+        # Both run, so a failure of one does not hide the result of the other. A check
+        # that could not run (2) outranks a failure (1).
+        statuses = (status, check_skin_to_surface_layer(args))
+        return 2 if 2 in statuses else max(statuses)
+    if args.skin_to_surface_layer is not None:
+        return check_skin_to_surface_layer(args)
 
     try:
         _, coarse = extract(args.fextract, args.plotfile, args.var,
@@ -385,24 +618,6 @@ def main():
     except (OSError, RuntimeError, ValueError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 2
-
-    # A shallow nest does not sweep, so its surface state stays frozen at what
-    # fill_seb_from_coarse wrote and there is no fine solution to compare against. What
-    # must hold instead is that the coarse level kept evolving underneath it.
-    if args.evolved_from is not None:
-        worst_cell = min(coarse, key=lambda v: abs(v - args.evolved_from))
-        gap = abs(worst_cell - args.evolved_from)
-        print(f'{args.var}: {len(coarse)} cells on level {args.coarse_level}')
-        print(f'  closest cell to {args.evolved_from}: {worst_cell!r} (gap {gap:.6e})')
-        print(f'  tolerance                         : {args.tol:.6e}')
-        if gap <= args.tol:
-            print(f'FAIL: a cell of level {args.coarse_level} is still at '
-                  f'{args.evolved_from}, its level-creation value. The coarse surface was '
-                  f'overwritten by a level that never advanced its own copy.',
-                  file=sys.stderr)
-            return 1
-        print('PASS: the coarse surface state evolved everywhere.')
-        return 0
 
     ratio = args.ref_ratio ** (args.fine_level - args.coarse_level)
     if len(fine) != ratio * len(coarse):

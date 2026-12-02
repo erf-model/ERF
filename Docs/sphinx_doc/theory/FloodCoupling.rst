@@ -104,7 +104,11 @@ input to change:
 * the boxes cover one rectangle;
 * above level 0, the level keeps its boxes for the whole run
   (:cpp:`erf.regrid_int` at most 0, or the block's own ``<block>.regrid_int``
-  under MultiBlock; the default is -1), since the flood grid is built once.
+  under MultiBlock; the default is -1, and no wrfinput or met_em nest at that
+  level or a coarser one may start after the run), since the flood grid is
+  built once; with :cpp:`erf.flood.anchor_level` unset, no such nest at a finer level
+  may start after the run either, since it would put a level above the flood
+  grid's during the run.
 
 A refinement level over part of the flood grid is allowed: the flood then
 reads the precipitation, wind and surface pressure of its own level, and a

@@ -393,7 +393,8 @@ endfunction(add_test_cloud_chamber_bulk_reject)
 # and verify the vertical structure of qsrc_sw / qsrc_lw in the plotfile
 # (surface at k = 0, cooling to space from the top layer).
 function(add_test_two_stream_radiation TEST_NAME PLTFILE)
-    set(oneValueArgs "RUNTIME_OPTIONS" "SEB_PARITY_PLOTFILE" "SEB_PARITY_TOL" "SEB_EVOLVED_FROM")
+    set(oneValueArgs "RUNTIME_OPTIONS" "SEB_PARITY_PLOTFILE" "SEB_PARITY_TOL" "SEB_NEST_LIKE_UNCOVERED"
+                     "SEB_SKIN_TO_SURFACE_LAYER_FROM" "SEB_MOST_SURF_TEMP")
     # CHECK_LEVELS is multi-value: as a one-value arg CMake's list semantics
     # split "0;1" into two arguments and only the first was ever seen, so the
     # fine level went unchecked and the test passed vacuously.
@@ -428,11 +429,35 @@ function(add_test_two_stream_radiation TEST_NAME PLTFILE)
     if(DEFINED ADD_TEST_TSR_SEB_PARITY_TOL AND NOT "${ADD_TEST_TSR_SEB_PARITY_TOL}" STREQUAL "")
         set(tsr_seb_tol "${ADD_TEST_TSR_SEB_PARITY_TOL}")
     endif()
-    # A shallow nest never sweeps, so there is no fine solution to compare against; what
-    # must hold is that the coarse level kept evolving underneath it.
-    set(tsr_seb_evolved "")
-    if(DEFINED ADD_TEST_TSR_SEB_EVOLVED_FROM AND NOT "${ADD_TEST_TSR_SEB_EVOLVED_FROM}" STREQUAL "")
-        set(tsr_seb_evolved "${ADD_TEST_TSR_SEB_EVOLVED_FROM}")
+    # A shallow nest does not sweep: its skin runs on the parent's downwelling fluxes, so
+    # it is compared with the coarse skin where no fine level covers it.
+    set(tsr_seb_nest "")
+    if(DEFINED ADD_TEST_TSR_SEB_NEST_LIKE_UNCOVERED AND NOT "${ADD_TEST_TSR_SEB_NEST_LIKE_UNCOVERED}" STREQUAL "")
+        set(tsr_seb_nest "${ADD_TEST_TSR_SEB_NEST_LIKE_UNCOVERED}")
+    endif()
+    # With erf.radiation.seb_surface_layer_uses_skin: the 2D plotfile one step before
+    # SEB_PARITY_PLOTFILE, whose skin the surface layer's t_surf must hold.
+    set(tsr_seb_skin_sl "")
+    if(DEFINED ADD_TEST_TSR_SEB_SKIN_TO_SURFACE_LAYER_FROM AND NOT "${ADD_TEST_TSR_SEB_SKIN_TO_SURFACE_LAYER_FROM}" STREQUAL "")
+        set(tsr_seb_skin_sl "${CURRENT_TEST_BINARY_DIR}/${ADD_TEST_TSR_SEB_SKIN_TO_SURFACE_LAYER_FROM}")
+        # The deck's erf.most.pot_surf_temp: the t_surf of a surface layer left uncoupled.
+        if(NOT DEFINED ADD_TEST_TSR_SEB_MOST_SURF_TEMP OR "${ADD_TEST_TSR_SEB_MOST_SURF_TEMP}" STREQUAL "")
+            message(FATAL_ERROR "${TEST_NAME}: SEB_SKIN_TO_SURFACE_LAYER_FROM needs SEB_MOST_SURF_TEMP")
+        endif()
+        # It must be the deck's value, or the checker's guard against a vacuous pass compares
+        # with the wrong temperature. Read it from the deck and stop here if they differ.
+        file(STRINGS "${CURRENT_TEST_SOURCE_DIR}/${TEST_NAME}.i" tsr_pot_surf_lines
+             REGEX "^[ \t]*erf\\.most\\.pot_surf_temp[ \t]*=")
+        list(LENGTH tsr_pot_surf_lines tsr_pot_surf_count)
+        if(NOT tsr_pot_surf_count EQUAL 1)
+            message(FATAL_ERROR "${TEST_NAME}: the deck must set erf.most.pot_surf_temp exactly once "
+                                "for SEB_MOST_SURF_TEMP to be checked against it")
+        endif()
+        string(REGEX REPLACE "^[^=]*=[ \t]*([^ \t#]+).*$" "\\1" tsr_pot_surf_deck "${tsr_pot_surf_lines}")
+        if(NOT tsr_pot_surf_deck EQUAL ADD_TEST_TSR_SEB_MOST_SURF_TEMP)
+            message(FATAL_ERROR "${TEST_NAME}: SEB_MOST_SURF_TEMP = ${ADD_TEST_TSR_SEB_MOST_SURF_TEMP} "
+                                "is not the deck's erf.most.pot_surf_temp = ${tsr_pot_surf_deck}")
+        endif()
     endif()
     # A level created mid-run: the three 2D plotfiles (initial, and the last two before
     # the level existed) the checker extrapolates the parent's surface from. Joined with a
@@ -476,7 +501,9 @@ function(add_test_two_stream_radiation TEST_NAME PLTFILE)
         "-DDIAG_LEVELS=${tsr_diag_levels}"
         "-DSEB_PARITY_PLOTFILE=${tsr_seb_parity}"
         "-DSEB_PARITY_TOL=${tsr_seb_tol}"
-        "-DSEB_EVOLVED_FROM=${tsr_seb_evolved}"
+        "-DSEB_NEST_LIKE_UNCOVERED=${tsr_seb_nest}"
+        "-DSEB_SKIN_TO_SURFACE_LAYER_FROM=${tsr_seb_skin_sl}"
+        "-DSEB_MOST_SURF_TEMP=${ADD_TEST_TSR_SEB_MOST_SURF_TEMP}"
         "-DSEB_CREATED_FROM=${tsr_seb_created}"
         "-DSEB_REGRIDDED_FROM=${tsr_seb_regridded}"
         "-DSEB_PARITY_CHECKER=${TWO_STREAM_SEB_PARITY_CHECKER}"
@@ -1036,8 +1063,8 @@ if(EXISTS "${ERF_NOAHMP_TABLE}")
     add_test(NAME NoahMPSoilTable_MatchesSubmodule
         COMMAND ${ERF_TEST_PYTHON} ${PROJECT_SOURCE_DIR}/Tests/check_noahmp_soil_table.py
                 --table ${ERF_NOAHMP_TABLE}
-                --header ${PROJECT_SOURCE_DIR}/Source/Radiation/TwoStream/ERF_NoahMPSoilTable.H
-                --vegetation-header ${PROJECT_SOURCE_DIR}/Source/Radiation/TwoStream/ERF_NoahMPVegetationTable.H)
+                --header ${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/ForceRestore/ERF_NoahMPSoilTable.H
+                --vegetation-header ${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/ForceRestore/ERF_NoahMPVegetationTable.H)
     set_tests_properties(NoahMPSoilTable_MatchesSubmodule
         PROPERTIES
         TIMEOUT 60
@@ -3873,18 +3900,40 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
   endif()
 
   # The complement of the case above: a SHALLOW nest, whose boxes do not span the domain
-  # in z. Such a level never sweeps, so its surface state stays frozen at what
-  # fill_seb_from_coarse wrote, and averaging that down would pin level 0's surface under
-  # the patch at its level-creation value -- a regression against the old level-0-only
-  # behavior. post_timestep skips the transfer for such a level; this asserts every cell
-  # of level 0 moved away from erf.rad_t_sfc. With the guard removed those cells sit at
-  # exactly 300.0 instead of 300.0476.
+  # in z, over half of the domain in x. The nest does not sweep; its surface energy
+  # balance runs on the parent's downwelling fluxes at the ground with its own albedo,
+  # emissivity and skin (ERF::fill_seb_nest_forcing, seb_nest_net_radiation), and its
+  # skin is averaged down. The case is horizontally uniform, so the checker asserts the
+  # level-1 skin matches the uncovered level-0 skin to 1 % of its change from
+  # erf.rad_t_sfc. A frozen nest misses by the whole change. Level 1 has no CSV row: the
+  # nest has no TOA fluxes to report.
   if(ERF_TEST_PYTHON)
     add_test_two_stream_radiation(TwoStream_PrognosticSEBShallowNest "plt00006"
                                   CHECK_LEVELS 0
                                   DIAG_LEVELS 0
                                   SEB_PARITY_PLOTFILE "plt2d00006"
-                                  SEB_EVOLVED_FROM "300.0")
+                                  SEB_NEST_LIKE_UNCOVERED "300.0")
+  endif()
+
+  # The same shallow nest with the zlo surface layer coupled both ways to the balance
+  # (erf.radiation.seb_surface_layer_uses_skin = true). The nest runs its own ground
+  # balance, so ERF::set_surface_layer_skin hands its skin to its surface layer. The
+  # checker asserts, on the nest and on the uncovered coarse cells, that the surface
+  # layer's t_surf is the skin of the step before as a potential temperature,
+  # T_s (p0 / p_sfc)^(R_d/c_p), to 1e-6 relative (a correct run matches to round-off).
+  # It also runs the nest-follows-uncovered check of the case above. With the
+  # seb_balance_runs(lev) branch of set_surface_layer_skin forced false, both levels'
+  # surface layers keep erf.most.pot_surf_temp and t_surf misses by 6.4e-3; the
+  # nest-follows-uncovered check alone passes then, since both levels stay uncoupled
+  # alike. Uncoupling only the nest fails both checks. Outputs every step, no subcycling.
+  if(ERF_TEST_PYTHON)
+    add_test_two_stream_radiation(TwoStream_PrognosticSEBShallowNestSurfaceLayer "plt00006"
+                                  CHECK_LEVELS 0
+                                  DIAG_LEVELS 0
+                                  SEB_PARITY_PLOTFILE "plt2d00006"
+                                  SEB_NEST_LIKE_UNCOVERED "299.0"
+                                  SEB_SKIN_TO_SURFACE_LAYER_FROM "plt2d00005"
+                                  SEB_MOST_SURF_TEMP "301.5")  # = erf.most.pot_surf_temp in the deck; checked at configure time
   endif()
 
   # A level created MID-RUN must start from the surface its parent has reached.
@@ -4176,6 +4225,7 @@ foreach(_two_stream_test IN ITEMS
     TwoStream_NestedPatch
     TwoStream_PrognosticSEBMultiLevel
     TwoStream_PrognosticSEBShallowNest
+    TwoStream_PrognosticSEBShallowNestSurfaceLayer
     TwoStream_PrognosticSEBLateLevel
     TwoStream_PrognosticSEBRegrid
     TwoStream_PrognosticSEB_Restart
@@ -5543,6 +5593,28 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run.log;${CURRENT_TEST_BINARY_DIR}/run.err;${CURRENT_TEST_BINARY_DIR}/restart.log;${CURRENT_TEST_BINARY_DIR}/restart.err")
     unset(TEST_NAME)
 
+    # Three generated levels whose nests start after the run, d02 2 s and d03 4 s after d01
+    # (Tests/RunWRFInputDelayedNest.cmake, test_files/WRFInput_DelayedNest). Each level
+    # appears on the step that reaches its start without erf.regrid_int, byte for byte as with
+    # erf.regrid_int = 1 and across a restart from each of steps 2, 3 and 4; it appears on time
+    # with steps of 0.2 s too, whose sum falls short of the start by round-off; a d03 that
+    # starts with d02 appears with it; and a d03 inside d02's proper-nesting buffer stops the run.
+    set(TEST_NAME WRFInput_DelayedNest)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+      "-DPYTHON=${ERF_TEST_PYTHON}"
+      "-DTEST_DIR=${CURRENT_TEST_BINARY_DIR}"
+      "-DRUN_DIR=${CURRENT_TEST_BINARY_DIR}"
+      "-DERF_EXECUTABLE=${TEST_EXE}"
+      "-DPLOTFILE_READER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFInputDelayedNest.cmake")
+    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+      LABELS "regression;wrfinput"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/noregrid/run.log;${CURRENT_TEST_BINARY_DIR}/regrid1/run.log;${CURRENT_TEST_BINARY_DIR}/restart/run.log;${CURRENT_TEST_BINARY_DIR}/restart2/run.log;${CURRENT_TEST_BINARY_DIR}/restart4/run.log;${CURRENT_TEST_BINARY_DIR}/same/run.log;${CURRENT_TEST_BINARY_DIR}/dt02/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.err")
+    unset(TEST_NAME)
+
     # The two-stream force-restore balance on a wrfinput land mask with a shore, with a
     # level 1 that has no file of its own and takes its parent's mask. The fill of the new
     # level's surface fields reads that mask: a level 1 column over coarse water keeps the
@@ -6475,7 +6547,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
           "@PY@ roughness plt2d00002 --level1 tagged --water ${_rough_z0} && @PY@ roughness plt2d00003 --level1 tagged --water ${_rough_z0}" 3)
     endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
   endif()
 endif()
 
@@ -8274,6 +8346,21 @@ if(NOT WIN32 AND ERF_TEST_PYTHON AND ERF_PRECISION STREQUAL "DOUBLE")
   add_test_anelastic_scalar_advection(AnelasticScalarAdvection_Flat_LShaped_VaryingMapFactor inputs_flat 30
       RUNTIME_OPTIONS "${_flat_l} erf.test_mapfactor_amp=0.2"
       CHECK check_uniform_scalar.py PLOTFILES ${_hill_amr_tol} --require-level)
+  # The same L, two-way.  The coarse/fine faces next to the corner where the two boxes meet are
+  # filled with tangential slopes from the coarse faces around them, and there one of those lies
+  # inside the region the level covers, which the two-way average-down overwrites: without leaving
+  # it out of the slope (cf_interp_face_reg) each coarse step started with a divergence of 3e-6 at
+  # the corner, and the scalar drifted by 1.3e-6
+  add_test_anelastic_scalar_advection(AnelasticScalarAdvection_Flat_LShaped_TwoWay inputs_flat 30
+      RUNTIME_OPTIONS "${_flat_l} erf.coupling_type=TwoWay"
+      CHECK check_uniform_scalar.py PLOTFILES ${_hill_amr_tol} --require-level)
+  # A staircase in z, two-way: two boxes side by side in x, the second stopping lower, so the
+  # level's top steps down.  The coarse/fine z-faces on the lower top next to the step take their
+  # x-slope from a coarse z-face inside the taller box, the same corner as the L's in a vertical
+  # plane: 5.6e-7 without cf_interp_face_reg leaving it out, 8.2e-12 with it (one-way 8.3e-12)
+  add_test_anelastic_scalar_advection(AnelasticScalarAdvection_Flat_ZStaircase_TwoWay inputs_flat 30
+      RUNTIME_OPTIONS "amr.max_level=1 'amr.ref_ratio_vect=2 2 2' 'erf.refinement_indicators=box1 box2' erf.box1.max_level=1 erf.box2.max_level=1 'erf.box1.in_box_lo_indices_crse=8 12 2' 'erf.box1.in_box_hi_indices_crse=19 23 8' 'erf.box2.in_box_lo_indices_crse=20 12 2' 'erf.box2.in_box_hi_indices_crse=27 23 5' amr.grid_eff=1.0 erf.coupling_type=TwoWay erf.poisson_reltol=1e-12 erf.poisson_abstol=1e-12"
+      CHECK check_uniform_scalar.py PLOTFILES ${_hill_amr_tol} --require-level)
   # A refined level one cell wide in the periodic y direction (ratio 1 in y).  The y-faces at
   # j = 0 and j = 1 are periodic images of each other; the coarse/fine mask used to take j = 1
   # for a coarse/fine face and fill it from the coarse level, and the y-fluxes no longer
@@ -8652,6 +8739,9 @@ if(ERF_ENABLE_NETCDF AND NOT WIN32 AND ERF_TEST_PYTHON)
     message(STATUS "Skipping LineSampling_LatLon: Python netCDF4 and numpy are required")
   endif()
 endif()
+
+# Tiling and OpenMP threading invariance, bit for bit (ctest -L tiling)
+include("${CMAKE_CURRENT_LIST_DIR}/TilingInvariance.cmake")
 
 #=============================================================================
 # Performance tests

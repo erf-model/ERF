@@ -123,6 +123,24 @@
        when read but stopped every moeng or rotate run without EB terrain at the first step,
        all-land runs included, with "Unknown value for rough_type_sea" (#5422)
 
+    -- With TwoStream radiation and erf.radiation.seb_prognostic_enable, a refined level whose
+       boxes do not span the domain in z but all start on the ground now runs its ground
+       balance. It forms its net shortwave and longwave from its parent's downwelling beam,
+       diffuse and longwave at the ground and its own albedo, emissivity and skin; the skin,
+       soil moisture and rain evolve there, erf.radiation.seb_surface_layer_uses_skin couples
+       to it, and its state is averaged down. Such a level used to keep the surface it was
+       built with. A nest aloft, or one under erf.ibseb.two_stream_buildings or with a land-surface model,
+       is unchanged.
+       Answers change for runs with such a nest (TwoStream_PrognosticSEBShallowNest)
+
+    -- The force-restore surface energy balance moves out of the two-stream radiation model
+       into its own class, ForceRestoreLand (Source/LandSurfaceModel/ForceRestore). It holds
+       the skin and soil state, hydrology, snow, surface maps, diagnostics and checkpoint;
+       the two-stream model supplies its radiative forcing. The erf.radiation.seb_* inputs,
+       the TwoStream_* checkpoint files and the plotfile names are unchanged, and answers
+       do not change. Aborts for a non-finite skin, soil or surface-map value now start with
+       ForceRestoreLand: instead of TwoStreamRadiation:
+
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)
 

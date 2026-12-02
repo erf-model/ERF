@@ -25,7 +25,7 @@
 #   Names, types and defaults were checked against:
 #     - Source/DataStructs/ERF_RadStruct.H              (RadChoice, init_params)
 #     - Source/Radiation/TwoStream/ERF_TwoStreamRadiation.cpp
-#     - Source/Radiation/TwoStream/ERF_SimplifiedSEB.H  (the force-restore equations)
+#     - Source/LandSurfaceModel/ForceRestore/ERF_SimplifiedSEB.H  (the force-restore equations)
 #     - Source/BoundaryConditions/ERF_SurfaceLayer.H    (the coupling with the surface layer)
 #   Docs: Docs/sphinx_doc/theory/Radiation.rst (equations), Docs/sphinx_doc/Inputs.rst (table).
 #
@@ -111,7 +111,7 @@ erf.radiation.seb_soil_type           = 0       # A Noah-MP soil category, 1-19 
 #   STAS categories: 1 sand, 2 loamy sand, 3 sandy loam, 4 silt loam, 5 silt, 6 loam,
 #   7 sandy clay loam, 8 silty clay loam, 9 clay loam, 10 sandy clay, 11 silty clay,
 #   12 clay, 13 organic material, 14 water, 15 bedrock, 16 land ice, 17 playa, 18 lava,
-#   19 white sand. Values: Source/Radiation/TwoStream/ERF_NoahMPSoilTable.H, with Noah-MP's
+#   19 white sand. Values: Source/LandSurfaceModel/ForceRestore/ERF_NoahMPSoilTable.H, with Noah-MP's
 #   bare-soil roughness Z0SOIL = 0.002 m and soil heat capacity CSOIL_DATA.
 
 # ==============================================================================
@@ -137,7 +137,7 @@ erf.radiation.seb_leaf_area_index     = 2.0     # Leaf area index [m2/m2], >= 0,
 #   11 permanent wetlands, 12 croplands, 13 urban, 14 cropland/natural mosaic,
 #   15 snow and ice, 16 barren, 17 water, 18 wooded tundra, 19 mixed tundra,
 #   20 barren tundra. Values (RS, RGL, HS, TOPT, RSMAX, roughness Z0MVT, monthly LAI):
-#   Source/Radiation/TwoStream/ERF_NoahMPVegetationTable.H.
+#   Source/LandSurfaceModel/ForceRestore/ERF_NoahMPVegetationTable.H.
 
 # ==============================================================================
 # 7. Outputs

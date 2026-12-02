@@ -725,6 +725,14 @@ SurfaceLayer::update_fluxes (const int& lev,
         // NOTE: Do not allow default to adiabatic over sea (we have Qvs at surface)
         // Do we have a constant flux for moisture over sea?
         bool cons_qflux = (moist_type == MoistCalcType::MOISTURE_FLUX);
+        // The wave fields come from a wave model, through a driver at level 0 only
+        if (rough_type_sea == RoughCalcType::WAVE_COUPLED &&
+            (!m_Hwave_lev[lev] || !m_Lwave_lev[lev])) {
+            amrex::Abort("erf.most.roughness_type_sea = wave_coupled needs the wave height and "
+                         "wavelength from a wave model, which nothing supplies at level " +
+                         std::to_string(lev) + ": run ERF coupled to WW3 through COASTER, "
+                         "which supplies them at level 0 only");
+        }
             if (theta_type == ThetaCalcType::HEAT_FLUX) {
                 if (rough_type_sea == RoughCalcType::CONSTANT) {
                     surface_flux most_flux(surf_temp_flux, surf_moist_flux, cons_qflux);

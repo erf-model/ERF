@@ -686,7 +686,8 @@ void ERFPhysBCFunct_cons::impose_lateral_cons_pert_extrap (const Array4<Real>& d
  * @param[in]     do_terrain_adjustment whether to apply terrain-aware Neumann adjustments
  */
 
-void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr, const Box& bx, const Box& domain,
+void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr, const Box& bx, const Box& work,
+                                                    const Box& domain,
                                                     const Array4<Real const>& z_phys_nd,
                                                     const Array4<Real const>& mf_x,
                                                     const Array4<Real const>& mf_y,
@@ -750,8 +751,8 @@ void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr
     const BCRec* bc_ptr = bcrs_d.data();
 
     {
-        Box bx_zlo(bx);  bx_zlo.setBig  (2,dom_lo.z-1);
-        Box bx_zhi(bx);  bx_zhi.setSmall(2,dom_hi.z+1);
+        Box bx_zlo(bx);  bx_zlo.setBig  (2,dom_lo.z-1);  bx_zlo &= work;
+        Box bx_zhi(bx);  bx_zhi.setSmall(2,dom_hi.z+1);  bx_zhi &= work;
         ParallelFor(
             bx_zlo, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
             {
@@ -786,8 +787,8 @@ void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr
     }
 
     {
-        Box bx_zlo(bx);  bx_zlo.setBig  (2,dom_lo.z-1);
-        Box bx_zhi(bx);  bx_zhi.setSmall(2,dom_hi.z+1);
+        Box bx_zlo(bx);  bx_zlo.setBig  (2,dom_lo.z-1);  bx_zlo &= work;
+        Box bx_zhi(bx);  bx_zhi.setSmall(2,dom_hi.z+1);  bx_zhi &= work;
         // Populate ghost cells on lo-z and hi-z domain boundaries
         ParallelFor(
             bx_zlo, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
@@ -881,6 +882,7 @@ void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr
                 {
                     xybx.setBig(2,dom_lo.z-1);
                     xybx.setSmall(2,bx.smallEnd(2));
+                    xybx &= work;
 
                     // Get the dz cell size
                     Real dz = geomdata.CellSize(2);

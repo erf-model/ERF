@@ -163,10 +163,14 @@ void make_gradp_pert (int level,
         // *****************************************************************************
         // Compute pressure
         // *****************************************************************************
-        for ( MFIter mfi(S_data[Vars::cons]); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+        for ( MFIter mfi(S_data[Vars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
         {
-            Box gbx = mfi.tilebox();
-            gbx.grow(IntVect(ngrow,ngrow,ngrow));
+            // growntilebox grows a tile only where it meets the edge of its box, so the
+            // tiles do not overlap (as they must not in the in-place update of p below)
+            Box gbx = mfi.growntilebox(IntVect(ngrow,ngrow,ngrow));
 
             if (gbx.smallEnd(2) < 0) gbx.setSmall(2,0);
             const Array4<const Real>& cell_data = S_data[Vars::cons].array(mfi);
@@ -191,10 +195,14 @@ void make_gradp_pert (int level,
         //       two definitions identical is what makes the hydrostatic reconstruction
         //       below consistent with the buoyancy term.
         // *****************************************************************************
-        for ( MFIter mfi(S_data[Vars::cons]); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+        for ( MFIter mfi(S_data[Vars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
         {
-            Box gbx = mfi.tilebox();
-            gbx.grow(IntVect(ngrow,ngrow,ngrow));
+            // growntilebox grows a tile only where it meets the edge of its box, so the
+            // tiles do not overlap: the update of p below is in place
+            Box gbx = mfi.growntilebox(IntVect(ngrow,ngrow,ngrow));
 
             if (gbx.smallEnd(2) < 0) gbx.setSmall(2,0);
             const Array4<const Real>& base_arr = base_state.const_array(mfi);
@@ -294,7 +302,10 @@ compute_gradp_xy (const MultiFab& p,
     // *****************************************************************************
     // Take gradient of relevant quantity (p0, pres, or pert_pres = pres - p0)
     // *****************************************************************************
-    for ( MFIter mfi(p); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
@@ -585,7 +596,10 @@ compute_gradp_z (const MultiFab& p,
     // *****************************************************************************
     // Take gradient of relevant quantity (p0, pres, or pert_pres = pres - p0)
     // *****************************************************************************
-    for ( MFIter mfi(p); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbz = mfi.nodaltilebox(2);
 
@@ -766,7 +780,10 @@ compute_gradp_hse (const MultiFab& p,
 
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom.InvCellSizeArray();
 
-    for ( MFIter mfi(p); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);

@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Check the legs of WRFInput_DelayedNest (see README.md).
+
+Each leg ran in its own directory under run_dir and wrote a plotfile every step:
+
+  noregrid  erf.regrid_int unset: d02 must appear on the step that starts at t = 2 s and d03
+            on the one that starts at t = 4 s, each on the boxes of its file
+  regrid1   erf.regrid_int = 1, the old way to catch a nest that starts late: the same
+            plotfiles, byte for byte
+  restart   restarted from the noregrid checkpoint at step 3, when d02 exists and d03 does
+            not yet: the same plotfiles as noregrid, byte for byte
+  restart2  restarted from step 2, at the end of the step before d02 starts, so the
+            checkpoint has neither nest: the same plotfiles as noregrid, byte for byte
+  restart4  restarted from step 4, at the end of the step before d03 starts, so the
+            checkpoint has d02 and not d03: the same plotfiles as noregrid, byte for byte
+  same      d03 starts with d02: both appear on the step that starts at t = 2 s
+  dt02      steps of 0.2 s, whose sum after ten is 1.9999999999999998 s: d02 and d03
+            must still appear on the steps that start at 2 s and 4 s
+"""
+
+import argparse
+import filecmp
+from pathlib import Path
+import sys
+
+# Level boxes of the files, in ERF's global indices: (lo, hi) of i, j, k
+D02 = ((12, 8, 0), (23, 19, 7))
+D03 = ((32, 24, 0), (39, 31, 7))
+
+
+def plotfiles(leg):
+    return sorted(p for p in leg.glob("plt?????") if (p / "Header").exists())
+
+
+def plot_time(plotfile):
+    """The time of a plotfile: in its Header after the version, nvars, the names, spacedim."""
+    lines = (plotfile / "Header").read_text().splitlines()
+    return float(lines[int(lines[1]) + 3])
+
+
+def levels(plotfile):
+    return len(list(plotfile.glob("Level_*")))
+
+
+def check_boxes(plotfile, level, expected, read_cell_h):
+    """The boxes of a level must cover exactly the expected box."""
+    _, _, boxes, _ = read_cell_h(str(plotfile / f"Level_{level}"))
+    lo = tuple(min(b[0][d] for b in boxes) for d in range(3))
+    hi = tuple(max(b[1][d] for b in boxes) for d in range(3))
+    cells = sum((b[1][0] - b[0][0] + 1) * (b[1][1] - b[0][1] + 1) * (b[1][2] - b[0][2] + 1)
+                for b in boxes)
+    volume = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1)
+    if (lo, hi) != expected or cells != volume:
+        raise AssertionError(f"{plotfile}: level {level} covers {lo}..{hi} with {cells} cells,"
+                             f" expected exactly {expected[0]}..{expected[1]}")
+
+
+def check_timing(leg, starts, read_cell_h):
+    """A plotfile is written at the end of a step, so level L (L = 1, 2) is there exactly when
+    the step that ended in it started at or after starts[L-1]: when the previous plotfile's
+    time has reached it."""
+    plts = plotfiles(leg)
+    if len(plts) < 9:
+        raise AssertionError(f"{leg}: {len(plts)} plotfiles, expected 9")
+    for prev, plt in zip(plts, plts[1:]):
+        step_start = plot_time(prev)
+        expected = 1 + sum(1 for s in starts if step_start >= s - 1.0e-9)
+        if levels(plt) != expected:
+            raise AssertionError(f"{plt}: {levels(plt)} levels after the step from t = "
+                                 f"{step_start}, expected {expected} (nests start at {starts} s)")
+        if expected >= 2:
+            check_boxes(plt, 1, D02, read_cell_h)
+        if expected >= 3:
+            check_boxes(plt, 2, D03, read_cell_h)
+    if levels(plts[0]) != 1:
+        raise AssertionError(f"{plts[0]}: the initial plotfile has nests already")
+    print(f"{leg.name}: d02 and d03 appear at {starts} s on the boxes of their files")
+
+
+def same_files(a, b, names):
+    """Compare the plotfiles of two legs byte for byte (job_info holds wall-clock data)."""
+    compared = 0
+    for name in names:
+        pa, pb = a / name, b / name
+        if not pb.exists():
+            raise AssertionError(f"{pb} is missing")
+        files = sorted(f.relative_to(pa) for f in pa.rglob("*") if f.is_file()
+                       and f.name != "job_info")
+        for f in files:
+            if not filecmp.cmp(pa / f, pb / f, shallow=False):
+                raise AssertionError(f"{a.name} and {b.name} differ in {name}/{f}")
+            compared += 1
+    return compared
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("run_dir", type=Path)
+    parser.add_argument("plotfile_reader", type=Path)
+    args = parser.parse_args()
+    sys.path.insert(0, str(args.plotfile_reader))
+    from erf_plotfile import _read_cell_h  # noqa: E402
+
+    noregrid = args.run_dir / "noregrid"
+    check_timing(noregrid, (2.0, 4.0), _read_cell_h)
+    check_timing(args.run_dir / "same", (2.0, 2.0), _read_cell_h)
+    check_timing(args.run_dir / "dt02", (2.0, 4.0), _read_cell_h)
+
+    names = [p.name for p in plotfiles(noregrid)]
+    n = same_files(noregrid, args.run_dir / "regrid1", names)
+    print(f"regrid1: {n} plotfile files equal to noregrid, byte for byte")
+
+    for leg in ("restart", "restart2", "restart4"):
+        restarted = [p.name for p in plotfiles(args.run_dir / leg)]
+        if not restarted or max(restarted) != max(names):
+            raise AssertionError(f"{leg} wrote {restarted}, expected up to {max(names)}")
+        n = same_files(noregrid, args.run_dir / leg, restarted)
+        print(f"{leg}: {n} plotfile files equal to noregrid, byte for byte")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except AssertionError as err:
+        print(f"FAILED: {err}")
+        sys.exit(1)

@@ -512,7 +512,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/BoundaryConditions/ERF_PhysBCFunct.cpp
        ${SRC_DIR}/BoundaryConditions/ERF_BoundaryConditionsInflowProfile.cpp
        ${SRC_DIR}/BoundaryConditions/ERF_InflowProfile.cpp
-       ${SRC_DIR}/Coupling/ERF_ReadWaves.cpp
+       ${SRC_DIR}/Coupling/ERF_WaveCoupling.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForMom.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForMom_EB.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForState_N.cpp
@@ -653,14 +653,15 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Radiation/ERF_TopographicShading.cpp
        ${SRC_DIR}/Radiation/TwoStream/ERF_RadiationDiagnostics.cpp
        ${SRC_DIR}/Radiation/TwoStream/ERF_TwoStreamRadiation.cpp
-       ${SRC_DIR}/Radiation/TwoStream/ERF_SEBTurbulentFlux.cpp
-       ${SRC_DIR}/Radiation/TwoStream/ERF_SEBSkinInit.cpp
-       ${SRC_DIR}/Radiation/TwoStream/ERF_SEBSoilInit.cpp
-       ${SRC_DIR}/Radiation/TwoStream/ERF_SEBSurfaceMaps.cpp
-       ${SRC_DIR}/Radiation/TwoStream/ERF_SEBTypeMaps.cpp
-       ${SRC_DIR}/Radiation/TwoStream/ERF_ForceRestoreHydrologyState.cpp
-       ${SRC_DIR}/Radiation/TwoStream/ERF_ForceRestorePrecipRate.cpp
-       ${SRC_DIR}/Radiation/TwoStream/ERF_ForceRestoreSnowState.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreLand.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBTurbulentFlux.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSkinInit.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSoilInit.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSurfaceMaps.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBTypeMaps.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreHydrologyState.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestorePrecipRate.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSnowState.cpp
        ${SRC_DIR}/Refinement/ERF_Tagging.cpp
        ${SRC_DIR}/Refinement/ERF_RefineBox.cpp
        ${SRC_DIR}/Refinement/ERF_RefineHurricane.cpp
@@ -825,6 +826,7 @@ function(build_erf_lib erf_lib_name)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/Null>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/SLM>)
+  target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/ForceRestore>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/UrbanModel>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/UrbanModel/Null>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/Radiation>)
