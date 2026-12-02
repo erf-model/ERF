@@ -7,6 +7,7 @@
 #include <AMReX_FArrayBox.H>
 #include <AMReX_Gpu.H>
 
+#include <AMReX_INT.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_ParallelDescriptor.H>
 
@@ -381,7 +382,7 @@ TEST(MYNNEDMFState, RegridCarriesStateAndMarksNewColumns)
     st_h.ParallelCopy(mynn.state(), 0, 0, StateComp::NumComps);
     co_h.ParallelCopy(mynn.columns(), 0, 0, ColumnComp::NumComps);
     Gpu::streamSynchronize();
-    long nnew = 0;
+    Long nnew = 0;
     for (MFIter mfi(st_h); mfi.isValid(); ++mfi) {
         const auto st = st_h.const_array(mfi);
         const auto co = co_h.const_array(mfi);
@@ -399,7 +400,7 @@ TEST(MYNNEDMFState, RegridCarriesStateAndMarksNewColumns)
         }}}
     }
     ParallelDescriptor::ReduceLongSum(nnew);
-    EXPECT_EQ(nnew, 4*16) << "the 4 x 16 new columns wait for initialization";
+    EXPECT_EQ(nnew, Long(4*16)) << "the 4 x 16 new columns wait for initialization";
 
     mynn.clear();
     EXPECT_FALSE(mynn.initialized());
