@@ -387,6 +387,23 @@ void erf_slow_rhs_pre (int level, int finest_level,
     // We need extra values of Omega in the vertical if grids are decomposed vertically
     Omega.FillBoundary(geom.periodicity());
 
+    // When anelastic or pseudo-incompressible we must reset these to 0 each RK step.  This is
+    // a pass of its own because the loop below writes avg_xmom etc. on all faces of its tile
+    // (in AdvectionSrcForRho) and then reads them, while the faces at the high end of a tile
+    // belong to the next tile's nodaltilebox: zeroed in that loop, they could be reset by the
+    // next tile, on another thread, between this tile's write and its read.
+    if (l_anelastic) {
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+        for ( MFIter mfi(S_data[IntVars::cons],TileNoZ()); mfi.isValid(); ++mfi)
+        {
+            avg_xmom[mfi].template setVal<RunOn::Device>(0,mfi.nodaltilebox(0));
+            avg_ymom[mfi].template setVal<RunOn::Device>(0,mfi.nodaltilebox(1));
+            avg_zmom[mfi].template setVal<RunOn::Device>(0,ShrinkZmomBoxAtDomainEnds(mfi.nodaltilebox(2), domain));
+        }
+    }
+
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -438,13 +455,6 @@ void erf_slow_rhs_pre (int level, int finest_level,
         const Array4<Real>& rho_u_old = S_old[IntVars::xmom].array(mfi);
         const Array4<Real>& rho_v_old = S_old[IntVars::ymom].array(mfi);
         const Array4<Real>& rho_w_old = S_old[IntVars::zmom].array(mfi);
-
-        if (l_anelastic) {
-            // When anelastic or pseudo-incompressible we must reset these to 0 each RK step
-            avg_xmom[mfi].template setVal<RunOn::Device>(0,tbx);
-            avg_ymom[mfi].template setVal<RunOn::Device>(0,tby);
-            avg_zmom[mfi].template setVal<RunOn::Device>(0,tbz);
-        }
 
         Array4<Real> avg_xmom_arr = avg_xmom.array(mfi);
         Array4<Real> avg_ymom_arr = avg_ymom.array(mfi);
