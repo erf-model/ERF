@@ -27,6 +27,7 @@
 #include <ERF_SurfaceTemperature.H>
 #include <ERF_TwoStreamLW.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 // The land mask in the two-stream force-restore balance (the land_mask argument of
 // TwoStreamRadiation::advance()). A 4 x 4 level of 100 m columns in four boxes, land
@@ -143,7 +144,7 @@ struct MaskRun
 {
     Level L;
     RadChoice rad = mask_choice();   // the radiation object keeps a pointer to it
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     MultiFab state, qheating, rad_fluxes, t_surf;
     LandSurface lsm;
 
@@ -159,7 +160,7 @@ struct MaskRun
             rad.seb_q_sfc_default = q_soil0;
             rad.seb_q_deep_default = q_soil0;
         }
-        radiation.resize(1);
+        radiation.resize(1, rad);
         radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
         state.define(L.ba, L.dm, RhoQ2_comp + 1, 0);
         state.setVal(Real(0.0));
@@ -190,20 +191,20 @@ struct MaskRun
     void sweep (const iMultiFab* mask)
     {
         const Vector<const MultiFab*> radiation_inputs {};
-        radiation.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                          false, &qheating, &rad_fluxes, &t_surf, nullptr, nullptr, nullptr, nullptr, 0.0, false, mask);
+        radiation.rad.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                              false, &qheating, &rad_fluxes, &t_surf, nullptr, nullptr, nullptr, nullptr, 0.0, false, mask);
     }
     void update (const iMultiFab* mask)
     {
         const Vector<const MultiFab*> radiation_inputs {};
-        radiation.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
-                          false, nullptr, nullptr, &t_surf, nullptr, nullptr, nullptr, nullptr, 0.0, false, mask);
+        radiation.rad.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                              false, nullptr, nullptr, &t_surf, nullptr, nullptr, nullptr, nullptr, 0.0, false, mask);
     }
     // Upward longwave at the ground [W/m^2] (component 2 of the interface fluxes).
     Real lw_up (int i, int j) const { return value_at(rad_fluxes, IntVect(i, j, 0), 2); }
     Real skin (int i, int j) const
     {
-        return value_at(*radiation.prognostic_surface_temperature_state(0), IntVect(i, j, 0), 0);
+        return value_at(*radiation.rad.prognostic_surface_temperature_state(0), IntVect(i, j, 0), 0);
     }
 };
 
@@ -381,7 +382,7 @@ TEST(TwoStreamLandMask, AllWaterLevel)
     fill_mask(water, 2);
     r.sweep(&water);
     r.update(&water);
-    const MultiFab& t = *r.radiation.prognostic_surface_temperature_state(0);
+    const MultiFab& t = *r.radiation.rad.prognostic_surface_temperature_state(0);
     EXPECT_EQ(t.min(0), t_skin0);
     EXPECT_EQ(t.max(0), t_skin0);
     const Real lw_sea = stefan_boltzmann * static_cast<Real>(std::pow(sea_temperature(), 4));
@@ -696,23 +697,23 @@ TEST(TwoStreamLandMask, SnowAndRainSkipTheWaterColumns)
     src.snow.accum = &snowfall;
     rain.setVal(Real(0.0));
     snowfall.setVal(Real(0.0));
-    r.radiation.hydrology_begin_step(0, src, 0);
+    r.radiation.land.hydrology_begin_step(0, src, 0);
     r.sweep(&mask);
     bare.sweep(&bare_mask);
 
     rain.setVal(Real(1.0));
     snowfall.setVal(Real(0.5));
-    r.radiation.hydrology_end_step(0, src, 0, Real(10.0));
+    r.radiation.land.hydrology_end_step(0, src, 0, Real(10.0));
     r.update(&mask);
     bare.update(&bare_mask);
 
-    ASSERT_NE(r.radiation.seb_sw_net(0), nullptr);
-    ASSERT_NE(bare.radiation.seb_sw_net(0), nullptr);
-    ASSERT_NE(r.radiation.snow_swe(0), nullptr);
-    ASSERT_NE(r.radiation.seb_q_sfc(0), nullptr);
+    ASSERT_NE(r.radiation.land.seb_sw_net(0), nullptr);
+    ASSERT_NE(bare.radiation.land.seb_sw_net(0), nullptr);
+    ASSERT_NE(r.radiation.land.snow_swe(0), nullptr);
+    ASSERT_NE(r.radiation.land.seb_q_sfc(0), nullptr);
     // The net shortwave the balance used: from the sweep, with the albedo of its start.
     const auto sw_net = [] (const MaskRun& run, int i, int j) {
-        return value_at(*run.radiation.seb_sw_net(0), IntVect(i, j, 0), 0);
+        return value_at(*run.radiation.land.seb_sw_net(0), IntVect(i, j, 0), 0);
     };
     for (int j = 0; j < 4; ++j) {
         for (int i = 0; i < 4; ++i) {
@@ -727,8 +728,8 @@ TEST(TwoStreamLandMask, SnowAndRainSkipTheWaterColumns)
 
     for (int j = 0; j < 4; ++j) {
         for (int i = 0; i < 4; ++i) {
-            const Real swe = value_at(*r.radiation.snow_swe(0), IntVect(i, j, 0), 0);
-            const Real q_s = value_at(*r.radiation.seb_q_sfc(0), IntVect(i, j, 0), 0);
+            const Real swe = value_at(*r.radiation.land.snow_swe(0), IntVect(i, j, 0), 0);
+            const Real q_s = value_at(*r.radiation.land.seb_q_sfc(0), IntVect(i, j, 0), 0);
             if (i >= 2) {
                 EXPECT_EQ(swe, Real(0.0)) << i << " " << j;
                 EXPECT_EQ(q_s, q_soil0) << i << " " << j;
@@ -739,4 +740,62 @@ TEST(TwoStreamLandMask, SnowAndRainSkipTheWaterColumns)
             }
         }
     }
+}
+
+namespace {
+
+// Makes amrex::Abort throw amrex::RuntimeError for the life of the object.
+class ScopedThrowOnAbort
+{
+public:
+    ScopedThrowOnAbort () : m_saved(amrex::system::throw_exception)
+    {
+        amrex::system::throw_exception = true;
+    }
+    ~ScopedThrowOnAbort () { amrex::system::throw_exception = m_saved; }
+    ScopedThrowOnAbort (const ScopedThrowOnAbort&) = delete;
+    ScopedThrowOnAbort& operator= (const ScopedThrowOnAbort&) = delete;
+private:
+    bool m_saved;
+};
+
+// The message of the abort @p f raises, or "" when it returns.
+template <class F>
+std::string abort_message (F&& f)
+{
+    try { f(); } catch (const std::exception& e) { return e.what(); }
+    return {};
+}
+
+} // namespace
+
+// Motivation: ForceRestoreLand::step and residual index the land mask and the footprints
+// with the MFIter of the land's own 2D fields. A caller other than the two-stream model
+// (whose advance() checks the layout first) could hand fields on other grids, and would
+// read the wrong box. Both must stop, naming themselves, rather than mix up the columns.
+TEST(TwoStreamLandMask, LandStepAndResidualStopOnFieldsOffTheLevelGrids)
+{
+    MaskRun r;
+    // One box over the whole surface: not the level's four.
+    const BoxArray one_box(makeSlab(r.L.domain, 2, 0));
+    const DistributionMapping one_dm(one_box);
+    iMultiFab mask(one_box, one_dm, 1, 0);
+    mask.setVal(1);
+    MultiFab footprint(one_box, one_dm, 1, 0);
+    footprint.setVal(Real(0.0));
+    // On the level's grids, both pass.
+    iMultiFab good_mask(r.L.ba2d, r.L.dm, 1, 0);
+    good_mask.setVal(1);
+
+    ScopedThrowOnAbort guard;
+    const std::string layout = "not on the level's 2D grids";
+    EXPECT_NE(abort_message([&] { (void)r.radiation.land.residual(0, nullptr, &mask); })
+                  .find("ForceRestoreLand::residual: the land mask is " + layout), std::string::npos);
+    EXPECT_NE(abort_message([&] { (void)r.radiation.land.residual(0, &footprint, nullptr); })
+                  .find("ForceRestoreLand::residual: the building footprints are " + layout), std::string::npos);
+    EXPECT_NE(abort_message([&] { (void)r.radiation.land.step(0, 1, Real(10.0), false, nullptr, &mask); })
+                  .find("ForceRestoreLand::step: the land mask is " + layout), std::string::npos);
+    EXPECT_NE(abort_message([&] { (void)r.radiation.land.step(0, 1, Real(10.0), false, &footprint, nullptr); })
+                  .find("ForceRestoreLand::step: the building footprints are " + layout), std::string::npos);
+    EXPECT_EQ(abort_message([&] { (void)r.radiation.land.residual(0, nullptr, &good_mask); }), "");
 }
