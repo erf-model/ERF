@@ -124,6 +124,14 @@ public:
     amrex::iMultiFab* GetMask () { return m_cf_mask.get(); }
 
     /**
+     * With two-way coupling, leave out of the tangential slopes of the face fill the coarse faces
+     * the fine level covers on both sides, which the average-down overwrites (see InterpFace).
+     *
+     * @param[in] skip whether to leave them out
+     */
+    void SetSkipCoveredSlopes (bool skip) { m_skip_covered_slopes = skip; }
+
+    /**
      * Fill fine data in the set region.
      *
      * @param[in,out] mf   MultiFab to be filled
@@ -182,6 +190,8 @@ private:
     std::unique_ptr<amrex::MultiFab> m_cf_crse_data_old;
     std::unique_ptr<amrex::MultiFab> m_cf_crse_data_new;
     std::unique_ptr<amrex::iMultiFab> m_cf_mask;
+    std::unique_ptr<amrex::iMultiFab> m_crse_covered;   // coarse cells the fine level covers (InterpFace)
+    bool m_skip_covered_slopes = false;                 // SetSkipCoveredSlopes
     bool m_loglaw = false;                              // log-law c/f fill (SetLogLawFill)
     amrex::Real m_loglaw_z0 = amrex::Real(0.1);
     amrex::MultiFab const* m_loglaw_tblank = nullptr;

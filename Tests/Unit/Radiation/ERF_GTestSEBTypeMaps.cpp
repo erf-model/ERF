@@ -385,3 +385,61 @@ TEST(SEBTypeMaps, AbovePorosityCountsUsableLandColumns)
     q.setVal(Real(0.20));
     EXPECT_EQ(seb_above_porosity(q, soil, &mask).n_columns, 0);
 }
+
+// The land roughness of each land-use category with erf.most.roughness_type_land =
+// vegetation_table. Z0MVT is transcribed here from NoahmpTable.TBL (modified IGBP MODIS),
+// independently of ERF_NoahMPVegetationTable.H; Z0SOIL is 0.002 m.
+TEST(SEBTypeMaps, ColumnRoughnessPinsEveryCategory)
+{
+    constexpr std::array<double, 21> z0mvt{0.0,
+        1.09, 1.10, 0.85, 0.80, 0.80, 0.20, 0.06, 0.60, 0.50, 0.12,
+        0.30, 0.15, 1.00, 0.14, 0.00, 0.00, 0.00, 0.30, 0.20, 0.03};
+    const double z0soil = 0.002;
+    const double fv = 0.75;
+    EXPECT_EQ(noahmp_soil_roughness, Real(z0soil));
+    const SEBTypeTables t = make_seb_type_tables();
+    const Real tol = sizeof(Real) == 8 ? Real(1.0e-15) : Real(1.0e-6);
+    for (int c = 1; c < SEBTypeTables::n_veg; ++c) {
+        EXPECT_EQ(t.veg[c].z0, Real(z0mvt[c])) << c;
+        double want = 0;
+        if (c == 13 || c == 20) {            // no vegetation, Z0MVT > 0: the full Z0MVT
+            want = z0mvt[c];
+        } else if (c == 15 || c == 16 || c == 17) {  // no vegetation, Z0MVT = 0: Z0SOIL
+            want = z0soil;
+        } else {                             // vegetated: the blend of the one value
+            want = fv * z0mvt[c] + (1.0 - fv) * z0soil;
+        }
+        EXPECT_NEAR(seb_column_roughness(t.veg[c], Real(fv), noahmp_soil_roughness), Real(want),
+                    tol * Real(want)) << c;
+    }
+    // Grasslands (10) at the deck's fraction: 0.75 * 0.12 + 0.25 * 0.002 = 0.0905 m, the
+    // one domain roughness of WRFInput_SEBTypeMaps.
+    EXPECT_NEAR(seb_column_roughness(t.veg[10], Real(0.75), noahmp_soil_roughness), Real(0.0905),
+                tol * Real(0.0905));
+    // The fraction's ends: bare soil and the full vegetation roughness.
+    EXPECT_EQ(seb_column_roughness(t.veg[1], Real(0.0), noahmp_soil_roughness), noahmp_soil_roughness);
+    EXPECT_EQ(seb_column_roughness(t.veg[1], Real(1.0), noahmp_soil_roughness), t.veg[1].z0);
+    // The categories without vegetation do not take the fraction.
+    EXPECT_EQ(seb_column_roughness(t.veg[13], Real(0.0), noahmp_soil_roughness), t.veg[13].z0);
+    // An invalid category gives 0, which ERF::init_seb_type_maps refuses first.
+    EXPECT_EQ(seb_column_roughness(t.veg_of(0), Real(fv), noahmp_soil_roughness), Real(0.0));
+    EXPECT_EQ(seb_column_roughness(t.veg_of(21), Real(fv), noahmp_soil_roughness), Real(0.0));
+}
+
+// The roughness map: a land column takes its category's roughness and a water column holds
+// -1, which SurfaceLayer::set_land_roughness leaves at the sea roughness.
+TEST(SEBTypeMaps, RoughnessMapHoldsLandColumnsAndMarksWater)
+{
+    const Level L{};
+    // Grasslands, urban, barren on land; grasslands in a water column.
+    const iMultiFab veg = column_field(L, {10, 13, 16, 10});
+    const iMultiFab mask = column_field(L, {1, 2, 1, 0});
+    const MultiFab z0 = seb_roughness_map(veg, mask, Real(0.75));
+    EXPECT_EQ(z0.nComp(), 1);
+    EXPECT_EQ(z0.boxArray(), veg.boxArray());
+    const Real tol = sizeof(Real) == 8 ? Real(1.0e-15) : Real(1.0e-6);
+    EXPECT_NEAR(value_at(z0, 0), Real(0.0905), tol * Real(0.0905));
+    EXPECT_EQ(value_at(z0, 1), noahmp_vegetation_params(13)->z0);   // a building column (mask 2) is land
+    EXPECT_EQ(value_at(z0, 2), noahmp_soil_roughness);
+    EXPECT_EQ(value_at(z0, 3), Real(-1.0));
+}

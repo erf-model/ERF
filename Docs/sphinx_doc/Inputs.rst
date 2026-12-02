@@ -5118,12 +5118,26 @@ the ones marked **Required** abort the run if they are not given.
 | **erf.most.rico.qsat_z0**             | surface saturation mixing ratio used by the RICO         | Real                | 0.001            |
 |                                       | formulation                                              |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
-| **erf.most.roughness_type_land**      | how the roughness length is computed over land           | constant            | constant         |
+| **erf.most.roughness_type_land**      | how the roughness length is computed over land.          | constant,           | constant         |
+|                                       | constant: erf.most.z0 (or most.roughness_file_name)      | vegetation_table    |                  |
+|                                       | everywhere. vegetation_table: each land column takes the |                     |                  |
+|                                       | roughness of its land-use category from the initial      |                     |                  |
+|                                       | file, seb_vegetation_fraction * Z0MVT + (1 -             |                     |                  |
+|                                       | seb_vegetation_fraction) * Z0SOIL for a category with    |                     |                  |
+|                                       | vegetation, Z0MVT for 13 and 20, Z0SOIL = 0.002 m for    |                     |                  |
+|                                       | 15, 16 and 17 (Noah-MP's table); water columns keep the  |                     |                  |
+|                                       | sea roughness. vegetation_table needs                    |                     |                  |
+|                                       | erf.radiation_model = TwoStream and                      |                     |                  |
+|                                       | erf.radiation.seb_vegetation_type_from_file = true, the  |                     |                  |
+|                                       | moeng or rotate flux type on the z-low face and no EB    |                     |                  |
+|                                       | terrain; it stops with most.roughness_file_name, with    |                     |                  |
+|                                       | erf.most.z0 unless roughness_type_sea = constant, and    |                     |                  |
+|                                       | without erf.most.z0 when roughness_type_sea = constant   |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
-| **erf.most.roughness_type_sea**       | how the roughness length is computed over water          | charnock, coare3.0, | charnock         |
-|                                       |                                                          | donelan,            |                  |
-|                                       |                                                          | modified_charnock,  |                  |
-|                                       |                                                          | wave_coupled,       |                  |
+| **erf.most.roughness_type_sea**       | how the roughness length is computed over water.         | charnock, coare3.0, | charnock         |
+|                                       | constant: erf.most.z0 (needed with roughness_type_land = | donelan,            |                  |
+|                                       | vegetation_table), with the land formulas for momentum   | modified_charnock,  |                  |
+|                                       | and heat                                                 | wave_coupled,       |                  |
 |                                       |                                                          | constant            |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.smooth_flow_viscosity**    | include the viscous term in the variable roughness       | Boolean             | true             |
@@ -5953,10 +5967,6 @@ file holds ``LANDMASK``. Every other level, a metgrid level with no file or with
 has no ``LANDMASK`` included, takes ``erf.is_land`` of its level (default 1), so a level 1 over
 a level 0 of water is land unless ``erf.is_land`` says otherwise.
 
-The WW3 coupling rewrites the land mask from the wave height at every step. A column that turns
-from water to land would resume the balance from the state it held as water, so a build with the
-WW3 coupling stops at the start when ``erf.radiation.seb_prognostic_enable`` is true.
-
 A run with no water column is unchanged. These runs change: a ``seb_enable`` run with
 ``erf.is_land = 0`` on a level, a ``seb_enable`` run whose ``wrfinput`` or metgrid ``LANDMASK``
 has zeros, and a restart of such a run from a checkpoint written before this behavior (the water
@@ -6353,8 +6363,10 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | its canopy: RS, RSMAX, RGL, TOPT and HS; 13, 15, 16, 17    |                    |                  |
 |                                                    | and 20 give the column no vegetation (bare ground). Needs  |                    |                  |
 |                                                    | seb_surface_layer_uses_moisture, seb_vegetation_type       |                    |                  |
-|                                                    | (seb_vegetation_fraction, seb_leaf_area_index and the      |                    |                  |
-|                                                    | roughness stay one value), erf.init_type = WRFInput and no |                    |                  |
+|                                                    | (seb_vegetation_fraction and seb_leaf_area_index stay one  |                    |                  |
+|                                                    | value; so does the roughness unless                        |                    |                  |
+|                                                    | erf.most.roughness_type_land = vegetation_table),          |                    |                  |
+|                                                    | erf.init_type = WRFInput and no                            |                    |                  |
 |                                                    | land-surface, urban or surface model. A land column outside|                    |                  |
 |                                                    | 1-20, or a file whose MMINLU is not a MODIS table, stops at|                    |                  |
 |                                                    | start-up; a file without MMINLU is read as MODIS           |                    |                  |

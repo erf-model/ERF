@@ -1087,6 +1087,9 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
                                                             sst_lev[lev], tsk_lev[lev], lmask_lev[lev], &mapfac[lev]);
         }
     }
+    // The land roughness of each column from its land-use category (land_type_lev, just
+    // filled from the level below): make_SurfaceLayer_at_level has set one z0.
+    apply_seb_roughness_map(lev);
 
     // ********************************************************************************************
     // The RANS wall distance on the new grids: init_stuff reset it to bogus_large_value
@@ -1851,6 +1854,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
             }
         }
     }
+    // The land roughness of each column from its land-use category (land_type_lev, carried
+    // over from the old grids and the level below): make_SurfaceLayer_at_level has set one z0.
+    apply_seb_roughness_map(lev);
 
     // ********************************************************************************************
     // The RANS wall distance on the new grids: init_stuff reset it to bogus_large_value

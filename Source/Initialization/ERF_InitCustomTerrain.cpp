@@ -294,8 +294,8 @@ init_my_custom_terrain ( const Geometry& geom,
 
                 // Location of nodes
                 Real x = (ProbLoArr[0] + ii * dx[0]) / mf_m - ridge_xc;
+                z_arr(i,j,k0) = z_offset + slope * amrex::max(half_width - std::abs(x), Real(0.));
 
-                z_arr(i,j,k0) = z_offset + slope * amrex::max(half_width - std::abs(x), zero);
             });
 
         } else if (custom_terrain_type == "None") {

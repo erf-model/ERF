@@ -492,8 +492,7 @@ TEST(TwoStreamLandMask, AverageDownOfSeveralFieldsIsOneCall)
 }
 
 // Whether a level has water is read from its mask, with no radiation step before it, and
-// again after the mask is rewritten (the WW3 coupling rewrites it during a run). A
-// building's column (2) is land; no mask is all land.
+// again after the mask is rewritten. A building's column (2) is land; no mask is all land.
 void set_mask_column (iMultiFab& mask, int ic, int jc, int value)
 {
     for (MFIter mfi(mask); mfi.isValid(); ++mfi) {

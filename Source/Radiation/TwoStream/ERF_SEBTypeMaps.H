@@ -29,8 +29,10 @@
  * Only the surface's moisture uses the maps: the wilting point, field capacity, porosity,
  * Clapp-Hornberger b and saturated matric potential of the bare-soil resistance and of the
  * pore air's relative humidity, and the canopy's RS, RSMAX, RGL, TOPT and HS. The
- * hydrology's porosity and field capacity, the soil's heat capacity, the roughness length,
- * the vegetated fraction and the leaf area index keep the values of the one category.
+ * hydrology's porosity and field capacity, the soil's heat capacity, the vegetated fraction
+ * and the leaf area index keep the values of the one category. The surface layer's land
+ * roughness takes the land-use map too with erf.most.roughness_type_land = vegetation_table
+ * (seb_column_roughness, seb_roughness_map).
  */
 
 /** One soil category's parameters used by the moisture of the balance. */
@@ -52,6 +54,7 @@ struct SEBVegetationColumnParams
     amrex::Real rgl = 0;     ///< RGL radiation stress parameter [W/m^2]
     amrex::Real t_opt = 0;   ///< TOPT optimum transpiration air temperature [K]
     amrex::Real hs = 0;      ///< HS vapor pressure deficit parameter [1/(kg/kg)]
+    amrex::Real z0 = 0;      ///< Z0MVT momentum roughness length of the vegetation [m]
     int valid = 0;           ///< 1 when the category exists (1-20)
     int vegetated = 0;       ///< 1 when it has vegetation (LAI > 0 in some month; not 13, 15, 16, 17, 20)
 };
@@ -83,6 +86,25 @@ struct SEBTypeTables
         return (c >= 1 && c < n_veg) ? veg[c] : veg[0];
     }
 };
+
+/**
+ * @brief The land roughness length [m] of one land-use category, with the vegetated
+ * fraction @p f_veg (erf.radiation.seb_vegetation_fraction):
+ * - a vegetated category: f_veg * Z0MVT + (1 - f_veg) * Z0SOIL, the rule of the one domain
+ *   roughness (RadChoice::seb_land_roughness);
+ * - a category without vegetation whose Z0MVT > 0 (13 urban, 20 barren tundra): Z0MVT;
+ * - a category without vegetation whose Z0MVT = 0 (15 snow and ice, 16 barren, 17 water):
+ *   Z0SOIL (noahmp_soil_roughness, 0.002 m).
+ * Returns 0 for an invalid category.
+ */
+[[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real seb_column_roughness (const SEBVegetationColumnParams& v, amrex::Real f_veg,
+                                  amrex::Real z0_soil) noexcept
+{
+    if (!v.valid) { return amrex::Real(0.0); }
+    if (v.vegetated) { return f_veg * v.z0 + (amrex::Real(1.0) - f_veg) * z0_soil; }
+    return (v.z0 > amrex::Real(0.0)) ? v.z0 : z0_soil;
+}
 
 /** @brief The tables of ERF_NoahMPSoilTable.H and ERF_NoahMPVegetationTable.H, by category. */
 [[nodiscard]] SEBTypeTables make_seb_type_tables ();
@@ -153,5 +175,16 @@ struct SEBAbovePorosity
 [[nodiscard]] SEBAbovePorosity seb_above_porosity (const amrex::MultiFab& q,
                                                    const amrex::iMultiFab& soil,
                                                    const amrex::iMultiFab* land_mask);
+
+/**
+ * @brief The land roughness map of one level for erf.most.roughness_type_land =
+ * vegetation_table: a one-component MultiFab on the layout of @p vegetation (ERF's
+ * land_type_lev) holding, in each land column (@p land_mask >= 1), seb_column_roughness of
+ * its category with @p f_veg, and -1 in each water column (which keeps its sea roughness).
+ * A land column of an invalid category holds 0; ERF::init_seb_type_maps refuses those first.
+ */
+[[nodiscard]] amrex::MultiFab seb_roughness_map (const amrex::iMultiFab& vegetation,
+                                                 const amrex::iMultiFab& land_mask,
+                                                 amrex::Real f_veg);
 
 #endif

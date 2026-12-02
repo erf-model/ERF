@@ -9,6 +9,72 @@ using namespace amrex;
 namespace {
 
 /**
+ * Whether the coarse face of direction idim at (ic,jc,kc) lies between two coarse cells that the
+ * fine level covers (cov holds 1 in them): two-way coupling replaces such a face by the average of
+ * the fine faces over it, which the fine level has itself projected.  Never, when skip is false.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool cf_crse_face_covered (Array4<int const> const& cov, bool skip, int ic, int jc, int kc, int idim) noexcept
+{
+    if (!skip) { return false; }
+    const int il = ic - ((idim == 0) ? 1 : 0);
+    const int jl = jc - ((idim == 1) ? 1 : 0);
+    const int kl = kc - ((idim == 2) ? 1 : 0);
+    if (!cov.contains(ic,jc,kc) || !cov.contains(il,jl,kl)) { return false; }
+    return (cov(ic,jc,kc) != 0) && (cov(il,jl,kl) != 0);
+}
+
+/**
+ * interp_face_reg (AMReX_InterpFaceReg_3D_C.H) for one component, except that with skip (two-way
+ * coupling) a tangential slope is not taken from a coarse face the fine level covers on both
+ * sides.  The fine faces over a coarse face would then depend on what the two-way average-down
+ * puts into the covered coarse faces -- at a re-entrant corner of the fine level, where the plane
+ * of a coarse/fine face runs on into the region the level covers -- and the coarse/fine faces it
+ * fills at the start of a coarse step would differ from the ones the fine level was projected with
+ * at the end of the last.  There the slope in that direction is left out, as interp_face_reg does
+ * at the edge of the domain.  With one-way coupling the covered coarse faces keep the coarse
+ * level's own values, the fill is consistent from one step to the next, and nothing is left out.
+ * Everywhere else this is interp_face_reg, bit for bit.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void cf_interp_face_reg (int i, int j, int k, IntVect const& rr, Array4<Real> const& fine,
+                         Array4<Real const> const& crse, Array4<int const> const& cov, bool skip,
+                         Box const& domface, int idim) noexcept
+{
+    const int ic = amrex::coarsen(i,rr[0]);
+    const int jc = amrex::coarsen(j,rr[1]);
+    const int kc = amrex::coarsen(k,rr[2]);
+    fine(i,j,k,0) = crse(ic,jc,kc,0);
+
+    const int fidx[3] = {i, j, k};
+    const int cidx[3] = {ic, jc, kc};
+    for (int t = 0; t < AMREX_SPACEDIM; ++t) {
+        if (t == idim || rr[t] <= 1) { continue; }
+        if (cidx[t] == domface.smallEnd(t) || cidx[t] == domface.bigEnd(t)) { continue; }
+        const int dt[3] = {(t == 0) ? 1 : 0, (t == 1) ? 1 : 0, (t == 2) ? 1 : 0};
+        const int ip = ic+dt[0], jp = jc+dt[1], kp = kc+dt[2];
+        const int im = ic-dt[0], jm = jc-dt[1], km = kc-dt[2];
+        if (cf_crse_face_covered(cov, skip, ip, jp, kp, idim) ||
+            cf_crse_face_covered(cov, skip, im, jm, km, idim)) { continue; }
+
+        const Real cp = crse(ip,jp,kp,0);
+        const Real c0 = crse(ic,jc,kc,0);
+        const Real cm = crse(im,jm,km,0);
+        Real sf = Real(1.0);
+        const Real dc = Real(0.5) * (cp - cm);
+        const Real df = Real(2.0) * (cp - c0);
+        const Real db = Real(2.0) * (c0 - cm);
+        Real sl = (df*db >= Real(0.0)) ? amrex::min(std::abs(df),std::abs(db)) : Real(0.);
+        sl = std::copysign(Real(1.),dc)*amrex::min(sl,std::abs(dc));
+        if (dc != Real(0.0)) {
+            sf = amrex::min(sf, sl / dc);
+        }
+        const Real off = (static_cast<Real>(fidx[t] - cidx[t]*rr[t]) + Real(0.5)) / Real(rr[t]) - Real(0.5);
+        fine(i,j,k,0) += off * dc * sf;
+    }
+}
+
+/**
  * Whether the face between the cells (i,j,k) and (i-di,j-dj,k-dk) touches a fully solid cell
  * (solid fraction one). Plain functions, not lambdas, so the kernels below can call them.
  */
@@ -127,6 +193,7 @@ void ERFFillPatcher::Define (BoxArray const& fba, DistributionMapping const& fdm
     if (m_cf_crse_data_old) m_cf_crse_data_old.reset();
     if (m_cf_crse_data_new) m_cf_crse_data_new.reset();
     if (m_cf_mask) m_cf_mask.reset();
+    if (m_crse_covered) m_crse_covered.reset();
 
     // Index type for the BL/BA
     IndexType m_ixt = fba.ixType();
@@ -153,6 +220,27 @@ void ERFFillPatcher::Define (BoxArray const& fba, DistributionMapping const& fdm
     // Two coarse patches to hold the data to be interpolated
     m_cf_crse_data_old = std::make_unique<MultiFab> (cf_cba, fdm, m_ncomp, 0);
     m_cf_crse_data_new = std::make_unique<MultiFab> (cf_cba, fdm, m_ncomp, 0);
+
+    // Which coarse cells the fine level covers, on the coarse boxes as cells grown by one, so that
+    //    InterpFace can tell the coarse faces between two covered cells (cf_interp_face_reg)
+    {
+        const BoxArray cf_cells = amrex::convert(cf_cba, IntVect(0));
+        m_crse_covered = std::make_unique<iMultiFab> (cf_cells, fdm, 1, 1);
+        m_crse_covered->setVal(0);
+        BoxArray covered_ba = amrex::convert(fba, IntVect(0));
+        covered_ba.coarsen(m_ratio);
+        const std::vector<IntVect> pshifts = m_cgeom.periodicity().shiftIntVect();
+        for (MFIter mfi(*m_crse_covered); mfi.isValid(); ++mfi) {
+            const Box& gbx = mfi.fabbox();
+            const Array4<int>& cv = m_crse_covered->array(mfi);
+            for (const auto& sh : pshifts) {
+                for (const auto& is : covered_ba.intersections(gbx + sh)) {
+                    const Box b = is.second - sh;
+                    ParallelFor(b, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept { cv(i,j,k) = 1; });
+                }
+            }
+        }
+    }
 
     // Integer masking array
     m_cf_mask = std::make_unique<iMultiFab> (fba, fdm, 1, 0);
@@ -348,10 +436,7 @@ void ERFFillPatcher::InterpFace (MultiFab& fine,
                                  MultiFab const& crse,
                                  int mask_val)
 {
-    int ncomp = 1;
     IntVect ratio = m_ratio;
-
-    FArrayBox slope;
 
     //
     // This box is only used to make sure we don't look outside
@@ -373,12 +458,11 @@ void ERFFillPatcher::InterpFace (MultiFab& fine,
     {
         Box const& fbx = mfi.validbox();
 
-        slope.resize(fbx,ncomp,The_Async_Arena());
-
         Array4<Real> const&       fine_arr = fine.array(mfi);
-        Array4<Real> const&      slope_arr = slope.array();
         Array4<Real const> const& crse_arr = crse.const_array(mfi);
         Array4<int const> const&  mask_arr = m_cf_mask->const_array(mfi);
+        Array4<int const> const&   cov_arr = m_crse_covered->const_array(mfi);
+        const bool                    skip = m_skip_covered_slopes;
 
         if (fbx.type(0) == IndexType::NODE) // x-faces
         {
@@ -388,7 +472,7 @@ void ERFFillPatcher::InterpFace (MultiFab& fine,
                 if (mask_arr(i,j,k) == mask_val) { // x-faces
                     const int ii = coarsen(i,ratio[0]);
                     if (i-ii*ratio[0] == 0) {
-                        interp_face_reg(i,j,k,ratio,fine_arr,0,crse_arr,slope_arr,ncomp,per_grown_domain,0);
+                        cf_interp_face_reg(i,j,k,ratio,fine_arr,crse_arr,cov_arr,skip,per_grown_domain,0);
                     }
                 }
             });
@@ -415,7 +499,7 @@ void ERFFillPatcher::InterpFace (MultiFab& fine,
                 if (mask_arr(i,j,k) == mask_val) {
                     const int jj = coarsen(j,ratio[1]);
                     if (j-jj*ratio[1] == 0) {
-                        interp_face_reg(i,j,k,ratio,fine_arr,0,crse_arr,slope_arr,ncomp,per_grown_domain,1);
+                        cf_interp_face_reg(i,j,k,ratio,fine_arr,crse_arr,cov_arr,skip,per_grown_domain,1);
                     }
                 }
             });
@@ -441,7 +525,7 @@ void ERFFillPatcher::InterpFace (MultiFab& fine,
                 if (mask_arr(i,j,k) == mask_val) {
                     const int kk = coarsen(k,ratio[2]);
                     if (k-kk*ratio[2] == 0) {
-                        interp_face_reg(i,j,k,ratio,fine_arr,0,crse_arr,slope_arr,1,per_grown_domain,2);
+                        cf_interp_face_reg(i,j,k,ratio,fine_arr,crse_arr,cov_arr,skip,per_grown_domain,2);
                     }
                 }
             });
