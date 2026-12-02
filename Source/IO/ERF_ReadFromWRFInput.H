@@ -32,9 +32,57 @@ file_box_to_erf (amrex::Box file_box, const amrex::IntVect& shift)
     return file_box;
 }
 
+/**
+ * Restrict a MultiFab box's fill region \p gbx (valid + ghosts) to the horizontal
+ * footprint of one wrfinput file's \p sub_typed (sharing its x,y index type).
+ *
+ * Returns an empty Box when \p vbx does not intersect \p sub_typed horizontally
+ * (i.e., the box belongs to a different sibling nest). When \p vbx lies inside
+ * \p sub_typed (single-nest or disjoint sibling nests), returns \p gbx unchanged
+ * so lateral ghosts clamp to the nest edge. When \p vbx spans touching sibling
+ * nests, clips only the interior seam so adjacent nests are not overwritten.
+ */
+inline amrex::Box
+subdomain_fill_box (const amrex::Box& gbx,
+                    const amrex::Box& vbx,
+                    const amrex::Box& sub_typed)
+{
+    amrex::Box vbx2d(vbx);
+    amrex::Box sub2d(sub_typed);
+    vbx2d.setRange(2, 0);
+    sub2d.setRange(2, 0);
+    if (!(vbx2d & sub2d).ok()) {
+        return amrex::Box();
+    }
+
+    amrex::Box fill_bx = gbx;
+    for (int d = 0; d < 2; ++d) {
+        if (vbx.smallEnd(d) < sub_typed.smallEnd(d)) {
+            fill_bx.setSmall(d, amrex::max(fill_bx.smallEnd(d), sub_typed.smallEnd(d)));
+        }
+        if (vbx.bigEnd(d) > sub_typed.bigEnd(d)) {
+            fill_bx.setBig(d, amrex::min(fill_bx.bigEnd(d), sub_typed.bigEnd(d)));
+        }
+    }
+    return fill_bx;
+}
+
 } // namespace erf_wrfinput
 
 #ifdef ERF_USE_NETCDF
+#include <AMReX_FArrayBox.H>
+#include <AMReX_Geometry.H>
+#include <AMReX_MultiFab.H>
+
+void
+init_terrain_from_wrfinput (int lev,
+                            amrex::Geometry& geom,
+                            const amrex::Real& z_top,
+                            const amrex::Box& subdomain,
+                            amrex::MultiFab* z_phys_nd,
+                            const amrex::MultiFab& NC_PH_fab,
+                            const amrex::MultiFab& NC_PHB_fab,
+                            const bool& avg_grid_faces_to_nodes);
 void
 read_from_wrfinput (int lev,
                     const amrex::Box& subdomain,
