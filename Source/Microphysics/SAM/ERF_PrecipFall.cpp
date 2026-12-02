@@ -139,6 +139,9 @@ SAM::PrecipFall (const SolverChoice& sc)
         qpg->FillBoundary(m_geom.periodicity());
         mic_fab_vars[MicVar::rho]->FillBoundary(m_geom.periodicity());
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
         for (MFIter mfi(*qp, TileNoZ()); mfi.isValid(); ++mfi) {
             auto qpr_array    = qpr->array(mfi);
             auto qps_array    = qps->array(mfi);

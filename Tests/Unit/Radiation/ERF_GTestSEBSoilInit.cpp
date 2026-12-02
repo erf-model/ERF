@@ -19,6 +19,7 @@
 #include <ERF_RadStruct.H>
 #include <ERF_SEBSoilInit.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 // The first soil water of the force-restore balance from the soil moisture profile of the
 // initial file (ERF_SEBSoilInit.H, erf.radiation.seb_init_soil_moisture_from_file): the
@@ -210,10 +211,10 @@ struct Level
 // The deep water the test writes in place of ERF::init_seb_soil_moisture_from_file. With
 // the input off the class hands out no writable field, so the test takes the read-only
 // one: the balance must then overwrite what is written here.
-void write_deep (TwoStreamRadiation& radiation)
+void write_deep (TwoStreamWithLand& radiation)
 {
-    MultiFab* state_deep = radiation.seb_q_deep_state(0);
-    MultiFab* deep = state_deep ? state_deep : const_cast<MultiFab*>(radiation.seb_q_deep(0));
+    MultiFab* state_deep = radiation.land.seb_q_deep_state(0);
+    MultiFab* deep = state_deep ? state_deep : const_cast<MultiFab*>(radiation.land.seb_q_deep(0));
     AMREX_ALWAYS_ASSERT(deep != nullptr);
     set_column(*deep, 0, 0, 0, q_deep_west);
     set_column(*deep, 1, 0, 0, q_deep_east);
@@ -232,8 +233,8 @@ StepResult one_step (bool soil_from_file)
     state.setVal(Real(1.0), Rho_comp, 1);
     state.setVal(getThgivenRandT(Real(1.0), Real(290.0), RdoCp), RhoTheta_comp, 1);
 
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
     write_deep(radiation);
 
@@ -244,17 +245,17 @@ StepResult one_step (bool soil_from_file)
     MultiFab rad_fluxes(convert(L.ba, IntVect(0, 0, 1)), L.dm, 4, 0);
     const Vector<const MultiFab*> radiation_inputs {};
 
-    radiation.advance(0, 1, Real(0.0), dt, "pre_dycore",
-                      state, nullptr, L.geom, lsm, radiation_inputs, false,
-                      &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr,
-                      0.0, false);
-    radiation.advance(0, 1, dt, dt, "post_dycore",
-                      state, nullptr, L.geom, lsm, radiation_inputs, false,
-                      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                      0.0, false);
+    radiation.rad.advance(0, 1, Real(0.0), dt, "pre_dycore",
+                          state, nullptr, L.geom, lsm, radiation_inputs, false,
+                          &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr,
+                          0.0, false);
+    radiation.rad.advance(0, 1, dt, dt, "post_dycore",
+                          state, nullptr, L.geom, lsm, radiation_inputs, false,
+                          nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                          0.0, false);
 
-    const MultiFab* q_s = radiation.seb_q_sfc_state(0);
-    const MultiFab* q_deep = radiation.seb_q_deep(0);
+    const MultiFab* q_s = radiation.land.seb_q_sfc_state(0);
+    const MultiFab* q_deep = radiation.land.seb_q_deep(0);
     AMREX_ALWAYS_ASSERT(q_s != nullptr && q_deep != nullptr);
     return {{value_at(*q_s, 0, 0), value_at(*q_s, 1, 0)},
             {value_at(*q_deep, 0, 0), value_at(*q_deep, 1, 0)}};
@@ -475,20 +476,20 @@ TEST(SEBSoilInit, DeepWaterIsCarriedStateOnlyWithTheInput)
     const Level L{};
     for (const bool on : {false, true}) {
         const RadChoice rad = balance(on);
-        TwoStreamRadiation radiation;
-        radiation.resize(1);
+        TwoStreamWithLand radiation;
+        radiation.resize(1, rad);
         radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
-        EXPECT_EQ(radiation.seb_q_deep_is_state(), on);
-        EXPECT_EQ(radiation.seb_q_deep_state(0) != nullptr, on);
-        EXPECT_NE(radiation.seb_q_sfc_state(0), nullptr);
+        EXPECT_EQ(radiation.land.seb_q_deep_is_state(), on);
+        EXPECT_EQ(radiation.land.seb_q_deep_state(0) != nullptr, on);
+        EXPECT_NE(radiation.land.seb_q_sfc_state(0), nullptr);
         // The deep temperature is not carried by this input
-        EXPECT_FALSE(radiation.seb_t_deep_is_state());
-        const Vector<MultiFab*> fields = radiation.seb_prognostic_fields(0);
+        EXPECT_FALSE(radiation.land.seb_t_deep_is_state());
+        const Vector<MultiFab*> fields = radiation.land.seb_prognostic_fields(0);
         ASSERT_EQ(static_cast<int>(fields.size()), on ? 3 : 2);
-        EXPECT_EQ(fields[1], radiation.seb_q_sfc_state(0));
-        if (on) { EXPECT_EQ(fields[2], radiation.seb_q_deep_state(0)); }
-        EXPECT_EQ(radiation.seb_q_deep(0)->min(0), q_deep_default);
-        EXPECT_EQ(radiation.seb_q_deep(0)->max(0), q_deep_default);
+        EXPECT_EQ(fields[1], radiation.land.seb_q_sfc_state(0));
+        if (on) { EXPECT_EQ(fields[2], radiation.land.seb_q_deep_state(0)); }
+        EXPECT_EQ(radiation.land.seb_q_deep(0)->min(0), q_deep_default);
+        EXPECT_EQ(radiation.land.seb_q_deep(0)->max(0), q_deep_default);
     }
 }
 
@@ -529,11 +530,11 @@ TEST(SEBSoilInit, CheckpointHoldsTheDeepWaterWithTheInput)
 
     for (const bool on : {true, false}) {
         const RadChoice rad = balance(on);
-        TwoStreamRadiation written;
-        written.resize(1);
+        TwoStreamWithLand written;
+        written.resize(1, rad);
         written.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
         write_deep(written);
-        written.write_checkpoint(0, on ? with : without);
+        written.land.write_checkpoint(0, on ? with : without);
     }
     EXPECT_TRUE(amrex::FileExists(with + deep_file));
     EXPECT_FALSE(amrex::FileExists(without + deep_file));
@@ -552,14 +553,14 @@ TEST(SEBSoilInit, CheckpointHoldsTheDeepWaterWithTheInput)
     };
     for (const Case& c : cases) {
         const RadChoice rad = balance(c.on);
-        TwoStreamRadiation radiation;
-        radiation.resize(1);
+        TwoStreamWithLand radiation;
+        radiation.resize(1, rad);
         radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
         testing::internal::CaptureStdout();
-        radiation.read_checkpoint(0, *c.chk, period);
+        radiation.land.read_checkpoint(0, *c.chk, period);
         const std::string report = testing::internal::GetCapturedStdout();
-        EXPECT_EQ(value_at(*radiation.seb_q_deep(0), 0, 0), c.west) << *c.chk << " " << c.on;
-        EXPECT_EQ(value_at(*radiation.seb_q_deep(0), 1, 0), c.east) << *c.chk << " " << c.on;
+        EXPECT_EQ(value_at(*radiation.land.seb_q_deep(0), 0, 0), c.west) << *c.chk << " " << c.on;
+        EXPECT_EQ(value_at(*radiation.land.seb_q_deep(0), 1, 0), c.east) << *c.chk << " " << c.on;
         // Only the I/O rank prints.
         if (!ParallelDescriptor::IOProcessor()) { continue; }
         if (c.note) {

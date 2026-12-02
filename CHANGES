@@ -133,6 +133,14 @@
        is unchanged.
        Answers change for runs with such a nest (TwoStream_PrognosticSEBShallowNest)
 
+    -- The force-restore surface energy balance moves out of the two-stream radiation model
+       into its own class, ForceRestoreLand (Source/LandSurfaceModel/ForceRestore). It holds
+       the skin and soil state, hydrology, snow, surface maps, diagnostics and checkpoint;
+       the two-stream model supplies its radiative forcing. The erf.radiation.seb_* inputs,
+       the TwoStream_* checkpoint files and the plotfile names are unchanged, and answers
+       do not change. Aborts for a non-finite skin, soil or surface-map value now start with
+       ForceRestoreLand: instead of TwoStreamRadiation:
+
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)
 

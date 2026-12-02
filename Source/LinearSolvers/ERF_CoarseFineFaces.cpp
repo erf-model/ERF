@@ -1104,6 +1104,9 @@ fill_cf_momentum (ERFFillPatcher& patcher, MultiFab& mom, const MultiFab& area, 
     MultiFab flux(mom.boxArray(), mom.DistributionMap(), 1, 0);
     flux.setVal(not_set);
     patcher.FillSet(flux, time_d, null_bc, bcs);
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     for (MFIter mfi(flux, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box bx = mfi.tilebox();
         const auto f = flux.const_array(mfi);
@@ -1157,6 +1160,9 @@ void ERF::FillSetZMomentumCF (int lev, double time_d, MultiFab& zmom)
     MultiFab flux(zmom.boxArray(), zmom.DistributionMap(), 1, 0);
     flux.setVal(not_set);
     FPr_w[lev-1].FillSet(flux, time_d, null_bc, domain_bcs_type);
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     for (MFIter mfi(flux, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box bx = mfi.tilebox();
         const auto f  = flux.const_array(mfi);

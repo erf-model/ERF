@@ -16,14 +16,17 @@ if(ERF_ENABLE_NETCDF)
         ${PROJECT_SOURCE_DIR}/Source
         ${PROJECT_SOURCE_DIR}/Source/DataStructs
         # ERF_DataStruct.H pulls in ERF_RadStruct.H, which includes
-        # ERF_NoahMPSoilTable.H and, through ERF_SimplifiedSEB.H,
-        # ERF_MicrophysicsConstants.H
-        ${PROJECT_SOURCE_DIR}/Source/Radiation/TwoStream
+        # ERF_NoahMPSoilTable.H, ERF_NoahMPVegetationTable.H and
+        # ERF_SimplifiedSEB.H (Source/LandSurfaceModel/ForceRestore) and,
+        # through the last, ERF_MicrophysicsConstants.H
+        ${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/ForceRestore
         ${PROJECT_SOURCE_DIR}/Source/Microphysics
         ${PROJECT_SOURCE_DIR}/Source/PBL
         ${PROJECT_SOURCE_DIR}/Source/Utils
         # ERF_TurbStruct.H checks erf.Rt_min against the bounds in ERF_RANSClosure.H
         ${PROJECT_SOURCE_DIR}/Source/Diffusion
+        # ERF_DataStruct.H includes ERF_MOSTUtils.H (since #4973)
+        ${PROJECT_SOURCE_DIR}/Source/BoundaryConditions
         ${AMREX_SUBMOD_LOCATION}/Src/Base
         ${AMREX_SUBMOD_LOCATION}/Src/EB
         ${AMREX_SUBMOD_LOCATION}/Src/Extern/HDF5

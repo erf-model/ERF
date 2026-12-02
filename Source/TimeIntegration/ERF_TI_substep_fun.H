@@ -309,7 +309,10 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
             amrex::Real w_damping_coeff = solverChoice.dampingChoice.w_damping_coeff;
             amrex::Real cflw_lim        = solverChoice.dampingChoice.w_damping_cfl;
 
-            for ( MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+            for ( MFIter mfi(S_data[IntVars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
             {
                 Box tbz = mfi.nodaltilebox(2);
 

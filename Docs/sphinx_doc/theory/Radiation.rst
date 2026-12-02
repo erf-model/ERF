@@ -1029,7 +1029,7 @@ soil type :math:`\beta` is the soil-water factor
 
 with the wilting point and field capacity ``seb_soil_moisture_wilt`` and ``seb_soil_moisture_fc``.
 ``erf.radiation.seb_soil_type`` takes both from Noah-MP's soil table for that category (WLTSMC
-and REFSMC of the STAS dataset; ``Source/Radiation/TwoStream/ERF_NoahMPSoilTable.H`` copies the
+and REFSMC of the STAS dataset; ``Source/LandSurfaceModel/ForceRestore/ERF_NoahMPSoilTable.H`` copies the
 table and a CTest checks the copy against ``Submodules/Noah-MP/parameters/NoahmpTable.TBL``).
 
 With a soil type, the surface mixing ratio comes instead from two source fluxes, each through
@@ -1151,6 +1151,13 @@ and :math:`G` is the ground heat flux conducted into the soil.
 When the Simplified SEB prognostic mode is enabled (``seb_prognostic_enable = true``), the surface
 temperature and moisture are evolved forward in time using a force-restore formulation
 (Tremback and Kessler, 1985; cf. Bhumralkar, 1974).
+
+The balance has its own class, ``ForceRestoreLand`` in ``Source/LandSurfaceModel/ForceRestore``.
+It holds the skin and soil state, the hydrology and snow layers, the diagnostics and the
+checkpoint, and applies the surface maps. The two-stream model supplies the radiative forcing at the
+ground and reads the skin, albedo and emissivity back for its sweep. The input keys keep the
+``erf.radiation.seb_`` prefix and the checkpoint files keep their ``TwoStream_`` names, so
+existing input files and checkpoints work unchanged.
 
 Surface Temperature Evolution
 ------------------------------

@@ -37,8 +37,14 @@ Morrison::Init (const MultiFab& cons_in,
     MicVarMap = {MicVar_Morr::rain_accum, MicVar_Morr::snow_accum,
                  MicVar_Morr::graupel_accum, MicVar_Morr::precip_accum};
 
+#ifdef ERF_USE_MORR_FORT
+    bool use_cpp = true;
+    amrex::ParmParse pp("erf");
+    pp.queryAdd("use_morr_cpp_answer", use_cpp);
+#endif
+
 #if defined(ERF_USE_MORR_FORT) && defined(AMREX_USE_GPU)
-    Arena* Arena_Used = The_Managed_Arena();
+    Arena* Arena_Used = (use_cpp) ? The_Arena() : The_Managed_Arena();
 #else
     Arena* Arena_Used = The_Arena();
 #endif
@@ -56,10 +62,6 @@ Morrison::Init (const MultiFab& cons_in,
                   RhoQ7_comp, RhoQ8_comp, RhoQ9_comp, RhoQ10_comp, RhoQ11_comp});
 
 #ifdef ERF_USE_MORR_FORT
-    bool use_cpp = true;
-    amrex::ParmParse pp("erf");
-    pp.queryAdd("use_morr_cpp_answer", use_cpp);
-
     if (!use_cpp) {
         MoistureType moisture_type;
         pp.query_enum_case_insensitive("moisture_model",moisture_type);
@@ -91,7 +93,10 @@ Morrison::Copy_State_to_Micro (const MultiFab& cons_in,
         m_use_anelastic_reference_pressure;
 
     // Get the temperature, density, theta, qt and qp from input
-    for ( MFIter mfi(cons_in); mfi.isValid(); ++mfi) {
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(cons_in,TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const auto& box3d = mfi.growntilebox();
 
         auto states_array = cons_in.array(mfi);

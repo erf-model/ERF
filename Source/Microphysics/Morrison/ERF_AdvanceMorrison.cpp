@@ -265,7 +265,15 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
         // box and would stage a full-FAB copy of ~14 scratch arrays per tile. Iterate one
         // box at a time on that path.
         //
+        // The C++ path is threaded.  Each tile works on whole columns (TileNoZ): its scratch
+        // FABs are its own, it reads the shared fields across a column only in z_phys_nd, and
+        // it writes them, the sedimentation fluxes and the accumulations only in its own
+        // columns.  The Fortran bridge is not threaded.
+        //
         const IntVect morr_tile_size = run_morr_fort ? IntVect::TheZeroVector() : TileNoZ();
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion() && !run_morr_fort)
+#endif
         for (MFIter mfi(*mic_fab_vars[MicVar_Morr::qcl],morr_tile_size); mfi.isValid(); ++mfi)
         {
           auto box = mfi.tilebox();
@@ -326,7 +334,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           const Box& fab_box = mfi.fabbox();
 
 #if defined(ERF_USE_MORR_FORT) && defined(AMREX_USE_GPU)
-          Arena* Arena_Used = The_Pinned_Arena();
+          Arena* Arena_Used = (run_morr_fort) ? The_Pinned_Arena() : The_Async_Arena();
 #else
           Arena* Arena_Used = The_Async_Arena();
 #endif

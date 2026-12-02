@@ -2073,9 +2073,15 @@ private:
     amrex::Real calday = 0.0;
 
     // Two-stream radiation model (erf.radiation_model = TwoStream): owns its
-    // surface and SEB state; every call from ERF is behind a test of
-    // solverChoice.rad_type == RadiationType::TwoStream.
+    // surface property fields and flux diagnostics; every call from ERF is behind
+    // a test of solverChoice.rad_type == RadiationType::TwoStream.
     TwoStreamRadiation two_stream_rad;
+    // The force-restore ground of the surface energy balance (erf.radiation.seb_enable):
+    // its state, forcing, step, diagnostics and checkpoint. The two-stream model drives
+    // it (attached in the constructor). ERF's calls do not test the radiation type: each
+    // method is a no-op, and each accessor returns nullptr, without the balance
+    // (force_restore_land.active()).
+    ForceRestoreLand force_restore_land;
     TopographicShading topographic_radiation;
 
     amrex::Vector<std::unique_ptr<ShocDriver>> native_shoc_driver; // Native SHOC model at each level
