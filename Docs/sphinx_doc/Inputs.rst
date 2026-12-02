@@ -349,9 +349,10 @@ List of Parameters
 |                                    |                                                          | coordinate         |                  |
 |                                    |                                                          | direction          |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **amr.regrid_int**                 | how often to regrid                                      | Integer > 0 (if    | -1               |
-|                                    |                                                          | negative, no       |                  |
-|                                    |                                                          | regridding)        |                  |
+| **erf.regrid_int**                 | how often to regrid. A wrfinput or met_em nest that      | Integer > 0 (if    | -1               |
+|                                    | starts after the run regrids from level 0 when it        | negative, no       |                  |
+|                                    | starts, whatever this is (see                            | regridding)        |                  |
+|                                    | :ref:`sec:nested-wrfinput`)                              |                    |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **amr.regrid_on_restart**          | should we regrid immediately after restarting            | 0 or 1             | 0                |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -365,7 +366,7 @@ List of Parameters
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Note: if **amr.max_level** = 0 then you do not need to set
-**amr.ref_ratio** or **amr.regrid_int**.
+**amr.ref_ratio** or **erf.regrid_int**.
 
 .. _examples-of-usage-2:
 
@@ -407,7 +408,7 @@ Examples of Usage
      **erf.init_type** = WRFInput, the third slot also decides whether the wrfinput
      data is refined in the vertical as it is read; see :ref:`sec:nested-wrfinput`.
 
--  | **amr.regrid_int** = 2 2
+-  | **erf.regrid_int** = 2
    | tells the code to regrid every 2 steps. Thus in this example, new
      level-1 grids will be created every 2 level-0 time steps, and new
      level-2 grids will be created every 2 level-1 time steps.
@@ -4729,7 +4730,8 @@ buildings; see :ref:`sec:IBSEB` for the formulation. They need
 forcing (``erf.terrain_type = ImmersedForcing`` is not supported: every solid
 column would be taken for a building), a uniform vertical grid (no
 ``erf.terrain_z_levels`` or stretched mesh) and no regridding
-(``erf.regrid_int`` unset); they are off by default.
+(``erf.regrid_int`` unset, and no ``erf.nc_init_file_<lev>`` that starts after
+the run, since such a nest regrids when it starts); they are off by default.
 
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
 | Parameter                         | Definition                                               | Acceptable         | Default                |
@@ -5917,9 +5919,12 @@ vertical, which ERF's default ``amr.no_box_split_dir = 2`` already prevents. The
 evolves the surface temperature that the longwave boundary condition reads -- may be combined
 with ``amr.max_level > 0``: a new level's surface state is interpolated from its parent, the
 fine levels' state is averaged down after they advance (under ``erf.coupling_type = TwoWay``),
-and a regrid keeps what the surface had reached. The average-down is skipped for a level
-whose boxes do not span the domain in :math:`z`, since such a level takes its radiation
-from its parent and never evolves a surface of its own. A fine level therefore starts from its parent's
+and a regrid keeps what the surface had reached. A level whose boxes do not span
+the domain in :math:`z` takes its radiation from its parent. When all of its boxes start on the
+ground (and there is no ``erf.ibseb.two_stream_buildings`` and no land-surface model), its balance still runs, with net fluxes
+formed from the parent's downwelling and the level's own albedo, emissivity and skin, and its
+state is averaged down. Any other such level evolves no surface of its own and is not averaged
+down. A fine level therefore starts from its parent's
 surface rather than resolving more surface structure than the coarse grid did. The fields are
 written with the 2D plotfile variables ``seb_t_sfc`` and ``seb_q_sfc``.
 
@@ -6177,8 +6182,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | a wrfinput file, SKINTEMP of a metgrid file. A water       |                    |                  |
 |                                                    | column keeps erf.rad_t_sfc. A level without a file of      |                    |                  |
 |                                                    | its own takes T_s from its parent, as before; so does      |                    |                  |
-|                                                    | one made later in the run, one that takes its radiation    |                    |                  |
-|                                                    | from its parent, and one under erf.nc_low_file without     |                    |                  |
+|                                                    | one made later in the run, one whose ground balance does   |                    |                  |
+|                                                    | not run, and one under erf.nc_low_file without             |                    |                  |
 |                                                    | erf.nc_low_file_<lev>. Needs the TwoStream model,          |                    |                  |
 |                                                    | seb_prognostic_enable, no land-surface, urban or           |                    |                  |
 |                                                    | surface model, and the field in the file of level 0 and    |                    |                  |
@@ -6198,8 +6203,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | temperature at the lower boundary. A water column keeps    |                    |                  |
 |                                                    | seb_t_deep_default. T_deep is then kept per column: it is  |                    |                  |
 |                                                    | not reset each step, a level without a file of its own,    |                    |                  |
-|                                                    | one made later in the run and one that takes its radiation |                    |                  |
-|                                                    | from its parent take it from the parent, with two-way      |                    |                  |
+|                                                    | one made later in the run and one whose ground balance     |                    |                  |
+|                                                    | does not run take it from the parent, with two-way         |                    |                  |
 |                                                    | coupling the fine values are averaged down, and the        |                    |                  |
 |                                                    | checkpoint holds it (TwoStream_TDeep). A finer level with  |                    |                  |
 |                                                    | a wrfinput file of its own takes that file's TMN. Without  |                    |                  |
@@ -6227,7 +6232,7 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_q_sfc_default and seb_q_deep_default. q_deep is then   |                    |                  |
 |                                                    | kept per column: it is not reset each step, a level        |                    |                  |
 |                                                    | without a file of its own, one made later in the run and   |                    |                  |
-|                                                    | one that takes its radiation from its parent take it from  |                    |                  |
+|                                                    | one whose ground balance does not run take it from         |                    |                  |
 |                                                    | the parent, with two-way coupling the fine values are      |                    |                  |
 |                                                    | averaged down, and the checkpoint holds it                 |                    |                  |
 |                                                    | (TwoStream_QDeep). A finer level with a wrfinput file of   |                    |                  |
@@ -7175,9 +7180,11 @@ besides.
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.anchor_level**                      | AMR level whose grid the fire grid refines; -1 is the      | -1, or 0 to the finest level   | -1                     |
 |                                                | finest level at start-up. Above level 0 the level must     |                                |                        |
-|                                                | keep its boxes (erf.regrid_int = -1) and cover one         |                                |                        |
-|                                                | rectangle of full-height columns; a level below the        |                                |                        |
-|                                                | finest prints a warning                                    |                                |                        |
+|                                                | keep its boxes (erf.regrid_int = -1, and no                |                                |                        |
+|                                                | erf.nc_init_file_<lev> at that level or below that starts  |                                |                        |
+|                                                | after the run) and cover one rectangle of full-height      |                                |                        |
+|                                                | columns; with -1, no such file may start after the run     |                                |                        |
+|                                                | above it either; a level below the finest prints a warning |                                |                        |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.coupling_type**                     | Wind used by the fire and whether its heat is injected     | "passive", "lagged",           | "lagged"               |
 |                                                |                                                            | "synchronous"                  |                        |
@@ -7255,9 +7262,12 @@ A flood engine reads its own inputs besides.
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.flood.anchor_level**                     | AMR level whose grid the flood grid refines; -1 is the     | -1, or 0 to the finest level   | -1                     |
 |                                                | finest level at start-up. Above level 0 the level must     |                                |                        |
-|                                                | keep its boxes (erf.regrid_int = -1); on every level the   |                                |                        |
-|                                                | boxes must span the full height and cover one rectangle;   |                                |                        |
-|                                                | a level below the finest prints a note                     |                                |                        |
+|                                                | keep its boxes (erf.regrid_int = -1, and no                |                                |                        |
+|                                                | erf.nc_init_file_<lev> at that level or below that starts  |                                |                        |
+|                                                | after the run); with -1, no such file may start after the  |                                |                        |
+|                                                | run above it either; on every level the boxes must span    |                                |                        |
+|                                                | the full height and cover one rectangle; a level below the |                                |                        |
+|                                                | finest prints a note                                       |                                |                        |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.flood.plot_file**                        | Prefix of the engine's flood plotfile                      | String                         | ``plt_flood_``         |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+

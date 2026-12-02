@@ -145,6 +145,8 @@ PlotFileType ERF::plotfile2d_type_2  = PlotFileType::None;
 // NetCDF wrfinput (initialization) file(s)
 Vector<Vector<std::string>> ERF::nc_init_file = {{""}}; // Must provide via input
 Vector<Vector<int>>         ERF::have_read_nc_init_file = {{0}};
+Vector<Vector<double>>      ERF::nc_init_file_start;
+Vector<Vector<int>>         ERF::have_tagged_nc_init_file;
 
 // NetCDF wrfbdy (lateral boundary) file
 std::string ERF::nc_bdy_file; // Must provide via input
@@ -476,6 +478,62 @@ ERF::rad_level_needs_interpolation (int lev) const
     return !rad_boxes_span_column(grids[lev], geom[lev].Domain());
 }
 
+// The two-stream ground balance runs on every level that sweeps, and on a level above 0 that
+// takes its radiation from its parent when all of its boxes start on the ground
+// (TwoStreamRadiation::balance_on_nest() has the conditions). There it forms its net
+// radiation from the parent's downwelling (fill_seb_nest_forcing()), so it evolves a skin of
+// its own, the surface layer couples to it, and the state averages down as on any level that
+// sweeps. A nest aloft, or one with buildings or a land-surface model, keeps none: those
+// places test this rather than rad_level_needs_interpolation().
+//
+// The buildings are asked through the input (erf.ibseb.two_stream_buildings), which puts a
+// building cover on every level, and not through TwoStreamRadiation::has_building_cover():
+// the cover is set in init_ibseb (InitData_post), after the file reads of the level
+// (init_seb_skin_from_file and the others) have already asked this.
+bool
+ERF::seb_balance_runs (int lev) const
+{
+    if (!rad_level_needs_interpolation(lev)) { return true; }
+    // The parent supplies the downwelling the nest's balance takes, so the parent's balance
+    // must run too. With the conditions above it always does (a nest on the ground cannot
+    // sit inside a nest aloft, and the buildings and the land model apply to every level);
+    // the test keeps the rule explicit.
+    return solverChoice.rad_type == RadiationType::TwoStream &&
+           !ibseb_two_stream_buildings() &&
+           two_stream_rad.balance_on_nest(lev, grids[lev], geom[lev].Domain()) &&
+           seb_balance_runs(lev-1);
+}
+
+// The downwelling radiation at the ground of the parent (beam, diffuse shortwave, longwave;
+// TwoStreamRadiation::surface_downwelling()) interpolated onto a nest on the ground, before
+// its balance step. The parent advanced first in this step, so it is the parent's radiation
+// of this step, or, under subcycling, of the parent step that contains it -- the step whose
+// heating rates interp_rad_from_coarse gives the nest. Conservative interpolation in x and y
+// with limited slopes, so it makes no new extremes and no negative flux. Returns false when
+// the parent has no field yet (the first step of a parent built from coarse), and the nest
+// then takes no balance step; true also when the nest's balance takes no radiation
+// (erf.radiation.seb_use_radiation_fluxes = false), with nothing to fill.
+bool
+ERF::fill_seb_nest_forcing (int lev)
+{
+    AMREX_ALWAYS_ASSERT(lev > 0);
+    MultiFab* fine = two_stream_rad.nest_downwelling(lev);
+    if (!fine) { return true; }
+    if (!two_stream_rad.surface_downwelling(lev-1)) { return false; }
+    MultiFab* crse = two_stream_rad.nest_downwelling(lev-1);
+    // The coarse halo feeds the stencil, as in fill_seb_from_coarse.
+    seb_extend_halo(*crse, geom[lev-1]);
+    const IntVect rr2d(refRatio(lev-1)[0], refRatio(lev-1)[1], 1);
+    const Vector<BCRec> bcs(fine->nComp(), domain_bcs_type[BCVars::cons_bc]);
+    InterpFromCoarseLevel(*fine, fine->nGrowVect(),
+                          IntVect(0,0,0),          // no ghosts outside the domain
+                          *crse, 0, 0, fine->nComp(),
+                          geom[lev-1], geom[lev],
+                          rr2d, &cell_cons_interp,
+                          bcs, 0);
+    return true;
+}
+
 // Called from init_stuff, so on every level build (from scratch, from coarse, and regrid) and
 // before any radiation model sees the grids, which makes it the one place every model rejects
 // a level 0 split in z.
@@ -533,10 +591,11 @@ ERF::check_rad_level_grids (int lev, const BoxArray& ba)
 // balance removes -- responds to the skin. Called before every update_fluxes on the zlo
 // face, and it sets the pointer every time, since RemakeLevel reallocates the skin field.
 //
-// A level that takes its radiation from its parent never evolves a skin of its own (see
-// rad_level_needs_interpolation), so its surface layer keeps its own temperature there.
-// That is warned once per level each time a level stops coupling, so a regrid that turns
-// another level into a nested patch is reported too.
+// A level whose balance does not run (a nest aloft, or one with buildings or a land-surface
+// model; see seb_balance_runs) evolves no skin of its own, so its surface layer keeps its own
+// temperature there. A nest on the ground runs its balance and couples like any other level.
+// The uncoupled case is warned once per level each time a level stops coupling, so a regrid
+// that turns another level into such a nest is reported too.
 void
 ERF::set_surface_layer_skin (int lev)
 {
@@ -553,11 +612,15 @@ ERF::set_surface_layer_skin (int lev)
     if (lev >= static_cast<int>(m_skin_uncoupled_warned.size())) {
         m_skin_uncoupled_warned.resize(lev + 1, 0);
     }
-    if (rad_level_needs_interpolation(lev)) {
+    if (!seb_balance_runs(lev)) {
+        // A land-surface or surface model is not listed here: check_seb_surface_layer
+        // aborts when one is combined with seb_surface_layer_uses_skin.
         if (!m_skin_uncoupled_warned[lev]) {
             Print() << "WARNING: erf.radiation.seb_surface_layer_uses_skin: level " << lev
-                    << " takes its radiation from its parent and evolves no skin temperature, "
-                       "so its surface layer keeps its own surface temperature.\n";
+                    << " takes its radiation from its parent and runs no ground balance (a "
+                       "box that does not start on the ground, or "
+                       "erf.ibseb.two_stream_buildings), so it evolves no skin temperature "
+                       "and its surface layer keeps its own surface temperature.\n";
             m_skin_uncoupled_warned[lev] = 1;
         }
         surface_layer->set_skin_temperature(lev, nullptr);
@@ -850,8 +913,8 @@ ERF::init_seb_skin_from_file (int lev)
     // The combinations the input cannot be used in are refused in check_seb_surface_layer.
     if (lev > 0) {
         if (!has_own_init_file(lev)) { return; }
-        // A level that takes its radiation from its parent does not advance a skin.
-        if (rad_level_needs_interpolation(lev)) { return; }
+        // A level whose balance does not run does not advance a skin.
+        if (!seb_balance_runs(lev)) { return; }
         // With erf.nc_low_file and no erf.nc_low_file_<lev>, init_fine_low_slices replaced the
         // skin temperature the level read from its file by the parent's, interpolated, which
         // holds the sea surface temperature in the parent's water columns. That is not the
@@ -985,8 +1048,9 @@ ERF::seb_surface_maps (int lev) const
 // domain value. That is at the start, before the first sweep (the output of step 0), and
 // after a regrid made or moved the level (MakeNewLevelFromCoarse, RemakeLevel), before the
 // surface layer and the output read the fields and before the next sweep. A level that
-// takes its radiation from its parent (rad_level_needs_interpolation) never sweeps, and
-// this is then the only place its two output fields are set.
+// takes its radiation from its parent (rad_level_needs_interpolation) never sweeps; on one
+// whose balance does not run either (seb_balance_runs) this is then the only place its two
+// output fields are set.
 //
 // Nothing runs without the inputs. A level without the field stops the run here.
 void
@@ -1064,9 +1128,11 @@ ERF::init_seb_surface_maps (int lev)
         report(*maps.emissivity, "erf.radiation.seb_emissivity_from_file", "EMISS",
                "erf.radiation.surface_emissivity_lw", rc.surface_emissivity_lw);
     }
-    if (rad_level_needs_interpolation(lev)) {
+    if (!seb_balance_runs(lev)) {
         Print() << "NOTE: level " << lev << " takes its radiation from level " << lev-1
-                << " (its boxes do not span the column): the two fields are held for the "
+                << " and runs no ground balance (a box that does not start on the ground, "
+                << "erf.ibseb.two_stream_buildings, or a land-surface model): the two fields "
+                << "are held for the "
                 << "output of the level, and its sweep and balance are those of level "
                 << lev-1 << ".\n";
     }
@@ -1232,9 +1298,11 @@ ERF::init_seb_type_maps (int lev)
                 << "roughness keeps seb_vegetation_type unless erf.most.roughness_type_land = "
                 << "vegetation_table.\n";
     }
-    if (rad_level_needs_interpolation(lev)) {
+    if (!seb_balance_runs(lev)) {
         Print() << "NOTE: level " << lev << " takes its radiation from level " << lev-1
-                << " (its boxes do not span the column): its surface layer keeps its own "
+                << " and runs no ground balance (a box that does not start on the ground, "
+                << "erf.ibseb.two_stream_buildings, or a land-surface model): its surface "
+                << "layer keeps its own "
                 << "surface moisture, and the categories act on level " << lev-1 << " only.\n";
     }
 }
@@ -1330,7 +1398,7 @@ ERF::init_seb_roughness_map (int lev)
 // finer level. The balance does not run on water, so that value is not used there.
 //
 // A finer level takes TMN only when it read an initial file of its own. One that did not,
-// or that takes its radiation from its parent, keeps what fill_seb_from_coarse gave it:
+// or whose balance does not run (seb_balance_runs), keeps what fill_seb_from_coarse gave it:
 // the parent's deep temperature, which is the parent's TMN on land. The erf.nc_low_file
 // case of init_seb_skin_from_file does not apply: the level's TMN is its own file's.
 //
@@ -1347,7 +1415,7 @@ ERF::init_seb_t_deep_from_file (int lev)
     // The combinations the input cannot be used in are refused in check_seb_surface_layer.
     if (lev > 0) {
         if (!has_own_init_file(lev)) { return; }
-        if (rad_level_needs_interpolation(lev)) { return; }
+        if (!seb_balance_runs(lev)) { return; }
     }
 
     // With a land-surface or urban model the reader hands the file's soil fields to that
@@ -1423,7 +1491,7 @@ ERF::init_seb_t_deep_from_file (int lev)
 // balance does not run on water.
 //
 // A finer level takes the file's values only when it read an initial file of its own and
-// runs its own radiation, as in init_seb_t_deep_from_file. Otherwise it keeps what
+// runs its own balance, as in init_seb_t_deep_from_file. Otherwise it keeps what
 // fill_seb_from_coarse gave it: the parent's values.
 //
 // With the input q_deep is carried state of the balance
@@ -1440,7 +1508,7 @@ ERF::init_seb_soil_moisture_from_file (int lev)
     // The combinations the input cannot be used in are refused in check_seb_surface_layer.
     if (lev > 0) {
         if (!has_own_init_file(lev)) { return; }
-        if (rad_level_needs_interpolation(lev)) { return; }
+        if (!seb_balance_runs(lev)) { return; }
     }
 
     // check_seb_surface_layer also refuses a land-surface or urban model, but InitData calls
@@ -1723,17 +1791,21 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
             // z index. Note the force-restore ODE is nonlinear in T_s, so the mean of
             // the fine temperatures is not the temperature the coarse column would have
             // reached on its own; defining the coarse value as that mean is the ordinary
-            // AMR compromise.
-            // ... but only off a level that actually advanced it. A level no box of which
-            // spans the domain in z never sweeps: TwoStreamRadiation::advance returns at
-            // its top and advance_radiation interpolates that level's fields from its
-            // parent instead. Its t_sfc and q_sfc therefore sit frozen at whatever
-            // fill_seb_from_coarse wrote when the level was built, and averaging that down
-            // would overwrite the coarse level's own evolving surface underneath the nest
-            // -- pinning the longwave boundary condition there at its level-creation value.
+            // AMR compromise. The coarse column's next longwave emission then uses
+            // sigma*mean(T)^4 where mean(sigma*T^4) would be exact: about 0.03, 0.2 and
+            // 0.75 W/m^2 low for fine skins spread by +-1, +-2.5 and +-5 K.
+            // ... but only off a level that actually advanced it (seb_balance_runs): every
+            // level that sweeps, and a nest on the ground, whose balance runs on its
+            // parent's downwelling radiation. A nest aloft, one under
+            // erf.ibseb.two_stream_buildings, or one fed by a land-surface model never
+            // advances it: TwoStreamRadiation::advance returns at its top. Its t_sfc and
+            // q_sfc therefore sit frozen at whatever fill_seb_from_coarse wrote when the
+            // level was built, and averaging that down would overwrite the coarse level's
+            // own evolving surface underneath the nest -- pinning the longwave boundary
+            // condition there at its level-creation value.
             if (solverChoice.rad_type == RadiationType::TwoStream &&
                 two_stream_rad.seb_prognostic_active() &&
-                !rad_level_needs_interpolation(lev+1))
+                seb_balance_runs(lev+1))
             {
                 // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and
                 // running totals (seb_prognostic_fields).
@@ -3837,6 +3909,140 @@ ERF::has_own_init_file (int lev) const
 }
 
 //
+// The init files at a level that define a nest box.  Each wrfinput file is a nest of its
+// own, but the met_em files at a level are successive times of one nest, so only the first
+// one places it.
+//
+int
+ERF::num_nest_init_files (int lev) const
+{
+    if (lev < 0 || lev >= static_cast<int>(nc_init_file.size())) { return 0; }
+    const int num_files = static_cast<int>(nc_init_file[lev].size());
+    return (solverChoice.init_type == InitType::Metgrid) ? amrex::min(1, num_files) : num_files;
+}
+
+//
+// When each nest starts, in seconds after the start of level 0's first init file, which is
+// the origin of the elapsed time t_new.  The files are read once here so that neither
+// ErrorEst nor the regrid trigger in timeStep opens them again.  Every start is measured
+// from level 0, not from the parent level's file, because t_new on every level -- including
+// one created after the run began -- is the elapsed time of the whole run.
+//
+void
+ERF::set_nest_start_times ()
+{
+    nc_init_file_start.assign(max_level+1, Vector<double>{});
+    have_tagged_nc_init_file.assign(max_level+1, Vector<int>{});
+
+#ifdef ERF_USE_NETCDF
+    if ((solverChoice.init_type != InitType::WRFInput) &&
+        (solverChoice.init_type != InitType::Metgrid)) { return; }
+
+    const double level0_start = read_start_time_from_wrfinput(0, nc_init_file[0][0]);
+
+    for (int lev = 1; lev <= max_level; ++lev) {
+        const int num_files = num_nest_init_files(lev);
+        nc_init_file_start[lev].resize(num_files);
+        have_tagged_nc_init_file[lev].assign(num_files, 0);
+        for (int i = 0; i < num_files; ++i) {
+            nc_init_file_start[lev][i] = read_start_time_from_wrfinput(lev, nc_init_file[lev][i]) - level0_start;
+            Print() << "Nest init file " << nc_init_file[lev][i] << " at level " << lev
+                    << " starts at t = " << nc_init_file_start[lev][i] << " s" << std::endl;
+        }
+    }
+#endif
+}
+
+//
+// Whether nest init file i at lev has reached its start time by the elapsed time t.  The
+// tolerance is the one ComputeDt gives stop_time, a thousandth of the level-0 step: t_new is
+// a sum of steps, so with erf.fixed_dt = 0.1 it is 0.9999999999999999 after ten of them, and
+// a nest that starts at 1 s would otherwise be made one step late.  dt still holds its
+// placeholder during the gridding at the start of the run, where t is 0 and none is needed.
+//
+bool
+ERF::nest_started (int lev, int i, double t) const
+{
+    const double dt0 = dt[0];
+    const double tol = (dt0 > 0.0 && dt0 < static_cast<double>(bogus_large_value)) ? 1.e-3*dt0 : 0.0;
+    return nc_init_file_start[lev][i] <= t + tol;
+}
+
+//
+// Whether a nest at lev has reached its start time by the elapsed time t without its box
+// having been tagged yet.
+//
+bool
+ERF::nest_start_due (int lev, double t) const
+{
+    if (lev < 1 || lev >= static_cast<int>(nc_init_file_start.size())) { return false; }
+    for (int i = 0; i < static_cast<int>(nc_init_file_start[lev].size()); ++i) {
+        if (!have_tagged_nc_init_file[lev][i] && nest_started(lev, i, t)) { return true; }
+    }
+    return false;
+}
+
+//
+// On a restart, count as tagged only the nests the checkpoint's grids are sure to hold: those
+// that start with level 0, on a level the checkpoint has.  Such a nest is tagged whenever its
+// parent exists, so it was placed when its level was made.  A nest that starts later is left
+// untagged even if it had started by the checkpoint's time: the checkpoint is written at the
+// end of a step and a nest is made by the regrid at the start of the next one, so one that
+// started in the last step is not in it yet.  The first step then regrids from level 0, and
+// ErrorEst places every started nest again, in order; AmrCore::regrid does not remake a level
+// whose boxes have not changed, so a nest that is in the checkpoint keeps its data.  Marking
+// the nests that start with level 0 keeps a restart without a later nest from regridding at
+// all, which the couplings that build their data once from a level's boxes rely on.
+//
+void
+ERF::mark_started_nests_tagged ()
+{
+    for (int lev = 1; lev <= amrex::min(finest_level, static_cast<int>(nc_init_file_start.size()) - 1); ++lev) {
+        for (int i = 0; i < static_cast<int>(nc_init_file_start[lev].size()); ++i) {
+            if (nc_init_file_start[lev][i] <= 0.0) { have_tagged_nc_init_file[lev][i] = 1; }
+        }
+    }
+}
+
+//
+// Whether a nest at any level whose parent exists has reached its start time by t.  timeStep
+// then regrids from level 0, whatever erf.regrid_int is, so that a nest which starts after the
+// run does not need erf.regrid_int = 1.  The regrid starts at level 0, as the gridding at the
+// start of the run does, so a nest gets the same grids whenever it starts.
+//
+bool
+ERF::any_nest_start_due (double t) const
+{
+    for (int lev = 1; lev <= amrex::min(finest_level+1, max_level); ++lev) {
+        if (nest_start_due(lev, t)) { return true; }
+    }
+    return false;
+}
+
+//
+// A nest that starts after the run adds its box to its level during the run, which makes
+// the level -- or changes its boxes -- and remakes the next finer level.  Couplings that
+// build their data once from a level's boxes refuse such a nest just as they refuse
+// erf.regrid_int > 0.
+//
+std::string
+ERF::delayed_nest_file (int lev_lo, int lev_hi) const
+{
+    const int lo = amrex::max(lev_lo, 1);
+    const int hi = amrex::min(lev_hi, static_cast<int>(nc_init_file_start.size()) - 1);
+    for (int lev = lo; lev <= hi; ++lev) {
+        for (int i = 0; i < static_cast<int>(nc_init_file_start[lev].size()); ++i) {
+            if (nc_init_file_start[lev][i] > 0.0) {
+                return "erf.nc_init_file_" + std::to_string(lev) + " entry " + std::to_string(i)
+                       + " (" + nc_init_file[lev][i] + "), which starts at t = "
+                       + std::to_string(nc_init_file_start[lev][i]) + " s";
+            }
+        }
+    }
+    return {};
+}
+
+//
 // Did the user supply a wrflowinp file of its own for this level (erf.nc_low_file_<lev>)?
 // Level 0 reads erf.nc_low_file, so this is only ever true for lev > 0.
 //
@@ -4566,6 +4772,10 @@ ERF::restart ()
     auto dRestartTime0 = amrex::second();
 
     ReadCheckpointFile();
+
+    // The nests that start with level 0 are in the checkpoint's grids; any other nest that
+    // has started is placed again by the first regrid (see mark_started_nests_tagged).
+    mark_started_nests_tagged();
 
 #ifdef ERF_USE_NETCDF
     //
@@ -5628,6 +5838,9 @@ ERF::ReadParameters ()
             } // j
         } // lev
     } // InitType
+
+    // When each nest starts, now that its file is known to exist
+    set_nest_start_times();
 
     // Same check for the lateral (wrfbdy) and lower (wrflow) boundary files, which are
     // used whenever a name has been given for them

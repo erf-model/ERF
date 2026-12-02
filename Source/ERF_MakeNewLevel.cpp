@@ -1767,8 +1767,10 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
         Abort("Regridding level " + std::to_string(lev) + " would rebuild its Noah-MP land "
               "state: the level runs the land model on a setup file of its own, and "
               "NoahmpIO_type redistribution onto new grids is not implemented. Keep that "
-              "level's grids fixed (a refinement box that does not move, or erf.regrid_int "
-              "< 0), or drop its setup file so it takes its land state from level 0.");
+              "level's grids fixed (a refinement box that does not move, erf.regrid_int "
+              "< 0, and no erf.nc_init_file_<lev> entry at that level or below that starts "
+              "after the run, which regrids when it starts), or drop its setup file so it "
+              "takes its land state from level 0.");
     }
 
     // Rebuild SLM arrays after the atmospheric arrays have been remade. The SLM transfer

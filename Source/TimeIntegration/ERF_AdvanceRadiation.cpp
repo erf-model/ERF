@@ -464,10 +464,21 @@ void ERF::advance_radiation (int lev,
         // same route RRTMGP takes: interpolate this level's heating rates and fluxes from
         // the parent rather than refusing the configuration. The two models now differ only
         // in how a level that *does* span the column is solved.
+        //
+        // A nest on the ground still takes its ground balance step (seb_balance_runs()): its
+        // net radiation is formed from the parent's downwelling at the ground, handed down
+        // here (fill_seb_nest_forcing()), with no sweep. Without the parent's field (its first
+        // step after being built from coarse) the nest skips the step, as a level whose sweep
+        // is skipped does.
+        bool nest_balance = false;
         if (lev > 0 && level_needs_interpolation(lev)) {
             interp_rad_from_coarse();
             mask_two_stream_building_heating();
-            return;
+            if (!seb_balance_runs(lev)) { return; }
+            // No forcing this step: the post-dycore balance must not take the net fluxes
+            // the nest formed on an earlier step.
+            if (!fill_seb_nest_forcing(lev)) { two_stream_rad.invalidate_nest_radiation(lev); return; }
+            nest_balance = true;
         }
 #ifdef ERF_USE_NETCDF
         const MultiFab* lat_ptr = lat_m[lev].get();
@@ -487,8 +498,9 @@ void ERF::advance_radiation (int lev,
         if (m_SurfaceModel) {
             radiation_inputs = m_SurfaceModel->get_radiation_fields(lev);
         }
-        // The roofs the columns under buildings start on (erf.ibseb.two_stream_roofs).
-        ibseb_give_roofs(lev);
+        // The roofs the columns under buildings start on (erf.ibseb.two_stream_roofs); a nest
+        // with its balance has no buildings.
+        if (!nest_balance) { ibseb_give_roofs(lev); }
         two_stream_rad.advance(lev, istep[lev], t_old[lev], dt_advance, "pre_dycore",
                                vars_old[lev][Vars::cons], z_phys_nd[lev].get(), geom[lev],
                                lsm, radiation_inputs, noahmp_active,
@@ -497,6 +509,9 @@ void ERF::advance_radiation (int lev,
                                t_old[lev] + start_time, use_datetime,
                                lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get(),
                                seb_surface_maps(lev));
+        // A nest has no sweep: no land forcing (balance_on_nest() excludes it) and no
+        // fields of its own to refill.
+        if (nest_balance) { return; }
 
         // Hand the land-surface model the surface forcing of this sweep, as RRTMGP does
         // through lsm_output_ptrs. The two-stream model sweeps on every step, so this is

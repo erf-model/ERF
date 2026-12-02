@@ -600,7 +600,9 @@ Refined levels
 --------------
 
 The balance runs on every level of a static hierarchy (regridding,
-:cpp:`erf.regrid_int` > 0, is not supported). Each level builds its own
+:cpp:`erf.regrid_int` > 0, is not supported, nor is a wrfinput or met_em
+nest that starts after the run, since its level is made or regridded when it
+starts). Each level builds its own
 face list, building ids, view fractions and ray cast from its own
 blanking, and its faces heat its own cells. Where a refined level covers
 a building, the levels below keep their coarser faces of it, whose balance

@@ -1,3 +1,4 @@
+#include <limits>
 #include <cmath>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include <ERF_IndexDefines.H>
 #include <ERF_RadStruct.H>
 #include <ERF_TwoStreamColumn.H>
+#include <ERF_SEBNestForcing.H>
 
 // Two-stream column unit-test contract
 // ------------------------------------
@@ -75,6 +77,9 @@ namespace {
         amrex::Real lw_net_surface = 0.0;
         amrex::Real lw_up_toa = 0.0;
         amrex::Real sw_down_toa = 0.0;
+        // The direct beam reaching the ground (the sweep's scratch at the surface
+        // interface; zero when the sun is down)
+        amrex::Real beam_surface = 0.0;
     };
 
     // Run the sweep for a column with uniform density `rho` and uniform
@@ -112,7 +117,7 @@ namespace {
         qheating.setVal<amrex::RunOn::Device>(0.0);
         fluxes.setVal<amrex::RunOn::Device>(0.0);
 
-        amrex::Gpu::DeviceVector<amrex::Real> scalars(6, 0.0);
+        amrex::Gpu::DeviceVector<amrex::Real> scalars(7, 0.0);
         amrex::Real* scalar_ptr = scalars.data();
         const auto state_arr = state.const_array();
         const auto qheating_arr = qheating.array();
@@ -193,11 +198,14 @@ namespace {
             scalar_ptr[3] = lw_net;
             scalar_ptr[4] = lw_up;
             scalar_ptr[5] = sw_toa;
+            // The scratch beam is written only on a lit column with the shortwave on.
+            scalar_ptr[6] = (rad_choice.sw_enabled && sw_toa > amrex::Real(0.0))
+                ? scratch_arr(i, j, 0, TwoStreamScratch::F_DIR) : amrex::Real(0.0);
         });
         amrex::Gpu::streamSynchronize();
 
         ColumnResult result;
-        std::vector<amrex::Real> host_scalars(6);
+        std::vector<amrex::Real> host_scalars(7);
         amrex::Gpu::copy(amrex::Gpu::deviceToHost, scalars.begin(), scalars.end(), host_scalars.begin());
         result.max_heating = host_scalars[0];
         result.sw_surface = host_scalars[1];
@@ -205,6 +213,7 @@ namespace {
         result.lw_net_surface = host_scalars[3];
         result.lw_up_toa = host_scalars[4];
         result.sw_down_toa = host_scalars[5];
+        result.beam_surface = host_scalars[6];
 
         amrex::FArrayBox host_q(bx, 2, amrex::The_Pinned_Arena());
         host_q.copy<amrex::RunOn::Device>(qheating);
@@ -1133,4 +1142,54 @@ TEST(TwoStreamColumn, RelativeHumidityStaysBoundedWhenSaturationPressureExceedsP
     const amrex::Real qv = 0.01;
     const amrex::Real rh = compute_relative_humidity(qv, 300.0, 3000.0);
     EXPECT_NEAR(rh, qv / amrex::Real(0.622), 1.0e-5);
+}
+
+// Motivation: a nest whose boxes do not span z takes its ground balance from the
+// parent's downwelling beam, diffuse shortwave and longwave at the ground
+// (seb_nest_net_radiation()). Over the parent's own surface those must give back
+// the parent's net fluxes; over a different surface they must follow the nest's
+// albedo, emissivity and skin. A scattering column with separate direct and diffuse
+// albedo, a grey surface and a skin warmer than the air exercises every term.
+TEST(TwoStreamColumn, NestNetRadiationReproducesTheSweepSurfaceFluxes)
+{
+    RadChoice rc = base_choice();
+    rc.single_scattering_albedo = 0.9;
+    rc.asymmetry_factor = 0.6;
+    rc.surface_albedo_sw = 0.25;
+    rc.surface_albedo_sw_diffuse = 0.6;
+    rc.surface_emissivity_lw = 0.9;
+    const amrex::Real t_skin = 300.0;
+    const ColumnResult r = run_uniform_column(rc, 1.0, 290.0, kNz, kDz, 0.0, 0.0, nullptr, nullptr,
+                                              nullptr, nullptr, &t_skin);
+
+    const amrex::Real beam = r.beam_surface;
+    const amrex::Real diffuse = r.flux_sw_dn[0] - beam;
+    const amrex::Real lw_down = r.flux_lw_dn[0];
+    // Both parts reach the ground, so neither albedo term is vacuous.
+    ASSERT_GT(beam, 0.1 * r.flux_sw_dn[0]);
+    ASSERT_GT(diffuse, 0.1 * r.flux_sw_dn[0]);
+    ASSERT_GT(lw_down, 0.0);
+
+    amrex::Real sw_net = 0.0;
+    amrex::Real lw_net = 0.0;
+    seb_nest_net_radiation(beam, diffuse, lw_down, rc.surface_albedo_sw, rc.surface_albedo_sw_diffuse,
+                           rc.surface_emissivity_lw, t_skin, kSigma, sw_net, lw_net);
+    // Relative tolerance in units of the working precision, so the test holds in single
+    // precision too.
+    const amrex::Real rel = amrex::Real(1024.0) * std::numeric_limits<amrex::Real>::epsilon();
+    // The sweep's absorbed shortwave, and its absorbed longwave (minus the net, up - down)
+    EXPECT_NEAR(sw_net, r.sw_surface, rel * r.sw_surface);
+    EXPECT_NEAR(lw_net, -r.lw_net_surface, rel * std::abs(r.lw_net_surface));
+
+    // A nest surface of its own: a brighter ground absorbs less of the same light, and
+    // a warmer skin emits eps sigma (T1^4 - T0^4) more.
+    amrex::Real sw_bright = 0.0;
+    amrex::Real lw_warm = 0.0;
+    seb_nest_net_radiation(beam, diffuse, lw_down, 0.5, 0.8, rc.surface_emissivity_lw, t_skin + 5.0,
+                           kSigma, sw_bright, lw_warm);
+    EXPECT_NEAR(sw_bright, 0.5 * beam + 0.2 * diffuse, rel * r.flux_sw_dn[0]);
+    const amrex::Real t1 = t_skin + 5.0;
+    EXPECT_NEAR(lw_net - lw_warm,
+                rc.surface_emissivity_lw * kSigma * (t1 * t1 * t1 * t1 - t_skin * t_skin * t_skin * t_skin),
+                rel * lw_down);
 }

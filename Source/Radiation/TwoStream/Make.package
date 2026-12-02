@@ -13,6 +13,7 @@ CEXE_headers += ERF_TwoStreamRadiation.H
 CEXE_headers += ERF_SEBLandAverageDown.H
 CEXE_headers += ERF_SEBLandFill.H
 CEXE_headers += ERF_SEBLandMask.H
+CEXE_headers += ERF_SEBNestForcing.H
 CEXE_headers += ERF_SEBSkinInit.H
 CEXE_headers += ERF_SEBSoilInit.H
 CEXE_headers += ERF_SEBSurfaceMaps.H

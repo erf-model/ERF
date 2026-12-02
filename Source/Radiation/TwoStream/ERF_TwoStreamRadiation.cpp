@@ -16,6 +16,7 @@
 #include <ERF_SurfaceMoisture.H>
 #include <ERF_SEBTurbulentFlux.H>
 #include <ERF_SEBLandMask.H>
+#include <ERF_SEBNestForcing.H>
 #include <ERF_OrbCosZenith.H>
 #include <AMReX_Print.H>
 #include <AMReX_ParallelDescriptor.H>
@@ -245,6 +246,8 @@ TwoStreamRadiation::resize (int nlevs_max)
     m_sw_dn_sfc.resize(nlevs_max);
     m_lw_dn_sfc.resize(nlevs_max);
     m_cos_zenith.resize(nlevs_max);
+    m_sfc_down.resize(nlevs_max);
+    m_sfc_down_set.resize(nlevs_max, 0);
     m_q_sfc.resize(nlevs_max);
     m_t_deep.resize(nlevs_max);
     m_q_deep.resize(nlevs_max);
@@ -349,6 +352,17 @@ TwoStreamRadiation::define_level (int lev,
         // The snow water equivalent and its running totals (a no-op when it is off).
         m_snow.define_level(lev, rad_choice, ba2d, dm, ng_sfc);
     }
+    // The downwelling radiation at the ground (surface_downwelling()): on a level that
+    // sweeps, for a nest below it; on a nest, what the parent hands it. One ghost column:
+    // when a level is the parent of a nest, ERF::fill_seb_nest_forcing() refreshes it
+    // (seb_extend_halo()) before the interpolation reads it.
+    if (rad_choice.seb_enable && rad_choice.seb_prognostic_enable && rad_choice.seb_use_radiation_fluxes) {
+        m_sfc_down[lev] = std::make_unique<MultiFab>(ba2d, dm, SFC_DOWN_NCOMP, ng_sfc);
+        m_sfc_down[lev]->setVal(0.0);
+    } else {
+        m_sfc_down[lev].reset();
+    }
+    m_sfc_down_set[lev] = 0;
 
     // The land-model forcing (see the members). It holds the lsm_undefined sentinel until a
     // sweep on this level fills it. Zero would be a valid forcing (night, no sky), so a copy
@@ -394,6 +408,14 @@ TwoStreamRadiation::define_level (int lev,
     // The level may have new grids: look at its land mask again.
     m_water_message[lev] = -1;
     m_flux_diag[lev] = FluxDiag{};
+}
+
+bool
+TwoStreamRadiation::balance_on_nest (int lev, const BoxArray& ba, const Box& dom) const
+{
+    return lev > 0 && seb_prognostic_active() &&
+           !rad_boxes_span_column(ba, dom) && rad_boxes_on_ground(ba, dom) &&
+           !has_building_cover(lev) && !supplies_land_forcing(lev);
 }
 
 void
@@ -1053,7 +1075,12 @@ TwoStreamRadiation::advance (int lev,
     // and does not test for it. Same test (rad_boxes_span_column) as level_needs_interpolation():
     // if the two tests disagreed, one of them would try to sweep a level the other had
     // already interpolated.
-    if (lev > 0 && !rad_boxes_span_column(cons_old.boxArray(), geom.Domain())) { return; }
+    //
+    // The exception is a nest on the ground (balance_on_nest()): no sweep runs there, but its
+    // ground balance does, on the parent's downwelling radiation that ERF hands it
+    // (nest_downwelling()) before the call ahead of the dycore.
+    const bool on_nest = lev > 0 && !rad_boxes_span_column(cons_old.boxArray(), geom.Domain());
+    if (on_nest && !balance_on_nest(lev, cons_old.boxArray(), geom.Domain())) { return; }
 
     // ---- Contract checks. Each of these would otherwise surface as a wrong
     // heating rate or an out-of-bounds read several routines away.
@@ -1092,7 +1119,8 @@ TwoStreamRadiation::advance (int lev,
             "TwoStreamRadiation: the force-restore update needs a positive, finite dt_step");
     }
 
-    // The surface energy balance runs on every level that sweeps, each evolving its
+    // The surface energy balance runs on every level that sweeps, and on a nest on the
+    // ground (balance_on_nest()), each evolving its
     // own force-restore state.
     //
     // These fields are per level (see define_level), so two levels covering the same
@@ -1103,7 +1131,8 @@ TwoStreamRadiation::advance (int lev,
     // advanced, so a coarse cell carries the mean of its fine children and the two
     // agree where they overlap.
     //
-    // A level that does not sweep has no fluxes of its own and returns earlier.
+    // A level that does not sweep returns earlier, unless it is a nest on the ground
+    // (balance_on_nest()), whose balance forms its net radiation from its parent's.
     //
     // NOTE for anyone resolving a merge here: the development side of this line still
     // carries `&& (lev == 0)`, the single-level restriction. Taking that side back --
@@ -1191,7 +1220,8 @@ TwoStreamRadiation::advance (int lev,
     // post-dycore call would sweep the same old state (vars_old is not
     // swapped until the next step), so it reuses the cached flux diagnostics
     // and only advances the surface-energy-balance state.
-    const bool do_sweep = (call_site != "post_dycore");
+    // A nest on the ground (on_nest) never sweeps.
+    const bool do_sweep = !on_nest && (call_site != "post_dycore");
 
     // One diagnostics writer per level for the life of the run, so the
     // header-written flag and the (step, call_site, time) duplicate guard carry
@@ -1585,6 +1615,13 @@ TwoStreamRadiation::advance (int lev,
                 k_solid_top = amrex::min(bx.bigEnd(2), (*m_solid[lev])[mfi].box().bigEnd(2));
             }
             if (keep_beam) { sw_beam_out = m_sw_beam_sfc[lev]->array(mfi); }
+            // For a nest on the ground below this level (surface_downwelling()): the beam,
+            // the diffuse shortwave and the longwave reaching the ground, after the blend.
+            // The total shortwave and the longwave down are the interface fluxes at the
+            // ground; the beam is the scratch's of each evaluation.
+            const bool keep_down = write_fluxes && m_sfc_down[lev];
+            Array4<amrex::Real> sfc_down_out;
+            if (keep_down) { sfc_down_out = m_sfc_down[lev]->array(mfi); }
             // For what the walls send to the ground (ground_walls_for_step()): the
             // longwave down at the ground and the ground's diffuse absorptance and emissivity.
             const bool keep_ground = keep_beam && takes_ground_walls(lev);
@@ -1704,6 +1741,12 @@ TwoStreamRadiation::advance (int lev,
                         &cos_zenith_col, keep_beam ? &sw_beam_clear : nullptr, roof_ptr);
 
                     // The scratch holds this evaluation's beam until the cloudy one overwrites it.
+                    // Selected before any arithmetic: with the shortwave off or the sun down
+                    // the scratch was never written (its signaling NaN must not be read).
+                    const bool lit_col = sw_on && cos_zenith_col > amrex::Real(0.0);
+                    const amrex::Real beam_down_clear = (keep_down && lit_col)
+                        ? scratch_arr(i, j, bx.smallEnd(2), TwoStreamScratch::F_DIR) : amrex::Real(0.0);
+                    amrex::Real beam_down_col = beam_down_clear;
                     if (supply_canopy) {
                         two_stream_canopy_beam(i, j, bx.smallEnd(2), m_canopy_top, scratch_arr,
                                                TwoStreamScratch::F_DIR, sw_on, cos_zenith_col,
@@ -1754,6 +1797,10 @@ TwoStreamRadiation::advance (int lev,
                                     cloud_fraction * lw_up_cloudy;
                         sw_beam_col = (1.0 - cloud_fraction) * sw_beam_clear +
                                       cloud_fraction * sw_beam_cloudy;
+                        const amrex::Real beam_down_cloudy = (keep_down && lit_col)
+                            ? scratch_arr(i, j, bx.smallEnd(2), TwoStreamScratch::F_DIR) : amrex::Real(0.0);
+                        beam_down_col = (1.0 - cloud_fraction) * beam_down_clear +
+                                        cloud_fraction * beam_down_cloudy;
                         max_heating_col = std::max(max_heating_clear, max_heating_cloudy);
                         if (supply_canopy) {
                             two_stream_canopy_beam(i, j, bx.smallEnd(2), m_canopy_top, scratch_arr,
@@ -1815,6 +1862,15 @@ TwoStreamRadiation::advance (int lev,
                     if (sw_flux_from_rad) sw_sfc_out(i, j, 0) = sw_flux_col;
                     if (keep_beam) sw_beam_out(i, j, 0) = sw_beam_col;
                     if (lw_flux_from_rad) lw_sfc_out(i, j, 0) = -lw_net_col;
+                    // What reaches the ground, for a nest below (after the blend above). The
+                    // diffuse part is the total less the beam, floored at zero against rounding.
+                    if (keep_down) {
+                        const int k_ground = bx.smallEnd(2);
+                        sfc_down_out(i, j, 0, SFC_DOWN_BEAM) = beam_down_col;
+                        sfc_down_out(i, j, 0, SFC_DOWN_DIFFUSE) =
+                            amrex::max(amrex::Real(0.0), rad_flux_clear_arr(i, j, k_ground, 1) - beam_down_col);
+                        sfc_down_out(i, j, 0, SFC_DOWN_LW) = rad_flux_clear_arr(i, j, k_ground, 3);
+                    }
 
                     // The land model's forcing, after the clear/cloudy blend above.
                     if (supply_land) {
@@ -1894,8 +1950,83 @@ TwoStreamRadiation::advance (int lev,
             if (supplies_canopy_forcing(lev)) { m_canopy_step[lev] = nstep; }
             // The shadow on the ground must be of this step too (see the update below).
             m_sweep_step[lev] = nstep;
+            // The downwelling at the ground is this sweep's (written only with the interface fluxes).
+            if (m_sfc_down[lev] && rad_fluxes != nullptr) { m_sfc_down_set[lev] = 1; }
         }
         } // do_sweep
+
+        // A nest on the ground (balance_on_nest()), before the dycore: its net radiation
+        // from the parent's downwelling that ERF just put in m_sfc_down (nest_downwelling())
+        // and the nest's own albedo, emissivity and skin (seb_nest_net_radiation()). The
+        // shortwave and the longwave each only when the balance takes it from the radiation;
+        // otherwise the field keeps the default or land-model value written above. Then the
+        // level's cached means say a balance step may follow (seb_radiation_ready below).
+        if (on_nest && seb_active && call_site == "pre_dycore") {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!(sw_flux_from_rad || lw_flux_from_rad) || m_sfc_down[lev],
+                "TwoStreamRadiation: the ground balance of nest level " + std::to_string(lev) +
+                " takes the radiation, but the level keeps no downwelling field");
+            const amrex::Real sigma = stefan_boltzmann;
+            amrex::Real sw_sum = 0.0;
+            amrex::Real lw_sum = 0.0;
+            amrex::Long n_cols = 0;
+            if (sw_flux_from_rad || lw_flux_from_rad) {
+                ReduceOps<ReduceOpSum, ReduceOpSum> nest_ops;
+                ReduceData<amrex::Real, amrex::Real> nest_data(nest_ops);
+                using NestTuple = typename decltype(nest_data)::Type;
+                for (MFIter mfi(*m_sfc_down[lev]); mfi.isValid(); ++mfi) {
+                    const Box xy_box = makeSlab(mfi.validbox(), 2, 0);
+                    n_cols += xy_box.numPts();
+                    const auto down = m_sfc_down[lev]->const_array(mfi);
+                    // The albedo and emissivity in the sweep's order (a land model is excluded
+                    // on a nest): the surface model's fields where it gives them, else the
+                    // level's maps.
+                    const auto alb = (radiation_inputs.size() > 2 && radiation_inputs[2])
+                                   ? radiation_inputs[2]->const_array(mfi) : m_alb_sw[lev]->const_array(mfi);
+                    const auto emis = (radiation_inputs.size() > 1 && radiation_inputs[1])
+                                    ? radiation_inputs[1]->const_array(mfi) : m_emiss_lw[lev]->const_array(mfi);
+                    // The skin likewise: a surface model's where it gives one (the balance then
+                    // does not advance the level's own). Over water the balance does not run, and
+                    // the sweep would take the surface layer's temperature there; the nest takes
+                    // its own t_sfc, which only the level's mean in the flux record sees.
+                    const auto t_s = (radiation_inputs.size() > 0 && radiation_inputs[0])
+                                   ? radiation_inputs[0]->const_array(mfi) : m_t_sfc[lev]->const_array(mfi);
+                    const auto sw_out = sw_flux_from_rad ? m_sw_flux_sfc[lev]->array(mfi) : Array4<amrex::Real>{};
+                    const auto lw_out = lw_flux_from_rad ? m_lw_flux_sfc[lev]->array(mfi) : Array4<amrex::Real>{};
+                    const bool do_sw = sw_flux_from_rad;
+                    const bool do_lw = lw_flux_from_rad;
+                    nest_ops.eval(xy_box, nest_data,
+                        [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept -> NestTuple {
+                            // The same albedo and emissivity the sweep would give this column.
+                            const amrex::Real alb_dir = resolve_surface_albedo_sw(i, j, &alb, ts_params, true);
+                            const amrex::Real alb_dif =
+                                resolve_surface_albedo_sw_diffuse(alb_dir, ts_params.surface_albedo_sw_diffuse);
+                            const amrex::Real eps = resolve_surface_emissivity_lw(i, j, &emis, ts_params, true);
+                            amrex::Real sw_net = 0.0;
+                            amrex::Real lw_net = 0.0;
+                            seb_nest_net_radiation(down(i, j, 0, SFC_DOWN_BEAM), down(i, j, 0, SFC_DOWN_DIFFUSE),
+                                                   down(i, j, 0, SFC_DOWN_LW), alb_dir, alb_dif, eps,
+                                                   t_s(i, j, 0), sigma, sw_net, lw_net);
+                            if (do_sw) { sw_out(i, j, 0) = sw_net; }
+                            if (do_lw) { lw_out(i, j, 0) = lw_net; }
+                            return {sw_net, lw_net};
+                        });
+                }
+                auto nest_tuple = nest_data.value(nest_ops);
+                sw_sum = amrex::get<0>(nest_tuple);
+                lw_sum = amrex::get<1>(nest_tuple);
+                amrex::Real sums[2] = {sw_sum, lw_sum};
+                ParallelDescriptor::ReduceRealSum(sums, 2);
+                sw_sum = sums[0];
+                lw_sum = sums[1];
+                ParallelDescriptor::ReduceLongSum(n_cols);
+            }
+            constexpr amrex::Real nan = std::numeric_limits<amrex::Real>::quiet_NaN();
+            const amrex::Real inv_n = (n_cols > 0) ? amrex::Real(1.0) / static_cast<amrex::Real>(n_cols) : nan;
+            // A nest has no top of the atmosphere and no heating of its own: those stay NaN.
+            // The net longwave is kept as the sweep keeps it, up minus down.
+            m_flux_diag[lev] = FluxDiag{true, sw_sum * inv_n, nan, nan, -lw_sum * inv_n, nan, nan};
+            if (m_sfc_down[lev]) { m_sfc_down_set[lev] = 1; }
+        }
 
         // The heating rates go straight into the RhoTheta source term, so a
         // non-finite value here becomes a non-finite state one step later.
@@ -2060,8 +2191,12 @@ TwoStreamRadiation::advance (int lev,
         // is the first step of a level built by interp_atmos_from_coarse, whose pre-dycore
         // sweep ERF::advance_radiation skips (the level's state is not yet consistent),
         // while this post-dycore call still arrives.
+        //
+        // A nest on the ground always waits for its call before the dycore, which ERF makes
+        // only when the nest's balance runs (ERF::seb_balance_runs(), which also asks the
+        // parent), so the two agree on which nests evolve a skin.
         const bool seb_radiation_ready = m_flux_diag[lev].valid ||
-                                         !(sw_flux_from_rad || lw_flux_from_rad);
+                                         (!on_nest && !(sw_flux_from_rad || lw_flux_from_rad));
         if (rad_choice.seb_prognostic_enable && seb_active &&
             call_site == "post_dycore" && seb_radiation_ready) {
             if (!has_external_surface_temperature) {
@@ -2311,6 +2446,11 @@ TwoStreamRadiation::advance (int lev,
         // domain-averaged value still equals the true single-column flux there.
         // True horizontal heterogeneity (e.g., patchy clouds varying by column)
         // remains deferred to future work.
+        if (on_nest) {
+            // A nest reports no rows, as before its balance ran: its radiation is its
+            // parent's, which that level reports.
+            return;
+        }
         if (do_sweep) {
             if (n_columns_total > 0) {
                 const amrex::Real inv_n = 1.0 / static_cast<amrex::Real>(n_columns_total);
