@@ -614,11 +614,13 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     // sees them
     check_rad_level_grids(lev, ba);
 
-    // Two-stream radiation: the model owns its 2D surface and SEB fields.
+    // Two-stream radiation: the model owns its 2D surface property fields; with
+    // erf.radiation.seb_enable the force-restore ground owns its own, on the same grids.
     if (solverChoice.rad_type == RadiationType::TwoStream)
     {
         two_stream_rad.define_level(lev, solverChoice.radChoice, solverChoice.rdOcp, ba2d[lev], dm,
                                     ba, geom[lev].Domain(), solverChoice.rad_feeds_lsm());
+        force_restore_land.define_level(lev, solverChoice.radChoice, ba2d[lev], dm);
     }
 
     //*********************************************************

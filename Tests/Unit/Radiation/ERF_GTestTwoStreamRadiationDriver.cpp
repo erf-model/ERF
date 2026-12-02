@@ -14,6 +14,7 @@
 #include <ERF_LandSurface.H>
 #include <ERF_RadStruct.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 namespace {
 
@@ -106,7 +107,7 @@ DriverResult run_driver (bool external_temperature_provider,
     rad.seb_surface_heat_capacity = Real(20000.0);
     rad.seb_turbulent_flux_source = sl.source;
 
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, ba2d, dm, ba, domain);
 
@@ -193,7 +194,7 @@ amrex::Real force_restore_skin_after_post_dycore (bool sweep_first)
     rad.seb_surface_heat_capacity = Real(20000.0);
     rad.seb_turbulent_flux_source = SEBTurbulentFluxSource::Defaults;
 
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, collapse_z(ba), dm, ba, domain);
 
@@ -338,7 +339,7 @@ LandForcingResult run_land_forcing (bool supply, amrex::Real cloud_fraction)
     rad.cloud_tau_per_layer = Real(2.0);
     rad.cloud_fraction = cloud_fraction;
 
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, ba2d, dm, ba, domain, supply);
 
@@ -439,7 +440,7 @@ std::pair<amrex::Real, amrex::Real> land_forcing_before_a_sweep ()
     rad.fixed_total_solar_irradiance = Real(1360.9);
     rad.rad_t_sfc = Real(300.0);
 
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(2);
     radiation.define_level(0, rad, RdoCp, collapse_z(ba0), dm0, ba0, domain0, true);
     radiation.define_level(1, rad, RdoCp, collapse_z(ba1), dm1, ba1, domain1, true);

@@ -27,6 +27,7 @@
 #include <ERF_SurfaceTemperature.H>
 #include <ERF_TwoStreamLW.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 // The land mask in the two-stream force-restore balance (the land_mask argument of
 // TwoStreamRadiation::advance()). A 4 x 4 level of 100 m columns in four boxes, land
@@ -143,7 +144,7 @@ struct MaskRun
 {
     Level L;
     RadChoice rad = mask_choice();   // the radiation object keeps a pointer to it
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     MultiFab state, qheating, rad_fluxes, t_surf;
     LandSurface lsm;
 

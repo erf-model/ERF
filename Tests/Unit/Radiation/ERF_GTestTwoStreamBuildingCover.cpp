@@ -14,6 +14,7 @@
 #include <ERF_LandSurface.H>
 #include <ERF_RadStruct.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 // The two-stream columns seeing the buildings (TwoStreamRadiation::set_building_cover(),
 // erf.ibseb.two_stream_buildings). A 4 x 4 level of 100 m columns in four boxes under a
@@ -148,7 +149,7 @@ TEST(TwoStreamBuildingCover, ColumnsAndGroundSeeTheBuildings)
     using namespace amrex;
     Level L;
     const RadChoice rad = cover_choice(true);
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
 
@@ -239,7 +240,7 @@ TEST(TwoStreamBuildingCover, GroundTakesWhatTheWallsSend)
     RadChoice rad = cover_choice(true);
     rad.surface_emissivity_lw = Real(0.9);
     rad.surface_albedo_sw_diffuse = Real(0.3);
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     MultiFab blank(L.ba, L.dm, 1, 1);
@@ -321,7 +322,7 @@ TEST(TwoStreamBuildingCover, GroundTakesWhatTheWallsSend)
     // their longwave would arrive with no sky longwave and no emission to set against it.
     RadChoice no_lw = rad;
     no_lw.lw_enabled = false;
-    TwoStreamRadiation dark;
+    TwoStreamWithLand dark;
     dark.resize(1);
     dark.define_level(0, no_lw, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     dark.set_building_cover(0, blank, L.domain, true);
@@ -357,7 +358,7 @@ TEST(TwoStreamBuildingCover, ColumnsStartOnTheRoofsGiven)
     const Vector<const MultiFab*> radiation_inputs {};
 
     // The columns as they are without the input: through the buildings to the ground.
-    TwoStreamRadiation through;
+    TwoStreamWithLand through;
     through.resize(1);
     through.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     through.set_building_cover(0, blank, L.domain);
@@ -368,7 +369,7 @@ TEST(TwoStreamBuildingCover, ColumnsStartOnTheRoofsGiven)
     through.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
                     false, &q0, &f0, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
 
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     radiation.set_building_cover(0, blank, L.domain, false, true);
@@ -441,7 +442,7 @@ TEST(TwoStreamBuildingCover, ColumnsStartOnTheRoofsGiven)
     cloudy.cloud_top_height_m = Real(350.0);
     cloudy.cloud_tau_per_layer = Real(2.0);
     cloudy.cloud_fraction = Real(0.5);
-    TwoStreamRadiation half;
+    TwoStreamWithLand half;
     half.resize(1);
     half.define_level(0, cloudy, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     half.set_building_cover(0, blank, L.domain, false, true);
@@ -475,7 +476,7 @@ TEST(TwoStreamBuildingCover, NoGroundBalanceNoShadowField)
     using namespace amrex;
     Level L;
     const RadChoice rad = cover_choice(false);
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     MultiFab blank(L.ba, L.dm, 1, 1);

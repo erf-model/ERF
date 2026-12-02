@@ -16,6 +16,7 @@
 #include <ERF_RadStruct.H>
 #include <ERF_SEBSurfaceMaps.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 // The ground's shortwave albedo and longwave emissivity per column from a file, with
 // erf.radiation.seb_albedo_from_file and erf.radiation.seb_emissivity_from_file. ERF hands
@@ -155,7 +156,7 @@ StepResult one_step (Real albedo, Real emissivity, const MultiFab* albedo_map, c
     state.setVal(Real(1.0), Rho_comp, 1);
     state.setVal(getThgivenRandT(Real(1.0), Real(290.0), RdoCp), RhoTheta_comp, 1);
 
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
 
@@ -260,7 +261,7 @@ TEST(SEBSurfaceMaps, ApplyAtStartSetsTheFieldsBeforeTheFirstStep)
 {
     const Level L{};
     const RadChoice rad = balance(albedo_scalar, emissivity_scalar);
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
     ASSERT_NE(radiation.seb_albedo(0), nullptr);

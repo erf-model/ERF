@@ -1036,8 +1036,8 @@ if(EXISTS "${ERF_NOAHMP_TABLE}")
     add_test(NAME NoahMPSoilTable_MatchesSubmodule
         COMMAND ${ERF_TEST_PYTHON} ${PROJECT_SOURCE_DIR}/Tests/check_noahmp_soil_table.py
                 --table ${ERF_NOAHMP_TABLE}
-                --header ${PROJECT_SOURCE_DIR}/Source/Radiation/TwoStream/ERF_NoahMPSoilTable.H
-                --vegetation-header ${PROJECT_SOURCE_DIR}/Source/Radiation/TwoStream/ERF_NoahMPVegetationTable.H)
+                --header ${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/ForceRestore/ERF_NoahMPSoilTable.H
+                --vegetation-header ${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/ForceRestore/ERF_NoahMPVegetationTable.H)
     set_tests_properties(NoahMPSoilTable_MatchesSubmodule
         PROPERTIES
         TIMEOUT 60

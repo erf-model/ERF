@@ -17,10 +17,11 @@
 #include <ERF_SimplifiedSEB.H>
 #include <ERF_SurfaceMoisture.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 // The soil and land-use categories per column from the initial file, with
 // erf.radiation.seb_soil_type_from_file and erf.radiation.seb_vegetation_type_from_file.
-// ERF hands the moisture field of the balance (TwoStreamRadiation::seb_surface_moisture)
+// ERF hands the moisture field of the balance (ForceRestoreLand::seb_surface_moisture)
 // the file's ISLTYP and IVGTYP (SEBTypeMaps). What is tested here:
 //   - the tables hold Noah-MP's parameters by category, with water soil (14) unusable and
 //     the land-use categories without vegetation (13, 15, 16, 17, 20) bare;
@@ -137,7 +138,7 @@ MultiFab moisture_field (const RadChoice& rad, const iMultiFab* soil, const iMul
                          const iMultiFab* land_mask = nullptr)
 {
     const Level L{};
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
     const MultiFab* out = radiation.seb_surface_moisture(0, SEBTypeMaps{soil, veg, land_mask});

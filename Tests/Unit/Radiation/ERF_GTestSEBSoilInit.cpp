@@ -19,6 +19,7 @@
 #include <ERF_RadStruct.H>
 #include <ERF_SEBSoilInit.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 // The first soil water of the force-restore balance from the soil moisture profile of the
 // initial file (ERF_SEBSoilInit.H, erf.radiation.seb_init_soil_moisture_from_file): the
@@ -210,7 +211,7 @@ struct Level
 // The deep water the test writes in place of ERF::init_seb_soil_moisture_from_file. With
 // the input off the class hands out no writable field, so the test takes the read-only
 // one: the balance must then overwrite what is written here.
-void write_deep (TwoStreamRadiation& radiation)
+void write_deep (TwoStreamWithLand& radiation)
 {
     MultiFab* state_deep = radiation.seb_q_deep_state(0);
     MultiFab* deep = state_deep ? state_deep : const_cast<MultiFab*>(radiation.seb_q_deep(0));
@@ -232,7 +233,7 @@ StepResult one_step (bool soil_from_file)
     state.setVal(Real(1.0), Rho_comp, 1);
     state.setVal(getThgivenRandT(Real(1.0), Real(290.0), RdoCp), RhoTheta_comp, 1);
 
-    TwoStreamRadiation radiation;
+    TwoStreamWithLand radiation;
     radiation.resize(1);
     radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
     write_deep(radiation);
@@ -475,7 +476,7 @@ TEST(SEBSoilInit, DeepWaterIsCarriedStateOnlyWithTheInput)
     const Level L{};
     for (const bool on : {false, true}) {
         const RadChoice rad = balance(on);
-        TwoStreamRadiation radiation;
+        TwoStreamWithLand radiation;
         radiation.resize(1);
         radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
         EXPECT_EQ(radiation.seb_q_deep_is_state(), on);
@@ -529,7 +530,7 @@ TEST(SEBSoilInit, CheckpointHoldsTheDeepWaterWithTheInput)
 
     for (const bool on : {true, false}) {
         const RadChoice rad = balance(on);
-        TwoStreamRadiation written;
+        TwoStreamWithLand written;
         written.resize(1);
         written.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
         write_deep(written);
@@ -552,7 +553,7 @@ TEST(SEBSoilInit, CheckpointHoldsTheDeepWaterWithTheInput)
     };
     for (const Case& c : cases) {
         const RadChoice rad = balance(c.on);
-        TwoStreamRadiation radiation;
+        TwoStreamWithLand radiation;
         radiation.resize(1);
         radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
         testing::internal::CaptureStdout();

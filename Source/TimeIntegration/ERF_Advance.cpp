@@ -56,7 +56,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     // balance does not run (a nest aloft, or one with buildings; seb_balance_runs()) takes
     // no rain rate either.
     if (solverChoice.rad_type == RadiationType::TwoStream && seb_balance_runs(lev)) {
-        two_stream_rad.hydrology_begin_step(lev, micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
+        force_restore_land.hydrology_begin_step(lev, micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
                                                        : SurfacePrecipAccumulationSources{},
                                             geom[lev].Domain().smallEnd(2));
     }
@@ -606,7 +606,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
             radiation_inputs = m_SurfaceModel->get_radiation_fields(lev);
         }
         if (seb_balance_runs(lev)) {
-            two_stream_rad.hydrology_end_step(lev, micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
+            force_restore_land.hydrology_end_step(lev, micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
                                                          : SurfacePrecipAccumulationSources{},
                                               geom[lev].Domain().smallEnd(2), dt_lev);
         }
