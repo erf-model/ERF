@@ -235,7 +235,7 @@ run_columns (Real dt,
                 in(i,j,k,InComp::sqc)   = qc/(one + qv);
                 in(i,j,k,InComp::sqi)   = qi/(one + qv);
                 // ERF carries TKE = q^2/2; MYNN's qke is q^2
-                in(i,j,k,InComp::qke)   = amrex::max(two*cons(i,j,k,RhoKE_comp)/rho, closure::qkemin);
+                in(i,j,k,InComp::qke)   = amrex::max(two*cons(i,j,k,RhoKE_comp)/rho, Real(closure::qkemin));
                 // Number concentrations per kg, as WRF passes qnc and qni
                 in(i,j,k,InComp::qnc)   = (inc >= 0) ? amrex::max(cons(i,j,k,inc)/rho, Real(0)) : Real(0);
                 in(i,j,k,InComp::qni)   = (ini >= 0) ? amrex::max(cons(i,j,k,ini)/rho, Real(0)) : Real(0);

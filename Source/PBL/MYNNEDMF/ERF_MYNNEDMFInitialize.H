@@ -109,7 +109,7 @@ void mym_initialize (int nz, Real xland, MYNNCol dz, Real dx, MYNNCol zw,
 
         for (int k = 1; k <= kte-1; ++k) {
             const Real b1l = b1*Real(0.25)*(el(k+1) + el(k));
-            const Real tmpq = amrex::min(amrex::max(b1l*(pdk(k+1) + pdk(k)), qkemin), Real(125.));
+            const Real tmpq = amrex::min(amrex::max(b1l*(pdk(k+1) + pdk(k)), Real(qkemin)), Real(125.));
             if (initialize_qke) {
                 qke(k) = std::pow(tmpq, twothirds);
             }

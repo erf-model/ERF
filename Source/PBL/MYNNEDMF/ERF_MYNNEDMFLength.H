@@ -140,7 +140,7 @@ namespace detail {
     Real surface_length (Real zwk, Real rmo, Real cns, Real alp4, Real karman) noexcept
     {
         if (rmo > Real(0.0)) {
-            return karman*zwk/(Real(1.0) + cns*amrex::min(zwk*rmo, closure::zmax));
+            return karman*zwk/(Real(1.0) + cns*amrex::min(zwk*rmo, Real(closure::zmax)));
         } else {
             return karman*zwk*std::pow(Real(1.0) - alp4*zwk*rmo, Real(0.2));
         }
@@ -189,11 +189,11 @@ void mym_length (int nz, Real /*xland*/, MYNNCol dz, Real /*dx*/, MYNNCol zw,
         Real h1 = amrex::max(Real(0.3)*zi2, mindz);
         h1 = amrex::min(h1, maxdz);                               // 1/2 transition layer depth
 
-        qkw(0) = std::sqrt(amrex::max(qke(0), qkemin));
+        qkw(0) = std::sqrt(amrex::max(qke(0), Real(qkemin)));
         for (int k = 1; k <= kte; ++k) {
             const Real afk = dz(k)/(dz(k) + dz(k-1));
             const Real abk = Real(1.0) - afk;
-            qkw(k) = std::sqrt(amrex::max(qke(k)*abk + qke(k-1)*afk, qkemin));
+            qkw(k) = std::sqrt(amrex::max(qke(k)*abk + qke(k-1)*afk, Real(qkemin)));
         }
 
         Real elt, vsc;
@@ -234,11 +234,11 @@ void mym_length (int nz, Real /*xland*/, MYNNCol dz, Real /*dx*/, MYNNCol zw,
 
         qtke(0)   = amrex::max(Real(0.5)*qke(0), Real(0.5)*qkemin);  // TKE at the faces
         thetaw(0) = theta(0);                                         // theta at the faces
-        qkw(0)    = std::sqrt(amrex::max(qke(0), qkemin));
+        qkw(0)    = std::sqrt(amrex::max(qke(0), Real(qkemin)));
         for (int k = 1; k <= kte; ++k) {
             const Real afk = dz(k)/(dz(k) + dz(k-1));
             const Real abk = Real(1.0) - afk;
-            qkw(k)    = std::sqrt(amrex::max(qke(k)*abk + qke(k-1)*afk, qkemin));
+            qkw(k)    = std::sqrt(amrex::max(qke(k)*abk + qke(k-1)*afk, Real(qkemin)));
             qtke(k)   = amrex::max(Real(0.5)*(qkw(k)*qkw(k)), Real(0.005));  // q -> TKE
             thetaw(k) = theta(k)*abk + theta(k-1)*afk;
         }
@@ -289,11 +289,11 @@ void mym_length (int nz, Real /*xland*/, MYNNCol dz, Real /*dx*/, MYNNCol zw,
         const Real h2 = h1*Real(0.5);  // 1/4 transition layer depth
 
         qtke(0) = amrex::max(Real(0.5)*qke(0), Real(0.5)*qkemin);
-        qkw(0)  = std::sqrt(amrex::max(qke(0), qkemin));
+        qkw(0)  = std::sqrt(amrex::max(qke(0), Real(qkemin)));
         for (int k = 1; k <= kte; ++k) {
             const Real afk = dz(k)/(dz(k) + dz(k-1));
             const Real abk = Real(1.0) - afk;
-            qkw(k)  = std::sqrt(amrex::max(qke(k)*abk + qke(k-1)*afk, qkemin));
+            qkw(k)  = std::sqrt(amrex::max(qke(k)*abk + qke(k-1)*afk, Real(qkemin)));
             qtke(k) = Real(0.5)*(qkw(k)*qkw(k));  // qkw -> TKE
         }
 

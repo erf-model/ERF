@@ -124,7 +124,7 @@ void mym_predict (int nz, Real closure_level, Real delt, MYNNCol dz,
     tridiag2(nz, a, b, cc, d, x, ws);
 
     for (int k = 0; k <= kte; ++k) {
-        qke(k) = amrex::max(x(k), qkemin);
+        qke(k) = amrex::max(x(k), Real(qkemin));
         qke(k) = amrex::min(qke(k), Real(150.));
     }
 

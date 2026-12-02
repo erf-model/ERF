@@ -228,6 +228,8 @@ struct MYNNOptions
 
 // Closure constants from module_bl_mynn.F, evaluated in full precision.  (The original
 // C++ translation used the single-precision values WRF computes at build time.)
+// These have no device copy: wrap one in Real(...) when passing it by reference
+// (amrex::min/max etc.), or nvcc reports it as undefined in device code.
 namespace closure {
     constexpr Real pr  = Real(0.74);
     constexpr Real g1  = Real(0.235);

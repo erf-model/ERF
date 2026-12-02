@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -47,8 +48,9 @@ Fixture read_fixture (const std::string& name)
         key.erase(std::remove_if(key.begin(), key.end(), [](unsigned char ch) { return std::isspace(ch); }),
                   key.end());
         std::istringstream iss(line.substr(colon + 1));
-        double x;
-        while (iss >> x) { fx[key].push_back(x); }
+        // strtod, not iss >> double: libc++ fails the stream on subnormal values
+        std::string tok;
+        while (iss >> tok) { fx[key].push_back(std::strtod(tok.c_str(), nullptr)); }
     }
     return fx;
 }
