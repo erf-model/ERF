@@ -140,7 +140,10 @@ by the same rank, and every x and y box length on that level must be
 divisible by the ratio; the run stops at start-up naming the first box that
 is not, with the inputs to change. The level must keep its boxes for the whole
 run (on a level above 0, :cpp:`erf.regrid_int` at most 0, or the block's own
-``<block>.regrid_int`` under MultiBlock; the default is -1), its boxes must
+``<block>.regrid_int`` under MultiBlock; the default is -1, and no wrfinput
+or met_em nest at that level or a coarser one may start after the run; with
+:cpp:`erf.fire.anchor_level` unset, none at a finer level either, since it
+would put a level above the fire grid's during the run), its boxes must
 form one rectangle, no box may be split in z, and the bottom boundary must be
 a surface layer unless the engine says it reads nothing from one
 (``FireEngine::needs_surface_layer``; the example engine and LSFIRE do not).

@@ -5543,6 +5543,28 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run.log;${CURRENT_TEST_BINARY_DIR}/run.err;${CURRENT_TEST_BINARY_DIR}/restart.log;${CURRENT_TEST_BINARY_DIR}/restart.err")
     unset(TEST_NAME)
 
+    # Three generated levels whose nests start after the run, d02 2 s and d03 4 s after d01
+    # (Tests/RunWRFInputDelayedNest.cmake, test_files/WRFInput_DelayedNest). Each level
+    # appears on the step that reaches its start without erf.regrid_int, byte for byte as with
+    # erf.regrid_int = 1 and across a restart from each of steps 2, 3 and 4; it appears on time
+    # with steps of 0.2 s too, whose sum falls short of the start by round-off; a d03 that
+    # starts with d02 appears with it; and a d03 inside d02's proper-nesting buffer stops the run.
+    set(TEST_NAME WRFInput_DelayedNest)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+      "-DPYTHON=${ERF_TEST_PYTHON}"
+      "-DTEST_DIR=${CURRENT_TEST_BINARY_DIR}"
+      "-DRUN_DIR=${CURRENT_TEST_BINARY_DIR}"
+      "-DERF_EXECUTABLE=${TEST_EXE}"
+      "-DPLOTFILE_READER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFInputDelayedNest.cmake")
+    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+      LABELS "regression;wrfinput"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/noregrid/run.log;${CURRENT_TEST_BINARY_DIR}/regrid1/run.log;${CURRENT_TEST_BINARY_DIR}/restart/run.log;${CURRENT_TEST_BINARY_DIR}/restart2/run.log;${CURRENT_TEST_BINARY_DIR}/restart4/run.log;${CURRENT_TEST_BINARY_DIR}/same/run.log;${CURRENT_TEST_BINARY_DIR}/dt02/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.log;${CURRENT_TEST_BINARY_DIR}/edge/run.err")
+    unset(TEST_NAME)
+
     # The two-stream force-restore balance on a wrfinput land mask with a shore, with a
     # level 1 that has no file of its own and takes its parent's mask. The fill of the new
     # level's surface fields reads that mask: a level 1 column over coarse water keeps the
@@ -6475,7 +6497,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
           "@PY@ roughness plt2d00002 --level1 tagged --water ${_rough_z0} && @PY@ roughness plt2d00003 --level1 tagged --water ${_rough_z0}" 3)
     endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
   endif()
 endif()
 
