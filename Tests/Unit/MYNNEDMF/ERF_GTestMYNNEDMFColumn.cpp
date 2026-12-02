@@ -71,7 +71,7 @@ constexpr int n_st = 10;
 const char* const out_names[] = {"exch_m", "exch_h", "du", "dv", "dth", "dqv", "dqc", "edmf_a", "edmf_w", "edmf_thl"};
 constexpr int n_out = 10;
 constexpr int n_out_all = 25;   // plus dqi .. dozone, exch_q, edmf_qt/ent/qc, sub/det
-const char* const sc_names[] = {"pblh", "kpbl", "rmol", "ktop", "maxmf"};
+//const char* const sc_names[] = {"pblh", "kpbl", "rmol", "ktop", "maxmf"};
 constexpr int n_sc = 5;
 
 struct FieldTol { const char* name; double floor; };
