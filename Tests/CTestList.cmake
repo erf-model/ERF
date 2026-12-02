@@ -393,7 +393,8 @@ endfunction(add_test_cloud_chamber_bulk_reject)
 # and verify the vertical structure of qsrc_sw / qsrc_lw in the plotfile
 # (surface at k = 0, cooling to space from the top layer).
 function(add_test_two_stream_radiation TEST_NAME PLTFILE)
-    set(oneValueArgs "RUNTIME_OPTIONS" "SEB_PARITY_PLOTFILE" "SEB_PARITY_TOL" "SEB_NEST_LIKE_UNCOVERED")
+    set(oneValueArgs "RUNTIME_OPTIONS" "SEB_PARITY_PLOTFILE" "SEB_PARITY_TOL" "SEB_NEST_LIKE_UNCOVERED"
+                     "SEB_SKIN_TO_SURFACE_LAYER_FROM" "SEB_MOST_SURF_TEMP")
     # CHECK_LEVELS is multi-value: as a one-value arg CMake's list semantics
     # split "0;1" into two arguments and only the first was ever seen, so the
     # fine level went unchecked and the test passed vacuously.
@@ -433,6 +434,30 @@ function(add_test_two_stream_radiation TEST_NAME PLTFILE)
     set(tsr_seb_nest "")
     if(DEFINED ADD_TEST_TSR_SEB_NEST_LIKE_UNCOVERED AND NOT "${ADD_TEST_TSR_SEB_NEST_LIKE_UNCOVERED}" STREQUAL "")
         set(tsr_seb_nest "${ADD_TEST_TSR_SEB_NEST_LIKE_UNCOVERED}")
+    endif()
+    # With erf.radiation.seb_surface_layer_uses_skin: the 2D plotfile one step before
+    # SEB_PARITY_PLOTFILE, whose skin the surface layer's t_surf must hold.
+    set(tsr_seb_skin_sl "")
+    if(DEFINED ADD_TEST_TSR_SEB_SKIN_TO_SURFACE_LAYER_FROM AND NOT "${ADD_TEST_TSR_SEB_SKIN_TO_SURFACE_LAYER_FROM}" STREQUAL "")
+        set(tsr_seb_skin_sl "${CURRENT_TEST_BINARY_DIR}/${ADD_TEST_TSR_SEB_SKIN_TO_SURFACE_LAYER_FROM}")
+        # The deck's erf.most.pot_surf_temp: the t_surf of a surface layer left uncoupled.
+        if(NOT DEFINED ADD_TEST_TSR_SEB_MOST_SURF_TEMP OR "${ADD_TEST_TSR_SEB_MOST_SURF_TEMP}" STREQUAL "")
+            message(FATAL_ERROR "${TEST_NAME}: SEB_SKIN_TO_SURFACE_LAYER_FROM needs SEB_MOST_SURF_TEMP")
+        endif()
+        # It must be the deck's value, or the checker's guard against a vacuous pass compares
+        # with the wrong temperature. Read it from the deck and stop here if they differ.
+        file(STRINGS "${CURRENT_TEST_SOURCE_DIR}/${TEST_NAME}.i" tsr_pot_surf_lines
+             REGEX "^[ \t]*erf\\.most\\.pot_surf_temp[ \t]*=")
+        list(LENGTH tsr_pot_surf_lines tsr_pot_surf_count)
+        if(NOT tsr_pot_surf_count EQUAL 1)
+            message(FATAL_ERROR "${TEST_NAME}: the deck must set erf.most.pot_surf_temp exactly once "
+                                "for SEB_MOST_SURF_TEMP to be checked against it")
+        endif()
+        string(REGEX REPLACE "^[^=]*=[ \t]*([^ \t#]+).*$" "\\1" tsr_pot_surf_deck "${tsr_pot_surf_lines}")
+        if(NOT tsr_pot_surf_deck EQUAL ADD_TEST_TSR_SEB_MOST_SURF_TEMP)
+            message(FATAL_ERROR "${TEST_NAME}: SEB_MOST_SURF_TEMP = ${ADD_TEST_TSR_SEB_MOST_SURF_TEMP} "
+                                "is not the deck's erf.most.pot_surf_temp = ${tsr_pot_surf_deck}")
+        endif()
     endif()
     # A level created mid-run: the three 2D plotfiles (initial, and the last two before
     # the level existed) the checker extrapolates the parent's surface from. Joined with a
@@ -477,6 +502,8 @@ function(add_test_two_stream_radiation TEST_NAME PLTFILE)
         "-DSEB_PARITY_PLOTFILE=${tsr_seb_parity}"
         "-DSEB_PARITY_TOL=${tsr_seb_tol}"
         "-DSEB_NEST_LIKE_UNCOVERED=${tsr_seb_nest}"
+        "-DSEB_SKIN_TO_SURFACE_LAYER_FROM=${tsr_seb_skin_sl}"
+        "-DSEB_MOST_SURF_TEMP=${ADD_TEST_TSR_SEB_MOST_SURF_TEMP}"
         "-DSEB_CREATED_FROM=${tsr_seb_created}"
         "-DSEB_REGRIDDED_FROM=${tsr_seb_regridded}"
         "-DSEB_PARITY_CHECKER=${TWO_STREAM_SEB_PARITY_CHECKER}"
@@ -3888,6 +3915,27 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                                   SEB_NEST_LIKE_UNCOVERED "300.0")
   endif()
 
+  # The same shallow nest with the zlo surface layer coupled both ways to the balance
+  # (erf.radiation.seb_surface_layer_uses_skin = true). The nest runs its own ground
+  # balance, so ERF::set_surface_layer_skin hands its skin to its surface layer. The
+  # checker asserts, on the nest and on the uncovered coarse cells, that the surface
+  # layer's t_surf is the skin of the step before as a potential temperature,
+  # T_s (p0 / p_sfc)^(R_d/c_p), to 1e-6 relative (a correct run matches to round-off).
+  # It also runs the nest-follows-uncovered check of the case above. With the
+  # seb_balance_runs(lev) branch of set_surface_layer_skin forced false, both levels'
+  # surface layers keep erf.most.pot_surf_temp and t_surf misses by 6.4e-3; the
+  # nest-follows-uncovered check alone passes then, since both levels stay uncoupled
+  # alike. Uncoupling only the nest fails both checks. Outputs every step, no subcycling.
+  if(ERF_TEST_PYTHON)
+    add_test_two_stream_radiation(TwoStream_PrognosticSEBShallowNestSurfaceLayer "plt00006"
+                                  CHECK_LEVELS 0
+                                  DIAG_LEVELS 0
+                                  SEB_PARITY_PLOTFILE "plt2d00006"
+                                  SEB_NEST_LIKE_UNCOVERED "299.0"
+                                  SEB_SKIN_TO_SURFACE_LAYER_FROM "plt2d00005"
+                                  SEB_MOST_SURF_TEMP "301.5")  # = erf.most.pot_surf_temp in the deck; checked at configure time
+  endif()
+
   # A level created MID-RUN must start from the surface its parent has reached.
   # TwoStream_PrognosticSEBMultiLevel cannot see that: its fine level exists from t = 0, when
   # both levels are uniform at erf.rad_t_sfc and interpolating from the parent is a no-op.
@@ -4177,6 +4225,7 @@ foreach(_two_stream_test IN ITEMS
     TwoStream_NestedPatch
     TwoStream_PrognosticSEBMultiLevel
     TwoStream_PrognosticSEBShallowNest
+    TwoStream_PrognosticSEBShallowNestSurfaceLayer
     TwoStream_PrognosticSEBLateLevel
     TwoStream_PrognosticSEBRegrid
     TwoStream_PrognosticSEB_Restart
@@ -8690,6 +8739,9 @@ if(ERF_ENABLE_NETCDF AND NOT WIN32 AND ERF_TEST_PYTHON)
     message(STATUS "Skipping LineSampling_LatLon: Python netCDF4 and numpy are required")
   endif()
 endif()
+
+# Tiling and OpenMP threading invariance, bit for bit (ctest -L tiling)
+include("${CMAKE_CURRENT_LIST_DIR}/TilingInvariance.cmake")
 
 #=============================================================================
 # Performance tests

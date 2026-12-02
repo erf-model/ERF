@@ -1006,3 +1006,74 @@ Test Location: `Tests/test_files/EkmanSpiral`_
 Problem Location: `Exec/CanonicalTests/EkmanSpiral`_
 
 .. _`Exec/CanonicalTests/EkmanSpiral`: https://github.com/erf-model/ERF/tree/development/Exec/CanonicalTests/EkmanSpiral
+
+.. _sec:TilingInvariance:
+
+Tiling and threading invariance
+-------------------------------
+A loop that iterates correctly over ``MFIter`` tiles does the same arithmetic on
+every cell as the untiled loop, only visiting the cells in a different order. So
+changing the tile size or the number of OpenMP threads must not change the
+answer, not even in the last bit. The tests labelled ``tiling`` check this. They
+are not part of the ``regression`` label, because each runs its deck six to ten
+times and is meant for an OpenMP build:
+
+.. code-block:: bash
+
+   cmake -DERF_ENABLE_OPENMP=ON -DERF_ENABLE_MPI=ON ...
+   ctest -L tiling
+
+A label selects tests but does not exclude them, so a plain ``ctest`` runs this
+suite too. Use ``ctest -LE tiling`` to leave it out.
+
+Each test (``Tests/RunTilingInvariance.cmake``, registered in
+``Tests/TilingInvariance.cmake``) runs one deck
+
+#. untiled on one thread, which is the reference;
+#. on one thread with each of several tile sizes (by default ``1024000 8 8``,
+   ``8 8 1024000`` and ``4 4 4``), which catches a loop that reads or writes
+   outside its tile, or that reads what another tile has already written;
+#. twice on ``ERF_TILING_THREADS`` threads (4 by default) with the last tile
+   size, which catches races between threads;
+
+and requires every plotfile to equal the reference with ``fcompare`` at zero
+tolerance. Agreement between two runs proves nothing if neither is really tiled
+or if the fields compared are constant. So a test also fails if a tile size
+splits no level-0 box in a direction it limits, or if a field listed in its
+``VARYING`` argument is uniform in the reference.
+
+To show that a change meant to enable tiling or threading changes no answers,
+set ``ERF_TILING_REFERENCE_EXE`` to an ``erf_exec`` built from the code before
+the change:
+
+.. code-block:: bash
+
+   ERF_TILING_REFERENCE_EXE=/path/to/old/erf_exec ctest -L tiling
+
+Each test then also runs the deck untiled with that executable, and the result
+must be identical.
+
+Some decks cannot be tile-size invariant. That's not because of an ERF loop but
+because AMReX's sums and dot products (``FabArray::sum``, ``Dot``) add up one
+tile at a time, so their rounding follows the tile size. MLMG and its BiCGStab
+bottom solver use these sums, and BiCGStab can turn a difference in the last bit
+of a dot product into a difference as large as its stopping tolerance, by
+stopping after a different number of iterations. Decks registered with
+``TILE_DEPENDENT_SUMS`` (currently the pseudo-incompressible and four-level
+anelastic decks) are therefore compared only at equal tile sizes. Every run sets
+``amrex.regtest_reduction=1``, so those sums depend on the tile size and not on
+the thread count. The threaded runs must equal the one-thread run with the same
+tile size. With ``ERF_TILING_REFERENCE_EXE`` set, the old executable is run with
+every tile size as well, and each run must equal the new one with the same tile
+size.
+
+Most decks under ``Exec`` set ``fabarray.mfiter_tile_size = 1024 1024 1024``,
+which turns tiling off. The tests override it on the command line.
+
+This suite is separate from the tiling parity tests registered with
+``add_test_tiling_parity`` (``Tests/RunTilingParity.cmake``), such as
+``ABL_MRF_Tiling`` and ``ABL_MYNN25_Tiling``. Those are part of the ``regression``
+label and run in CI. Each compares one run at the default CPU tile size with an
+untiled one, within the regression tolerance, without setting the thread count.
+They compare the 2D plotfile as well, so they cover 2D fields such as ``pblh`` and
+``u_star``. This suite does not write a 2D plotfile.

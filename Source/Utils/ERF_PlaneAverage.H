@@ -249,11 +249,15 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
     //       solution.  The body is a pure reduction over the local cells, which is cheap
     //       next to the RHS, so serializing it costs little.
     //
-    for (amrex::MFIter mfi(mfab, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-        amrex::Box tbx  = mfi.tilebox();
-        if (tbx.smallEnd(m_axis) == domain.smallEnd(m_axis)) tbx.growLo(m_axis,offset);
-        if (tbx.bigEnd  (m_axis) == domain.bigEnd  (m_axis)) tbx.growHi(m_axis,offset);
-        amrex::Box pbx = PerpendicularBox<IndexSelector>(tbx, amrex::IntVect(0));
+    //       It is not tiled either.  Tiles that split a plane in x would sum each row of
+    //       that plane in pieces, so the profile would change in its last bits with the
+    //       tile size; whole boxes keep the order of an untiled run.
+    //
+    for (amrex::MFIter mfi(mfab); mfi.isValid(); ++mfi) {
+        amrex::Box vbx  = mfi.validbox();
+        if (vbx.smallEnd(m_axis) == domain.smallEnd(m_axis)) { vbx.growLo(m_axis,offset); }
+        if (vbx.bigEnd  (m_axis) == domain.bigEnd  (m_axis)) { vbx.growHi(m_axis,offset); }
+        amrex::Box pbx = PerpendicularBox<IndexSelector>(vbx, amrex::IntVect(0));
 
         const amrex::Array4<const amrex::Real>& fab_arr  = mfab.const_array(mfi);
         const amrex::Array4<const int        >& mask_arr = mask->const_array(mfi);
@@ -264,7 +268,7 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
         {
             // Loop over the direction perpendicular to the plane.
             // This reduces the atomic pressure on the destination arrays.
-            amrex::Box lbx = ParallelBox<IndexSelector>(tbx, amrex::IntVect{p_i, p_j, p_k});
+            amrex::Box lbx = ParallelBox<IndexSelector>(vbx, amrex::IntVect{p_i, p_j, p_k});
 
             for (int k = lbx.smallEnd(2); k <= lbx.bigEnd(2); ++k) {
                 for (int j = lbx.smallEnd(1); j <= lbx.bigEnd(1); ++j) {
