@@ -198,13 +198,30 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
         coef /= Real(n_substep);
         dtn  /= Real(n_substep);
 
+        // Sedimentation couples cells only within a column. The one value the substep loop
+        // reads from another box is the donor qp of a box's top face: the cell just above
+        // the box, a ghost cell whenever the box ends below the domain top and another box
+        // sits on it. (qp at k-1 is not used, and rho does not change in this loop.) Each
+        // substep updates qp in valid cells only, so those ghosts are refreshed every
+        // substep; otherwise the two boxes sharing a z face compute different fluxes through
+        // it and the column budget does not close. Only the z ghosts are filled, since no
+        // lateral ghost is read. When every box spans the domain in z, no box sits on
+        // another, the only ghost above a box is above the domain top (the top face takes no
+        // rain from it), and the fill is skipped. The BoxArray is the same on every rank, so
+        // every rank makes the same choice for this collective call.
+        bool fill_qp_z_ghosts = false;
+        for (int ib = 0; ib < ba.size(); ++ib) {
+            if (ba[ib].smallEnd(2) > k_lo || ba[ib].bigEnd(2) < k_hi) {
+                fill_qp_z_ghosts = true;
+                break;
+            }
+        }
+
         for (int nsub(0); nsub<n_substep; ++nsub)
         {
-            // The face state and the donor-cap limiter read rho/qp at k-1, which is a ghost
-            // cell whenever a box boundary is interior in z. The previous substep updated qp
-            // in valid cells only, so refresh ghosts here; otherwise the two sides of a
-            // shared z face see different donor values and the column budget does not close.
-            mic_fab_vars[MicVar_Kess::qp]->FillBoundary(m_geom.periodicity());
+            if (fill_qp_z_ghosts) {
+                mic_fab_vars[MicVar_Kess::qp]->FillBoundary(IntVect(0,0,1), m_geom.periodicity());
+            }
 
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
