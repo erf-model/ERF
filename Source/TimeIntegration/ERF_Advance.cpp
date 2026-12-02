@@ -110,6 +110,9 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     {
         if (solverChoice.use_wvel_perturbation(lev)) { // CPM_W
             auto m_ixtype = W_old.boxArray().ixType();
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
             for (MFIter mfi(W_old,TileNoZ()); mfi.isValid(); ++mfi) {
                 Box bx  = mfi.tilebox();
                 const Array4<Real> &cell_data  = W_old.array(mfi);
@@ -123,6 +126,9 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
             // The direct perturbation stores a rate, so it adds rate * dt at every step;
             //    CPM stores the increment itself, which it adds once per refresh
             const Real pert_scale = (solverChoice.pert_type[lev] == PerturbationType::Direct) ? Real(dt_lev) : one;
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
             for (MFIter mfi(S_old,TileNoZ()); mfi.isValid(); ++mfi) {
                 Box bx  = mfi.tilebox();
                 const Array4<Real> &cell_data  = S_old.array(mfi);
