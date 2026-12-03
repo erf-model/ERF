@@ -66,16 +66,25 @@ SAM::PrecipFall (const SolverChoice& sc)
     MultiFab fz;
     fz.define(convert(ba, IntVect(0,0,1)), dm, 3, ngrow);
 
-    // The face states read tabs, rho and the precipitating species at k-1, a ghost cell
-    // whenever a box boundary is interior in z. Cloud and Precip have just updated them in
-    // valid cells only, so refresh the ghosts before the fall speeds that size the substeps
-    // are computed; the substep loop below refreshes the species again as they fall. tabs
-    // does not change here, so once is enough for it.
-    tabs->FillBoundary(m_geom.periodicity());
-    rho->FillBoundary(m_geom.periodicity());
-    qpr->FillBoundary(m_geom.periodicity());
-    qps->FillBoundary(m_geom.periodicity());
-    qpg->FillBoundary(m_geom.periodicity());
+    // Sedimentation couples cells only within a column, so the only ghost cells read here
+    // that another box owns are the z neighbors of a box sitting on, or under, another box.
+    // The face state averages rho and tabs over the cells either side of the face, so the
+    // bottom face of such a box reads them in the cell below it; the falling species come
+    // from the donor cell above the face, so its top face reads qpr, qps and qpg in the
+    // cell above it (the species at k-1 are not used). Cloud and Precip have just updated
+    // these in valid cells only, so refresh the z ghosts before the fall speeds that size
+    // the substeps are computed. No lateral ghost is read. When every box spans the domain
+    // in z there is no such neighbor (the bottom face reads only the cell above it, and the
+    // top face takes nothing from above the domain), and the fills are skipped.
+    const bool fill_z_ghosts = sedimentation_needs_z_ghost_fill(ba, k_lo, k_hi);
+    const IntVect ng_z(0,0,1);
+    if (fill_z_ghosts) {
+        tabs->FillBoundary(ng_z, m_geom.periodicity());
+        rho->FillBoundary(ng_z, m_geom.periodicity());
+        qpr->FillBoundary(ng_z, m_geom.periodicity());
+        qps->FillBoundary(ng_z, m_geom.periodicity());
+        qpg->FillBoundary(ng_z, m_geom.periodicity());
+    }
 
     // Size the substeps from the largest fall Courant number over the faces (#5168): the
     // fastest of rain, snow and graupel at each face, from the same face state as the fluxes
@@ -133,11 +142,15 @@ SAM::PrecipFall (const SolverChoice& sc)
     // Substep the vertical advection
     for (int nsub(0); nsub<n_substep; ++nsub)
     {
-        // Refresh ghosts so both sides of a shared z face use the same donor values
-        qpr->FillBoundary(m_geom.periodicity());
-        qps->FillBoundary(m_geom.periodicity());
-        qpg->FillBoundary(m_geom.periodicity());
-        mic_fab_vars[MicVar::rho]->FillBoundary(m_geom.periodicity());
+        // Each substep updates the species in valid cells only, so refresh their z ghosts
+        // before the next one; otherwise the two boxes sharing a z face compute different
+        // fluxes through it. The fills above serve the first substep. rho and tabs do not
+        // change in this loop, so they need no refresh.
+        if (fill_z_ghosts && nsub > 0) {
+            qpr->FillBoundary(ng_z, m_geom.periodicity());
+            qps->FillBoundary(ng_z, m_geom.periodicity());
+            qpg->FillBoundary(ng_z, m_geom.periodicity());
+        }
 
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
