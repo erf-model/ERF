@@ -429,6 +429,8 @@ public:
 
     // Initialize multilevel data after MultiBlock
     void InitData_post ();
+    /** Stop if a lateral face that reads a dirichlet_file has terrain on it (#5391) */
+    void check_dirichlet_file_faces ();
 
     // Interpolate 2D arrays lat_m, lon_m, sinPhi, cosPhi
     void Interp2DArrays (int lev, const amrex::BoxArray& my_ba2d, const amrex::DistributionMapping& my_dm);
@@ -2304,6 +2306,8 @@ private:
     // Per face: whether its Dirichlet theta comes from a dirichlet_file, and in which form
     // (0: not from a file, 1: the file holds rho*theta, 2: the file holds theta)
     amrex::Array<int, AMREX_SPACEDIM*2> m_th_file_face = {{0}};
+    // Per face: whether it reads a <face>.dirichlet_file (checked in InitData_post)
+    amrex::Array<bool, AMREX_SPACEDIM*2> m_dirichlet_file_face = {{false}};
     // Per conserved BC component and face: 1 where an anelastic or pseudo-incompressible inflow or inflow_outflow face
     // was given a primitive value (<face>.theta, scalar, qv, qc, KE).  m_bc_extdir_vals then
     // holds that primitive value, made conserved with the interior density
