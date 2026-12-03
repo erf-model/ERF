@@ -216,8 +216,9 @@ MaskedSumSquares (const MultiFab& mf, const ObsMask& obs_mask)
 // Spread-skill consistency check at the initial time (da_iter = 0):
 //   RMS_spread = sqrt( 1/N sum_i 1/N_O sum_o (y_io - ybar_o)^2 )
 //   RMS_skill  = sqrt( 1/N_O sum_o (ybar_o - yref_o)^2 )
-// The two should be comparable (up to the finite-ensemble factor sqrt((N+1)/N)
-// for the skill/spread relation) when the initial perturbation amplitude is tuned.
+// The two should be comparable when the initial perturbation amplitude is tuned.
+// The reported spread/skill is the raw ratio: the finite-ensemble factor
+// sqrt((N+1)/N) is not applied. The raw ratio is what is checked against [0.8, 1.2].
 void
 ERF::SpreadSkillConsistencyCheck_Idealized()
 {
@@ -267,7 +268,7 @@ ERF::SpreadSkillConsistencyCheck_Idealized()
     Print() << "Spread-skill consistency check (initial time):\n"
             << "    RMS spread = " << rms_spread << "\n"
             << "    RMS skill  = " << rms_skill << "\n"
-            << "    spread/skill = " << ratio << std::endl;
+            << "    spread/skill (raw, no finite-ensemble correction) = " << ratio << std::endl;
 
     // The initial ensemble is acceptable only if spread/skill is in [0.8, 1.2]
     constexpr Real ratio_min = 0.8;
