@@ -3440,8 +3440,19 @@ endif()
 # force-restore ground, RRTMGP every third step: the down fluxes the ground holds between
 # RRTMGP calls, its net radiation from them at every step, RRTMGP's lower boundary, and a
 # restart between two calls (Tests/check_rrtmgp_seb_held_down.py). The tables come from
-# the RRTMGP submodule.
-if(ERF_ENABLE_NETCDF AND ERF_ENABLE_FCOMPARE AND ERF_TEST_PYTHON AND NOT WIN32)
+# the RRTMGP submodule, so the test is skipped when it is not checked out.
+set(_rrtmgp_seb_tables
+    "${PROJECT_SOURCE_DIR}/Submodules/RRTMGP/rrtmgp/data/rrtmgp-data-sw-g224-2018-12-04.nc"
+    "${PROJECT_SOURCE_DIR}/Submodules/RRTMGP/rrtmgp/data/rrtmgp-data-lw-g256-2018-12-04.nc"
+    "${PROJECT_SOURCE_DIR}/Submodules/RRTMGP/extensions/cloud_optics/rrtmgp-cloud-optics-coeffs-sw.nc"
+    "${PROJECT_SOURCE_DIR}/Submodules/RRTMGP/extensions/cloud_optics/rrtmgp-cloud-optics-coeffs-lw.nc")
+set(_rrtmgp_seb_tables_found TRUE)
+foreach(_table IN LISTS _rrtmgp_seb_tables)
+  if(NOT EXISTS "${_table}")
+    set(_rrtmgp_seb_tables_found FALSE)
+  endif()
+endforeach()
+if(ERF_ENABLE_NETCDF AND ERF_ENABLE_FCOMPARE AND ERF_TEST_PYTHON AND NOT WIN32 AND _rrtmgp_seb_tables_found)
   set(TEST_NAME RRTMGP_SEBHeldDown)
   set(TEST_FILES_DIR RRTMGP_SEBHeldDown)
   setup_test()

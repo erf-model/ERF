@@ -76,10 +76,14 @@ ForceRestoreRRTMGP::capture (int lev, const MultiFab& rad_fluxes, int k_sfc)
                                      rad_fluxes.DistributionMap() == dst.DistributionMap(),
         "ForceRestoreRRTMGP::capture: rad_fluxes and the ground's fields of level " +
         std::to_string(lev) + " are laid out differently");
+    // An internal check, not an input check: the ground runs only on a level whose every box
+    // spans the column (seb_balance_runs: no interpolated radiation), and a level 0 split in z
+    // stops at setup (ERF::check_rad_level_grids, which names amr.no_box_split_dir).
     for (int b = 0; b < rad_fluxes.boxArray().size(); ++b) {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_fluxes.boxArray()[b].smallEnd(2) == k_sfc,
             "ForceRestoreRRTMGP::capture: a box of rad_fluxes on level " + std::to_string(lev) +
-            " does not start at the ground");
+            " does not start at the ground; the ground needs every box to span the column "
+            "(amr.no_box_split_dir = 2, the default)");
     }
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
