@@ -240,18 +240,27 @@ void erf_slow_rhs_post (int level, int finest_level,
     const auto chamber_bands = use_physical_chamber_wall_flux ? cloud_chamber_config->temperature_band_views() :
                                         erf_wall_thermodynamics::SidewallBandViews{};
 
+    // Whether the first pass of the main loop below is tiled (see the note there). On GPU
+    // it runs one box per iteration and writes the diffusive fluxes into dflux_x/y/z, as
+    // before the loop was split.
+    const bool l_budget_fluxes = (cloud_budget && l_use_diff && n_qstate > 0);
+    const bool l_tile_post     = TilingIfNotGPU() && !l_use_eb &&
+                                 !use_physical_chamber_wall_flux && !l_budget_fluxes;
+
+    // The physical chamber needs one persistent component for each moist state even when
+    // budgets are disabled: qv and qc are corrected and retained independently.  All other
+    // configurations retain ERF's established one-component reusable diffusion storage.
+    const int n_flux_components = use_physical_chamber_wall_flux ?
+        std::max(1, n_qstate_total) : 1;
+
+    // A tiled first pass builds each tile's diffusive fluxes in FABs of its own, so the
+    // box-wide flux MultiFabs are needed only when it is not tiled
     std::unique_ptr<MultiFab> dflux_x;
     std::unique_ptr<MultiFab> dflux_y;
     std::unique_ptr<MultiFab> dflux_z;
 
-    if (l_use_diff) {
+    if (l_use_diff && !l_tile_post) {
         IntVect ng(0,0,1);
-        // The physical chamber needs one persistent component for each moist
-        // state even when budgets are disabled: qv and qc are corrected and
-        // retained independently.  All other configurations retain ERF's
-        // established one-component reusable diffusion storage.
-        const int n_flux_components = use_physical_chamber_wall_flux ?
-            std::max(1, n_qstate_total) : 1;
         dflux_x = std::make_unique<MultiFab>(convert(ba,IntVect(1,0,0)), dm, n_flux_components, ng);
         dflux_y = std::make_unique<MultiFab>(convert(ba,IntVect(0,1,0)), dm, n_flux_components, ng);
         dflux_z = std::make_unique<MultiFab>(convert(ba,IntVect(0,0,1)), dm, n_flux_components, 0);
@@ -355,10 +364,10 @@ void erf_slow_rhs_post (int level, int finest_level,
     // The diffusive fluxes stay in dflux_x/y/z, and the first pass one tile per box, where
     // they are used across the box: with the physical cloud-chamber wall correction, which
     // corrects the face fluxes in place, and with the cloud budget, which reads them after
-    // the loop.  EB keeps one tile per box as well.
+    // the loop.  EB keeps one tile per box as well, and so does a GPU run (TilingIfNotGPU),
+    // which then also writes its fluxes into dflux_x/y/z.  dflux_x/y/z are allocated only
+    // for these untiled cases (l_tile_post, set above).
     // *************************************************************************
-    const bool l_budget_fluxes = (cloud_budget && l_use_diff && n_qstate > 0);
-    const bool l_tile_post     = !l_use_eb && !use_physical_chamber_wall_flux && !l_budget_fluxes;
     const IntVect post_tile_size = l_tile_post ? TileNoZ() : IntVect::TheZeroVector();
 
 #ifdef _OPENMP
@@ -525,7 +534,7 @@ void erf_slow_rhs_post (int level, int finest_level,
                 for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
                     Box fbx = surroundingNodes(tbx,dir);
                     if (dir != 2) { fbx.grow(2,1); }
-                    diff_flux[dir].resize(fbx, dflux_x->nComp(), The_Async_Arena());
+                    diff_flux[dir].resize(fbx, n_flux_components, The_Async_Arena());
                 }
                 diffflux_x = diff_flux[0].array();
                 diffflux_y = diff_flux[1].array();
@@ -676,9 +685,7 @@ void erf_slow_rhs_post (int level, int finest_level,
                                 erf_sbm::HostWritePath::Diffusion);
                             const int flux_comp = componentwise_moisture ? qstate : 0;
                             AMREX_ALWAYS_ASSERT(state_comp >= 0 && state_comp < nvars);
-                            AMREX_ALWAYS_ASSERT(flux_comp < dflux_x->nComp());
-                            AMREX_ALWAYS_ASSERT(flux_comp < dflux_y->nComp());
-                            AMREX_ALWAYS_ASSERT(flux_comp < dflux_z->nComp());
+                            AMREX_ALWAYS_ASSERT(flux_comp < n_flux_components);
                             const Array4<Real> diffusion_x = l_tile_post ? diff_flux[0].array(flux_comp)
                                                                          : dflux_x->array(mfi, flux_comp);
                             const Array4<Real> diffusion_y = l_tile_post ? diff_flux[1].array(flux_comp)
