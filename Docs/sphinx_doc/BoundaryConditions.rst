@@ -195,9 +195,13 @@ On a terrain-fitted mesh the ground along an inflow face need not be level.
 ``<face>.inflow_profile`` imposes a vertical profile of the wind, and of theta
 and tke where given, as a function of the height above the local ground: every
 boundary cell takes the profile at its own height above the terrain beneath it.
+Theta and tke are taken at the height of the face point of their cell row, since the
+ghost cell holds the value on the face (the diffusion at an open face takes it as the
+face value); the normal velocity is set on the face itself.
 The inflow therefore follows the terrain along the face and the terrain stays on
 the boundary, as WindNinja's inlets do; ``dirichlet_file`` instead holds one
-value per grid level along the whole face. The option applies to ``inflow`` and
+value per grid level along the whole face, at the heights of the flat grid, and
+ERF stops if the terrain moves the face's levels off those heights. The option applies to ``inflow`` and
 ``inflow_outflow`` faces; on an ``inflow_outflow`` face only the cells where the
 flow enters take the profile. Density is ``<face>.density`` when that is given
 and is otherwise extrapolated from the interior; theta and tke are converted to

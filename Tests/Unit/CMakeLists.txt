@@ -120,6 +120,10 @@ target_sources(${erf_exe_name}
     # ghost fill must zero the derivative along the physical normal, at cells and faces.
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestTerrainGhostFillMapFac.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestInflowProfile.cpp
+    # Motivation: theta and tke from a terrain-following inflow profile were imposed at the
+    # edge cell's height above the ground, not the face's, where the open-face diffusion
+    # takes the ghost as the face value (erf-model/ERF#5391)
+    ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestInflowProfileFaceHeight.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestSurfaceLayerStress.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestSurfaceLayer.cpp
     # Motivation: the roughness inverted from surface fluxes must stay inside its bounds.

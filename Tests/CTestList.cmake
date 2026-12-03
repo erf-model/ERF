@@ -4918,6 +4918,12 @@ if(ERF_ENABLE_FFT)
     add_test_inflow_profile_parity(RANS_InflowProfile_Parity_Flat Terrain_Inflow_Profile inputs_parity 60
                                    "xlo.dirichlet_file=inflow_levels_flat.txt"
                                    "xlo.inflow_profile=file xlo.inflow_profile_file=inflow_profile_flat.txt")
+    # The same dirichlet_file over the incline, whose ground is 150 m up on the inflow face, must
+    # stop: the file's values sit at the flat-grid heights, not at the face's (erf-model/ERF#5391)
+    add_test_abort(RANS_InflowProfile_DirichletFileOverTerrain
+                   ${PROJECT_SOURCE_DIR}/Exec/CanonicalTests/Canonical_RANS/Terrain_Inflow_Profile inputs_parity
+                   "xlo.dirichlet_file cannot be used where the terrain moves the face's levels"
+                   "xlo.dirichlet_file=inflow_levels_flat.txt erf.terrain_file_name=terrain_incline.txt")
 endif()
 
 if(ERF_ENABLE_FFT)

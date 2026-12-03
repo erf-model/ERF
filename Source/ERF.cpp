@@ -2097,9 +2097,68 @@ ERF::WarnSteepTerrainAtOpenFaces (int lev)
     Print() << erf_terrain_file::OpenFaceSlopeWarning(lev, band, slopes, open, names);
 }
 
+/**
+ * Stop if a lateral face that reads a <face>.dirichlet_file is not at the flat-grid heights.
+ * The file holds one value per grid level for the whole face, at the heights of the flat grid
+ * (init_Dirichlet_bc_data). Where the terrain moves the face's levels off those heights, the
+ * ghost cells hold the profile at the wrong height, and the open-face diffusion takes them as
+ * the scalar at the face point, so the flux there would be wrong by O(1) (erf-model/ERF#5391).
+ * A face with no terrain on it is at the flat-grid heights, terrain-fitted mesh or not.
+ */
+void
+ERF::check_dirichlet_file_faces ()
+{
+    if (SolverChoice::mesh_type != MeshType::VariableDz || !z_phys_nd[0]) { return; }
+
+    const Box& domain = geom[0].Domain();
+    const Real tol    = Real(1.e-8) * geom[0].CellSize(2);
+    Gpu::DeviceVector<Real> zlev_d(zlevels_stag[0].size());
+    Gpu::copy(Gpu::hostToDevice, zlevels_stag[0].begin(), zlevels_stag[0].end(), zlev_d.begin());
+    const Real* zlev = zlev_d.data();
+    const int   klo  = domain.smallEnd(2);
+
+    for (int dir = 0; dir < 2; ++dir) {
+        for (const auto side : {Orientation::low, Orientation::high}) {
+            const Orientation face(dir, side);
+            if (!m_dirichlet_file_face[face]) { continue; }
+
+            // The nodes on the face, every level
+            Box slab = surroundingNodes(domain);
+            const int n = face.isLow() ? domain.smallEnd(dir) : domain.bigEnd(dir) + 1;
+            slab.setSmall(dir, n);
+            slab.setBig(dir, n);
+
+            ReduceOps<ReduceOpMax> reduce_op;
+            ReduceData<Real> reduce_data(reduce_op);
+            using ReduceTuple = typename decltype(reduce_data)::Type;
+            for (MFIter mfi(*z_phys_nd[0]); mfi.isValid(); ++mfi) {
+                const Box b = mfi.validbox() & slab;
+                if (!b.ok()) { continue; }
+                const auto z = z_phys_nd[0]->const_array(mfi);
+                reduce_op.eval(b, reduce_data, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
+                {
+                    return { std::abs(z(i,j,k) - zlev[k-klo]) };
+                });
+            }
+            Real dev = amrex::get<0>(reduce_data.value());
+            ParallelDescriptor::ReduceRealMax(dev);
+
+            if (dev > tol) {
+                const std::string& name = BoundaryFaceName[face];
+                Abort(name + ".dirichlet_file cannot be used where the terrain moves the face's levels off "
+                      "the flat-grid heights: it holds one value per grid level at those heights, not at "
+                      "the heights of the face's cells. Use " + name + ".inflow_profile = file, which "
+                      "takes the profile at each cell's height above the local ground.");
+            }
+        }
+    }
+}
+
 void
 ERF::InitData_post ()
 {
+    check_dirichlet_file_faces();
+
     if (solverChoice.advChoice.have_zero_flux_faces)
     {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(finest_level == 0,
