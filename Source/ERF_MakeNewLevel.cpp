@@ -1231,10 +1231,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // was lifted -- before that a level carrying this state could never be regridded.)
     //
     // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and running totals
-    // (TwoStreamRadiation::seb_prognostic_fields).
+    // (ForceRestoreLand::seb_prognostic_fields).
     Vector<std::unique_ptr<MultiFab>> old_seb;
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
-        two_stream_rad.seb_prognostic_active())
+    if (force_restore_land.seb_prognostic_active())
     {
         auto keep = [] (MultiFab* src) -> std::unique_ptr<MultiFab> {
             if (!src) { return nullptr; }
@@ -1243,7 +1242,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
             MultiFab::Copy(*dst, *src, 0, 0, src->nComp(), src->nGrowVect());
             return dst;
         };
-        for (MultiFab* f : two_stream_rad.seb_prognostic_fields(lev)) { old_seb.push_back(keep(f)); }
+        for (MultiFab* f : force_restore_land.seb_prognostic_fields(lev)) { old_seb.push_back(keep(f)); }
     }
 
     // The EB factories of the new grids, which init_stuff defines the state with: built here,
@@ -1334,12 +1333,11 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // pre-regrid fields never covered -- start from the coarse surface rather than from
     // the scalar default, then copy the retained values on top wherever we still have them.
     //
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
-        two_stream_rad.seb_prognostic_active())
+    if (force_restore_land.seb_prognostic_active())
     {
         if (lev > 0) { fill_seb_from_coarse(lev); }
 
-        const Vector<MultiFab*> new_seb = two_stream_rad.seb_prognostic_fields(lev);
+        const Vector<MultiFab*> new_seb = force_restore_land.seb_prognostic_fields(lev);
         AMREX_ALWAYS_ASSERT(new_seb.size() == old_seb.size());
         for (int i = 0; i < new_seb.size(); i++) {
             if (!new_seb[i] || !old_seb[i]) { continue; }

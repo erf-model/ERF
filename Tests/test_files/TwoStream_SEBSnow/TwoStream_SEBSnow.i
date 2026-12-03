@@ -1,7 +1,7 @@
 # ------------------  INPUTS TO MAIN PROGRAM  -------------------
 # Regression motivation:
 # erf.radiation.seb_snow_enable puts one bulk snow layer on the two-stream
-# force-restore surface (Source/Radiation/TwoStream/ERF_ForceRestoreSnow.H), the
+# force-restore surface (Source/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSnow.H), the
 # snow routine of the ISBA scheme as in Douville, Royer and Mahfouf (1995,
 # Climate Dynamics 12, 21-35), Sec. 2.1, for bare ground.
 #

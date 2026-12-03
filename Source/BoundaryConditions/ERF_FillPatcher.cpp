@@ -1,4 +1,5 @@
 #include <ERF_FillPatcher.H>
+#include <ERF_TileNoZ.H>
 #include <AMReX_Arena.H>
 #include <AMReX_InterpFaceReg_3D_C.H>
 
@@ -454,95 +455,73 @@ void ERFFillPatcher::InterpFace (MultiFab& fine,
         }
     }
 
-    for (MFIter mfi(fine); mfi.isValid(); ++mfi)
-    {
-        Box const& fbx = mfi.validbox();
+    // The direction of the faces
+    IndexType const ixt = fine.ixType();
+    const int ldir = (ixt.nodeCentered(0)) ? 0 : ((ixt.nodeCentered(1)) ? 1 : 2);
+    const int rn   = ratio[ldir];
+    const bool skip = m_skip_covered_slopes;
 
+    // Here do interpolation in the tangential directions, on the fine faces that lie on a coarse
+    //    face.  Each reads the coarse data only, so the tiles are independent.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(fine, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        const Box bx = mfi.tilebox();
         Array4<Real> const&       fine_arr = fine.array(mfi);
         Array4<Real const> const& crse_arr = crse.const_array(mfi);
         Array4<int const> const&  mask_arr = m_cf_mask->const_array(mfi);
         Array4<int const> const&   cov_arr = m_crse_covered->const_array(mfi);
-        const bool                    skip = m_skip_covered_slopes;
-
-        if (fbx.type(0) == IndexType::NODE) // x-faces
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
-            // Here do interpolation in the tangential directions
-            AMREX_HOST_DEVICE_PARALLEL_FOR_3D_FLAG(RunOn::Gpu,fbx,i,j,k,
-            {
-                if (mask_arr(i,j,k) == mask_val) { // x-faces
-                    const int ii = coarsen(i,ratio[0]);
-                    if (i-ii*ratio[0] == 0) {
-                        cf_interp_face_reg(i,j,k,ratio,fine_arr,crse_arr,cov_arr,skip,per_grown_domain,0);
-                    }
+            if (mask_arr(i,j,k) == mask_val) {
+                const int n = (ldir == 0) ? i : ((ldir == 1) ? j : k);
+                if (n-coarsen(n,rn)*rn == 0) {
+                    cf_interp_face_reg(i,j,k,ratio,fine_arr,crse_arr,cov_arr,skip,per_grown_domain,ldir);
                 }
-            });
+            }
+        });
+    }
 
-            // Here do interpolation in the normal direction
-            //    using the fine values that have already been filled
-            AMREX_HOST_DEVICE_PARALLEL_FOR_3D_FLAG(RunOn::Gpu,fbx,i,j,k,
-            {
-                if (mask_arr(i,j,k) == mask_val) {
-                    const int ii = coarsen(i,ratio[0]);
-                    if (i-ii*ratio[0] != 0) {
-                        Real const w = static_cast<Real>(i-ii*ratio[0]) * (Real(1.0)/Real(ratio[0]));
-                        fine_arr(i,j,k,0) = (Real(1.0)-w) * fine_arr(ii*ratio[0],j,k,0) + w * fine_arr((ii+1)*ratio[0],j,k,0);
-                    }
-                }
-            });
-
-        }
-        else if (fbx.type(1) == IndexType::NODE) // y-faces
+    // Here do interpolation in the normal direction
+    //    using the fine values that have already been filled.  The two it reads may belong to
+    //    another tile, so this is a loop of its own; it writes only the faces between them.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(fine, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        const Box bx = mfi.tilebox();
+        Array4<Real> const&       fine_arr = fine.array(mfi);
+        Array4<int const> const&  mask_arr = m_cf_mask->const_array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
-            // Here do interpolation in the tangential directions
-            AMREX_HOST_DEVICE_PARALLEL_FOR_3D_FLAG(RunOn::Gpu,fbx,i,j,k,
-            {
-                if (mask_arr(i,j,k) == mask_val) {
-                    const int jj = coarsen(j,ratio[1]);
-                    if (j-jj*ratio[1] == 0) {
-                        cf_interp_face_reg(i,j,k,ratio,fine_arr,crse_arr,cov_arr,skip,per_grown_domain,1);
-                    }
+            if (mask_arr(i,j,k) == mask_val) {
+                const int n  = (ldir == 0) ? i : ((ldir == 1) ? j : k);
+                const int nn = coarsen(n,rn);
+                if (n-nn*rn != 0) {
+                    Real const w = static_cast<Real>(n-nn*rn) * (Real(1.0)/Real(rn));
+                    const int di = (ldir == 0), dj = (ldir == 1), dk = (ldir == 2);
+                    const int dlo = nn*rn - n, dhi = (nn+1)*rn - n;
+                    fine_arr(i,j,k,0) = (Real(1.0)-w) * fine_arr(i+di*dlo,j+dj*dlo,k+dk*dlo,0)
+                                      +           w  * fine_arr(i+di*dhi,j+dj*dhi,k+dk*dhi,0);
                 }
-            });
+            }
+        });
+    }
 
-            // Here do interpolation in the normal direction
-            //    using the fine values that have already been filled
-            AMREX_HOST_DEVICE_PARALLEL_FOR_3D_FLAG(RunOn::Gpu,fbx,i,j,k,
-            {
-                if (mask_arr(i,j,k) == mask_val) {
-                    const int jj = coarsen(j,ratio[1]);
-                    if (j-jj*ratio[1] != 0) {
-                        Real const w = static_cast<Real>(j-jj*ratio[1]) * (Real(1.0)/Real(ratio[1]));
-                        fine_arr(i,j,k,0) = (Real(1.0)-w) * fine_arr(i,jj*ratio[1],k,0) + w * fine_arr(i,(jj+1)*ratio[1],k,0);
-                    }
-                }
-            });
-        }
-        else // z-faces
-        {
-            // Here do interpolation in the tangential directions
-            AMREX_HOST_DEVICE_PARALLEL_FOR_3D_FLAG(RunOn::Gpu,fbx,i,j,k,
-            {
-                if (mask_arr(i,j,k) == mask_val) {
-                    const int kk = coarsen(k,ratio[2]);
-                    if (k-kk*ratio[2] == 0) {
-                        cf_interp_face_reg(i,j,k,ratio,fine_arr,crse_arr,cov_arr,skip,per_grown_domain,2);
-                    }
-                }
-            });
+    if (!m_loglaw || ldir == 2) { return; }
 
-            // Here do interpolation in the normal direction
-            //    using the fine values that have already been filled
-            AMREX_HOST_DEVICE_PARALLEL_FOR_3D_FLAG(RunOn::Gpu,fbx,i,j,k,
-            {
-                if (mask_arr(i,j,k) == mask_val) {
-                    const int kk = coarsen(k,ratio[2]);
-                    if (k-kk*ratio[2] != 0) {
-                        Real const w = static_cast<Real>(k-kk*ratio[2]) * (Real(1.0)/Real(ratio[2]));
-                        fine_arr(i,j,k,0) = (Real(1.0)-w) * fine_arr(i,j,kk*ratio[2],0) + w * fine_arr(i,j,(kk+1)*ratio[2],0);
-                    }
-                }
-            });
-        } // IndexType::NODE
+    // Tiled in x and y only: each column's fill reads and writes the whole column
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(fine, TileNoZ()); mfi.isValid(); ++mfi)
+    {
+        Box const& fbx = mfi.validbox();
+        Array4<Real> const&       fine_arr = fine.array(mfi);
+        Array4<int const> const&  mask_arr = m_cf_mask->const_array(mfi);
 
         // Log-law fill (erf.cf_loglaw_fill), lateral faces of a box that reaches the ground only.
         // The coarse face value next to a wall is a mean of a log profile, but the linear fill
@@ -560,8 +539,7 @@ void ERFFillPatcher::InterpFace (MultiFab& fine,
         // sub-face (the two columns' walls differ by a coarse cell or more) keeps the linear fill.
         // The option is set only around the set fills (ERF::set_cf_fill_options), so the relax
         // band keeps the linear fill.
-        const int ldir = (fbx.type(0) == IndexType::NODE) ? 0 : ((fbx.type(1) == IndexType::NODE) ? 1 : 2);
-        if (m_loglaw && ldir < 2 && fbx.smallEnd(2) == m_fgeom.Domain().smallEnd(2))
+        if (fbx.smallEnd(2) == m_fgeom.Domain().smallEnd(2))
         {
             const int di = (ldir == 0), dj = (ldir == 1);
             const int rz = ratio[2];
@@ -576,7 +554,7 @@ void ERFFillPatcher::InterpFace (MultiFab& fine,
                                     m_loglaw_tblank->boxArray().size() == fine.boxArray().size());
             }
             Array4<Real const> const tb = have_tb ? m_loglaw_tblank->const_array(mfi) : Array4<Real const>{};
-            Box colbx = fbx; colbx.setRange(2, klo);
+            Box colbx = mfi.tilebox(); colbx.setRange(2, klo);
             ParallelFor(colbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
             {
                 // the surface height of the face (the mean of its two columns; the neighbor
@@ -634,8 +612,13 @@ void ERFFillPatcher::InterpCell (MultiFab& fine,
     IndexType m_ixt = fine.boxArray().ixType();
     Box const& cdomain = convert(m_cgeom.Domain(), m_ixt);
 
-    for (MFIter mfi(fine); mfi.isValid(); ++mfi) {
-        Box const& fbx = mfi.validbox();
+    // Each tile takes the slopes of the coarse cells under it; a slope depends on the coarse
+    //    data alone, so the coarse cells that two tiles share get the same one in both
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(fine, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        Box const& fbx = mfi.tilebox();
 
         Array4<Real> const&       fine_arr = fine.array(mfi);
         Array4<Real const> const& crse_arr = crse.const_array(mfi);
