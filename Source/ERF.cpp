@@ -601,7 +601,7 @@ ERF::set_surface_layer_skin (int lev)
 {
     SurfaceLayer* surface_layer = m_SurfaceLayer[Orientation::zlo()].get();
     if (!surface_layer) { return; }
-    if (solverChoice.rad_type != RadiationType::TwoStream ||
+    if (!solverChoice.radChoice.seb_radiation_selected() ||
         !solverChoice.radChoice.seb_surface_layer_uses_skin) {
         surface_layer->set_skin_temperature(lev, nullptr);
         surface_layer->set_skin_moisture(lev, nullptr);
@@ -649,40 +649,41 @@ ERF::check_seb_surface_layer ()
 {
     m_seb_surface_layer_checked = true;
     const RadChoice& rc = solverChoice.radChoice;
-    // RadChoice reads the two-stream inputs only with the two-stream model, so a deck that
-    // sets this one with another model would run with it unread.
+    // The balance reads its file inputs only with the two-stream model: with another model
+    // (RRTMGP included, which drives the balance otherwise) a deck that sets one would run
+    // with it unread.
     if (solverChoice.rad_type != RadiationType::TwoStream) {
         ParmParse pp(pp_prefix);
         bool skin_from_file = false;
         pp.query("radiation.seb_init_skin_from_file", skin_from_file);
         if (skin_from_file) {
             Abort("erf.radiation.seb_init_skin_from_file = true needs erf.radiation_model = "
-                  "TwoStream: the skin temperature it sets belongs to the two-stream balance");
+                  "TwoStream: the balance reads the file only with the two-stream model");
         }
         bool t_deep_from_file = false;
         pp.query("radiation.seb_init_t_deep_from_file", t_deep_from_file);
         if (t_deep_from_file) {
             Abort("erf.radiation.seb_init_t_deep_from_file = true needs erf.radiation_model = "
-                  "TwoStream: the deep temperature it sets belongs to the two-stream balance");
+                  "TwoStream: the balance reads the file only with the two-stream model");
         }
         bool soil_moisture_from_file = false;
         pp.query("radiation.seb_init_soil_moisture_from_file", soil_moisture_from_file);
         if (soil_moisture_from_file) {
             Abort("erf.radiation.seb_init_soil_moisture_from_file = true needs "
-                  "erf.radiation_model = TwoStream: the soil water it sets belongs to the "
-                  "two-stream balance");
+                  "erf.radiation_model = TwoStream: the balance reads the file only with the "
+                  "two-stream model");
         }
         bool albedo_from_file = false;
         pp.query("radiation.seb_albedo_from_file", albedo_from_file);
         if (albedo_from_file) {
             Abort("erf.radiation.seb_albedo_from_file = true needs erf.radiation_model = "
-                  "TwoStream: the albedo it sets is the two-stream model's");
+                  "TwoStream: the balance reads the file only with the two-stream model");
         }
         bool emissivity_from_file = false;
         pp.query("radiation.seb_emissivity_from_file", emissivity_from_file);
         if (emissivity_from_file) {
             Abort("erf.radiation.seb_emissivity_from_file = true needs erf.radiation_model = "
-                  "TwoStream: the emissivity it sets is the two-stream model's");
+                  "TwoStream: the balance reads the file only with the two-stream model");
         }
         for (const char* kind : {"soil", "vegetation"}) {
             bool type_from_file = false;
@@ -690,12 +691,25 @@ ERF::check_seb_surface_layer ()
                      type_from_file);
             if (type_from_file) {
                 Abort(std::string("erf.radiation.seb_") + kind + "_type_from_file = true needs "
-                      "erf.radiation_model = TwoStream: the categories it sets are those of "
-                      "the two-stream balance's surface moisture");
+                      "erf.radiation_model = TwoStream: the balance reads the file only with "
+                      "the two-stream model");
             }
         }
     }
-    if (solverChoice.rad_type != RadiationType::TwoStream || !rc.seb_enable) { return; }
+    if (!force_restore_land.active()) { return; }
+    // RRTMGP drives the balance only on its own: a land-surface, urban or surface model would
+    // own the surface, and the topographic correction hands its fluxes to a land model.
+    if (solverChoice.rad_type == RadiationType::RRTMGP) {
+        if (solverChoice.lsm_type != LandSurfaceType::None ||
+            solverChoice.urban_type != UrbanType::None || m_SurfaceModel) {
+            Abort("The force-restore ground (erf.radiation.seb_*) with erf.radiation_model = RRTMGP cannot be used with "
+                  "a land-surface, urban or surface model: it owns the surface");
+        }
+        if (solverChoice.topographicChoice.active()) {
+            Abort("The force-restore ground (erf.radiation.seb_*) with erf.radiation_model = RRTMGP cannot be used with "
+                  "the topographic radiation correction (erf.topo_shading, erf.slope_rad)");
+        }
+    }
     // Checked here and not in init_seb_skin_from_file, so that a restart is checked too, and
     // because the surface model does not exist yet when the level is made. At a fresh start
     // InitData calls this after MakeNewLevelFromScratch, so the skin has been written by
@@ -2995,7 +3009,7 @@ ERF::InitData_post ()
             // is not given; before the levels below take z0. seb_land_roughness is -1 when
             // it is not derived, and positive when it is (RadChoice::init_params).
             if (static_cast<int>(ori) == Orientation::zlo() &&
-                solverChoice.rad_type == RadiationType::TwoStream &&
+                solverChoice.radChoice.seb_radiation_selected() &&
                 solverChoice.radChoice.seb_land_roughness > 0.0) {
                 const Real z0 = solverChoice.radChoice.seb_land_roughness;
                 const bool taken = m_SurfaceLayer[ori]->set_default_roughness(z0);
@@ -3302,7 +3316,7 @@ ERF::InitData_post ()
 
     // The force-restore hydrology's rain comes from the microphysics' surface precipitation
     // accumulators: a scheme without them would give no rain, silently.
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
+    if (solverChoice.radChoice.seb_radiation_selected() &&
         solverChoice.radChoice.seb_precipitation_source == SEBPrecipitationSource::Microphysics) {
         for (int lev = 0; lev <= finest_level; ++lev) {
             if (!micro || !surface_precip_has_any_source(micro->Get_Surface_Precip_Accumulation_Ptrs(lev))) {
@@ -3315,7 +3329,7 @@ ERF::InitData_post ()
     // The hydrology acts on the two-stream force-restore state, which a land-surface model
     // that supplies the surface temperature (SLM, Noah-MP) leaves unused: stop here rather
     // than in the first step (TwoStreamRadiation::advance stops there too).
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
+    if (solverChoice.radChoice.seb_radiation_selected() &&
         solverChoice.radChoice.seb_hydrology_enabled() &&
         (solverChoice.lsm_type == LandSurfaceType::SLM ||
          solverChoice.lsm_type == LandSurfaceType::NOAHMP)) {

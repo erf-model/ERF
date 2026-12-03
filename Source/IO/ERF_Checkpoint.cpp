@@ -535,6 +535,8 @@ ERF::WriteCheckpointFile () const
         if (force_restore_land.active()) {
             force_restore_land.write_checkpoint(lev, checkpointname);
         }
+        // With RRTMGP driving it, the down fluxes held since RRTMGP's last call
+        rrtmgp_land.write_checkpoint(lev, checkpointname);
 
         // Write the LSM data
         if (solverChoice.lsm_type != LandSurfaceType::None) {
@@ -2279,6 +2281,8 @@ ERF::ReadCheckpointFile ()
             force_restore_land.read_checkpoint(lev, restart_chkfile,
                                                erf_checkpoint::lateral_periodicity(geom[lev]));
         }
+        rrtmgp_land.read_checkpoint(lev, restart_chkfile,
+                                    erf_checkpoint::lateral_periodicity(geom[lev]));
 
         // Read the radiation heating rates
         std::string RadFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "Qrad_H");

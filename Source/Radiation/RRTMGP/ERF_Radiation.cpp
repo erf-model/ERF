@@ -144,6 +144,9 @@ Radiation::Radiation (const int& lev,
 
     // Check if we have a land surface model enabled
     if (sc.lsm_type != LandSurfaceType::None) { m_lsm = true; }
+    // The force-restore ground hands RRTMGP its lower boundary as a land model would
+    // (ForceRestoreRRTMGP::radiation_inputs), with or without a surface layer
+    if (sc.radChoice.rrtmgp_drives_seb) { m_lsm = true; }
 
     // Construct parser object for following reads
     ParmParse pp("erf");

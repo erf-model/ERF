@@ -412,6 +412,7 @@ ERF::ERF_shared ()
     two_stream_rad.resize(nlevs_max);
     force_restore_land.resize(nlevs_max, solverChoice.radChoice);
     two_stream_rad.attach_land(&force_restore_land);
+    rrtmgp_land.resize(nlevs_max, force_restore_land, solverChoice.radChoice);
 
     // NOTE: size lsm before readparams (chooses the model at all levels)
     lsm.ReSize(nlevs_max);

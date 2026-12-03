@@ -380,6 +380,25 @@ void ERF::advance_radiation (int lev,
             }
         }
 
+        // RRTMGP driving the force-restore ground (ForceRestoreRRTMGP), on a level whose
+        // ground balance runs (a nest that takes its radiation from its parent keeps none;
+        // seb_balance_runs). No land-surface or surface model runs with it
+        // (check_seb_surface_layer), so the ground is RRTMGP's lower boundary: its skin,
+        // emissivity and albedo. A level whose held down fluxes are unset (new, regridded,
+        // or restarted without them) asks RRTMGP for a call at this step.
+        const bool rrtmgp_ground = rrtmgp_land.active() && seb_balance_runs(lev);
+        if (rrtmgp_ground) {
+            // The ground's forcing of this step first, so RRTMGP sees this step's albedo
+            // and emissivity (with the snow)
+            const MultiFab* sfc_sens_flux = nullptr;
+            const MultiFab* sfc_laten_flux = nullptr;
+            seb_surface_layer_fluxes(lev, sfc_sens_flux, sfc_laten_flux);
+            rrtmgp_land.fill_forcing(lev, lsm, sfc_sens_flux, sfc_laten_flux,
+                                     geom[lev].Domain().smallEnd(2), seb_surface_maps(lev),
+                                     lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get());
+            lsm_input_ptrs = rrtmgp_land.radiation_inputs(lev);
+        }
+
         if (terrain_radiation) {
             lsm_output_ptrs = topographic_radiation.raw_fields(lev);
         }
@@ -403,7 +422,8 @@ void ERF::advance_radiation (int lev,
                       lsm_input_ptrs, lsm_output_ptrs,
                       qheating_rates[lev].get(), rad_fluxes[lev].get(),
                       z_phys_nd[lev].get()     , z_sfc_nd[lev].get(), lat_ptr, lon_ptr,
-                      terrain_radiation && !topographic_radiation.forcing_ready(lev),
+                      (terrain_radiation && !topographic_radiation.forcing_ready(lev)) ||
+                      (rrtmgp_ground && rrtmgp_land.needs_radiation(lev)),
                       solar_declin, calday);
 
         if (rad[lev]->radiation_updated()) {
@@ -418,6 +438,15 @@ void ERF::advance_radiation (int lev,
             } else if (m_SurfaceModel) {
                 m_SurfaceModel->distribute_radiation_outputs(lev);
             }
+        }
+
+        // The ground keeps the down fluxes of each RRTMGP call and forms its net radiation
+        // from them at every step, with its current albedo, emissivity and skin.
+        if (rrtmgp_ground) {
+            if (rad[lev]->radiation_updated()) {
+                rrtmgp_land.capture(lev, *rad_fluxes[lev], geom[lev].Domain().smallEnd(2));
+            }
+            rrtmgp_land.form_net_radiation(lev);
         }
 
         // Fill ghost cells after radiation computes (needed for interpolation to finer levels)
