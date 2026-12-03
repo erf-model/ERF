@@ -111,12 +111,9 @@ int main (int argc, char* argv[])
     int n_ens = 1;
     pp_ens.query("n_members", n_ens);
 
-    Print() << "Doing data assimilation cycle 0 (initialization)" <<std::endl;
+    Print() << "Doing data assimilation cycle 0 (initialization)" << std::endl;
 
-    // Check for spread-skill consistency
-
-    // First create all ensemble members and write them as plotfiles
-    // into separate subdirectories
+    // Create all ensemble members and write them as plotfiles into separate subdirectories
     for (int ens_no = 0; ens_no < n_ens; ++ens_no)
     {
         ERF erf;
@@ -125,36 +122,18 @@ int main (int argc, char* argv[])
         }
         // InitData already writes the plotfile plt00000 in the corresponding directory
         erf.InitData();
-
-        ParallelDescriptor::Barrier();
-    }
-
-    // Now all the ensembles are built and the spread-skill consistency check
-    // can be done.
-
-    {
-        ERF tmp_erf_spread_skill;
-        if(is_init_for_ensemble and num_da_cycles > 0) {
-            tmp_erf_spread_skill.SpreadSkillConsistencyCheck_Idealized();
-        }
-    }
-        ParallelDescriptor::Barrier();
-    exit(0);
-
-    // Perform data assimilation at initialization
-
-    for (int ens_no = 0; ens_no < n_ens; ++ens_no)
-    {
-        ERF erf;
-
-        if(is_init_for_ensemble) {
-            erf.SetDirsForPlotfilesAndCheckpointsForDA(0, ens_no);
-        }
-        erf.InitData();
         ParallelDescriptor::Barrier();
     }
 
     ERF tmp_erf_init;
+
+    // Mandatory spread-skill consistency check of the initial ensemble
+    // (aborts if spread/skill is outside [0.8, 1.2])
+    if(is_init_for_ensemble) {
+        tmp_erf_init.SpreadSkillConsistencyCheck_Idealized();
+    }
+
+    // Perform data assimilation at initialization
     if(is_init_for_ensemble and num_da_cycles > 0) {
         tmp_erf_init.PerformDataAssimilation(0);
     }

@@ -217,9 +217,9 @@ compute_ensemble_mean(const int da_iter,
 }
 
 void
-compute_d_vec(const MultiFab& y_obs,
-              const MultiFab& mean_H_xf,
-              MultiFab& d_vec)
+compute_d_vec (const MultiFab& y_obs,
+               const MultiFab& mean_H_xf,
+               MultiFab& d_vec)
 {
     AMREX_ALWAYS_ASSERT(y_obs.boxArray() == mean_H_xf.boxArray());
     AMREX_ALWAYS_ASSERT(y_obs.DistributionMap() == mean_H_xf.DistributionMap());
@@ -337,12 +337,12 @@ compute_d_prime_vec(MultiFab& d_prime_vec,
 }
 
 void
-compute_mean_H_xf(const int da_iter,
-                  MultiFab& mean_H_xf,
-                  const int Nens,
-                  const std::string& last_pf_name,
-                  const Vector<std::string>& varnames_ens,
-                  const Vector<std::string>& varnames_obs)
+compute_mean_H_xf (const int da_iter,
+                   MultiFab& mean_H_xf,
+                   const int Nens,
+                   const std::string& last_pf_name,
+                   const Vector<std::string>& varnames_ens,
+                   const Vector<std::string>& varnames_obs)
 {
 
     for (int n = 0; n < Nens; ++n)

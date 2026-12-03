@@ -262,16 +262,22 @@ ERF::SpreadSkillConsistencyCheck_Idealized()
     compute_d_vec(y_obs, mean_H_xf, d_vec);
     const Real rms_skill = std::sqrt(MaskedSumSquares(d_vec, obs_mask) / N_O);
 
+    const Real ratio = (rms_skill > 0 ? rms_spread / rms_skill : 0.0);
+
     Print() << "Spread-skill consistency check (initial time):\n"
             << "    RMS spread = " << rms_spread << "\n"
             << "    RMS skill  = " << rms_skill << "\n"
-            << "    spread/skill = " << (rms_skill > 0 ? rms_spread / rms_skill : 0.0) << std::endl;
+            << "    spread/skill = " << ratio << std::endl;
 
-    if (ParallelDescriptor::IOProcessor()) {
-        std::ofstream out("spread_skill.txt", std::ios::app);
-        out << da_iter << " " << std::setprecision(16)
-            << rms_spread << " " << rms_skill << '\n';
+    // The initial ensemble is acceptable only if spread/skill is in [0.8, 1.2]
+    constexpr Real ratio_min = 0.8;
+    constexpr Real ratio_max = 1.2;
+    if (!(ratio >= ratio_min && ratio <= ratio_max)) {
+        Abort("The spread/skill ratio of the initial ensemble is outside the range [0.8, 1.2]. "
+              "ensemble.ens_pert_amplitude in the inputs has to be adjusted to bring the "
+              "spread/skill ratio into this range.");
     }
+    Print() << "Spread/skill ratio is within [0.8, 1.2]. Continuing." << std::endl;
 }
 
 void
