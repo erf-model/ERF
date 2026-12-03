@@ -113,6 +113,35 @@ int main (int argc, char* argv[])
 
     Print() << "Doing data assimilation cycle 0 (initialization)" <<std::endl;
 
+    // Check for spread-skill consistency
+
+    // First create all ensemble members and write them as plotfiles
+    // into separate subdirectories    
+    for (int ens_no = 0; ens_no < n_ens; ++ens_no)
+    {
+        ERF erf;
+        if(is_init_for_ensemble) {
+            erf.SetDirsForPlotfilesAndCheckpointsForDA(0, ens_no);
+        }
+        // InitData already writes the plotfile plt00000 in the corresponding directory
+        erf.InitData();
+        
+        ParallelDescriptor::Barrier();
+        // Call the 
+    }
+    
+    // Now all the ensembles are built and the spread-skill consistency check
+    // can be done.
+
+    {
+        ERF tmp_erf_spread_skill;
+        if(is_init_for_ensemble and num_da_cycles > 0) {
+            tmp_erf_spread_skill.SpreadSkillConsistencyCheck_Idealized();
+        }
+    }
+        ParallelDescriptor::Barrier();
+    exit(0);
+
     // Perform data assimilation at initialization
 
     for (int ens_no = 0; ens_no < n_ens; ++ens_no)
