@@ -505,7 +505,7 @@ ERF::seb_balance_runs (int lev) const
 }
 
 // The downwelling radiation at the ground of the parent (beam, diffuse shortwave, longwave;
-// TwoStreamRadiation::surface_downwelling()) interpolated onto a nest on the ground, before
+// ForceRestoreLand::surface_downwelling()) interpolated onto a nest on the ground, before
 // its balance step. The parent advanced first in this step, so it is the parent's radiation
 // of this step, or, under subcycling, of the parent step that contains it -- the step whose
 // heating rates interp_rad_from_coarse gives the nest. Conservative interpolation in x and y
@@ -517,10 +517,10 @@ bool
 ERF::fill_seb_nest_forcing (int lev)
 {
     AMREX_ALWAYS_ASSERT(lev > 0);
-    MultiFab* fine = two_stream_rad.nest_downwelling(lev);
+    MultiFab* fine = force_restore_land.nest_downwelling(lev);
     if (!fine) { return true; }
-    if (!two_stream_rad.surface_downwelling(lev-1)) { return false; }
-    MultiFab* crse = two_stream_rad.nest_downwelling(lev-1);
+    if (!force_restore_land.surface_downwelling(lev-1)) { return false; }
+    MultiFab* crse = force_restore_land.nest_downwelling(lev-1);
     // The coarse halo feeds the stencil, as in fill_seb_from_coarse.
     seb_extend_halo(*crse, geom[lev-1]);
     const IntVect rr2d(refRatio(lev-1)[0], refRatio(lev-1)[1], 1);
@@ -628,14 +628,14 @@ ERF::set_surface_layer_skin (int lev)
         return;
     }
     m_skin_uncoupled_warned[lev] = 0;
-    surface_layer->set_skin_temperature(lev, two_stream_rad.seb_t_sfc(lev));
+    surface_layer->set_skin_temperature(lev, force_restore_land.seb_t_sfc(lev));
     // With erf.radiation.seb_surface_layer_uses_moisture, also what the surface's mixing
     // ratio is formed from: the balance's current soil water and, with a soil type, the
     // soil's resistance (and with a vegetation type the canopy's too); nullptr when off.
     // With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file the
     // parameters of the soil and the canopy are those of each column's category.
     const RadChoice& rc = solverChoice.radChoice;
-    surface_layer->set_skin_moisture(lev, two_stream_rad.seb_surface_moisture(lev, seb_type_maps(lev)),
+    surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev)),
                                      rc.seb_soil_type != 0);
 }
 
@@ -830,8 +830,7 @@ void
 ERF::fill_seb_from_coarse (int lev)
 {
     if (lev == 0) { return; }
-    if (solverChoice.rad_type != RadiationType::TwoStream) { return; }
-    if (!two_stream_rad.seb_prognostic_active()) { return; }
+    if (!force_restore_land.seb_prognostic_active()) { return; }
 
     const IntVect rr2d(refRatio(lev-1)[0], refRatio(lev-1)[1], 1);
     // The coarse land mask is read here, each time a level is built or regridded: one
@@ -872,8 +871,8 @@ ERF::fill_seb_from_coarse (int lev)
         }
     };
     // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and running totals.
-    const Vector<MultiFab*> fine_fields = two_stream_rad.seb_prognostic_fields(lev);
-    const Vector<MultiFab*> crse_fields = two_stream_rad.seb_prognostic_fields(lev-1);
+    const Vector<MultiFab*> fine_fields = force_restore_land.seb_prognostic_fields(lev);
+    const Vector<MultiFab*> crse_fields = force_restore_land.seb_prognostic_fields(lev-1);
     AMREX_ALWAYS_ASSERT(fine_fields.size() == crse_fields.size());
     for (int n = 0; n < fine_fields.size(); ++n) { fill_one(fine_fields[n], crse_fields[n]); }
     if (crse_has_water) {
@@ -934,7 +933,7 @@ ERF::init_seb_skin_from_file (int lev)
               std::to_string(lev) + " gave no skin temperature. It needs erf.init_type = "
               "WRFInput with TSK in the file, or erf.init_type = Metgrid with SKINTEMP");
     }
-    MultiFab* t_sfc = two_stream_rad.seb_t_sfc(lev);
+    MultiFab* t_sfc = force_restore_land.seb_t_sfc(lev);
     if (!t_sfc) {
         Abort("erf.radiation.seb_init_skin_from_file = true: the two-stream balance has no "
               "skin temperature at level " + std::to_string(lev));
@@ -1058,7 +1057,7 @@ ERF::apply_seb_surface_maps (int lev)
 {
     const SEBSurfaceMaps maps = seb_surface_maps(lev);
     if (!maps.albedo && !maps.emissivity) { return; }
-    two_stream_rad.apply_surface_maps(lev, maps);
+    force_restore_land.apply_surface_maps(lev, maps);
 }
 
 // apply_seb_surface_maps when the run starts, with a report of the range of each field.
@@ -1403,7 +1402,7 @@ ERF::init_seb_roughness_map (int lev)
 // case of init_seb_skin_from_file does not apply: the level's TMN is its own file's.
 //
 // With the input the deep temperature is carried state of the balance
-// (TwoStreamRadiation::seb_t_deep_is_state): it is not reset each step, a level made later
+// (ForceRestoreLand::seb_t_deep_is_state): it is not reset each step, a level made later
 // takes its parent's, and the checkpoint holds it. So this is not called on a restart.
 //
 // Nothing runs when the input is false.
@@ -1434,7 +1433,7 @@ ERF::init_seb_t_deep_from_file (int lev)
               "with TMN in the file, on every column of the level and inside the range the "
               "reader accepts (see the reader's report above)");
     }
-    MultiFab* t_deep = two_stream_rad.seb_t_deep_state(lev);
+    MultiFab* t_deep = force_restore_land.seb_t_deep_state(lev);
     if (!t_deep) {
         Abort("erf.radiation.seb_init_t_deep_from_file = true: the two-stream balance has no "
               "deep temperature at level " + std::to_string(lev));
@@ -1495,7 +1494,7 @@ ERF::init_seb_t_deep_from_file (int lev)
 // fill_seb_from_coarse gave it: the parent's values.
 //
 // With the input q_deep is carried state of the balance
-// (TwoStreamRadiation::seb_q_deep_is_state): it is not reset each step, a level made later
+// (ForceRestoreLand::seb_q_deep_is_state): it is not reset each step, a level made later
 // takes its parent's, and the checkpoint holds it. So this is not called on a restart.
 //
 // Nothing runs when the input is false.
@@ -1539,8 +1538,8 @@ ERF::init_seb_soil_moisture_from_file (int lev)
               std::to_string(dzs.size()) + " layer(s) and SMOIS " +
               std::to_string(smois->nComp()));
     }
-    MultiFab* q_sfc = two_stream_rad.seb_q_sfc_state(lev);
-    MultiFab* q_deep = two_stream_rad.seb_q_deep_state(lev);
+    MultiFab* q_sfc = force_restore_land.seb_q_sfc_state(lev);
+    MultiFab* q_deep = force_restore_land.seb_q_deep_state(lev);
     if (!q_sfc || !q_deep) {
         Abort(input + ": the two-stream balance has no soil water at level " +
               std::to_string(lev));
@@ -1803,15 +1802,14 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
             // level was built, and averaging that down would overwrite the coarse level's
             // own evolving surface underneath the nest -- pinning the longwave boundary
             // condition there at its level-creation value.
-            if (solverChoice.rad_type == RadiationType::TwoStream &&
-                two_stream_rad.seb_prognostic_active() &&
+            if (force_restore_land.seb_prognostic_active() &&
                 seb_balance_runs(lev+1))
             {
                 // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and
                 // running totals (seb_prognostic_fields).
                 const IntVect rr2d(refRatio(lev)[0], refRatio(lev)[1], 1);
-                const Vector<MultiFab*> crse_fields = two_stream_rad.seb_prognostic_fields(lev);
-                const Vector<MultiFab*> fine_fields = two_stream_rad.seb_prognostic_fields(lev+1);
+                const Vector<MultiFab*> crse_fields = force_restore_land.seb_prognostic_fields(lev);
+                const Vector<MultiFab*> fine_fields = force_restore_land.seb_prognostic_fields(lev+1);
                 AMREX_ALWAYS_ASSERT(fine_fields.size() == crse_fields.size());
                 // With a water column on either level the mean is over the fine land
                 // columns, and a coarse water column keeps its values: the balance does not

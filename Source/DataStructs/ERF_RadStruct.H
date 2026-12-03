@@ -416,6 +416,9 @@ public:
    * value (default) uses surface_albedo_sw for both direct and diffuse light.
    */
   amrex::Real surface_albedo_sw_diffuse = -1.0;
+  // Gray SW has no spectrum. This assumed fraction partitions both direct and
+  // diffuse forcing for SLM and combines its VIS/NIR albedos for the sweep.
+  amrex::Real sw_visible_fraction = 0.5;
 
   /**
    * @brief Longwave surface emissivity fallback [0, 1] for per-column
@@ -1007,6 +1010,7 @@ public:
    * - erf.radiation.lw_kabs_vapor (real, optional, default 0.1 m^2/kg)
    * - erf.radiation.lw_kabs_cloud (real, optional, default 158.0 m^2/kg)
    * - erf.radiation.surface_albedo_sw_diffuse (real, optional, default -1 = same as direct)
+   * - erf.radiation.sw_visible_fraction (real in [0,1], optional, default 0.5; SLM gray-band partition)
    * - erf.radiation.v (int, optional, debug verbosity)
    * - erf.radiation.diag_file (string, optional)
    * - erf.radiation.tau_profile_type (string "constant"|"cloud_layer", optional)
@@ -1322,6 +1326,10 @@ public:
       pp.query("radiation.surface_albedo_sw", surface_albedo_sw);
       pp.query("radiation.surface_emissivity_lw", surface_emissivity_lw);
       pp.query("radiation.surface_albedo_sw_diffuse", surface_albedo_sw_diffuse);
+      pp.query("radiation.sw_visible_fraction", sw_visible_fraction);
+      if (!std::isfinite(sw_visible_fraction) || sw_visible_fraction < 0.0 || sw_visible_fraction > 1.0) {
+          amrex::Abort("erf.radiation.sw_visible_fraction must be finite and in [0, 1]");
+      }
       clamp_high("surface_albedo_sw_diffuse", surface_albedo_sw_diffuse, 1.0);
 
       // Clamp albedo/emissivity to [0, 1]

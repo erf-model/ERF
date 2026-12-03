@@ -75,7 +75,10 @@ void Kessler::Copy_State_to_Micro (const MultiFab& cons_in,
         m_use_anelastic_reference_pressure;
 
     // Get the temperature, density, theta, qt and qp from input
-    for ( MFIter mfi(cons_in); mfi.isValid(); ++mfi) {
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(cons_in,TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const auto& box3d = mfi.growntilebox();
 
         auto states_array = cons_in.array(mfi);

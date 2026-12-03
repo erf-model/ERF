@@ -323,7 +323,10 @@ void make_mom_sources (int level,
     // *****************************************************************************
     // Add all the other forcings
     // *****************************************************************************
-    for ( MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(S_data[IntVars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
