@@ -110,35 +110,11 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
             mic_fab_vars[MicVar_Kess::qp]->FillBoundary(IntVect(0,0,1), m_geom.periodicity());
         }
 
-#ifdef _OPENMP
-#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
-#endif
-        for ( MFIter mfi(fz, TilingIfNotGPU()); mfi.isValid(); ++mfi ){
-            auto rho_array = mic_fab_vars[MicVar_Kess::rho]->array(mfi);
-            auto qp_array  = mic_fab_vars[MicVar_Kess::qp]->array(mfi);
-
-            auto fz_array  = fz.array(mfi);
-            const Box& tbz = mfi.tilebox();
-
-            ParallelFor(tbz, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-            {
-                const Real rho_km1 = (k == k_lo) ? rho_array(i,j,k) : rho_array(i,j,k-1);
-                const Real rho_k = (k == k_hi+1) ? rho_array(i,j,k-1) : rho_array(i,j,k);
-                const Real qp_km1 = (k == k_lo) ? qp_array(i,j,k) : qp_array(i,j,k-1);
-                const Real qp_k = (k == k_hi+1) ? qp_array(i,j,k-1) : qp_array(i,j,k);
-                const KesslerFaceState face_state =
-                    kessler_face_state(k, k_hi, rho_km1, rho_k, qp_km1, qp_k);
-
-                const Real terminal_velocity = kessler_terminal_velocity(face_state.rho, face_state.qp);
-                fz_array(i,j,k) = kessler_precip_flux(face_state.rho, terminal_velocity, face_state.qp);
-            });
-        }
-
         auto const& ma_rho_arr = mic_fab_vars[MicVar_Kess::rho]->const_arrays();
         auto const& ma_qp_arr = mic_fab_vars[MicVar_Kess::qp]->const_arrays();
         // The sedimentation CFL uses fall speed, not precipitating mass flux.
-        // fz stores rho * Vt * qp for the flux divergence below, so the reduction
-        // recomputes Vt from the same face state used for the flux. Each face is checked
+        // fz holds rho * Vt * qp only once the substep loop below fills it, so the
+        // reduction computes Vt from the same face state that loop uses. Each face is checked
         // against the physical height of the cell it drains, as the limiter below is, so
         // fast rain aloft in tall cells is not sized by the thinnest cell near the ground.
         // A face inside the domain is also checked against the cell below it, the one its
@@ -168,7 +144,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                                                              const Real qp_km1 = (k == k_lo) ? qp_arr(i,j,k) : qp_arr(i,j,k-1);
                                                              const Real qp_k = (k == k_hi+1) ? qp_arr(i,j,k-1) : qp_arr(i,j,k);
                                                              const KesslerFaceState face_state =
-                                                                 kessler_face_state(k, k_hi, rho_km1, rho_k, qp_km1, qp_k);
+                                                                 kessler_face_state(k, k_lo, k_hi, rho_km1, rho_k, qp_km1, qp_k);
                                                              const int donor_k = kessler_face_donor_k(k, k_hi);
                                                              const Real detJ_donor = (ma_dJ) ? ma_dJ[box_no](i,j,donor_k) : Real(1);
                                                              const Real detJ_below = (ma_dJ && k > k_lo) ? ma_dJ[box_no](i,j,k-1) : detJ_donor;
@@ -249,7 +225,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                     const Real qp_k = (k == k_hi+1) ? qp_array(i,j,k-1) : qp_array(i,j,k);
                     const int donor_k = kessler_face_donor_k(k, k_hi);
                     const KesslerFaceState face_state =
-                        kessler_face_state(k, k_hi, rho_km1, rho_k, qp_km1, qp_k);
+                        kessler_face_state(k, k_lo, k_hi, rho_km1, rho_k, qp_km1, qp_k);
 
                     const Real terminal_velocity = kessler_terminal_velocity(face_state.rho, face_state.qp);
                     const Real donor_rho = rho_array(i,j,donor_k);

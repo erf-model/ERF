@@ -3509,16 +3509,16 @@ struct SolverChoice {
     /** @brief True when the radiation model's outputs feed the land model
      *  (downwelling shortwave, downwelling longwave, solar zenith angle). RRTMGP
      *  writes them for any land model through lsm_output_ptrs; the two-stream
-     *  model writes the broadband three for Noah-MP only
-     *  (TwoStreamRadiation::write_land_forcing), since SLM wants the visible /
-     *  near-infrared direct / diffuse split it does not compute. Both register
+     *  model writes broadband forcing for Noah-MP and partitions its direct and
+     *  diffuse shortwave into visible / near-infrared forcing for SLM. Both register
      *  the outputs in ERF::init_stuff and write them in ERF::advance_radiation;
      *  every site that encodes that rule must use this predicate so wiring
      *  another model in (e.g. Simple, which already runs through the interface)
      *  is one edit. */
     [[nodiscard]] bool rad_feeds_lsm () const {
         return (rad_type == RadiationType::RRTMGP) ||
-               (rad_type == RadiationType::TwoStream && lsm_type == LandSurfaceType::NOAHMP);
+               (rad_type == RadiationType::TwoStream &&
+                (lsm_type == LandSurfaceType::NOAHMP || lsm_type == LandSurfaceType::SLM));
     }
 
     // Does an external ocean coupler supply SST? See the query in init_params.
