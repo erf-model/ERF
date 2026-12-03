@@ -22,14 +22,9 @@ constexpr int nx = 16;
 constexpr int ny = 8;
 constexpr int nz = 8;
 
-// A value that depends on the index only.  Its average over a plane is exact in single
-// precision as well: the mean of 2i over i < nx is nx-1, and of j over j < ny is (ny-1)/2.
-Real
-cell_value (int i, int j, int k)
-{
-    return Real(100.)*k + Real(2.)*i + j;
-}
-
+// The plane average of the field make_field writes, 100 k + 2 i + j, which depends on the
+// index only.  It is exact in single precision as well: the mean of 2i over i < nx is nx-1,
+// and of j over j < ny is (ny-1)/2.
 Real
 plane_mean (int k)
 {
