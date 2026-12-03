@@ -450,9 +450,13 @@ void ERFPhysBCFunct_w::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yvel,
         }
     }
     //
-    // We want to make sure we impose the z-vels at k=0  if the box includes k=0
+    // We want to make sure we impose the z-vels at k=0  if the box includes k=0,
+    //    and at the top face if the box includes it.  The test box below is clipped
+    //    to the domain faces in z, so without this a box that reaches the top but not
+    //    the bottom would be "contained" and its top boundary condition skipped.
     //
     if (gdomainz.smallEnd(2) == 0) gdomainz.setSmall(2,1);
+    if (gdomainz.bigEnd(2) == domain.bigEnd(2)+1) gdomainz.setBig(2,domain.bigEnd(2));
 
     // With terrain, w is converted from omega (WFromOmega), which reads the map factors
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!m_z_phys_nd || (m_mapfac_u && m_mapfac_v),
