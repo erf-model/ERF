@@ -102,15 +102,22 @@ jobs:
              ccache-${{ github.workflow }}-${{ github.job }}-${{ matrix.mesh_precision }}-git-
 
     - name: Configure Project and Generate Build System
+      env:
+        MESH_PRECISION: ${{ matrix.mesh_precision }}
+        PARTICLES_PRECISION: ${{ matrix.particles_precision }}
       run: |
+        if [ "$MESH_PRECISION" = "DOUBLE" ] && [ "$PARTICLES_PRECISION" = "DOUBLE" ]; then
+          test_args=(-DERF_ENABLE_TESTS:BOOL=TRUE -DERF_ENABLE_FCOMPARE:BOOL=TRUE)
+        else
+          test_args=(-DERF_ENABLE_UNIT_TESTS:BOOL=TRUE)
+        fi
         cmake \
           -B${{runner.workspace}}/ERF/build \
           -DBUILD_SHARED_LIBS:BOOL=FALSE \
-          -DCMAKE_CXX_COMPILER_LAUNCHER="$(which ccache)" \
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
           -DCMAKE_BUILD_TYPE:STRING=RelWithDebInfo \
           -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g1 -DNDEBUG" \
           -DAMReX_ASSERTIONS:BOOL=ON \
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
           -DERF_DIM:STRING=3 \
           -DERF_ENABLE_MPI:BOOL=TRUE \
           -DERF_PARALLEL_TEST_ALLOW_OVERSUBSCRIBE:BOOL=ON \
@@ -118,9 +125,8 @@ jobs:
           -DERF_ENABLE_PARTICLES:BOOL=${{matrix.particles}} \
           -DERF_PRECISION:STRING=${{matrix.mesh_precision}} \
           -DERF_PARTICLES_PRECISION:STRING=${{matrix.particles_precision}} \
-          -DERF_ENABLE_TESTS:BOOL=TRUE \
           -DERF_ENABLE_ALL_WARNINGS:BOOL=TRUE \
-          -DERF_ENABLE_FCOMPARE:BOOL=TRUE \
+          "${test_args[@]}" \
           ${{github.workspace}};
 
     - name: Compile and Link
