@@ -6,6 +6,7 @@
 #include "AMReX_MultiFab.H"
 #include "AMReX_GpuContainers.H"
 #include "ERF_DirectionSelector.H"
+#include "ERF_NumericalConstants.H"
 
 /**
  * Basic averaging and interpolation operations
@@ -232,11 +233,15 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
 
     amrex::Box domain = amrex::convert(m_geom.Domain(),m_ixtype);
 
-    amrex::IntVect ng = amrex::IntVect(0);
     int offset = m_ghost_to_inc[m_axis];
-    ng[m_axis] = offset;
 
-    std::unique_ptr<amrex::iMultiFab> mask = OwnerMask(*m_field, m_geom.periodicity(), ng);
+    // Ownership is decided among the valid boxes only.  A mask built on boxes grown in the
+    //    axis direction would give a valid cell to the box below it, whose ghost cell covers
+    //    it, and that box sums only its valid cells, so the plane would be missed whenever a
+    //    box sits on another.  A cell in a ghost plane beyond the domain takes the mask of
+    //    the valid cell next to it in the same line.
+    std::unique_ptr<amrex::iMultiFab> mask = OwnerMask(*m_field, m_geom.periodicity());
+    const int axis = m_axis;
 
     //
     // NOTE: this loop is deliberately not threaded.  Every iteration accumulates into the
@@ -254,7 +259,10 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
     //       tile size; whole boxes keep the order of an untiled run.
     //
     for (amrex::MFIter mfi(mfab); mfi.isValid(); ++mfi) {
-        amrex::Box vbx  = mfi.validbox();
+        const amrex::Box valid = mfi.validbox();
+        const int vlo = valid.smallEnd(axis);
+        const int vhi = valid.bigEnd(axis);
+        amrex::Box vbx  = valid;
         if (vbx.smallEnd(m_axis) == domain.smallEnd(m_axis)) { vbx.growLo(m_axis,offset); }
         if (vbx.bigEnd  (m_axis) == domain.bigEnd  (m_axis)) { vbx.growHi(m_axis,offset); }
         amrex::Box pbx = PerpendicularBox<IndexSelector>(vbx, amrex::IntVect(0));
@@ -277,7 +285,9 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
                         // NOTE: This factor is to avoid an if statement that will break
                         //       the devicereducesum since all threads won't participate.
                         //       This more performant than Gpu::Atomic::Add.
-                        amrex::Real fac = (mask_arr(i,j,k)) ? one : zero;
+                        amrex::IntVect iv{i, j, k};
+                        iv[axis] = amrex::min(amrex::max(iv[axis], vlo), vhi);
+                        amrex::Real fac = (mask_arr(iv)) ? one : zero;
                         amrex::Gpu::deviceReduceSum(&cnt_avg[ind], fac, handler);
                         for (int n = 0; n < ncomp; ++n) {
                             amrex::Gpu::deviceReduceSum(&line_avg[ncomp * ind + n],

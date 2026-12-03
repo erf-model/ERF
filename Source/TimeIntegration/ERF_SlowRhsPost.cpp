@@ -240,18 +240,27 @@ void erf_slow_rhs_post (int level, int finest_level,
     const auto chamber_bands = use_physical_chamber_wall_flux ? cloud_chamber_config->temperature_band_views() :
                                         erf_wall_thermodynamics::SidewallBandViews{};
 
+    // Whether the first pass of the main loop below is tiled (see the note there). On GPU
+    // it runs one box per iteration and writes the diffusive fluxes into dflux_x/y/z, as
+    // before the loop was split.
+    const bool l_budget_fluxes = (cloud_budget && l_use_diff && n_qstate > 0);
+    const bool l_tile_post     = TilingIfNotGPU() && !l_use_eb &&
+                                 !use_physical_chamber_wall_flux && !l_budget_fluxes;
+
+    // The physical chamber needs one persistent component for each moist state even when
+    // budgets are disabled: qv and qc are corrected and retained independently.  All other
+    // configurations retain ERF's established one-component reusable diffusion storage.
+    const int n_flux_components = use_physical_chamber_wall_flux ?
+        std::max(1, n_qstate_total) : 1;
+
+    // A tiled first pass builds each tile's diffusive fluxes in FABs of its own, so the
+    // box-wide flux MultiFabs are needed only when it is not tiled
     std::unique_ptr<MultiFab> dflux_x;
     std::unique_ptr<MultiFab> dflux_y;
     std::unique_ptr<MultiFab> dflux_z;
 
-    if (l_use_diff) {
+    if (l_use_diff && !l_tile_post) {
         IntVect ng(0,0,1);
-        // The physical chamber needs one persistent component for each moist
-        // state even when budgets are disabled: qv and qc are corrected and
-        // retained independently.  All other configurations retain ERF's
-        // established one-component reusable diffusion storage.
-        const int n_flux_components = use_physical_chamber_wall_flux ?
-            std::max(1, n_qstate_total) : 1;
         dflux_x = std::make_unique<MultiFab>(convert(ba,IntVect(1,0,0)), dm, n_flux_components, ng);
         dflux_y = std::make_unique<MultiFab>(convert(ba,IntVect(0,1,0)), dm, n_flux_components, ng);
         dflux_z = std::make_unique<MultiFab>(convert(ba,IntVect(0,0,1)), dm, n_flux_components, 0);
@@ -337,28 +346,43 @@ void erf_slow_rhs_post (int level, int finest_level,
 
     // *************************************************************************
     // Define updates and fluxes in the current RK stage
+    //
+    // This is done in two passes.  The first computes the RHS of the slow variables and
+    // their update into S_data; its advection, diffusion and PBL source routines read S_new
+    // with stencils that reach outside the tile they are given (AddTurbKESources, for
+    // instance, forms a vertical theta_v gradient from k-1 and k+1).  The second copies
+    // S_data into S_new.  The copy may not start before every tile has done its reads, so
+    // the two are separate loops, each in its own parallel region.
+    //
+    // The first pass is tiled with TileNoZ, and each tile builds its diffusive face fluxes in
+    // FABs of its own, as it does its advective fluxes.  The face fluxes cannot be shared
+    // between tiles: dflux_x/y/z hold one component that every species reuses in turn, the
+    // diffusion scales its vertical fluxes in place, and the immersed wall law corrects the
+    // z-face fluxes and the Q1fx3/Q2fx3 diagnostics in place.  TileNoZ keeps each column in
+    // one tile, so no z face, of the fluxes or of those diagnostics, is shared either.
+    //
+    // The diffusive fluxes stay in dflux_x/y/z, and the first pass one tile per box, where
+    // they are used across the box: with the physical cloud-chamber wall correction, which
+    // corrects the face fluxes in place, and with the cloud budget, which reads them after
+    // the loop.  EB keeps one tile per box as well, and so does a GPU run (TilingIfNotGPU),
+    // which then also writes its fluxes into dflux_x/y/z.  dflux_x/y/z are allocated only
+    // for these untiled cases (l_tile_post, set above).
     // *************************************************************************
+    const IntVect post_tile_size = l_tile_post ? TileNoZ() : IntVect::TheZeroVector();
+
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
     {
       std::array<FArrayBox,AMREX_SPACEDIM> flux;
+      std::array<FArrayBox,AMREX_SPACEDIM> diff_flux;
 
       int start_comp;
       int   num_comp;
 
       bool already_on_centroids = false;
 
-      // NOTE: this loop must NOT be tiled.  It both reads and writes S_new[cons]:
-      //   - the diffusion and PBL source routines below read new_cons with stencils
-      //     that reach outside the box they are given (AddTurbKESources, for instance,
-      //     forms a vertical theta_v gradient from k-1 and k+1);
-      //   - "rhs_post_9" near the end of the loop writes new_cons = cur_cons over tbx.
-      //
-      // The better fix is to split this into two passes -- all the reads, then all the
-      // writes -- which would let tiling come back.  Until then, do not restore
-      // TilingIfNotGPU() here without also moving the new_cons writes out.
-      for (MFIter mfi(S_data[IntVars::cons],false); mfi.isValid(); ++mfi)
+      for (MFIter mfi(S_data[IntVars::cons],post_tile_size); mfi.isValid(); ++mfi)
       {
         Box tbx  = mfi.tilebox();
 
@@ -390,16 +414,11 @@ void erf_slow_rhs_post (int level, int finest_level,
         const Array4<const Real> & old_cons   = S_old[IntVars::cons].array(mfi);
         const Array4<      Real> & cell_rhs   = S_rhs[IntVars::cons].array(mfi);
 
-        const Array4<      Real> & new_cons  = S_new[IntVars::cons].array(mfi);
-        const Array4<      Real> & new_xmom  = S_new[IntVars::xmom].array(mfi);
-        const Array4<      Real> & new_ymom  = S_new[IntVars::ymom].array(mfi);
-        const Array4<      Real> & new_zmom  = S_new[IntVars::zmom].array(mfi);
+        // Read only in this pass (const, so the compiler checks it); the second pass writes it
+        const Array4<const Real> & new_cons  = S_new[IntVars::cons].const_array(mfi);
 
         const Array4<      Real> & cur_cons  = S_data[IntVars::cons].array(mfi);
         const Array4<const Real> & cur_prim  = S_prim.array(mfi);
-        const Array4<      Real> & cur_xmom  = S_data[IntVars::xmom].array(mfi);
-        const Array4<      Real> & cur_ymom  = S_data[IntVars::ymom].array(mfi);
-        const Array4<      Real> & cur_zmom  = S_data[IntVars::zmom].array(mfi);
 
         Array4<Real> avg_xmom_arr = avg_xmom.array(mfi);
         Array4<Real> avg_ymom_arr = avg_ymom.array(mfi);
@@ -416,15 +435,6 @@ void erf_slow_rhs_post (int level, int finest_level,
         const Array4<const Real>& z_nd         = z_phys_nd->const_array(mfi);
         const Array4<const Real>& z_cc         = z_phys_cc->const_array(mfi);
         const Array4<const Real>& detJ_new_arr = l_moving_terrain ? detJ_new->const_array(mfi)    : Array4<const Real>{};
-
-        const Array4<const Real>& t_blank_arr = (terrain_blank) ? terrain_blank->const_array(mfi) :
-                                                                Array4<const Real>{};
-        const Array4<const Real>& t_blank_xface_arr = (terrain_blank_xface) ? terrain_blank_xface->const_array(mfi) :
-                                                                              Array4<const Real>{};
-        const Array4<const Real>& t_blank_yface_arr = (terrain_blank_yface) ? terrain_blank_yface->const_array(mfi) :
-                                                                              Array4<const Real>{};
-        const Array4<const Real>& t_blank_zface_arr = (terrain_blank_zface) ? terrain_blank_zface->const_array(mfi) :
-                                                                              Array4<const Real>{};
 
         // Map factors
         const Array4<const Real>& mf_mx = mapfac[MapFacType::m_x]->const_array(mfi);
@@ -518,9 +528,22 @@ void erf_slow_rhs_post (int level, int finest_level,
         if (l_use_diff) {
             if (Tau13) { tau13 = Tau13->const_array(mfi); }
             if (Tau23) { tau23 = Tau23->const_array(mfi); }
-            diffflux_x = dflux_x->array(mfi);
-            diffflux_y = dflux_y->array(mfi);
-            diffflux_z = dflux_z->array(mfi);
+            if (l_tile_post) {
+                // The tile's own face fluxes, over the faces dflux_x/y/z cover for it (the x and
+                // y faces with one ghost cell in z, which the terrain-fitted fluxes write)
+                for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+                    Box fbx = surroundingNodes(tbx,dir);
+                    if (dir != 2) { fbx.grow(2,1); }
+                    diff_flux[dir].resize(fbx, n_flux_components, The_Async_Arena());
+                }
+                diffflux_x = diff_flux[0].array();
+                diffflux_y = diff_flux[1].array();
+                diffflux_z = diff_flux[2].array();
+            } else {
+                diffflux_x = dflux_x->array(mfi);
+                diffflux_y = dflux_y->array(mfi);
+                diffflux_z = dflux_z->array(mfi);
+            }
 
             hfx_x = Hfx1->array(mfi);
             hfx_y = Hfx2->array(mfi);
@@ -662,12 +685,13 @@ void erf_slow_rhs_post (int level, int finest_level,
                                 erf_sbm::HostWritePath::Diffusion);
                             const int flux_comp = componentwise_moisture ? qstate : 0;
                             AMREX_ALWAYS_ASSERT(state_comp >= 0 && state_comp < nvars);
-                            AMREX_ALWAYS_ASSERT(flux_comp < dflux_x->nComp());
-                            AMREX_ALWAYS_ASSERT(flux_comp < dflux_y->nComp());
-                            AMREX_ALWAYS_ASSERT(flux_comp < dflux_z->nComp());
-                            const Array4<Real> diffusion_x = dflux_x->array(mfi, flux_comp);
-                            const Array4<Real> diffusion_y = dflux_y->array(mfi, flux_comp);
-                            const Array4<Real> diffusion_z = dflux_z->array(mfi, flux_comp);
+                            AMREX_ALWAYS_ASSERT(flux_comp < n_flux_components);
+                            const Array4<Real> diffusion_x = l_tile_post ? diff_flux[0].array(flux_comp)
+                                                                         : dflux_x->array(mfi, flux_comp);
+                            const Array4<Real> diffusion_y = l_tile_post ? diff_flux[1].array(flux_comp)
+                                                                         : dflux_y->array(mfi, flux_comp);
+                            const Array4<Real> diffusion_z = l_tile_post ? diff_flux[2].array(flux_comp)
+                                                                         : dflux_z->array(mfi, flux_comp);
 
                         if (solverChoice.mesh_type == MeshType::StretchedDz) {
                             DiffusionSrcForState_S(tbx, domain, diffusion_start, diffusion_num, u, v,
@@ -888,6 +912,66 @@ void erf_slow_rhs_post (int level, int finest_level,
         } // profile
 
         {
+        BL_PROFILE("rhs_post_10");
+        // Only in the stages RefluxStageWeight weights
+        if (l_reflux) {
+            int strt_comp_reflux = RhoTheta_comp + 1;
+            int  num_comp_reflux = nvars - strt_comp_reflux;
+            if (level < finest_level) {
+                fr_as_crse->CrseAdd(mfi,
+                    {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
+                    dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux, num_comp_reflux, RunOn::Device);
+            }
+            if (level > 0) {
+                fr_as_fine->FineAdd(mfi,
+                    {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
+                    dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux, num_comp_reflux, RunOn::Device);
+            }
+
+            // This is necessary here so we don't go on to the next FArrayBox without
+            // having finished copying the fluxes into the FluxRegisters (since the fluxes
+            // are stored in temporary FArrayBox's)
+            Gpu::streamSynchronize();
+
+        } // two-way coupling
+        } // end profile
+      } // mfi
+    } // OMP
+
+    // *************************************************************************
+    // Second pass: copy the stage's state into S_new, once every tile of the first
+    // pass has done its reads of S_new
+    // *************************************************************************
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(S_data[IntVars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        const Box tbx = mfi.tilebox();
+
+        const Array4<const Real> & old_cons  = S_old[IntVars::cons].const_array(mfi);
+
+        const Array4<      Real> & new_cons  = S_new[IntVars::cons].array(mfi);
+        const Array4<      Real> & new_xmom  = S_new[IntVars::xmom].array(mfi);
+        const Array4<      Real> & new_ymom  = S_new[IntVars::ymom].array(mfi);
+        const Array4<      Real> & new_zmom  = S_new[IntVars::zmom].array(mfi);
+
+        const Array4<const Real> & cur_cons  = S_data[IntVars::cons].const_array(mfi);
+        const Array4<const Real> & cur_xmom  = S_data[IntVars::xmom].const_array(mfi);
+        const Array4<const Real> & cur_ymom  = S_data[IntVars::ymom].const_array(mfi);
+        const Array4<const Real> & cur_zmom  = S_data[IntVars::zmom].const_array(mfi);
+
+        const Array4<const Real>& t_blank_arr = (terrain_blank) ? terrain_blank->const_array(mfi) :
+                                                                Array4<const Real>{};
+        const Array4<const Real>& t_blank_xface_arr = (terrain_blank_xface) ? terrain_blank_xface->const_array(mfi) :
+                                                                              Array4<const Real>{};
+        const Array4<const Real>& t_blank_yface_arr = (terrain_blank_yface) ? terrain_blank_yface->const_array(mfi) :
+                                                                              Array4<const Real>{};
+        const Array4<const Real>& t_blank_zface_arr = (terrain_blank_zface) ? terrain_blank_zface->const_array(mfi) :
+                                                                              Array4<const Real>{};
+
+
+        {
         BL_PROFILE("rhs_post_9");
         // This updates all the conserved variables (not just the "slow" ones)
         int   num_comp_all = S_data[IntVars::cons].nComp();
@@ -973,33 +1057,7 @@ void erf_slow_rhs_post (int level, int finest_level,
             });
         }
         } // end profile
-
-        {
-        BL_PROFILE("rhs_post_10");
-        // Only in the stages RefluxStageWeight weights
-        if (l_reflux) {
-            int strt_comp_reflux = RhoTheta_comp + 1;
-            int  num_comp_reflux = nvars - strt_comp_reflux;
-            if (level < finest_level) {
-                fr_as_crse->CrseAdd(mfi,
-                    {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
-                    dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux, num_comp_reflux, RunOn::Device);
-            }
-            if (level > 0) {
-                fr_as_fine->FineAdd(mfi,
-                    {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
-                    dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux, num_comp_reflux, RunOn::Device);
-            }
-
-            // This is necessary here so we don't go on to the next FArrayBox without
-            // having finished copying the fluxes into the FluxRegisters (since the fluxes
-            // are stored in temporary FArrayBox's)
-            Gpu::streamSynchronize();
-
-        } // two-way coupling
-        } // end profile
-      } // mfi
-    } // OMP
+    } // mfi
     if (cloud_budget && l_use_diff && n_qstate > 0) {
         bool use_trapezoidal = (!l_anelastic || l_anelastic_rk2);
         for (int qstate = 0; qstate < n_qstate; ++qstate) {

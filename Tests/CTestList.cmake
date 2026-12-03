@@ -2640,6 +2640,14 @@ add_test_box_parity(IsentropicVortexAdvecting_WENO7_BoxParity IsentropicVortexAd
     SPLIT_OPTIONS "amr.max_grid_size_x=24 amr.max_grid_size_y=24 amr.max_grid_size_z=64"
     FCOMPARE_RTOL "0.0"
     FCOMPARE_ATOL "0.0")
+# Moist SineMassFlux with custom w subsidence and an Outflow top, on one box and on four boxes
+# stacked in z.  The answer must not depend on how the columns are split: PlaneAverage
+# counted no box for the first plane of a box that sits on another (#5456), and the top
+# boundary condition on w was skipped for a box that reaches the top but not the bottom (#5457)
+add_test_box_parity(SineMassFlux_ZSplit_BoxParity SineMassFlux_ZSplit "plt00020"
+    COMMON_OPTIONS "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/SineMassFlux_ZSplit_BoxParity/input_sounding"
+    REFERENCE_OPTIONS "amr.max_grid_size=1024"
+    SPLIT_OPTIONS "amr.max_grid_size_x=4 amr.max_grid_size_y=4 amr.max_grid_size_z=16")
 # 6th-order numerical diffusion is deactivated (a nonzero erf.num_diff_coeff aborts; see IVA_NumDiff_Deactivated)
 # add_test_r(IVA_NumDiff                       ""  "erf_exec" "plt00010")
 add_test_r(MovingTerrain_nosub               ""  "erf_exec" "plt00020")
