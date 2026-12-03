@@ -5,12 +5,14 @@
 #include <iostream>
 #include "ERF_Constants.H"
 #include <fstream>
+#include <iterator>
 #include <cmath>
 #include <sstream>
 #include <vector>
 #include <string>
 
 #include "ERF.H"
+#include "ERF_ReadFromWRFInput.H"
 #include "AMReX_ParmParse.H"
 #include "AMReX_PlotFileUtil.H"
 #include "ERF_ReadFromERFBdy.H"
@@ -761,6 +763,27 @@ ERF::WriteCheckpointFile () const
         }
 #endif
     } // for lev
+
+    if (solverChoice.lsm_type == LandSurfaceType::NOAHMP) {
+        std::vector<erf_wrf_nest::NoahmpRestartEntry> manifest_entries;
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            if (!lsm.Runs_Own_Land_Driver(lev)) { continue; }
+            auto lev_entries = lsm.Get_Lsm_Restart_Entries(lev);
+            manifest_entries.insert(manifest_entries.end(), lev_entries.begin(), lev_entries.end());
+        }
+        if (ParallelDescriptor::IOProcessor() && !manifest_entries.empty()) {
+            const std::string LsmRestartDir(checkpointname + "/noahmp_restart");
+            amrex::UtilCreateDirectory(LsmRestartDir, 0755);
+            const std::string ManifestFile(LsmRestartDir + "/Manifest");
+            std::ofstream mout(ManifestFile, std::ios::out | std::ios::trunc);
+            if (!mout) {
+                amrex::Abort("Failed to write Noah-MP restart manifest '" + ManifestFile + "'.");
+            }
+            mout << erf_wrf_nest::format_noahmp_restart_manifest(manifest_entries);
+            mout.close();
+        }
+        ParallelDescriptor::Barrier();
+    }
 
      // The wrfinput land and soil fields that no land model takes (none for most runs)
      wrf_surface_fields.write_checkpoint(checkpointname, finest_level+1);
@@ -2513,55 +2536,216 @@ ERF::ReadCheckpointFile ()
             // has already cold-initialized this state from wrfinput/tables; this
             // overwrites it with the checkpoint, and NoahMP's per-step In-transfer
             // pulls it into the physics state on the first Advance (issue #3255).
-            // Legacy checkpoints without this directory fall back to cold-init.
-            std::string LsmRestartDir(restart_chkfile + "/noahmp_restart");
-            for (int lev = 0; lev <= finest_level; ++lev) {
-                const int num_nests =
-                    (lev < static_cast<int>(nc_init_file.size()) && nc_init_file[lev].size() > 1)
-                        ? static_cast<int>(nc_init_file[lev].size())
-                        : 1;
-                if (num_nests > 1) {
-                    int found = 0;
-                    std::string missing_files;
-                    for (int n = 0; n < num_nests; ++n) {
-                        std::string f = LsmRestartDir + "/Level_" + std::to_string(lev) +
-                                        "_" + std::to_string(n) + ".nc";
-                        if (amrex::FileExists(f)) {
-                            ++found;
-                        } else {
-                            if (!missing_files.empty()) { missing_files += ", "; }
-                            missing_files += f;
+            //
+            // Validation runs across ALL active driver-owned levels before ANY file
+            // is read, matching each nest by stable identity from noahmp_restart/Manifest
+            // (independent of input file list order or MPI rank count).
+            const std::string LsmRestartDir(restart_chkfile + "/noahmp_restart");
+            const std::string ManifestFile(LsmRestartDir + "/Manifest");
+
+            int restart_mode = 0; // 0 = legacy absent dir (cold-init), 1 = manifest, 2 = legacy single-nest
+            std::string validation_error;
+            Vector<Vector<int>> resolved_slots(finest_level + 1);
+            Vector<Vector<std::string>> resolved_files(finest_level + 1);
+
+            if (ParallelDescriptor::IOProcessor()) {
+                const bool dir_exists = amrex::FileSystem::Exists(LsmRestartDir);
+                const bool manifest_exists = dir_exists && amrex::FileExists(ManifestFile);
+
+                if (!dir_exists) {
+                    restart_mode = 0;
+                } else if (manifest_exists) {
+                    restart_mode = 1;
+                    std::ifstream min(ManifestFile);
+                    std::string mtext((std::istreambuf_iterator<char>(min)),
+                                      std::istreambuf_iterator<char>());
+                    std::vector<erf_wrf_nest::NoahmpRestartEntry> manifest_entries;
+                    if (!erf_wrf_nest::parse_noahmp_restart_manifest(mtext, manifest_entries, validation_error)) {
+                        restart_mode = -1;
+                    } else {
+                        // Reject unexpected manifest levels that are no longer active driver-owned levels.
+                        for (const auto& me : manifest_entries) {
+                            if (me.level < 0 || me.level > finest_level || !lsm.Runs_Own_Land_Driver(me.level)) {
+                                validation_error = "Noah-MP restart manifest contains entry '" + me.file +
+                                                   "' for level " + std::to_string(me.level) +
+                                                   ", which does not run its own Noah-MP driver in this restart.";
+                                restart_mode = -1;
+                                break;
+                            }
                         }
                     }
-                    if (found == num_nests) {
-                        lsm.Read_Lsm_Restart(lev, LsmRestartDir);
-                        Print() << "Restored full NoahMP prognostic state from " << num_nests
-                                << " sibling nest files (" << LsmRestartDir << "/Level_" << lev
-                                << "_0.." << (num_nests - 1) << ".nc) at level " << lev << std::endl;
-                    } else if (found > 0) {
-                        amrex::Abort("Incomplete NoahMP multi-nest restart checkpoint at level " +
-                                     std::to_string(lev) + ": missing " + missing_files);
-                    } else {
-                        Print() << "NoahMP sibling-nest restart files are not present at level "
-                                << lev << "; cold-initializing from wrfinput files." << std::endl;
+
+                    if (restart_mode == 1) {
+                        for (int lev = 0; lev <= finest_level; ++lev) {
+                            if (!lsm.Runs_Own_Land_Driver(lev)) { continue; }
+                            const auto expected = lsm.Get_Lsm_Restart_Entries(lev);
+                            std::vector<int> slots_vec;
+                            std::vector<std::string> files_vec;
+                            if (!erf_wrf_nest::match_noahmp_restart_level(
+                                    lev, expected, manifest_entries, slots_vec, files_vec, validation_error)) {
+                                restart_mode = -1;
+                                break;
+                            }
+
+                            std::string missing_files;
+                            for (std::size_t n = 0; n < files_vec.size(); ++n) {
+                                const std::string full_path = LsmRestartDir + "/" + files_vec[n];
+                                if (!amrex::FileExists(full_path)) {
+                                    if (!missing_files.empty()) { missing_files += ", "; }
+                                    missing_files += full_path;
+                                }
+                            }
+                            if (!missing_files.empty()) {
+                                validation_error = "Incomplete NoahMP restart checkpoint at level " +
+                                                   std::to_string(lev) + ": missing " + missing_files;
+                                restart_mode = -1;
+                                break;
+                            }
+
+#ifdef ERF_USE_NETCDF
+                            for (std::size_t n = 0; n < files_vec.size(); ++n) {
+                                const std::string full_path = LsmRestartDir + "/" + files_vec[n];
+                                int nc_nx = 0, nc_ny = 0;
+                                if (!read_noahmp_restart_nc_dims(full_path, nc_nx, nc_ny, validation_error)) {
+                                    restart_mode = -1;
+                                    break;
+                                }
+                                if (nc_nx != expected[n].nx || nc_ny != expected[n].ny) {
+                                    validation_error = "NoahMP restart NetCDF payload '" + full_path +
+                                                       "' has dimensions (" + std::to_string(nc_nx) + " x " +
+                                                       std::to_string(nc_ny) + "), expected (" +
+                                                       std::to_string(expected[n].nx) + " x " +
+                                                       std::to_string(expected[n].ny) + ") for level " +
+                                                       std::to_string(lev) + ".";
+                                    restart_mode = -1;
+                                    break;
+                                }
+                            }
+                            if (restart_mode == -1) { break; }
+#endif
+
+                            resolved_slots[lev].assign(slots_vec.begin(), slots_vec.end());
+                            resolved_files[lev].assign(files_vec.begin(), files_vec.end());
+                        }
                     }
                 } else {
-                    std::string LsmRestartFile = LsmRestartDir + "/Level_" + std::to_string(lev) + ".nc";
-                    if (amrex::FileExists(LsmRestartFile)) {
-                        lsm.Read_Lsm_Restart(lev, LsmRestartDir);
-                        Print() << "Restored full NoahMP prognostic state from "
-                                << LsmRestartFile << " at level " << lev << std::endl;
-                    } else {
-                        Print() << "NoahMP restart file " << LsmRestartFile << " is not present at level " << lev << std::endl;
-                        if (lev == 0) {
-                            Print() << "WARNING: NoahMP will cold-initialize from wrfinput at level " << lev << std::endl;
-                        } else {
-                            Print() << "NOTE: NoahMP will cold-initialize if a wrfinput file is present at level " << lev
-                                    << " or it will interpolate from coarse if the file does not exist." << std::endl;
+                    // Legacy pre-manifest checkpoint: noahmp_restart/ exists without Manifest.
+                    restart_mode = 2;
+                    for (int lev = 0; lev <= finest_level; ++lev) {
+                        if (!lsm.Runs_Own_Land_Driver(lev)) { continue; }
+                        const auto expected = lsm.Get_Lsm_Restart_Entries(lev);
+                        if (expected.size() > 1) {
+                            std::string missing_files;
+                            int found = 0;
+                            for (std::size_t n = 0; n < expected.size(); ++n) {
+                                const std::string f = LsmRestartDir + "/Level_" + std::to_string(lev) +
+                                                      "_" + std::to_string(n) + ".nc";
+                                if (amrex::FileExists(f)) {
+                                    ++found;
+                                } else {
+                                    if (!missing_files.empty()) { missing_files += ", "; }
+                                    missing_files += f;
+                                }
+                            }
+                            if (found < static_cast<int>(expected.size())) {
+                                validation_error = "Incomplete NoahMP multi-nest restart checkpoint at level " +
+                                                   std::to_string(lev) + ": missing " + missing_files +
+                                                   " (and no noahmp_restart/Manifest is present).";
+                            } else {
+                                validation_error = "Legacy positional NoahMP multi-nest checkpoint at level " +
+                                                   std::to_string(lev) + " lacks '" + ManifestFile +
+                                                   "' and cannot safely verify sibling nest identity or file "
+                                                   "ordering. Regenerate the checkpoint with the current ERF version.";
+                            }
+                            restart_mode = -1;
+                            break;
+                        }
+
+                        const std::string single_file = LsmRestartDir + "/Level_" + std::to_string(lev) + ".nc";
+                        if (!amrex::FileExists(single_file)) {
+                            validation_error = "Incomplete NoahMP restart checkpoint: '" + LsmRestartDir +
+                                               "' exists, but active driver-owned level " + std::to_string(lev) +
+                                               " is missing '" + single_file + "'.";
+                            restart_mode = -1;
+                            break;
+                        }
+#ifdef ERF_USE_NETCDF
+                        if (!expected.empty()) {
+                            int nc_nx = 0, nc_ny = 0;
+                            if (!read_noahmp_restart_nc_dims(single_file, nc_nx, nc_ny, validation_error)) {
+                                restart_mode = -1;
+                                break;
+                            }
+                            if (nc_nx != expected[0].nx || nc_ny != expected[0].ny) {
+                                validation_error = "Legacy NoahMP restart file '" + single_file +
+                                                   "' has dimensions (" + std::to_string(nc_nx) + " x " +
+                                                   std::to_string(nc_ny) + "), expected (" +
+                                                   std::to_string(expected[0].nx) + " x " +
+                                                   std::to_string(expected[0].ny) + ").";
+                                restart_mode = -1;
+                                break;
+                            }
+                        }
+#endif
+                        resolved_slots[lev] = {-1};
+                        resolved_files[lev] = {"Level_" + std::to_string(lev) + ".nc"};
+                    }
+                }
+            }
+
+            ParallelDescriptor::Bcast(&restart_mode, 1, ParallelDescriptor::IOProcessorNumber());
+            if (restart_mode < 0) {
+                int err_len = static_cast<int>(validation_error.size());
+                ParallelDescriptor::Bcast(&err_len, 1, ParallelDescriptor::IOProcessorNumber());
+                if (!ParallelDescriptor::IOProcessor()) {
+                    validation_error.resize(static_cast<std::size_t>(err_len));
+                }
+                if (err_len > 0) {
+                    ParallelDescriptor::Bcast(validation_error.data(), err_len,
+                                              ParallelDescriptor::IOProcessorNumber());
+                }
+                amrex::Abort(validation_error);
+            }
+
+            if (restart_mode == 0) {
+                Print() << "WARNING: Legacy checkpoint " << restart_chkfile
+                        << " has no noahmp_restart directory; NoahMP will cold-initialize "
+                           "from land setup files on all driver-owned levels." << std::endl;
+            } else {
+                // Broadcast resolved slot mappings so every rank reads the exact validated file per nest.
+                for (int lev = 0; lev <= finest_level; ++lev) {
+                    if (!lsm.Runs_Own_Land_Driver(lev)) { continue; }
+                    int nslots = static_cast<int>(resolved_slots[lev].size());
+                    ParallelDescriptor::Bcast(&nslots, 1, ParallelDescriptor::IOProcessorNumber());
+                    if (!ParallelDescriptor::IOProcessor()) {
+                        resolved_slots[lev].resize(static_cast<std::size_t>(nslots));
+                    }
+                    if (nslots > 0) {
+                        ParallelDescriptor::Bcast(resolved_slots[lev].data(), nslots,
+                                                  ParallelDescriptor::IOProcessorNumber());
+                    }
+
+                    lsm.Read_Lsm_Restart(lev, LsmRestartDir, resolved_slots[lev]);
+
+                    if (ParallelDescriptor::IOProcessor()) {
+                        if (resolved_files[lev].size() > 1) {
+                            std::ostringstream flist;
+                            for (std::size_t k = 0; k < resolved_files[lev].size(); ++k) {
+                                if (k > 0) { flist << ", "; }
+                                flist << resolved_files[lev][k];
+                            }
+                            Print() << "Restored full NoahMP prognostic state from "
+                                    << resolved_files[lev].size() << " sibling nest files ("
+                                    << flist.str() << ") by nest identity at level " << lev << std::endl;
+                        } else if (resolved_files[lev].size() == 1) {
+                            Print() << "Restored full NoahMP prognostic state from "
+                                    << LsmRestartDir << "/" << resolved_files[lev][0]
+                                    << (restart_mode == 2 ? " (legacy single-nest checkpoint)" : "")
+                                    << " at level " << lev << std::endl;
                         }
                     }
                 }
-            } // lev
+            }
         } // NoahMP
     } // has LSM
 

@@ -103,15 +103,56 @@ def check_lnd_file(path, expected_nx, expected_ny, spec=None):
                 )
 
 
-def check_restart_dir_valid(rst_dir):
+def parse_manifest(rst_dir):
+    manifest_path = rst_dir / "Manifest"
+    if not manifest_path.exists():
+        raise AssertionError(f"Missing Noah-MP restart Manifest: {manifest_path}")
+    lines = [ln.strip() for ln in manifest_path.read_text().splitlines() if ln.strip()]
+    if not lines or lines[0] != "NOAHMP_RESTART_MANIFEST_V1":
+        raise AssertionError(f"Bad Manifest header in {manifest_path}: {lines[:1]}")
+    entries = {}
+    for ln in lines[2:]:
+        parts = ln.split()
+        if parts[0] != "NEST" or len(parts) != 16:
+            raise AssertionError(f"Malformed Manifest row in {manifest_path}: {ln}")
+        lev = int(parts[1])
+        slot = int(parts[2])
+        fname = parts[3]
+        fp = (int(parts[4]), int(parts[5]), int(parts[6]), int(parts[7]))
+        nx, ny = int(parts[8]), int(parts[9])
+        grid_id = int(parts[10])
+        ancestry = parts[11]
+        entries[(lev, fp)] = {
+            "level": lev,
+            "slot": slot,
+            "file": fname,
+            "fp": fp,
+            "nx": nx,
+            "ny": ny,
+            "grid_id": grid_id,
+            "ancestry": ancestry,
+        }
+    return entries
+
+
+def check_restart_dir_valid(rst_dir, reordered=False):
     if (rst_dir / "Level_1.nc").exists():
         raise AssertionError(f"{rst_dir}/Level_1.nc should not exist for sibling nests")
-    for fname, (ex_nx, ex_ny) in (
-        ("Level_0.nc", (16, 16)),
-        ("Level_1_0.nc", (12, 12)),
-        ("Level_1_1.nc", (12, 12)),
-    ):
-        p = rst_dir / fname
+    manifest = parse_manifest(rst_dir)
+    expected_entries = {
+        (0, (0, 0, 15, 15)): (16, 16, 1, "1"),
+        (1, (2, 2, 13, 13)): (12, 12, 2, "1->2"),
+        (1, (18, 18, 29, 29)): (12, 12, 3, "1->3"),
+    }
+    if set(manifest.keys()) != set(expected_entries.keys()):
+        raise AssertionError(
+            f"{rst_dir}/Manifest keys {sorted(manifest.keys())} != {sorted(expected_entries.keys())}"
+        )
+    for key, (ex_nx, ex_ny, ex_gid, ex_anc) in expected_entries.items():
+        ent = manifest[key]
+        if (ent["nx"], ent["ny"], ent["grid_id"], ent["ancestry"]) != (ex_nx, ex_ny, ex_gid, ex_anc):
+            raise AssertionError(f"{rst_dir}/Manifest entry mismatch for {key}: {ent}")
+        p = rst_dir / ent["file"]
         if not p.exists():
             raise AssertionError(f"Expected Noah-MP restart file missing: {p}")
         with nc.Dataset(p) as ds:
@@ -123,19 +164,30 @@ def check_restart_dir_valid(rst_dir):
                 )
             check_all_vars_finite(ds, str(p))
 
-    with nc.Dataset(rst_dir / "Level_1_0.nc") as ds0, nc.Dataset(rst_dir / "Level_1_1.nc") as ds1:
+    d02_file = manifest[(1, (2, 2, 13, 13))]["file"]
+    d03_file = manifest[(1, (18, 18, 29, 29))]["file"]
+    if reordered:
+        if d03_file != "Level_1_0.nc" or d02_file != "Level_1_1.nc":
+            raise AssertionError(
+                f"{rst_dir}: expected reordered files d03->Level_1_0.nc, d02->Level_1_1.nc; "
+                f"got d03->{d03_file}, d02->{d02_file}"
+            )
+
+    with nc.Dataset(rst_dir / d02_file) as ds0, nc.Dataset(rst_dir / d03_file) as ds1:
         tsk0 = float(np.mean(ds0.variables["TSK"][:]))
         tsk1 = float(np.mean(ds1.variables["TSK"][:]))
         smois0 = float(np.mean(ds0.variables["SMOIS"][:]))
         smois1 = float(np.mean(ds1.variables["SMOIS"][:]))
         if tsk1 - tsk0 < 5.0:
             raise AssertionError(
-                f"{rst_dir}: sibling nest TSK not distinct (nest0={tsk0:.3f} K, nest1={tsk1:.3f} K)"
+                f"{rst_dir}: sibling nest TSK not distinct (d02={tsk0:.3f} K, d03={tsk1:.3f} K)"
             )
-        if smois0 - smois1 < 0.08:
+        if abs(smois0 - 0.32) > 0.03 or abs(smois1 - 0.16) > 0.03:
             raise AssertionError(
-                f"{rst_dir}: sibling nest SMOIS not distinct (nest0={smois0:.4f}, nest1={smois1:.4f})"
+                f"{rst_dir}: per-footprint SMOIS mismatch (d02={smois0:.4f} vs ~0.32, "
+                f"d03={smois1:.4f} vs ~0.16)"
             )
+    return manifest
 
 
 def check_plotfile(plotfile, reader_dir, avg_faces):
@@ -257,7 +309,7 @@ def check_plotfile(plotfile, reader_dir, avg_faces):
     )
 
 
-def check_cold(run_dir, reader_dir, avg_faces):
+def check_cold(run_dir, reader_dir, avg_faces, reordered=False):
     log_text = (run_dir / "simulation.log").read_text()
     expected_log = "Noah-MP at level 1: initializing 2 sibling WRF nests from erf.nc_init_file_1"
     if expected_log not in log_text:
@@ -267,67 +319,99 @@ def check_cold(run_dir, reader_dir, avg_faces):
     if (lnd0 / "Level_1.nc").exists():
         raise AssertionError("lnd00000/Level_1.nc should not exist when sibling nests are active")
     check_lnd_file(lnd0 / "Level_0.nc", 16, 16)
-    check_lnd_file(lnd0 / "Level_1_0.nc", 12, 12, NEST_SPECS[0])
-    check_lnd_file(lnd0 / "Level_1_1.nc", 12, 12, NEST_SPECS[1])
+    spec_slot0 = NEST_SPECS[1] if reordered else NEST_SPECS[0]
+    spec_slot1 = NEST_SPECS[0] if reordered else NEST_SPECS[1]
+    check_lnd_file(lnd0 / "Level_1_0.nc", 12, 12, spec_slot0)
+    check_lnd_file(lnd0 / "Level_1_1.nc", 12, 12, spec_slot1)
 
-    check_restart_dir_valid(run_dir / "chk00002" / "noahmp_restart")
-    check_restart_dir_valid(run_dir / "chk00004" / "noahmp_restart")
+    check_restart_dir_valid(run_dir / "chk00002" / "noahmp_restart", reordered=reordered)
+    check_restart_dir_valid(run_dir / "chk00004" / "noahmp_restart", reordered=reordered)
     check_plotfile(run_dir / "plt00004", reader_dir, avg_faces)
-    print(f"cold leg (avg_grid_faces_to_nodes={avg_faces}) PASSED")
+    print(f"cold leg (avg_grid_faces_to_nodes={avg_faces}, reordered={reordered}) PASSED")
 
 
-def check_restart(cold_dir, restart_dir, tol):
-    log_text = (restart_dir / "simulation.log").read_text()
-    for expected in (
-        "Restored full NoahMP prognostic state from chk00002/noahmp_restart/Level_0.nc at level 0",
-        "Restored full NoahMP prognostic state from 2 sibling nest files (chk00002/noahmp_restart/Level_1_0..1.nc) at level 1",
-    ):
-        if expected not in log_text:
-            raise AssertionError(f"restart simulation.log missing expected line: '{expected}'")
-
-    cold_rst = cold_dir / "chk00004" / "noahmp_restart"
-    rest_rst = restart_dir / "chk00004" / "noahmp_restart"
-    check_restart_dir_valid(rest_rst)
+def compare_restart_checkpoints(cold_rst, rest_rst, tol, reordered=False):
+    m_cold = check_restart_dir_valid(cold_rst, reordered=False)
+    m_rest = check_restart_dir_valid(rest_rst, reordered=reordered)
 
     max_diff_all = 0.0
-    for fname in ("Level_0.nc", "Level_1_0.nc", "Level_1_1.nc"):
-        p_cold = cold_rst / fname
-        p_rest = rest_rst / fname
+    for key in sorted(m_cold.keys()):
+        f_cold = m_cold[key]["file"]
+        f_rest = m_rest[key]["file"]
+        p_cold = cold_rst / f_cold
+        p_rest = rest_rst / f_rest
         with nc.Dataset(p_cold) as d0, nc.Dataset(p_rest) as d1:
             if set(d0.variables.keys()) != set(d1.variables.keys()):
-                raise AssertionError(f"{fname}: variable sets differ between cold and restart")
+                raise AssertionError(f"{key}: variable sets differ between {f_cold} and {f_rest}")
             for vname in sorted(d0.variables.keys()):
                 a0 = np.asarray(d0.variables[vname][:])
                 a1 = np.asarray(d1.variables[vname][:])
                 if a0.shape != a1.shape:
-                    raise AssertionError(f"{fname}:{vname}: shape mismatch {a0.shape} vs {a1.shape}")
+                    raise AssertionError(f"{key}:{vname}: shape mismatch {a0.shape} vs {a1.shape}")
                 diff = float(np.max(np.abs(a0.astype(np.float64) - a1.astype(np.float64))))
                 max_diff_all = max(max_diff_all, diff)
                 if diff > tol:
                     raise AssertionError(
-                        f"{fname}:{vname}: cold vs restart max abs diff = {diff:.6e} > {tol:.6e}"
+                        f"{key} ({f_cold} vs {f_rest}):{vname}: max abs diff = {diff:.6e} > {tol:.6e}"
                     )
-    print(f"restart Noah-MP checkpoint parity PASSED (max abs diff across all vars = {max_diff_all:.3e})")
+    return max_diff_all
+
+
+def check_restart(cold_dir, restart_dir, tol, reordered=False):
+    log_text = (restart_dir / "simulation.log").read_text()
+    for expected in (
+        "Restored full NoahMP prognostic state from chk00002/noahmp_restart/Level_0.nc at level 0",
+        "Restored full NoahMP prognostic state from 2 sibling nest files (",
+        ") by nest identity at level 1",
+    ):
+        if expected not in log_text:
+            raise AssertionError(f"restart simulation.log missing expected line: '{expected}'")
+    if reordered and "(Level_1_1.nc, Level_1_0.nc) by nest identity at level 1" not in log_text:
+        raise AssertionError(
+            "reordered restart did not map current nests to (Level_1_1.nc, Level_1_0.nc) by identity"
+        )
+
+    max_diff_all = compare_restart_checkpoints(
+        cold_dir / "chk00004" / "noahmp_restart",
+        restart_dir / "chk00004" / "noahmp_restart",
+        tol,
+        reordered=reordered,
+    )
+    print(
+        f"restart Noah-MP checkpoint parity (reordered={reordered}) PASSED "
+        f"(max abs diff across all vars = {max_diff_all:.3e})"
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", required=True, choices=["cold", "restart"])
+    parser.add_argument("--mode", required=True, choices=["cold", "restart", "compare_chk"])
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--cold-dir", type=Path)
     parser.add_argument("--reader-dir", type=Path)
     parser.add_argument("--avg-faces", action="store_true")
+    parser.add_argument("--reordered", action="store_true")
     parser.add_argument("--tol", type=float, default=1.0e-12)
     args = parser.parse_args()
 
     if args.mode == "cold":
         if args.reader_dir is None:
             raise SystemExit("--reader-dir is required for --mode cold")
-        check_cold(args.run_dir, args.reader_dir, args.avg_faces)
+        check_cold(args.run_dir, args.reader_dir, args.avg_faces, reordered=args.reordered)
+    elif args.mode == "compare_chk":
+        if args.cold_dir is None:
+            raise SystemExit("--cold-dir is required for --mode compare_chk")
+        diff = compare_restart_checkpoints(
+            args.cold_dir / "chk00004" / "noahmp_restart",
+            args.run_dir / "chk00004" / "noahmp_restart",
+            args.tol,
+            reordered=args.reordered,
+        )
+        print(f"checkpoint footprint parity (reordered={args.reordered}) PASSED (max abs diff = {diff:.3e})")
     else:
         if args.cold_dir is None:
             raise SystemExit("--cold-dir is required for --mode restart")
-        check_restart(args.cold_dir, args.run_dir, args.tol)
+        check_restart(args.cold_dir, args.run_dir, args.tol, reordered=args.reordered)
 
 
 if __name__ == "__main__":

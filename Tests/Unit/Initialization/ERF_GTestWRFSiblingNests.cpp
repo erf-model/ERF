@@ -14,6 +14,7 @@
 #include <ERF_Constants.H>
 #include <ERF_NodalReconstruction.H>
 #include <ERF_ReadFromWRFInput.H>
+#include <ERF_WRFNestHierarchy.H>
 
 namespace {
 
@@ -333,3 +334,230 @@ TEST(WRFSiblingNests, InitTerrainFromWrfinputAvgFacesTwoDisjointSiblingNests)
     }
 }
 #endif // ERF_USE_NETCDF
+
+namespace {
+
+erf_wrf_nest::WRFNestFileMeta make_meta (
+    const std::string& path, int lev, int idx,
+    int nx, int ny, int nz,
+    int is0, int js0, int ratio, double dx,
+    bool has_gid, int gid, bool has_pid, int pid,
+    bool has_t = true, double t = 0.0, const std::string& date = "2024-08-05_12:00:00")
+{
+    erf_wrf_nest::WRFNestFileMeta m;
+    m.path = path; m.level = lev; m.file_index = idx;
+    m.nx = nx; m.ny = ny; m.nz = nz;
+    m.i_parent_start = is0; m.j_parent_start = js0; m.parent_grid_ratio = ratio;
+    m.dx = dx; m.dy = dx;
+    m.has_grid_id = has_gid; m.grid_id = gid;
+    m.has_parent_id = has_pid; m.parent_id = pid;
+    m.has_start_time = has_t; m.start_time = t; m.start_date = date;
+    return m;
+}
+
+} // namespace
+
+TEST(WRFSiblingNests, MultiParentHierarchyResolutionAndReordering)
+{
+    using namespace erf_wrf_nest;
+    const auto d01 = make_meta("wrfinput_d01", 0, 0, 16, 16, 12, 0, 0, 1, 3000.0, true, 1, false, 0);
+    const auto d02 = make_meta("wrfinput_d02", 1, 0, 12, 12, 12, 1, 1, 2, 1500.0, true, 2, true, 1);
+    const auto d03 = make_meta("wrfinput_d03", 1, 1, 12, 12, 12, 9, 9, 2, 1500.0, true, 3, true, 1);
+    const auto d04 = make_meta("wrfinput_d04", 2, 0,  8,  8, 12, 2, 2, 2,  750.0, true, 4, true, 2);
+    const auto d05 = make_meta("wrfinput_d05", 2, 1,  8,  8, 12, 2, 2, 2,  750.0, true, 5, true, 3);
+
+    const std::vector<IntVect> rrs = {IntVect(2, 2, 1), IntVect(2, 2, 1)};
+    WRFNestHierarchy h1, h2;
+    std::string err;
+
+    ASSERT_TRUE(build_wrf_nest_hierarchy({{d01}, {d02, d03}, {d04, d05}}, rrs, 12, h1, err)) << err;
+    EXPECT_EQ(h1.levels[2][0].parent_index, 0);
+    EXPECT_EQ(h1.levels[2][0].lo_x, 8);  // 2 * (2 + 2)
+    EXPECT_EQ(h1.levels[2][0].lo_y, 8);
+    EXPECT_EQ(h1.levels[2][0].hi_x, 15);
+    EXPECT_EQ(h1.levels[2][0].ancestry, "1->2->4");
+
+    EXPECT_EQ(h1.levels[2][1].parent_index, 1);
+    EXPECT_EQ(h1.levels[2][1].lo_x, 40); // 2 * (18 + 2)
+    EXPECT_EQ(h1.levels[2][1].lo_y, 40);
+    EXPECT_EQ(h1.levels[2][1].hi_x, 47);
+    EXPECT_EQ(h1.levels[2][1].ancestry, "1->3->5");
+
+    // Reorder both level 1 and level 2: footprints & ancestries must be invariant.
+    ASSERT_TRUE(build_wrf_nest_hierarchy({{d01}, {d03, d02}, {d05, d04}}, rrs, 12, h2, err)) << err;
+    EXPECT_EQ(h2.levels[2][0].parent_index, 0); // d05 -> d03 (now index 0)
+    EXPECT_EQ(h2.levels[2][0].lo_x, 40);
+    EXPECT_EQ(h2.levels[2][0].ancestry, "1->3->5");
+    EXPECT_EQ(h2.levels[2][1].parent_index, 1); // d04 -> d02 (now index 1)
+    EXPECT_EQ(h2.levels[2][1].lo_x, 8);
+    EXPECT_EQ(h2.levels[2][1].ancestry, "1->2->4");
+}
+
+TEST(WRFSiblingNests, HierarchyRejectsBadParentDuplicateIdSpacingAndVerticalMismatch)
+{
+    using namespace erf_wrf_nest;
+    const auto d01 = make_meta("wrfinput_d01", 0, 0, 16, 16, 12, 0, 0, 1, 3000.0, true, 1, false, 0);
+    const auto d02 = make_meta("wrfinput_d02", 1, 0, 12, 12, 12, 1, 1, 2, 1500.0, true, 2, true, 1);
+    const std::vector<IntVect> rrs = {IntVect(2, 2, 1), IntVect(2, 2, 1)};
+    WRFNestHierarchy h;
+    std::string err;
+
+    // Single-chain wrong PARENT_ID
+    const auto bad_pid = make_meta("wrfinput_d04", 2, 0, 8, 8, 12, 2, 2, 2, 750.0, true, 4, true, 3);
+    EXPECT_FALSE(build_wrf_nest_hierarchy({{d01}, {d02}, {bad_pid}}, rrs, 12, h, err));
+    EXPECT_NE(err.find("wrfinput_d04"), std::string::npos);
+    EXPECT_NE(err.find("PARENT_ID = 3"), std::string::npos);
+
+    // Duplicate GRID_ID
+    const auto dup_gid = make_meta("wrfinput_d03", 1, 1, 12, 12, 12, 9, 9, 2, 1500.0, true, 2, true, 1);
+    EXPECT_FALSE(build_wrf_nest_hierarchy({{d01}, {d02, dup_gid}}, rrs, 12, h, err));
+    EXPECT_NE(err.find("Duplicate WRF GRID_ID"), std::string::npos);
+
+    // Inconsistent DX
+    const auto bad_dx = make_meta("wrfinput_d03", 1, 1, 12, 12, 12, 9, 9, 2, 1000.0, true, 3, true, 1);
+    EXPECT_FALSE(build_wrf_nest_hierarchy({{d01}, {d02, bad_dx}}, rrs, 12, h, err));
+    EXPECT_NE(err.find("DX"), std::string::npos);
+
+    // Mismatched vertical eta count (pre-refined 24 layers vs root 12)
+    const auto bad_nz = make_meta("wrfinput_d03", 1, 1, 12, 12, 24, 9, 9, 2, 1500.0, true, 3, true, 1);
+    EXPECT_FALSE(build_wrf_nest_hierarchy({{d01}, {d02, bad_nz}}, rrs, 12, h, err));
+    EXPECT_NE(err.find("BOTTOM-TOP_GRID_DIMENSION"), std::string::npos);
+
+    // ERF-only intermediate level beneath a WRF child
+    EXPECT_FALSE(build_wrf_nest_hierarchy({{d01}, {}, {bad_pid}}, rrs, 12, h, err));
+    EXPECT_NE(err.find("parent level 1"), std::string::npos);
+}
+
+TEST(WRFSiblingNests, RejectsOverlappingFaceTouchingAndCornerTouchingAllowsNarrowGap)
+{
+    using namespace erf_wrf_nest;
+    const auto d01 = make_meta("wrfinput_d01", 0, 0, 16, 16, 12, 0, 0, 1, 3000.0, true, 1, false, 0);
+    const auto d02 = make_meta("wrfinput_d02", 1, 0, 12, 12, 12, 1, 1, 2, 1500.0, true, 2, true, 1); // (2..13, 2..13)
+    const std::vector<IntVect> rrs = {IntVect(2, 2, 1)};
+    WRFNestHierarchy h;
+    std::string err;
+
+    // Face-touching: d03 at (7,1) -> (14..25, 2..13)
+    const auto d03_face = make_meta("wrfinput_d03", 1, 1, 12, 12, 12, 7, 1, 2, 1500.0, true, 3, true, 1);
+    EXPECT_EQ(classify_sibling_contact(2, 2, 13, 13, 14, 2, 25, 13), SiblingContact::FaceTouching);
+    EXPECT_FALSE(build_wrf_nest_hierarchy({{d01}, {d02, d03_face}}, rrs, 12, h, err));
+    EXPECT_NE(err.find("touch along a shared face"), std::string::npos);
+
+    // Corner-touching: d03 at (7,7) -> (14..25, 14..25)
+    const auto d03_corner = make_meta("wrfinput_d03", 1, 1, 12, 12, 12, 7, 7, 2, 1500.0, true, 3, true, 1);
+    EXPECT_EQ(classify_sibling_contact(2, 2, 13, 13, 14, 14, 25, 25), SiblingContact::CornerTouching);
+    EXPECT_FALSE(build_wrf_nest_hierarchy({{d01}, {d02, d03_corner}}, rrs, 12, h, err));
+    EXPECT_NE(err.find("touch at a shared corner node"), std::string::npos);
+
+    // Overlapping: d03 at (6,1) -> (12..23, 2..13)
+    const auto d03_ovl = make_meta("wrfinput_d03", 1, 1, 12, 12, 12, 6, 1, 2, 1500.0, true, 3, true, 1);
+    EXPECT_EQ(classify_sibling_contact(2, 2, 13, 13, 12, 2, 23, 13), SiblingContact::Overlapping);
+    EXPECT_FALSE(build_wrf_nest_hierarchy({{d01}, {d02, d03_ovl}}, rrs, 12, h, err));
+    EXPECT_NE(err.find("overlap"), std::string::npos);
+
+    // Narrow 1-parent-cell gap: d03 at (8,1) -> (16..27, 2..13)
+    const auto d03_gap = make_meta("wrfinput_d03", 1, 1, 12, 12, 12, 8, 1, 2, 1500.0, true, 3, true, 1);
+    EXPECT_EQ(classify_sibling_contact(2, 2, 13, 13, 16, 2, 27, 13), SiblingContact::Separated);
+    EXPECT_TRUE(build_wrf_nest_hierarchy({{d01}, {d02, d03_gap}}, rrs, 12, h, err)) << err;
+}
+
+TEST(WRFSiblingNests, VerticalRefinementIndexConversionsExact)
+{
+    using namespace erf_wrf_nest;
+    // 2 -> 2 vertical refinement across 3 levels (12 -> 24 -> 48)
+    {
+        const std::vector<IntVect> rrs = {IntVect(2, 2, 2), IntVect(2, 2, 2)};
+        EXPECT_EQ(cumulative_vertical_ref_ratio(rrs, 0), 1);
+        EXPECT_EQ(cumulative_vertical_ref_ratio(rrs, 1), 2);
+        EXPECT_EQ(cumulative_vertical_ref_ratio(rrs, 2), 4);
+        const auto pz = wrf_source_z_to_parent_z(0, 11, 2, 0, 23);
+        EXPECT_EQ(pz, std::make_pair(0, 23));
+        const auto cz = wrf_parent_z_to_child_z(pz.first, pz.second, 2);
+        EXPECT_EQ(cz, std::make_pair(0, 47));
+    }
+    // 2 -> 1 (12 -> 24 -> 24)
+    {
+        const std::vector<IntVect> rrs = {IntVect(2, 2, 2), IntVect(2, 2, 1)};
+        EXPECT_EQ(cumulative_vertical_ref_ratio(rrs, 2), 2);
+        const auto pz = wrf_source_z_to_parent_z(0, 11, 2, 0, 23);
+        const auto cz = wrf_parent_z_to_child_z(pz.first, pz.second, 1);
+        EXPECT_EQ(cz, std::make_pair(0, 23));
+    }
+    // 1 -> 2 (12 -> 12 -> 24)
+    {
+        const std::vector<IntVect> rrs = {IntVect(2, 2, 1), IntVect(2, 2, 2)};
+        EXPECT_EQ(cumulative_vertical_ref_ratio(rrs, 2), 2);
+        const auto pz = wrf_source_z_to_parent_z(0, 11, 1, 0, 11);
+        const auto cz = wrf_parent_z_to_child_z(pz.first, pz.second, 2);
+        EXPECT_EQ(cz, std::make_pair(0, 23));
+    }
+    // Source file thicker than ERF domain (clips to parent domain)
+    {
+        const auto pz = wrf_source_z_to_parent_z(0, 15, 2, 0, 23);
+        EXPECT_EQ(pz, std::make_pair(0, 23));
+    }
+}
+
+TEST(WRFSiblingNests, NoahMPCheckpointManifestRoundTripReorderingAndFailClosed)
+{
+    using namespace erf_wrf_nest;
+    NoahmpRestartEntry e0{0, -1, "Level_0.nc",   0,  0, 15, 15, 16, 16, 1, "1",    3000.0, 3000.0, 4, 4};
+    NoahmpRestartEntry e1{1,  0, "Level_1_0.nc", 2,  2, 13, 13, 12, 12, 2, "1->2", 1500.0, 1500.0, 4, 4};
+    NoahmpRestartEntry e2{1,  1, "Level_1_1.nc", 18, 18, 29, 29, 12, 12, 3, "1->3", 1500.0, 1500.0, 4, 4};
+
+    const std::string text = format_noahmp_restart_manifest({e0, e1, e2});
+    std::vector<NoahmpRestartEntry> parsed;
+    std::string err;
+    ASSERT_TRUE(parse_noahmp_restart_manifest(text, parsed, err)) << err;
+    ASSERT_EQ(parsed.size(), 3u);
+
+    // Reordered equal-size siblings at level 1 must map to swapped recorded slots [1, 0].
+    NoahmpRestartEntry exp0 = e2; exp0.slot = 0; exp0.file = "Level_1_0.nc";
+    NoahmpRestartEntry exp1 = e1; exp1.slot = 1; exp1.file = "Level_1_1.nc";
+    std::vector<int> slots;
+    std::vector<std::string> files;
+    ASSERT_TRUE(match_noahmp_restart_level(1, {exp0, exp1}, parsed, slots, files, err)) << err;
+    EXPECT_EQ(slots, (std::vector<int>{1, 0}));
+    EXPECT_EQ(files, (std::vector<std::string>{"Level_1_1.nc", "Level_1_0.nc"}));
+
+    // Missing level fails closed.
+    EXPECT_FALSE(match_noahmp_restart_level(1, {exp0, exp1}, {e0}, slots, files, err));
+
+    // Wrong ancestry on same footprint fails closed.
+    NoahmpRestartEntry bad_anc = exp0;
+    bad_anc.ancestry = "1->9";
+    EXPECT_FALSE(match_noahmp_restart_level(1, {bad_anc, exp1}, parsed, slots, files, err));
+    EXPECT_NE(err.find("ancestry"), std::string::npos);
+
+    // Duplicate footprint in manifest fails closed.
+    NoahmpRestartEntry dup = e1; dup.slot = 1; dup.file = "Level_1_1.nc";
+    EXPECT_FALSE(match_noahmp_restart_level(1, {exp0, exp1}, {e0, e1, dup}, slots, files, err));
+    EXPECT_NE(err.find("Duplicate"), std::string::npos);
+}
+
+TEST(WRFSiblingNests, NoahMPStaggeredStartValidation)
+{
+    using namespace erf_wrf_nest;
+    const auto d01 = make_meta("wrfinput_d01", 0, 0, 16, 16, 12, 0, 0, 1, 3000.0, true, 1, false, 0, true, 1000.0, "2024-08-05_12:00:00");
+    const auto d02 = make_meta("wrfinput_d02", 1, 0, 12, 12, 12, 1, 1, 2, 1500.0, true, 2, true,  1, true, 1000.0, "2024-08-05_12:00:00");
+    const auto d03_same = make_meta("wrfinput_d03", 1, 1, 12, 12, 12, 9, 9, 2, 1500.0, true, 3, true, 1, true, 1000.0, "2024-08-05_12:00:00");
+    const auto d02_del  = make_meta("wrfinput_d02", 1, 0, 12, 12, 12, 1, 1, 2, 1500.0, true, 2, true, 1, true, 1010.0, "2024-08-05_12:00:10");
+    const auto d03_del  = make_meta("wrfinput_d03", 1, 1, 12, 12, 12, 9, 9, 2, 1500.0, true, 3, true, 1, true, 1010.0, "2024-08-05_12:00:10");
+    const std::vector<IntVect> rrs = {IntVect(2, 2, 1)};
+
+    WRFNestHierarchy h;
+    std::string err;
+
+    ASSERT_TRUE(build_wrf_nest_hierarchy({{d01}, {d02, d03_same}}, rrs, 12, h, err)) << err;
+    EXPECT_TRUE(validate_noahmp_sibling_start_times(h, err)) << err;
+
+    ASSERT_TRUE(build_wrf_nest_hierarchy({{d01}, {d02_del, d03_del}}, rrs, 12, h, err)) << err;
+    EXPECT_TRUE(validate_noahmp_sibling_start_times(h, err)) << err;
+
+    ASSERT_TRUE(build_wrf_nest_hierarchy({{d01}, {d02, d03_del}}, rrs, 12, h, err)) << err;
+    EXPECT_FALSE(validate_noahmp_sibling_start_times(h, err));
+    EXPECT_NE(err.find("level 1"), std::string::npos);
+    EXPECT_NE(err.find("wrfinput_d02"), std::string::npos);
+    EXPECT_NE(err.find("wrfinput_d03"), std::string::npos);
+    EXPECT_NE(err.find("2024-08-05_12:00:10"), std::string::npos);
+}

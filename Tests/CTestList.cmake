@@ -5366,11 +5366,42 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
         LABELS "regression;wrfinput;noahmp"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/cold/checker.log;${CURRENT_TEST_BINARY_DIR}/restart/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/restart/checker.log;${CURRENT_TEST_BINARY_DIR}/avg_faces/simulation.log;${CURRENT_TEST_BINARY_DIR}/avg_faces/checker.log;${CURRENT_TEST_BINARY_DIR}/partial_chk/simulation.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/cold/checker.log;${CURRENT_TEST_BINARY_DIR}/restart/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/restart/checker.log;${CURRENT_TEST_BINARY_DIR}/restart_reordered/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart_reordered/checker.log;${CURRENT_TEST_BINARY_DIR}/restart_4ranks/simulation.log;${CURRENT_TEST_BINARY_DIR}/avg_faces/simulation.log;${CURRENT_TEST_BINARY_DIR}/partial_chk/simulation.log;${CURRENT_TEST_BINARY_DIR}/missing_all_lev1/simulation.log;${CURRENT_TEST_BINARY_DIR}/legacy_no_manifest/simulation.log")
+      unset(TEST_NAME)
+
+      # Multilevel WRF nesting + Noah-MP edge cases: touching/overlapping rejection,
+      # 3-level vertical refinement (2->2, 2->1, 1->2, 1->1, cropped, bad nz),
+      # multi-parent GRID_ID/PARENT_ID resolution + sibling reordering, narrow
+      # 1-parent-cell gap, delayed coincident/staggered starts, and wrflowinp limit.
+      set(TEST_NAME WRF_MultilevelNesting_EdgeCases)
+      setup_test()
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DBASE_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRF_SiblingNests_NoahMP/WRF_SiblingNests_NoahMP.i"
+        "-DNAMELIST=${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRF_SiblingNests_NoahMP/namelist.erf"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DGENERATOR=${CURRENT_TEST_BINARY_DIR}/make_edge_fixtures.py"
+        "-DCHECKER=${CURRENT_TEST_BINARY_DIR}/check_edge_cases.py"
+        "-DREADER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFMultilevelEdgeCases.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 900
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;wrfinput;noahmp")
       unset(TEST_NAME)
     endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, and WRF_SiblingNests_NoahMP: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRF_SiblingNests_NoahMP, and WRF_MultilevelNesting_EdgeCases: Python netCDF4 and numpy are required")
   endif()
 endif()
 

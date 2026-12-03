@@ -97,6 +97,185 @@ ERF::make_eb_factories (int lev, const BoxArray& ba, const DistributionMapping& 
 }
 
 // Make a new level from scratch using provided BoxArray and DistributionMapping.
+void
+ERF::regrid (int lbase, Real time, bool initial)
+{
+#ifdef ERF_USE_NETCDF
+    if (solverChoice.init_type == InitType::WRFInput) {
+        if (lbase >= max_level) { return; }
+
+        int new_finest = finest_level;
+        Vector<BoxArray> new_grids(finest_level + 2);
+        MakeNewGridsWithWRF(lbase, time, new_finest, new_grids);
+
+        AMREX_ALWAYS_ASSERT(new_finest <= finest_level + 1);
+
+        bool coarse_ba_changed = false;
+        for (int lev = lbase + 1; lev <= new_finest; ++lev) {
+            if (lev <= finest_level) {
+                const bool ba_changed = (new_grids[lev] != grids[lev]);
+                if (ba_changed || coarse_ba_changed) {
+                    BoxArray level_grids = grids[lev];
+                    DistributionMapping level_dmap = dmap[lev];
+                    if (ba_changed) {
+                        level_grids = new_grids[lev];
+                        level_dmap = MakeDistributionMap(lev, level_grids);
+                    }
+                    RemakeLevel(lev, time, level_grids, level_dmap);
+                    SetBoxArray(lev, level_grids);
+                    SetDistributionMap(lev, level_dmap);
+                }
+                coarse_ba_changed = ba_changed;
+            } else {
+                DistributionMapping new_dmap = MakeDistributionMap(lev, new_grids[lev]);
+                MakeNewLevelFromCoarse(lev, time, new_grids[lev], new_dmap);
+                SetBoxArray(lev, new_grids[lev]);
+                SetDistributionMap(lev, new_dmap);
+            }
+        }
+
+        for (int lev = new_finest + 1; lev <= finest_level; ++lev) {
+            ClearLevel(lev);
+            ClearBoxArray(lev);
+            ClearDistributionMap(lev);
+        }
+
+        finest_level = new_finest;
+        return;
+    }
+#endif
+    AmrCore::regrid(lbase, time, initial);
+}
+
+#ifdef ERF_USE_NETCDF
+BoxArray
+ERF::build_wrf_nest_boxarray (int lev) const
+{
+    AMREX_ALWAYS_ASSERT(lev > 0 && lev < static_cast<int>(active_wrf_boxes_at_level.size()));
+    const auto& active = active_wrf_boxes_at_level[lev];
+    AMREX_ALWAYS_ASSERT(!active.empty());
+
+    const IntVect& rr = ref_ratio[lev - 1];
+    bool odd_ref_ratio = false;
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        if (rr[d] != 1 && (rr[d] % 2 != 0)) { odd_ref_ratio = true; }
+    }
+
+    const IntVect eff_mgs = effectiveMaxGridSize(lev);
+    // Sort active nest boxes canonically by spatial corner so the constructed
+    // BoxArray (and downstream MPI distribution) is strictly invariant to
+    // arbitrary file ordering in erf.nc_init_file_<lev>.
+    Vector<Box> sorted_active = active;
+    std::sort(sorted_active.begin(), sorted_active.end(),
+              [] (const Box& a, const Box& b) {
+                  for (int d = AMREX_SPACEDIM - 1; d >= 0; --d) {
+                      if (a.smallEnd(d) != b.smallEnd(d)) { return a.smallEnd(d) < b.smallEnd(d); }
+                  }
+                  for (int d = AMREX_SPACEDIM - 1; d >= 0; --d) {
+                      if (a.bigEnd(d) != b.bigEnd(d)) { return a.bigEnd(d) < b.bigEnd(d); }
+                  }
+                  return false;
+              });
+
+    BoxList combined;
+    for (const Box& nest_bx : sorted_active) {
+        BoxArray nest_ba;
+        if (odd_ref_ratio) {
+            const IntVect crse_mgs(AMREX_D_DECL(amrex::max(1, eff_mgs[0] / rr[0]),
+                                                amrex::max(1, eff_mgs[1] / rr[1]),
+                                                amrex::max(1, eff_mgs[2] / rr[2])));
+            BoxList crse_bl;
+            crse_bl.push_back(amrex::coarsen(nest_bx, rr));
+            nest_ba = BoxArray(std::move(crse_bl), crse_mgs);
+            nest_ba.refine(rr);
+        } else {
+            BoxList fine_bl;
+            fine_bl.push_back(nest_bx);
+            nest_ba = BoxArray(std::move(fine_bl), eff_mgs);
+        }
+        for (int i = 0; i < nest_ba.size(); ++i) {
+            combined.push_back(nest_ba[i]);
+        }
+    }
+
+    BoxArray result(std::move(combined));
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(result.isDisjoint(),
+        "build_wrf_nest_boxarray: constructed WRF nest BoxArray is not disjoint");
+    return result;
+}
+
+void
+ERF::MakeNewGridsWithWRF (int lbase, Real time, int& new_finest, Vector<BoxArray>& new_grids)
+{
+    AmrMesh::MakeNewGrids(lbase, time, new_finest, new_grids);
+
+    if (solverChoice.init_type != InitType::WRFInput) { return; }
+
+    // Replace Berger-Rigoutsos BoxArrays on WRF-initialized levels with exact
+    // per-nest BoxArrays so narrow gaps between sibling WRF nests are never
+    // bridged into untagged cells regardless of amr.grid_eff or amr.max_grid_size.
+    for (int lev = lbase + 1; lev <= new_finest; ++lev) {
+        if (lev < static_cast<int>(nc_init_file.size()) && !nc_init_file[lev].empty() &&
+            lev < static_cast<int>(active_wrf_boxes_at_level.size()) &&
+            !active_wrf_boxes_at_level[lev].empty())
+        {
+            new_grids[lev] = build_wrf_nest_boxarray(lev);
+        }
+    }
+}
+
+void
+ERF::MakeNewGridsFromScratch (Real time)
+{
+    finest_level = 0;
+    {
+        BoxArray ba = MakeBaseGrids();
+        DistributionMapping dm = MakeDistributionMap(0, ba);
+        MakeNewLevelFromScratch(0, time, ba, dm);
+    }
+
+    if (max_level > 0) {
+        Vector<BoxArray> new_grids(max_level + 1);
+        new_grids[0] = grids[0];
+        do {
+            int new_finest = finest_level;
+            MakeNewGridsWithWRF(finest_level, time, new_finest, new_grids);
+            if (new_finest <= finest_level) { break; }
+            finest_level = new_finest;
+
+            DistributionMapping dm = MakeDistributionMap(new_finest, new_grids[new_finest]);
+            MakeNewLevelFromScratch(new_finest, time, new_grids[new_finest], dm);
+            SetBoxArray(new_finest, new_grids[new_finest]);
+            SetDistributionMap(new_finest, dm);
+        } while (finest_level < max_level);
+
+        if (iterate_on_new_grids) {
+            for (int it = 0; it < max_grid_iterations; ++it) {
+                for (int i = 1; i <= finest_level; ++i) {
+                    new_grids[i] = grids[i];
+                }
+                int new_finest = finest_level;
+                MakeNewGridsWithWRF(0, time, new_finest, new_grids);
+                if (new_finest < finest_level) { break; }
+                finest_level = new_finest;
+
+                bool grids_the_same = true;
+                for (int lev = 1; lev <= new_finest; ++lev) {
+                    if (new_grids[lev] != grids[lev]) {
+                        grids_the_same = false;
+                        DistributionMapping dm = MakeDistributionMap(lev, new_grids[lev]);
+                        MakeNewLevelFromScratch(lev, time, new_grids[lev], dm);
+                        SetBoxArray(lev, new_grids[lev]);
+                        SetDistributionMap(lev, dm);
+                    }
+                }
+                if (grids_the_same) { break; }
+            }
+        }
+    }
+}
+#endif // ERF_USE_NETCDF
+
 // This is called both for initialization and for restart
 // (overrides the pure virtual function in AmrCore)
 // main.cpp --> ERF::InitData --> InitFromScratch --> MakeNewGrids --> MakeNewLevelFromScratch
@@ -1999,15 +2178,11 @@ ERF::make_lsm_at_level (int lev, bool from_regrid,
 
     // Defer initialization only when surface-only initialization has not requested it yet.
     if (solverChoice.lsm_type != LandSurfaceType::None && !will_use_surface_only) {
-        //
-        // A level with no land file of its own takes its LSM state from level 0 rather
-        // than from its parent.
-        // For NoahMP: see NOAHMP::interp_from_lev0, which is handed Geom(0) just below).
-        // For SLM: SLM instead uses the selected source level: level 0 for scratch
-        // initialization and the parent for a level created from coarse. For a level-0
-        // source, use the cumulative ratio across every interface beneath the destination;
-        // for an explicit parent source, use the ratio across that parent interface.
-        //
+#ifdef ERF_USE_NETCDF
+        if (solverChoice.init_type == InitType::WRFInput) {
+            lsm.Set_WRF_Nest_Hierarchy(&wrf_nest_hierarchy);
+        }
+#endif
         IntVect RefRatio(1);
         for (int l = 0; l < lev; ++l) { RefRatio *= refRatio(l); }
         lsm.Init(lev, vars_new[lev][Vars::cons], vars_new[lev][Vars::xvel],

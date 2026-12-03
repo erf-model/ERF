@@ -1108,7 +1108,14 @@ ERF::InitData_pre ()
 
     if (restart_chkfile.empty()) {
         // Start simulation from the beginning
-        InitFromScratch(zero);
+#ifdef ERF_USE_NETCDF
+        if (solverChoice.init_type == InitType::WRFInput && max_level > 0) {
+            MakeNewGridsFromScratch(zero);
+        } else
+#endif
+        {
+            InitFromScratch(zero);
+        }
     } else {
         // For initialization this is done in init_only; it is done here for restart
         init_bcs();
@@ -4651,6 +4658,13 @@ ERF::ReadParameters ()
     } else {
         Abort("Dont know this LandSurfaceType!") ;
     }
+
+#ifdef ERF_USE_NETCDF
+    if (solverChoice.init_type == InitType::WRFInput) {
+        init_wrf_nest_hierarchy();
+        lsm.Set_WRF_Nest_Hierarchy(&wrf_nest_hierarchy);
+    }
+#endif
 
     urban.ReSize(max_level+1, solverChoice.urban_enabled_lev);
     urban.SetModel<NullUrban>();

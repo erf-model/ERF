@@ -2,6 +2,7 @@
  * \file ERF_ReadFromWRFInput.cpp
  */
 #include "ERF_NCWpsFile.H"
+#include "ERF_ReadFromWRFInput.H"
 #include "AMReX_FArrayBox.H"
 #include "ERF_DataStruct.H"
 #include "ERF_WRFSurfaceFields.H"
@@ -350,6 +351,193 @@ read_region_from_wrfinput (const std::string& fname,
             }
         }
         if (nwaves > 1) { ParallelDescriptor::Barrier(); }
+    }
+}
+
+namespace {
+
+void
+bcast_string (std::string& s)
+{
+    int len = static_cast<int>(s.size());
+    ParallelDescriptor::Bcast(&len, 1, ParallelDescriptor::IOProcessorNumber());
+    if (!ParallelDescriptor::IOProcessor()) {
+        s.resize(static_cast<std::size_t>(len));
+    }
+    if (len > 0) {
+        ParallelDescriptor::Bcast(s.data(), len, ParallelDescriptor::IOProcessorNumber());
+    }
+}
+
+bool
+try_get_int_attr (const ncutils::NCFile& ncf, const std::string& name, int& val)
+{
+    if (!ncf.has_attr(name)) { return false; }
+    std::vector<int> attr;
+    ncf.get_attr(name, attr);
+    if (attr.empty()) { return false; }
+    val = attr[0];
+    return true;
+}
+
+bool
+try_get_double_attr (const ncutils::NCFile& ncf, const std::string& name, double& val)
+{
+    if (!ncf.has_attr(name)) { return false; }
+    std::vector<double> attr;
+    ncf.get_attr(name, attr);
+    if (attr.empty()) { return false; }
+    val = attr[0];
+    return true;
+}
+
+} // namespace
+
+void
+read_wrfinput_hierarchy (const Vector<Vector<std::string>>& nc_init_file,
+                         const Vector<IntVect>& ref_ratios,
+                         int level0_dom_nz,
+                         erf_wrf_nest::WRFNestHierarchy& out)
+{
+    using namespace erf_wrf_nest;
+
+    const int nlev = static_cast<int>(nc_init_file.size());
+    std::vector<std::vector<WRFNestFileMeta>> raw(static_cast<std::size_t>(nlev));
+
+    if (ParallelDescriptor::IOProcessor()) {
+        const std::string date_fmt = "%Y-%m-%d_%H:%M:%S";
+        for (int lev = 0; lev < nlev; ++lev) {
+            raw[lev].resize(nc_init_file[lev].size());
+            for (int idx = 0; idx < static_cast<int>(nc_init_file[lev].size()); ++idx) {
+                const std::string& fname = nc_init_file[lev][idx];
+                WRFNestFileMeta& m = raw[lev][idx];
+                m.path = fname;
+                m.level = lev;
+                m.file_index = idx;
+
+                auto ncf = ncutils::NCFile::open(fname, NC_NOWRITE);
+                int we = 0, sn = 0, bt = 0;
+                if (try_get_int_attr(ncf, "WEST-EAST_GRID_DIMENSION", we))   { m.nx = we - 1; }
+                if (try_get_int_attr(ncf, "SOUTH-NORTH_GRID_DIMENSION", sn)) { m.ny = sn - 1; }
+                if (try_get_int_attr(ncf, "BOTTOM-TOP_GRID_DIMENSION", bt))  { m.nz = bt - 1; }
+
+                int is = 1, js = 1, rr = 1;
+                if (try_get_int_attr(ncf, "I_PARENT_START", is))    { m.i_parent_start = is - 1; }
+                if (try_get_int_attr(ncf, "J_PARENT_START", js))    { m.j_parent_start = js - 1; }
+                if (try_get_int_attr(ncf, "PARENT_GRID_RATIO", rr)) { m.parent_grid_ratio = rr; }
+
+                try_get_double_attr(ncf, "DX", m.dx);
+                try_get_double_attr(ncf, "DY", m.dy);
+
+                int gid = -1;
+                if (try_get_int_attr(ncf, "GRID_ID", gid) || try_get_int_attr(ncf, "grid_id", gid)) {
+                    m.has_grid_id = true;
+                    m.grid_id = gid;
+                }
+                int pid = -1;
+                if (try_get_int_attr(ncf, "PARENT_ID", pid) || try_get_int_attr(ncf, "parent_id", pid)) {
+                    m.has_parent_id = true;
+                    m.parent_id = pid;
+                }
+
+                // Prefer Times[0] (matching read_start_time_from_wrfinput), falling back to global attrs.
+                std::string date_str;
+                if (ncf.has_var("Times")) {
+                    auto v = ncf.var("Times");
+                    auto shp = v.shape();
+                    if (shp.size() == 2 && shp[0] >= 1 && shp[1] >= 19) {
+                        std::vector<char> cbuf(shp[1], '\0');
+                        v.get(cbuf.data(), {0, 0}, {1, shp[1]});
+                        date_str.assign(cbuf.data(), shp[1]);
+                        while (!date_str.empty() && (date_str.back() == '\0' || date_str.back() == ' ')) {
+                            date_str.pop_back();
+                        }
+                    }
+                }
+                if (date_str.empty() && ncf.has_attr("START_DATE")) {
+                    date_str = ncf.get_attr("START_DATE");
+                }
+                if (date_str.empty() && ncf.has_attr("SIMULATION_START_DATE")) {
+                    date_str = ncf.get_attr("SIMULATION_START_DATE");
+                }
+                if (date_str.size() >= 19) {
+                    m.start_date = date_str.substr(0, 19);
+                    m.start_time = static_cast<double>(getEpochTime(m.start_date, date_fmt));
+                    m.has_start_time = true;
+                }
+
+                ncf.close();
+            }
+        }
+    }
+
+    // Broadcast raw metadata so all ranks run the exact same deterministic validator.
+    for (int lev = 0; lev < nlev; ++lev) {
+        const int nfiles = static_cast<int>(nc_init_file[lev].size());
+        if (!ParallelDescriptor::IOProcessor()) {
+            raw[lev].resize(static_cast<std::size_t>(nfiles));
+        }
+        for (int idx = 0; idx < nfiles; ++idx) {
+            WRFNestFileMeta& m = raw[lev][idx];
+            m.path = nc_init_file[lev][idx];
+            m.level = lev;
+            m.file_index = idx;
+
+            int ibuf[11] = {
+                m.nx, m.ny, m.nz,
+                m.i_parent_start, m.j_parent_start, m.parent_grid_ratio,
+                m.has_grid_id ? 1 : 0, m.grid_id,
+                m.has_parent_id ? 1 : 0, m.parent_id,
+                m.has_start_time ? 1 : 0
+            };
+            double dbuf[3] = {m.dx, m.dy, m.start_time};
+            ParallelDescriptor::Bcast(ibuf, 11, ParallelDescriptor::IOProcessorNumber());
+            ParallelDescriptor::Bcast(dbuf,  3, ParallelDescriptor::IOProcessorNumber());
+            bcast_string(m.start_date);
+
+            m.nx = ibuf[0]; m.ny = ibuf[1]; m.nz = ibuf[2];
+            m.i_parent_start = ibuf[3]; m.j_parent_start = ibuf[4]; m.parent_grid_ratio = ibuf[5];
+            m.has_grid_id = (ibuf[6] != 0); m.grid_id = ibuf[7];
+            m.has_parent_id = (ibuf[8] != 0); m.parent_id = ibuf[9];
+            m.has_start_time = (ibuf[10] != 0);
+            m.dx = dbuf[0]; m.dy = dbuf[1]; m.start_time = dbuf[2];
+        }
+    }
+
+    std::vector<IntVect> rr_vec(ref_ratios.begin(), ref_ratios.end());
+    std::string err;
+    if (!build_wrf_nest_hierarchy(raw, rr_vec, level0_dom_nz, out, err)) {
+        amrex::Abort(err);
+    }
+}
+
+bool
+read_noahmp_restart_nc_dims (const std::string& path,
+                             int& nx_out,
+                             int& ny_out,
+                             std::string& error)
+{
+    nx_out = 0;
+    ny_out = 0;
+    error.clear();
+    if (!amrex::FileExists(path)) {
+        error = "Noah-MP restart file '" + path + "' does not exist.";
+        return false;
+    }
+    try {
+        auto ncf = ncutils::NCFile::open(path, NC_NOWRITE);
+        if (!ncf.has_dim("NX") || !ncf.has_dim("NY")) {
+            ncf.close();
+            error = "Noah-MP restart file '" + path + "' is missing NX/NY dimensions.";
+            return false;
+        }
+        nx_out = static_cast<int>(ncf.dim("NX").len());
+        ny_out = static_cast<int>(ncf.dim("NY").len());
+        ncf.close();
+        return true;
+    } catch (const std::exception& ex) {
+        error = "Failed to inspect Noah-MP restart file '" + path + "': " + ex.what();
+        return false;
     }
 }
 #endif // ERF_USE_NETCDF

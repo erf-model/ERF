@@ -122,9 +122,23 @@ NOAHMP::Write_Lsm_Restart (const std::string& dir) const
 void
 NOAHMP::Read_Lsm_Restart (const std::string& dir)
 {
-    // Same collective-scope split as Write_Lsm_Restart.
-    with_land_comm([&dir](NoahmpIO_type& noahmpio, bool is_first, bool is_last, int nest_idx) {
-        noahmpio.ReadRestart(dir, is_first, is_last, nest_idx);
+    Read_Lsm_Restart(dir, amrex::Vector<int>{});
+}
+
+void
+NOAHMP::Read_Lsm_Restart (const std::string& dir, const amrex::Vector<int>& nest_file_slots)
+{
+    // Same collective-scope split as Write_Lsm_Restart. When nest_file_slots is
+    // provided (from identity-validated Manifest matching), map each current nest
+    // to its recorded checkpoint slot rather than assuming list-position order.
+    with_land_comm([&dir, &nest_file_slots, this](NoahmpIO_type& noahmpio, bool is_first, bool is_last, int nest_idx) {
+        int slot_to_read = nest_idx;
+        if (!nest_file_slots.empty()) {
+            const int cur = (m_num_nests <= 1) ? 0 : nest_idx;
+            AMREX_ALWAYS_ASSERT(cur >= 0 && cur < static_cast<int>(nest_file_slots.size()));
+            slot_to_read = nest_file_slots[cur];
+        }
+        noahmpio.ReadRestart(dir, is_first, is_last, slot_to_read);
     });
 
     // Read saved precip snapshots into a staging store; the first Advance copies them

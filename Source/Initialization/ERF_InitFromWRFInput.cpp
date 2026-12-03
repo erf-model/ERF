@@ -3801,6 +3801,20 @@ ERF::read_psfc_from_own_init_file (int lev, bool allow_uncovered)
     return all_zero_psfc;
 }
 
+void
+ERF::init_wrf_nest_hierarchy ()
+{
+    active_wrf_boxes_at_level.resize(max_level + 1);
+    read_wrfinput_hierarchy(nc_init_file, refRatio(), geom[0].Domain().length(2), wrf_nest_hierarchy);
+
+    if (solverChoice.lsm_type == LandSurfaceType::NOAHMP) {
+        std::string err;
+        if (!erf_wrf_nest::validate_noahmp_sibling_start_times(wrf_nest_hierarchy, err)) {
+            amrex::Abort(err);
+        }
+    }
+}
+
 /** Return a WRF file's box in the global ERF index space.  WRF's I/J_PARENT_START
  * are relative to the complete parent file, not to the smaller ERF patch on it.
  * file_local_box, if given, is set to the box as the file itself gives it. */
@@ -3809,56 +3823,17 @@ ERF::wrfinput_file_box (int lev, int file_index, int* ratio_out, Box* file_local
 {
     AMREX_ALWAYS_ASSERT(lev >= 0 && file_index >= 0 &&
                         file_index < static_cast<int>(nc_init_file[lev].size()));
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(wrf_nest_hierarchy.has_level(lev) &&
+                                     file_index < static_cast<int>(wrf_nest_hierarchy.levels[lev].size()),
+                                     "wrfinput_file_box: WRF nest hierarchy has not been initialized for this level");
+
+    const auto& node = wrf_nest_hierarchy.levels[lev][file_index];
+    if (ratio_out != nullptr) { *ratio_out = node.meta.parent_grid_ratio; }
+    if (file_local_box != nullptr) { *file_local_box = node.local_box_source_z(); }
     if (lev == 0) {
-        if (file_local_box != nullptr) {
-            int ratio;
-            *file_local_box = read_subdomain_from_wrfinput(0, nc_init_file[0][file_index], ratio);
-            if (ratio_out != nullptr) { *ratio_out = ratio; }
-        }
         return geom[0].Domain();
     }
-
-    IntVect parent_origin(0);
-    for (int level = 1; level <= lev; ++level) {
-        // With multiple files on an ancestor level the WRF metadata does not identify
-        // which file is the parent.  Do not silently place a child on the wrong grid.
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(level == lev || nc_init_file[level].size() == 1,
-            "WRF nests above level 1 require one parent wrfinput file per ancestor level");
-        const int idx = (level == lev) ? file_index : 0;
-        int ratio;
-        Box file_box = read_subdomain_from_wrfinput(level, nc_init_file[level][idx], ratio);
-        const IntVect expected_ratio = refRatio(level-1);
-        if (ratio != expected_ratio[0] || ratio != expected_ratio[1]) {
-            amrex::Abort("WRF input file " + nc_init_file[level][idx] +
-                         " has PARENT_GRID_RATIO = " + std::to_string(ratio) +
-                         ", but ERF expects horizontal refinement ratios x=" +
-                         std::to_string(expected_ratio[0]) + ", y=" +
-                         std::to_string(expected_ratio[1]) + " for level " +
-                         std::to_string(level) +
-                         ". Update amr.ref_ratio or amr.ref_ratio_vect to match the file.");
-        }
-        // ErrorEst coarsens and re-refines this box; that must preserve its full extent.
-        if (file_box.length(0) % ratio != 0 || file_box.length(1) % ratio != 0) {
-            amrex::Abort("WRF input file " + nc_init_file[level][idx] +
-                         " has horizontal cell counts " +
-                         std::to_string(file_box.length(0)) + " x " +
-                         std::to_string(file_box.length(1)) +
-                         ", which must both be divisible by PARENT_GRID_RATIO = " +
-                         std::to_string(ratio) + ".");
-        }
-        if (level == lev && file_local_box != nullptr) { *file_local_box = file_box; }
-        for (int d = 0; d < 2; ++d) {
-            file_box.shift(d, parent_origin[d] * expected_ratio[d]);
-        }
-        if (level == lev) {
-            if (ratio_out != nullptr) { *ratio_out = ratio; }
-            return file_box;
-        }
-        parent_origin = file_box.smallEnd();
-    }
-    // The loop always returns when level reaches lev.
-    amrex::Abort("wrfinput_file_box: invalid level");
-    return Box();
+    return node.global_box_source_z();
 }
 
 /** The surface slice of this level's only WRF input file, also available on restart. */

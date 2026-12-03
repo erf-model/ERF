@@ -331,6 +331,29 @@ public:
     Read_Lsm_Restart (const int& lev, const std::string& dir) { m_lsm_model[lev]->Read_Lsm_Restart(dir); }
 
     void
+    Read_Lsm_Restart (const int& lev, const std::string& dir, const amrex::Vector<int>& nest_file_slots)
+    {
+        m_lsm_model[lev]->Read_Lsm_Restart(dir, nest_file_slots);
+    }
+
+    std::vector<erf_wrf_nest::NoahmpRestartEntry>
+    Get_Lsm_Restart_Entries (const int& lev) const
+    {
+        if (lev < 0 || lev >= static_cast<int>(m_lsm_model.size()) || !m_lsm_model[lev]) {
+            return {};
+        }
+        return m_lsm_model[lev]->Get_Lsm_Restart_Entries();
+    }
+
+    void
+    Set_WRF_Nest_Hierarchy (const erf_wrf_nest::WRFNestHierarchy* hierarchy)
+    {
+        for (auto& model : m_lsm_model) {
+            if (model) { model->Set_WRF_Nest_Hierarchy(hierarchy); }
+        }
+    }
+
+    void
     Plot_Lsm_Data (const PlotFileType plotfile_type,
                    double time,
                    const amrex::Vector<int> &level_steps,

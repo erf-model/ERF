@@ -41,6 +41,16 @@ erf_mpi_launcher_command(launch_one
     NRANKS 1
     PREFLAGS "${MPIEXEC_PREFLAGS}"
     CONTEXT "RunWRFSiblingNestsNoahMP.cmake (1 rank)")
+set(NRANKS_WIDE 4)
+if("${MPIEXEC}" STREQUAL "")
+    set(NRANKS_WIDE 1)
+endif()
+erf_mpi_launcher_command(launch_wide
+    LAUNCHER "${MPIEXEC}"
+    NUMPROC_FLAG "${MPIEXEC_NUMPROC_FLAG}"
+    NRANKS ${NRANKS_WIDE}
+    PREFLAGS "${MPIEXEC_PREFLAGS}"
+    CONTEXT "RunWRFSiblingNestsNoahMP.cmake (4 ranks)")
 
 get_filename_component(input_dir "${INPUT}" DIRECTORY)
 get_filename_component(input_name "${INPUT}" NAME)
@@ -68,10 +78,10 @@ function(stage_leg dir)
          DESTINATION "${dir}")
 endfunction()
 
-function(run_leg leg expect_success)
+function(run_leg_with_launcher leg expect_success launcher_var)
     set(dir "${WORKING_DIRECTORY}/${leg}")
     execute_process(
-        COMMAND ${launch} ${TEST_EXE} ${input_name} ${ARGN}
+        COMMAND ${${launcher_var}} ${TEST_EXE} ${input_name} ${ARGN}
         WORKING_DIRECTORY "${dir}"
         OUTPUT_FILE "${dir}/simulation.log"
         ERROR_FILE "${dir}/simulation.log"
@@ -82,6 +92,27 @@ function(run_leg leg expect_success)
         message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: ${leg} run failed (${_result}); see ${dir}/simulation.log\n${_sim_out}")
     endif()
     set(run_result "${_result}" PARENT_SCOPE)
+endfunction()
+
+function(run_leg leg expect_success)
+    run_leg_with_launcher(${leg} ${expect_success} launch ${ARGN})
+    set(run_result "${run_result}" PARENT_SCOPE)
+endfunction()
+
+function(fcompare_plt leg plt_ref plt_cur)
+    set(dir "${WORKING_DIRECTORY}/${leg}")
+    execute_process(
+        COMMAND ${launch_one} ${FCOMPARE} --abort_if_not_all_found -r 1e-12 --abs_tol 1e-12
+                "${plt_ref}" "${plt_cur}"
+        WORKING_DIRECTORY "${dir}"
+        OUTPUT_FILE "${dir}/fcompare.log"
+        ERROR_FILE "${dir}/fcompare.log"
+        RESULT_VARIABLE fcompare_result)
+    file(READ "${dir}/fcompare.log" fcompare_out)
+    message("${fcompare_out}")
+    if(NOT fcompare_result EQUAL 0)
+        message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: fcompare failed on ${leg} (${fcompare_result})")
+    endif()
 endfunction()
 
 # 1. Cold-start leg (default avg_grid_faces_to_nodes = false)
@@ -101,25 +132,42 @@ if(NOT cold_check_result EQUAL 0)
     message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: cold checker failed (${cold_check_result})")
 endif()
 
-# 2. Restart parity leg from cold/chk00002 -> step 4
+# 2. Reordered cold-start leg (d03 d02): must match cold bit-for-bit
+set(COLD_REORD_DIR "${WORKING_DIRECTORY}/cold_reordered")
+stage_leg("${COLD_REORD_DIR}")
+run_leg(cold_reordered TRUE "erf.nc_init_file_1=wrfinput_d03 wrfinput_d02")
+fcompare_plt(cold_reordered "${COLD_DIR}/plt00004" "${COLD_REORD_DIR}/plt00004")
+execute_process(
+    COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode cold --run-dir "${COLD_REORD_DIR}"
+            --reader-dir "${READER_DIR}" --reordered
+    WORKING_DIRECTORY "${COLD_REORD_DIR}"
+    OUTPUT_FILE "${COLD_REORD_DIR}/checker.log"
+    ERROR_FILE "${COLD_REORD_DIR}/checker.log"
+    RESULT_VARIABLE rc)
+file(READ "${COLD_REORD_DIR}/checker.log" out)
+message("${out}")
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: cold_reordered checker failed (${rc})")
+endif()
+execute_process(
+    COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode compare_chk --cold-dir "${COLD_DIR}"
+            --run-dir "${COLD_REORD_DIR}" --reordered --tol 1e-12
+    WORKING_DIRECTORY "${COLD_REORD_DIR}"
+    OUTPUT_FILE "${COLD_REORD_DIR}/chk_parity.log"
+    ERROR_FILE "${COLD_REORD_DIR}/chk_parity.log"
+    RESULT_VARIABLE rc)
+file(READ "${COLD_REORD_DIR}/chk_parity.log" out)
+message("${out}")
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: cold_reordered chk parity failed (${rc})")
+endif()
+
+# 3. Restart parity leg (unchanged order, 2 ranks) from cold/chk00002 -> step 4
 set(RESTART_DIR "${WORKING_DIRECTORY}/restart")
 stage_leg("${RESTART_DIR}")
 file(COPY "${COLD_DIR}/chk00002" DESTINATION "${RESTART_DIR}")
 run_leg(restart TRUE erf.restart=chk00002)
-
-execute_process(
-    COMMAND ${launch_one} ${FCOMPARE} --abort_if_not_all_found -r 1e-12 --abs_tol 1e-12
-            "${COLD_DIR}/plt00004" "${RESTART_DIR}/plt00004"
-    WORKING_DIRECTORY "${RESTART_DIR}"
-    OUTPUT_FILE "${RESTART_DIR}/fcompare.log"
-    ERROR_FILE "${RESTART_DIR}/fcompare.log"
-    RESULT_VARIABLE fcompare_result)
-file(READ "${RESTART_DIR}/fcompare.log" fcompare_out)
-message("${fcompare_out}")
-if(NOT fcompare_result EQUAL 0)
-    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: fcompare failed between cold and restart plt00004 (${fcompare_result})")
-endif()
-
+fcompare_plt(restart "${COLD_DIR}/plt00004" "${RESTART_DIR}/plt00004")
 execute_process(
     COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode restart --cold-dir "${COLD_DIR}"
             --run-dir "${RESTART_DIR}" --tol 1e-12
@@ -133,7 +181,45 @@ if(NOT restart_check_result EQUAL 0)
     message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: restart checker failed (${restart_check_result})")
 endif()
 
-# 3. Cold-start leg with erf.avg_grid_faces_to_nodes = true
+# 4. Reordered equal-size pair restart (d03 d02) from cold/chk00002 -> step 4
+set(RESTART_REORD_DIR "${WORKING_DIRECTORY}/restart_reordered")
+stage_leg("${RESTART_REORD_DIR}")
+file(COPY "${COLD_DIR}/chk00002" DESTINATION "${RESTART_REORD_DIR}")
+run_leg(restart_reordered TRUE erf.restart=chk00002 "erf.nc_init_file_1=wrfinput_d03 wrfinput_d02")
+fcompare_plt(restart_reordered "${COLD_DIR}/plt00004" "${RESTART_REORD_DIR}/plt00004")
+execute_process(
+    COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode restart --cold-dir "${COLD_DIR}"
+            --run-dir "${RESTART_REORD_DIR}" --reordered --tol 1e-12
+    WORKING_DIRECTORY "${RESTART_REORD_DIR}"
+    OUTPUT_FILE "${RESTART_REORD_DIR}/checker.log"
+    ERROR_FILE "${RESTART_REORD_DIR}/checker.log"
+    RESULT_VARIABLE rc)
+file(READ "${RESTART_REORD_DIR}/checker.log" out)
+message("${out}")
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: restart_reordered checker failed (${rc})")
+endif()
+
+# 5. 2 -> 4 rank restart from cold/chk00002 -> step 4
+set(RESTART_4R_DIR "${WORKING_DIRECTORY}/restart_4ranks")
+stage_leg("${RESTART_4R_DIR}")
+file(COPY "${COLD_DIR}/chk00002" DESTINATION "${RESTART_4R_DIR}")
+run_leg_with_launcher(restart_4ranks TRUE launch_wide erf.restart=chk00002)
+fcompare_plt(restart_4ranks "${COLD_DIR}/plt00004" "${RESTART_4R_DIR}/plt00004")
+execute_process(
+    COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode restart --cold-dir "${COLD_DIR}"
+            --run-dir "${RESTART_4R_DIR}" --tol 1e-12
+    WORKING_DIRECTORY "${RESTART_4R_DIR}"
+    OUTPUT_FILE "${RESTART_4R_DIR}/checker.log"
+    ERROR_FILE "${RESTART_4R_DIR}/checker.log"
+    RESULT_VARIABLE rc)
+file(READ "${RESTART_4R_DIR}/checker.log" out)
+message("${out}")
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: restart_4ranks checker failed (${rc})")
+endif()
+
+# 6. Cold-start legs with erf.avg_grid_faces_to_nodes = true (both file orders)
 set(AVG_DIR "${WORKING_DIRECTORY}/avg_faces")
 stage_leg("${AVG_DIR}")
 run_leg(avg_faces TRUE erf.avg_grid_faces_to_nodes=true)
@@ -150,19 +236,72 @@ if(NOT avg_check_result EQUAL 0)
     message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: avg_faces checker failed (${avg_check_result})")
 endif()
 
-# 4. Partial-checkpoint fail-closed leg: remove Level_1_1.nc and require clean abort
+set(AVG_REORD_DIR "${WORKING_DIRECTORY}/avg_faces_reordered")
+stage_leg("${AVG_REORD_DIR}")
+run_leg(avg_faces_reordered TRUE erf.avg_grid_faces_to_nodes=true "erf.nc_init_file_1=wrfinput_d03 wrfinput_d02")
+fcompare_plt(avg_faces_reordered "${AVG_DIR}/plt00004" "${AVG_REORD_DIR}/plt00004")
+
+# 7. Partial-checkpoint fail-closed leg: remove Level_1_1.nc
 set(PARTIAL_DIR "${WORKING_DIRECTORY}/partial_chk")
 stage_leg("${PARTIAL_DIR}")
 file(COPY "${COLD_DIR}/chk00002" DESTINATION "${PARTIAL_DIR}")
 file(REMOVE "${PARTIAL_DIR}/chk00002/noahmp_restart/Level_1_1.nc")
 run_leg(partial_chk FALSE erf.restart=chk00002 amrex.call_addr2line=0)
 file(READ "${PARTIAL_DIR}/simulation.log" partial_log)
-set(expected_abort "Incomplete NoahMP multi-nest restart checkpoint at level 1")
+set(expected_abort "Incomplete NoahMP restart checkpoint at level 1")
 if(run_result EQUAL 0)
-    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: partial_chk restart succeeded; it must abort when a sibling nest restart file is missing")
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: partial_chk restart succeeded; it must abort")
 endif()
 string(FIND "${partial_log}" "${expected_abort}" abort_found)
 if(abort_found EQUAL -1)
     message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: partial_chk stopped (${run_result}) without '${expected_abort}' (see ${PARTIAL_DIR}/simulation.log)")
 endif()
 message("partial_chk: aborted cleanly with '${expected_abort}'")
+
+# 8. Missing ALL siblings at level 1 while Level_0.nc remains: must abort
+set(MISSING_ALL_DIR "${WORKING_DIRECTORY}/missing_all_lev1")
+stage_leg("${MISSING_ALL_DIR}")
+file(COPY "${COLD_DIR}/chk00002" DESTINATION "${MISSING_ALL_DIR}")
+file(REMOVE "${MISSING_ALL_DIR}/chk00002/noahmp_restart/Level_1_0.nc"
+            "${MISSING_ALL_DIR}/chk00002/noahmp_restart/Level_1_1.nc")
+run_leg(missing_all_lev1 FALSE erf.restart=chk00002 amrex.call_addr2line=0)
+file(READ "${MISSING_ALL_DIR}/simulation.log" missing_all_log)
+if(run_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: missing_all_lev1 restart succeeded; it must abort")
+endif()
+string(FIND "${missing_all_log}" "${expected_abort}" abort_found)
+if(abort_found EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: missing_all_lev1 stopped (${run_result}) without '${expected_abort}' (see ${MISSING_ALL_DIR}/simulation.log)")
+endif()
+message("missing_all_lev1: aborted cleanly with '${expected_abort}'")
+
+# 9. Legacy positional multi-nest checkpoint (no Manifest): must abort safely
+set(LEGACY_NOMAN_DIR "${WORKING_DIRECTORY}/legacy_no_manifest")
+stage_leg("${LEGACY_NOMAN_DIR}")
+file(COPY "${COLD_DIR}/chk00002" DESTINATION "${LEGACY_NOMAN_DIR}")
+file(REMOVE "${LEGACY_NOMAN_DIR}/chk00002/noahmp_restart/Manifest")
+run_leg(legacy_no_manifest FALSE erf.restart=chk00002 amrex.call_addr2line=0)
+file(READ "${LEGACY_NOMAN_DIR}/simulation.log" legacy_noman_log)
+set(expected_legacy_abort "Legacy positional NoahMP multi-nest checkpoint at level 1 lacks")
+if(run_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: legacy_no_manifest succeeded; it must abort")
+endif()
+string(FIND "${legacy_noman_log}" "${expected_legacy_abort}" abort_found)
+if(abort_found EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: legacy_no_manifest stopped (${run_result}) without '${expected_legacy_abort}' (see ${LEGACY_NOMAN_DIR}/simulation.log)")
+endif()
+message("legacy_no_manifest: aborted cleanly with '${expected_legacy_abort}'")
+
+# 10. Legacy checkpoint without noahmp_restart/ directory at all: documented cold-init fallback
+set(LEGACY_NODIR_DIR "${WORKING_DIRECTORY}/legacy_no_dir")
+stage_leg("${LEGACY_NODIR_DIR}")
+file(COPY "${COLD_DIR}/chk00002" DESTINATION "${LEGACY_NODIR_DIR}")
+file(REMOVE_RECURSE "${LEGACY_NODIR_DIR}/chk00002/noahmp_restart")
+run_leg(legacy_no_dir TRUE erf.restart=chk00002)
+file(READ "${LEGACY_NODIR_DIR}/simulation.log" legacy_nodir_log)
+set(expected_legacy_warn "Legacy checkpoint chk00002 has no noahmp_restart directory")
+string(FIND "${legacy_nodir_log}" "${expected_legacy_warn}" warn_found)
+if(warn_found EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: legacy_no_dir succeeded without warning '${expected_legacy_warn}'")
+endif()
+message("legacy_no_dir: completed cleanly with documented legacy fallback warning")

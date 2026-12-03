@@ -73,6 +73,20 @@ subdomain_fill_box (const amrex::Box& gbx,
 #include <AMReX_FArrayBox.H>
 #include <AMReX_Geometry.H>
 #include <AMReX_MultiFab.H>
+#include <AMReX_Vector.H>
+#include <ERF_WRFNestHierarchy.H>
+
+void
+read_wrfinput_hierarchy (const amrex::Vector<amrex::Vector<std::string>>& nc_init_file,
+                         const amrex::Vector<amrex::IntVect>& ref_ratios,
+                         int level0_dom_nz,
+                         erf_wrf_nest::WRFNestHierarchy& out);
+
+bool
+read_noahmp_restart_nc_dims (const std::string& path,
+                             int& nx_out,
+                             int& ny_out,
+                             std::string& error);
 
 void
 init_terrain_from_wrfinput (int lev,
