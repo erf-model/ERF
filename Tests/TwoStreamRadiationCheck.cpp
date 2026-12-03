@@ -7,8 +7,10 @@
 #include <AMReX_Utility.H>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -28,6 +30,10 @@
 //   4. the top layer is the strongest longwave cooling layer in the column
 //      (cooling to space) and it cools, i.e. qsrc_lw < 0 there;
 //   5. the column-integrated longwave tendency is a net cooling.
+//
+// When given SLM's 3D and 2D plotfiles as two extra arguments, it also
+// verifies that the four physical direct/diffuse VIS/NIR fields SLM received
+// reconstruct its nonzero total downwelling shortwave in every column.
 //
 // Checks 3 and 4 fail if the sweep runs upside down; check 4 also fails if
 // the LW heating-rate sign is flipped. The domain is expected to be a
@@ -126,6 +132,105 @@ std::string first_nonfinite (const MultiFab& mf_in)
         }
     }
     return std::string();
+}
+
+// The four fields are what TwoStream actually handed SLM; net_swdn1 is what
+// SLM formed from them. Besides checking conservation, require physical values
+// so four copies of lsm_undefined cannot satisfy the sum accidentally.
+int check_slm_shortwave (const std::string& component_plotfile_path,
+                         const std::string& total_plotfile_path, int lev)
+{
+    if (!amrex::FileExists(component_plotfile_path + "/Header")) {
+        return fail("no SLM component plotfile at " + component_plotfile_path);
+    }
+    if (!amrex::FileExists(total_plotfile_path + "/Header")) {
+        return fail("no SLM surface plotfile at " + total_plotfile_path);
+    }
+    PlotFileData components_plotfile(component_plotfile_path);
+    PlotFileData total_plotfile(total_plotfile_path);
+    if (lev < 0 || lev > components_plotfile.finestLevel() ||
+        lev > total_plotfile.finestLevel()) {
+        return fail("SLM shortwave plotfiles do not both have level " + std::to_string(lev));
+    }
+
+    constexpr std::array<const char*, 4> component_names = {
+        "SW_dw_dir_vis", "SW_dw_dir_nir", "SW_dw_dif_vis", "SW_dw_dif_nir"};
+    for (const char* name : component_names) {
+        if (!has_variable(components_plotfile, name)) {
+            return fail("SLM component plotfile has no " + std::string(name));
+        }
+    }
+    if (!has_variable(total_plotfile, "net_swdn1")) {
+        return fail("SLM surface plotfile has no net_swdn1");
+    }
+
+    std::array<MultiFab, 4> component_fields;
+    for (int n = 0; n < static_cast<int>(component_names.size()); ++n) {
+        component_fields[n] = to_host(components_plotfile.get(lev, component_names[n]));
+        const std::string bad = first_nonfinite(component_fields[n]);
+        if (!bad.empty()) {
+            return fail(std::string(component_names[n]) + " is not finite: " + bad);
+        }
+    }
+    MultiFab total = to_host(total_plotfile.get(lev, "net_swdn1"));
+    const std::string total_bad = first_nonfinite(total);
+    if (!total_bad.empty()) { return fail("net_swdn1 is not finite: " + total_bad); }
+
+    const int component_k = components_plotfile.probDomain(lev).bigEnd(2);
+    const int total_k = total_plotfile.probDomain(lev).smallEnd(2);
+    amrex::BoxList flat = component_fields[0].boxArray().boxList();
+    for (amrex::Box& b : flat) { b.setRange(2, total_k); }
+    if (amrex::BoxArray(std::move(flat)) != total.boxArray() ||
+        component_fields[0].DistributionMap() != total.DistributionMap()) {
+        return fail("SLM shortwave component and surface plotfiles have different horizontal grids");
+    }
+
+    bool saw_positive_total = false;
+    for (amrex::MFIter mfi(component_fields[0]); mfi.isValid(); ++mfi) {
+        const amrex::Box plane = amrex::makeSlab(mfi.validbox(), 2, component_k);
+        std::array<amrex::Array4<const Real>, 4> values;
+        for (int n = 0; n < static_cast<int>(component_fields.size()); ++n) {
+            values[n] = component_fields[n].const_array(mfi);
+        }
+        const auto total_values = total.const_array(mfi);
+        const auto lo = amrex::lbound(plane);
+        const auto hi = amrex::ubound(plane);
+        for (int j = lo.y; j <= hi.y; ++j) {
+            for (int i = lo.x; i <= hi.x; ++i) {
+                Real sum = Real(0.0);
+                for (int n = 0; n < static_cast<int>(values.size()); ++n) {
+                    const Real value = values[n](i, j, component_k);
+                    if (value < Real(0.0)) {
+                        return fail(std::string(component_names[n]) + " is negative at (i,j) = (" +
+                                    std::to_string(i) + "," + std::to_string(j) + "): " +
+                                    std::to_string(value));
+                    }
+                    sum += value;
+                }
+                const Real expected = total_values(i, j, total_k);
+                if (expected < Real(0.0)) {
+                    return fail("net_swdn1 is negative at (i,j) = (" + std::to_string(i) + "," +
+                                std::to_string(j) + "): " + std::to_string(expected));
+                }
+                saw_positive_total = saw_positive_total || expected > Real(0.0);
+                const Real scale = std::max({Real(1.0), std::abs(sum), std::abs(expected)});
+                const Real tolerance = Real(64.0) * std::numeric_limits<Real>::epsilon() * scale;
+                if (std::abs(sum - expected) > tolerance) {
+                    return fail("SLM shortwave components sum to " + std::to_string(sum) +
+                                " but net_swdn1 is " + std::to_string(expected) +
+                                " at (i,j) = (" + std::to_string(i) + "," +
+                                std::to_string(j) + ")");
+                }
+            }
+        }
+    }
+    if (!saw_positive_total) {
+        return fail("SLM net_swdn1 is zero everywhere; the shortwave check is vacuous");
+    }
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::cout << "TwoStreamRadiationCheck: SLM shortwave partition PASS\n";
+    }
+    return 0;
 }
 
 int run_checks (const std::string& plotfile_path, int lev)
@@ -245,8 +350,9 @@ int run_checks (const std::string& plotfile_path, int lev)
 
 int main (int argc, char** argv)
 {
-    if (argc < 2) {
-        std::cerr << "usage: " << argv[0] << " <plotfile> [level]\n";
+    if (argc != 2 && argc != 3 && argc != 5) {
+        std::cerr << "usage: " << argv[0]
+                  << " <plotfile> [level [slm-component-plotfile slm-surface-plotfile]]\n";
         return 2;
     }
     const std::string plotfile_path(argv[1]);
@@ -277,6 +383,9 @@ int main (int argc, char** argv)
                           " (the simulation did not write one)");
         } else {
             result = run_checks(plotfile_path, lev);
+            if (result == 0 && argc >= 5) {
+                result = check_slm_shortwave(argv[3], argv[4], lev);
+            }
         }
     }
     amrex::Finalize();
