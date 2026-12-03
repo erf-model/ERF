@@ -126,7 +126,7 @@ Real ghost_fill_error (Loc loc, bool with_mapfac)
     if (loc == Loc::cell) {
         ERFPhysBCFunct_cons bc(0, geom, bcs, device_bcs, extdir, neumann,
                                TerrainType::StaticFittedMesh, mapfac, z, false, nullptr, {});
-        bc.impose_vertical_cons_bcs(fab.array(), bx, domain, z_nd, mf_x, mf_y, dxInv,
+        bc.impose_vertical_cons_bcs(fab.array(), bx, bx, domain, z_nd, mf_x, mf_y, dxInv,
                                     comp, 1, 0.0);
     } else if (loc == Loc::xface) {
         ERFPhysBCFunct_u bc(0, geom, bcs, device_bcs, extdir, neumann,

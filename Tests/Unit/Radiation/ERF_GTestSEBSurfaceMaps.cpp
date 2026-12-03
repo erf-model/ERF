@@ -16,6 +16,7 @@
 #include <ERF_RadStruct.H>
 #include <ERF_SEBSurfaceMaps.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 // The ground's shortwave albedo and longwave emissivity per column from a file, with
 // erf.radiation.seb_albedo_from_file and erf.radiation.seb_emissivity_from_file. ERF hands
@@ -155,8 +156,8 @@ StepResult one_step (Real albedo, Real emissivity, const MultiFab* albedo_map, c
     state.setVal(Real(1.0), Rho_comp, 1);
     state.setVal(getThgivenRandT(Real(1.0), Real(290.0), RdoCp), RhoTheta_comp, 1);
 
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
 
     LandSurface lsm;
@@ -167,20 +168,20 @@ StepResult one_step (Real albedo, Real emissivity, const MultiFab* albedo_map, c
     const Vector<const MultiFab*> radiation_inputs {};
     const SEBSurfaceMaps maps{albedo_map, emissivity_map};
 
-    radiation.advance(0, 1, Real(0.0), dt, "pre_dycore",
-                      state, nullptr, L.geom, lsm, radiation_inputs, false,
-                      &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr,
-                      0.0, false, nullptr, maps);
-    radiation.advance(0, 1, dt, dt, "post_dycore",
-                      state, nullptr, L.geom, lsm, radiation_inputs, false,
-                      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                      0.0, false, nullptr, maps);
+    radiation.rad.advance(0, 1, Real(0.0), dt, "pre_dycore",
+                          state, nullptr, L.geom, lsm, radiation_inputs, false,
+                          &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr,
+                          0.0, false, nullptr, maps);
+    radiation.rad.advance(0, 1, dt, dt, "post_dycore",
+                          state, nullptr, L.geom, lsm, radiation_inputs, false,
+                          nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                          0.0, false, nullptr, maps);
 
-    const MultiFab* alb = radiation.seb_albedo(0);
-    const MultiFab* eps = radiation.seb_emissivity(0);
-    const MultiFab* sw = radiation.seb_sw_net(0);
-    const MultiFab* lw = radiation.seb_lw_net(0);
-    const MultiFab* skin = radiation.prognostic_surface_temperature_state(0);
+    const MultiFab* alb = radiation.land.seb_albedo(0);
+    const MultiFab* eps = radiation.land.seb_emissivity(0);
+    const MultiFab* sw = radiation.land.seb_sw_net(0);
+    const MultiFab* lw = radiation.land.seb_lw_net(0);
+    const MultiFab* skin = radiation.rad.prognostic_surface_temperature_state(0);
     AMREX_ALWAYS_ASSERT(alb && eps && sw && lw && skin);
     return {{value_at(*alb, 0), value_at(*alb, 1)}, {value_at(*eps, 0), value_at(*eps, 1)},
             {value_at(*sw, 0), value_at(*sw, 1)}, {value_at(*lw, 0), value_at(*lw, 1)},
@@ -260,28 +261,28 @@ TEST(SEBSurfaceMaps, ApplyAtStartSetsTheFieldsBeforeTheFirstStep)
 {
     const Level L{};
     const RadChoice rad = balance(albedo_scalar, emissivity_scalar);
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
-    ASSERT_NE(radiation.seb_albedo(0), nullptr);
-    ASSERT_NE(radiation.seb_emissivity(0), nullptr);
-    EXPECT_EQ(radiation.seb_albedo(0)->min(0), albedo_scalar);
-    EXPECT_EQ(radiation.seb_albedo(0)->max(0), albedo_scalar);
-    EXPECT_EQ(radiation.seb_emissivity(0)->min(0), emissivity_scalar);
-    EXPECT_EQ(radiation.seb_emissivity(0)->max(0), emissivity_scalar);
+    ASSERT_NE(radiation.land.seb_albedo(0), nullptr);
+    ASSERT_NE(radiation.land.seb_emissivity(0), nullptr);
+    EXPECT_EQ(radiation.land.seb_albedo(0)->min(0), albedo_scalar);
+    EXPECT_EQ(radiation.land.seb_albedo(0)->max(0), albedo_scalar);
+    EXPECT_EQ(radiation.land.seb_emissivity(0)->min(0), emissivity_scalar);
+    EXPECT_EQ(radiation.land.seb_emissivity(0)->max(0), emissivity_scalar);
 
     const MultiFab albedo_map = file_field(L, albedo_scalar, albedo_east);
     // The albedo alone: the emissivity stays the input's value.
-    radiation.apply_surface_maps(0, SEBSurfaceMaps{&albedo_map, nullptr});
-    EXPECT_EQ(value_at(*radiation.seb_albedo(0), 0), albedo_scalar);
-    EXPECT_EQ(value_at(*radiation.seb_albedo(0), 1), albedo_east);
-    EXPECT_EQ(radiation.seb_emissivity(0)->min(0), emissivity_scalar);
-    EXPECT_EQ(radiation.seb_emissivity(0)->max(0), emissivity_scalar);
+    radiation.land.apply_surface_maps(0, SEBSurfaceMaps{&albedo_map, nullptr});
+    EXPECT_EQ(value_at(*radiation.land.seb_albedo(0), 0), albedo_scalar);
+    EXPECT_EQ(value_at(*radiation.land.seb_albedo(0), 1), albedo_east);
+    EXPECT_EQ(radiation.land.seb_emissivity(0)->min(0), emissivity_scalar);
+    EXPECT_EQ(radiation.land.seb_emissivity(0)->max(0), emissivity_scalar);
 
     const MultiFab emissivity_map = file_field(L, emissivity_scalar, emissivity_east);
-    radiation.apply_surface_maps(0, SEBSurfaceMaps{nullptr, &emissivity_map});
-    EXPECT_EQ(value_at(*radiation.seb_emissivity(0), 0), emissivity_scalar);
-    EXPECT_EQ(value_at(*radiation.seb_emissivity(0), 1), emissivity_east);
+    radiation.land.apply_surface_maps(0, SEBSurfaceMaps{nullptr, &emissivity_map});
+    EXPECT_EQ(value_at(*radiation.land.seb_emissivity(0), 0), emissivity_scalar);
+    EXPECT_EQ(value_at(*radiation.land.seb_emissivity(0), 1), emissivity_east);
 }
 
 // The sweep and the balance use the column's own albedo and emissivity.

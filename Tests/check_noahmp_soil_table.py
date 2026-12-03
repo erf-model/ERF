@@ -2,7 +2,7 @@
 """Check that ERF's copies of Noah-MP's soil and vegetation tables hold Noah-MP's values.
 
 The two-stream surface energy balance takes soil parameters by Noah-MP soil category
-(erf.radiation.seb_soil_type) from Source/Radiation/TwoStream/ERF_NoahMPSoilTable.H, a copy
+(erf.radiation.seb_soil_type) from Source/LandSurfaceModel/ForceRestore/ERF_NoahMPSoilTable.H, a copy
 of the STAS block (&noahmp_soil_stas_parameters) of NoahmpTable.TBL, and canopy parameters
 by land-use category (erf.radiation.seb_vegetation_type) from ERF_NoahMPVegetationTable.H,
 a copy of the MODIS block (&noahmp_modis_parameters). This compares every copied value,

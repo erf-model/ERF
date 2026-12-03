@@ -1,6 +1,7 @@
 #include "AMReX_PhysBCFunct.H"
 #include "ERF_IndexDefines.H"
 #include <ERF_PhysBCFunct.H>
+#include "ERF_TileNoZ.H"
 
 using namespace amrex;
 
@@ -146,16 +147,8 @@ void ERFPhysBCFunct_cons::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yv
             Box cbx2 = bx; cbx2.grow(nghost);
 
             Array4<const Real> z_nd_arr;
-            Array4<const Real> mf_x_arr;
-            Array4<const Real> mf_y_arr;
             if (m_z_phys_nd) {
                 z_nd_arr = m_z_phys_nd->const_array(mfi);
-            }
-            if (m_mapfac_x) {
-                mf_x_arr = m_mapfac_x->const_array(mfi);
-            }
-            if (m_mapfac_y) {
-                mf_y_arr = m_mapfac_y->const_array(mfi);
             }
 
             if (!gdomain.contains(cbx2)) {
@@ -173,13 +166,46 @@ void ERFPhysBCFunct_cons::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yv
                     }
                     impose_inflow_profile_cons(cons_arr,velx_arr,vely_arr,z_nd_arr,cbx1,domain,icomp,ncomp);
                 }
-
-                // We send the full FAB box with ghost cells
-                impose_vertical_cons_bcs(cons_arr,cbx2,domain,z_nd_arr,mf_x_arr,mf_y_arr,dxInv,icomp,ncomp,time,do_terrain_adjustment);
             }
 
         } // MFIter
     } // OpenMP
+
+    // The vertical conditions, once every box has its lateral ones: they fill the ghost cells
+    // below and above the domain from the values in the bottom and top rows, the lateral ghost
+    // cells among them, and the terrain adjustment differences those rows across the columns.
+    // A column's fill writes only its own ghost cells below and above the domain and reads
+    // only cells that no column's fill writes, so the fill of a box is shared among its tiles:
+    // TileNoZ keeps each column in one tile, and growntilebox divides the box and its ghost
+    // cells among them.  Each call is still given the box with its ghost cells, which sets the
+    // boundary types and where the terrain adjustment takes one-sided differences.
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(mf,TileNoZ()); mfi.isValid(); ++mfi)
+    {
+        Box cbx2 = mfi.validbox(); cbx2.grow(nghost);
+        if (gdomain.contains(cbx2)) { continue; }
+
+        const Box work = mfi.growntilebox(nghost);
+
+        Array4<const Real> z_nd_arr;
+        Array4<const Real> mf_x_arr;
+        Array4<const Real> mf_y_arr;
+        if (m_z_phys_nd) {
+            z_nd_arr = m_z_phys_nd->const_array(mfi);
+        }
+        if (m_mapfac_x) {
+            mf_x_arr = m_mapfac_x->const_array(mfi);
+        }
+        if (m_mapfac_y) {
+            mf_y_arr = m_mapfac_y->const_array(mfi);
+        }
+
+        // We send the full FAB box with ghost cells
+        impose_vertical_cons_bcs(mf.array(mfi),cbx2,work,domain,z_nd_arr,mf_x_arr,mf_y_arr,dxInv,
+                                 icomp,ncomp,time,do_terrain_adjustment);
+    }
 
     // The terrain correction below the ground is computed box by box; make the
     // copies of each ghost cell agree.  Only a terrain-fitted mesh has a
@@ -424,9 +450,13 @@ void ERFPhysBCFunct_w::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yvel,
         }
     }
     //
-    // We want to make sure we impose the z-vels at k=0  if the box includes k=0
+    // We want to make sure we impose the z-vels at k=0  if the box includes k=0,
+    //    and at the top face if the box includes it.  The test box below is clipped
+    //    to the domain faces in z, so without this a box that reaches the top but not
+    //    the bottom would be "contained" and its top boundary condition skipped.
     //
     if (gdomainz.smallEnd(2) == 0) gdomainz.setSmall(2,1);
+    if (gdomainz.bigEnd(2) == domain.bigEnd(2)+1) gdomainz.setBig(2,domain.bigEnd(2));
 
     // With terrain, w is converted from omega (WFromOmega), which reads the map factors
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!m_z_phys_nd || (m_mapfac_u && m_mapfac_v),

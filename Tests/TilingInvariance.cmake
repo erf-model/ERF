@@ -131,6 +131,10 @@ if(NOT WIN32)
   # --- terrain and AMR together (two levels, Smagorinsky)
   add_test_tiling_invariance(Tiling_TerrainHill_TwoLevel TerrainHill "00010"
       VARYING "x_velocity theta")
+  # --- one-way coupling: the relax band of the coarse/fine fills (ERFFillPatcher)
+  add_test_tiling_invariance(Tiling_TerrainHill_OneWay TerrainHill "00010"
+      RUNTIME_OPTIONS "erf.coupling_type=OneWay erf.cf_width=4 erf.cf_set_width=0"
+      VARYING "x_velocity theta")
 
   # --- moist physics
   add_test_tiling_invariance(Tiling_Moist_Kessler MoistBubble "00010"
@@ -157,6 +161,12 @@ if(NOT WIN32)
   add_test_tiling_invariance(Tiling_TwoWay_FourLevels TwoWay_FourLevels_PartialDepth "00003"
       RUNTIME_OPTIONS "prob.pert_deltaU=1.0 prob.pert_deltaV=1.0 prob.pert_ref_height=400.0 prob.bubble_dT=2.0 prob.bubble_x_c=0.0 prob.bubble_y_c=0.0 prob.bubble_z_c=400.0 prob.bubble_x_r=2000.0 prob.bubble_y_r=2000.0 prob.bubble_z_r=400.0"
       VARYING "rhotheta x_velocity y_velocity z_velocity" TILE_DEPENDENT_SUMS)
+
+  # --- immersed terrain on two levels with the log-law share of the wall coarse face's flux in
+  #     the coarse/fine fills (erf.cf_loglaw_fill)
+  add_test_tiling_invariance(Tiling_Immersed_CFLogLaw ImmersedLES2LevHeatBalance "00020"
+      RUNTIME_OPTIONS "erf.cf_loglaw_fill=true erf.if_cf_mismatch_warning=0.4 amr.n_cell=32 16 20 geometry.prob_hi=640.0 320.0 400.0 erf.box1.in_box_hi_indices_crse=11 15 4"
+      VARYING "x_velocity theta" TILE_DEPENDENT_SUMS)
 
   # --- open lateral boundaries (PhysBCFunct, FillPatch)
   add_test_tiling_invariance(Tiling_InflowOutflow InflowOutflowOutflowFace "00010"

@@ -14,6 +14,7 @@
 #include <ERF_LandSurface.H>
 #include <ERF_RadStruct.H>
 #include <ERF_TwoStreamRadiation.H>
+#include "ERF_TwoStreamWithLand.H"
 
 namespace {
 
@@ -106,8 +107,8 @@ DriverResult run_driver (bool external_temperature_provider,
     rad.seb_surface_heat_capacity = Real(20000.0);
     rad.seb_turbulent_flux_source = sl.source;
 
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, ba2d, dm, ba, domain);
 
     LandSurface lsm;
@@ -134,22 +135,22 @@ DriverResult run_driver (bool external_temperature_provider,
         radiation_inputs.push_back(&external_tsurf);
     }
 
-    radiation.advance(0, 1, Real(0.0), Real(1000.0), "pre_dycore",
-                      state, nullptr, geom, lsm, radiation_inputs, false,
-                      &qheating, &rad_fluxes, nullptr, sens_ptr, laten_ptr, nullptr, nullptr,
-                      0.0, false);
+    radiation.rad.advance(0, 1, Real(0.0), Real(1000.0), "pre_dycore",
+                          state, nullptr, geom, lsm, radiation_inputs, false,
+                          &qheating, &rad_fluxes, nullptr, sens_ptr, laten_ptr, nullptr, nullptr,
+                          0.0, false);
     const Real lw_up_surface = component_at(
         rad_fluxes, IntVect(0, 0, 0), 2);
-    radiation.advance(0, 1, Real(1000.0), Real(1000.0), "post_dycore",
-                      state, nullptr, geom, lsm, radiation_inputs, false,
-                      nullptr, nullptr, nullptr, sens_ptr, laten_ptr, nullptr, nullptr,
-                      0.0, false);
+    radiation.rad.advance(0, 1, Real(1000.0), Real(1000.0), "post_dycore",
+                          state, nullptr, geom, lsm, radiation_inputs, false,
+                          nullptr, nullptr, nullptr, sens_ptr, laten_ptr, nullptr, nullptr,
+                          0.0, false);
 
     const MultiFab* prognostic_t_sfc =
-        radiation.prognostic_surface_temperature_state(0);
+        radiation.rad.prognostic_surface_temperature_state(0);
     AMREX_ALWAYS_ASSERT(prognostic_t_sfc != nullptr);
     return {prognostic_t_sfc->min(0), lw_up_surface,
-            radiation.seb_hfx(0)->min(0), radiation.seb_lh(0)->min(0)};
+            radiation.land.seb_hfx(0)->min(0), radiation.land.seb_lh(0)->min(0)};
 }
 
 // The force-restore skin after one post-dycore call on a fresh level whose surface
@@ -193,8 +194,8 @@ amrex::Real force_restore_skin_after_post_dycore (bool sweep_first)
     rad.seb_surface_heat_capacity = Real(20000.0);
     rad.seb_turbulent_flux_source = SEBTurbulentFluxSource::Defaults;
 
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, collapse_z(ba), dm, ba, domain);
 
     LandSurface lsm;
@@ -206,17 +207,17 @@ amrex::Real force_restore_skin_after_post_dycore (bool sweep_first)
     const Vector<const MultiFab*> radiation_inputs {};
 
     if (sweep_first) {
-        radiation.advance(0, 1, Real(0.0), Real(1000.0), "pre_dycore",
-                          state, nullptr, geom, lsm, radiation_inputs, false,
-                          &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr,
-                          0.0, false);
+        radiation.rad.advance(0, 1, Real(0.0), Real(1000.0), "pre_dycore",
+                              state, nullptr, geom, lsm, radiation_inputs, false,
+                              &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr,
+                              0.0, false);
     }
-    radiation.advance(0, 1, Real(1000.0), Real(1000.0), "post_dycore",
-                      state, nullptr, geom, lsm, radiation_inputs, false,
-                      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                      0.0, false);
+    radiation.rad.advance(0, 1, Real(1000.0), Real(1000.0), "post_dycore",
+                          state, nullptr, geom, lsm, radiation_inputs, false,
+                          nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                          0.0, false);
 
-    const MultiFab* t_sfc = radiation.prognostic_surface_temperature_state(0);
+    const MultiFab* t_sfc = radiation.rad.prognostic_surface_temperature_state(0);
     AMREX_ALWAYS_ASSERT(t_sfc != nullptr);
     return t_sfc->min(0);
 }
@@ -338,16 +339,16 @@ LandForcingResult run_land_forcing (bool supply, amrex::Real cloud_fraction)
     rad.cloud_tau_per_layer = Real(2.0);
     rad.cloud_fraction = cloud_fraction;
 
-    TwoStreamRadiation radiation;
-    radiation.resize(1);
+    TwoStreamWithLand radiation;
+    radiation.resize(1, rad);
     radiation.define_level(0, rad, RdoCp, ba2d, dm, ba, domain, supply);
 
     LandForcingResult r;
-    r.supplied = radiation.supplies_land_forcing(0);
+    r.supplied = radiation.rad.supplies_land_forcing(0);
     if (!supply) {
-        EXPECT_EQ(radiation.land_forcing_sw_dn(0), nullptr);
-        EXPECT_EQ(radiation.land_forcing_lw_dn(0), nullptr);
-        EXPECT_EQ(radiation.land_forcing_cos_zenith(0), nullptr);
+        EXPECT_EQ(radiation.rad.land_forcing_sw_dn(0), nullptr);
+        EXPECT_EQ(radiation.rad.land_forcing_lw_dn(0), nullptr);
+        EXPECT_EQ(radiation.rad.land_forcing_cos_zenith(0), nullptr);
         return r;
     }
 
@@ -360,14 +361,14 @@ LandForcingResult run_land_forcing (bool supply, amrex::Real cloud_fraction)
     MultiFab rad_fluxes(flux_ba, dm, 4, 0);
     const Vector<const MultiFab*> radiation_inputs {};
 
-    radiation.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore",
-                      state, nullptr, geom, lsm, radiation_inputs, false,
-                      &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr,
-                      0.0, false);
+    radiation.rad.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore",
+                          state, nullptr, geom, lsm, radiation_inputs, false,
+                          &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr,
+                          0.0, false);
 
-    r.sw_dn  = component_at(*radiation.land_forcing_sw_dn(0), IntVect(1, 0, 0), 0);
-    r.lw_dn  = component_at(*radiation.land_forcing_lw_dn(0), IntVect(1, 0, 0), 0);
-    r.coszen = component_at(*radiation.land_forcing_cos_zenith(0), IntVect(1, 0, 0), 0);
+    r.sw_dn  = component_at(*radiation.rad.land_forcing_sw_dn(0), IntVect(1, 0, 0), 0);
+    r.lw_dn  = component_at(*radiation.rad.land_forcing_lw_dn(0), IntVect(1, 0, 0), 0);
+    r.coszen = component_at(*radiation.rad.land_forcing_cos_zenith(0), IntVect(1, 0, 0), 0);
     r.rad_sw_dn_sfc = component_at(rad_fluxes, IntVect(1, 0, 0), 1);
     r.rad_lw_dn_sfc = component_at(rad_fluxes, IntVect(1, 0, 0), 3);
     r.rad_sw_dn_toa = component_at(rad_fluxes, IntVect(1, 0, 4), 1);
@@ -379,7 +380,7 @@ LandForcingResult run_land_forcing (bool supply, amrex::Real cloud_fraction)
     lsm_sw.setVal(Real(-1.0));
     lsm_lw.setVal(Real(-1.0));
     lsm_cz.setVal(Real(-1.0));
-    radiation.write_land_forcing(0, &lsm_sw, &lsm_lw, &lsm_cz);
+    radiation.rad.write_land_forcing(0, &lsm_sw, &lsm_lw, &lsm_cz);
     r.lsm_sw_dn  = component_at(lsm_sw, IntVect(1, 0, 0), 0);
     r.lsm_lw_dn  = component_at(lsm_lw, IntVect(1, 0, 0), 0);
     r.lsm_coszen = component_at(lsm_cz, IntVect(1, 0, 0), 0);
@@ -439,15 +440,15 @@ std::pair<amrex::Real, amrex::Real> land_forcing_before_a_sweep ()
     rad.fixed_total_solar_irradiance = Real(1360.9);
     rad.rad_t_sfc = Real(300.0);
 
-    TwoStreamRadiation radiation;
-    radiation.resize(2);
+    TwoStreamWithLand radiation;
+    radiation.resize(2, rad);
     radiation.define_level(0, rad, RdoCp, collapse_z(ba0), dm0, ba0, domain0, true);
     radiation.define_level(1, rad, RdoCp, collapse_z(ba1), dm1, ba1, domain1, true);
 
     // Level 0, never advanced.
     MultiFab lsm0(collapse_z(ba0), dm0, 1, IntVect(1, 1, 0));
     lsm0.setVal(Real(7.0));
-    radiation.write_land_forcing(0, &lsm0, nullptr, nullptr);
+    radiation.rad.write_land_forcing(0, &lsm0, nullptr, nullptr);
 
     // Level 1, advanced -- but the call returns before the sweep.
     MultiFab state1(ba1, dm1, RhoQ2_comp + 1, 0);
@@ -456,13 +457,13 @@ std::pair<amrex::Real, amrex::Real> land_forcing_before_a_sweep ()
     lsm.ReSize(2);
     lsm.SetModel<NullSurf>();
     const Vector<const MultiFab*> radiation_inputs {};
-    radiation.advance(1, 1, Real(0.0), Real(10.0), "pre_dycore",
-                      state1, nullptr, geom1, lsm, radiation_inputs, false,
-                      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                      0.0, false);
+    radiation.rad.advance(1, 1, Real(0.0), Real(10.0), "pre_dycore",
+                          state1, nullptr, geom1, lsm, radiation_inputs, false,
+                          nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                          0.0, false);
     MultiFab lsm1(collapse_z(ba1), dm1, 1, IntVect(1, 1, 0));
     lsm1.setVal(Real(7.0));
-    radiation.write_land_forcing(1, nullptr, nullptr, &lsm1);
+    radiation.rad.write_land_forcing(1, nullptr, nullptr, &lsm1);
 
     return {component_at(lsm0, IntVect(1, 0, 0), 0), component_at(lsm1, IntVect(2, 1, 0), 0)};
 }

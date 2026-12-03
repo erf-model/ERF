@@ -103,6 +103,17 @@ endif()
 string(REPLACE "," ";" diag_level_list "${DIAG_LEVELS}")
 message(STATUS "TwoStream column check will run on level(s): ${check_level_list}")
 
+set(slm_shortwave_args "")
+if((DEFINED SLM_SHORTWAVE_COMPONENTS AND NOT "${SLM_SHORTWAVE_COMPONENTS}" STREQUAL "") OR
+   (DEFINED SLM_SHORTWAVE_TOTAL AND NOT "${SLM_SHORTWAVE_TOTAL}" STREQUAL ""))
+    if(NOT DEFINED SLM_SHORTWAVE_COMPONENTS OR NOT DEFINED SLM_SHORTWAVE_TOTAL OR
+       "${SLM_SHORTWAVE_COMPONENTS}" STREQUAL "" OR "${SLM_SHORTWAVE_TOTAL}" STREQUAL "")
+        message(FATAL_ERROR
+            "SLM_SHORTWAVE_COMPONENTS and SLM_SHORTWAVE_TOTAL must be given together")
+    endif()
+    list(APPEND slm_shortwave_args "${SLM_SHORTWAVE_COMPONENTS}" "${SLM_SHORTWAVE_TOTAL}")
+endif()
+
 # The diagnostics CSV must actually carry a row for every level that was checked.
 #
 # The 1-rank vs NRANKS byte-comparison above cannot see this: it passes just as well if
@@ -144,7 +155,7 @@ two_stream_launcher(1 checker_launcher)
 foreach(check_level IN LISTS check_level_list)
     set(level_log "${CHECKER_LOG}.lev${check_level}")
     execute_process(
-        COMMAND ${checker_launcher} ${CHECKER} ${PLOTFILE} ${check_level}
+        COMMAND ${checker_launcher} ${CHECKER} ${PLOTFILE} ${check_level} ${slm_shortwave_args}
         WORKING_DIRECTORY "${WORKING_DIRECTORY}"
         OUTPUT_FILE "${level_log}"
         ERROR_FILE "${level_log}"

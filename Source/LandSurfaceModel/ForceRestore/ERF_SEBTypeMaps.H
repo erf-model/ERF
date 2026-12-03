@@ -21,7 +21,7 @@
  *
  * Without the inputs every column takes the parameters of the one category
  * erf.radiation.seb_soil_type and erf.radiation.seb_vegetation_type. With them the moisture
- * field of the balance (TwoStreamRadiation::seb_surface_moisture) takes, column by column,
+ * field of the balance (ForceRestoreLand::seb_surface_moisture) takes, column by column,
  * the parameters of the category the wrfinput file gives there (ISLTYP, IVGTYP). The
  * categories are held by ERF (soil_type_lev, land_type_lev), which carries them through a
  * regrid and a restart; they are not state of the balance.

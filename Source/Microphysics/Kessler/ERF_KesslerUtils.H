@@ -166,6 +166,7 @@ KesslerSaturationAdjustment kessler_saturation_adjustment (const amrex::Real qv,
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 KesslerFaceState kessler_face_state (const int k,
+                                     const int k_lo,
                                      const int k_hi,
                                      const amrex::Real rho_km1,
                                      const amrex::Real rho_k,
@@ -183,7 +184,7 @@ KesslerFaceState kessler_face_state (const int k,
     if (k == k_hi + 1) {
         face_state.rho = rho_km1;
         face_state.qp = amrex::Real(0);
-    } else if (k == 0) {
+    } else if (k == k_lo) {
         face_state.rho = rho_k;
         face_state.qp = qp_k;
     } else {

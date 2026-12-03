@@ -92,7 +92,7 @@ inline KesslerFaceState reference_column_face_state (const std::array<PrimitiveS
     // top face.  (A hand-written copy here used the top cell's qp on the top face.)
     const int below = (face_k == 0) ? 0 : face_k - 1;
     const int above = (face_k == 2) ? 1 : face_k;
-    return kessler_face_state(face_k, 1, states[below].rho, states[above].rho,
+    return kessler_face_state(face_k, 0, 1, states[below].rho, states[above].rho,
                               states[below].qp, states[above].qp);
 }
 
