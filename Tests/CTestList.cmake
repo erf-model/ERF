@@ -3406,6 +3406,7 @@ if(ERF_ENABLE_NETCDF)
   # static fixtures so CI does not require ncgen.
   add_test_r(BellForest                       ""  "erf_exec" "plt00001"
       FCOMPARE_RTOL "2.0e-9" FCOMPARE_ATOL "2.0e-9")
+  set_property(TEST BellForest APPEND PROPERTY LABELS "netcdf")
 endif()
 if(ERF_ENABLE_PARTICLES)
   # Production regression: protect the fixed SuperDroplets water-field
@@ -3425,6 +3426,7 @@ endif( )
 # registered only once someone adds the inputs.
 if(ERF_ENABLE_RRTMGP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_files/Radiation")
   add_test_r(Radiation                       ""  "erf_exec" "plt00010" RUNTIME_OPTIONS "erf.vert_implicit=false ")
+  set_property(TEST Radiation APPEND PROPERTY LABELS "radiation")
 endif()
 
 # Exercise the complete RRTMGP -> raw forcing -> terrain correction -> SLM
@@ -3519,6 +3521,7 @@ if(ERF_ENABLE_NETCDF)
   add_test_abort(RRTMGP_CloudFraction_NeedsSampling ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
                  "erf.rad_cloud_fraction = shoc needs erf.rad_do_subcol_sampling = true"
                  "erf.pbl_type=NATIVE_SHOC erf.les_type=None erf.rad_cloud_fraction=shoc")
+  set_property(TEST RRTMGP_CloudFraction_NeedsShoc RRTMGP_CloudFraction_Unknown RRTMGP_CloudFraction_NeedsSampling APPEND PROPERTY LABELS "radiation;netcdf")
   unset(_rad_cf_dir)
 endif()
 
@@ -3673,6 +3676,7 @@ if(NOT WIN32)
         "ls plt00000_d*.nc && test -f plt00000_d01.nc && ! test -e plt00000_d02.nc && test -f plt00000_d03.nc && ! test -e plt00000_d04.nc")
     add_test_refine_boxes(RefineBoxes_NetCDFLoweredBoxInsideAnother "erf.plotfile_type_1=netcdf amr.max_level=1"
         "ls plt00000_d*.nc && test -f plt00000_d01.nc && test -f plt00000_d02.nc && test -f plt00000_d03.nc && ! test -e plt00000_d04.nc")
+    set_property(TEST RefineBoxes_NetCDFTwoBoxesPerLevel RefineBoxes_NetCDFLevelWithoutBox RefineBoxes_NetCDFLoweredBoxInsideAnother APPEND PROPERTY LABELS "netcdf")
   endif()
   add_test_refine_boxes(RefineBoxes_RealSpaceAboveMaxLevel "amr.max_level=1 erf.refinement_indicators=box3"
       "test -d plt00000/Level_1 && ! test -e plt00000/Level_2")
@@ -5794,7 +5798,7 @@ if(ERF_ENABLE_NETCDF AND NOT WIN32 AND ERF_TEST_PYTHON AND EXISTS "${_ew_wrf}")
     "${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/EarthWinds_Lambert.i > ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log 2>&1 && ${_ew_chk} ${_ew_out}/NW.dat --alpha 8.7845 --alpha-tol 0.01 --rtol 1e-6 && ${_ew_chk} ${_ew_out}/NE.dat --alpha -7.6411 --alpha-tol 0.01 --rtol 1e-6 && ${_ew_chk} ${_ew_out}/SW.dat --alpha 6.7324 --alpha-tol 0.01 --rtol 1e-6 && ${ERF_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/check_2d_earth_winds.py ${CURRENT_TEST_BINARY_DIR}/plt2d00001 ${CURRENT_TEST_BINARY_DIR}/plt00001 --k 10 --truelat1 30 --truelat2 60 --stand-lon -120")
   set_tests_properties(${TEST_NAME} PROPERTIES
       TIMEOUT 900 PROCESSORS ${NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
-      LABELS "regression;station" ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
+      LABELS "regression;station;netcdf" ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
   unset(TEST_NAME)
 elseif(ERF_ENABLE_NETCDF)
   message(STATUS "Skipping EarthWinds_Lambert: ${_ew_wrf} not found")
@@ -6873,7 +6877,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND FCOMPARE_EXE AND NOT WIN32)
     add_test(NAME ${TEST_NAME} COMMAND sh -c "${_make}${_runs} && ${_cmp}")
     set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
-        LABELS "regression;metgrid"
+        LABELS "regression;metgrid;netcdf"
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bottom_up/run.log;${CURRENT_TEST_BINARY_DIR}/top_down/run.log;${CURRENT_TEST_BINARY_DIR}/bottom_up/run_nz8.log;${CURRENT_TEST_BINARY_DIR}/top_down/run_nz8.log")
     unset(TEST_FILES_DIR)
   else()
