@@ -310,7 +310,7 @@ jobs:
 
     - name: Regression Tests
       run: |
-        ctest -L regression -VV --no-tests=error
+        ctest -L regression --parallel "$(nproc)" -VV --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build-${{matrix.os}}
 
     - name: Verify test reports
