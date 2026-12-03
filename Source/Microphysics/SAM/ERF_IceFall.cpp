@@ -44,10 +44,18 @@ void SAM::IceFall (const SolverChoice& sc) {
     fz.define(convert(ba, IntVect(0,0,1)), dm, 1, ng);
     fz.setVal(0.);
 
-    // The face state reads qci at k-1, a ghost cell whenever a box boundary is interior in
-    // z, and Cloud has just updated qci in valid cells only: refresh before the fall speeds
-    // that size the substeps are computed (the substep loop refreshes it again as it falls).
-    qci->FillBoundary(m_geom.periodicity());
+    // Sedimentation couples cells only within a column. The face state takes qci from the
+    // donor cell above the face (qci at k-1 is not used), so the one qci ghost read that
+    // another box owns is the cell just above the top face of a box that has another box
+    // sitting on it. Cloud has just updated qci in valid cells only, so refresh the z ghosts
+    // before the fall speeds that size the substeps are computed. No lateral ghost is read.
+    // When every box spans the domain in z there is no such neighbor (the top face takes
+    // nothing from above the domain), and the fills are skipped.
+    const bool fill_z_ghosts = sedimentation_needs_z_ghost_fill(ba, k_lo, k_hi);
+    const IntVect ng_z(0,0,1);
+    if (fill_z_ghosts) {
+        qci->FillBoundary(ng_z, m_geom.periodicity());
+    }
 
     // Size the substeps from the largest fall Courant number over the faces (#5168): the
     // cloud-ice fall speed at each face, from the same face state as the fluxes below, over
@@ -106,11 +114,12 @@ void SAM::IceFall (const SolverChoice& sc) {
 
     // Substep the vertical advection
     for (int nsub(0); nsub<n_substep; ++nsub) {
-        // The face state and the donor-cap limiter read qci at k-1, which is a ghost cell
-        // whenever a box boundary is interior in z. The previous substep updated qci in
-        // valid cells only, so refresh ghosts here, as PrecipFall does; otherwise the two
-        // sides of a shared z face see different donor values.
-        qci->FillBoundary(m_geom.periodicity());
+        // Each substep updates qci in valid cells only, so refresh its z ghosts before the
+        // next one, as PrecipFall does; otherwise the two boxes sharing a z face compute
+        // different fluxes through it. The fill above serves the first substep.
+        if (fill_z_ghosts && nsub > 0) {
+            qci->FillBoundary(ng_z, m_geom.periodicity());
+        }
 
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())

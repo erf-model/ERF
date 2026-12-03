@@ -410,6 +410,8 @@ ERF::ERF_shared ()
     qheating_rates.resize(nlevs_max);
     rad_fluxes.resize(nlevs_max);
     two_stream_rad.resize(nlevs_max);
+    force_restore_land.resize(nlevs_max, solverChoice.radChoice);
+    two_stream_rad.attach_land(&force_restore_land);
 
     // NOTE: size lsm before readparams (chooses the model at all levels)
     lsm.ReSize(nlevs_max);

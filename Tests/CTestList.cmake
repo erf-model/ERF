@@ -394,7 +394,8 @@ endfunction(add_test_cloud_chamber_bulk_reject)
 # (surface at k = 0, cooling to space from the top layer).
 function(add_test_two_stream_radiation TEST_NAME PLTFILE)
     set(oneValueArgs "RUNTIME_OPTIONS" "SEB_PARITY_PLOTFILE" "SEB_PARITY_TOL" "SEB_NEST_LIKE_UNCOVERED"
-                     "SEB_SKIN_TO_SURFACE_LAYER_FROM" "SEB_MOST_SURF_TEMP")
+                     "SEB_SKIN_TO_SURFACE_LAYER_FROM" "SEB_MOST_SURF_TEMP"
+                     "SLM_SHORTWAVE_COMPONENTS" "SLM_SHORTWAVE_TOTAL")
     # CHECK_LEVELS is multi-value: as a one-value arg CMake's list semantics
     # split "0;1" into two arguments and only the first was ever seen, so the
     # fine level went unchecked and the test passed vacuously.
@@ -480,6 +481,21 @@ function(add_test_two_stream_radiation TEST_NAME PLTFILE)
         endforeach()
         string(JOIN "," tsr_seb_regridded ${tsr_seb_regridded_paths})
     endif()
+    set(tsr_slm_shortwave_components "")
+    set(tsr_slm_shortwave_total "")
+    if(DEFINED ADD_TEST_TSR_SLM_SHORTWAVE_COMPONENTS OR DEFINED ADD_TEST_TSR_SLM_SHORTWAVE_TOTAL)
+        if(NOT DEFINED ADD_TEST_TSR_SLM_SHORTWAVE_COMPONENTS OR
+           NOT DEFINED ADD_TEST_TSR_SLM_SHORTWAVE_TOTAL OR
+           "${ADD_TEST_TSR_SLM_SHORTWAVE_COMPONENTS}" STREQUAL "" OR
+           "${ADD_TEST_TSR_SLM_SHORTWAVE_TOTAL}" STREQUAL "")
+            message(FATAL_ERROR
+                "${TEST_NAME}: SLM_SHORTWAVE_COMPONENTS and SLM_SHORTWAVE_TOTAL must be given together")
+        endif()
+        set(tsr_slm_shortwave_components
+            "${CURRENT_TEST_BINARY_DIR}/${ADD_TEST_TSR_SLM_SHORTWAVE_COMPONENTS}")
+        set(tsr_slm_shortwave_total
+            "${CURRENT_TEST_BINARY_DIR}/${ADD_TEST_TSR_SLM_SHORTWAVE_TOTAL}")
+    endif()
     resolve_test_exe("" "erf_exec" TEST_EXE)
     set(test_input "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.i")
     set(test_simulation_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.simulation.log")
@@ -506,6 +522,8 @@ function(add_test_two_stream_radiation TEST_NAME PLTFILE)
         "-DSEB_MOST_SURF_TEMP=${ADD_TEST_TSR_SEB_MOST_SURF_TEMP}"
         "-DSEB_CREATED_FROM=${tsr_seb_created}"
         "-DSEB_REGRIDDED_FROM=${tsr_seb_regridded}"
+        "-DSLM_SHORTWAVE_COMPONENTS=${tsr_slm_shortwave_components}"
+        "-DSLM_SHORTWAVE_TOTAL=${tsr_slm_shortwave_total}"
         "-DSEB_PARITY_CHECKER=${TWO_STREAM_SEB_PARITY_CHECKER}"
         "-DFEXTRACT=${FEXTRACT_EXE}"
         "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
@@ -1063,8 +1081,8 @@ if(EXISTS "${ERF_NOAHMP_TABLE}")
     add_test(NAME NoahMPSoilTable_MatchesSubmodule
         COMMAND ${ERF_TEST_PYTHON} ${PROJECT_SOURCE_DIR}/Tests/check_noahmp_soil_table.py
                 --table ${ERF_NOAHMP_TABLE}
-                --header ${PROJECT_SOURCE_DIR}/Source/Radiation/TwoStream/ERF_NoahMPSoilTable.H
-                --vegetation-header ${PROJECT_SOURCE_DIR}/Source/Radiation/TwoStream/ERF_NoahMPVegetationTable.H)
+                --header ${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/ForceRestore/ERF_NoahMPSoilTable.H
+                --vegetation-header ${PROJECT_SOURCE_DIR}/Source/LandSurfaceModel/ForceRestore/ERF_NoahMPVegetationTable.H)
     set_tests_properties(NoahMPSoilTable_MatchesSubmodule
         PROPERTIES
         TIMEOUT 60
@@ -2622,6 +2640,14 @@ add_test_box_parity(IsentropicVortexAdvecting_WENO7_BoxParity IsentropicVortexAd
     SPLIT_OPTIONS "amr.max_grid_size_x=24 amr.max_grid_size_y=24 amr.max_grid_size_z=64"
     FCOMPARE_RTOL "0.0"
     FCOMPARE_ATOL "0.0")
+# Moist SineMassFlux with custom w subsidence and an Outflow top, on one box and on four boxes
+# stacked in z.  The answer must not depend on how the columns are split: PlaneAverage
+# counted no box for the first plane of a box that sits on another (#5456), and the top
+# boundary condition on w was skipped for a box that reaches the top but not the bottom (#5457)
+add_test_box_parity(SineMassFlux_ZSplit_BoxParity SineMassFlux_ZSplit "plt00020"
+    COMMON_OPTIONS "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/SineMassFlux_ZSplit_BoxParity/input_sounding"
+    REFERENCE_OPTIONS "amr.max_grid_size=1024"
+    SPLIT_OPTIONS "amr.max_grid_size_x=4 amr.max_grid_size_y=4 amr.max_grid_size_z=16")
 # 6th-order numerical diffusion is deactivated (a nonzero erf.num_diff_coeff aborts; see IVA_NumDiff_Deactivated)
 # add_test_r(IVA_NumDiff                       ""  "erf_exec" "plt00010")
 add_test_r(MovingTerrain_nosub               ""  "erf_exec" "plt00020")
@@ -3421,6 +3447,14 @@ endif()
 # there like the other script-driven tests.
 if(ERF_ENABLE_MPI AND NOT WIN32)
   add_test_two_stream_radiation(TwoStream_ColumnHeating "plt00002")
+  # End-to-end TwoStream/SLM coupling: the sweep publishes its beam and broadband
+  # surface fluxes, SLM consumes the derived VIS/NIR direct/diffuse fields, and its
+  # four albedos feed the next gray sweep through the shared spectral combination.
+  set(TEST_FILES_DIR "TwoStream_SLM")
+  add_test_two_stream_radiation(TwoStream_SLM "plt00002"
+      SLM_SHORTWAVE_COMPONENTS "plt_lsm_00002"
+      SLM_SHORTWAVE_TOTAL "plt_lsm_2D_00002")
+  unset(TEST_FILES_DIR)
   # Same column over a Witch-of-Agnesi hill on a terrain-fitted mesh: the
   # layer thicknesses come from the nodal heights, every column differs, and
   # the runner's 1-rank vs NRANKS comparison of the diagnostics CSV has a
@@ -4887,6 +4921,15 @@ if(ERF_ENABLE_FFT)
                                    "xlo.dirichlet_file=inflow_levels_flat.txt"
                                    "xlo.inflow_profile=file xlo.inflow_profile_file=inflow_profile_flat.txt")
 endif()
+
+# The same dirichlet_file over the incline, whose ground is 150 m up on the inflow face, must
+# stop: the file's values sit at the flat-grid heights, not at the face's (erf-model/ERF#5391).
+# The check is the first thing InitData_post does, before the initial projection, so this
+# needs no FFT build.
+add_test_abort(RANS_InflowProfile_DirichletFileOverTerrain
+               ${PROJECT_SOURCE_DIR}/Exec/CanonicalTests/Canonical_RANS/Terrain_Inflow_Profile inputs_parity
+               "xlo.dirichlet_file cannot be used where the terrain moves the face's levels"
+               "xlo.dirichlet_file=inflow_levels_flat.txt erf.terrain_file_name=terrain_incline.txt")
 
 if(ERF_ENABLE_FFT)
     # terrain-fitted mesh (FFT-preconditioned projection): wall distance against

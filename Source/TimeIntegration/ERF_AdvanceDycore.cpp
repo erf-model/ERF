@@ -9,6 +9,8 @@
 #include <ERF_Diffusion.H>
 #include <ERF_NativeScalarDiffusion.H>
 #include <ERF_TileNoZ.H>
+#include <cstdio>
+#include <string>
 #include <ERF_Utils.H>
 #include <ERF_EBRedistribute.H>
 #include <ERF_PlaneAverage.H>

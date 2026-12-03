@@ -502,16 +502,31 @@ TEST(KesslerScalar, PrecipFlux_AnalyticDerivativeInPositiveDomain)
 TEST(KesslerScalar, FaceState_BottomTopInteriorBranches)
 {
     const KesslerFaceState bottom =
-        kessler_face_state(0, 2, amrex::Real(1.0), amrex::Real(1.1), amrex::Real(0.2), amrex::Real(0.3));
+        kessler_face_state(0, 0, 2, amrex::Real(1.0), amrex::Real(1.1), amrex::Real(0.2), amrex::Real(0.3));
     const KesslerFaceState top =
-        kessler_face_state(3, 2, amrex::Real(1.0), amrex::Real(1.1), amrex::Real(0.2), amrex::Real(0.3));
+        kessler_face_state(3, 0, 2, amrex::Real(1.0), amrex::Real(1.1), amrex::Real(0.2), amrex::Real(0.3));
     const KesslerFaceState interior =
-        kessler_face_state(1, 2, amrex::Real(1.0), amrex::Real(1.1), amrex::Real(0.2), amrex::Real(0.3));
+        kessler_face_state(1, 0, 2, amrex::Real(1.0), amrex::Real(1.1), amrex::Real(0.2), amrex::Real(0.3));
 
     EXPECT_NEAR(bottom.rho, amrex::Real(1.1), formula_abs_tol(amrex::Real(1.1)));
     EXPECT_NEAR(bottom.qp, amrex::Real(0.3), formula_abs_tol(amrex::Real(0.3)));
     EXPECT_NEAR(top.rho, amrex::Real(1.0), formula_abs_tol(amrex::Real(1.0)));
     EXPECT_EQ(top.qp, amrex::Real(0));
+    EXPECT_NEAR(interior.rho, amrex::Real(1.05), formula_abs_tol(amrex::Real(1.05)));
+    EXPECT_NEAR(interior.qp, amrex::Real(0.3), formula_abs_tol(amrex::Real(0.3)));
+}
+
+// The bottom-face branch keys on the k_lo passed in, not on k == 0: with k_lo = 3 the
+// face at k = 3 takes the bottom branch and the face at k = 4 the interior one.
+TEST(KesslerScalar, FaceState_BottomBranchUsesKLo)
+{
+    const KesslerFaceState bottom =
+        kessler_face_state(3, 3, 5, amrex::Real(1.0), amrex::Real(1.1), amrex::Real(0.2), amrex::Real(0.3));
+    const KesslerFaceState interior =
+        kessler_face_state(4, 3, 5, amrex::Real(1.0), amrex::Real(1.1), amrex::Real(0.2), amrex::Real(0.3));
+
+    EXPECT_NEAR(bottom.rho, amrex::Real(1.1), formula_abs_tol(amrex::Real(1.1)));
+    EXPECT_NEAR(bottom.qp, amrex::Real(0.3), formula_abs_tol(amrex::Real(0.3)));
     EXPECT_NEAR(interior.rho, amrex::Real(1.05), formula_abs_tol(amrex::Real(1.05)));
     EXPECT_NEAR(interior.qp, amrex::Real(0.3), formula_abs_tol(amrex::Real(0.3)));
 }
@@ -528,7 +543,7 @@ TEST(KesslerScalar, FaceDonorK_BottomInteriorTopRule)
 TEST(KesslerScalar, FaceState_ClipsNegativeFaceRainWater)
 {
     const KesslerFaceState actual =
-        kessler_face_state(1, 2, amrex::Real(1.0), amrex::Real(1.1), -amrex::Real(0.2), -amrex::Real(0.1));
+        kessler_face_state(1, 0, 2, amrex::Real(1.0), amrex::Real(1.1), -amrex::Real(0.2), -amrex::Real(0.1));
 
     EXPECT_NEAR(actual.qp, amrex::Real(0.0), exact_zero_or_near_zero_tol());
 }
@@ -539,7 +554,7 @@ TEST(KesslerScalar, FaceState_UsesUpperCellDonorThenClips)
 {
     // MUST MATCH: production interior donor-cell selection and clipping order.
     const KesslerFaceState actual =
-        kessler_face_state(1, 2, amrex::Real(1.0), amrex::Real(1.0), -amrex::Real(0.2), amrex::Real(0.1));
+        kessler_face_state(1, 0, 2, amrex::Real(1.0), amrex::Real(1.0), -amrex::Real(0.2), amrex::Real(0.1));
 
     EXPECT_NEAR(actual.qp, amrex::Real(0.1), formula_abs_tol(amrex::Real(0.1)));
 }
@@ -549,7 +564,7 @@ TEST(KesslerScalar, FaceState_UsesUpperCellDonorThenClips)
 TEST(KesslerScalar, FaceState_UsesFaceCenteredDensityWithDonorRain)
 {
     const KesslerFaceState actual =
-        kessler_face_state(1, 2, amrex::Real(1.0), amrex::Real(1.4), amrex::Real(0.0), amrex::Real(1.0e-3));
+        kessler_face_state(1, 0, 2, amrex::Real(1.0), amrex::Real(1.4), amrex::Real(0.0), amrex::Real(1.0e-3));
 
     EXPECT_NEAR(actual.rho, amrex::Real(1.2), formula_abs_tol(amrex::Real(1.2)));
     EXPECT_NEAR(actual.qp, amrex::Real(1.0e-3), formula_abs_tol(amrex::Real(1.0e-3)));

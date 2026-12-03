@@ -162,6 +162,7 @@ void ERF::init_phys_bcs (bool& read_prim_theta)
                 } else if (file_exists) {
                     pp.queryAdd("read_prim_theta", read_prim_theta);
                     const bool file_has_theta = init_Dirichlet_bc_data(dirichlet_file);
+                    m_dirichlet_file_face[ori] = true;
                     m_th_file_face[ori] = file_has_theta ? (read_prim_theta ? 2 : 1) : 0;
                 } else {
                     pp.getarr("velocity", v, 0, AMREX_SPACEDIM);

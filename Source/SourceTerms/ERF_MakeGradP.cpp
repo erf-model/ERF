@@ -106,6 +106,42 @@ nonhydro_residual_cc (int i, int j, int k,
 }
 
 /**
+ * Fill p from the equation of state, p(rho theta, qv), on the valid cells and up to
+ * ngrow ghost cells, but not below the bottom of the domain
+ *
+ * @param[in]  cons         conserved state; needs ngrow ghost cells
+ * @param[out] p            pressure
+ * @param[in]  ngrow        number of ghost cells to fill
+ * @param[in]  use_moisture whether qv = rho qv / rho enters the equation of state
+ * @param[in]  domain_klo   lowest k index of the domain at this level
+ */
+void fill_pressure_from_eos (const MultiFab& cons,
+                             MultiFab& p,
+                             int ngrow,
+                             bool use_moisture,
+                             int domain_klo)
+{
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(cons,TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        // growntilebox grows a tile only where it meets the edge of its box, so the
+        // tiles do not overlap (as they must not if a caller updates p in place later)
+        Box gbx = mfi.growntilebox(IntVect(ngrow,ngrow,ngrow));
+
+        if (gbx.smallEnd(2) < domain_klo) gbx.setSmall(2,domain_klo);
+        const Array4<const Real>& cell_data = cons.const_array(mfi);
+        const Array4<      Real>& pp_arr = p.array(mfi);
+        ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            Real qv_for_p = (use_moisture) ? cell_data(i,j,k,RhoQ1_comp)/cell_data(i,j,k,Rho_comp) : zero;
+            pp_arr(i,j,k) = getPgivenRTh(cell_data(i,j,k,RhoTheta_comp),qv_for_p);
+        });
+    }
+}
+
+/**
  * Function for computing the pressure gradient
  *
  * @param[in]  level     level of resolution
@@ -134,6 +170,7 @@ void make_gradp_pert (int level,
     const bool l_eb_terrain    = (solverChoice.terrain_type == TerrainType::EB);
 
     const bool l_use_pert_pres = (solverChoice.use_pert_pres_gradient);
+    const int  domain_klo      = geom.Domain().smallEnd(2);
     //
     // Note that we only recompute gradp if compressible;
     //      if anelastic or pseudo-incompressible then we have computed gradp in the projection
@@ -163,20 +200,7 @@ void make_gradp_pert (int level,
         // *****************************************************************************
         // Compute pressure
         // *****************************************************************************
-        for ( MFIter mfi(S_data[Vars::cons]); mfi.isValid(); ++mfi)
-        {
-            Box gbx = mfi.tilebox();
-            gbx.grow(IntVect(ngrow,ngrow,ngrow));
-
-            if (gbx.smallEnd(2) < 0) gbx.setSmall(2,0);
-            const Array4<const Real>& cell_data = S_data[Vars::cons].array(mfi);
-            const Array4<      Real>& pp_arr = p.array(mfi);
-            ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-            {
-                Real qv_for_p = (l_use_moisture) ? cell_data(i,j,k,RhoQ1_comp)/cell_data(i,j,k,Rho_comp) : zero;
-                pp_arr(i,j,k) = getPgivenRTh(cell_data(i,j,k,RhoTheta_comp),qv_for_p);
-            });
-        }
+        fill_pressure_from_eos(S_data[Vars::cons], p, ngrow, l_use_moisture, domain_klo);
 
         // If we want to use the full pressure in the lateral gradients, call compute_gradp_xy here
         if (solverChoice.gradp_type == GradpType::ChainRule && !l_use_pert_pres) {
@@ -191,12 +215,16 @@ void make_gradp_pert (int level,
         //       two definitions identical is what makes the hydrostatic reconstruction
         //       below consistent with the buoyancy term.
         // *****************************************************************************
-        for ( MFIter mfi(S_data[Vars::cons]); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+        for ( MFIter mfi(S_data[Vars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
         {
-            Box gbx = mfi.tilebox();
-            gbx.grow(IntVect(ngrow,ngrow,ngrow));
+            // growntilebox grows a tile only where it meets the edge of its box, so the
+            // tiles do not overlap: the update of p below is in place
+            Box gbx = mfi.growntilebox(IntVect(ngrow,ngrow,ngrow));
 
-            if (gbx.smallEnd(2) < 0) gbx.setSmall(2,0);
+            if (gbx.smallEnd(2) < domain_klo) gbx.setSmall(2,domain_klo);
             const Array4<const Real>& base_arr = base_state.const_array(mfi);
             const Array4<      Real>& pp_arr = p.array(mfi);
             ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
@@ -294,7 +322,10 @@ compute_gradp_xy (const MultiFab& p,
     // *****************************************************************************
     // Take gradient of relevant quantity (p0, pres, or pert_pres = pres - p0)
     // *****************************************************************************
-    for ( MFIter mfi(p); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
@@ -585,7 +616,10 @@ compute_gradp_z (const MultiFab& p,
     // *****************************************************************************
     // Take gradient of relevant quantity (p0, pres, or pert_pres = pres - p0)
     // *****************************************************************************
-    for ( MFIter mfi(p); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbz = mfi.nodaltilebox(2);
 
@@ -766,7 +800,10 @@ compute_gradp_hse (const MultiFab& p,
 
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom.InvCellSizeArray();
 
-    for ( MFIter mfi(p); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
