@@ -108,6 +108,11 @@ if(NOT WIN32)
   add_test_tiling_invariance(Tiling_ABL_WENO5 ABL_MRF_Tiling "00010"
       RUNTIME_OPTIONS "erf.pbl_type=None erf.most.pblh_calc=none erf.les_type=Smagorinsky erf.Cs=0.1 erf.dycore_horiz_adv_type=WENO5 erf.dycore_vert_adv_type=WENO5 erf.dryscal_horiz_adv_type=WENO5 erf.dryscal_vert_adv_type=WENO5"
       VARYING "x_velocity theta")
+  # The deck uses the local surface-layer averages (erf.most.average_policy = 1); this one
+  # takes the default plane average, whose sums must not depend on the tile size
+  add_test_tiling_invariance(Tiling_ABL_SurfacePlaneAverage ABL_MRF_Tiling "00010"
+      RUNTIME_OPTIONS "erf.most.average_policy=0"
+      VARYING "x_velocity theta Kmv" PLOT_VARS "Kmv Khv")
 
   # --- vertically implicit diffusion with saturation adjustment (ImplicitPre/Post)
   add_test_tiling_invariance(Tiling_ImplicitDiffusion ABL_MOST_IMP_DIFF "00010"
@@ -167,6 +172,13 @@ if(NOT WIN32)
   add_test_tiling_invariance(Tiling_Immersed_CFLogLaw ImmersedLES2LevHeatBalance "00020"
       RUNTIME_OPTIONS "erf.cf_loglaw_fill=true erf.if_cf_mismatch_warning=0.4 amr.n_cell=32 16 20 geometry.prob_hi=640.0 320.0 400.0 erf.box1.in_box_hi_indices_crse=11 15 4"
       VARYING "x_velocity theta" TILE_DEPENDENT_SUMS)
+
+  # --- EB terrain with an EB surface layer: the cut-cell area and EB averages of
+  #     MOSTAverage.  The deck is widened to four 16^3 boxes and given the ABL
+  #     perturbations, so that its planes vary in x and the tiles split its boxes
+  add_test_tiling_invariance(Tiling_EB_SurfaceLayer EB_SurfaceLayerActivation "00020"
+      RUNTIME_OPTIONS "erf.check_int=-1 amr.n_cell=32 32 16 geometry.prob_hi=64 64 32 amr.max_grid_size=16 prob.pert_ref_height=20.0 prob.pert_deltaU=1.0 prob.pert_deltaV=1.0 prob.pert_periods_U=3.0 prob.pert_periods_V=2.0"
+      VARYING "x_velocity y_velocity")
 
   # --- open lateral boundaries (PhysBCFunct, FillPatch)
   add_test_tiling_invariance(Tiling_InflowOutflow InflowOutflowOutflowFace "00010"
