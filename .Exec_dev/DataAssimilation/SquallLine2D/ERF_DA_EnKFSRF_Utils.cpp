@@ -114,7 +114,7 @@ get_plotfile_list(const int da_iter)
 // Does not fill ghost cells
 void
 read_plot_file(PlotFileData& pf,
-               const std::vector<std::string> varnames,
+               const std::vector<std::string> varnames_ens,
                MultiFab& mf)
 {
     // ------------------------------------------------------------
@@ -125,7 +125,7 @@ read_plot_file(PlotFileData& pf,
     // ------------------------------------------------------------
     // Validate requested variables
     // ------------------------------------------------------------
-    for (auto const& v : varnames) {
+    for (auto const& v : varnames_ens) {
         bool found = false;
         for (auto const& vpf : var_names_pf) {
             if (v == vpf) {
@@ -146,7 +146,7 @@ read_plot_file(PlotFileData& pf,
     BoxArray ba = pf.boxArray(level);
     DistributionMapping dm(ba);
 
-    int ncomp = varnames.size();
+    int ncomp = varnames_ens.size();
 
     mf.define(ba, dm, ncomp, 0);
 
@@ -155,7 +155,7 @@ read_plot_file(PlotFileData& pf,
     // ------------------------------------------------------------
     for (int comp = 0; comp < ncomp; ++comp)
     {
-        const MultiFab& src = pf.get(level, varnames[comp]);
+        const MultiFab& src = pf.get(level, varnames_ens[comp]);
         MultiFab::Copy(mf, src, 0, comp, 1, 0);
     }
 }
@@ -164,7 +164,7 @@ MultiFab
 read_member_multifab(const int da_iter,
                      const int n,
                      const std::string& pf_name,
-                     const Vector<std::string>& varnames)
+                     const Vector<std::string>& varnames_ens)
 {
 
     const std::string da_dir = "DA_Cycle_" + std::to_string(da_iter) + "/";
@@ -177,11 +177,11 @@ read_member_multifab(const int da_iter,
 
     const BoxArray& ba = pf.boxArray(0);
     const DistributionMapping& dm = pf.DistributionMap(0);
-    int ncomp = varnames.size();
+    int ncomp = varnames_ens.size();
 
     MultiFab mf(ba, dm, ncomp, 0);
 
-    read_plot_file(pf, varnames, mf);
+    read_plot_file(pf, varnames_ens, mf);
 
     return mf;
 }
@@ -190,7 +190,7 @@ MultiFab
 compute_ensemble_mean(const int da_iter,
                       const int Nens,
                       const std::string& pf_name,
-                      const Vector<std::string>& varnames)
+                      const Vector<std::string>& varnames_ens)
 {
     MultiFab mf_mean;
     bool initialized = false;
@@ -198,7 +198,7 @@ compute_ensemble_mean(const int da_iter,
     for (int n = 0; n < Nens; ++n)
     {
         std::cout << "Reading ensembles for compute_ensemble_mean = " << n << std::endl;
-        MultiFab mf_tmp = read_member_multifab(da_iter, n, pf_name, varnames);
+        MultiFab mf_tmp = read_member_multifab(da_iter, n, pf_name, varnames_ens);
 
         if (!initialized) {
             mf_mean.define(mf_tmp.boxArray(),
@@ -217,31 +217,31 @@ compute_ensemble_mean(const int da_iter,
 }
 
 void
-compute_d_vec(const MultiFab& mf1,
-              const MultiFab& mf2,
+compute_d_vec(const MultiFab& y_obs,
+              const MultiFab& mean_H_xf,
               MultiFab& d_vec)
 {
-    AMREX_ALWAYS_ASSERT(mf1.boxArray() == mf2.boxArray());
-    AMREX_ALWAYS_ASSERT(mf1.DistributionMap() == mf2.DistributionMap());
-    AMREX_ALWAYS_ASSERT(mf1.nComp() == mf2.nComp());
-    AMREX_ALWAYS_ASSERT(mf1.nGrowVect() == mf2.nGrowVect());
+    AMREX_ALWAYS_ASSERT(y_obs.boxArray() == mean_H_xf.boxArray());
+    AMREX_ALWAYS_ASSERT(y_obs.DistributionMap() == mean_H_xf.DistributionMap());
+    AMREX_ALWAYS_ASSERT(y_obs.nComp() == mean_H_xf.nComp());
+    AMREX_ALWAYS_ASSERT(y_obs.nGrowVect() == mean_H_xf.nGrowVect());
 
-    d_vec.define(mf1.boxArray(),
-                 mf1.DistributionMap(),
-                 mf1.nComp(),
-                 mf1.nGrowVect());
+    d_vec.define(y_obs.boxArray(),
+                 y_obs.DistributionMap(),
+                 y_obs.nComp(),
+                 y_obs.nGrowVect());
 
     MultiFab::Copy(d_vec,
-                   mf1,
+                   y_obs,
                    0, 0,
-                   mf1.nComp(),
-                   mf1.nGrowVect());
+                   y_obs.nComp(),
+                   y_obs.nGrowVect());
 
     MultiFab::Subtract(d_vec,
-                       mf2,
+                       mean_H_xf,
                        0, 0,
-                       mf1.nComp(),
-                       mf1.nGrowVect());
+                       y_obs.nComp(),
+                       y_obs.nGrowVect());
 }
 
 ObsMask
@@ -341,23 +341,24 @@ compute_mean_H_xf(const int da_iter,
                   MultiFab& mean_H_xf,
                   const int Nens,
                   const std::string& last_pf_name,
-                  const Vector<std::string>& varnames)
+                  const Vector<std::string>& varnames_ens,
+                  const Vector<std::string>& varnames_obs)
 {
 
     for (int n = 0; n < Nens; ++n)
     {
-        MultiFab xf_i = read_member_multifab(da_iter, n, last_pf_name, varnames);
+        MultiFab xf_i = read_member_multifab(da_iter, n, last_pf_name, varnames_ens);
         if (n==0) {
             mean_H_xf.define(xf_i.boxArray(),
                              xf_i.DistributionMap(),
-                             8,
+                             varnames_obs.size(),
                              xf_i.nGrow());
             mean_H_xf.setVal(0.0);
         }
 
         MultiFab H_xf_i;
 
-        Apply_H(xf_i, H_xf_i);
+        Apply_H(xf_i, H_xf_i, varnames_obs);
 
         if(n==0){
             MultiFab sum_H_xf_i(H_xf_i.boxArray(), H_xf_i.DistributionMap(), H_xf_i.nComp(), H_xf_i.nGrow());
@@ -421,16 +422,17 @@ void
 compute_yf_prime (const int da_iter,
                   const int i,
                   const std::string& last_pf_name,
-                  const Vector<std::string>& varnames,
+                  const Vector<std::string>& varnames_ens,
+                  const Vector<std::string>& varnames_obs,
                   const MultiFab& mean_H_xf,
                   MultiFab& yf_prime_i)
 {
     // Read ensemble member
-    MultiFab xf_i = read_member_multifab(da_iter, i, last_pf_name, varnames);
+    MultiFab xf_i = read_member_multifab(da_iter, i, last_pf_name, varnames_ens);
 
     // Apply observation operator
     MultiFab H_xf_i;
-    Apply_H(xf_i, H_xf_i);
+    Apply_H(xf_i, H_xf_i, varnames_obs);
 
     // Allocate output
     yf_prime_i.define(H_xf_i.boxArray(),
@@ -460,15 +462,16 @@ compute_S_matrix(const int da_iter,
                  const Vector<Real>& R_diag,
                  const ObsMask& obs_mask,
                  const std::string& last_pf_name,
-                 const Vector<std::string>& varnames)
+                 const Vector<std::string>& varnames_ens,
+                 const Vector<std::string>& varnames_obs)
 {
     for (int i = 0; i < Nens; ++i) {
         MultiFab yf_prime_i;
-        compute_yf_prime(da_iter, i, last_pf_name, varnames, mean_H_xf, yf_prime_i);
+        compute_yf_prime(da_iter, i, last_pf_name, varnames_ens, varnames_obs, mean_H_xf, yf_prime_i);
 
         for (int j = 0; j < Nens; ++j) {
             MultiFab yf_prime_j;
-            compute_yf_prime(da_iter, j, last_pf_name, varnames, mean_H_xf, yf_prime_j);
+            compute_yf_prime(da_iter, j, last_pf_name, varnames_ens, varnames_obs, mean_H_xf, yf_prime_j);
             Real val = Compute_yf_prime_i_T_Rinv_yf_prime_j(yf_prime_i, yf_prime_j, R_diag, obs_mask);
             S(i,j) = val/(Nens-1);
             if(i==j) {
@@ -537,7 +540,8 @@ void
 compute_r_vec (const int da_iter,
                int Nens,
                const std::string& last_pf_name,
-               const Vector<std::string>& varnames,
+               const Vector<std::string>& varnames_ens,
+               const Vector<std::string>& varnames_obs,
                const MultiFab& mean_H_xf,
                const MultiFab& d_prime_vec,
                Vector<Real>& r_vec)
@@ -548,7 +552,7 @@ compute_r_vec (const int da_iter,
     {
         MultiFab yf_prime_i;
 
-        compute_yf_prime(da_iter, i, last_pf_name, varnames, mean_H_xf, yf_prime_i);
+        compute_yf_prime(da_iter, i, last_pf_name, varnames_ens, varnames_obs, mean_H_xf, yf_prime_i);
 
         r_vec[i] = compute_yf_prime_T_d_prime_vec(yf_prime_i, d_prime_vec);
     }
@@ -589,7 +593,7 @@ void
 compute_Xf_prime_times_vector (const int da_iter,
                                const int Nens,
                                const std::string& last_pf_name,
-                               const Vector<std::string>& varnames,
+                               const Vector<std::string>& varnames_ens,
                                const MultiFab& xf_bar,
                                const Vector<Real>& vec_in,
                                MultiFab& result)
@@ -601,7 +605,7 @@ compute_Xf_prime_times_vector (const int da_iter,
         read_member_multifab(da_iter,
                              0,
                              last_pf_name,
-                             varnames);
+                             varnames_ens);
 
     result.define(xf_0.boxArray(),
                   xf_0.DistributionMap(),
@@ -612,7 +616,7 @@ compute_Xf_prime_times_vector (const int da_iter,
 
     for (int n = 0; n < Nens; ++n)
     {
-        MultiFab xf_n = read_member_multifab(da_iter, n, last_pf_name, varnames);
+        MultiFab xf_n = read_member_multifab(da_iter, n, last_pf_name, varnames_ens);
 
         AMREX_ALWAYS_ASSERT(xf_n.boxArray() == result.boxArray());
         AMREX_ALWAYS_ASSERT(xf_n.DistributionMap() == result.DistributionMap());
@@ -694,7 +698,7 @@ void
 update_ensemble (const int da_iter,
                  const int Nens,
                  const std::string& last_pf_name,
-                 const Vector<std::string>& varnames,
+                 const Vector<std::string>& varnames_ens,
                  const MultiFab& xf_bar,
                  const Matrix& T,
                  const int& n,
@@ -704,7 +708,7 @@ update_ensemble (const int da_iter,
     for (int i = 0; i < Nens; ++i) {
         T_colvec[i] = T(i,n);
     }
-    compute_Xf_prime_times_vector(da_iter, Nens, last_pf_name, varnames, xf_bar, T_colvec, result);
+    compute_Xf_prime_times_vector(da_iter, Nens, last_pf_name, varnames_ens, xf_bar, T_colvec, result);
 }
 
 void

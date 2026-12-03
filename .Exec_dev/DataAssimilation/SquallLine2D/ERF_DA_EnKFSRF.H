@@ -239,29 +239,32 @@ ObsMask get_obs_mask(const amrex::Geometry& geom, int n_obs_fields);
 
 void
 read_plot_file(amrex::PlotFileData& pf,
-               const std::vector<std::string> varnames,
+               const std::vector<std::string> varnames_ens,
                amrex::MultiFab& mf);
 
 amrex::MultiFab
 read_member_multifab(const int da_iter,
                      const int n,
                      const std::string& pf_name,
-                     const amrex::Vector<std::string>& varnames);
+                     const amrex::Vector<std::string>& varnames_ens);
 
 amrex::MultiFab
 compute_ensemble_mean(const int da_iter,
                       const int Nens,
                       const std::string& pf_name,
-                      const amrex::Vector<std::string>& varnames);
+                      const amrex::Vector<std::string>& varnames_ens);
 
-void Apply_H(const amrex::MultiFab& x_mf, amrex::MultiFab& y_mf);
+void Apply_H(const amrex::MultiFab& x_mf,
+             amrex::MultiFab& y_mf,
+             const amrex::Vector<std::string>& varnames_obs);
 
-void read_in_observations(const int& da_iter, amrex::MultiFab& y_obs);
+void read_in_observations(const int& da_iter,
+                          const amrex::Vector<std::string>& varnames_ens,
+                          const amrex::Vector<std::string>& varnames_obs,
+                          amrex::MultiFab& y_obs);
 
 std::vector<std::string> get_plotfile_list(const int da_iter);
-void read_in_observations(const int& da_iter,
-                          const amrex::Vector<std::string>& varnames,
-                          amrex::MultiFab& y_obs);
+
 void compute_d_vec(const amrex::MultiFab& mf1,
                    const amrex::MultiFab& mf2,
                    amrex::MultiFab& d_vec);
@@ -277,12 +280,14 @@ void compute_mean_H_xf(const int da_iter,
                        amrex::MultiFab& mean_H_xf,
                        const int Nens,
                        const std::string& last_pf_name,
-                       const amrex::Vector<std::string>& varnames);
+                       const amrex::Vector<std::string>& varnames_ens,
+                       const amrex::Vector<std::string>& varnames_obs);
 
 void compute_r_vec (const int da_iter,
                     int Nens,
                     const std::string& last_pf_name,
-                    const amrex::Vector<std::string>& varnames,
+                    const amrex::Vector<std::string>& varnames_ens,
+                    const amrex::Vector<std::string>& varnames_obs,
                     const amrex::MultiFab& mean_H_xf,
                     const amrex::MultiFab& d_prime_vec,
                     amrex::Vector<amrex::Real>& r_vec);
@@ -295,7 +300,7 @@ void compute_alpha_vec (const int& Nens,
 void compute_Xf_prime_times_vector (const int da_iter,
                                     const int Nens,
                                     const std::string& last_pf_name,
-                                    const amrex::Vector<std::string>& varnames,
+                                    const amrex::Vector<std::string>& varnames_ens,
                                     const amrex::MultiFab& xf_bar,
                                     const amrex::Vector<amrex::Real>& vec_in,
                                     amrex::MultiFab& result);
@@ -303,7 +308,7 @@ void compute_Xf_prime_times_vector (const int da_iter,
 void update_ensemble (const int da_iter,
                       const int Nens,
                       const std::string& last_pf_name,
-                      const amrex::Vector<std::string>& varnames,
+                      const amrex::Vector<std::string>& varnames_ens,
                       const amrex::MultiFab& xf_bar,
                       const Matrix& T,
                       const int& n,
@@ -328,7 +333,8 @@ void compute_S_matrix(const int da_iter,
                       const amrex::Vector<amrex::Real>& R_diag,
                       const ObsMask& obs_mask,
                       const std::string& last_pf_name,
-                      const amrex::Vector<std::string>& varnames);
+                      const amrex::Vector<std::string>& varnames_ens,
+                      const amrex::Vector<std::string>& varnames_obs);
 std::string
 MakeEnsembleCheckpointName (int da_iter, int ens_no);
 

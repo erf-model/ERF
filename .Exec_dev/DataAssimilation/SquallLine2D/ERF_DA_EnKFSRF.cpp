@@ -149,17 +149,17 @@ ERF::ComputeAndWriteEnsemblePerturbations(const int da_iter)
     // ie.find the ensemble mean at iteration 100, loop over the plt00100 file in each of the
     // member*/plotfiles/plt00100
     int Nens = solverChoice.n_ensemble;
-    Vector<std::string> varnames = {"density","theta", "rhoQ1", "rhoQ2", "rhoQ3", "x_velocity","y_velocity","z_velocity"};
+    Vector<std::string> varnames_ens = {"density","theta", "rhoQ1", "rhoQ2", "rhoQ3", "x_velocity","y_velocity","z_velocity"};
     const std::string member_prefix = "member_";
     for (const auto& pf_name : pltfiles)
     {
-        MultiFab mf_mean = compute_ensemble_mean(da_iter, Nens, pf_name, varnames);
+        MultiFab mf_mean = compute_ensemble_mean(da_iter, Nens, pf_name, varnames_ens);
         // -------------------------------
         // Step 3 & 4: Compute perturbations and write plotfiles
         // -------------------------------
         for (int n = 0; n < Nens; ++n)
         {
-            MultiFab mf_pert = read_member_multifab(da_iter, n, pf_name, varnames);
+            MultiFab mf_pert = read_member_multifab(da_iter, n, pf_name, varnames_ens);
             MultiFab::Subtract(mf_pert, mf_mean, 0, 0, mf_mean.nComp(), mf_mean.nGrow());
 
             // Create output directory
@@ -174,7 +174,7 @@ ERF::ComputeAndWriteEnsemblePerturbations(const int da_iter)
             std::string pltname = out_dir + "/plt_pert_" + suffix;
             WriteSingleLevelPlotfile(pltname,
                                      mf_pert,
-                                     varnames,
+                                     varnames_ens,
                                      geom[0],
                                      0.0,   // time
                                      0);    // level
@@ -202,15 +202,16 @@ ERF::PerformDataAssimilation(int da_iter)
     // ie.find the ensemble mean at iteration 100, loop over the plt00100 file in each of the
     // member*-plotfiles-plt00100
     int Nens = solverChoice.n_ensemble;
-    Vector<std::string> varnames = {"density","theta", "x_velocity","y_velocity","z_velocity", "qv", "qc", "qrain"};
+    Vector<std::string> varnames_ens = {"density","theta", "x_velocity","y_velocity","z_velocity", "qv", "qc", "qrain"};
+    Vector<std::string> varnames_obs = {"theta"};
 
     // Observation set: cells inside the region of interest (da.obs_roi_lo/hi),
     // thinned with strides da.roi_stride_x/y/z counted from the box lower corner.
     // Built once and shared by d', S and the innovation RMS.
-    const ObsMask obs_mask = get_obs_mask(geom[0], varnames.size());
+    const ObsMask obs_mask = get_obs_mask(geom[0], varnames_obs.size());
 
     // Compute the ensemble mean
-    MultiFab xf_bar = compute_ensemble_mean(da_iter, Nens, last_pf_name, varnames);
+    MultiFab xf_bar = compute_ensemble_mean(da_iter, Nens, last_pf_name, varnames_ens);
 
     Print() << "Computing ensemble mean complete" << std::endl;
 
@@ -218,41 +219,31 @@ ERF::PerformDataAssimilation(int da_iter)
     std::string pltname = MakeFullPath("plt_ens_mean", da_iter);
     WriteSingleLevelPlotfile(pltname,
                              xf_bar,
-                             varnames,
+                             varnames_ens,
                              geom[0],
                              0.0,   // time
                              0);    // level
 
     // Compute the mean of forecast observations yf_bar = Hx_f
     MultiFab mean_H_xf;
-    compute_mean_H_xf(da_iter, mean_H_xf, Nens, last_pf_name, varnames);
+    compute_mean_H_xf(da_iter, mean_H_xf, Nens, last_pf_name, varnames_ens, varnames_obs);
 
     Print() << "compute_mean_H_xf complete" << std::endl;
 
-    Vector<std::string> varnames1 = {"density","theta", "x_velocity","y_velocity","z_velocity", "qv", "qc", "qrain"};
     // Construct perturbation plotfile name
     std::string pltname1 = MakeFullPath("plt_mean_H_xf", da_iter);
     WriteSingleLevelPlotfile(pltname1,
                              mean_H_xf,
-                             varnames1,
+                             varnames_obs,
                              geom[0],
                              0.0,   // time
                              0);    // level
 
     // Read in the observation file
     MultiFab y_obs;
-    read_in_observations(da_iter, varnames, y_obs);
+    read_in_observations(da_iter, varnames_ens, varnames_obs, y_obs);
 
     Print() << "Observation reading complete" << std::endl;
-
-    /*std::string pltname2 = WriteSingleLevelPlotfile("plt_y_obs", da_iter);
-    Vector<std::string> varnames2 = {"x_velocity", "y_velocity"};
-    WriteSingleLevelPlotfile(pltname2,
-                            y_obs,
-                            varnames2,
-                            geom[0],
-                            0.0,   // time
-                            0);    // level*/
 
     // Compute y_obs - yf_bar
     MultiFab d_vec;
@@ -286,13 +277,13 @@ ERF::PerformDataAssimilation(int da_iter)
 
     // Compute r = Y'^Td'
     Vector<Real> r_vec;
-    compute_r_vec(da_iter, Nens, last_pf_name, varnames, mean_H_xf, d_prime_vec, r_vec);
+    compute_r_vec(da_iter, Nens, last_pf_name, varnames_ens, varnames_obs, mean_H_xf, d_prime_vec, r_vec);
 
     Print() << "compute_r_vec complete" << std::endl;
 
     // Compute the S matrix
     Matrix S_mat(Nens);
-    compute_S_matrix(da_iter, S_mat, Nens, mean_H_xf, R_diag, obs_mask, last_pf_name, varnames);
+    compute_S_matrix(da_iter, S_mat, Nens, mean_H_xf, R_diag, obs_mask, last_pf_name, varnames_ens, varnames_obs);
 
     Print() << "compute_S_matrix complete" << std::endl;
 
@@ -302,7 +293,7 @@ ERF::PerformDataAssimilation(int da_iter)
     Print() << "compute_alpha_vec complete" << std::endl;
 
     MultiFab Xf_prime_alpha;
-    compute_Xf_prime_times_vector(da_iter, Nens, last_pf_name, varnames, xf_bar, alpha_vec, Xf_prime_alpha);
+    compute_Xf_prime_times_vector(da_iter, Nens, last_pf_name, varnames_ens, xf_bar, alpha_vec, Xf_prime_alpha);
 
     Print() << "compute_Xf_prime_times_vector complete" << std::endl;
 
@@ -324,7 +315,7 @@ ERF::PerformDataAssimilation(int da_iter)
     std::string pltname4 = MakeFullPath("plt_xf_bar_updated", da_iter);
     WriteSingleLevelPlotfile(pltname4,
                             xf_bar_updated,
-                            varnames,
+                            varnames_ens,
                             geom[0],
                             0.0,   // time
                             0);    // level*/
@@ -338,7 +329,7 @@ ERF::PerformDataAssimilation(int da_iter)
     for(int n=0; n< Nens; n++) {
         Print() << "Updating for ensemble " << n << std::endl;
         MultiFab mf_ens_pert;
-        update_ensemble(da_iter, Nens, last_pf_name, varnames, xf_bar, T_mat, n, mf_ens_pert);
+        update_ensemble(da_iter, Nens, last_pf_name, varnames_ens, xf_bar, T_mat, n, mf_ens_pert);
 
         const std::string member_prefix = "member_";
         std::string member_dir = member_prefix + amrex::Concatenate("", n, 2);
@@ -350,7 +341,7 @@ ERF::PerformDataAssimilation(int da_iter)
 
         WriteSingleLevelPlotfile(pltname5,
                             mf_ens_pert,
-                            varnames,
+                            varnames_ens,
                             geom[0],
                             0.0,   // time
                             0);    // level*/
