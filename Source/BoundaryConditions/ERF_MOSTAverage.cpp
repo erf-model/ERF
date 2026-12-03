@@ -846,7 +846,11 @@ MOSTAverage::set_eb_normalization (const int& lev)
     //       normalizes every EB surface-layer average -- depend on thread scheduling in the
     //       last bits.  See the same note in PlaneAverage::compute_averages.
     //
-    for (MFIter mfi(cc_flags, TileNoZ()); mfi.isValid(); ++mfi) {
+    //       It is not tiled either.  Tiles that split a box in x would add each of its rows
+    //       in pieces, so the sums would change in their last bits with the tile size;
+    //       whole boxes keep the order of an untiled run.
+    //
+    for (MFIter mfi(cc_flags); mfi.isValid(); ++mfi) {
         const auto& flag = cc_flags[mfi];
 
         // Skip boxes that are not singlevalued (MultiCutFab only has data for singlevalued boxes)
@@ -1817,9 +1821,13 @@ MOSTAverage::compute_plane_averages (const int& lev)
         //       -- and through them the surface fluxes -- depend on thread scheduling in the
         //       last bits.  See the same note in PlaneAverage::compute_averages.
         //
-        for (MFIter mfi(*fields[imf], TileNoZ()); mfi.isValid(); ++mfi) {
-            Box vbx = mfi.validbox(); // This is the grid (not tile)
-            Box pbx = mfi.tilebox();  // This is the tile (not grid)
+        //       It is not tiled either.  Tiles that split a box in x would add each of its rows
+        //       in pieces, so the sums would change in their last bits with the tile size;
+        //       whole boxes keep the order of an untiled run.
+        //
+        for (MFIter mfi(*fields[imf]); mfi.isValid(); ++mfi) {
+            Box vbx = mfi.validbox(); // This is the grid
+            Box pbx = mfi.tilebox();  // The same box: the loop is not tiled
 
             if (use_spatial_indices) {
                 if (m_face.isLow()) {
@@ -1945,7 +1953,11 @@ MOSTAverage::compute_plane_averages (const int& lev)
         //       -- and through them the surface fluxes -- depend on thread scheduling in the
         //       last bits.  See the same note in PlaneAverage::compute_averages.
         //
-        for (MFIter mfi(*fields[4], TileNoZ()); mfi.isValid(); ++mfi)
+        //       It is not tiled either.  Tiles that split a box in x would add each of its rows
+        //       in pieces, so the sums would change in their last bits with the tile size;
+        //       whole boxes keep the order of an untiled run.
+        //
+        for (MFIter mfi(*fields[4]); mfi.isValid(); ++mfi)
         {
             Box pbx = mfi.tilebox();
             const Box vbx = mfi.validbox();
@@ -2090,7 +2102,11 @@ MOSTAverage::compute_plane_averages (const int& lev)
         //       -- and through them the surface fluxes -- depend on thread scheduling in the
         //       last bits.  See the same note in PlaneAverage::compute_averages.
         //
-        for (MFIter mfi(*fields[imf_cc], TileNoZ()); mfi.isValid(); ++mfi)
+        //       It is not tiled either.  Tiles that split a box in x would add each of its rows
+        //       in pieces, so the sums would change in their last bits with the tile size;
+        //       whole boxes keep the order of an untiled run.
+        //
+        for (MFIter mfi(*fields[imf_cc]); mfi.isValid(); ++mfi)
         {
             Box pbx = mfi.tilebox();
             const Box vbx = mfi.validbox();
@@ -3040,7 +3056,11 @@ MOSTAverage::compute_eb_averages (const int& lev)
         //       -- and through them the surface fluxes -- depend on thread scheduling in the
         //       last bits.  See the same note in PlaneAverage::compute_averages.
         //
-        for (MFIter mfi(*fields[3], TileNoZ()); mfi.isValid(); ++mfi) {
+        //       It is not tiled either.  Tiles that split a box in x would add each of its rows
+        //       in pieces, so the sums would change in their last bits with the tile size;
+        //       whole boxes keep the order of an untiled run.
+        //
+        for (MFIter mfi(*fields[3]); mfi.isValid(); ++mfi) {
             const auto& flag = cc_flags[mfi];
 
             // Skip boxes that are not singlevalued (MultiCutFab only has data for singlevalued boxes)
@@ -3145,7 +3165,11 @@ MOSTAverage::compute_eb_averages (const int& lev)
         //       -- and through them the surface fluxes -- depend on thread scheduling in the
         //       last bits.  See the same note in PlaneAverage::compute_averages.
         //
-        for (MFIter mfi(*fields[imf], TileNoZ()); mfi.isValid(); ++mfi) {
+        //       It is not tiled either.  Tiles that split a box in x would add each of its rows
+        //       in pieces, so the sums would change in their last bits with the tile size;
+        //       whole boxes keep the order of an untiled run.
+        //
+        for (MFIter mfi(*fields[imf]); mfi.isValid(); ++mfi) {
             const auto& flag = cc_flags[mfi];
 
             // Skip boxes that are not singlevalued (MultiCutFab only has data for singlevalued boxes)
@@ -3203,7 +3227,11 @@ MOSTAverage::compute_eb_averages (const int& lev)
         //       -- and through them the surface fluxes -- depend on thread scheduling in the
         //       last bits.  See the same note in PlaneAverage::compute_averages.
         //
-        for (MFIter mfi(*fields[4], TileNoZ()); mfi.isValid(); ++mfi)
+        //       It is not tiled either.  Tiles that split a box in x would add each of its rows
+        //       in pieces, so the sums would change in their last bits with the tile size;
+        //       whole boxes keep the order of an untiled run.
+        //
+        for (MFIter mfi(*fields[4]); mfi.isValid(); ++mfi)
         {
             const auto& flag = cc_flags[mfi];
 

@@ -81,4 +81,21 @@ sedimentation_add_column_sums (const amrex::Array4<amrex::Real>& sed, int n,
     }
 }
 
+/**
+ * Does any box of ba stop short of the domain [k_lo, k_hi] in z?  Only then can a box sit
+ * on another, and only then does a column sedimentation (Kessler, SAM's IceFall and
+ * PrecipFall) read a z ghost cell that another box owns and so need to fill its z ghosts.
+ * With the default level-0 layout (amr.no_box_split_dir = 2) every box spans the domain in z
+ * and the fills are skipped.  The BoxArray is the same on every rank, so every rank gets the
+ * same answer and makes the same collective FillBoundary calls.
+ */
+inline bool
+sedimentation_needs_z_ghost_fill (const amrex::BoxArray& ba, int k_lo, int k_hi)
+{
+    for (int ib = 0; ib < ba.size(); ++ib) {
+        if (ba[ib].smallEnd(2) > k_lo || ba[ib].bigEnd(2) < k_hi) { return true; }
+    }
+    return false;
+}
+
 #endif

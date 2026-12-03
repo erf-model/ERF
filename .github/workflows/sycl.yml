@@ -131,7 +131,7 @@ jobs:
           -DERF_DIM:STRING=3 \
           -DERF_ENABLE_MPI:BOOL=ON \
           -DERF_ENABLE_SYCL:BOOL=ON \
-          -DERF_ENABLE_TESTS:BOOL=ON \
+          -DERF_ENABLE_UNIT_TESTS:BOOL=ON \
           -DERF_ENABLE_ALL_WARNINGS:BOOL=ON \
           -DERF_ENABLE_PARTICLES:BOOL=${{matrix.particles}} \
           -DERF_PRECISION:STRING=${{matrix.mesh_precision}} \
@@ -203,3 +203,4 @@ jobs:
           ${{ github.workspace }}/build-${{ matrix.mesh_precision }}-${{ matrix.particles }}-${{ matrix.particles_precision }}/CMakeFiles/CMakeConfigureLog.yaml
         if-no-files-found: ignore
         retention-days: 7
+        overwrite: true

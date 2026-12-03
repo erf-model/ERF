@@ -17,6 +17,7 @@ using namespace amrex;
 void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 {
     bool do_cond = m_do_cond;
+    const SatMethod sat_method = solverChoice.saturation_method;
     auto tabs    = mic_fab_vars[MicVar_Kess::tabs];
     auto domain  = m_geom.Domain();
     int k_lo = domain.smallEnd(2);
@@ -35,6 +36,9 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
         //       would apply the vertical metric twice.
         Real coef = dtn * m_geom.InvCellSize(2);
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
         for ( MFIter mfi(*tabs,TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             auto qv_array    = mic_fab_vars[MicVar_Kess::qv]->array(mfi);
             auto qc_array    = mic_fab_vars[MicVar_Kess::qcl]->array(mfi);
@@ -58,8 +62,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                 Real qsat_local, dtqsat_local;
                 Real pressure = pres_array(i,j,k);
                 // Kessler stores pressure in mbar / hPa for the qsat helpers.
-                erf_qsatw(tabs_array(i,j,k), pressure, qsat_local);
-                erf_dtqsatw(tabs_array(i,j,k), pressure, dtqsat_local);
+                erf_qsatw_dtqsatw(tabs_array(i,j,k), pressure, qsat_local, dtqsat_local, sat_method);
 
                 if (qsat_local <= Real(0)) {
                     amrex::Warning("qsat computed as non-positive; setting to Real(0)!");
@@ -93,32 +96,25 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
             });
         }
 
-        for ( MFIter mfi(fz, TilingIfNotGPU()); mfi.isValid(); ++mfi ){
-            auto rho_array = mic_fab_vars[MicVar_Kess::rho]->array(mfi);
-            auto qp_array  = mic_fab_vars[MicVar_Kess::qp]->array(mfi);
-
-            auto fz_array  = fz.array(mfi);
-            const Box& tbz = mfi.tilebox();
-
-            ParallelFor(tbz, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-            {
-                const Real rho_km1 = (k == k_lo) ? rho_array(i,j,k) : rho_array(i,j,k-1);
-                const Real rho_k = (k == k_hi+1) ? rho_array(i,j,k-1) : rho_array(i,j,k);
-                const Real qp_km1 = (k == k_lo) ? qp_array(i,j,k) : qp_array(i,j,k-1);
-                const Real qp_k = (k == k_hi+1) ? qp_array(i,j,k-1) : qp_array(i,j,k);
-                const KesslerFaceState face_state =
-                    kessler_face_state(k, k_hi, rho_km1, rho_k, qp_km1, qp_k);
-
-                const Real terminal_velocity = kessler_terminal_velocity(face_state.rho, face_state.qp);
-                fz_array(i,j,k) = kessler_precip_flux(face_state.rho, terminal_velocity, face_state.qp);
-            });
+        // Sedimentation couples cells only within a column. The one value read from another
+        // box is the donor qp of a box's top face: the cell just above the box, a ghost cell
+        // whenever the box ends below the domain top and another box sits on it. (qp at k-1
+        // is not used, and rho does not change here.) The warm-rain sources above have just
+        // updated qp in valid cells only, so refresh its z ghosts before the face fluxes and
+        // the fall Courant number that sizes the substeps are computed; the substep loop
+        // refreshes them again as the rain falls. No lateral ghost is read. When every box
+        // spans the domain in z, no box sits on another, the only ghost above a box is above
+        // the domain top (the top face takes no rain from it), and the fills are skipped.
+        const bool fill_qp_z_ghosts = sedimentation_needs_z_ghost_fill(ba, k_lo, k_hi);
+        if (fill_qp_z_ghosts) {
+            mic_fab_vars[MicVar_Kess::qp]->FillBoundary(IntVect(0,0,1), m_geom.periodicity());
         }
 
         auto const& ma_rho_arr = mic_fab_vars[MicVar_Kess::rho]->const_arrays();
         auto const& ma_qp_arr = mic_fab_vars[MicVar_Kess::qp]->const_arrays();
         // The sedimentation CFL uses fall speed, not precipitating mass flux.
-        // fz stores rho * Vt * qp for the flux divergence below, so the reduction
-        // recomputes Vt from the same face state used for the flux. Each face is checked
+        // fz holds rho * Vt * qp only once the substep loop below fills it, so the
+        // reduction computes Vt from the same face state that loop uses. Each face is checked
         // against the physical height of the cell it drains, as the limiter below is, so
         // fast rain aloft in tall cells is not sized by the thinnest cell near the ground.
         // A face inside the domain is also checked against the cell below it, the one its
@@ -148,7 +144,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                                                              const Real qp_km1 = (k == k_lo) ? qp_arr(i,j,k) : qp_arr(i,j,k-1);
                                                              const Real qp_k = (k == k_hi+1) ? qp_arr(i,j,k-1) : qp_arr(i,j,k);
                                                              const KesslerFaceState face_state =
-                                                                 kessler_face_state(k, k_hi, rho_km1, rho_k, qp_km1, qp_k);
+                                                                 kessler_face_state(k, k_lo, k_hi, rho_km1, rho_k, qp_km1, qp_k);
                                                              const int donor_k = kessler_face_donor_k(k, k_hi);
                                                              const Real detJ_donor = (ma_dJ) ? ma_dJ[box_no](i,j,donor_k) : Real(1);
                                                              const Real detJ_below = (ma_dJ && k > k_lo) ? ma_dJ[box_no](i,j,k-1) : detJ_donor;
@@ -194,12 +190,17 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 
         for (int nsub(0); nsub<n_substep; ++nsub)
         {
-            // The face state and the donor-cap limiter read rho/qp at k-1, which is a ghost
-            // cell whenever a box boundary is interior in z. The previous substep updated qp
-            // in valid cells only, so refresh ghosts here; otherwise the two sides of a
-            // shared z face see different donor values and the column budget does not close.
-            mic_fab_vars[MicVar_Kess::qp]->FillBoundary(m_geom.periodicity());
+            // Each substep updates qp in valid cells only, so refresh its z ghosts before the
+            // next one; otherwise the two boxes sharing a z face compute different fluxes
+            // through it and the column budget does not close. The fill above serves the
+            // first substep.
+            if (fill_qp_z_ghosts && nsub > 0) {
+                mic_fab_vars[MicVar_Kess::qp]->FillBoundary(IntVect(0,0,1), m_geom.periodicity());
+            }
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
             for ( MFIter mfi(*tabs, TileNoZ()); mfi.isValid(); ++mfi ){
                 auto rho_array = mic_fab_vars[MicVar_Kess::rho]->array(mfi);
                 auto qp_array  = mic_fab_vars[MicVar_Kess::qp]->array(mfi);
@@ -224,7 +225,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                     const Real qp_k = (k == k_hi+1) ? qp_array(i,j,k-1) : qp_array(i,j,k);
                     const int donor_k = kessler_face_donor_k(k, k_hi);
                     const KesslerFaceState face_state =
-                        kessler_face_state(k, k_hi, rho_km1, rho_k, qp_km1, qp_k);
+                        kessler_face_state(k, k_lo, k_hi, rho_km1, rho_k, qp_km1, qp_k);
 
                     const Real terminal_velocity = kessler_terminal_velocity(face_state.rho, face_state.qp);
                     const Real donor_rho = rho_array(i,j,donor_k);
@@ -290,6 +291,9 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 
     if (solverChoice.moisture_type == MoistureType::Kessler_NoRain) {
         if (!do_cond) { return; }
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
         for ( MFIter mfi(*tabs,TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             auto qv_array    = mic_fab_vars[MicVar_Kess::qv]->array(mfi);
             auto qc_array    = mic_fab_vars[MicVar_Kess::qcl]->array(mfi);
@@ -310,8 +314,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 
                 Real pressure = pres_array(i,j,k);
                 // Kessler stores pressure in mbar / hPa for the qsat helpers.
-                erf_qsatw(tabs_array(i,j,k), pressure, qsat);
-                erf_dtqsatw(tabs_array(i,j,k), pressure, dtqsat);
+                erf_qsatw_dtqsatw(tabs_array(i,j,k), pressure, qsat, dtqsat, sat_method);
 
                 const KesslerSaturationAdjustment saturation_adjustment =
                     kessler_saturation_adjustment(qv_array(i,j,k), qc_array(i,j,k), qsat, dtqsat,

@@ -85,7 +85,14 @@ ERF::init_ibseb ()
     // The face list is built once here from the blanking; a regrid would
     // leave it indexing the old boxes.
     if (regrid_int > 0) {
-        Abort("erf.ibseb.enable does not support regridding (erf.regrid_int > 0): the face list is built once at initialisation");
+        Abort("erf.ibseb.enable does not support regridding (erf.regrid_int > 0): the face list is built once at initialization");
+    }
+    // A nest init file that starts after the run regrids when it starts, whatever
+    // regrid_int is, and makes a level (or changes its boxes) the faces were not built on.
+    const std::string delayed_nest = delayed_nest_file(1, max_level);
+    if (!delayed_nest.empty()) {
+        Abort("erf.ibseb.enable does not support a nest that starts after the run: " + delayed_nest
+              + ", and its level is made or regridded then, but the face list is built once at initialization");
     }
     // The immersed forcing's own surface-temperature conditions would fight
     // the face balance for the same cells.

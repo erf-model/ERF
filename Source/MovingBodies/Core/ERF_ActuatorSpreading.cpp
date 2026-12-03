@@ -112,7 +112,7 @@ check_spread_layout (const MultiFab* z_phys_nd, const MultiFab* detJ_cc, const M
 {
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(src_x.ixType() == IndexType(IntVect(1,0,0)) && src_y.ixType() == IndexType(IntVect(0,1,0)) &&
                                      src_z.ixType() == IndexType(IntVect(0,0,1)),
-                                     "spread_forces: src_x, src_y and src_z must be face-centred in x, y and z");
+                                     "spread_forces: src_x, src_y and src_z must be face-centered in x, y and z");
     for (const MultiFab* mf : {&src_y, &src_z, z_phys_nd, detJ_cc}) {
         if (mf == nullptr) { continue; }
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(mf->DistributionMap() == src_x.DistributionMap() && mf->boxArray().CellEqual(src_x.boxArray()),
@@ -640,7 +640,7 @@ integrate_source (int dir, const MultiFab& src, const MultiFab* detJ_cc, const G
 {
     BL_PROFILE("erf_actuator::integrate_source()");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(dir >= 0 && dir <= 2 && src.ixType() == IndexType(IntVect::TheDimensionVector(dir)),
-                                     "integrate_source: src must be face-centred in direction dir (0, 1 or 2)");
+                                     "integrate_source: src must be face-centered in direction dir (0, 1 or 2)");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(detJ_cc == nullptr || detJ_cc->nGrow() >= 1, "integrate_source: detJ_cc needs one ghost cell");
     const auto dx = geom.CellSizeArray();
     const Real dxdydz = dx[0] * dx[1] * dx[2];

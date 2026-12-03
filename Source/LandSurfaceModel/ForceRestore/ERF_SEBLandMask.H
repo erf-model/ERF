@@ -62,9 +62,8 @@ seb_land_mask_view (const amrex::iMultiFab* mask, const amrex::MFIter& mfi)
 /**
  * @brief True when @p mask holds a water column on any rank; false for nullptr.
  *
- * Read from the mask each time it is asked: the mask can be rewritten during a run (the
- * WW3 coupling does), and a cached answer would then be wrong. One reduction and one MPI
- * collective per call.
+ * Read from the mask each time it is asked: the mask can be rewritten during a run, and a
+ * cached answer would then be wrong. One reduction and one MPI collective per call.
  */
 [[nodiscard]] inline bool
 seb_land_mask_has_water (const amrex::iMultiFab* mask)

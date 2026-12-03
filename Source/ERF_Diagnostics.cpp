@@ -224,21 +224,7 @@ ERF::compute_max_pressure_gradient_diagnostic (int lev)
 
         if (solverChoice.moisture_type != MoistureType::None) {
 
-            for (MFIter mfi(rho); mfi.isValid(); ++mfi)
-            {
-                Box gbx = mfi.tilebox();
-                gbx.grow(IntVect(ng,ng,ng));
-                if (gbx.smallEnd(2) < 0) gbx.setSmall(2,0);
-
-                const Array4<const Real>& cell_data = lev_new[Vars::cons].array(mfi);
-                const Array4<const Real>&  r_arr = rho.array(mfi);
-                const Array4<      Real>& pp_arr = p.array(mfi);
-                ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-                {
-                    Real qv_for_p = cell_data(i,j,k,RhoQ1_comp)/r_arr(i,j,k);
-                    pp_arr(i,j,k) = getPgivenRTh(cell_data(i,j,k,RhoTheta_comp),qv_for_p);
-                });
-            }
+            fill_pressure_from_eos(lev_new[Vars::cons], p, ng, true, geom[lev].Domain().smallEnd(2));
             compute_gradp(lev, p, geom[lev], *z_phys_cc[lev].get(), mapfac[lev],
                           get_eb(lev), gradp_temp, solverChoice);
 

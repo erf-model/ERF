@@ -24,7 +24,7 @@
 #include "ERF_EOS.H"
 #include "ERF_NumericalConstants.H"
 #include "ERF_MicrophysicsConstants.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_IndexDefines.H"
 #include "ERF_DataStruct.H"
 #include "ERF_NullMoist.H"
@@ -56,7 +56,7 @@ public:
     virtual ~SatAdj () = default;
 
     // cloud physics
-    void AdvanceSatAdj (const SolverChoice& /*solverChoice*/);
+    void AdvanceSatAdj (const SolverChoice& solverChoice);
 
     // Set up for first time
     void
@@ -160,7 +160,8 @@ public:
                                const amrex::Real tabs_old,
                                const amrex::Real pres_mbar,
                                const amrex::Real qv_old,
-                               amrex::Real& qsat)
+                               amrex::Real& qsat,
+                               const SatMethod sat_method = SatMethod::Flatau)
     {
 #ifdef AMREX_USE_FLOAT
         constexpr amrex::Real tol = amrex::Real(1.e-4);
@@ -177,8 +178,7 @@ public:
         // Newton iteration to qv=qsat (cloud phase only)
         //==================================================
         // Saturation moisture fractions
-        erf_qsatw(tabs, pres_mbar, qsat);
-        erf_dtqsatw(tabs, pres_mbar, dqsat);
+        erf_qsatw_dtqsatw(tabs, pres_mbar, qsat, dqsat, sat_method);
 
         // Function for root finding:
         // 0 = -T_new + T_old + L_eff/C_p * (qv - qsat)
@@ -193,8 +193,7 @@ public:
             tabs -= F/dFdT;
 
             // Saturation moisture fractions
-            erf_qsatw(tabs, pres_mbar, qsat);
-            erf_dtqsatw(tabs, pres_mbar, dqsat);
+            erf_qsatw_dtqsatw(tabs, pres_mbar, qsat, dqsat, sat_method);
 
             // Function for root finding:
             // 0 = -T_new + T_old + L_eff/C_p * (qv - qsat)
@@ -247,7 +246,8 @@ public:
                       const amrex::Real pres_mbar,
                       amrex::Real& theta,
                       amrex::Real& qv,
-                      amrex::Real& qc)
+                      amrex::Real& qc,
+                      const SatMethod sat_method = SatMethod::Flatau)
     {
         if (qc < zero) {
             // Repair negative cloud water by transferring the deficit back to vapor,
@@ -259,7 +259,7 @@ public:
         }
 
         amrex::Real qsat;
-        erf_qsatw(tabs, pres_mbar, qsat);
+        erf_qsatw(tabs, pres_mbar, qsat, sat_method);
 
         if ((qv + qc) > qsat) {
             // Total water exceeds saturation at the initial temperature, so the final state
@@ -271,7 +271,7 @@ public:
             const amrex::Real qcprev = qc;
 #endif
 
-            tabs = NewtonSolveSatTemperature(fac_cond, tabs, pres_mbar, qv, qsat);
+            tabs = NewtonSolveSatTemperature(fac_cond, tabs, pres_mbar, qv, qsat, sat_method);
 
             const amrex::Real delta_qv = qv - qsat;
             qv = qsat;
@@ -279,7 +279,7 @@ public:
 
 #if defined(AMREX_DEBUG)
             amrex::Real qsatnew;
-            erf_qsatw(tabs, pres_mbar, qsatnew);
+            erf_qsatw(tabs, pres_mbar, qsatnew, sat_method);
             const amrex::Real qtol = SatAdjMoistureTol(qvprev + qcprev);
             AMREX_ASSERT(std::abs(qv-qsatnew) <= qtol);
             AMREX_ASSERT(std::abs(qv+qc-qvprev-qcprev) <= qtol);
@@ -298,7 +298,7 @@ public:
             tabs -= fac_cond * delta_qc;
             theta = getThgivenTandP(tabs, amrex::Real(100.0)*pres_mbar, rdOcp);
 
-            erf_qsatw(tabs, pres_mbar, qsat);
+            erf_qsatw(tabs, pres_mbar, qsat, sat_method);
             if (qv > qsat) {
 #if defined(AMREX_DEBUG)
                 const amrex::Real qvprev = qv;
@@ -306,7 +306,7 @@ public:
                 const amrex::Real Tprev = tabs;
 #endif
 
-                tabs = NewtonSolveSatTemperature(fac_cond, tabs, pres_mbar, qv, qsat);
+                tabs = NewtonSolveSatTemperature(fac_cond, tabs, pres_mbar, qv, qsat, sat_method);
 
                 const amrex::Real delta_qv = qv - qsat;
                 qv = qsat;
@@ -314,7 +314,7 @@ public:
 
 #if defined(AMREX_DEBUG)
                 amrex::Real qsatnew;
-                erf_qsatw(tabs, pres_mbar, qsatnew);
+                erf_qsatw(tabs, pres_mbar, qsatnew, sat_method);
                 const amrex::Real qtol = SatAdjMoistureTol(qvprev + qcprev);
                 AMREX_ASSERT(qv < qvprev);
                 AMREX_ASSERT(qc > qcprev);

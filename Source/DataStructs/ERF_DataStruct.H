@@ -24,6 +24,7 @@
 #include "ERF_ShocTransportStruct.H"
 #include "ERF_CanopyTurbStruct.H"
 #include "ERF_MOSTUtils.H"
+#include "ERF_SaturationUtils.H"
 
 /**
  * Enum of possible plotfile types.
@@ -815,6 +816,12 @@ struct SolverChoice {
 
         pp.query_enum_case_insensitive("moisture_model",moisture_type);
 
+        // Saturation vapor pressure correlation used throughout ERF. Morrison, WSM6
+        // and WDM6 keep their own correlations (and their Fortran agreement) unless
+        // override_native_saturation is set.
+        pp.query_enum_case_insensitive("saturation_method",saturation_method);
+        pp.queryAdd("override_native_saturation",override_native_saturation);
+
 #ifdef ERF_SBM_AMR_QUALIFICATION
         pp.queryAdd("sbm_amr_qualification_test", sbm_amr_qualification_test);
         pp.queryAdd("sbm_amr_qualification_expect_zero_flow",
@@ -1006,11 +1013,12 @@ struct SolverChoice {
         rad_type = RadiationType::None; // Default
         pp.query_enum_case_insensitive("radiation_model", rad_type);
 
-        // Verify that radiation model cannot be RRTMGP if ERF was not compiled with RRTMGP
-#ifndef ERF_USE_RRTMGP
+        // RRTMGP radiation reads its lookup tables with netCDF. Its AMReX backend needs
+        // nothing else; its Kokkos backend also needs USE_RRTMGP (see ERF_RRTMGP_Backend.H)
+#ifndef ERF_USE_NETCDF
         if (rad_type == RadiationType::RRTMGP)
         {
-            amrex::Error("ERF was not compiled with RRTMGP enabled!");
+            amrex::Error("RRTMGP radiation needs ERF compiled with netCDF (USE_NETCDF=TRUE)");
         }
 #endif
 
@@ -1612,7 +1620,7 @@ struct SolverChoice {
                     amrex::Abort("erf.if_surf_moist_flux and erf.if_surf_moist: give one surface moisture condition, not both");
                 }
                 if (moisture_indices.qv == MoistureComponentIndices::absent) {
-                    amrex::Abort("erf.if_surf_moist_flux / erf.if_surf_moist need a moisture model that carries water vapour "
+                    amrex::Abort("erf.if_surf_moist_flux / erf.if_surf_moist need a moisture model that carries water vapor "
                                  "(erf.moisture_model)");
                 }
                 if (!(std::abs(if_surf_moist_flux) <= amrex::Real(0.01))) {
@@ -1620,7 +1628,7 @@ struct SolverChoice {
                                  "0.0001 is a strong evaporation)");
                 }
                 if (moist_surf_set && !(if_surf_moist <= amrex::Real(0.1))) {
-                    amrex::Abort("erf.if_surf_moist must be in [0, 0.1] kg/kg (a surface water vapour mixing ratio)");
+                    amrex::Abort("erf.if_surf_moist must be in [0, 0.1] kg/kg (a surface water vapor mixing ratio)");
                 }
             }
         }
@@ -1986,7 +1994,7 @@ struct SolverChoice {
             // the moist TKE buoyancy of the k-eqn RANS reads the water vapor and its flux
             if (turbChoice[lev].rans_moist_buoyancy &&
                 moisture_indices.qv == MoistureComponentIndices::absent) {
-                amrex::Abort("erf.rans_moist_buoyancy needs a moisture model that carries water vapour "
+                amrex::Abort("erf.rans_moist_buoyancy needs a moisture model that carries water vapor "
                              "(erf.moisture_model; level " + std::to_string(lev) + ")");
             }
             // the log-consistent shear of the k-eqn RANS assumes the log law of the ground below
@@ -2047,8 +2055,23 @@ struct SolverChoice {
         }
 
         // erf.radiation_model = TwoStream selects the two-stream model; its
-        // erf.radiation.* sub-options are read only then.
-        radChoice.init_params(rad_type == RadiationType::TwoStream, pp_prefix);
+        // erf.radiation.* sub-options are read only then. With RRTMGP only the
+        // force-restore ground's erf.radiation.seb_* inputs are read (ForceRestoreRRTMGP).
+        radChoice.init_params(rad_type == RadiationType::TwoStream,
+                              rad_type == RadiationType::RRTMGP, pp_prefix);
+        // The soil and land-use categories per column from the file feed the two-stream
+        // balance's surface moisture. A land-surface or urban model owns the surface, and
+        // the balance does not supply the surface's moisture then. Checked here, before any
+        // level is made: the land model reads the initial file when the level is made, and
+        // would stop first on the soil fields it needs.
+        if ((radChoice.seb_soil_type_from_file || radChoice.seb_vegetation_type_from_file) &&
+            (lsm_type != LandSurfaceType::None || urban_type != UrbanType::None)) {
+            amrex::Abort(std::string("erf.radiation.seb_") +
+                         (radChoice.seb_soil_type_from_file ? "soil" : "vegetation") +
+                         "_type_from_file = true cannot be used with a land-surface, urban "
+                         "or surface model: it owns the surface, and the two-stream balance "
+                         "does not supply the surface's moisture");
+        }
         if (rad_type == RadiationType::RRTMGP) {
             rrtmgpSolarChoice.read(pp_prefix);
         }
@@ -2819,6 +2842,11 @@ struct SolverChoice {
         } else {
             amrex::Print() << "Moisture Model: None" << std::endl;
         }
+        amrex::Print() << "Saturation Method: " << amrex::getEnumNameString(saturation_method);
+        if (override_native_saturation) {
+            amrex::Print() << " (overrides the Morrison/WSM6/WDM6 correlations)";
+        }
+        amrex::Print() << std::endl;
 
         if (terrain_type == TerrainType::StaticFittedMesh) {
             amrex::Print() << "Terrain Type: StaticFittedMesh" << std::endl;
@@ -3002,6 +3030,16 @@ struct SolverChoice {
 
     inline static
     MeshType mesh_type = MeshType::ConstantDz;
+
+    // Saturation vapor pressure correlation (erf.saturation_method). Static so
+    // that code without a SolverChoice in scope can read it on the host; copy it
+    // to a local before capturing it in a GPU kernel.
+    inline static
+    SatMethod saturation_method = SatMethod::Flatau;
+
+    // Let saturation_method replace the native Morrison/WSM6/WDM6 correlations
+    inline static
+    bool override_native_saturation = false;
 
     /**
      * @brief Override the globally selected mesh type.
@@ -3473,16 +3511,16 @@ struct SolverChoice {
     /** @brief True when the radiation model's outputs feed the land model
      *  (downwelling shortwave, downwelling longwave, solar zenith angle). RRTMGP
      *  writes them for any land model through lsm_output_ptrs; the two-stream
-     *  model writes the broadband three for Noah-MP only
-     *  (TwoStreamRadiation::write_land_forcing), since SLM wants the visible /
-     *  near-infrared direct / diffuse split it does not compute. Both register
+     *  model writes broadband forcing for Noah-MP and partitions its direct and
+     *  diffuse shortwave into visible / near-infrared forcing for SLM. Both register
      *  the outputs in ERF::init_stuff and write them in ERF::advance_radiation;
      *  every site that encodes that rule must use this predicate so wiring
      *  another model in (e.g. Simple, which already runs through the interface)
      *  is one edit. */
     [[nodiscard]] bool rad_feeds_lsm () const {
         return (rad_type == RadiationType::RRTMGP) ||
-               (rad_type == RadiationType::TwoStream && lsm_type == LandSurfaceType::NOAHMP);
+               (rad_type == RadiationType::TwoStream &&
+                (lsm_type == LandSurfaceType::NOAHMP || lsm_type == LandSurfaceType::SLM));
     }
 
     // Does an external ocean coupler supply SST? See the query in init_params.

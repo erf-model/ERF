@@ -31,10 +31,6 @@
 
 using namespace amrex;
 
-#ifdef ERF_USE_NETCDF
-double read_start_time_from_wrfinput (int lev, const std::string& fname);
-#endif
-
 namespace
 {
 
@@ -535,10 +531,12 @@ ERF::WriteCheckpointFile () const
         }
 #endif
 
-        // Two-stream radiation: the force-restore surface state
-        if (solverChoice.rad_type == RadiationType::TwoStream) {
-            two_stream_rad.write_checkpoint(lev, checkpointname);
+        // The force-restore ground of the surface energy balance
+        if (force_restore_land.active()) {
+            force_restore_land.write_checkpoint(lev, checkpointname);
         }
+        // With RRTMGP driving it, the down fluxes held since RRTMGP's last call
+        rrtmgp_land.write_checkpoint(lev, checkpointname);
 
         // Write the LSM data
         if (solverChoice.lsm_type != LandSurfaceType::None) {
@@ -1107,19 +1105,22 @@ ERF::convert_legacy_surface_temperature (
             has_own_init_file(lev) ? static_cast<int>(nc_init_file[lev].size()) : 0;
 
         // Whether an init file after the first, of a finer level that reads its own, had
-        // started by the time of the checkpoint, timed as ErrorEst times it, from the first
-        // init file of the coarser level: without one, it may have
+        // started by the time of the checkpoint, as the binary that wrote the checkpoint timed
+        // it: ErrorEst then measured it from the first init file of the coarser level, not from
+        // level 0 as it does now, which differs for a level of 2 or more whose parent started
+        // late. Without the coarser level's file, it may have
         bool later_init_file_started = false;
         std::string started_file;
         if (lev > 0 && num_own_init_files > 1 && (nc_low_file.empty() || has_own_low_file(lev))) {
             later_init_file_started = true;
-            if (has_own_init_file(lev-1)) {
-                std::vector<double> start_times(num_own_init_files);
-                for (int i = 0; i < num_own_init_files; ++i) {
-                    start_times[i] = read_start_time_from_wrfinput(lev, nc_init_file[lev][i]);
-                }
-                const double coarser_start =
-                    read_start_time_from_wrfinput(lev-1, nc_init_file[lev-1][0]);
+            if (has_own_init_file(lev-1) &&
+                static_cast<int>(nc_init_file_start[lev].size()) == num_own_init_files &&
+                (lev-1 == 0 || !nc_init_file_start[lev-1].empty()))
+            {
+                // Both measured from the start of level 0 (set_nest_start_times)
+                const std::vector<double> start_times(nc_init_file_start[lev].begin(),
+                                                      nc_init_file_start[lev].end());
+                const double coarser_start = (lev-1 == 0) ? 0.0 : nc_init_file_start[lev-1][0];
                 const int started =
                     cst::first_started_later_init_file(start_times, coarser_start, t_new[lev-1]);
                 later_init_file_started = (started > 0);
@@ -2274,12 +2275,14 @@ ERF::ReadCheckpointFile ()
             lsm.ReadCheckpoint(lev, restart_chkfile);
         }
 
-        // Two-stream radiation: the force-restore surface state
-        if (solverChoice.rad_type == RadiationType::TwoStream) {
+        // The force-restore ground of the surface energy balance
+        if (force_restore_land.active()) {
             // Its fields are planar: periodic laterally as the level is, never in z
-            two_stream_rad.read_checkpoint(lev, restart_chkfile,
-                                           erf_checkpoint::lateral_periodicity(geom[lev]));
+            force_restore_land.read_checkpoint(lev, restart_chkfile,
+                                               erf_checkpoint::lateral_periodicity(geom[lev]));
         }
+        rrtmgp_land.read_checkpoint(lev, restart_chkfile,
+                                    erf_checkpoint::lateral_periodicity(geom[lev]));
 
         // Read the radiation heating rates
         std::string RadFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "Qrad_H");

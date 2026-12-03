@@ -114,14 +114,10 @@ constexpr amrex::Real lat_vap  = amrex::Real(2.5e6);     // Latent heat of vapor
 constexpr amrex::Real lat_ice  = amrex::Real(3.337e5);   // latent heat of fusion (J/kg)
 
 //
-// Water phase-change reference temperatures (CAM lineage, used by
-// ERF_SatMethods.H).  The companion parameters epsilo and omeps are plain
-// R_d/R_v ratios rather than microphysics tuning values, so they live in
-// ERF_Constants.H alongside RdoRv.
+// Water phase-change reference temperatures (CAM lineage)
 //
 constexpr amrex::Real tmelt    = amrex::Real(273.15);  // melting temp.
 constexpr amrex::Real h2otrip  = amrex::Real(273.15);  // Triple point temperature of water (K)
 constexpr amrex::Real tboil    = amrex::Real(373.16);  // Boiling point of water at 1 atm (K)
-constexpr amrex::Real ttrice   = amrex::Real(20.00);   // transition range from es over H2O to es over ice
 
 #endif

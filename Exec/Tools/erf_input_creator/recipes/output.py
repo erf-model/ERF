@@ -58,7 +58,7 @@ def output(deck, s) -> None:
             sec.alt("erf.data_log", ("surf.log", "mean.log", "flux.log", "sgs.log"),
                     "adds horizontally averaged profiles; needs erf.profile_int")
             sec.alt("erf.profile_int", steps, "steps between profile rows")
-    sec.alt("erf.destag_profiles", "false", "profiles on their staggered faces (default true: cell centres)")
+    sec.alt("erf.destag_profiles", "false", "profiles on their staggered faces (default true: cell centers)")
     sec.block("logs" in s.outputs, [("erf.der_data_log", "der.log", "time, kinetic energy, enstrophy, internal energy"),
                                     ("erf.energy_data_log", "energy.log", "time, total mass, total energy")])
     sec.alt("erf.check_for_nans", 1, "stop at the first NaN (default 0)")
@@ -98,7 +98,7 @@ def output(deck, s) -> None:
 
     sec = deck.section("OUTPUT: SAMPLING")
     on = "line" in s.outputs
-    sec.note("Line sampling: one vertical column at the domain centre%s." % ("" if on else " (not active)"))
+    sec.note("Line sampling: one vertical column at the domain center%s." % ("" if on else " (not active)"))
     ic, jc = s.n[0] // 2, s.n[1] // 2
     sec.block(on, [("erf.do_line_sampling", "true", ""),
                    ("erf.line_sampling_interval", steps, "steps between samples (or erf.line_sampling_per [s])"),

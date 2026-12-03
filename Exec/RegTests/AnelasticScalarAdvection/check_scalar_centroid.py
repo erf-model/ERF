@@ -6,7 +6,7 @@ Usage: check_scalar_centroid.py <plotfile>
 The deck advects an x-y cosine blob (uniform in z) in a uniform 10 m/s wind on a
 stretched vertical mesh. On every level the blob's x-centroid, taken as a circular
 mean over the periodic domain, must sit at x_c + U t within one cell, and its peak
-must keep at least 80 % of the initial peak (prob_type 11 gives A_0/2 at the centre).
+must keep at least 80 % of the initial peak (prob_type 11 gives A_0/2 at the center).
 """
 import math
 import os

@@ -68,6 +68,10 @@ endif
 # Noah-MP and RRTMGP are independent, matching the CMake options: Noah-MP needs
 # only NetCDF, and runs against whichever radiation model is selected, either
 # RRTMGP or the two-stream scheme.
+#
+# RRTMGP radiation itself needs only NetCDF: every build with USE_NETCDF=TRUE has
+# its AMReX backend (erf.rrtmgp_backend = amrex). USE_RRTMGP=TRUE adds its Kokkos
+# backend, the RRTMGP library, and with it Kokkos.
 ifeq ($(USE_NOAHMP), TRUE)
   override USE_NETCDF = TRUE
 endif
@@ -494,9 +498,11 @@ ifeq ($(USE_FFT),TRUE)
     DEFINES += -DERF_USE_FFT
 endif
 
-ifeq ($(USE_WW3_COUPLING), TRUE)
-    DEFINES += -DERF_USE_WW3_COUPLING
-endif
+# The ERF side of the coupling to a wave model, which a driver (COASTER) runs
+ERF_COUPLING_DIR = $(ERF_SOURCE_DIR)/Coupling
+include $(ERF_COUPLING_DIR)/Make.package
+VPATH_LOCATIONS   += $(ERF_COUPLING_DIR)
+INCLUDE_LOCATIONS += $(ERF_COUPLING_DIR)
 
 ERF_LSM_DIR = $(ERF_SOURCE_DIR)/LandSurfaceModel
 include $(ERF_LSM_DIR)/Make.package
@@ -512,6 +518,11 @@ ERF_LSM_SLM_DIR = $(ERF_SOURCE_DIR)/LandSurfaceModel/SLM
 include $(ERF_LSM_SLM_DIR)/Make.package
 VPATH_LOCATIONS   += $(ERF_LSM_SLM_DIR)
 INCLUDE_LOCATIONS += $(ERF_LSM_SLM_DIR)
+
+ERF_LSM_FORCE_RESTORE_DIR = $(ERF_SOURCE_DIR)/LandSurfaceModel/ForceRestore
+include $(ERF_LSM_FORCE_RESTORE_DIR)/Make.package
+VPATH_LOCATIONS   += $(ERF_LSM_FORCE_RESTORE_DIR)
+INCLUDE_LOCATIONS += $(ERF_LSM_FORCE_RESTORE_DIR)
 
 ERF_URBAN_DIR = $(ERF_SOURCE_DIR)/UrbanModel
 include $(ERF_URBAN_DIR)/Make.package
@@ -597,10 +608,13 @@ include $(ERF_RAD_DIR)/Make.package
 VPATH_LOCATIONS   += $(ERF_RAD_DIR)
 INCLUDE_LOCATIONS += $(ERF_RAD_DIR)
 
+# RRTMGP radiation reads its lookup tables with netCDF, so it is only built with it
+ifeq ($(USE_NETCDF), TRUE)
 ERF_RAD_RRTMGP_DIR = $(ERF_SOURCE_DIR)/Radiation/RRTMGP
 include $(ERF_RAD_RRTMGP_DIR)/Make.package
 VPATH_LOCATIONS   += $(ERF_RAD_RRTMGP_DIR)
 INCLUDE_LOCATIONS += $(ERF_RAD_RRTMGP_DIR)
+endif
 
 ERF_RAD_SIMPLE_DIR = $(ERF_SOURCE_DIR)/Radiation/Simple
 include $(ERF_RAD_SIMPLE_DIR)/Make.package
@@ -612,7 +626,8 @@ include $(ERF_RADIATION_DIR)/Make.package
 VPATH_LOCATIONS   += $(ERF_RADIATION_DIR)
 INCLUDE_LOCATIONS += $(ERF_RADIATION_DIR)
 
-# If using RRTMGP Radiation, compile relevant source and headers
+# If using the RRTMGP library (the Kokkos backend of RRTMGP radiation), compile its
+# source and headers
 ifeq ($(USE_RRTMGP), TRUE)
 
   DEFINES += -DERF_USE_RRTMGP

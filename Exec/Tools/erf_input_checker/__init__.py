@@ -13,8 +13,8 @@ and reports, in order of severity:
              that help a reader judge the deck.
 
 Each area of the deck is checked by its own class in ``checks/``; the
-time-step and initialisation checks have one class per mode (compressible or
-anelastic, idealised or real-data), chosen from the deck.
+time-step and initialization checks have one class per mode (compressible or
+anelastic, idealized or real-data), chosen from the deck.
 """
 
 from .deck import Deck, parse_deck            # noqa: F401

@@ -309,9 +309,22 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
             amrex::Real w_damping_coeff = solverChoice.dampingChoice.w_damping_coeff;
             amrex::Real cflw_lim        = solverChoice.dampingChoice.w_damping_cfl;
 
-            for ( MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi)
+#ifndef AMREX_USE_GPU
+            // Each tile collects its messages and they are printed in tile order after
+            // the loop, so the output is the same whatever the number of threads
+            amrex::Vector<std::string> w_damping_msgs(
+                MFIter(S_data[IntVars::cons],TilingIfNotGPU()).length());
+#endif
+
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+            for ( MFIter mfi(S_data[IntVars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
             {
                 Box tbz = mfi.nodaltilebox(2);
+#ifndef AMREX_USE_GPU
+                std::string* tile_msgs = &w_damping_msgs[mfi.tileIndex()];
+#endif
 
                 const Array4<const Real>& z_nd_arr  = z_phys_nd[level]->const_array(mfi);
 
@@ -367,12 +380,20 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                         AMREX_DEVICE_PRINTF("t=%f w-damping applied at (%d,%d,%d) for w-CFL = %f > %f : %f --> %f\n",
                                old_time+dt_adv, i,j,k, cflw, cflw_lim, sgn_w*wmag, rho_w(i,j,k)/rho_on_w_face);
 #else
-                        printf("t=%f w-damping applied at (%d,%d,%d) for w-CFL = %f > %f : %f --> %f\n",
+                        char msg[256];
+                        std::snprintf(msg, sizeof(msg),
+                               "t=%f w-damping applied at (%d,%d,%d) for w-CFL = %f > %f : %f --> %f\n",
                                old_time+dt_adv, i,j,k, cflw, cflw_lim, sgn_w*wmag, rho_w(i,j,k)/rho_on_w_face);
+                        tile_msgs->append(msg);
 #endif
                     }
                 });
             }
+#ifndef AMREX_USE_GPU
+            for (const auto& tile_msgs : w_damping_msgs) {
+                if (!tile_msgs.empty()) { std::fputs(tile_msgs.c_str(), stdout); }
+            }
+#endif
         }
 
         apply_bcs(S_data, new_substep_time, ng_cons, ng_vel, fast_only=true, vel_and_mom_synced=false);

@@ -53,10 +53,10 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     // microphysics): the surface precipitation accumulation at the start of the step, before
     // the dycore and microphysics change it; its change over the step is the rain the
     // post-dycore update takes (hydrology_end_step below). A no-op otherwise. A level whose
-    // boxes do not span z never runs the balance (the two-stream solver returns early there),
-    // so it takes no rain rate either.
-    if (solverChoice.rad_type == RadiationType::TwoStream && !rad_level_needs_interpolation(lev)) {
-        two_stream_rad.hydrology_begin_step(lev, micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
+    // balance does not run (a nest aloft, or one with buildings; seb_balance_runs()) takes
+    // no rain rate either.
+    if (force_restore_land.active() && seb_balance_runs(lev)) {
+        force_restore_land.hydrology_begin_step(lev, micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
                                                        : SurfacePrecipAccumulationSources{},
                                             geom[lev].Domain().smallEnd(2));
     }
@@ -110,6 +110,9 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     {
         if (solverChoice.use_wvel_perturbation(lev)) { // CPM_W
             auto m_ixtype = W_old.boxArray().ixType();
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
             for (MFIter mfi(W_old,TileNoZ()); mfi.isValid(); ++mfi) {
                 Box bx  = mfi.tilebox();
                 const Array4<Real> &cell_data  = W_old.array(mfi);
@@ -123,6 +126,9 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
             // The direct perturbation stores a rate, so it adds rate * dt at every step;
             //    CPM stores the increment itself, which it adds once per refresh
             const Real pert_scale = (solverChoice.pert_type[lev] == PerturbationType::Direct) ? Real(dt_lev) : one;
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
             for (MFIter mfi(S_old,TileNoZ()); mfi.isValid(); ++mfi) {
                 Box bx  = mfi.tilebox();
                 const Array4<Real> &cell_data  = S_old.array(mfi);
@@ -341,8 +347,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
         check_vels_for_nans(rU_old[lev],rV_old[lev],rW_old[lev]);
     }
 
-    // We only test on low temp if we have a moisture model because we are protecting against
-    //    the test on low temp inside the moisture models
+    // We only test on low temp if we have a moisture model, whose saturation vapor
+    //    pressure correlations are only fit down to sat_min_fit_t
     if (solverChoice.moisture_type != MoistureType::None) {
         if (verbose > 1) {
             amrex::Print() << "Testing on low temperature before dycore" << std::endl;
@@ -376,8 +382,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
         check_vels_for_nans(rU_new[lev],rV_new[lev],rW_new[lev]);
     }
 
-    // We only test on low temp if we have a moisture model because we are protecting against
-    //    the test on low temp inside the moisture models
+    // We only test on low temp if we have a moisture model, whose saturation vapor
+    //    pressure correlations are only fit down to sat_min_fit_t
     if (solverChoice.moisture_type != MoistureType::None) {
         if (verbose > 1) {
             amrex::Print() << "Testing on low temperature after dycore" << std::endl;
@@ -579,6 +585,14 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     }
 #endif
 
+    // The force-restore hydrology's rain of the step just taken (hydrology_begin_step above),
+    // before the post-dycore balance step takes it. A no-op without the balance.
+    if (force_restore_land.active() && seb_balance_runs(lev)) {
+        force_restore_land.hydrology_end_step(lev, micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
+                                                     : SurfacePrecipAccumulationSources{},
+                                          geom[lev].Domain().smallEnd(2), dt_lev);
+    }
+
     // ***********************************************************************************************
     // Two-stream radiation, post-dycore call: reports the cached flux
     // diagnostics and advances the force-restore surface state by dt_lev.
@@ -605,11 +619,6 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
         if (m_SurfaceModel) {
             radiation_inputs = m_SurfaceModel->get_radiation_fields(lev);
         }
-        if (!rad_level_needs_interpolation(lev)) {
-            two_stream_rad.hydrology_end_step(lev, micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
-                                                         : SurfacePrecipAccumulationSources{},
-                                              geom[lev].Domain().smallEnd(2), dt_lev);
-        }
         two_stream_rad.advance(lev, iteration, time + dt_lev, dt_lev, "post_dycore",
                                vars_old[lev][Vars::cons], z_phys_nd[lev].get(), geom[lev],
                                lsm, radiation_inputs, noahmp_active,
@@ -618,6 +627,16 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                                time + dt_lev + start_time, use_datetime,
                                lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get(),
                                seb_surface_maps(lev));
+    }
+    // RRTMGP driving the force-restore ground, post-dycore: the ground's residual and its
+    // step by dt_lev on the net radiation formed before the dycore (advance_radiation).
+    if (rrtmgp_land.active() && seb_balance_runs(lev)) {
+        const MultiFab* sfc_sens_flux = nullptr;
+        const MultiFab* sfc_laten_flux = nullptr;
+        seb_surface_layer_fluxes(lev, sfc_sens_flux, sfc_laten_flux);
+        rrtmgp_land.post_dycore(lev, istep[lev], dt_lev, lsm, sfc_sens_flux, sfc_laten_flux,
+                                geom[lev].Domain().smallEnd(2), seb_surface_maps(lev),
+                                lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get());
     }
     if (solverChoice.compute_mean_vars) {
         // The interval window is shared by all AMR levels.  Reset it before

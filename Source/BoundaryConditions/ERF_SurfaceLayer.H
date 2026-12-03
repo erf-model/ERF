@@ -27,6 +27,7 @@
 #include "ERF_SurfaceModel.H"
 #include "ERF_SurfaceTemperature.H"
 #include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_EB.H"
 
 namespace erf_surface_layer {
@@ -403,8 +404,28 @@ public:
       }
       if (rough_land_string == "constant") {
           rough_type_land = RoughCalcType::CONSTANT;
+      } else if (rough_land_string == "vegetation_table") {
+          // Per-column z0 from the land-use map (ERF::apply_seb_roughness_map), handed over
+          // through set_land_roughness; the flux kernels treat it as a fixed roughness.
+          rough_type_land = RoughCalcType::VEGETATION_TABLE;
+          const std::string key = a_pp_prefix + ".most.roughness_type_land = vegetation_table";
+          if (m_face != amrex::Orientation(2, amrex::Orientation::low)) {
+              amrex::Abort(key + " is supported only on the z-low face");
+          }
+          if (flux_type != FluxCalcType::MOENG && flux_type != FluxCalcType::ROTATE) {
+              amrex::Abort(key + " needs the moeng or rotate flux type: the custom, rico and "
+                           "bulk_coeff fluxes use no roughness length over land");
+          }
+          if (m_terrain_type == TerrainType::EB) {
+              amrex::Abort(key + " is not supported with EB terrain: the map is planar");
+          }
+          if (pp.contains("most.roughness_file_name")) {
+              amrex::Abort(key + " cannot be used with " + a_pp_prefix +
+                           ".most.roughness_file_name: both give each column its roughness");
+          }
       } else {
-          amrex::Abort("Undefined MOST roughness type for land!");
+          amrex::Abort("Undefined MOST roughness type for land: " + rough_land_string_in +
+                       " (constant or vegetation_table)");
       }
 
       // Allow for smooth-flow limit?
@@ -451,6 +472,26 @@ public:
           rough_type_sea = RoughCalcType::CONSTANT;
       } else {
           amrex::Abort("Undefined MOST roughness type for sea!");
+      }
+
+      // With vegetation_table the land columns take their roughness from the table, so
+      // most.z0 can only be the water roughness of a constant sea roughness.
+      if (rough_type_land == RoughCalcType::VEGETATION_TABLE && m_z0_given &&
+          rough_type_sea != RoughCalcType::CONSTANT) {
+          amrex::Abort(a_pp_prefix + ".most.roughness_type_land = vegetation_table cannot be "
+                       "used with " + a_pp_prefix + ".most.z0 unless " + a_pp_prefix +
+                       ".most.roughness_type_sea = constant: the land columns take their "
+                       "roughness from the vegetation table, and most.z0 is then the roughness "
+                       "of the water columns only");
+      }
+      // ... and with a constant sea roughness it must be given: the one land roughness of
+      // Noah-MP's tables (or 0.1 m) would otherwise stand for water.
+      if (rough_type_land == RoughCalcType::VEGETATION_TABLE && !m_z0_given &&
+          rough_type_sea == RoughCalcType::CONSTANT) {
+          amrex::Abort(a_pp_prefix + ".most.roughness_type_land = vegetation_table with " +
+                       a_pp_prefix + ".most.roughness_type_sea = constant needs " +
+                       a_pp_prefix + ".most.z0, the roughness of the water columns (for "
+                       "instance 2e-4 m for a lake or calm sea)");
       }
 
       // use skin temperature instead of sea-surface temperature
@@ -678,6 +719,13 @@ public:
       // canonical SurfaceLayer theta field at the z-low surface.
       pp.queryAdd("most.use_sfc_fluxes", m_use_sfc_fluxes);
       pp.queryAdd("most.use_sfc_sst", m_use_sfc_sst);
+      // most.use_sfc_fluxes turns the flux type into custom below, after the constructor's
+      // check of the flux type for the map.
+      if (land_roughness_from_map() && m_use_sfc_fluxes) {
+          amrex::Abort(m_pp_prefix + ".most.roughness_type_land = vegetation_table cannot be "
+                       "used with " + m_pp_prefix + ".most.use_sfc_fluxes: the prescribed "
+                       "fluxes use no roughness length over land");
+      }
       if (m_use_sfc_fluxes && m_use_sfc_sst) {
           amrex::Abort("Only one of most.use_sfc_fluxes and most.use_sfc_sst may be enabled");
       }
@@ -929,23 +977,9 @@ public:
           read_custom_roughness(lev, fname);
       }
 
-      // The surface layer normalizes with ln(zref / z0), so the reference height
-      // must lie above the roughness length in every column.  With the default
-      // (the first cell center) a fine mesh over a rough surface can fail this.
-      {
-          const amrex::MultiFab* zref = m_ma.get_zref(lev);
-          if (zref && zref->boxArray() == z_0[lev].boxArray()) {
-              amrex::MultiFab margin(ba_flux, dm, ncomp, 0);
-              amrex::MultiFab::Copy(margin, *zref, 0, 0, ncomp, 0);
-              amrex::MultiFab::Subtract(margin, z_0[lev], 0, 0, ncomp, 0);
-              if (margin.min(0) <= zero) {
-                  amrex::Abort(m_pp_prefix + ".most.zref (or the first cell center), "
-                               + std::to_string(zref->min(0)) + " m at its lowest, must exceed "
-                               + m_pp_prefix + ".most.z0, " + std::to_string(z_0[lev].max(0))
-                               + " m at its largest, in every column");
-              }
-          }
-      }
+      // With the map, z0 still holds z0_const in every column here; set_land_roughness makes
+      // the check once the land columns hold their own values.
+      if (!land_roughness_from_map()) { check_zref_above_z0(lev); }
 
       // 2D MFs for U*, T*, T_surf
       //--------------------------------------------------------
@@ -1793,21 +1827,19 @@ public:
    *                            where the field's VegetationFraction is positive, the
    *                            canopy's (two_source_surface_mixing_ratio), not from the
    *                            soil-water factor alone:
-   *                            the two-stream balance passes true whenever it has a soil type
-   * @param[in] hs              the canopy's vapor-deficit parameter [1/(kg/kg)]; 0 without
-   *                            vegetation
+   *                            the two-stream balance passes true whenever it has a soil type;
+   *                            the canopy's vapor-deficit parameter is then the field's
+   *                            VaporDeficitParameter, column by column
    */
   void set_skin_moisture (const int& lev, const amrex::MultiFab* moisture,
-                          bool use_resistances = false, amrex::Real hs = amrex::Real(0))
+                          bool use_resistances = false)
   {
       if (lev >= static_cast<int>(m_skin_moisture_lev.size())) {
           m_skin_moisture_lev.resize(lev + 1, nullptr);
           m_skin_moisture_resistances_lev.resize(lev + 1, 0);
-          m_skin_moisture_hs_lev.resize(lev + 1, amrex::Real(0));
       }
       m_skin_moisture_lev[lev] = moisture;
       m_skin_moisture_resistances_lev[lev] = use_resistances ? 1 : 0;
-      m_skin_moisture_hs_lev[lev] = hs;
   }
 
   /**
@@ -1853,6 +1885,69 @@ public:
 
   /** The constant roughness length [m] the levels take. */
   [[nodiscard]] amrex::Real roughness () const { return z0_const; }
+
+  /**
+   * Whether the land columns take their roughness from a map handed over by
+   * set_land_roughness (most.roughness_type_land = vegetation_table) rather than z0_const.
+   */
+  [[nodiscard]] bool land_roughness_from_map () const
+  {
+      return rough_type_land == RoughCalcType::VEGETATION_TABLE;
+  }
+
+  /** The ParmParse prefix of this face's inputs (erf, or erf.zlo with face inputs). */
+  [[nodiscard]] const std::string& pp_prefix () const { return m_pp_prefix; }
+
+  /** Whether the water columns keep z0_const (most.roughness_type_sea = constant). */
+  [[nodiscard]] bool sea_roughness_is_constant () const
+  {
+      return rough_type_sea == RoughCalcType::CONSTANT;
+  }
+
+  /** Whether the land roughness is not iterated: constant, or per column from the map. */
+  [[nodiscard]] bool land_roughness_is_fixed () const
+  {
+      return rough_type_land == RoughCalcType::CONSTANT ||
+             rough_type_land == RoughCalcType::VEGETATION_TABLE;
+  }
+
+  /**
+   * Give the columns of level lev the roughness lengths of @p z0_columns, a one-component
+   * MultiFab on the level's 2D grids (k = the domain's lowest index). A column where it is
+   * > 0 takes that value; a column where it is <= 0 (water) keeps its roughness. The ghost
+   * cells and the copies of a grid split in z are filled after, and the check that the
+   * reference height lies above z0 runs again.
+   *
+   * Only with land_roughness_from_map(), on the z-low face; call it after
+   * make_SurfaceLayer_at_level (which sets z0_const everywhere) and after a checkpoint is
+   * read.
+   */
+  void set_land_roughness (int lev, const amrex::MultiFab& z0_columns);
+
+  /**
+   * Abort unless the reference height (most.zref, or the first cell center) exceeds z0 in
+   * every column of level lev. Runs where z0 is set: make_SurfaceLayer_at_level and
+   * set_land_roughness.
+   */
+  void check_zref_above_z0 (int lev) const
+  {
+      const amrex::MultiFab* zref = m_ma.get_zref(lev);
+      if (zref && zref->boxArray() == z_0[lev].boxArray()) {
+          amrex::MultiFab margin(z_0[lev].boxArray(), z_0[lev].DistributionMap(), 1, 0);
+          amrex::MultiFab::Copy(margin, *zref, 0, 0, 1, 0);
+          amrex::MultiFab::Subtract(margin, z_0[lev], 0, 0, 1, 0);
+          if (margin.min(0) <= zero) {
+              const std::string z0_key = land_roughness_from_map()
+                  ? "the roughness of " + m_pp_prefix + ".most.roughness_type_land = vegetation_table"
+                    " (or of the water columns)"
+                  : m_pp_prefix + ".most.z0";
+              amrex::Abort(m_pp_prefix + ".most.zref (or the first cell center), "
+                           + std::to_string(zref->min(0)) + " m at its lowest, must exceed "
+                           + z0_key + ", "
+                           + std::to_string(z_0[lev].max(0)) + " m at its largest, in every column");
+          }
+      }
+  }
 
   /**
    * Return whether prescribed surface fluxes are active.
@@ -2127,7 +2222,8 @@ public:
     CHARNOCK,
     MODIFIED_CHARNOCK,
     DONELAN,
-    WAVE_COUPLED
+    WAVE_COUPLED,
+    VEGETATION_TABLE ///< Land only: per-column z0 from the land-use map (set_land_roughness)
   };
 
   enum struct PBLHeightCalcType { None, MYNN25, YSU, MRF };
@@ -2320,7 +2416,6 @@ private:
   // field, per level (set_skin_moisture), so setting one level never changes another's.
   amrex::Vector<const amrex::MultiFab*> m_skin_moisture_lev;
   amrex::Vector<int> m_skin_moisture_resistances_lev;
-  amrex::Vector<amrex::Real> m_skin_moisture_hs_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_data_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_flux_lev;
   amrex::Vector<std::string> m_lsm_data_name;

@@ -120,6 +120,10 @@ target_sources(${erf_exe_name}
     # ghost fill must zero the derivative along the physical normal, at cells and faces.
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestTerrainGhostFillMapFac.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestInflowProfile.cpp
+    # Motivation: theta and tke from a terrain-following inflow profile were imposed at the
+    # edge cell's height above the ground, not the face's, where the open-face diffusion
+    # takes the ghost as the face value (erf-model/ERF#5391)
+    ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestInflowProfileFaceHeight.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestSurfaceLayerStress.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestSurfaceLayer.cpp
     # Motivation: the roughness inverted from surface fluxes must stay inside its bounds.
@@ -143,6 +147,9 @@ target_sources(${erf_exe_name}
     # Motivation: the input sponge's per-height reduction read every k from every box, so a
     # refined region that does not reach the top was read outside its data.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
+    # Motivation: PlaneAverage counted no box for the first plane of a box that sits on
+    # another in z, so the profiles it feeds were wrong wherever the grids were split in z.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestWrfBoundaryDensity.cpp
     # Motivation: the wrfbdy time-interpolation weight must follow the elapsed time to roundoff,
     # not to the ~2.4e-7 s spacing of doubles at epoch times.
@@ -332,6 +339,10 @@ target_sources(${erf_exe_name}
     # column keeps its state and the sweep's longwave boundary there is the surface
     # layer's sea surface temperature (sigma T_sea^4), not the balance's skin.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamLandMask.cpp
+    # Motivation: RRTMGP drives the force-restore ground: the ground keeps the down fluxes
+    # of each RRTMGP call, forms (1 - alpha) SW_dn and eps (LW_dn - sigma T_s^4) with its
+    # current skin at every step, waits for the first call, and checkpoints what it holds.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreRRTMGP.cpp
     # Motivation: with erf.radiation.seb_init_skin_from_file the balance's skin of a land
     # column starts at the initial file's TSK or SKINTEMP and a water column keeps
     # erf.rad_t_sfc; a land value that is not finite or lies outside the range the balance
@@ -356,6 +367,12 @@ target_sources(${erf_exe_name}
     # absorbed shortwave in the ratio of (1 - albedo) and absorbed longwave in the ratio
     # of the emissivity between two columns under the same sky.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSurfaceMaps.cpp
+    # Motivation: with erf.radiation.seb_soil_type_from_file and
+    # seb_vegetation_type_from_file each column's moisture must take the Noah-MP
+    # parameters of its own soil and land-use category from the file, a water or unknown
+    # category the inputs' one category, bare categories (13, 15-17, 20) no canopy, and maps of the
+    # inputs' categories must leave the field bit-identical.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBTypeMaps.cpp
     # Motivation: with erf.ibseb.sun_mode = two_stream the building faces must
     # see the two-stream columns' sun: the same zenith, a morning sun in the
     # east, and the start date read the same way.
@@ -385,7 +402,8 @@ target_sources(${erf_exe_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSnow.cpp
     # Motivation: the forcing the two-stream model hands Noah-MP must be the
     # downwelling SW and LW at the surface interface and a zenith cosine floored
-    # at zero, copied into the land model's k = 0 plane and nowhere else.
+    # at zero; for SLM its gray direct/diffuse shortwave partition must preserve
+    # broadband flux. Outputs are copied into the land model's k = 0 plane only.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamLandForcing.cpp
     # Motivation: the building faces (erf.ibseb.radiation = two_stream) must get the
     # Beer-Lambert beam at every interface up to the highest one they read, blended
@@ -1590,6 +1608,8 @@ if(ERF_ENABLE_MPI)
       ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestTerrainFineColumns.cpp
       # The boxes are spread over the ranks, so a k may be held by another rank only
       ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
+      # The boxes are spread over the ranks, so a plane is summed over the ranks too
+      ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTopographicShading.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudOptics.cpp
       # The immersed average down copies the fine sums to the coarse layout: check it across ranks

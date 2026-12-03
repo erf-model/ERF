@@ -288,10 +288,10 @@ void SuperDropletsMoist::Copy_State_to_Micro (const MultiFab& a_cons_vars,
     // compute saturation ratio for water
     {
         // Get vapor material properties object for water
-        auto& vapour_mat = m_super_droplets->getSpeciesMaterial(Species::Name::H2O);
+        auto& vapor_mat = m_super_droplets->getSpeciesMaterial(Species::Name::H2O);
 
         // Compute saturation ratio
-        vapour_mat.computeSaturationVapFrac( (*m_mic_fab_vars[lev][MicVar_SD::rh_w]),
+        vapor_mat.computeSaturationVapFrac( (*m_mic_fab_vars[lev][MicVar_SD::rh_w]),
                                              (*m_mic_fab_vars[lev][MicVar_SD::temperature]),
                                              (*m_mic_fab_vars[lev][MicVar_SD::pressure]) );
 
@@ -312,9 +312,9 @@ void SuperDropletsMoist::Copy_State_to_Micro (const MultiFab& a_cons_vars,
 
     // compute saturation ratio for ice
     if (m_with_ice) {
-        auto& vapour_mat_ice = m_super_droplets->getSpeciesMaterial(Species::Name::ice);
+        auto& vapor_mat_ice = m_super_droplets->getSpeciesMaterial(Species::Name::ice);
 
-        vapour_mat_ice.computeSaturationVapFrac( (*m_mic_fab_vars[lev][MicVar_SD::rh_i]),
+        vapor_mat_ice.computeSaturationVapFrac( (*m_mic_fab_vars[lev][MicVar_SD::rh_i]),
                                              (*m_mic_fab_vars[lev][MicVar_SD::temperature]),
                                              (*m_mic_fab_vars[lev][MicVar_SD::pressure]) );
 
@@ -335,8 +335,8 @@ void SuperDropletsMoist::Copy_State_to_Micro (const MultiFab& a_cons_vars,
 
     // other species
     for (int is = m_istart_sp; is < m_num_species; is++) {
-        auto& vapour_mat_sp = m_super_droplets->getSpeciesMaterial(m_species[is]);
-        vapour_mat_sp.computeSaturationVapFrac((*m_mic_fab_vars[lev][s_sr_idx(is,m_istart_sp)]),
+        auto& vapor_mat_sp = m_super_droplets->getSpeciesMaterial(m_species[is]);
+        vapor_mat_sp.computeSaturationVapFrac((*m_mic_fab_vars[lev][s_sr_idx(is,m_istart_sp)]),
                                             (*m_mic_fab_vars[lev][MicVar_SD::temperature]),
                                             (*m_mic_fab_vars[lev][MicVar_SD::pressure]) );
         for (   MFIter mfi(*m_mic_fab_vars[lev][s_sr_idx(is,m_istart_sp)]); mfi.isValid();
@@ -739,8 +739,8 @@ void SuperDropletsMoist::rainAccumulation (const MultiFab& a_z_phys_nd)
     int k_lo = domain.smallEnd(2);
     auto dt = m_dt;
 
-    auto& vapour_mat = m_super_droplets->getSpeciesMaterial(Species::Name::H2O);
-    auto mat_density = vapour_mat.m_density;
+    auto& vapor_mat = m_super_droplets->getSpeciesMaterial(Species::Name::H2O);
+    auto mat_density = vapor_mat.m_density;
 
     MultiFab mf_zflux( m_mic_fab_vars[lev][MicVar_SD::rain_accum]->boxArray(),
                        m_mic_fab_vars[lev][MicVar_SD::rain_accum]->DistributionMap(),
@@ -782,8 +782,8 @@ void SuperDropletsMoist::snowAccumulation (const MultiFab& a_z_phys_nd)
         int k_lo = domain.smallEnd(2);
         auto dt = m_dt;
 
-        auto& vapour_mat = m_super_droplets->getSpeciesMaterial(Species::Name::ice);
-        auto mat_density = vapour_mat.m_density;
+        auto& vapor_mat = m_super_droplets->getSpeciesMaterial(Species::Name::ice);
+        auto mat_density = vapor_mat.m_density;
         // The precipitation total is in mm of liquid water
         const Real water_density = m_super_droplets->getSpeciesMaterial(Species::Name::H2O).m_density;
 

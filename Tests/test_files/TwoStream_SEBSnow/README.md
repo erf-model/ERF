@@ -3,7 +3,7 @@
 ## Purpose
 
 Checks the force-restore snow layer of the two-stream surface energy balance
-(`erf.radiation.seb_snow_enable`, `Source/Radiation/TwoStream/ERF_ForceRestoreSnow.H`)
+(`erf.radiation.seb_snow_enable`, `Source/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSnow.H`)
 against the closed forms of the scheme it implements: the snow routine of ISBA as described
 in Sec. 2.1 of Douville, Royer and Mahfouf (1995), for bare ground.
 

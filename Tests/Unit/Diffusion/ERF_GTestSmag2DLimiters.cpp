@@ -233,12 +233,12 @@ TEST(Smag2DLimiters, NeighbourhoodBoundCoversVaryingCoefficients)
     EXPECT_LT(local, std::abs(lambda) / Real(4));
     // ... the neighborhood bound does not, for either cell.  Each cell's 3x3x3 neighborhood
     // alternates A and B in x (periodic line), and is uniform in y and z.
-    for (int centre = 0; centre < 2; ++centre) {
+    for (int center = 0; center < 2; ++center) {
         std::vector<Real> K(27), rho(27);
         for (int kk = 0; kk < 3; ++kk) {
         for (int jj = 0; jj < 3; ++jj) {
         for (int ii = 0; ii < 3; ++ii) {
-            const bool is_A = ((ii + centre) % 2 == 1);
+            const bool is_A = ((ii + center) % 2 == 1);
             K  [ii + 3*jj + 9*kk] = is_A ? KA : KB;
             rho[ii + 3*jj + 9*kk] = is_A ? rA : rB;
         }}}

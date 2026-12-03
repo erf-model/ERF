@@ -275,6 +275,29 @@ init_my_custom_terrain ( const Geometry& geom,
                 }
             });
 
+        } else if (custom_terrain_type == "TriangularRidge") {
+
+            // Triangular ridge in the x-direction:
+            //   z = z_offset + ridge_slope * (ridge_half_width - |x - ridge_xc|)  for |x - ridge_xc| < ridge_half_width,
+            //   z = z_offset otherwise,
+            // so the peak height is ridge_slope * ridge_half_width. x and ridge_xc are physical
+            // (x / mf_m), the same coordinates as prob.pert_xc of the "Acoustic Energy" problem.
+            Real half_width = Real(1000.0); pp_prob.queryAdd("ridge_half_width", half_width);
+            Real slope      = Real(0.1);    pp_prob.queryAdd("ridge_slope"     , slope);
+            Real ridge_xc   = xcen;         pp_prob.queryAdd("ridge_xc"        , ridge_xc);
+            Real z_offset   = zero;         pp_prob.queryAdd("z_offset"        , z_offset);
+
+            ParallelFor(zbx, [=] AMREX_GPU_DEVICE (int i, int j, int)
+            {
+                // Clip indices for ghost-cells
+                int ii = amrex::min(amrex::max(i,domlo_x),domhi_x);
+
+                // Location of nodes
+                Real x = (ProbLoArr[0] + ii * dx[0]) / mf_m - ridge_xc;
+                z_arr(i,j,k0) = z_offset + slope * amrex::max(half_width - std::abs(x), Real(0.));
+
+            });
+
         } else if (custom_terrain_type == "None") {
             // A flat surface at the bottom of the domain
             Real z_bot = ProbLoArr[2];

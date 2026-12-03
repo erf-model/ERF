@@ -103,6 +103,17 @@ endif()
 string(REPLACE "," ";" diag_level_list "${DIAG_LEVELS}")
 message(STATUS "TwoStream column check will run on level(s): ${check_level_list}")
 
+set(slm_shortwave_args "")
+if((DEFINED SLM_SHORTWAVE_COMPONENTS AND NOT "${SLM_SHORTWAVE_COMPONENTS}" STREQUAL "") OR
+   (DEFINED SLM_SHORTWAVE_TOTAL AND NOT "${SLM_SHORTWAVE_TOTAL}" STREQUAL ""))
+    if(NOT DEFINED SLM_SHORTWAVE_COMPONENTS OR NOT DEFINED SLM_SHORTWAVE_TOTAL OR
+       "${SLM_SHORTWAVE_COMPONENTS}" STREQUAL "" OR "${SLM_SHORTWAVE_TOTAL}" STREQUAL "")
+        message(FATAL_ERROR
+            "SLM_SHORTWAVE_COMPONENTS and SLM_SHORTWAVE_TOTAL must be given together")
+    endif()
+    list(APPEND slm_shortwave_args "${SLM_SHORTWAVE_COMPONENTS}" "${SLM_SHORTWAVE_TOTAL}")
+endif()
+
 # The diagnostics CSV must actually carry a row for every level that was checked.
 #
 # The 1-rank vs NRANKS byte-comparison above cannot see this: it passes just as well if
@@ -144,7 +155,7 @@ two_stream_launcher(1 checker_launcher)
 foreach(check_level IN LISTS check_level_list)
     set(level_log "${CHECKER_LOG}.lev${check_level}")
     execute_process(
-        COMMAND ${checker_launcher} ${CHECKER} ${PLOTFILE} ${check_level}
+        COMMAND ${checker_launcher} ${CHECKER} ${PLOTFILE} ${check_level} ${slm_shortwave_args}
         WORKING_DIRECTORY "${WORKING_DIRECTORY}"
         OUTPUT_FILE "${level_log}"
         ERROR_FILE "${level_log}"
@@ -172,13 +183,25 @@ if(DEFINED SEB_PARITY_PLOTFILE AND NOT "${SEB_PARITY_PLOTFILE}" STREQUAL "")
         endif()
     endforeach()
     set(seb_parity_log "${CHECKER_LOG}.seb_parity")
-    set(seb_evolved_arg "")
-    if(NOT "${SEB_EVOLVED_FROM}" STREQUAL "")
-        set(seb_evolved_arg --evolved-from ${SEB_EVOLVED_FROM})
-    endif()
-    set(seb_created_arg "")
     set(seb_fail_message "the coarse surface state is not the average of the fine one, so "
                          "the levels disagree about the ground they share")
+    set(seb_nest_arg "")
+    if(NOT "${SEB_NEST_LIKE_UNCOVERED}" STREQUAL "")
+        set(seb_nest_arg --nest-like-uncovered ${SEB_NEST_LIKE_UNCOVERED})
+        set(seb_fail_message "the shallow nest skin does not follow the uncovered coarse "
+                             "skin (its surface energy balance did not run on the "
+                             "parent's fluxes), or is not averaged down")
+    endif()
+    # With erf.radiation.seb_surface_layer_uses_skin: the surface layer's t_surf must be
+    # the skin of the output one step before, as a potential temperature.
+    set(seb_skin_sl_arg "")
+    if(DEFINED SEB_SKIN_TO_SURFACE_LAYER_FROM AND NOT "${SEB_SKIN_TO_SURFACE_LAYER_FROM}" STREQUAL "")
+        set(seb_skin_sl_arg --skin-to-surface-layer ${SEB_SKIN_TO_SURFACE_LAYER_FROM}
+                            --most-surf-temp ${SEB_MOST_SURF_TEMP})
+        list(APPEND seb_fail_message ", or the surface layer does not take its surface "
+                                     "temperature from the skin of its own level")
+    endif()
+    set(seb_created_arg "")
     if(DEFINED SEB_CREATED_FROM AND NOT "${SEB_CREATED_FROM}" STREQUAL "")
         set(seb_created_arg --created-from ${SEB_CREATED_FROM})
         set(seb_fail_message "a fine level created mid-run did not start from the surface "
@@ -195,7 +218,8 @@ if(DEFINED SEB_PARITY_PLOTFILE AND NOT "${SEB_PARITY_PLOTFILE}" STREQUAL "")
                 --plotfile ${SEB_PARITY_PLOTFILE}
                 --fextract ${FEXTRACT}
                 --tol ${SEB_PARITY_TOL}
-                ${seb_evolved_arg}
+                ${seb_nest_arg}
+                ${seb_skin_sl_arg}
                 ${seb_created_arg}
                 ${seb_regridded_arg}
         WORKING_DIRECTORY "${WORKING_DIRECTORY}"

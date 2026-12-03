@@ -62,14 +62,14 @@ def radiation(deck, s) -> None:
     chosen = {"none": "None", "twostream": "TwoStream", "rrtmgp": "RRTMGP"}[s.radiation]
     sec.choice("erf.radiation_model", chosen, ["None", "TwoStream", "RRTMGP"],
                describe={"None": "no radiation (default)",
-                         "TwoStream": "grey two-stream scheme; no extra build option or data files",
+                         "TwoStream": "gray two-stream scheme; no extra build option or data files",
                          "RRTMGP": "needs a build with ERF_ENABLE_RRTMGP and four data files"})
     on = s.radiation != "none"
     if on:
         sec.user("erf.rad_t_sfc", s.theta, "[K] surface temperature where no land model or surface layer supplies one; required")
     else:
         sec.alt("erf.rad_t_sfc", s.theta, "[K] required with a radiation model")
-    sec.alt("erf.rad_cons_lat", 39.80986, "[deg] latitude for the solar geometry of an idealised case (default)")
+    sec.alt("erf.rad_cons_lat", 39.80986, "[deg] latitude for the solar geometry of an idealized case (default)")
     sec.alt("erf.rad_cons_lon", -98.555183, "[deg] longitude (default)")
     if on and not s.real:
         sec.user("erf.fixed_solar_zenith_angle", 0.5, "cosine of a fixed zenith angle, at most 1; or set start_datetime")
@@ -105,14 +105,14 @@ def land_surface(deck, s) -> None:
             sec.alt("slm.soil_dz", (0.1, 0.3, 0.6, 1.0), "[m] must equal the file's layers if given")
         else:
             sec.set("slm.nsoil", 4, "soil layers (at least 2)")
-            sec.user("slm.soil_dz", (0.1, 0.3, 0.6, 1.0), "[m] layer thicknesses, top first; required for idealised cases")
+            sec.user("slm.soil_dz", (0.1, 0.3, 0.6, 1.0), "[m] layer thicknesses, top first; required for idealized cases")
         soil = [("slm.clay0", 13.0, "[%] clay content; one value, or one per layer"),
                 ("slm.sand0", 17.0, "[%] sand content"),
                 ("slm.sw0", 0.6, "soil wetness fraction, 0 to 1"),
                 ("slm.st0", s.theta, "[K] initial soil temperature")]
         for key, value, comment in soil:
             if s.real:
-                sec.alt(key, value, comment + "; idealised cases only")
+                sec.alt(key, value, comment + "; idealized cases only")
             else:
                 sec.user(key, value, comment)
         sec.alt("slm.landtype0", 16, "uniform land-use type (default)")
@@ -125,7 +125,7 @@ def land_surface(deck, s) -> None:
         sec.note("run directory. Templates: Exec/RegTests/NoahMP_Ideal/. Without a radiation model it runs with zero")
         sec.note("radiative forcing.")
     else:
-        sec.alt("slm.soil_dz", (0.1, 0.3, 0.6, 1.0), "[m] with SLM: soil layer thicknesses; required for idealised cases")
+        sec.alt("slm.soil_dz", (0.1, 0.3, 0.6, 1.0), "[m] with SLM: soil layer thicknesses; required for idealized cases")
 
 
 def canopy(deck, s) -> None:
@@ -144,11 +144,11 @@ def windfarm(deck, s) -> None:
     chosen = {"none": "None", "fitch": "Fitch", "ewp": "EWP", "simplead": "SimpleAD"}[s.windfarm]
     sec.note("Needs a build with ERF_ENABLE_WINDFARM.")
     sec.choice("erf.windfarm_type", chosen, ["None", "Fitch", "EWP", "SimpleAD", "GeneralAD"],
-               describe={"None": "(default)", "Fitch": "drag and TKE source per cell", "EWP": "explicit wake parameterisation",
+               describe={"None": "(default)", "Fitch": "drag and TKE source per cell", "EWP": "explicit wake parameterization",
                          "SimpleAD": "actuator disk with uniform thrust",
                          "GeneralAD": "blade-element actuator disk; also needs blade and airfoil tables"})
     on = s.windfarm != "none"
-    sec.block(on, [("erf.windfarm_loc_type", "x_y", "turbine positions in metres; or lat_lon with erf.windfarm_x_shift, _y_shift")])
+    sec.block(on, [("erf.windfarm_loc_type", "x_y", "turbine positions in meters; or lat_lon with erf.windfarm_x_shift, _y_shift")])
     if on:
         sec.user("erf.windfarm_loc_table", WINDFARM_LOC_FILE, "rows 'x y' [m], one per turbine; replace the dummy file")
         sec.user("erf.windfarm_spec_table", WINDFARM_SPEC_FILE, "turbine geometry and power curve; replace the dummy file")

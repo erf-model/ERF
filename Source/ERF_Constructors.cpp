@@ -410,6 +410,9 @@ ERF::ERF_shared ()
     qheating_rates.resize(nlevs_max);
     rad_fluxes.resize(nlevs_max);
     two_stream_rad.resize(nlevs_max);
+    force_restore_land.resize(nlevs_max, solverChoice.radChoice);
+    two_stream_rad.attach_land(&force_restore_land);
+    rrtmgp_land.resize(nlevs_max, force_restore_land, solverChoice.radChoice);
 
     // NOTE: size lsm before readparams (chooses the model at all levels)
     lsm.ReSize(nlevs_max);
@@ -523,7 +526,7 @@ ERF::ERF_shared ()
     rad.resize(nlevs_max);
     for (int lev = 0; lev <= max_level; ++lev) {
         if (solverChoice.rad_type == RadiationType::RRTMGP) {
-#ifdef ERF_USE_RRTMGP
+#ifdef ERF_USE_NETCDF
             rad[lev] = std::make_unique<Radiation>(lev, solverChoice);
             // pass radiation datalog frequency to model - RRTMGP needs to know when to save data for profiles
             rad[lev]->setDataLogFrequency(rad_datalog_int);
@@ -802,21 +805,9 @@ ERF::ERF_shared ()
     base_state.resize(nlevs_max);
     base_state_new.resize(nlevs_max);
 
-    // Wave coupling data
+    // Wave coupling data, allocated only when a driver supplies it
     Hwave.resize(nlevs_max);
     Lwave.resize(nlevs_max);
-    for (int lev = 0; lev < max_level; ++lev)
-    {
-        Hwave[lev] = nullptr;
-        Lwave[lev] = nullptr;
-    }
-    Hwave_onegrid.resize(nlevs_max);
-    Lwave_onegrid.resize(nlevs_max);
-    for (int lev = 0; lev < max_level; ++lev)
-    {
-        Hwave_onegrid[lev] = nullptr;
-        Lwave_onegrid[lev] = nullptr;
-    }
 
     // Theta prim for MOST
     Theta_prim.resize(nlevs_max);

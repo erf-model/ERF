@@ -15,6 +15,9 @@ void
 SAM::Copy_Micro_to_State (MultiFab& cons)
 {
     // Get the temperature, density, theta, qt and qp from input
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
     for ( MFIter mfi(cons,TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const auto& box3d = mfi.tilebox();
 

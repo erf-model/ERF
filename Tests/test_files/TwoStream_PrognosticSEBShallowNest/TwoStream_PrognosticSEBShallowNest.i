@@ -1,28 +1,29 @@
 # ------------------  INPUTS TO MAIN PROGRAM  -------------------
 # Regression motivation:
 # A SHALLOW nest -- a fine level no box of which spans the domain in z. Such a level
-# cannot sweep: TwoStreamRadiation::advance returns at its top and advance_radiation
-# interpolates its radiation fields from the parent instead. Its surface energy balance
-# never runs either, so its t_sfc/q_sfc stay frozen at whatever fill_seb_from_coarse
-# wrote when the level was built.
+# cannot sweep: advance_radiation interpolates its radiation fields from the parent.
+# Its surface energy balance still runs. ERF interpolates the parent's downwelling
+# beam, diffuse shortwave and longwave at the ground onto the nest
+# (ERF::fill_seb_nest_forcing), and the nest takes its own albedo, emissivity and
+# skin temperature to form the net fluxes (seb_nest_net_radiation). The nest skin
+# then evolves, and post_timestep averages it down like that of a full-z level.
 #
-# The danger is the average-down. Averaging that frozen field onto level 0 would pin the
-# coarse surface under the patch at its level-creation value, so the longwave boundary
-# condition there stops responding to the surface energy balance -- a regression against
-# the old level-0-only behavior. post_timestep therefore skips the transfer for a level
-# that does not sweep (ERF::rad_level_needs_interpolation).
+# Level 1 here covers half of the domain in x (coarse x-cells 0-1) and k = 0..7 of
+# the 32-cell column: in_box_hi has a z bound, so the level is shallow, and its boxes
+# start on the ground. The problem is horizontally uniform, so the nest skin must
+# follow the uncovered level-0 skin, which the sweep drives directly. The checker
+# (--nest-like-uncovered) asserts:
+#   - the uncovered level-0 skin moved away from erf.rad_t_sfc;
+#   - every level-1 cell matches it, to 1 % of that change;
+#   - every covered level-0 cell is the mean of its level-1 cells, to round-off. The
+#     subcycled nest differs from the uncovered skin by about 1e-5 K (time splitting),
+#     so a coarse level that kept its own skin under the nest fails this.
+# A frozen nest (the behaviour before this change) leaves level 1 at exactly 300 K.
+# Dropping the albedo factor from the nest's shortwave puts level 1 about 40 % of that
+# change above the uncovered cells.
 #
 # This is the complement of TwoStream_PrognosticSEBMultiLevel, whose
-# amr.refine_whole_domain_dir = 2 makes its fine boxes span z. Neither case covers the
-# other: that one checks the transfer happens, this one checks it does not.
-#
-# The grid settings come from TwoStream_NestedPatch, where the shallow patch is already
-# established (k = 0..7 of the 32-cell domain). Do not add terrain or change value_less
-# without re-checking the patch is still shallow -- if level 1 ends up spanning z the
-# guard never engages and this case proves nothing.
-#
-# The checker asserts every cell of level 0 moved away from erf.rad_t_sfc; with the guard
-# removed, the cells under the nest sit exactly at it.
+# amr.refine_whole_domain_dir = 2 makes its fine boxes span z.
 
 erf.prob_name = "ABL"
 
@@ -51,16 +52,17 @@ amr.v = 1
 amr.max_level = 1
 amr.ref_ratio_vect = 2 2 1
 amr.n_error_buf = 0
+# Fine grids that start and stop on coarse-cell boundaries, so the checker can tell
+# covered coarse cells from uncovered ones.
+amr.blocking_factor = 2
 
-# No amr.refine_whole_domain_dir here: tagging on theta (which increases with
-# height) tags only the lower part of the column, so level 1 comes out as a
-# shallow patch -- k = 0..7 of the 32-cell domain. That is a nested patch: it
-# carries no complete column, so the sweep cannot run on it and its heating
-# rates are interpolated from level 0 instead.
-erf.refinement_indicators = lowth
-erf.lowth.max_level = 1
-erf.lowth.field_name = theta
-erf.lowth.value_less = 301.0
+# A fixed box over half of the domain in x and the lowest 256 m (k = 0..7) in z: the
+# z bound makes level 1 a shallow nest. Do not drop it -- if level 1 spans z it
+# sweeps for itself and this case tests the full-z path instead.
+erf.refinement_indicators = shallow
+erf.shallow.max_level = 1
+erf.shallow.in_box_lo = 0.0 0.0 0.0
+erf.shallow.in_box_hi = 512.0 1024.0 256.0
 
 erf.check_file = chk
 erf.check_int = -1

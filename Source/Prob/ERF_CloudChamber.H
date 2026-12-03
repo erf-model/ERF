@@ -10,7 +10,7 @@
 #include "ERF_CloudChamberTemperatureBands.H"
 #include "ERF_DataStruct.H"
 #include "ERF_EOS.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "BoundaryConditions/ERF_WallThermodynamics.H"
 #include "Diffusion/ERF_WallGradientCoeffs.H"
 
@@ -350,11 +350,12 @@ AMREX_GPU_HOST_DEVICE
 amrex::Real
 vapor_mixing_ratio_from_relative_humidity (amrex::Real temperature_K,
                                            amrex::Real pressure_Pa,
-                                           amrex::Real relative_humidity) noexcept
+                                           amrex::Real relative_humidity,
+                                           SatMethod sat_method = SatMethod::Flatau) noexcept
 {
     // erf_esatw returns hPa; convert saturation and vapor pressure to Pa before
     // applying the dry-air vapor mixing-ratio definition.
-    const amrex::Real es_Pa = erf_esatw(temperature_K) * amrex::Real(100.0);
+    const amrex::Real es_Pa = erf_esatw(temperature_K, sat_method) * amrex::Real(100.0);
     const amrex::Real ev_Pa = relative_humidity * es_Pa;
     return RdoRv * ev_Pa / (pressure_Pa - ev_Pa);
 }
@@ -1128,6 +1129,7 @@ inline Config parse_config (const amrex::Geometry& geom, MoistureType selected_m
                 wall.moisture = erf_wall_thermodynamics::MoistureMode::DryImpermeable;
             } else if (moisture == "wet") {
                 wall.moisture = erf_wall_thermodynamics::MoistureMode::WetEquilibrium;
+                wall.sat_method = SolverChoice::saturation_method;
                 if (!config.has_moisture) {
                     amrex::Error("Cloud Chamber: wet walls require an active moisture model");
                 }

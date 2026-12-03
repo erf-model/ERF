@@ -3,7 +3,7 @@ Generate bell-shaped NetCDF input files for the BellForest test case.
 
 Domain: 2000 m x 2000 m, center at (1000, 1000).
 
-Files produced (all use x/y coordinate variables in metres):
+Files produced (all use x/y coordinate variables in meters):
   terrain_bell.nc      -- Gaussian terrain, peak 100 m, sigma 400 m
   forest_height_bell.nc -- Gaussian canopy height, peak 20 m, sigma 250 m
   forest_lai_bell.nc    -- Gaussian LAI, peak 2.0, sigma 250 m
@@ -46,7 +46,7 @@ y_vals = [j * DY for j in range(NY)]
 
 
 def gaussian_2d(x, y, amp, sigma):
-    """Gaussian bell centred on (cx, cy)."""
+    """Gaussian bell centered on (cx, cy)."""
     r2 = (x - cx)**2 + (y - cy)**2
     return amp * math.exp(-r2 / (2.0 * sigma**2))
 

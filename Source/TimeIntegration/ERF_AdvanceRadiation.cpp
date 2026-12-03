@@ -380,6 +380,25 @@ void ERF::advance_radiation (int lev,
             }
         }
 
+        // RRTMGP driving the force-restore ground (ForceRestoreRRTMGP), on a level whose
+        // ground balance runs (a nest that takes its radiation from its parent keeps none;
+        // seb_balance_runs). No land-surface or surface model runs with it
+        // (check_seb_surface_layer), so the ground is RRTMGP's lower boundary: its skin,
+        // emissivity and albedo. A level whose held down fluxes are unset (new, regridded,
+        // or restarted without them) asks RRTMGP for a call at this step.
+        const bool rrtmgp_ground = rrtmgp_land.active() && seb_balance_runs(lev);
+        if (rrtmgp_ground) {
+            // The ground's forcing of this step first, so RRTMGP sees this step's albedo
+            // and emissivity (with the snow)
+            const MultiFab* sfc_sens_flux = nullptr;
+            const MultiFab* sfc_laten_flux = nullptr;
+            seb_surface_layer_fluxes(lev, sfc_sens_flux, sfc_laten_flux);
+            rrtmgp_land.fill_forcing(lev, lsm, sfc_sens_flux, sfc_laten_flux,
+                                     geom[lev].Domain().smallEnd(2), seb_surface_maps(lev),
+                                     lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get());
+            lsm_input_ptrs = rrtmgp_land.radiation_inputs(lev);
+        }
+
         if (terrain_radiation) {
             lsm_output_ptrs = topographic_radiation.raw_fields(lev);
         }
@@ -403,7 +422,8 @@ void ERF::advance_radiation (int lev,
                       lsm_input_ptrs, lsm_output_ptrs,
                       qheating_rates[lev].get(), rad_fluxes[lev].get(),
                       z_phys_nd[lev].get()     , z_sfc_nd[lev].get(), lat_ptr, lon_ptr,
-                      terrain_radiation && !topographic_radiation.forcing_ready(lev),
+                      (terrain_radiation && !topographic_radiation.forcing_ready(lev)) ||
+                      (rrtmgp_ground && rrtmgp_land.needs_radiation(lev)),
                       solar_declin, calday);
 
         if (rad[lev]->radiation_updated()) {
@@ -418,6 +438,15 @@ void ERF::advance_radiation (int lev,
             } else if (m_SurfaceModel) {
                 m_SurfaceModel->distribute_radiation_outputs(lev);
             }
+        }
+
+        // The ground keeps the down fluxes of each RRTMGP call and forms its net radiation
+        // from them at every step, with its current albedo, emissivity and skin.
+        if (rrtmgp_ground) {
+            if (rad[lev]->radiation_updated()) {
+                rrtmgp_land.capture(lev, *rad_fluxes[lev], geom[lev].Domain().smallEnd(2));
+            }
+            rrtmgp_land.form_net_radiation(lev);
         }
 
         // Fill ghost cells after radiation computes (needed for interpolation to finer levels)
@@ -450,10 +479,21 @@ void ERF::advance_radiation (int lev,
         // same route RRTMGP takes: interpolate this level's heating rates and fluxes from
         // the parent rather than refusing the configuration. The two models now differ only
         // in how a level that *does* span the column is solved.
+        //
+        // A nest on the ground still takes its ground balance step (seb_balance_runs()): its
+        // net radiation is formed from the parent's downwelling at the ground, handed down
+        // here (fill_seb_nest_forcing()), with no sweep. Without the parent's field (its first
+        // step after being built from coarse) the nest skips the step, as a level whose sweep
+        // is skipped does.
+        bool nest_balance = false;
         if (lev > 0 && level_needs_interpolation(lev)) {
             interp_rad_from_coarse();
             mask_two_stream_building_heating();
-            return;
+            if (!seb_balance_runs(lev)) { return; }
+            // No forcing this step: the post-dycore balance must not take the net fluxes
+            // the nest formed on an earlier step.
+            if (!fill_seb_nest_forcing(lev)) { two_stream_rad.invalidate_nest_radiation(lev); return; }
+            nest_balance = true;
         }
 #ifdef ERF_USE_NETCDF
         const MultiFab* lat_ptr = lat_m[lev].get();
@@ -473,8 +513,9 @@ void ERF::advance_radiation (int lev,
         if (m_SurfaceModel) {
             radiation_inputs = m_SurfaceModel->get_radiation_fields(lev);
         }
-        // The roofs the columns under buildings start on (erf.ibseb.two_stream_roofs).
-        ibseb_give_roofs(lev);
+        // The roofs the columns under buildings start on (erf.ibseb.two_stream_roofs); a nest
+        // with its balance has no buildings.
+        if (!nest_balance) { ibseb_give_roofs(lev); }
         two_stream_rad.advance(lev, istep[lev], t_old[lev], dt_advance, "pre_dycore",
                                vars_old[lev][Vars::cons], z_phys_nd[lev].get(), geom[lev],
                                lsm, radiation_inputs, noahmp_active,
@@ -483,6 +524,9 @@ void ERF::advance_radiation (int lev,
                                t_old[lev] + start_time, use_datetime,
                                lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get(),
                                seb_surface_maps(lev));
+        // A nest has no sweep: no land forcing (balance_on_nest() excludes it) and no
+        // fields of its own to refill.
+        if (nest_balance) { return; }
 
         // Hand the land-surface model the surface forcing of this sweep, as RRTMGP does
         // through lsm_output_ptrs. The two-stream model sweeps on every step, so this is
@@ -491,10 +535,15 @@ void ERF::advance_radiation (int lev,
         // restarted run refills them here before its first land step.
         // supplies_land_forcing(lev) is what init_stuff set from rad_feeds_lsm(): one test.
         if (m_SurfaceModel && two_stream_rad.supplies_land_forcing(lev)) {
+            const bool slm_split = solverChoice.lsm_type == LandSurfaceType::SLM;
             two_stream_rad.write_land_forcing(lev,
                 m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn"),
                 m_SurfaceModel->get_radiation_output_field(lev, "lw_flux_dn"),
-                m_SurfaceModel->get_radiation_output_field(lev, "cos_zenith_angle"));
+                m_SurfaceModel->get_radiation_output_field(lev, "cos_zenith_angle"),
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_vis") : nullptr,
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_nir") : nullptr,
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_vis") : nullptr,
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_nir") : nullptr);
             m_SurfaceModel->distribute_radiation_outputs(lev);
         }
 

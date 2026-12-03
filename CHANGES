@@ -98,6 +98,61 @@
        checkpoint, it prints a warning and drops the surface fields of that checkpoint.
        Checkpoints written before this change are read as before.
 
+    -- New inputs erf.radiation.seb_soil_type_from_file and
+       erf.radiation.seb_vegetation_type_from_file (default false) take the soil and
+       vegetation category of each land column of the two-stream surface energy balance from
+       the wrfinput file (ISLTYP, IVGTYP). A vegetation category now has vegetation when its
+       leaf area is above zero in some month; it was its roughness Z0MVT. So
+       erf.radiation.seb_vegetation_type = 13 (urban) or 20 (barren tundra) now stops at
+       start-up; those categories are bare, as 15, 16 and 17 already were. With a vegetation
+       type, the checkpoint now holds the downward shortwave the canopy resistance reads
+       (TwoStream_SWDown), so a restart continues bit for bit; it did not since #4197. A
+       checkpoint written before this change restarts with a note (#5417)
+
+    -- New value erf.most.roughness_type_land = vegetation_table (default constant): each land
+       column of the surface layer takes the roughness of its land-use category from Noah-MP's
+       table, seb_vegetation_fraction * Z0MVT + (1 - seb_vegetation_fraction) * Z0SOIL with
+       vegetation, Z0MVT for 13 and 20, Z0SOIL for 15, 16 and 17. It needs TwoStream radiation
+       and erf.radiation.seb_vegetation_type_from_file = true, and stops with
+       erf.most.roughness_file_name. Water columns keep the sea roughness; with
+       erf.most.roughness_type_sea = constant, erf.most.z0 sets it and must be given (it is
+       refused with any other sea roughness) (#5422)
+
+    -- erf.most.roughness_type_sea = constant now runs: a water column keeps the one domain
+       roughness and takes the land formulas for momentum and heat. The value was accepted
+       when read but stopped every moeng or rotate run without EB terrain at the first step,
+       all-land runs included, with "Unknown value for rough_type_sea" (#5422)
+
+    -- With TwoStream radiation and erf.radiation.seb_prognostic_enable, a refined level whose
+       boxes do not span the domain in z but all start on the ground now runs its ground
+       balance. It forms its net shortwave and longwave from its parent's downwelling beam,
+       diffuse and longwave at the ground and its own albedo, emissivity and skin; the skin,
+       soil moisture and rain evolve there, erf.radiation.seb_surface_layer_uses_skin couples
+       to it, and its state is averaged down. Such a level used to keep the surface it was
+       built with. A nest aloft, or one under erf.ibseb.two_stream_buildings or with a land-surface model,
+       is unchanged.
+       Answers change for runs with such a nest (TwoStream_PrognosticSEBShallowNest)
+
+    -- The force-restore surface energy balance moves out of the two-stream radiation model
+       into its own class, ForceRestoreLand (Source/LandSurfaceModel/ForceRestore). It holds
+       the skin and soil state, hydrology, snow, surface maps, diagnostics and checkpoint;
+       the two-stream model supplies its radiative forcing. The erf.radiation.seb_* inputs,
+       the TwoStream_* checkpoint files and the plotfile names are unchanged, and answers
+       do not change. Aborts for a non-finite skin, soil or surface-map value now start with
+       ForceRestoreLand: instead of TwoStreamRadiation:
+
+    -- RRTMGP can drive the force-restore surface energy balance: erf.radiation_model =
+       RRTMGP with erf.radiation.seb_enable. The ground keeps the shortwave and longwave
+       down of each RRTMGP call and forms (1 - albedo) SW_down and
+       emissivity (LW_down - sigma T_s^4) with its current skin at every step; it is
+       RRTMGP's lower boundary, and the held fluxes are checkpointed (RRTMGP_Land_Down).
+       New 2D outputs seb_sw_down and seb_lw_down. Two-stream runs, and RRTMGP runs without
+       seb_enable, seb_diagnostic_enable or seb_prognostic_enable, do not change. RRTMGP decks
+       that set one of these switches used to ignore them; they now run the ground, which
+       changes their answers. With the ground, RRTMGP stops the run when
+       seb_use_radiation_fluxes is false, erf.rad_t_sfc is missing, or a land-surface, urban or
+       surface model or the topographic correction is selected.
+
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)
 

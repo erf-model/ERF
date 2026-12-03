@@ -206,7 +206,7 @@ report_slowest_tests() {
 }
 
 # Resolve build parallelism and check the step actually has the CPUs it is
-# about to use. `nproc` honours the affinity mask the launcher imposed;
+# about to use. `nproc` honors the affinity mask the launcher imposed;
 # `nproc --all` ignores it. If the launcher confined the step, the build
 # oversubscribes and runs far slower than the node allows, with no error
 # message anywhere.

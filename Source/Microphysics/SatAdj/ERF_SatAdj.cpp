@@ -8,7 +8,7 @@ using namespace amrex;
  * fixed inside each cell adjustment.
  * There are no stencils, face fluxes, or ghost-cell reads in this kernel.
  */
-void SatAdj::AdvanceSatAdj (const SolverChoice& /*solverChoice*/)
+void SatAdj::AdvanceSatAdj (const SolverChoice& solverChoice)
 {
     // Saturation adjustment can be disabled by solver choice, e.g. when SHOC
     // owns moist thermodynamics instead of the standalone SatAdj module.
@@ -19,6 +19,7 @@ void SatAdj::AdvanceSatAdj (const SolverChoice& /*solverChoice*/)
     // Expose for GPU
     Real d_fac_cond = m_fac_cond;
     Real rdOcp      = m_rdOcp;
+    const SatMethod sat_method = solverChoice.saturation_method;
 
     for ( MFIter mfi(*tabs,TilingIfNotGPU()); mfi.isValid(); ++mfi) {
 
@@ -38,7 +39,7 @@ void SatAdj::AdvanceSatAdj (const SolverChoice& /*solverChoice*/)
             Real qv = qv_array(i,j,k);
             Real qc = qc_array(i,j,k);
 
-            AdjustSatAdjCell(d_fac_cond, rdOcp, T, p, th, qv, qc);
+            AdjustSatAdjCell(d_fac_cond, rdOcp, T, p, th, qv, qc, sat_method);
 
             tabs_array(i,j,k)  = T;
             theta_array(i,j,k) = th;

@@ -444,6 +444,232 @@ void ERFPhysBCFunct_cons::impose_lateral_cons_bcs (const Array4<Real>& dest_arr,
 }
 
 /**
+ * The lateral faces across which impose_lateral_cons_pert_extrap carries the perturbation, and
+ * how: per face, the density's condition there and the extrapolation it makes (order zero on a
+ * foextrap or open face and where the flow leaves through an inflow_outflow face, linear on an
+ * hoextrap face); per component, a bit per face where its condition is the density's. A periodic
+ * face is never one of them.
+ *
+ * ERFPhysBCFunct_base::impose_lateral_basestate_bcs rebuilds the base state of a ghost cell at
+ * its own height outside the same faces (an inflow_outflow face takes foextrap there). Where it
+ * does not, the base state in the ghost cell is that of the cell it was filled from, and the
+ * correction below leaves the cell alone.
+ *
+ * @param[in] icomp index of the first component filled
+ * @param[in] ncomp number of components filled
+ */
+ERFPhysBCFunct_cons::PertExtrapFaces
+ERFPhysBCFunct_cons::pert_extrap_faces (int icomp, int ncomp) const
+{
+    AMREX_ALWAYS_ASSERT(ncomp <= NVAR_max);
+
+    auto face_type = [&] (int bc_comp, int ori) {
+        const int dir = ori % 3;
+        return (ori < 3) ? m_domain_bcs_type[bc_comp].lo(dir) : m_domain_bcs_type[bc_comp].hi(dir);
+    };
+
+    PertExtrapFaces faces;
+    for (int ori : {0, 1, 3, 4}) {
+        if (m_geom.isPeriodic(ori % 3)) { continue; }
+        const int t = face_type(BCVars::Rho_bc_comp, ori);
+        faces.rho_type[ori] = t;
+        faces.mode[ori] = (t == ERFBCType::foextrap || t == ERFBCType::open) ? PertExtrapFaces::order0
+                        : (t == ERFBCType::hoextrap)                          ? PertExtrapFaces::linear
+                        : (t == ERFBCType::ext_dir_upwind)                    ? PertExtrapFaces::upwind
+                        :                                                       PertExtrapFaces::none;
+        if (faces.mode[ori] == PertExtrapFaces::none) { continue; }
+        for (int n = 0; n < ncomp; n++) {
+            if (face_type(cons_bc_comp(icomp+n), ori) == t) { faces.comp[n] |= (1 << ori); }
+        }
+    }
+    return faces;
+}
+
+/**
+ * Extrapolate the conserved state across the lateral faces that extrapolate it -- foextrap,
+ * open and hoextrap faces, and inflow_outflow faces where the flow leaves -- as a perturbation
+ * from the base state, on a mesh whose ghost cells there sit at a different height than the
+ * cells they are filled from (a terrain-fitted mesh with terrain that slopes at the boundary).
+ *
+ * ERFPhysBCFunct_base rebuilds the base state of those ghost cells at their own height, so an
+ * extrapolation of rho and rho theta as full values leaves a ghost cell out of hydrostatic
+ * balance with its base state by about rho g times the height offset, and a resting atmosphere
+ * is pulled out through the face. Here the ghost cell takes, on its own base state, the density
+ * perturbation of the cells it is filled from, extrapolated as the face extrapolates (order zero,
+ * or linearly on an hoextrap face), and every other component the mixing ratio of those cells
+ * extrapolated the same way -- as a perturbation from theta_0 for theta and from qv_0 for the
+ * vapor. A resting state is then exactly the base state in the ghost cells, and a uniform
+ * scalar stays uniform. On a foextrap or open face this keeps the interior cell's theta, vapor
+ * and scalars, since the base state there carries theta_0 and qv_0 over unchanged.
+ *
+ * A cell outside two faces is corrected as the lateral fill last wrote it: the passes go over
+ * the faces with Dirichlet-type conditions in x and then y, and then the others in x and then y,
+ * each pass writing the corner cells too, so the face of the last pass that writes the cell
+ * decides, from the cells that pass read.
+ *
+ * Wherever the base state of the ghost cell is that of the cell it is filled from (order zero),
+ * or the base state is the same in the two cells it is extrapolated from (linear) -- a mesh that
+ * is flat at the boundary -- the fill is left alone, bit for bit.
+ *
+ * The density is read from component Rho_comp of dest_arr whatever icomp is: the caller passes
+ * a state that holds the density there (see operator()). When the density is not among the
+ * components filled, its ghost cells are not written, and the density used for the others is
+ * the one a fill of the density computes from the same cells, so the two fills agree in
+ * whichever order they come.
+ *
+ * @param[in,out] dest_arr cell-centered data, its lateral ghost cells already filled
+ * @param[in]     base_arr base state on the same box, its lateral ghost cells filled
+ * @param[in]     xvel_arr x-velocity, which decides where the flow leaves an inflow_outflow face
+ * @param[in]     yvel_arr y-velocity, likewise
+ * @param[in]     bx       box holding data to be filled
+ * @param[in]     domain   simulation domain
+ * @param[in]     icomp    index of the first component filled
+ * @param[in]     ncomp    number of components filled
+ * @param[in]     ng       number of ghost cells in each coordinate direction
+ * @param[in]     faces    the faces to carry the perturbation across (pert_extrap_faces)
+ */
+void ERFPhysBCFunct_cons::impose_lateral_cons_pert_extrap (const Array4<Real>& dest_arr,
+                                                           const Array4<Real const>& base_arr,
+                                                           const Array4<Real const>& xvel_arr,
+                                                           const Array4<Real const>& yvel_arr,
+                                                           const Box& bx, const Box& domain,
+                                                           int icomp, int ncomp, IntVect ng,
+                                                           const PertExtrapFaces& faces)
+{
+    BL_PROFILE("impose_lateral_cons_pert_extrap()");
+
+    bool any = false;
+    for (int ori : {0, 1, 3, 4}) { any = any || (faces.mode[ori] != PertExtrapFaces::none); }
+    if (!any) { return; }
+
+    const auto rho_type = faces.rho_type;
+    const auto mode     = faces.mode;
+    const auto ext_face = faces.comp;
+
+    GeometryData const& geomdata = m_geom.data();
+    const bool is_periodic_in_x = geomdata.isPeriodic(0);
+    const bool is_periodic_in_y = geomdata.isPeriodic(1);
+
+    const auto& dom_lo = lbound(domain);
+    const auto& dom_hi = ubound(domain);
+
+    // The face velocities sampled as the lateral fill samples them (see impose_lateral_cons_bcs)
+    const auto& xvel_lo = lbound(xvel_arr);
+    const auto& xvel_hi = ubound(xvel_arr);
+    const auto& yvel_lo = lbound(yvel_arr);
+    const auto& yvel_hi = ubound(yvel_arr);
+
+    // The components with a base state of their own: theta, and the vapor where there is one
+    const int nvars_dest = dest_arr.nComp();
+
+    // The cells the lateral passes filled, as there: grown in z where the box is not at the
+    // bottom or top of the domain, but not beyond it (the vertical pass fills those after us)
+    Box gbx(bx);
+    if (gbx.smallEnd(2) != domain.smallEnd(2)) gbx.growLo(2,ng[2]);
+    if (gbx.bigEnd(2)   != domain.bigEnd(2))   gbx.growHi(2,ng[2]);
+    gbx.setSmall(2, amrex::max(gbx.smallEnd(2), dom_lo.z));
+    gbx.setBig  (2, amrex::min(gbx.bigEnd(2)  , dom_hi.z));
+
+    ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+    {
+        // The non-periodic faces this cell lies outside of
+        const int ox = (is_periodic_in_x) ? -1 : (i < dom_lo.x) ? 0 : (i > dom_hi.x) ? 3 : -1;
+        const int oy = (is_periodic_in_y) ? -1 : (j < dom_lo.y) ? 1 : (j > dom_hi.y) ? 4 : -1;
+        if (ox < 0 && oy < 0) { return; }
+
+        // The face of the last lateral pass that wrote this cell
+        auto is_dirichlet = [] (int t) {
+            return (t == ERFBCType::ext_dir || t == ERFBCType::ext_dir_upwind || t == ERFBCType::ext_dir_prim);
+        };
+        auto is_other = [] (int t) {
+            return (t == ERFBCType::foextrap || t == ERFBCType::open || t == ERFBCType::hoextrap ||
+                    t == ERFBCType::reflect_even || t == ERFBCType::reflect_odd);
+        };
+        int ori = -1;
+        if      (oy >= 0 && is_other    (rho_type[oy])) { ori = oy; }
+        else if (ox >= 0 && is_other    (rho_type[ox])) { ori = ox; }
+        else if (oy >= 0 && is_dirichlet(rho_type[oy])) { ori = oy; }
+        else if (ox >= 0 && is_dirichlet(rho_type[ox])) { ori = ox; }
+        if (ori < 0 || mode[ori] == PertExtrapFaces::none) { return; }
+
+        const int  dir = ori % 3;
+        const bool lo  = (ori < 3);
+
+        // Where the flow enters an inflow_outflow face, its ghost cells hold the inflow state
+        if (mode[ori] == PertExtrapFaces::upwind) {
+            const Real vn = (dir == 0)
+                ? xvel_arr(lo ? dom_lo.x : dom_hi.x+1, Clamp(j,xvel_lo.y,xvel_hi.y), Clamp(k,xvel_lo.z,xvel_hi.z))
+                : yvel_arr(Clamp(i,yvel_lo.x,yvel_hi.x), lo ? dom_lo.y : dom_hi.y+1, Clamp(k,yvel_lo.z,yvel_hi.z));
+            if (lo ? (vn >= Real(0.0)) : (vn <= Real(0.0))) { return; }
+        }
+        const bool lin = (mode[ori] == PertExtrapFaces::linear);
+
+        // The cells the pass filled this one from: the first cell inside the face, and for a
+        // linear extrapolation the one next to it, delta cells past which this one lies
+        int i1 = i, j1 = j, i2 = i, j2 = j;
+        Real delta;
+        if (dir == 0) {
+            i1 = lo ? dom_lo.x : dom_hi.x;
+            i2 = lo ? dom_lo.x+1 : dom_hi.x-1;
+            delta = static_cast<Real>(lo ? dom_lo.x - i : i - dom_hi.x);
+        } else {
+            j1 = lo ? dom_lo.y : dom_hi.y;
+            j2 = lo ? dom_lo.y+1 : dom_hi.y-1;
+            delta = static_cast<Real>(lo ? dom_lo.y - j : j - dom_hi.y);
+        }
+        if (!base_arr.contains(i,j,k) || !base_arr.contains(i1,j1,k) ||
+            (lin && !base_arr.contains(i2,j2,k))) { return; }
+
+        const Real r0_g = base_arr(i ,j ,k,BaseState::r0_comp);
+        const Real r0_1 = base_arr(i1,j1,k,BaseState::r0_comp);
+        const Real r0_2 = (lin) ? base_arr(i2,j2,k,BaseState::r0_comp) : r0_1;
+
+        // The base state the fill already agrees with: the copy, or the linear extrapolation of
+        // a base state that does not change across the stencil. A base state not built yet
+        // (zero) has nothing to carry the perturbation on.
+        if (( lin && r0_1 == r0_2) || (!lin && r0_g == r0_1)) { return; }
+        if (!(r0_g > Real(0.0)) || !(r0_1 > Real(0.0)) || !(r0_2 > Real(0.0))) { return; }
+
+        const Real rho_1 = dest_arr(i1,j1,k,Rho_comp);
+        const Real rho_2 = (lin) ? dest_arr(i2,j2,k,Rho_comp) : rho_1;
+        if (!(rho_1 > Real(0.0)) || !(rho_2 > Real(0.0))) { return; }
+
+        // f extrapolated from the two cells as the face extrapolates it
+        auto extrap = [=] (Real f1, Real f2) {
+            return (lin) ? (Real(1.0) + delta) * f1 - delta * f2 : f1;
+        };
+
+        const Real rho_g = r0_g + extrap(rho_1 - r0_1, rho_2 - r0_2);
+        if (!(rho_g > Real(0.0))) { return; }
+
+        for (int n = 0; n < ncomp; n++) {
+            if ((ext_face[n] & (1 << ori)) == 0) { continue; }
+            const int nc = icomp + n;
+            if (nc == Rho_comp) { dest_arr(i,j,k,nc) = rho_g; continue; }
+
+            // The base value of this component's mixing ratio, if it has one
+            int bcomp = -1;
+            if (nc == RhoTheta_comp) { bcomp = BaseState::th0_comp; }
+            else if (nc == RhoQ1_comp && nc < nvars_dest) { bcomp = BaseState::qv0_comp; }
+
+            const Real phi_1 = dest_arr(i1,j1,k,nc) / rho_1;
+            const Real phi_2 = (lin) ? dest_arr(i2,j2,k,nc) / rho_2 : phi_1;
+            Real phi_g;
+            if (bcomp >= 0) {
+                const Real b_g = base_arr(i ,j ,k,bcomp);
+                const Real b_1 = base_arr(i1,j1,k,bcomp);
+                const Real b_2 = (lin) ? base_arr(i2,j2,k,bcomp) : b_1;
+                phi_g = b_g + extrap(phi_1 - b_1, phi_2 - b_2);
+            } else {
+                phi_g = extrap(phi_1, phi_2);
+            }
+            dest_arr(i,j,k,nc) = rho_g * phi_g;
+        }
+    });
+    Gpu::streamSynchronize();
+}
+
+/**
  * Impose vertical boundary conditions on conserved scalars (at cell centers)
  *
  * @param[in,out] dest_arr              the Array4 of the quantity to be filled
@@ -460,7 +686,8 @@ void ERFPhysBCFunct_cons::impose_lateral_cons_bcs (const Array4<Real>& dest_arr,
  * @param[in]     do_terrain_adjustment whether to apply terrain-aware Neumann adjustments
  */
 
-void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr, const Box& bx, const Box& domain,
+void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr, const Box& bx, const Box& work,
+                                                    const Box& domain,
                                                     const Array4<Real const>& z_phys_nd,
                                                     const Array4<Real const>& mf_x,
                                                     const Array4<Real const>& mf_y,
@@ -524,8 +751,8 @@ void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr
     const BCRec* bc_ptr = bcrs_d.data();
 
     {
-        Box bx_zlo(bx);  bx_zlo.setBig  (2,dom_lo.z-1);
-        Box bx_zhi(bx);  bx_zhi.setSmall(2,dom_hi.z+1);
+        Box bx_zlo(bx);  bx_zlo.setBig  (2,dom_lo.z-1);  bx_zlo &= work;
+        Box bx_zhi(bx);  bx_zhi.setSmall(2,dom_hi.z+1);  bx_zhi &= work;
         ParallelFor(
             bx_zlo, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
             {
@@ -560,8 +787,8 @@ void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr
     }
 
     {
-        Box bx_zlo(bx);  bx_zlo.setBig  (2,dom_lo.z-1);
-        Box bx_zhi(bx);  bx_zhi.setSmall(2,dom_hi.z+1);
+        Box bx_zlo(bx);  bx_zlo.setBig  (2,dom_lo.z-1);  bx_zlo &= work;
+        Box bx_zhi(bx);  bx_zhi.setSmall(2,dom_hi.z+1);  bx_zhi &= work;
         // Populate ghost cells on lo-z and hi-z domain boundaries
         ParallelFor(
             bx_zlo, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
@@ -655,6 +882,7 @@ void ERFPhysBCFunct_cons::impose_vertical_cons_bcs (const Array4<Real>& dest_arr
                 {
                     xybx.setBig(2,dom_lo.z-1);
                     xybx.setSmall(2,bx.smallEnd(2));
+                    xybx &= work;
 
                     // Get the dz cell size
                     Real dz = geomdata.CellSize(2);

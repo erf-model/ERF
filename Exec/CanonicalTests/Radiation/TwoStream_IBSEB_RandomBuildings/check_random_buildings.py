@@ -46,7 +46,7 @@ checks.
      around them are left out here and reported separately with their sensible
      heat flux;
   8. the ground under the buildings is held (erf.ibseb.two_stream_buildings):
-     every column whose centre lies in a footprint of buildings.csv (the immersed
+     every column whose center lies in a footprint of buildings.csv (the immersed
      forcing fills those cells, and on level 0 the ramp beyond them) ends at the
      skin temperature it started with, on both levels, and gets no shortwave. The shaded share of the open ground and its shortwave
      against the sunlit ground's are reported, not checked.
@@ -184,7 +184,7 @@ def main():
                 worst = np.inf
     ok = int(d0["bid"].max()) == nb and int(d1["bid"].max()) == nb and worst <= 10.0
     check("1. every building on both levels, numbered alike", ok,
-          f"{int(d0['bid'].max())} and {int(d1['bid'].max())} buildings of {nb}; roof centres within {worst:.1f} m of buildings.csv")
+          f"{int(d0['bid'].max())} and {int(d1['bid'].max())} buildings of {nb}; roof centers within {worst:.1f} m of buildings.csv")
 
     # 2. residual
     check("2. the balance closes", c["resid_max_Wm2"].max() < 1e-3,

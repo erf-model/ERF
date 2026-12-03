@@ -119,7 +119,7 @@ def surface_layer(deck, s) -> None:
     else:
         sec.block(on, [("erf.most.z0", s.z0, "[m] roughness length (default 0.1); must be below zref")])
         sec.alt("erf.most.roughness_file_name", ROUGHNESS_FILE, "rows 'x y z0' [m], one per grid node")
-    sec.alt("erf.most.zref", 0.5 * s.dz_first, "[m] reference height (default: first cell centre, this value)")
+    sec.alt("erf.most.zref", 0.5 * s.dz_first, "[m] reference height (default: first cell center, this value)")
     sec.alt("erf.most.roughness_type_sea", "charnock", "over water (erf.is_land = 0): charnock, coare3.0, donelan, "
                                                        "modified_charnock, wave_coupled, constant")
     if heat_is_file(s):
@@ -252,7 +252,7 @@ METEM_FILES = ("met_em.d01.FIRST_TIME.nc", "met_em.d01.SECOND_TIME.nc")
 
 
 def _real(sec, s) -> None:
-    sec.note("Real-data initialisation needs a build with NetCDF (ERF_ENABLE_NETCDF).")
+    sec.note("Real-data initialization needs a build with NetCDF (ERF_ENABLE_NETCDF).")
     if s.setup == "wrfinput":
         sec.set("erf.init_type", "WRFInput", "initial state, terrain and vertical levels from a WRF wrfinput file")
         sec.alt("erf.init_type", "Metgrid", "from WPS met_em files instead")
@@ -324,7 +324,7 @@ def _bubble(sec, s) -> None:
     sec.set("prob.T_0", s.theta, "[K] background potential temperature")
     sec.user("prob.T_pert", 2.0, "[K] amplitude; negative for a cold bubble")
     sec.set("prob.T_pert_is_airtemp", "false", "false: T_pert is a theta perturbation (default true)")
-    sec.user("prob.x_c", 0.5 * (lo[0] + hi[0]), "[m] bubble centre")
+    sec.user("prob.x_c", 0.5 * (lo[0] + hi[0]), "[m] bubble center")
     sec.user("prob.y_c", 0.5 * (lo[1] + hi[1]), "[m]")
     sec.user("prob.z_c", lo[2] + 0.2 * (hi[2] - lo[2]), "[m]")
     r = 0.2 * (hi[2] - lo[2])
@@ -346,7 +346,7 @@ def _bubble(sec, s) -> None:
 def _density_current(sec, s) -> None:
     sec.set("prob.T_0", s.theta, "[K] background potential temperature")
     sec.alt("prob.T_pert", -15.0, "[K] amplitude of the cold bubble (default)")
-    sec.alt("prob.x_c", 0.0, "[m] bubble centre (default)")
+    sec.alt("prob.x_c", 0.0, "[m] bubble center (default)")
     sec.alt("prob.z_c", 3000.0, "[m] (default)")
     sec.alt("prob.x_r", 4000.0, "[m] bubble radius (default)")
     sec.alt("prob.z_r", 2000.0, "[m] (default)")

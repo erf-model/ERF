@@ -3,7 +3,7 @@
 The HRRR CONUS grid (GRIB2 grid definition): Lambert conformal, both standard parallels at
 38.5 N, central meridian 97.5 W, a sphere of radius 6371229 m, 1799 x 1059 points 3 km apart,
 first point at 21.138123 N, 122.719528 W.
-With a radius of 6370000 m the same first point puts the grid centre exactly on 38.5 N,
+With a radius of 6370000 m the same first point puts the grid center exactly on 38.5 N,
 97.5 W; with 6371229 m it is about 0.6 km (about 0.2 HRRR cells) away.  The HRRR edge margin is therefore known
 to within about one HRRR cell, well inside the default --hrrr-buffer of 5 cells.
 
@@ -26,7 +26,7 @@ HRRR_LON1 = -122.719528
 
 
 class Lambert:
-    """Tangent Lambert conformal projection: x east, y north, metres, origin at (lat0, lon0)."""
+    """Tangent Lambert conformal projection: x east, y north, meters, origin at (lat0, lon0)."""
 
     def __init__(self, truelat, stand_lon, lat0=None, radius=WPS_RADIUS):
         if not (-89.0 <= truelat <= 89.0) or abs(truelat) < 1.0:
@@ -90,8 +90,8 @@ def hrrr_margin_cells(lat, lon):
 
 
 class DomainFrame:
-    """The WPS d01 / ERF level-0 frame: ERF coordinates (x, y) in metres from the lower-left
-    corner of a domain of size lx by ly centred on (ref_lat, ref_lon)."""
+    """The WPS d01 / ERF level-0 frame: ERF coordinates (x, y) in meters from the lower-left
+    corner of a domain of size lx by ly centered on (ref_lat, ref_lon)."""
 
     def __init__(self, ref_lat, ref_lon, lx, ly, truelat, stand_lon):
         self.ref_lat, self.ref_lon = ref_lat, ref_lon

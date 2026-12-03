@@ -1,4 +1,4 @@
-"""Initialisation checks: one class for idealised set-ups, one for real data."""
+"""Initialization checks: one class for idealized set-ups, one for real data."""
 
 import re
 
@@ -15,7 +15,7 @@ class InitChecker(Checker):
     def common(self) -> None:
         t = self.ctx.init_type
         if t.lower() not in INIT_TYPES:
-            self.error("erf.init_type", "%r is not an initialisation type" % t,
+            self.error("erf.init_type", "%r is not an initialization type" % t,
                        "Choose from: " + ", ".join(sorted(INIT_TYPES)) + ".")
         if not self.deck.has("erf.init_type"):
             self.warn("erf.init_type", "not set: the problem's own init_custom_pert fills the state and nothing enforces hydrostatic balance",
@@ -74,7 +74,7 @@ class RealInitChecker(InitChecker):
             self.error("erf.nc_init_file_0", "init_type = %s needs a level-0 input file; ERF stops" % c.init_type)
         if t in ("wrfinput", "metgrid"):
             if not c.use_real_bcs and not self.bool_("erf.input_bndry_planes", False):
-                self.warn("erf.use_real_bcs", "real-data initial state with idealised lateral boundaries",
+                self.warn("erf.use_real_bcs", "real-data initial state with idealized lateral boundaries",
                           "Set erf.use_real_bcs = true with erf.nc_bdy_file = wrfbdy_d01 (or metgrid boundary files) to force the edges with the outer model.")
             if t == "wrfinput" and not d.has("erf.nc_bdy_file") and self.bool_("erf.use_real_bcs", False):
                 self.error("erf.nc_bdy_file", "use_real_bcs with WRFInput needs the wrfbdy file")

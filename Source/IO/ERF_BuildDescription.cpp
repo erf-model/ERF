@@ -120,6 +120,12 @@ void write_description (std::ostream& os, erf_description::Format format)
 #else
     writer.value("rrtmgp", false);
 #endif
+    // RRTMGP radiation with its AMReX backend, which needs only netCDF
+#ifdef ERF_USE_NETCDF
+    writer.value("rrtmgp_amrex", true);
+#else
+    writer.value("rrtmgp_amrex", false);
+#endif
 #ifdef ERF_USE_WINDFARM
     writer.value("windfarm", true);
 #else
@@ -144,11 +150,6 @@ void write_description (std::ostream& os, erf_description::Format format)
     writer.value("multiblock", true);
 #else
     writer.value("multiblock", false);
-#endif
-#ifdef ERF_USE_WW3_COUPLING
-    writer.value("ww3_coupling", true);
-#else
-    writer.value("ww3_coupling", false);
 #endif
 #ifdef ERF_USE_TERRAIN_VELOCITY
     writer.value("terrain_velocity", true);

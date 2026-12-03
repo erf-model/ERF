@@ -421,13 +421,59 @@ for one physical surface, so ERF keeps them consistent in three places:
   column keeps its values (:ref:`Inputs <sec:Inputs>`, the land mask in the balance). This runs under
   ``erf.coupling_type = TwoWay``; with ``OneWay`` the levels are left to evolve independently,
   which is what that option asks for everywhere else as well.
-  A level that cannot sweep is skipped: one whose boxes do not span the domain in
-  :math:`z` takes its radiation fields from its parent and never advances a surface state
-  of its own, so averaging its copy down would overwrite the coarse surface underneath the
-  patch with the value it was created with.
+  A level whose balance does not run is skipped (see `Nests on the ground`_ below for the
+  levels that do not sweep but still run it): averaging its copy down would overwrite the
+  coarse surface underneath the patch with the value it was created with.
 - **A regrid keeps what the surface had reached.** Rebuilding a level reallocates its surface
   fields, so the pre-regrid values are copied back onto the new grids, with cells the new grids
   added filled from the parent.
+
+.. _Nests on the ground:
+
+**Nests on the ground.** A level whose boxes do not span the domain in :math:`z` does not sweep:
+its heating rates are interpolated from its parent. When every box of the level starts on the
+ground, its ground balance still runs, provided the balance is prognostic
+(``erf.radiation.seb_prognostic_enable``), ``erf.ibseb.two_stream_buildings`` is off (it covers
+every level), the level has no land-surface model, and its parent runs the balance too. Before the level's balance step, ERF interpolates
+three downwelling fluxes at the parent's ground onto the level: the direct beam :math:`B`, the
+diffuse shortwave :math:`D` and the longwave :math:`L_\downarrow` [W/m\ :sup:`2`]. They are the
+parent's fluxes of this step (under subcycling, of the parent step that contains it). The level
+then forms its own net fluxes with its own surface:
+
+.. math::
+
+   \text{SW}_\text{net} = (1-\alpha_\text{dir})\,B + (1-\alpha_\text{dif})\,D, \qquad
+   \text{LW}_\text{net} = L_\downarrow - \left[\varepsilon \sigma T_s^4 + (1-\varepsilon)\,L_\downarrow\right],
+
+with :math:`\alpha_\text{dir}` and :math:`\alpha_\text{dif}` the level's direct and diffuse
+albedos, :math:`\varepsilon` its longwave emissivity, :math:`\sigma` the Stefan-Boltzmann constant
+and :math:`T_s` its skin temperature at the start of the step. These are the expressions the sweep
+uses at its lower boundary, so on a column whose albedo, emissivity and skin match the parent's,
+the level gets the parent's net fluxes. Where they differ (a finer albedo map, or a skin that has
+moved away from the parent's), the net fluxes follow the level's own surface. The downwelling
+does not respond to the level's surface: a brighter or warmer patch does not change the sky above
+it. In the sweep, light the ground reflects and the air scatters back down adds to the diffuse
+light at the ground, so the diffuse light depends on the ground's albedo. The level takes the
+diffuse light its parent's surface produced. Where the level's albedo exceeds the parent's by
+:math:`\Delta\alpha`, its absorbed shortwave is low by about
+:math:`(1-\alpha)\,\bar R\,\Delta\alpha\,(B+D)/(1-\bar R\alpha)`, with :math:`\bar R` the
+diffuse reflectance of the air above seen from below. That is under 1 % for
+:math:`\Delta\alpha = 0.1` and :math:`\bar R = 0.05` (clear air), and up to about 4 % for
+:math:`\Delta\alpha = 0.3` and :math:`\bar R = 0.15` (haze or cloud). These are bounds for a wide
+patch: over a patch narrower than the height at which the light scatters, the reflected light
+spreads sideways and the effect is smaller. In the longwave the sweep does not scatter, so
+:math:`L_\downarrow` does not depend on the skin and the level's net longwave is that of the
+model. The heating rates of the level stay its parent's: the lowest air layer does not absorb
+the extra longwave a warmer patch emits. The level's skin, soil moisture and surface layer coupling then evolve as on a level that
+sweeps, and its state is averaged down. It writes no rows of its own to ``erf.radiation.diag_file``,
+whose radiative fluxes are its parent's: its surface fluxes and residual are not reported.
+With ``erf.radiation.seb_surface_layer_uses_skin`` the level's surface layer takes the level's
+own skin of the previous step, converted to a potential temperature as in the two-way coupling
+of the turbulent fluxes with the surface layer (below). The regression test
+``TwoStream_PrognosticSEBShallowNestSurfaceLayer`` checks that relation on the nest and on the
+parent's uncovered cells. A nest aloft (a box that does not start on the ground),
+or one under ``erf.ibseb.two_stream_buildings`` or with a land-surface model, runs no balance and keeps the surface it was built
+with.
 
 The surface temperature a fine level sees is therefore its parent's wherever the fine level has
 not yet changed it, which is a real limitation: refining does not by itself give the surface
@@ -480,9 +526,10 @@ Limitations
   does not run on a water column, so its value there is not used, except by a fine land column
   with no coarse land column next to it, which takes the held coarse value as described above.
   A level without a file of its own is filled from its parent as described above, and so starts
-  from the parent's file values. So does a finer level that has a file when it takes its
-  radiation from its parent, or when ``erf.nc_low_file`` is set without ``erf.nc_low_file_<lev>``:
-  the level's surface temperature then follows its parent's, and a line in the log says so.
+  from the parent's file values. So does a finer level that has a file when its ground balance
+  does not run (`Nests on the ground`_), or when ``erf.nc_low_file`` is set without
+  ``erf.nc_low_file_<lev>``: the level's surface temperature then follows its parent's. In the
+  second case a line in the log says so.
   Only the first value changes: the balance, its restoring temperature ``seb_t_deep_default``
   and the surface layer are as before. Unless ``seb_init_t_deep_from_file`` is set, the
   restoring temperature :math:`T_{\text{deep}}` stays one
@@ -540,8 +587,8 @@ Limitations
 
   **Levels.** A finer level that read a wrfinput file of its own takes that file's ``TMN`` on
   land. A level without a file is filled from its parent, and so holds the parent's ``TMN``,
-  interpolated. So is a level that takes its radiation from its parent, and a level made
-  later in the run, also when it has a file. Unlike the skin temperature, ``TMN`` does not
+  interpolated. So is a level whose ground balance does not run (`Nests on the ground`_), and
+  a level made later in the run, also when it has a file. Unlike the skin temperature, ``TMN`` does not
   depend on ``erf.nc_low_file``: ERF reads it from the initial file only.
 
   **When the run stops.** The reader keeps ``TMN`` only when every column of the level has a
@@ -613,8 +660,8 @@ Limitations
 
   **Levels.** A finer level that read a wrfinput file of its own takes the means of that
   file's ``SMOIS`` on land, with that file's ``DZS``. A level without a file is filled from
-  its parent. So is a level that takes its radiation from its parent, and a level made later
-  in the run, also when it has a file.
+  its parent. So is a level whose ground balance does not run (`Nests on the ground`_), and a
+  level made later in the run, also when it has a file.
 
   **When the run stops.** The reader keeps ``SMOIS`` only when every value of the level,
   water columns included, lies between 0 and 1, and reports a field it does not keep. The
@@ -865,8 +912,9 @@ read under ``erf.radiation.``; RRTMGP keys are written in full.
      - Direct and diffuse broadband albedo, and emissivity
      - Direct and diffuse albedo in the visible and near-infrared bands, and surface emissivity
        (from the land-surface model or surface layer when present, else 0.98)
-     - No visible / near-infrared split. The two-stream model forces Noah-MP with broadband
-       fluxes but cannot force SLM (see `Radiative Forcing of a Land-Surface Model`_).
+     - The two-stream model forces Noah-MP with broadband fluxes. For SLM, it partitions
+       direct and diffuse shortwave into approximate visible and near-infrared components
+       (see `Radiative Forcing of a Land-Surface Model`_).
    * - Top of the domain
      - Taken as the top of the atmosphere: no downward longwave, full solar beam
      - Same: no layer is added above the domain top
@@ -949,8 +997,9 @@ balance removes. The surface moisture stays the surface layer's own unless
 (``erf.most.surf_temp`` given, no ``erf.most.surf_heating_rate``), no EB terrain, no
 ``erf.use_rotate_surface_flux``, and no land-surface or surface model; ERF stops at start-up
 otherwise. On a level that takes its
-radiation from its parent (a nested patch that does not span the column), no skin evolves, and
-the surface layer keeps its own temperature there.
+radiation from its parent and runs no balance (`Nests on the ground`_ lists which do), no skin
+evolves, and the surface layer keeps its own temperature there. On a nest on the ground the
+surface layer reads the nest's own skin.
 
 **Soil moisture.** With the prognostic balance, :math:`q_s` is the volumetric water content
 [m\ :sup:`3`/m\ :sup:`3`] of the top ``seb_moisture_layer_depth_m`` :math:`d_s` of soil: the latent
@@ -980,7 +1029,7 @@ soil type :math:`\beta` is the soil-water factor
 
 with the wilting point and field capacity ``seb_soil_moisture_wilt`` and ``seb_soil_moisture_fc``.
 ``erf.radiation.seb_soil_type`` takes both from Noah-MP's soil table for that category (WLTSMC
-and REFSMC of the STAS dataset; ``Source/Radiation/TwoStream/ERF_NoahMPSoilTable.H`` copies the
+and REFSMC of the STAS dataset; ``Source/LandSurfaceModel/ForceRestore/ERF_NoahMPSoilTable.H`` copies the
 table and a CTest checks the copy against ``Submodules/Noah-MP/parameters/NoahmpTable.TBL``).
 
 With a soil type, the surface mixing ratio comes instead from two source fluxes, each through
@@ -1018,7 +1067,12 @@ day of the year counted from 0 at 00:00 on 1 January and shifted half a year whe
    F_\text{vpd} = \frac{1}{1 + h_s \max(0, q_\text{sat} - q_\text{air})},
 
 with :math:`SW_\downarrow` the net shortwave the balance holds divided by
-:math:`1 - \alpha` (the sweep's with ``seb_use_radiation_fluxes``). :math:`r_c` is capped at
+:math:`1 - \alpha` (the sweep's with ``seb_use_radiation_fluxes``). The surface layer forms
+:math:`r_c` before the step's sweep, so :math:`SW_\downarrow` is that of the previous step. The
+checkpoint holds it (``TwoStream_SWDown``), so a restarted run continues bit for bit. A
+checkpoint without it gives the net shortwave ``seb_sw_flux_default`` and the albedo of the
+start of a run (``surface_albedo_sw``, or the map with ``seb_albedo_from_file``) until the
+first radiation step of each level, and a NOTE says so. :math:`r_c` is capped at
 :math:`10^6` s/m after the vapor-deficit factor. Noah-MP applies the same factors per sunlit
 and shaded leaf, with absorbed PAR, the canopy temperature and canopy-air humidity and a
 root-zone soil-water factor, so the two agree in form, not in every detail. The bare soil (the whole surface without a vegetation type)
@@ -1060,8 +1114,13 @@ moisture use the same :math:`z_0` as momentum (the surface layer's kernel has no
 :math:`z_{0h}`), where Noah-MP's bare-ground exchange takes a smaller thermal roughness
 (Chen-Zilitinkevich): a further difference over bare soil.
 
-Categories 15, 16 and 17 (snow and ice, barren, water) have no vegetation in the table
-(Z0MVT = 0) and stop at start-up. Bare land leaves the vegetation type at 0.
+Categories 13, 15, 16, 17 and 20 (urban, snow and ice, barren, water, barren tundra) have
+no vegetation in the table (LAI and SAI 0 in every month) and stop at start-up. Urban and
+barren tundra have Z0MVT > 0; their leaf area, not their roughness, decides. Bare land
+leaves the vegetation type at 0. With ``seb_vegetation_type_from_file`` a column of these
+categories is bare ground over the soil of its own category. Noah-MP treats urban and
+snow-and-ice columns with surface physics of its own, which the force-restore balance does
+not reproduce.
 
 Over bare soil the roughness matters as much as the moisture: with the surface layer's
 default 0.1 m, the surface sheds its heat far more easily than Noah-MP's bare soil does.
@@ -1092,6 +1151,75 @@ and :math:`G` is the ground heat flux conducted into the soil.
 When the Simplified SEB prognostic mode is enabled (``seb_prognostic_enable = true``), the surface
 temperature and moisture are evolved forward in time using a force-restore formulation
 (Tremback and Kessler, 1985; cf. Bhumralkar, 1974).
+
+The balance has its own class, ``ForceRestoreLand`` in ``Source/LandSurfaceModel/ForceRestore``.
+It holds the skin and soil state, the hydrology and snow layers, the diagnostics and the
+checkpoint, and applies the surface maps. The two-stream model supplies the radiative forcing at the
+ground and reads the skin, albedo and emissivity back for its sweep. The input keys keep the
+``erf.radiation.seb_`` prefix and the checkpoint files keep their ``TwoStream_`` names, so
+existing input files and checkpoints work unchanged.
+
+.. _sec:RRTMGPForceRestoreGround:
+
+RRTMGP as the radiation of the ground
+--------------------------------------
+
+With ``erf.radiation_model = RRTMGP`` and ``erf.radiation.seb_enable`` (or
+``seb_diagnostic_enable`` or ``seb_prognostic_enable``), RRTMGP drives the same balance
+(``ForceRestoreRRTMGP`` in ``Source/LandSurfaceModel/ForceRestore``). Either RRTMGP backend
+works; the AMReX backend (``erf.rrtmgp_backend = amrex``) needs only netCDF. Any one of the
+three switches makes the ground RRTMGP's lower boundary, so the ground must take RRTMGP's
+fluxes: ``erf.radiation.seb_use_radiation_fluxes = false`` stops the run.
+
+RRTMGP runs every ``erf.rad_freq_in_steps`` steps. At each call the ground keeps the
+shortwave and longwave that reach it, :math:`SW_{\downarrow}` and :math:`LW_{\downarrow}`
+[W/m²]. Before the dycore of every step it forms its net radiation from them:
+
+.. math::
+
+   F_{\text{sw,net}} = (1 - \alpha)\, SW_{\downarrow}, \qquad
+   F_{\text{lw,net}} = LW_{\downarrow} - \left[\varepsilon \sigma T_s^4 + (1 - \varepsilon) LW_{\downarrow}\right]
+                     = \varepsilon \left( LW_{\downarrow} - \sigma T_s^4 \right),
+
+where :math:`\alpha` is the ground's albedo (``erf.radiation.surface_albedo_sw``, with snow
+when ``seb_snow_enable`` is on), :math:`\varepsilon` its emissivity
+(``erf.radiation.surface_emissivity_lw``), :math:`\sigma` the Stefan-Boltzmann constant and
+:math:`T_s` its skin temperature at the start of the step. After the dycore the ground takes
+the surface layer's sensible and latent heat fluxes of that step (as with the two-stream model),
+then forms the residual and takes its step.
+
+**Why hold the down fluxes.** Between two RRTMGP calls the skin keeps changing. The down
+fluxes depend mostly on the air above, so they are held; the emitted longwave depends on the
+skin, so it is recomputed at every step.
+
+**What RRTMGP sees.** The ground is RRTMGP's lower boundary: its skin, its emissivity, and its
+albedo for the direct and diffuse light of both bands. At an RRTMGP call, on land columns, the
+net fluxes above are RRTMGP's own net fluxes at the ground. (Over water, where the land mask is
+0, RRTMGP keeps its own surface values and the ground does not step.) The shortwave agrees to rounding. The longwave agrees
+to the accuracy of RRTMGP's band-integrated Planck source.
+
+The held fluxes are written to the checkpoint (``RRTMGP_Land_Down``), so a restart between two
+RRTMGP calls continues the run unchanged. A level whose held values are not set asks RRTMGP
+for a call at its next step, and its ground waits for that call. This applies to a level that
+is new or was regridded, and to a checkpoint without the file.
+
+Limits with RRTMGP:
+
+- No land-surface, urban or surface model, and no topographic correction
+  (``erf.topo_shading``, ``erf.slope_rad``) with the ground.
+- ``erf.radiation.surface_albedo_sw_diffuse`` is refused: RRTMGP's shortwave at the ground
+  is not split into the direct beam and the diffuse light here, so the ground takes one albedo.
+- The file inputs of the balance (``seb_init_skin_from_file``, ``seb_init_t_deep_from_file``,
+  ``seb_init_soil_moisture_from_file``, ``seb_albedo_from_file``, ``seb_emissivity_from_file``,
+  ``seb_soil_type_from_file``, ``seb_vegetation_type_from_file``) still need the two-stream model.
+- A nest that takes its radiation from its parent runs no ground balance.
+- ``erf.rad_cons_lat`` (in [-90, 90]) is the site latitude for the ground as for RRTMGP; with
+  ``seb_vegetation_type`` the table leaf-area index is shifted half a year south of the equator.
+- With ``seb_diagnostic_enable``, a line per level and step gives the residual and the skin
+  (``RRTMGP ground balance:``); ``erf.radiation.diag_stdout_enable = false`` turns it off.
+
+The 2D outputs ``seb_sw_down`` and ``seb_lw_down`` give the held down fluxes. They are -999 with
+another radiation model and before a level's first RRTMGP call.
 
 Surface Temperature Evolution
 ------------------------------
@@ -1176,7 +1304,8 @@ built from a coarser one), that step's rain is carried into the next: the next s
 is the mean over both steps, and the step takes the rain of both. A rain rate is used once: a
 step that runs without a new rate (a level whose radiation is interpolated from the coarser
 level) takes no rain, and ``seb_rain_rate`` there keeps the last rate for output. A level whose
-boxes do not span the domain in :math:`z` never runs the balance and takes no rain.
+boxes do not span the domain in :math:`z` takes the rain only when its balance runs
+(`Nests on the ground`_); otherwise it takes none.
 
 **Deep reservoir** (``seb_deep_prognostic_enable``). :math:`q_{\text{deep}}` becomes
 :math:`w_2`, the mean water content of a soil column :math:`d_2` deep
@@ -1448,8 +1577,9 @@ takes them from there, so the input must stay set on the restart.
 - ERF takes the values of the file as they are. Adjustments another model makes to these
   fields when it starts are not made here.
 - A level whose boxes do not span the column takes its radiation from its parent and does
-  not sweep. Its ``seb_albedo`` and ``seb_emissivity`` hold the file's values, and the
-  fluxes it receives were computed with the parent's (a NOTE says so).
+  not sweep. On a nest on the ground whose balance runs (`Nests on the ground`_), the
+  balance forms its net fluxes with the level's own ``seb_albedo`` and ``seb_emissivity``.
+  On any other such level the two fields are held for output only (a NOTE says so).
 - With ``sw_enabled = false`` the albedo has no effect, and with ``lw_enabled = false`` the
   emissivity has none.
 - The analytic building modes of IBSEB keep their own ground albedo and emissivity inputs.
@@ -1465,6 +1595,82 @@ takes them from there, so the input must stay set on the restart.
   ``seb_*_flux_default`` inputs, so the fields then act on the sweep (the heating rates and
   the upward fluxes) and not on the balance.
 - The albedo does not depend on the solar zenith angle, on soil moisture or on the season.
+
+.. _sec:TwoStreamTypeMaps:
+
+Soil and Vegetation Categories per Column from a File
+-------------------------------------------------------
+
+With the moisture coupling (``seb_surface_layer_uses_moisture``) the surface's moisture uses
+the parameters of one Noah-MP soil category (``seb_soil_type``) and one land-use category
+(``seb_vegetation_type``) in every column. Two inputs give each land column the category of
+the ``wrfinput`` file instead, each on its own:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 20 40
+
+   * - Input (``erf.radiation.``)
+     - Field of the file
+     - Parameters per column
+   * - ``seb_soil_type_from_file``
+     - ``ISLTYP`` (STAS)
+     - WLTSMC :math:`\theta_\text{wilt}`, REFSMC :math:`\theta_\text{fc}`, MAXSMC
+       :math:`\theta_\text{sat}`, BB :math:`b`, SATPSI :math:`\psi_\text{sat}`
+   * - ``seb_vegetation_type_from_file``
+     - ``IVGTYP`` (MODIS)
+     - RS, RSMAX, RGL, TOPT, HS, and whether the category has vegetation
+
+**What changes.** Nothing in the equations above. In a column :math:`(x, y)` the soil-water
+factor :math:`\beta_\text{soil}`, the bare-soil resistance :math:`r_\text{soil}`, the
+pore-air humidity :math:`\text{RH}_g`, the canopy resistance :math:`r_c` and the
+vapor-deficit factor take the parameters of the column's own categories where they took
+those of ``seb_soil_type`` and ``seb_vegetation_type``:
+
+.. math::
+
+   \beta_\text{soil}(x, y) = \min\left(1, \max\left(0,
+       \frac{q_s - \theta_\text{wilt}(x, y)}{\theta_\text{fc}(x, y) - \theta_\text{wilt}(x, y)}\right)\right),
+
+and likewise for the others, with :math:`q_s` the column's surface water content
+[m\ :sup:`3`/m\ :sup:`3`]. A land-use category without vegetation in the table (13 urban,
+15 snow and ice, 16 barren, 17 water, 20 barren tundra; LAI 0 all year) gives the column no
+canopy:
+:math:`f_\text{veg} = 0` there, so it evaporates as bare soil. The outputs
+``seb_soil_factor``, ``seb_veg_fraction``, ``seb_canopy_resistance``,
+``seb_soil_resistance``, ``seb_ground_rh`` and ``seb_canopy_hs`` show the fields per column. The rule is
+that of ``seb_vegetation_type``.
+
+**Why.** A wrfinput file holds the categories of every column, and the soil decides how
+fast the ground dries; one category for the domain spreads one soil over sand and clay
+alike.
+
+**What stays one value.** The categories feed only the surface's moisture. The
+hydrology's porosity and field capacity, the soil's heat capacity, the surface layer's
+roughness, the vegetated fraction ``seb_vegetation_fraction`` and the leaf area index
+``seb_leaf_area_index`` keep the values of ``seb_soil_type`` and ``seb_vegetation_type``,
+so each input needs the one category of its kind. A water column (land mask 0) keeps them
+too; the balance does not run there.
+
+**Checks at start-up.** A land column whose soil category is water (14) or outside 1-19, or
+whose land-use category is outside 1-20, stops the run: the land mask and the categories of
+the file disagree there. A file whose ``MMINLU`` names a table other than MODIS stops the
+vegetation input; a file without ``MMINLU`` is read as MODIS. The log lists, per level, how many land columns hold each category. With
+``seb_init_soil_moisture_from_file`` a NOTE counts the land columns that start above the
+porosity of their own category; such a column has the moisture of saturated soil
+(:math:`r_\text{soil} = 0`, :math:`\text{RH}_g \approx 1`).
+
+**Levels and time.** The categories are data of the initial time. A finer level with a
+``wrfinput`` file of its own takes that file's; a level without one, also one made or moved
+by a regrid, takes those of the coarser column it lies in. The checkpoint holds them.
+
+**Limits.**
+
+- Both inputs need ``erf.init_type = WRFInput`` and no land-surface, urban or surface model.
+- A level whose boxes do not span the column and whose balance does not run
+  (`Nests on the ground`_) keeps its surface layer's own surface moisture (a NOTE says so).
+- A level with a ``wrfinput`` file of its own that is first made after the start is not
+  checked at start-up.
 
 External Surface-Temperature Provider Ownership
 -------------------------------------------------
@@ -1502,9 +1708,15 @@ land model's checkpointed data, and a restarted run refills them before its firs
 Until a sweep has run on a level the stored fields hold the land model's undefined sentinel
 rather than zero, so a copy made before one is caught by Noah-MP's missing-input check
 instead of being taken as a dark, 0 K sky.
-The two-stream model is broadband, so the visible / near-infrared direct / diffuse split that
-RRTMGP also provides is not written; Noah-MP does not read it. SLM does, so the two-stream model
-does not feed SLM.
+With ``erf.land_surface_model = SLM``, the sweep also retains the direct beam at the
+surface. Downwelling shortwave minus that beam is diffuse shortwave; both are partitioned
+into visible and near-infrared using ``erf.radiation.sw_visible_fraction`` (default 0.5).
+The four components sum to the sweep's total downwelling shortwave, up to rounding. This
+is a gray-model spectral approximation: TwoStream does not solve distinct visible and
+near-infrared atmospheric bands. SLM receives these four fields, downwelling longwave,
+and the sweep's cosine zenith every step. It returns skin temperature and emissivity, and
+its visible/near-infrared direct and diffuse albedos are combined with the same fraction
+for the gray sweep. Invalid surface values fall back to the radiation defaults.
 
 In the other direction the sweep reads Noah-MP's surface: its broadband ``albedo``
 (reflected over incident shortwave, so the shortwave the sweep reflects at the ground is the
@@ -1527,9 +1739,12 @@ On a refined run every level hands its own Noah-MP its forcing. A level whose bo
 domain in z writes the fluxes of its own sweep. A nested patch, which does not sweep, takes
 its parent's, interpolated (piecewise constant) with the rest of its radiation fields. A
 finer level runs Noah-MP on that forcing only if it has a land setup file of its own; otherwise
-it takes its land state from level 0 (see :doc:`../CouplingToNoahMP`). Without a land model, or with SLM, the two-stream model
-stores nothing extra and its results are unchanged. The case
-``Exec/RegTests/NoahMP_Ideal/inputs_noahmp_twostream`` exercises the coupling.
+it takes its land state from level 0 (see :doc:`../CouplingToNoahMP`). SLM's four
+shortwave fields and longwave/cosine fields follow the same interpolation path on a
+shallow fine patch, including its first step after delayed creation. Without a land
+model, the two-stream model stores nothing extra. The case
+``Exec/RegTests/NoahMP_Ideal/inputs_noahmp_twostream`` exercises the Noah-MP
+coupling, and the short ``TwoStream_SLM`` CTest exercises the SLM coupling.
 
 .. _sec:ForceRestoreVsSLMNoahMP:
 
@@ -1605,8 +1820,8 @@ keys are written in full.
      - Broadband. The two-stream fluxes enter only with ``seb_use_radiation_fluxes = true``;
        otherwise ``seb_sw_flux_default`` and ``seb_lw_flux_default`` (both 0). Broadband
        albedo and emissivity.
-     - Visible and near-infrared, direct and diffuse, from RRTMGP only, or from
-       ``slm.rad_input_file``. The two-stream model does not feed SLM.
+     - Visible and near-infrared, direct and diffuse, from RRTMGP,
+       ``slm.rad_input_file``, or the two-stream model's gray-band partition.
      - ``SWDOWN``, ``GLW`` and ``COSZEN`` from RRTMGP or the two-stream model.
      - With the defaults the force-restore balance gets no radiation. SLM run without RRTMGP or
        a radiation file gets zero radiation and no warning.
@@ -1627,7 +1842,7 @@ keys are written in full.
      - Microphysics surface precipitation. Runoff is computed but not routed in ERF.
      - Without microphysics none of the three gets precipitation.
    * - Vegetation
-     - Optional ``seb_vegetation_type`` (MODIS 1-20 except 15-17), ``seb_vegetation_fraction``
+     - Optional ``seb_vegetation_type`` (MODIS 1-20 except 13, 15-17 and 20), ``seb_vegetation_fraction``
        and ``seb_leaf_area_index``. No canopy temperature or interception.
      - ``slm.landtype0`` (MODIS 0-16) and ``slm.LAI0``, or the file's land use and ``LAI``.
        Jarvis stomata, canopy temperature, interception.
@@ -1661,8 +1876,8 @@ keys are written in full.
      - A wrfinput-format setup file per level, named in ``namelist.erf``.
      - --
    * - Mesh refinement
-     - Runs on every level whose boxes span the domain in z; a level that does not keeps the
-       values it was built with. New and regridded levels are filled from the coarser level, and
+     - Runs on every level whose boxes span the domain in z, and on a nest whose boxes all start
+       on the ground; any other level keeps the values it was built with. New and regridded levels are filled from the coarser level, and
        kept cells retain their values. With two-way coupling a fine level is averaged down (land
        columns only when water is present).
      - Runs on every level. New and regridded levels are interpolated from the coarser level

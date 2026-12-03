@@ -109,7 +109,10 @@ SAM::Copy_State_to_Micro (const MultiFab& cons_in,
         m_use_anelastic_reference_pressure;
 
     // Get the temperature, density, theta, qt and qp from input
-    for ( MFIter mfi(cons_in); mfi.isValid(); ++mfi) {
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(cons_in,TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const auto& box3d = mfi.growntilebox();
 
         auto states_array = cons_in.array(mfi);
@@ -251,11 +254,13 @@ void SAM::Compute_Coefficients (const bool use_anelastic_reference_pressure)
     }
 
     // Populate all the coefficients
+    const SatMethod sat_method = SolverChoice::saturation_method;
     ParallelFor(nlev, [=] AMREX_GPU_DEVICE (int k) noexcept
     {
         const SAMCoefficientRow row =
             sam_compute_coefficient_row(rho1d_t(k), tabs1d_t(k),
-                                        gamr1, gamr2, gams1, gams2, gamg1, gamg2);
+                                        gamr1, gamr2, gams1, gams2, gamg1, gamg2,
+                                        sat_method);
         accrrc_t(k) = row.accrrc;
         accrsi_t(k) = row.accrsi;
         accrsc_t(k) = row.accrsc;

@@ -12,7 +12,7 @@
 
 #include "ERF.H"
 #include "ERF_NumericalConstants.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_IndexDefines.H"
 #include "ERF_DataStruct.H"
 #include "ERF_NullMoist.H"
@@ -29,12 +29,24 @@ using namespace amrex;
  *
  * @param[in] T Temperature in Kelvin
  * @param[in] type 0 for liquid water, 1 for ice
+ * @param[in] use_shared_sat Use the shared ERF correlation (erf.override_native_saturation)
+ *            instead of POLYSVP. Above freezing its ice value follows the water curve,
+ *            which the eis <= evs cap applied by the callers enforces for POLYSVP.
+ * @param[in] sat_method Shared correlation (erf.saturation_method)
  * @return Saturation vapor pressure in Pascals
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real
-calc_saturation_vapor_pressure (const amrex::Real T, const int type)
+calc_saturation_vapor_pressure (const amrex::Real T, const int type,
+                                const bool use_shared_sat = false,
+                                const SatMethod sat_method = SatMethod::Flatau)
 {
+    if (use_shared_sat) {
+        // hPa to Pa
+        return Real(100.0) * ((type == 1) ? erf_esati_or_esatw(T, sat_method)
+                                          : erf_esatw(T, sat_method));
+    }
+
     amrex::Real polysvp = Real(0);
     amrex::Real del_T = T - Real(273.15);  // Convert to Celsius
 
