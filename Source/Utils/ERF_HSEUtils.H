@@ -3,6 +3,8 @@
 
 #include <AMReX_Math.H>
 
+#include <limits>
+
 #include "ERF_SaturationUtils.H"
 #include "ERF_Constants.H"
 #include "ERF_EOS.H"
@@ -70,9 +72,14 @@ namespace HSEutils
 
         int iter=0;
         int max_iter=20;
+        // m_tol is an absolute residual in Pa, but the iterate cannot get closer
+        // to the root than the rounding of P (2^-7 Pa at 1e5 Pa in single
+        // precision), so also accept a residual of a few ulp of P.  At realistic
+        // pressures this is below the 1e-10 Pa callers pass in double precision.
         // Written as !(|F| <= tol) so that a NaN residual enters the loop instead
         // of being mistaken for convergence
-        while (!(std::abs(F)<=m_tol) && iter<max_iter) {
+        Real tol = amrex::max(m_tol, Real(4) * std::numeric_limits<Real>::epsilon() * std::abs(P));
+        while (!(std::abs(F)<=tol) && iter<max_iter) {
             // Compute change in pressure
             Real dRdP = (maintain_Th) ? iGamma * rd / P : rd / P;
             Real dFdp = one + myhalf*dRdP*g*dz;
@@ -86,11 +93,12 @@ namespace HSEutils
             AMREX_ALWAYS_ASSERT(rd > amrex::Real(0));
             Real r_tot = rd * (one + qt);
             F = P + myhalf*r_tot*g*dz + C;
+            tol = amrex::max(m_tol, Real(4) * std::numeric_limits<Real>::epsilon() * std::abs(P));
             ++iter;
         }
         if (iter>=max_iter) {
             AMREX_DEVICE_PRINTF("WARNING: HSE Newton iterations did not converge to tolerance!\n%s", "");
-            AMREX_DEVICE_PRINTF("HSE Newton tol: %e %e\n",F,m_tol);
+            AMREX_DEVICE_PRINTF("HSE Newton tol: %e %e\n",double(F),double(tol));
         }
     }
 
