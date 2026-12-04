@@ -17,8 +17,29 @@ namespace HSEutils
 {
     using namespace amrex;
 
-    // to control Newton iterations in init_isentropic_hse*
-    const int MAX_ITER = 10;
+    // Every Newton iteration for a hydrostatic pressure here -- Newton_Raphson_hse and its
+    // callers, the isentropic columns init_isentropic_hse_* and compute_p_k_in_zone -- stops
+    // the same way: once the residual of the discrete HSE equation, a pressure in Pa, is
+    // within newton_p_tolerance(P) of zero, it takes one more step and stops.  Newton
+    // converges quadratically, so that step puts P at the root to rounding, which a test on
+    // the residual alone cannot ask for: the residual cannot get below the rounding of P,
+    // and a tolerance under it (1e-12 Pa, as the sounding integration once used) makes the
+    // iteration cycle until newton_max_iter.  The absolute part of the tolerance is 1e-10 Pa;
+    // a few ulp of P are also accepted, which is the larger part in single precision
+    // (~5e-2 Pa at 1e5 Pa) and above about 1.1e5 Pa in double.
+    constexpr int  newton_max_iter = 20;
+    constexpr Real newton_p_abs_tol = Real(1.e-10);
+
+    AMREX_GPU_HOST_DEVICE
+    AMREX_FORCE_INLINE
+    Real
+    newton_p_tolerance (const Real P)
+    {
+        return amrex::max(newton_p_abs_tol, Real(4) * std::numeric_limits<Real>::epsilon() * std::abs(P));
+    }
+
+    // Iterations of compute_temperature, which solves for a temperature
+    // (not a pressure): its step, relative to T, within this tolerance
 #ifdef AMREX_USE_FLOAT
     const amrex::Real TOL = Real(1.e-4);
 #else
@@ -29,7 +50,6 @@ namespace HSEutils
      * Function to calculate the hydrostatic density and pressure
      * from Newton-Raphson iterations at constant Th & Qv
      *
-     * @param[in]  m_tol      iteration tolerance
      * @param[in]  RdOCp      Rd/Cp
      * @param[out] dz         change in vertical height
      * @param[out] g          magnitude of gravity
@@ -45,8 +65,7 @@ namespace HSEutils
     AMREX_GPU_HOST_DEVICE
     AMREX_FORCE_INLINE
     void
-    Newton_Raphson_hse (const Real& m_tol,
-                        const Real& RdoCp,
+    Newton_Raphson_hse (const Real& RdoCp,
                         const Real& dz,
                         const Real& g,
                         const Real& C,
@@ -71,18 +90,18 @@ namespace HSEutils
         AMREX_ALWAYS_ASSERT(P > amrex::Real(0) && rd > amrex::Real(0) && amrex::Math::isfinite(F));
 
         int iter=0;
-        int max_iter=20;
-        // m_tol is an absolute residual in Pa, but the iterate cannot get closer
-        // to the root than the rounding of P (2^-7 Pa at 1e5 Pa in single
-        // precision), so also accept a residual of a few ulp of P.  At realistic
-        // pressures this is below the 1e-10 Pa callers pass in double precision.
-        // Written as !(|F| <= tol) so that a NaN residual enters the loop instead
-        // of being mistaken for convergence
-        Real tol = amrex::max(m_tol, Real(4) * std::numeric_limits<Real>::epsilon() * std::abs(P));
-        while (!(std::abs(F)<=tol) && iter<max_iter) {
+        // Newton steps until the residual is within newton_p_tolerance(P), and then the one
+        // more step that puts P at the root to rounding.  The test is written as |F| <= tol,
+        // which a NaN residual fails, so that it is not mistaken for convergence.
+        bool converged = false;
+        while (iter < newton_max_iter) {
+            const bool last_step = converged;
+            converged = (std::abs(F) <= newton_p_tolerance(P));
+            if (last_step || (converged && F == Real(0))) { break; }
+
             // Compute change in pressure
             Real dRdP = (maintain_Th) ? iGamma * rd / P : rd / P;
-            Real dFdp = one + myhalf*dRdP*g*dz;
+            Real dFdp = one + myhalf*(one + qt)*dRdP*g*dz;
             P -= F/dFdp;
             if (P < Real(1.e3)) amrex::Warning("P < 1000 [Pa]; Domain height may be too large...");
             AMREX_ALWAYS_ASSERT(P > amrex::Real(0));
@@ -93,12 +112,11 @@ namespace HSEutils
             AMREX_ALWAYS_ASSERT(rd > amrex::Real(0));
             Real r_tot = rd * (one + qt);
             F = P + myhalf*r_tot*g*dz + C;
-            tol = amrex::max(m_tol, Real(4) * std::numeric_limits<Real>::epsilon() * std::abs(P));
             ++iter;
         }
-        if (iter>=max_iter) {
+        if (!converged) {
             AMREX_DEVICE_PRINTF("WARNING: HSE Newton iterations did not converge to tolerance!\n%s", "");
-            AMREX_DEVICE_PRINTF("HSE Newton tol: %e %e\n",double(F),double(tol));
+            AMREX_DEVICE_PRINTF("HSE Newton tol: %e %e\n",double(F),double(newton_p_tolerance(P)));
         }
     }
 
@@ -145,12 +163,21 @@ namespace HSEutils
           Real p_hse;
           Real p_eos;
 
-          for (int iter = 0; iter < MAX_ITER && !converged_hse; iter++)
+          for (int iter = 0; iter < newton_max_iter; iter++)
           {
               p_hse = p_0 - hz * r[klo] * CONST_GRAV;
               p_eos = getPgivenRTh(r[klo]*theta);
 
               Real A = p_hse - p_eos;
+              // Newton steps until the HSE residual, a pressure, is within newton_p_tolerance,
+              // and then one more, as in Newton_Raphson_hse; p satisfies the EOS with r
+              const bool last_step = converged_hse;
+              converged_hse = (std::abs(A) <= newton_p_tolerance(p_eos));
+              if (last_step || (converged_hse && A == Real(0)))
+              {
+                  p[klo] = p_eos;
+                  break;
+              }
 
               Real dpdr = getdPdRgivenConstantTheta(r[klo],theta);
 
@@ -158,12 +185,6 @@ namespace HSEutils
 
               r[klo] = r[klo] + drho;
               p[klo] = getPgivenRTh(r[klo]*theta);
-
-              if (std::abs(drho) < TOL)
-              {
-                  converged_hse = true;
-                  break;
-              }
           }
 
           // if (!converged_hse) amrex::Print() << "DOING ITERATIONS AT K = " << klo << std::endl;
@@ -186,28 +207,30 @@ namespace HSEutils
           Real p_eos = getPgivenRTh(r[k]*theta);
           Real p_hse;
 
-          for (int iter = 0; iter < MAX_ITER && !converged_hse; iter++)
+          for (int iter = 0; iter < newton_max_iter; iter++)
           {
               Real r_avg = myhalf * (r[k-1]+r[k]);
               p_hse = p[k-1] -  dz * r_avg * CONST_GRAV;
               p_eos = getPgivenRTh(r[k]*theta);
 
               Real A = p_hse - p_eos;
+              // Newton steps until the HSE residual, a pressure, is within newton_p_tolerance,
+              // and then one more, as in Newton_Raphson_hse; p satisfies the EOS with r
+              const bool last_step = converged_hse;
+              converged_hse = (std::abs(A) <= newton_p_tolerance(p_eos));
+              if (last_step || (converged_hse && A == Real(0)))
+              {
+                  p[k] = p_eos;
+                  break;
+              }
 
               Real dpdr = getdPdRgivenConstantTheta(r[k],theta);
               // Gamma * p_0 * std::pow( (R_d * theta / p_0), Gamma) * std::pow(r[k], Gamma-one) ;
 
-              Real drho = A / (dpdr + dz * CONST_GRAV);
+              Real drho = A / (dpdr + myhalf * dz * CONST_GRAV);
 
               r[k] = r[k] + drho;
               p[k] = getPgivenRTh(r[k]*theta);
-
-              if (std::abs(drho) < TOL * r[k-1])
-              {
-                  converged_hse = true;
-                  // amrex::Print() << " converged " << std::endl;
-                  break;
-              }
           }
 
           // if (!converged_hse) amrex::Print() << "DOING ITERATIONS AT K = " << k << std::endl;
@@ -259,12 +282,21 @@ namespace HSEutils
           Real p_hse;
           Real p_eos;
 
-          for (int iter = 0; iter < MAX_ITER && !converged_hse; iter++)
+          for (int iter = 0; iter < newton_max_iter; iter++)
           {
               p_hse = p_0 - hz * r[klo] * CONST_GRAV;
               p_eos = getPgivenRTh(r[klo]*theta);
 
               Real A = p_hse - p_eos;
+              // Newton steps until the HSE residual, a pressure, is within newton_p_tolerance,
+              // and then one more, as in Newton_Raphson_hse; p satisfies the EOS with r
+              const bool last_step = converged_hse;
+              converged_hse = (std::abs(A) <= newton_p_tolerance(p_eos));
+              if (last_step || (converged_hse && A == Real(0)))
+              {
+                  p[klo] = p_eos;
+                  break;
+              }
 
               Real dpdr = getdPdRgivenConstantTheta(r[klo],theta);
 
@@ -272,12 +304,6 @@ namespace HSEutils
 
               r[klo] = r[klo] + drho;
               p[klo] = getPgivenRTh(r[klo]*theta);
-
-              if (std::abs(drho) < TOL)
-              {
-                  converged_hse = true;
-                  break;
-              }
           }
 
           // if (!converged_hse) amrex::Print() << "DOING ITERATIONS AT K = " << klo << std::endl;
@@ -300,7 +326,7 @@ namespace HSEutils
           Real p_eos = getPgivenRTh(r[k]*theta);
           Real p_hse;
 
-          for (int iter = 0; iter < MAX_ITER && !converged_hse; iter++)
+          for (int iter = 0; iter < newton_max_iter; iter++)
           {
               Real  r_avg = myhalf * (r[k-1]+r[k]);
               Real dz_avg = myhalf * (stretched_dz[k-1] + stretched_dz[k]);
@@ -308,21 +334,23 @@ namespace HSEutils
               p_eos = getPgivenRTh(r[k]*theta);
 
               Real A = p_hse - p_eos;
+              // Newton steps until the HSE residual, a pressure, is within newton_p_tolerance,
+              // and then one more, as in Newton_Raphson_hse; p satisfies the EOS with r
+              const bool last_step = converged_hse;
+              converged_hse = (std::abs(A) <= newton_p_tolerance(p_eos));
+              if (last_step || (converged_hse && A == Real(0)))
+              {
+                  p[k] = p_eos;
+                  break;
+              }
 
               Real dpdr = getdPdRgivenConstantTheta(r[k],theta);
               // Gamma * p_0 * std::pow( (R_d * theta / p_0), Gamma) * std::pow(r[k], Gamma-one) ;
 
-              Real drho = A / (dpdr + dz_avg * CONST_GRAV);
+              Real drho = A / (dpdr + myhalf * dz_avg * CONST_GRAV);
 
               r[k] = r[k] + drho;
               p[k] = getPgivenRTh(r[k]*theta);
-
-              if (std::abs(drho) < TOL * r[k-1])
-              {
-                  converged_hse = true;
-                  // amrex::Print() << " converged " << std::endl;
-                  break;
-              }
           }
 
           // if (!converged_hse) amrex::Print() << "DOING ITERATIONS AT K = " << k << std::endl;
@@ -379,12 +407,21 @@ namespace HSEutils
                 Real p_hse;
                 Real p_eos;
 
-                for (int iter = 0; iter < MAX_ITER && !converged_hse; iter++)
+                for (int iter = 0; iter < newton_max_iter; iter++)
                 {
                     p_hse = p_0 - myhalf_dz * r[k0] * CONST_GRAV;
                     p_eos = getPgivenRTh(r[k0]*theta);
 
                     Real A = p_hse - p_eos;
+                    // Newton steps until the HSE residual, a pressure, is within newton_p_tolerance,
+                    // and then one more, as in Newton_Raphson_hse; p satisfies the EOS with r
+                    const bool last_step = converged_hse;
+                    converged_hse = (std::abs(A) <= newton_p_tolerance(p_eos));
+                    if (last_step || (converged_hse && A == Real(0)))
+                    {
+                        p[k0] = p_eos;
+                        break;
+                    }
 
                     Real dpdr = getdPdRgivenConstantTheta(r[k0],theta);
 
@@ -392,12 +429,6 @@ namespace HSEutils
 
                     r[k0] = r[k0] + drho;
                     p[k0] = getPgivenRTh(r[k0]*theta);
-
-                    if (std::abs(drho) < TOL)
-                    {
-                        converged_hse = true;
-                        break;
-                    }
                 }
 
                 //if (!converged_hse) amrex::Print() << "DOING ITERATIONS AT K = " << k0 << std::endl;
@@ -423,26 +454,28 @@ namespace HSEutils
              Real p_eos = getPgivenRTh(r[k]*theta);
              Real p_hse;
 
-             for (int iter = 0; iter < MAX_ITER && !converged_hse; iter++)
+             for (int iter = 0; iter < newton_max_iter; iter++)
              {
                  p_hse = p[k-1] -  dz_loc * myhalf * (r[k-1]+r[k]) * CONST_GRAV;
                  p_eos = getPgivenRTh(r[k]*theta);
 
                  Real A = p_hse - p_eos;
+                 // Newton steps until the HSE residual, a pressure, is within newton_p_tolerance,
+                 // and then one more, as in Newton_Raphson_hse; p satisfies the EOS with r
+                 const bool last_step = converged_hse;
+                 converged_hse = (std::abs(A) <= newton_p_tolerance(p_eos));
+                 if (last_step || (converged_hse && A == Real(0)))
+                 {
+                     p[k] = p_eos;
+                     break;
+                 }
 
                  Real dpdr = getdPdRgivenConstantTheta(r[k],theta);
 
-                 Real drho = A / (dpdr + dz_loc * CONST_GRAV);
+                 Real drho = A / (dpdr + myhalf * dz_loc * CONST_GRAV);
 
                  r[k] = r[k] + drho;
                  p[k] = getPgivenRTh(r[k]*theta);
-
-                 if (std::abs(drho) < TOL * r[k-1])
-                 {
-                     converged_hse = true;
-                     //amrex::Print() << " converged " << std::endl;
-                     break;
-                 }
              }
 
              // if (!converged_hse) amrex::Print() << "DOING ITERATIONS AT K = " << k << std::endl;
@@ -631,45 +664,35 @@ Real compute_p_k_in_zone (Real &p_k, const Real p_k_minus_1, Real &theta_k, Real
                           const int which_zone, const Real scaled_height, const bool T_from_theta,
                           const Real theta_0, const Real theta_tr, const Real z_tr, const Real T_tr)
 {
-    Real delta_p_k;
+    // Perturbation used to form the difference quotient for dF/dp: sqrt(eps) of p_k, the
+    // usual balance between the truncation error of the quotient and the rounding of F
+    // (whose terms are O(p_k)).  It has to be scaled by p_k: a perturbation fixed in Pa
+    // either rounds away in single precision (p_k + eps == p_k, a zero quotient and a NaN)
+    // or, in double, leaves the quotient with only one or two good digits, which slows
+    // Newton to a crawl.
+    const Real eps = std::sqrt(std::numeric_limits<Real>::epsilon()) * std::abs(p_k);
 
-    // Perturbation used to form the difference quotient for dF/dp.  It has to
-    // be scaled by p_k rather than fixed in Pa: the pressures here are O(1e5),
-    // and in single precision one ulp at that magnitude is already ~1e-2 Pa,
-    // so a fixed 1e-4 Pa perturbation rounds away entirely -- p_k + eps == p_k,
-    // the difference quotient is zero, and the iteration returns NaN.  The
-    // double-precision perturbation is left exactly as it was so that results
-    // in double are unchanged.
-#ifdef AMREX_USE_FLOAT
-    Real eps = Real(1.e-5) * std::abs(p_k);
-#else
-    Real eps = Real(1e-10);
-#endif
-
-    for(int iter=0; iter<20; iter++)
+    // Newton steps until the residual F, a pressure, is within newton_p_tolerance, and then
+    // one more, as in Newton_Raphson_hse.  F is evaluated last at p_k itself, so theta_k,
+    // rho_k, q_v_k, T_dp and T_b are those of the returned pressure.
+    bool converged = false;
+    for (int iter = 0; iter <= newton_max_iter; iter++)
     {
         Real F         = compute_F(p_k      , p_k_minus_1, theta_k, rho_k, q_v_k, T_dp, T_b, dz, rho_k_minus_1,
                                    q_t, eq_pot_temp, sat_method, which_zone, scaled_height, T_from_theta,
                                    theta_0, theta_tr, z_tr, T_tr);
+        const bool last_step = converged;
+        converged = (std::abs(F) <= newton_p_tolerance(p_k));
+        if (last_step || (converged && F == Real(0)) || iter == newton_max_iter) { break; }
+
         Real F_plus_dF = compute_F(p_k+eps, p_k_minus_1, theta_k, rho_k, q_v_k, T_dp, T_b, dz, rho_k_minus_1,
                                    q_t, eq_pot_temp, sat_method, which_zone, scaled_height, T_from_theta,
                                    theta_0, theta_tr, z_tr, T_tr);
         Real F_prime   = (F_plus_dF - F)/eps;
-        delta_p_k = -F/F_prime;
-        p_k            = p_k + delta_p_k;
+        p_k            = p_k - F/F_prime;
     }
 
-    // Convergence is measured on the last Newton step relative to p_k, for the
-    // same reason: an absolute tolerance in Pa that is smaller than an ulp of
-    // p_k can never be met in single precision.  The double-precision value is
-    // set so that p_rel_tol * p_k reproduces the previous absolute tolerance of
-    // 1e-8 at the O(1e5) Pa pressures this is used at.
-#ifdef AMREX_USE_FLOAT
-    const Real p_rel_tol = Real(1.e-5);
-#else
-    const Real p_rel_tol = Real(1.e-13);
-#endif
-    if (std::fabs(delta_p_k) > p_rel_tol * std::abs(p_k)) {
+    if (!converged) {
         amrex::Abort("Newton Raphson for pressure could not converge");
     }
 
