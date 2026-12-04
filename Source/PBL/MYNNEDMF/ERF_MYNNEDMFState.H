@@ -174,7 +174,6 @@ public:
      */
     amrex::MultiFab& vertical_exchange () { return m_exch; }
 
-private:
     int m_lev;
     MYNNOptions m_opt;
     MYNNConstants m_const;
