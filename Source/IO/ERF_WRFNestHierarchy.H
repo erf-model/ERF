@@ -672,7 +672,7 @@ format_noahmp_restart_manifest (const std::vector<NoahmpRestartEntry>& entries)
     os << "COUNT " << entries.size() << "\n";
     os << std::setprecision(17);
     for (const auto& e : entries) {
-        const std::string anc = e.ancestry.empty() ? "-" : e.ancestry;
+        const std::string ancestry_str = e.ancestry.empty() ? "-" : e.ancestry;
         os << "NEST"
            << " " << e.level
            << " " << e.slot
@@ -684,7 +684,7 @@ format_noahmp_restart_manifest (const std::vector<NoahmpRestartEntry>& entries)
            << " " << e.nx
            << " " << e.ny
            << " " << e.grid_id
-           << " " << anc
+           << " " << ancestry_str
            << " " << e.dx
            << " " << e.dy
            << " " << e.nsoil

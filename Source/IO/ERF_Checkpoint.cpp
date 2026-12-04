@@ -2892,7 +2892,7 @@ ERF::ReadCheckpointFile ()
                     if (ParallelDescriptor::IOProcessor()) {
                         if (resolved_files[lev].size() > 1) {
                             std::ostringstream flist;
-                            for (std::size_t k = 0; k < resolved_files[lev].size(); ++k) {
+                            for (int k = 0; k < static_cast<int>(resolved_files[lev].size()); ++k) {
                                 if (k > 0) { flist << ", "; }
                                 flist << resolved_files[lev][k];
                             }

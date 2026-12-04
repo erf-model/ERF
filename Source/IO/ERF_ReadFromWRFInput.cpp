@@ -567,8 +567,8 @@ read_noahmp_restart_nc_meta (const std::string& path,
                 meta_out.grid_id = gid;
             }
             if (ncf.has_attr("ERF_NEST_ANCESTRY")) {
-                std::string anc = ncf.get_attr("ERF_NEST_ANCESTRY");
-                if (anc != "-") { meta_out.ancestry = std::move(anc); }
+                std::string ancestry_str = ncf.get_attr("ERF_NEST_ANCESTRY");
+                if (ancestry_str != "-") { meta_out.ancestry = std::move(ancestry_str); }
             }
         }
 
