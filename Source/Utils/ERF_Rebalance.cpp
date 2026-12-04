@@ -28,11 +28,6 @@ rebalance_columns (MultiFab& rho,
                    bool use_sfc)
 {
 
-#ifdef AMREX_USE_FLOAT
-    Real tol  = Real(1.0e-6);
-#else
-    Real tol  = Real(1.0e-10);
-#endif
     Real grav = CONST_GRAV;
 
     // int ncomp    = cons.nComp();
@@ -159,7 +154,7 @@ rebalance_columns (MultiFab& rho,
                         F = P_hi + myhalf*rho_tot_hi*grav*dz + C;
 
                         // Do iterations
-                        HSEutils::Newton_Raphson_hse(tol, RdoCp_d, dz,
+                        HSEutils::Newton_Raphson_hse(RdoCp_d, dz,
                                                      grav, C, Th_hi, T_hi,
                                                      qt_hi, qv_hi,
                                                      P_hi, R_hi, F, maintain_Th);
@@ -207,7 +202,7 @@ rebalance_columns (MultiFab& rho,
                     F = P_hi + myhalf*rho_tot_hi*grav*dz + C;
 
                     // Do iterations
-                    HSEutils::Newton_Raphson_hse(tol, RdoCp_d, dz,
+                    HSEutils::Newton_Raphson_hse(RdoCp_d, dz,
                                                  grav, C, Th_hi, T_hi,
                                                  qt_hi, qv_hi,
                                                  P_hi, R_hi, F, maintain_Th);

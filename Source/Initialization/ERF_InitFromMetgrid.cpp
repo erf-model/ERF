@@ -1525,12 +1525,6 @@ init_base_state_from_metgrid (const bool use_moisture,
 
     // Expose for GPU
     Real grav = CONST_GRAV;
-    const int maxiter = 20;
-#ifdef AMREX_USE_FLOAT
-    const Real tol    = Real(1.0e-6);
-#else
-    const Real tol    = Real(1.0e-10);
-#endif
 
     //***********************************************************************************
     // Integrate to ensure HSE
@@ -1598,7 +1592,7 @@ init_base_state_from_metgrid (const bool use_moisture,
 
                 // Do iterations
                 bool maintain_Th = true;
-                HSEutils::Newton_Raphson_hse(tol, RdoCp_d, dz,
+                HSEutils::Newton_Raphson_hse(RdoCp_d, dz,
                                              grav, C, Th_hi, T_hi,
                                              qv_hi, qv_hi,
                                              P_hi, R_hi, F, maintain_Th);
@@ -1730,20 +1724,26 @@ init_base_state_from_metgrid (const bool use_moisture,
             {
                 z_lo  = new_z(i,j,0);
                 qv_lo = (use_moisture) ? new_data(i,j,0,RhoQ_comp) : zero;
-                rd_lo = zero; // initial guess
                 th_lo = new_data(i,j,0,RhoTheta_comp);
                 // NOTE: The first iteration is from the ground to z_cc(i,j,0) since
                 //       the reference pressure (psurf) is at the ground. Over terrain
                 //       z_cc is the height above mean sea level, so we must subtract
                 //       the height of the ground to get the height above it.
-                Real myhalf_dz = z_lo - z_sfc;
-                Real qvf       = one+(R_v/R_d)*qv_lo;
-                Real thetam    = th_lo*qvf;
-                for (int it(0); it<maxiter; it++) {
-                    p_lo = psurf-myhalf_dz*rd_lo*(one+qv_lo)*grav;
-                    if (p_lo < zero) { p_lo = zero; }
-                    rd_lo = (p_0/(R_d*thetam))*std::pow(p_lo/p_0, iGamma);
-                } // it
+                //       p_lo = psurf - (z_lo - z_sfc) * rho_tot_lo * g is the form
+                //       P + 1/2 rho_tot g dz + C = 0 with dz = 2 (z_lo - z_sfc), C = -psurf.
+                Real dz_sfc = two * (z_lo - z_sfc);
+                Real C_sfc  = -psurf;
+
+                // Initial guess and residual
+                p_lo  = psurf;
+                rd_lo = getRhogivenThetaPress(th_lo, p_lo, RdoCp_d, qv_lo);
+                Real F = p_lo + myhalf*rd_lo*(one+qv_lo)*grav*dz_sfc + C_sfc;
+
+                bool maintain_Th = true;
+                HSEutils::Newton_Raphson_hse(RdoCp_d, dz_sfc,
+                                             grav, C_sfc, th_lo, th_lo,
+                                             qv_lo, qv_lo, p_lo,
+                                             rd_lo, F, maintain_Th);
 
                 // Copy solution to state
                 new_data(i,j,0,Rho_comp)       = rd_lo;
@@ -1780,13 +1780,11 @@ init_base_state_from_metgrid (const bool use_moisture,
                 Real F = p_hi + myhalf*rho_tot_hi*grav*dz + C;
 
                 // Do iterations
-                if (std::abs(F)>tol) {
-                    bool maintain_Th = true;
-                    HSEutils::Newton_Raphson_hse(tol, RdoCp_d, dz,
-                                                 grav, C, th_hi, t_hi,
-                                                 qv_hi, qv_hi, p_hi,
-                                                 rd_hi, F, maintain_Th);
-                }
+                bool maintain_Th = true;
+                HSEutils::Newton_Raphson_hse(RdoCp_d, dz,
+                                             grav, C, th_hi, t_hi,
+                                             qv_hi, qv_hi, p_hi,
+                                             rd_hi, F, maintain_Th);
 
                 // Copy solution to state
                 new_data(i,j,k,Rho_comp)       = rd_hi;
