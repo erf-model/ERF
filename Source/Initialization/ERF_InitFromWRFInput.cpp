@@ -629,19 +629,21 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
         read_base_state_params_from_wrfinput(nc_init_file[lev][0], wrf_bsp);
         wrf_bsp.set_layer_interfaces();
     } else {
-        BaseStateParams lev_bsp;
-        read_base_state_params_from_wrfinput(nc_init_file[lev][0], lev_bsp);
-        if (!lev_bsp.same_params_as(wrf_bsp)) {
-            Print() << "WARNING: the base state parameters in " << nc_init_file[lev][0]
-                    << " differ from those at level 0:\n";
-            Print() << "         level " << lev << " file: (T00, P00, TLP, TISO, TLP_STRAT, P_STRAT) = ("
-                    << lev_bsp.T00 << ", " << lev_bsp.P00 << ", " << lev_bsp.TLP << ", "
-                    << lev_bsp.TISO << ", " << lev_bsp.TLP_STRAT << ", " << lev_bsp.P_STRAT << ")\n";
-            Print() << "         level 0     : (T00, P00, TLP, TISO, TLP_STRAT, P_STRAT) = ("
-                    << wrf_bsp.T00 << ", " << wrf_bsp.P00 << ", " << wrf_bsp.TLP << ", "
-                    << wrf_bsp.TISO << ", " << wrf_bsp.TLP_STRAT << ", " << wrf_bsp.P_STRAT << ")\n";
-            Print() << "         Using the level 0 values at every level, so that the base states "
-                       "of the two levels are built from one reference profile.\n";
+        for (int idx = 0; idx < num_boxes_at_level[lev]; ++idx) {
+            BaseStateParams lev_bsp;
+            read_base_state_params_from_wrfinput(nc_init_file[lev][idx], lev_bsp);
+            if (!lev_bsp.same_params_as(wrf_bsp)) {
+                Print() << "WARNING: the base state parameters in " << nc_init_file[lev][idx]
+                        << " differ from those at level 0:\n";
+                Print() << "         level " << lev << " file: (T00, P00, TLP, TISO, TLP_STRAT, P_STRAT) = ("
+                        << lev_bsp.T00 << ", " << lev_bsp.P00 << ", " << lev_bsp.TLP << ", "
+                        << lev_bsp.TISO << ", " << lev_bsp.TLP_STRAT << ", " << lev_bsp.P_STRAT << ")\n";
+                Print() << "         level 0     : (T00, P00, TLP, TISO, TLP_STRAT, P_STRAT) = ("
+                        << wrf_bsp.T00 << ", " << wrf_bsp.P00 << ", " << wrf_bsp.TLP << ", "
+                        << wrf_bsp.TISO << ", " << wrf_bsp.TLP_STRAT << ", " << wrf_bsp.P_STRAT << ")\n";
+                Print() << "         Using the level 0 values at every level, so that the base states "
+                           "of the two levels are built from one reference profile.\n";
+            }
         }
     }
     AMREX_ALWAYS_ASSERT(wrf_bsp.is_set);
@@ -716,6 +718,10 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
         ParmParse pp("erf");
         pp.query("wrfinput_max_readers", wrfinput_max_readers);
     }
+
+    // Zero-initialize PSFC before reading sibling files so the post-loop all-zero
+    // fallback never inspects uninitialized boxes.
+    mf_PSFC_lev.setVal(zero);
 
     Print() << (read_atmos_state ? "Loading initial data" : "Loading surface data")
             << " from NetCDF file at level " << lev << "\n";
@@ -923,16 +929,22 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
 
             // Initialize rho =  1/(ALB + AL)
             if ( (use_alt_density == 0) && (var_name == "ALB") ) {
-                mf_ALB = std::make_unique<MultiFab>(ba,dm,1,ng);
+                if (!mf_ALB) {
+                    mf_ALB = std::make_unique<MultiFab>(ba,dm,1,ng);
+                }
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
                 for ( MFIter mfi(lev_new[Vars::cons], false); mfi.isValid(); ++mfi )
                 {
                     FArrayBox &cons_fab = lev_new[Vars::cons][mfi];
-                    cons_fab.template copy<RunOn::Device>(var_fab, 0, Rho_comp, 1);
+                    const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                        cons_fab.box(), mfi.validbox(), subdomain_to_fill);
+                    const Box isect = fill_bx & var_fab.box();
+                    if (!isect.ok()) { continue; }
+                    cons_fab.template copy<RunOn::Device>(var_fab, isect, 0, isect, Rho_comp, 1);
                     FArrayBox &ALB_fab = (*mf_ALB)[mfi];
-                    ALB_fab.template copy<RunOn::Device>(var_fab, 0, 0, 1);
+                    ALB_fab.template copy<RunOn::Device>(var_fab, isect, 0, isect, 0, 1);
                 }
 
             } if ( (use_alt_density == 0) && (var_name == "AL") ) {
@@ -943,13 +955,17 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 {
                     FArrayBox &cons_fab = lev_new[Vars::cons][mfi];
 
-                    // Invert exactly the region that received data from the file: the copy
-                    // of "ALB" and the plus of "AL" both act on cons_fab.box() & var_fab.box(),
-                    // which includes the ghost cells lying inside the region read from the file.
-                    Box vbx = cons_fab.box() & var_fab.box();
+                    // Invert exactly the region that received data from this file: the copy
+                    // of "ALB" and the plus of "AL" both act on fill_bx & var_fab.box(),
+                    // which includes the ghost cells lying inside the region read from this file
+                    // while leaving sibling-nest boxes untouched.
+                    const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                        cons_fab.box(), mfi.validbox(), subdomain_to_fill);
+                    Box vbx = fill_bx & var_fab.box();
+                    if (!vbx.ok()) { continue; }
 
                     // Add "AL" to "ALB" before inverting
-                    cons_fab.template   plus<RunOn::Device>(var_fab, 0, Rho_comp, 1);
+                    cons_fab.template   plus<RunOn::Device>(var_fab, vbx, vbx, 0, Rho_comp, 1);
                     cons_fab.template invert<RunOn::Device>(one, vbx, Rho_comp, 1);
                 }
             }
@@ -965,11 +981,14 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
 
                     // See the note in the ALB/AL branch above: invert exactly the region
                     // the copy below writes, so the in-domain ghost cells hold density
-                    // rather than specific volume, and the cells still holding zero are skipped.
-                    Box vbx = cons_fab.box() & var_fab.box();
+                    // rather than specific volume, and sibling-nest boxes are skipped.
+                    const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                        cons_fab.box(), mfi.validbox(), subdomain_to_fill);
+                    Box vbx = fill_bx & var_fab.box();
+                    if (!vbx.ok()) { continue; }
 
                     // "ALT" holds the full 1/density so we can invert here
-                    cons_fab.template copy<RunOn::Device>(var_fab, 0, Rho_comp, 1);
+                    cons_fab.template copy<RunOn::Device>(var_fab, vbx, 0, vbx, Rho_comp, 1);
                     cons_fab.template invert<RunOn::Device>(one, vbx, Rho_comp, 1);
                 }
             }
@@ -984,6 +1003,10 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                  var_name == "V"      ||
                  var_name == "W")
             {
+                const IndexType vel_type = (var_name == "U") ? IndexType(IntVect(1,0,0)) :
+                                           (var_name == "V") ? IndexType(IntVect(0,1,0)) :
+                                                               IndexType(IntVect(0,0,1));
+                const Box sub_vel = convert(subdomain_to_fill, vel_type);
                 for ( MFIter mfi(lev_new[Vars::cons], false); mfi.isValid(); ++mfi )
                 {
                     // The enclosing test admits only U, V and W, so the last
@@ -991,12 +1014,19 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                     FArrayBox* cur_fab = (var_name == "U") ? &lev_new[Vars::xvel][mfi] :
                                          (var_name == "V") ? &lev_new[Vars::yvel][mfi] :
                                                              &lev_new[Vars::zvel][mfi];
+                    const Box vel_vbx = convert(mfi.validbox(), vel_type);
+                    const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                        cur_fab->box(), vel_vbx, sub_vel);
+                    if (!fill_bx.ok()) { continue; }
 
                     if (success) {
-                        cur_fab->template copy<RunOn::Device>(var_fab, 0, 0, 1);
+                        const Box isect = fill_bx & var_fab.box();
+                        if (isect.ok()) {
+                            cur_fab->template copy<RunOn::Device>(var_fab, isect, 0, isect, 0, 1);
+                        }
                     } else {
                         amrex::Print() << "Setting " << var_name << " to 0 since we couldn't read it in ... DONE" << std::endl;
-                        cur_fab->template setVal<RunOn::Device>(0,cur_fab->box(),0,1);
+                        cur_fab->template setVal<RunOn::Device>(0, fill_bx, 0, 1);
                     }
                 } // mfi
             }
@@ -1037,11 +1067,16 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 {
                     for ( MFIter mfi(lev_new[Vars::cons], false); mfi.isValid(); ++mfi )
                     {
-                        lev_new[Vars::cons][mfi].template copy<RunOn::Device>(var_fab, 0, icomp, 1);
+                        FArrayBox& cons_fab = lev_new[Vars::cons][mfi];
+                        const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                            cons_fab.box(), mfi.validbox(), subdomain_to_fill);
+                        const Box isect = fill_bx & var_fab.box();
+                        if (!isect.ok()) { continue; }
+                        cons_fab.template copy<RunOn::Device>(var_fab, isect, 0, isect, icomp, 1);
+                        // Multiply by density only on the cells filled by this file so
+                        // earlier sibling nests are never multiplied twice.
+                        cons_fab.template mult<RunOn::Device>(cons_fab, isect, isect, Rho_comp, icomp, 1);
                     }
-
-                    // Multiply by density
-                    MultiFab::Multiply(lev_new[Vars::cons], lev_new[Vars::cons], Rho_comp, icomp, 1, lev_new[Vars::cons].nGrowVect());
 
                     if (use_theta_m && (var_name == "QVAPOR")) {
                         // Now, we can calculate theta = thm / (1 + R_v/R_d * Qv)
@@ -1053,14 +1088,27 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
 #endif
                         for ( MFIter mfi(lev_new[Vars::cons], false); mfi.isValid(); ++mfi )
                         {
-                            lev_new[Vars::cons][mfi].template mult<RunOn::Device>(var_fab, 0, RhoTheta_comp, 1);
+                            FArrayBox& cons_fab = lev_new[Vars::cons][mfi];
+                            const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                                cons_fab.box(), mfi.validbox(), subdomain_to_fill);
+                            const Box isect = fill_bx & var_fab.box();
+                            if (!isect.ok()) { continue; }
+                            cons_fab.template mult<RunOn::Device>(var_fab, isect, isect, 0, RhoTheta_comp, 1);
                         }
                     } // use_theta_m
 
                 } else {
                     if (icomp >= 0 && icomp < lev_new[Vars::cons].nComp()) {
                         amrex::Print() << "Setting " << var_name << " to 0 since we couldn't read it in ... DONE" << std::endl;
-                        lev_new[Vars::cons].setVal(0,icomp,1);
+                        for ( MFIter mfi(lev_new[Vars::cons], false); mfi.isValid(); ++mfi )
+                        {
+                            FArrayBox& cons_fab = lev_new[Vars::cons][mfi];
+                            const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                                cons_fab.box(), mfi.validbox(), subdomain_to_fill);
+                            if (fill_bx.ok()) {
+                                cons_fab.template setVal<RunOn::Device>(0, fill_bx, icomp, 1);
+                            }
+                        }
                     } else {
                         amrex::Print() << "Ignoring " << var_name << " since we aren't using it ... DONE" << std::endl;
                     }
@@ -1070,26 +1118,34 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
             } // valid var (not rho)
 
           bool lat_periodic = (geom[lev].isPeriodic(0) && geom[lev].isPeriodic(1));
-          int i_lo = boxes_at_level[lev][0].smallEnd(0); int i_hi = boxes_at_level[lev][0].bigEnd(0);
-          int j_lo = boxes_at_level[lev][0].smallEnd(1); int j_hi = boxes_at_level[lev][0].bigEnd(1);
+          const Box sub2d = makeSlab(subdomain_to_fill, 2, 0);
+          const int src_ilo = var_fab.box().ok() ? var_fab.box().smallEnd(0) : subdomain_to_fill.smallEnd(0);
+          const int src_ihi = var_fab.box().ok() ? var_fab.box().bigEnd(0)   : subdomain_to_fill.bigEnd(0);
+          const int src_jlo = var_fab.box().ok() ? var_fab.box().smallEnd(1) : subdomain_to_fill.smallEnd(1);
+          const int src_jhi = var_fab.box().ok() ? var_fab.box().bigEnd(1)   : subdomain_to_fill.bigEnd(1);
 
           if ( var_name == "PH" ) {
               if (success) {
-                  // NOTE: We call FillBoundary on mf_PH below
+                  // NOTE: We call FillBoundary on mf_PH after all files are read
                   auto& ba_w = lev_new[Vars::zvel].boxArray();
-                  mf_PH.define(ba_w, dm, 1, IntVect(ngz[0],ngz[1],0));
+                  if (mf_PH.empty()) {
+                      mf_PH.define(ba_w, dm, 1, IntVect(ngz[0],ngz[1],0));
+                  }
+                  const Box sub_w = convert(subdomain_to_fill, IntVect(0,0,1));
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
                   for ( MFIter mfi(mf_PH, false); mfi.isValid(); ++mfi )
                   {
-                      Box gtbx = mfi.growntilebox();
+                      const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                          mfi.growntilebox(), mfi.validbox(), sub_w);
+                      if (!fill_bx.ok()) { continue; }
                       const Array4<      Real>& dst_arr = mf_PH.array(mfi);
                       const Array4<const Real>& src_arr = var_fab.const_array();
-                      ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                      ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
                       {
-                          int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                          int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                          int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                          int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                           dst_arr(i,j,k) = src_arr(li,lj,k);
                       });
                   }
@@ -1100,26 +1156,31 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
               }
           } else if ( var_name == "PHB" ) {
               if (success) {
-                  // NOTE: We call FillBoundary on PHB below
+                  // NOTE: We call FillBoundary on mf_PHB after all files are read
                   auto& ba_w = lev_new[Vars::zvel].boxArray();
                   if (lev == 0) {
                       mf_PHB = wrf_PHB.get();
                   } else {
-                      PHB_tmp.define(ba_w, dm, 1, IntVect(ngz[0],ngz[1],0));
+                      if (PHB_tmp.empty()) {
+                          PHB_tmp.define(ba_w, dm, 1, IntVect(ngz[0],ngz[1],0));
+                      }
                       mf_PHB = &PHB_tmp;
                   }
+                  const Box sub_w = convert(subdomain_to_fill, IntVect(0,0,1));
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
                   for ( MFIter mfi(*mf_PHB, false); mfi.isValid(); ++mfi )
                   {
-                      Box gtbx = mfi.growntilebox();
+                      const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                          mfi.growntilebox(), mfi.validbox(), sub_w);
+                      if (!fill_bx.ok()) { continue; }
                       const Array4<      Real>& dst_arr = mf_PHB->array(mfi);
                       const Array4<const Real>& src_arr = var_fab.const_array();
-                      ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                      ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
                       {
-                          int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                          int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                          int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                          int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                           dst_arr(i,j,k) = src_arr(li,lj,k);
                       });
                   }
@@ -1129,25 +1190,39 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                   compute_terrain_here = false;
               }
           } else if ( var_name == "PB" ) {
-              mf_PB.define(ba, dm, 1, ng);
+              if (mf_PB.empty()) {
+                  mf_PB.define(ba, dm, 1, ng);
+              }
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
               for ( MFIter mfi(mf_PB, false); mfi.isValid(); ++mfi )
               {
                 FArrayBox &cur_fab = mf_PB[mfi];
-                cur_fab.template copy<RunOn::Device>(var_fab, 0, 0, 1);
+                const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                    cur_fab.box(), mfi.validbox(), subdomain_to_fill);
+                const Box isect = fill_bx & var_fab.box();
+                if (isect.ok()) {
+                    cur_fab.template copy<RunOn::Device>(var_fab, isect, 0, isect, 0, 1);
+                }
               }
               var_fab.clear();
           } else if ( var_name == "P" ) {
-              mf_P.define(ba, dm, 1, ng);
+              if (mf_P.empty()) {
+                  mf_P.define(ba, dm, 1, ng);
+              }
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
               for ( MFIter mfi(mf_P, false); mfi.isValid(); ++mfi )
               {
                 FArrayBox &cur_fab = mf_P[mfi];
-                cur_fab.template copy<RunOn::Device>(var_fab, 0, 0, 1);
+                const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                    cur_fab.box(), mfi.validbox(), subdomain_to_fill);
+                const Box isect = fill_bx & var_fab.box();
+                if (isect.ok()) {
+                    cur_fab.template copy<RunOn::Device>(var_fab, isect, 0, isect, 0, 1);
+                }
               }
               var_fab.clear();
           } else if ( var_name == "PSFC" ) {
@@ -1157,19 +1232,21 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
               for ( MFIter mfi(mf_PSFC_lev, false); mfi.isValid(); ++mfi )
               {
                 FArrayBox &cur_fab = mf_PSFC_lev[mfi];
-                cur_fab.template copy<RunOn::Device>(var_fab, 0, 0, 1);
-              }
-              Real pmax = mf_PSFC_lev.max(0);
-              if (pmax == zero) {
-                  amrex::Print() << " PSFC read in had max of 0; replacing it by 1e5 everywhere" << std::endl;
-                  mf_PSFC_lev.setVal(p_0);
+                const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                    cur_fab.box(), mfi.validbox(), sub2d);
+                const Box isect = fill_bx & var_fab.box();
+                if (isect.ok()) {
+                    cur_fab.template copy<RunOn::Device>(var_fab, isect, 0, isect, 0, 1);
+                }
               }
               var_fab.clear();
           } else if ( var_name == "MUB" ) {
               if (lev == 0) {
                   mf_MUB = wrf_MUB.get();
               } else {
-                  MUB_tmp.define(ba2d[lev], dm, 1, IntVect(ngz[0],ngz[1],0));
+                  if (MUB_tmp.empty()) {
+                      MUB_tmp.define(ba2d[lev], dm, 1, IntVect(ngz[0],ngz[1],0));
+                  }
                   mf_MUB = &MUB_tmp;
               }
 #ifdef _OPENMP
@@ -1178,14 +1255,21 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
               for ( MFIter mfi(*mf_MUB, false); mfi.isValid(); ++mfi )
               {
                 FArrayBox &cur_fab = (*mf_MUB)[mfi];
-                cur_fab.template copy<RunOn::Device>(var_fab, 0, 0, 1);
+                const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                    cur_fab.box(), mfi.validbox(), sub2d);
+                const Box isect = fill_bx & var_fab.box();
+                if (isect.ok()) {
+                    cur_fab.template copy<RunOn::Device>(var_fab, isect, 0, isect, 0, 1);
+                }
               }
               var_fab.clear();
           } else if ( var_name == "C1H" ) {
               if (lev == 0) {
                   mf_C1H = wrf_C1H.get();
               } else {
-                  C1H_tmp.define(ba1d[lev], dm, 1, IntVect(ngz[0],ngz[1],0));
+                  if (C1H_tmp.empty()) {
+                      C1H_tmp.define(ba1d[lev], dm, 1, IntVect(ngz[0],ngz[1],0));
+                  }
                   mf_C1H = &C1H_tmp;
               }
 #ifdef _OPENMP
@@ -1201,7 +1285,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
               if (lev == 0) {
                   mf_C2H = wrf_C2H.get();
               } else {
-                  C2H_tmp.define(ba1d[lev], dm, 1, IntVect(ngz[0],ngz[1],0));
+                  if (C2H_tmp.empty()) {
+                      C2H_tmp.define(ba1d[lev], dm, 1, IntVect(ngz[0],ngz[1],0));
+                  }
                   mf_C2H = &C2H_tmp;
               }
 #ifdef _OPENMP
@@ -1236,7 +1322,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
               if (lev == 0) {
                   mf_RDNW = wrf_RDNW.get();
               } else {
-                  RDNW_tmp.define(ba1d[lev], dm, 1, IntVect(ngz[0],ngz[1],0));
+                  if (RDNW_tmp.empty()) {
+                      RDNW_tmp.define(ba1d[lev], dm, 1, IntVect(ngz[0],ngz[1],0));
+                  }
                   mf_RDNW = &RDNW_tmp;
               }
 #ifdef _OPENMP
@@ -1254,19 +1342,23 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
           if ( var_name == "XLAT" ) {
               // XLAT is cell centered, so a consumer that wants the mass point
               // can use it directly.
-              lat_m[lev]    = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
-              sinPhi_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
-              cosPhi_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+              if (idx == 0) {
+                  lat_m[lev]    = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+                  sinPhi_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+                  cosPhi_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+              }
               for ( MFIter mfi(*(lat_m[lev]), TilingIfNotGPU()); mfi.isValid(); ++mfi ) {
-                  Box gtbx = mfi.growntilebox();
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub2d);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<      Real>& sin_arr = (sinPhi_m[lev])->array(mfi);
                   const Array4<      Real>& cos_arr = (cosPhi_m[lev])->array(mfi);
                   const Array4<      Real>& dst_arr = (lat_m[lev])->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                      int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = src_arr(li,lj,0);
 
                       Real lat_rad = src_arr(li,lj,0) * (PI/Real(180.));
@@ -1279,15 +1371,19 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
           // Initialize Longitude
           if ( var_name == "XLONG" ) {
               // XLONG is cell centered too; see the comment on XLAT above
-              lon_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+              if (idx == 0) {
+                  lon_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+              }
               for ( MFIter mfi(*(lon_m[lev]), TilingIfNotGPU()); mfi.isValid(); ++mfi ) {
-                  Box gtbx = mfi.growntilebox();
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub2d);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<      Real>& dst_arr = (lon_m[lev])->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                      int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = src_arr(li,lj,0);
                   });
               }
@@ -1297,84 +1393,93 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
           // surface layer converts it to potential temperature with the current
           // surface pressure each time it fills t_surf.
           if ( var_name == "SST" ) {
-              sst_lev[lev][0] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+              if (idx == 0) {
+                  sst_lev[lev][0] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+              }
               for ( MFIter mfi(*(sst_lev[lev][0]), TilingIfNotGPU()); mfi.isValid(); ++mfi ) {
-                  Box gtbx = mfi.growntilebox();
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub2d);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<      Real>& dst_arr = sst_lev[lev][0]->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                      int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = src_arr(li,lj,0);
                   });
               }
-              (sst_lev[lev][0])->FillBoundary(geom[lev].periodicity());
           }
 
           // Initialize TSK, as the SST above: absolute temperature [K]
           if ( var_name == "TSK" ) {
-              tsk_lev[lev][0] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+              if (idx == 0) {
+                  tsk_lev[lev][0] = std::make_unique<MultiFab>(ba2d[lev],dm,1,ngv);
+              }
               for ( MFIter mfi(*(tsk_lev[lev][0]), TilingIfNotGPU()); mfi.isValid(); ++mfi ) {
-                  Box gtbx = mfi.growntilebox();
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub2d);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<      Real>& dst_arr = tsk_lev[lev][0]->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                      int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = src_arr(li,lj,0);
                   });
               }
-              (tsk_lev[lev])[0]->FillBoundary(geom[lev].periodicity());
           }
 
           // Initialize Landmask
           if ( var_name == "LANDMASK" ) {
               for ( MFIter mfi(*(lmask_lev[lev][0]), TilingIfNotGPU()); mfi.isValid(); ++mfi ) {
-                  Box gtbx = mfi.growntilebox();
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub2d);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<       int>& dst_arr = lmask_lev[lev][0]->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                      int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = static_cast<int>(src_arr(li,lj,0));
                   });
               }
-              (lmask_lev[lev])[0]->FillBoundary(geom[lev].periodicity());
           }
 
           // Initialize Landtype
           if ( var_name == "IVGTYP" ) {
               for ( MFIter mfi(*(land_type_lev[lev][0]), TilingIfNotGPU()); mfi.isValid(); ++mfi ) {
-                  Box gtbx = mfi.growntilebox();
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub2d);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<       int>& dst_arr = land_type_lev[lev][0]->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                      int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = static_cast<int>(src_arr(li,lj,0));
                   });
               }
-              (land_type_lev[lev])[0]->FillBoundary(geom[lev].periodicity());
           }
 
           // Initialize Soil type
           if ( var_name == "ISLTYP" ) {
               for ( MFIter mfi(*(soil_type_lev[lev][0]), TilingIfNotGPU()); mfi.isValid(); ++mfi ) {
-                  Box gtbx = mfi.growntilebox();
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub2d);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<       int>& dst_arr = soil_type_lev[lev][0]->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                      int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = static_cast<int>(src_arr(li,lj,0));
                   });
               }
-              (soil_type_lev[lev])[0]->FillBoundary(geom[lev].periodicity());
           }
 
           // The optional land and soil fields, taken as read from the file, like the
@@ -1411,20 +1516,27 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                       //  the single column is duplicated across all grid points
                       bool is_column = var_fab_from_file.box().length(0) == 1 && var_fab_from_file.box().length(1) == 1;
 
+                      const int file_ilo = var_fab_from_file.box().smallEnd(0);
+                      const int file_ihi = var_fab_from_file.box().bigEnd(0);
+                      const int file_jlo = var_fab_from_file.box().smallEnd(1);
+                      const int file_jhi = var_fab_from_file.box().bigEnd(1);
+
                       for ( MFIter mfi(*lsm_data[lev][lsm_idx], TilingIfNotGPU()); mfi.isValid(); ++mfi ) {
-                          Box gtbx = mfi.tilebox();
+                          Box gtbx = erf_wrfinput::subdomain_fill_box(
+                              mfi.tilebox(), mfi.validbox(), sub2d);
+                          if (!gtbx.ok()) { continue; }
                           int lsm_khi = gtbx.bigEnd(2);
                           gtbx.setRange(2, 0, var_fab_from_file.box().length(2));
                           const Array4<      Real>& dst_arr = lsm_data[lev][lsm_idx]->array(mfi);
                           const Array4<const Real>& src_arr = var_fab_from_file.const_array();
                           ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
                           {
-                              int li = amrex::min(amrex::max(i, i_lo), i_hi);
-                              int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+                              int li = amrex::min(amrex::max(i, file_ilo), file_ihi);
+                              int lj = amrex::min(amrex::max(j, file_jlo), file_jhi);
                               if (is_column) {
                                 // single column src input is copied to all i,j in dst
-                                li = i_lo;
-                                lj = j_lo;
+                                li = file_ilo;
+                                lj = file_jlo;
                               }
                               // Note: LSM z levels are at negative k below surface
                               //  map [0, nsoil-1] to [-1, -nsoil]
@@ -1450,25 +1562,24 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                   Print() << "MAPFAC_U resetting to 1 with lateral periodic BCs!\n";
                   var_fab.template setVal<RunOn::Device>(1);
               }
+              const Box sub_u = convert(sub2d, IntVect(1,0,0));
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
               for ( MFIter mfi(*mapfac[lev][MapFacType::u_x], TilingIfNotGPU()); mfi.isValid(); ++mfi )
               {
-                  Box gtbx = mfi.growntilebox();
-                  Box vbx  = mfi.validbox();
-                  int ilo = vbx.smallEnd(0); int ihi = vbx.bigEnd(0);
-                  int jlo = vbx.smallEnd(1); int jhi = vbx.bigEnd(1);
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub_u);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<      Real>& dst_arr = mapfac[lev][MapFacType::u_x]->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, ilo), ihi);
-                      int lj = amrex::min(amrex::max(j, jlo), jhi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = src_arr(li,lj,0);
                   });
               }
-              mapfac[lev][MapFacType::u_x]->FillBoundary(geom[lev].periodicity());
           }
 
           // Initialize MapFac V
@@ -1484,25 +1595,24 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                   Print() << "MAPFAC_V resetting to 1 with lateral periodic BCs!\n";
                   var_fab.template setVal<RunOn::Device>(1);
               }
+              const Box sub_v = convert(sub2d, IntVect(0,1,0));
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
               for ( MFIter mfi(*mapfac[lev][MapFacType::v_x], TilingIfNotGPU()); mfi.isValid(); ++mfi )
               {
-                  Box gtbx = mfi.growntilebox();
-                  Box vbx  = mfi.validbox();
-                  int ilo = vbx.smallEnd(0); int ihi = vbx.bigEnd(0);
-                  int jlo = vbx.smallEnd(1); int jhi = vbx.bigEnd(1);
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub_v);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<      Real>& dst_arr = mapfac[lev][MapFacType::v_x]->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, ilo), ihi);
-                      int lj = amrex::min(amrex::max(j, jlo), jhi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = src_arr(li,lj,0);
                   });
               }
-              mapfac[lev][MapFacType::v_x]->FillBoundary(geom[lev].periodicity());
           }
 
           // Initialize MapFac M
@@ -1523,23 +1633,22 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
 #endif
               for ( MFIter mfi(*mapfac[lev][MapFacType::m_x], TilingIfNotGPU()); mfi.isValid(); ++mfi )
               {
-               Box gtbx = mfi.growntilebox();
-                  Box vbx  = mfi.validbox();
-                  int ilo = vbx.smallEnd(0); int ihi = vbx.bigEnd(0);
-                  int jlo = vbx.smallEnd(1); int jhi = vbx.bigEnd(1);
+                  const Box fill_bx = erf_wrfinput::subdomain_fill_box(
+                      mfi.growntilebox(), mfi.validbox(), sub2d);
+                  if (!fill_bx.ok()) { continue; }
                   const Array4<      Real>& dst_arr = mapfac[lev][MapFacType::m_x]->array(mfi);
                   const Array4<const Real>& src_arr = var_fab.const_array();
-                  ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                  ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
                   {
-                      int li = amrex::min(amrex::max(i, ilo), ihi);
-                      int lj = amrex::min(amrex::max(j, jlo), jhi);
+                      int li = amrex::min(amrex::max(i, src_ilo), src_ihi);
+                      int lj = amrex::min(amrex::max(j, src_jlo), src_jhi);
                       dst_arr(i,j,0) = src_arr(li,lj,0);
                   });
               }
-              mapfac[lev][MapFacType::m_x]->FillBoundary(geom[lev].periodicity());
           }
 
           if (success) {
+              Gpu::streamSynchronize();
               var_fab.clear();
           }
         } // ivar
@@ -1547,6 +1656,34 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
         Print() << "\n";
         have_read_nc_init_file[lev][idx] = 1;
     } // idx
+
+    // Finalize level-wide PSFC fallback and ghost cells once all files at this level have been read.
+    {
+        Real pmax = mf_PSFC_lev.max(0);
+        if (pmax == zero) {
+            amrex::Print() << " PSFC read in had max of 0; replacing it by 1e5 everywhere" << std::endl;
+            mf_PSFC_lev.setVal(p_0);
+        }
+        mf_PSFC_lev.FillBoundary(geom[lev].periodicity());
+    }
+    if (compute_terrain_here) {
+        if (!mf_PH.empty()) { mf_PH.FillBoundary(geom[lev].periodicity()); }
+        if (mf_PHB != nullptr) { mf_PHB->FillBoundary(geom[lev].periodicity()); }
+    }
+    if (lat_m[lev]) {
+        lat_m[lev]->FillBoundary(geom[lev].periodicity());
+        sinPhi_m[lev]->FillBoundary(geom[lev].periodicity());
+        cosPhi_m[lev]->FillBoundary(geom[lev].periodicity());
+    }
+    if (lon_m[lev]) { lon_m[lev]->FillBoundary(geom[lev].periodicity()); }
+    if (sst_lev[lev][0]) { sst_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
+    if (tsk_lev[lev][0]) { tsk_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
+    if (lmask_lev[lev][0]) { lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
+    if (land_type_lev[lev][0]) { land_type_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
+    if (soil_type_lev[lev][0]) { soil_type_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
+    mapfac[lev][MapFacType::u_x]->FillBoundary(geom[lev].periodicity());
+    mapfac[lev][MapFacType::v_x]->FillBoundary(geom[lev].periodicity());
+    mapfac[lev][MapFacType::m_x]->FillBoundary(geom[lev].periodicity());
 
     // After the last file: reduce the checks over the ranks, report, fill the ghost cells
     if (read_surface_fields) { wrf_surface_fields.finish_level(lev, geom[lev].periodicity()); }
@@ -1626,8 +1763,10 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
             MultiFab::Copy(z_phys_interp, *z_phys_nd[lev], 0, 0, 1, z_phys_nd[lev]->nGrowVect());
         }
 
-        init_terrain_from_wrfinput(lev, geom[lev], z_top, boxes_at_level[lev][0], z_phys_nd[lev].get(),
-                                   mf_PH, *mf_PHB, solverChoice.avg_grid_faces_to_nodes);
+        for (int idx = 0; idx < num_boxes_at_level[lev]; ++idx) {
+            init_terrain_from_wrfinput(lev, geom[lev], z_top, boxes_at_level[lev][idx], z_phys_nd[lev].get(),
+                                       mf_PH, *mf_PHB, solverChoice.avg_grid_faces_to_nodes);
+        }
         z_phys_nd[lev]->FillBoundary(geom[lev].periodicity());
         if (!solverChoice.avg_grid_faces_to_nodes) {
 #ifdef AMREX_USE_FLOAT
@@ -1779,7 +1918,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 //    without going through the wrfinput path.
                 //
                 const Real dz0_max = wrf_max_first_layer_thickness(mf_PH, *mf_PHB,
-                                                                   boxes_at_level[lev][0].smallEnd(2));
+                                                                   mf_PH.boxArray().minimalBox().smallEnd(2));
                 const erf_grid_utils::GeometricStretch gs =
                     erf_grid_utils::build_geometric_zlevels(zlevels_stag[lev], dz0_max, z_top, tol);
                 AMREX_ALWAYS_ASSERT_WITH_MESSAGE(gs.converged,
@@ -1808,7 +1947,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
             {
                 Print() << "Verifying grid integrity" << std::endl;
 
-                const int klo_nd = boxes_at_level[lev][0].smallEnd(2);
+                const int klo_nd = z_phys_nd[lev]->boxArray().minimalBox().smallEnd(2);
 
                 ReduceOps<ReduceOpMin, ReduceOpMax> reduce_op;
                 ReduceData<Real, Real> reduce_data(reduce_op);
@@ -1995,6 +2134,20 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
             //
             const int  klo_src = vbx.smallEnd(2);
 
+            int box_imin = imin;
+            int box_imax = imax;
+            int box_jmin = jmin;
+            int box_jmax = jmax;
+            for (int n = 0; n < num_boxes_at_level[lev]; ++n) {
+                if (boxes_at_level[lev][n].contains(vbx)) {
+                    box_imin = boxes_at_level[lev][n].smallEnd(0);
+                    box_imax = boxes_at_level[lev][n].bigEnd(0);
+                    box_jmin = boxes_at_level[lev][n].smallEnd(1);
+                    box_jmax = boxes_at_level[lev][n].bigEnd(1);
+                    break;
+                }
+            }
+
             const Array4<      Real>& cons_arr = lev_new[Vars::cons].array(mfi);
             const Array4<      Real>& xvel_arr = lev_new[Vars::xvel].array(mfi);
             const Array4<      Real>& yvel_arr = lev_new[Vars::yvel].array(mfi);
@@ -2116,9 +2269,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
 
             ParallelFor(bxx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
-                // Prevent averaging outside domain
-                int ii  = std::max(std::min(i  ,imax),imin);
-                int iim = std::max(std::min(i-1,imax),imin);
+                // Prevent averaging outside this nest's subdomain
+                int ii  = std::max(std::min(i  ,box_imax),box_imin);
+                int iim = std::max(std::min(i-1,box_imax),box_imin);
 
                 int kstart = klo_src;
                 Real z_dst = Real(0.25) * ( z_nd_arr(i,j,k  ) + z_nd_arr(i,j+1,k  )
@@ -2179,9 +2332,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
 
             ParallelFor(bxy, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
-                // Prevent averaging outside domain
-                int jj  = std::max(std::min(j  ,jmax),jmin);
-                int jjm = std::max(std::min(j-1,jmax),jmin);
+                // Prevent averaging outside this nest's subdomain
+                int jj  = std::max(std::min(j  ,box_jmax),box_jmin);
+                int jjm = std::max(std::min(j-1,box_jmax),box_jmin);
 
                 int kstart = klo_src;
                 Real z_dst = Real(0.25) * ( z_nd_arr(i,j,k  ) + z_nd_arr(i+1,j,k  )
@@ -3224,17 +3377,20 @@ init_terrain_from_wrfinput (int /*lev*/,
     Print() << "Constructing nodal heights (z_phys_nd)" << std::endl;
 
     if (avg_grid_faces_to_nodes) {
+        // PHB and PH are on z-faces (half dx / half dy ahead of zphys)
+        Box z_face_box = convert(subdomain,IntVect(0,0,1));
+        Box nodal_sub  = surroundingNodes(subdomain);
+
         for ( MFIter mfi(*z_phys_nd); mfi.isValid(); ++mfi )
         {
             Box gtbx = mfi.growntilebox();
+            const Box fill_bx = erf_wrfinput::subdomain_fill_box(gtbx, mfi.validbox(), nodal_sub);
+            if (!fill_bx.ok()) { continue; }
 
             // This copies from NC_zphys on z-faces to z_phys_nd on nodes
             const Array4<Real      >&      z_arr = z_phys_nd->array(mfi);
             const Array4<Real const>& nc_phb_arr = mf_PHB.const_array(mfi);
             const Array4<Real const>& nc_ph_arr  = mf_PH.const_array(mfi);
-
-            // PHB and PH are on z-faces (half dx / half dy ahead of zphys)
-            Box z_face_box = convert(subdomain,IntVect(0,0,1));
 
             // Prevent averaging from going into ghost cells
             int ilo = z_face_box.smallEnd()[0];
@@ -3247,7 +3403,7 @@ init_terrain_from_wrfinput (int /*lev*/,
             //
             // z_top is the height of the top of the *domain*, so it is only the correct
             // value for the node at the top of the domain.  khi above is the top node of
-            // `subdomain`, which for a refined level is boxes_at_level[lev][0] -- and that
+            // `subdomain`, which for a refined level is boxes_at_level[lev][idx] -- and that
             // box need not reach the domain top: a nested LES patch is routinely refined
             // over only the lower part of the column.  Forcing z_top at khi in that case
             // would stretch the fine column all the way to the model top and produce a
@@ -3258,7 +3414,7 @@ init_terrain_from_wrfinput (int /*lev*/,
             const int  khi_dom    = surroundingNodes(geom.Domain(),2).bigEnd(2);
             const bool box_at_top = (khi == khi_dom);
 
-            ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            ParallelFor(fill_bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 int ii = std::max(std::min(i,ihi),ilo);
                 int jj = std::max(std::min(j,jhi),jlo);
@@ -3317,20 +3473,22 @@ init_terrain_from_wrfinput (int /*lev*/,
             Print() << "Verifying grid integrity" << std::endl;
             const Box& vbox = mfi.validbox();
             if (vbox.smallEnd(2) == klo) {
-                Box z_surf_faces = makeSlab(vbox, 2, klo);
-                ParallelFor(z_surf_faces, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-                {
-                    if (z_arr(i,j,k+1) < z_arr(i,j,k)) {
+                Box z_surf_faces = makeSlab(vbox, 2, klo) & makeSlab(nodal_sub, 2, klo);
+                if (z_surf_faces.ok()) {
+                    ParallelFor(z_surf_faces, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                    {
+                        if (z_arr(i,j,k+1) < z_arr(i,j,k)) {
 #ifdef AMREX_USE_GPU
-                        AMREX_DEVICE_PRINTF("z values at (%d,%d,%d) and k+1 are %f, %f\n",
-                                            i,j,k, z_arr(i,j,k), z_arr(i,j,k+1));
+                            AMREX_DEVICE_PRINTF("z values at (%d,%d,%d) and k+1 are %f, %f\n",
+                                                i,j,k, z_arr(i,j,k), z_arr(i,j,k+1));
 #else
-                        printf("z values at (%d,%d,%d) and k+1 are %f, %f\n",
-                               i,j,k, z_arr(i,j,k), z_arr(i,j,k+1));
+                            printf("z values at (%d,%d,%d) and k+1 are %f, %f\n",
+                                   i,j,k, z_arr(i,j,k), z_arr(i,j,k+1));
 #endif
-                        Error("Grid integrity issue detected");
-                    }
-                });
+                            Error("Grid integrity issue detected");
+                        }
+                    });
+                }
             } // tile includes zlo
         } // mfi
     } else {
@@ -3363,6 +3521,8 @@ init_terrain_from_wrfinput (int /*lev*/,
             Box vbx = mfi.validbox();
             if (klo < vbx.smallEnd(2) || klo > vbx.bigEnd(2)) { continue; }
             vbx.makeSlab(2,0);
+            vbx &= z_face_dom_slice;
+            if (!vbx.ok()) { continue; }
 
             const Array4<const Real>& nc_phb_arr = mf_PHB.const_array(mfi);
             const Array4<const Real>& nc_ph_arr  = mf_PH.const_array(mfi);
@@ -3399,15 +3559,19 @@ init_terrain_from_wrfinput (int /*lev*/,
             ReduceData<Real> reduce_data(reduce_op);
             using ReduceTuple = typename decltype(reduce_data)::Type;
 
+            Box sub_klo = z_face_dom_slice;
+            sub_klo.setRange(2, klo);
             for ( MFIter mfi(mf_PHB); mfi.isValid(); ++mfi ) {
                 const Box& vbx = mfi.validbox();
                 if (klo < vbx.smallEnd(2) || klo > vbx.bigEnd(2)) { continue; }
+                const Box sbx = makeSlab(vbx, 2, klo) & sub_klo;
+                if (!sbx.ok()) { continue; }
 
                 const Array4<const Real>& nc_phb_arr = mf_PHB.const_array(mfi);
                 const Array4<const Real>& nc_ph_arr  = mf_PH.const_array(mfi);
                 const Array4<const Real>& z_arr      = z_phys_nd->const_array(mfi);
 
-                reduce_op.eval(makeSlab(vbx,2,klo), reduce_data,
+                reduce_op.eval(sbx, reduce_data,
                 [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
                 {
                     Real z_face_wrf = ( nc_ph_arr(i,j,k) + nc_phb_arr(i,j,k) ) / CONST_GRAV;
@@ -3660,6 +3824,20 @@ ERF::read_psfc_from_own_init_file (int lev, bool allow_uncovered)
     return all_zero_psfc;
 }
 
+void
+ERF::init_wrf_nest_hierarchy ()
+{
+    active_wrf_boxes_at_level.resize(max_level + 1);
+    read_wrfinput_hierarchy(nc_init_file, refRatio(), geom[0].Domain().length(2), wrf_nest_hierarchy);
+
+    if (solverChoice.lsm_type == LandSurfaceType::NOAHMP) {
+        std::string err;
+        if (!erf_wrf_nest::validate_noahmp_sibling_start_times(wrf_nest_hierarchy, err)) {
+            amrex::Abort(err);
+        }
+    }
+}
+
 /** Return a WRF file's box in the global ERF index space.  WRF's I/J_PARENT_START
  * are relative to the complete parent file, not to the smaller ERF patch on it.
  * file_local_box, if given, is set to the box as the file itself gives it. */
@@ -3668,56 +3846,17 @@ ERF::wrfinput_file_box (int lev, int file_index, int* ratio_out, Box* file_local
 {
     AMREX_ALWAYS_ASSERT(lev >= 0 && file_index >= 0 &&
                         file_index < static_cast<int>(nc_init_file[lev].size()));
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(wrf_nest_hierarchy.has_level(lev) &&
+                                     file_index < static_cast<int>(wrf_nest_hierarchy.levels[lev].size()),
+                                     "wrfinput_file_box: WRF nest hierarchy has not been initialized for this level");
+
+    const auto& node = wrf_nest_hierarchy.levels[lev][file_index];
+    if (ratio_out != nullptr) { *ratio_out = node.meta.parent_grid_ratio; }
+    if (file_local_box != nullptr) { *file_local_box = node.local_box_source_z(); }
     if (lev == 0) {
-        if (file_local_box != nullptr) {
-            int ratio;
-            *file_local_box = read_subdomain_from_wrfinput(0, nc_init_file[0][file_index], ratio);
-            if (ratio_out != nullptr) { *ratio_out = ratio; }
-        }
         return geom[0].Domain();
     }
-
-    IntVect parent_origin(0);
-    for (int level = 1; level <= lev; ++level) {
-        // With multiple files on an ancestor level the WRF metadata does not identify
-        // which file is the parent.  Do not silently place a child on the wrong grid.
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(level == lev || nc_init_file[level].size() == 1,
-            "WRF nests above level 1 require one parent wrfinput file per ancestor level");
-        const int idx = (level == lev) ? file_index : 0;
-        int ratio;
-        Box file_box = read_subdomain_from_wrfinput(level, nc_init_file[level][idx], ratio);
-        const IntVect expected_ratio = refRatio(level-1);
-        if (ratio != expected_ratio[0] || ratio != expected_ratio[1]) {
-            amrex::Abort("WRF input file " + nc_init_file[level][idx] +
-                         " has PARENT_GRID_RATIO = " + std::to_string(ratio) +
-                         ", but ERF expects horizontal refinement ratios x=" +
-                         std::to_string(expected_ratio[0]) + ", y=" +
-                         std::to_string(expected_ratio[1]) + " for level " +
-                         std::to_string(level) +
-                         ". Update amr.ref_ratio or amr.ref_ratio_vect to match the file.");
-        }
-        // ErrorEst coarsens and re-refines this box; that must preserve its full extent.
-        if (file_box.length(0) % ratio != 0 || file_box.length(1) % ratio != 0) {
-            amrex::Abort("WRF input file " + nc_init_file[level][idx] +
-                         " has horizontal cell counts " +
-                         std::to_string(file_box.length(0)) + " x " +
-                         std::to_string(file_box.length(1)) +
-                         ", which must both be divisible by PARENT_GRID_RATIO = " +
-                         std::to_string(ratio) + ".");
-        }
-        if (level == lev && file_local_box != nullptr) { *file_local_box = file_box; }
-        for (int d = 0; d < 2; ++d) {
-            file_box.shift(d, parent_origin[d] * expected_ratio[d]);
-        }
-        if (level == lev) {
-            if (ratio_out != nullptr) { *ratio_out = ratio; }
-            return file_box;
-        }
-        parent_origin = file_box.smallEnd();
-    }
-    // The loop always returns when level reaches lev.
-    amrex::Abort("wrfinput_file_box: invalid level");
-    return Box();
+    return node.global_box_source_z();
 }
 
 /** The surface slice of this level's only WRF input file, also available on restart. */

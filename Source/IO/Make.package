@@ -62,5 +62,6 @@ ifeq ($(USE_NETCDF), TRUE)
   CEXE_headers += ERF_NCInterface.H
   CEXE_headers += ERF_ReadFromWRFBdy.H
   CEXE_headers += ERF_ReadFromWRFInput.H
+  CEXE_headers += ERF_WRFNestHierarchy.H
 endif
 CEXE_headers += ERF_StationSampler.H

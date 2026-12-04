@@ -6,6 +6,7 @@
 #include "AMReX_Geometry.H"
 #include "ERF_DataStruct.H"
 #include "ERF_SurfacePrecipitation.H"
+#include "ERF_WRFNestHierarchy.H"
 
 enum class LSMTransferMode {
     RawInput,
@@ -299,6 +300,21 @@ class NullSurf {
     virtual
     void
     Read_Lsm_Restart (const std::string& /*dir*/) { }
+
+    virtual
+    void
+    Read_Lsm_Restart (const std::string& dir, const amrex::Vector<int>& /*nest_file_slots*/)
+    {
+        Read_Lsm_Restart(dir);
+    }
+
+    virtual
+    std::vector<erf_wrf_nest::NoahmpRestartEntry>
+    Get_Lsm_Restart_Entries () const { return {}; }
+
+    virtual
+    void
+    Set_WRF_Nest_Hierarchy (const erf_wrf_nest::WRFNestHierarchy* /*hierarchy*/) { }
 
  private:
     int m_lsm_size = 0;

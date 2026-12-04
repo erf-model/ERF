@@ -309,6 +309,8 @@ public:
     // Tag cells for refinement
     void ErrorEst (int lev, amrex::TagBoxArray& tags, amrex::Real time, int ngrow) override;
 
+    void regrid (int lbase, amrex::Real time, bool initial = false) override;
+
     // Fill mf (one component, one ghost cell) at level levc with the refinement field named
     //    field; returns whether its ghost cells were filled too
     bool compute_tag_field (int levc, const std::string& field, amrex::Real time,
@@ -1828,8 +1830,27 @@ private:
     amrex::Box wrfinput_file_box (int lev, int file_index, int* ratio_out = nullptr,
                                   amrex::Box* file_local_box = nullptr) const;
 
+    // Build and validate the shared WRF nest hierarchy once at startup/restart.
+    void init_wrf_nest_hierarchy ();
+
+    // Construct a BoxArray strictly on active WRF nest footprints at level `lev`
+    // (splitting each nest independently by effectiveMaxGridSize) so narrow gaps
+    // between sibling nests are never bridged by Berger-Rigoutsos clustering.
+    amrex::BoxArray build_wrf_nest_boxarray (int lev) const;
+
+    void MakeNewGridsWithWRF (int lbase, amrex::Real time, int& new_finest,
+                              amrex::Vector<amrex::BoxArray>& new_grids);
+
+    void MakeNewGridsFromScratch (amrex::Real time);
+
     // The cells at a level > 0 that its own init file covers
     amrex::Box nest_box_from_own_init_file (int lev);
+
+    // Validated WRF nest hierarchy shared across tagging, WRFInput init, Noah-MP, and checkpoints.
+    erf_wrf_nest::WRFNestHierarchy wrf_nest_hierarchy;
+
+    // Active WRF nest boxes at each level recorded during ErrorEst for exact grid construction.
+    amrex::Vector<amrex::Vector<amrex::Box>> active_wrf_boxes_at_level;
 
     // Maximum value of terrain read in from wrfinput at level 0
     amrex::Real z_top = zero;

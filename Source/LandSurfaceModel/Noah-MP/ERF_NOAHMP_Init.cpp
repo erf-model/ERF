@@ -20,6 +20,9 @@
 #include <ERF_NOAHMP.H>
 #include <ERF_NOAHMP_LevelDriver.H>
 #include <ERF_Constants.H>
+#ifdef ERF_USE_NETCDF
+#include <ERF_NCInterface.H>
+#endif
 #include <NoahmpFatal.H>
 
 using namespace amrex;
@@ -161,7 +164,9 @@ namelist_string_value (const std::string& file, const std::string& group,
 // wait at the barrier, so they do not run ahead into the driver while it is checked.
 //
 void
-noahmp_preflight (int lev)
+noahmp_preflight (int lev,
+                  const Vector<std::string>& level_init_files,
+                  bool idealized_init)
 {
     if (ParallelDescriptor::IOProcessor()) {
         const std::string namelist = "namelist.erf";
@@ -212,17 +217,27 @@ noahmp_preflight (int lev)
                          "column (DZ8W). Remove ZLVL from " + namelist + ".");
         }
 
-        const std::string key = "ERF_SETUP_FILE_0" + std::to_string(lev + 1);
-        std::string setup_file;
-        if (!namelist_string_value(namelist, group, key, setup_file) || setup_file.empty()) {
-            amrex::Print() << "WARNING: Noah-MP: could not find " << key << " in " << namelist
-                           << ". It names the wrfinput-format NetCDF file Noah-MP reads its "
-                              "land state from at level " << lev << " (soil and vegetation "
-                              "type, soil temperature and moisture, and the WRF grid "
-                              "attributes); if it is missing the driver will stop.\n";
-        } else if (!amrex::FileExists(setup_file)) {
-            amrex::Abort("Noah-MP: the land setup file '" + setup_file + "' named by " + key +
-                         " in " + namelist + " does not exist.");
+        if (!idealized_init && lev > 0 && !level_init_files.empty()) {
+            for (const std::string& fname : level_init_files) {
+                if (!amrex::FileExists(fname)) {
+                    amrex::Abort("Noah-MP: the WRF nest land setup file '" + fname +
+                                 "' from erf.nc_init_file_" + std::to_string(lev) +
+                                 " does not exist.");
+                }
+            }
+        } else {
+            const std::string key = "ERF_SETUP_FILE_0" + std::to_string(lev + 1);
+            std::string setup_file;
+            if (!namelist_string_value(namelist, group, key, setup_file) || setup_file.empty()) {
+                amrex::Print() << "WARNING: Noah-MP: could not find " << key << " in " << namelist
+                               << ". It names the wrfinput-format NetCDF file Noah-MP reads its "
+                                  "land state from at level " << lev << " (soil and vegetation "
+                                  "type, soil temperature and moisture, and the WRF grid "
+                                  "attributes); if it is missing the driver will stop.\n";
+            } else if (!amrex::FileExists(setup_file)) {
+                amrex::Abort("Noah-MP: the land setup file '" + setup_file + "' named by " + key +
+                             " in " + namelist + " does not exist.");
+            }
         }
     }
     ParallelDescriptor::Barrier();
@@ -415,16 +430,39 @@ NOAHMP::Init (const int& lev,
                 << (m_has_nc_file ? "runs the land model on its own setup file"
                                   : "takes its land state from level 0") << std::endl;
     }
+    m_nest_identities.clear();
     if (m_has_nc_file) {
         Print() << "Noah-MP initialization started" << std::endl;
 
-        noahmp_preflight(lev);
+        noahmp_preflight(lev, nc_init_file[lev], m_idealized_init);
+
+        const bool use_wrf_hierarchy = (!m_idealized_init && m_wrf_hierarchy != nullptr &&
+                                        m_wrf_hierarchy->has_level(lev));
+        const bool multi_nest = (!m_idealized_init && nc_init_file[lev].size() > 1);
+        m_num_nests = multi_nest ? static_cast<int>(nc_init_file[lev].size()) : 1;
+
+        std::vector<NoahmpNestFootprint> nest_footprints;
+        if (use_wrf_hierarchy && lev > 0) {
+            const auto& nodes = m_wrf_hierarchy->levels[lev];
+            nest_footprints.reserve(nodes.size());
+            for (const auto& node : nodes) {
+                nest_footprints.push_back({node.lo_x, node.lo_y, node.hi_x, node.hi_y});
+            }
+            if (multi_nest) {
+                Print() << "Noah-MP at level " << lev << ": initializing " << m_num_nests
+                        << " sibling WRF nests from erf.nc_init_file_" << lev << std::endl;
+            }
+        } else if (multi_nest) {
+            amrex::Abort("Noah-MP: multiple sibling WRF init files at level " +
+                         std::to_string(lev) + " require a validated WRF nest hierarchy.");
+        }
 
         // Size noahmpio_vect to the local boxes. A rank owning no boxes leaves it
         // empty and relies on the class-level m_itimestep/m_dtbl instead.
         if (cons_in.local_size() > 0) {
             noahmpio_vect.resize(cons_in.local_size(), lev);
         }
+        m_block_nest_id.assign(cons_in.local_size(), 0);
 
         // Pinned buffer space for all the boxes
         noahmp_input_tmp.resize(cons_in.local_size());
@@ -465,6 +503,26 @@ NOAHMP::Init (const int& lev,
                 "namelist.erf NSOIL does not match erf.lsm_nsoil (default 4); "
                 "set erf.lsm_nsoil to the Noah-MP soil-layer count");
 
+            if (use_wrf_hierarchy && lev > 0) {
+                const int nest_id = noahmp_match_box_to_nest(
+                    nest_footprints,
+                    bx.smallEnd(0), bx.smallEnd(1),
+                    bx.bigEnd(0),   bx.bigEnd(1));
+                if (nest_id < 0) {
+                    amrex::Abort("Noah-MP at level " + std::to_string(lev) +
+                                 ": box (" + std::to_string(bx.smallEnd(0)) + "," +
+                                 std::to_string(bx.smallEnd(1)) + ")..(" +
+                                 std::to_string(bx.bigEnd(0)) + "," +
+                                 std::to_string(bx.bigEnd(1)) +
+                                 ") does not fall uniquely inside any wrfinput file in erf.nc_init_file_" +
+                                 std::to_string(lev) + ".");
+                }
+                m_block_nest_id[idb] = nest_id;
+                const auto& node = m_wrf_hierarchy->levels[lev][nest_id];
+                noahmpio->SetSetupFile(node.meta.path);
+                noahmpio->SetGridOffset(node.lo_x, node.lo_y);
+            }
+
             // NetCDF land-file headers (also Fortran-side)
             noahmpio->ReadLandHeader();
 
@@ -496,19 +554,150 @@ NOAHMP::Init (const int& lev,
             noahmpio->InitMain();
         }
 
-        // Initial land plotfile (tag 0); must run on the land-owning subcomm, not the
+        // Initial land plotfile (tag 0); must run on the land-owning subcomm(s), not the
         // full comm, or a land-free rank never joins the collective nf90_create.
         Print() << "Noah-MP writing lnd.nc file at lev: " << lev << std::endl;
-        with_land_comm([](NoahmpIO_type& noahmpio) { noahmpio.WriteLand(0); });
+        Plot_Landfile(0);
 
-        // Broadcast DTBL and the initial substep counter so the firing decision is
-        // identical on every rank. Land-free ranks use max-reduction-losing sentinels.
+        // Broadcast DTBL, NSNOW, and the initial substep counter so every rank
+        // (including land-free ranks) agrees on firing and checkpoint identity metadata.
         m_dtbl      = noahmpio_vect.empty() ? std::numeric_limits<Real>::lowest()
                                             : static_cast<Real>(noahmpio_vect[0].DTBL);
         m_itimestep = noahmpio_vect.empty() ? std::numeric_limits<int>::lowest()
                                             : noahmpio_vect[0].itimestep;
+        m_nsnow     = noahmpio_vect.empty() ? std::numeric_limits<int>::lowest()
+                                            : noahmpio_vect[0].nsnow;
         ParallelDescriptor::ReduceRealMax(m_dtbl);
         ParallelDescriptor::ReduceIntMax(m_itimestep);
+        ParallelDescriptor::ReduceIntMax(m_nsnow);
+
+        // Record canonical per-nest identities for checkpoint Manifest write/restore.
+        // Active footprint (lo_x..hi_x, lo_y..hi_y) may be a strict subset of the
+        // setup-file payload dimensions (nx x ny) when a refinement patch is cropped.
+        if (use_wrf_hierarchy) {
+            const auto& nodes = m_wrf_hierarchy->levels[lev];
+            m_nest_identities.reserve(nodes.size());
+            for (int n = 0; n < static_cast<int>(nodes.size()); ++n) {
+                const auto& node = nodes[n];
+                int act_lo_x = std::numeric_limits<int>::max();
+                int act_lo_y = std::numeric_limits<int>::max();
+                int act_hi_x = std::numeric_limits<int>::lowest();
+                int act_hi_y = std::numeric_limits<int>::lowest();
+                bool found_active = false;
+                for (int bi = 0; bi < static_cast<int>(ba_lsm.size()); ++bi) {
+                    const Box& b = ba_lsm[bi];
+                    if (b.smallEnd(0) >= node.lo_x && b.bigEnd(0) <= node.hi_x &&
+                        b.smallEnd(1) >= node.lo_y && b.bigEnd(1) <= node.hi_y) {
+                        act_lo_x = std::min(act_lo_x, b.smallEnd(0));
+                        act_lo_y = std::min(act_lo_y, b.smallEnd(1));
+                        act_hi_x = std::max(act_hi_x, b.bigEnd(0));
+                        act_hi_y = std::max(act_hi_y, b.bigEnd(1));
+                        found_active = true;
+                    }
+                }
+                erf_wrf_nest::NoahmpRestartEntry e;
+                e.level    = lev;
+                e.slot     = multi_nest ? n : -1;
+                e.file     = multi_nest
+                                 ? ("Level_" + std::to_string(lev) + "_" + std::to_string(n) + ".nc")
+                                 : ("Level_" + std::to_string(lev) + ".nc");
+                e.lo_x     = found_active ? act_lo_x : node.lo_x;
+                e.lo_y     = found_active ? act_lo_y : node.lo_y;
+                e.hi_x     = found_active ? act_hi_x : node.hi_x;
+                e.hi_y     = found_active ? act_hi_y : node.hi_y;
+                e.nx       = node.meta.nx;
+                e.ny       = node.meta.ny;
+                e.xoffset  = node.lo_x;
+                e.yoffset  = node.lo_y;
+                e.grid_id  = node.meta.has_grid_id ? node.meta.grid_id : -1;
+                e.ancestry = node.ancestry;
+                e.dx       = (node.meta.dx > 0.0) ? node.meta.dx : static_cast<double>(m_geom.CellSize(0));
+                e.dy       = (node.meta.dy > 0.0) ? node.meta.dy : static_cast<double>(m_geom.CellSize(1));
+                e.nsoil    = m_nsoil;
+                e.nsnow    = m_nsnow;
+                m_nest_identities.push_back(std::move(e));
+            }
+        } else {
+            const Box min_bx = ba_lsm.minimalBox();
+            int payload_meta[4] = {min_bx.length(0), min_bx.length(1),
+                                   min_bx.smallEnd(0), min_bx.smallEnd(1)};
+#ifdef ERF_USE_NETCDF
+            if (ParallelDescriptor::IOProcessor()) {
+                // Mirror Fortran NoahmpReadLandHeader: on-disk restart NX/NY come from
+                // the setup file's WEST-EAST/SOUTH-NORTH_GRID_DIMENSION - 1, and
+                // xoffset/yoffset compound I_PARENT_START/J_PARENT_START across levels
+                // 0..lev even when the active ERF patch is a cropped subset of the file.
+                int xoff = 0, yoff = 0;
+                int nx_file = 0, ny_file = 0;
+                bool ok = true;
+                for (int ilev = 0; ilev <= lev; ++ilev) {
+                    const std::string key = "ERF_SETUP_FILE_0" + std::to_string(ilev + 1);
+                    std::string setup_path;
+                    if (!namelist_string_value("namelist.erf", "NOAHLSM_OFFLINE", key, setup_path) ||
+                        !amrex::FileExists(setup_path)) {
+                        ok = false;
+                        break;
+                    }
+                    try {
+                        auto ncf = ncutils::NCFile::open(setup_path, NC_NOWRITE);
+                        std::vector<int> v_is, v_js, v_rr;
+                        if (ncf.has_attr("I_PARENT_START"))    { ncf.get_attr("I_PARENT_START", v_is); }
+                        if (ncf.has_attr("J_PARENT_START"))    { ncf.get_attr("J_PARENT_START", v_js); }
+                        if (ncf.has_attr("PARENT_GRID_RATIO")) { ncf.get_attr("PARENT_GRID_RATIO", v_rr); }
+                        if (v_is.empty() || v_js.empty() || v_rr.empty()) {
+                            ncf.close();
+                            ok = false;
+                            break;
+                        }
+                        xoff = v_rr[0] * (xoff + v_is[0] - 1);
+                        yoff = v_rr[0] * (yoff + v_js[0] - 1);
+                        if (ilev == lev) {
+                            std::vector<int> v_we, v_sn;
+                            if (ncf.has_attr("WEST-EAST_GRID_DIMENSION"))   { ncf.get_attr("WEST-EAST_GRID_DIMENSION", v_we); }
+                            if (ncf.has_attr("SOUTH-NORTH_GRID_DIMENSION")) { ncf.get_attr("SOUTH-NORTH_GRID_DIMENSION", v_sn); }
+                            if (v_we.empty() || v_sn.empty()) {
+                                ncf.close();
+                                ok = false;
+                                break;
+                            }
+                            nx_file = v_we[0] - 1;
+                            ny_file = v_sn[0] - 1;
+                        }
+                        ncf.close();
+                    } catch (...) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok && nx_file > 0 && ny_file > 0) {
+                    payload_meta[0] = nx_file;
+                    payload_meta[1] = ny_file;
+                    payload_meta[2] = xoff;
+                    payload_meta[3] = yoff;
+                }
+            }
+            ParallelDescriptor::Bcast(payload_meta, 4, ParallelDescriptor::IOProcessorNumber());
+#endif
+            erf_wrf_nest::NoahmpRestartEntry e;
+            e.level    = lev;
+            e.slot     = -1;
+            e.file     = "Level_" + std::to_string(lev) + ".nc";
+            e.lo_x     = min_bx.smallEnd(0);
+            e.lo_y     = min_bx.smallEnd(1);
+            e.hi_x     = min_bx.bigEnd(0);
+            e.hi_y     = min_bx.bigEnd(1);
+            e.nx       = payload_meta[0];
+            e.ny       = payload_meta[1];
+            e.xoffset  = payload_meta[2];
+            e.yoffset  = payload_meta[3];
+            e.grid_id  = -1;
+            e.ancestry = "";
+            e.dx       = static_cast<double>(m_geom.CellSize(0));
+            e.dy       = static_cast<double>(m_geom.CellSize(1));
+            e.nsoil    = m_nsoil;
+            e.nsnow    = m_nsnow;
+            m_nest_identities.push_back(std::move(e));
+        }
 
         // Guard against a decomposition in which no rank owns a land box.
         // DTBL is real(NOAH_TIMESTEP) from namelist.erf, and NOAH_TIMESTEP defaults to

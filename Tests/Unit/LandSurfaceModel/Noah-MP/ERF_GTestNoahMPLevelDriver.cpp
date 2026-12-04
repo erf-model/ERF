@@ -47,3 +47,31 @@ TEST(NoahMPLevelDriver, WrfRunIgnoresTheNamelistAlone)
         EXPECT_FALSE(noahmp_level_runs_driver(lev, false, false, false));
     }
 }
+
+TEST(NoahMPLevelDriver, SiblingNestBoxMatchingAndOverlapDetection)
+{
+    const std::vector<NoahmpNestFootprint> disjoint = {
+        {438, 471, 467, 500}, // d02
+        {474, 441, 503, 470}, // d03
+    };
+    EXPECT_FALSE(noahmp_nests_overlap(disjoint));
+
+    // Exact nest boxes and split sub-boxes inside each nest.
+    EXPECT_EQ(noahmp_match_box_to_nest(disjoint, 438, 471, 467, 500), 0);
+    EXPECT_EQ(noahmp_match_box_to_nest(disjoint, 438, 471, 452, 485), 0);
+    EXPECT_EQ(noahmp_match_box_to_nest(disjoint, 474, 441, 503, 470), 1);
+    EXPECT_EQ(noahmp_match_box_to_nest(disjoint, 480, 450, 503, 470), 1);
+
+    // Outside all nests or spanning across both nests -> unmatched (-1).
+    EXPECT_EQ(noahmp_match_box_to_nest(disjoint, 0, 0, 10, 10), -1);
+    EXPECT_EQ(noahmp_match_box_to_nest(disjoint, 438, 441, 503, 500), -1);
+    EXPECT_EQ(noahmp_match_box_to_nest(disjoint, 460, 471, 475, 500), -1);
+
+    // Overlapping footprints must be rejected.
+    const std::vector<NoahmpNestFootprint> overlapping = {
+        {100, 100, 150, 150},
+        {140, 140, 200, 200},
+    };
+    EXPECT_TRUE(noahmp_nests_overlap(overlapping));
+    EXPECT_EQ(noahmp_match_box_to_nest(overlapping, 142, 142, 148, 148), -2);
+}

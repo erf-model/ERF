@@ -2,6 +2,7 @@
  * \file ERF_ReadFromWRFInput.cpp
  */
 #include "ERF_NCWpsFile.H"
+#include "ERF_ReadFromWRFInput.H"
 #include "AMReX_FArrayBox.H"
 #include "ERF_DataStruct.H"
 #include "ERF_WRFSurfaceFields.H"
@@ -352,6 +353,327 @@ read_region_from_wrfinput (const std::string& fname,
             }
         }
         if (nwaves > 1) { ParallelDescriptor::Barrier(); }
+    }
+}
+
+namespace {
+
+void
+bcast_string (std::string& s)
+{
+    int len = static_cast<int>(s.size());
+    ParallelDescriptor::Bcast(&len, 1, ParallelDescriptor::IOProcessorNumber());
+    if (!ParallelDescriptor::IOProcessor()) {
+        s.resize(static_cast<std::size_t>(len));
+    }
+    if (len > 0) {
+        ParallelDescriptor::Bcast(s.data(), len, ParallelDescriptor::IOProcessorNumber());
+    }
+}
+
+bool
+try_get_int_attr (const ncutils::NCFile& ncf, const std::string& name, int& val)
+{
+    if (!ncf.has_attr(name)) { return false; }
+    std::vector<int> attr;
+    ncf.get_attr(name, attr);
+    if (attr.empty()) { return false; }
+    val = attr[0];
+    return true;
+}
+
+bool
+try_get_double_attr (const ncutils::NCFile& ncf, const std::string& name, double& val)
+{
+    if (!ncf.has_attr(name)) { return false; }
+    std::vector<double> attr;
+    ncf.get_attr(name, attr);
+    if (attr.empty()) { return false; }
+    val = attr[0];
+    return true;
+}
+
+} // namespace
+
+void
+read_wrfinput_hierarchy (const Vector<Vector<std::string>>& nc_init_file,
+                         const Vector<IntVect>& ref_ratios,
+                         int level0_dom_nz,
+                         erf_wrf_nest::WRFNestHierarchy& out)
+{
+    using namespace erf_wrf_nest;
+
+    const int nlev = static_cast<int>(nc_init_file.size());
+    std::vector<std::vector<WRFNestFileMeta>> raw(static_cast<std::size_t>(nlev));
+
+    if (ParallelDescriptor::IOProcessor()) {
+        const std::string date_fmt = "%Y-%m-%d_%H:%M:%S";
+        for (int lev = 0; lev < nlev; ++lev) {
+            raw[lev].resize(nc_init_file[lev].size());
+            for (int idx = 0; idx < static_cast<int>(nc_init_file[lev].size()); ++idx) {
+                const std::string& fname = nc_init_file[lev][idx];
+                WRFNestFileMeta& m = raw[lev][idx];
+                m.path = fname;
+                m.level = lev;
+                m.file_index = idx;
+
+                auto ncf = ncutils::NCFile::open(fname, NC_NOWRITE);
+                int we = 0, sn = 0, bt = 0;
+                if (try_get_int_attr(ncf, "WEST-EAST_GRID_DIMENSION", we))   { m.nx = we - 1; }
+                if (try_get_int_attr(ncf, "SOUTH-NORTH_GRID_DIMENSION", sn)) { m.ny = sn - 1; }
+                if (try_get_int_attr(ncf, "BOTTOM-TOP_GRID_DIMENSION", bt))  { m.nz = bt - 1; }
+
+                int is = 1, js = 1, rr = 1;
+                if (try_get_int_attr(ncf, "I_PARENT_START", is))    { m.i_parent_start = is - 1; }
+                if (try_get_int_attr(ncf, "J_PARENT_START", js))    { m.j_parent_start = js - 1; }
+                if (try_get_int_attr(ncf, "PARENT_GRID_RATIO", rr)) { m.parent_grid_ratio = rr; }
+
+                try_get_double_attr(ncf, "DX", m.dx);
+                try_get_double_attr(ncf, "DY", m.dy);
+
+                int gid = -1;
+                if (try_get_int_attr(ncf, "GRID_ID", gid) || try_get_int_attr(ncf, "grid_id", gid)) {
+                    m.has_grid_id = true;
+                    m.grid_id = gid;
+                }
+                int pid = -1;
+                if (try_get_int_attr(ncf, "PARENT_ID", pid) || try_get_int_attr(ncf, "parent_id", pid)) {
+                    m.has_parent_id = true;
+                    m.parent_id = pid;
+                }
+
+                // Prefer Times[0] (matching read_start_time_from_wrfinput), falling back to global attrs.
+                std::string date_str;
+                if (ncf.has_var("Times")) {
+                    auto v = ncf.var("Times");
+                    auto shp = v.shape();
+                    if (shp.size() == 2 && shp[0] >= 1 && shp[1] >= 19) {
+                        std::vector<char> cbuf(shp[1], '\0');
+                        v.get(cbuf.data(), {0, 0}, {1, shp[1]});
+                        date_str.assign(cbuf.data(), shp[1]);
+                        while (!date_str.empty() && (date_str.back() == '\0' || date_str.back() == ' ')) {
+                            date_str.pop_back();
+                        }
+                    }
+                }
+                if (date_str.empty() && ncf.has_attr("START_DATE")) {
+                    date_str = ncf.get_attr("START_DATE");
+                }
+                if (date_str.empty() && ncf.has_attr("SIMULATION_START_DATE")) {
+                    date_str = ncf.get_attr("SIMULATION_START_DATE");
+                }
+                if (date_str.size() >= 19) {
+                    m.start_date = date_str.substr(0, 19);
+                    m.start_time = static_cast<double>(getEpochTime(m.start_date, date_fmt));
+                    m.has_start_time = true;
+                }
+
+                ncf.close();
+            }
+        }
+    }
+
+    // Broadcast raw metadata so all ranks run the exact same deterministic validator.
+    for (int lev = 0; lev < nlev; ++lev) {
+        const int nfiles = static_cast<int>(nc_init_file[lev].size());
+        if (!ParallelDescriptor::IOProcessor()) {
+            raw[lev].resize(static_cast<std::size_t>(nfiles));
+        }
+        for (int idx = 0; idx < nfiles; ++idx) {
+            WRFNestFileMeta& m = raw[lev][idx];
+            m.path = nc_init_file[lev][idx];
+            m.level = lev;
+            m.file_index = idx;
+
+            int ibuf[11] = {
+                m.nx, m.ny, m.nz,
+                m.i_parent_start, m.j_parent_start, m.parent_grid_ratio,
+                m.has_grid_id ? 1 : 0, m.grid_id,
+                m.has_parent_id ? 1 : 0, m.parent_id,
+                m.has_start_time ? 1 : 0
+            };
+            double dbuf[3] = {m.dx, m.dy, m.start_time};
+            ParallelDescriptor::Bcast(ibuf, 11, ParallelDescriptor::IOProcessorNumber());
+            ParallelDescriptor::Bcast(dbuf,  3, ParallelDescriptor::IOProcessorNumber());
+            bcast_string(m.start_date);
+
+            m.nx = ibuf[0]; m.ny = ibuf[1]; m.nz = ibuf[2];
+            m.i_parent_start = ibuf[3]; m.j_parent_start = ibuf[4]; m.parent_grid_ratio = ibuf[5];
+            m.has_grid_id = (ibuf[6] != 0); m.grid_id = ibuf[7];
+            m.has_parent_id = (ibuf[8] != 0); m.parent_id = ibuf[9];
+            m.has_start_time = (ibuf[10] != 0);
+            m.dx = dbuf[0]; m.dy = dbuf[1]; m.start_time = dbuf[2];
+        }
+    }
+
+    std::vector<IntVect> rr_vec(ref_ratios.begin(), ref_ratios.end());
+    std::string err;
+    if (!build_wrf_nest_hierarchy(raw, rr_vec, level0_dom_nz, out, err)) {
+        amrex::Abort(err);
+    }
+}
+
+bool
+read_noahmp_restart_nc_meta (const std::string& path,
+                             erf_wrf_nest::NoahmpRestartNcMeta& meta_out,
+                             std::string& error)
+{
+    meta_out = erf_wrf_nest::NoahmpRestartNcMeta{};
+    error.clear();
+    if (!amrex::FileExists(path)) {
+        error = "Noah-MP restart file '" + path + "' does not exist.";
+        return false;
+    }
+    try {
+        auto ncf = ncutils::NCFile::open(path, NC_NOWRITE);
+        if (!ncf.has_dim("NX") || !ncf.has_dim("NY")) {
+            ncf.close();
+            error = "Noah-MP restart file '" + path + "' is missing NX/NY dimensions.";
+            return false;
+        }
+        meta_out.nx = static_cast<int>(ncf.dim("NX").len());
+        meta_out.ny = static_cast<int>(ncf.dim("NY").len());
+
+        int attr_val = 0;
+        if (try_get_int_attr(ncf, "NSOIL", attr_val)) {
+            meta_out.has_nsoil = true;
+            meta_out.nsoil = attr_val;
+        }
+        if (try_get_int_attr(ncf, "NSNOW", attr_val)) {
+            meta_out.has_nsnow = true;
+            meta_out.nsnow = attr_val;
+        }
+
+        int lo_x = 0, lo_y = 0, hi_x = -1, hi_y = -1;
+        if (try_get_int_attr(ncf, "ERF_NEST_LO_X", lo_x) &&
+            try_get_int_attr(ncf, "ERF_NEST_LO_Y", lo_y) &&
+            try_get_int_attr(ncf, "ERF_NEST_HI_X", hi_x) &&
+            try_get_int_attr(ncf, "ERF_NEST_HI_Y", hi_y)) {
+            meta_out.has_identity = true;
+            meta_out.lo_x = lo_x;
+            meta_out.lo_y = lo_y;
+            meta_out.hi_x = hi_x;
+            meta_out.hi_y = hi_y;
+
+            int xoff = 0, yoff = 0;
+            if (try_get_int_attr(ncf, "ERF_NEST_XOFFSET", xoff) &&
+                try_get_int_attr(ncf, "ERF_NEST_YOFFSET", yoff)) {
+                meta_out.has_offsets = true;
+                meta_out.xoffset = xoff;
+                meta_out.yoffset = yoff;
+            }
+            int gid = -1;
+            if (try_get_int_attr(ncf, "ERF_NEST_GRID_ID", gid)) {
+                meta_out.grid_id = gid;
+            }
+            if (ncf.has_attr("ERF_NEST_ANCESTRY")) {
+                std::string ancestry_str = ncf.get_attr("ERF_NEST_ANCESTRY");
+                if (ancestry_str != "-") { meta_out.ancestry = std::move(ancestry_str); }
+            }
+        }
+
+        ncf.close();
+        return true;
+    } catch (const std::exception& ex) {
+        error = "Failed to inspect Noah-MP restart file '" + path + "': " + ex.what();
+        return false;
+    }
+}
+
+bool
+write_noahmp_restart_nc_identity (const std::string& path,
+                                  const erf_wrf_nest::NoahmpRestartEntry& entry,
+                                  std::string& error)
+{
+    error.clear();
+    try {
+        auto ncf = ncutils::NCFile::open(path, NC_WRITE);
+        ncf.enter_def_mode();
+        ncf.put_attr("ERF_NEST_LO_X",    std::vector<int>{entry.lo_x});
+        ncf.put_attr("ERF_NEST_LO_Y",    std::vector<int>{entry.lo_y});
+        ncf.put_attr("ERF_NEST_HI_X",    std::vector<int>{entry.hi_x});
+        ncf.put_attr("ERF_NEST_HI_Y",    std::vector<int>{entry.hi_y});
+        ncf.put_attr("ERF_NEST_XOFFSET", std::vector<int>{entry.xoffset});
+        ncf.put_attr("ERF_NEST_YOFFSET", std::vector<int>{entry.yoffset});
+        ncf.put_attr("ERF_NEST_GRID_ID", std::vector<int>{entry.grid_id});
+        ncf.put_attr("ERF_NEST_ANCESTRY", entry.ancestry.empty() ? std::string("-") : entry.ancestry);
+        ncf.exit_def_mode();
+        ncf.close();
+        return true;
+    } catch (const std::exception& ex) {
+        error = "Failed to stamp nest identity on Noah-MP restart file '" + path + "': " + ex.what();
+        return false;
+    }
+}
+
+bool
+verify_noahmp_restart_nc_active_cells (const std::string& path,
+                                       const erf_wrf_nest::NoahmpRestartEntry& entry,
+                                       const BoxArray& active_grids,
+                                       std::string& error)
+{
+    error.clear();
+    try {
+        auto ncf = ncutils::NCFile::open(path, NC_NOWRITE);
+        if (!ncf.has_var("TSK")) {
+            ncf.close();
+            error = "NoahMP restart NetCDF payload '" + path +
+                    "' is missing required variable 'TSK' while validating legacy V1 cropped active grids.";
+            return false;
+        }
+        auto var = ncf.var("TSK");
+        const auto shp = var.shape(); // C-order: (NY, NX)
+        if (shp.size() != 2 ||
+            static_cast<int>(shp[0]) != entry.ny ||
+            static_cast<int>(shp[1]) != entry.nx) {
+            ncf.close();
+            error = "NoahMP restart NetCDF payload '" + path +
+                    "' has unexpected TSK shape while validating legacy V1 cropped active grids.";
+            return false;
+        }
+
+        const int full_lo_x = entry.xoffset;
+        const int full_lo_y = entry.yoffset;
+        const int full_hi_x = entry.xoffset + entry.nx - 1;
+        const int full_hi_y = entry.yoffset + entry.ny - 1;
+
+        int checked_boxes = 0;
+        for (int bi = 0; bi < static_cast<int>(active_grids.size()); ++bi) {
+            const Box& b = active_grids[bi];
+            if (b.smallEnd(0) < full_lo_x || b.bigEnd(0) > full_hi_x ||
+                b.smallEnd(1) < full_lo_y || b.bigEnd(1) > full_hi_y) {
+                continue;
+            }
+            ++checked_boxes;
+            const std::size_t y0 = static_cast<std::size_t>(b.smallEnd(1) - entry.yoffset);
+            const std::size_t x0 = static_cast<std::size_t>(b.smallEnd(0) - entry.xoffset);
+            const std::size_t ny_b = static_cast<std::size_t>(b.length(1));
+            const std::size_t nx_b = static_cast<std::size_t>(b.length(0));
+            std::vector<double> buf(ny_b * nx_b, 0.0);
+            var.get(buf.data(), {y0, x0}, {ny_b, nx_b});
+            for (double v : buf) {
+                if (!std::isfinite(v) || v <= 0.0 || v >= 1.0e20) {
+                    ncf.close();
+                    error = "Legacy V1 NoahMP restart NetCDF payload '" + path +
+                            "' has unpopulated/fill cells inside saved checkpoint active footprint " +
+                            erf_wrf_nest::format_footprint(entry.lo_x, entry.lo_y, entry.hi_x, entry.hi_y) +
+                            " at level " + std::to_string(entry.level) +
+                            "; checkpoint grids do not match the written Noah-MP crop.";
+                    return false;
+                }
+            }
+        }
+        ncf.close();
+        if (checked_boxes == 0) {
+            error = "No saved checkpoint grid boxes fell inside legacy V1 NoahMP restart payload '" +
+                    path + "' at level " + std::to_string(entry.level) + ".";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& ex) {
+        error = "Failed to verify active cells in legacy V1 NoahMP restart file '" +
+                path + "': " + ex.what();
+        return false;
     }
 }
 #endif // ERF_USE_NETCDF

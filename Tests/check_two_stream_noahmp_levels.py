@@ -91,10 +91,15 @@ def parent_x(x, prob_lo_x, dx_coarse):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--leg', required=True, choices=['own', 'nested', 'interp'])
+    parser.add_argument('--leg', required=True, choices=['own', 'nested', 'interp', 'restart_parity'])
     parser.add_argument('--run-dir', required=True)
+    parser.add_argument('--cold-dir', default=None)
     parser.add_argument('--fextract', required=True)
     parser.add_argument('--plotfile', default='plt2d00002')
+    parser.add_argument('--expected-l1-footprint', type=int, nargs=4, default=None,
+                        metavar=('LO_X', 'LO_Y', 'HI_X', 'HI_Y'))
+    parser.add_argument('--expected-l1-payload', type=int, nargs=2, default=None,
+                        metavar=('NX', 'NY'))
     parser.add_argument('--csv', default='radiation_diag.csv')
     parser.add_argument('--sw-step', type=int, default=1,
                         help='radiation CSV step whose sweep the land step integrated on')
@@ -152,6 +157,91 @@ def main():
         if abs(land[1] - land[0]) < args.min_land_diff or abs(albedo[1] - albedo[0]) < 0.01:
             failures.append(f"level 1's land is not its own: absorbed shortwave {land[1]:.4f} vs "
                             f"{land[0]:.4f} W/m^2, albedo {albedo[1]:.4f} vs {albedo[0]:.4f}")
+
+    if args.leg == 'restart_parity':
+        if not args.cold_dir:
+            raise CheckError("restart_parity requires --cold-dir")
+        cold_plot = os.path.join(args.cold_dir, args.plotfile)
+        cold_scratch = os.path.join(args.run_dir, 'cold_slices')
+        os.makedirs(cold_scratch, exist_ok=True)
+        for lev in (0, 1):
+            for name in ('t_sfc', 'sav', 'sag', 'albedo'):
+                c_vals = extract(args.fextract, cold_plot, name, lev,
+                                 os.path.join(cold_scratch, f"{name}_{lev}.dat"))
+                r_vals = field(name, lev)
+                if sorted(c_vals.keys()) != sorted(r_vals.keys()):
+                    failures.append(f"restart_parity: level {lev} {name} x-grid mismatch")
+                    continue
+                worst = max(abs(r_vals[x] - c_vals[x]) for x in c_vals)
+                if worst > 1.0e-12:
+                    failures.append(f"restart_parity: level {lev} {name} max diff {worst:.3e} > 1e-12")
+        # Verify Manifest records exact active footprint vs payload dimensions.
+        manifest_path = os.path.join(args.cold_dir, 'chk00002', 'noahmp_restart', 'Manifest')
+        if not os.path.exists(manifest_path):
+            failures.append(f"restart_parity: missing {manifest_path}")
+        else:
+            l1_entry = None
+            with open(manifest_path) as mh:
+                for line in mh:
+                    parts = line.split()
+                    if len(parts) == 16 and parts[0] == 'NEST' and parts[1] == '1':
+                        l1_entry = parts
+                        break
+            if l1_entry is None:
+                failures.append(f"restart_parity: no level-1 NEST record in {manifest_path}")
+            else:
+                fp = [int(l1_entry[i]) for i in (4, 5, 6, 7)]
+                dims = [int(l1_entry[8]), int(l1_entry[9])]
+                if args.expected_l1_footprint and fp != args.expected_l1_footprint:
+                    failures.append(f"restart_parity: manifest L1 footprint {fp} != {args.expected_l1_footprint}")
+                if args.expected_l1_payload and dims != args.expected_l1_payload:
+                    failures.append(f"restart_parity: manifest L1 payload dims {dims} != {args.expected_l1_payload}")
+        # If netCDF4 is available, also compare active-patch Noah-MP restart arrays at chk00004.
+        try:
+            import netCDF4 as nc
+            import numpy as np
+        except ImportError:
+            nc = None
+        if nc is not None:
+            for lev, fname in ((0, 'Level_0.nc'), (1, 'Level_1.nc')):
+                p_cold = os.path.join(args.cold_dir, 'chk00004', 'noahmp_restart', fname)
+                p_rst = os.path.join(args.run_dir, 'chk00004', 'noahmp_restart', fname)
+                with nc.Dataset(p_cold) as dc, nc.Dataset(p_rst) as dr:
+                    if lev == 1 and args.expected_l1_footprint:
+                        xoff = int(dc.getncattr('ERF_NEST_XOFFSET'))
+                        yoff = int(dc.getncattr('ERF_NEST_YOFFSET'))
+                        x0 = args.expected_l1_footprint[0] - xoff
+                        x1 = args.expected_l1_footprint[2] - xoff + 1
+                        y0 = args.expected_l1_footprint[1] - yoff
+                        y1 = args.expected_l1_footprint[3] - yoff + 1
+                    else:
+                        x0, x1 = 0, len(dc.dimensions['NX'])
+                        y0, y1 = 0, len(dc.dimensions['NY'])
+                    for vname, var in dc.variables.items():
+                        dims_v = var.dimensions
+                        sl = []
+                        for dname in dims_v:
+                            if dname == 'NX':
+                                sl.append(slice(x0, x1))
+                            elif dname == 'NY':
+                                sl.append(slice(y0, y1))
+                            else:
+                                sl.append(slice(None))
+                        ac = np.asarray(var[tuple(sl)], dtype=np.float64)
+                        ar = np.asarray(dr.variables[vname][tuple(sl)], dtype=np.float64)
+                        if not (np.all(np.isfinite(ac)) and np.all(np.isfinite(ar))):
+                            failures.append(f"restart_parity: non-finite active-patch {fname}:{vname}")
+                            continue
+                        diff = float(np.max(np.abs(ar - ac))) if ac.size else 0.0
+                        if diff > 1.0e-12:
+                            failures.append(f"restart_parity: {fname}:{vname} max diff {diff:.3e} > 1e-12")
+            print(f"restart_parity: verified plt2d00004 + chk00004 Noah-MP NetCDF active-patch parity (<= 1e-12)")
+        if failures:
+            for message in failures:
+                print(f"FAIL: {message}")
+            return 1
+        print(f"PASS: {args.leg}")
+        return 0
 
     if args.leg == 'own':
         for lev in (0, 1):

@@ -1192,13 +1192,30 @@ fill_nodal_level_from_slice (amrex::MultiFab& z_phys_nd,
     auto const z_slice_arr = z_nd_slice.const_array();
 
     for ( amrex::MFIter mfi(z_phys_nd); mfi.isValid(); ++mfi ) {
+        amrex::Box const& vbx = mfi.validbox();
         amrex::Box gbx = mfi.growntilebox();
 
         // Boxes that do not reach this level get their surface data from the
         // ParallelCopy in make_terrain_fitted_coords
         if (klev < gbx.smallEnd(2) || klev > gbx.bigEnd(2)) { continue; }
 
+        // Skip boxes outside z_nd_slice's horizontal footprint (e.g. a sibling nest
+        // on the same level), and clip interior seams if a box spans touching nests.
+        amrex::Box vbx2d(vbx);
+        vbx2d.setRange(2, 0);
+        if (!(vbx2d & nd_box).ok()) { continue; }
+
         amrex::Box sbx = amrex::makeSlab(gbx, 2, klev);
+        for (int d = 0; d < 2; ++d) {
+            if (vbx.smallEnd(d) < nd_box.smallEnd(d)) {
+                sbx.setSmall(d, amrex::max(sbx.smallEnd(d), nd_box.smallEnd(d)));
+            }
+            if (vbx.bigEnd(d) > nd_box.bigEnd(d)) {
+                sbx.setBig(d, amrex::min(sbx.bigEnd(d), nd_box.bigEnd(d)));
+            }
+        }
+        if (!sbx.ok()) { continue; }
+
         auto const z_arr = z_phys_nd.array(mfi);
         amrex::ParallelFor(sbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {

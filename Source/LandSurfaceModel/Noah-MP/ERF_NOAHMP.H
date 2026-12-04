@@ -241,6 +241,18 @@ public:
     void
     Read_Lsm_Restart (const std::string& dir) override;
 
+    void
+    Read_Lsm_Restart (const std::string& dir, const amrex::Vector<int>& nest_file_slots) override;
+
+    std::vector<erf_wrf_nest::NoahmpRestartEntry>
+    Get_Lsm_Restart_Entries () const override { return m_nest_identities; }
+
+    void
+    Set_WRF_Nest_Hierarchy (const erf_wrf_nest::WRFNestHierarchy* hierarchy) override
+    {
+        m_wrf_hierarchy = hierarchy;
+    }
+
     // --- Advance_With_State pipeline helpers (ERF_NOAHMP_Advance.cpp) ---------
 
     // Fine-level (lev>0) coupling data/flux fill by interpolation from level 0,
@@ -335,10 +347,14 @@ public:
 
 private:
 
-    // Runs fn(noahmpio) per local block on a land-owning MPI subcommunicator, so a
-    // rank with zero local boxes doesn't join the collective nf90_create in
-    // WriteLand/WriteRestart/ReadRestart. ERF_NOAHMP_IO.cpp.
-    void with_land_comm (const std::function<void(NoahmpIO_type&)>& fn) const;
+    // Runs fn(noahmpio, is_first, is_last, nest_idx) per local block on a
+    // land-owning MPI subcommunicator, so a rank with zero local boxes doesn't
+    // join collective NetCDF open/close in WriteLand/WriteRestart/ReadRestart.
+    // For single-nest levels (m_num_nests <= 1), nest_idx is -1 (-> Level_<lev>.nc).
+    // For sibling multi-nest levels (m_num_nests > 1), iterates nest-by-nest
+    // with per-nest subcommunicators and nest_idx = 0..m_num_nests-1 (-> Level_<lev>_<n>.nc).
+    // ERF_NOAHMP_IO.cpp.
+    void with_land_comm (const std::function<void(NoahmpIO_type&, bool, bool, int)>& fn) const;
 
     // lsm data var count = fixed 2D fields + runtime soil profile (3 x m_nsoil).
     // Finalized once m_nsoil is known; the fixed-field count is a safe lower bound.
@@ -406,12 +422,24 @@ private:
     // LSM flux variables at level 0
     amrex::Array<amrex::MultiFab*, LsmFlux_NOAHMP::NumVars> lsm_lev0_flux {};
 
-    // Number of Noah-MP soil layers, set from erf.lsm_nsoil (identical on every rank,
-    // so no broadcast needed for the collective writes). Asserted vs namelist NSOIL.
+    // Number of Noah-MP soil and snow layers (NSOIL from erf.lsm_nsoil, NSNOW from namelist).
     int m_nsoil = 4;
+    int m_nsnow = 4;
+
+    // Shared validated WRF nest hierarchy (non-owning pointer supplied by ERF).
+    const erf_wrf_nest::WRFNestHierarchy* m_wrf_hierarchy = nullptr;
+
+    // Canonical per-nest checkpoint identities for this level (parallel to nest_idx).
+    std::vector<erf_wrf_nest::NoahmpRestartEntry> m_nest_identities;
 
     // Vector to store NoahmpIO objects at a level
     NoahmpIO_vector noahmpio_vect;
+
+    // Number of WRF nests on this level (1 for single-nest / idealized / level 0;
+    // nc_init_file[lev].size() when > 1 disjoint sibling nests share this level)
+    // and per-block owning nest index (parallel to noahmpio_vect).
+    int m_num_nests = 1;
+    amrex::Vector<int> m_block_nest_id;
 
     // Pinned memory buffers for host/device coupling to Noah-MP
     amrex::Vector<std::unique_ptr<amrex::FArrayBox>> noahmp_input_tmp;
