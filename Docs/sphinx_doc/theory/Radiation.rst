@@ -12,8 +12,8 @@ Radiation
 
 Radiative transfer in ERF includes both a full k-distribution model (RRTMGP) for detailed studies
 and a simplified two-stream model for idealized and intermediate-complexity atmospheric simulations.
-This section describes RRTMGP's surface terrain correction and the two-stream radiation model's
-physics. The two-stream model employs Beer-Lambert direct-beam
+This section describes RRTMGP's surface terrain correction, the temperatures ERF gives RRTMGP,
+and the two-stream radiation model's physics. The two-stream model employs Beer-Lambert direct-beam
 attenuation for shortwave radiation, a Meador-Weaver two-stream diffuse field combined by the adding method
 with the surface albedo, gray-gas longwave two-stream, and an optional Simplified Surface Energy Balance (SEB) module.
 
@@ -110,6 +110,41 @@ time for the terrain correction instead of forcing an update.
 
 See :ref:`sec:Plotfile2DTopographicRadiation` for diagnostics of the cast shadow,
 slope factor, and original and corrected shortwave fluxes.
+
+.. _sec:RRTMGPColumnTemperatures:
+
+Temperatures RRTMGP receives
+-------------------------------------------
+
+ERF hands RRTMGP three temperatures per column:
+
+- ``t_lay``, at each cell center: the air temperature of the cell. It sets the gas optical
+  properties and the Planck source at the layer center.
+- ``t_lev``, at each horizontal face (``nlay+1`` of them): it accounts for the variation of the
+  Planck source across each layer. The interior faces and the top face take the air
+  temperature interpolated between the cell centers on either side, each weighted by its
+  distance to the face.
+- ``t_sfc``, one per column: the surface temperature, which sets the surface's own emission
+  :math:`\varepsilon\sigma T_s^4`. It is the land-surface model's field, else the surface
+  layer's surface temperature (converted from potential temperature), else ``erf.rad_t_sfc``;
+  the force-restore ground supplies its skin (`RRTMGP as the radiation of the ground`_).
+
+The bottom face, ``t_lev`` at :math:`k = 0`, is set to ``t_sfc``, not to an air temperature.
+RRTMGP's own all-sky example makes the two equal as well. This face does not change the lowest
+layer's optical properties or its upward emission. Its direct effect is on the correction to
+that layer's downward emission for the variation of the Planck source across the layer. The
+choice is therefore an assumption about how the source varies through the lowest layer: that
+the air temperature approaches the surface temperature at the ground.
+
+The face is not extrapolated from the two lowest cells. The temperature profile in the
+surface layer is generally nonlinear, with its strongest gradients close to the ground, so a
+linear extrapolation is not clearly a better estimate of the air temperature there.
+
+The choice matters most where the skin and the air above it differ by several kelvin: over
+sunlit or clear-night ground, with a land-surface model, and with the force-restore ground.
+It could be revisited with a parameterization of the air temperature at the ground; see
+Edwards et al. (2014) for the impact of radiation in a large-eddy simulation of the GABLS3
+nocturnal boundary layer and morning transition.
 
 
 Shortwave Radiation
@@ -1193,7 +1228,8 @@ fluxes depend mostly on the air above, so they are held; the emitted longwave de
 skin, so it is recomputed at every step.
 
 **What RRTMGP sees.** The ground is RRTMGP's lower boundary: its skin, its emissivity, and its
-albedo for the direct and diffuse light of both bands. At an RRTMGP call, on land columns, the
+albedo for the direct and diffuse light of both bands. The skin is also the temperature of the
+lowest face (`Temperatures RRTMGP receives`_). At an RRTMGP call, on land columns, the
 net fluxes above are RRTMGP's own net fluxes at the ground. (Over water, where the land mask is
 0, RRTMGP keeps its own surface values and the ground does not step.) The shortwave agrees to rounding. The longwave agrees
 to the accuracy of RRTMGP's band-integrated Planck source.
@@ -1982,6 +2018,8 @@ References
 Beer, A. (1852). Bestimmung der Absorption des rothen Lichts in farbigen Flüssigkeiten. *Annalen der Physik und Chemie*, 86(5), 78–88.
 
 Bhumralkar, C. M. (1974). Numerical experiments on the computation of ground surface temperature in an atmospheric general circulation model. *Journal of Applied Meteorology*, 13(7), 697–704.
+
+Edwards, J. M., Basu, S., Bosveld, F. C., & Holtslag, A. A. M. (2014). The impact of radiation on the GABLS3 large-eddy simulation through the night and during the morning transition. *Boundary-Layer Meteorology*, 152, 189–211.
 
 Kirchhoff, G. R. (1860). Über die Beziehung zwischen den Emissionsvermögen und den Absorptionsvermögen der Körper für Wärmestrahlung. *Annalen der Physik und Chemie*, 109(3), 275–301.
 

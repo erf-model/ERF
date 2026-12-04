@@ -35,7 +35,10 @@ namespace HSEutils
     Real
     newton_p_tolerance (const Real P)
     {
-        return amrex::max(newton_p_abs_tol, Real(4) * std::numeric_limits<Real>::epsilon() * std::abs(P));
+        // amrex::max takes its arguments by reference, which would odr-use the
+        // namespace-scope constant; nvcc has no device copy of it, so pass a local copy
+        const Real abs_tol = newton_p_abs_tol;
+        return amrex::max(abs_tol, Real(4) * std::numeric_limits<Real>::epsilon() * std::abs(P));
     }
 
     // Iterations of compute_temperature, which solves for a temperature
