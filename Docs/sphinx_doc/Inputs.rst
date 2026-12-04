@@ -6590,6 +6590,117 @@ atmospheric cell), ``start_datetime`` and the
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 
 
+.. _inputs-mynnedmf:
+
+MYNN-EDMF
+=========
+
+``erf.pbl_type = MYNNEDMF`` selects the native port of WRF's MYNN-EDMF scheme
+(:ref:`MYNNEDMF`).  It needs ``zlo.type = "surface_layer"`` and boxes (and tiles) that
+span the whole column.  Its options use the ``erf.mynnedmf`` namespace and follow the WRF
+namelist entries, with WRF's defaults.  The closure constants are WRF's and are not set
+by the ``erf.pbl_mynn_*`` inputs of MYNN Level 2.5; ``erf.pbl_mynn_B1`` only enters the
+TKE dissipation ERF computes with ``coupling = diffusivity``.
+
+The scheme's state between steps (length scale, stability functions, second moments,
+subgrid clouds, PBL height) is written to checkpoints and read back on restart, onto new
+grids if the restart re-makes them.  When a level is regridded (moving or re-tagged
+refinement, load balancing) the state is carried over wherever the old and new grids
+overlap; the columns that were not covered before are initialized, as on the first step,
+from the TKE ERF has interpolated there.  A checkpoint without the state starts it
+afresh.
+
+Plot variables: ``pblh`` is the scheme's own (hybrid theta_v / TKE) PBL height;
+``mynn_cldfrac``, ``mynn_qc_bl`` and ``mynn_qi_bl`` are its subgrid cloud fraction and
+condensate; with ``erf.mynnedmf.diagnostics = true``, ``mynn_edmf_a``, ``mynn_edmf_w``,
+``mynn_edmf_qt``, ``mynn_edmf_thl`` and ``mynn_edmf_qc`` are the plume area fraction,
+velocity, total water, liquid-water potential temperature and condensate, and
+``mynn_ztop`` and ``mynn_maxmf`` the plume top and largest mass flux of each column
+(negative when the plumes make no cloud), written down the column.  Unavailable fields
+are -999.  With ``coupling = tendency``, ``Kmv``, ``Khv`` and ``nut`` show the scheme's
+diffusivities, since ERF's own vertical ones are then zero.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 46 14 10
+
+   * - Parameter
+     - Definition
+     - Acceptable Values
+     - Default
+   * - **erf.mynnedmf.coupling**
+     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities) or ``tendency`` (its own column solve, mass flux included, updates the state). See :ref:`MYNNEDMF`.
+     - diffusivity, tendency
+     - diffusivity
+   * - **erf.mynnedmf.thermo**
+     - Thermodynamics and surface-layer consistency: ``erf`` (ERF's saturation correlation, ``erf.saturation_method``; the gradient functions of ERF's surface layer for the surface TKE condition, as ERF's own TKE source uses; and ERF's von Karman constant, 0.41, and water constants R_v, c_pv, c_liq) or ``wrf`` (WRF's fits and constants, to reproduce WRF). The saturation fits differ by up to 0.2%.
+     - erf, wrf
+     - erf
+   * - **erf.mynnedmf.topdown**
+     - Top-down mixing driven by cloud-top radiative cooling (``bl_mynn_topdown``, ``topdown_cloudrad``): where a cloud sits near the PBL top, the radiative cooling there (from ``erf.radiation_model``) adds TKE production, which deepens the mixing and the entrainment of stratocumulus-topped layers. Needs a radiation model; 0 in WRF.
+     - 0, 1
+     - 0
+   * - **erf.mynnedmf.closure**
+     - Closure level (WRF ``bl_mynn_closure``)
+     - 2.5, 2.6, 3.0
+     - 2.6
+   * - **erf.mynnedmf.mixlength**
+     - Master length scale (``bl_mynn_mixlength``): 0 original MYNN, 1 RAP/HRRR blend, 2 BouLac-based
+     - 0, 1, 2
+     - 1
+   * - **erf.mynnedmf.cloudpdf**
+     - Subgrid cloud PDF (``bl_mynn_cloudpdf``): 0 Sommeria-Deardorff, 1 Kuwano, 2 Chaboureau-Bechtold; negative values as in WRF
+     - -2 to 2
+     - 2
+   * - **erf.mynnedmf.edmf**
+     - Mass flux (``bl_mynn_edmf``): 0 off, 1 dynamic multi-plume
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.edmf_mom**
+     - Mass-flux transport of momentum (``bl_mynn_edmf_mom``)
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.edmf_tke**
+     - Mass-flux transport of TKE (``bl_mynn_edmf_tke``)
+     - 0, 1
+     - 0
+   * - **erf.mynnedmf.mixscalars**
+     - Mix the cloud-water and cloud-ice number concentrations (``nc``, ``ni``) with the column solve, plumes included (``bl_mynn_mixscalars``; WRF's default is 0, which with ``coupling = tendency`` leaves them unmixed)
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.mix_tracers**
+     - With ``coupling = tendency``: eddy-diffuse the passive scalars and the aerosol number ``nn``, which the column solve does not carry, with the scheme's K_h (no plume transport). Rain, snow, graupel and their numbers are not mixed, as in WRF.
+     - Boolean
+     - true
+   * - **erf.mynnedmf.cloudmix**
+     - Mix cloud water and ice with tendency coupling (``bl_mynn_cloudmix``)
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.mixqt**
+     - Mix total water rather than its components (``bl_mynn_mixqt``)
+     - 0, 1, 2
+     - 0
+   * - **erf.mynnedmf.icloud_bl**
+     - Keep the subgrid clouds between steps and give them to the radiation (RRTMGP, Simple) as WRF does (``icloud_bl``): the cloud fraction becomes the scheme's where it has one, and the subgrid condensate is added where the grid holds almost none
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.scaleaware**
+     - Scale-aware partition functions for gray-zone grid spacings
+     - Boolean
+     - true
+   * - **erf.mynnedmf.max_columns_per_chunk**
+     - Most columns processed at once in a box; bounds the scratch memory, about 120 columns of ``nz`` + 1 values (some 100 kB at ``nz`` = 100) per column
+     - Integer > 0
+     - 4096 (GPU), 256 (CPU)
+   * - **erf.mynnedmf.v**
+     - Verbosity: 1 reports how many columns are initialized at each step that has any (the first step, a regrid)
+     - Integer
+     - 0
+   * - **erf.mynnedmf.diagnostics**
+     - Keep the exchange coefficients and the plume area, velocity, total water, theta_l and condensate profiles
+     - Boolean
+     - false
+
 .. _inputs-shoc:
 
 SHOC

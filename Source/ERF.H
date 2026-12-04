@@ -104,6 +104,7 @@
 #include <ERF_RadiationModels.H>
 
 #include "ERF_ShocDriver.H"
+#include "ERF_MYNNEDMFState.H"
 #include "AuxiliaryState/ERF_AuxiliaryInertTracer.H"
 
 #include <iostream>
@@ -2093,6 +2094,7 @@ private:
     TopographicShading topographic_radiation;
 
     amrex::Vector<std::unique_ptr<ShocDriver>> native_shoc_driver; // Native SHOC model at each level
+    amrex::Vector<std::unique_ptr<mynnedmf::MYNNEDMFState>> mynnedmf_state; // MYNN-EDMF state at each level
 
     bool plot_rad = false;
     int rad_datalog_int = -1;
@@ -2561,6 +2563,10 @@ private:
                                                     "wqls_sec", "wthv_sec", "w_sec",
                                                     "thl_sec", "qw_sec", "qwthl_sec", "wthl_sec", "wqw_sec", "w3",
                                                     "brunt", "isotropy", "shear_prod", "buoy_prod", "diss_tke",
+                                                    // MYNN-EDMF diagnostics (subgrid clouds; plumes with erf.mynnedmf.diagnostics)
+                                                    "mynn_cldfrac", "mynn_qc_bl", "mynn_qi_bl",
+                                                    "mynn_edmf_a", "mynn_edmf_w", "mynn_edmf_qt", "mynn_edmf_thl", "mynn_edmf_qc",
+                                                    "mynn_ztop", "mynn_maxmf",
                                                     // wall distance
                                                     "walldist",
                                                     // dissipation

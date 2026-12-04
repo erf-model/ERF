@@ -682,6 +682,15 @@ ERF::WriteCheckpointFile () const
             }
         }
 
+        // MYNN-EDMF carries el, sh, sm, tsq, qsq, cov and its subgrid clouds between
+        // steps, and the PBL height and plume summary per column (the TKE is in cons)
+        if (mynnedmf_state[lev] && mynnedmf_state[lev]->initialized()) {
+            VisMF::Write(mynnedmf_state[lev]->state(),
+                         MultiFabFileFullPrefix(lev, checkpointname, "Level_", "MYNNEDMF_State"));
+            VisMF::Write(mynnedmf_state[lev]->columns(),
+                         MultiFabFileFullPrefix(lev, checkpointname, "Level_", "MYNNEDMF_Columns"));
+        }
+
         if (sst_lev[lev][0]) {
             int ntimes = 1;
             ng = vars_new[lev][Vars::cons].nGrowVect(); ng[2]=0;
@@ -1898,6 +1907,22 @@ ERF::ReadCheckpointFile ()
             VisMF::Read(cons, MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "Cell"));
             vars_new[lev][Vars::cons].ParallelCopy(cons,0,0,ncomp_cons,IntVect(0),IntVect(0));
             vars_new[lev][Vars::cons].setBndry(bogus_large_value);
+        }
+
+        if (mynnedmf_state[lev]) {
+            const std::string st_file  = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MYNNEDMF_State");
+            const std::string col_file = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MYNNEDMF_Columns");
+            if (FileExists(st_file + "_H") && FileExists(col_file + "_H")) {
+                MultiFab st_chk, col_chk;
+                VisMF::Read(st_chk, st_file);
+                VisMF::Read(col_chk, col_file);
+                mynnedmf_state[lev]->restore(vars_new[lev][Vars::cons].boxArray(),
+                                             vars_new[lev][Vars::cons].DistributionMap(),
+                                             st_chk, col_chk);
+            } else {
+                amrex::Print() << "NOTE: this checkpoint does not carry the MYNN-EDMF state at level "
+                               << lev << "; it will be initialized afresh" << std::endl;
+            }
         }
 
         if (sbm_state_manager) {

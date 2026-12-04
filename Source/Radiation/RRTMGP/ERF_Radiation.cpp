@@ -779,6 +779,41 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
         });
     } // mfi
 
+    // Subgrid clouds of the PBL scheme (WRF icloud_bl): the cloud fraction becomes the
+    //    scheme's where it has one, and the subgrid condensate is added where the grid holds
+    //    almost none (merge_subgrid_cloud).  A separate kernel keeps the one above within the
+    //    kernel-argument limit.  Grid-scale cloud the scheme gives no fraction keeps its
+    //    binary one, where WRF would drop it.
+    if (m_subgrid_clouds.active()) {
+        const SubgridClouds sgc = m_subgrid_clouds;
+        for (MFIter mfi(*m_cons_in); mfi.isValid(); ++mfi) {
+            const auto& vbx  = mfi.validbox();
+            const int nx     = vbx.length(0);
+            const int imin   = vbx.smallEnd(0);
+            const int jmin   = vbx.smallEnd(1);
+            const int offset = m_col_offsets[mfi.index()];
+            const Array4<const Real>& cld = sgc.mf->const_array(mfi);
+            ParallelFor(vbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                const int icol = (j-jmin)*nx + (i-imin) + offset;
+                const int ilay = k;
+                Real qc = qc_lay_tab(icol,ilay);
+                Real qi = qi_lay_tab(icol,ilay);
+                const Real cf_bl = cld(i,j,k,sgc.cf_comp);
+                if (merge_subgrid_cloud(qv_lay_tab(icol,ilay), qc, qi, cf_bl,
+                                        cld(i,j,k,sgc.qc_comp),
+                                        (sgc.qi_comp >= 0) ? cld(i,j,k,sgc.qi_comp) : Real(0.)))
+                {
+                    qc_lay_tab(icol,ilay) = qc;
+                    qi_lay_tab(icol,ilay) = qi;
+                    cldfrac_tot_tab(icol,ilay) = amrex::min(cf_bl, Real(1.));
+                    eff_radius_qc_tab(icol,ilay) = (qc>Real(0.)) ? Real(10.0) : Real(0.);
+                    eff_radius_qi_tab(icol,ilay) = (qi>Real(0.)) ? Real(25.0) : Real(0.);
+                }
+            });
+        }
+    }
+
     // Populate vars LSM would provide
     if (!has_lsm && !has_surflayer) {
         // Parsed surface temp

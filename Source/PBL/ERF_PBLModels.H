@@ -11,6 +11,8 @@
 #include "ERF_DataStruct.H"
 #include "ERF_MOSTUtils.H"
 
+namespace mynnedmf { class MYNNEDMFState; }
+
 /**
  * Compute eddy diffusivities of momentum (eddy viscosity) and heat using the
  * Mellor-Yamada-Janjić (MYJ) boundary layer scheme.
@@ -91,9 +93,11 @@ ComputeDiffusivityMYNN25 (const amrex::MultiFab& xvel,
                           const MoistureComponentIndices& moisture_indices);
 
 /**
- * Compute eddy diffusivities of momentum (eddy viscosity) and heat using the
- * Mellor-Yamada-Nakanishi-Niino Level amrex::Real(2.5) PBL scheme
+ * Compute vertical eddy diffusivities of momentum, heat, moisture and TKE, and the
+ * master length scale, with the native port of WRF v4.6.1 MYNN-EDMF
+ * (Source/PBL/MYNNEDMF; stage 1: ERF mixes with the diffusivities)
  *
+ * @param[in] dt Time step
  * @param[in] xvel Velocity in x-dir
  * @param[in] yvel Velocity in y-dir
  * @param[in] cons_in Cell center conserved quantities
@@ -108,9 +112,13 @@ ComputeDiffusivityMYNN25 (const amrex::MultiFab& xvel,
  * @param[in] z_phys_nd Physical location of grid nodes, if terrain (or grid stretching) is enabled
  * @param[in] z_sfc_nd  Nodal heights of the bottom of the domain
  * @param[in] z_phys_cc Physical location of cell centers
+ * @param[in] moisture_indices Indices of the water species in cons_in
+ * @param[in] qheating_rates Radiative heating rates (theta tendencies; SW, LW), for top-down mixing
+ * @param[inout] mynn_state Per-level MYNN-EDMF state and options
  */
 void
-ComputeDiffusivityMYNNEDMF (const amrex::MultiFab& xvel,
+ComputeDiffusivityMYNNEDMF (amrex::Real dt,
+                            const amrex::MultiFab& xvel,
                             const amrex::MultiFab& yvel,
                             const amrex::MultiFab& cons_in,
                             amrex::MultiFab& eddyViscosity,
@@ -125,7 +133,42 @@ ComputeDiffusivityMYNNEDMF (const amrex::MultiFab& xvel,
                             const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
                             const std::unique_ptr<amrex::MultiFab>& z_sfc_nd,
                             const std::unique_ptr<amrex::MultiFab>& z_phys_cc,
-                            const MoistureComponentIndices& moisture_indices);
+                            const MoistureComponentIndices& moisture_indices,
+                            const amrex::MultiFab* qheating_rates,
+                            mynnedmf::MYNNEDMFState* mynn_state);
+
+/**
+ * Update the state over dt with MYNN-EDMF's own column solve (erf.mynnedmf.coupling =
+ * tendency): theta, the water species and the TKE in cons, and the face velocities from
+ * the cell-centered momentum tendencies.  Called once per level step, before the dycore.
+ *
+ * @param[in] dt Time step
+ * @param[inout] cons Cell-centered conserved state
+ * @param[inout] xvel, yvel Face velocities
+ * @param[in] zvel Face vertical velocity (reduces the plumes)
+ * @param[in] geom Level geometry
+ * @param[in] SurfLayer Surface layer at zlo, with the fluxes of this step
+ * @param[in] use_moisture Whether water species are carried
+ * @param[in] level Level index
+ * @param[in] z_phys_nd Physical heights of the nodes, or null
+ * @param[in] moisture_indices Indices of the water species in cons
+ * @param[in] qheating_rates Radiative heating rates (theta tendencies; SW, LW), or null
+ * @param[inout] mynn_state Per-level MYNN-EDMF state and options
+ */
+void
+ApplyMYNNEDMFTendencies (amrex::Real dt,
+                         amrex::MultiFab& cons,
+                         amrex::MultiFab& xvel,
+                         amrex::MultiFab& yvel,
+                         const amrex::MultiFab& zvel,
+                         const amrex::Geometry& geom,
+                         SurfaceLayer& SurfLayer,
+                         bool use_moisture,
+                         int level,
+                         const amrex::MultiFab* z_phys_nd,
+                         const MoistureComponentIndices& moisture_indices,
+                         const amrex::MultiFab* qheating_rates,
+                         mynnedmf::MYNNEDMFState& mynn_state);
 
 /**
  * Compute eddy diffusivities of momentum (eddy viscosity) and heat using the

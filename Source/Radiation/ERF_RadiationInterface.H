@@ -41,6 +41,40 @@ rad_boxes_on_ground (const amrex::BoxArray& ba, const amrex::Box& dom)
 }
 
 // Basic interface class for wrapping different radiation models
+/**
+ * Subgrid clouds of a PBL scheme for radiation: a MultiFab on the grids of cons holding the
+ * cloud fraction and the grid-mean cloud liquid and ice as specific contents (kg/kg of
+ * moist air, as MYNN-EDMF carries them).
+ */
+struct SubgridClouds
+{
+    const amrex::MultiFab* mf = nullptr;
+    int cf_comp = -1;
+    int qc_comp = -1;
+    int qi_comp = -1;
+
+    [[nodiscard]] bool active () const { return mf != nullptr; }
+};
+
+/**
+ * Merge the subgrid clouds into the grid-scale ones as WRF's radiation driver does with
+ * icloud_bl > 0: the subgrid liquid (ice) is added where the grid holds almost none
+ * (qc < 1e-6, qi < 1e-8) and the subgrid cloud fraction exceeds 1e-3.  qv, qc, qi are
+ * mixing ratios; the subgrid contents are specific and are converted.  Returns whether the
+ * subgrid clouds are present here.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool merge_subgrid_cloud (amrex::Real qv, amrex::Real& qc, amrex::Real& qi,
+                          amrex::Real cf_bl, amrex::Real qc_bl, amrex::Real qi_bl) noexcept
+{
+    if (cf_bl <= amrex::Real(0.001)) { return false; }
+    const amrex::Real sqv   = qv/(amrex::Real(1.) + qv);
+    const amrex::Real to_mr = amrex::Real(1.)/(amrex::Real(1.) - sqv);
+    if (qc < amrex::Real(1.e-6)) { qc += amrex::max(qc_bl, amrex::Real(0.))*to_mr; }
+    if (qi < amrex::Real(1.e-8)) { qi += amrex::max(qi_bl, amrex::Real(0.))*to_mr; }
+    return true;
+}
+
 class IRadiation
 {
 public:
@@ -74,6 +108,13 @@ public:
          const bool force_update,
          amrex::Real& declin,
          amrex::Real& calday) = 0;
+
+    /**
+     * @brief Hand the radiation the subgrid clouds a PBL scheme diagnoses (WRF's
+     *        icloud_bl), or none (a default SubgridClouds).  Models that do not use
+     *        clouds ignore it.
+     */
+    virtual void set_subgrid_clouds (const SubgridClouds& clouds) { m_subgrid_clouds = clouds; }
 
     /**
      * @brief Reports whether the last radiation call updated its outputs.
@@ -127,6 +168,9 @@ protected:
     std::string datalogname;
 
     int datalog_int = -1; // datalog frequency in steps
+
+    // Subgrid clouds of the PBL scheme, if any (set_subgrid_clouds)
+    SubgridClouds m_subgrid_clouds;
 
     // Formatting of the datalog columns, shared by every radiation model
     static constexpr int datalog_width          = 14;

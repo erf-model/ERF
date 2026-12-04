@@ -2166,6 +2166,9 @@ struct SolverChoice {
                 use_native_shoc = true;
                 read_shoc_transport_modes(shoc_transport_mode, shoc_momentum_transport);
             }
+            if (turbChoice[lev].pbl_owns_vertical_mixing()) {
+                use_pbl_column_mixing = true;
+            }
         }
 
         // Set up the vertical implicit diffusion solve
@@ -2217,8 +2220,9 @@ struct SolverChoice {
             }
         }
 
-        // Handle shoc case -- SHOC owns whatever vertical diffusion the host does not
-        if (uses_shoc_family()) {
+        // A PBL scheme with its own column solve (SHOC, MYNN-EDMF with tendency coupling)
+        // owns whatever vertical diffusion the host does not
+        if (uses_shoc_family() || use_pbl_column_mixing) {
             const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion();
             const bool host_owns_momentum = host_owns_vertical_momentum_diffusion();
             if (!host_owns_scalars &&
@@ -2226,11 +2230,11 @@ struct SolverChoice {
                   (user_set_imp_moisture && implicit_moisture_diffusion) ||
                   (user_set_imp_ke       && implicit_ke_diffusion      ) ) ) {
                 amrex::Print() << "Ignoring erf.implicit_{thermal,moisture,ke}_diffusion = true; "
-                               << "SHOC owns vertical scalar diffusion." << "\n";
+                               << "the PBL scheme owns vertical scalar diffusion." << "\n";
             }
             if (!host_owns_momentum && user_set_imp_momentum && implicit_momentum_diffusion) {
                 amrex::Print() << "Ignoring erf.implicit_momentum_diffusion = true; "
-                               << "SHOC owns vertical momentum diffusion." << "\n";
+                               << "the PBL scheme owns vertical momentum diffusion." << "\n";
             }
 
             implicit_thermal_diffusion  = (implicit_thermal_diffusion  && host_owns_scalars);
@@ -2240,9 +2244,9 @@ struct SolverChoice {
 
             // Make the resulting configuration visible in the run log
             if (!host_owns_scalars && !host_owns_momentum) {
-                amrex::Print() << "Turning off vertical implicit solve for all components since SHOC owns diffusion." << "\n";
+                amrex::Print() << "Turning off vertical implicit solve for all components since the PBL scheme owns diffusion." << "\n";
             } else {
-                amrex::Print() << "SHOC hands vertical diffusion of"
+                amrex::Print() << "The PBL scheme hands vertical diffusion of"
                                << (host_owns_scalars  ? " scalars"  : "")
                                << (host_owns_momentum ? " momentum" : "")
                                << " to the host; keeping the vertical implicit solve on (theta = "
@@ -2251,7 +2255,7 @@ struct SolverChoice {
                                << ", tke = "      << implicit_ke_diffusion
                                << ", momenta = "  << implicit_momentum_diffusion << ")." << "\n";
             }
-        } // uses_shoc_family
+        } // use_pbl_column_mixing
 
         // Do not allow implicit vertical diff if user turns it off
         bool do_vert_implicit = true;
@@ -3235,6 +3239,7 @@ struct SolverChoice {
 
     // Should we use SHOC?
     bool use_native_shoc = false;
+    bool use_pbl_column_mixing = false; // some level's PBL scheme mixes vertically itself
 
     // Native shoc transport mode
     ShocTransportMode     shoc_transport_mode     = ShocTransportMode::StateUpdate;
@@ -3403,7 +3408,8 @@ struct SolverChoice {
      */
     bool host_owns_vertical_momentum_diffusion () const noexcept
     {
-        if (!use_native_shoc) { return true;  }
+        // MYNN-EDMF's column solve (use_pbl_column_mixing without SHOC) always mixes momentum
+        if (!use_native_shoc) { return !use_pbl_column_mixing; }
         return shoc_disables_momentum_transport(shoc_momentum_transport);
     }
 
@@ -3413,7 +3419,7 @@ struct SolverChoice {
      */
     bool host_owns_vertical_scalar_diffusion () const noexcept
     {
-        if (!use_native_shoc) { return true;  }
+        if (!use_native_shoc && !use_pbl_column_mixing) { return true; }
         return false;
     }
 

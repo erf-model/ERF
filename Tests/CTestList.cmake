@@ -3077,6 +3077,8 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
       "kEqn_PBLHCap|erf.rans_type=kEqn erf.theta_ref=300 erf.most.pblh_calc=MYNN25 erf.rans_lscale_from_pblh=true|sounding_dry"
       "MYNN25|erf.pbl_type=MYNN25 erf.most.pblh_calc=MYNN25|sounding_dry"
       "MYNNEDMF|erf.pbl_type=MYNNEDMF erf.most.pblh_calc=MYNN25|sounding_dry"
+      # The scheme's own column solve (mass-flux transport included) updating the state
+      "MYNNEDMF_Tendency|erf.pbl_type=MYNNEDMF erf.mynnedmf.coupling=tendency erf.most.pblh_calc=MYNN25|sounding_dry"
       "MYJ|erf.pbl_type=MYJ erf.most.pblh_calc=MYNN25|sounding_dry"
       "NativeSHOC|erf.pbl_type=NATIVE_SHOC|sounding_dry"
       # sounding_moist is supersaturated below 150 m on purpose: over the 10 steps of a parity
