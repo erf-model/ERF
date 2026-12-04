@@ -346,6 +346,32 @@ TEST(MYNNEDMFCondensation, NoTropopauseFallbackKeepsCloudsInShallowColumns)
     }
 }
 
+namespace {
+
+// A value unique to each cell, to tell carried-over state from zeroed state
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+Real regrid_value (int i, int j, int k) { return Real(i + 100*j + 10000*k + 1); }
+
+// Set el and pblh to regrid_value and mark every column initialized.  This is a free
+// function, not part of the TEST body, because nvcc does not allow a device lambda in the
+// private TestBody() that gtest generates
+void fill_regrid_state (MYNNEDMFState& mynn)
+{
+    for (MFIter mfi(mynn.state()); mfi.isValid(); ++mfi) {
+        const auto st = mynn.state().array(mfi);
+        const auto co = mynn.columns().array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            st(i,j,k,StateComp::el) = regrid_value(i,j,k);
+            if (k == 0) {
+                co(i,j,0,ColumnComp::pblh) = regrid_value(i,j,0);
+                co(i,j,0,ColumnComp::initialized) = Real(1);
+            }
+        });
+    }
+}
+
+} // namespace
+
 // Regrid: when the grids change the per-level state is carried over where the old and new
 // grids overlap, and the columns outside the old grids are marked for initialization;
 // ClearLevel's clear() drops it all
@@ -362,18 +388,7 @@ TEST(MYNNEDMFState, RegridCarriesStateAndMarksNewColumns)
     ASSERT_TRUE(mynn.initialized());
     EXPECT_EQ(mynn.columns().sum(ColumnComp::initialized), Real(0)) << "nothing initialized yet";
 
-    auto value = [] AMREX_GPU_HOST_DEVICE (int i, int j, int k) { return Real(i + 100*j + 10000*k + 1); };
-    for (MFIter mfi(mynn.state()); mfi.isValid(); ++mfi) {
-        const auto st = mynn.state().array(mfi);
-        const auto co = mynn.columns().array(mfi);
-        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            st(i,j,k,StateComp::el) = value(i,j,k);
-            if (k == 0) {
-                co(i,j,0,ColumnComp::pblh) = value(i,j,0);
-                co(i,j,0,ColumnComp::initialized) = Real(1);
-            }
-        });
-    }
+    fill_regrid_state(mynn);
 
     mynn.ensure_storage(ba_new, dm_new);
     ASSERT_EQ(mynn.state().boxArray(), ba_new);
@@ -393,10 +408,10 @@ TEST(MYNNEDMFState, RegridCarriesStateAndMarksNewColumns)
         for (int j = b.smallEnd(1); j <= b.bigEnd(1); ++j) {
         for (int i = b.smallEnd(0); i <= b.bigEnd(0); ++i) {
             const bool was_covered = old_region.contains(IntVect(i, j, k));
-            EXPECT_EQ(st(i,j,k,StateComp::el), was_covered ? value(i,j,k) : Real(0)) << i << " " << j << " " << k;
+            EXPECT_EQ(st(i,j,k,StateComp::el), was_covered ? regrid_value(i,j,k) : Real(0)) << i << " " << j << " " << k;
             if (k == 0) {
                 EXPECT_EQ(co(i,j,0,ColumnComp::initialized), was_covered ? Real(1) : Real(0));
-                EXPECT_EQ(co(i,j,0,ColumnComp::pblh), was_covered ? value(i,j,0) : Real(0));
+                EXPECT_EQ(co(i,j,0,ColumnComp::pblh), was_covered ? regrid_value(i,j,0) : Real(0));
                 if (!was_covered) { ++nnew; }
             }
         }}}
