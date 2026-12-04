@@ -120,6 +120,10 @@ enum class DiagnosticID
     Temperature2m,
     WaterVaporMixingRatio2m,
     NearSurfaceDiagnosticSource,
+    ZInvThetal,
+    PblhTke,
+    CloudTopHeight,
+    CloudBaseHeight,
     DynamicSoilBase
 };
 

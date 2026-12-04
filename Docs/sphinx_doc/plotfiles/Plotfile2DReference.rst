@@ -586,6 +586,26 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``1``
      - ``AlwaysAvailable``
      - Source code for the unified near-surface diagnostic bundle
+   * - ``z_inv_thetal``
+     - ``PBL``
+     - ``m``
+     - ``FillMinus999WhenUnavailable``
+     - Inversion height AGL from maximum vertical gradient of liquid-ice potential temperature
+   * - ``pblh_tke``
+     - ``PBL``
+     - ``m``
+     - ``FillMinus999WhenUnavailable``
+     - Boundary-layer height AGL where turbulent kinetic energy drops below threshold
+   * - ``cloud_top_height``
+     - ``PBL``
+     - ``m``
+     - ``FillMinus999WhenUnavailable``
+     - Highest cell-center height AGL where cloud condensate mixing ratio meets threshold
+   * - ``cloud_base_height``
+     - ``PBL``
+     - ``m``
+     - ``FillMinus999WhenUnavailable``
+     - Lowest cell-center height AGL where cloud condensate mixing ratio meets threshold
 .. END ERF BUILT-IN 2D DIAGNOSTIC CATALOG
 
 .. note::
@@ -1267,6 +1287,38 @@ References
   concentration in warm clouds: A review of the current state of knowledge and
   perspectives <https://doi.org/10.1029/2017RG000593>`_. *Reviews of
   Geophysics*, 56, 409–453.
+
+.. _sec:Plotfile2DCloudyPBL:
+
+Cloudy boundary-layer height diagnostics
+----------------------------------------
+
+``z_inv_thetal``, ``pblh_tke``, ``cloud_top_height``, and ``cloud_base_height``
+are output-only 2D column height diagnostics reported in meters above local
+ground (AGL) with ``-999`` written when absent, clear-sky, or invalid. They
+complement bulk Richardson-number PBL height (``pblh``) in decoupled and
+cumulus-topped marine boundary layers.
+
+* ``z_inv_thetal`` computes conserved liquid-ice potential temperature
+  :math:`\theta_l = \theta - (L_v q_c + L_s q_i)/(c_{p,d}\Pi)` at each cell
+  center and returns the midpoint height AGL of the adjacent pair
+  :math:`(k, k+1)` maximizing :math:`\Delta\theta_l/\Delta z` within
+  ``[inv_min_z, inv_max_z]`` above ``inv_min_grad``.
+* ``pblh_tke`` scans downward from ``tke_max_z`` for the highest cell with
+  :math:`\mathrm{TKE} \ge \mathrm{tke\_threshold}` and linearly interpolates
+  the crossing between :math:`k` and :math:`k+1`.
+* ``cloud_base_height`` and ``cloud_top_height`` return the lowest and highest
+  cell-center heights AGL where cloud condensate mixing ratio
+  :math:`q_c + q_i \ge \mathrm{cloud\_q\_threshold}` (selectable when the
+  active moisture model carries ``qc`` or ``qi``).
+
+All six thresholds are configurable under ``erf.plot2d.cloudy_pbl.*``
+(``inv_min_z`` default ``50.0`` m, ``inv_max_z`` default ``5000.0`` m,
+``inv_min_grad`` default ``0.0`` K m\ :sup:`-1`, ``tke_threshold`` default
+``0.05`` m\ :sup:`2` s\ :sup:`-2`, ``tke_max_z`` default ``5000.0`` m,
+``cloud_q_threshold`` default ``1.0e-5`` kg kg\ :sup:`-1`). Like sampled-level
+outputs, these diagnostics require grids at the written level to span the
+vertical domain in a single box.
 
 .. _sec:Plotfile2DSourceCodes:
 

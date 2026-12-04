@@ -287,7 +287,8 @@ TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
         "noahmp_water_vapor_mixing_ratio_2m_vegetated",
         "noahmp_water_vapor_mixing_ratio_2m_bare",
         "noahmp_vegetation_fraction", "temperature_2m",
-        "water_vapor_mixing_ratio_2m", "near_surface_diagnostic_source"
+        "water_vapor_mixing_ratio_2m", "near_surface_diagnostic_source",
+        "z_inv_thetal", "pblh_tke", "cloud_top_height", "cloud_base_height"
     };
 
     EXPECT_EQ(plotfile2d::diagnostic_names(), expected);

@@ -1420,7 +1420,10 @@ generation.  The parameters documented there, rather than on this page, are
   ``erf.subvol_per``, ``erf.use_real_time_in_pltname``, ``erf.plot2d.cloud_optics.kext_qc``,
   ``erf.plot2d.cloud_optics.kext_qi``, ``erf.plot2d.cloud_optics.kext_qr``,
   ``erf.plot2d.cloud_optics.kext_qs``, ``erf.plot2d.cloud_optics.kext_qg``,
-  ``erf.plot2d.cloud_optics.reflectance_scale``.
+  ``erf.plot2d.cloud_optics.reflectance_scale``, ``erf.plot2d.cloudy_pbl.inv_min_z``,
+  ``erf.plot2d.cloudy_pbl.inv_max_z``, ``erf.plot2d.cloudy_pbl.inv_min_grad``,
+  ``erf.plot2d.cloudy_pbl.tke_threshold``, ``erf.plot2d.cloudy_pbl.tke_max_z``,
+  ``erf.plot2d.cloudy_pbl.cloud_q_threshold``.
 
 The names of the fields that may be selected are listed in
 :ref:`sec:Plotfile3DReference` and :ref:`sec:Plotfile2DReference`.
