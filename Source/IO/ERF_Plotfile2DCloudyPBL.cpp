@@ -288,21 +288,26 @@ fill_cloudy_pbl (MultiFab& dst,
                         tke_ok = false;
                         break;
                     }
-                    const Real tke_k = rhoke / rho;
-                    if (z_k <= tke_max_z && tke_k >= tke_threshold) {
-                        if (have_above && tke_above < tke_threshold &&
-                            tke_k > tke_above && z_above > z_k) {
-                            z_tke = z_k + (tke_k - tke_threshold) / (tke_k - tke_above) *
-                                          (z_above - z_k);
-                        } else {
-                            z_tke = z_k;
+                    if (!found_tke) {
+                        const Real tke_k = rhoke / rho;
+                        if (z_k <= tke_max_z && tke_k >= tke_threshold) {
+                            if (have_above && tke_above < tke_threshold &&
+                                tke_k > tke_above && z_above > z_k) {
+                                z_tke = z_k + (tke_k - tke_threshold) / (tke_k - tke_above) *
+                                              (z_above - z_k);
+                            } else {
+                                z_tke = z_k;
+                            }
+                            if (!Math::isfinite(z_tke)) {
+                                tke_ok = false;
+                                break;
+                            }
+                            found_tke = true;
                         }
-                        found_tke = Math::isfinite(z_tke);
-                        break;
+                        z_above = z_k;
+                        tke_above = tke_k;
+                        have_above = true;
                     }
-                    z_above = z_k;
-                    tke_above = tke_k;
-                    have_above = true;
                 }
 
                 dst_arr(i, j, k_dst, pblh_tke_comp) =
