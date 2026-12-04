@@ -101,7 +101,7 @@ namespace HSEutils
 
             // Compute change in pressure
             Real dRdP = (maintain_Th) ? iGamma * rd / P : rd / P;
-            Real dFdp = one + myhalf*dRdP*g*dz;
+            Real dFdp = one + myhalf*(one + qt)*dRdP*g*dz;
             P -= F/dFdp;
             if (P < Real(1.e3)) amrex::Warning("P < 1000 [Pa]; Domain height may be too large...");
             AMREX_ALWAYS_ASSERT(P > amrex::Real(0));
@@ -227,7 +227,7 @@ namespace HSEutils
               Real dpdr = getdPdRgivenConstantTheta(r[k],theta);
               // Gamma * p_0 * std::pow( (R_d * theta / p_0), Gamma) * std::pow(r[k], Gamma-one) ;
 
-              Real drho = A / (dpdr + dz * CONST_GRAV);
+              Real drho = A / (dpdr + myhalf * dz * CONST_GRAV);
 
               r[k] = r[k] + drho;
               p[k] = getPgivenRTh(r[k]*theta);
@@ -347,7 +347,7 @@ namespace HSEutils
               Real dpdr = getdPdRgivenConstantTheta(r[k],theta);
               // Gamma * p_0 * std::pow( (R_d * theta / p_0), Gamma) * std::pow(r[k], Gamma-one) ;
 
-              Real drho = A / (dpdr + dz_avg * CONST_GRAV);
+              Real drho = A / (dpdr + myhalf * dz_avg * CONST_GRAV);
 
               r[k] = r[k] + drho;
               p[k] = getPgivenRTh(r[k]*theta);
@@ -472,7 +472,7 @@ namespace HSEutils
 
                  Real dpdr = getdPdRgivenConstantTheta(r[k],theta);
 
-                 Real drho = A / (dpdr + dz_loc * CONST_GRAV);
+                 Real drho = A / (dpdr + myhalf * dz_loc * CONST_GRAV);
 
                  r[k] = r[k] + drho;
                  p[k] = getPgivenRTh(r[k]*theta);
