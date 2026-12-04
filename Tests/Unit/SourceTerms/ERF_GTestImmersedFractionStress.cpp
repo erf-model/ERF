@@ -382,7 +382,7 @@ std::vector<Real> run_xmom (const Mesh& m, MomFields& f, const SolverChoice& sc,
         ImmersedForcingTerrain_Xmom_FractionStress(mfi.validbox(), f.u.const_array(mfi), f.v.const_array(mfi),
                                                    f.w.const_array(mfi), f.cons.const_array(mfi),
                                                    f.beta.const_array(mfi), Array4<const Real>{},
-                                                   f.src.array(mfi), m.geom, sc, dt, Real(0.));
+                                                   f.src.array(mfi), m.geom, sc, dt, Real(0.), false);
     }
     Gpu::streamSynchronize();
     return to_host(f.src, convert(m.domain, IntVect(1,0,0)));
@@ -582,7 +582,7 @@ TEST(ImmersedFractionStress, DryWallStateIgnoresTheMoistureArguments)
 
 // With a moisture model and no moisture condition, zero water vapor reproduces the dry state exactly
 // (theta_v = theta, theta_v* = theta*), and a neutral surface keeps L = 0 whatever the vapor
-TEST(ImmersedFractionStress, MoistWallStateWithoutVapourIsTheDryState)
+TEST(ImmersedFractionStress, MoistWallStateWithoutVaporIsTheDryState)
 {
     ib_wall::WallCond c;
     c.type = ib_wall::WallCond::surface_temp;
@@ -807,7 +807,7 @@ TEST(ImmersedFractionStress, WallMoistureSourceGoesToTheWallCellOnly)
 // The momentum kernels form the wall state with the water vapor of the face, as the scalar kernel
 // does: with a surface mixing ratio and moist air the wall stress on a face-aligned surface is the
 // one of the moist wall state (q* from q - q_s, L from theta_v*), not of a dry state with q = 0
-TEST(ImmersedFractionStress, MomentumWallStressSeesTheFaceVapour)
+TEST(ImmersedFractionStress, MomentumWallStressSeesTheFaceVapor)
 {
     const Mesh m = make_mesh();
     MomFields f = make_mom_fields(m, Real(40.));

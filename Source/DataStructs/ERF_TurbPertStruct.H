@@ -6,6 +6,8 @@
 #include <AMReX_MultiFabUtil.H>
 #include <ERF_TileNoZ.H>
 #include <ERF_HashRNG.H>
+#include <algorithm>
+#include <vector>
 #include <cstdint>
 /**
  * Container holding quantities related to turbulent perturbation parameters
@@ -626,7 +628,18 @@ struct TurbulentPerturbation {
                     const amrex::Real scale = one)
     {
         if (uniform_refresh_enabled(lev) && !uniform_clock[lev].apply) { return; }
-        for (int boxIdx = 0; boxIdx < pb_ba[lev].size(); boxIdx++) {
+        // Only the perturbation boxes that can touch vbx: look them up in the box array's
+        // hash rather than scanning all of them for every tile.  The cell-centered box is
+        // grown by one so that every box sharing a face with vbx is found; the exact test
+        // is pbx & vbx below.  Sorting keeps the order in which overlapping boxes add.
+        amrex::Box vbx_cc = amrex::convert(vbx, amrex::IndexType::TheCellType());
+        vbx_cc.grow(1);
+        std::vector<int> candidates;
+        for (const auto& isect : pb_ba[lev].intersections(vbx_cc)) {
+            candidates.push_back(isect.first);
+        }
+        std::sort(candidates.begin(), candidates.end());
+        for (const int boxIdx : candidates) {
             amrex::Box pbx = amrex::convert(pb_ba[lev][boxIdx], m_ixtype);
             if (pt_type[lev] == 3) { pbx.setBig(2, pbx.bigEnd(2) - 1); } // prevent double counting after converting to k-faces
             amrex::Box ubx = pbx & vbx;

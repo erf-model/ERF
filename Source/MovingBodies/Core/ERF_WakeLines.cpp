@@ -66,7 +66,7 @@ WakeLines::WakeLines (std::string name, std::string output_root,
             Real s_lo = -m_half_width;
             if (line == 1) { s_lo = std::max(s_lo, (zmin_n - c[2]) / m_diameter); }
             const Real s_hi = m_half_width;
-            if (!(s_lo < s_hi)) { Abort("WakeLines " + m_name + ": the line centre at z = " + std::to_string(c[2]) + " m sits at or below the ground z_min = " + std::to_string(zmin_n) + " m"); }
+            if (!(s_lo < s_hi)) { Abort("WakeLines " + m_name + ": the line center at z = " + std::to_string(c[2]) + " m sits at or below the ground z_min = " + std::to_string(zmin_n) + " m"); }
             for (int i = 0; i < m_npts; ++i) {
                 const Real s = s_lo + (s_hi - s_lo) * i / (m_npts - 1);
                 m_s.push_back(s);

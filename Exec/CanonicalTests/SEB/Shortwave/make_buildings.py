@@ -4,9 +4,9 @@
 ERF terrain text format on 5 m nodes: nx, ny, then the x coordinates, the y
 coordinates and the heights z[ix*ny + iy], one value per line. The tall box
 is 80 x 80 m and 140 m high at x = 280-360 m; the short box is 40 x 40 m and
-40 m high at x = 400-440 m, both centred on y = 320 m. With the sun in the
+40 m high at x = 400-440 m, both centered on y = 320 m. With the sun in the
 west the tall box shadows the short one's west wall to a height of
-140 - 40 tan(elevation) metres.
+140 - 40 tan(elevation) meters.
 """
 import numpy as np
 n = 128; c = 5.0 * np.arange(n)

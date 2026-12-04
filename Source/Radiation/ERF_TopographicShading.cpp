@@ -50,7 +50,7 @@ void TopographicShadingChoice::read (const std::string& prefix, const RRTMGPSola
     longitude = solar.longitude;
     radiation_interval = solar.radiation_interval;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(shadlen) && shadlen > 0,
-        "erf.shadlen must be a positive finite horizontal distance in metres");
+        "erf.shadlen must be a positive finite horizontal distance in meters");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(fixed_mu) && fixed_mu <= 1,
         "erf.fixed_solar_zenith_angle is a cosine and must not exceed 1");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!has_azimuth || fixed_mu > 0,

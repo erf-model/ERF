@@ -362,7 +362,7 @@ surface-temperature inputs must not be set with it.
 The air temperature :math:`T_{air}` and the Exner function :math:`\Pi` of a
 face's fluid cell come from ERF's equation of state, as in the two-stream
 columns. With the cell's dry density :math:`\rho`, dry potential temperature
-:math:`\theta_{air}` and water vapour mixing ratio :math:`q_v`,
+:math:`\theta_{air}` and water vapor mixing ratio :math:`q_v`,
 
 .. math::
 
@@ -600,7 +600,9 @@ Refined levels
 --------------
 
 The balance runs on every level of a static hierarchy (regridding,
-:cpp:`erf.regrid_int` > 0, is not supported). Each level builds its own
+:cpp:`erf.regrid_int` > 0, is not supported, nor is a wrfinput or met_em
+nest that starts after the run, since its level is made or regridded when it
+starts). Each level builds its own
 face list, building ids, view fractions and ray cast from its own
 blanking, and its faces heat its own cells. Where a refined level covers
 a building, the levels below keep their coarser faces of it, whose balance

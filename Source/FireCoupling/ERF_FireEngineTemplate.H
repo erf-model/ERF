@@ -36,7 +36,7 @@
  * What the coupling layer already does for every engine: it builds the fire
  * grid over erf.fire.anchor_level, hands the engine the atmosphere's state
  * each step, averages the engine's fluxes onto the atmospheric columns, holds
- * them one step, injects heat, vapour and smoke, and saves those lagged fluxes
+ * them one step, injects heat, vapor and smoke, and saves those lagged fluxes
  * in the checkpoint. An engine owns only its fire physics and its own state.
  *
  * The call order is the one documented on FireEngine (ERF_FireEngine.H).
@@ -86,7 +86,7 @@ public:
 
     /**
      * Advance the fire over one step of the fire grid's level (forcing.dt from
-     * forcing.time). forcing holds the face velocities, the cell-centre
+     * forcing.time). forcing holds the face velocities, the cell-center
      * heights, the lowest cell's temperature and humidity, and the surface
      * rain if wants_surface_precip() is true; sample them onto the fire grid
      * here and keep no pointer to them after this call.
@@ -98,7 +98,7 @@ public:
      * the heat flux into the air on the fire grid [W/m2], positive upward,
      * averaged over exactly [forcing.time, forcing.time + forcing.dt] of the
      * last advance() (sum over any substeps, divided by forcing.dt); leave a
-     * pointer nullptr for none. A vapour mass flux becomes a latent flux by
+     * pointer nullptr for none. A vapor mass flux becomes a latent flux by
      * multiplying by L_v (ERF_Constants.H). The fields must stay valid until the next
      * advance(). Called only when the coupling injects heat or smoke.
      */
@@ -139,9 +139,11 @@ public:
      * Optional (the default stops the run, saying restart is not supported).
      * Read back what write_checkpoint() wrote, on a restart, after start_run()
      * and before the first step; step is the fire grid level's step count at
-     * the checkpoint. Abort if the checkpoint's fire grid is not this run's.
+     * the checkpoint; search_level is the finest checkpoint level to look
+     * for the fire state on (it may exceed this run's finest level). Abort if
+     * the checkpoint's fire grid is not this run's.
      */
-    void read_checkpoint (const std::string& restart_chkfile, int max_level, int step) override;
+    void read_checkpoint (const std::string& restart_chkfile, int search_level, int step) override;
 
     /// Optional (the default writes nothing): the engine's plotfile of the fire grid,
     /// named plotfile_prefix plus the step.

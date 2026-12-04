@@ -40,13 +40,13 @@ class SurfaceLayer;
  * on the host:
  * - copies what it reads from FireForcing to the host inside advance()
  *   (fire_host_copy(), ERF_FireUtils.H, does the copy and the stream
- *   synchronisation), because those fields are temporaries of that call;
+ *   synchronization), because those fields are temporaries of that call;
  * - owns the MultiFabs it returns, allocated on fg.ba and fg.dm (or the
  *   level's k = 0 slabs where stated), and keeps them alive until its next
  *   advance(); it fills them on the host and copies them back to device
  *   memory (fire_host_copy() the other way) before returning from
  *   fill_fluxes() or the getter;
- * - may hold managed or pinned memory internally, but synchronises the GPU
+ * - may hold managed or pinned memory internally, but synchronizes the GPU
  *   stream (amrex::Gpu::streamSynchronize()) before it touches the host side
  *   of data the device may still be writing.
  * The coupling never frees, resizes or keeps across steps a pointer an engine
@@ -65,11 +65,11 @@ class SurfaceLayer;
  */
 struct FireForcing
 {
-    amrex::Real            time;          ///< Start of the step [s]
+    double                 time;          ///< Start of the step [s], in double as ERF keeps it (cast to Real before capturing it in a kernel)
     amrex::Real            dt;            ///< Step of the fire grid's level [s]
     const amrex::MultiFab& xvel;          ///< x-velocity on x-faces [m/s]: before the dycore (passive, lagged) or after it (synchronous)
     const amrex::MultiFab& yvel;          ///< y-velocity on y-faces [m/s], the same time level as xvel
-    const amrex::MultiFab& z_phys_cc;     ///< Cell-centre height [m] of the terrain-following mesh
+    const amrex::MultiFab& z_phys_cc;     ///< Cell-center height [m] of the terrain-following mesh
     const amrex::MultiFab& T_k0;          ///< Air temperature at k = 0 [K] (theta times Exner), before the dycore
     const amrex::MultiFab& RH_k0;         ///< Relative humidity at k = 0 [0-1], before the dycore
     const amrex::MultiFab* precip_accum_k0; ///< Surface precipitation accumulated since t = 0 [kg/m2] after this step's microphysics, or nullptr unless the engine asks for it (FireEngine::wants_surface_precip)
@@ -88,7 +88,7 @@ struct FireForcing
  * grid's level (the one-step lag of WRF-Fire; erf.fire.coupling_type =
  * synchronous only changes the wind the engine saw).
  *
- * The latent flux is the energy of the water vapour released, so the vapour
+ * The latent flux is the energy of the water vapor released, so the vapor
  * mass flux is latent / L_v [kg/m2/s] with L_v of ERF_Constants.H; an engine
  * that computes a mass flux multiplies by that same L_v. The pointers stay
  * valid until the engine's next advance(). Sensible and latent pointers are
@@ -242,15 +242,20 @@ public:
      * @brief Restore the engine's state from a checkpoint on a restart
      *
      * @param[in] restart_chkfile  The checkpoint directory
-     * @param[in] max_level        ERF's max_level (the levels to look for the fire state on)
+     * @param[in] search_level     The finest checkpoint level to look for the fire state on:
+     *                             the larger of ERF's max_level and the checkpoint's finest
+     *                             level, so a restart onto fewer levels still finds it. It
+     *                             may exceed this run's finest level: use it only to look
+     *                             for the checkpoint's Level_<l> files, not to index ERF's
+     *                             per-level data
      * @param[in] step             The step count of the fire grid's level at the checkpoint
      *
      * The default stops the run: an engine that does not implement restart
      * says so instead of continuing from its initial state.
      */
-    virtual void read_checkpoint (const std::string& restart_chkfile, int max_level, int step)
+    virtual void read_checkpoint (const std::string& restart_chkfile, int search_level, int step)
     {
-        amrex::ignore_unused(restart_chkfile, max_level, step);
+        amrex::ignore_unused(restart_chkfile, search_level, step);
         amrex::Abort(std::string("[FIRE] fire engine \"") + name()
                      + "\" does not support restart from a checkpoint");
     }

@@ -395,22 +395,24 @@ enum class LegacySurfacePressureSource {
 
 /**
  * Of the init files of a finer level, the first after its first that had started by the time
- * of a checkpoint, or -1 if none had.  The run reads a later init file only once its start
- * time comes, when the simulation epoch plus elapsed time reaches it (ERF::ErrorEst,
- * with the same comparison), and only then tags the level for it.  Until then the level is
- * made and kept as if it listed its first file alone.
+ * of a checkpoint, or -1 if none had.  The binary that wrote a legacy checkpoint read a later
+ * init file only once its start time came, when the coarser level's start time and elapsed
+ * time reached it, and only then tagged the level for it.  Until then the level was made and
+ * kept as if it listed its first file alone.  (ERF::ErrorEst now measures every start from
+ * level 0; this keeps the comparison of the binary that wrote the checkpoint.)
  *
  * @param start_times     the start time of each init file of the level, in their order
- * @param sim_start_time  the simulation epoch start time (level-0 wrfinput / start_datetime)
+ * @param coarser_start   the start time of the first init file of the coarser level, on the
+ *                        same clock as start_times
  * @param checkpoint_time the elapsed time of the coarser level at the checkpoint
  */
 inline int
 first_started_later_init_file (const std::vector<double>& start_times,
-                               const double sim_start_time,
+                               const double coarser_start,
                                const double checkpoint_time)
 {
     for (int i = 1; i < static_cast<int>(start_times.size()); ++i) {
-        if (start_times[i] <= sim_start_time + checkpoint_time) { return i; }
+        if (start_times[i] <= coarser_start + checkpoint_time) { return i; }
     }
     return -1;
 }

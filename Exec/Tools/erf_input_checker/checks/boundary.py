@@ -5,8 +5,7 @@ from ..checker import Checker, register
 FACE_TYPES = {"inflow", "outflow", "inflow_outflow", "open", "ho_outflow", "slipwall",
               "noslipwall", "symmetry", "surface_layer", "most"}
 FACES = ("xlo", "xhi", "ylo", "yhi", "zlo", "zhi")
-COLUMN_PBL = {"mynn25", "mynnedmf", "myj", "ysu", "ysunew", "mrf", "native_shoc", "shoc"}
-
+COLUMN_PBL = {"mynn25", "mynnedmf", "ysu", "ysunew", "mrf", "native_shoc", "shoc"}
 
 @register
 class BoundaryChecker(Checker):
@@ -109,6 +108,12 @@ class BoundaryChecker(Checker):
             if any(p in COLUMN_PBL for p in pbl):
                 self.error("erf.pbl_type", "the PBL scheme needs zlo.type = surface_layer; ERF stops")
             return
+        if (self.str_("erf.terrain_type", "None") or "None").lower() == "eb" \
+                and (self.str_("erf.eb_boundary_type", "NoSlipWall") or "") != "SurfaceLayer":
+            # ERF stops at start-up since #5072; before it, the run ended in a segmentation fault (#5068)
+            self.error("erf.eb_boundary_type", "zlo.type = surface_layer with erf.terrain_type = EB needs "
+                       "erf.eb_boundary_type = SurfaceLayer (default NoSlipWall); ERF stops without it",
+                       "Set erf.eb_boundary_type = SurfaceLayer (the value is case-sensitive).")
         flux = (self.str_("erf.surface_layer.flux_type", "moeng") or "moeng").lower()
         if flux == "bulk_coeff":
             for k in ("erf.most.Cd",):
@@ -136,7 +141,7 @@ class BoundaryChecker(Checker):
                            "Lower z0 or use a thinner first cell / larger erf.most.zref.")
             elif zref and zref < 5 * z0:
                 self.advise("erf.most.z0", "z0 = %g m is within a factor 5 of the reference height %g m; the log law is poorly resolved" % (z0, zref),
-                            "Most ABL setups keep the first cell centre at least 10 z0 above the surface.")
+                            "Most ABL setups keep the first cell center at least 10 z0 above the surface.")
         if (self.str_("erf.molec_diff_type", "None") or "None").lower() == "none" and not self._eddy():
             self.warn("zlo.type", "surface_layer with no diffusion operator (molec_diff_type, les_type, rans_type and pbl_type all None): the surface fluxes enter through the diffusive stress, so they have no effect",
                       "Add a closure, or erf.molec_diff_type = ConstantAlpha with zero coefficients if only the surface fluxes are wanted.")

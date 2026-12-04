@@ -39,8 +39,10 @@ WriteNodalVTK (const std::string& dir, const std::string& vtm_name, const std::s
     const std::string parent   = dir.substr(0, dir.find_last_of('/') + 1);
     const std::string dir_base = dir.substr(parent.size());
 
-    // The sizes and values are written in the host's byte order
-    const char* byte_order = (std::endian::native == std::endian::big) ? "BigEndian" : "LittleEndian";
+    // The sizes and values are written in the host's byte order (if constexpr, since a
+    // conditional on this compile-time constant is flagged as unreachable code by clang)
+    const char* byte_order = "LittleEndian";
+    if constexpr (std::endian::native == std::endian::big) { byte_order = "BigEndian"; }
 
     auto piece_file = [] (int lev, int box) {
         return "L" + std::to_string(lev) + "_B" + std::to_string(box) + ".vti";
@@ -404,8 +406,21 @@ ERF::appendPlot3DVariables (const Vector<std::string>& plot_var_names,
     }
 #endif
 
+#ifdef ERF_USE_FLOOD
+    // The flood engine's fields, at k = 0 of the flood grid's level; filled
+    // after the fire's in FillPlot3DVars, in this order
+    if (m_flood_coupler) {
+        for (const auto& plot_name : m_flood_coupler->plot_var_names()) {
+            if (containerHasElement(plot_var_names, plot_name) &&
+                !containerHasElement(tmp_plot_names, plot_name)) {
+                tmp_plot_names.push_back(plot_name);
+            }
+        }
+    }
+#endif
+
 #ifdef ERF_USE_MOVING_BODIES
-    // The structure model's fields; filled after the fire's in FillPlot3DVars, in this order
+    // The structure model's fields; filled after the fire's and the flood's in FillPlot3DVars, in this order
     if (m_structure_model) {
         // Every name ERF and the other models provide, requested or not: a model name among
         // them would be dropped here and still filled there
@@ -422,6 +437,11 @@ ERF::appendPlot3DVariables (const Vector<std::string>& plot_var_names,
 #ifdef ERF_USE_FIRE
         if (m_fire_coupler) {
             for (const auto& n : m_fire_coupler->plot_var_names()) { taken.push_back(n); }
+        }
+#endif
+#ifdef ERF_USE_FLOOD
+        if (m_flood_coupler) {
+            for (const auto& n : m_flood_coupler->plot_var_names()) { taken.push_back(n); }
         }
 #endif
         check_structure_plot_names(*m_structure_model, taken);
@@ -810,10 +830,11 @@ ERF::FillPlot3DVars (int lev,
            } // mfi
            pressure.FillBoundary(geom[lev].periodicity());
         } // compute compressible pressure
-    } // not anelastic
+    } // FullyCompressible
     else {
         if (needs_pressure) {
-            // Copy p_hse into pressure if using anelastic
+            // Copy p_hse into pressure if anelastic or pseudo-incompressible, whose pressure
+            // comes from the projection rather than the EOS
             pressure.define(ba,dm,1,0);
             MultiFab::Copy(pressure,p_hse,0,0,1,0);
         }
@@ -849,6 +870,32 @@ ERF::FillPlot3DVars (int lev,
             mf_comp++;
         }
     }; // end calculate_derived
+
+    // The same for the quantities made from the vorticity, which take the map factors as well
+    auto calculate_derived_vort = [&](const std::string& der_name,
+                                      MultiFab& src_mf,
+                                      decltype(derived::erf_dervortz)& der_function)
+    {
+        if (containerHasElement(plot_var_names, der_name)) {
+            MultiFab dmf(mf_dst, make_alias, mf_comp, 1);
+            // As above, no tiling in z ("helicity" is a whole-column operation)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+            for (MFIter mfi(dmf, TileNoZ()); mfi.isValid(); ++mfi)
+            {
+                const Box& bx = mfi.tilebox();
+                auto& dfab = dmf[mfi];
+                auto& sfab = src_mf[mfi];
+                auto& zfab = (*z_phys_cc[lev])[mfi];
+                der_function(bx, dfab, 0, 1, sfab, zfab, Geom(lev), tnew, nullptr, lev,
+                             &(*mapfac[lev][MapFacType::m_x])[mfi],
+                             &(*mapfac[lev][MapFacType::m_y])[mfi]);
+            }
+
+            mf_comp++;
+        }
+    }; // end calculate_derived_vort
     // ***************************************************************************************
 
     // *****************************************************************************************
@@ -917,12 +964,12 @@ ERF::FillPlot3DVars (int lev,
     }
     calculate_derived("mucape"         ,  vars_new[lev][Vars::cons], derived::erf_dermucape);
 
-    calculate_derived("vorticity_x",    mf_cc_vel[lev], derived::erf_dervortx);
-    calculate_derived("vorticity_y",    mf_cc_vel[lev], derived::erf_dervorty);
-    calculate_derived("vorticity_z",    mf_cc_vel[lev], derived::erf_dervortz);
-    calculate_derived("helicity",       mf_cc_vel[lev], derived::erf_derhelicity);
-    calculate_derived("local_helicity", mf_cc_vel[lev], derived::erf_derlocalhelicity);
-    calculate_derived("vort_stretching", mf_cc_vel[lev], derived::erf_dervortstretching);
+    calculate_derived_vort("vorticity_x",    mf_cc_vel[lev], derived::erf_dervortx);
+    calculate_derived_vort("vorticity_y",    mf_cc_vel[lev], derived::erf_dervorty);
+    calculate_derived_vort("vorticity_z",    mf_cc_vel[lev], derived::erf_dervortz);
+    calculate_derived_vort("helicity",       mf_cc_vel[lev], derived::erf_derhelicity);
+    calculate_derived_vort("local_helicity", mf_cc_vel[lev], derived::erf_derlocalhelicity);
+    calculate_derived_vort("vort_stretching", mf_cc_vel[lev], derived::erf_dervortstretching);
     calculate_derived("magvel",         mf_cc_vel[lev], derived::erf_dermagvel);
 
     if (containerHasElement(plot_var_names, "divU"))
@@ -932,6 +979,35 @@ ERF::FillPlot3DVars (int lev,
         u[0] = &(vars_new[lev][Vars::xvel]);
         u[1] = &(vars_new[lev][Vars::yvel]);
         u[2] = &(vars_new[lev][Vars::zvel]);
+        // On a terrain-fitted mesh compute_divergence takes the contravariant vertical
+        // velocity Omega in place of w. As in the dycore (and the Omega tagging), it is zero on
+        // the bottom face and equal to w on the top face, which validate_flat_top makes flat.
+        // NOTE: with MovingFittedMesh the mesh velocity z_t is not subtracted
+        MultiFab omega;
+        if (SolverChoice::mesh_type == MeshType::VariableDz) {
+            const int klo = geom[lev].Domain().smallEnd(2);
+            const int khi = geom[lev].Domain().bigEnd(2);
+            const auto dxInv = geom[lev].InvCellSizeArray();
+            omega.define(vars_new[lev][Vars::zvel].boxArray(), vars_new[lev][Vars::zvel].DistributionMap(), 1, 0);
+            for (MFIter mfi(omega, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+            {
+                const Box& tbz = mfi.tilebox();
+                const Array4<      Real>& om_arr = omega.array(mfi);
+                const Array4<const Real>& u_arr  = vars_new[lev][Vars::xvel].const_array(mfi);
+                const Array4<const Real>& v_arr  = vars_new[lev][Vars::yvel].const_array(mfi);
+                const Array4<const Real>& w_arr  = vars_new[lev][Vars::zvel].const_array(mfi);
+                const Array4<const Real>& z_nd   = z_phys_nd[lev]->const_array(mfi);
+                const Array4<const Real>& mf_u   = mapfac[lev][MapFacType::u_x]->const_array(mfi);
+                const Array4<const Real>& mf_v   = mapfac[lev][MapFacType::v_y]->const_array(mfi);
+                ParallelFor(tbz, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                {
+                    om_arr(i,j,k) = (k <= klo  ) ? zero :
+                                    (k >= khi+1) ? w_arr(i,j,k) :
+                        OmegaFromW(i,j,k,w_arr(i,j,k),u_arr,v_arr,mf_u,mf_v,z_nd,dxInv);
+                });
+            }
+            u[2] = &omega;
+        }
         compute_divergence(lev, dmf, u, *mapfac[lev][MapFacType::m_x],
                            *mapfac[lev][MapFacType::m_y], *mapfac[lev][MapFacType::v_x],
                            *mapfac[lev][MapFacType::u_y], *ax[lev], *ay[lev],
@@ -1056,6 +1132,7 @@ ERF::FillPlot3DVars (int lev,
             const int qv_comp = mi.qv;
             const bool anelastic = solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible;
             const Real rdOcp = solverChoice.rdOcp;
+            const SatMethod sat_method = SolverChoice::saturation_method;
             ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
                 Real qv = (qv_comp >= 0) ? S_arr(i,j,k,qv_comp)/S_arr(i,j,k,Rho_comp) : zero;
                 Real T = anelastic ?
@@ -1067,7 +1144,7 @@ ERF::FillPlot3DVars (int lev,
                 Real pv = p_arr(i,j,k) * qv / (RdoRv + qv);
                 // Relative-humidity factor H^(-r_v R_v / fac) of Emanuel (1994, eq. 4.5.11);
                 // H is capped at 1 (supersaturation) and floored so dry air gives exactly 1
-                Real e_sat = Real(100.0) * erf_esatw(T);
+                Real e_sat = Real(100.0) * erf_esatw(T, sat_method);
                 Real H = amrex::max(Real(1.e-10), amrex::min(Real(1.0), pv / e_sat));
 
                 derdat(i, j, k, mf_comp) = T*std::pow((p_arr(i,j,k) - pv)/p_0, -R_d/fac)
@@ -1092,6 +1169,7 @@ ERF::FillPlot3DVars (int lev,
             const int qv_comp = mi.qv;
             const bool anelastic = solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible;
             const Real rdOcp = solverChoice.rdOcp;
+            const SatMethod sat_method = SolverChoice::saturation_method;
             ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 const Real qv       = (qv_comp >= 0) ? S_arr(i,j,k,qv_comp)/S_arr(i,j,k,Rho_comp) : zero;
@@ -1100,7 +1178,7 @@ ERF::FillPlot3DVars (int lev,
                     getTgivenPandTh(p_arr(i,j,k), S_arr(i,j,k,RhoTheta_comp) /
                                     S_arr(i,j,k,Rho_comp), rdOcp) :
                     getTgivenRandRTh(S_arr(i,j,k,Rho_comp), S_arr(i,j,k,RhoTheta_comp), qv);
-                const Real e_sat = Real(100.0) * erf_esatw(T);
+                const Real e_sat = Real(100.0) * erf_esatw(T, sat_method);
 
                 const Real P     = p_arr(i,j,k);
                 const Real e_act = P * qv / (RdoRv + qv);
@@ -1160,7 +1238,7 @@ ERF::FillPlot3DVars (int lev,
         if ( (containerHasElement(plot_var_names, "dpdx")) ||
              (containerHasElement(plot_var_names, "dpdy")) ||
              (containerHasElement(plot_var_names, "dpdz")) ) {
-            compute_gradp(pressure, geom[lev], *z_phys_nd[lev].get(), *z_phys_cc[lev].get(), mapfac[lev],
+            compute_gradp(lev, pressure, geom[lev], *z_phys_cc[lev].get(), mapfac[lev],
                           get_eb(lev), gradp_temp, solverChoice);
         }
     }
@@ -1216,7 +1294,7 @@ ERF::FillPlot3DVars (int lev,
 
     if ( (containerHasElement(plot_var_names, "pres_hse_x")) ||
          (containerHasElement(plot_var_names, "pres_hse_y")) ) {
-        compute_gradp(p_hse, geom[lev], *z_phys_nd[lev].get(), *z_phys_cc[lev].get(), mapfac[lev],
+        compute_gradp(lev, p_hse, geom[lev], *z_phys_cc[lev].get(), mapfac[lev],
                       get_eb(lev), gradp_temp, solverChoice);
     }
 
@@ -1816,6 +1894,7 @@ ERF::FillPlot3DVars (int lev,
                 const Array4<Real>& derdat  = mf_dst.array(mfi);
                 const Array4<Real const>& p_arr = pressure.array(mfi);
                 const Array4<Real const>& S_arr = vars_new[lev][Vars::cons].const_array(mfi);
+                const SatMethod sat_method = SolverChoice::saturation_method;
                 ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
                 {
                     Real qv = S_arr(i,j,k,qv_comp) / S_arr(i,j,k,Rho_comp);
@@ -1824,7 +1903,7 @@ ERF::FillPlot3DVars (int lev,
                                         S_arr(i,j,k,Rho_comp), rdOcp) :
                         getTgivenRandRTh(S_arr(i,j,k,Rho_comp), S_arr(i,j,k,RhoTheta_comp), qv);
                     Real p  = p_arr(i,j,k) * Real(0.01);
-                    erf_qsatw(T, p, derdat(i,j,k,mf_comp));
+                    erf_qsatw(T, p, derdat(i,j,k,mf_comp), sat_method);
                 });
             }
             mf_comp ++;
@@ -1865,6 +1944,7 @@ ERF::FillPlot3DVars (int lev,
                     const auto state = vars_new[lev][Vars::cons].const_array(mfi);
                     const auto p0 = p_hse.const_array(mfi);
                     const auto pfield = pressure.const_array(mfi);
+                    const SatMethod sat_method = SolverChoice::saturation_method;
                     ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
                         const Real rho = state(i,j,k,Rho_comp);
                         const Real qv = state(i,j,k,qv_comp) / rho;
@@ -1875,7 +1955,7 @@ ERF::FillPlot3DVars (int lev,
                             getTgivenRandRTh(rho, state(i,j,k,RhoTheta_comp), qv);
                         const Real vapor_pressure = p * qv / (RdoRv + qv);
                         derdat(i,j,k,mf_comp) = vapor_pressure /
-                            (Real(100.0) * erf_esatw(T));
+                            (Real(100.0) * erf_esatw(T, sat_method));
                     });
                 }
                 ++mf_comp;
@@ -2126,8 +2206,20 @@ ERF::FillPlot3DVars (int lev,
     }
 #endif
 
-#ifdef ERF_USE_MOVING_BODIES
+#ifdef ERF_USE_FLOOD
     // Must match the order of appendPlot3DVariables (after the fire)
+    if (m_flood_coupler) {
+        for (const auto& plot_name : m_flood_coupler->plot_var_names()) {
+            if (containerHasElement(plot_var_names, plot_name)) {
+                m_flood_coupler->fill_plot_var(plot_name, mf_dst, mf_comp, lev);
+                mf_comp += 1;
+            }
+        }
+    }
+#endif
+
+#ifdef ERF_USE_MOVING_BODIES
+    // Must match the order of appendPlot3DVariables (after the fire and the flood)
     if (m_structure_model) {
         for (const auto& plot_name : m_structure_model->plot_var_names()) {
             if (containerHasElement(plot_var_names, plot_name)) {
@@ -2260,7 +2352,7 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
         m_SurfaceModel->write_output(finest_level, tnew, "plt_surf_", istep, refRatio());
     }
 
-#ifdef ERF_USE_RRTMGP
+#ifdef ERF_USE_NETCDF
     /*
     // write additional RRTMGP data
     // TODO: currently single level only

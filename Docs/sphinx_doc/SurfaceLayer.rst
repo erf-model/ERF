@@ -202,11 +202,12 @@ with the flux type. Therefore, the MOST implementation in ERF is a specific meth
 
 MOST Inputs
 ~~~~~~~~~~~~~~~~~~~
-To evaluate the fluxes with MOST, the surface rougness parameter :math:`z_{0}` must be specified. This quantity may be considered a constant or may be parameterized through the friction velocity :math:`u_{\star}`. ERF supports five methods for parameterizing the surface roughness: ``constant``, ``charnock``, ``modified_charnock``, ``donelan``, and ``wave_coupled``. The latter four methods parameterize :math:`z_{0} = f(u_{\star})` and are described in `Jimenez & Dudhia, American Meteorological Society, 2018 <https://doi.org/10.1175/JAMC-D-17-0137.1>`_ and `Warner et. al, Ocean Modelling, 2010 <https://doi.org/10.1016/j.ocemod.2010.07.010>`_. The rougness calculation method may be specified with
+To evaluate the fluxes with MOST, the surface rougness parameter :math:`z_{0}` must be specified. This quantity may be considered a constant or may be parameterized through the friction velocity :math:`u_{\star}`. ERF supports five methods for parameterizing the surface roughness: ``constant``, ``charnock``, ``modified_charnock``, ``donelan``, and ``wave_coupled``. The latter four methods parameterize :math:`z_{0} = f(u_{\star})` and are described in `Jimenez & Dudhia, American Meteorological Society, 2018 <https://doi.org/10.1175/JAMC-D-17-0137.1>`_ and `Warner et. al, Ocean Modeling, 2010 <https://doi.org/10.1016/j.ocemod.2010.07.010>`_. The rougness calculation method may be specified with
 
 ::
 
-   erf.most.roughness_type_land = STRING  # Z_0 type over land (constant)
+   erf.most.roughness_type_land = STRING  # Z_0 type over land (constant,
+                                          # vegetation_table)
    erf.most.roughness_type_sea  = STRING  # Z_0 type over water (charnock, coare3.0,
                                           # donelan, modified_charnock, wave_coupled,
                                           # constant)
@@ -216,7 +217,56 @@ input was replaced by these two and now aborts the run if it is present.  The
 complete list of surface-layer inputs, with acceptable values and defaults, is in
 :ref:`sec:SurfaceLayerInputs`.
 
-If the ``charnock`` method is employed, the :math:`a` constant may be specified with ``erf.most.charnock_constant`` (defaults to 0.0185). If the ``modified_charnock`` method is employed, the depth :math:`d` may be specified with ``erf.most.modified_charnock_depth`` (defaults to 30 m). If the ``wave_coupled`` method is employed, the user must provide wave height and mean wavelength data.
+With ``erf.most.roughness_type_sea = constant`` a water column keeps the one domain
+roughness (``erf.most.z0``, or the file below) and takes the momentum and heat fluxes of
+the land formulas; its surface moisture is still the saturation value at the sea surface
+temperature. Until this change the value was accepted when read but stopped the run at
+the first step.
+
+With ``erf.most.roughness_type_land = vegetation_table`` each land column takes the
+roughness of its land-use category (``IVGTYP`` of the initial file, held with
+``erf.radiation.seb_vegetation_type_from_file = true``) from Noah-MP's table:
+
+.. math::
+
+   z_0 = f_v \, z_{0,\mathrm{MVT}}(c) + (1 - f_v) \, z_{0,\mathrm{soil}}
+
+for a category :math:`c` with vegetation, where :math:`f_v` is
+``erf.radiation.seb_vegetation_fraction``, :math:`z_{0,\mathrm{MVT}}` is the category's
+``Z0MVT`` and :math:`z_{0,\mathrm{soil}}` = 0.002 m is ``Z0SOIL``, both from the MODIS
+section of ``NoahmpTable.TBL`` (Noah-MP documentation, https://dx.doi.org/10.5065/ew8g-yr95).
+The weighting by :math:`f_v` is ERF's, the rule of the one domain roughness that
+``seb_vegetation_type`` sets: Noah-MP itself hands the atmosphere :math:`z_{0,\mathrm{MVT}}`
+for a vegetated column and :math:`z_{0,\mathrm{soil}}` for a bare one. Urban (13) and barren tundra (20)
+have no vegetation but a ``Z0MVT`` above zero and take :math:`z_{0,\mathrm{MVT}}`; snow and
+ice (15), barren (16) and water (17) take :math:`z_{0,\mathrm{soil}}`. A water column
+(land mask 0) keeps the sea roughness. Every level takes the map, after a regrid and on a
+restart too. It needs ``erf.radiation_model = TwoStream``, the ``moeng`` or ``rotate``
+flux type on the z-low face and no EB terrain, and it cannot be combined with
+``erf.most.roughness_file_name``.
+
+With ``vegetation_table`` and ``roughness_type_sea = constant``, ``erf.most.z0`` is the
+roughness of the water columns only (a lake or calm sea, for instance
+:math:`2 \times 10^{-4}` m), and the run stops without it: the one land roughness of
+``erf.radiation.seb_vegetation_type`` (or 0.1 m) would otherwise stand for water. With any other sea roughness ``erf.most.z0`` would act on no column, and the run
+stops. Urban columns take :math:`z_0` = 1 m: the run stops when
+the reference height (half the first cell) is not above the largest roughness. The
+surface layer bounds :math:`C - \psi_m`, with :math:`C = \ln(z_\mathrm{ref}/z_0)`, from
+below by :math:`\max(\min(C/2, 1), 1/2)` (``most_bracket_floor``), which caps
+:math:`u_*`. Near the ground the floor is 1/2 and the cap :math:`2 \kappa U`: in neutral and
+stable flow this holds below :math:`e^{1/2} z_0` (about 1.65 m for urban), and in
+unstable flow also at greater heights once :math:`z/L` is negative enough (at
+:math:`z_\mathrm{ref} = e \, z_0` from :math:`z/L \approx -0.2`). Keep the first cell
+center well above the largest roughness of the map; a level refined in z, made at a
+regrid, is checked when it is made. A checkpoint holds :math:`z_0`: a restart without
+``vegetation_table`` keeps the map's values from the checkpoint, as a restart with a new
+``erf.most.z0`` keeps the old one. A restart with the map re-applies it to the land columns
+only: a water column starts from the checkpoint's :math:`z_0`, and with
+``roughness_type_sea = constant`` keeps it, also when the sea roughness type changes to
+``constant`` at the restart. In a domain with no water column,
+``erf.most.z0`` with ``roughness_type_sea = constant`` is still needed, though it acts on no column.
+
+If the ``charnock`` method is employed, the :math:`a` constant may be specified with ``erf.most.charnock_constant`` (defaults to 0.0185). If the ``modified_charnock`` method is employed, the depth :math:`d` may be specified with ``erf.most.modified_charnock_depth`` (defaults to 30 m). If the ``wave_coupled`` method is employed, the significant wave height and mean wavelength come from a wave model (see :ref:`CouplingToWW3`): a driver such as COASTER supplies them at level 0 only, and the run stops when they are missing on a level where the sea roughness is computed.
 
 While the MOST methods relevant to air-sea interfaces (``charnock``, ``modified_charnock``, and ``wave_coupled``) dynamically compute :math:`z_{0}`, the ``constant`` case can also allow for spatially varying :math:`z_{0}` if an inputs file is employed. More specifically, one may specify
 
@@ -224,7 +274,12 @@ While the MOST methods relevant to air-sea interfaces (``charnock``, ``modified_
 
    erf.most.roughness_file_name    = STRING    #Name of file that contains (x,y,z_0)
 
-in the inputs file and ERF will populate the 2D :math:`z_{0}` array with values contained in the text file.
+in the inputs file. The file contains headerless ``x y z0`` triples, ordered
+with ``x`` varying fastest at ``xlo + i*dx``, ``ylo + j*dy`` for zero-based
+indices. Cover the full horizontal grid with finite, positive ``z0`` in meters.
+Non-EB terrain fills the surface slab; EB extends each value through the
+vertical column, including ghosts. One file supplies level 0 and interpolates
+to finer levels; per-level files preserve sharp material boundaries.
 
 When computing an average :math:`\overline{\phi}` for the MOST boundary, where :math:`\phi` denotes a generic variable, ERF supports a variety of approaches. Specifically, ``planar averages`` and ``local region averages`` may be computed with or without ``time averaging``. With each averaging methodology, the query point :math:`z` may be determined from the following procedures: specified distance :math:`z_{ref}` inward from the selected boundary, specified :math:`k_{index}`, or (when employing terrain-fitted coordinates) specified normal vector length :math:`z_{ref}`. The available inputs to the MOST boundary and their associated data types are
 
@@ -576,15 +631,20 @@ radiation path and is not adopted as the SurfaceLayer field.
 Notes
 ^^^^^
 
-With ``erf.terrain_type = EB``, SurfaceLayer does not support planar SST/TSK
-from real-data input, coupled-ocean SST, or LSM surface-temperature or
-surface-flux providers because those LSM flux arrays are planar and the helper
-only writes their ``k=0`` slab, while EB MOST consumes surface parameters on
-arbitrary cut-cell ``k``; no 2-D-to-cut-cell mapping is defined. Custom/file-
-driven roughness (``most.roughness_file_name``) is also unsupported under EB
-for the same planar-provider compatibility policy. Ordinary EB SurfaceLayer
-operation using SurfaceLayer-native prescribed or default state remains
-supported.
+With ``erf.terrain_type = EB``, ``erf.eb_boundary_type = SurfaceLayer``
+activates MOST independently of ``zlo.type``, which may remain ``SlipWall``
+when covered by EB terrain. A diffusive closure is required. Prescribe
+roughness with ``erf.most.z0`` or ``erf.most.roughness_file_name``, using
+``erf.is_land = 1`` and ``erf.most.roughness_type_land = constant``.
+
+For any ``zlo.type``, the first ``erf.data_log`` file
+reports ``u_star``, ``t_star``, and ``olen`` as ``nan`` (unavailable).
+The existing surface sum samples the lowest grid plane of the 3D EB fields,
+not the embedded surface; an average over that surface is not implemented.
+
+EB SurfaceLayer does not support sea surface-flux models, planar SST/TSK,
+coupled-ocean SST, or LSM surface-temperature/flux providers. These planar
+providers have no defined mapping to EB cut cells.
 
 - For both flux and sst modes, the time column is reset relative to the simulation elapsed time (t=0s). This might cause issues with simulations initialized with real data, such as WRFInput.
 - The sst mode only applies the surface temperature where there are ocean cells (landmask=0). This can be forced with ``erf.is_land = 0``.

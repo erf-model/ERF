@@ -1,4 +1,5 @@
 #include "ERF_SuperDropletPC.H"
+#include "ERF_DataStruct.H"
 #include <AMReX_GpuAtomic.H>
 #include <AMReX_GpuBuffer.H>
 #include <AMReX_TracerParticle_mod_K.H>
@@ -6,24 +7,24 @@
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_SuperDropletPCMassChange.H"
 #include "ERF_InterpolationUtils.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 
 #ifdef ERF_USE_PARTICLES
 
 using namespace amrex;
 using namespace SDPCDefn;
 
-/*! \brief Field indices for liquid-vapour interpolation */
+/*! \brief Field indices for liquid-vapor interpolation */
 AMREX_ENUM(InterpFieldsLV, e_sat, sat_ratio, temperature, pressure, NUM_FIELDS);
 
 /*! \brief Field indices for solid-liquid interpolation */
 AMREX_ENUM(InterpFieldsSL, temperature, sat_ratio, moist_density, NUM_FIELDS);
 
-/*! \brief Field indices for solid-vapour interpolation */
+/*! \brief Field indices for solid-vapor interpolation */
 AMREX_ENUM(InterpFieldsSV, e_sat, e_sat_ratio_wi, sat_ratio, density, temperature, pressure, moist_density, NUM_FIELDS);
 
 /*! Compute mass change of particles due to evaporation and condensation
- *  (liquid <--> vapour) */
+ *  (liquid <--> vapor) */
 void SuperDropletPC::MassChange_LV (  int                                         a_lev,
                                       double                                      a_dt,
                                       const Species::Name&                        a_vap_name,
@@ -42,7 +43,7 @@ void SuperDropletPC::MassChange_LV (  int                                       
 
     const std::unique_ptr<MultiFab>& z_height = a_z_phys_nd[a_lev];
 
-    // Find vapour species index
+    // Find vapor species index
     int idx_vap = -1;
     Real mat_density = -1;
     for (int i = 0; i < m_num_species; i++) {
@@ -53,8 +54,8 @@ void SuperDropletPC::MassChange_LV (  int                                       
     }
     AMREX_ALWAYS_ASSERT(idx_vap >= 0);
     AMREX_ALWAYS_ASSERT(mat_density >= 0);
-    const MaterialProperties vapour_mat(*(m_species_mat[idx_vap]));
-    const MaterialPropertiesCore& vapour_mat_core = vapour_mat;
+    const MaterialProperties vapor_mat(*(m_species_mat[idx_vap]));
+    const MaterialPropertiesCore& vapor_mat_core = vapor_mat;
 
     const bool log_unconverged = m_mass_change_logging;
     [[maybe_unused]] FILE* file_handle = m_mass_change_log;
@@ -70,9 +71,9 @@ void SuperDropletPC::MassChange_LV (  int                                       
     const auto vent_fcap   = static_cast<ParticleReal>(m_vent_fcap);
 
     // Solver setup (shared across tiles)
-    dRsqdt<ParticleReal> drsqdt{ static_cast<ParticleReal>(vapour_mat.m_lat_vap),
+    dRsqdt<ParticleReal> drsqdt{ static_cast<ParticleReal>(vapor_mat.m_lat_vap),
                                  static_cast<ParticleReal>(therco),
-                                 static_cast<ParticleReal>(vapour_mat.m_Rv),
+                                 static_cast<ParticleReal>(vapor_mat.m_Rv),
                                  static_cast<ParticleReal>(mat_density) };
 
     NewtonSolver< dRsqdt<ParticleReal>, ParticleReal > newton_solver{ drsqdt,
@@ -82,9 +83,9 @@ void SuperDropletPC::MassChange_LV (  int                                       
                                                                       m_newton_maxits };
 
 #ifdef ERF_USE_ML_UPHYS_DIAGNOSTICS
-    dRdt<ParticleReal> drdt{ static_cast<ParticleReal>(vapour_mat.m_lat_vap),
+    dRdt<ParticleReal> drdt{ static_cast<ParticleReal>(vapor_mat.m_lat_vap),
                              static_cast<ParticleReal>(therco),
-                             static_cast<ParticleReal>(vapour_mat.m_Rv),
+                             static_cast<ParticleReal>(vapor_mat.m_Rv),
                              static_cast<ParticleReal>(mat_density) };
     constexpr int rtoff_r = SuperDropletsRealIdx::ncomps;
 #endif
@@ -124,7 +125,7 @@ void SuperDropletPC::MassChange_LV (  int                                       
             if (ptrs.active_ptr[i] == 0) { return; }
 
             // skip particles with an ice core (pure ice or mixed); the melt step owns
-            // wet-ice/vapour exchange
+            // wet-ice/vapor exchange
             auto par_phase = SD_phase(i, ctx.idx_water, ctx.idx_ice, ptrs.sp_mass_ptrs);
             if (a_is_water && (par_phase != SDPhase::water)) { return; }
 
@@ -156,9 +157,9 @@ void SuperDropletPC::MassChange_LV (  int                                       
                 }
             }
 
-            auto coeff_curv = vapour_mat_core.coeffCurv(static_cast<Real>(temperature));
-            auto coeff_sol = vapour_mat_core.coeffVPSolute();
-            auto coeff_moldiff = vapour_mat_core.coeffMolecularDiffusion(static_cast<Real>(temperature), static_cast<Real>(pressure));
+            auto coeff_curv = vapor_mat_core.coeffCurv(static_cast<Real>(temperature));
+            auto coeff_sol = vapor_mat_core.coeffVPSolute();
+            auto coeff_moldiff = vapor_mat_core.coeffMolecularDiffusion(static_cast<Real>(temperature), static_cast<Real>(pressure));
 
 #ifdef ERF_USE_ML_UPHYS_DIAGNOSTICS
             if (a_is_water) {
@@ -275,8 +276,8 @@ void SuperDropletPC::MassChange_SL (  int                                       
     const MaterialProperties water_mat(*(m_species_mat[m_idx_w]));
     const MaterialPropertiesCore& water_core = water_mat;
     const ParticleReal melt_L_f = static_cast<ParticleReal>(water_core.m_lat_fus);
-    const ParticleReal melt_D   = static_cast<ParticleReal>(diffelq); // vapour diffusivity (water)
-    const ParticleReal e_sat_w_T0 = static_cast<ParticleReal>(erf_esatw(static_cast<Real>(tmelt))*Real(100));
+    const ParticleReal melt_D   = static_cast<ParticleReal>(diffelq); // vapor diffusivity (water)
+    const ParticleReal e_sat_w_T0 = static_cast<ParticleReal>(erf_esatw(static_cast<Real>(tmelt), SolverChoice::saturation_method)*Real(100));
     SDMassChangeUtils_SV::dMdt<ParticleReal> dmelt{ static_cast<ParticleReal>(water_core.m_lat_vap),
                                                     static_cast<ParticleReal>(therco),
                                                     static_cast<ParticleReal>(water_core.m_Rv),
@@ -294,6 +295,7 @@ void SuperDropletPC::MassChange_SL (  int                                       
         const auto& temperature_arr = a_temperature[grid].array();
         const auto& moist_density_arr = a_moist_density[grid].array();
 
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(ptrs.num_particles, [=] AMREX_GPU_DEVICE (int i)
         {
             ParticleType& p = p_pbox[i];
@@ -346,7 +348,7 @@ void SuperDropletPC::MassChange_SL (  int                                       
 
                     // Gradual melting (Seifert-Beheng 2006): meltwater accumulates on the
                     // particle, which becomes a mixed ice-water (wet) super-droplet.
-                    auto e_sat_w_T = static_cast<ParticleReal>(erf_esatw(static_cast<Real>(temperature))*Real(100));
+                    auto e_sat_w_T = static_cast<ParticleReal>(erf_esatw(static_cast<Real>(temperature), sat_method)*Real(100));
                     auto e_inf = sat_ratio * e_sat_w_T;
                     auto mdot = dmelt.meltRate( ptrs.a_ptr[i], ptrs.c_ptr[i], ptrs.vterm_ptr[i],
                                                 temperature, e_inf, e_sat_w_T0,
@@ -398,7 +400,7 @@ void SuperDropletPC::MassChange_SL (  int                                       
 }
 
 /*! Compute mass change of particles due to deposition and sublimation
- *  (solid <--> vapour) */
+ *  (solid <--> vapor) */
 void SuperDropletPC::MassChange_SV (  int                                      a_lev,
                                       double                                   a_dt,
                                       const MultiFab&                          a_density,
@@ -457,7 +459,7 @@ void SuperDropletPC::MassChange_SV (  int                                      a
 
             if (ERF::Interpolation::stencilOutOfBoundsZ(p, ctx.plo, ctx.dxi, zheight)) { return; }
 
-            // Interpolate fields for solid-vapour mass change
+            // Interpolate fields for solid-vapor mass change
             constexpr int nf = static_cast<int>(InterpFieldsSV::NUM_FIELDS);
             ParticleReal fv[nf];
             const Array4<const Real> fa[nf] = {
@@ -500,7 +502,7 @@ void SuperDropletPC::MassChange_SV (  int                                      a
             // d = 2a characteristic length -> 0) and settle out unphysically; as a
             // water/aerosol particle its effective radius is set by the aerosol
             // mass, so it advects with the flow and can re-condense or re-freeze
-            // when it reaches favourable conditions. Mirrors the full-melt path.
+            // when it reaches favorable conditions. Mirrors the full-melt path.
             const auto ice_mass_min = amrex::ParticleReal(3.8403e-24); // ~1 nm ice sphere
             if (mass_new <= ice_mass_min) {
                 ptrs.sp_mass_ptrs[ctx.idx_ice][i] = zero;

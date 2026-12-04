@@ -215,12 +215,22 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``K``
      - ``FillMinus999WhenUnavailable``
-     - Deep soil temperature of the two-stream force-restore balance (evolves with erf.radiation.seb_deep_prognostic_enable)
+     - Deep soil temperature of the two-stream force-restore balance (evolves with erf.radiation.seb_deep_prognostic_enable; per column with erf.radiation.seb_init_t_deep_from_file)
    * - ``seb_q_deep``
      - ``Radiation``
      - ``1``
      - ``FillMinus999WhenUnavailable``
-     - Mean water content of the soil column of the two-stream force-restore balance (evolves with erf.radiation.seb_deep_prognostic_enable)
+     - Mean water content of the soil column of the two-stream force-restore balance (evolves with erf.radiation.seb_deep_prognostic_enable; per column with erf.radiation.seb_init_soil_moisture_from_file)
+   * - ``seb_albedo``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Shortwave albedo of the ground as the two-stream surface energy balance holds it: erf.radiation.surface_albedo_sw, or the wrfinput map with erf.radiation.seb_albedo_from_file; after the first sweep with the snow of erf.radiation.seb_snow_enable
+   * - ``seb_emissivity``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Longwave emissivity of the ground as the two-stream surface energy balance holds it: erf.radiation.surface_emissivity_lw, or the wrfinput map with erf.radiation.seb_emissivity_from_file
    * - ``seb_rain_rate``
      - ``Radiation``
      - ``kg/m^2/s``
@@ -266,6 +276,46 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``kg/m^2``
      - ``FillMinus999WhenUnavailable``
      - Snow melted on the two-stream force-restore surface since the start (the melt water goes to the soil as rain)
+   * - ``seb_soil_factor``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Soil-water factor of the two-stream surface energy balance's surface moisture, clamp((q_s - wilting point) / (field capacity - wilting point), 0, 1), as last handed to the surface layer (erf.radiation.seb_surface_layer_uses_moisture; the soil of erf.radiation.seb_soil_type, or of each column with erf.radiation.seb_soil_type_from_file)
+   * - ``seb_veg_fraction``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Vegetated fraction of the two-stream surface energy balance's surface moisture: erf.radiation.seb_vegetation_fraction, 0 without erf.radiation.seb_vegetation_type and on the columns whose land use has no vegetation with erf.radiation.seb_vegetation_type_from_file
+   * - ``seb_canopy_resistance``
+     - ``Radiation``
+     - ``s/m``
+     - ``FillMinus999WhenUnavailable``
+     - Canopy resistance to transpiration of the two-stream surface energy balance without its vapor-deficit factor, as last handed to the surface layer (1e6 without vegetation)
+   * - ``seb_soil_resistance``
+     - ``Radiation``
+     - ``s/m``
+     - ``FillMinus999WhenUnavailable``
+     - Bare-soil resistance to evaporation of the two-stream surface energy balance (Noah-MP's Sakaguchi-Zeng form), as last handed to the surface layer (1e6 without erf.radiation.seb_soil_type)
+   * - ``seb_ground_rh``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Relative humidity of the bare soil's pore air in the two-stream surface energy balance, as last handed to the surface layer (1 without erf.radiation.seb_soil_type)
+   * - ``seb_canopy_hs``
+     - ``Radiation``
+     - ``1/(kg/kg)``
+     - ``FillMinus999WhenUnavailable``
+     - Vapor-deficit parameter HS of the canopy resistance of the two-stream surface energy balance, as last handed to the surface layer (0 without vegetation)
+   * - ``seb_sw_down``
+     - ``Radiation``
+     - ``W/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Shortwave reaching the ground at the last RRTMGP call, which the force-restore ground holds between calls (erf.radiation_model = RRTMGP with erf.radiation.seb_enable)
+   * - ``seb_lw_down``
+     - ``Radiation``
+     - ``W/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Longwave reaching the ground at the last RRTMGP call, which the force-restore ground holds between calls (erf.radiation_model = RRTMGP with erf.radiation.seb_enable)
    * - ``sens_flux``
      - ``SurfaceFlux``
      - ``kg K m^-2 s^-1``
@@ -636,7 +686,7 @@ The selection contract and the value written after selection are separate:
      - Value: native SHOC diagnostics; ``-999`` when absent.
    * - ``precip_total_accum``, ``precip_frozen_accum``
      - Selectable: the active moisture scheme has any rain, snow, or graupel mass component.
-     - Value: normalized liquid-water-equivalent accumulations; ``precip_frozen_accum`` is defined zero in a rain-only scheme.
+     - Value: normalized liquid-water-equivalent accumulations; ``precip_frozen_accum`` is defined zero in a rain-only scheme. For WSM6 and WDM6, ``precip_frozen_accum`` is the total less the rain, so it includes the cloud ice that reached the surface; otherwise it is snow plus graupel plus hail.
    * - ``precip_rain_accum``
      - Selectable: the active moisture scheme has a rain mass component.
      - Value: normalized rain accumulation, or the derived rain value when a runtime total source is used without a direct rain source.
@@ -913,14 +963,19 @@ hold that one species, as their 3D counterparts ``rain_accum``, ``snow_accum``
 and ``graupel_accum`` do. For ``Morrison``, ``WSM6`` and ``WDM6``,
 ``precip_total_accum`` is the scheme's precipitation total, the 3D
 ``precip_accum``, which also counts the cloud ice (and, for ``Morrison``, the
-cloud water) that fell, so it can exceed the rain plus ``precip_frozen_accum``.
+cloud water) that fell. For ``WSM6`` and ``WDM6`` that cloud ice is in
+``precip_frozen_accum``, so the total is the rain plus ``precip_frozen_accum``.
+For ``Morrison`` the total can exceed the rain plus ``precip_frozen_accum``.
 For the other schemes it is the rain plus the frozen species; for ``SAM`` that
 leaves out the cloud ice that the 3D ``precip_accum`` counts.
 
 ``precip_total_accum`` is the normalized native total when one exists, or the
 sum of normalized rain and frozen accumulations otherwise.
 ``precip_frozen_accum`` is the sum of normalized snow, graupel, and hail
-accumulations. Species absent from the active runtime source contribute zero to
+accumulations, except for ``WSM6`` and ``WDM6``, where it is the normalized
+total less the normalized rain. Being a difference, it can then be slightly
+negative from round-off (about one unit in the last place of the total, so
+around 1e-6 kg/m^2 at 10 mm in a single-precision build). Species absent from the active runtime source contribute zero to
 derived totals. ``precip_hail_accum`` is a fixed descriptor reserved for a
 future scheme that exposes a distinct hail accumulator.
 

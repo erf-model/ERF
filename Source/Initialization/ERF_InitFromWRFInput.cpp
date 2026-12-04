@@ -524,6 +524,11 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
     NC_names.push_back("LANDMASK");
     NC_names.push_back("C1H");
     NC_names.push_back("C2H");
+    // The full-level hybrid coefficients are needed only to decouple the level-0 wrfbdy data
+    if (lev == 0) {
+        NC_names.push_back("C1F");
+        NC_names.push_back("C2F");
+    }
     NC_names.push_back("RDNW");
     NC_names.push_back("XLAT");
     NC_names.push_back("XLONG");
@@ -774,7 +779,8 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 (var_name == "U")       || (var_name == "V")       || (var_name == "W")      ||
                 (var_name == "THM")     || (var_name == "QVAPOR")  || (var_name == "QCLOUD") ||
                 (var_name == "QICE")    || (var_name == "QRAIN")   || (var_name == "QSNOW")  ||
-                (var_name == "QGRAUP")  || (var_name == "PH")      || (var_name == "PHB");
+                (var_name == "QGRAUP")  || (var_name == "PH")      || (var_name == "PHB")    ||
+                (var_name == "C1F")     || (var_name == "C2F");
             // With a land model these names are its required inputs; without one they
             // are the optional fields of wrf_surface_fields.
             const WRFSurfaceFields::Descriptor* sfc_desc =
@@ -1293,6 +1299,25 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 cur_fab.template copy<RunOn::Device>(var_fab, 0, 0, 1);
               }
               var_fab.clear();
+          } else if ( var_name == "C1F" || var_name == "C2F" ) {
+              // Only read at level 0 (see NC_names above)
+              MultiFab* mf_CF = (var_name == "C1F") ? wrf_C1F.get() : wrf_C2F.get();
+              if (success) {
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+                  for ( MFIter mfi(*mf_CF, false); mfi.isValid(); ++mfi )
+                  {
+                    FArrayBox &cur_fab = (*mf_CF)[mfi];
+                    cur_fab.template copy<RunOn::Device>(var_fab, 0, 0, 1);
+                  }
+                  var_fab.clear();
+              } else if (var_name == "C1F") {
+                  // Files written before WRF v4 have no hybrid coordinate; keep the
+                  // c1f = 1, c2f = 0 set when the arrays were made
+                  Print() << "WARNING: wrfinput has no C1F/C2F; using c1f = 1, c2f = 0 to decouple the wrfbdy "
+                          << "geopotential, which is right only for hybrid_opt = 0\n";
+              }
           } else if ( var_name == "RDNW" ) {
               if (lev == 0) {
                   mf_RDNW = wrf_RDNW.get();
@@ -1663,43 +1688,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
     // After the last file: reduce the checks over the ranks, report, fill the ghost cells
     if (read_surface_fields) { wrf_surface_fields.finish_level(lev, geom[lev].periodicity()); }
 
-    // Convert the velocities using the map factors
-    //
-    // NOTE: only the velocities read from the file need this.  On the
-    //       interp_atmos_from_coarse path they are filled from the coarse level after this
-    //       function returns, already in ERF's units.
-    if (read_atmos_state) {
-        for ( MFIter mfi(lev_new[Vars::xvel], TilingIfNotGPU()); mfi.isValid(); ++mfi )
-        {
-            Box bx = mfi.tilebox();
-            const Array4<      Real>& dst_arr = lev_new[Vars::xvel].array(mfi);
-            const Array4<const Real>& src_arr = mapfac[lev][MapFacType::u_x]->const_array(mfi);
-            ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-            {
-                dst_arr(i,j,k) /= src_arr(i,j,0);
-            });
-        }
-        for ( MFIter mfi(lev_new[Vars::yvel], TilingIfNotGPU()); mfi.isValid(); ++mfi )
-        {
-            Box bx = mfi.tilebox();
-            const Array4<      Real>& dst_arr = lev_new[Vars::yvel].array(mfi);
-            const Array4<const Real>& src_arr = mapfac[lev][MapFacType::v_x]->const_array(mfi);
-            ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-            {
-                dst_arr(i,j,k) /= src_arr(i,j,0);
-            });
-        }
-        for ( MFIter mfi(lev_new[Vars::zvel], TilingIfNotGPU()); mfi.isValid(); ++mfi )
-        {
-            Box bx = mfi.tilebox();
-            const Array4<      Real>& dst_arr = lev_new[Vars::zvel].array(mfi);
-            const Array4<const Real>& src_arr = mapfac[lev][MapFacType::m_x]->const_array(mfi);
-            ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-            {
-                dst_arr(i,j,k) /= src_arr(i,j,0);
-            });
-        }
-    } // read_atmos_state
+    // NOTE: wrfinput carries the physical velocities (WRF's coupled momenta are
+    //       mu u / m_y, mu v / m_x and mu w / m_y), and ERF holds the physical velocities
+    //       too, so no map factor is applied here.
 
     // **************************************************************************
     // Compute min and max of terrain
@@ -2615,7 +2606,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
             {
                 read_and_convert_from_wrfbdy(itime, nc_bdy_file,
                                              bdy_data_xlo, bdy_data_xhi, bdy_data_ylo, bdy_data_yhi,
-                                             wrf_MUB, wrf_C1H, wrf_C2H, wrf_RDNW, wrf_PHB, z_phys_cc[lev], z_phys_nd[lev],
+                                             wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
+                                             mapfac[lev],
+                                             z_phys_cc[lev], z_phys_nd[lev],
                                              lev_new[Vars::xvel], lev_new[Vars::yvel], lev_new[Vars::cons],
                                              r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy,
                                              solverChoice.rebalance_wrf_input, domain_bcs_type,
@@ -2637,7 +2630,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 for (int itime = 3; itime < ntimes_total; ++itime) {
                     read_and_convert_from_wrfbdy(itime, nc_bdy_file,
                                                  bdy_data_xlo, bdy_data_xhi, bdy_data_ylo, bdy_data_yhi,
-                                                 wrf_MUB, wrf_C1H, wrf_C2H, wrf_RDNW, wrf_PHB, z_phys_cc[lev], z_phys_nd[lev],
+                                                 wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
+                                                 mapfac[lev],
+                                                 z_phys_cc[lev], z_phys_nd[lev],
                                                  lev_new[Vars::xvel], lev_new[Vars::yvel], lev_new[Vars::cons],
                                                  r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy,
                                                  solverChoice.rebalance_wrf_input, domain_bcs_type,
@@ -2797,7 +2792,7 @@ init_base_state_from_wrfinput (const Box& subdomain,
         // a non-periodic face FillBoundary cannot replace them.
         //
         // Intersecting with the domain keeps the halo cells that lie inside it, which
-        // FillBoundary does fill from a neighbouring box, and clamps only the ones
+        // FillBoundary does fill from a neighboring box, and clamps only the ones
         // outside it onto the nearest real column.
         const Box  zbx  = amrex::grow(mfi.validbox(), z_phys_cc->nGrowVect()) & subdomain;
         const auto z_lo = lbound(zbx);
@@ -3039,10 +3034,40 @@ ERF::rebuild_base_state_from_wrfinput (int lev, MultiFab& base_state_mf)
     Box region = domain;
     region.setSmall(2, base_state_mf.boxArray().minimalBox().smallEnd(2));
     MultiFab dummy_PB;
-    init_base_state_from_wrfinput(region, solverChoice.rdOcp,
-                                  p_hse, pi_hse, th_hse, qv_hse, r_hse,
-                                  dummy_PB, nullptr, z_phys_cc[lev].get(),
-                                  wrf_bsp);
+    if (lev == 0) {
+        init_base_state_from_wrfinput(region, solverChoice.rdOcp,
+                                      p_hse, pi_hse, th_hse, qv_hse, r_hse,
+                                      dummy_PB, nullptr, z_phys_cc[lev].get(),
+                                      wrf_bsp);
+    } else {
+        //
+        // The routine rebalances the valid cells only.  On a refined level, build on the
+        //    boxes grown by all of the base state's lateral ghost cells, so that each ghost
+        //    column is built and rebalanced as it would be were it valid, the same in every
+        //    box it is a ghost of.  (Not on level 0, whose heights outside the domain are not
+        //    yet set when this is first called, and which has no coarse/fine boundary.)
+        //
+        const IntVect ngb = base_state_mf.nGrowVect();
+        AMREX_ALWAYS_ASSERT(ngb[0] == ngb[1]);
+        const IntVect ng_g(0, 0, ngb[2]);
+
+        MultiFab bs_g;
+        std::unique_ptr<MultiFab> z_nd_g, z_cc_g;
+        make_base_state_on_grown_boxes(lev, base_state_mf, ngb[0], ng_g, bs_g, z_nd_g, z_cc_g);
+
+        MultiFab r_g (bs_g, make_alias, BaseState::r0_comp, 1);
+        MultiFab p_g (bs_g, make_alias, BaseState::p0_comp, 1);
+        MultiFab pi_g(bs_g, make_alias, BaseState::pi0_comp, 1);
+        MultiFab th_g(bs_g, make_alias, BaseState::th0_comp, 1);
+        MultiFab qv_g(bs_g, make_alias, BaseState::qv0_comp, 1);
+
+        init_base_state_from_wrfinput(region, solverChoice.rdOcp,
+                                      p_g, pi_g, th_g, qv_g, r_g,
+                                      dummy_PB, nullptr, z_cc_g.get(),
+                                      wrf_bsp);
+
+        copy_base_state_from_grown_boxes(lev, base_state_mf, bs_g);
+    }
 
     //
     // Below a nest that starts above k = 0, the ghost cells lie inside the domain, so
@@ -3085,6 +3110,9 @@ ERF::rebuild_base_state_from_wrfinput (int lev, MultiFab& base_state_mf)
     pi_hse.FillBoundary(geom[lev].periodicity());
     th_hse.FillBoundary(geom[lev].periodicity());
     qv_hse.FillBoundary(geom[lev].periodicity());
+
+    // The vertical ghost cells inside the domain, in balance with the grid next to them
+    continue_base_state_hse_vertical(lev, base_state_mf);
 }
 
 /**

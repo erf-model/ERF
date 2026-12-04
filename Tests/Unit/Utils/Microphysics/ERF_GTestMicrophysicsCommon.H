@@ -9,6 +9,7 @@
 
 #include <ERF_HSEUtils.H>
 #include <ERF_MicrophysicsUtils.H>
+#include <ERF_SaturationUtils.H>
 
 namespace microphysics_test {
 
@@ -44,16 +45,16 @@ constexpr amrex::Real kSwitchDerivativeRelTol = amrex::Real(1.3e-1);
 
 // Analytic reference for Gamma(1/2) = sqrt(pi); not a production threshold.
 constexpr amrex::Real kSqrtPi = amrex::Real(1.7724538509055160273);
-// Regression reference for erf_esatw(273.15, true) after the empirical Pa to
-// mbar conversion inside erf_esatw; not a production threshold.
+// Regression reference for erf_esatw(273.15, SatMethod::Huang) after the
+// empirical Pa to mbar conversion inside erf_esatw; not a production threshold.
 constexpr amrex::Real kEmpiricalTriplePointMbar = amrex::Real(6.11245202992297);
 // Same regression reference as kEmpiricalTriplePointMbar, but in the original
 // empirical Pa units before erf_esatw converts them to mbar.
 constexpr amrex::Real kEmpiricalTriplePointPa = amrex::Real(611.245202992297);
-// MUST MATCH poly_min_dtt = -70.0 in erf_use_positive_esatw_poly:
+// MUST MATCH flatau_water_min_dtt = -70.0 in ERF_SaturationUtils.H:
 // 273.16 - 70.0 = 203.16 K.
 constexpr amrex::Real kWaterLowerSwitchK = amrex::Real(203.16);
-// MUST MATCH the upper dtt < 70.0 branch in erf_use_positive_esatw_poly:
+// MUST MATCH flatau_water_max_dtt = 70.0 in ERF_SaturationUtils.H:
 // 273.16 + 70.0 = 343.16 K.
 constexpr amrex::Real kWaterUpperSwitchK = amrex::Real(343.16);
 
@@ -91,13 +92,12 @@ inline amrex::Real central_difference (Function&& func,
 
 inline amrex::Real cc_derivative_formula (const amrex::Real temperature)
 {
-    // MUST MATCH svp2, svp3, and svpt0 in erf_dtesatw_cc. Despite the `_cc`
-    // suffix, the production helper evaluates a Magnus-style closed-form
-    // exponential approximation, not a direct Clausius-Clapeyron integration.
+    // MUST MATCH svp2, svp3, and svpt0 in erf_esatw_bolton, the Magnus-style
+    // closed-form exponential approximation of Bolton (1980).
     constexpr amrex::Real svp2 = amrex::Real(17.67);
     constexpr amrex::Real svp3 = amrex::Real(29.65);
     constexpr amrex::Real svpt0 = amrex::Real(273.15);
-    const amrex::Real esatw = erf_esatw_cc(temperature);
+    const amrex::Real esatw = erf_esatw_bolton(temperature).esat;
 
     return esatw * svp2 * (svpt0 - svp3) /
            ((temperature - svp3) * (temperature - svp3));
@@ -107,7 +107,7 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 bool uses_normal_qsat_branch (const amrex::Real esat, const amrex::Real pressure)
 {
     // MUST MATCH the normal-branch condition (p - esat) >= esat in
-    // erf_dtqsat_from_esat in Source/Utils/ERF_MicrophysicsUtils.H.
+    // erf_dtqsat_from_esat in Source/Utils/ERF_SaturationUtils.H.
     return (pressure - esat) >= esat;
 }
 

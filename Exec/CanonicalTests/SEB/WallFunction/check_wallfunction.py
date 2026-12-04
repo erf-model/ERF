@@ -26,7 +26,7 @@ louis:     on the roofs u*, H and L follow the Louis (1979) factors on the
            factor of two of the iterated functions' run (a different
            closure of the same physics, not the same numbers).
 bulkri:    the depth diagnosed on the capped sounding is the first cell
-           centre above the inversion, and the roofs' depth in w* is that
+           center above the inversion, and the roofs' depth in w* is that
            minus the roof height.
 """
 import sys, glob, re, math

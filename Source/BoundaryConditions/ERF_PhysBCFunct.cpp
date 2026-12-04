@@ -1,6 +1,7 @@
 #include "AMReX_PhysBCFunct.H"
 #include "ERF_IndexDefines.H"
 #include <ERF_PhysBCFunct.H>
+#include "ERF_TileNoZ.H"
 
 using namespace amrex;
 
@@ -28,8 +29,8 @@ BelowGroundGhostSync::operator() (MultiFab& mf, int icomp, int ncomp,
     // The owning slab of each box that reaches the bottom of the domain: the
     // cells below the domain under its valid columns, extended laterally over
     // the ghost columns outside a non-periodic side of the domain that the box
-    // touches.  The slabs of different boxes meet only where face-centred boxes
-    // share a face, and there both compute the value with a centred stencil.
+    // touches.  The slabs of different boxes meet only where face-centered boxes
+    // share a face, and there both compute the value with a centered stencil.
     // A box that starts above the bottom (a refined level that does not reach
     // the ground) owns no cells below it and is left out.
     if (!(m_src_ba == mf.boxArray()) || !(m_src_dm == mf.DistributionMap()) || m_nghost != nghost)
@@ -113,6 +114,20 @@ void ERFPhysBCFunct_cons::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yv
         }
     }
 
+    // On a terrain-fitted mesh the base state outside a foextrap or open lateral face is at the
+    // ghost cells' own height, and the copies of the state there are made perturbations from it.
+    // That needs the base state on the layout of mf, and the density in component Rho_comp of
+    // mf: every caller passes a state (or, from the projection, rho and rho0 theta0, or the
+    // density alone) that holds it there.
+    const bool pert_extrap = m_base_state && terrain_is_fitted(m_terrain_type) &&
+                             mf.boxArray()        == m_base_state->boxArray() &&
+                             mf.DistributionMap() == m_base_state->DistributionMap();
+    PertExtrapFaces pert_faces;
+    if (pert_extrap) {
+        AMREX_ALWAYS_ASSERT(mf.nComp() > Rho_comp);
+        pert_faces = pert_extrap_faces(icomp, ncomp);
+    }
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -132,7 +147,6 @@ void ERFPhysBCFunct_cons::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yv
             Box cbx2 = bx; cbx2.grow(nghost);
 
             Array4<const Real> z_nd_arr;
-
             if (m_z_phys_nd) {
                 z_nd_arr = m_z_phys_nd->const_array(mfi);
             }
@@ -145,15 +159,53 @@ void ERFPhysBCFunct_cons::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yv
                 if (!m_use_real_bcs) {
                     // We send a box with ghost cells in the lateral directions only
                     impose_lateral_cons_bcs(cons_arr,velx_arr,vely_arr,cbx1,domain,icomp,ncomp,nghost,time);
+                    if (pert_extrap) {
+                        impose_lateral_cons_pert_extrap(cons_arr,m_base_state->const_array(mfi),
+                                                        velx_arr,vely_arr,
+                                                        cbx1,domain,icomp,ncomp,nghost,pert_faces);
+                    }
                     impose_inflow_profile_cons(cons_arr,velx_arr,vely_arr,z_nd_arr,cbx1,domain,icomp,ncomp);
                 }
-
-                // We send the full FAB box with ghost cells
-                impose_vertical_cons_bcs(cons_arr,cbx2,domain,z_nd_arr,dxInv,icomp,ncomp,time,do_terrain_adjustment);
             }
 
         } // MFIter
     } // OpenMP
+
+    // The vertical conditions, once every box has its lateral ones: they fill the ghost cells
+    // below and above the domain from the values in the bottom and top rows, the lateral ghost
+    // cells among them, and the terrain adjustment differences those rows across the columns.
+    // A column's fill writes only its own ghost cells below and above the domain and reads
+    // only cells that no column's fill writes, so the fill of a box is shared among its tiles:
+    // TileNoZ keeps each column in one tile, and growntilebox divides the box and its ghost
+    // cells among them.  Each call is still given the box with its ghost cells, which sets the
+    // boundary types and where the terrain adjustment takes one-sided differences.
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(mf,TileNoZ()); mfi.isValid(); ++mfi)
+    {
+        Box cbx2 = mfi.validbox(); cbx2.grow(nghost);
+        if (gdomain.contains(cbx2)) { continue; }
+
+        const Box work = mfi.growntilebox(nghost);
+
+        Array4<const Real> z_nd_arr;
+        Array4<const Real> mf_x_arr;
+        Array4<const Real> mf_y_arr;
+        if (m_z_phys_nd) {
+            z_nd_arr = m_z_phys_nd->const_array(mfi);
+        }
+        if (m_mapfac_x) {
+            mf_x_arr = m_mapfac_x->const_array(mfi);
+        }
+        if (m_mapfac_y) {
+            mf_y_arr = m_mapfac_y->const_array(mfi);
+        }
+
+        // We send the full FAB box with ghost cells
+        impose_vertical_cons_bcs(mf.array(mfi),cbx2,work,domain,z_nd_arr,mf_x_arr,mf_y_arr,dxInv,
+                                 icomp,ncomp,time,do_terrain_adjustment);
+    }
 
     // The terrain correction below the ground is computed box by box; make the
     // copies of each ghost cell agree.  Only a terrain-fitted mesh has a
@@ -224,9 +276,16 @@ void ERFPhysBCFunct_u::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yvel,
             Box xbx2 = surroundingNodes(bx,0); xbx2.grow(nghost);
 
             Array4<const Real> z_nd_arr;
-
+            Array4<const Real> mf_x_arr;
+            Array4<const Real> mf_y_arr;
             if (m_z_phys_nd) {
                 z_nd_arr = m_z_phys_nd->const_array(mfi);
+            }
+            if (m_mapfac_x) {
+                mf_x_arr = m_mapfac_x->const_array(mfi);
+            }
+            if (m_mapfac_y) {
+                mf_y_arr = m_mapfac_y->const_array(mfi);
             }
 
             if (!gdomainx.contains(xbx2)) {
@@ -239,7 +298,7 @@ void ERFPhysBCFunct_u::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yvel,
                     impose_inflow_profile_xvel(dest_arr,velx_arr,vely_arr,z_nd_arr,xbx1,domain,bccomp);
                 }
 
-                impose_vertical_xvel_bcs(dest_arr,xbx2,domain,z_nd_arr,dxInv,bccomp,time);
+                impose_vertical_xvel_bcs(dest_arr,xbx2,domain,z_nd_arr,mf_x_arr,mf_y_arr,dxInv,bccomp,time);
             }
         } // MFIter
     } // OpenMP
@@ -313,9 +372,16 @@ void ERFPhysBCFunct_v::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yvel,
             Box ybx2 = surroundingNodes(bx,1); ybx2.grow(nghost);
 
             Array4<const Real> z_nd_arr;
-
+            Array4<const Real> mf_x_arr;
+            Array4<const Real> mf_y_arr;
             if (m_z_phys_nd) {
                 z_nd_arr = m_z_phys_nd->const_array(mfi);
+            }
+            if (m_mapfac_x) {
+                mf_x_arr = m_mapfac_x->const_array(mfi);
+            }
+            if (m_mapfac_y) {
+                mf_y_arr = m_mapfac_y->const_array(mfi);
             }
 
             if (!gdomainy.contains(ybx2)) {
@@ -328,7 +394,7 @@ void ERFPhysBCFunct_v::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yvel,
                     impose_inflow_profile_yvel(dest_arr,velx_arr,vely_arr,z_nd_arr,ybx1,domain,bccomp);
                 }
 
-                impose_vertical_yvel_bcs(dest_arr,ybx2,domain,z_nd_arr,dxInv,bccomp,time);
+                impose_vertical_yvel_bcs(dest_arr,ybx2,domain,z_nd_arr,mf_x_arr,mf_y_arr,dxInv,bccomp,time);
             }
 
         } // MFIter
@@ -384,9 +450,17 @@ void ERFPhysBCFunct_w::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yvel,
         }
     }
     //
-    // We want to make sure we impose the z-vels at k=0  if the box includes k=0
+    // We want to make sure we impose the z-vels at k=0  if the box includes k=0,
+    //    and at the top face if the box includes it.  The test box below is clipped
+    //    to the domain faces in z, so without this a box that reaches the top but not
+    //    the bottom would be "contained" and its top boundary condition skipped.
     //
     if (gdomainz.smallEnd(2) == 0) gdomainz.setSmall(2,1);
+    if (gdomainz.bigEnd(2) == domain.bigEnd(2)+1) gdomainz.setBig(2,domain.bigEnd(2));
+
+    // With terrain, w is converted from omega (WFromOmega), which reads the map factors
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!m_z_phys_nd || (m_mapfac_u && m_mapfac_v),
+                                     "ERFPhysBCFunct_w: terrain needs the u and v map factors");
 
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -414,11 +488,16 @@ void ERFPhysBCFunct_w::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yvel,
             }
 
             Array4<const Real> z_nd_arr;
-            const Array4<const Real>& mf_u = m_mapfac_u->const_array(mfi);
-            const Array4<const Real>& mf_v = m_mapfac_v->const_array(mfi);
-
+            Array4<const Real> mf_u_arr;
+            Array4<const Real> mf_v_arr;
             if (m_z_phys_nd) {
                 z_nd_arr = m_z_phys_nd->const_array(mfi);
+            }
+            if (m_mapfac_u) {
+                mf_u_arr = m_mapfac_u->const_array(mfi);
+            }
+            if (m_mapfac_v) {
+                mf_v_arr = m_mapfac_v->const_array(mfi);
             }
 
             //
@@ -431,10 +510,10 @@ void ERFPhysBCFunct_w::operator() (MultiFab& mf, MultiFab& xvel, MultiFab& yvel,
 
                 if (!gdomainz.contains(zbx) && !m_use_real_bcs) {
                     impose_lateral_zvel_bcs(velz_arr,velx_arr,vely_arr,zbx,domain,
-                                            mf_u,mf_v,z_nd_arr,dxInv,m_terrain_type,bccomp_w,time);
+                                            mf_u_arr,mf_v_arr,z_nd_arr,dxInv,m_terrain_type,bccomp_w,time);
                 }
 
-                impose_vertical_zvel_bcs(velz_arr,velx_arr,vely_arr,zbx,domain,mf_u,mf_v,
+                impose_vertical_zvel_bcs(velz_arr,velx_arr,vely_arr,zbx,domain,mf_u_arr,mf_v_arr,
                                          z_nd_arr,dxInv,bccomp_u, bccomp_v, bccomp_w, m_terrain_type, time);
             }
 

@@ -12,7 +12,7 @@
 
 #include "ERF.H"
 #include "ERF_NumericalConstants.H"
-#include "ERF_MicrophysicsUtils.H"
+#include "ERF_SaturationUtils.H"
 #include "ERF_IndexDefines.H"
 #include "ERF_DataStruct.H"
 #include "ERF_NullMoist.H"
@@ -235,6 +235,14 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
         bool run_morr_cpp  =  use_morr_cpp_answer;
         bool run_morr_fort = !run_morr_cpp;
 
+        // The shared saturation correlation replaces POLYSVP only on request, so the
+        // default C++ answer stays bit-for-bit with the Fortran scheme
+        const bool use_shared_sat = sc.override_native_saturation;
+        const SatMethod sat_method = sc.saturation_method;
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!(use_shared_sat && run_morr_fort),
+            "Morrison: erf.override_native_saturation = true requires erf.use_morr_cpp_answer = true; "
+            "the Fortran scheme always uses its own POLYSVP");
+
         // The Fortran bridge takes each box's k range as the whole column (the box top
         // as the model top, its bottom as the ground), so it needs boxes that do span it.
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!run_morr_fort || m_columns.boxes_span_domain(),
@@ -257,7 +265,15 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
         // box and would stage a full-FAB copy of ~14 scratch arrays per tile. Iterate one
         // box at a time on that path.
         //
+        // The C++ path is threaded.  Each tile works on whole columns (TileNoZ): its scratch
+        // FABs are its own, it reads the shared fields across a column only in z_phys_nd, and
+        // it writes them, the sedimentation fluxes and the accumulations only in its own
+        // columns.  The Fortran bridge is not threaded.
+        //
         const IntVect morr_tile_size = run_morr_fort ? IntVect::TheZeroVector() : TileNoZ();
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion() && !run_morr_fort)
+#endif
         for (MFIter mfi(*mic_fab_vars[MicVar_Morr::qcl],morr_tile_size); mfi.isValid(); ++mfi)
         {
           auto box = mfi.tilebox();
@@ -318,7 +334,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           const Box& fab_box = mfi.fabbox();
 
 #if defined(ERF_USE_MORR_FORT) && defined(AMREX_USE_GPU)
-          Arena* Arena_Used = The_Pinned_Arena();
+          Arena* Arena_Used = (run_morr_fort) ? The_Pinned_Arena() : The_Async_Arena();
 #else
           Arena* Arena_Used = The_Async_Arena();
 #endif
@@ -930,8 +946,8 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
             // SATURATION VAPOR PRESSURE AND MIXING RATIO
             // hm, add fix for low pressure, 5/12/10
             // Assuming POLYSVP is defined elsewhere
-            evs = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(morr_arr(i,j,k,MORRInd::t3d), 0));  // PA
-            eis = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(morr_arr(i,j,k,MORRInd::t3d), 1));  // PA
+            evs = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(morr_arr(i,j,k,MORRInd::t3d), 0, use_shared_sat, sat_method));  // PA
+            eis = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(morr_arr(i,j,k,MORRInd::t3d), 1, use_shared_sat, sat_method));  // PA
             // MAKE SURE ICE SATURATION DOESN'T EXCEED WATER SAT. NEAR FREEZING
             if (eis > evs) {
               eis = evs; // temporary update: adjust ice saturation pressure
@@ -1559,7 +1575,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 dumqv = morr_arr(i,j,k,MORRInd::qv3d) + dt * morr_arr(i,j,k,MORRInd::qv3dten);
 
                 // Fix for low pressure (added 5/12/10)
-                dum = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(dumt, 0));
+                dum = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(dumt, 0, use_shared_sat, sat_method));
                 dumqss = m_ep_2 * dum / (morr_arr(i,j,k,MORRInd::pres) - dum);
                 dumqc = morr_arr(i,j,k,MORRInd::qc3d) + dt * morr_arr(i,j,k,MORRInd::qc3dten);
                 dumqc = std::max(dumqc, Real(0));
@@ -2522,7 +2538,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                   dumqv = morr_arr(i,j,k,MORRInd::qv3d) + dt * morr_arr(i,j,k,MORRInd::qv3dten);
 
                   // hm, add fix for low pressure, 5/12/10
-                  dum = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(dumt, 0));
+                  dum = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(dumt, 0, use_shared_sat, sat_method));
                   dumqss = m_ep_2 * dum / (morr_arr(i,j,k,MORRInd::pres) - dum);
 
                   dumqc = morr_arr(i,j,k,MORRInd::qc3d) + dt * morr_arr(i,j,k,MORRInd::qc3dten);
@@ -2996,8 +3012,8 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
               // SATURATION VAPOR PRESSURE AND MIXING RATIO
               // hm, add fix for low pressure, 5/12/10
               // Assuming POLYSVP is defined elsewhere
-              evs = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(morr_arr(i,j,k,MORRInd::t3d), 0));  // PA
-              eis = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(morr_arr(i,j,k,MORRInd::t3d), 1));  // PA
+              evs = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(morr_arr(i,j,k,MORRInd::t3d), 0, use_shared_sat, sat_method));  // PA
+              eis = std::min(Real(0.99) * morr_arr(i,j,k,MORRInd::pres), calc_saturation_vapor_pressure(morr_arr(i,j,k,MORRInd::t3d), 1, use_shared_sat, sat_method));  // PA
 
               // MAKE SURE ICE SATURATION DOESN'T EXCEED WATER SAT. NEAR FREEZING
               if (eis > evs) {

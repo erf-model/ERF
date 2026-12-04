@@ -84,7 +84,17 @@ ERF-specific boundary type for a specified variable gradient. It is supported fo
 ``slipwall`` and ``noslipwall`` faces and for density on compressible ``slipwall`` faces.
 On a terrain-fitted mesh, a scalar with ``foextrap`` at the bottom or top of the domain diffuses
 nothing through that face: the condition is taken as zero flux along the face normal, which on
-sloping terrain is not the same as a zero vertical gradient. The
+sloping terrain is not the same as a zero vertical gradient.
+On a terrain-fitted mesh with terrain that slopes at a lateral face that extrapolates the state
+-- ``outflow``, ``open``, ``ho_outflow``, and ``inflow_outflow`` where the flow leaves
+(``xlo.type = "Outflow"``, ``xhi.type = "HO_Outflow"``, and so on) -- the ghost cells sit at a
+different height than the cells they are filled from. There the base state of the ghost cells is
+rebuilt at their own height, and the conserved state is extrapolated as a perturbation from it:
+the ghost density is the base density plus the density perturbation of the cells inside, and
+every other conserved variable takes the mixing ratio of the cells inside (for theta and the
+vapor, as a perturbation from theta_0 and qv_0), extrapolated as the face extrapolates: at zero
+order, or linearly on an ``ho_outflow`` face. An atmosphere at rest in hydrostatic balance then
+stays at rest, and a uniform scalar stays uniform. The
 ``surface_layer`` condition is an ERF-specific
 boundary type that employs the above set of boundary conditions but also directly specifies the
 subgrid scale diffusive fluxes; see :ref:`sec:surface_layer` for more information.
@@ -185,9 +195,13 @@ On a terrain-fitted mesh the ground along an inflow face need not be level.
 ``<face>.inflow_profile`` imposes a vertical profile of the wind, and of theta
 and tke where given, as a function of the height above the local ground: every
 boundary cell takes the profile at its own height above the terrain beneath it.
+Theta and tke are taken at the height of the face point of their cell row, since the
+ghost cell holds the value on the face (the diffusion at an open face takes it as the
+face value); the normal velocity is set on the face itself.
 The inflow therefore follows the terrain along the face and the terrain stays on
 the boundary, as WindNinja's inlets do; ``dirichlet_file`` instead holds one
-value per grid level along the whole face. The option applies to ``inflow`` and
+value per grid level along the whole face, at the heights of the flat grid, and
+ERF stops if the terrain moves the face's levels off those heights. The option applies to ``inflow`` and
 ``inflow_outflow`` faces; on an ``inflow_outflow`` face only the cells where the
 flow enters take the profile. Density is ``<face>.density`` when that is given
 and is otherwise extrapolated from the interior; theta and tke are converted to
@@ -283,8 +297,10 @@ Supported wall inputs are specified in primitive form. On compressible
 ``slipwall`` and ``noslipwall`` faces, same-face ``density`` may
 be supplied so ERF stores the corresponding conserved value. ``density_grad``
 is supported only on compressible ``slipwall`` faces; supplying it on a
-``noslipwall`` face is an input error. Anelastic solid walls must omit both
-``density`` and ``density_grad``.
+``noslipwall`` face is an input error. Anelastic and pseudo-incompressible solid
+walls must omit both ``density`` and ``density_grad``: at an anelastic level the
+density is held at the base state, and a pseudo-incompressible level, which evolves
+the density as a compressible level does, does not support a wall density yet.
 
 For every supported variable, a fixed value and its corresponding gradient on
 the same face are mutually exclusive.
@@ -333,7 +349,8 @@ Couette regression test example, in which we specify
 Density may be prescribed at a solid wall in the same two ways as potential
 temperature: ``<face>.density`` sets a Dirichlet value and ``<face>.density_grad``
 sets a Neumann gradient.  Only one of the two may be given on a face, and neither
-is accepted for an anelastic run, where the density is not a free variable.
+is accepted for an anelastic run, where the density is not a free variable, or (not yet)
+for a pseudo-incompressible run.
 
 For a ``noslipwall`` face in a simulation with an active moisture model, the
 water-vapor mixing ratio may likewise be prescribed with ``<face>.qv``.  It is
@@ -358,11 +375,14 @@ scalars and the turbulent kinetic energy are extrapolated from the interior with
 zero gradient, and the moisture components other than :math:`q_v`
 (cloud and precipitating hydrometeors) are set to zero; hydrometeors are
 neither read from ``wrfbdy`` nor nudged toward WRF values. For compressible ``WRFInput`` boundaries,
-``erf.use_wrf_bdy_density`` (true by default) uses the converted WRF dry-air
+``erf.use_wrf_bdy_density`` (true by default when level 0 is FullyCompressible,
+false otherwise) uses the converted WRF dry-air
 density as the target for ``rho``, ``rho*theta``, and ``rho*qv`` and relaxes
 ``rho`` in the Davies zone. Pressure is still diagnosed from the ERF equation
 of state rather than directly nudged. This option is not supported for
-MetGrid-only boundaries, generic boundary-plane input, or anelastic runs.
+MetGrid-only boundaries, generic boundary-plane input, or anelastic or
+pseudo-incompressible runs (ERF stops if it is set to true when level 0 is not
+FullyCompressible).
 
 .. |wrfbdy| image:: figures/wrfbdy_BCs.png
            :width: 600

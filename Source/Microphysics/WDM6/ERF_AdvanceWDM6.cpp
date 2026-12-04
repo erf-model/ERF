@@ -696,7 +696,7 @@ void WDM6::Advance (const Real& dt_advance,
 }
 
 void WDM6::AdvanceColumns (const Real& dt_advance,
-                           const SolverChoice& /*solverChoice*/)
+                           const SolverChoice& solverChoice)
 {
     // ---------------------------------------------------------------
     // Dual-mode implementation following WSM6 pattern:
@@ -718,7 +718,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         constexpr double cl = static_cast<double>(Cp_l);
         constexpr double cpv = static_cast<double>(Cp_v);
         const double ccn0 = static_cast<double>(m_ccn0);
-        // Honour wdm6.hail_opt on this leg too. m_hail_opt is resolved in Init
+        // Honor wdm6.hail_opt on this leg too. m_hail_opt is resolved in Init
         // from the same input the native coefficients branch on, so the two
         // legs cannot disagree about the regime. The bool maps back to {0,1}
         // losslessly with respect to the Fortran, whose only test is
@@ -753,6 +753,17 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!run_wdm6_fort || m_columns.boxes_span_domain(),
         "WDM6: the Fortran bridge (erf.use_wdm6_cpp_answer = false) requires every box to span "
         "the domain in z (no grids split in z, and no refined levels short of the domain top or bottom)");
+#endif
+
+    // The shared saturation correlation replaces the native Clausius-Clapeyron form
+    // only on request, so the default C++ answer stays bit-for-bit with the Fortran
+    // scheme. Above freezing its ice value follows the water curve, as the native one does.
+    const bool use_shared_sat = solverChoice.override_native_saturation;
+    const SatMethod sat_method = solverChoice.saturation_method;
+#ifdef ERF_USE_WDM6_FORT
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!(use_shared_sat && run_wdm6_fort),
+        "WDM6: erf.override_native_saturation = true requires erf.use_wdm6_cpp_answer = true; "
+        "the Fortran scheme always uses its own saturation pressure");
 #endif
 
     // Physical constants
@@ -965,7 +976,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             m_use_anelastic_reference_pressure;
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
             // Use the same held pressure that was passed to WDM6. In
-            // anelastic mode this is the BaseState p0; in compressible mode
+            // anelastic and pseudo-incompressible mode this is the BaseState p0; in compressible mode
             // it is the pressure diagnosed from the incoming state.
             theta_arr(i,j,k) = wdm6_theta_from_temperature_and_pressure(
                 t_arr(i,j,k), p_arr(i,j,k), configured_rdOcp,
@@ -1329,7 +1340,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     const Real tr = ttp / t_arr(i,j,k);
 
                     // Saturation over water
-                    Real qsw = Real(psat) * std::exp(std::log(tr) * xa) * std::exp(xb * (Real(1.0) - tr));
+                    Real qsw = use_shared_sat
+                        ? Real(100.0) * erf_esatw(t_arr(i,j,k), sat_method)
+                        : Real(psat) * std::exp(std::log(tr) * xa) * std::exp(xb * (Real(1.0) - tr));
                     qsw = amrex::min(qsw, wdm6_literal(0.99) * p_arr(i,j,k));
                     qsw = Real(ep2) * qsw / (p_arr(i,j,k) - qsw);
                     qsw = amrex::max(qsw, Real(qmin));
@@ -1337,7 +1350,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     rhw_arr(i,j,k) = amrex::max(qv_arr(i,j,k) / qsw, Real(qmin));
 
                     // Saturation over ice
-                    Real qsi = (t_arr(i,j,k) < ttp)
+                    Real qsi = use_shared_sat
+                        ? Real(100.0) * erf_esati_or_esatw(t_arr(i,j,k), sat_method)
+                        : (t_arr(i,j,k) < ttp)
                         ? Real(psat) * std::exp(std::log(tr) * xai) * std::exp(xbi * (Real(1.0) - tr))
                         : Real(psat) * std::exp(std::log(tr) * xa) * std::exp(xb * (Real(1.0) - tr));
                     qsi = amrex::min(qsi, wdm6_literal(0.99) * p_arr(i,j,k));
@@ -2216,7 +2231,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 } else {
                     // Same expression as G3; share the one exact port. The
                     // previous wdm6_lamdac() here differed from the Fortran on
-                    // three counts: it cancelled den out of the argument, it
+                    // three counts: it canceled den out of the argument, it
                     // used std::pow with a true 1/3 rather than exp/log with the
                     // unsuffixed .33333333, and it carried a qc/nc guard of its
                     // own that fired inside this block's own gate.
@@ -2510,7 +2525,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 // qc == 0 and qs == 0 case cannot be reached by any consumer --
                 // every use is gated on qs > qcrmin, qg > qcrmin or qc > qmin --
                 // and 0.0 is returned there only for definiteness. The divisor
-                // is never zero either: an optimised build may divide before it
+                // is never zero either: an optimized build may divide before it
                 // tests qc, and with qs = qc = 0 the 0/0 trips
                 // amrex.fpe_trap_invalid although the result is not used. For
                 // qc >= the smallest normal number the divisor is qc itself.
@@ -3190,7 +3205,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
             ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real tr = ttp / t_arr(i,j,k);
-                Real qsw = Real(psat) * std::exp(std::log(tr) * xa)
+                Real qsw = use_shared_sat
+                         ? Real(100.0) * erf_esatw(t_arr(i,j,k), sat_method)
+                         : Real(psat) * std::exp(std::log(tr) * xa)
                                      * std::exp(xb * (Real(1.) - tr));
                 qsw = amrex::min(qsw, wdm6_literal(0.99) * p_arr(i,j,k));
                 qsw = Real(ep2) * qsw / (p_arr(i,j,k) - qsw);
@@ -3198,7 +3215,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 qsatw_arr(i,j,k) = qsw;
 
                 Real qsi;
-                if (t_arr(i,j,k) < ttp) {
+                if (use_shared_sat) {
+                    qsi = Real(100.0) * erf_esati_or_esatw(t_arr(i,j,k), sat_method);
+                } else if (t_arr(i,j,k) < ttp) {
                     qsi = Real(psat) * std::exp(std::log(tr) * xai)
                         * std::exp(xbi * (Real(1.) - tr));
                 } else {
@@ -3319,7 +3338,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 }
 
                 const Real tr = ttp / t_arr(i,j,k);
-                Real qsw = Real(psat) * std::exp(std::log(tr) * xa)
+                Real qsw = use_shared_sat
+                         ? Real(100.0) * erf_esatw(t_arr(i,j,k), sat_method)
+                         : Real(psat) * std::exp(std::log(tr) * xa)
                                      * std::exp(xb * (Real(1.0) - tr));
                 qsw = amrex::min(qsw, wdm6_literal(0.99) * p_arr(i,j,k));
                 qsw = Real(ep2) * qsw / (p_arr(i,j,k) - qsw);
@@ -3417,7 +3438,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         // leg advanced it, and Copy_Micro_to_State then formed
         // RhoTheta = rho * theta from the stale field, dropping microphysical
         // latent heating from the thermodynamic state. Confirmed by comparing
-        // theta before and after the bridge call: native PRE theta equalled
+        // theta before and after the bridge call: native PRE theta equaled
         // POST theta at 100/100 levels, and the resulting
         // divergence 6.625510053 at k=90 matched the step-1 theta error exactly.
         {

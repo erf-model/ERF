@@ -106,6 +106,42 @@ nonhydro_residual_cc (int i, int j, int k,
 }
 
 /**
+ * Fill p from the equation of state, p(rho theta, qv), on the valid cells and up to
+ * ngrow ghost cells, but not below the bottom of the domain
+ *
+ * @param[in]  cons         conserved state; needs ngrow ghost cells
+ * @param[out] p            pressure
+ * @param[in]  ngrow        number of ghost cells to fill
+ * @param[in]  use_moisture whether qv = rho qv / rho enters the equation of state
+ * @param[in]  domain_klo   lowest k index of the domain at this level
+ */
+void fill_pressure_from_eos (const MultiFab& cons,
+                             MultiFab& p,
+                             int ngrow,
+                             bool use_moisture,
+                             int domain_klo)
+{
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(cons,TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        // growntilebox grows a tile only where it meets the edge of its box, so the
+        // tiles do not overlap (as they must not if a caller updates p in place later)
+        Box gbx = mfi.growntilebox(IntVect(ngrow,ngrow,ngrow));
+
+        if (gbx.smallEnd(2) < domain_klo) gbx.setSmall(2,domain_klo);
+        const Array4<const Real>& cell_data = cons.const_array(mfi);
+        const Array4<      Real>& pp_arr = p.array(mfi);
+        ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            Real qv_for_p = (use_moisture) ? cell_data(i,j,k,RhoQ1_comp)/cell_data(i,j,k,Rho_comp) : zero;
+            pp_arr(i,j,k) = getPgivenRTh(cell_data(i,j,k,RhoTheta_comp),qv_for_p);
+        });
+    }
+}
+
+/**
  * Function for computing the pressure gradient
  *
  * @param[in]  level     level of resolution
@@ -113,7 +149,6 @@ nonhydro_residual_cc (int i, int j, int k,
  * @param[in]  S_data    current solution
  * @param[in]  base_state base state (r0, p0, pi0, th0, qv0)
  * @param[in]  qt        total water mixing ratio (zero if there is no moisture)
- * @param[in]  z_phys_nd z on nodes
  * @param[in]  z_phys_cc z on cell centers
  * @param[in]  d_bcrec_ptr Boundary Condition Record
  * @param[in]  ebfact    EB factory container at this level
@@ -126,7 +161,6 @@ void make_gradp_pert (int level,
                       Vector<MultiFab>& S_data,
                       const MultiFab& base_state,
                       const MultiFab& qt,
-                      const MultiFab& z_phys_nd,
                       const MultiFab& z_phys_cc,
                       Vector<std::unique_ptr<MultiFab>>& mapfac,
                       const eb_& ebfact,
@@ -136,9 +170,10 @@ void make_gradp_pert (int level,
     const bool l_eb_terrain    = (solverChoice.terrain_type == TerrainType::EB);
 
     const bool l_use_pert_pres = (solverChoice.use_pert_pres_gradient);
+    const int  domain_klo      = geom.Domain().smallEnd(2);
     //
     // Note that we only recompute gradp if compressible;
-    //      if anelastic then we have computed gradp in the projection
+    //      if anelastic or pseudo-incompressible then we have computed gradp in the projection
     //      and we can reuse it, no need to recompute it
     //
     if (solverChoice.compressibility_type[level] == CompressibilityType::FullyCompressible)
@@ -165,20 +200,7 @@ void make_gradp_pert (int level,
         // *****************************************************************************
         // Compute pressure
         // *****************************************************************************
-        for ( MFIter mfi(S_data[Vars::cons]); mfi.isValid(); ++mfi)
-        {
-            Box gbx = mfi.tilebox();
-            gbx.grow(IntVect(ngrow,ngrow,ngrow));
-
-            if (gbx.smallEnd(2) < 0) gbx.setSmall(2,0);
-            const Array4<const Real>& cell_data = S_data[Vars::cons].array(mfi);
-            const Array4<      Real>& pp_arr = p.array(mfi);
-            ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-            {
-                Real qv_for_p = (l_use_moisture) ? cell_data(i,j,k,RhoQ1_comp)/cell_data(i,j,k,Rho_comp) : zero;
-                pp_arr(i,j,k) = getPgivenRTh(cell_data(i,j,k,RhoTheta_comp),qv_for_p);
-            });
-        }
+        fill_pressure_from_eos(S_data[Vars::cons], p, ngrow, l_use_moisture, domain_klo);
 
         // If we want to use the full pressure in the lateral gradients, call compute_gradp_xy here
         if (solverChoice.gradp_type == GradpType::ChainRule && !l_use_pert_pres) {
@@ -193,12 +215,16 @@ void make_gradp_pert (int level,
         //       two definitions identical is what makes the hydrostatic reconstruction
         //       below consistent with the buoyancy term.
         // *****************************************************************************
-        for ( MFIter mfi(S_data[Vars::cons]); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+        for ( MFIter mfi(S_data[Vars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
         {
-            Box gbx = mfi.tilebox();
-            gbx.grow(IntVect(ngrow,ngrow,ngrow));
+            // growntilebox grows a tile only where it meets the edge of its box, so the
+            // tiles do not overlap: the update of p below is in place
+            Box gbx = mfi.growntilebox(IntVect(ngrow,ngrow,ngrow));
 
-            if (gbx.smallEnd(2) < 0) gbx.setSmall(2,0);
+            if (gbx.smallEnd(2) < domain_klo) gbx.setSmall(2,domain_klo);
             const Array4<const Real>& base_arr = base_state.const_array(mfi);
             const Array4<      Real>& pp_arr = p.array(mfi);
             ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
@@ -231,16 +257,17 @@ void make_gradp_pert (int level,
             compute_gradp_hse(p,rhopert,geom,z_phys_cc,mapfac,gradp,solverChoice);
         }
 
-        compute_gradp_z(p,geom,z_phys_nd,ebfact,gradp,solverChoice);
+        compute_gradp_z(p,geom,z_phys_cc,ebfact,gradp,solverChoice,
+                        solverChoice.zcc_vertical_metric(level));
 
-    } // not anelastic
+    } // FullyCompressible
 }
 
 /**
  * @brief Compute the full pressure gradient.
+ * @param[in] lev Level of refinement.
  * @param[in] p Pressure field.
  * @param[in] geom Geometry container.
- * @param[in] z_phys_nd Physical height on nodes.
  * @param[in] z_phys_cc Physical height on cell centers.
  * @param[in] mapfac Map factors.
  * @param[in] ebfact EB factory.
@@ -248,9 +275,9 @@ void make_gradp_pert (int level,
  * @param[in] solverChoice Solver options.
  */
 void
-compute_gradp (const MultiFab& p,
+compute_gradp (int lev,
+               const MultiFab& p,
                const Geometry& geom,
-               const MultiFab& z_phys_nd,
                const MultiFab& z_phys_cc,
                Vector<std::unique_ptr<MultiFab>>& mapfac,
                const eb_& ebfact,
@@ -258,7 +285,7 @@ compute_gradp (const MultiFab& p,
                const SolverChoice& solverChoice)
 {
     compute_gradp_xy(p,geom,z_phys_cc,mapfac,ebfact,gradp,solverChoice);
-    compute_gradp_z(p,geom,z_phys_nd,ebfact,gradp,solverChoice);
+    compute_gradp_z(p,geom,z_phys_cc,ebfact,gradp,solverChoice,solverChoice.zcc_vertical_metric(lev));
 }
 
 /**
@@ -295,7 +322,10 @@ compute_gradp_xy (const MultiFab& p,
     // *****************************************************************************
     // Take gradient of relevant quantity (p0, pres, or pert_pres = pres - p0)
     // *****************************************************************************
-    for ( MFIter mfi(p); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
@@ -316,7 +346,7 @@ compute_gradp_xy (const MultiFab& p,
             ParallelFor(tbx, tby,
             [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
-                //Note : mx/my == 1, so no map factor needed here
+                // Gradient in computational coordinates; the map factor is applied below
                 Real gpx = dxInv[0] * (p_arr(i,j,k) - p_arr(i-1,j,k));
 
                 if (l_use_terrain_fitted_coords) {
@@ -355,12 +385,12 @@ compute_gradp_xy (const MultiFab& p,
                 }
                 gpx_arr(i,j,k) = gpx;
 
-                // NOTE that the gradp array now carries the map factor!
+                // Apply the map factor; the stored gradp carries it
                 gpx_arr(i,j,k) *= mf_ux_arr(i,j,0);
             },
             [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
-                //Note : mx/my == 1, so no map factor needed here
+                // Gradient in computational coordinates; the map factor is applied below
                 Real gpy = dxInv[1] * (p_arr(i,j,k) - p_arr(i,j-1,k));
 
                 if (l_use_terrain_fitted_coords) {
@@ -399,7 +429,7 @@ compute_gradp_xy (const MultiFab& p,
                 }
                 gpy_arr(i,j,k) = gpy;
 
-                // NOTE that the gradp array now carries the map factor!
+                // Apply the map factor; the stored gradp carries it
                 gpy_arr(i,j,k) *= mf_vy_arr(i,j,0);
             });
 
@@ -539,6 +569,17 @@ compute_gradp_xy (const MultiFab& p,
 
             } // l_fitting
 
+            // Correct gradient with map factor, as in the non-EB branch
+            ParallelFor(tbx, tby,
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            {
+                gpx_arr(i,j,k) *= mf_ux_arr(i,j,0);
+            },
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            {
+                gpy_arr(i,j,k) *= mf_vy_arr(i,j,0);
+            });
+
         } // TerrainType::EB
 
     } // mfi
@@ -548,20 +589,23 @@ compute_gradp_xy (const MultiFab& p,
  * @brief Compute the vertical component of the pressure gradient.
  * @param[in] p Pressure field.
  * @param[in] geom Geometry container.
- * @param[in] z_phys_nd Physical height on nodes.
+ * @param[in] z_phys_cc Physical height on cell centers.
  * @param[in] ebfact EB factory.
  * @param[out] gradp Pressure gradient components.
  * @param[in] solverChoice Solver options.
+ * @param[in] use_zcc Use the distance between the cell centers (z_phys_cc) rather than dz:
+ *                    SolverChoice::zcc_vertical_metric of the level
  */
 void
 compute_gradp_z (const MultiFab& p,
                  const Geometry& geom,
-                 const MultiFab& z_phys_nd,
+                 const MultiFab& z_phys_cc,
                  const eb_& ebfact,
                  Vector<MultiFab>& gradp,
-                 const SolverChoice& solverChoice)
+                 const SolverChoice& solverChoice,
+                 bool use_zcc)
 {
-    const bool l_use_terrain_fitted_coords = (solverChoice.mesh_type != MeshType::ConstantDz);
+    const bool l_use_terrain_fitted_coords = use_zcc;
 
     const Box domain = geom.Domain();
     const int domain_klo = domain.smallEnd(2);
@@ -572,7 +616,10 @@ compute_gradp_z (const MultiFab& p,
     // *****************************************************************************
     // Take gradient of relevant quantity (p0, pres, or pert_pres = pres - p0)
     // *****************************************************************************
-    for ( MFIter mfi(p); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbz = mfi.nodaltilebox(2);
 
@@ -585,7 +632,7 @@ compute_gradp_z (const MultiFab& p,
         }
 
         // Terrain metrics
-        const Array4<const Real>& z_nd_arr = z_phys_nd.const_array(mfi);
+        const Array4<const Real>& z_cc_arr = z_phys_cc.const_array(mfi);
 
         const Array4<const Real>& p_arr = p.const_array(mfi);
 
@@ -595,8 +642,11 @@ compute_gradp_z (const MultiFab& p,
 
             ParallelFor(tbz, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
-                Real met_h_zeta = (l_use_terrain_fitted_coords) ? Compute_h_zeta_AtKface(i, j, k, dxInv, z_nd_arr) : 1;
-                gpz_arr(i,j,k) = dxInv[2] * ( p_arr(i,j,k)-p_arr(i,j,k-1) )  / met_h_zeta;
+                // The distance between the cell centers, which is what the hydrostatic base state and
+                //    the fast vertical pressure gradient (make_fast_coeffs) use
+                gpz_arr(i,j,k) = (l_use_terrain_fitted_coords) ?
+                    ( p_arr(i,j,k)-p_arr(i,j,k-1) ) / ( z_cc_arr(i,j,k)-z_cc_arr(i,j,k-1) ) :
+                    dxInv[2] * ( p_arr(i,j,k)-p_arr(i,j,k-1) );
             });
 
         } else {
@@ -750,7 +800,10 @@ compute_gradp_hse (const MultiFab& p,
 
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom.InvCellSizeArray();
 
-    for ( MFIter mfi(p); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
@@ -770,7 +823,7 @@ compute_gradp_hse (const MultiFab& p,
         ParallelFor(tbx, tby,
         [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            //Note : mx/my == 1, so no map factor needed here
+            // Gradient in computational coordinates; the map factor is applied below
             Real gpx = dxInv[0] * (p_arr(i,j,k) - p_arr(i-1,j,k));
 
             if (l_use_terrain_fitted_coords) {
@@ -789,12 +842,12 @@ compute_gradp_hse (const MultiFab& p,
             }
             gpx_arr(i,j,k) = gpx;
 
-            // NOTE that the gradp array now carries the map factor!
+            // Apply the map factor; the stored gradp carries it
             gpx_arr(i,j,k) *= mf_ux_arr(i,j,0);
         },
         [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            //Note : mx/my == 1, so no map factor needed here
+            // Gradient in computational coordinates; the map factor is applied below
             Real gpy = dxInv[1] * (p_arr(i,j,k) - p_arr(i,j-1,k));
 
             if (l_use_terrain_fitted_coords) {
@@ -813,7 +866,7 @@ compute_gradp_hse (const MultiFab& p,
             }
             gpy_arr(i,j,k) = gpy;
 
-            // NOTE that the gradp array now carries the map factor!
+            // Apply the map factor; the stored gradp carries it
             gpy_arr(i,j,k) *= mf_vy_arr(i,j,0);
         });
     } // mfi

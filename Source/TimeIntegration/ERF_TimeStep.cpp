@@ -82,7 +82,9 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 if (bdy_data_xlo[itime].size() == 0 && need_itime) {
                     bool is_anelastic = (solverChoice.compressibility_type[0] != CompressibilityType::FullyCompressible);
                     read_and_convert_from_wrfbdy(itime,nc_bdy_file,bdy_data_xlo,bdy_data_xhi,bdy_data_ylo,bdy_data_yhi,
-                                                 wrf_MUB, wrf_C1H, wrf_C2H, wrf_RDNW, wrf_PHB, z_phys_cc[lev], z_phys_nd[lev],
+                                                 wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
+                                                 mapfac[lev],
+                                                 z_phys_cc[lev], z_phys_nd[lev],
                                                  vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel], vars_new[lev][Vars::cons],
                                                  r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy, solverChoice.rebalance_wrf_input, domain_bcs_type,
                                                  real_width, bdy_time_interval, is_anelastic);
@@ -162,7 +164,15 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                            {&S_new, &rU_new[lev], &rV_new[lev], &rW_new[lev]});
     }
 
-    if (regrid_int > 0)  // We may need to regrid
+    // We may need to regrid: every regrid_int steps, or when a nest read from an init file
+    //     reaches its start time, which ErrorEst compares with t_new (= time here) as well.
+    //     The second needs no regrid_int, so a nest that starts after the run does not
+    //     force a regrid on every step. It regrids from level 0, at the start of a coarse step,
+    //     as the gridding at the start of the run does: a regrid from the nest's parent
+    //     could only clip the nest to fit inside the parent's grids.
+    const bool nest_due = (lev == 0) && (lev < max_level) && any_nest_start_due(t_new[lev]);
+
+    if (regrid_int > 0 || nest_due)
     {
         // help keep track of whether a level was already regridded
         // from a coarser level call to regrid
@@ -173,7 +183,9 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
         // it was taken care of during a coarser regrid
         if (lev < max_level)
         {
-            if ( (istep[lev] % regrid_int == 0) && (istep[lev] > last_regrid_step[lev]) )
+            const bool periodic_regrid = (regrid_int > 0) && (istep[lev] % regrid_int == 0) &&
+                                         (istep[lev] > last_regrid_step[lev]);
+            if (periodic_regrid || nest_due)
             {
                 // regrid could add newly refine levels (if finest_level < max_level)
                 // so we save the previous finest level index
@@ -205,6 +217,16 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
 #endif
 
                 regrid(lev, static_cast<Real>(time));
+
+                // A nest whose parent this regrid has just made can only be tagged now that
+                //    the parent exists: regrid again while that adds a level
+                if (nest_due) {
+                    int made_finest = old_finest;
+                    while (finest_level > made_finest && any_nest_start_due(t_new[lev])) {
+                        made_finest = finest_level;
+                        regrid(lev, static_cast<Real>(time));
+                    }
+                }
 
 #ifdef ERF_USE_PARTICLES
                 if (Microphysics::modelType(solverChoice.moisture_type) == MoistureModelType::Lagrangian) {
@@ -255,6 +277,16 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                     dt[k] = dt[k-1] / static_cast<double>(nsubsteps[k]);
                 }
 
+                // The CFL limit of a fixed dt on the new grids, before they take a step; a
+                // lowered fixed dt applies from the next coarse step
+                CheckFixedDtCFLLimitAfterRegrid(lev);
+
+                // A regridded level over steep terrain may need the variable beta_s before
+                // its first substep, not at the next ComputeDt
+                for (int k = lev+1; k <= finest_level; ++k) {
+                    CheckVariableBetaS(k);
+                }
+
                 // The terrain under each regridded level has moved with its
                 // grids.  Find it now, as start-up does, so that a level the
                 // nudging cannot handle (on a terrain-fitted mesh, one whose
@@ -282,16 +314,6 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                        << "ADVANCE from elapsed time = " << t_old[lev] << " to " << t_new[lev]
                        << " with dt = " << dt[lev] << std::endl;
     }
-
-#ifdef ERF_USE_WW3_COUPLING
-    amrex::Print() <<  " About to call send_to_ww3 from ERF_Timestep" << std::endl;
-    send_to_ww3(lev);
-    amrex::Print() <<  " About to call read_waves from ERF_Timestep"  << std::endl;
-    read_waves(lev);
-    //send_to_ww3(lev);
-    //read_waves(lev);
-    //send_to_ww3(lev);
-#endif
 
     // Start each SBM coarse/fine register interval before the coarse step.
     // It remains pending until the coarse advance and every fine substep are
@@ -341,6 +363,12 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
         // A fire on a finer level has reached this time too; its fields take the same time
         if (m_fire_coupler && m_fire_coupler->level() > lev) {
             m_fire_coupler->set_fields_time(t_new[lev]);
+        }
+#endif
+#ifdef ERF_USE_FLOOD
+        // A flood on a finer level has reached this time too
+        if (m_flood_coupler && m_flood_coupler->level() > lev) {
+            m_flood_coupler->set_fields_time(t_new[lev]);
         }
 #endif
     }

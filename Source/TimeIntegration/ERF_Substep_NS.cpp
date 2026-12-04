@@ -121,6 +121,7 @@ void erf_substep_NS (int step, int nrk,
     Real dzi = dxInv[2];
 
     auto dz_ptr = stretched_dz_d.data();
+    const bool l_stretched = (SolverChoice::mesh_type != MeshType::ConstantDz);
 
     const auto& ba = S_stage_data[IntVars::cons].boxArray();
     const auto& dm = S_stage_data[IntVars::cons].DistributionMap();
@@ -403,6 +404,10 @@ void erf_substep_NS (int step, int nrk,
         Box vbx = mfi.validbox();
         const auto& vbx_hi = ubound(vbx);
 
+        // The flux arrays cover the faces of the tile, so the faces on its high sides are
+        // written by the cells at the high end of the tile, not of the valid box
+        const auto& bx_hi = ubound(bx);
+
         const Array4<Real const>& zmom_src_arr   = zmom_src.const_array(mfi);
 
         const Array4<const Real>& stage_xmom = S_stage_data[IntVars::xmom].const_array(mfi);
@@ -478,18 +483,22 @@ void erf_substep_NS (int step, int nrk,
                                                    yflux_lo * (prim(i,j,k,0) + prim(i,j-1,k,0)) ) * dyi * mfsq) * myhalf;
 
             if (l_reflux) {
-                (flx_arr[0])(i,j,k,0) = xflux_lo;
+                // The flux registers take fluxes through the face area h_zeta = dz_ptr[k]/dz, as the
+                // slow fluxes are (ax*rho_u/mf_uy): ERF::post_timestep divides the correction by detJ
+                const Real h_zeta = (l_stretched) ? dz_ptr[k] * dzi : one;
+
+                (flx_arr[0])(i,j,k,0) = xflux_lo * h_zeta;
                 (flx_arr[0])(i,j,k,1) = (flx_arr[0])(i  ,j,k,0) * myhalf * (prim(i,j,k,0) + prim(i-1,j,k,0));
 
-                (flx_arr[1])(i,j,k,0) = yflux_lo;
+                (flx_arr[1])(i,j,k,0) = yflux_lo * h_zeta;
                 (flx_arr[1])(i,j,k,1) = (flx_arr[1])(i,j  ,k,0) * myhalf * (prim(i,j,k,0) + prim(i,j-1,k,0));
 
-                if (i == vbx_hi.x) {
-                    (flx_arr[0])(i+1,j,k,0) = xflux_hi;
+                if (i == bx_hi.x) {
+                    (flx_arr[0])(i+1,j,k,0) = xflux_hi * h_zeta;
                     (flx_arr[0])(i+1,j,k,1) = (flx_arr[0])(i+1,j,k,0) * myhalf * (prim(i,j,k,0) + prim(i+1,j,k,0));
                 }
-                if (j == vbx_hi.y) {
-                    (flx_arr[1])(i,j+1,k,0) = yflux_hi;
+                if (j == bx_hi.y) {
+                    (flx_arr[1])(i,j+1,k,0) = yflux_hi * h_zeta;
                     (flx_arr[1])(i,j+1,k,1) = (flx_arr[1])(i,j+1,k,0) * myhalf * (prim(i,j,k,0) + prim(i,j+1,k,0));
                 }
             }
@@ -536,7 +545,7 @@ void erf_substep_NS (int step, int nrk,
                     coeff_Q * (slow_rhs_cons(i,j,k-1,RhoTheta_comp) - temp_rhs_arr(i,j,k-1,RhoTheta_comp)) );
 
             // Explicit part of the vertical flux on each face is beta_1 * Omega. beta_1 on face k
-            // is factored out, and dbeta_1 is how much larger beta_1 is on the neighbouring faces,
+            // is factored out, and dbeta_1 is how much larger beta_1 is on the neighboring faces,
             // which is exactly zero (so the roundoff is that of a scalar beta_1) for uniform beta_s
             Real beta_1      = myhalf * (one - beta_s_a(i,j,k));
             Real dbeta_1_kp1 = myhalf * (one - beta_s_a(i,j,k+1)) - beta_1;
@@ -718,8 +727,9 @@ void erf_substep_NS (int step, int nrk,
         // We only add to the flux registers in the final RK step
         if (l_reflux) {
             int strt_comp_reflux = 0;
-            // For now we don't reflux (rho theta) because it seems to create issues at c/f boundaries
-            int  num_comp_reflux = 1;
+            // rho and (rho theta); only (rho theta) is refluxed (see ERF::post_timestep), since the
+            // coarse/fine faces of a fine level carry the coarse mass flux (CFFaceFluxes)
+            int  num_comp_reflux = 2;
             if (level < finest_level) {
                 fr_as_crse->CrseAdd(mfi,
                     {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},

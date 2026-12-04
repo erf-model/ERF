@@ -23,6 +23,14 @@ ERF::sum_integrated_quantities (double time)
 {
     BL_PROFILE("ERF::sum_integrated_quantities()");
 
+    // The point and line logs are asked for by name, so they are written whatever erf.v is
+    if (sample_point_sampler) {
+        run_line_sampler(*sample_point_sampler);
+    }
+    if (sample_line_sampler) {
+        run_line_sampler(*sample_line_sampler);
+    }
+
     if (verbose <= 0)
       return;
 
@@ -106,11 +114,16 @@ ERF::sum_integrated_quantities (double time)
 #endif
     }
 
-    Real h_avg_ustar = zero;
-    Real h_avg_tstar = zero;
-    Real h_avg_olen  = zero;
     Orientation zlo(Direction::z, Orientation::low);
-    if ((m_SurfaceLayer[zlo] != nullptr) && (NumDataLogs() > 0)) {
+    // With EB MOST (whatever zlo.type is), surface_sum samples the lowest grid
+    // plane, not the embedded surface. Its surface averages are unavailable;
+    // write NaN so the data log does not show zero or fill values as fluxes.
+    const bool eb_most = use_eb_surface_layer();
+    const Real surface_default = eb_most ? std::numeric_limits<Real>::quiet_NaN() : zero;
+    Real h_avg_ustar = surface_default;
+    Real h_avg_tstar = surface_default;
+    Real h_avg_olen  = surface_default;
+    if ((m_SurfaceLayer[zlo] != nullptr) && (NumDataLogs() > 0) && !eb_most) {
         // Sum each surface cell once: on grids split in z the planar arrays hold one
         // duplicate box per stacked 3D box
         h_avg_ustar = m_SurfaceLayer[zlo]->surface_sum(0, *m_SurfaceLayer[zlo]->get_u_star(0));
@@ -275,13 +288,6 @@ ERF::sum_integrated_quantities (double time)
 #ifdef AMREX_LAZY
     });
 #endif
-
-    if (sample_point_sampler) {
-        run_line_sampler(*sample_point_sampler);
-    }
-    if (sample_line_sampler) {
-        run_line_sampler(*sample_line_sampler);
-    }
 }
 
 void
@@ -335,7 +341,9 @@ ERF::sum_derived_quantities (double time)
 
         auto& dest2_fab = enstrophysq[mfi];
         derived::erf_derenstrophysq(bx, dest2_fab, 0, 1, src_fab, (*z_phys_cc[lev])[mfi], Geom(lev),
-                                    static_cast<Real>(t_new[0]), nullptr, lev);
+                                    static_cast<Real>(t_new[0]), nullptr, lev,
+                                    &(*mapfac[lev][MapFacType::m_x])[mfi],
+                                    &(*mapfac[lev][MapFacType::m_y])[mfi]);
     }
 
     // Copy the MF holding (u^2 + v^2 + w^2) into the MF that will hold rho (u^2 + v^2 + w^2)
@@ -480,7 +488,7 @@ ERF::sum_energy_quantities (double time)
                                                                 Array4<const Real>{};
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
-            // Mixing ratios of vapour, of all liquid (cloud and rain) and of all ice (cloud
+            // Mixing ratios of vapor, of all liquid (cloud and rain) and of all ice (cloud
             // ice, snow, graupel); the state holds rho_d times each species
             Real Qv = zero, Ql = zero, Qi = zero;
             if (is_moist) { GetMoistureVars(i, j, k, cons_arr, Qv, Ql, Qi, moist_idx); }
@@ -491,11 +499,11 @@ ERF::sum_energy_quantities (double time)
             Real TKE  = myhalf * ( cc_vel_arr(i,j,k,0)*cc_vel_arr(i,j,k,0)
                               + cc_vel_arr(i,j,k,1)*cc_vel_arr(i,j,k,1)
                               + cc_vel_arr(i,j,k,2)*cc_vel_arr(i,j,k,2) );
-            // Height of the cell centre
+            // Height of the cell center
             Real zval = (z_arr) ? z_arr(i,j,k) : prob_lo[2] + (Real(k) + myhalf)*dx[2];
 
             // Internal energy with constant heat capacities (Romps 2008, J. Atmos. Sci. 65,
-            // 3779), measured from liquid water at the triple point: vapour carries
+            // 3779), measured from liquid water at the triple point: vapor carries
             // E0v = L_v - R_v T_trip, ice -E0s with E0s = L_f. The latent heats this
             // implies follow Kirchhoff's law, e.g. L_v(T) = L_v + (c_pv - c_l)(T - T_trip).
             Real Cv   = Cp_d - R_d;
@@ -568,6 +576,110 @@ ERF::sum_energy_quantities (double time)
         data_log_energy << std::setw(datwidth) << std::setprecision(datprecision)  << tot_mass_avg;
         data_log_energy << std::setw(datwidth) << std::setprecision(datprecision)  << tot_energy_avg;
         data_log_energy << std::endl;
+
+      } // if IOProcessor
+#ifdef AMREX_LAZY
+    });
+#endif
+}
+
+/**
+ * Computes the volume integral of the linear acoustic energy density
+ *
+ *    e_a = p'^2 / (2 rho_0 c_0^2) + (1/2) rho_0 |u'|^2
+ *
+ * where p' = p - p_0 and rho_0, p_0 are the hydrostatic base state,
+ * c_0^2 = gamma p_0 / rho_0, and u' = u - acoustic_ref_vel. Writes
+ * time, the potential (pressure) part, the kinetic part and their sum
+ * to the file given by erf.acoustic_energy_data_log.
+ *
+ * @param time Current time
+ */
+void
+ERF::sum_acoustic_energy (double time)
+{
+    if (!do_acoustic_datalog) { return; }
+
+    BL_PROFILE("ERF::sum_acoustic_energy()");
+
+    const MoistureComponentIndices moist_idx = solverChoice.moisture_indices;
+    const auto ref_vel = acoustic_ref_vel;
+
+    Real ea_pot = zero;
+    Real ea_kin = zero;
+
+    for (int lev = 0; lev <= finest_level; lev++)
+    {
+        MultiFab mf_cc_vel(grids[lev], dmap[lev], AMREX_SPACEDIM, 0);
+        average_face_to_cellcenter(mf_cc_vel,0,
+                                   Array<const MultiFab*,3>{&vars_new[lev][Vars::xvel],
+                                                            &vars_new[lev][Vars::yvel],
+                                                            &vars_new[lev][Vars::zvel]});
+
+        MultiFab ea(grids[lev], dmap[lev], 2, 0);
+
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+        for (MFIter mfi(ea, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+        {
+            const Box& bx = mfi.tilebox();
+
+            const Array4<Real>&       ea_arr     = ea.array(mfi);
+            const Array4<const Real>& cc_vel_arr = mf_cc_vel.const_array(mfi);
+            const Array4<const Real>& cons_arr   = vars_new[lev][Vars::cons].const_array(mfi);
+            const Array4<const Real>& base_arr   = base_state[lev].const_array(mfi);
+
+            ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                Real qv    = (moist_idx.qv >= 0) ? cons_arr(i,j,k,moist_idx.qv)/cons_arr(i,j,k,Rho_comp) : zero;
+                Real p     = getPgivenRTh(cons_arr(i,j,k,RhoTheta_comp), qv);
+                Real r0    = base_arr(i,j,k,BaseState::r0_comp);
+                Real p0    = base_arr(i,j,k,BaseState::p0_comp);
+                Real c0sq  = Gamma * p0 / r0;
+                Real pp    = p - p0;
+                Real up    = cc_vel_arr(i,j,k,0) - ref_vel[0];
+                Real vp    = cc_vel_arr(i,j,k,1) - ref_vel[1];
+                Real wp    = cc_vel_arr(i,j,k,2) - ref_vel[2];
+
+                ea_arr(i,j,k,0) = myhalf * pp * pp / (r0 * c0sq);
+                ea_arr(i,j,k,1) = myhalf * r0 * (up*up + vp*vp + wp*wp);
+            });
+        }
+
+        auto& mfx = *mapfac[lev][MapFacType::m_x];
+        auto& mfy = *mapfac[lev][MapFacType::m_y];
+        auto&  dJ = *detJ_cc[lev];
+        ea_pot += volWgtSumMF(lev, ea, 0, dJ, mfx, mfy, true, true);
+        ea_kin += volWgtSumMF(lev, ea, 1, dJ, mfx, mfy, true, true);
+    }
+
+    const int nfoo = 2;
+    Real foo[nfoo] = {ea_pot,ea_kin};
+#ifdef AMREX_LAZY
+    Lazy::QueueReduction([=]() mutable {
+#endif
+    ParallelDescriptor::ReduceRealSum(
+        foo, nfoo, ParallelDescriptor::IOProcessorNumber());
+
+      if (ParallelDescriptor::IOProcessor()) {
+        ea_pot = foo[0];
+        ea_kin = foo[1];
+
+        std::ostream& data_log_acoustic = *acoustic_datalog;
+
+        if (time == double(0)) {
+            data_log_acoustic << "#" << std::setw(datwidth-1) << "time";
+            data_log_acoustic << std::setw(datwidth) << "Ea_pot";
+            data_log_acoustic << std::setw(datwidth) << "Ea_kin";
+            data_log_acoustic << std::setw(datwidth) << "Ea_tot";
+            data_log_acoustic << std::endl;
+        }
+        data_log_acoustic << std::setw(datwidth) << std::setprecision(timeprecision) << time;
+        data_log_acoustic << std::setw(datwidth) << std::setprecision(datprecision)  << ea_pot;
+        data_log_acoustic << std::setw(datwidth) << std::setprecision(datprecision)  << ea_kin;
+        data_log_acoustic << std::setw(datwidth) << std::setprecision(datprecision)  << ea_pot + ea_kin;
+        data_log_acoustic << std::endl;
 
       } // if IOProcessor
 #ifdef AMREX_LAZY

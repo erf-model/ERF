@@ -9,7 +9,8 @@
 #include <AMReX_MultiFab.H>
 #include <AMReX_Geometry.H>
 #include <AMReX_MFIter.H>
-#include <ERF_MicrophysicsUtils.H>
+#include <ERF_SaturationUtils.H>
+#include <ERF_DataStruct.H>
 #include <ERF_EOS.H>
 #include <ERF_IndexDefines.H>
 #include <ERF_Constants.H>
@@ -51,6 +52,7 @@ void compute_rh_from_conservative(amrex::MultiFab& RH_out,
         Array4<const Real> S_arr  = S_atm.const_array(mfi);
 
         // Kernel to compute RH at k=0
+        const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(bx, [=] AMREX_GPU_DEVICE(const IntVect& iv) {
             int i = iv[0];
             int j = iv[1];
@@ -83,7 +85,7 @@ void compute_rh_from_conservative(amrex::MultiFab& RH_out,
             Real T_K = theta * exner;
 
             // Compute saturation vapor pressure [mbar]
-            Real e_sat = erf_esatw(T_K, false);  // Use Flatau polynomial
+            Real e_sat = erf_esatw(T_K, sat_method);
 
             // Compute saturation mixing ratio [kg/kg]
             Real q_sat = erf_qsat_from_esat(e_sat, p_mbar);
@@ -141,7 +143,7 @@ void compute_t_from_conservative(amrex::MultiFab& T_out,
 }
 
 /**
- * Copy the k = 0 plane of a cell-centred atmospheric field into a MultiFab on the
+ * Copy the k = 0 plane of a cell-centered atmospheric field into a MultiFab on the
  * same boxes coarsened to one cell in z. A namespace-scope function because nvcc
  * rejects a device kernel inside a private member such as ERF::Advance.
  */
@@ -169,7 +171,7 @@ void fire_copy_k0_plane(amrex::MultiFab& dst_2d, const amrex::MultiFab& src_3d)
  * belongs to the caller (allocate a host copy once with
  * amrex::MFInfo().SetArena(amrex::The_Pinned_Arena()), or The_Managed_Arena(),
  * and reuse it). The copy completes before the call returns: the GPU stream is
- * synchronised, so the host may read dst, or the device read it, right away.
+ * synchronized, so the host may read dst, or the device read it, right away.
  * On a CPU build it is a plain copy.
  */
 inline

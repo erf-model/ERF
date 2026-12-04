@@ -13,11 +13,6 @@
 #include "ERF_InputsName.H"
 #include "ERF_InputPreflight.H"
 
-#ifdef ERF_USE_WW3_COUPLING
-#include <mpi.h>
-#include <AMReX_MPMD.H>
-#endif
-
 #ifdef ERF_USE_KOKKOS
 #include <Kokkos_Core.hpp>
 #endif
@@ -173,7 +168,7 @@ static void erf_flush_fortran_units () {}
  * Make a run that leaves through exit() before amrex::Finalize report failure.
  *
  * A normal run calls amrex::Finalize before main returns, so a process that reaches
- * exit() while AMReX is still initialised has stopped part-way -- with no final
+ * exit() while AMReX is still initialized has stopped part-way -- with no final
  * plotfile or checkpoint -- whatever status it asked for. The ways in are a Fortran STOP
  * in a coupled library (Noah-MP has 27, all exit status 0) and the exit() calls left in
  * ERF itself, some of which also pass 0. Run under Open MPI's launcher such a run is
@@ -191,7 +186,7 @@ static void erf_flush_fortran_units () {}
  * notices (Open MPI does; srun without --kill-on-bad-exit and some PMI setups may not).
  * So the trap calls MPI_Abort to tear the whole job down, guarded so that an MPI whose
  * own MPI_Abort ends in exit() (MPICH, Cray MPICH) cannot re-enter it, and skipped when
- * MPI is not initialised or already finalised.
+ * MPI is not initialized or already finalized.
  *
  * std::_Exit is the only way to change the status from here, and it skips the rest of the
  * exit sequence, which is what would flush the output buffers. Standard output is fully
@@ -207,7 +202,7 @@ void install_exit_trap ()
             std::cerr.flush();
             erf_flush_fortran_units();
             std::fflush(nullptr);
-            std::fputs("ERF: exit() was called while AMReX was still initialised, so the run "
+            std::fputs("ERF: exit() was called while AMReX was still initialized, so the run "
                        "stopped before finishing; the reason should be printed above (a "
                        "Fortran STOP in a coupled library such as Noah-MP, an error exit in "
                        "ERF, or an amrex::Abort under an MPI whose MPI_Abort calls exit()). "
@@ -237,8 +232,8 @@ void install_exit_trap ()
 int main (int argc, char* argv[])
 {
 
-// For the early exits below, which all come before amrex::Initialize (and, with
-// WW3 coupling, before amrex::MPMD::Initialize): MPI is ours to finalize.
+// For the early exits below, which all come before amrex::Initialize: MPI is ours
+// to finalize.
 auto finalize_mpi_and_return = [](int code) {
 #ifdef AMREX_USE_MPI
     MPI_Finalize();
@@ -310,12 +305,7 @@ auto finalize_mpi_and_return = [](int code) {
         return finalize_mpi_and_return(1);
     }
 
-#ifdef ERF_USE_WW3_COUPLING
-    MPI_Comm comm = amrex::MPMD::Initialize(argc, argv);
-    amrex::Initialize(argc,argv,true,comm,add_par);
-#else
     amrex::Initialize(argc,argv,true,MPI_COMM_WORLD,add_par);
-#endif
 
     install_exit_trap();
 
@@ -323,14 +313,6 @@ auto finalize_mpi_and_return = [](int code) {
     if (argc > 1 && std::string(argv[1]).find('=') == std::string::npos) {
         CheckForDuplicateInputs(argv[1]);
     }
-
-#ifdef ERF_USE_KOKKOS
-    // Initialize kokkos
-    if (!Kokkos::is_initialized()) {
-        Kokkos::initialize(Kokkos::InitializationSettings()
-                           .set_device_id(amrex::Gpu::Device::deviceId()));
-    }
-#endif
 
     // Save the inputs file name for later.
     if (!strchr(argv[1], '=')) {
@@ -366,21 +348,17 @@ auto finalize_mpi_and_return = [](int code) {
 
     // destroy timer for profiling
     BL_PROFILE_VAR_STOP(pmain);
-#ifdef ERF_USE_WW3_COUPLING
-    MPI_Barrier(MPI_COMM_WORLD);
-#endif
 
 #ifdef ERF_USE_KOKKOS
-    Kokkos::finalize();
+    // Kokkos is initialized only by what uses it (the Kokkos backend of RRTMGP), so
+    // only then is it finalized; by now everything that holds Kokkos views is gone
+    if (Kokkos::is_initialized()) {
+        Kokkos::finalize();
+    }
 #endif
 
     amrex::Finalize();
 #ifdef AMREX_USE_MPI
-#ifdef ERF_USE_WW3_COUPLING
-    // MPI was initialized above, before amrex::MPMD::Initialize, so MPMD::Finalize
-    // frees its communicator but leaves MPI_Finalize to us.
-    amrex::MPMD::Finalize();
-#endif
     MPI_Finalize();
 #endif
 }

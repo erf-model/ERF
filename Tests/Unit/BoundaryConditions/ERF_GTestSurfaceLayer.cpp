@@ -766,25 +766,24 @@ make_surface_slice (const BoxArray& ba, const DistributionMapping& dm, const Rea
 
 } // namespace
 
-TEST(SurfaceLayerCompatibility, EBAllowsNativeStateWithoutPlanarProviders)
+TEST(SurfaceLayerCompatibility, EBAllowsCustomRoughnessWithoutPlanarProviders)
 {
+    // Custom roughness is not an unsupported planar provider.
     EXPECT_TRUE(erf_surface_layer::planar_sources_supported_for_terrain(
-        TerrainType::EB, false, false, false, false, false, false));
+        TerrainType::EB, false, false, false, false, false));
 }
 
 TEST(SurfaceLayerCompatibility, EBRejectsPlanarSurfaceProviders)
 {
-    const std::array<std::array<bool, 6>, 6> providers{{
-        {{true, false, false, false, false, false}},
-        {{false, true, false, false, false, false}},
-        {{false, false, true, false, false, false}},
-        {{false, false, false, true, false, false}},
-        {{false, false, false, false, true, false}},
-        {{false, false, false, false, false, true}}}};
+    const std::array<std::array<bool, 5>, 5> providers{{
+        {{true, false, false, false, false}},
+        {{false, true, false, false, false}},
+        {{false, false, true, false, false}},
+        {{false, false, false, true, false}},
+        {{false, false, false, false, true}}}};
     for (const auto& provider : providers) {
         EXPECT_FALSE(erf_surface_layer::planar_sources_supported_for_terrain(
-            TerrainType::EB, provider[0], provider[1], provider[2], provider[3], provider[4],
-            provider[5]));
+            TerrainType::EB, provider[0], provider[1], provider[2], provider[3], provider[4]));
     }
 }
 
@@ -794,7 +793,7 @@ TEST(SurfaceLayerCompatibility, NonEBAllowsPlanarSurfaceProviders)
         TerrainType::None, TerrainType::StaticFittedMesh, TerrainType::MovingFittedMesh};
     for (const auto terrain_type : terrain_types) {
         EXPECT_TRUE(erf_surface_layer::planar_sources_supported_for_terrain(
-            terrain_type, true, true, true, true, true, true));
+            terrain_type, true, true, true, true, true));
     }
 }
 
@@ -955,6 +954,7 @@ TEST(SurfaceLayer, SkinMoistureFormIsPerLevel)
     moisture.setVal(no_flux_resistance, CanopyResistanceWithoutVPD, 1);
     moisture.setVal(no_flux_resistance, SoilResistance, 1);
     moisture.setVal(Real(1.0), GroundRelativeHumidity, 1);
+    moisture.setVal(Real(0.0), VaporDeficitParameter, 1);
     layer->get_mac_avg_ptr(0, 4)->setVal(q_air);      // reference-height mixing ratio
     layer->get_mac_avg_ptr(0, 6)->setVal(Real(5.0));  // wind speed
     layer->get_u_star(0)->setVal(Real(0.3));
@@ -962,7 +962,7 @@ TEST(SurfaceLayer, SkinMoistureFormIsPerLevel)
     std::unique_ptr<MultiFab> z_phys_nd;
 
     layer->set_skin_temperature(0, &skin);
-    layer->set_skin_moisture(0, &moisture, true, Real(0.0));
+    layer->set_skin_moisture(0, &moisture, true);
     layer->set_skin_moisture(1, nullptr);
     qsurf->setVal(Real(-1.0));
     layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);

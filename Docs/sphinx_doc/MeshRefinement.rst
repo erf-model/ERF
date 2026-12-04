@@ -13,6 +13,10 @@ allowing refinement in one coordinate direction but not another.
 
 We utilize two-way coupling, in which the coarse solution is used to provide boundary conditions for the fine solution
 and the fine solution is averaged down onto the coarser level.  In addition, we reflux all advected scalars to ensure conservation.
+Over terrain the momenta are averaged down as mass fluxes, with every equation set: the horizontal ones weighted by
+the face areas, and the vertical one as the flux :math:`\Omega` through the terrain-following faces, from which the
+coarse :math:`\rho w` is rebuilt with the coarse metric terms. The covered coarse cells so carry the fine mass fluxes;
+a plain average of :math:`\rho w` would not fit the coarse :math:`\rho u` and metric terms on sloping ground.
 (With immersed forcing, ``erf.if_average_down = fluid_mass`` weights that average by the fluid mass of the fine cells,
 which gives up conservation over the covered partial cells; see :ref:`Forcings <Forcings>`.)
 For coarse-to-fine communication we provide "ghost cell" data for cell-centered data and tangential momentum components to
@@ -53,10 +57,10 @@ is ``true``) goes back to interpolating the coarse momentum linearly in time on 
 not done with moving terrain.  This is done under one-way coupling as well as two-way, so that
 the fine level sees the same fluxes through its coarse-fine faces whichever coupling is used.
 
-The momenta themselves are not refluxed by default, so with two-way coupling the composite momentum
-is not conserved across coarse-fine faces normal to it: the fine interior gives up its momentum flux
-at the first fine cell, while the coarse level updates the coarse-fine face with its own flux at the
-covered coarse cell (issue #5017). With ``erf.momentum_reflux = true`` (the default is ``false``) the
+Without a reflux of the momenta, the composite momentum under two-way coupling is not conserved
+across coarse-fine faces normal to it: the fine interior gives up its momentum flux at the first fine
+cell, while the coarse level updates the coarse-fine face with its own flux at the covered coarse cell
+(issue #5017). With ``erf.momentum_reflux = true`` (the default) the
 pressure part of that flux, which is most of it in still air, is refluxed on the coarse-fine faces
 normal to the x- and y-momenta. Each level adds up the pressure its momenta saw over the coarse step
 of level 0, and at the end of that step each such coarse face is given the difference between the
@@ -65,14 +69,26 @@ width of the composite control volume :math:`(\Delta x_c + \Delta x_f)/2`, and t
 gave it. The impulse is given as a momentum source on those faces over the next coarse step, not at
 once: added at once it acts as an explicit acoustic update over a whole coarse step and grows where
 the coarse-fine faces of two directions meet. The momentum at the end of a step is therefore short
-by that step's impulse, which is not written to checkpoints. The advective and diffusive momentum
+by that step's impulse. With ``erf.v = 1`` each reflux prints it for the x- and the y-momentum, so
+that a momentum budget can count it. It is written to checkpoints (``Level_<lev>/MomRefluxX`` and
+``MomRefluxY``) and read on a restart, so a restarted run gives it as the run that wrote the
+checkpoint does; a checkpoint without it restarts with none. It is dropped when the coarse level's
+grids change, and it is not made in a step in which the grids of either level change. A level that
+loses its fine level gives its last impulse once, in the next step, and none after that; the
+budget does not close across that regrid. The advective and diffusive momentum
 fluxes, the momentum sources on these faces, the tangential momenta and :math:`\rho w` on z-faces are
-not refluxed. This is done only for fully compressible levels without terrain or EB, and takes the
-map factors to be one.
+not refluxed. This is done only for fully compressible levels on flat meshes, of constant or
+stretched dz, without EB, and takes the map factors to be one. Left at its default, the option is
+off where it is not done (an anelastic or pseudo-incompressible level, terrain or EB) and where the
+map factors can differ from one (``erf.test_mapfactor``, ``erf.test_mapfactor_amp``, or map factors
+read with the initial data); set to ``true`` with an anelastic or pseudo-incompressible level,
+terrain or EB, the run stops.
 
-When using the anelastic approximation, this ensures that the computation of the updates to the
-fine momentum do not use any values of the perturbational pressure from the coarser level since
-the perturbational pressure is not synchronized between levels.
+When using the anelastic or pseudo-incompressible approximation, interpolating the source term for
+the normal momentum on the coarse-fine interface (described above) also ensures that the computation of
+the updates to the fine momentum does not use any values of the perturbational pressure from the coarser
+level.  At these levels each level's projection gives its own perturbational pressure, which is not
+synchronized between levels.
 
 Note that any tagged region will be covered by one or more boxes.  The user may
 specify the refinement criteria and/or region to be covered, but not the decomposition of the region into
@@ -341,9 +357,13 @@ boxes printed if it is not.
 
 The base state is built independently on each level, against that level's own heights,
 and its vertical integration is causal upward -- so a level that stops partway up gets
-exactly the base state it would have had if it had been refined to the model top.  See
-:ref:`subsec:base-state-refined` for that, and :ref:`sec:nested-wrfinput` for the
-wrfinput-specific details.
+exactly the base state it would have had if it had been refined to the model top.  The
+integration is also carried on into the level's ghost cells above its top (and below its bottom)
+that lie inside the domain: the state there is filled from the coarser level as a perturbation
+from this base state, and over terrain the horizontal pressure gradient of the level's top cells
+reaches into those ghost cells, so a base state there out of balance with the top cells would
+drive a flow in an atmosphere at rest.  See :ref:`subsec:base-state-refined` for that, and
+:ref:`sec:nested-wrfinput` for the wrfinput-specific details.
 
 The restrictions are the same for both pathways: the PBL models and the column-integral
 derived quantities need entire columns and cannot be used on a level whose grids do not
@@ -371,6 +391,18 @@ All three terrain solvers (``erf.terrain_poisson_solver``) run such a level.  Th
 ``erf.wall_dist_type = terrain_height`` takes the ground heights a level does not hold from the
 coarser level.  With one-way coupling this is all the level needs; two-way coupling of such a
 level over terrain has not been tested yet.
+
+**Pseudo-incompressible runs** treat these faces the same way.  The projection there works on
+:math:`\beta\,\rho u` rather than :math:`\rho_0 u`, so the horizontal momenta outside the level and
+the coarse :math:`\Omega` come in the :math:`\rho u` scaling of the level's own momenta, and are
+multiplied by the level's :math:`\beta` with them, as on the side faces.
+
+**Compressible runs** over terrain set the :math:`\rho w` on these faces the same way in the
+fine-level fills, where the level is not refined in z: from the coarse :math:`\Omega`, with the
+horizontal momenta just outside the level from the coarse level.  The fine faces over a coarse
+face lie over different slopes, so the interpolated coarse :math:`\rho w` would give them fluxes
+that do not average to the coarse :math:`\Omega`.  A level refined in z takes the interpolated
+:math:`\rho w`.
 
 .. _subsec:moving-boxes:
 
@@ -410,7 +442,9 @@ Dynamically created tagging functions are based on runtime data specified in the
 These dynamically generated functions test on either state variables or quantities derived
 from them; the fields available are listed under ``erf.<indicator>.field_name`` in :ref:`inputs-regridding`.
 (We note that static refinement can also be achieved by using the refinement criteria as specified below
-but setting ``erf.regrid_int`` to a number greater than the total number of steps that will be taken.)
+but setting ``erf.regrid_int`` to a number greater than the total number of steps that will be taken.
+A wrfinput or met_em nest that starts after the run regrids from level 0 when it starts, whatever
+``erf.regrid_int`` is, so such a run does not keep its grids fixed; see :ref:`sec:nested-wrfinput`.)
 
 Available tests include
 

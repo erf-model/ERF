@@ -72,6 +72,7 @@ struct TwoStreamParams
 
     amrex::Real surface_albedo_sw = 0.3;
     amrex::Real surface_albedo_sw_diffuse = -1.0;
+    amrex::Real sw_visible_fraction = 0.5;
     amrex::Real surface_emissivity_lw = 0.99;
     amrex::Real t_sfc_default = 300.0;   // erf.rad_t_sfc
     amrex::Real rdOcp = RdoCp;
@@ -142,6 +143,7 @@ inline TwoStreamParams make_two_stream_params (const RadChoice& rc,
     p.cloud_asymmetry_factor = rc.cloud_asymmetry_factor;
     p.surface_albedo_sw = rc.surface_albedo_sw;
     p.surface_albedo_sw_diffuse = rc.surface_albedo_sw_diffuse;
+    p.sw_visible_fraction = rc.sw_visible_fraction;
     p.surface_emissivity_lw = rc.surface_emissivity_lw;
     p.t_sfc_default = rc.rad_t_sfc;
     p.rdOcp = rdOcp;
@@ -260,9 +262,71 @@ amrex::Real resolve_surface_albedo_sw (
     return alb;
 }
 
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool valid_surface_albedo (int i, int j, const amrex::Array4<const amrex::Real>* a) noexcept
+{
+    return a != nullptr && a->contains(i, j, 0) &&
+           amrex::Math::isfinite((*a)(i, j, 0, 0)) &&
+           (*a)(i, j, 0, 0) >= 0.0 && (*a)(i, j, 0, 0) <= 1.0;
+}
+
+/**
+ * @brief The ground's albedo for diffuse shortwave: the input @p surface_albedo_sw_diffuse, or the
+ * direct-beam albedo @p alb_dir of the column when that input is negative (not set).
+ * The one expression for the sweep and for what the sweep hands on
+ * (erf.ibseb.ground_sky_view).
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real resolve_surface_albedo_sw_diffuse (amrex::Real alb_dir, amrex::Real surface_albedo_sw_diffuse) noexcept
+{
+    return (surface_albedo_sw_diffuse >= 0.0) ? surface_albedo_sw_diffuse : alb_dir;
+}
+
+struct TwoStreamSurfaceAlbedos
+{
+    amrex::Real direct;
+    amrex::Real diffuse;
+};
+
+/**
+ * @brief Resolve the gray direct and diffuse albedos used by TwoStream.
+ *
+ * For SLM, combine its explicit visible and near-infrared albedos with the same
+ * spectral fraction used to partition the gray forcing. Otherwise retain the
+ * broadband heterogeneous/default precedence.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+TwoStreamSurfaceAlbedos resolve_two_stream_surface_albedos (
+    int i, int j,
+    const amrex::Array4<const amrex::Real>* hetero_alb_sw,
+    const TwoStreamParams& rad_choice,
+    bool has_hetero_alb,
+    const amrex::Array4<const amrex::Real>* slm_alb_dir_vis = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dir_nir = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dif_vis = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dif_nir = nullptr) noexcept
+{
+    TwoStreamSurfaceAlbedos result;
+    result.direct = resolve_surface_albedo_sw(i, j, hetero_alb_sw, rad_choice, has_hetero_alb);
+    if (valid_surface_albedo(i, j, slm_alb_dir_vis) &&
+        valid_surface_albedo(i, j, slm_alb_dir_nir)) {
+        result.direct = rad_choice.sw_visible_fraction * (*slm_alb_dir_vis)(i, j, 0, 0) +
+                        (1.0 - rad_choice.sw_visible_fraction) * (*slm_alb_dir_nir)(i, j, 0, 0);
+    }
+
+    result.diffuse = resolve_surface_albedo_sw_diffuse(
+        result.direct, rad_choice.surface_albedo_sw_diffuse);
+    if (valid_surface_albedo(i, j, slm_alb_dif_vis) &&
+        valid_surface_albedo(i, j, slm_alb_dif_nir)) {
+        result.diffuse = rad_choice.sw_visible_fraction * (*slm_alb_dif_vis)(i, j, 0, 0) +
+                         (1.0 - rad_choice.sw_visible_fraction) * (*slm_alb_dif_nir)(i, j, 0, 0);
+    }
+    return result;
+}
+
 /**
  * @brief A roof as the lower boundary of a column (erf.ibseb.two_stream_roofs): the
- * column under a building starts at the first cell above the building, on a grey,
+ * column under a building starts at the first cell above the building, on a gray,
  * diffuse surface with the roof face's own albedo, emissivity and skin temperature,
  * in place of the ground under the building seen through the building's cells.
  */
@@ -287,7 +351,7 @@ bool two_stream_starts_on_roof (int k_lower, int kbot) noexcept
 }
 
 /**
- * @brief The longwave a grey surface sends up: what it emits and the part of the
+ * @brief The longwave a gray surface sends up: what it emits and the part of the
  * longwave coming down that it reflects (Kirchhoff's law). The one expression for the
  * ground and for a roof (TwoStreamRoof), so the two give the same number to the last bit.
  */
@@ -296,18 +360,6 @@ amrex::Real grey_surface_lw_up (amrex::Real emissivity, amrex::Real temperature,
                                 amrex::Real sigma) noexcept
 {
     return emissivity * compute_thermal_intensity(temperature, sigma) + (amrex::Real(1.0) - emissivity) * lw_down;
-}
-
-/**
- * @brief The ground's albedo for diffuse shortwave: the input @p surface_albedo_sw_diffuse, or the
- * direct-beam albedo @p alb_dir of the column when that input is negative (not set).
- * The one expression for the sweep and for what the sweep hands on
- * (erf.ibseb.ground_sky_view).
- */
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-amrex::Real resolve_surface_albedo_sw_diffuse (amrex::Real alb_dir, amrex::Real surface_albedo_sw_diffuse) noexcept
-{
-    return (surface_albedo_sw_diffuse >= 0.0) ? surface_albedo_sw_diffuse : alb_dir;
 }
 
 /**
@@ -647,7 +699,7 @@ amrex::Real diagnose_cloud_fraction_prognostic (
  */
 namespace TwoStreamScratch {
     constexpr int DZ     = 0;  // layer thickness [m]
-    constexpr int Z      = 1;  // layer-centre height above the surface [m]
+    constexpr int Z      = 1;  // layer-center height above the surface [m]
     constexpr int TAU_SW = 2;  // shortwave optical depth per layer
     constexpr int F_DIR  = 3;  // direct beam at interfaces
     constexpr int A      = 4;  // adding-method albedo at interfaces
@@ -1033,7 +1085,11 @@ void vertical_two_stream_sweep (
     const amrex::Array4<amrex::Real>* rad_flux_out = nullptr,
     amrex::Real* cos_zenith_out = nullptr,
     amrex::Real* sw_beam_absorbed_out = nullptr,
-    const TwoStreamRoof* roof = nullptr)
+    const TwoStreamRoof* roof = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dir_vis = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dir_nir = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dif_vis = nullptr,
+    const amrex::Array4<const amrex::Real>* slm_alb_dif_nir = nullptr)
 {
     // Grid bounds: kbot is the box's bottom layer, kmin the layer on the column's lower
     // boundary (the ground, or the first layer above a roof), kmax the top layer.
@@ -1066,11 +1122,11 @@ void vertical_two_stream_sweep (
     const amrex::Real cp_air = Cp_d;              // Dry-air specific heat at constant pressure [J/(kg·K)]
 
     // ------------------------------------------------------------------
-    // Layer thickness dz_level(m) and layer-centre height z_level(m) above
+    // Layer thickness dz_level(m) and layer-center height z_level(m) above
     // the surface. On a stretched or terrain-following grid both come from
     // the interface heights: the height of face k over cell (i,j) is the
     // mean of its four nodes in z_phys_nd, so the thickness is the distance
-    // between the layer's two interfaces (not the centre-to-centre spacing,
+    // between the layer's two interfaces (not the center-to-center spacing,
     // which differs by the stretch ratio) and the top layer gets its own
     // thickness. Without z_phys_nd the spacing is uniform. The heating
     // divergence dF/(rho cp dz) and the mass path rho dz both use this
@@ -1158,10 +1214,13 @@ void vertical_two_stream_sweep (
     // Direct-beam albedo (per column, LSM field or fallback) and diffuse albedo
     // (surface_albedo_sw_diffuse, or the direct value when negative).
     // A roof reflects the beam and the diffuse light alike (one albedo per face).
-    const amrex::Real alb_dir = on_roof ? roof->albedo
-                              : resolve_surface_albedo_sw(i, j, hetero_alb_sw, rad_choice, has_hetero_alb_sw);
-    const amrex::Real alb_dif = on_roof ? roof->albedo
-                              : resolve_surface_albedo_sw_diffuse(alb_dir, rad_choice.surface_albedo_sw_diffuse);
+    const TwoStreamSurfaceAlbedos ground_albedos = resolve_two_stream_surface_albedos(
+        i, j, hetero_alb_sw, rad_choice, has_hetero_alb_sw,
+        slm_alb_dir_vis, slm_alb_dir_nir, slm_alb_dif_vis, slm_alb_dif_nir);
+    // A roof owns its boundary properties and must not inherit the underlying land
+    // column's albedos.
+    const amrex::Real alb_dir = on_roof ? roof->albedo : ground_albedos.direct;
+    const amrex::Real alb_dif = on_roof ? roof->albedo : ground_albedos.diffuse;
 
     if (rad_choice.sw_enabled && cos_zenith > 0.0) {
 
@@ -1345,7 +1404,7 @@ void vertical_two_stream_sweep (
     if (sw_beam_absorbed_out != nullptr) {
         // Select the beam before any arithmetic: with the shortwave off or the sun down
         // the scratch was never written, and a product formed ahead of the selection
-        // would raise the invalid flag on its signalling NaN.
+        // would raise the invalid flag on its signaling NaN.
         const bool lit = rad_choice.sw_enabled && cos_zenith > 0.0;
         const amrex::Real beam_low = lit ? F_dir(0) : amrex::Real(0.0);
         const amrex::Real beam_taken = on_roof ? roof->lit * beam_low : beam_low;

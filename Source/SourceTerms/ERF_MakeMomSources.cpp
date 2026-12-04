@@ -94,7 +94,8 @@ void make_mom_sources (int level,
     //    (none of them on a level that takes no acoustic substeps)
     bool use_Rayleigh_fast_uv = solverChoice.rayleigh_fast_uvT(level);
     bool use_Rayleigh_fast_w  = solverChoice.rayleigh_fast_w(level);
-    bool use_Rayleigh_impl_w  = solverChoice.rayleigh_implicit_w(level);
+    bool use_Rayleigh_impl_w  = solverChoice.rayleigh_implicit_w(level) ||
+                                solverChoice.rayleigh_slow_implicit_w(level);
     bool use_canopy_fast = solverChoice.forest_fast(level);
     bool use_ImmersedForcing_fast = solverChoice.immersed_forcing_fast(level);
 
@@ -319,10 +320,62 @@ void make_mom_sources (int level,
         }
     }
 
+    // The time interpolation of the nudging target (step 5 below) depends only on the
+    // time, so it is done once here rather than once per tile
+    const bool l_nudge_uv = solverChoice.nudging_from_input_sounding && is_slow_step &&
+                            (solverChoice.large_scale_forcing || solverChoice.nudging_u);
+    const bool l_lsf = solverChoice.large_scale_forcing;
+    const Real u_z1 = solverChoice.nudging_u_z1;
+    const Real u_z2 = solverChoice.nudging_u_z2;
+    Real uv_coeff_n = 1.0;
+    Real uv_coeff_np1 = 0.0;
+    // tau is set only when nudging is on: tau_nudging may be zero otherwise
+    Real tau = Real(0.0);
+    const Real *u_nudge_n = nullptr, *u_nudge_np1 = nullptr,
+               *v_nudge_n = nullptr, *v_nudge_np1 = nullptr;
+    if (l_nudge_uv && !l_lsf)
+    {
+        tau = Real(1.0) / input_sounding_data.tau_nudging;
+        int itime_n    = 0;
+        int itime_np1  = 0;
+        int n_sounding_times = input_sounding_data.input_sounding_time.size();
+
+        for (int nt = 1; nt < n_sounding_times; nt++) {
+            if (time > input_sounding_data.input_sounding_time[nt]) itime_n = nt;
+        }
+        if (itime_n == n_sounding_times-1) {
+            itime_np1 = itime_n;
+        } else {
+            itime_np1 = itime_n+1;
+            uv_coeff_np1 = (time                                           - input_sounding_data.input_sounding_time[itime_n]) /
+                        (input_sounding_data.input_sounding_time[itime_np1] - input_sounding_data.input_sounding_time[itime_n]);
+            uv_coeff_n   = Real(1.0) - uv_coeff_np1;
+        }
+        u_nudge_n = input_sounding_data.U_inp_sound_d[itime_n].dataPtr() + 1;
+        u_nudge_np1 = input_sounding_data.U_inp_sound_d[itime_np1].dataPtr() + 1;
+        v_nudge_n  = input_sounding_data.V_inp_sound_d[itime_n].dataPtr() + 1;
+        v_nudge_np1 = input_sounding_data.V_inp_sound_d[itime_np1].dataPtr() + 1;
+    } else if (l_nudge_uv) {
+        int itime_curr = 0;
+        int itime_next = 0;
+        uv_coeff_n = 1.0;
+        uv_coeff_np1 = 0.0;
+        tau = 1.0 / lsf_data.tau_lsf; // only applies to u,v LSF nudging
+
+        lsf_data.get_forcing_time_coeffs(time, itime_curr, itime_next, uv_coeff_n, uv_coeff_np1);
+        u_nudge_n   = lsf_data.u_int_lsf_d[itime_curr].dataPtr();
+        u_nudge_np1 = lsf_data.u_int_lsf_d[itime_next].dataPtr();
+        v_nudge_n   = lsf_data.v_int_lsf_d[itime_curr].dataPtr();
+        v_nudge_np1 = lsf_data.v_int_lsf_d[itime_next].dataPtr();
+    }
+
     // *****************************************************************************
     // Add all the other forcings
     // *****************************************************************************
-    for ( MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(S_data[IntVars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
@@ -511,7 +564,8 @@ void make_mom_sources (int level,
             }
         } // fast or slow step
 
-        // With FastImplicit the w damping is done implicitly in the substeps instead
+        // With FastImplicit the w damping is done implicitly in the substeps instead, and with
+        // SlowImplicit in the slow update (no_substep_fun)
         if ( (is_slow_step && !use_Rayleigh_fast_w && !use_Rayleigh_impl_w) ||
              (!is_slow_step && use_Rayleigh_fast_w) ) {
             if (rayleigh_damp_W) {
@@ -689,51 +743,8 @@ void make_mom_sources (int level,
         //    large_scale_forcing, per the NOTE in Inputs.rst. Likewise, nudging_u_z1/z2 only
         //    restrict the sounding-based branch.
         // *************************************************************************************
-        if (solverChoice.nudging_from_input_sounding && is_slow_step &&
-            (solverChoice.large_scale_forcing || solverChoice.nudging_u))
+        if (l_nudge_uv)
         {
-            const bool l_lsf = solverChoice.large_scale_forcing;
-            const Real u_z1 = solverChoice.nudging_u_z1;
-            const Real u_z2 = solverChoice.nudging_u_z2;
-            Real uv_coeff_n = 1.0;
-            Real uv_coeff_np1 = 0.0;
-            Real tau = Real(1.0) / input_sounding_data.tau_nudging;
-            const Real *u_nudge_n, *u_nudge_np1, *v_nudge_n, *v_nudge_np1;
-            if (!l_lsf)
-            {
-                int itime_n    = 0;
-                int itime_np1  = 0;
-                int n_sounding_times = input_sounding_data.input_sounding_time.size();
-
-                for (int nt = 1; nt < n_sounding_times; nt++) {
-                    if (time > input_sounding_data.input_sounding_time[nt]) itime_n = nt;
-                }
-                if (itime_n == n_sounding_times-1) {
-                    itime_np1 = itime_n;
-                } else {
-                    itime_np1 = itime_n+1;
-                    uv_coeff_np1 = (time                                           - input_sounding_data.input_sounding_time[itime_n]) /
-                                (input_sounding_data.input_sounding_time[itime_np1] - input_sounding_data.input_sounding_time[itime_n]);
-                    uv_coeff_n   = Real(1.0) - uv_coeff_np1;
-                }
-                u_nudge_n = input_sounding_data.U_inp_sound_d[itime_n].dataPtr() + 1;
-                u_nudge_np1 = input_sounding_data.U_inp_sound_d[itime_np1].dataPtr() + 1;
-                v_nudge_n  = input_sounding_data.V_inp_sound_d[itime_n].dataPtr() + 1;
-                v_nudge_np1 = input_sounding_data.V_inp_sound_d[itime_np1].dataPtr() + 1;
-            } else {
-                int itime_curr = 0;
-                int itime_next = 0;
-                uv_coeff_n = 1.0;
-                uv_coeff_np1 = 0.0;
-                tau = 1.0 / lsf_data.tau_lsf; // only applies to u,v LSF nudging
-
-                lsf_data.get_forcing_time_coeffs(time, itime_curr, itime_next, uv_coeff_n, uv_coeff_np1);
-                u_nudge_n   = lsf_data.u_int_lsf_d[itime_curr].dataPtr();
-                u_nudge_np1 = lsf_data.u_int_lsf_d[itime_next].dataPtr();
-                v_nudge_n   = lsf_data.v_int_lsf_d[itime_curr].dataPtr();
-                v_nudge_np1 = lsf_data.v_int_lsf_d[itime_next].dataPtr();
-            }
-
             ParallelFor(tbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
                 Real z = z_cc_arr(i,j,k);
@@ -758,10 +769,10 @@ void make_mom_sources (int level,
         // *****************************************************************************
 #if 0
         if (l_use_ndiff) {
-            const Array4<const Real>& mf_ux   = mapfac[MapFac::ux]->const_array(mfi);
-            const Array4<const Real>& mf_uy   = mapfac[MapFac::uy]->const_array(mfi);
-            const Array4<const Real>& mf_vx   = mapfac[MapFac::vx]->const_array(mfi);
-            const Array4<const Real>& mf_vy   = mapfac[MapFac::vy]->const_array(mfi);
+            const Array4<const Real>& mf_ux   = mapfac[MapFacType::u_x]->const_array(mfi);
+            const Array4<const Real>& mf_uy   = mapfac[MapFacType::u_y]->const_array(mfi);
+            const Array4<const Real>& mf_vx   = mapfac[MapFacType::v_x]->const_array(mfi);
+            const Array4<const Real>& mf_vy   = mapfac[MapFacType::v_y]->const_array(mfi);
             NumericalDiffusion_Xmom(tbx, dt, solverChoice.num_diff_coeff,
                                     u, cell_data, xmom_src_arr, mf_ux, mf_uy);
             NumericalDiffusion_Ymom(tby, dt, solverChoice.num_diff_coeff,
@@ -851,22 +862,25 @@ void make_mom_sources (int level,
         // *****************************************************************************
         // 9a. Add immersed source terms for terrain
         // *****************************************************************************
+        // erf.if_implicit_projection: on a level that projects the drag of the solid is inside the
+        // projection; a FullyCompressible level keeps it in the source term
+        const bool l_if_drag_in_projection = solverChoice.if_drag_in_projection(level);
         if (solverChoice.terrain_type == TerrainType::ImmersedForcing &&
            ((is_slow_step && !use_ImmersedForcing_fast) || (!is_slow_step && use_ImmersedForcing_fast))) {
 
             if (solverChoice.if_fraction_stress) {
                 ImmersedForcingTerrain_Xmom_FractionStress(tbx, u, v, w, cell_data, t_blank_arr, t_blank_xface_arr,
-                                                           xmom_src_arr, geom, solverChoice, dt, time);
+                                                           xmom_src_arr, geom, solverChoice, dt, time, l_if_drag_in_projection);
                 ImmersedForcingTerrain_Ymom_FractionStress(tby, u, v, w, cell_data, t_blank_arr, t_blank_yface_arr,
-                                                           ymom_src_arr, geom, solverChoice, dt, time);
+                                                           ymom_src_arr, geom, solverChoice, dt, time, l_if_drag_in_projection);
             } else {
                 ImmersedForcingTerrain_Xmom(tbx, u, v, w, cell_data, t_blank_arr, t_blank_xface_arr,
-                                            z_cc_arr, xmom_src_arr, geom, solverChoice, dt);
+                                            z_cc_arr, xmom_src_arr, geom, solverChoice, dt, l_if_drag_in_projection);
                 ImmersedForcingTerrain_Ymom(tby, u, v, w, cell_data, t_blank_arr, t_blank_yface_arr,
-                                            z_cc_arr, ymom_src_arr, geom, solverChoice, dt);
+                                            z_cc_arr, ymom_src_arr, geom, solverChoice, dt, l_if_drag_in_projection);
             }
             ImmersedForcingTerrain_Zmom(tbz, u, v, w, cell_data, t_blank_arr, t_blank_zface_arr,
-                                        z_cc_arr, zmom_src_arr, geom, solverChoice, dt);
+                                        z_cc_arr, zmom_src_arr, geom, solverChoice, dt, l_if_drag_in_projection);
         }
 
         // *****************************************************************************
@@ -876,11 +890,11 @@ void make_mom_sources (int level,
            ((is_slow_step && !use_ImmersedForcing_fast) || (!is_slow_step && use_ImmersedForcing_fast))) {
 
             ImmersedForcingBuildings_Xmom(tbx, u, v, w, cell_data, t_blank_arr, t_blank_xface_arr,
-                                          z_cc_arr, xmom_src_arr, geom, solverChoice, dt, is_slow_step);
+                                          z_cc_arr, xmom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
             ImmersedForcingBuildings_Ymom(tby, u, v, w, cell_data, t_blank_arr, t_blank_yface_arr,
-                                          z_cc_arr, ymom_src_arr, geom, solverChoice, dt, is_slow_step);
+                                          z_cc_arr, ymom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
             ImmersedForcingBuildings_Zmom(tbz, u, v, w, cell_data, t_blank_arr, t_blank_zface_arr,
-                                          z_cc_arr, zmom_src_arr, geom, solverChoice, dt, is_slow_step);
+                                          z_cc_arr, zmom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
         }
 
         // *****************************************************************************
@@ -889,7 +903,7 @@ void make_mom_sources (int level,
         if (is_slow_step && (enforce_massflux_x || enforce_massflux_y)) {
             // The mass fluxes are integrated over the cross-section, so their difference is
             //    divided by its area to give a tendency of rho*u (rho*v) at each point.
-            //    The divisor is never zero: an optimised build may divide before it tests
+            //    The divisor is never zero: an optimized build may divide before it tests
             //    the area, and 0/0 would then trip amrex.fpe_trap_invalid even when the
             //    result is discarded. For a positive area the divisor is the area itself.
             Real tau_inv = one / solverChoice.const_massflux_tau;

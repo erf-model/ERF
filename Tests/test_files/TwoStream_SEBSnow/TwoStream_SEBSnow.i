@@ -1,7 +1,7 @@
 # ------------------  INPUTS TO MAIN PROGRAM  -------------------
 # Regression motivation:
 # erf.radiation.seb_snow_enable puts one bulk snow layer on the two-stream
-# force-restore surface (Source/Radiation/TwoStream/ERF_ForceRestoreSnow.H), the
+# force-restore surface (Source/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSnow.H), the
 # snow routine of the ISBA scheme as in Douville, Royer and Mahfouf (1995,
 # Climate Dynamics 12, 21-35), Sec. 2.1, for bare ground.
 #
@@ -32,6 +32,7 @@ zhi.type = "SlipWall"
 zhi.theta_grad = 0.003
 
 erf.fixed_dt = 1.0
+erf.fixed_dt_cfl_limit = false  # keep the fixed dt the test was set up with (erf-model/ERF#5238)
 erf.v = 0
 amr.v = 0
 amr.max_level = 0

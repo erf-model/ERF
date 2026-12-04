@@ -12,6 +12,7 @@
 
 #include "ERF_Constants.H"
 #include "ERF_IndexDefines.H"
+#include "ERF_LengthScaleCellSize.H"
 #include "ERF_AdvStruct.H"
 #include "ERF_DampingStruct.H"
 #include "ERF_DiffStruct.H"
@@ -23,6 +24,7 @@
 #include "ERF_ShocTransportStruct.H"
 #include "ERF_CanopyTurbStruct.H"
 #include "ERF_MOSTUtils.H"
+#include "ERF_SaturationUtils.H"
 
 /**
  * Enum of possible plotfile types.
@@ -145,7 +147,7 @@ AMREX_ENUM(MeshType,
 );
 
 /**
- * @brief Linear solver for the anelastic projection on a terrain-fitted mesh.
+ * @brief Linear solver for the anelastic or pseudo-incompressible projection on a terrain-fitted mesh.
  *
  * gmres_fft is GMRES with ERF's TerrainPoisson operator and an FFT preconditioner (needs the
  * FFT build).  mlmg and gmres_mlmg use amrex::MLTerrainPoisson (AMReX-Codes/amrex#6030), the
@@ -814,6 +816,12 @@ struct SolverChoice {
 
         pp.query_enum_case_insensitive("moisture_model",moisture_type);
 
+        // Saturation vapor pressure correlation used throughout ERF. Morrison, WSM6
+        // and WDM6 keep their own correlations (and their Fortran agreement) unless
+        // override_native_saturation is set.
+        pp.query_enum_case_insensitive("saturation_method",saturation_method);
+        pp.queryAdd("override_native_saturation",override_native_saturation);
+
 #ifdef ERF_SBM_AMR_QUALIFICATION
         pp.queryAdd("sbm_amr_qualification_test", sbm_amr_qualification_test);
         pp.queryAdd("sbm_amr_qualification_expect_zero_flow",
@@ -887,6 +895,8 @@ struct SolverChoice {
             pp.queryAdd("sbm_particle_mixing", sbm_particle_mixing);
             pp.queryAdd("sbm_particle_mixing_kh", sbm_particle_mixing_kh);
             pp.queryAdd("sbm_particle_mixing_kv", sbm_particle_mixing_kv);
+            pp.queryAdd("sbm_particle_mixing_terrain_qualification",
+                        sbm_particle_mixing_terrain_qualification);
 
             if (sbm_nbins < 2 || (sbm_moment_mode != 1 && sbm_moment_mode != 2)) {
                 amrex::Error("SBM requires sbm_nbins >= 2 and sbm_moment_mode equal to 1 or 2");
@@ -1003,11 +1013,12 @@ struct SolverChoice {
         rad_type = RadiationType::None; // Default
         pp.query_enum_case_insensitive("radiation_model", rad_type);
 
-        // Verify that radiation model cannot be RRTMGP if ERF was not compiled with RRTMGP
-#ifndef ERF_USE_RRTMGP
+        // RRTMGP radiation reads its lookup tables with netCDF. Its AMReX backend needs
+        // nothing else; its Kokkos backend also needs USE_RRTMGP (see ERF_RRTMGP_Backend.H)
+#ifndef ERF_USE_NETCDF
         if (rad_type == RadiationType::RRTMGP)
         {
-            amrex::Error("ERF was not compiled with RRTMGP enabled!");
+            amrex::Error("RRTMGP radiation needs ERF compiled with netCDF (USE_NETCDF=TRUE)");
         }
 #endif
 
@@ -1109,6 +1120,13 @@ struct SolverChoice {
         // init_zphys returns before building it when the terrain is EB
         if (terrain_type == TerrainType::EB && buildings_type == BuildingsType::ImmersedForcing) {
             amrex::Error("erf.buildings_type = ImmersedForcing is not supported with erf.terrain_type = EB");
+        }
+
+        // Each surface builds its own EB index space, and the factories use only the last one
+        // (the buildings), so the terrain would be dropped without warning (#5188)
+        if (terrain_type == TerrainType::ImmersedForcing && buildings_type == BuildingsType::ImmersedForcing) {
+            amrex::Error("erf.terrain_type = ImmersedForcing and erf.buildings_type = ImmersedForcing "
+                         "cannot be used together");
         }
 
         if ( (moisture_type == MoistureType::SAM                ||
@@ -1276,9 +1294,11 @@ struct SolverChoice {
             }
         }
 
-        // Want to have different immersed forcing defaults depending on anelastic or fully compressible.
+        // Want to have different immersed forcing defaults depending on anelastic / pseudo-incompressible
+        // (any_anelastic is true for either) or fully compressible.
         // We should have different starting values because the stability of the method is dependent on dt.
-        // dt is coarser for anelastic --> need to loosen stiffness of immersed forcing.
+        // dt is coarser when the pressure comes from the projection (no acoustic substeps)
+        // --> need to loosen stiffness of immersed forcing.
         if (any_anelastic) {
             immersed_forcing_substep  = false;
             if_Cd_momentum            = amrex::Real(50.0);
@@ -1386,7 +1406,11 @@ struct SolverChoice {
         pp.query("face_sync_int", face_sync_int);
 
         // Spatially varying beta_s on the w-faces (implicit substepping only), set from the
-        //    terrain slope and the vertical acoustic Courant number (see make_fast_coeffs)
+        //    terrain slope and the vertical acoustic Courant number (see make_fast_coeffs).
+        //    If it is not given, it is turned on during the run on a terrain-fitted mesh where
+        //    beta_s is below the stability limit min(sigma^2, 1) (ERF::CheckVariableBetaS);
+        //    an explicit false keeps the constant beta_s
+        auto_variable_beta_s = !pp.contains("use_variable_beta_s");
         pp.queryAdd("use_variable_beta_s", use_variable_beta_s);
 
         // *******************************************************************************
@@ -1558,11 +1582,11 @@ struct SolverChoice {
             // The wall heat flux and the wall TKE are written by the slow scalar source; the
             // compressible fast substep (erf.immersed_forcing_substep) does not carry them
             if (immersed_forcing_substep) {
-                amrex::Abort("erf.if_wall_form = fraction_stress runs with the anelastic model (erf.compressibility_type not FullyCompressible on "
-                             "every level); it does not support erf.immersed_forcing_substep = true");
+                amrex::Abort("erf.if_wall_form = fraction_stress runs only where erf.compressibility_type is not FullyCompressible on "
+                             "every level; it does not support erf.immersed_forcing_substep = true");
             }
-            // ... and the solid cells are held (rho, theta, the moisture species) by the anelastic
-            // update only
+            // ... and the solid cells are held (rho, theta, the moisture species) by the update of an
+            // anelastic or pseudo-incompressible level only
             for (int lev = 0; lev <= max_level; ++lev) {
                 if (compressibility_type[lev] == CompressibilityType::FullyCompressible) {
                     amrex::Abort("erf.if_wall_form = fraction_stress needs erf.compressibility_type not FullyCompressible on every level (level " +
@@ -1583,7 +1607,7 @@ struct SolverChoice {
         }
         // Surface moisture condition of the fraction-stress law: a given kinematic moisture flux or
         // a given surface mixing ratio (not both), as erf.most.surf_moist_flux / erf.most.surf_moist
-        // on flat ground; it needs a moisture model that carries water vapour (the wall cell's qv
+        // on flat ground; it needs a moisture model that carries water vapor (the wall cell's qv
         // and the cell above's enter q* and the Obukhov length)
         {
             const bool moist_flux_set = (if_surf_moist_flux != zero);
@@ -1596,7 +1620,7 @@ struct SolverChoice {
                     amrex::Abort("erf.if_surf_moist_flux and erf.if_surf_moist: give one surface moisture condition, not both");
                 }
                 if (moisture_indices.qv == MoistureComponentIndices::absent) {
-                    amrex::Abort("erf.if_surf_moist_flux / erf.if_surf_moist need a moisture model that carries water vapour "
+                    amrex::Abort("erf.if_surf_moist_flux / erf.if_surf_moist need a moisture model that carries water vapor "
                                  "(erf.moisture_model)");
                 }
                 if (!(std::abs(if_surf_moist_flux) <= amrex::Real(0.01))) {
@@ -1604,7 +1628,7 @@ struct SolverChoice {
                                  "0.0001 is a strong evaporation)");
                 }
                 if (moist_surf_set && !(if_surf_moist <= amrex::Real(0.1))) {
-                    amrex::Abort("erf.if_surf_moist must be in [0, 0.1] kg/kg (a surface water vapour mixing ratio)");
+                    amrex::Abort("erf.if_surf_moist must be in [0, 0.1] kg/kg (a surface water vapor mixing ratio)");
                 }
             }
         }
@@ -1715,7 +1739,7 @@ struct SolverChoice {
             }
         }
 
-        // Implicit drag of the immersed forcing inside the anelastic projection (erf-model/ERF#4919
+        // Implicit drag of the immersed forcing inside the projection (erf-model/ERF#4919
         // for terrain, #4887 for buildings): each face momentum becomes (m* - grad phi) / (1 + dt rate),
         // with rate the drag rate of the source term on that face, and the solid is not frozen
         // afterwards, so the projected field stays divergence free in the solid too
@@ -1727,21 +1751,21 @@ struct SolverChoice {
                 amrex::Abort("erf.if_implicit_projection needs erf.terrain_type = ImmersedForcing or "
                              "erf.buildings_type = ImmersedForcing");
             }
-            if (if_terrain && if_buildings) {
-                amrex::Abort("erf.if_implicit_projection is not implemented for erf.terrain_type = ImmersedForcing "
-                             "together with erf.buildings_type = ImmersedForcing");
+            if (mesh_type == MeshType::VariableDz) {
+                amrex::Abort("erf.if_implicit_projection needs a mesh without terrain-fitted coordinates "
+                             "(constant or stretched dz)");
             }
-            if (mesh_type != MeshType::ConstantDz) {
-                amrex::Abort("erf.if_implicit_projection needs a constant-dz mesh");
-            }
+            // The drag is inside the projection on the levels that project; a FullyCompressible
+            // level has no projection and keeps the drag in the momentum source (if_drag_in_projection)
+            bool any_projecting_level = false;
             for (int lev = 0; lev <= max_level; ++lev) {
-                if (compressibility_type[lev] == CompressibilityType::FullyCompressible) {
-                    amrex::Abort("erf.if_implicit_projection needs erf.compressibility_type not FullyCompressible on every level");
+                if (compressibility_type[lev] != CompressibilityType::FullyCompressible) {
+                    any_projecting_level = true;
                 }
             }
-#ifndef ERF_USE_FFT
-            amrex::Abort("erf.if_implicit_projection needs a build with FFT (its GMRES solve is FFT-preconditioned)");
-#endif
+            if (!any_projecting_level) {
+                amrex::Abort("erf.if_implicit_projection needs erf.compressibility_type not FullyCompressible on at least one level");
+            }
         }
 
         // Flag to do MOST rotations with terrain
@@ -1873,11 +1897,37 @@ struct SolverChoice {
         use_num_diff = false;
 
             advChoice.init_params(pp_prefix);
+           diffChoice.init_params(pp_prefix);
+        dampingChoice.init_params(pp_prefix);
+         spongeChoice.init_params(pp_prefix);
 
-        // EB advection (EBAdvectionSrcForScalars, EBAdvectionSrcForMom) has only the centred and
+        // A level with thin immersed bodies is projected by project_velocity_tb, which has no
+        // drag coefficient, while erf.if_implicit_projection takes the drag out of the momentum
+        // source and leaves the solid faces unfrozen: the immersed solid would get no drag at all
+        if (if_implicit_projection && advChoice.have_zero_flux_faces) {
+            amrex::Abort("erf.if_implicit_projection is not supported with thin immersed bodies "
+                         "(erf.zero_xflux_faces, erf.zero_yflux_faces, erf.zero_zflux_faces): "
+                         "set erf.if_implicit_projection = false or remove the thin bodies");
+        }
+
+        // project_velocity_tb solves the constant-coefficient (anelastic) Poisson equation; it has
+        // no beta = rho0 theta0 / rho, so it would not enforce the pseudo-incompressible constraint
+        if (advChoice.have_zero_flux_faces) {
+            for (int lev = 0; lev <= max_level; ++lev) {
+                if (compressibility_type[lev] == CompressibilityType::PseudoIncompressible) {
+                    amrex::Abort("Thin immersed bodies (erf.zero_xflux_faces, erf.zero_yflux_faces, "
+                                 "erf.zero_zflux_faces) are not supported with "
+                                 "erf.compressibility_type = PseudoIncompressible (level " +
+                                 std::to_string(lev) + ")");
+                }
+            }
+        }
+
+        // EB advection (EBAdvectionSrcForScalars, EBAdvectionSrcForMom) has only the centered and
         // upwind schemes; with any other the fluxes are never set and, in a Release build, the
         // fields are not advected at all.  The moist scalars default to WENO3, so they are checked
         // only when they are advected.
+        bool any_projection = false;
         if (terrain_type == TerrainType::EB) {
             auto eb_supports = [] (AdvType t) {
                 return (t == AdvType::Centered_2nd || t == AdvType::Upwind_3rd ||
@@ -1899,12 +1949,25 @@ struct SolverChoice {
                 check_eb_adv("moistscal_horiz_adv_type", advChoice.moistscal_horiz_adv_type);
                 check_eb_adv("moistscal_vert_adv_type",  advChoice.moistscal_vert_adv_type);
             }
-        }
 
-           diffChoice.init_params(pp_prefix);
-        dampingChoice.init_params(pp_prefix);
-         spongeChoice.init_params(pp_prefix);
-             ebChoice.init_params(pp_prefix);
+            // Covering zero-area faces is required if any level projects every step
+            for (int lev = 0; lev <= max_level; ++lev) {
+                any_projection |= (compressibility_type[lev] != CompressibilityType::FullyCompressible);
+            }
+        }
+        ebChoice.init_params(pp_prefix, any_projection);
+
+        // SlowImplicit damps w implicitly in the update of a level without acoustic substeps; a
+        // level with substeps has FastImplicit for that
+        if (dampingChoice.rayleigh_damping_type == RayleighDampingType::SlowImplicit) {
+            for (int lev = 0; lev <= max_level; ++lev) {
+                if (level_substeps(lev)) {
+                    amrex::Abort("erf.rayleigh_damping_type = SlowImplicit needs a level without acoustic"
+                                 " substeps (anelastic, pseudo-incompressible or RK3_NoSubstepping); level " +
+                                 std::to_string(lev) + " takes them: use FastImplicit");
+                }
+            }
+        }
 
         // A level that takes no acoustic substeps applies these terms on the slow step instead
         // (level_substeps); say so when they were asked for
@@ -1928,11 +1991,29 @@ struct SolverChoice {
         turbChoice.resize(max_level+1);
         for (int lev = 0; lev <= max_level; lev++) {
             turbChoice[lev].init_params(lev,max_level,pp_prefix);
-            // the moist TKE buoyancy of the k-eqn RANS reads the water vapour and its flux
+            // the moist TKE buoyancy of the k-eqn RANS reads the water vapor and its flux
             if (turbChoice[lev].rans_moist_buoyancy &&
                 moisture_indices.qv == MoistureComponentIndices::absent) {
-                amrex::Abort("erf.rans_moist_buoyancy needs a moisture model that carries water vapour "
+                amrex::Abort("erf.rans_moist_buoyancy needs a moisture model that carries water vapor "
                              "(erf.moisture_model; level " + std::to_string(lev) + ")");
+            }
+            // the log-consistent shear of the k-eqn RANS assumes the log law of the ground below
+            // the cell: not with a cut-cell or immersed surface, nor with thin immersed bodies
+            if (turbChoice[lev].rans_shear_stencil == RANSShearStencil::log_law) {
+                if (terrain_type == TerrainType::EB || terrain_type == TerrainType::ImmersedForcing ||
+                    buildings_type == BuildingsType::ImmersedForcing) {
+                    amrex::Abort("erf.rans_shear_stencil = log_law is not available with erf.terrain_type = EB or "
+                                 "ImmersedForcing or erf.buildings_type = ImmersedForcing");
+                }
+                // the wall distance is that of the initial mesh, the height differences move
+                if (terrain_type == TerrainType::MovingFittedMesh) {
+                    amrex::Abort("erf.rans_shear_stencil = log_law is not available with erf.terrain_type = "
+                                 "MovingFittedMesh");
+                }
+                if (advChoice.have_zero_flux_faces) {
+                    amrex::Abort("erf.rans_shear_stencil = log_law is not available with thin immersed bodies "
+                                 "(erf.zero_xflux_faces, erf.zero_yflux_faces, erf.zero_zflux_faces)");
+                }
             }
         }
 
@@ -1974,8 +2055,23 @@ struct SolverChoice {
         }
 
         // erf.radiation_model = TwoStream selects the two-stream model; its
-        // erf.radiation.* sub-options are read only then.
-        radChoice.init_params(rad_type == RadiationType::TwoStream, pp_prefix);
+        // erf.radiation.* sub-options are read only then. With RRTMGP only the
+        // force-restore ground's erf.radiation.seb_* inputs are read (ForceRestoreRRTMGP).
+        radChoice.init_params(rad_type == RadiationType::TwoStream,
+                              rad_type == RadiationType::RRTMGP, pp_prefix);
+        // The soil and land-use categories per column from the file feed the two-stream
+        // balance's surface moisture. A land-surface or urban model owns the surface, and
+        // the balance does not supply the surface's moisture then. Checked here, before any
+        // level is made: the land model reads the initial file when the level is made, and
+        // would stop first on the soil fields it needs.
+        if ((radChoice.seb_soil_type_from_file || radChoice.seb_vegetation_type_from_file) &&
+            (lsm_type != LandSurfaceType::None || urban_type != UrbanType::None)) {
+            amrex::Abort(std::string("erf.radiation.seb_") +
+                         (radChoice.seb_soil_type_from_file ? "soil" : "vegetation") +
+                         "_type_from_file = true cannot be used with a land-surface, urban "
+                         "or surface model: it owns the surface, and the two-stream balance "
+                         "does not supply the surface's moisture");
+        }
         if (rad_type == RadiationType::RRTMGP) {
             rrtmgpSolarChoice.read(pp_prefix);
         }
@@ -2040,7 +2136,14 @@ struct SolverChoice {
         // What's the strength of the bdy nudging?
         pp.queryAdd("bdy_nudge_factor",bdy_nudge_factor);
 
-        // Optionally use the dry-air density reconstructed from wrfbdy.
+        // Optionally use the dry-air density reconstructed from wrfbdy.  It defaults to true only
+        // when level 0 is FullyCompressible: an anelastic level holds rho at rho0, and a
+        // pseudo-incompressible level ties rho theta to rho0 theta0, so neither can take the WRF
+        // density.  An explicit true there still aborts (ERF::ParameterSanityChecks).
+        if (!compressibility_type.empty() &&
+            compressibility_type[0] != CompressibilityType::FullyCompressible) {
+            use_wrf_bdy_density = false;
+        }
         pp.queryAdd("use_wrf_bdy_density", use_wrf_bdy_density);
 
         if (!use_real_bcs || init_type != InitType::WRFInput) {
@@ -2162,7 +2265,8 @@ struct SolverChoice {
             }
         }
 
-        // The implicit vertical diffusion is only second order in an anelastic run when
+        // The implicit vertical diffusion is only second order at an anelastic or
+        // pseudo-incompressible level (the RK2 / MidPoint integrators) when
         // the two stages are the midpoint method and the solve is done in the first stage
         // alone: S^* = S^n + (dt/2) F(S^*) and S^{n+1} = S^n + dt F(S^*) give
         // S^* = (S^n + S^{n+1})/2, i.e. the implicit midpoint rule.  Solving again in the
@@ -2186,7 +2290,7 @@ struct SolverChoice {
                                        << " because anelastic with MidPoint solves in the first stage only."
                                        << std::endl;
                     }
-                    // The anelastic integrator only takes two stages, so [2] is never used
+                    // The anelastic / pseudo-incompressible integrator only takes two stages, so [2] is never used
                     vert_implicit_fac[lev][1] = zero;
                     vert_implicit_fac[lev][2] = zero;
                 }
@@ -2233,7 +2337,8 @@ struct SolverChoice {
         coupling_type = CouplingType::TwoWay; // Default
         pp.query_enum_case_insensitive("coupling_type",coupling_type);
 
-        // Test for hybrid (compressible + anelastic) -- in this case we must use one-way coupling
+        // Test for hybrid (compressible + anelastic or pseudo-incompressible) -- in this case we must
+        // use one-way coupling
         if (any_anelastic && any_compress) {
             coupling_type = CouplingType::OneWay;
         }
@@ -2737,6 +2842,11 @@ struct SolverChoice {
         } else {
             amrex::Print() << "Moisture Model: None" << std::endl;
         }
+        amrex::Print() << "Saturation Method: " << amrex::getEnumNameString(saturation_method);
+        if (override_native_saturation) {
+            amrex::Print() << " (overrides the Morrison/WSM6/WDM6 correlations)";
+        }
+        amrex::Print() << std::endl;
 
         if (terrain_type == TerrainType::StaticFittedMesh) {
             amrex::Print() << "Terrain Type: StaticFittedMesh" << std::endl;
@@ -2921,6 +3031,16 @@ struct SolverChoice {
     inline static
     MeshType mesh_type = MeshType::ConstantDz;
 
+    // Saturation vapor pressure correlation (erf.saturation_method). Static so
+    // that code without a SolverChoice in scope can read it on the host; copy it
+    // to a local before capturing it in a GPU kernel.
+    inline static
+    SatMethod saturation_method = SatMethod::Flatau;
+
+    // Let saturation_method replace the native Morrison/WSM6/WDM6 correlations
+    inline static
+    bool override_native_saturation = false;
+
     /**
      * @brief Override the globally selected mesh type.
      * @param new_mesh_type Mesh type to store.
@@ -2961,6 +3081,9 @@ struct SolverChoice {
     // if true, beta_s varies on the w-faces
     // and beta_s itself is not used (implicit substepping only)
     bool use_variable_beta_s = false;
+    // true if erf.use_variable_beta_s is not given in the inputs, so that it may be turned on
+    // where the constant beta_s is below the stability limit min(sigma^2, 1) of the terrain
+    bool auto_variable_beta_s = true;
 
     // divergence damping coefficient: how far (rho theta) is projected forward
     // in the horizontal momentum equations of the acoustic substepping
@@ -3023,7 +3146,7 @@ struct SolverChoice {
     // Use a point-implicit (linearly-implicit) formulation of the immersed-forcing
     // drag. Defaults to false (explicit forward-Euler source).
     bool        if_implicit_drag      = false;
-    bool        if_implicit_projection = false;  // erf.if_implicit_projection: solid drag (terrain or buildings) inside the anelastic projection
+    bool        if_implicit_projection = false;  // erf.if_implicit_projection: solid drag (terrain or buildings) inside the projection of an Anelastic or PseudoIncompressible level
     // immersed forcing MOST parameters.
     amrex::Real if_z0                    = amrex::Real(0.1);   // [m]
     amrex::Real if_surf_temp_flux        = amrex::Real(1e-8);  // [K m/s]
@@ -3130,11 +3253,24 @@ struct SolverChoice {
     std::string mean_vars_reset_mode = "plotfile";
     amrex::Real mean_vars_reset_time = -one;
 
-    // Building forcing and its landmask use the same horizontal resolution cutoff.
+    /**
+     * True when the drag of the immersed solid is applied inside the projection on this
+     * level (erf.if_implicit_projection on a level that is not FullyCompressible). A
+     * FullyCompressible level has no projection, so it keeps the drag in the momentum source.
+     */
+    [[nodiscard]] bool if_drag_in_projection (int lev) const noexcept
+    {
+        return if_implicit_projection &&
+               (compressibility_type[lev] != CompressibilityType::FullyCompressible);
+    }
+
+    // Building forcing and its landmask use the same horizontal resolution cutoff, with dx in
+    // place of a dy over one cell, and the reverse.
     [[nodiscard]] bool use_building_immersed_forcing (const amrex::Geometry& geom) const noexcept
     {
+        const auto len = LengthScaleCellSize(geom);
         return buildings_type == BuildingsType::ImmersedForcing &&
-               std::sqrt(geom.CellSize(0) * geom.CellSize(1)) <=
+               std::sqrt(len[0] * len[1]) <=
                    amrex::Real(50.0) * (one + amrex::Real(1.e-6));
     }
 
@@ -3161,12 +3297,38 @@ struct SolverChoice {
                dampingChoice.rayleigh_damping_type == RayleighDampingType::FastExplicit;
     }
 
+    // Whether the vertical pressure gradient on level lev, in the slow and the fast terms, uses
+    // the distance between the cell centers z_phys_cc rather than dz.  Always on a mesh other
+    // than ConstantDz; on a ConstantDz mesh only where the base state is nested
+    // (ERF::build_nested_base_state sets zcc_vertical_metric_lev), since its cell centers are
+    // then placed to hold the base state in balance and are no longer dz apart.
+    [[nodiscard]] bool zcc_vertical_metric (int lev) const noexcept
+    {
+        if (mesh_type != MeshType::ConstantDz) { return true; }
+        return lev >= 0 && lev < static_cast<int>(zcc_vertical_metric_lev.size()) &&
+               zcc_vertical_metric_lev[lev] != 0;
+    }
+    amrex::Vector<int> zcc_vertical_metric_lev;
+
     // Implicit Rayleigh damping of w in the substeps (FastImplicit with erf.rayleigh_damp_W).
     // It replaces the explicit w damping, which is then applied on neither step.
     [[nodiscard]] bool rayleigh_implicit_w (int lev) const noexcept
     {
         return level_substeps(lev) && dampingChoice.rayleigh_damp_W &&
                dampingChoice.rayleigh_damping_type == RayleighDampingType::FastImplicit;
+    }
+
+    // Implicit Rayleigh damping of w on the slow step (with erf.rayleigh_damp_W), on a level without
+    // acoustic substeps: with SlowImplicit, and by default (erf.rayleigh_damping_type not given) on
+    // an anelastic or pseudo-incompressible level, whose dt is not limited by the sound speed.  It
+    // replaces the explicit w damping of SlowExplicit, which is unstable once
+    // rayleigh_dampcoef * dt reaches 2 (RK2) or 2.5 (RK3).
+    [[nodiscard]] bool rayleigh_slow_implicit_w (int lev) const noexcept
+    {
+        if (level_substeps(lev) || !dampingChoice.rayleigh_damp_W) { return false; }
+        if (dampingChoice.rayleigh_damping_type == RayleighDampingType::SlowImplicit) { return true; }
+        return !dampingChoice.rayleigh_damping_type_given &&
+               compressibility_type[lev] != CompressibilityType::FullyCompressible;
     }
 
     // Canopy drag in the substeps (erf.forest_substep)
@@ -3325,11 +3487,14 @@ struct SolverChoice {
     amrex::Vector<amrex::Real> sbm_edges;
     amrex::Vector<amrex::Real> sbm_pivots;
     amrex::Vector<amrex::Real> sbm_fixture_initial_state;
-    // The fixture state of cells whose centre lies in the upper half of the x domain
+    // The fixture state of cells whose center lies in the upper half of the x domain
     amrex::Vector<amrex::Real> sbm_fixture_initial_state_xhi;
     std::string sbm_particle_mixing{"None"};
     amrex::Real sbm_particle_mixing_kh{0};
     amrex::Real sbm_particle_mixing_kv{0};
+    // Qualification only: particle mixing on a terrain-fitted mesh, which has
+    // not passed its release gates.
+    bool sbm_particle_mixing_terrain_qualification{false};
     WindFarmType windfarm_type;
     WindFarmLocType windfarm_loc_type;
     LandSurfaceType lsm_type;
@@ -3346,16 +3511,16 @@ struct SolverChoice {
     /** @brief True when the radiation model's outputs feed the land model
      *  (downwelling shortwave, downwelling longwave, solar zenith angle). RRTMGP
      *  writes them for any land model through lsm_output_ptrs; the two-stream
-     *  model writes the broadband three for Noah-MP only
-     *  (TwoStreamRadiation::write_land_forcing), since SLM wants the visible /
-     *  near-infrared direct / diffuse split it does not compute. Both register
+     *  model writes broadband forcing for Noah-MP and partitions its direct and
+     *  diffuse shortwave into visible / near-infrared forcing for SLM. Both register
      *  the outputs in ERF::init_stuff and write them in ERF::advance_radiation;
      *  every site that encodes that rule must use this predicate so wiring
      *  another model in (e.g. Simple, which already runs through the interface)
      *  is one edit. */
     [[nodiscard]] bool rad_feeds_lsm () const {
         return (rad_type == RadiationType::RRTMGP) ||
-               (rad_type == RadiationType::TwoStream && lsm_type == LandSurfaceType::NOAHMP);
+               (rad_type == RadiationType::TwoStream &&
+                (lsm_type == LandSurfaceType::NOAHMP || lsm_type == LandSurfaceType::SLM));
     }
 
     // Does an external ocean coupler supply SST? See the query in init_params.
@@ -3496,6 +3661,8 @@ struct SolverChoice {
  * @brief Time off-centering coefficient for forward weighting.
  * @var SolverChoice::use_variable_beta_s
  * @brief Whether beta_s varies on the w-faces with the terrain slope and acoustic Courant number.
+ * @var SolverChoice::auto_variable_beta_s
+ * @brief Whether erf.use_variable_beta_s may be turned on automatically (it is not set in the inputs).
  * @var SolverChoice::beta_d
  * @brief Divergence damping coefficient used in the acoustic substepping.
  * @var SolverChoice::vert_implicit_fac
@@ -3605,7 +3772,7 @@ struct SolverChoice {
  * (if_implicit_drag), without which the explicit rate at rims and corners
  * drives the density negative within seconds. The momentum kernels take the
  * blanking of a face from the two cells it joins (solid if either is), so
- * the staircase is the same with and without the face-centred blanking of
+ * the staircase is the same with and without the face-centered blanking of
  * the build; a face between a solid and a fluid cell is wall-normal and gets
  * the interior drag toward zero (no penetration) whichever row it lies in,
  * and a face between two solid cells the roof or wall law of its row (with

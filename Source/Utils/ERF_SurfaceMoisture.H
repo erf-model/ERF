@@ -22,11 +22,14 @@ namespace erf_surface_moisture {
 
 /**
  * Components of the per-column field the balance hands the surface layer
- * (TwoStreamRadiation::seb_surface_moisture): the soil-water factor beta in [0, 1]; with a
+ * (ForceRestoreLand::seb_surface_moisture): the soil-water factor beta in [0, 1]; with a
  * soil type, the bare-soil resistance [s/m] and the relative humidity of the bare soil's
  * pore air; with a vegetation type as well, the vegetated fraction and the canopy
- * resistance without its vapour-deficit factor [s/m]. Absent pieces are a fraction of 0,
- * resistances of no_flux_resistance (1e6 s/m) and a relative humidity of 1.
+ * resistance without its vapor-deficit factor [s/m], and the canopy's vapor-deficit
+ * parameter HS [1/(kg/kg)], which canopy_resistance applies with the air's mixing ratio.
+ * Absent pieces are a fraction of 0, resistances of no_flux_resistance (1e6 s/m), a
+ * relative humidity of 1 and an HS of 0. With erf.radiation.seb_soil_type_from_file and
+ * seb_vegetation_type_from_file the parameters differ from column to column.
  */
 enum Component : int {
     SoilFactor = 0,
@@ -34,6 +37,7 @@ enum Component : int {
     CanopyResistanceWithoutVPD,
     SoilResistance,
     GroundRelativeHumidity,
+    VaporDeficitParameter,
     NumComponents
 };
 
@@ -58,13 +62,13 @@ surface_mixing_ratio (const amrex::Real beta,
 }
 
 /**
- * The vapour-deficit factor of the Jarvis canopy resistance,
+ * The vapor-deficit factor of the Jarvis canopy resistance,
  * 1 / (1 + HS * max(0, q_sat - q_air)), floored at 0.01 as in Noah-MP
  * (ResistanceCanopyStomataJarvisMod).
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real
-vapour_deficit_factor (const amrex::Real hs,
+vapor_deficit_factor (const amrex::Real hs,
                        const amrex::Real q_sat,
                        const amrex::Real q_air)
 {
@@ -80,12 +84,12 @@ inline constexpr amrex::Real no_flux_resistance = amrex::Real(1.0e6);
 
 /**
  * The canopy resistance the surface layer uses [s/m]: the balance's resistance without the
- * vapour-deficit factor (TwoStream's seb_canopy_resistance_without_vpd) divided by that
+ * vapor-deficit factor (TwoStream's seb_canopy_resistance_without_vpd) divided by that
  * factor, capped at no_flux_resistance after the divide (the factor alone can raise it
  * 100-fold).
  *
- * @param[in] r_c_without_vpd canopy resistance without the vapour-deficit factor [s/m]
- * @param[in] hs              the canopy's vapour-deficit parameter [1/(kg/kg)]
+ * @param[in] r_c_without_vpd canopy resistance without the vapor-deficit factor [s/m]
+ * @param[in] hs              the canopy's vapor-deficit parameter [1/(kg/kg)]
  * @param[in] q_sat           saturation mixing ratio at the surface temperature [kg/kg]
  * @param[in] q_air           mixing ratio of the air at the reference height [kg/kg]
  */
@@ -99,7 +103,7 @@ canopy_resistance (const amrex::Real r_c_without_vpd,
     // A local copy: amrex::min takes references, which CUDA cannot bind to
     // a namespace constexpr in device code
     const amrex::Real r_max = no_flux_resistance;
-    return amrex::min(r_max, r_c_without_vpd / vapour_deficit_factor(hs, q_sat, q_air));
+    return amrex::min(r_max, r_c_without_vpd / vapor_deficit_factor(hs, q_sat, q_air));
 }
 
 /**
@@ -171,7 +175,7 @@ surface_layer_aerodynamic_resistance (const similarity_funs& sfuns,
  * so that the surface layer's flux (q_surf - q_air) / r_a is the sum of the two. With
  * rh_ground = 1 it is beta q_sat + (1 - beta) q_air with
  * beta = f_veg r_a/(r_a + r_c) + (1 - f_veg) r_a/(r_a + r_soil). Over dry soil q_surf can
- * fall below q_air: the soil then takes up water vapour, as in Noah-MP.
+ * fall below q_air: the soil then takes up water vapor, as in Noah-MP.
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real

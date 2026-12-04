@@ -49,6 +49,12 @@ Implementation details:
 - `compute_band_by_band_surface_albedos`, `compute_heating_rate`, and
   `compute_broadband_surface_fluxes` are called per chunk
 
+Since then, the chunk loop in `Radiation::run_impl()` calls `rrtmgp::sw()` and
+`rrtmgp::lw()` (`ERF_RRTMGP_Backend.H`) on views of each chunk, and the backend chosen by
+`erf.rrtmgp_backend` does the work above: the Kokkos backend on unmanaged Kokkos views of
+the chunk (`ERF_RRTMGP_KokkosBackend.cpp`), the AMReX backend with its temporaries from the
+AMReX arena.
+
 **New input parameter:** `erf.rad_ncol_chunk` (integer, default 1024)
 
 ### 4. Remove Dead Arrays and Parameters
@@ -97,6 +103,10 @@ AMReX `ParallelFor` on `Gpu::gpuStream()`) read `lw_clrsky_heating`. The race pr
 run-to-run-variable `radqrclw` in the radiation datalog while every other field stayed
 deterministic. This bug exists on the `development` branch as well — it was exposed, not
 introduced, by the chunking refactor.
+
+Since then, every function of the Kokkos backend (`ERF_RRTMGP_KokkosBackend.cpp`) waits for
+AMReX's stream before it starts and fences Kokkos before it returns, so `ERF_Radiation.cpp`
+needs no fences.
 
 ## Expected Impact
 

@@ -6,6 +6,7 @@
 #include "AMReX_MultiFab.H"
 #include "AMReX_GpuContainers.H"
 #include "ERF_DirectionSelector.H"
+#include "ERF_NumericalConstants.H"
 
 /**
  * Basic averaging and interpolation operations
@@ -232,11 +233,15 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
 
     amrex::Box domain = amrex::convert(m_geom.Domain(),m_ixtype);
 
-    amrex::IntVect ng = amrex::IntVect(0);
     int offset = m_ghost_to_inc[m_axis];
-    ng[m_axis] = offset;
 
-    std::unique_ptr<amrex::iMultiFab> mask = OwnerMask(*m_field, m_geom.periodicity(), ng);
+    // Ownership is decided among the valid boxes only.  A mask built on boxes grown in the
+    //    axis direction would give a valid cell to the box below it, whose ghost cell covers
+    //    it, and that box sums only its valid cells, so the plane would be missed whenever a
+    //    box sits on another.  A cell in a ghost plane beyond the domain takes the mask of
+    //    the valid cell next to it in the same line.
+    std::unique_ptr<amrex::iMultiFab> mask = OwnerMask(*m_field, m_geom.periodicity());
+    const int axis = m_axis;
 
     //
     // NOTE: this loop is deliberately not threaded.  Every iteration accumulates into the
@@ -249,11 +254,18 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
     //       solution.  The body is a pure reduction over the local cells, which is cheap
     //       next to the RHS, so serializing it costs little.
     //
-    for (amrex::MFIter mfi(mfab, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-        amrex::Box tbx  = mfi.tilebox();
-        if (tbx.smallEnd(m_axis) == domain.smallEnd(m_axis)) tbx.growLo(m_axis,offset);
-        if (tbx.bigEnd  (m_axis) == domain.bigEnd  (m_axis)) tbx.growHi(m_axis,offset);
-        amrex::Box pbx = PerpendicularBox<IndexSelector>(tbx, amrex::IntVect(0));
+    //       It is not tiled either.  Tiles that split a plane in x would sum each row of
+    //       that plane in pieces, so the profile would change in its last bits with the
+    //       tile size; whole boxes keep the order of an untiled run.
+    //
+    for (amrex::MFIter mfi(mfab); mfi.isValid(); ++mfi) {
+        const amrex::Box valid = mfi.validbox();
+        const int vlo = valid.smallEnd(axis);
+        const int vhi = valid.bigEnd(axis);
+        amrex::Box vbx  = valid;
+        if (vbx.smallEnd(m_axis) == domain.smallEnd(m_axis)) { vbx.growLo(m_axis,offset); }
+        if (vbx.bigEnd  (m_axis) == domain.bigEnd  (m_axis)) { vbx.growHi(m_axis,offset); }
+        amrex::Box pbx = PerpendicularBox<IndexSelector>(vbx, amrex::IntVect(0));
 
         const amrex::Array4<const amrex::Real>& fab_arr  = mfab.const_array(mfi);
         const amrex::Array4<const int        >& mask_arr = mask->const_array(mfi);
@@ -264,7 +276,7 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
         {
             // Loop over the direction perpendicular to the plane.
             // This reduces the atomic pressure on the destination arrays.
-            amrex::Box lbx = ParallelBox<IndexSelector>(tbx, amrex::IntVect{p_i, p_j, p_k});
+            amrex::Box lbx = ParallelBox<IndexSelector>(vbx, amrex::IntVect{p_i, p_j, p_k});
 
             for (int k = lbx.smallEnd(2); k <= lbx.bigEnd(2); ++k) {
                 for (int j = lbx.smallEnd(1); j <= lbx.bigEnd(1); ++j) {
@@ -273,7 +285,9 @@ PlaneAverage::compute_averages (const IndexSelector& idxOp, const amrex::MultiFa
                         // NOTE: This factor is to avoid an if statement that will break
                         //       the devicereducesum since all threads won't participate.
                         //       This more performant than Gpu::Atomic::Add.
-                        amrex::Real fac = (mask_arr(i,j,k)) ? one : zero;
+                        amrex::IntVect iv{i, j, k};
+                        iv[axis] = amrex::min(amrex::max(iv[axis], vlo), vhi);
+                        amrex::Real fac = (mask_arr(iv)) ? one : zero;
                         amrex::Gpu::deviceReduceSum(&cnt_avg[ind], fac, handler);
                         for (int n = 0; n < ncomp; ++n) {
                             amrex::Gpu::deviceReduceSum(&line_avg[ncomp * ind + n],

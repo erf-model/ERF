@@ -268,9 +268,9 @@ TEST(MicrophysicsKernel, WaterSweptHostDeviceEquivalence)
     }
 }
 
-// Motivation: Ice saturation value coverage reaches the colder 183.16 K limit,
-// while the derivative-based sweep below handles only the narrower derivative
-// contract.
+// Motivation: Ice saturation value coverage reaches 183.16 K, across the Flatau
+// to Murphy & Koop switch, while the derivative-based sweep below covers a
+// narrower range.
 TEST(MicrophysicsKernel, IceValueSweptHostDeviceEquivalence)
 {
     std::vector<amrex::Real> sample_temperatures;

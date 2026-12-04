@@ -15,8 +15,9 @@ AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
     m_cloud_chamber_config.active,
     "Cloud Chamber: initializer reached without a parsed configuration");
 AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-    sc.compressibility_type[lev] != CompressibilityType::FullyCompressible && sc.fixed_density[lev] == 1,
-    "Cloud Chamber: the selected level must use fixed-density anelastic dynamics");
+    sc.compressibility_type[lev] == CompressibilityType::Anelastic,
+    "Cloud Chamber: every level must use erf.compressibility_type = Anelastic "
+    "(PseudoIncompressible is not supported)");
 AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
     sc.terrain_type == TerrainType::None &&
     sc.buildings_type == BuildingsType::None &&
@@ -36,6 +37,7 @@ const GpuArray<Real, AMREX_SPACEDIM> dx = {
     geomdata.CellSize(0), geomdata.CellSize(1), geomdata.CellSize(2)};
 const auto config = m_cloud_chamber_config;
 const Real rdOcp = sc.rdOcp;
+const SatMethod sat_method = sc.saturation_method;
 
 ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
 {
@@ -62,7 +64,7 @@ ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
     if (config.has_moisture) {
         const Real target_qv = config.physical_initialization ?
             erf_cloud_chamber::vapor_mixing_ratio_from_relative_humidity(
-                temperature, p_hse(i,j,k), config.initial_relative_humidity) :
+                temperature, p_hse(i,j,k), config.initial_relative_humidity, sat_method) :
             erf_cloud_chamber::qv_at(config, z);
         state_pert(i,j,k,RhoQ1_comp) =
             rho * target_qv - state(i,j,k,RhoQ1_comp);

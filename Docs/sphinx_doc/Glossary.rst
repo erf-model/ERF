@@ -86,9 +86,9 @@ relevant section.
       diffusion with a nonlocal mass-flux plume contribution.  See :ref:`MYNNEDMF`.
 
    EKAT
-      E3SM Kokkos Application Toolkit -- the utility library, bundled as a
-      submodule, required by RRTMGP radiation, for which it provides Kokkos.  See
-      :ref:`sec:build:library`.
+      E3SM Kokkos Application Toolkit -- the utility library through which ERF
+      releases up to 26.11 obtained Kokkos for RRTMGP radiation.  ERF now uses
+      the Kokkos submodule directly.  See :ref:`sec:build:library`.
 
    EOS
       Equation of State -- the thermodynamic relation between pressure, density and
@@ -356,8 +356,8 @@ relevant section.
       of six hydrometeor species.  See :ref:`Microphysics`.
 
    WW3
-      WAVEWATCH III -- the ocean surface wave model that ERF can couple to.  See
-      :ref:`CouplingToWW3`.
+      WAVEWATCH III -- the ocean surface wave model that ERF can couple to, through
+      COASTER.  See :ref:`CouplingToWW3`.
 
    YSU
       Yonsei University -- a nonlocal PBL scheme with countergradient mixing.  See

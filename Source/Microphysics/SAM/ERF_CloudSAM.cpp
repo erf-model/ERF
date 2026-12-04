@@ -23,11 +23,16 @@ SAM::Cloud (const SolverChoice& sc)
     Real fac_fus  = m_fac_fus;
     Real rdOcp    = m_rdOcp;
 
+    const SatMethod sat_method = sc.saturation_method;
+
     int SAM_moisture_type = 1;
     if (sam_is_no_ice(sc.moisture_type)) {
         SAM_moisture_type = 2;
     }
 
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
     for ( MFIter mfi(*(mic_fab_vars[MicVar::tabs]), TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         auto  qt_array = mic_fab_vars[MicVar::qt]->array(mfi);
         auto  qn_array = mic_fab_vars[MicVar::qn]->array(mfi);
@@ -77,8 +82,8 @@ SAM::Cloud (const SolverChoice& sc)
                                                                              pres_array(i,j,k), rdOcp);
 
             // Saturation moisture fractions
-            erf_qsatw(tabs_array(i,j,k), pres_array(i,j,k), qsatw);
-            erf_qsati(tabs_array(i,j,k), pres_array(i,j,k), qsati);
+            erf_qsatw(tabs_array(i,j,k), pres_array(i,j,k), qsatw, sat_method);
+            erf_qsati(tabs_array(i,j,k), pres_array(i,j,k), qsati, sat_method);
             qsat = sam_mixed_qsat(omn, qsatw, qsati);
 
             // We have enough total moisture to relax to equilibrium
@@ -90,7 +95,7 @@ SAM::Cloud (const SolverChoice& sc)
                                                   an        , bn        ,
                                                   tabs_array, pres_array,
                                                   qv_array  , qcl_array  , qci_array,
-                                                  qn_array  , qt_array);
+                                                  qn_array  , qt_array, sat_method);
 
                 // Update theta
                 theta_array(i,j,k) = sam_theta_from_stored_mbar_converted_to_pa(tabs_array(i,j,k),
@@ -124,8 +129,8 @@ SAM::Cloud (const SolverChoice& sc)
                                                                                  pres_array(i,j,k), rdOcp);
 
                 // Verify assumption that qv > qsat does not occur
-                erf_qsatw(tabs_array(i,j,k), pres_array(i,j,k), qsatw);
-                erf_qsati(tabs_array(i,j,k), pres_array(i,j,k), qsati);
+                erf_qsatw(tabs_array(i,j,k), pres_array(i,j,k), qsatw, sat_method);
+                erf_qsati(tabs_array(i,j,k), pres_array(i,j,k), qsati, sat_method);
                 qsat = sam_mixed_qsat(omn, qsatw, qsati);
                 if (qt_array(i,j,k) > qsat) {
 
@@ -135,7 +140,7 @@ SAM::Cloud (const SolverChoice& sc)
                                                       an        , bn        ,
                                                       tabs_array, pres_array,
                                                       qv_array  , qcl_array  , qci_array,
-                                                      qn_array  , qt_array);
+                                                      qn_array  , qt_array, sat_method);
 
                     // Update theta
                     theta_array(i,j,k) = sam_theta_from_stored_mbar_converted_to_pa(tabs_array(i,j,k),

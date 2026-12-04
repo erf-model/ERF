@@ -35,7 +35,7 @@
  *
  * This replaces every ghost cell below the domain with the value computed by the
  * box whose valid columns contain it (or, outside the domain laterally, the box
- * at that boundary), where the lateral stencil is always centred.  Values in the
+ * at that boundary), where the lateral stencil is always centered.  Values in the
  * owning box are unchanged.  The layout of the owning slabs is cached.
  */
 struct BelowGroundGhostSync
@@ -65,6 +65,7 @@ public:
      * @param[in] bc_extdir_vals external Dirichlet values for boundary faces
      * @param[in] bc_neumann_vals Neumann values for boundary faces
      * @param[in] terrain_type terrain type for the level
+     * @param[in] mapfac_lev map-factor MultiFabs for the level
      * @param[in] z_phys_nd nodal physical height MultiFab
      * @param[in] use_real_bcs whether real-data boundary conditions are active
      * @param[in] th_bc_data optional theta boundary data (one profile in z)
@@ -77,6 +78,7 @@ public:
                          amrex::Array<amrex::Array<amrex::Real,AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> bc_extdir_vals,
                          amrex::Array<amrex::Array<amrex::Real,AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> bc_neumann_vals,
                          const TerrainType& terrain_type,
+                         amrex::Vector<std::unique_ptr<amrex::MultiFab>>& mapfac_lev,
                          std::unique_ptr<amrex::MultiFab>& z_phys_nd,
                          const bool use_real_bcs,
                          amrex::Real* th_bc_data,
@@ -91,6 +93,8 @@ public:
           m_use_real_bcs(use_real_bcs),
           m_th_bc_data(th_bc_data)
     {
+        m_mapfac_x = mapfac_lev[MapFacType::m_x].get();
+        m_mapfac_y = mapfac_lev[MapFacType::m_y].get();
         for (int ori = 0; ori < 2*AMREX_SPACEDIM; ++ori) { m_th_file_face[ori] = th_file_face[ori]; }
     }
 
@@ -118,6 +122,56 @@ public:
         m_pi_inflow_face  = face;
         m_pi_inflow_theta = theta;
     }
+
+    /**
+     * The base state of this level. Its ghost cells outside a lateral face that extrapolates
+     * (foextrap, open, hoextrap, and inflow_outflow where the flow leaves) are rebuilt at the
+     * ghost cell's own height (ERFPhysBCFunct_base), and the conserved state there is
+     * extrapolated as a perturbation from it: see impose_lateral_cons_pert_extrap.
+     */
+    void set_base_state (const amrex::MultiFab* base_state) { m_base_state = base_state; }
+
+    /** Per component and for the density, the lateral faces (bits by orientation) to carry
+     *  the perturbation across in impose_lateral_cons_pert_extrap */
+    struct PertExtrapFaces {
+        enum { none = 0, order0, linear, upwind };
+        amrex::GpuArray<int,AMREX_SPACEDIM*2> rho_type{};  // the density's condition per face
+        amrex::GpuArray<int,AMREX_SPACEDIM*2> mode{};      // the extrapolation per face
+        amrex::GpuArray<int,NVAR_max> comp{};              // per component, the faces it shares
+    };
+
+    /**
+     * The faces impose_lateral_cons_pert_extrap carries the perturbation across, for the
+     * components icomp to icomp+ncomp-1.
+     *
+     * @param[in] icomp starting component
+     * @param[in] ncomp number of components
+     */
+    PertExtrapFaces pert_extrap_faces (int icomp, int ncomp) const;
+
+    /**
+     * Make the extrapolations a foextrap, open or hoextrap lateral face (or an inflow_outflow face
+     * where the flow leaves) leaves in its ghost cells perturbations from the base state there
+     * rather than full values.
+     *
+     * @param[in,out] dest_arr cell-centered data, its lateral ghost cells already filled
+     * @param[in]     base_arr base state on the same box, its lateral ghost cells filled
+     * @param[in]     xvel_arr x-velocity, which decides where the flow leaves an inflow_outflow face
+     * @param[in]     yvel_arr y-velocity, likewise
+     * @param[in]     bx       box holding data to be filled
+     * @param[in]     domain   simulation domain
+     * @param[in]     icomp    starting component
+     * @param[in]     ncomp    number of components
+     * @param[in]     ng       number of ghost cells
+     * @param[in]     faces    the faces to carry the perturbation across (pert_extrap_faces)
+     */
+    void impose_lateral_cons_pert_extrap (const amrex::Array4<amrex::Real>& dest_arr,
+                                          const amrex::Array4<amrex::Real const>& base_arr,
+                                          const amrex::Array4<amrex::Real const>& xvel_arr,
+                                          const amrex::Array4<amrex::Real const>& yvel_arr,
+                                          const amrex::Box& bx, const amrex::Box& domain,
+                                          int icomp, int ncomp, amrex::IntVect ng,
+                                          const PertExtrapFaces& faces);
 
     /** Overwrite the lateral ghost cells of profiled inflow faces (theta, tke) */
     void impose_inflow_profile_cons (const amrex::Array4<amrex::Real>& dest_arr,
@@ -169,9 +223,15 @@ public:
      * Impose vertical boundary conditions on conserved variables.
      *
      * @param[in,out] dest_arr              cell-centered data to be filled
-     * @param[in]     bx                    box holding data to be filled
+     * @param[in]     bx                    box holding data to be filled (the grid box and its
+     *                                      ghost cells): it sets the boundary types and the
+     *                                      one-sided differences at its edges
+     * @param[in]     work                  the part of bx this call fills, so that tiles can
+     *                                      share the fill of a box; bx itself fills all of it
      * @param[in]     domain                simulation domain
      * @param[in]     z_nd                  nodal physical height
+     * @param[in]     mf_x                  map factor m_x at the cell centers
+     * @param[in]     mf_y                  map factor m_y at the cell centers
      * @param[in]     dxInv                 inverse cell size
      * @param[in]     icomp                 starting component
      * @param[in]     ncomp                 number of components
@@ -179,8 +239,11 @@ public:
      * @param[in]     do_terrain_adjustment whether to apply terrain-aware Neumann adjustments
      */
     void impose_vertical_cons_bcs (const amrex::Array4<amrex::Real>& dest_arr,
-                                   const amrex::Box& bx, const amrex::Box& domain,
+                                   const amrex::Box& bx, const amrex::Box& work,
+                                   const amrex::Box& domain,
                                    const amrex::Array4<amrex::Real const>& z_nd,
+                                   const amrex::Array4<amrex::Real const>& mf_x,
+                                   const amrex::Array4<amrex::Real const>& mf_y,
                                    const amrex::GpuArray<amrex::Real,AMREX_SPACEDIM> dxInv,
                                    int icomp, int ncomp, const double time,
                                    bool do_terrain_adjustment = true);
@@ -208,10 +271,13 @@ private:
     amrex::Array<amrex::Array<amrex::Real, AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> m_bc_extdir_vals;
     amrex::Array<amrex::Array<amrex::Real, AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> m_bc_neumann_vals;
     TerrainType      m_terrain_type;
+    amrex::MultiFab* m_mapfac_x;
+    amrex::MultiFab* m_mapfac_y;
     amrex::MultiFab* m_z_phys_nd;
     bool             m_use_real_bcs;
     amrex::Real*     m_th_bc_data;
     const amrex::Array<InflowProfile,2*AMREX_SPACEDIM>* m_inflow_profiles = nullptr;
+    const amrex::MultiFab* m_base_state = nullptr;
     amrex::GpuArray<int,AMREX_SPACEDIM*2> m_th_file_face;
     amrex::GpuArray<int,AMREX_SPACEDIM*2> m_pi_inflow_face{};
     amrex::GpuArray<amrex::Real,AMREX_SPACEDIM*2> m_pi_inflow_theta{};
@@ -231,6 +297,7 @@ public:
      * @param[in] bc_extdir_vals external Dirichlet values for boundary faces
      * @param[in] bc_neumann_vals Neumann values for boundary faces
      * @param[in] terrain_type terrain type for the level
+     * @param[in] mapfac_lev map-factor MultiFabs for the level
      * @param[in] z_phys_nd nodal physical height MultiFab
      * @param[in] use_real_bcs whether real-data boundary conditions are active
      * @param[in] u_bc_data optional x-velocity boundary data
@@ -241,6 +308,7 @@ public:
                       amrex::Array<amrex::Array<amrex::Real,AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> bc_extdir_vals,
                       amrex::Array<amrex::Array<amrex::Real,AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> bc_neumann_vals,
                       const TerrainType& terrain_type,
+                      amrex::Vector<std::unique_ptr<amrex::MultiFab>>& mapfac_lev,
                       std::unique_ptr<amrex::MultiFab>& z_phys_nd,
                       const bool use_real_bcs,
                       amrex::Real* u_bc_data)
@@ -253,7 +321,10 @@ public:
           m_z_phys_nd(z_phys_nd.get()),
           m_use_real_bcs(use_real_bcs),
           m_u_bc_data(u_bc_data)
-    { }
+    {
+        m_mapfac_x = mapfac_lev[MapFacType::u_x].get();
+        m_mapfac_y = mapfac_lev[MapFacType::u_y].get();
+    }
 
     /**
      * Destroy the x-velocity physical boundary-condition functor.
@@ -310,6 +381,8 @@ public:
      * @param[in]     bx       box holding data to be filled
      * @param[in]     domain   simulation domain
      * @param[in]     z_nd     nodal physical height
+     * @param[in]     mf_x     map factor m_x at the x faces
+     * @param[in]     mf_y     map factor m_y at the x faces
      * @param[in]     dxInv    inverse cell size
      * @param[in]     bccomp   boundary-condition component
      * @param[in]     time     time at which data should be filled
@@ -317,6 +390,8 @@ public:
     void impose_vertical_xvel_bcs (const amrex::Array4<amrex::Real>& dest_arr,
                                    const amrex::Box& bx, const amrex::Box& domain,
                                    const amrex::Array4<amrex::Real const>& z_nd,
+                                   const amrex::Array4<amrex::Real const>& mf_x,
+                                   const amrex::Array4<amrex::Real const>& mf_y,
                                    const amrex::GpuArray<amrex::Real,AMREX_SPACEDIM> dxInv,
                                    int bccomp,
                                    const double time);
@@ -329,6 +404,8 @@ private:
     amrex::Array<amrex::Array<amrex::Real, AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> m_bc_extdir_vals;
     amrex::Array<amrex::Array<amrex::Real, AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> m_bc_neumann_vals;
     TerrainType      m_terrain_type;
+    amrex::MultiFab* m_mapfac_x;
+    amrex::MultiFab* m_mapfac_y;
     amrex::MultiFab* m_z_phys_nd;
     bool             m_use_real_bcs;
     amrex::Real*     m_u_bc_data;
@@ -349,6 +426,7 @@ public:
      * @param[in] bc_extdir_vals external Dirichlet values for boundary faces
      * @param[in] bc_neumann_vals Neumann values for boundary faces
      * @param[in] terrain_type terrain type for the level
+     * @param[in] mapfac_lev map-factor MultiFabs for the level
      * @param[in] z_phys_nd nodal physical height MultiFab
      * @param[in] use_real_bcs whether real-data boundary conditions are active
      * @param[in] v_bc_data optional y-velocity boundary data
@@ -359,6 +437,7 @@ public:
                       amrex::Array<amrex::Array<amrex::Real,AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> bc_extdir_vals,
                       amrex::Array<amrex::Array<amrex::Real,AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> bc_neumann_vals,
                       const TerrainType& terrain_type,
+                      amrex::Vector<std::unique_ptr<amrex::MultiFab>>& mapfac_lev,
                       std::unique_ptr<amrex::MultiFab>& z_phys_nd,
                       const bool use_real_bcs,
                       amrex::Real* v_bc_data)
@@ -371,7 +450,10 @@ public:
           m_z_phys_nd(z_phys_nd.get()),
           m_use_real_bcs(use_real_bcs),
           m_v_bc_data(v_bc_data)
-    { }
+    {
+        m_mapfac_x = mapfac_lev[MapFacType::v_x].get();
+        m_mapfac_y = mapfac_lev[MapFacType::v_y].get();
+    }
 
     /**
      * Destroy the y-velocity physical boundary-condition functor.
@@ -428,6 +510,8 @@ public:
      * @param[in]     bx       box holding data to be filled
      * @param[in]     domain   simulation domain
      * @param[in]     z_nd     nodal physical height
+     * @param[in]     mf_x     map factor m_x at the y faces
+     * @param[in]     mf_y     map factor m_y at the y faces
      * @param[in]     dxInv    inverse cell size
      * @param[in]     bccomp   boundary-condition component
      * @param[in]     time     time at which data should be filled
@@ -435,6 +519,8 @@ public:
     void impose_vertical_yvel_bcs (const amrex::Array4<amrex::Real>& dest_arr,
                                    const amrex::Box& bx, const amrex::Box& domain,
                                    const amrex::Array4<amrex::Real const>& z_nd,
+                                   const amrex::Array4<amrex::Real const>& mf_x,
+                                   const amrex::Array4<amrex::Real const>& mf_y,
                                    const amrex::GpuArray<amrex::Real,AMREX_SPACEDIM> dxInv,
                                    int bccomp,
                                    const double time);
@@ -447,6 +533,8 @@ private:
     amrex::Array<amrex::Array<amrex::Real, AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> m_bc_extdir_vals;
     amrex::Array<amrex::Array<amrex::Real, AMREX_SPACEDIM*2>,AMREX_SPACEDIM+NBCVAR_max> m_bc_neumann_vals;
     TerrainType      m_terrain_type;
+    amrex::MultiFab* m_mapfac_x;
+    amrex::MultiFab* m_mapfac_y;
     amrex::MultiFab* m_z_phys_nd;
     bool             m_use_real_bcs;
     amrex::Real*     m_v_bc_data;

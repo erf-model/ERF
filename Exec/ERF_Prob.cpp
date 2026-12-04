@@ -36,13 +36,11 @@ Problem::Problem (const Real* problo, const Real* probhi)
     pp_erf.query("prob_name", prob_name);
     if (amrex::toLower(prob_name) == "cloud chamber" ||
         amrex::toLower(prob_name) == "cloudchamber") {
-        // Problem is created before ERF::solverChoice is available. Read the
-        // same typed enum here so the chamber parser can validate the input
-        // against the selected moisture model instead of treating any present
-        // string as an implicitly supported model.
+        // The problem needs only the initial profile. ERF owns wall setup,
+        // using the level-zero geometry and its effective diffusion coefficients.
         MoistureType selected_moisture_model = MoistureType::None;
         pp_erf.query_enum_case_insensitive("moisture_model", selected_moisture_model);
-        m_cloud_chamber_config = erf_cloud_chamber::parse_config(
+        m_cloud_chamber_config = erf_cloud_chamber::parse_initialization(
             problo, probhi, selected_moisture_model);
     }
 
@@ -61,23 +59,23 @@ Problem::Problem (const Real* problo, const Real* probhi)
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real compute_saturation_pressure (const Real T_b)
+Real compute_saturation_pressure (const Real T_b, const SatMethod sat_method)
 {
-    return erf_esatw(T_b)*Real(100.0);
+    return erf_esatw(T_b, sat_method)*Real(100.0);
 }
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real compute_relative_humidity (bool /*use_empirical*/)
+Real compute_relative_humidity (SatMethod /*sat_method*/)
 {
     return 1.0;
 }
 
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
-Real vapor_mixing_ratio (const Real p_b, const Real T_b, const Real RH)
+Real vapor_mixing_ratio (const Real p_b, const Real T_b, const Real RH, const SatMethod sat_method)
 {
-    Real p_s = compute_saturation_pressure(T_b);
+    Real p_s = compute_saturation_pressure(T_b, sat_method);
     Real p_v = compute_vapor_pressure(p_s, RH);
     Real q_v = RdoRv*p_v/(p_b - p_v);
     return q_v;
@@ -205,6 +203,9 @@ Problem::init_custom_pert (
     else if  (my_prob_name_ci == "sinusoidalmassflux") {
 #include "Prob/ERF_InitCustomPert_Bomex.H"
     }
+    else if (my_prob_name_ci == "acoustic energy") {
+#include "Prob/ERF_InitCustomPert_AcousticEnergy.H"
+    }
     else if (my_prob_name_ci == "bellforest") {
         // No state perturbation; uniform flow is set in init_custom_pert_vels
     }
@@ -285,6 +286,9 @@ Problem::init_custom_pert_vels (
               (my_prob_name_ci == "flow over schar mountain") ||
               (my_prob_name_ci == "bellforest") ) {
 #include "Prob/ERF_InitCustomPertVels_WitchOfAgnesi.H"
+    }
+    else if (my_prob_name_ci == "acoustic energy") {
+#include "Prob/ERF_InitCustomPertVels_AcousticEnergy.H"
     }
     else if (my_prob_name_ci == "moving terrain") {
 #include "Prob/ERF_InitCustomPertVels_MovingTerrain.H"

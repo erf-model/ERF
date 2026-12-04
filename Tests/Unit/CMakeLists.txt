@@ -116,7 +116,14 @@ target_sources(${erf_exe_name}
     # direction must take the plane at the periodic image, not the near side of the seam.
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestBndryPlaneIndex.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestMultiScalarSlots.cpp
+    # Motivation: below sloping terrain with map factors other than one, the zero-gradient
+    # ghost fill must zero the derivative along the physical normal, at cells and faces.
+    ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestTerrainGhostFillMapFac.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestInflowProfile.cpp
+    # Motivation: theta and tke from a terrain-following inflow profile were imposed at the
+    # edge cell's height above the ground, not the face's, where the open-face diffusion
+    # takes the ghost as the face value (erf-model/ERF#5391)
+    ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestInflowProfileFaceHeight.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestSurfaceLayerStress.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestSurfaceLayer.cpp
     # Motivation: the roughness inverted from surface fluxes must stay inside its bounds.
@@ -131,11 +138,18 @@ target_sources(${erf_exe_name}
     # Motivation: the MOST reference height must use the true stretched cell
     # centers, and a query on a mesh face must be found rather than abort.
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestMOSTAverageZref.cpp
+    # Motivation: on terrain with a uniform map factor m, the MOST normal-vector reference
+    # cell and point, the rotated velocities and the subgrid velocity scale must match a
+    # mesh m times finer with m = 1.
+    ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestMOSTAverageMapFactors.cpp
     # Motivation: a BTF fine level's mesh must not depend on how its grids are split in z.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestTerrainFineColumns.cpp
     # Motivation: the input sponge's per-height reduction read every k from every box, so a
     # refined region that does not reach the top was read outside its data.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
+    # Motivation: PlaneAverage counted no box for the first plane of a box that sits on
+    # another in z, so the profiles it feeds were wrong wherever the grids were split in z.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestWrfBoundaryDensity.cpp
     # Motivation: the wrfbdy time-interpolation weight must follow the elapsed time to roundoff,
     # not to the ~2.4e-7 s spacing of doubles at epoch times.
@@ -149,6 +163,10 @@ target_sources(${erf_exe_name}
     # Motivation: where two open lateral boundaries meet, each boundary cell must be
     # written by exactly one open-BC kernel, and by the same one however the grid is split.
     ${CMAKE_CURRENT_SOURCE_DIR}/Advection/ERF_GTestOpenBCCorners.cpp
+    # Motivation: the open-boundary advection kernels must carry the map factors: a uniform
+    # map factor is a finer mesh, and with varying ones the tendency is m_x m_y times the
+    # divergence of the mass fluxes (erf-model/ERF#5359).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Advection/ERF_GTestOpenBCMapFactors.cpp
     # Motivation: reusable scalar advection must honor explicit source, flux, and
     # tendency components instead of inferring primitive storage from native cons layout.
     ${CMAKE_CURRENT_SOURCE_DIR}/Advection/ERF_GTestScalarAdvection.cpp
@@ -184,6 +202,10 @@ target_sources(${erf_exe_name}
     # Motivation: the k-eqn RANS closure (AL01) must keep its stability
     # functions finite and its length-scale limits exact for any Rt.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestRANSClosure.cpp
+    # Motivation: erf.rans_shear_stencil = log_law must return the closed-form vertical shear of a
+    # logarithmic profile in S_mn S_mn on uniform and stretched layers, keep the other strain
+    # terms, and leave a cell without a positive lower wall distance as it is (erf-model/ERF#5261).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestLogShear.cpp
     # Motivation: terrain-fitted momentum diffusion must apply K_h to the projected horizontal
     # stresses of the zeta-face flux and take the cell-centered du/dz from the cell's own faces
     # (erf-model/ERF#4214), so the operator is exact for bilinear fields and dissipates energy.
@@ -208,6 +230,16 @@ target_sources(${erf_exe_name}
     # documented formulas, with the vertical part dropped only where every implicit stage is
     # shown to stay bounded.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestSmag2DLimiters.cpp
+    # Motivation: a fixed dt above the CFL limit erf.cfl must be lowered to the Courant number
+    # min(erf.cfl, 0.8), and a fixed dt within the limit kept (erf-model/ERF#5238).
+    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestFixedDtCFLLimit.cpp
+    # Motivation: with erf.use_variable_beta_s unset, the constant beta_s must be replaced
+    # exactly when it is below the acoustic stability limit min(sigma^2, 1) of the terrain
+    # (erf-model/ERF#5082).
+    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestVariableBetaSSwitch.cpp
+    # Motivation: on an x-z slice or a single column the cell size in the one-cell direction is
+    # arbitrary, so it must not set the anelastic or diffusive time step.
+    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestOneCellDirections.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Diagnostics/ERF_GTestSurfaceFluxDiagnostics.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Diagnostics/ERF_GTestSeaLevelPressure.cpp
     # Motivation: a Noah-MP 2 m tile with zero weight must not reject the bundle, and a
@@ -307,6 +339,40 @@ target_sources(${erf_exe_name}
     # column keeps its state and the sweep's longwave boundary there is the surface
     # layer's sea surface temperature (sigma T_sea^4), not the balance's skin.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamLandMask.cpp
+    # Motivation: RRTMGP drives the force-restore ground: the ground keeps the down fluxes
+    # of each RRTMGP call, forms (1 - alpha) SW_dn and eps (LW_dn - sigma T_s^4) with its
+    # current skin at every step, waits for the first call, and checkpoints what it holds.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreRRTMGP.cpp
+    # Motivation: with erf.radiation.seb_init_skin_from_file the balance's skin of a land
+    # column starts at the initial file's TSK or SKINTEMP and a water column keeps
+    # erf.rad_t_sfc; a land value that is not finite or lies outside the range the balance
+    # holds the skin in is counted (ERF then stops) and not copied.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSkinInit.cpp
+    # Motivation: with erf.radiation.seb_init_t_deep_from_file the deep temperature of the
+    # balance is set per column from the initial file's TMN, so the balance must stop
+    # resetting it to erf.radiation.seb_t_deep_default each step, restore the skin toward
+    # the column's own value, hand it to new levels and hold it in the checkpoint; without
+    # the input every one of these stays as it was.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBDeepInit.cpp
+    # Motivation: with erf.radiation.seb_init_soil_moisture_from_file the soil water of the
+    # balance starts from the initial file's SMOIS: the mean over a depth must weight each
+    # layer by its share of that depth and refuse soil shallower than the depth, the copy
+    # must leave water and refused columns alone, and the deep water, now per column, must
+    # no longer be reset each step, must reach new levels and must be in the checkpoint.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSoilInit.cpp
+    # Motivation: with erf.radiation.seb_albedo_from_file and seb_emissivity_from_file the
+    # ground's albedo and emissivity are per column from the initial file: the copy must
+    # take the shared ghost columns and refuse other grids, and the sweep and the balance
+    # must use a column's own value exactly as they use the one domain value, with
+    # absorbed shortwave in the ratio of (1 - albedo) and absorbed longwave in the ratio
+    # of the emissivity between two columns under the same sky.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSurfaceMaps.cpp
+    # Motivation: with erf.radiation.seb_soil_type_from_file and
+    # seb_vegetation_type_from_file each column's moisture must take the Noah-MP
+    # parameters of its own soil and land-use category from the file, a water or unknown
+    # category the inputs' one category, bare categories (13, 15-17, 20) no canopy, and maps of the
+    # inputs' categories must leave the field bit-identical.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBTypeMaps.cpp
     # Motivation: with erf.ibseb.sun_mode = two_stream the building faces must
     # see the two-stream columns' sun: the same zenith, a morning sun in the
     # east, and the start date read the same way.
@@ -336,7 +402,8 @@ target_sources(${erf_exe_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSnow.cpp
     # Motivation: the forcing the two-stream model hands Noah-MP must be the
     # downwelling SW and LW at the surface interface and a zenith cosine floored
-    # at zero, copied into the land model's k = 0 plane and nowhere else.
+    # at zero; for SLM its gray direct/diffuse shortwave partition must preserve
+    # broadband flux. Outputs are copied into the land model's k = 0 plane only.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamLandForcing.cpp
     # Motivation: the building faces (erf.ibseb.radiation = two_stream) must get the
     # Beer-Lambert beam at every interface up to the highest one they read, blended
@@ -386,6 +453,9 @@ target_sources(${erf_exe_name}
     # lat/lon arrays put it on a rotated grid and on a grid across 180 degrees.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestLatLonMap.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestGridUtils.cpp
+    # Motivation: on an x-z slice dy is arbitrary, so a lateral cell size used as a length
+    # scale (the LES filter width, for one) must take dx in its place.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestLengthScaleCellSize.cpp
     # Motivation: erf.initial_dz without a stretching ratio must solve for the ratio that
     # closes the grid on prob_hi, and an explicit ratio must not be solved for.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestInitZLevels.cpp
@@ -397,6 +467,9 @@ target_sources(${erf_exe_name}
     # Motivation: the average down over immersed-forcing levels must weight the fine cells by
     # their fluid mass and leave coarse cells that are solid on their own level alone.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestImmersedAverageDown.cpp
+    # Motivation: with map factors other than one, the face momenta must be averaged down as
+    # mass fluxes, so that each covered coarse face carries the mean of the fine fluxes over it.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestAverageDownMapFac.cpp
     # Motivation: over immersed-forcing terrain with the fraction-stress wall law the RANS wall
     # distance must be measured from the surface the wall law uses, column by column.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestImmersedWallDist.cpp
@@ -423,6 +496,9 @@ target_sources(${erf_exe_name}
     # Motivation: supported Eulerian microphysics must consume anelastic p0
     # explicitly while preserving the compressible EOS and SAM plane contract.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestAnelasticMicrophysicsWiring.cpp
+    # Motivation: WSM6 and WDM6 add the cloud-ice fallout to their total, so the
+    # liquid/frozen split read by the flood, the snow layer and the plotfile counts it as frozen.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestSurfacePrecipCloudIce.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjThermo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjCell.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjMultiFab.cpp
@@ -457,6 +533,7 @@ if(ERF_DIM STREQUAL "3")
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMBoundary.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMParticleMixing.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMMixingTransport.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMTerrainMixing.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMAMRTransfer.cpp)
 endif()
 if(ERF_ENABLE_NETCDF)
@@ -510,6 +587,48 @@ if(ERF_ENABLE_NOAHMP)
     ${CMAKE_CURRENT_SOURCE_DIR}/LandSurfaceModel/Noah-MP/ERF_GTestNoahMPSnowFields.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LandSurfaceModel/Noah-MP/ERF_GTestNoahMPCheckpointLayout.cpp
   )
+endif()
+if(ERF_ENABLE_FIRE OR ERF_ENABLE_FLOOD)
+  # Motivation: the surface-coupling layer the fire and the flood couplings share must coarsen
+  # a level-0 surface field to the bits of amrex::average_down() (the fire coupling's level-0
+  # answers before the layer), and refuse unpaired grids, a nodal ghost fill, a grid ratio
+  # below 1 and a duplicate or empty engine name with the coupling's own names.
+  target_sources(${erf_exe_name} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/SurfaceCoupling/ERF_GTestSurfaceCoupling.cpp
+  )
+endif()
+if(ERF_ENABLE_FIRE)
+  # Motivation: with a roughness field per atmospheric column, the fire wind sampler must use
+  # each column's own roughness in the log profile below the first cell center and in the
+  # resampling from a higher sampling height (an engine input), give the scalar answer
+  # without the field, and refuse a roughness the log profiles cannot take.
+  # The fire coupling must hand its engine the start of the step in double, as ERF keeps it,
+  # and on a restart search every level the checkpoint holds for the lagged fire fluxes, so a
+  # restart onto fewer levels stops on the mismatch instead of starting with none.
+  target_sources(${erf_exe_name} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/FireCoupling/ERF_GTestFireWindColumnZ0.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/FireCoupling/ERF_GTestFireCouplerRestart.cpp
+  )
+endif()
+if(ERF_ENABLE_FLOOD)
+  # Motivation: the flood coupling must hand its engine each step's precipitation (the change
+  # of the microphysics accumulation, liquid and frozen, per column, measured from a reference
+  # that a restart takes from the checkpoint), map the flood grid of an offset region to its
+  # columns both ways, write the column mean of an engine field at k = 0 only, refuse plot
+  # names without the flood_ prefix, a checkpoint of another flood grid and out-of-range inputs.
+  target_sources(${erf_exe_name} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/FloodCoupling/ERF_GTestFloodCoupling.cpp
+  )
+  # Each flood engine directory may add its own GoogleTest files, as the structure model
+  # directories do below: the file is included again with an empty fallback definition.
+  foreach(_flood_dir IN LISTS ERF_FLOOD_ENGINE_DIRS)
+    get_filename_component(_flood_dir "${_flood_dir}" ABSOLUTE BASE_DIR "${ERF_SOURCE_DIR}/Exec")
+    function(erf_flood_engine_add_unit_tests target)
+    endfunction()
+    set(ERF_FLOOD_ENGINE_DIR "${_flood_dir}")
+    include("${_flood_dir}/ERFFloodEngine.cmake")
+    erf_flood_engine_add_unit_tests(${erf_exe_name})
+  endforeach()
 endif()
 if(ERF_ENABLE_MOVING_BODIES)
   # Motivation: the actuator velocity sampler must reproduce a field linear in x, y and the
@@ -761,7 +880,7 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
   add_sbm_expected_failure_test(SBM_M3_Fixed_Unsafe_Donor_DT
     inputs_adaptive_anelastic_donor
     "SBM M3 fixed timestep exceeds donor positivity limit"
-    "-DOVERRIDE=erf.fixed_dt=0.2")
+    "-DOVERRIDE=erf.fixed_dt=0.2 erf.fixed_dt_cfl_limit=false")
   add_sbm_expected_failure_test(SBM_M3_Reject_PseudoIncompressible
     inputs_adaptive_anelastic_donor
     "SBM M3 does not yet support erf.compressibility_type = PseudoIncompressible"
@@ -800,7 +919,7 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
   add_sbm_expected_failure_test(SBM_M3_Fixed_Unsafe_Anelastic_Stretched_Donor_DT
     inputs_adaptive_anelastic_stretched_donor
     "SBM M3 fixed timestep exceeds donor positivity limit"
-    "-DOVERRIDE=erf.fixed_dt=0.08")
+    "-DOVERRIDE=erf.fixed_dt=0.08 erf.fixed_dt_cfl_limit=false")
   # The limit on this deck is 1/14.4 s = 0.0694 s, from the outflow rate U/dx + V/dy + W/dz of the
   # 0.1 thick bottom cell: the estimate must see the same mapped faces as the transport
   add_test(NAME SBM_M3_Fixed_Safe_Anelastic_Stretched_Donor_DT
@@ -943,9 +1062,10 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
     "-DOVERRIDE=erf.moisture_model=None")
 
   # Particle mixing: ERF's LES eddy diffusivity, or a constant reference one,
-  # mixes the spectrum through the combined advection-diffusion FCT on a single
-  # level with periodic, wall and surface-layer faces. Walls carry nothing and
-  # every coarse step closes the inventory budget.
+  # mixes the spectrum through the combined advection-diffusion FCT on one or
+  # two levels. Walls, surface layers and outflow faces carry no mixing; an
+  # inflow face exchanges with its spectrum. Every coarse step closes the
+  # inventory budget against the boundary ledger.
   set(_sbm_mixing_host "-DEXPECTED_STDOUT=SBM particle mixing: particle-mixing=host-passive-scalar-v1")
   set(_sbm_mixing_constant
     "erf.les_type=None|erf.sbm_particle_mixing=ConstantReference|erf.sbm_particle_mixing_kh=2.e-2|erf.sbm_particle_mixing_kv=1.e-2")
@@ -975,6 +1095,106 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
     "erf.fixed_dt=-1|erf.cfl=0.8|erf.les_type=None|erf.sbm_particle_mixing=ConstantReference|erf.sbm_particle_mixing_kh=40|erf.sbm_particle_mixing_kv=40")
   add_sbm_boundary_budget_test(SBM_Mixing_Adaptive_ConstantReference_DiffusionBound
     inputs_mixing_walls zero "-DRUN_ARGS=${_sbm_mixing_constant_adaptive}|max_step=6")
+  # Qualification only: mixing over a static Cos4Hill, with the walls carrying
+  # nothing, metric terms included, and adaptive steps from the terrain
+  # conductances, slope terms included.
+  set(_sbm_mixing_terrain
+    "erf.terrain_type=StaticFittedMesh|prob.custom_terrain_type=Cos4Hill|prob.hmax=0.05|prob.L=0.3|erf.sbm_particle_mixing_terrain_qualification=true")
+  add_sbm_boundary_budget_test(SBM_Mixing_Terrain_Smagorinsky inputs_mixing_walls zero
+    ${_sbm_mixing_host} "-DRUN_ARGS=${_sbm_mixing_terrain}")
+  add_sbm_boundary_budget_test(SBM_Mixing_Terrain_2M_Deardorff inputs_mixing_walls zero
+    ${_sbm_mixing_host}
+    "-DRUN_ARGS=${_sbm_mixing_terrain}|erf.les_type=Deardorff|erf.tke_min=1.e-2|${_sbm_boundary_2m}|erf.sbm_fixture_initial_state_xhi=3.0e-6 1.2e-5 9.0e-6 2.4e-5 2.0e12 4.0e12 1.5e12 2.0e12")
+  add_sbm_boundary_budget_test(SBM_Mixing_Terrain_Adaptive_ConstantReference
+    inputs_mixing_walls zero "-DRUN_ARGS=${_sbm_mixing_terrain}|${_sbm_mixing_constant_adaptive}|max_step=6")
+  add_sbm_boundary_budget_test(SBM_Mixing_Terrain_Stretched_ConstantReference
+    inputs_mixing_walls zero
+    "-DRUN_ARGS=${_sbm_mixing_terrain}|${_sbm_mixing_constant}|erf.grid_stretching_ratio=1.1|erf.initial_dz=0.08")
+
+  # Through an inflow face: ERF's inflow exchanges with the inflow spectrum on
+  # every face cell and inflow_outflow where the carrier enters; outflow and
+  # ho_outflow faces carry no mixing.
+  set(_sbm_mixing_open_constant
+    "erf.sbm_particle_mixing=ConstantReference|erf.sbm_particle_mixing_kh=2.e-2|erf.sbm_particle_mixing_kv=1.e-2")
+  set(_sbm_mixing_open_deardorff
+    "erf.les_type=Deardorff|erf.tke_min=1.e-2|erf.sbm_particle_mixing=HostPassiveScalar")
+  add_sbm_boundary_budget_test(SBM_Mixing_InflowOutflow_ConstantReference
+    inputs_boundary_inflow_outflow nonzero "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_constant}")
+  add_sbm_boundary_budget_test(SBM_Mixing_InflowOutflow_Deardorff
+    inputs_boundary_inflow_outflow nonzero ${_sbm_mixing_host}
+    "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_deardorff}")
+  add_sbm_boundary_budget_test(SBM_Mixing_InflowOutflow_Smagorinsky_Shear
+    inputs_boundary_inflow_outflow nonzero ${_sbm_mixing_host}
+    "-DRUN_ARGS=xlo.density=1.0|erf.les_type=Smagorinsky|erf.Cs=0.2|erf.sbm_particle_mixing=HostPassiveScalar|prob.test_flow_amp=0.5")
+  add_sbm_boundary_budget_test(SBM_Mixing_InflowOutflow_2M
+    inputs_boundary_inflow_outflow nonzero
+    "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_constant}|${_sbm_boundary_2m}|xlo.sbm_inflow_z=1.2e-6 3.0e-6 3.6e-5 2.4e-5 0.8e12 1.0e12 6.0e12 2.0e12")
+  add_sbm_boundary_budget_test(SBM_Mixing_InflowOutflow_AnelasticMidPoint
+    inputs_boundary_inflow_outflow nonzero
+    "-DRUN_ARGS=${_sbm_mixing_open_constant}|erf.compressibility_type=Anelastic|erf.timestepping_type=MidPoint")
+  add_sbm_boundary_budget_test(SBM_Mixing_InflowOutflow_HostTypes
+    inputs_boundary_inflow_outflow nonzero
+    "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_constant}|xlo.type=inflow_outflow|xhi.type=ho_outflow")
+  # With an LES closure ERF diffuses its own scalars through the inflow_outflow
+  # face as well, on each of the deck's two boxes in x.
+  add_sbm_boundary_budget_test(SBM_Mixing_InflowOutflow_HostPassiveScalar
+    inputs_boundary_inflow_outflow nonzero ${_sbm_mixing_host}
+    "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_deardorff}|xlo.type=inflow_outflow")
+  add_sbm_boundary_budget_test(SBM_Mixing_InflowOutflow_Stretched
+    inputs_boundary_inflow_outflow nonzero
+    "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_constant}|erf.grid_stretching_ratio=1.1|erf.initial_dz=0.25")
+  # At rest only mixing crosses the inflow face, and the ledger records it.
+  add_sbm_boundary_budget_test(SBM_Mixing_Inflow_AtRest_DiffusionOnly
+    inputs_boundary_inflow_outflow nonzero
+    "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_constant}|prob.U_0=0|prob.V_0=0|xlo.velocity=0 0 0")
+  # Qualification only: through the inflow face beside the walls of a static
+  # hill, with the face-trace side flux, and inflow_outflow where the carrier
+  # enters.
+  add_sbm_boundary_budget_test(SBM_Mixing_Terrain_InflowOutflow_ConstantReference
+    inputs_boundary_static_terrain nonzero
+    "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_constant}|erf.sbm_particle_mixing_terrain_qualification=true")
+  add_sbm_boundary_budget_test(SBM_Mixing_Terrain_InflowOutflow_HostPassiveScalar
+    inputs_boundary_static_terrain nonzero ${_sbm_mixing_host}
+    "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_deardorff}|xlo.type=inflow_outflow|erf.sbm_particle_mixing_terrain_qualification=true")
+  # A front entering an empty domain binds the limiter with mixing active.
+  add_sbm_boundary_budget_test(SBM_Mixing_InflowFront_LimiterBinds
+    inputs_boundary_inflow_outflow nonzero ${_sbm_mixing_host}
+    "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_deardorff}|erf.sbm_fixture_initial_state=0 0 0 0|max_step=8")
+  # The inflow edge cell sets the combined limit: with K = 40 m^2/s its
+  # half-cell exchange gives 256 K + 8.8 /s, a limit of 9.76e-5 s, where a
+  # closed face or a full-cell exchange would allow 1.30e-4 s.
+  add_sbm_boundary_budget_test(SBM_Mixing_Inflow_Fixed_Safe_DT
+    inputs_boundary_inflow_outflow nonzero
+    "-DRUN_ARGS=xlo.density=1.0|erf.sbm_particle_mixing=ConstantReference|erf.sbm_particle_mixing_kh=40|erf.sbm_particle_mixing_kv=40|erf.fixed_dt=9.6e-5")
+  add_sbm_expected_failure_test(SBM_Mixing_Inflow_Fixed_Unsafe_DT inputs_boundary_inflow_outflow
+    "SBM fixed timestep exceeds the combined advection-diffusion positivity limit"
+    "-DOVERRIDE=erf.sbm_particle_mixing=ConstantReference erf.sbm_particle_mixing_kh=40 erf.sbm_particle_mixing_kv=40 erf.fixed_dt=9.9e-5 xlo.density=1.0")
+
+  # Two levels: the interface registers take the accepted rate, mixing
+  # included, so the leaf inventory still closes every coarse step. The
+  # qualification build's executable accepts only its own two-level decks.
+  if(NOT ERF_ENABLE_SBM_AMR_QUALIFICATION)
+    set(_sbm_mixing_amr_step
+      "erf.sbm_budget_check=true|erf.sbm_fixture_initial_state_xhi=4.e-6 3.e-6 2.e-6 1.e-6")
+    add_sbm_boundary_budget_test(SBM_Mixing_AMR_Periodic_Smagorinsky inputs_amr_production_2level
+      zero -DEXPECTED_LEVELS=2 ${_sbm_mixing_host}
+      "-DRUN_ARGS=erf.les_type=Smagorinsky|erf.Cs=0.2|erf.sbm_particle_mixing=HostPassiveScalar|${_sbm_mixing_amr_step}")
+    add_sbm_boundary_budget_test(SBM_Mixing_AMR_EmptyHalf_LimiterBinds inputs_amr_production_2level
+      zero -DEXPECTED_LEVELS=2 ${_sbm_mixing_host}
+      "-DRUN_ARGS=erf.les_type=Smagorinsky|erf.Cs=0.2|erf.sbm_particle_mixing=HostPassiveScalar|erf.sbm_budget_check=true|erf.sbm_fixture_initial_state_xhi=0 0 0 0|max_step=8|stop_time=1")
+    # K = 10 m^2/s sets dt on both levels, below the acoustic limit.
+    add_sbm_boundary_budget_test(SBM_Mixing_AMR_Adaptive_ConstantReference_DiffusionBound
+      inputs_amr_production_2level zero -DEXPECTED_LEVELS=2
+      "-DRUN_ARGS=erf.sbm_particle_mixing=ConstantReference|erf.sbm_particle_mixing_kh=10|erf.sbm_particle_mixing_kv=10|${_sbm_mixing_amr_step}|erf.fixed_dt=-1|erf.cfl=0.8|stop_time=1")
+    add_sbm_boundary_budget_test(SBM_Mixing_AMR_Outflow_ConstantReference inputs_boundary_amr_2level
+      nonzero -DEXPECTED_LEVELS=2 "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_constant}")
+    add_sbm_boundary_budget_test(SBM_Mixing_AMR_Outflow_AnelasticMidPoint inputs_boundary_amr_2level
+      nonzero -DEXPECTED_LEVELS=2
+      "-DRUN_ARGS=${_sbm_mixing_open_constant}|erf.compressibility_type=Anelastic|erf.timestepping_type=MidPoint")
+    add_sbm_boundary_budget_test(SBM_Mixing_AMR_Inflow_Deardorff inputs_boundary_amr_2level
+      nonzero -DEXPECTED_LEVELS=2 ${_sbm_mixing_host}
+      "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_deardorff}|erf.box1.in_box_lo=0.0 0.25 0.0|erf.box1.in_box_hi=0.375 0.75 0.375|erf.box1.move_speed_x=0")
+  endif()
 
   add_sbm_expected_failure_test(SBM_Mixing_Reject_PBL inputs_mixing_walls
     "SBM does not support a PBL closure .erf.pbl_type = MYNN25 .level 0.."
@@ -998,17 +1218,13 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
     "ConstantReference diffusivities must be finite and nonnegative"
     "-DOVERRIDE=erf.les_type=None erf.sbm_particle_mixing=ConstantReference erf.sbm_particle_mixing_kh=-1.e-2")
   add_sbm_expected_failure_test(SBM_Mixing_Reject_StaticTerrain inputs_periodic_static_terrain
-    "SBM particle mixing has no qualified monotone low-order operator on a terrain-fitted"
+    "mesh has not passed its release gates; erf.sbm_particle_mixing_terrain_qualification enables it"
     "-DOVERRIDE=erf.les_type=Smagorinsky erf.Cs=0.2 erf.sbm_particle_mixing=HostPassiveScalar")
-  # The qualification build's executable accepts only its own two-level decks.
-  if(NOT ERF_ENABLE_SBM_AMR_QUALIFICATION)
-    add_sbm_expected_failure_test(SBM_Mixing_Reject_AMR inputs_amr_production_2level
-      "SBM particle mixing HostPassiveScalar is not yet qualified with AMR"
-      "-DOVERRIDE=erf.les_type=Smagorinsky erf.Cs=0.2 erf.sbm_particle_mixing=HostPassiveScalar")
-  endif()
-  add_sbm_expected_failure_test(SBM_Mixing_Reject_InflowOutflow inputs_boundary_inflow_outflow
-    "SBM particle mixing HostPassiveScalar is qualified with periodic and wall faces only, not the"
-    "-DOVERRIDE=erf.les_type=Smagorinsky erf.Cs=0.2 erf.sbm_particle_mixing=HostPassiveScalar xlo.density=1.0")
+  # Qualification only: terrain-fitted mixing outside the moderate-terrain
+  # envelope, a cell dropping more than one thickness across, fails at setup.
+  add_sbm_expected_failure_test(SBM_Mixing_Terrain_Reject_SteepTerrain inputs_mixing_walls
+    "SBM terrain particle mixing is qualified for terrain dropping at most 1 cell thickness"
+    "-DOVERRIDE=erf.terrain_type=StaticFittedMesh prob.custom_terrain_type=Cos4Hill prob.hmax=0.5 prob.L=0.1 erf.sbm_particle_mixing_terrain_qualification=true")
   add_sbm_expected_failure_test(SBM_Mixing_Stage_Combined_CFL inputs_mixing_walls
     "SBM combined advection-diffusion outgoing-demand condition failed"
     "-DOVERRIDE=erf.sbm_test_donor_cfl_fault=true")
@@ -1153,6 +1369,26 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
         inputs_boundary_amr_2level equivalence -DEXPECTED_FINAL_LEVELS=2 -DANELASTIC=MidPoint)
     endif()
 
+    # Mixing through an inflow face restarts bitwise, its ledger included. The
+    # schema names the face's mixing, which ERF's inflow and inflow_outflow
+    # share no other line to tell apart.
+    add_sbm_boundary_restart_test(SBM_Mixing_Boundary_Restart_Equivalence
+      inputs_boundary_inflow_outflow equivalence -DEXPECTED_FINAL_LEVELS=1
+      "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_deardorff}")
+    add_sbm_boundary_restart_test(SBM_Mixing_Boundary_Restart_ChangedInflowType
+      inputs_boundary_inflow_outflow changed_restart_inputs
+      "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_constant}"
+      "-DRESTART_ARGS=xlo.type=inflow_outflow"
+      "-DEXPECTED_DIAGNOSTIC=SBM restart schema does not exactly match")
+    if(NOT ERF_ENABLE_SBM_AMR_QUALIFICATION)
+      add_sbm_boundary_restart_test(SBM_Mixing_AMR_Restart_Equivalence_Compressible
+        inputs_boundary_amr_2level equivalence -DEXPECTED_FINAL_LEVELS=2
+        "-DRUN_ARGS=xlo.density=1.0|${_sbm_mixing_open_deardorff}")
+      add_sbm_boundary_restart_test(SBM_Mixing_AMR_Restart_Equivalence_AnelasticMidPoint
+        inputs_boundary_amr_2level equivalence -DEXPECTED_FINAL_LEVELS=2 -DANELASTIC=MidPoint
+        "-DRUN_ARGS=${_sbm_mixing_open_constant}")
+    endif()
+
     # A restart reproduces the uninterrupted run bitwise, and a restart under
     # another mixing policy is a different schema. Only ConstantReference has a
     # clean reference without mixing (the same flow), so only it checks that
@@ -1181,6 +1417,13 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
       "-DRUN_ARGS=erf.les_type=Deardorff|erf.tke_min=1.e-2|prob.test_flow_amp=0"
       "-DREFERENCE_ARGS=erf.les_type=None|erf.sbm_particle_mixing=None"
       -DRESTART_STEP=2)
+    # Qualification only: terrain mixing restarts bitwise, its schema pins
+    # the terrain operator, and a changed coefficient fails the schema check.
+    add_sbm_particle_mixing_test(SBM_Mixing_Terrain_ConstantReference_Effect_Restart
+      "-DRUN_ARGS=${_sbm_mixing_terrain}|${_sbm_mixing_constant}"
+      "-DREFERENCE_ARGS=erf.sbm_particle_mixing=None|erf.sbm_particle_mixing_kh=0|erf.sbm_particle_mixing_kv=0"
+      -DRESTART_STEP=2
+      "-DMISMATCH_ARGS=erf.sbm_particle_mixing_kh=3.e-2")
     add_sbm_particle_mixing_test(SBM_Mixing_ConstantReference_Effect_Restart
       "-DRUN_ARGS=${_sbm_mixing_constant}"
       "-DREFERENCE_ARGS=erf.sbm_particle_mixing=None|erf.sbm_particle_mixing_kh=0|erf.sbm_particle_mixing_kv=0"
@@ -1189,6 +1432,14 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
     # Reference coefficients need no restart cap, so an adaptive restart is bitwise.
     add_sbm_particle_mixing_test(SBM_Mixing_ConstantReference_Adaptive_Restart
       "-DRUN_ARGS=${_sbm_mixing_constant_adaptive}"
+      -DRESTART_STEP=2)
+    # The eddy diffusivity is not checkpointed. At rest under a TKE floor it is
+    # constant, so its combined limit, 0.2205 s, sets every step after the first
+    # (dt_max_initial = 0.2 s). The first step after a restart has no
+    # coefficients and no rate yet: keeping the checkpointed step makes the
+    # restart bitwise, where 1.1 times that step would fail the stage check.
+    add_sbm_particle_mixing_test(SBM_Mixing_HostPassiveScalar_Adaptive_Restart
+      "-DRUN_ARGS=erf.les_type=Deardorff|erf.tke_min=1|erf.tke_floor=1|prob.test_flow_amp=0|erf.compressibility_type=Anelastic|erf.timestepping_type=MidPoint|erf.fixed_dt=-1|erf.cfl=0.95|erf.dt_max_initial=0.2"
       -DRESTART_STEP=2)
   endif()
 
@@ -1361,6 +1612,8 @@ if(ERF_ENABLE_MPI)
       ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestTerrainFineColumns.cpp
       # The boxes are spread over the ranks, so a k may be held by another rank only
       ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
+      # The boxes are spread over the ranks, so a plane is summed over the ranks too
+      ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTopographicShading.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudOptics.cpp
       # The immersed average down copies the fine sums to the coarse layout: check it across ranks
@@ -1396,6 +1649,8 @@ if(ERF_ENABLE_MPI)
       ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMParticleMixing.cpp
       # Mixing reads neighbors across box and rank boundaries in every stage
       ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMMixingTransport.cpp
+      # Terrain mixing reads one layer beyond each box and the face states with it
+      ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMTerrainMixing.cpp
     )
   endif()
   build_erf_exe(${erf_parallel_exe_name} NO_ERF_MAIN)

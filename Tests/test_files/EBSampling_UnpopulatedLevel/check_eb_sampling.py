@@ -10,7 +10,7 @@ above them.
 
 PLANE is a plane plotfile sampled with density, theta and volfrac. Where volfrac is 0 the
 plane lies in covered cells, and density and theta must be -9999; where volfrac is 1 both
-neighbouring cells are fluid, and neither may be -9999. volfrac itself is never blanked.
+neighboring cells are fluid, and neither may be -9999. volfrac itself is never blanked.
 The plane must meet both, so the check cannot pass on a plane that misses the hill.
 
 LINE is the name of an erf.do_line_sampling line along the same column, written as text with

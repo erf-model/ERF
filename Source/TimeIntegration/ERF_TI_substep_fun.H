@@ -155,6 +155,7 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                              l_use_moisture, SolverChoice::mesh_type, solverChoice.gravity, solverChoice.c_p,
                              (l_moving_mesh ? detJ_cc_new[level] : detJ_cc[level]), dtau, beta_s,
                              z_phys_cc[level].get(), z_phys_nd[level].get(),
+                             !l_moving_mesh && solverChoice.zcc_vertical_metric(level),
                              l_variable_beta_s, phys_bc_type);
         }
 
@@ -233,7 +234,7 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                           S_data, lagged_delta_rt[level], avg_xmom[level], avg_ymom[level], avg_zmom[level],
                           cc_src, xmom_src, ymom_src, zmom_src,
                           fine_geom, solverChoice.gravity,
-                          z_phys_nd[level], detJ_cc[level], dtau, inv_fac,
+                          z_phys_nd[level], detJ_cc[level], *ax[level], *ay[level], dtau, inv_fac,
                           mapfac[level],
                           fr_as_crse, fr_as_fine, l_use_moisture, l_reflux, solverChoice.use_real_bcs,
                           (l_rayleigh_implicit) ? d_sinesq_stag_ptrs[level].data() : nullptr, l_damp_coef,
@@ -308,9 +309,22 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
             amrex::Real w_damping_coeff = solverChoice.dampingChoice.w_damping_coeff;
             amrex::Real cflw_lim        = solverChoice.dampingChoice.w_damping_cfl;
 
-            for ( MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi)
+#ifndef AMREX_USE_GPU
+            // Each tile collects its messages and they are printed in tile order after
+            // the loop, so the output is the same whatever the number of threads
+            amrex::Vector<std::string> w_damping_msgs(
+                MFIter(S_data[IntVars::cons],TilingIfNotGPU()).length());
+#endif
+
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+            for ( MFIter mfi(S_data[IntVars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
             {
                 Box tbz = mfi.nodaltilebox(2);
+#ifndef AMREX_USE_GPU
+                std::string* tile_msgs = &w_damping_msgs[mfi.tileIndex()];
+#endif
 
                 const Array4<const Real>& z_nd_arr  = z_phys_nd[level]->const_array(mfi);
 
@@ -366,12 +380,20 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                         AMREX_DEVICE_PRINTF("t=%f w-damping applied at (%d,%d,%d) for w-CFL = %f > %f : %f --> %f\n",
                                old_time+dt_adv, i,j,k, cflw, cflw_lim, sgn_w*wmag, rho_w(i,j,k)/rho_on_w_face);
 #else
-                        printf("t=%f w-damping applied at (%d,%d,%d) for w-CFL = %f > %f : %f --> %f\n",
+                        char msg[256];
+                        std::snprintf(msg, sizeof(msg),
+                               "t=%f w-damping applied at (%d,%d,%d) for w-CFL = %f > %f : %f --> %f\n",
                                old_time+dt_adv, i,j,k, cflw, cflw_lim, sgn_w*wmag, rho_w(i,j,k)/rho_on_w_face);
+                        tile_msgs->append(msg);
 #endif
                     }
                 });
             }
+#ifndef AMREX_USE_GPU
+            for (const auto& tile_msgs : w_damping_msgs) {
+                if (!tile_msgs.empty()) { std::fputs(tile_msgs.c_str(), stdout); }
+            }
+#endif
         }
 
         apply_bcs(S_data, new_substep_time, ng_cons, ng_vel, fast_only=true, vel_and_mom_synced=false);

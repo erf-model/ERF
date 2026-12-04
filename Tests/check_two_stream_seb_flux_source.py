@@ -6,7 +6,7 @@ C_s dT_s/dt = R_net - H - LE - G - (restore).  The surface layer puts its own
 sensible (H) and latent (LE) heat fluxes into the air.  With
 erf.radiation.seb_turbulent_flux_source = surface_layer the balance takes those
 same fluxes, so the ground loses what the air gains; with = defaults it takes
-the constants seb_hfx_default and seb_lh_default (0 here), the old behaviour.
+the constants seb_hfx_default and seb_lh_default (0 here), the old behavior.
 With erf.radiation.seb_surface_layer_uses_skin = true the surface layer also
 takes its surface temperature from the balance's skin, so the coupling runs
 both ways.
@@ -74,8 +74,8 @@ def extract(fextract, plotfile, variable, out_path, level=0):
     it by the refinement ratio only from there, so -c L -f L would read fine row
     j = jloc (the coarse middle-row index taken as a fine index), a different row on
     every level. Slice from level 0 instead, which reports the uncovered cells of the
-    coarser levels as well, and keep the rows at this level's cell centres: with even
-    refinement ratios no coarser cell centre is one.
+    coarser levels as well, and keep the rows at this level's cell centers: with even
+    refinement ratios no coarser cell center is one.
     """
     prob_lo_x, dx, ratios = plotfile_geometry(plotfile)
     if any(r % 2 for r in ratios[:level]):

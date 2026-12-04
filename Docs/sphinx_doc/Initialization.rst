@@ -114,6 +114,9 @@ entire columns, so they cannot be used on a level whose grids do not span the do
    The value should be the checkpoint directory name (relative to the run
    directory or an absolute path). When set, ERF reads the velocity fields from
    that checkpoint and uses the usual initialization pathway for all other fields.
+   The checkpoint may have been written on other grids or with a different number
+   of MPI ranks; its grids at each level only need to cover the new run's grids
+   at that level.
 
 In any of these cases, the user can specify any perturbations from the
 base state by editing the routines that live in the ``Source/Prob`` directory
@@ -138,7 +141,15 @@ file **Exec/ERF_Prob.cpp** must still be present for the build.
     specified using ``erf.nc_low_file``.
     We also note that wrfinput files that have later start times than the base level
     can be read and the new level will be initialized once the start time of the finer
-    level has been reached.
+    level has been reached.  Every start time is measured from that of level 0 (to within
+    a thousandth of the level-0 step), and the run regrids from level 0 at the start of the
+    first coarse step that reaches it, as the gridding at the start of the run does, so
+    this does not need ``erf.regrid_int`` to be set.  Without subcycling
+    (``erf.dt_ref_ratio = 1``) the grids are those a run with ``erf.regrid_int = 1`` makes;
+    with subcycling a periodic regrid of a finer level inside a coarse step can make a nest
+    before that step ends.  A later file at a level that already exists adds its box to the
+    level, but the new region is interpolated from the coarser level, not read from the
+    file.
     A file may be supplied for each level -- ``erf.nc_init_file_0``,
     ``erf.nc_init_file_1``, and so on -- but only level 0 is required to have one;
     see :ref:`sec:nested-wrfinput` below.
@@ -252,6 +263,10 @@ changes with a land model too: every soil layer of the file is read (see below).
      - 1
      - 0 to 1
      - Background (snow-free) albedo
+   * - ``EMISS``
+     - 1
+     - 0 to 1
+     - Surface longwave emissivity
    * - ``SEAICE``
      - 1
      - 0 to 1
@@ -310,8 +325,8 @@ were cut at the number of atmospheric levels; this also holds for a run with a l
 model, where it is the intended behavior: the soil arrays of a land model have the
 file's number of soil layers.
 
-A ``wrfinput`` file written by ``real.exe`` holds ``ALBBCK`` and does not hold ``ALBEDO``
-or ``ZNT``; those two are in ``wrfout`` files and in hand-built files. This was checked on
+A ``wrfinput`` file written by ``real.exe`` holds ``ALBBCK`` and does not hold ``ALBEDO``,
+``EMISS`` or ``ZNT``; those three are in ``wrfout`` files and in hand-built files. This was checked on
 one file written by ``real.exe`` of WRF V4.8.0.
 
 The fields are kept per level in ``WRFSurfaceFields``
@@ -346,9 +361,17 @@ The fields are kept per level in ``WRFSurfaceFields``
    * - Level without a file of its own (made by tagging, at the start or by a regrid)
      - Every field of the next coarser level, and its soil layer depths, in the same way
 
-No part of ERF uses them yet; the force-restore balance will take its albedo, roughness,
-deep temperature, soil moisture and snow from them in later changes. Until then the cost
-is the read of up to thirteen more variables at the start, the memory of up to eleven
+The force-restore balance takes its deep temperature from ``TMN`` with
+``erf.radiation.seb_init_t_deep_from_file`` and its soil water from ``SMOIS`` and ``DZS``
+with ``erf.radiation.seb_init_soil_moisture_from_file``
+(:ref:`sec:TwoStreamForceRestoreSpinUp` gives a recipe for a run that starts from these
+fields). The two-stream radiation takes the ground's albedo from ``ALBBCK`` or ``ALBEDO``
+with ``erf.radiation.seb_albedo_from_file`` and its emissivity from ``EMISS`` with
+``erf.radiation.seb_emissivity_from_file`` (:ref:`sec:TwoStreamSurfaceMaps`). No part of
+ERF uses the other fields yet, and
+the balance will take its roughness and snow from them in later
+changes. Until then the cost
+is the read of up to fourteen more variables at the start, the memory of up to twelve
 two-dimensional fields per level, and their files in each checkpoint.
 
 .. _sec:nested-wrfinput:
@@ -447,9 +470,12 @@ consequences:
   files in time (for example ``erf.nc_init_file_1 = "wrfinput_d02_t0" "wrfinput_d02_t1"``) are
   possible only at the finest level;
 - every level-2 or finer region must fit inside its parent's ERF region, with the
-  proper-nesting buffer of ``amr.n_proper`` cells except at the domain boundary. ERF aborts,
-  printing both regions, if it does not; enlarge the parent's region or crop the finer level
-  with a refinement indicator;
+  proper-nesting buffer except at the domain boundary: ``amr.n_proper`` (2 in ERF) blocks of
+  ``amr.blocking_factor`` of the finer level divided by the refinement ratio (at least one
+  cell) of the parent's cells, as AMReX keeps between levels. ERF aborts, printing both
+  regions, if it does not, rather than let AMReX clip the finer level or grow its parent
+  beyond its file; enlarge the parent's region, crop the finer level with a refinement
+  indicator, or lower the blocking factor;
 - a restart reads the ``nc_init_file`` of every ancestor level again to place the nests, so
   those files must still be available.
 

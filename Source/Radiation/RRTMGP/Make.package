@@ -1,8 +1,27 @@
+# RRTMGP radiation, with its AMReX backend; Make.ERF includes this file only with
+# USE_NETCDF=TRUE, which the AMReX backend needs to read the lookup tables
+CEXE_headers += ERF_Radiation.H
+CEXE_headers += ERF_RRTMGP_Backend.H
+CEXE_headers += ERF_RRTMGP_AMReXArray.H
+CEXE_headers += ERF_RRTMGP_AMReXLWSolver.H
+CEXE_headers += ERF_RRTMGP_AMReXGasOptics.H
+CEXE_headers += ERF_RRTMGP_AMReXCloudOptics.H
+CEXE_headers += ERF_RRTMGP_AMReXLWLoops.H
+CEXE_headers += ERF_RRTMGP_AMReXLWDriver.H
+CEXE_headers += ERF_RRTMGP_AMReXSWKernels.H
+CEXE_headers += ERF_RRTMGP_AMReXSWDriver.H
+CEXE_headers += ERF_RRTMGP_AMReXLoad.H
+
+CEXE_sources += ERF_Radiation.cpp
+CEXE_sources += ERF_RRTMGP_Backend.cpp
+CEXE_sources += ERF_RRTMGP_AMReXBackend.cpp
+CEXE_sources += ERF_RRTMGP_AMReXLoad.cpp
+
+# Its Kokkos backend: the RRTMGP library, which needs Kokkos (USE_RRTMGP=TRUE also
+# sets USE_NETCDF=TRUE)
 ifeq ($(USE_RRTMGP), TRUE)
     CEXE_headers += ERF_RRTMGP_Interface.H
     CEXE_headers += ERF_RRTMGP_Utils.H
-    CEXE_headers += ERF_Radiation.H
-
     CEXE_sources += ERF_RRTMGP_Interface.cpp
-    CEXE_sources += ERF_Radiation.cpp
+    CEXE_sources += ERF_RRTMGP_KokkosBackend.cpp
 endif

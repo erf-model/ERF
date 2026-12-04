@@ -83,16 +83,18 @@ prognostic variables. See :ref:`sec:SpectralBinMicrophysics`.
 
 .. _anelastic-microphysics-thermodynamics:
 
-Anelastic microphysics thermodynamics
--------------------------------------
+Anelastic and pseudo-incompressible microphysics thermodynamics
+---------------------------------------------------------------
 
 ERF supplies the thermodynamic pressure used by supported Eulerian
 microphysics schemes and by ``SuperDroplets``. The pressure and temperature
 relationships below apply to both types of schemes. No additional pressure
 field or scheme-specific pressure-unit conversion is required in the input file.
 
-On each anelastic AMR level (``erf.compressibility_type`` not ``FullyCompressible``), pressure-dependent
-microphysics uses the hydrostatic base-state pressure at each cell. Let
+On each anelastic or pseudo-incompressible AMR level (``erf.compressibility_type`` not ``FullyCompressible``),
+pressure-dependent microphysics uses the hydrostatic base-state pressure at each cell.  Both equation sets get
+their pressure from a projection rather than from the equation of state, so the thermodynamic pressure is the
+base-state pressure even on a pseudo-incompressible level, where the density evolves. Let
 :math:`p_{\mathrm{base}}` denote this pressure and :math:`p_{\mathrm{ref}}`
 denote ERF's fixed reference pressure used in the definition of potential
 temperature. ERF diagnoses
@@ -109,7 +111,7 @@ and
    T = \theta
        \left(\frac{p_{\mathrm{base}}}{p_{\mathrm{ref}}}\right)^{R_d/c_p}.
 
-The ratio :math:`R_d/c_p` uses ``erf.c_p`` for this anelastic
+The ratio :math:`R_d/c_p` uses ``erf.c_p`` for this base-state
 pressure--temperature conversion. Pressure-dependent thermodynamic
 calculations use the same hydrostatic base-state pressure consistently through
 the microphysics source step. Schemes that convert between temperature and
@@ -124,7 +126,7 @@ The reference-pressure treatment applies to the Kessler family
 (``Kessler`` and ``Kessler_NoRain``), the SAM family (``SAM``, ``SAM_NoIce``,
 and ``SAM_NoPrecip_NoIce``), the Morrison family (``Morrison`` and
 ``Morrison_NoIce``), ``WSM6``, and ``WDM6``. ``SatAdj`` also uses the
-anelastic base-state pressure. ``MoistNoCondensation`` does not have a
+base-state pressure. ``MoistNoCondensation`` does not have a
 pressure-dependent condensation source that requires this treatment.
 
 ERF performs scheme-specific pressure-unit conversion internally: Kessler and
@@ -137,7 +139,7 @@ specify only the usual model and dynamics options. For example:
    erf.moisture_model = WSM6
 
 ``erf.compressibility_type`` may also be specified per AMR level. ``SuperDroplets`` uses
-pressure in Pa and diagnoses anelastic temperature from the same base-state
+pressure in Pa and on these levels diagnoses the temperature from the same base-state
 pressure; see :ref:`superdroplets-anelastic-compatibility` for its thermodynamic
 and particle-process coupling, including the fixed inverse Exner factor for
 latent heating.
@@ -186,6 +188,13 @@ and
    \Delta P_{frozen} = P_{snow}(t_1) - P_{snow}(t_0)
    + P_{graupel}(t_1) - P_{graupel}(t_0)
    + P_{hail}(t_1) - P_{hail}(t_0).
+
+For WSM6 and WDM6 the total also holds the cloud ice that reached the surface,
+and the frozen accumulation is the total less the rain,
+:math:`P_{frozen} = P_{total} - P_{rain}`, so the cloud ice counts as frozen.
+The flood coupling, the force-restore snow layer and the 2D plotfile use this
+split. Noah-MP still forms its snow ratio from the snow and graupel alone, so
+there the cloud ice of WSM6 and WDM6 counts as rain.
 
 
 Kessler Microphysics model
@@ -727,15 +736,68 @@ The implemented branch structure is
         set qc = qt - qv
   update theta from the adjusted T and diagnosed pressure
 
-In the implementation, :math:`q_{sat}` and :math:`dq_{sat}/dT` are evaluated with ERF's internal thermodynamic
-utilities. For warm-water saturation pressure, ERF uses the Flatau polynomial on the current positive selected
-interval, about [-70, 70] C, and otherwise falls back to a Magnus-style closed-form exponential approximation.
-That fallback is commonly motivated by simplified integrations of the Clausius-Clapeyron relation, but the
-helper does not perform a direct Clausius-Clapeyron integration. Pressure is passed in mbar for saturation
-calls, and pressure is converted back to Pa when recomputing :math:`\theta` from :math:`T`.
+In the implementation, :math:`q_{sat}` and :math:`dq_{sat}/dT` are evaluated together, from a single
+evaluation of the saturation vapor pressure correlation selected by ``erf.saturation_method`` (see
+:ref:`saturation-vapor-pressure`). Pressure is passed in mbar for saturation calls, and pressure is converted
+back to Pa when recomputing :math:`\theta` from :math:`T`.
 
 When SHOC is enabled, SatAdj condensation is disabled so that SHOC owns the phase-change adjustment and ERF
 does not double-apply condensation tendencies.
+
+.. _saturation-vapor-pressure:
+
+Saturation Vapor Pressure
+-------------------------
+ERF computes the saturation vapor pressures over water, :math:`e_{sw}(T)`, and ice, :math:`e_{si}(T)`, with
+the correlation selected by ``erf.saturation_method``. The same choice is used by the microphysics schemes, the
+surface layer, the land surface model, the PBL schemes, the moist initializations and the diagnostics.
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``erf.saturation_method``
+     - Water
+     - Ice
+   * - ``Flatau`` (default)
+     - Flatau et al. (1992) polynomial over (-70, 70) C; Bolton above
+     - Flatau et al. (1992) polynomial over [-60, 0] C
+   * - ``MurphyKoop``
+     - Murphy & Koop (2005), fit over 123-332 K
+     - Murphy & Koop (2005), fit down to 110 K
+   * - ``GoffGratch``
+     - Goff & Gratch (1946) down to -70 C
+     - Goff & Gratch (1946) down to -100 C
+   * - ``Bolton``
+     - Bolton (1980) down to -35 C
+     - none; Murphy & Koop throughout
+   * - ``Huang``
+     - Huang (2018) down to -80 C
+     - Huang (2018) down to -100 C
+
+Colder than the range listed, every correlation falls back to Murphy & Koop (2005), which is evaluated
+unchanged below its own fit limits. The fallback is not blended, so the value and its derivative can jump
+slightly at the switch. The Flatau ice polynomial is published down to -90 C but runs up to ~28% low below
+about -75 C, so ERF switches to Murphy & Koop at -60 C, where the two curves cross (they differ there by less
+than 0.01% in value and about 0.1% in derivative). Above freezing (273.16 K) the ice saturation pressure is 0,
+except in Morrison, WSM6 and WDM6, which follow the water curve there.
+
+A run with a moisture model prints a one-time warning when any cell drops below 160 K, which is colder than
+any real tropopause and usually means the run is going unstable, and aborts below 110 K, the coldest
+temperature any correlation is fit to (the Murphy & Koop ice fit).
+
+``Flatau`` is the default because it is the correlation ERF has always used, so existing results are
+unchanged, and its polynomials are inexpensive to evaluate and match Murphy & Koop to within about 1%
+between -40 and 40 C. ``MurphyKoop`` is the most accurate choice over the widest range and
+is recommended for very cold (upper-troposphere, stratosphere or polar) conditions. ``GoffGratch``,
+``Bolton`` and ``Huang`` are available to match other models or reference solutions that use them; for
+example, the moist bubble, squall line and supercell initializations use Huang (2018) whenever
+``prob.use_empirical_psat = true``.
+
+Morrison, WSM6 and WDM6 keep their own correlations by default, so the native C++ schemes stay bit-for-bit
+with their Fortran originals: Morrison uses the Flatau polynomials with Goff-Gratch below 195.8 K (ice) and
+202 K (water), and WSM6/WDM6 integrate the Clausius-Clapeyron relation with a temperature-dependent latent
+heat. Setting ``erf.override_native_saturation = true`` makes them use ``erf.saturation_method`` instead;
+it requires their native C++ implementation.
 
 Virtual Temperature Effects (MoistNoCondensation) Microphysics Model
 --------------------------------------------------------------------

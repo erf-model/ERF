@@ -3,9 +3,10 @@
  *
  * These run after the lateral boundary fills. On an Inflow or InflowOutflow
  * face with a profile they overwrite the ghost cells, and the boundary face
- * itself for the normal velocity, with the profile evaluated at each cell's own
- * height above the ground beneath it. On an InflowOutflow face only the cells
- * where the flow enters are overwritten.
+ * itself for the normal velocity, with the profile evaluated at a height above
+ * the ground beneath it: the normal velocity, theta and tke at the face point of
+ * their cell row, the tangential velocities at their own cell. On an InflowOutflow
+ * face only the cells where the flow enters are overwritten.
  */
 #include "ERF_PhysBCFunct.H"
 
@@ -73,7 +74,7 @@ ERFPhysBCFunct_u::impose_inflow_profile_xvel (const Array4<Real>& dest_arr,
             const int jface = low ? dom_lo.y : dom_hi.y+1;
 
             // The loop box carries one more ghost than the velocity arrays (and is nodal
-            // where they are cell centred), so clamp the upwind read to the array read,
+            // where they are cell centered), so clamp the upwind read to the array read,
             // as the lateral fills do (kk is clamped to the domain only: it also sets zq)
             const auto ulo = lbound(xvel_arr), uhi = ubound(xvel_arr);
             const auto vlo = lbound(yvel_arr), vhi = ubound(yvel_arr);
@@ -147,7 +148,7 @@ ERFPhysBCFunct_v::impose_inflow_profile_yvel (const Array4<Real>& dest_arr,
             const int jface = low ? dom_lo.y : dom_hi.y+1;
 
             // The loop box carries one more ghost than the velocity arrays (and is nodal
-            // where they are cell centred), so clamp the upwind read to the array read,
+            // where they are cell centered), so clamp the upwind read to the array read,
             // as the lateral fills do (kk is clamped to the domain only: it also sets zq)
             const auto ulo = lbound(xvel_arr), uhi = ubound(xvel_arr);
             const auto vlo = lbound(yvel_arr), vhi = ubound(yvel_arr);
@@ -245,8 +246,14 @@ ERFPhysBCFunct_cons::impose_inflow_profile_cons (const Array4<Real>& dest_arr,
                                                    : yvel_arr(amrex::Clamp(ii,vlo.x,vhi.x), jface, amrex::Clamp(kk,vlo.z,vhi.z));
                         if (low ? (un < Real(0.0)) : (un > Real(0.0))) { return; }
                     }
-                    const Real zq = (terrain) ? height_above_ground(z_nd, ii, ii+1, jj, jj+1, kk, dom_lo.z)
-                                              : (static_cast<Real>(kk - dom_lo.z) + Real(0.5)) * dz;
+                    // At the face point of the cell row: the ghost cell holds the scalar on the
+                    // face, which the one-sided diffusive stencil there takes as the face value
+                    // (ScalarDiffusionLateralExtDir). Over terrain the face's height above the
+                    // ground differs from the edge cell's by O(dx) where the column depth varies
+                    // across the face (erf-model/ERF#5391).
+                    const Real zq = (!terrain) ? (static_cast<Real>(kk - dom_lo.z) + Real(0.5)) * dz
+                                  : (dir == 0) ? height_above_ground(z_nd, iface, iface, jj, jj+1, kk, dom_lo.z)
+                                               : height_above_ground(z_nd, ii, ii+1, jface, jface, kk, dom_lo.z);
                     const Real rho = rho_is_extdir ? rho_val : dest_arr(ii,jj,kk,Rho_comp);
                     dest_arr(i,j,k,comp) = rho * inflow_profile_value(zt, ft, nt, zq);
                 });

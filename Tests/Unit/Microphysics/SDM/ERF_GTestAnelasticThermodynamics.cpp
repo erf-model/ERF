@@ -7,7 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <ERF_EOS.H>
-#include <ERF_MicrophysicsUtils.H>
+#include <ERF_SaturationUtils.H>
 #include <ERF_SuperDropletsMoist.H>
 
 namespace {

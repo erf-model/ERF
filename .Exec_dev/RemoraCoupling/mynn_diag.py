@@ -6,7 +6,7 @@ Recomputes l_S, l_T, l_B, the master length scale L_m, GM/GH, the Helfand-Labrag
 level-2 limiter, and the stability functions S_M/S_H exactly as
 Source/PBL/ERF_ComputeDiffusivityMYNN25.cpp does, then compares the resulting
 K_m against the value ERF stored.  Agreement is the evidence that ERF's MYNN is
-faithfully evaluating NN09; disagreement localises a bug.
+faithfully evaluating NN09; disagreement localizes a bug.
 
 Also reports the Mellor-Yamada 1982 / Blackadar counterfactual used by COAMPS in
 Perlin et al. (2007), l = kappa z / (1 + kappa z / l0) with l0 = alpha * <zq>/<q>.

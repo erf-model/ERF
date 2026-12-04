@@ -39,10 +39,10 @@
     // rather than a zero-mean perturbation.
     Real pert_deltaT    = amrex::Real(0); pp_prob.query("pert_deltaT", pert_deltaT);
 
-    // Optional warm bubble, made as WRF's idealized fire initialisation makes it
+    // Optional warm bubble, made as WRF's idealized fire initialization makes it
     // (module_initialize_fire.F: delt_perturbation, x/y/zrad_perturbation, hght_perturbation):
     // theta += bubble_dT cos^2(pi r / 2) for r = |((x-x_c)/x_r, (y-y_c)/y_r, (z-z_c)/z_r)| <= 1,
-    // with z the cell-centre height z_cc (the same height the other perturbations here use).
+    // with z the cell-center height z_cc (the same height the other perturbations here use).
     // bubble_dT = 0 (the default) adds no bubble.
     Real bubble_dT  = amrex::Real(0);
     const bool bubble_dT_given = pp_prob.query("bubble_dT", bubble_dT);
@@ -84,14 +84,15 @@
                 amrex::Abort("prob.bubble_x_c/y_c/z_c/x_r/y_r/z_r are set but prob.bubble_dT is not: "
                              "set prob.bubble_dT (the bubble's theta excess in K) or remove them");
             } else if (bubble_reporter) {
-                amrex::AllPrint() << "WARNING: prob.bubble_dT = 0, so the prob.bubble_* centre and "
+                amrex::AllPrint() << "WARNING: prob.bubble_dT = 0, so the prob.bubble_* center and "
                                   << "radii are not used" << std::endl;
             }
         }
     }
     // Under a fixed-in-time density (anelastic) only rho*theta is perturbed, so the bubble
-    // is a theta excess at that density. Otherwise it is made at constant pressure, as WRF
-    // makes it (theta raised, density recomputed from the unchanged pressure).
+    // is a theta excess at that density. Otherwise (compressible or pseudo-incompressible, which
+    // evolve the density) it is made at constant pressure, as WRF makes it (theta raised,
+    // density recomputed from the unchanged pressure).
     const bool bubble_fixed_density = (sc.fixed_density[lev] != 0);
     Real pert_periods_T = amrex::Real(5.0); pp_prob.query("pert_periods_T", pert_periods_T);
 

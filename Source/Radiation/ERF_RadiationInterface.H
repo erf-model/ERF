@@ -25,6 +25,21 @@ rad_boxes_span_column (const amrex::BoxArray& ba, const amrex::Box& dom)
     return true;
 }
 
+// True when every box of ba starts at the bottom of dom in z. On such a level each column of
+// the level's 2D surface fields lies in exactly one box, so a surface balance can run there
+// even when the boxes stop below the top (a shallow nest); boxes stacked in z would give the
+// same column twice.
+inline bool
+rad_boxes_on_ground (const amrex::BoxArray& ba, const amrex::Box& dom)
+{
+    for (int ib = 0; ib < ba.size(); ++ib) {
+        if (ba[ib].smallEnd(2) != dom.smallEnd(2)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Basic interface class for wrapping different radiation models
 class IRadiation
 {
