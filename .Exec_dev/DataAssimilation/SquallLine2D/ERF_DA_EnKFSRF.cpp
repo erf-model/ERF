@@ -1,4 +1,7 @@
 #include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <cmath>
 #include <array>
 #include <vector>
 #include <stdexcept>
@@ -180,6 +183,102 @@ ERF::ComputeAndWriteEnsemblePerturbations(const int da_iter)
                                      0);    // level
         }
     }
+}
+
+
+// Sum of squares of mf over the observed cells (valid region, all components)
+static Real
+MaskedSumSquares (const MultiFab& mf, const ObsMask& obs_mask)
+{
+    Real sum_sq = 0.0;
+    for (MFIter mfi(mf); mfi.isValid(); ++mfi)
+    {
+        const auto& arr = mf.const_array(mfi);
+        const Box& box = mfi.validbox();
+        for (int n = 0; n < mf.nComp(); ++n)
+        {
+            ReduceOps<ReduceOpSum> reduce_op;
+            ReduceData<Real> reduce_data(reduce_op);
+            using ReduceTuple = typename decltype(reduce_data)::Type;
+            reduce_op.eval(box, reduce_data,
+                [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
+                {
+                    const Real val = obs_mask(i, j, k) ? arr(i, j, k, n) : 0.0_rt;
+                    return {val * val};
+                });
+            sum_sq += amrex::get<0>(reduce_data.value());
+        }
+    }
+    ParallelDescriptor::ReduceRealSum(sum_sq);
+    return sum_sq;
+}
+
+// Spread-skill consistency check at the initial time (da_iter = 0):
+//   RMS_spread = sqrt( 1/N sum_i 1/N_O sum_o (y_io - ybar_o)^2 )
+//   RMS_skill  = sqrt( 1/N_O sum_o (ybar_o - yref_o)^2 )
+// The two should be comparable when the initial perturbation amplitude is tuned.
+// The reported spread/skill is the raw ratio: the finite-ensemble factor
+// sqrt((N+1)/N) is not applied. The raw ratio is what is checked against [0.8, 1.2].
+void
+ERF::SpreadSkillConsistencyCheck_Idealized()
+{
+    const int da_iter = 0;
+    const int Nens = solverChoice.n_ensemble;
+    Vector<std::string> varnames_ens = {"density","theta", "x_velocity","y_velocity","z_velocity", "qv", "qc", "qrain"};
+    Vector<std::string> varnames_obs = {"theta"};
+
+    auto pltfiles = get_plotfile_list(da_iter);
+    if (pltfiles.empty()) { Abort("No plotfiles found."); }
+    const std::string last_pf_name = pltfiles.back();
+
+    // Read in the observation file (Apply_H already applied): y_ref,o
+    MultiFab y_obs;
+    read_in_observations(da_iter, varnames_ens, varnames_obs, y_obs);
+
+    // Ensemble mean of the forecast observations ybar_o = mean_i H x_i
+    MultiFab mean_H_xf;
+    compute_mean_H_xf(da_iter, mean_H_xf, Nens, last_pf_name, varnames_ens, varnames_obs);
+
+    Print() << "Spread-skill: computed mean of H x_f" << std::endl;
+
+    // Observation set (N_O cells, thinned by the strides)
+    const ObsMask obs_mask = get_obs_mask(geom[0], varnames_obs.size());
+    const Real N_O = static_cast<Real>(obs_mask.count()) * varnames_obs.size();
+    AMREX_ALWAYS_ASSERT(N_O > 0);
+
+    // Spread: sum over members of squared deviation from the mean
+    Real spread_sum = 0.0;
+    for (int n = 0; n < Nens; ++n)
+    {
+        MultiFab xf_i = read_member_multifab(da_iter, n, last_pf_name, varnames_ens);
+        MultiFab H_xf_i;
+        Apply_H(xf_i, H_xf_i, varnames_obs);
+        MultiFab::Subtract(H_xf_i, mean_H_xf, 0, 0, H_xf_i.nComp(), H_xf_i.nGrow());
+        spread_sum += MaskedSumSquares(H_xf_i, obs_mask);
+    }
+    const Real rms_spread = std::sqrt(spread_sum / (Nens * N_O));
+
+    // Skill: error of the ensemble mean relative to the reference
+    MultiFab d_vec;
+    compute_d_vec(y_obs, mean_H_xf, d_vec);
+    const Real rms_skill = std::sqrt(MaskedSumSquares(d_vec, obs_mask) / N_O);
+
+    const Real ratio = (rms_skill > 0 ? rms_spread / rms_skill : 0.0);
+
+    Print() << "Spread-skill consistency check (initial time):\n"
+            << "    RMS spread = " << rms_spread << "\n"
+            << "    RMS skill  = " << rms_skill << "\n"
+            << "    spread/skill (raw, no finite-ensemble correction) = " << ratio << std::endl;
+
+    // The initial ensemble is acceptable only if spread/skill is in [0.8, 1.2]
+    constexpr Real ratio_min = 0.8;
+    constexpr Real ratio_max = 1.2;
+    if (!(ratio >= ratio_min && ratio <= ratio_max)) {
+        Abort("The spread/skill ratio of the initial ensemble is outside the range [0.8, 1.2]. "
+              "ensemble.ens_pert_amplitude in the inputs has to be adjusted to bring the "
+              "spread/skill ratio into this range.");
+    }
+    Print() << "Spread/skill ratio is within [0.8, 1.2]. Continuing." << std::endl;
 }
 
 void

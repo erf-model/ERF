@@ -331,23 +331,6 @@ public:
             // Vertical grid spacing
             dz = z_inp_sound[itime][k] - z_inp_sound[itime][k-1];
 
-            // The Newton residual F below is a pressure, so the tolerance it is
-            // tested against has to be scaled to the pressure being solved for.
-            // The iterate cannot do better than settle into a one-ulp limit
-            // cycle about the true root, which puts a hard floor of roughly
-            // ulp(p) on |F| -- 3.6e-12 for a 1.6e4 Pa pressure in double, and
-            // ~1e-2 Pa at 1e5 Pa in single.  The fixed 1e-12 Pa tolerance used
-            // here previously sat below that floor, so the iteration burned all
-            // of its allowed passes and reported a spurious non-convergence
-            // warning for a column that had in fact converged to roundoff.
-#ifdef AMREX_USE_FLOAT
-            const amrex::Real tol = amrex::Real(4)
-                                  * std::numeric_limits<amrex::Real>::epsilon()
-                                  * pm_integ[k-1];
-#else
-            const amrex::Real tol = amrex::Real(1.0e-12);
-#endif
-
             // Establish known constant
             rho_tot_lo = rhod_integ[k-1] * (one + qv_inp_sound[itime][k-1]);
             C  = -pm_integ[k-1] + myhalf*rho_tot_lo*CONST_GRAV*dz;
@@ -362,14 +345,12 @@ public:
             rho_tot_hi = rhod_integ[k] * (one + qv_inp_sound[itime][k]);
             F = pm_integ[k] + myhalf*rho_tot_hi*CONST_GRAV*dz + C;
 
-            // Do iterations
-            if (std::abs(F)>tol) {
-                bool maintain_Th = true;
-                HSEutils::Newton_Raphson_hse(tol, RdoCp, dz,
-                                             CONST_GRAV, C, theta_inp_sound[itime][k], T_hi,
-                                             qv_inp_sound[itime][k], qv_inp_sound[itime][k],
-                                             pm_integ[k], rhod_integ[k], F, maintain_Th);
-            }
+            // Do iterations, to the tolerance of every HSE pressure solve (HSEutils::newton_p_tolerance)
+            bool maintain_Th = true;
+            HSEutils::Newton_Raphson_hse(RdoCp, dz,
+                                         CONST_GRAV, C, theta_inp_sound[itime][k], T_hi,
+                                         qv_inp_sound[itime][k], qv_inp_sound[itime][k],
+                                         pm_integ[k], rhod_integ[k], F, maintain_Th);
 
 #if 0       // Printing
             amrex::Print() << z_inp_sound[itime][k]

@@ -251,11 +251,6 @@ ERF::init_from_ncfile (int lev)
         int k_dom_lo = geom[lev].Domain().smallEnd(2);
         int k_dom_hi = geom[lev].Domain().bigEnd(2);
 
-#ifdef AMREX_USE_FLOAT
-        Real tol = Real(1.0e-6);
-#else
-        Real tol = Real(1.0e-10);
-#endif
         Real grav = CONST_GRAV;
 
         for ( MFIter mfi(lev_new[Vars::cons],TileNoZ()); mfi.isValid(); ++mfi ) {
@@ -313,7 +308,7 @@ ERF::init_from_ncfile (int lev)
 
                     // Do iterations
                     bool maintain_Th = true;
-                    HSEutils::Newton_Raphson_hse(tol, RdoCp_d, dz,
+                    HSEutils::Newton_Raphson_hse(RdoCp_d, dz,
                                                  grav, C, Th_hi, T_hi,
                                                  qv_hi, qv_hi,
                                                  P_hi, R_hi, F, maintain_Th);
@@ -351,7 +346,7 @@ ERF::init_from_ncfile (int lev)
 
                     // Do iterations
                     bool maintain_Th = true;
-                    HSEutils::Newton_Raphson_hse(tol, RdoCp_d, dz,
+                    HSEutils::Newton_Raphson_hse(RdoCp_d, dz,
                                                  grav, C, Th_hi, T_hi,
                                                  qv_hi, qv_hi,
                                                  P_hi, R_hi, F, maintain_Th);

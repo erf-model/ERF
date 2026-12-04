@@ -2706,11 +2706,6 @@ init_base_state_from_wrfinput (const Box& subdomain,
     // (P00,T00); read_base_state_params_from_wrfinput has already guaranteed that
     // the parameters those were built from are positive and finite.
 
-#ifdef AMREX_USE_FLOAT
-    Real tol  = Real(1.0e-6);
-#else
-    Real tol  = Real(1.0e-10);
-#endif
 
     Real grav = CONST_GRAV;
 
@@ -2796,7 +2791,7 @@ init_base_state_from_wrfinput (const Box& subdomain,
 
                     // Do iterations
                     bool maintain_Th = true;
-                    HSEutils::Newton_Raphson_hse(tol, RdoCp_d, dz,
+                    HSEutils::Newton_Raphson_hse(RdoCp_d, dz,
                                                  grav, C, Th_hi, T_hi,
                                                  qv_hi, qv_hi,
                                                  P_hi, R_hi, F, maintain_Th);

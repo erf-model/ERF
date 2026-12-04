@@ -575,11 +575,6 @@ convert_wrfbdy_data (const int itime,
 
         // Rebalance density
         if (rebalance_wrf_state) {
-#ifdef AMREX_USE_FLOAT
-            Real tol  = Real(1.0e-6);
-#else
-            Real tol  = Real(1.0e-10);
-#endif
             Real grav = CONST_GRAV;
             ParallelFor(bx_th_slab,
             [=,RdoCp_d=RdoCp] AMREX_GPU_DEVICE (int i, int j, int /*k*/) noexcept
@@ -624,7 +619,7 @@ convert_wrfbdy_data (const int itime,
 
                     // Do iterations
                     bool maintain_Th = true;
-                    HSEutils::Newton_Raphson_hse(tol, RdoCp_d, dz,
+                    HSEutils::Newton_Raphson_hse(RdoCp_d, dz,
                                                  grav, C, Th_hi, T_hi,
                                                  qt_hi, qv_hi,
                                                  P_hi, R_hi, F, maintain_Th);
