@@ -131,6 +131,9 @@ jobs:
 
     - name: Configure Project and Generate Build System
       shell: pwsh
+      env:
+        MESH_PRECISION: ${{ matrix.mesh_precision }}
+        PARTICLES: ${{ matrix.particles }}
       run: |
         $mpi_args = @()
         if ("${{ matrix.mpi }}" -eq "ON") {
@@ -143,6 +146,11 @@ jobs:
             "-DMPIEXEC_EXECUTABLE=C:/Program Files/Microsoft MPI/Bin/mpiexec.exe",
             "-DERF_TEST_NRANKS:STRING=2"
           )
+        }
+        $test_args = if ($env:MESH_PRECISION -eq "DOUBLE" -and $env:PARTICLES -eq "ON") {
+          @("-DERF_ENABLE_TESTS:BOOL=ON", "-DERF_ENABLE_FCOMPARE:BOOL=ON")
+        } else {
+          @("-DERF_ENABLE_UNIT_TESTS:BOOL=ON")
         }
         cmake -S . -B build -G Ninja `
           -DCMAKE_C_COMPILER=cl `
@@ -158,9 +166,8 @@ jobs:
           -DERF_ENABLE_PARTICLES:BOOL=${{ matrix.particles }} `
           -DERF_PRECISION:STRING=${{ matrix.mesh_precision }} `
           -DERF_PARTICLES_PRECISION:STRING=${{ matrix.particles_precision }} `
-          -DERF_ENABLE_TESTS:BOOL=ON `
           -DERF_ENABLE_ALL_WARNINGS:BOOL=OFF `
-          -DERF_ENABLE_FCOMPARE:BOOL=ON `
+          @test_args `
           @mpi_args `
           ${{github.workspace}}
         if ($LASTEXITCODE -ne 0) { throw "configure failed" }

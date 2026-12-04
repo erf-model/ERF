@@ -47,7 +47,8 @@
  *
  * The inputs keep their erf.radiation.seb_* names, and the checkpoint files their
  * TwoStream_* names, so decks and checkpoints written before this class existed still
- * work. The balance runs where RadChoice::enabled is set.
+ * work. The balance runs where RadChoice::seb_radiation_selected() is true: with the two-stream
+ * model, or with RRTMGP through ForceRestoreRRTMGP.
  */
 class ForceRestoreLand
 {
@@ -62,7 +63,7 @@ public:
 
     /** @brief True when the balance is on: erf.radiation.seb_enable with the radiation that drives it. */
     [[nodiscard]] bool active () const {
-        return (m_rad != nullptr) && m_rad->enabled && m_rad->seb_enable;
+        return (m_rad != nullptr) && m_rad->seb_radiation_selected() && m_rad->seb_enable;
     }
 
     /**

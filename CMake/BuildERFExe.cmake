@@ -654,6 +654,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Radiation/TwoStream/ERF_RadiationDiagnostics.cpp
        ${SRC_DIR}/Radiation/TwoStream/ERF_TwoStreamRadiation.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreLand.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreRRTMGP.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBTurbulentFlux.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSkinInit.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSoilInit.cpp

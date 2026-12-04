@@ -141,6 +141,18 @@
        do not change. Aborts for a non-finite skin, soil or surface-map value now start with
        ForceRestoreLand: instead of TwoStreamRadiation:
 
+    -- RRTMGP can drive the force-restore surface energy balance: erf.radiation_model =
+       RRTMGP with erf.radiation.seb_enable. The ground keeps the shortwave and longwave
+       down of each RRTMGP call and forms (1 - albedo) SW_down and
+       emissivity (LW_down - sigma T_s^4) with its current skin at every step; it is
+       RRTMGP's lower boundary, and the held fluxes are checkpointed (RRTMGP_Land_Down).
+       New 2D outputs seb_sw_down and seb_lw_down. Two-stream runs, and RRTMGP runs without
+       seb_enable, seb_diagnostic_enable or seb_prognostic_enable, do not change. RRTMGP decks
+       that set one of these switches used to ignore them; they now run the ground, which
+       changes their answers. With the ground, RRTMGP stops the run when
+       seb_use_radiation_fluxes is false, erf.rad_t_sfc is missing, or a land-surface, urban or
+       surface model or the topographic correction is selected.
+
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)
 

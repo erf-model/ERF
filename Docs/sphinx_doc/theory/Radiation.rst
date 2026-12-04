@@ -1159,6 +1159,68 @@ ground and reads the skin, albedo and emissivity back for its sweep. The input k
 ``erf.radiation.seb_`` prefix and the checkpoint files keep their ``TwoStream_`` names, so
 existing input files and checkpoints work unchanged.
 
+.. _sec:RRTMGPForceRestoreGround:
+
+RRTMGP as the radiation of the ground
+--------------------------------------
+
+With ``erf.radiation_model = RRTMGP`` and ``erf.radiation.seb_enable`` (or
+``seb_diagnostic_enable`` or ``seb_prognostic_enable``), RRTMGP drives the same balance
+(``ForceRestoreRRTMGP`` in ``Source/LandSurfaceModel/ForceRestore``). Either RRTMGP backend
+works; the AMReX backend (``erf.rrtmgp_backend = amrex``) needs only netCDF. Any one of the
+three switches makes the ground RRTMGP's lower boundary, so the ground must take RRTMGP's
+fluxes: ``erf.radiation.seb_use_radiation_fluxes = false`` stops the run.
+
+RRTMGP runs every ``erf.rad_freq_in_steps`` steps. At each call the ground keeps the
+shortwave and longwave that reach it, :math:`SW_{\downarrow}` and :math:`LW_{\downarrow}`
+[W/m²]. Before the dycore of every step it forms its net radiation from them:
+
+.. math::
+
+   F_{\text{sw,net}} = (1 - \alpha)\, SW_{\downarrow}, \qquad
+   F_{\text{lw,net}} = LW_{\downarrow} - \left[\varepsilon \sigma T_s^4 + (1 - \varepsilon) LW_{\downarrow}\right]
+                     = \varepsilon \left( LW_{\downarrow} - \sigma T_s^4 \right),
+
+where :math:`\alpha` is the ground's albedo (``erf.radiation.surface_albedo_sw``, with snow
+when ``seb_snow_enable`` is on), :math:`\varepsilon` its emissivity
+(``erf.radiation.surface_emissivity_lw``), :math:`\sigma` the Stefan-Boltzmann constant and
+:math:`T_s` its skin temperature at the start of the step. After the dycore the ground takes
+the surface layer's sensible and latent heat fluxes of that step (as with the two-stream model),
+then forms the residual and takes its step.
+
+**Why hold the down fluxes.** Between two RRTMGP calls the skin keeps changing. The down
+fluxes depend mostly on the air above, so they are held; the emitted longwave depends on the
+skin, so it is recomputed at every step.
+
+**What RRTMGP sees.** The ground is RRTMGP's lower boundary: its skin, its emissivity, and its
+albedo for the direct and diffuse light of both bands. At an RRTMGP call, on land columns, the
+net fluxes above are RRTMGP's own net fluxes at the ground. (Over water, where the land mask is
+0, RRTMGP keeps its own surface values and the ground does not step.) The shortwave agrees to rounding. The longwave agrees
+to the accuracy of RRTMGP's band-integrated Planck source.
+
+The held fluxes are written to the checkpoint (``RRTMGP_Land_Down``), so a restart between two
+RRTMGP calls continues the run unchanged. A level whose held values are not set asks RRTMGP
+for a call at its next step, and its ground waits for that call. This applies to a level that
+is new or was regridded, and to a checkpoint without the file.
+
+Limits with RRTMGP:
+
+- No land-surface, urban or surface model, and no topographic correction
+  (``erf.topo_shading``, ``erf.slope_rad``) with the ground.
+- ``erf.radiation.surface_albedo_sw_diffuse`` is refused: RRTMGP's shortwave at the ground
+  is not split into the direct beam and the diffuse light here, so the ground takes one albedo.
+- The file inputs of the balance (``seb_init_skin_from_file``, ``seb_init_t_deep_from_file``,
+  ``seb_init_soil_moisture_from_file``, ``seb_albedo_from_file``, ``seb_emissivity_from_file``,
+  ``seb_soil_type_from_file``, ``seb_vegetation_type_from_file``) still need the two-stream model.
+- A nest that takes its radiation from its parent runs no ground balance.
+- ``erf.rad_cons_lat`` (in [-90, 90]) is the site latitude for the ground as for RRTMGP; with
+  ``seb_vegetation_type`` the table leaf-area index is shifted half a year south of the equator.
+- With ``seb_diagnostic_enable``, a line per level and step gives the residual and the skin
+  (``RRTMGP ground balance:``); ``erf.radiation.diag_stdout_enable = false`` turns it off.
+
+The 2D outputs ``seb_sw_down`` and ``seb_lw_down`` give the held down fluxes. They are -999 with
+another radiation model and before a level's first RRTMGP call.
+
 Surface Temperature Evolution
 ------------------------------
 

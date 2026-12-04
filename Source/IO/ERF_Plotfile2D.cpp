@@ -644,6 +644,10 @@ ERF::FillPlot2DVars (int lev,
             {"seb_soil_resistance", moisture, erf_surface_moisture::SoilResistance},
             {"seb_ground_rh", moisture, erf_surface_moisture::GroundRelativeHumidity},
             {"seb_canopy_hs", moisture, erf_surface_moisture::VaporDeficitParameter},
+            // The down fluxes RRTMGP's last call left at the ground (ForceRestoreRRTMGP);
+            // -999 with another radiation model, and on a level before its first call.
+            {"seb_sw_down", rrtmgp_land.down(lev), ForceRestoreRRTMGP::SW_DOWN},
+            {"seb_lw_down", rrtmgp_land.down(lev), ForceRestoreRRTMGP::LW_DOWN},
         };
         for (const auto& v : hydro_vars) {
             if (containerHasElement(plot_var_names, v.name)) {

@@ -660,6 +660,16 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                                lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get(),
                                seb_surface_maps(lev));
     }
+    // RRTMGP driving the force-restore ground, post-dycore: the ground's residual and its
+    // step by dt_lev on the net radiation formed before the dycore (advance_radiation).
+    if (rrtmgp_land.active() && seb_balance_runs(lev)) {
+        const MultiFab* sfc_sens_flux = nullptr;
+        const MultiFab* sfc_laten_flux = nullptr;
+        seb_surface_layer_fluxes(lev, sfc_sens_flux, sfc_laten_flux);
+        rrtmgp_land.post_dycore(lev, istep[lev], dt_lev, lsm, sfc_sens_flux, sfc_laten_flux,
+                                geom[lev].Domain().smallEnd(2), seb_surface_maps(lev),
+                                lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get());
+    }
     if (solverChoice.compute_mean_vars) {
         // The interval window is shared by all AMR levels.  Reset it before
         // accumulating the first sample whose step starts at or beyond the
