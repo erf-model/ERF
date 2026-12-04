@@ -92,6 +92,12 @@ write_noahmp_restart_nc_identity (const std::string& path,
                                   const erf_wrf_nest::NoahmpRestartEntry& entry,
                                   std::string& error);
 
+bool
+verify_noahmp_restart_nc_active_cells (const std::string& path,
+                                       const erf_wrf_nest::NoahmpRestartEntry& entry,
+                                       const amrex::BoxArray& active_grids,
+                                       std::string& error);
+
 void
 init_terrain_from_wrfinput (int lev,
                             amrex::Geometry& geom,

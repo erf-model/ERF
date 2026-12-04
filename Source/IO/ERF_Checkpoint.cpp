@@ -2558,6 +2558,7 @@ ERF::ReadCheckpointFile ()
             std::string validation_error;
             Vector<Vector<int>> resolved_slots(finest_level + 1);
             Vector<Vector<std::string>> resolved_files(finest_level + 1);
+            Vector<int> used_legacy_v1_crop(finest_level + 1, 0);
 
             if (ParallelDescriptor::IOProcessor()) {
                 const bool dir_exists = amrex::FileSystem::Exists(LsmRestartDir);
@@ -2592,8 +2593,10 @@ ERF::ReadCheckpointFile ()
                             const auto expected = lsm.Get_Lsm_Restart_Entries(lev);
                             std::vector<int> slots_vec;
                             std::vector<std::string> files_vec;
+                            std::vector<bool> legacy_full_vec;
                             if (!erf_wrf_nest::match_noahmp_restart_level(
-                                    lev, expected, manifest_entries, slots_vec, files_vec, validation_error)) {
+                                    lev, expected, manifest_entries, slots_vec, files_vec,
+                                    validation_error, &legacy_full_vec)) {
                                 restart_mode = -1;
                                 break;
                             }
@@ -2616,12 +2619,21 @@ ERF::ReadCheckpointFile ()
 #ifdef ERF_USE_NETCDF
                             for (std::size_t n = 0; n < files_vec.size(); ++n) {
                                 const std::string full_path = LsmRestartDir + "/" + files_vec[n];
+                                const bool is_legacy_full = (n < legacy_full_vec.size() && legacy_full_vec[n]);
                                 erf_wrf_nest::NoahmpRestartNcMeta nc_meta;
                                 if (!read_noahmp_restart_nc_meta(full_path, nc_meta, validation_error) ||
                                     !erf_wrf_nest::validate_noahmp_restart_nc_meta(
-                                        expected[n], nc_meta, full_path, validation_error)) {
+                                        expected[n], nc_meta, full_path, validation_error, is_legacy_full)) {
                                     restart_mode = -1;
                                     break;
+                                }
+                                if (is_legacy_full) {
+                                    if (!verify_noahmp_restart_nc_active_cells(
+                                            full_path, expected[n], grids[lev], validation_error)) {
+                                        restart_mode = -1;
+                                        break;
+                                    }
+                                    used_legacy_v1_crop[lev] = 1;
                                 }
                             }
                             if (restart_mode == -1) { break; }
@@ -2732,11 +2744,14 @@ ERF::ReadCheckpointFile ()
                             }
                             Print() << "Restored full NoahMP prognostic state from "
                                     << resolved_files[lev].size() << " sibling nest files ("
-                                    << flist.str() << ") by nest identity at level " << lev << std::endl;
+                                    << flist.str() << ") by nest identity"
+                                    << (used_legacy_v1_crop[lev] ? " (legacy pre-stamp V1 full-footprint manifest)" : "")
+                                    << " at level " << lev << std::endl;
                         } else if (resolved_files[lev].size() == 1) {
                             Print() << "Restored full NoahMP prognostic state from "
                                     << LsmRestartDir << "/" << resolved_files[lev][0]
                                     << (restart_mode == 2 ? " (legacy single-nest checkpoint)" : "")
+                                    << (used_legacy_v1_crop[lev] ? " (legacy pre-stamp V1 full-footprint manifest)" : "")
                                     << " at level " << lev << std::endl;
                         }
                     }

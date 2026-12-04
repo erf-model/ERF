@@ -608,6 +608,30 @@ TEST(WRFSiblingNests, NoahMPCroppedPatchManifestAndPayloadMetaValidation)
     bad_off.xoffset = 6;
     EXPECT_FALSE(validate_noahmp_restart_nc_meta(cropped, bad_off, "Level_1.nc", err));
     EXPECT_NE(err.find("offset"), std::string::npos);
+
+    // Backward compatibility for pre-stamp V1 (d96c688ea) cropped WRF checkpoints:
+    // Manifest recorded the full setup-file footprint (2,2)..(13,13), while the
+    // restarting checkpoint grids are cropped to (4,4)..(11,11) inside 12x12 payload.
+    NoahmpRestartEntry v1_full_manifest{1, -1, "Level_1.nc", 2, 2, 13, 13, 12, 12, 2, 2, 2, "1->2", 1500.0, 1500.0, 4, 4};
+    NoahmpRestartEntry wrf_cropped_exp{1, -1, "Level_1.nc", 4, 4, 11, 11, 12, 12, 2, 2, 2, "1->2", 1500.0, 1500.0, 4, 4};
+    std::vector<bool> legacy_flags;
+    ASSERT_TRUE(match_noahmp_restart_level(1, {wrf_cropped_exp}, {v1_full_manifest}, slots, files, err, &legacy_flags)) << err;
+    ASSERT_EQ(legacy_flags.size(), 1u);
+    EXPECT_TRUE(legacy_flags[0]);
+
+    // Un-stamped NetCDF passes legacy compatibility check; stamped NetCDF fails closed.
+    NoahmpRestartNcMeta v1_unstamped;
+    v1_unstamped.nx = 12; v1_unstamped.ny = 12;
+    v1_unstamped.has_nsoil = true; v1_unstamped.nsoil = 4;
+    v1_unstamped.has_nsnow = true; v1_unstamped.nsnow = 4;
+    v1_unstamped.has_identity = false;
+    EXPECT_TRUE(validate_noahmp_restart_nc_meta(wrf_cropped_exp, v1_unstamped, "Level_1.nc", err, true)) << err;
+
+    NoahmpRestartNcMeta v1_stamped = v1_unstamped;
+    v1_stamped.has_identity = true;
+    v1_stamped.lo_x = 4; v1_stamped.lo_y = 4; v1_stamped.hi_x = 11; v1_stamped.hi_y = 11;
+    EXPECT_FALSE(validate_noahmp_restart_nc_meta(wrf_cropped_exp, v1_stamped, "Level_1.nc", err, true));
+    EXPECT_NE(err.find("inconsistent with a legacy pre-stamp V1"), std::string::npos);
 }
 
 TEST(WRFSiblingNests, NoahMPStaggeredStartValidation)

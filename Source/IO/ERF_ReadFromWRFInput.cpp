@@ -603,4 +603,75 @@ write_noahmp_restart_nc_identity (const std::string& path,
         return false;
     }
 }
+
+bool
+verify_noahmp_restart_nc_active_cells (const std::string& path,
+                                       const erf_wrf_nest::NoahmpRestartEntry& entry,
+                                       const BoxArray& active_grids,
+                                       std::string& error)
+{
+    error.clear();
+    try {
+        auto ncf = ncutils::NCFile::open(path, NC_NOWRITE);
+        if (!ncf.has_var("TSK")) {
+            ncf.close();
+            error = "NoahMP restart NetCDF payload '" + path +
+                    "' is missing required variable 'TSK' while validating legacy V1 cropped active grids.";
+            return false;
+        }
+        auto var = ncf.var("TSK");
+        const auto shp = var.shape(); // C-order: (NY, NX)
+        if (shp.size() != 2 ||
+            static_cast<int>(shp[0]) != entry.ny ||
+            static_cast<int>(shp[1]) != entry.nx) {
+            ncf.close();
+            error = "NoahMP restart NetCDF payload '" + path +
+                    "' has unexpected TSK shape while validating legacy V1 cropped active grids.";
+            return false;
+        }
+
+        const int full_lo_x = entry.xoffset;
+        const int full_lo_y = entry.yoffset;
+        const int full_hi_x = entry.xoffset + entry.nx - 1;
+        const int full_hi_y = entry.yoffset + entry.ny - 1;
+
+        int checked_boxes = 0;
+        for (int bi = 0; bi < static_cast<int>(active_grids.size()); ++bi) {
+            const Box& b = active_grids[bi];
+            if (b.smallEnd(0) < full_lo_x || b.bigEnd(0) > full_hi_x ||
+                b.smallEnd(1) < full_lo_y || b.bigEnd(1) > full_hi_y) {
+                continue;
+            }
+            ++checked_boxes;
+            const std::size_t y0 = static_cast<std::size_t>(b.smallEnd(1) - entry.yoffset);
+            const std::size_t x0 = static_cast<std::size_t>(b.smallEnd(0) - entry.xoffset);
+            const std::size_t ny_b = static_cast<std::size_t>(b.length(1));
+            const std::size_t nx_b = static_cast<std::size_t>(b.length(0));
+            std::vector<double> buf(ny_b * nx_b, 0.0);
+            var.get(buf.data(), {y0, x0}, {ny_b, nx_b});
+            for (double v : buf) {
+                if (!std::isfinite(v) || v <= 0.0 || v >= 1.0e20) {
+                    ncf.close();
+                    error = "Legacy V1 NoahMP restart NetCDF payload '" + path +
+                            "' has unpopulated/fill cells inside saved checkpoint active footprint " +
+                            erf_wrf_nest::format_footprint(entry.lo_x, entry.lo_y, entry.hi_x, entry.hi_y) +
+                            " at level " + std::to_string(entry.level) +
+                            "; checkpoint grids do not match the written Noah-MP crop.";
+                    return false;
+                }
+            }
+        }
+        ncf.close();
+        if (checked_boxes == 0) {
+            error = "No saved checkpoint grid boxes fell inside legacy V1 NoahMP restart payload '" +
+                    path + "' at level " + std::to_string(entry.level) + ".";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& ex) {
+        error = "Failed to verify active cells in legacy V1 NoahMP restart file '" +
+                path + "': " + ex.what();
+        return false;
+    }
+}
 #endif // ERF_USE_NETCDF

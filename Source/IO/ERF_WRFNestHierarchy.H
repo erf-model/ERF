@@ -584,7 +584,8 @@ inline bool
 validate_noahmp_restart_nc_meta (const NoahmpRestartEntry& expected,
                                  const NoahmpRestartNcMeta& actual,
                                  const std::string& path,
-                                 std::string& error)
+                                 std::string& error,
+                                 bool legacy_full_footprint_match = false)
 {
     error.clear();
     if (actual.nx != expected.nx || actual.ny != expected.ny) {
@@ -609,6 +610,15 @@ validate_noahmp_restart_nc_meta (const NoahmpRestartEntry& expected,
                 "), expected (NSOIL=" + std::to_string(expected.nsoil) +
                 ", NSNOW=" + std::to_string(expected.nsnow) +
                 ") for level " + std::to_string(expected.level) + ".";
+        return false;
+    }
+    if (legacy_full_footprint_match && actual.has_identity) {
+        error = "NoahMP restart NetCDF payload '" + path +
+                "' carries stamped ERF_NEST_* identity attributes, which is inconsistent with "
+                "a legacy pre-stamp V1 full-setup-file manifest footprint for cropped active "
+                "footprint " +
+                format_footprint(expected.lo_x, expected.lo_y, expected.hi_x, expected.hi_y) +
+                " at level " + std::to_string(expected.level) + ".";
         return false;
     }
     if (actual.has_identity) {
@@ -747,6 +757,15 @@ parse_noahmp_restart_manifest (const std::string& text,
  * identity (global footprint, dimensions, grid spacing, layer counts, and
  * GRID_ID/ancestry when present on both sides).
  *
+ * For backward compatibility with pre-stamp V1 cropped WRF checkpoints (which
+ * recorded the full setup-file footprint in Manifest rather than the cropped
+ * active footprint), a cropped active nest that has no exact footprint match may
+ * fall back to a unique manifest record matching its full setup-file footprint
+ * [xoffset..xoffset+nx-1, yoffset..yoffset+ny-1]. When this occurs, the matching
+ * entry is flagged in \p used_legacy_full_footprint so the caller can enforce
+ * that the on-disk NetCDF payload is un-stamped and populated over the saved
+ * checkpoint grids.
+ *
  * Returns true and fills \p resolved_slots (parallel to \p expected_nests, holding
  * the recorded slot to read from disk, -1 for Level_<lev>.nc or >=0 for Level_<lev>_<slot>.nc)
  * and \p resolved_files (relative filenames). Returns false with a diagnostic \p error
@@ -758,10 +777,12 @@ match_noahmp_restart_level (int lev,
                             const std::vector<NoahmpRestartEntry>& all_manifest_entries,
                             std::vector<int>& resolved_slots,
                             std::vector<std::string>& resolved_files,
-                            std::string& error)
+                            std::string& error,
+                            std::vector<bool>* used_legacy_full_footprint = nullptr)
 {
     resolved_slots.clear();
     resolved_files.clear();
+    if (used_legacy_full_footprint) { used_legacy_full_footprint->clear(); }
     error.clear();
 
     std::vector<NoahmpRestartEntry> recorded;
@@ -803,10 +824,12 @@ match_noahmp_restart_level (int lev,
     std::vector<bool> used(recorded.size(), false);
     resolved_slots.resize(expected_nests.size(), -1);
     resolved_files.resize(expected_nests.size());
+    std::vector<bool> legacy_flags(expected_nests.size(), false);
 
     for (std::size_t i = 0; i < expected_nests.size(); ++i) {
         const auto& exp = expected_nests[i];
         int match_idx = -1;
+        bool matched_via_legacy_full = false;
         for (std::size_t j = 0; j < recorded.size(); ++j) {
             const auto& rec = recorded[j];
             if (rec.lo_x == exp.lo_x && rec.lo_y == exp.lo_y &&
@@ -817,6 +840,33 @@ match_noahmp_restart_level (int lev,
                     return false;
                 }
                 match_idx = static_cast<int>(j);
+            }
+        }
+        if (match_idx < 0 && exp.nx > 0 && exp.ny > 0) {
+            const int full_lo_x = exp.xoffset;
+            const int full_lo_y = exp.yoffset;
+            const int full_hi_x = exp.xoffset + exp.nx - 1;
+            const int full_hi_y = exp.yoffset + exp.ny - 1;
+            const bool is_cropped_subset =
+                (exp.lo_x >= full_lo_x && exp.hi_x <= full_hi_x &&
+                 exp.lo_y >= full_lo_y && exp.hi_y <= full_hi_y) &&
+                (exp.lo_x > full_lo_x || exp.hi_x < full_hi_x ||
+                 exp.lo_y > full_lo_y || exp.hi_y < full_hi_y);
+            if (is_cropped_subset) {
+                for (std::size_t j = 0; j < recorded.size(); ++j) {
+                    const auto& rec = recorded[j];
+                    if (rec.lo_x == full_lo_x && rec.lo_y == full_lo_y &&
+                        rec.hi_x == full_hi_x && rec.hi_y == full_hi_y) {
+                        if (match_idx >= 0) {
+                            error = "Ambiguous legacy V1 Noah-MP restart match at level " +
+                                    std::to_string(lev) + " for cropped footprint " +
+                                    format_footprint(exp.lo_x, exp.lo_y, exp.hi_x, exp.hi_y) + ".";
+                            return false;
+                        }
+                        match_idx = static_cast<int>(j);
+                        matched_via_legacy_full = true;
+                    }
+                }
             }
         }
         if (match_idx < 0) {
@@ -832,6 +882,7 @@ match_noahmp_restart_level (int lev,
                     " at level " + std::to_string(lev) + ".";
             return false;
         }
+        legacy_flags[i] = matched_via_legacy_full;
 
         const auto& rec = recorded[match_idx];
         if (rec.nx != exp.nx || rec.ny != exp.ny) {
@@ -880,6 +931,9 @@ match_noahmp_restart_level (int lev,
         resolved_files[i] = rec.file;
     }
 
+    if (used_legacy_full_footprint) {
+        *used_legacy_full_footprint = std::move(legacy_flags);
+    }
     return true;
 }
 

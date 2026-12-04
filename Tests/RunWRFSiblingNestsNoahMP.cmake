@@ -167,6 +167,13 @@ set(RESTART_DIR "${WORKING_DIRECTORY}/restart")
 stage_leg("${RESTART_DIR}")
 file(COPY "${COLD_DIR}/chk00002" DESTINATION "${RESTART_DIR}")
 run_leg(restart TRUE erf.restart=chk00002)
+# Positive sanity check: verify the exact restore completion marker used by
+# the negative preflight assertions below is actually emitted on a healthy restart.
+file(READ "${RESTART_DIR}/simulation.log" restart_log)
+string(FIND "${restart_log}" "Restored full NoahMP prognostic state" restart_marker_found)
+if(restart_marker_found EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: restart log missing expected 'Restored full NoahMP prognostic state' marker")
+endif()
 fcompare_plt(restart "${COLD_DIR}/plt00004" "${RESTART_DIR}/plt00004")
 execute_process(
     COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode restart --cold-dir "${COLD_DIR}"
@@ -326,9 +333,9 @@ string(FIND "${swapped_disk_log}" "swapped or mislabeled" swap_found)
 if(swap_found EQUAL -1)
     message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: swapped_on_disk stopped (${run_result}) without 'swapped or mislabeled' (see ${SWAPPED_DISK_DIR}/simulation.log)")
 endif()
-string(FIND "${swapped_disk_log}" "Noah-MP reading restart file" restore_started_swap)
+string(FIND "${swapped_disk_log}" "Restored full NoahMP prognostic state" restore_started_swap)
 if(NOT restore_started_swap EQUAL -1)
-    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: swapped_on_disk began restoring a level before preflight failed!")
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: swapped_on_disk restored a level before preflight failed!")
 endif()
 message("swapped_on_disk: aborted cleanly before any level restore")
 
@@ -354,8 +361,112 @@ string(FIND "${bad_nsoil_log}" "NSOIL=99" nsoil_found)
 if(nsoil_found EQUAL -1)
     message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: bad_nsoil_preflight stopped (${run_result}) without 'NSOIL=99' (see ${BAD_NSOIL_DIR}/simulation.log)")
 endif()
-string(FIND "${bad_nsoil_log}" "Noah-MP reading restart file" restore_started_nsoil)
+string(FIND "${bad_nsoil_log}" "Restored full NoahMP prognostic state" restore_started_nsoil)
 if(NOT restore_started_nsoil EQUAL -1)
-    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: bad_nsoil_preflight began restoring Level 0 before preflight failed on Level 1!")
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: bad_nsoil_preflight restored Level 0 before preflight failed on Level 1!")
 endif()
 message("bad_nsoil_preflight: aborted cleanly before any level restore")
+
+# 13. Cropped WRF nest restart parity + pre-stamp d96c688ea V1 manifest compatibility:
+#     d02 covers (2..13, 2..13) [3000..21000 m]; crop to (4..11, 4..11) [6000..18000 m].
+set(CROP_COLD_DIR "${WORKING_DIRECTORY}/cropped_wrf_cold")
+stage_leg("${CROP_COLD_DIR}")
+run_leg(cropped_wrf_cold TRUE
+    "erf.nc_init_file_1=wrfinput_d02"
+    erf.refinement_indicators=crop1
+    erf.crop1.max_level=1
+    "erf.crop1.in_box_lo=6000.0 6000.0"
+    "erf.crop1.in_box_hi=18000.0 18000.0")
+
+# 13a. Current stamped cropped WRF checkpoint restarts bit-identically.
+set(CROP_RST_DIR "${WORKING_DIRECTORY}/cropped_wrf_restart")
+stage_leg("${CROP_RST_DIR}")
+file(COPY "${CROP_COLD_DIR}/chk00002" DESTINATION "${CROP_RST_DIR}")
+run_leg(cropped_wrf_restart TRUE
+    erf.restart=chk00002
+    "erf.nc_init_file_1=wrfinput_d02"
+    erf.refinement_indicators=crop1
+    erf.crop1.max_level=1
+    "erf.crop1.in_box_lo=6000.0 6000.0"
+    "erf.crop1.in_box_hi=18000.0 18000.0")
+fcompare_plt(cropped_wrf_restart "${CROP_COLD_DIR}/plt00004" "${CROP_RST_DIR}/plt00004")
+
+# 13b. Emulated pre-stamp d96c688ea V1 cropped WRF checkpoint (ERF_NEST_* attributes
+#      removed and Manifest Level_1.nc footprint set to full setup file 2 2 13 13)
+#      must restart bit-identically via the explicit compatibility path.
+set(CROP_V1_DIR "${WORKING_DIRECTORY}/cropped_wrf_v1_compat")
+stage_leg("${CROP_V1_DIR}")
+file(COPY "${CROP_COLD_DIR}/chk00002" DESTINATION "${CROP_V1_DIR}")
+execute_process(
+    COMMAND "${PYTHON_EXE}" -c
+            "import netCDF4 as nc, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+for fn in ('Level_0.nc', 'Level_1.nc'):
+    with nc.Dataset(d / fn, 'r+') as ds:
+        for attr in list(ds.ncattrs()):
+            if attr.startswith('ERF_NEST_'):
+                ds.delncattr(attr)
+mf = d / 'Manifest'
+lines = []
+for line in mf.read_text().splitlines():
+    parts = line.split()
+    if len(parts) == 16 and parts[0] == 'NEST' and parts[1] == '1':
+        parts[4], parts[5], parts[6], parts[7] = '2', '2', '13', '13'
+        line = ' '.join(parts)
+    lines.append(line)
+mf.write_text('\\n'.join(lines) + '\\n')"
+            "${CROP_V1_DIR}/chk00002/noahmp_restart"
+    RESULT_VARIABLE emul_rc)
+if(NOT emul_rc EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: failed to emulate d96c688ea V1 checkpoint (${emul_rc})")
+endif()
+run_leg(cropped_wrf_v1_compat TRUE
+    erf.restart=chk00002
+    "erf.nc_init_file_1=wrfinput_d02"
+    erf.refinement_indicators=crop1
+    erf.crop1.max_level=1
+    "erf.crop1.in_box_lo=6000.0 6000.0"
+    "erf.crop1.in_box_hi=18000.0 18000.0")
+file(READ "${CROP_V1_DIR}/simulation.log" crop_v1_log)
+string(FIND "${crop_v1_log}" "legacy pre-stamp V1 full-footprint manifest" v1_compat_found)
+if(v1_compat_found EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: cropped_wrf_v1_compat missing compatibility log marker")
+endif()
+fcompare_plt(cropped_wrf_v1_compat "${CROP_COLD_DIR}/plt00004" "${CROP_V1_DIR}/plt00004")
+
+# 13c. Legacy V1 cropped checkpoint with an unpopulated/fill cell inside the saved
+#      checkpoint's active crop must abort cleanly BEFORE restoring Level 0.
+set(CROP_V1_BAD_DIR "${WORKING_DIRECTORY}/cropped_wrf_v1_unpopulated")
+stage_leg("${CROP_V1_BAD_DIR}")
+file(COPY "${CROP_V1_DIR}/chk00002" DESTINATION "${CROP_V1_BAD_DIR}")
+execute_process(
+    COMMAND "${PYTHON_EXE}" -c
+            "import netCDF4 as nc, sys
+with nc.Dataset(sys.argv[1], 'r+') as ds:
+    ds.variables['TSK'][2, 2] = nc.default_fillvals['f8']"
+            "${CROP_V1_BAD_DIR}/chk00002/noahmp_restart/Level_1.nc"
+    RESULT_VARIABLE fill_rc)
+if(NOT fill_rc EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: failed to inject fill value into Level_1.nc (${fill_rc})")
+endif()
+run_leg(cropped_wrf_v1_unpopulated FALSE
+    erf.restart=chk00002
+    "erf.nc_init_file_1=wrfinput_d02"
+    erf.refinement_indicators=crop1
+    erf.crop1.max_level=1
+    "erf.crop1.in_box_lo=6000.0 6000.0"
+    "erf.crop1.in_box_hi=18000.0 18000.0"
+    amrex.call_addr2line=0)
+file(READ "${CROP_V1_BAD_DIR}/simulation.log" crop_v1_bad_log)
+if(run_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: cropped_wrf_v1_unpopulated succeeded; it must abort")
+endif()
+string(FIND "${crop_v1_bad_log}" "unpopulated/fill cells" fill_abort_found)
+if(fill_abort_found EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: cropped_wrf_v1_unpopulated stopped (${run_result}) without 'unpopulated/fill cells' (see ${CROP_V1_BAD_DIR}/simulation.log)")
+endif()
+string(FIND "${crop_v1_bad_log}" "Restored full NoahMP prognostic state" restore_started_v1_bad)
+if(NOT restore_started_v1_bad EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: cropped_wrf_v1_unpopulated restored Level 0 before preflight failed on Level 1!")
+endif()
+message("cropped_wrf_v1_unpopulated: aborted cleanly before any level restore")
