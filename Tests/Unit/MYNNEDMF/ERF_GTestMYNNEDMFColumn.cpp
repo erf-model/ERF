@@ -55,11 +55,12 @@ Fixture read_fixture (const std::string& name)
     return fx;
 }
 
-const std::vector<double>& get (const Fixture& fx, const std::string& key)
+// Returned by value: callers pass temporary keys, and GCC 13's -Wdangling-reference
+// flags a returned reference even though it never refers to the key
+std::vector<double> get (const Fixture& fx, const std::string& key)
 {
-    static const std::vector<double> empty;
     const auto it = fx.find(key);
-    return it == fx.end() ? empty : it->second;
+    return it == fx.end() ? std::vector<double>{} : it->second;
 }
 
 double scalar (const Fixture& fx, const std::string& key) { return get(fx, key).at(0); }
@@ -134,7 +135,7 @@ void run_fixture (const std::string& file)
     in_h.setVal<RunOn::Host>(0.0);
     const auto ih = in_h.array();
     for (int n = 0; n < n_in; ++n) {
-        const auto& v = get(fx, in_names[n]);
+        const auto v = get(fx, in_names[n]);
         if (v.empty() && std::string(in_names[n]) == "rthraten") { continue; }  // zero
         ASSERT_EQ(int(v.size()), nz) << in_names[n];
         for (int j = 0; j < ncy; ++j) { for (int i = 0; i < ncx; ++i) {
@@ -217,7 +218,7 @@ void run_fixture (const std::string& file)
 
         const std::string s = "s" + std::to_string(step) + "_";
         auto check_col = [&](const char* name, auto arr, int n, int i, int j) {
-            const auto& ref = get(fx, s + name);
+            const auto ref = get(fx, s + name);
             ASSERT_EQ(int(ref.size()), nz) << s << name;
             double scale = floor_of(name);
             for (int k = 0; k < nz; ++k) { scale = std::max(scale, std::abs(ref[k])); }
