@@ -881,7 +881,16 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
         fill_buffer(lw_src, zero );
     } // have lsm
 
-    // Enforce consistency between t_sfc and t_lev at bottom surface
+    // The bottom face takes the surface temperature (see "Temperatures RRTMGP receives" in
+    // Docs/sphinx_doc/theory/Radiation.rst, and #5453).  t_lay sets the gas optics and each
+    // layer's Planck source, t_sfc the surface's own emission; t_lev only accounts for the
+    // variation of the Planck source across a layer.  So this face does not change the lowest
+    // layer's optical properties or its upward emission, only the correction to its downward
+    // emission, and the choice amounts to assuming that the air temperature approaches the
+    // surface temperature at the ground.  It is not extrapolated from the two lowest cells:
+    // the temperature profile in the surface layer is generally nonlinear, with its strongest
+    // gradients near the ground.  A better estimate of the air temperature at the ground could
+    // replace it.
     ParallelFor(ncol, [=] AMREX_GPU_DEVICE (int icol)
     {
         t_lev_tab(icol,0) = t_sfc_tab(icol);
