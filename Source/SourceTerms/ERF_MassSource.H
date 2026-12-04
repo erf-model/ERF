@@ -73,8 +73,13 @@ in_source (int i, int j, int k,
 {
     amrex::Real ddx = problo[0] + (i + amrex::Real(0.5)) * dx[0] - x0;
     amrex::Real ddy = problo[1] + (j + amrex::Real(0.5)) * dx[1] - y0;
-    if (period[0] > 0) { ddx -= period[0] * std::floor(ddx / period[0] + amrex::Real(0.5)); }
-    if (period[1] > 0) { ddy -= period[1] * std::floor(ddy / period[1] + amrex::Real(0.5)); }
+    // Without branches: where the domain is not periodic the inverse length is 0 and the shift
+    // floor(0.5) * 0 is 0.  A guarded ddx / period was evaluated before its branch by the
+    // compiler, and -inf * 0 trapped with amrex.fpe_trap_invalid
+    const amrex::Real ipx = (period[0] > 0) ? amrex::Real(1) / period[0] : amrex::Real(0);
+    const amrex::Real ipy = (period[1] > 0) ? amrex::Real(1) / period[1] : amrex::Real(0);
+    ddx -= period[0] * std::floor(ddx * ipx + amrex::Real(0.5));
+    ddy -= period[1] * std::floor(ddy * ipy + amrex::Real(0.5));
     if (ddx * ddx + ddy * ddy > r2) { return false; }
     const amrex::Real g  = amrex::Real(0.25) * (zg(i,j,kg) + zg(i+1,j,kg) + zg(i,j+1,kg) + zg(i+1,j+1,kg));
     const amrex::Real zc = amrex::Real(0.125) * (z(i,j,k  ) + z(i+1,j,k  ) + z(i,j+1,k  ) + z(i+1,j+1,k  ) +
