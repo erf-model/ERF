@@ -501,9 +501,9 @@ TEST(WRFSiblingNests, VerticalRefinementIndexConversionsExact)
 TEST(WRFSiblingNests, NoahMPCheckpointManifestRoundTripReorderingAndFailClosed)
 {
     using namespace erf_wrf_nest;
-    NoahmpRestartEntry e0{0, -1, "Level_0.nc",   0,  0, 15, 15, 16, 16, 1, "1",    3000.0, 3000.0, 4, 4};
-    NoahmpRestartEntry e1{1,  0, "Level_1_0.nc", 2,  2, 13, 13, 12, 12, 2, "1->2", 1500.0, 1500.0, 4, 4};
-    NoahmpRestartEntry e2{1,  1, "Level_1_1.nc", 18, 18, 29, 29, 12, 12, 3, "1->3", 1500.0, 1500.0, 4, 4};
+    NoahmpRestartEntry e0{0, -1, "Level_0.nc",   0,  0, 15, 15, 16, 16,  0,  0, 1, "1",    3000.0, 3000.0, 4, 4};
+    NoahmpRestartEntry e1{1,  0, "Level_1_0.nc", 2,  2, 13, 13, 12, 12,  2,  2, 2, "1->2", 1500.0, 1500.0, 4, 4};
+    NoahmpRestartEntry e2{1,  1, "Level_1_1.nc", 18, 18, 29, 29, 12, 12, 18, 18, 3, "1->3", 1500.0, 1500.0, 4, 4};
 
     const std::string text = format_noahmp_restart_manifest({e0, e1, e2});
     std::vector<NoahmpRestartEntry> parsed;
@@ -533,6 +533,81 @@ TEST(WRFSiblingNests, NoahMPCheckpointManifestRoundTripReorderingAndFailClosed)
     NoahmpRestartEntry dup = e1; dup.slot = 1; dup.file = "Level_1_1.nc";
     EXPECT_FALSE(match_noahmp_restart_level(1, {exp0, exp1}, {e0, e1, dup}, slots, files, err));
     EXPECT_NE(err.find("Duplicate"), std::string::npos);
+}
+
+TEST(WRFSiblingNests, NoahMPCroppedPatchManifestAndPayloadMetaValidation)
+{
+    using namespace erf_wrf_nest;
+
+    // Idealized cropped patch: active footprint (2,2)..(3,5) [2x4] inside 4x4 setup payload.
+    NoahmpRestartEntry cropped{1, -1, "Level_1.nc", 2, 2, 3, 5, 4, 4, 2, 2, -1, "", 125.0, 125.0, 4, 4};
+    const std::string text = format_noahmp_restart_manifest({cropped});
+    std::vector<NoahmpRestartEntry> parsed;
+    std::string err;
+    ASSERT_TRUE(parse_noahmp_restart_manifest(text, parsed, err)) << err;
+    ASSERT_EQ(parsed.size(), 1u);
+    EXPECT_EQ(parsed[0].lo_x, 2);
+    EXPECT_EQ(parsed[0].hi_x, 3);
+    EXPECT_EQ(parsed[0].nx, 4);
+    EXPECT_EQ(parsed[0].ny, 4);
+
+    // Same cropped patch matches; expanding to full 4x4 fails closed (unwritten cells).
+    std::vector<int> slots;
+    std::vector<std::string> files;
+    ASSERT_TRUE(match_noahmp_restart_level(1, {cropped}, parsed, slots, files, err)) << err;
+    NoahmpRestartEntry expanded = cropped;
+    expanded.hi_x = 5;
+    EXPECT_FALSE(match_noahmp_restart_level(1, {expanded}, parsed, slots, files, err));
+
+    // Active footprint larger than payload nx/ny must fail manifest parsing.
+    NoahmpRestartEntry invalid_crop = cropped;
+    invalid_crop.hi_x = 6; // width 5 > nx=4
+    EXPECT_FALSE(parse_noahmp_restart_manifest(format_noahmp_restart_manifest({invalid_crop}), parsed, err));
+
+    // On-disk NetCDF payload metadata validation: valid stamped & legacy pre-stamp pass.
+    NoahmpRestartNcMeta ok_meta;
+    ok_meta.nx = 4; ok_meta.ny = 4;
+    ok_meta.has_nsoil = true; ok_meta.nsoil = 4;
+    ok_meta.has_nsnow = true; ok_meta.nsnow = 4;
+    ok_meta.has_identity = true;
+    ok_meta.lo_x = 2; ok_meta.lo_y = 2; ok_meta.hi_x = 3; ok_meta.hi_y = 5;
+    ok_meta.has_offsets = true; ok_meta.xoffset = 2; ok_meta.yoffset = 2;
+    EXPECT_TRUE(validate_noahmp_restart_nc_meta(cropped, ok_meta, "Level_1.nc", err)) << err;
+
+    NoahmpRestartNcMeta legacy_meta = ok_meta;
+    legacy_meta.has_identity = false;
+    EXPECT_TRUE(validate_noahmp_restart_nc_meta(cropped, legacy_meta, "Level_1.nc", err)) << err;
+
+    // Bad NSOIL attribute (e.g. mutated to 99) fails pre-read validation.
+    NoahmpRestartNcMeta bad_nsoil = ok_meta;
+    bad_nsoil.nsoil = 99;
+    EXPECT_FALSE(validate_noahmp_restart_nc_meta(cropped, bad_nsoil, "Level_1.nc", err));
+    EXPECT_NE(err.find("NSOIL=99"), std::string::npos);
+
+    // Missing NSOIL/NSNOW attributes fail pre-read validation.
+    NoahmpRestartNcMeta missing_layers = ok_meta;
+    missing_layers.has_nsnow = false;
+    EXPECT_FALSE(validate_noahmp_restart_nc_meta(cropped, missing_layers, "Level_1.nc", err));
+    EXPECT_NE(err.find("NSOIL/NSNOW"), std::string::npos);
+
+    // Swapped equal-sized sibling payloads fail via embedded identity mismatch.
+    NoahmpRestartEntry sib0{1, 0, "Level_1_0.nc", 2, 2, 13, 13, 12, 12, 2, 2, 2, "1->2", 1500.0, 1500.0, 4, 4};
+    NoahmpRestartNcMeta sib1_on_disk;
+    sib1_on_disk.nx = 12; sib1_on_disk.ny = 12;
+    sib1_on_disk.has_nsoil = true; sib1_on_disk.nsoil = 4;
+    sib1_on_disk.has_nsnow = true; sib1_on_disk.nsnow = 4;
+    sib1_on_disk.has_identity = true;
+    sib1_on_disk.lo_x = 18; sib1_on_disk.lo_y = 18; sib1_on_disk.hi_x = 29; sib1_on_disk.hi_y = 29;
+    sib1_on_disk.has_offsets = true; sib1_on_disk.xoffset = 18; sib1_on_disk.yoffset = 18;
+    sib1_on_disk.grid_id = 3; sib1_on_disk.ancestry = "1->3";
+    EXPECT_FALSE(validate_noahmp_restart_nc_meta(sib0, sib1_on_disk, "Level_1_0.nc", err));
+    EXPECT_NE(err.find("swapped or mislabeled"), std::string::npos);
+
+    // Payload offset mismatch fails closed.
+    NoahmpRestartNcMeta bad_off = ok_meta;
+    bad_off.xoffset = 6;
+    EXPECT_FALSE(validate_noahmp_restart_nc_meta(cropped, bad_off, "Level_1.nc", err));
+    EXPECT_NE(err.find("offset"), std::string::npos);
 }
 
 TEST(WRFSiblingNests, NoahMPStaggeredStartValidation)

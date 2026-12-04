@@ -156,12 +156,40 @@ ERF::build_wrf_nest_boxarray (int lev) const
     AMREX_ALWAYS_ASSERT(!active.empty());
 
     const IntVect& rr = ref_ratio[lev - 1];
-    bool odd_ref_ratio = false;
+    const IntVect eff_mgs = effectiveMaxGridSize(lev);
+    const IntVect bf_lev = blockingFactor(lev);
+
+    // Every fine box must be coarsenable by ref_ratio[lev-1] (required by AMReX
+    // average_down, FluxRegister, and FillPatch across the coarse-fine interface).
+    // Always split in coarse index space so no coarse cell is ever split across
+    // neighboring fine boxes for any refinement ratio (even or odd, e.g. 2:1, 3:1, 4:1).
+    IntVect crse_mgs(1);
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-        if (rr[d] != 1 && (rr[d] % 2 != 0)) { odd_ref_ratio = true; }
+        if (rr[d] > 1 && eff_mgs[d] < rr[d]) {
+            bool needs_split = false;
+            for (const Box& nest_bx : active) {
+                if (nest_bx.length(d) > eff_mgs[d]) {
+                    needs_split = true;
+                    break;
+                }
+            }
+            if (needs_split) {
+                amrex::Abort("WRF nest at level " + std::to_string(lev) +
+                             ": amr.max_grid_size[" + std::to_string(d) + "] = " +
+                             std::to_string(eff_mgs[d]) +
+                             " is smaller than amr.ref_ratio[" + std::to_string(d) + "] = " +
+                             std::to_string(rr[d]) +
+                             "; cannot partition fine boxes into coarsenable pieces.");
+            }
+        }
+        int cm = amrex::max(1, eff_mgs[d] / rr[d]);
+        const int crse_bf = amrex::max(1, bf_lev[d] / rr[d]);
+        if (crse_bf > 1 && cm >= crse_bf) {
+            cm = (cm / crse_bf) * crse_bf;
+        }
+        crse_mgs[d] = cm;
     }
 
-    const IntVect eff_mgs = effectiveMaxGridSize(lev);
     // Sort active nest boxes canonically by spatial corner so the constructed
     // BoxArray (and downstream MPI distribution) is strictly invariant to
     // arbitrary file ordering in erf.nc_init_file_<lev>.
@@ -179,20 +207,16 @@ ERF::build_wrf_nest_boxarray (int lev) const
 
     BoxList combined;
     for (const Box& nest_bx : sorted_active) {
-        BoxArray nest_ba;
-        if (odd_ref_ratio) {
-            const IntVect crse_mgs(AMREX_D_DECL(amrex::max(1, eff_mgs[0] / rr[0]),
-                                                amrex::max(1, eff_mgs[1] / rr[1]),
-                                                amrex::max(1, eff_mgs[2] / rr[2])));
-            BoxList crse_bl;
-            crse_bl.push_back(amrex::coarsen(nest_bx, rr));
-            nest_ba = BoxArray(std::move(crse_bl), crse_mgs);
-            nest_ba.refine(rr);
-        } else {
-            BoxList fine_bl;
-            fine_bl.push_back(nest_bx);
-            nest_ba = BoxArray(std::move(fine_bl), eff_mgs);
+        if (!nest_bx.coarsenable(rr)) {
+            std::ostringstream os;
+            os << "WRF nest at level " << lev << ": active nest box " << nest_bx
+               << " is not coarsenable by ref_ratio " << rr << ".";
+            amrex::Abort(os.str());
         }
+        BoxList crse_bl;
+        crse_bl.push_back(amrex::coarsen(nest_bx, rr));
+        BoxArray nest_ba(std::move(crse_bl), crse_mgs);
+        nest_ba.refine(rr);
         for (int i = 0; i < nest_ba.size(); ++i) {
             combined.push_back(nest_ba[i]);
         }
@@ -201,12 +225,37 @@ ERF::build_wrf_nest_boxarray (int lev) const
     BoxArray result(std::move(combined));
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(result.isDisjoint(),
         "build_wrf_nest_boxarray: constructed WRF nest BoxArray is not disjoint");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(result.coarsenable(rr),
+        "build_wrf_nest_boxarray: constructed WRF nest BoxArray is not coarsenable by ref_ratio");
     return result;
 }
 
 void
 ERF::MakeNewGridsWithWRF (int lbase, Real time, int& new_finest, Vector<BoxArray>& new_grids)
 {
+    if (solverChoice.init_type == InitType::WRFInput) {
+        // Guard before AmrMesh::MakeNewGrids: if max_grid_size < ref_ratio in any
+        // refined direction on a WRF-initialized level, AMReX cannot form coarsenable
+        // fine boxes and would otherwise abort with a cryptic internal message.
+        for (int lev = lbase + 1; lev <= max_level; ++lev) {
+            if (lev >= static_cast<int>(nc_init_file.size()) || nc_init_file[lev].empty()) {
+                continue;
+            }
+            const IntVect& rr = ref_ratio[lev - 1];
+            const IntVect eff_mgs = effectiveMaxGridSize(lev);
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                if (rr[d] > 1 && eff_mgs[d] < rr[d]) {
+                    amrex::Abort("WRF nest at level " + std::to_string(lev) +
+                                 ": amr.max_grid_size[" + std::to_string(d) + "] = " +
+                                 std::to_string(eff_mgs[d]) +
+                                 " is smaller than amr.ref_ratio[" + std::to_string(d) + "] = " +
+                                 std::to_string(rr[d]) +
+                                 "; cannot partition fine boxes into coarsenable pieces.");
+                }
+            }
+        }
+    }
+
     AmrMesh::MakeNewGrids(lbase, time, new_finest, new_grids);
 
     if (solverChoice.init_type != InitType::WRFInput) { return; }

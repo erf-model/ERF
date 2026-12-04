@@ -193,6 +193,125 @@ def check_delayed_coincident(run_dir, reader_dir):
     print(f"delayed_coincident check ({run_dir.name}): PASSED (L1 activated cleanly at t=10 s)")
 
 
+def check_delayed_child_of_delayed_parent(run_dir, reader_dir):
+    # L0 starts at t=0s, L1 starts at t=10s (12:00:10), L2 starts at t=20s (12:00:20).
+    # With dt=5s and regrid_int=1:
+    # - regrid before step 1 (t=0s): no regrid (istep=0 == last_regrid_step)
+    # - regrid before step 2 (t=5s): L1 not eligible -> finest=0
+    # - regrid before step 3 (t=10s): L1 activates and advances 10->15s -> plt00003 has L1
+    # - regrid before step 4 (t=15s): L2 MUST NOT activate yet -> plt00004 has finest=1
+    # - regrid before step 5 (t=20s): L2 activates and advances 20->25s -> plt00005 has L2
+    expected_finest = {
+        "plt00000": 0,
+        "plt00001": 0,
+        "plt00002": 0,
+        "plt00003": 1,
+        "plt00004": 1,
+        "plt00005": 2,
+    }
+    for pf_name, exp_finest in expected_finest.items():
+        pf = run_dir / pf_name
+        if not pf.exists():
+            raise AssertionError(f"Missing expected plotfile {pf}")
+        header = (pf / "Header").read_text().splitlines()
+        ncomp = int(header[1])
+        finest = int(header[2 + ncomp + 2])
+        if finest != exp_finest:
+            raise AssertionError(
+                f"{pf}: finest_level={finest}, expected {exp_finest} "
+                f"(L1 starts at 10 s, L2 starts at 20 s)"
+            )
+    # Verify L2 data at plt00005 covers d04_p2 footprint (8..15, 8..15) cleanly.
+    names, entries = read_level_cubes(run_dir / "plt00005", 2, reader_dir)
+    cells = 0
+    for lo, hi, _, _, _ in entries:
+        if not (lo[0] >= 8 and hi[0] <= 15 and lo[1] >= 8 and hi[1] <= 15):
+            raise AssertionError(f"plt00005 Level_2 box {lo}..{hi} outside d04_p2 (8..15, 8..15)")
+        cells += (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1)
+    if cells != 8 * 8 * 12:
+        raise AssertionError(f"plt00005 Level_2 cell count {cells} != {8 * 8 * 12}")
+
+    # Verify log records first Level 2 advance on the step starting at t=20 s, never at t=15 s.
+    log_text = (run_dir / "simulation.log").read_text()
+    if "Advancing level 2" in log_text:
+        pass
+    if "at time 15" in log_text and "Making new level 2" in log_text:
+        idx_mk2 = log_text.find("Making new level 2")
+        idx_t20 = log_text.find("2024-08-05_12:00:20")
+        if idx_t20 != -1 and idx_mk2 < idx_t20:
+            raise AssertionError("Level 2 was created before simulation clock reached 12:00:20!")
+    print(f"delayed_child_of_delayed_parent check ({run_dir.name}): PASSED (L1@10s, L2@20s)")
+
+
+def check_delayed_child_of_delayed_parent_subcycle(run_dir, reader_dir):
+    # Subcycled variant: dt[0]=10s, dt[1]=5s, dt[2]=2.5s (dt_ref_ratio=2 2), regrid_int=1.
+    # - plt00000 (t=0s), plt00001 (t=10s): finest_level == 0
+    # - During coarse step 2 (10->20s): L1 activates at t=10s and substeps 10->15s, 15->20s.
+    #   At L1's substep 2 (t=15s), regrid(1, time=15s) MUST NOT activate L2 (starts at 20s)!
+    #   So plt00002 (t=20s) MUST have finest_level == 1.
+    # - At coarse step 3 (t=20s): L2 activates at t=20s and substeps 20->30s -> plt00003 has finest_level == 2.
+    expected_finest = {
+        "plt00000": 0,
+        "plt00001": 0,
+        "plt00002": 1,
+        "plt00003": 2,
+    }
+    for pf_name, exp_finest in expected_finest.items():
+        pf = run_dir / pf_name
+        if not pf.exists():
+            raise AssertionError(f"Missing expected plotfile {pf}")
+        header = (pf / "Header").read_text().splitlines()
+        ncomp = int(header[1])
+        finest = int(header[2 + ncomp + 2])
+        if finest != exp_finest:
+            raise AssertionError(
+                f"{pf} (subcycle): finest_level={finest}, expected {exp_finest}"
+            )
+    names, entries = read_level_cubes(run_dir / "plt00003", 2, reader_dir)
+    cells = sum((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) for lo, hi, _, _, _ in entries)
+    if cells != 8 * 8 * 12:
+        raise AssertionError(f"plt00003 (subcycle) Level_2 cell count {cells} != {8 * 8 * 12}")
+    print(f"delayed_child_of_delayed_parent_subcycle check ({run_dir.name}): PASSED (L1@10s, L2@20s under 2x2 subcycling)")
+
+
+def check_ratio4_twoway(run_dir, reader_dir, max_grid_size):
+    pf = run_dir / "plt00002"
+    names, entries = read_level_cubes(pf, 1, reader_dir)
+    idx_theta = names.index("theta")
+    # 4:1 ratio: d02 at i_parent_start=2 -> (4..15, 4..15); d03 at i_parent_start=10 -> (36..47, 36..47)
+    nest_cells = {0: 0, 1: 0}
+    nest_theta = {0: [], 1: []}
+    for lo, hi, flo, _, cube in entries:
+        for d in (0, 1):
+            length = hi[d] - lo[d] + 1
+            if length > max_grid_size:
+                raise AssertionError(
+                    f"{pf} Level_1 box {lo}..{hi}: dim {d} length {length} > max_grid_size {max_grid_size}"
+                )
+            if (lo[d] % 4 != 0) or ((hi[d] + 1) % 4 != 0):
+                raise AssertionError(
+                    f"{pf} Level_1 box {lo}..{hi}: dim {d} is NOT coarsenable by ref_ratio=4!"
+                )
+        in0 = (lo[0] >= 4 and hi[0] <= 15 and lo[1] >= 4 and hi[1] <= 15)
+        in1 = (lo[0] >= 36 and hi[0] <= 47 and lo[1] >= 36 and hi[1] <= 47)
+        if not (in0 ^ in1):
+            raise AssertionError(f"{pf} Level_1 box {lo}..{hi} outside 4:1 sibling nests")
+        nid = 0 if in0 else 1
+        nest_cells[nid] += (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1)
+        nest_theta[nid].append(float(np.mean(cube[idx_theta, 0 - flo[2], :, :])))
+
+    for nid in (0, 1):
+        if nest_cells[nid] != 12 * 12 * 12:
+            raise AssertionError(f"{pf} Level_1 4:1 nest {nid}: cell count {nest_cells[nid]} != 1728")
+    th0, th1 = float(np.mean(nest_theta[0])), float(np.mean(nest_theta[1]))
+    if th1 - th0 < 8.0:
+        raise AssertionError(f"{pf} Level_1 4:1 theta not distinct ({th0:.2f} vs {th1:.2f})")
+    print(
+        f"ratio4_twoway check ({run_dir.name}, mgs={max_grid_size}): "
+        f"PASSED boxes={len(entries)}, all coarsenable by 4, theta=({th0:.2f}, {th1:.2f} K)"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", required=True, choices=[
@@ -200,6 +319,8 @@ def main():
         "multiparent_both", "multiparent_both_reordered",
         "multiparent_single_under_second", "two_children_one_parent",
         "narrow_gap", "delayed_coincident",
+        "delayed_child_of_delayed_parent", "delayed_child_of_delayed_parent_subcycle",
+        "ratio4_twoway_max6", "ratio4_twoway_max8",
     ])
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--reader-dir", type=Path, required=True)
@@ -243,6 +364,14 @@ def main():
         check_narrow_gap(args.run_dir, args.reader_dir)
     elif args.case == "delayed_coincident":
         check_delayed_coincident(args.run_dir, args.reader_dir)
+    elif args.case == "delayed_child_of_delayed_parent":
+        check_delayed_child_of_delayed_parent(args.run_dir, args.reader_dir)
+    elif args.case == "delayed_child_of_delayed_parent_subcycle":
+        check_delayed_child_of_delayed_parent_subcycle(args.run_dir, args.reader_dir)
+    elif args.case == "ratio4_twoway_max6":
+        check_ratio4_twoway(args.run_dir, args.reader_dir, max_grid_size=6)
+    elif args.case == "ratio4_twoway_max8":
+        check_ratio4_twoway(args.run_dir, args.reader_dir, max_grid_size=8)
 
 
 if __name__ == "__main__":

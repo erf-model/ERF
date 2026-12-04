@@ -355,6 +355,33 @@ def main():
         ivgtyp_val=16, isltyp_val=3, vegfra_val=5.0, shdmax_val=10.0, shdmin_val=1.0, lai_val=0.2,
         theta_sfc=305.0, date_str=DELAY_DATE,
     )
+    # Delayed level-2 child (12:00:20) of delayed level-1 parent (12:00:10)
+    write_wrfinput(
+        "wrfinput_d04_p2_delayed20", grid_id=4, parent_id=2, nx=8, ny=8, dx=750.0, ratio=2,
+        i_parent_start=3, j_parent_start=3, h0=115.0, hx=1.0, hy=0.5,
+        lat0=39.65, lon0=-100.35, tsk_val=288.0, tmn_val=283.0,
+        tslb_vals=(287.0, 286.0, 285.0, 284.0), smois_val=0.35,
+        ivgtyp_val=1, isltyp_val=6, vegfra_val=80.0, shdmax_val=90.0, shdmin_val=45.0, lai_val=4.0,
+        theta_sfc=289.0, date_str="2024-08-05_12:00:20",
+    )
+
+    # 4:1 ratio siblings for coarsenable box-splitting & TwoWay coupling verification
+    write_wrfinput(
+        "wrfinput_d02_r4", grid_id=2, parent_id=1, nx=12, ny=12, dx=750.0, ratio=4,
+        i_parent_start=2, j_parent_start=2, h0=105.0, hx=2.0, hy=1.0,
+        lat0=39.6, lon0=-100.4, tsk_val=290.0, tmn_val=284.0,
+        tslb_vals=(289.0, 287.5, 286.0, 284.5), smois_val=0.32,
+        ivgtyp_val=1, isltyp_val=6, vegfra_val=75.0, shdmax_val=85.0, shdmin_val=40.0, lai_val=3.5,
+        theta_sfc=291.0,
+    )
+    write_wrfinput(
+        "wrfinput_d03_r4", grid_id=3, parent_id=1, nx=12, ny=12, dx=750.0, ratio=4,
+        i_parent_start=10, j_parent_start=10, h0=320.0, hx=3.0, hy=2.0,
+        lat0=40.2, lon0=-99.6, tsk_val=306.0, tmn_val=296.0,
+        tslb_vals=(304.0, 301.0, 298.5, 296.5), smois_val=0.16,
+        ivgtyp_val=16, isltyp_val=3, vegfra_val=5.0, shdmax_val=10.0, shdmin_val=1.0, lai_val=0.2,
+        theta_sfc=305.0,
+    )
 
     write_low("wrflowinp_d01", 16, 16)
     write_low("wrflowinp_d02", 12, 12)

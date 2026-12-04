@@ -534,12 +534,18 @@ struct NoahmpRestartEntry {
     int level = 0;
     int slot = -1; // -1 for single-nest Level_<lev>.nc, >= 0 for Level_<lev>_<slot>.nc
     std::string file;
+    // Active ERF cell footprint [lo_x..hi_x, lo_y..hi_y] at this level.
+    // May be smaller than the on-disk payload (nx x ny) for cropped patches.
     int lo_x = 0;
     int lo_y = 0;
     int hi_x = -1;
     int hi_y = -1;
+    // On-disk NetCDF payload dimensions (NoahmpIO xsglobal x ysglobal).
     int nx = 0;
     int ny = 0;
+    // On-disk NetCDF payload origin offset in global level index space (xoffset, yoffset).
+    int xoffset = 0;
+    int yoffset = 0;
     int grid_id = -1;
     std::string ancestry; // "-" when serialized if empty
     double dx = 0.0;
@@ -547,6 +553,106 @@ struct NoahmpRestartEntry {
     int nsoil = 4;
     int nsnow = 4;
 };
+
+/** Metadata read directly from an on-disk Noah-MP restart NetCDF payload. */
+struct NoahmpRestartNcMeta {
+    int nx = 0;
+    int ny = 0;
+    bool has_nsoil = false;
+    int nsoil = 0;
+    bool has_nsnow = false;
+    int nsnow = 0;
+    // Optional ERF-stamped nest identity attributes (present on checkpoints written
+    // with identity stamping; absent on legacy single-nest or pre-stamp checkpoints).
+    bool has_identity = false;
+    int lo_x = 0;
+    int lo_y = 0;
+    int hi_x = -1;
+    int hi_y = -1;
+    bool has_offsets = false;
+    int xoffset = 0;
+    int yoffset = 0;
+    int grid_id = -1;
+    std::string ancestry;
+};
+
+/**
+ * Validate on-disk NetCDF payload metadata against the expected active nest identity
+ * BEFORE any level's Noah-MP state is restored.
+ */
+inline bool
+validate_noahmp_restart_nc_meta (const NoahmpRestartEntry& expected,
+                                 const NoahmpRestartNcMeta& actual,
+                                 const std::string& path,
+                                 std::string& error)
+{
+    error.clear();
+    if (actual.nx != expected.nx || actual.ny != expected.ny) {
+        error = "NoahMP restart NetCDF payload '" + path +
+                "' has dimensions (" + std::to_string(actual.nx) + " x " +
+                std::to_string(actual.ny) + "), expected (" +
+                std::to_string(expected.nx) + " x " +
+                std::to_string(expected.ny) + ") for level " +
+                std::to_string(expected.level) + ".";
+        return false;
+    }
+    if (!actual.has_nsoil || !actual.has_nsnow) {
+        error = "NoahMP restart NetCDF payload '" + path +
+                "' is missing required NSOIL/NSNOW global attributes for level " +
+                std::to_string(expected.level) + ".";
+        return false;
+    }
+    if (actual.nsoil != expected.nsoil || actual.nsnow != expected.nsnow) {
+        error = "NoahMP restart NetCDF payload '" + path +
+                "' has layer counts (NSOIL=" + std::to_string(actual.nsoil) +
+                ", NSNOW=" + std::to_string(actual.nsnow) +
+                "), expected (NSOIL=" + std::to_string(expected.nsoil) +
+                ", NSNOW=" + std::to_string(expected.nsnow) +
+                ") for level " + std::to_string(expected.level) + ".";
+        return false;
+    }
+    if (actual.has_identity) {
+        if (actual.lo_x != expected.lo_x || actual.lo_y != expected.lo_y ||
+            actual.hi_x != expected.hi_x || actual.hi_y != expected.hi_y) {
+            error = "NoahMP restart NetCDF payload '" + path +
+                    "' carries embedded nest footprint " +
+                    format_footprint(actual.lo_x, actual.lo_y, actual.hi_x, actual.hi_y) +
+                    ", expected " +
+                    format_footprint(expected.lo_x, expected.lo_y, expected.hi_x, expected.hi_y) +
+                    " for level " + std::to_string(expected.level) +
+                    " (possible swapped or mislabeled restart file).";
+            return false;
+        }
+        if (actual.has_offsets &&
+            (actual.xoffset != expected.xoffset || actual.yoffset != expected.yoffset)) {
+            error = "NoahMP restart NetCDF payload '" + path +
+                    "' carries embedded payload offset (" +
+                    std::to_string(actual.xoffset) + "," + std::to_string(actual.yoffset) +
+                    "), expected (" +
+                    std::to_string(expected.xoffset) + "," + std::to_string(expected.yoffset) +
+                    ") for level " + std::to_string(expected.level) + ".";
+            return false;
+        }
+        if (expected.grid_id >= 0 && actual.grid_id >= 0 && actual.grid_id != expected.grid_id) {
+            error = "NoahMP restart NetCDF payload '" + path +
+                    "' carries embedded GRID_ID=" + std::to_string(actual.grid_id) +
+                    ", expected GRID_ID=" + std::to_string(expected.grid_id) +
+                    " for level " + std::to_string(expected.level) +
+                    " (possible swapped or mislabeled restart file).";
+            return false;
+        }
+        if (!expected.ancestry.empty() && !actual.ancestry.empty() &&
+            actual.ancestry != expected.ancestry) {
+            error = "NoahMP restart NetCDF payload '" + path +
+                    "' carries embedded ancestry '" + actual.ancestry +
+                    "', expected '" + expected.ancestry +
+                    "' for level " + std::to_string(expected.level) +
+                    " (possible swapped or mislabeled restart file).";
+            return false;
+        }
+    }
+    return true;
+}
 
 inline std::string
 format_noahmp_restart_manifest (const std::vector<NoahmpRestartEntry>& entries)
@@ -615,8 +721,11 @@ parse_noahmp_restart_manifest (const std::string& text,
             return false;
         }
         if (e.ancestry == "-") { e.ancestry.clear(); }
-        if (e.nx != (e.hi_x - e.lo_x + 1) || e.ny != (e.hi_y - e.lo_y + 1) ||
-            e.nx <= 0 || e.ny <= 0) {
+        const int active_nx = e.hi_x - e.lo_x + 1;
+        const int active_ny = e.hi_y - e.lo_y + 1;
+        if (e.lo_x > e.hi_x || e.lo_y > e.hi_y ||
+            e.nx <= 0 || e.ny <= 0 ||
+            active_nx > e.nx || active_ny > e.ny) {
             error = "Inconsistent footprint/dimensions in noahmp_restart/Manifest for '" +
                     e.file + "' at level " + std::to_string(e.level) + ".";
             return false;

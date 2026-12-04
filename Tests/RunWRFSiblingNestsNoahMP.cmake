@@ -305,3 +305,57 @@ if(warn_found EQUAL -1)
     message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: legacy_no_dir succeeded without warning '${expected_legacy_warn}'")
 endif()
 message("legacy_no_dir: completed cleanly with documented legacy fallback warning")
+
+# 11. Swapped equal-sized on-disk payloads (Level_1_0.nc <-> Level_1_1.nc, Manifest unchanged):
+#     must abort during pre-read validation BEFORE restoring Level 0.
+set(SWAPPED_DISK_DIR "${WORKING_DIRECTORY}/swapped_on_disk")
+stage_leg("${SWAPPED_DISK_DIR}")
+file(COPY "${COLD_DIR}/chk00002" DESTINATION "${SWAPPED_DISK_DIR}")
+file(RENAME "${SWAPPED_DISK_DIR}/chk00002/noahmp_restart/Level_1_0.nc"
+            "${SWAPPED_DISK_DIR}/chk00002/noahmp_restart/Level_1_tmp.nc")
+file(RENAME "${SWAPPED_DISK_DIR}/chk00002/noahmp_restart/Level_1_1.nc"
+            "${SWAPPED_DISK_DIR}/chk00002/noahmp_restart/Level_1_0.nc")
+file(RENAME "${SWAPPED_DISK_DIR}/chk00002/noahmp_restart/Level_1_tmp.nc"
+            "${SWAPPED_DISK_DIR}/chk00002/noahmp_restart/Level_1_1.nc")
+run_leg(swapped_on_disk FALSE erf.restart=chk00002 amrex.call_addr2line=0)
+file(READ "${SWAPPED_DISK_DIR}/simulation.log" swapped_disk_log)
+if(run_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: swapped_on_disk succeeded; it must abort")
+endif()
+string(FIND "${swapped_disk_log}" "swapped or mislabeled" swap_found)
+if(swap_found EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: swapped_on_disk stopped (${run_result}) without 'swapped or mislabeled' (see ${SWAPPED_DISK_DIR}/simulation.log)")
+endif()
+string(FIND "${swapped_disk_log}" "Noah-MP reading restart file" restore_started_swap)
+if(NOT restore_started_swap EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: swapped_on_disk began restoring a level before preflight failed!")
+endif()
+message("swapped_on_disk: aborted cleanly before any level restore")
+
+# 12. Mutated NetCDF NSOIL=99 on Level_1_0.nc while Manifest is unchanged:
+#     must abort during pre-read validation BEFORE restoring Level 0.
+set(BAD_NSOIL_DIR "${WORKING_DIRECTORY}/bad_nsoil_preflight")
+stage_leg("${BAD_NSOIL_DIR}")
+file(COPY "${COLD_DIR}/chk00002" DESTINATION "${BAD_NSOIL_DIR}")
+execute_process(
+    COMMAND "${PYTHON_EXE}" -c
+            "import netCDF4 as nc, sys; ds = nc.Dataset(sys.argv[1], 'r+'); ds.NSOIL = 99; ds.close()"
+            "${BAD_NSOIL_DIR}/chk00002/noahmp_restart/Level_1_0.nc"
+    RESULT_VARIABLE mutate_rc)
+if(NOT mutate_rc EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: failed to mutate NSOIL on Level_1_0.nc (${mutate_rc})")
+endif()
+run_leg(bad_nsoil_preflight FALSE erf.restart=chk00002 amrex.call_addr2line=0)
+file(READ "${BAD_NSOIL_DIR}/simulation.log" bad_nsoil_log)
+if(run_result EQUAL 0)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: bad_nsoil_preflight succeeded; it must abort")
+endif()
+string(FIND "${bad_nsoil_log}" "NSOIL=99" nsoil_found)
+if(nsoil_found EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: bad_nsoil_preflight stopped (${run_result}) without 'NSOIL=99' (see ${BAD_NSOIL_DIR}/simulation.log)")
+endif()
+string(FIND "${bad_nsoil_log}" "Noah-MP reading restart file" restore_started_nsoil)
+if(NOT restore_started_nsoil EQUAL -1)
+    message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: bad_nsoil_preflight began restoring Level 0 before preflight failed on Level 1!")
+endif()
+message("bad_nsoil_preflight: aborted cleanly before any level restore")

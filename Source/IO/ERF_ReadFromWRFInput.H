@@ -83,10 +83,14 @@ read_wrfinput_hierarchy (const amrex::Vector<amrex::Vector<std::string>>& nc_ini
                          erf_wrf_nest::WRFNestHierarchy& out);
 
 bool
-read_noahmp_restart_nc_dims (const std::string& path,
-                             int& nx_out,
-                             int& ny_out,
+read_noahmp_restart_nc_meta (const std::string& path,
+                             erf_wrf_nest::NoahmpRestartNcMeta& meta_out,
                              std::string& error);
+
+bool
+write_noahmp_restart_nc_identity (const std::string& path,
+                                  const erf_wrf_nest::NoahmpRestartEntry& entry,
+                                  std::string& error);
 
 void
 init_terrain_from_wrfinput (int lev,

@@ -512,13 +512,11 @@ read_wrfinput_hierarchy (const Vector<Vector<std::string>>& nc_init_file,
 }
 
 bool
-read_noahmp_restart_nc_dims (const std::string& path,
-                             int& nx_out,
-                             int& ny_out,
+read_noahmp_restart_nc_meta (const std::string& path,
+                             erf_wrf_nest::NoahmpRestartNcMeta& meta_out,
                              std::string& error)
 {
-    nx_out = 0;
-    ny_out = 0;
+    meta_out = erf_wrf_nest::NoahmpRestartNcMeta{};
     error.clear();
     if (!amrex::FileExists(path)) {
         error = "Noah-MP restart file '" + path + "' does not exist.";
@@ -531,12 +529,77 @@ read_noahmp_restart_nc_dims (const std::string& path,
             error = "Noah-MP restart file '" + path + "' is missing NX/NY dimensions.";
             return false;
         }
-        nx_out = static_cast<int>(ncf.dim("NX").len());
-        ny_out = static_cast<int>(ncf.dim("NY").len());
+        meta_out.nx = static_cast<int>(ncf.dim("NX").len());
+        meta_out.ny = static_cast<int>(ncf.dim("NY").len());
+
+        int attr_val = 0;
+        if (try_get_int_attr(ncf, "NSOIL", attr_val)) {
+            meta_out.has_nsoil = true;
+            meta_out.nsoil = attr_val;
+        }
+        if (try_get_int_attr(ncf, "NSNOW", attr_val)) {
+            meta_out.has_nsnow = true;
+            meta_out.nsnow = attr_val;
+        }
+
+        int lo_x = 0, lo_y = 0, hi_x = -1, hi_y = -1;
+        if (try_get_int_attr(ncf, "ERF_NEST_LO_X", lo_x) &&
+            try_get_int_attr(ncf, "ERF_NEST_LO_Y", lo_y) &&
+            try_get_int_attr(ncf, "ERF_NEST_HI_X", hi_x) &&
+            try_get_int_attr(ncf, "ERF_NEST_HI_Y", hi_y)) {
+            meta_out.has_identity = true;
+            meta_out.lo_x = lo_x;
+            meta_out.lo_y = lo_y;
+            meta_out.hi_x = hi_x;
+            meta_out.hi_y = hi_y;
+
+            int xoff = 0, yoff = 0;
+            if (try_get_int_attr(ncf, "ERF_NEST_XOFFSET", xoff) &&
+                try_get_int_attr(ncf, "ERF_NEST_YOFFSET", yoff)) {
+                meta_out.has_offsets = true;
+                meta_out.xoffset = xoff;
+                meta_out.yoffset = yoff;
+            }
+            int gid = -1;
+            if (try_get_int_attr(ncf, "ERF_NEST_GRID_ID", gid)) {
+                meta_out.grid_id = gid;
+            }
+            if (ncf.has_attr("ERF_NEST_ANCESTRY")) {
+                std::string anc = ncf.get_attr("ERF_NEST_ANCESTRY");
+                if (anc != "-") { meta_out.ancestry = std::move(anc); }
+            }
+        }
+
         ncf.close();
         return true;
     } catch (const std::exception& ex) {
         error = "Failed to inspect Noah-MP restart file '" + path + "': " + ex.what();
+        return false;
+    }
+}
+
+bool
+write_noahmp_restart_nc_identity (const std::string& path,
+                                  const erf_wrf_nest::NoahmpRestartEntry& entry,
+                                  std::string& error)
+{
+    error.clear();
+    try {
+        auto ncf = ncutils::NCFile::open(path, NC_WRITE);
+        ncf.enter_def_mode();
+        ncf.put_attr("ERF_NEST_LO_X",    std::vector<int>{entry.lo_x});
+        ncf.put_attr("ERF_NEST_LO_Y",    std::vector<int>{entry.lo_y});
+        ncf.put_attr("ERF_NEST_HI_X",    std::vector<int>{entry.hi_x});
+        ncf.put_attr("ERF_NEST_HI_Y",    std::vector<int>{entry.hi_y});
+        ncf.put_attr("ERF_NEST_XOFFSET", std::vector<int>{entry.xoffset});
+        ncf.put_attr("ERF_NEST_YOFFSET", std::vector<int>{entry.yoffset});
+        ncf.put_attr("ERF_NEST_GRID_ID", std::vector<int>{entry.grid_id});
+        ncf.put_attr("ERF_NEST_ANCESTRY", entry.ancestry.empty() ? std::string("-") : entry.ancestry);
+        ncf.exit_def_mode();
+        ncf.close();
+        return true;
+    } catch (const std::exception& ex) {
+        error = "Failed to stamp nest identity on Noah-MP restart file '" + path + "': " + ex.what();
         return false;
     }
 }

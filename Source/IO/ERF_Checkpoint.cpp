@@ -765,6 +765,9 @@ ERF::WriteCheckpointFile () const
     } // for lev
 
     if (solverChoice.lsm_type == LandSurfaceType::NOAHMP) {
+        // Ensure all ranks have finished collective NetCDF writes before rank 0
+        // stamps per-payload identity attributes and writes noahmp_restart/Manifest.
+        ParallelDescriptor::Barrier();
         std::vector<erf_wrf_nest::NoahmpRestartEntry> manifest_entries;
         for (int lev = 0; lev <= finest_level; ++lev) {
             if (!lsm.Runs_Own_Land_Driver(lev)) { continue; }
@@ -774,6 +777,15 @@ ERF::WriteCheckpointFile () const
         if (ParallelDescriptor::IOProcessor() && !manifest_entries.empty()) {
             const std::string LsmRestartDir(checkpointname + "/noahmp_restart");
             amrex::UtilCreateDirectory(LsmRestartDir, 0755);
+#ifdef ERF_USE_NETCDF
+            for (const auto& entry : manifest_entries) {
+                const std::string nc_path = LsmRestartDir + "/" + entry.file;
+                std::string stamp_err;
+                if (!write_noahmp_restart_nc_identity(nc_path, entry, stamp_err)) {
+                    amrex::Abort(stamp_err);
+                }
+            }
+#endif
             const std::string ManifestFile(LsmRestartDir + "/Manifest");
             std::ofstream mout(ManifestFile, std::ios::out | std::ios::trunc);
             if (!mout) {
@@ -1070,8 +1082,8 @@ ERF::convert_legacy_surface_temperature (
             has_own_init_file(lev) ? static_cast<int>(nc_init_file[lev].size()) : 0;
 
         // Whether an init file after the first, of a finer level that reads its own, had
-        // started by the time of the checkpoint, timed as ErrorEst times it, from the first
-        // init file of the coarser level: without one, it may have
+        // started by the time of the checkpoint, timed as ErrorEst times it, against the
+        // simulation epoch start_time plus elapsed t_new[lev-1].
         bool later_init_file_started = false;
         std::string started_file;
         if (lev > 0 && num_own_init_files > 1 && (nc_low_file.empty() || has_own_low_file(lev))) {
@@ -1081,16 +1093,15 @@ ERF::convert_legacy_surface_temperature (
                 for (int i = 0; i < num_own_init_files; ++i) {
                     start_times[i] = read_start_time_from_wrfinput(lev, nc_init_file[lev][i]);
                 }
-                const double coarser_start =
-                    read_start_time_from_wrfinput(lev-1, nc_init_file[lev-1][0]);
+                const double sim_start = start_time;
                 const int started =
-                    cst::first_started_later_init_file(start_times, coarser_start, t_new[lev-1]);
+                    cst::first_started_later_init_file(start_times, sim_start, t_new[lev-1]);
                 later_init_file_started = (started > 0);
                 if (later_init_file_started) {
                     std::ostringstream os;
                     os << nc_init_file[lev][started] << ", after the first, had started by "
                        << "the time of the checkpoint (it starts at t = "
-                       << start_times[started] - coarser_start << " s at level " << lev-1
+                       << start_times[started] - sim_start << " s at level 0"
                        << ", and the checkpoint is at t = " << t_new[lev-1] << " s)";
                     started_file = os.str();
                 }
@@ -2605,18 +2616,10 @@ ERF::ReadCheckpointFile ()
 #ifdef ERF_USE_NETCDF
                             for (std::size_t n = 0; n < files_vec.size(); ++n) {
                                 const std::string full_path = LsmRestartDir + "/" + files_vec[n];
-                                int nc_nx = 0, nc_ny = 0;
-                                if (!read_noahmp_restart_nc_dims(full_path, nc_nx, nc_ny, validation_error)) {
-                                    restart_mode = -1;
-                                    break;
-                                }
-                                if (nc_nx != expected[n].nx || nc_ny != expected[n].ny) {
-                                    validation_error = "NoahMP restart NetCDF payload '" + full_path +
-                                                       "' has dimensions (" + std::to_string(nc_nx) + " x " +
-                                                       std::to_string(nc_ny) + "), expected (" +
-                                                       std::to_string(expected[n].nx) + " x " +
-                                                       std::to_string(expected[n].ny) + ") for level " +
-                                                       std::to_string(lev) + ".";
+                                erf_wrf_nest::NoahmpRestartNcMeta nc_meta;
+                                if (!read_noahmp_restart_nc_meta(full_path, nc_meta, validation_error) ||
+                                    !erf_wrf_nest::validate_noahmp_restart_nc_meta(
+                                        expected[n], nc_meta, full_path, validation_error)) {
                                     restart_mode = -1;
                                     break;
                                 }
@@ -2671,17 +2674,10 @@ ERF::ReadCheckpointFile ()
                         }
 #ifdef ERF_USE_NETCDF
                         if (!expected.empty()) {
-                            int nc_nx = 0, nc_ny = 0;
-                            if (!read_noahmp_restart_nc_dims(single_file, nc_nx, nc_ny, validation_error)) {
-                                restart_mode = -1;
-                                break;
-                            }
-                            if (nc_nx != expected[0].nx || nc_ny != expected[0].ny) {
-                                validation_error = "Legacy NoahMP restart file '" + single_file +
-                                                   "' has dimensions (" + std::to_string(nc_nx) + " x " +
-                                                   std::to_string(nc_ny) + "), expected (" +
-                                                   std::to_string(expected[0].nx) + " x " +
-                                                   std::to_string(expected[0].ny) + ").";
+                            erf_wrf_nest::NoahmpRestartNcMeta nc_meta;
+                            if (!read_noahmp_restart_nc_meta(single_file, nc_meta, validation_error) ||
+                                !erf_wrf_nest::validate_noahmp_restart_nc_meta(
+                                    expected[0], nc_meta, single_file, validation_error)) {
                                 restart_mode = -1;
                                 break;
                             }

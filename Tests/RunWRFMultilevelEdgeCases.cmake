@@ -254,6 +254,48 @@ run_expect_abort(delayed_staggered_aborts "Noah-MP does not support staggered st
     max_step=4 erf.regrid_int=1
     "erf.nc_init_file_1=wrfinput_d02 wrfinput_d03_delayed")
 
+# === Delayed child (12:00:20) of delayed parent (12:00:10): activation clock ===
+run_expect_pass(delayed_child_of_delayed_parent launch
+    max_step=5 erf.check_int=-1 erf.plot_int_1=1 erf.regrid_int=1
+    amr.max_level=2 "amr.ref_ratio_vect=2 2 1 2 2 1"
+    "amr.max_grid_size_x=8 6 8" "amr.max_grid_size_y=8 6 8" "amr.max_grid_size_z=12 12 12"
+    "erf.fixed_dt=5.0" "erf.dt_ref_ratio=1 1"
+    "erf.nc_init_file_1=wrfinput_d02_delayed"
+    "erf.nc_init_file_2=wrfinput_d04_p2_delayed20")
+check_case(delayed_child_of_delayed_parent delayed_child_of_delayed_parent)
+
+run_expect_pass(delayed_child_of_delayed_parent_subcycle launch
+    max_step=3 erf.check_int=-1 erf.plot_int_1=1 erf.regrid_int=1
+    amr.max_level=2 "amr.ref_ratio_vect=2 2 1 2 2 1"
+    "amr.max_grid_size_x=8 6 8" "amr.max_grid_size_y=8 6 8" "amr.max_grid_size_z=12 12 12"
+    "erf.fixed_dt=10.0" "erf.dt_ref_ratio=2 2"
+    "erf.nc_init_file_1=wrfinput_d02_delayed"
+    "erf.nc_init_file_2=wrfinput_d04_p2_delayed20")
+check_case(delayed_child_of_delayed_parent_subcycle delayed_child_of_delayed_parent_subcycle)
+
+# === 4:1 WRF box splitting with TwoWay coupling (coarsenable fine boxes) ===
+run_expect_pass(ratio4_twoway_max6 launch
+    max_step=2 erf.check_int=-1 erf.plot_int_1=2
+    amr.max_level=1 "amr.ref_ratio_vect=4 4 1" amr.blocking_factor=2
+    erf.coupling_type=TwoWay
+    "amr.max_grid_size_x=8 6" "amr.max_grid_size_y=8 6" "amr.max_grid_size_z=12 12"
+    "erf.nc_init_file_1=wrfinput_d02_r4 wrfinput_d03_r4")
+check_case(ratio4_twoway_max6 ratio4_twoway_max6)
+
+run_expect_pass(ratio4_twoway_max8 launch
+    max_step=2 erf.check_int=-1 erf.plot_int_1=2
+    amr.max_level=1 "amr.ref_ratio_vect=4 4 1" amr.blocking_factor=2
+    erf.coupling_type=TwoWay
+    "amr.max_grid_size_x=8 8" "amr.max_grid_size_y=8 8" "amr.max_grid_size_z=12 12"
+    "erf.nc_init_file_1=wrfinput_d02_r4 wrfinput_d03_r4")
+check_case(ratio4_twoway_max8 ratio4_twoway_max8)
+
+run_expect_abort(ratio4_mgs_too_small_aborts "is smaller than amr.ref_ratio"
+    max_step=0 amr.max_level=1 "amr.ref_ratio_vect=4 4 1" amr.blocking_factor=2
+    erf.coupling_type=TwoWay
+    "amr.max_grid_size_x=8 2" "amr.max_grid_size_y=8 2" "amr.max_grid_size_z=12 12"
+    "erf.nc_init_file_1=wrfinput_d02_r4 wrfinput_d03_r4")
+
 # === Documented wrflowinp single-init-file-per-level limit ===
 run_expect_abort(wrflow_multinest_limit "erf.nc_low_file_1 is only supported for a level with a single init file"
     max_step=0 erf.nc_low_file=wrflowinp_d01 erf.nc_low_file_1=wrflowinp_d02

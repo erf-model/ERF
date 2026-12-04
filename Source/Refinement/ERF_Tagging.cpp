@@ -106,29 +106,24 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
                 active_wrf_boxes_at_level[levc+1].clear();
             }
 
-            double metgrid_levc_start_time = 0.0;
-            if (solverChoice.init_type == InitType::Metgrid) {
-                metgrid_levc_start_time = read_start_time_from_wrfinput(levc, nc_init_file[levc][0]);
-                amrex::Print() << " met_em         time at level " << levc << " is " << metgrid_levc_start_time << std::endl;
-            }
-
             std::vector<IntVect> rr_vec(ref_ratio.begin(), ref_ratio.end());
             const int rr_z_parent = erf_wrf_nest::cumulative_vertical_ref_ratio(rr_vec, levc);
+            const double current_sim_time = start_time + static_cast<double>(time);
 
             for (int isub = 0; isub < num_subdomains; isub++) {
                 if (!have_read_nc_init_file[levc+1][isub])
                 {
                     int parent_idx = 0;
-                    double levc_start_time = metgrid_levc_start_time;
                     if (solverChoice.init_type == InitType::WRFInput) {
                         AMREX_ALWAYS_ASSERT(wrf_nest_hierarchy.has_level(levc+1) &&
                                             isub < static_cast<int>(wrf_nest_hierarchy.levels[levc+1].size()));
                         parent_idx = wrf_nest_hierarchy.levels[levc+1][isub].parent_index;
                         AMREX_ALWAYS_ASSERT(parent_idx >= 0 &&
                                             parent_idx < static_cast<int>(nc_init_file[levc].size()));
-                        levc_start_time = read_start_time_from_wrfinput(levc, nc_init_file[levc][parent_idx]);
-                        amrex::Print() << " WRFInput       time at level " << levc << " (parent " << parent_idx
-                                       << ": " << nc_init_file[levc][parent_idx] << ") is " << levc_start_time << std::endl;
+                        amrex::Print() << " WRFInput       simulation time at level " << levc
+                                       << " (parent " << parent_idx
+                                       << ": " << nc_init_file[levc][parent_idx] << ") is "
+                                       << current_sim_time << std::endl;
                     } else {
                         // Metgrid assumes one parent subdomain at levc.
                         AMREX_ALWAYS_ASSERT(subdomains[levc].size() == 1);
@@ -141,7 +136,21 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
                         amrex::Print() << " met_em   start time at level " << levc+1 << " is " << levf_start_time << std::endl;
                     }
 
-                    if ( levf_start_time <= (levc_start_time + t_new[levc]) ) {
+                    // Check simulation clock (start_time + elapsed time), keeping parent
+                    // existence and proper nesting as separate conditions below.
+                    if ( levf_start_time <= current_sim_time ) {
+                        if (solverChoice.init_type == InitType::WRFInput && levc > 0) {
+                            const auto& pnode = wrf_nest_hierarchy.levels[levc][parent_idx];
+                            const Box& pdom = geom[levc].Domain();
+                            const Box parent_fp(
+                                IntVect(pnode.lo_x, pnode.lo_y, pdom.smallEnd(2)),
+                                IntVect(pnode.hi_x, pnode.hi_y, pdom.bigEnd(2)));
+                            if (!grids[levc].intersects(parent_fp)) {
+                                // Parent nest is not yet active on level levc; wait until
+                                // a subsequent regrid after the parent level has been built.
+                                continue;
+                            }
+                        }
                         if (solverChoice.init_type == InitType::WRFInput) {
                             amrex::Print() << " WRFInput file to read: " << nc_init_file[levc+1][isub] << std::endl;
                             // WRF starts are relative to the full resolved parent file.

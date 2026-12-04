@@ -572,23 +572,43 @@ NOAHMP::Init (const int& lev,
         ParallelDescriptor::ReduceIntMax(m_nsnow);
 
         // Record canonical per-nest identities for checkpoint Manifest write/restore.
+        // Active footprint (lo_x..hi_x, lo_y..hi_y) may be a strict subset of the
+        // setup-file payload dimensions (nx x ny) when a refinement patch is cropped.
         if (use_wrf_hierarchy) {
             const auto& nodes = m_wrf_hierarchy->levels[lev];
             m_nest_identities.reserve(nodes.size());
             for (int n = 0; n < static_cast<int>(nodes.size()); ++n) {
                 const auto& node = nodes[n];
+                int act_lo_x = std::numeric_limits<int>::max();
+                int act_lo_y = std::numeric_limits<int>::max();
+                int act_hi_x = std::numeric_limits<int>::lowest();
+                int act_hi_y = std::numeric_limits<int>::lowest();
+                bool found_active = false;
+                for (int bi = 0; bi < static_cast<int>(ba_lsm.size()); ++bi) {
+                    const Box& b = ba_lsm[bi];
+                    if (b.smallEnd(0) >= node.lo_x && b.bigEnd(0) <= node.hi_x &&
+                        b.smallEnd(1) >= node.lo_y && b.bigEnd(1) <= node.hi_y) {
+                        act_lo_x = std::min(act_lo_x, b.smallEnd(0));
+                        act_lo_y = std::min(act_lo_y, b.smallEnd(1));
+                        act_hi_x = std::max(act_hi_x, b.bigEnd(0));
+                        act_hi_y = std::max(act_hi_y, b.bigEnd(1));
+                        found_active = true;
+                    }
+                }
                 erf_wrf_nest::NoahmpRestartEntry e;
                 e.level    = lev;
                 e.slot     = multi_nest ? n : -1;
                 e.file     = multi_nest
                                  ? ("Level_" + std::to_string(lev) + "_" + std::to_string(n) + ".nc")
                                  : ("Level_" + std::to_string(lev) + ".nc");
-                e.lo_x     = node.lo_x;
-                e.lo_y     = node.lo_y;
-                e.hi_x     = node.hi_x;
-                e.hi_y     = node.hi_y;
+                e.lo_x     = found_active ? act_lo_x : node.lo_x;
+                e.lo_y     = found_active ? act_lo_y : node.lo_y;
+                e.hi_x     = found_active ? act_hi_x : node.hi_x;
+                e.hi_y     = found_active ? act_hi_y : node.hi_y;
                 e.nx       = node.meta.nx;
                 e.ny       = node.meta.ny;
+                e.xoffset  = node.lo_x;
+                e.yoffset  = node.lo_y;
                 e.grid_id  = node.meta.has_grid_id ? node.meta.grid_id : -1;
                 e.ancestry = node.ancestry;
                 e.dx       = (node.meta.dx > 0.0) ? node.meta.dx : static_cast<double>(m_geom.CellSize(0));
@@ -599,6 +619,65 @@ NOAHMP::Init (const int& lev,
             }
         } else {
             const Box min_bx = ba_lsm.minimalBox();
+            int payload_meta[4] = {min_bx.length(0), min_bx.length(1),
+                                   min_bx.smallEnd(0), min_bx.smallEnd(1)};
+#ifdef ERF_USE_NETCDF
+            if (ParallelDescriptor::IOProcessor()) {
+                // Mirror Fortran NoahmpReadLandHeader: on-disk restart NX/NY come from
+                // the setup file's WEST-EAST/SOUTH-NORTH_GRID_DIMENSION - 1, and
+                // xoffset/yoffset compound I_PARENT_START/J_PARENT_START across levels
+                // 0..lev even when the active ERF patch is a cropped subset of the file.
+                int xoff = 0, yoff = 0;
+                int nx_file = 0, ny_file = 0;
+                bool ok = true;
+                for (int ilev = 0; ilev <= lev; ++ilev) {
+                    const std::string key = "ERF_SETUP_FILE_0" + std::to_string(ilev + 1);
+                    std::string setup_path;
+                    if (!namelist_string_value("namelist.erf", "NOAHLSM_OFFLINE", key, setup_path) ||
+                        !amrex::FileExists(setup_path)) {
+                        ok = false;
+                        break;
+                    }
+                    try {
+                        auto ncf = ncutils::NCFile::open(setup_path, NC_NOWRITE);
+                        std::vector<int> v_is, v_js, v_rr;
+                        if (ncf.has_attr("I_PARENT_START"))    { ncf.get_attr("I_PARENT_START", v_is); }
+                        if (ncf.has_attr("J_PARENT_START"))    { ncf.get_attr("J_PARENT_START", v_js); }
+                        if (ncf.has_attr("PARENT_GRID_RATIO")) { ncf.get_attr("PARENT_GRID_RATIO", v_rr); }
+                        if (v_is.empty() || v_js.empty() || v_rr.empty()) {
+                            ncf.close();
+                            ok = false;
+                            break;
+                        }
+                        xoff = v_rr[0] * (xoff + v_is[0] - 1);
+                        yoff = v_rr[0] * (yoff + v_js[0] - 1);
+                        if (ilev == lev) {
+                            std::vector<int> v_we, v_sn;
+                            if (ncf.has_attr("WEST-EAST_GRID_DIMENSION"))   { ncf.get_attr("WEST-EAST_GRID_DIMENSION", v_we); }
+                            if (ncf.has_attr("SOUTH-NORTH_GRID_DIMENSION")) { ncf.get_attr("SOUTH-NORTH_GRID_DIMENSION", v_sn); }
+                            if (v_we.empty() || v_sn.empty()) {
+                                ncf.close();
+                                ok = false;
+                                break;
+                            }
+                            nx_file = v_we[0] - 1;
+                            ny_file = v_sn[0] - 1;
+                        }
+                        ncf.close();
+                    } catch (...) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok && nx_file > 0 && ny_file > 0) {
+                    payload_meta[0] = nx_file;
+                    payload_meta[1] = ny_file;
+                    payload_meta[2] = xoff;
+                    payload_meta[3] = yoff;
+                }
+            }
+            ParallelDescriptor::Bcast(payload_meta, 4, ParallelDescriptor::IOProcessorNumber());
+#endif
             erf_wrf_nest::NoahmpRestartEntry e;
             e.level    = lev;
             e.slot     = -1;
@@ -607,8 +686,10 @@ NOAHMP::Init (const int& lev,
             e.lo_y     = min_bx.smallEnd(1);
             e.hi_x     = min_bx.bigEnd(0);
             e.hi_y     = min_bx.bigEnd(1);
-            e.nx       = min_bx.length(0);
-            e.ny       = min_bx.length(1);
+            e.nx       = payload_meta[0];
+            e.ny       = payload_meta[1];
+            e.xoffset  = payload_meta[2];
+            e.yoffset  = payload_meta[3];
             e.grid_id  = -1;
             e.ancestry = "";
             e.dx       = static_cast<double>(m_geom.CellSize(0));
