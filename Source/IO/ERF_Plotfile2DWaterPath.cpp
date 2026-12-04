@@ -207,6 +207,10 @@ available_diagnostic_names (const SolverChoice& solver_choice,
             !cloud_optics_available(solver_choice.moisture_indices)) {
             continue;
         }
+        if (descriptor.id == DiagnosticID::PblhTke &&
+            !pblh_tke_available(solver_choice)) {
+            continue;
+        }
         if ((descriptor.id == DiagnosticID::CloudTopHeight ||
              descriptor.id == DiagnosticID::CloudBaseHeight) &&
             !cloud_heights_available(solver_choice.moisture_indices)) {

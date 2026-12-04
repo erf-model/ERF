@@ -18,7 +18,9 @@
 #include "ERF_IndexDefines.H"
 #include "ERF_Plotfile2DCatalog.H"
 #include "ERF_Plotfile2DCloudyPBL.H"
+#include "ERF_Plotfile2DUtils.H"
 #include "ERF_Plotfile2DWaterPath.H"
+#include "ERF_ShocConstants.H"
 
 using namespace amrex;
 using namespace plotfile2d;
@@ -164,17 +166,51 @@ TEST(CloudyPBL, CatalogAndAvailability)
     dry.moisture_indices = MoistureComponentIndices{};
     const auto dry_names = available_diagnostic_names(dry);
     EXPECT_TRUE(has_name(dry_names, "z_inv_thetal"));
-    EXPECT_TRUE(has_name(dry_names, "pblh_tke"));
+    EXPECT_FALSE(has_name(dry_names, "pblh_tke"));
     EXPECT_FALSE(has_name(dry_names, "cloud_top_height"));
     EXPECT_FALSE(has_name(dry_names, "cloud_base_height"));
 
-    SolverChoice moist;
-    moist.moisture_type = MoistureType::Kessler;
-    moist.moisture_indices.qv = RhoQ1_comp;
-    moist.moisture_indices.qc = RhoQ2_comp;
-    const auto moist_names = available_diagnostic_names(moist);
+    SolverChoice tke_moist;
+    tke_moist.moisture_type = MoistureType::Kessler;
+    tke_moist.moisture_indices.qv = RhoQ1_comp;
+    tke_moist.moisture_indices.qc = RhoQ2_comp;
+    tke_moist.turbChoice.resize(1);
+    tke_moist.turbChoice[0].use_tke = true;
+    const auto moist_names = available_diagnostic_names(tke_moist);
+    EXPECT_TRUE(has_name(moist_names, "z_inv_thetal"));
+    EXPECT_TRUE(has_name(moist_names, "pblh_tke"));
     EXPECT_TRUE(has_name(moist_names, "cloud_top_height"));
     EXPECT_TRUE(has_name(moist_names, "cloud_base_height"));
+}
+
+// Motivation: FillPlot2DVars assigns cloudy-PBL components ahead of the
+// LandSurface / NearSurface / dynamic-soil loop; canonical selection order must
+// keep all four cloudy-PBL fields before LandSurface, NearSurface, and dynamic
+// soil layers so component indices and plotfile variable names stay aligned.
+TEST(CloudyPBL, CanonicalOrderPrecedesLandSurfaceAndDynamicSoilFields)
+{
+    SolverChoice sc;
+    sc.moisture_type = MoistureType::Kessler;
+    sc.moisture_indices.qv = RhoQ1_comp;
+    sc.moisture_indices.qc = RhoQ2_comp;
+    sc.turbChoice.resize(1);
+    sc.turbChoice[0].use_tke = true;
+
+    const Vector<std::string> active_lsm{"t_sfc", "smois_1", "tslb_1", "smois_2"};
+    const auto available = available_diagnostic_names(sc, true, active_lsm);
+
+    const Vector<std::string> requested{
+        "smois_2", "cloud_base_height", "temperature_2m", "t_sfc",
+        "z_inv_thetal", "smois_1", "pblh_tke", "cloud_top_height", "tslb_1"
+    };
+    const auto selection = select_requested_plot_variables(requested, available);
+    EXPECT_TRUE(selection.unavailable.empty());
+
+    const Vector<std::string> expected{
+        "z_inv_thetal", "pblh_tke", "cloud_top_height", "cloud_base_height",
+        "t_sfc", "temperature_2m", "smois_1", "tslb_1", "smois_2"
+    };
+    EXPECT_EQ(selection.accepted, expected);
 }
 
 TEST(CloudyPBL, ParameterValidation)
@@ -247,7 +283,7 @@ TEST(CloudyPBL, AnalyticCloudyInversionDecoupledTkeAndCloudBounds)
         Real(295.0), Real(295.0), Real(295.0), Real(295.0),
         Real(295.0), Real(301.0), Real(302.0), Real(303.0)
     }};
-    const Real L_s = L_v + Real(3.34e5);
+    const Real L_s = L_v + shoc::constants::latent_ice();
     for (int k = 0; k < kNlev; ++k) {
         const Real exner = getExnergivenP(pres_prof[k], RdoCp);
         th0[k] = thl0[k] + (L_v * qc0[k] + L_s * qi0[k]) / (Cp_d * exner);

@@ -801,6 +801,40 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     } // shoc_wthv_sfc
 
+    // If this level is anelastic or pseudo-incompressible then the base state pressure -- not the compressible
+    //    EOS -- defines the pressure, both for thermodynamic diagnostics and for sampled levels.
+    //    This matches the 3-D plotfile path.
+    MultiFab p_hse(base_state[lev], make_alias, BaseState::p0_comp, 1);
+    const MultiFab* p_hse_ptr = (solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible) ? &p_hse : nullptr;
+
+    // Catalog order places the cloudy-BL column height diagnostics right after
+    // shoc_wthv_sfc and before the LandSurface / NearSurface / dynamic-soil block.
+    const int z_inv_thetal_comp = containerHasElement(plot_var_names, "z_inv_thetal")
+        ? mf_comp++ : -1;
+    const int pblh_tke_comp = containerHasElement(plot_var_names, "pblh_tke")
+        ? mf_comp++ : -1;
+    const int cloud_top_comp = containerHasElement(plot_var_names, "cloud_top_height")
+        ? mf_comp++ : -1;
+    const int cloud_base_comp = containerHasElement(plot_var_names, "cloud_base_height")
+        ? mf_comp++ : -1;
+    const bool any_cloudy_pbl = (z_inv_thetal_comp >= 0 || pblh_tke_comp >= 0 ||
+                                 cloud_top_comp >= 0 || cloud_base_comp >= 0);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_cloudy_pbl || spans_z,
+        "2D plotfile: the cloudy-PBL height diagnostics need every grid at level " + std::to_string(lev) +
+        " to run from the bottom to the top of the domain.  Choose grids that are not decomposed "
+        "in z (amr.max_grid_size_z) and refined regions that span the domain in z.");
+    if (any_cloudy_pbl) {
+        if (!cloudy_pbl_parameters_printed) {
+            plotfile2d::print_cloudy_pbl_parameters(cloudy_pbl_parameters);
+            cloudy_pbl_parameters_printed = true;
+        }
+        plotfile2d::fill_cloudy_pbl(mf_dst,
+            z_inv_thetal_comp, pblh_tke_comp, cloud_top_comp, cloud_base_comp,
+            vars_new[lev][Vars::cons], *z_phys_nd[lev], *z_sfc_nd[lev],
+            solverChoice.moisture_indices, cloudy_pbl_parameters,
+            klo, khi, p_hse_ptr);
+    }
+
     // Land-surface provider fields use the generic LandSurface name/index
     // interface. The catalog supplies metadata; this block only assembles
     // stored values and translates provider sentinels. The NearSurface 2 m
@@ -884,38 +918,6 @@ ERF::FillPlot2DVars (int lev,
     }
 
     const int static_output_count = static_cast<int>(plot_var_names.size());
-    // If this level is anelastic or pseudo-incompressible then the base state pressure -- not the compressible
-    //    EOS -- defines the pressure, both for thermodynamic diagnostics and for sampled levels.
-    //    This matches the 3-D plotfile path.
-    MultiFab p_hse(base_state[lev], make_alias, BaseState::p0_comp, 1);
-    const MultiFab* p_hse_ptr = (solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible) ? &p_hse : nullptr;
-
-    // Catalog order places the cloudy-BL column height diagnostics after NearSurface.
-    const int z_inv_thetal_comp = containerHasElement(plot_var_names, "z_inv_thetal")
-        ? mf_comp++ : -1;
-    const int pblh_tke_comp = containerHasElement(plot_var_names, "pblh_tke")
-        ? mf_comp++ : -1;
-    const int cloud_top_comp = containerHasElement(plot_var_names, "cloud_top_height")
-        ? mf_comp++ : -1;
-    const int cloud_base_comp = containerHasElement(plot_var_names, "cloud_base_height")
-        ? mf_comp++ : -1;
-    const bool any_cloudy_pbl = (z_inv_thetal_comp >= 0 || pblh_tke_comp >= 0 ||
-                                 cloud_top_comp >= 0 || cloud_base_comp >= 0);
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_cloudy_pbl || spans_z,
-        "2D plotfile: the cloudy-PBL height diagnostics need every grid at level " + std::to_string(lev) +
-        " to run from the bottom to the top of the domain.  Choose grids that are not decomposed "
-        "in z (amr.max_grid_size_z) and refined regions that span the domain in z.");
-    if (any_cloudy_pbl) {
-        if (!cloudy_pbl_parameters_printed) {
-            plotfile2d::print_cloudy_pbl_parameters(cloudy_pbl_parameters);
-            cloudy_pbl_parameters_printed = true;
-        }
-        plotfile2d::fill_cloudy_pbl(mf_dst,
-            z_inv_thetal_comp, pblh_tke_comp, cloud_top_comp, cloud_base_comp,
-            vars_new[lev][Vars::cons], *z_phys_nd[lev], *z_sfc_nd[lev],
-            solverChoice.moisture_indices, cloudy_pbl_parameters,
-            klo, khi, p_hse_ptr);
-    }
     // The grid orientation, for the earth-relative u_east, v_north and wind_dir:
     //    from this level's lat/lon when the run has them (a WRF or metgrid
     //    initialization), otherwise the grid is taken to be aligned with east

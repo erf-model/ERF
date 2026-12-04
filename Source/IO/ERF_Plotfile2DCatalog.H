@@ -90,6 +90,10 @@ enum class DiagnosticID
     ShocUStar,
     ShocOlen,
     ShocWthvSfc,
+    ZInvThetal,
+    PblhTke,
+    CloudTopHeight,
+    CloudBaseHeight,
     LandSurfaceTsfC,
     LandSurfaceEmissivity,
     LandSurfaceAlbDirVis,
@@ -120,10 +124,6 @@ enum class DiagnosticID
     Temperature2m,
     WaterVaporMixingRatio2m,
     NearSurfaceDiagnosticSource,
-    ZInvThetal,
-    PblhTke,
-    CloudTopHeight,
-    CloudBaseHeight,
     DynamicSoilBase
 };
 

@@ -109,6 +109,10 @@ const amrex::Vector<DiagnosticDescriptor>& catalog_storage ()
         {DiagnosticID::ShocUStar,      "shoc_u_star",  "Native SHOC friction velocity diagnostic",        "m/s",       DiagnosticCategory::PBL,             MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::ShocOlen,       "shoc_Olen",    "Native SHOC Obukhov length diagnostic",            "m",         DiagnosticCategory::PBL,             MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::ShocWthvSfc,    "shoc_wthv_sfc","Native SHOC surface virtual potential temperature flux", "K m s^-1", DiagnosticCategory::PBL,             MissingPolicy::FillMinus999WhenUnavailable},
+        {DiagnosticID::ZInvThetal,     "z_inv_thetal", "Inversion height AGL from maximum vertical gradient of liquid-ice potential temperature", "m", DiagnosticCategory::PBL, MissingPolicy::FillMinus999WhenUnavailable},
+        {DiagnosticID::PblhTke,        "pblh_tke",     "Boundary-layer height AGL where turbulent kinetic energy drops below threshold", "m", DiagnosticCategory::PBL, MissingPolicy::FillMinus999WhenUnavailable},
+        {DiagnosticID::CloudTopHeight, "cloud_top_height", "Highest cell-center height AGL where cloud condensate mixing ratio meets threshold", "m", DiagnosticCategory::PBL, MissingPolicy::FillMinus999WhenUnavailable},
+        {DiagnosticID::CloudBaseHeight,"cloud_base_height", "Lowest cell-center height AGL where cloud condensate mixing ratio meets threshold", "m", DiagnosticCategory::PBL, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::LandSurfaceTsfC, "t_sfc", "Noah-MP radiative surface temperature", "K", DiagnosticCategory::LandSurface, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::LandSurfaceEmissivity, "sfc_emis", "Surface bulk emissivity", "1", DiagnosticCategory::LandSurface, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::LandSurfaceAlbDirVis, "sfc_alb_dir_vis", "Direct visible surface albedo", "1", DiagnosticCategory::LandSurface, MissingPolicy::FillMinus999WhenUnavailable},
@@ -139,10 +143,6 @@ const amrex::Vector<DiagnosticDescriptor>& catalog_storage ()
         {DiagnosticID::Temperature2m, "temperature_2m", "Physical air temperature 2 m above the local surface", "K", DiagnosticCategory::NearSurface, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::WaterVaporMixingRatio2m, "water_vapor_mixing_ratio_2m", "Water-vapor mixing ratio 2 m above the local surface per unit dry-air mass", "kg kg^-1 dry air", DiagnosticCategory::NearSurface, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::NearSurfaceDiagnosticSource, "near_surface_diagnostic_source", "Source code for the unified near-surface diagnostic bundle", "1", DiagnosticCategory::NearSurface, MissingPolicy::AlwaysAvailable},
-        {DiagnosticID::ZInvThetal, "z_inv_thetal", "Inversion height AGL from maximum vertical gradient of liquid-ice potential temperature", "m", DiagnosticCategory::PBL, MissingPolicy::FillMinus999WhenUnavailable},
-        {DiagnosticID::PblhTke, "pblh_tke", "Boundary-layer height AGL where turbulent kinetic energy drops below threshold", "m", DiagnosticCategory::PBL, MissingPolicy::FillMinus999WhenUnavailable},
-        {DiagnosticID::CloudTopHeight, "cloud_top_height", "Highest cell-center height AGL where cloud condensate mixing ratio meets threshold", "m", DiagnosticCategory::PBL, MissingPolicy::FillMinus999WhenUnavailable},
-        {DiagnosticID::CloudBaseHeight, "cloud_base_height", "Lowest cell-center height AGL where cloud condensate mixing ratio meets threshold", "m", DiagnosticCategory::PBL, MissingPolicy::FillMinus999WhenUnavailable},
     };
 
     return catalog;

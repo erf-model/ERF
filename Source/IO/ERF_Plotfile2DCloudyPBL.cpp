@@ -5,6 +5,7 @@
 #include "ERF_Constants.H"
 #include "ERF_EOS.H"
 #include "ERF_IndexDefines.H"
+#include "ERF_ShocConstants.H"
 #include "ERF_TerrainMetrics.H"
 #include "ERF_TileNoZ.H"
 
@@ -19,8 +20,6 @@ using namespace amrex;
 
 namespace plotfile2d {
 namespace {
-
-constexpr Real L_f_ice = Real(3.34e5);
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 bool
@@ -82,7 +81,7 @@ eval_cell_thetal (int i, int j, int k,
         return false;
     }
 
-    const Real L_s = L_v + L_f_ice;
+    const Real L_s = L_v + shoc::constants::latent_ice();
     thetal_out = theta - (L_v * qc + L_s * qi) / (Cp_d * exner);
     return Math::isfinite(thetal_out);
 }
@@ -143,6 +142,17 @@ print_cloudy_pbl_parameters (const CloudyPBLParameters& parameters)
            << " tke_threshold=" << parameters.tke_threshold
            << " tke_max_z=" << parameters.tke_max_z
            << " cloud_q_threshold=" << parameters.cloud_q_threshold << "\n";
+}
+
+bool
+pblh_tke_available (const SolverChoice& solver_choice) noexcept
+{
+    for (const auto& tc : solver_choice.turbChoice) {
+        if (tc.use_tke) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool

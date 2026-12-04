@@ -277,6 +277,7 @@ TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
         "surface_diagnostic_source",
         "sensible_heat_flux", "latent_heat_flux",
         "shoc_u_star", "shoc_Olen", "shoc_wthv_sfc",
+        "z_inv_thetal", "pblh_tke", "cloud_top_height", "cloud_base_height",
         "t_sfc", "sfc_emis", "sfc_alb_dir_vis", "sfc_alb_dir_nir",
         "sfc_alb_dif_vis", "sfc_alb_dif_nir", "cos_zenith_angle",
         "sw_flux_dn", "sw_flux_dn_dir_vis", "sw_flux_dn_dir_nir",
@@ -287,8 +288,7 @@ TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
         "noahmp_water_vapor_mixing_ratio_2m_vegetated",
         "noahmp_water_vapor_mixing_ratio_2m_bare",
         "noahmp_vegetation_fraction", "temperature_2m",
-        "water_vapor_mixing_ratio_2m", "near_surface_diagnostic_source",
-        "z_inv_thetal", "pblh_tke", "cloud_top_height", "cloud_base_height"
+        "water_vapor_mixing_ratio_2m", "near_surface_diagnostic_source"
     };
 
     EXPECT_EQ(plotfile2d::diagnostic_names(), expected);

@@ -37,6 +37,9 @@ CloudyPBLParameters parse_cloudy_pbl_parameters ();
 // Prints the resolved settings as one "Plot2D cloudy PBL:" line.
 void print_cloudy_pbl_parameters (const CloudyPBLParameters& parameters);
 
+// TKE-threshold PBL height requires an active TKE closure on at least one level.
+bool pblh_tke_available (const SolverChoice& solver_choice) noexcept;
+
 // Cloud base/top heights require at least one cloud condensate species (qc or qi).
 bool cloud_heights_available (const MoistureComponentIndices& indices) noexcept;
 
