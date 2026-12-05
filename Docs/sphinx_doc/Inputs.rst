@@ -3860,6 +3860,12 @@ Hindcast forcing drives a simulation from a sequence of externally supplied
 data files, optionally with lateral and upper sponge layers, and can track a
 hurricane eye through the run.
 
+The boundary and surface data files are timed by their names: ERF takes the
+``.bin`` files of each directory in alphabetical order, one every
+``erf.hindcast_data_interval_in_hrs`` from the start of the run (see
+:ref:`subsec:HindCastFileOrder`).  The ways to start a real-data run, and the
+tools that write these files, are listed in :ref:`sec:WaysToStartARun`.
+
 +-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | Parameter                                 | Definition                                               | Acceptable Values  | Default          |
 +===========================================+==========================================================+====================+==================+
