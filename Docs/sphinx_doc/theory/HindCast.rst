@@ -45,7 +45,8 @@ For hurricane simulations, to enable tracking the hurricane -- to get the data f
   erf.hurricane_eye_longitude = -83.3; # deg W
 
 The user must provide the approximate initial location of the hurricane in latitude and longitude format using the options ``erf.hurricane_eye_latitude`` and ``erf.hurricane_eye_longitude``. The output of tracks will be written in a folder ``Output_StormTracker/latlon`` at the same frequency
-as the plot output (``erf.plot_int``).
+as the plot output (``erf.plot_int``).  The tracker reads the latitude and longitude of each column, which a
+``wrfinput``, ``met_em`` or custom binary file gives, with or without lateral forcing.
 
 Hindcasting using weather data from ERA5/GFS
 ----------------------------------------------------------

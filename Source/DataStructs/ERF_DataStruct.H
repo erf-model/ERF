@@ -1467,6 +1467,9 @@ struct SolverChoice {
 
         // Include Coriolis forcing?
         pp.queryAdd("use_coriolis", use_coriolis);
+        // A CustomBinary file gives the latitude of every column, so Coriolis takes it unless
+        //    the inputs say otherwise
+        if (init_type == InitType::CustomBinary) { variable_coriolis = true; }
         pp.queryAdd("variable_coriolis", variable_coriolis);
 
         // Include four stream radiation approximation
@@ -2391,18 +2394,13 @@ struct SolverChoice {
 
         pp.queryAdd("hindcast_lateral_forcing", hindcast_lateral_forcing);
 
-        // The latitude comes with the lateral-forcing data; without it, Coriolis
-        // takes the variable or constant latitude instead, so say which
-        if (init_type == InitType::CustomBinary && use_coriolis && !hindcast_lateral_forcing) {
-            if (variable_coriolis) {
-                amrex::Print() << "WARNING: erf.init_type = CustomBinary without erf.hindcast_lateral_forcing:"
-                               << " Coriolis uses the variable latitude (erf.variable_coriolis)" << std::endl;
-            } else {
-                amrex::Print() << "WARNING: erf.init_type = CustomBinary without erf.hindcast_lateral_forcing:"
-                               << " Coriolis uses the constant erf.latitude"
-                               << (pp.contains("latitude") ? "" : ", which is not set (default 90 degrees)")
-                               << std::endl;
-            }
+        // The file of a CustomBinary run gives the latitude of every column; say so if Coriolis
+        //    has been told not to use it
+        if (init_type == InitType::CustomBinary && use_coriolis && !variable_coriolis) {
+            amrex::Print() << "WARNING: erf.init_type = CustomBinary with erf.variable_coriolis = false:"
+                           << " Coriolis uses the constant erf.latitude, not the latitude of the file"
+                           << (pp.contains("latitude") ? "" : ", and erf.latitude is not set (default 90 degrees)")
+                           << std::endl;
         }
 
         if (hindcast_lateral_forcing) {
@@ -2456,12 +2454,12 @@ struct SolverChoice {
                               " options in the inputs - erf.hurricane_eye_latitude and erf.hurricane_eye_longitude that gives an approximate"
                               " location of the eye in the initial condition");
             }
-            // With init_type = CustomBinary the tracker takes latitude and longitude from the
-            // forecast state, which exists only with lateral forcing
-            if (init_type == InitType::CustomBinary && !hindcast_lateral_forcing) {
-                amrex::Error("ERROR: 'erf.io_hurricane_eye_tracker' with erf.init_type = CustomBinary needs"
-                             " erf.hindcast_lateral_forcing = true: the tracker reads latitude and longitude"
-                             " from the forecast state, which only lateral forcing provides");
+            // The tracker reads the latitude and longitude of each column, which only these
+            // initializations give
+            if (init_type != InitType::WRFInput && init_type != InitType::Metgrid &&
+                init_type != InitType::CustomBinary) {
+                amrex::Error("ERROR: 'erf.io_hurricane_eye_tracker' needs the latitude and longitude of each"
+                             " column: erf.init_type must be WRFInput, Metgrid or CustomBinary");
             }
         }
 
