@@ -3875,7 +3875,8 @@ tools that write these files, are listed in :ref:`sec:WaysToStartARun`.
 | Parameter                                     | Definition                                               | Acceptable Values  | Default          |
 +===============================================+==========================================================+====================+==================+
 | **erf.custom_binary.lateral_forcing**         | drive the lateral boundaries towards the data of the     | Boolean            | false            |
-|                                               | custom binary boundary files                             |                    |                  |
+|                                               | custom binary boundary files, with any ``init_type``;    |                    |                  |
+|                                               | not with ``erf.use_real_bcs``                            |                    |                  |
 +-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.custom_binary.boundary_data_dir**       | directory containing the custom binary boundary files;   | String             | None (must be    |
 |                                               | required if ``lateral_forcing`` is true                  |                    | set)             |
@@ -3901,8 +3902,13 @@ tools that write these files, are listed in :ref:`sec:WaysToStartARun`.
 +-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.custom_binary.surface_forcing**         | take the SST and the land-sea mask of the surface layer  | Boolean            | false            |
 |                                               | from the custom binary surface files (see                |                    |                  |
-|                                               | :ref:`subsec:CustomBinarySurfaceForcing`); needs         |                    |                  |
-|                                               | ``init_type`` = CustomBinary                             |                    |                  |
+|                                               | :ref:`subsec:CustomBinarySurfaceForcing`); not with      |                    |                  |
+|                                               | ``erf.nc_low_file``                                      |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.mask_check**              | what a disagreement between the land mask of a           | abort, warn, off   | abort            |
+|                                               | WRFInput or Metgrid run and that of the surface files    |                    |                  |
+|                                               | does: ``abort`` stops the run, ``warn`` reports it and   |                    |                  |
+|                                               | goes on, ``off`` skips the check                         |                    |                  |
 +-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.custom_binary.surface_data_dir**        | directory containing the custom binary surface files;    | String             | None (must be    |
 |                                               | required if ``surface_forcing`` is true, which also      |                    | set)             |

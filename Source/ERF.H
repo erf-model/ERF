@@ -1302,8 +1302,9 @@ public:
                                    bool regrid_forces_file_read);
 
     // Copy the time-interpolated SST and land-sea mask of the custom binary surface files
-    //    into sst_lev and lmask_lev of level lev, where the surface layer reads them
-    void apply_custom_binary_surface_data (int lev);
+    //    into sst_lev and lmask_lev of level lev, where the surface layer reads them; with
+    //    check_mask, compare the file's mask with the run's own where it has one
+    void apply_custom_binary_surface_data (int lev, bool check_mask);
 
     void create_background_state_for_ensemble (int lev,
                                                amrex::MultiFab& mf_cc_pert,

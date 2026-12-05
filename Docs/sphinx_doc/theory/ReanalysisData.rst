@@ -33,7 +33,8 @@ A hurricane simulation needs the Coriolis force with the latitude of each column
 The storm takes its heat and moisture from the ocean through the surface layer, so the bottom
 boundary should be a surface layer (``zlo.type = "surface_layer"``) with a sea-surface
 temperature: from a ``wrflowinp`` file (``erf.nc_low_file``) for a WRFInput run, or from the
-reanalysis surface files (:ref:`subsec:CustomBinarySurfaceForcing`) for a CustomBinary run.
+reanalysis surface files (:ref:`subsec:CustomBinarySurfaceForcing`), for a run started from any
+data.
 
 To track the hurricane -- to get the data for plotting its track -- use the following options.
 ::
@@ -127,13 +128,31 @@ in the folder ``erf.custom_binary.surface_data_dir``.  The files are timed like 
 (:ref:`subsec:CustomBinaryFileOrder`), one every ``erf.custom_binary.data_interval_in_hrs``, and the SST is
 interpolated in time between them.  It is used as the SST of a ``wrflowinp`` file is: the bottom
 boundary must be a surface layer (``zlo.type = "surface_layer"``), which computes the fluxes
-over water from it.  A cell is land where the file's land fraction exceeds one half; this mask
-replaces ``erf.is_land``.  The files also hold surface heat fluxes and a friction velocity, which
-ERF does not use.
+over water from it.  The files also hold surface heat fluxes and a friction velocity, which ERF
+does not use.  The SST cannot also come from a ``wrflowinp`` file (``erf.nc_low_file``).
 
-The run stops if a cell the mask calls water has no SST between 200 K and 350 K, for example
-where a land value has been mixed into a coastal cell.  Surface forcing needs
-``erf.init_type = CustomBinary``.
+A cell is land where the file's land fraction exceeds one half.  Where the run has no land mask of
+its own, this mask replaces ``erf.is_land``.  A run started from a ``wrfinput`` or ``met_em`` file
+(``erf.init_type = WRFInput`` or ``Metgrid``) keeps that file's mask, which matches its terrain
+and land fields, and compares the surface files' mask with it when each level's surface layer is
+made: ``erf.custom_binary.mask_check`` says what a disagreement does -- ``abort`` (the default)
+stops the run, ``warn`` reports the counts and goes on, and ``off`` skips the check.
+
+The run stops if a cell its mask calls water has no SST between 200 K and 350 K, for example
+where a land value has been mixed into a coastal cell.
+
+.. _subsec:CustomBinaryForcingAnyStart:
+
+Forcing a run started from other data
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The lateral forcing (``erf.custom_binary.lateral_forcing``) and the surface forcing
+(``erf.custom_binary.surface_forcing``) work with any ``erf.init_type``, not only
+``CustomBinary``: for example a run started from a ``wrfinput`` file, which brings its terrain and
+land fields, can be forced by ERA5 data.  Such a run must not also take the real-data lateral
+boundary conditions of a ``wrfbdy`` or ``met_em`` file: set ``erf.use_real_bcs = false``.  The
+custom binary files hold one height per level, so over terrain the data below the lowest level
+take the values of that level.
 
 The following are the inputs for a run driven by ERA5 or GFS data.
 
