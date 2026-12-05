@@ -210,6 +210,23 @@ Radiation::Radiation (const int& lev,
     // Do MCICA subcolumn sampling
     pp.queryAdd("rad_do_subcol_sampling", m_do_subcol_sampling);
 
+    // The cloud fraction RRTMGP sees: SHOC's where SHOC is the PBL scheme (#5413), as in
+    // E3SM, and otherwise 0 or 1
+    const bool has_shoc = sc.turbChoice[lev].uses_native_shoc();
+    std::string cloud_fraction = has_shoc ? "shoc" : "binary";
+    pp.query("rad_cloud_fraction", cloud_fraction);
+    if (cloud_fraction == "binary") {
+        m_cloud_fraction = CloudFraction::Binary;
+    } else if (cloud_fraction == "shoc") {
+        if (!has_shoc) {
+            Abort("erf.rad_cloud_fraction = shoc needs SHOC as the PBL scheme at level "
+                  + std::to_string(lev));
+        }
+        m_cloud_fraction = CloudFraction::Shoc;
+    } else {
+        Abort("erf.rad_cloud_fraction must be binary or shoc");
+    }
+
     // Determine orbital year. If orbital_year is negative, use current year
     // from timestamp for orbital year; if non-negative, use provided orbital year
     // for duration of simulation.  Note that this is keyed off the value itself,
@@ -687,6 +704,21 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
     Real rad_t_sfc = m_rad_t_sfc;
     Real rdOcp = m_rdOcp;
 
+    // SHOC's cloud fraction, when it is asked for and SHOC has computed one for these
+    // grids. Before SHOC's first call on them (the first step, and after a regrid or a
+    // restart), the binary fraction stands in.
+    const MultiFab* shoc_cldfrac = nullptr;
+    if (m_cloud_fraction == CloudFraction::Shoc) {
+        if (m_subgrid_cldfrac) {
+            shoc_cldfrac = m_subgrid_cldfrac;
+        } else if (!m_warned_no_subgrid_cldfrac) {
+            Print() << "Radiation at level " << m_lev << ": SHOC has no cloud fraction for "
+                    << "these grids yet; using the binary cloud fraction until it does" << std::endl;
+            m_warned_no_subgrid_cldfrac = true;
+        }
+    }
+    if (shoc_cldfrac) { m_warned_no_subgrid_cldfrac = false; }
+
     for (MFIter mfi(*m_cons_in); mfi.isValid(); ++mfi) {
         const auto& vbx  = mfi.validbox();
         const int nx     = vbx.length(0);
@@ -700,6 +732,8 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
                                                           Array4<const Real>{};
         const Array4<const Real>& lon_arr  = (m_lon)    ? m_lon->const_array(mfi) :
                                                           Array4<const Real>{};
+        const Array4<const Real>& cf_arr   = (shoc_cldfrac) ? shoc_cldfrac->const_array(mfi) :
+                                                              Array4<const Real>{};
         ParallelFor(vbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
             // map [i,j,k] 0-based to [icol, ilay] 0-based
@@ -743,9 +777,16 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
             qv_lay_tab(icol,ilay) = qv;
             qc_lay_tab(icol,ilay) = qc;
             qi_lay_tab(icol,ilay) = qi;
-            // NOTE: Binary (all-or-nothing) cloud fraction, consistent with saturation adjustment and suited to
-            //       resolved clouds; with it erf.rad_do_subcol_sampling has no effect (see #5212)
-            cldfrac_tot_tab(icol,ilay) = ((qc+qi)>Real(0.)) ? Real(1.) : Real(0.);
+            // NOTE: The binary (all-or-nothing) cloud fraction is consistent with saturation adjustment and
+            //       suited to resolved clouds; with it erf.rad_do_subcol_sampling has no effect (see #5212).
+            //       With SHOC, the liquid fraction is SHOC's and the ice fraction 1 wherever there is
+            //       ice, and the cloud fraction is the larger of the two, as in E3SM.
+            if (cf_arr) {
+                const Real cf_ice = (qi>Real(0.)) ? Real(1.) : Real(0.);
+                cldfrac_tot_tab(icol,ilay) = amrex::max(amrex::min(amrex::max(cf_arr(i,j,k), Real(0.)), Real(1.)), cf_ice);
+            } else {
+                cldfrac_tot_tab(icol,ilay) = ((qc+qi)>Real(0.)) ? Real(1.) : Real(0.);
+            }
 
             // NOTE: These are populated in 'mixing_ratio_to_cloud_mass'
             lwp_tab(icol,ilay) = Real(0.);

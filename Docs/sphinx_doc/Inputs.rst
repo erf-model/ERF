@@ -5690,9 +5690,18 @@ List of Parameters
 |                                       | g-points (no partial cloudiness), with the in-cloud      |                    |                                    |
 |                                       | condensate (grid mean divided by cloud fraction) spread  |                    |                                    |
 |                                       | over the whole layer. That is exact for the binary (0 or |                    |                                    |
-|                                       | 1) cloud fraction ERF uses now, but would overstate the  |                    |                                    |
-|                                       | cloud optical depth by 1/(cloud fraction) for a          |                    |                                    |
-|                                       | fractional one.                                          |                    |                                    |
+|                                       | 1) cloud fraction, but overstates the cloud optical      |                    |                                    |
+|                                       | depth by 1/(cloud fraction) for a fractional one, such   |                    |                                    |
+|                                       | as SHOC's (``erf.rad_cloud_fraction``).                  |                    |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_cloud_fraction**            | The cloud fraction RRTMGP sees. ``binary``: 1 where      | binary, shoc       | shoc where SHOC is the             |
+|                                       | there is cloud water or ice, 0 elsewhere. ``shoc``: the  |                    | level's PBL scheme,                |
+|                                       | larger of SHOC's liquid cloud fraction and 1 where there |                    | otherwise binary                   |
+|                                       | is ice, as in E3SM; it needs SHOC as the PBL scheme.     |                    |                                    |
+|                                       | Radiation runs before SHOC within a step, so it sees     |                    |                                    |
+|                                       | SHOC's fraction from the previous step, and uses the     |                    |                                    |
+|                                       | binary one until SHOC has run on the level's current     |                    |                                    |
+|                                       | grids (the first step, and after a regrid or restart)    |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_orbital_year**              | Fixed orbital year for zenith calcs                      | Integer            | < 0 uses timestamp year            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
