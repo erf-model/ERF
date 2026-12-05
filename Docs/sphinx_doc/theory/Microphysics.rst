@@ -7,8 +7,8 @@
 
 .. _Microphysics:
 
-Microphysics model
-====================
+Microphysics Models
+===================
 
 Model overview and moisture-state quantities in ERF.
 
@@ -80,6 +80,12 @@ prognostic variables. See :ref:`sec:SpectralBinMicrophysics`.
    **WDM6 additional outputs:** In addition to the mass mixing ratios listed above, WDM6 also outputs
    number concentration fields: :math:`n_n` (CCN number concentration), :math:`n_c` (cloud droplet number
    concentration), and :math:`n_r` (rain drop number concentration).
+
+.. toctree::
+   :hidden:
+
+   /SpectralBinMicrophysics
+   /SuperDroplets
 
 .. _anelastic-microphysics-thermodynamics:
 
