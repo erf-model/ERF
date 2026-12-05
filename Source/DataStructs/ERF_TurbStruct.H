@@ -293,6 +293,19 @@ public:
         }
         query_one_or_per_level(
           pp, "enable_ysu_countergradient", enable_ysu_countergradient, lev, max_level);
+        query_one_or_per_level(
+          pp, "enable_ysu_shinhong", enable_ysu_shinhong, lev, max_level);
+        query_one_or_per_level(
+          pp, "enable_ysu_shinhong_entrainment", enable_ysu_shinhong_entrainment, lev, max_level);
+        // Scale-aware Boutle et al. (2014) blending parameters (shared with MRF)
+        query_one_or_per_level(
+          pp, "pbl_blend_length", pbl_blend_length, lev, max_level);
+        query_one_or_per_level(
+          pp, "pbl_blend_cs", pbl_blend_cs, lev, max_level);
+        query_one_or_per_level(
+          pp, "pbl_blend_c_max", pbl_blend_c_max, lev, max_level);
+        query_one_or_per_level(
+          pp, "pbl_blend_use_smag", pbl_blend_use_smag, lev, max_level);
         // The floor of the YSU PBL height is the top face of the first cell on
         // every mesh type.  This switch selected it on terrain-fitted and
         // stretched meshes (its default); constant-dz meshes, where the floor was
@@ -812,6 +825,18 @@ public:
                      << pbl_ysu_land_Ribcr << std::endl;
       amrex::Print() << "    enable_ysu_countergradient         : "
                      << enable_ysu_countergradient << std::endl;
+      amrex::Print() << "    enable_ysu_shinhong                : "
+                     << enable_ysu_shinhong << std::endl;
+      amrex::Print() << "    enable_ysu_shinhong_entrainment    : "
+                     << enable_ysu_shinhong_entrainment << std::endl;
+      amrex::Print() << "    pbl_blend_length                   : "
+                     << pbl_blend_length << std::endl;
+      amrex::Print() << "    pbl_blend_cs                       : "
+                     << pbl_blend_cs << std::endl;
+      amrex::Print() << "    pbl_blend_c_max                    : "
+                     << pbl_blend_c_max << std::endl;
+      amrex::Print() << "    pbl_blend_use_smag                 : "
+                     << pbl_blend_use_smag << std::endl;
       amrex::Print() << "    enable_ysu_sat_limiter             : "
                      << enable_ysu_sat_limiter << std::endl;
       amrex::Print() << "    enable_ysu_topdown                 : "
@@ -1086,6 +1111,10 @@ public:
     fourth; // Critical Bulk Richardson number of Land for stable conditions
   bool enable_ysu_countergradient =
     true; // if true, apply YSU-style HGAMT/HGAMQ/HGAMU/HGAMV countergradient correction
+  bool enable_ysu_shinhong =
+    false; // if true, apply Shin & Hong (2015, MWR) scale-aware gray-zone partitioning
+  bool enable_ysu_shinhong_entrainment =
+    true; // if true (with enable_ysu_shinhong), scale PBL-top entrainment diffusivity by P_NL
   bool enable_ysu_sat_limiter =
     false; // if true, apply saturation limiter to moisture countergradient
   bool enable_ysu_topdown =
@@ -1227,6 +1256,10 @@ public:
  * @brief Critical bulk Richardson number over land for stable YSU conditions.
  * @var TurbChoice::enable_ysu_countergradient
  * @brief Whether YSU countergradient corrections are enabled.
+ * @var TurbChoice::enable_ysu_shinhong
+ * @brief Whether YSU applies Shin & Hong (2015) scale-aware gray-zone partitioning.
+ * @var TurbChoice::enable_ysu_shinhong_entrainment
+ * @brief Whether YSU scales PBL-top entrainment diffusivity by P_NL when enable_ysu_shinhong is active.
  * @var TurbChoice::enable_ysu_sat_limiter
  * @brief Whether YSU applies a saturation limiter to moisture countergradient terms.
  * @var TurbChoice::enable_ysu_topdown

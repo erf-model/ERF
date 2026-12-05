@@ -151,4 +151,93 @@ amrex::Real pbl_kh_blend_and_cap (amrex::Real K_h,
     return amrex::min(K_blend, K_max);
 }
 
+/**
+ * @brief Shin & Hong (2015, MWR, Eq. 3) stability-dependent coherent-structure factor C_cs.
+ *
+ * Accounts for wider horizontal roll wavelengths (C_cs -> 2) in shear-convective
+ * boundary layers (0.35 <= ustar / wstar <= 0.65, e.g. cold-air outbreak roll vortices)
+ * versus cellular thermals (ustar / wstar <= 0.25, C_cs -> 1) and shear streaks
+ * (ustar / wstar >= 0.75, C_cs -> 1).
+ *
+ * Reference:
+ *   Shin, H. H., & S.-Y. Hong (2015). Mon. Wea. Rev., 143, 250-271.
+ *     https://doi.org/10.1175/MWR-D-14-00116.1
+ *
+ * @param ustar  Surface friction velocity [m/s].
+ * @param wstar  Deardorff convective velocity scale [m/s].
+ * @return       Dimensionless structure scale factor C_cs in [1.0, 2.0].
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real shinhong_c_cs (amrex::Real ustar,
+                           amrex::Real wstar) noexcept
+{
+    if (wstar <= amrex::Real(1.0e-6)) {
+        return amrex::Real(1.0);
+    }
+    const amrex::Real uow  = amrex::max(ustar, amrex::Real(0.0)) / wstar;
+    const amrex::Real diff = uow - amrex::Real(0.5);
+    const amrex::Real arg  = amrex::Real(-240.0) * diff * diff + amrex::Real(8.0);
+    const amrex::Real c_cs = amrex::Real(0.5) * (std::tanh(arg) + amrex::Real(3.0));
+    return amrex::min(amrex::max(c_cs, amrex::Real(1.0)), amrex::Real(2.0));
+}
+
+/**
+ * @brief Shin & Hong (2015, MWR, Eq. 6) nonlocal subgrid flux partition function P_NL.
+ *
+ * Scales down parameterized nonlocal countergradient transport (and optional
+ * PBL-top overshooting entrainment) as dx / (C_cs * h) enters the turbulence
+ * gray zone: P_NL -> 1 for dx >> C_cs * h (mesoscale) and P_NL -> 0 for
+ * dx << C_cs * h (LES).
+ *
+ * @param dx     Physical horizontal grid spacing [m].
+ * @param pblh   Boundary-layer height above local surface [m].
+ * @param c_cs   Coherent-structure factor from shinhong_c_cs [1, 2].
+ * @return       Nonlocal subgrid partition weight P_NL in [0.0, 1.0].
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real shinhong_p_nl (amrex::Real dx,
+                           amrex::Real pblh,
+                           amrex::Real c_cs) noexcept
+{
+    const amrex::Real denom_h = amrex::max(c_cs * amrex::max(pblh, amrex::Real(10.0)), amrex::Real(10.0));
+    const amrex::Real x       = amrex::max(dx, amrex::Real(0.0)) / denom_h;
+    const amrex::Real x2      = x * x;
+    const amrex::Real x78     = std::pow(x, amrex::Real(0.875));
+    const amrex::Real num     = x2 + amrex::Real(0.936) * x78 - amrex::Real(1.110);
+    const amrex::Real den     = amrex::max(x2 - amrex::Real(0.312) * x78 + amrex::Real(0.329),
+                                           amrex::Real(0.1));
+    const amrex::Real pnl     = amrex::Real(0.243) * (num / den) + amrex::Real(0.757);
+    return amrex::min(amrex::max(pnl, amrex::Real(0.0)), amrex::Real(1.0));
+}
+
+/**
+ * @brief Shin & Hong (2015, MWR, Eq. 7) local subgrid eddy-diffusivity partition function P_L.
+ *
+ * Scales down local PBL vertical eddy diffusivity in the gray zone while
+ * preserving full subgrid surface-layer transport near the ground (z < 0.2 * h)
+ * by evaluating Delta* against min(h, 5*z) following WRF's bl_shinhong scheme.
+ *
+ * @param dx     Physical horizontal grid spacing [m].
+ * @param pblh   Boundary-layer height above local surface [m].
+ * @param z_rel  Height above local surface [m].
+ * @return       Local subgrid partition weight P_L in [0.0, 1.0].
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real shinhong_p_local (amrex::Real dx,
+                              amrex::Real pblh,
+                              amrex::Real z_rel) noexcept
+{
+    const amrex::Real h_safe = amrex::max(pblh, amrex::Real(10.0));
+    const amrex::Real h_eff  = (z_rel < amrex::Real(0.2) * h_safe)
+                             ? amrex::max(amrex::Real(5.0) * z_rel, amrex::Real(1.0))
+                             : h_safe;
+    const amrex::Real x      = amrex::max(dx, amrex::Real(0.0)) / h_eff;
+    const amrex::Real x2     = x * x;
+    const amrex::Real x05    = std::sqrt(x);
+    const amrex::Real num    = x2 + amrex::Real(0.870) * x05 - amrex::Real(0.913);
+    const amrex::Real den    = x2 + amrex::Real(0.153) * x05 + amrex::Real(0.278);
+    const amrex::Real pl     = amrex::Real(0.280) * (num / den) + amrex::Real(0.720);
+    return amrex::min(amrex::max(pl, amrex::Real(0.0)), amrex::Real(1.0));
+}
+
 #endif // ERF_PBL_SCALE_AWARE_BLENDING_H
