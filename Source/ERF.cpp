@@ -226,14 +226,14 @@ ERF::Evolve ()
 #endif
 
         if(solverChoice.init_type == InitType::CustomBinary and
-          solverChoice.hindcast_lateral_forcing) {
+          solverChoice.custom_binary_lateral_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 WeatherDataInterpolation(lev,cur_time,z_phys_nd,false);
             }
         }
 
         if(solverChoice.init_type == InitType::CustomBinary and
-          solverChoice.hindcast_surface_bcs) {
+          solverChoice.custom_binary_surface_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 SurfaceDataInterpolation(lev,cur_time,z_phys_nd,false);
                 apply_custom_binary_surface_data(lev);
