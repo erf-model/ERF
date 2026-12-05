@@ -1602,7 +1602,7 @@ List of Parameters
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.acoustic_energy_data_log**    | Output filename for the volume integral (all levels) of  | One string         | NONE             |
 |                                     | the linear acoustic energy, p'^2/(2 rho_0 c_0^2) and     |                    |                  |
-|                                     | rho_0 |u'|^2/2, with p' = p - p_0 measured from the base |                    |                  |
+|                                     | rho_0 u'.u'/2, with p' = p - p_0 measured from the base  |                    |                  |
 |                                     | state and c_0^2 = gamma p_0/rho_0. Columns are time,     |                    |                  |
 |                                     | Ea_pot, Ea_kin and Ea_tot, written every                 |                    |                  |
 |                                     | erf.sum_interval steps or erf.sum_period seconds         |                    |                  |
