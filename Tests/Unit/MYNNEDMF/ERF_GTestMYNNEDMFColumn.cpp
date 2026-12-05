@@ -157,7 +157,7 @@ void run_fixture (const std::string& file)
     const auto oa = out_d.array();
     const auto wa = work_d.array();
     const auto ca = sc_d.array();
-    const MYNNConstants c;
+    const MYNNConstants c{};
 
     for (int step = 0; step < nsteps; ++step) {
         ParallelFor(xybox, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
@@ -316,7 +316,7 @@ TEST(MYNNEDMFCondensation, NoTropopauseFallbackKeepsCloudsInShallowColumns)
     MYNNCol el = col(12), qc_bl = col(13), qi_bl = col(14), cf = col(15), vt = col(16);
     MYNNCol vq = col(17), th = col(18), sgm = col(19);
 
-    const MYNNConstants wrf;
+    const MYNNConstants wrf{};
     Real pk = Real(100000.0);
     for (int k = 0; k < nz; ++k) {
         const Real z = (k + Real(0.5))*Real(100.0);

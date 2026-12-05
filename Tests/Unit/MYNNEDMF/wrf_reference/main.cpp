@@ -3,7 +3,7 @@
 
 int main (int argc, char** argv)
 {
-    const MYNNConstants c;
+    const MYNNConstants c{};
     const int nper = 20;
     const auto cases = make_cases(nper, c);
     int nfail = 0;
