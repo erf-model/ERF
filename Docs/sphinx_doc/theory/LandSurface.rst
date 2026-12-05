@@ -67,6 +67,28 @@ can use Noah-MP as long as a setup file is supplied. For an idealized case a sma
 setup file can be written as CDL text and turned into NetCDF with ``ncgen -o wrfinput_d01
 <file>.cdl``; it needs the WRF global attributes and the land fields Noah-MP reads.
 
+.. _subsec:NoahMPSetupFile:
+
+**The setup file of a run started from WRF or met_em files.** For a run started from a
+``wrfinput`` file (``erf.init_type = WRFInput``), the setup file should be that same file, so
+that Noah-MP's land state and ERF's terrain and land mask come from one source:
+
+.. code-block:: bash
+
+    # inputs
+    erf.nc_init_file_0 = "wrfinput_d01"
+
+    # namelist.erf
+    ERF_SETUP_FILE_01 = "wrfinput_d01"
+
+and likewise ``ERF_SETUP_FILE_02`` and ``erf.nc_init_file_1`` for a refined level with its own
+file.  ERF warns at startup when the two name different files; a different file is allowed, for
+example a land state spun up separately, but its land mask must then agree with ERF's (see
+below).  Noah-MP cannot yet start from ``met_em`` files (issue
+`#5514 <https://github.com/erf-model/ERF/issues/5514>`__): a run with ``erf.init_type =
+Metgrid`` needs a ``wrfinput`` file as Noah-MP's setup file, or can use SLM, which builds its
+land state from the ``met_em`` files.
+
 On a refined run, level 0 always runs the land model. A finer level runs it only if it has a
 land setup file of its own; otherwise it takes its land state from level 0, interpolated, every
 step, and the radiation written to its own inputs goes unused. Which levels have a file:
