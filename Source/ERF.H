@@ -1496,6 +1496,21 @@ public:
     std::unique_ptr<amrex::MultiFab>  m_coupled_current_north;
     std::unique_ptr<amrex::iMultiFab> m_coupled_current_valid;
 
+    // The coupled fields above on each level above 0 (entry 0 unused), on ba2d[lev], copied
+    // from the level below after each exchange: the coupler exchanges on level 0 only.
+    // Borrowed by the SurfaceLayer like the level-0 fields.
+    struct CoupledSurfaceFieldsOnLevel {
+        std::unique_ptr<amrex::MultiFab>  sst;
+        std::unique_ptr<amrex::iMultiFab> sst_valid;
+        std::unique_ptr<amrex::MultiFab>  current_east;
+        std::unique_ptr<amrex::MultiFab>  current_north;
+        std::unique_ptr<amrex::iMultiFab> current_valid;
+        std::unique_ptr<amrex::MultiFab>  cos_alpha;
+        std::unique_ptr<amrex::MultiFab>  sin_alpha;
+    };
+    amrex::Vector<CoupledSurfaceFieldsOnLevel> m_coupled_fine;
+    CoupledSurfaceFieldsOnLevel& CoupledFieldsOnLevel (int lev);
+
     // One-shot latch so a misconfigured deck says so once rather than every step.
     bool m_warned_coupled_sst_declined = false;
     bool m_warned_coupled_current_declined = false;
