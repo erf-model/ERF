@@ -358,11 +358,6 @@ ERF::rebuild_base_state_from_coarse (int lev)
     InterpFromCoarseLevel(seed, IntVect(0), IntVect(0), crse, 0, 0, n_crse,
                           geom[lev-1], geom[lev], refRatio(lev-1), &pc_interp, bcs, 0);
 
-#ifdef AMREX_USE_FLOAT
-    const Real tol = Real(1.0e-6);
-#else
-    const Real tol = Real(1.0e-10);
-#endif
     const Real grav = CONST_GRAV;
 
     for (MFIter mfi(work); mfi.isValid(); ++mfi)
@@ -397,7 +392,7 @@ ERF::rebuild_base_state_from_coarse (int lev)
             Real R_hi = getRhogivenThetaPress(Th_hi, P_hi, RdoCp_d, qv_hi);
             Real F    = P_hi + myhalf * R_hi * (one + qv_hi) * grav * dz + C;
 
-            HSEutils::Newton_Raphson_hse(tol, RdoCp_d, dz, grav, C, Th_hi, T_hi,
+            HSEutils::Newton_Raphson_hse(RdoCp_d, dz, grav, C, Th_hi, T_hi,
                                          qv_hi, qv_hi, P_hi, R_hi, F, true);
 
             w(i,j,k,BaseState::r0_comp) = R_hi;
@@ -470,11 +465,6 @@ ERF::continue_base_state_hse_vertical (int lev, MultiFab& bs)
 
     const Real grav  = CONST_GRAV;
     const Real rdOcp = solverChoice.rdOcp;
-#ifdef AMREX_USE_FLOAT
-    const Real tol   = Real(1.0e-6);
-#else
-    const Real tol   = Real(1.0e-10);
-#endif
 
     // Every grid's ghost cells that are valid cells of another grid hold those values
     bs.FillBoundary(geom[lev].periodicity());
@@ -592,7 +582,7 @@ ERF::continue_base_state_hse_vertical (int lev, MultiFab& bs)
                 Real T = getTgivenPandTh(P, th, rdOcp);
                 Real R = getRhogivenThetaPress(th, P, rdOcp, qv);
                 Real F = P + myhalf * R * (one + qv) * grav * dz + C;
-                HSEutils::Newton_Raphson_hse(tol, rdOcp, dz, grav, C, th, T, qv, qv, P, R, F, true);
+                HSEutils::Newton_Raphson_hse(rdOcp, dz, grav, C, th, T, qv, qv, P, R, F, true);
 
                 b(i,j,k,BaseState::r0_comp ) = R;
                 b(i,j,k,BaseState::p0_comp ) = P;

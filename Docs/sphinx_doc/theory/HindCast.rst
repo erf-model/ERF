@@ -73,7 +73,31 @@ This section contains the details for hindcasting simulations from real weather 
    boundary data can be from GFS data. However, the initial condition and the very first file in
    ``hindcast_boundary_data_dir`` should correspond to the same date and geographical area.
 
-5. Run ERF.
+5. Run ERF, with the executable built from the hurricane example in ``.Exec_dev/Hurricane``:
+   its problem file is the only one that reads ``erf.hindcast_IC_filename``, and the default
+   ``erf_exec`` does not (issue `#5474 <https://github.com/erf-model/ERF/issues/5474>`__).
+   :ref:`sec:WaysToStartARun` compares this route with the other ways to start a real-data run.
+
+.. _subsec:HindCastFileOrder:
+
+How ERF times the boundary and surface files
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Nothing inside a boundary or surface file records its time.  ERF takes every file ending in
+``.bin`` in ``erf.hindcast_boundary_data_dir`` (and, for the surface data, in
+``erf.hindcast_surface_data_dir``), sorts the names in alphabetical order, and treats the
+file in position *i* as the data at *i* × ``erf.hindcast_data_interval_in_hrs`` after the
+start of the run.  So:
+
+* the names must sort in time order (the erftools writers put the date and time in the name
+  in a form that does);
+* the files must be evenly spaced by ``erf.hindcast_data_interval_in_hrs``, with none
+  missing, and the first must be at the start of the run;
+* each folder must hold no other ``.bin`` files, for example from another source or another
+  date.
+
+A file out of place shifts every later boundary time without an error.  ERF stops only if
+the folder has no ``.bin`` file, or too few to cover the current time.
 
 The following are the inputs required for hindcast simulations with ERA5/GFS.
 

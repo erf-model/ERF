@@ -1420,7 +1420,10 @@ generation.  The parameters documented there, rather than on this page, are
   ``erf.subvol_per``, ``erf.use_real_time_in_pltname``, ``erf.plot2d.cloud_optics.kext_qc``,
   ``erf.plot2d.cloud_optics.kext_qi``, ``erf.plot2d.cloud_optics.kext_qr``,
   ``erf.plot2d.cloud_optics.kext_qs``, ``erf.plot2d.cloud_optics.kext_qg``,
-  ``erf.plot2d.cloud_optics.reflectance_scale``.
+  ``erf.plot2d.cloud_optics.reflectance_scale``, ``erf.plot2d.cloudy_pbl.inv_min_z``,
+  ``erf.plot2d.cloudy_pbl.inv_max_z``, ``erf.plot2d.cloudy_pbl.inv_min_grad``,
+  ``erf.plot2d.cloudy_pbl.tke_threshold``, ``erf.plot2d.cloudy_pbl.tke_max_z``,
+  ``erf.plot2d.cloudy_pbl.cloud_q_threshold``.
 
 The names of the fields that may be selected are listed in
 :ref:`sec:Plotfile3DReference` and :ref:`sec:Plotfile2DReference`.
@@ -3856,6 +3859,12 @@ Hindcast Forcing and Hurricane Tracking
 Hindcast forcing drives a simulation from a sequence of externally supplied
 data files, optionally with lateral and upper sponge layers, and can track a
 hurricane eye through the run.
+
+The boundary and surface data files are timed by their names: ERF takes the
+``.bin`` files of each directory in alphabetical order, one every
+``erf.hindcast_data_interval_in_hrs`` from the start of the run (see
+:ref:`subsec:HindCastFileOrder`).  The ways to start a real-data run, and the
+tools that write these files, are listed in :ref:`sec:WaysToStartARun`.
 
 +-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | Parameter                                 | Definition                                               | Acceptable Values  | Default          |

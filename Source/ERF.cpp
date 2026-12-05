@@ -5389,8 +5389,9 @@ ERF::ReadParameters ()
         // their schedules); off, a restart writes nothing until the next scheduled output
         pp.queryAdd("plot_file_on_restart", plot_file_on_restart);
 
-        // Abort on an invalid cloud-optics setting now, not at the first Plot2D write
+        // Abort on an invalid cloud-optics or cloudy-PBL setting now, not at the first Plot2D write
         cloud_optics_parameters = plotfile2d::parse_cloud_optics_parameters();
+        cloudy_pbl_parameters = plotfile2d::parse_cloudy_pbl_parameters();
 
 #ifdef ERF_USE_FIRE
         // The engine's own fire plotfile, on the 3D plotfile schedule unless

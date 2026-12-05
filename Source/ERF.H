@@ -91,6 +91,7 @@
 #include "ERF_ForceRestoreRRTMGP.H"
 #include "ERF_WRFSurfaceFields.H"
 #include "ERF_Plotfile2DCloudOptics.H"
+#include "ERF_Plotfile2DCloudyPBL.H"
 
 #ifdef ERF_USE_WINDFARM
 #include "ERF_WindFarm.H"
@@ -2517,6 +2518,10 @@ private:
     // are printed once, when a Plot2D stream or a station first needs them
     plotfile2d::CloudOpticsParameters cloud_optics_parameters;
     bool cloud_optics_parameters_printed = false;
+    // erf.plot2d.cloudy_pbl.*, read and checked at startup; the resolved values
+    // are printed once, when a Plot2D stream first needs them
+    plotfile2d::CloudyPBLParameters cloudy_pbl_parameters;
+    bool cloudy_pbl_parameters_printed = false;
     // Raw conserved-state names in component order; the list and its
     // name-to-component map live together in IO/ERF_PlotfileSelection.H
     const amrex::Vector<std::string> cons_names = erf_plotfile::plot3d_conserved_state_names();
