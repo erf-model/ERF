@@ -38,11 +38,11 @@ reanalysis surface files (:ref:`subsec:CustomBinarySurfaceForcing`) for a Custom
 To track the hurricane -- to get the data for plotting its track -- use the following options.
 ::
 
-  erf.io_hurricane_eye_tracker = true
-  erf.hurricane_eye_latitude = 25.0; # deg N
-  erf.hurricane_eye_longitude = -83.3; # deg W
+  erf.hurricane_tracker.output        = true
+  erf.hurricane_tracker.eye_latitude  =  25.0   # deg N
+  erf.hurricane_tracker.eye_longitude = -83.3   # deg E
 
-The user must provide the approximate initial location of the hurricane in latitude and longitude format using the options ``erf.hurricane_eye_latitude`` and ``erf.hurricane_eye_longitude``. The output of tracks will be written in a folder ``Output_StormTracker/latlon`` at the same frequency
+The user must provide the approximate initial location of the hurricane in latitude and longitude format using the options ``erf.hurricane_tracker.eye_latitude`` and ``erf.hurricane_tracker.eye_longitude``.  These share the prefix of the ``hurricane_tracker`` refinement indicator below; their former names ``erf.io_hurricane_eye_tracker``, ``erf.hurricane_eye_latitude`` and ``erf.hurricane_eye_longitude`` are still accepted, with a warning. The output of tracks will be written in a folder ``Output_StormTracker/latlon`` at the same frequency
 as the plot output (``erf.plot_int``).  The tracker reads the latitude and longitude of each column, so it
 needs ``erf.init_type`` = WRFInput, Metgrid or CustomBinary, with or without lateral forcing.
 
@@ -113,8 +113,15 @@ start of the run.  So:
 * each folder must hold no other ``.bin`` files, for example from another source or another
   date.
 
-A file out of place shifts every later boundary time without an error.  ERF stops only if
-the folder has no ``.bin`` file, or too few to cover the current time.
+erftools ends each name with the time of its data, ``YYYY_MM_DD_HH_MM.bin`` (ERA5), or
+``YYYY_MM_DD_HH_MM_FFF.bin`` with ``FFF`` the forecast hour from that time (GFS).  The first time
+ERF lists a folder it reads these times, and stops if two consecutive files are not
+``erf.custom_binary.data_interval_in_hrs`` apart -- a file missing, a stray file, or files of two
+sources -- naming the two files.  For ``erf.init_type = CustomBinary`` it also stops if the first
+file of a folder is not at the time of the initial state, ``erf.custom_binary.init_file``.  If a
+name does not end in such a time, these checks are skipped with a warning, and a file out of place
+shifts every later time without an error.  ERF also stops if a folder has no ``.bin`` file, or too
+few to cover the current time.
 
 .. _subsec:CustomBinarySurfaceForcing:
 

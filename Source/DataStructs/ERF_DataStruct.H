@@ -2478,21 +2478,38 @@ struct SolverChoice {
             }
         }
 
-        pp.queryAdd("io_hurricane_eye_tracker", io_hurricane_eye_tracker);
+        // The hurricane eye tracker, under erf.hurricane_tracker.<name> (beside the keys of the
+        //    hurricane_tracker refinement indicator), or (deprecated) under its former names
+        amrex::ParmParse pp_ht("erf.hurricane_tracker");
+        auto query_tracker = [&] (const char* name, const char* old_name, auto& val) {
+            const bool has_new = pp_ht.contains(name);
+            const bool has_old = pp.contains(old_name);
+            if (has_new && has_old) {
+                amrex::Error(std::string("ERROR: erf.hurricane_tracker.") + name +
+                             " is also given under its former name erf." + old_name);
+            }
+            if (has_old) {
+                amrex::Print() << "WARNING: erf." << old_name << " is deprecated; please replace it by "
+                               << "erf.hurricane_tracker." << name << std::endl;
+                pp.query(old_name, val);
+            } else {
+                pp_ht.queryAdd(name, val);
+            }
+        };
+        query_tracker("output", "io_hurricane_eye_tracker", io_hurricane_eye_tracker);
         if (io_hurricane_eye_tracker) {
-            pp.queryAdd("hurricane_eye_latitude", hurricane_eye_latitude);
-            pp.queryAdd("hurricane_eye_longitude", hurricane_eye_longitude);
+            query_tracker("eye_latitude", "hurricane_eye_latitude", hurricane_eye_latitude);
+            query_tracker("eye_longitude", "hurricane_eye_longitude", hurricane_eye_longitude);
             if(hurricane_eye_latitude == amrex::Real(-1e10) or hurricane_eye_longitude == amrex::Real(-1e10)) {
-                amrex::Error("ERROR: You are using 'erf.io_hurricane_eye_tracker' to write out the files that track the eye of the hurricane"
-                              " but have not provided the initial location of the eye of the hurricane to be tracked. There has to be two"
-                              " options in the inputs - erf.hurricane_eye_latitude and erf.hurricane_eye_longitude that gives an approximate"
-                              " location of the eye in the initial condition");
+                amrex::Error("ERROR: 'erf.hurricane_tracker.output' writes out the files that track the eye of the hurricane,"
+                             " and needs its approximate location in the initial condition:"
+                             " erf.hurricane_tracker.eye_latitude and erf.hurricane_tracker.eye_longitude");
             }
             // The tracker reads the latitude and longitude of each column, which only these
             // initializations give
             if (init_type != InitType::WRFInput && init_type != InitType::Metgrid &&
                 init_type != InitType::CustomBinary) {
-                amrex::Error("ERROR: 'erf.io_hurricane_eye_tracker' needs the latitude and longitude of each"
+                amrex::Error("ERROR: 'erf.hurricane_tracker.output' needs the latitude and longitude of each"
                              " column: erf.init_type must be WRFInput, Metgrid or CustomBinary");
             }
         }

@@ -3908,17 +3908,18 @@ tools that write these files, are listed in :ref:`sec:WaysToStartARun`.
 |                                               | required if ``surface_forcing`` is true, which also      |                    | set)             |
 |                                               | needs ``data_interval_in_hrs``                           |                    |                  |
 +-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.io_hurricane_eye_tracker**              | write out files tracking the eye of a hurricane; needs   | Boolean            | false            |
+| **erf.hurricane_tracker.output**              | write out files tracking the eye of a hurricane; needs   | Boolean            | false            |
 |                                               | the latitude and longitude of each column, so            |                    |                  |
-|                                               | ``init_type`` = WRFInput, Metgrid or CustomBinary        |                    |                  |
+|                                               | ``init_type`` = WRFInput, Metgrid or CustomBinary;       |                    |                  |
+|                                               | formerly ``erf.io_hurricane_eye_tracker``                |                    |                  |
 +-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hurricane_eye_latitude**                | approximate latitude of the hurricane eye in the initial | Real               | must be set      |
-|                                               | condition; required if ``io_hurricane_eye_tracker`` is   |                    |                  |
-|                                               | true                                                     |                    |                  |
+| **erf.hurricane_tracker.eye_latitude**        | approximate latitude of the hurricane eye in the initial | Real               | must be set      |
+|                                               | condition; required if ``output`` is true; formerly      |                    |                  |
+|                                               | ``erf.hurricane_eye_latitude``                           |                    |                  |
 +-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hurricane_eye_longitude**               | approximate longitude of the hurricane eye in the        | Real               | must be set      |
-|                                               | initial condition; required if                           |                    |                  |
-|                                               | ``io_hurricane_eye_tracker`` is true                     |                    |                  |
+| **erf.hurricane_tracker.eye_longitude**       | approximate longitude of the hurricane eye in the        | Real               | must be set      |
+|                                               | initial condition; required if ``output`` is true;       |                    |                  |
+|                                               | formerly ``erf.hurricane_eye_longitude``                 |                    |                  |
 +-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Boundary Plane I/O (Coupling Support)
@@ -7442,8 +7443,8 @@ Custom Binary Forcing and Hurricane Tracking
   ``erf.custom_binary.lateral_sponge_length``, ``erf.custom_binary.lateral_sponge_strength``,
   ``erf.custom_binary.surface_forcing``, ``erf.custom_binary.surface_data_dir``,
   ``erf.custom_binary.zhi_sponge_damping``, ``erf.custom_binary.zhi_sponge_length``,
-  ``erf.custom_binary.zhi_sponge_strength``, ``erf.hurricane_eye_latitude``,
-  ``erf.hurricane_eye_longitude``, ``erf.io_hurricane_eye_tracker``
+  ``erf.custom_binary.zhi_sponge_strength``, ``erf.hurricane_tracker.eye_latitude``,
+  ``erf.hurricane_tracker.eye_longitude``, ``erf.hurricane_tracker.output``
 
 Diagnostics and Testing
 -----------------------

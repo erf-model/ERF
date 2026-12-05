@@ -10,6 +10,9 @@
 #include <ERF.H>
 #include <ERF_Constants.H>
 #include <ERF_Utils.H>
+#include <ERF_CustomBinaryFiles.H>
+
+#include <tuple>
 
 using namespace amrex;
 
@@ -68,6 +71,28 @@ ERF::init_from_custom_binary (int lev, double elapsed_time)
         Abort("erf.init_type = CustomBinary needs erf.custom_binary.init_file, the file to read the initial state from");
     }
     Print() << "Initializing level " << lev << " from the custom binary file " << fname << std::endl;
+
+    // The forcing takes the first file of each folder as the data at the start of the run, so,
+    //    where the names give times (ERF_CustomBinaryFiles.H), it must be at the initial state's
+    double t_init = 0.0;
+    if (custom_binary_files::time_from_name(fname, t_init)) {
+        const double interval = solverChoice.custom_binary_data_interval_in_hrs;
+        for (const auto& [on, folder, key] : {
+                 std::tuple<bool, std::string, std::string>{solverChoice.custom_binary_lateral_forcing,
+                     solverChoice.custom_binary_boundary_data_dir, "erf.custom_binary.boundary_data_dir"},
+                 std::tuple<bool, std::string, std::string>{solverChoice.custom_binary_surface_forcing,
+                     solverChoice.custom_binary_surface_data_dir, "erf.custom_binary.surface_data_dir"}})
+        {
+            if (!on) { continue; }
+            const std::string first = custom_binary_files::list_files(folder, interval, key).front();
+            double t_first = 0.0;
+            if (custom_binary_files::time_from_name(first, t_first) && std::abs(t_first - t_init) > 1.e-6) {
+                Abort(key + ": its first file, " + first + ", is " + std::to_string(t_first - t_init) +
+                      " hours from the initial state, " + fname + "; the forcing takes it as the data at the "
+                      "start of the run");
+            }
+        }
+    }
 
     const BoxArray&            ba = lev_new[Vars::cons].boxArray();
     const DistributionMapping& dm = lev_new[Vars::cons].DistributionMap();
