@@ -7,37 +7,30 @@ Hindcasting using weather data
 Introduction
 -------------
 
-ERF supports hindcasting simulations using weather data from
+ERF can be driven by reanalysis or forecast data: started from them and forced towards them at
+the lateral boundaries and the top of the domain as the run goes on.  This page describes doing
+so with ERA5 and GFS data, which the Python tools in erftools turn into custom binary files
+(``erf.init_type = CustomBinary``), and the inputs a hurricane simulation adds, whatever data it
+starts from.
 
-#. WRF files (``wrfinput``, ``wrfbdy``, ``wrflow``),
-#. ERA5 weather data, and
-#. GFS weather data.
+A run driven by WRF files instead (``wrfinput``, ``wrfbdy``, ``wrflowinp``, from WPS and WRF's
+``real.exe``, or from erftools for HRRR) is set up as described in :ref:`sec:Initialization`;
+:ref:`sec:WaysToStartARun` lists every way to start a real-data run and the tools each needs.
 
-The WRF files have to be generated using the WRF pre-processing system (WPS). For ERA5 and GFS weather data, there are automated Python tools as described in the section below that download and process the weather data, and writes out visualizable output as well as the initial and boundary condition files for running ERF simulations in a seamless manner. Currently there are examples for performing hurricane hindcasting using weather data.
+.. _sec:HurricaneSimulations:
 
-Hindcasting using weather data from WRF files
----------------------------------------------------------
-The options to be used to enable using WRF files and using them for time-dependent boundary conditions for hindcasting are
+Hurricane simulations
+---------------------
+
+A hurricane simulation needs the Coriolis force with the latitude of each column, which a
+``wrfinput``, ``met_em`` or custom binary file gives:
 ::
 
-  erf.use_real_bcs = true
-  erf.real_width     = 4
-  erf.real_set_width = 1
-  erf.init_type      = "WRFInput"
-  erf.nc_init_file_0 = "wrfinput_d01"
-  erf.nc_bdy_file    = "wrfbdy_d01"
-  erf.nc_low_file = "wrflowinp_d01"
-  erf.rebalance_wrfinput = true
+    erf.use_coriolis      = true
+    erf.coriolis_3d       = true
+    erf.variable_coriolis = true   # the default for erf.init_type = CustomBinary
 
-For hurricane simulations, the variable Coriolis force terms have to be activated using
-::
-
-    erf.use_coriolis = true
-    erf.coriolis_3d  = true
-    erf.variable_coriolis = true
-    erf.has_lat_lon = true
-
-For hurricane simulations, to enable tracking the hurricane -- to get the data for plotting the hurricane tracks, use the following options.
+To track the hurricane -- to get the data for plotting its track -- use the following options.
 ::
 
   erf.io_hurricane_eye_tracker = true
@@ -45,8 +38,19 @@ For hurricane simulations, to enable tracking the hurricane -- to get the data f
   erf.hurricane_eye_longitude = -83.3; # deg W
 
 The user must provide the approximate initial location of the hurricane in latitude and longitude format using the options ``erf.hurricane_eye_latitude`` and ``erf.hurricane_eye_longitude``. The output of tracks will be written in a folder ``Output_StormTracker/latlon`` at the same frequency
-as the plot output (``erf.plot_int``).  The tracker reads the latitude and longitude of each column, which a
-``wrfinput``, ``met_em`` or custom binary file gives, with or without lateral forcing.
+as the plot output (``erf.plot_int``).  The tracker reads the latitude and longitude of each column, so it
+needs ``erf.init_type`` = WRFInput, Metgrid or CustomBinary, with or without lateral forcing.
+
+A refined region can follow the storm with the reserved refinement indicator
+``hurricane_tracker``, which tags the cells where the wind speed exceeds a threshold, for
+example
+::
+
+  erf.refinement_indicators = "hurricane_tracker"
+  erf.hurricane_tracker.field_name    = "velmag"
+  erf.hurricane_tracker.value_greater = 80.0
+
+(see :ref:`MeshRefinement`).
 
 Hindcasting using weather data from ERA5/GFS
 ----------------------------------------------------------
@@ -140,9 +144,4 @@ The following are the inputs required for hindcast simulations with ERA5/GFS.
     // Sponge length of 5 km
     erf.hindcast_zhi_sponge_length = 5000.0
 
-For hurricane simulations, the variable coriolis force terms have to be enabled using
-::
-
-    // Coriolis force
-    erf.use_coriolis = true
-    erf.coriolis_3d = true
+For a hurricane simulation, add the inputs of :ref:`sec:HurricaneSimulations`.
