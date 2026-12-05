@@ -769,12 +769,12 @@ north.  The inputs and the station file are described in :ref:`Nudging towards o
 <inputs-obs-nudging>`.
 
 Problem-Specific Forcing
-========================
+------------------------
 
 The following two options can be used to specify external forcing terms.
 
 Pressure Gradient
------------------
+~~~~~~~~~~~~~~~~~
 
 If
 
@@ -791,7 +791,7 @@ then
 where :math:`(\nabla p_{x,ext}, \nabla p_{y,ext}, \nabla p_{z,ext})` are user-specified through ``erf.abl_pressure_grad``.
 
 Geostrophic Forcing
--------------------
+~~~~~~~~~~~~~~~~~~~
 
 If
 
