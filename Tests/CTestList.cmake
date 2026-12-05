@@ -8105,6 +8105,30 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
         REFERENCE_OPTIONS "erf.terrain_poisson_solver=gmres_fft"
         SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 erf.terrain_poisson_solver=mlmg"
         FCOMPARE_RTOL "1.0e-8")
+    # erf-model/ERF#5522: a mesh stretched in z (first layer 20 m, each layer 1.1 times the one
+    # below).  The two operators must take the slope term at the bottom and at the top of a
+    # region with the same spacing, the distance between the centres of the two cells inside.
+    # A refined level that stops inside the domain in z (k 4-11 of 16) has both faces on
+    # sloping coordinate surfaces: before, ERF took the spacing at its bottom from the node
+    # below and AMReX from the first cell, and FFT-GMRES and MLMG differed by 8.5e-4 on level
+    # 1 (measured on development); now they agree to 5e-12.  The walled hill on the same
+    # mesh covers the ground and the z-face fluxes next to the walls.  It is a consistency
+    # check: the two operators agreed there on development too (3.9e-11), and it fails
+    # (as SlopingWalls does) when only one of them drops the wall face from the z-face flux.
+    set(_tp_stretch "erf.initial_dz=20.0 erf.grid_stretching_ratio=1.1")
+    set(_tph_snd "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/TerrainPoisson_PartialDepthStretched_SolverAgreement/input_sounding")
+    add_test_box_parity(TerrainPoisson_PartialDepthStretched_SolverAgreement TerrainPoisson_Hill "plt00006"
+        COMMON_OPTIONS "${_tph_snd} ${_tp_tight} ${_tp_partial} ${_tp_stretch} geometry.prob_hi=1280 1280 718.9945972714437"
+        REFERENCE_OPTIONS "amr.max_grid_size=1024 erf.terrain_poisson_solver=gmres_fft"
+        SPLIT_OPTIONS "amr.max_grid_size_x=12 amr.max_grid_size_y=8 erf.terrain_poisson_solver=mlmg"
+        FCOMPARE_RTOL "1.0e-8")
+    set(_tp_walls_stretch "amr.max_level=0 geometry.is_periodic=0 0 0 xlo.type=SlipWall xhi.type=SlipWall ylo.type=SlipWall yhi.type=SlipWall geometry.prob_lo=-640 -640 0 geometry.prob_hi=640 640 718.9945972714437 amr.n_cell=16 16 16")
+    set(_tph_snd "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/TerrainPoisson_StretchedWalls_SolverAgreement/input_sounding")
+    add_test_box_parity(TerrainPoisson_StretchedWalls_SolverAgreement TerrainPoisson_Hill "plt00006"
+        COMMON_OPTIONS "${_tph_snd} ${_tp_tight} ${_tp_walls_stretch} ${_tp_stretch}"
+        REFERENCE_OPTIONS "erf.terrain_poisson_solver=gmres_fft"
+        SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 erf.terrain_poisson_solver=mlmg"
+        FCOMPARE_RTOL "1.0e-8")
   endif()
   # Two separate refined patches (two regions on level 1) with MLMG
   if(ERF_TEST_PYTHON)
