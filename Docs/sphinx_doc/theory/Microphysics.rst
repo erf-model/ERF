@@ -81,6 +81,13 @@ prognostic variables. See :ref:`sec:SpectralBinMicrophysics`.
    number concentration fields: :math:`n_n` (CCN number concentration), :math:`n_c` (cloud droplet number
    concentration), and :math:`n_r` (rain drop number concentration).
 
+The super-droplet method (SDM) is a particle-based, probabilistic approach to cloud
+microphysics: it tracks computational particles ("super-droplets"), each standing for
+many real droplets with the same attributes, rather than bulk mixing ratios. It is
+selected with ``erf.moisture_model = SuperDroplets`` and needs a build with particles
+enabled. The method, its inputs and its outputs are described in
+:ref:`sec:SuperDroplets`.
+
 .. toctree::
    :hidden:
 
@@ -203,8 +210,8 @@ split. Noah-MP still forms its snow ratio from the snow and graupel alone, so
 there the cloud ice of WSM6 and WDM6 counts as rain.
 
 
-Kessler Microphysics model
----------------------------
+Kessler
+-------
 The Kessler microphysics model is a simple version of cloud microphysics which has precipitation only in the form of rain. Hence :math:`q_p = q_r`.
 Governing equations for the microphysical quantities for Kessler microphysics from `gabervsek2012dry`_ are
 
@@ -309,8 +316,8 @@ with :math:`\overline{\rho}` in kg/m\ :sup:`3`.
    \restoregeometry
 
 
-Morrison Microphysics Model
----------------------------------------
+Morrison
+--------
 
 The Morrison microphysics model in ERF is a direct Fortran to C++ conversion of the Morrison
 microphysics module in WRF.  For the relevant paper, please see Morrison et al, MWR, 2009.
@@ -319,8 +326,8 @@ The specific Fortran file which was ported was `module_mp_morr_two_moment.F`_
 .. _`module_mp_morr_two_moment.F`: https://github.com/wrf-model/WRF/blob/master/phys/module_mp_morr_two_moment.F
 
 
-WRF Single-Moment 6-Class (WSM6) Microphysics Model
-----------------------------------------------------
+WRF Single-Moment 6-Class (WSM6)
+--------------------------------
 
 Overview
 ~~~~~~~~
@@ -423,8 +430,8 @@ WSM6 is used in several test cases:
 - ``Exec/CanonicalTests/Hurricanes/InputFiles/Katrina/inputs_Katrina_adv_most_bulk_WSM6_MYJ_smag2d``: Hurricane Katrina simulation with WSM6 and MYJ PBL scheme
 
 
-WRF Double-Moment 6-Class (WDM6) Microphysics Model
-----------------------------------------------------
+WRF Double-Moment 6-Class (WDM6)
+--------------------------------
 
 Overview
 ~~~~~~~~
@@ -613,8 +620,8 @@ Three test cases demonstrate WDM6 capabilities:
 - ``Exec/RegTests/Bubble/inputs_BF02_moist_bubble_wdm6_water``: Moist bubble with maritime (water) autoconversion (``erf.is_land = 0``)
 - ``Exec/RegTests/Bubble/inputs_BF02_moist_bubble_wdm6_hail``: Moist bubble with hail regime (``wdm6.hail_opt = 1``)
 
-Single Moment (SAM) Microphysics Model
----------------------------------------
+Single Moment (SAM)
+-------------------
 The conversion rates among the moist hydrometeors are parameterized assuming that
 
 .. math::
@@ -673,8 +680,8 @@ The evaporation rate of rain is
    Q_{revp} = 2\pi(S-1)n_{0R}[0.78\lambda_{R}^{-2}+0.31S_{c}^{1/3}\Gamma[(b+5)/2]a^{1/2}\mu^{-1/2}(\frac{\rho_{0}}{\rho})^{1/4}\lambda_{R}^{(b+5)/2}](\frac{1}{\rho})(\frac{L_{v}^{2}}{K_{0}R_{w}T^{2}}+\frac{1}{\rho r_{s}\psi})^{-1}
 
 
-Saturation Adjustment (SatAdj) Microphysics Model
--------------------------------------------------
+Saturation Adjustment (SatAdj)
+------------------------------
 The saturation adjustment microphysics model is a warm-cloud, cell-local adjustment scheme that only transports
 water vapor, :math:`q_v`, and cloud water, :math:`q_c`. It does not include rain, ice, sedimentation,
 autoconversion, accretion, or subgrid cloud fraction. Pressure is diagnosed from the local cell state and the
@@ -805,21 +812,10 @@ with their Fortran originals: Morrison uses the Flatau polynomials with Goff-Gra
 heat. Setting ``erf.override_native_saturation = true`` makes them use ``erf.saturation_method`` instead;
 it requires their native C++ implementation.
 
-Virtual Temperature Effects (MoistNoCondensation) Microphysics Model
---------------------------------------------------------------------
+Virtual Temperature Effects (MoistNoCondensation)
+-------------------------------------------------
 The virtual temperature effects moisture model is a simplification of the
 saturation adjustment model above. It removes the condensation operation so
 that water vapor, :math:`q_{v}`, will impact pressure, through the EOS, and
 buoyancy but will not introduce thermal sources due to conversion to and from
 cloud water. Consequently, this moisture model only transports :math:`q_{v}`.
-
-
-Super-Droplet Method (SDM) Microphysics Model
-----------------------------------------------
-
-The super-droplet method (SDM) is a particle-based, probabilistic approach to cloud
-microphysics: it tracks computational particles ("super-droplets"), each standing for
-many real droplets with the same attributes, rather than bulk mixing ratios. It is
-selected with ``erf.moisture_model = SuperDroplets`` and needs a build with particles
-enabled. The method, its inputs and its outputs are described in
-:ref:`sec:SuperDroplets`.
