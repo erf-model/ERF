@@ -68,7 +68,6 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/Forcings.rst
    theory/Radiation.rst
    theory/LandSurface.rst
-   Particles.rst
    ProblemInputs.rst
    theory/Forest.rst
    theory/ImmersedBoundarySEB.rst
@@ -96,6 +95,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    Discretizations.rst
    LinearSolvers.rst
    MeshRefinement.rst
+   Particles.rst
    BoundaryConditions.rst
    InflowTurbulenceGeneration.rst
    SurfaceLayer.rst
