@@ -5355,7 +5355,7 @@ Notes
 - **TwoWay**: Bidirectional coupling - ERF both receives and sends data
 - **OneWay**: ERF receives forcing but doesn't send data back
 
-See :ref:`CouplingToAMRWind` and :ref:`CouplingToWW3` for more information.
+See :ref:`CouplingToAMRWind`, and `COASTER's documentation <https://coaster-model.readthedocs.io/en/latest/CouplingToWW3.html>`__ for the coupling to WW3.
 
 .. _inputs-moisture:
 

@@ -45,7 +45,6 @@ In addition to this documentation, there is API documentation for ERF generated 
    buildingConfiguration.rst
    Inputs.rst
    InputsSchema.rst
-   SLM.rst
    Initialization.rst
    CloudChamber.rst
    BestPractices.rst
@@ -75,6 +74,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/StructureCoupling.rst
    theory/DustCoupling.rst
    theory/Radiation.rst
+   theory/LandSurface.rst
    Particles.rst
    SuperDroplets.rst
    ProblemInputs.rst
@@ -109,7 +109,6 @@ In addition to this documentation, there is API documentation for ERF generated 
    :maxdepth: 1
 
    CouplingToAMRWind.rst
-   CouplingToWW3.rst
    CouplingToNoahMP.rst
 
 .. toctree::
