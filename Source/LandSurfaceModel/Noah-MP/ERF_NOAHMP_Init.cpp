@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <system_error>
 #include <vector>
 #include <limits>
 
@@ -159,11 +161,16 @@ namelist_string_value (const std::string& file, const std::string& group,
 // that does not exist) and only warns when it cannot find the setup-file entry, since
 // the driver itself is the authority on what namelist.erf says.
 //
+// For a run initialized from wrfinput files, wrfinput_file is the level's
+// erf.nc_init_file_<lev>, and the setup file is expected to be that same file, so that the
+// land state and ERF's terrain and land mask come from one source; a different file is
+// allowed (a land state spun up separately, for example) but warned about.
+//
 // Called on every rank; the file system is checked on the I/O rank only and the others
 // wait at the barrier, so they do not run ahead into the driver while it is checked.
 //
 void
-noahmp_preflight (int lev)
+noahmp_preflight (int lev, const std::string& wrfinput_file)
 {
     if (ParallelDescriptor::IOProcessor()) {
         const std::string namelist = "namelist.erf";
@@ -225,6 +232,16 @@ noahmp_preflight (int lev)
         } else if (!amrex::FileExists(setup_file)) {
             amrex::Abort("Noah-MP: the land setup file '" + setup_file + "' named by " + key +
                          " in " + namelist + " does not exist.");
+        } else if (!wrfinput_file.empty()) {
+            std::error_code ec;
+            const bool same = std::filesystem::equivalent(setup_file, wrfinput_file, ec);
+            if (!same) {
+                amrex::Print() << "WARNING: Noah-MP: " << key << " in " << namelist << " names '"
+                               << setup_file << "', but ERF starts level " << lev << " from '"
+                               << wrfinput_file << "'. Noah-MP takes its land state from the "
+                                  "first and ERF its terrain and land mask from the second; "
+                                  "they are expected to be the same file.\n";
+            }
         }
     }
     ParallelDescriptor::Barrier();
@@ -421,7 +438,8 @@ NOAHMP::Init (const int& lev,
     if (m_has_nc_file) {
         Print() << "Noah-MP initialization started" << std::endl;
 
-        noahmp_preflight(lev);
+        noahmp_preflight(lev, (m_wrfinput_init && has_init_file) ? nc_init_file[lev][0]
+                                                                  : std::string());
 
         // Size noahmpio_vect to the local boxes. A rank owning no boxes leaves it
         // empty and relies on the class-level m_itimestep/m_dtbl instead.

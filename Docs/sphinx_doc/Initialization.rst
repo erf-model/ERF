@@ -643,6 +643,78 @@ what ERF reads, which executable reads it, which tool writes the files and where
 lives, and the caveats.  The details of each init type are in the sections above, and the
 tools are listed in :ref:`sec:Tools`.
 
+.. _subsec:ChoosingARealDataStart:
+
+Choosing how to start a real-data run
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An ERF user should never need to build WRF.  Choose the first of these that fits:
+
+#. **You already have** ``wrfinput`` **files** (and ``wrfbdy``, ``wrflowinp``), for example from
+   your own WRF workflow: start from them with ``erf.init_type = WRFInput``.  Noah-MP can take
+   its land state from the same file (:ref:`Noah-MP's setup file <subsec:NoahMPSetupFile>`), and
+   the run can be forced by ERA5 or GFS data instead of a ``wrfbdy`` file
+   (:ref:`subsec:CustomBinaryForcingAnyStart`).
+#. **You are starting from HRRR, ERA5, GFS or other gridded data:** run WPS to make ``met_em``
+   files and start from them with ``erf.init_type = Metgrid``.  This needs WPS but not WRF,
+   and gives the terrain and land fields at the run's resolution.
+#. **A flat or ocean case, such as a hurricane, from ERA5 or GFS, without WPS:** write custom
+   binary files with erftools and start with ``erf.init_type = CustomBinary``.  These files
+   hold no terrain or land fields.
+#. **HRRR data without WPS:** erftools writes ``wrfinput`` and ``wrfbdy`` files from HRRR data
+   directly, and the run starts as in 1.  This route is available but not yet verified against
+   the WPS route (issue `#5511 <https://github.com/erf-model/ERF/issues/5511>`__).
+
+What each of the first three gives:
+
+.. list-table::
+   :header-rows: 1
+   :stub-columns: 1
+   :widths: 22 26 26 26
+
+   * -
+     - ``WRFInput``
+     - ``Metgrid``
+     - ``CustomBinary``
+   * - Files from
+     - your own WRF workflow, or erftools (HRRR)
+     - WPS
+     - erftools
+   * - Needs WPS
+     - whatever made the files
+     - yes
+     - no
+   * - Terrain, land mask, land use
+     - yes
+     - yes
+     - no; the mesh is flat
+   * - Map factors
+     - yes
+     - yes
+     - no; all 1
+   * - Lateral boundary data
+     - ``wrfbdy``
+     - the series of ``met_em`` files
+     - a lateral sponge toward the data
+   * - SST in time
+     - ``wrflowinp``
+     - one per ``met_em`` time
+     - the surface files
+   * - Land models
+     - Noah-MP, SLM
+     - SLM (Noah-MP needs a ``wrfinput``)
+     - none
+   * - Initial clouds and rain
+     - yes
+     - qv only
+     - qc, qr
+   * - Sources
+     - any that reach ``wrfinput``
+     - anything WPS reads
+     - ERA5, GFS
+
+The sections below describe each route.
+
 WRF preprocessing to ``wrfinput`` (``erf.init_type = WRFInput``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -652,25 +724,16 @@ WRF preprocessing to ``wrfinput`` (``erf.init_type = WRFInput``)
   temperature from ``erf.nc_low_file`` (``wrflowinp``).  Finer levels may have their own
   files (:ref:`sec:nested-wrfinput`).
 * **Executable:** ``erf_exec``.
-* **Tool:** WPS followed by WRF's ``real.exe``, or ``ndown.exe`` for a nest started from a
-  coarser WRF run.  These are outside tools, from the WRF distribution.
+* **Tool:** the user's own WRF workflow: WPS followed by WRF's ``real.exe``, or ``ndown.exe``
+  for a nest started from a coarser WRF run.  These are outside tools, from the WRF
+  distribution; this route is for users who already have such files, not a reason to build
+  WRF.  erftools can also write the files from HRRR data (below).
 * **Caveats:** only ``erf.terrain_type = StaticFittedMesh`` is allowed.  The vertical grid
   is built from the file (:ref:`subsec:wrfinput-vertical-grid`), and the land models start
-  from its land and soil fields (:ref:`subsec:wrfinput-surface-fields`).
-
-HRRR to ``wrfinput`` and ``wrfbdy`` through erftools (``erf.init_type = WRFInput``)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-* **What ERF reads:** the same files as the WRF route above.
-* **Executable:** ``erf_exec``.
-* **Tool:** `erftools <https://github.com/erf-model/erftools>`__ writes the ``wrfinput`` and
-  ``wrfbdy`` files directly from HRRR GRIB data, without WPS, in
-  ``erftools/preprocessing/hrrr.py`` (``NativeHRRR.to_wrfinput`` and ``to_wrfbdy``).  The
-  notebook ``notebooks/generate_inputs_from_hrrr.ipynb`` walks through it.  erftools also
-  builds geogrid-style static fields (``erftools/geog``) and a Noah-MP land state
-  (``erftools/preprocessing/noahmp_input.py``) for such a file.
-* **Caveats:** as for the WRF route.  HRRR data can also go through WPS to ``met_em``
-  files, the next route.
+  from its land and soil fields (:ref:`subsec:wrfinput-surface-fields`).  Noah-MP reads its
+  land state from its own setup file, which should be this same file
+  (:ref:`Noah-MP's setup file <subsec:NoahMPSetupFile>`).  For fine grids, see
+  :ref:`subsec:TerrainOnFineGrids`.
 
 WPS to ``met_em`` (``erf.init_type = Metgrid``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -679,12 +742,20 @@ WPS to ``met_em`` (``erf.init_type = Metgrid``)
   time order.  The first gives the initial state; all of them give the lateral boundary
   data, so at least two are needed.
 * **Executable:** ``erf_exec``.
-* **Tool:** WPS (``geogrid``, ``ungrib``, ``metgrid``), an outside tool.  For a run driven by
-  HRRR, ``Exec/Tools/erfdomainadvisor.py`` suggests the domain and the refined levels
-  (:ref:`sec:running`).
+* **Tool:** WPS (``geogrid``, ``ungrib``, ``metgrid``), an outside tool.  WPS reads HRRR, GFS,
+  ERA5 and many other sources; ERF reads the standard ``met_em`` fields whatever the source.
+  For a run driven by HRRR, ``Exec/Tools/erfdomainadvisor.py`` suggests the domain and the
+  refined levels, and writes the ``namelist.wps`` (:ref:`sec:running`).  This is the route to
+  use for HRRR, ERA5 or GFS data when the terrain or the land surface matters.
 * **Caveats:** only ``erf.terrain_type = StaticFittedMesh`` is allowed.  With
   ``erf.land_surface_model = SLM``, SLM's initial land state is built from the first file
-  (:ref:`sec:slm-metgrid-init`).
+  (:ref:`sec:slm-metgrid-init`).  Noah-MP cannot yet start from ``met_em`` files: it needs a
+  ``wrfinput`` file as its setup file (issue
+  `#5514 <https://github.com/erf-model/ERF/issues/5514>`__), so use SLM or bring a
+  ``wrfinput``.  The regression test's ``met_em`` files have the four Noah soil layers
+  (0--10, 10--40, 40--100 and 100--200 cm); ERA5 through WPS gives other layers, which SLM's
+  initialization interpolates to the Noah depths, but ERA5 ``met_em`` files are not yet
+  tested.  For fine grids, see :ref:`subsec:TerrainOnFineGrids`.
 
 ERA5 or GFS to custom binary files through erftools (``erf.init_type = CustomBinary``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -704,12 +775,30 @@ ERA5 or GFS to custom binary files through erftools (``erf.init_type = CustomBin
   - The boundary and surface files are timed by their names (:ref:`subsec:CustomBinaryFileOrder`):
     ERF takes the files in alphabetical order, as consecutive times, so the names must sort
     in time order and the folder must hold no other ``.bin`` files.
-  - The initial-condition file holds the atmosphere only, with no terrain or land fields,
-    and one height per level.  Where terrain and land fields should come from for this route
-    is open (issue `#5476 <https://github.com/erf-model/ERF/issues/5476>`__).
+  - The initial-condition file holds the atmosphere only, with no terrain, land fields or map
+    factors, and one height per level.  The route is meant for flat or ocean cases.  A run
+    can use it over terrain (``erf.terrain_file_name``), but then the data below the lowest
+    level take the values of that level; over significant terrain, start from ``wrfinput``
+    or ``met_em`` files instead.
   - The forcing options work with any ``erf.init_type``: a ``wrfinput`` start, with its terrain
     and land fields, can be forced by ERA5 data (:ref:`subsec:CustomBinaryForcingAnyStart`).
   - See :ref:`sec:ReanalysisData` for the full set of inputs.
+
+HRRR to ``wrfinput`` and ``wrfbdy`` through erftools (``erf.init_type = WRFInput``)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* **What ERF reads:** the same files as the WRF route above.
+* **Executable:** ``erf_exec``.
+* **Tool:** `erftools <https://github.com/erf-model/erftools>`__ writes the ``wrfinput`` and
+  ``wrfbdy`` files directly from HRRR GRIB data, without WPS, in
+  ``erftools/preprocessing/hrrr.py`` (``NativeHRRR.to_wrfinput`` and ``to_wrfbdy``).  The
+  notebook ``notebooks/generate_inputs_from_hrrr.ipynb`` walks through it.  erftools also
+  builds geogrid-style static fields (``erftools/geog``) and a Noah-MP land state
+  (``erftools/preprocessing/noahmp_input.py``) for such a file.
+* **Status:** available, but not yet verified against the WPS route: whether the two give
+  ERF the same initial data is issue `#5511 <https://github.com/erf-model/ERF/issues/5511>`__.
+* **Caveats:** as for the WRF route.  The terrain presets of ``erftools/geog`` are described
+  in its README.
 
 An input sounding or another idealized base state
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -742,3 +831,22 @@ Restart from a checkpoint
 * **Tool:** an earlier ERF run.
 * **Caveats:** see :ref:`sec:Checkpoint`.  To keep only the winds of a checkpoint and
   re-initialize the rest, use ``erf.init_vels_from_checkpoint`` instead.
+
+.. _subsec:TerrainOnFineGrids:
+
+Terrain on fine grids
+~~~~~~~~~~~~~~~~~~~~~
+
+ERF takes the terrain of a ``wrfinput`` or ``met_em`` file as it is; it does not filter it.  On a
+fine terrain-following mesh, steep slopes can make a run unstable, so check them before a run:
+``Exec/Tools/erfdomainadvisor.py`` reports the terrain slope on each refined level
+(:ref:`sec:running`).  Where the slopes are too steep:
+
+* smooth the terrain in ``geogrid`` (``smooth_option`` and ``smooth_passes`` in
+  ``namelist.wps``);
+* on the erftools route, use its slope-limited terrain preset (see the ``erftools/geog``
+  README);
+* or use a coarser finest level.
+
+``erf.terrain_smoothing`` does not smooth the terrain: it chooses how the coordinate surfaces
+above the ground flatten with height (:ref:`sec:Meshing`).
