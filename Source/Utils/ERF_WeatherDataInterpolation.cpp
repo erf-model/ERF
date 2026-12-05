@@ -74,6 +74,38 @@ ERF::FillForecastStateMultiFabs (const int lev,
                                  const std::unique_ptr<MultiFab>& a_z_phys_nd,
                                  Vector<Vector<MultiFab>>& forecast_state)
 {
+    FillFromCustomBinaryFile(lev, filename, a_z_phys_nd,
+                             forecast_state[lev][Vars::cons], forecast_state[lev][Vars::xvel],
+                             forecast_state[lev][Vars::yvel], forecast_state[lev][Vars::zvel],
+                             forecast_state[lev][4]);
+}
+
+/**
+ * Interpolate the fields of a custom binary file (see ReadCustomBinaryIC) to the mesh of
+ * level lev: the density, rho theta and the moisture the moisture model carries at the cell
+ * centers (valid and ghost cells), the velocities on the faces, and the latitude and
+ * longitude.  The other components of cons are zero.  Used for the initial state of a
+ * CustomBinary run and for the lateral-forcing data.
+ *
+ * @param[in]  lev         Level index.
+ * @param[in]  filename    Path to the binary data file.
+ * @param[in]  a_z_phys_nd Nodal physical height field of level lev (or null on a flat mesh).
+ * @param[out] erf_mf_cons   cell-centered state, on the grids of a_z_phys_nd
+ * @param[out] erf_mf_xvel   x-velocity on the x-faces
+ * @param[out] erf_mf_yvel   y-velocity on the y-faces
+ * @param[out] erf_mf_zvel   z-velocity on the z-faces
+ * @param[out] erf_mf_latlon latitude and longitude [degrees] at the cell centers
+ */
+void
+ERF::FillFromCustomBinaryFile (const int lev,
+                               const std::string& filename,
+                               const std::unique_ptr<MultiFab>& a_z_phys_nd,
+                               MultiFab& erf_mf_cons,
+                               MultiFab& erf_mf_xvel,
+                               MultiFab& erf_mf_yvel,
+                               MultiFab& erf_mf_zvel,
+                               MultiFab& erf_mf_latlon)
+{
 
     Vector<Real> latvec_h, lonvec_h, xvec_h, yvec_h, zvec_h;
     Vector<Real> rho_h, uvel_h, vvel_h, wvel_h, theta_h, qv_h, qc_h, qr_h;
@@ -152,12 +184,6 @@ ERF::FillForecastStateMultiFabs (const int lev,
     Real* qv_d_ptr = qv_d.data();
     Real* qc_d_ptr = qc_d.data();
     Real* qr_d_ptr = qr_d.data();
-
-    MultiFab& erf_mf_cons   = forecast_state[lev][Vars::cons];
-    MultiFab& erf_mf_xvel   = forecast_state[lev][Vars::xvel];
-    MultiFab& erf_mf_yvel   = forecast_state[lev][Vars::yvel];
-    MultiFab& erf_mf_zvel   = forecast_state[lev][Vars::zvel];
-    MultiFab& erf_mf_latlon = forecast_state[lev][4];
 
     erf_mf_cons.setVal(0.0);
     erf_mf_xvel.setVal(0.0);

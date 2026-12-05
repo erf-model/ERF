@@ -73,10 +73,9 @@ This section contains the details for hindcasting simulations from real weather 
    boundary data can be from GFS data. However, the initial condition and the very first file in
    ``hindcast_boundary_data_dir`` should correspond to the same date and geographical area.
 
-5. Run ERF, with the executable built from the hurricane example in ``.Exec_dev/Hurricane``:
-   its problem file is the only one that reads ``erf.hindcast_IC_filename``, and the default
-   ``erf_exec`` does not (issue `#5474 <https://github.com/erf-model/ERF/issues/5474>`__).
-   :ref:`sec:WaysToStartARun` compares this route with the other ways to start a real-data run.
+5. Run ``erf_exec`` with ``erf.init_type = CustomBinary`` and ``erf.custom_binary_file`` naming
+   the initial-condition file.  :ref:`sec:WaysToStartARun` compares this route with the other
+   ways to start a real-data run.
 
 .. _subsec:HindCastFileOrder:
 
@@ -105,12 +104,12 @@ The following are the inputs required for hindcast simulations with ERA5/GFS.
 
     // If using era5 or gfs data to initialize
     // and for boundary forcing
-    erf.init_type = "HindCast"
+    erf.init_type = "CustomBinary"
     // Initial condition filename -
     // obtained from running the python script
     // with the inputs file specifying the date and
     // geographical area
-    erf.hindcast_IC_filename = "ERF_IC_2025_08_18_00_00_000.bin"
+    erf.custom_binary_file = "ERF_IC_2025_08_18_00_00_000.bin"
 
     // Boundary conditions
     geometry.is_periodic = 0 0 0

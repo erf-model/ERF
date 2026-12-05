@@ -423,7 +423,7 @@ void make_mom_sources (int level,
         if (use_coriolis && is_slow_step) {
             // The hindcast latitude is there only with erf.hindcast_lateral_forcing (the callers
             // pass nullptr otherwise); without it, fall through to the variable or constant latitude
-            if (solverChoice.init_type == InitType::HindCast && forecast_state_at_lev != nullptr) {
+            if (solverChoice.init_type == InitType::CustomBinary && forecast_state_at_lev != nullptr) {
                 const Array4<const Real>& latlon_arr = (*forecast_state_at_lev)[4].const_array(mfi);
                 ParallelFor(tbx, tby, tbz,
                 [=] AMREX_GPU_DEVICE (int i, int j, int k)
@@ -607,7 +607,7 @@ void make_mom_sources (int level,
         if (geo_wind_profile && is_slow_step) {
             // sin(latitude) on each face, taken the way the Coriolis forcing above takes it:
             //    from the hindcast latitude, from the spatially varying factor, or constant
-            const bool geo_hindcast_lat = (solverChoice.init_type == InitType::HindCast) &&
+            const bool geo_hindcast_lat = (solverChoice.init_type == InitType::CustomBinary) &&
                                           (forecast_state_at_lev != nullptr);
             const bool geo_var_sinphi   = !geo_hindcast_lat && var_coriolis && (sinPhi_mf != nullptr);
             const Array4<const Real> geo_latlon_arr = (geo_hindcast_lat) ?
@@ -797,7 +797,7 @@ void make_mom_sources (int level,
                                         r0, z_nd_arr, z_cc_arr);
             }
 
-            if(solverChoice.init_type == InitType::HindCast and solverChoice.hindcast_lateral_forcing){
+            if(solverChoice.init_type == InitType::CustomBinary and solverChoice.hindcast_lateral_forcing){
 
                 const Array4<const Real>& rho_u_forecast_state  = (*forecast_state_at_lev)[IntVars::xmom].array(mfi);
                 const Array4<const Real>& rho_v_forecast_state  = (*forecast_state_at_lev)[IntVars::ymom].array(mfi);
