@@ -503,8 +503,8 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
                                                    // sampling marker in a cell - 2 components
 #endif
 
-    if(solverChoice.init_type == InitType::HindCast and
-        solverChoice.hindcast_lateral_forcing) {
+    if(solverChoice.init_type == InitType::CustomBinary and
+        solverChoice.custom_binary_lateral_forcing) {
 
         int ncomp_extra = 2;
         int nvars = vars_new[lev].size();
@@ -541,8 +541,8 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     }
 
 
-    if(solverChoice.init_type == InitType::HindCast and
-        solverChoice.hindcast_surface_bcs)
+    if(solverChoice.init_type == InitType::CustomBinary and
+        solverChoice.custom_binary_surface_forcing)
 
     {
         const MultiFab& src = vars_new[lev][0];

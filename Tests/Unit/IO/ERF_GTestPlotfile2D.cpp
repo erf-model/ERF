@@ -277,6 +277,7 @@ TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
         "surface_diagnostic_source",
         "sensible_heat_flux", "latent_heat_flux",
         "shoc_u_star", "shoc_Olen", "shoc_wthv_sfc",
+        "z_inv_thetal", "pblh_tke", "cloud_top_height", "cloud_base_height",
         "t_sfc", "sfc_emis", "sfc_alb_dir_vis", "sfc_alb_dir_nir",
         "sfc_alb_dif_vis", "sfc_alb_dif_nir", "cos_zenith_angle",
         "sw_flux_dn", "sw_flux_dn_dir_vis", "sw_flux_dn_dir_nir",

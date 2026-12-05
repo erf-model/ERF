@@ -33,7 +33,9 @@ ERF::FillSurfaceStateMultiFabs (const int lev,
         Abort("Error: Could not open the surface data file " + filename);
     }
     Vector<Real> xvec_h, yvec_h, zvec_h;
-    Vector<Real> sst_h, q_star_h, t_star_h, u_star_h, ls_mask_h;
+    // The fields erftools writes: SST, the surface sensible and latent heat fluxes, the friction
+    //    velocity and the land-sea mask; only the SST and the mask are kept
+    Vector<Real> sst_h, sens_hf_h, lat_hf_h, u_star_h, ls_mask_h;
 
     int nx, ny, nz, ndata;
     float value;
@@ -59,7 +61,7 @@ ERF::FillSurfaceStateMultiFabs (const int lev,
     }
     if (ndata < 5) {
         Abort("Error: the surface data file " + filename + " has ndata = " + std::to_string(ndata) +
-              "; at least 5 fields (SST, q*, T*, u*, land-sea mask) are needed");
+              "; at least 5 fields (SST, sensible heat flux, latent heat flux, friction velocity, land-sea mask) are needed");
     }
 
     amrex::Gpu::DeviceVector<Real> xvec_d(nx*ny*nz), yvec_d(nx*ny*nz), zvec_d(nz);
@@ -98,9 +100,9 @@ ERF::FillSurfaceStateMultiFabs (const int lev,
         if(idx == 0){
             data_h = &sst_h;
         } else if (idx==1) {
-            data_h = &q_star_h;
+            data_h = &sens_hf_h;
         } else if (idx==2) {
-            data_h = &t_star_h;
+            data_h = &lat_hf_h;
         } else if (idx==3) {
             data_h = &u_star_h;
         } else if(idx==4) {
@@ -140,6 +142,10 @@ ERF::FillSurfaceStateMultiFabs (const int lev,
 
     const auto prob_lo  = geom[lev].ProbLoArray();
     const auto dx       = geom[lev].CellSizeArray();
+
+    // Only the k = 0 slab is filled below; zero the rest (the ghost cells in z) so that the time
+    //    interpolation, which runs over every cell, never reads uninitialized values
+    surface_state[lev].setVal(zero);
 
     for (amrex::MFIter mfi(surface_state[lev]); mfi.isValid(); ++mfi) {
         const Box gbx = mfi.growntilebox();
@@ -194,7 +200,7 @@ ERF::SurfaceDataInterpolation (const int lev,
 
     const int nlevs = a_z_phys_nd.size();
 
-    Real hindcast_data_interval = solverChoice.hindcast_data_interval_in_hrs*Real(3600.0);
+    Real custom_binary_data_interval = solverChoice.custom_binary_data_interval_in_hrs*Real(3600.0);
 
     // Initialize static vectors once
     if (next_read_forecast_time.empty()) {
@@ -204,8 +210,8 @@ ERF::SurfaceDataInterpolation (const int lev,
     }
 
     if (next_read_forecast_time[lev] < zero) {
-        int next_multiple = static_cast<int>(time / hindcast_data_interval);
-        next_read_forecast_time[lev] = next_multiple * hindcast_data_interval;
+        int next_multiple = static_cast<int>(time / custom_binary_data_interval);
+        next_read_forecast_time[lev] = next_multiple * custom_binary_data_interval;
         last_read_forecast_time[lev] = next_read_forecast_time[lev];
     }
 
@@ -213,7 +219,7 @@ ERF::SurfaceDataInterpolation (const int lev,
 
         Print() << "Data reading happening at level " << lev << std::endl;
 
-        std::string folder = solverChoice.hindcast_surface_data_dir;
+        std::string folder = solverChoice.custom_binary_surface_data_dir;
 
         // Check if folder exists and is a directory
         if (!fs::exists(folder) || !fs::is_directory(folder)) {
@@ -239,8 +245,8 @@ ERF::SurfaceDataInterpolation (const int lev,
 
         std::string filename1, filename2;
 
-        int idx1 = static_cast<int>(time / hindcast_data_interval);
-        int idx2 = static_cast<int>(time / hindcast_data_interval)+1;
+        int idx1 = static_cast<int>(time / custom_binary_data_interval);
+        int idx2 = static_cast<int>(time / custom_binary_data_interval)+1;
         Print() << "Reading surface data " << time << " " << idx1 << " " << idx2 <<" " << bin_files.size() << std::endl;
 
         if (idx2 >= static_cast<int>(bin_files.size())) {
@@ -257,13 +263,13 @@ ERF::SurfaceDataInterpolation (const int lev,
         //CreateForecastStateMultiFabs(forecast_state_interp);
         if(!regrid_forces_file_read){
             last_read_forecast_time[lev] = next_read_forecast_time[lev];
-            next_read_forecast_time[lev] += hindcast_data_interval;
+            next_read_forecast_time[lev] += custom_binary_data_interval;
             Print() << "Next forecast time getting updated here " << std::endl;
         }
     }
 
     double prev_read_time = last_read_forecast_time[lev];
-    Real alpha1 = static_cast<Real>(1.0 - (time - prev_read_time)/hindcast_data_interval);
+    Real alpha1 = static_cast<Real>(1.0 - (time - prev_read_time)/custom_binary_data_interval);
     Real alpha2 = one - alpha1;
 
     amrex::Print()<< "The values of alpha1 and alpha2 are " << alpha1 << " "<< alpha2 <<std::endl;
@@ -272,7 +278,7 @@ ERF::SurfaceDataInterpolation (const int lev,
     alpha2 < zero || alpha2 > one)
     {
         std::stringstream ss;
-        ss << "Interpolation weights for hindcast files are incorrect: "
+        ss << "Interpolation weights for custom binary files are incorrect: "
         << "alpha1 = " << alpha1 << ", alpha2 = " << alpha2;
        Abort(ss.str());
     }
@@ -317,6 +323,81 @@ ERF::SurfaceDataInterpolation (const int lev,
             time,
             0 // level
     );*/
+}
+
+
+/**
+ * Copy the surface data of a CustomBinary run with erf.custom_binary.surface_forcing into the arrays
+ * the surface layer reads: the time-interpolated SST into sst_lev[lev][0], as an absolute
+ * temperature [K] like the SST of a wrflowinp file, and the land-sea mask into lmask_lev,
+ * a cell being land where the file's land fraction exceeds one half.  The file's mask
+ * replaces the uniform erf.is_land, the only other mask such a run has.
+ *
+ * Called each time the surface data are interpolated in time, and before the surface layer
+ * of a level is made, which keeps a pointer to sst_lev[lev][0].
+ *
+ * Stops if a cell the mask calls water has no plausible SST: the surface layer would use it.
+ *
+ * @param[in] lev level to fill
+ */
+void
+ERF::apply_custom_binary_surface_data (int lev)
+{
+    if (solverChoice.init_type != InitType::CustomBinary || !solverChoice.custom_binary_surface_forcing) { return; }
+    if (lev >= static_cast<int>(surface_state_interp.size()) || surface_state_interp[lev].empty()) { return; }
+
+    const MultiFab& surf = surface_state_interp[lev];
+    IntVect ngv = surf.nGrowVect(); ngv[2] = 0;
+
+    if (sst_lev[lev].empty()) { sst_lev[lev].resize(1); }
+    // The surface layer takes the pointer when the level's surface layer is made, so the
+    //    callers run this first
+    if (!sst_lev[lev][0]) {
+        sst_lev[lev][0] = std::make_unique<MultiFab>(surf.boxArray(), surf.DistributionMap(), 1, ngv);
+    }
+    MultiFab::Copy(*sst_lev[lev][0], surf, 1, 0, 1, ngv);
+
+    // The land-sea mask, on the cells both arrays have
+    iMultiFab& lmask = *lmask_lev[lev][0];
+    const IntVect ngm = amrex::min(ngv, lmask.nGrowVect());
+
+    ReduceOps<ReduceOpSum> reduce_op;
+    ReduceData<int> reduce_data(reduce_op);
+    using ReduceTuple = typename decltype(reduce_data)::Type;
+
+    for (MFIter mfi(lmask); mfi.isValid(); ++mfi)
+    {
+        const Box& gbx = mfi.growntilebox(ngm);
+        const Box& vbx = mfi.validbox();
+        const Array4<int       >& mask_arr = lmask.array(mfi);
+        const Array4<Real const>& surf_arr = surf.const_array(mfi);
+        ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            mask_arr(i,j,k) = (surf_arr(i,j,k,0) > myhalf) ? 1 : 0;
+        });
+        reduce_op.eval(vbx, reduce_data,
+        [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
+        {
+            const Real sst = surf_arr(i,j,k,1);
+            const bool bad = (surf_arr(i,j,k,0) <= myhalf) &&
+                             !(sst >= Real(200.) && sst <= Real(350.));
+            return { bad ? 1 : 0 };
+        });
+    }
+    int n_bad = amrex::get<0>(reduce_data.value());
+    ParallelDescriptor::ReduceIntSum(n_bad);
+    if (n_bad > 0) {
+        Abort("erf.custom_binary.surface_forcing: " + std::to_string(n_bad) + " cells of level " +
+              std::to_string(lev) + " are water in the land-sea mask of the surface files (in " +
+              solverChoice.custom_binary_surface_data_dir + ") but have no SST between 200 K and 350 K");
+    }
+
+    static bool warned = false;
+    if (!warned && ParmParse("erf").contains("is_land")) {
+        Print() << "WARNING: erf.is_land is ignored: with erf.custom_binary.surface_forcing the land-sea mask "
+                << "comes from the surface files" << std::endl;
+        warned = true;
+    }
 }
 
 #endif

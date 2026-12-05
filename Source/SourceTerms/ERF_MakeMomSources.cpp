@@ -421,37 +421,7 @@ void make_mom_sources (int level,
         // 1. Add Coriolis forcing (this assumes east is +x, north is +y)
         // *****************************************************************************
         if (use_coriolis && is_slow_step) {
-            // The hindcast latitude is there only with erf.hindcast_lateral_forcing (the callers
-            // pass nullptr otherwise); without it, fall through to the variable or constant latitude
-            if (solverChoice.init_type == InitType::HindCast && forecast_state_at_lev != nullptr) {
-                const Array4<const Real>& latlon_arr = (*forecast_state_at_lev)[4].const_array(mfi);
-                ParallelFor(tbx, tby, tbz,
-                [=] AMREX_GPU_DEVICE (int i, int j, int k)
-                {
-                    Real rho_on_u_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i-1,j,k,Rho_comp) );
-                    Real v_loc = fourth * (v(i,j+1,k) + v(i,j,k) + v(i-1,j+1,k) + v(i-1,j,k));
-                    Real w_loc = fourth * (w(i,j,k+1) + w(i,j,k) + w(i-1,j,k+1) + w(i-1,j,k));
-                    Real latitude = latlon_arr(i,j,k,0);
-                    Real sphi_loc = std::sin(latitude*PI/Real(180.0));
-                    Real cphi_loc = std::cos(latitude*PI/Real(180.0));
-                    xmom_src_arr(i, j, k) += coriolis_factor * rho_on_u_face * (v_loc * sphi_loc - w_loc * cphi_loc);
-                },
-                [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    Real rho_on_v_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j-1,k,Rho_comp) );
-                    Real u_loc = fourth * (u(i+1,j,k) + u(i,j,k) + u(i+1,j-1,k) + u(i,j-1,k));
-                    Real latitude = latlon_arr(i,j,k,0);
-                    Real sphi_loc = std::sin(latitude*PI/Real(180.0));
-                    ymom_src_arr(i, j, k) += -coriolis_factor * rho_on_v_face * u_loc * sphi_loc;
-                },
-                [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    Real rho_on_w_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j,k-1,Rho_comp) );
-                    Real u_loc = fourth * (u(i+1,j,k) + u(i,j,k) + u(i+1,j,k-1) + u(i,j,k-1));
-                    Real latitude = latlon_arr(i,j,k,0);
-                    Real cphi_loc = std::cos(latitude*PI/Real(180.0));
-                    zmom_src_arr(i, j, k) += coriolis_factor * rho_on_w_face * u_loc * cphi_loc;
-                });
-            }
-            else if (var_coriolis && (sinPhi_mf) && (cosPhi_mf)) {
+            if (var_coriolis && (sinPhi_mf) && (cosPhi_mf)) {
                 ParallelFor(tbx, tby, tbz,
                 [=] AMREX_GPU_DEVICE (int i, int j, int k)
                 {
@@ -606,24 +576,18 @@ void make_mom_sources (int level,
         // *****************************************************************************
         if (geo_wind_profile && is_slow_step) {
             // sin(latitude) on each face, taken the way the Coriolis forcing above takes it:
-            //    from the hindcast latitude, from the spatially varying factor, or constant
-            const bool geo_hindcast_lat = (solverChoice.init_type == InitType::HindCast) &&
-                                          (forecast_state_at_lev != nullptr);
-            const bool geo_var_sinphi   = !geo_hindcast_lat && var_coriolis && (sinPhi_mf != nullptr);
-            const Array4<const Real> geo_latlon_arr = (geo_hindcast_lat) ?
-                (*forecast_state_at_lev)[4].const_array(mfi) : Array4<const Real>{};
+            //    from the spatially varying factor, or constant
+            const bool geo_var_sinphi = var_coriolis && (sinPhi_mf != nullptr);
             ParallelFor(tbx, tby,
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                Real sphi_loc = (geo_hindcast_lat) ? std::sin(geo_latlon_arr(i,j,k,0)*PI/Real(180.0)) :
-                                (geo_var_sinphi)   ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i-1,j,0)) : sinphi;
+                Real sphi_loc = (geo_var_sinphi) ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i-1,j,0)) : sinphi;
                 Real rho_on_u_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i-1,j,k,Rho_comp) );
                 xmom_src_arr(i, j, k) -= coriolis_factor * rho_on_u_face * dptr_v_geos[k] * sphi_loc;
             },
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                Real sphi_loc = (geo_hindcast_lat) ? std::sin(geo_latlon_arr(i,j,k,0)*PI/Real(180.0)) :
-                                (geo_var_sinphi)   ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i,j-1,0)) : sinphi;
+                Real sphi_loc = (geo_var_sinphi) ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i,j-1,0)) : sinphi;
                 Real rho_on_v_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j-1,k,Rho_comp) );
                 ymom_src_arr(i, j, k) += coriolis_factor * rho_on_v_face * dptr_u_geos[k] * sphi_loc;
             });
@@ -797,7 +761,7 @@ void make_mom_sources (int level,
                                         r0, z_nd_arr, z_cc_arr);
             }
 
-            if(solverChoice.init_type == InitType::HindCast and solverChoice.hindcast_lateral_forcing){
+            if(solverChoice.init_type == InitType::CustomBinary and solverChoice.custom_binary_lateral_forcing){
 
                 const Array4<const Real>& rho_u_forecast_state  = (*forecast_state_at_lev)[IntVars::xmom].array(mfi);
                 const Array4<const Real>& rho_v_forecast_state  = (*forecast_state_at_lev)[IntVars::ymom].array(mfi);

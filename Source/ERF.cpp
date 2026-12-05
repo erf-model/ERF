@@ -225,17 +225,18 @@ ERF::Evolve ()
         initializeTracers((ParGDBBase*)GetParGDB(),z_phys_nd,cur_time);
 #endif
 
-        if(solverChoice.init_type == InitType::HindCast and
-          solverChoice.hindcast_lateral_forcing) {
+        if(solverChoice.init_type == InitType::CustomBinary and
+          solverChoice.custom_binary_lateral_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 WeatherDataInterpolation(lev,cur_time,z_phys_nd,false);
             }
         }
 
-        if(solverChoice.init_type == InitType::HindCast and
-          solverChoice.hindcast_surface_bcs) {
+        if(solverChoice.init_type == InitType::CustomBinary and
+          solverChoice.custom_binary_surface_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 SurfaceDataInterpolation(lev,cur_time,z_phys_nd,false);
+                apply_custom_binary_surface_data(lev);
             }
         }
 
@@ -3040,6 +3041,7 @@ ERF::InitData_post ()
             // to redefine the internal arrays in m_SurfaceLayer.
             for (int lev = 0; lev <= finest_level; lev++)
             {
+                apply_custom_binary_surface_data(lev);
                 Vector<MultiFab*> mfv_old = {&vars_old[lev][Vars::cons], &vars_old[lev][Vars::xvel],
                                              &vars_old[lev][Vars::yvel], &vars_old[lev][Vars::zvel]};
                 m_SurfaceLayer[ori]->make_SurfaceLayer_at_level(lev,finest_level+1,
@@ -5029,11 +5031,15 @@ ERF::init_only (int lev, double elapsed_time)
         // we will rebalance after interpolation
         init_from_metgrid(lev);
 #endif
+    } else if (solverChoice.init_type == InitType::CustomBinary) {
+        // The state and the base state from a custom binary file (see
+        // ERF_InitFromCustomBinary.cpp); the physbc's are needed for the base state's ghost cells
+        make_physbcs(lev);
+        init_from_custom_binary(lev, elapsed_time);
     } else if ( (solverChoice.init_type == InitType::Uniform        ) ||
                 (solverChoice.init_type == InitType::ConstantDensity) ||
                 (solverChoice.init_type == InitType::Isentropic     ) ||
                 (solverChoice.init_type == InitType::ConstantDensityLinearTheta     ) ||
-                (solverChoice.init_type == InitType::HindCast       ) ||
                 (solverChoice.init_type == InitType::MoistBaseState ) ) {
         // Initialize a uniform density/entropy background field and base state
         // based on the problem-specified reference density and temperature
@@ -5389,8 +5395,9 @@ ERF::ReadParameters ()
         // their schedules); off, a restart writes nothing until the next scheduled output
         pp.queryAdd("plot_file_on_restart", plot_file_on_restart);
 
-        // Abort on an invalid cloud-optics setting now, not at the first Plot2D write
+        // Abort on an invalid cloud-optics or cloudy-PBL setting now, not at the first Plot2D write
         cloud_optics_parameters = plotfile2d::parse_cloud_optics_parameters();
+        cloudy_pbl_parameters = plotfile2d::parse_cloudy_pbl_parameters();
 
 #ifdef ERF_USE_FIRE
         // The engine's own fire plotfile, on the 3D plotfile schedule unless
