@@ -5323,22 +5323,28 @@ For coupled simulations with AMR-Wind or WaveWatch3, this controls the direction
 List of Parameters
 ------------------
 
-+------------------------+----------------------------------------------------------+--------------------+------------------+
-| Parameter              | Definition                                               | Acceptable Values  | Default          |
-+========================+==========================================================+====================+==================+
-| **erf.coupling_type**  | how data is exchanged between AMR levels.  Forced to     | OneWay, TwoWay     | TwoWay           |
-|                        | ``OneWay`` if some levels are FullyCompressible and      |                    |                  |
-|                        | others Anelastic or PseudoIncompressible                 |                    |                  |
-+------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.momentum_reflux**| with ``TwoWay``, reflux the pressure impulse on the      | true / false       | true             |
-|                        | coarse/fine faces normal to the x- and y-momenta (see    |                    |                  |
-|                        | :ref:`MeshRefinement`). Only for fully compressible      |                    |                  |
-|                        | levels on flat meshes (constant or stretched dz)         |                    |                  |
-|                        | without EB: left at its default it is                    |                    |                  |
-|                        | off there and where the map factors can differ from one; |                    |                  |
-|                        | set to ``true`` there, the run stops. Not used with      |                    |                  |
-|                        | ``OneWay`` or with one level                             |                    |                  |
-+------------------------+----------------------------------------------------------+--------------------+------------------+
++-------------------------------+----------------------------------------------------------+--------------------+------------------+
+| Parameter                     | Definition                                               | Acceptable Values  | Default          |
++===============================+==========================================================+====================+==================+
+| **erf.coupling_type**         | how data is exchanged between AMR levels.  Forced to     | OneWay, TwoWay     | TwoWay           |
+|                               | ``OneWay`` if some levels are FullyCompressible and      |                    |                  |
+|                               | others Anelastic or PseudoIncompressible                 |                    |                  |
++-------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.momentum_reflux**       | with ``TwoWay``, reflux the pressure impulse on the      | true / false       | true             |
+|                               | coarse/fine faces normal to the x- and y-momenta (see    |                    |                  |
+|                               | :ref:`MeshRefinement`). Only for fully compressible      |                    |                  |
+|                               | levels on flat meshes (constant or stretched dz)         |                    |                  |
+|                               | without EB: left at its default it is                    |                    |                  |
+|                               | off there and where the map factors can differ from one; |                    |                  |
+|                               | set to ``true`` there, the run stops. Not used with      |                    |                  |
+|                               | ``OneWay`` or with one level                             |                    |                  |
++-------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.momentum_reflux_alpha** | fraction of the pending momentum-reflux impulse          | ``(0, 1]``         | ``min(0.25,``    |
+|                               | reservoir injected per coarse step (see                  |                    | ``1/(2*r_max))`` |
+|                               | :ref:`MeshRefinement`). Larger values inject faster but  |                    |                  |
+|                               | can excite coarse/fine acoustic feedback; ``1.0``        |                    |                  |
+|                               | injects the full step impulse over one coarse step       |                    |                  |
++-------------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Notes
 -----
