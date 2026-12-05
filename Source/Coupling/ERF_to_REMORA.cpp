@@ -82,6 +82,31 @@ FillEastNorth (amrex::MultiFab& en, const amrex::MultiFab& fx, const amrex::Mult
     }
 }
 
+// Turns components 0 and 1 of v from the grid axes to east and north in place, with the
+// grid orientation cos_alpha/sin_alpha (on v's layout); a no-op when that is null
+void
+RotateGridToEarth (amrex::MultiFab& v, const amrex::MultiFab* cos_alpha,
+                   const amrex::MultiFab* sin_alpha)
+{
+    using namespace amrex;
+    if (cos_alpha == nullptr || sin_alpha == nullptr) { return; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        cos_alpha->boxArray() == v.boxArray() &&
+        cos_alpha->DistributionMap() == v.DistributionMap(),
+        "The coupler's grid orientation is not on the level-0 2D layout");
+    for (MFIter mfi(v, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box bx = mfi.tilebox();
+        auto const& e  = v.array(mfi);
+        auto const& ca = cos_alpha->const_array(mfi);
+        auto const& sa = sin_alpha->const_array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int n) {
+            const Real u = e(i,j,n,0);
+            const Real w = e(i,j,n,1);
+            erf_earth_wind::grid_to_earth(u, w, ca(i,j,n), sa(i,j,n), e(i,j,n,0), e(i,j,n,1));
+        });
+    }
+}
+
 // -------------------------------------------------------------------------
 // NEW: Conservative Sparse Matrix Remap Engine
 // -------------------------------------------------------------------------
@@ -262,8 +287,56 @@ ApplyConservativeRemap (const amrex::MultiFab& src,
         });
     }
 }
+
+// mf, made on (ba, dm) with one component and no ghost cells unless it is there already
+template <class MF>
+MF&
+DefineOnSurfaceLayout (std::unique_ptr<MF>& mf, const amrex::BoxArray& ba,
+                       const amrex::DistributionMapping& dm)
+{
+    if (mf == nullptr || mf->boxArray() != ba || mf->DistributionMap() != dm) {
+        mf = std::make_unique<MF>(ba, dm, 1, 0);
+    }
+    return *mf;
+}
+
+// Fills every cell of fine (on a 2D layout of one level) with the value of the cell of
+// crse (on the 2D layout of the level below) that contains it. Piecewise constant, so a
+// coverage flag stays a flag and a field keeps its coarse cell means.
+template <class MF>
+void
+FillFromCoarser (MF& fine, const MF& crse, const amrex::IntVect& ratio)
+{
+    using namespace amrex;
+    const IntVect rr(AMREX_D_DECL(ratio[0], ratio[1], 1));
+    const int ncomp = fine.nComp();
+    MF crse_on_fine(amrex::coarsen(fine.boxArray(), rr), fine.DistributionMap(), ncomp, 0);
+    crse_on_fine.ParallelCopy(crse, 0, 0, ncomp);
+    for (MFIter mfi(fine, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box bx = mfi.tilebox();
+        auto const& f = fine.array(mfi);
+        auto const& c = crse_on_fine.const_array(mfi);
+        const int rx = rr[0];
+        const int ry = rr[1];
+        ParallelFor(bx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) {
+            const int ic = (i >= 0) ? i / rx : -((-i - 1) / rx) - 1;
+            const int jc = (j >= 0) ? j / ry : -((-j - 1) / ry) - 1;
+            f(i,j,k,n) = c(ic,jc,k,n);
+        });
+    }
+}
 }
 using namespace erf_detail_to_REMORA;
+
+ERF::CoupledSurfaceFieldsOnLevel&
+ERF::CoupledFieldsOnLevel (int lev)
+{
+    AMREX_ALWAYS_ASSERT(lev > 0 && lev <= finest_level);
+    if (static_cast<int>(m_coupled_fine.size()) <= finest_level) {
+        m_coupled_fine.resize(finest_level + 1);
+    }
+    return m_coupled_fine[lev];
+}
 
 double
 ERF::EvolveOneStep (double /*time*/, double /*dt_request*/)
@@ -609,6 +682,28 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
         // from the faces to the centers first; REMORA turns the stress to its own axes at
         // its rho points and averages it to its u and v points, as ROMS does with the
         // stress COAWST sends it from WRF.
+        // A surface flux at level 0's cells: made on each level by fill(l, out) and averaged
+        // down from the levels above, so that under a finer level level 0 holds the mean of
+        // that level's fluxes rather than its own coarse estimate of them. has(l) says
+        // whether level l has the field; level 0 must.
+        auto level0_composite = [&] (int ncomp, auto&& has, auto&& fill) {
+            Vector<MultiFab> per_level(finest_level + 1);
+            for (int l = 0; l <= finest_level; ++l) {
+                if (has(l)) {
+                    per_level[l].define(ba2d[l], dmap[l], ncomp, 0);
+                    fill(l, per_level[l]);
+                }
+            }
+            for (int l = finest_level; l > 0; --l) {
+                if (per_level[l].ok() && per_level[l-1].ok()) {
+                    const IntVect rr = refRatio(l - 1);
+                    amrex::average_down(per_level[l], per_level[l-1], 0, ncomp,
+                                        IntVect(AMREX_D_DECL(rr[0], rr[1], 1)));
+                }
+            }
+            return std::move(per_level[0]);
+        };
+
         const bool want_taux = iTauX < static_cast<int>(states.size()) && states[iTauX] != nullptr;
         const bool want_tauy = iTauY < static_cast<int>(states.size()) && states[iTauY] != nullptr;
         if (want_taux || want_tauy) {
@@ -616,9 +711,15 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
                 Tau[lev][TauType::tau13] != nullptr && Tau[lev][TauType::tau23] != nullptr,
                 "Flux-mode coupling of the surface stress requires Tau; enable diffusion or a surface_layer bc");
             SetCouplerGridRotation();
-            MultiFab tau_en(ba2d_lev, dm, 2, 0);
-            FillEastNorth(tau_en, *Tau[lev][TauType::tau13], *Tau[lev][TauType::tau23], klo,
-                          m_coupler_cos_alpha.get(), m_coupler_sin_alpha.get());
+            // Along the grid axes on every level, then turned east and north on level 0
+            MultiFab tau_en = level0_composite(2,
+                [&] (int l) { return Tau[l][TauType::tau13] != nullptr &&
+                                     Tau[l][TauType::tau23] != nullptr; },
+                [&] (int l, MultiFab& out) {
+                    FillEastNorth(out, *Tau[l][TauType::tau13], *Tau[l][TauType::tau23], klo,
+                                  nullptr, nullptr);
+                });
+            RotateGridToEarth(tau_en, m_coupler_cos_alpha.get(), m_coupler_sin_alpha.get());
             if (want_taux) {
                 MultiFab tau_east(tau_en, amrex::make_alias, 0, 1);
                 ApplyConservativeRemap(tau_east, *states[iTauX], weight_mf, index_mf,
@@ -633,34 +734,43 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
             }
         }
 
+        auto has_hfx = [&] (int l) {
+            return l < static_cast<int>(SFS_hfx3_lev.size()) && SFS_hfx3_lev[l] != nullptr;
+        };
+        auto has_qfx = [&] (int l) {
+            return l < static_cast<int>(SFS_q1fx3_lev.size()) && SFS_q1fx3_lev[l] != nullptr;
+        };
+
         if (iSHflux < static_cast<int>(states.size()) && states[iSHflux] != nullptr &&
-            !SFS_hfx3_lev.empty() && SFS_hfx3_lev[lev] != nullptr) {
-            MultiFab tmp(ba2d_lev, dm, 1, 0);
-            for (MFIter mfi(tmp, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-                Box bx = mfi.tilebox();
-                auto const& hfx = SFS_hfx3_lev[lev]->const_array(mfi);
-                auto t = tmp.array(mfi);
-                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    t(i,j,k) = surface_flux_diagnostics::sensible_heat_flux_wm2_from_rhotheta_flux(
-                        hfx(i,j,klo));
-                });
-            }
+            has_hfx(lev)) {
+            MultiFab tmp = level0_composite(1, has_hfx, [&] (int l, MultiFab& out) {
+                for (MFIter mfi(out, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                    Box bx = mfi.tilebox();
+                    auto const& hfx = SFS_hfx3_lev[l]->const_array(mfi);
+                    auto t = out.array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                        t(i,j,k) = surface_flux_diagnostics::sensible_heat_flux_wm2_from_rhotheta_flux(
+                            hfx(i,j,klo));
+                    });
+                }
+            });
             ApplyConservativeRemap(tmp, *states[iSHflux], weight_mf, index_mf, max_stencil_size, dst_mskr);
             if (verbose) { PrintFluxLaneStats("SHflux_lane", *states[iSHflux]); }
         }
 
         if (iLHflux < static_cast<int>(states.size()) && states[iLHflux] != nullptr &&
-            !SFS_q1fx3_lev.empty() && SFS_q1fx3_lev[lev] != nullptr) {
-            MultiFab tmp(ba2d_lev, dm, 1, 0);
-            for (MFIter mfi(tmp, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-                Box bx = mfi.tilebox();
-                auto const& qfx = SFS_q1fx3_lev[lev]->const_array(mfi);
-                auto t = tmp.array(mfi);
-                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    t(i,j,k) = surface_flux_diagnostics::latent_heat_flux_wm2_from_rhoqv_flux(
-                        qfx(i,j,klo));
-                });
-            }
+            has_qfx(lev)) {
+            MultiFab tmp = level0_composite(1, has_qfx, [&] (int l, MultiFab& out) {
+                for (MFIter mfi(out, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                    Box bx = mfi.tilebox();
+                    auto const& qfx = SFS_q1fx3_lev[l]->const_array(mfi);
+                    auto t = out.array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                        t(i,j,k) = surface_flux_diagnostics::latent_heat_flux_wm2_from_rhoqv_flux(
+                            qfx(i,j,klo));
+                    });
+                }
+            });
             ApplyConservativeRemap(tmp, *states[iLHflux], weight_mf, index_mf, max_stencil_size, dst_mskr);
             if (verbose) { PrintFluxLaneStats("LHflux_lane", *states[iLHflux]); }
         }
@@ -697,16 +807,17 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
         }
 
         if (iFluxEvap < static_cast<int>(states.size()) && states[iFluxEvap] != nullptr &&
-            !SFS_q1fx3_lev.empty() && SFS_q1fx3_lev[lev] != nullptr) {
-            MultiFab tmp(ba2d_lev, dm, 1, 0);
-            for (MFIter mfi(tmp, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-                Box bx = mfi.tilebox();
-                auto const& qfx = SFS_q1fx3_lev[lev]->const_array(mfi);
-                auto t = tmp.array(mfi);
-                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    t(i,j,k) = qfx(i,j,klo);
-                });
-            }
+            has_qfx(lev)) {
+            MultiFab tmp = level0_composite(1, has_qfx, [&] (int l, MultiFab& out) {
+                for (MFIter mfi(out, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                    Box bx = mfi.tilebox();
+                    auto const& qfx = SFS_q1fx3_lev[l]->const_array(mfi);
+                    auto t = out.array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                        t(i,j,k) = qfx(i,j,klo);
+                    });
+                }
+            });
             ApplyConservativeRemap(tmp, *states[iFluxEvap], weight_mf, index_mf, max_stencil_size, dst_mskr);
             if (verbose) { PrintFluxLaneStats("evap_lane", *states[iFluxEvap]); }
         }
@@ -948,6 +1059,34 @@ ERF::ApplyOceanSurfaceState (const amrex::Vector<amrex::MultiFab*>& state,
                                                       m_coupled_current_valid.get(),
                                                       m_coupler_cos_alpha.get(),
                                                       m_coupler_sin_alpha.get());
+        // Each finer level takes the current, its coverage and the grid orientation of the
+        // level-0 cell it lies in, so it turns that current onto its axes as level 0 does
+        const bool rotate = m_coupler_cos_alpha != nullptr && m_coupler_sin_alpha != nullptr;
+        const amrex::MultiFab*  east  = m_coupled_current_east.get();
+        const amrex::MultiFab*  north = m_coupled_current_north.get();
+        const amrex::iMultiFab* valid = m_coupled_current_valid.get();
+        const amrex::MultiFab*  cos_a = m_coupler_cos_alpha.get();
+        const amrex::MultiFab*  sin_a = m_coupler_sin_alpha.get();
+        for (int lev = 1; lev <= finest_level; ++lev) {
+            auto& f = CoupledFieldsOnLevel(lev);
+            const amrex::IntVect rr = refRatio(lev - 1);
+            FillFromCoarser(DefineOnSurfaceLayout(f.current_east, ba2d[lev], dmap[lev]), *east, rr);
+            FillFromCoarser(DefineOnSurfaceLayout(f.current_north, ba2d[lev], dmap[lev]), *north, rr);
+            FillFromCoarser(DefineOnSurfaceLayout(f.current_valid, ba2d[lev], dmap[lev]), *valid, rr);
+            if (rotate) {
+                FillFromCoarser(DefineOnSurfaceLayout(f.cos_alpha, ba2d[lev], dmap[lev]), *cos_a, rr);
+                FillFromCoarser(DefineOnSurfaceLayout(f.sin_alpha, ba2d[lev], dmap[lev]), *sin_a, rr);
+                cos_a = f.cos_alpha.get();
+                sin_a = f.sin_alpha.get();
+            }
+            surface_layer->update_coupled_surface_current(lev, *f.current_east, *f.current_north,
+                                                          f.current_valid.get(),
+                                                          rotate ? f.cos_alpha.get() : nullptr,
+                                                          rotate ? f.sin_alpha.get() : nullptr);
+            east  = f.current_east.get();
+            north = f.current_north.get();
+            valid = f.current_valid.get();
+        }
     } else if (state.size() > 2 && state[1] != nullptr && state[2] != nullptr &&
                !m_warned_coupled_current_declined) {
         m_warned_coupled_current_declined = true;
@@ -994,6 +1133,19 @@ ERF::ApplyOceanSurfaceState (const amrex::Vector<amrex::MultiFab*>& state,
     if (m_SurfaceLayer[amrex::Orientation::zlo()]) {
         m_SurfaceLayer[amrex::Orientation::zlo()]->update_coupled_sst_ptr(
             0, m_coupled_sst.get(), m_coupled_sst_valid.get());
+        // Each finer level takes the SST and coverage of the level-0 cell it lies in
+        const amrex::MultiFab*  sst   = m_coupled_sst.get();
+        const amrex::iMultiFab* valid = m_coupled_sst_valid.get();
+        for (int lev = 1; lev <= finest_level; ++lev) {
+            auto& f = CoupledFieldsOnLevel(lev);
+            const amrex::IntVect rr = refRatio(lev - 1);
+            FillFromCoarser(DefineOnSurfaceLayout(f.sst, ba2d[lev], dmap[lev]), *sst, rr);
+            FillFromCoarser(DefineOnSurfaceLayout(f.sst_valid, ba2d[lev], dmap[lev]), *valid, rr);
+            m_SurfaceLayer[amrex::Orientation::zlo()]->update_coupled_sst_ptr(
+                lev, f.sst.get(), f.sst_valid.get());
+            sst   = f.sst.get();
+            valid = f.sst_valid.get();
+        }
     }
 
     // Diagnostics only from here on. The driver calls this once per exchange with
