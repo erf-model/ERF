@@ -759,9 +759,7 @@ ERF::WriteCheckpointFile () const
             VisMF::Write(lon, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "LON"));
         }
 
-
-#ifdef ERF_USE_NETCDF
-        // Write sinPhi and cosPhi if it exists
+        // Write sinPhi and cosPhi if it exists (a CustomBinary run has them without NetCDF)
         if (cosPhi_m[lev] && sinPhi_m[lev] && solverChoice.variable_coriolis) {
             amrex::Print() << "Writing Coriolis factors at level " << lev << std::endl;
             MultiFab sphi(ba2d[lev],dmap[lev],1,ngv);
@@ -772,6 +770,7 @@ ERF::WriteCheckpointFile () const
             VisMF::Write(cphi, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "CosPhi"));
         }
 
+#ifdef ERF_USE_NETCDF
         if (solverChoice.use_real_bcs && solverChoice.init_type == InitType::WRFInput) {
             if (lev == 0) {
                 amrex::Print() << "Writing C1H/C2H/C1F/C2F/RDNW/MUB/PHB variables at level " << lev << std::endl;
@@ -2518,7 +2517,6 @@ ERF::ReadCheckpointFile ()
                                lev, 0, 0, 1, ngv, /*src_ghosts=*/true);
         }
 
-#ifdef ERF_USE_NETCDF
         // Read sinPhi and cosPhi if it exists
         std::string VarCorFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "SinPhi_H");
         if (amrex::FileExists(VarCorFileName)) {
@@ -2530,6 +2528,8 @@ ERF::ReadCheckpointFile ()
             read_checkpoint_mf(*cosPhi_m[lev], MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "CosPhi"),
                                lev, 0, 0, 1, ngv, /*src_ghosts=*/true);
         }
+
+#ifdef ERF_USE_NETCDF
 
         if (solverChoice.use_real_bcs && solverChoice.init_type == InitType::WRFInput) {
             if (lev == 0) {

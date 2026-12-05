@@ -24,8 +24,14 @@ using namespace amrex;
  * erf.rebalance_wrf_input.  The base state is that column with qv as its only water, balanced
  * the same way, so that it varies in the horizontal as the data do.
  *
+ * The latitude and longitude of each column are kept in lat_m and lon_m, with the Coriolis
+ * factors in sinPhi_m and cosPhi_m, as the wrfinput and met_em readers keep them, so that
+ * variable Coriolis, the hurricane tracker and the outputs located by latitude and longitude
+ * use them.
+ *
  * A finer level made at the start of the run takes its base state from the coarser level and
- * its state by interpolation from it, as a level made by a regrid does.
+ * its state by interpolation from it, as a level made by a regrid does; Interp2DArrays gives it
+ * the latitude and longitude.
  *
  * @param[in] lev          level to initialize
  * @param[in] elapsed_time time of the level, for the interpolation from the coarser level
@@ -53,18 +59,46 @@ ERF::init_from_custom_binary (int lev, double elapsed_time)
     }
     Print() << "Initializing level " << lev << " from the custom binary file " << fname << std::endl;
 
-    // The latitude and longitude are read with the fields but not kept here
-    MultiFab latlon(lev_new[Vars::cons].boxArray(), lev_new[Vars::cons].DistributionMap(), 2,
-                    lev_new[Vars::cons].nGrowVect());
+    const BoxArray&            ba = lev_new[Vars::cons].boxArray();
+    const DistributionMapping& dm = lev_new[Vars::cons].DistributionMap();
+
+    MultiFab latlon(ba, dm, 2, lev_new[Vars::cons].nGrowVect());
     FillFromCustomBinaryFile(lev, fname, z_phys_nd[lev],
                              lev_new[Vars::cons], lev_new[Vars::xvel], lev_new[Vars::yvel],
                              lev_new[Vars::zvel], latlon);
 
     // **************************************************************************
+    // The latitude and longitude of each column, and the Coriolis factors.  ba2d holds the
+    // footprint of each grid of ba, in the same order, so each 2-D box takes its values from
+    // the lowest cell of its own grid (they are the same at every height).
+    // **************************************************************************
+    IntVect ngv = lev_new[Vars::cons].nGrowVect(); ngv[2] = 0;
+    lat_m[lev]    = std::make_unique<MultiFab>(ba2d[lev], dm, 1, ngv);
+    lon_m[lev]    = std::make_unique<MultiFab>(ba2d[lev], dm, 1, ngv);
+    sinPhi_m[lev] = std::make_unique<MultiFab>(ba2d[lev], dm, 1, ngv);
+    cosPhi_m[lev] = std::make_unique<MultiFab>(ba2d[lev], dm, 1, ngv);
+    for (MFIter mfi(*lat_m[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        const Box& gbx = mfi.growntilebox();
+        const int  k0  = ba[mfi.index()].smallEnd(2);
+        const Array4<Real const>& ll_arr  = latlon.const_array(mfi);
+        const Array4<Real      >& lat_arr = lat_m[lev]->array(mfi);
+        const Array4<Real      >& lon_arr = lon_m[lev]->array(mfi);
+        const Array4<Real      >& sin_arr = sinPhi_m[lev]->array(mfi);
+        const Array4<Real      >& cos_arr = cosPhi_m[lev]->array(mfi);
+        ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+        {
+            lat_arr(i,j,0) = ll_arr(i,j,k0,0);
+            lon_arr(i,j,0) = ll_arr(i,j,k0,1);
+            const Real lat_rad = ll_arr(i,j,k0,0) * (PI/Real(180.));
+            sin_arr(i,j,0) = std::sin(lat_rad);
+            cos_arr(i,j,0) = std::cos(lat_rad);
+        });
+    }
+
+    // **************************************************************************
     // Put the state in hydrostatic balance, holding theta and the moisture
     // **************************************************************************
-    const BoxArray&            ba = lev_new[Vars::cons].boxArray();
-    const DistributionMapping& dm = lev_new[Vars::cons].DistributionMap();
     const int qv_comp = solverChoice.moisture_indices.qv;
 
     MultiFab rho(lev_new[Vars::cons], make_alias, Rho_comp, 1);
