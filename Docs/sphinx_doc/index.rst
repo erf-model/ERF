@@ -65,7 +65,6 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/Forcings.rst
    theory/Radiation.rst
    theory/LandSurface.rst
-   ProblemInputs.rst
    theory/Forest.rst
    theory/ImmersedBoundarySEB.rst
    theory/ReanalysisData.rst
@@ -74,12 +73,12 @@ In addition to this documentation, there is API documentation for ERF generated 
    :caption: APPLICATIONS
    :maxdepth: 1
 
+   CloudChamber.rst
    theory/WindFarmModels.rst
    theory/FireCoupling.rst
    theory/FloodCoupling.rst
    theory/StructureCoupling.rst
    theory/DustCoupling.rst
-   CloudChamber.rst
 
 .. toctree::
    :caption: IMPLEMENTATION
