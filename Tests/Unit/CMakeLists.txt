@@ -222,6 +222,10 @@ target_sources(${erf_exe_name}
     # through the lower face of the top row and both faces of a coarse/fine row, or the column
     # loses momentum through the face below the top cell (erf-model/ERF#4822).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitMomCountergradient.cpp
+    # Motivation: erf.pbl_type = YSU with erf.enable_ysu_countergradient must route HGAMT_v and
+    # HGAMQ_v into the implicit vertical scalar solves and coarse/fine reflux fluxes, just as MRF
+    # does with erf.enable_mrf_countergradient.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitScalarCountergradient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainPoisson.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainMLMG.cpp
     # Motivation: the opt-in WRF Smagorinsky-2D limits must reproduce WRF's smag2d_km numbers

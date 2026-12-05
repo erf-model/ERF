@@ -1054,6 +1054,17 @@ public:
       return uses_shoc_family();
   }
 
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        fluxes (HGAMT_v, HGAMQ_v) to the implicit vertical scalar solves.
+   * @return True when MRF or YSU is selected with its countergradient switch enabled.
+   */
+  bool uses_scalar_countergradient () const noexcept
+  {
+      return (enable_mrf_countergradient && (pbl_type == PBLType::MRF)) ||
+             (enable_ysu_countergradient && (pbl_type == PBLType::YSU));
+  }
+
   MYNNLevel25 pbl_mynn;
   MYNNLevel2 pbl_mynn_level2; // limiting in the decaying turbulence regime
 
