@@ -1916,6 +1916,12 @@ ERF::ClearLevel (int lev)
     if (auxiliary_inert_tracer && auxiliary_inert_tracer->is_defined(lev)) {
         auxiliary_inert_tracer->destroy(lev);
     }
+    // A fresh SHOC driver, as on restart: the old one's diagnostics (the cloud fraction
+    // radiation reads) and previous-step state must not carry over to a level later made
+    // again on the same grids
+    if (native_shoc_driver[lev]) {
+        native_shoc_driver[lev] = std::make_unique<ShocDriver>(lev, solverChoice);
+    }
     if (sbm_state_manager && sbm_state_manager->is_defined(lev)) {
         sbm_state_manager->destroy(lev);
     }

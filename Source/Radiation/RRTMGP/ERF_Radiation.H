@@ -72,6 +72,9 @@ public:
         // so that levels that stop being nested after regrid will resume radiation computation
         m_is_nested_patch = is_nested_patch;
 
+        // Nothing handed over for earlier grids may be read on these
+        m_subgrid_cldfrac = nullptr;
+
         // Skip radiation on nested patches - heating rates will be interpolated from coarser level.
         // Clear the column layout first, so nothing left from an earlier grid indexes this one.
         if (is_nested_patch) {

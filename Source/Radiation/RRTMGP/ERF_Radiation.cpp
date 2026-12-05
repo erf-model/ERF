@@ -18,6 +18,7 @@
 #include "ERF_Constants.H"
 #include <sstream>
 
+#include <AMReX_String.H>
 #include "ERF_NCInterface.H"
 #include "ERF_Radiation.H"
 #include "ERF_RRTMGP_SurfaceTemperature.H"
@@ -26,6 +27,9 @@
 using namespace amrex;
 
 namespace {
+// Largest in-cloud mixing ratio of cloud water or ice RRTMGP sees [kg/kg] (from E3SM)
+constexpr Real max_incloud_mixing_ratio = Real(0.005);
+
 // Set every entry of a column buffer to val
 template <typename View>
 void
@@ -56,13 +60,14 @@ mixing_ratio_to_cloud_mass (const rrtmgp::amrex_port::Array<Real,2>& mixing_rati
     Table2D<Real const,Order::C> r_tab (rho.data()           , {0,0}, {ncol,nlay});
     Table2D<Real const,Order::C> dz_tab(dz.data()            , {0,0}, {ncol,nlay});
     Table2D<Real,Order::C>       m_tab (cloud_mass.data()    , {0,0}, {ncol,nlay});
+    const Real qmax = max_incloud_mixing_ratio;
     ParallelFor(ncol*nlay, [=] AMREX_GPU_DEVICE (int idx) noexcept
     {
         const int icol = idx / nlay;
         const int ilay = idx % nlay;
         if (cf_tab(icol,ilay) > 0) {
             auto incloud_mixing_ratio = std::min(q_tab(icol,ilay) /
-                                                 std::max(Real(0.0001), cf_tab(icol,ilay)), Real(0.005));
+                                                 std::max(Real(0.0001), cf_tab(icol,ilay)), qmax);
             m_tab(icol,ilay) = incloud_mixing_ratio * r_tab(icol,ilay) * dz_tab(icol,ilay);
         } else {
             m_tab(icol,ilay) = 0;
@@ -210,17 +215,41 @@ Radiation::Radiation (const int& lev,
     // Do MCICA subcolumn sampling
     pp.queryAdd("rad_do_subcol_sampling", m_do_subcol_sampling);
 
-    // The cloud fraction RRTMGP sees: SHOC's where SHOC is the PBL scheme (#5413), as in
-    // E3SM, and otherwise 0 or 1
+    // The cloud fraction RRTMGP sees: SHOC's where SHOC is the PBL scheme (#5413), and
+    // otherwise 0 or 1. It may be given per level, as erf.pbl_type is; one value for the
+    // hierarchy is meant for its SHOC levels and is reset on the others, while a per-level
+    // list must not name shoc for a level without SHOC. Without subcolumn sampling, a
+    // fractional cloud would overstate the cloud optical depth by 1/(cloud fraction), so shoc
+    // is then not the default and is refused.
+    bool any_shoc = false;
+    for (const auto& tc : sc.turbChoice) { any_shoc = any_shoc || tc.uses_native_shoc(); }
     const bool has_shoc = sc.turbChoice[lev].uses_native_shoc();
-    std::string cloud_fraction = has_shoc ? "shoc" : "binary";
-    pp.query("rad_cloud_fraction", cloud_fraction);
-    if (cloud_fraction == "binary") {
-        m_cloud_fraction = CloudFraction::Binary;
-    } else if (cloud_fraction == "shoc") {
-        if (!has_shoc) {
+    std::string cloud_fraction = (has_shoc && m_do_subcol_sampling) ? "shoc" : "binary";
+    query_one_or_per_level(pp, "rad_cloud_fraction", cloud_fraction, lev,
+                           static_cast<int>(sc.turbChoice.size()) - 1);
+    cloud_fraction = amrex::toLower(cloud_fraction);
+    if (cloud_fraction == "shoc" && !has_shoc) {
+        if (!any_shoc) {
+            Abort("erf.rad_cloud_fraction = shoc needs SHOC as the PBL scheme");
+        } else if (pp.countval("rad_cloud_fraction") == 1) {
+            Print() << "erf.rad_cloud_fraction reset to binary on level " << lev
+                    << " (no SHOC there)" << std::endl;
+            cloud_fraction = "binary";
+        } else {
             Abort("erf.rad_cloud_fraction = shoc needs SHOC as the PBL scheme at level "
                   + std::to_string(lev));
+        }
+    }
+    if (cloud_fraction == "binary") {
+        m_cloud_fraction = CloudFraction::Binary;
+        if (has_shoc && !m_do_subcol_sampling && pp.countval("rad_cloud_fraction") == 0) {
+            Print() << "Radiation at level " << lev << ": binary cloud fraction, since"
+                    << " erf.rad_do_subcol_sampling = false" << std::endl;
+        }
+    } else if (cloud_fraction == "shoc") {
+        if (!m_do_subcol_sampling) {
+            Abort("erf.rad_cloud_fraction = shoc needs erf.rad_do_subcol_sampling = true: without"
+                  " it, SHOC's fractional cloud would overstate the cloud optical depth");
         }
         m_cloud_fraction = CloudFraction::Shoc;
     } else {
@@ -427,6 +456,9 @@ Radiation::set_grids (int& level,
             }
         }
     }
+
+    // SHOC's cloud fraction is handed over for one call (set_subgrid_cloud_fraction)
+    m_subgrid_cldfrac = nullptr;
 }
 
 void
@@ -703,6 +735,7 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
     Real cons_lon = m_lon_cons;
     Real rad_t_sfc = m_rad_t_sfc;
     Real rdOcp = m_rdOcp;
+    const Real qmax = max_incloud_mixing_ratio;
 
     // SHOC's cloud fraction, when it is asked for and SHOC has computed one for these
     // grids. Before SHOC's first call on them (the first step, and after a regrid or a
@@ -779,11 +812,17 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
             qi_lay_tab(icol,ilay) = qi;
             // NOTE: The binary (all-or-nothing) cloud fraction is consistent with saturation adjustment and
             //       suited to resolved clouds; with it erf.rad_do_subcol_sampling has no effect (see #5212).
-            //       With SHOC, the liquid fraction is SHOC's and the ice fraction 1 wherever there is
-            //       ice, and the cloud fraction is the larger of the two, as in E3SM.
+            //       With SHOC, the cloud fraction is 1 wherever there is ice, as in the binary one, and
+            //       otherwise SHOC's liquid fraction. That is from SHOC's previous call, so cloud water may
+            //       have moved into a cell it saw as clear, or exceed what its fraction holds at the in-cloud
+            //       cap of mixing_ratio_to_cloud_mass; the fraction is raised to hold it all.
             if (cf_arr) {
-                const Real cf_ice = (qi>Real(0.)) ? Real(1.) : Real(0.);
-                cldfrac_tot_tab(icol,ilay) = amrex::max(amrex::min(amrex::max(cf_arr(i,j,k), Real(0.)), Real(1.)), cf_ice);
+                AMREX_ASSERT(amrex::Math::isfinite(cf_arr(i,j,k)));
+                Real cf_liq = amrex::Clamp(cf_arr(i,j,k), Real(0.), Real(1.));
+                if (qc > Real(0.)) {
+                    cf_liq = amrex::max(cf_liq, amrex::min(qc / qmax, Real(1.)));
+                }
+                cldfrac_tot_tab(icol,ilay) = (qi > Real(0.)) ? Real(1.) : cf_liq;
             } else {
                 cldfrac_tot_tab(icol,ilay) = ((qc+qi)>Real(0.)) ? Real(1.) : Real(0.);
             }
