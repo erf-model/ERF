@@ -737,11 +737,6 @@ Restart from a checkpoint
 * **Caveats:** see :ref:`sec:Checkpoint`.  To keep only the winds of a checkpoint and
   re-initialize the rest, use ``erf.init_vels_from_checkpoint`` instead.
 
-Coupled to E3SM
-~~~~~~~~~~~~~~~
-
-An E3SM-to-ERF route is under development and is not described here yet.
-
 .. _subsec:StartTools:
 
 Tools used to start a run
