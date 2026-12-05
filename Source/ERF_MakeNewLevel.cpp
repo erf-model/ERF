@@ -1072,7 +1072,7 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     // ********************************************************************************************
     // Create the SurfaceLayer arrays at this (new) level
     // ********************************************************************************************
-    apply_custom_binary_surface_data(lev);
+    apply_custom_binary_surface_data(lev, true);
     for (OrientationIter oit; oit; ++oit) {
         Orientation ori = oit();
         const bool eb_surface_layer = static_cast<int>(ori) == Orientation::zlo() && use_eb_surface_layer();
@@ -1838,7 +1838,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // ********************************************************************************************
     // Update the SurfaceLayer arrays at this level
     // ********************************************************************************************
-    apply_custom_binary_surface_data(lev);
+    apply_custom_binary_surface_data(lev, true);
     for (OrientationIter oit; oit; ++oit) {
         Orientation ori = oit();
         if (m_SurfaceLayer[ori] != nullptr) {

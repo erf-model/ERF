@@ -2632,6 +2632,9 @@ add_test_r(CustomBinary_NoForcing           ""  "erf_exec" "plt00010")
 # With surface forcing: the surface layer takes the SST and the land-sea mask of the surface
 # files (in the CustomBinary test's directory)
 add_test_r(CustomBinary_Surface              ""  "erf_exec" "plt00010")
+# The same forcing with a start from an input sounding: the custom binary forcing works with
+# any initial state
+add_test_r(CustomBinary_SoundingForcing      ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent                    ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")
