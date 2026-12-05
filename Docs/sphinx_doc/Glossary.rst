@@ -29,7 +29,7 @@ relevant section.
 
    AMR-Wind
       An incompressible wind-energy flow solver, also built on AMReX, that ERF can
-      drive through boundary-plane data exchange.  See :ref:`CouplingToAMRWind`.
+      drive through boundary-plane data exchange.
 
    API
       Application Programming Interface -- here, the source-level interface of the
