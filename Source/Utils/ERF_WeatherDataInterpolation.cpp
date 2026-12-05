@@ -11,6 +11,7 @@
 #include "ERF.H"
 #include "ERF_ReadCustomBinaryIC.H"
 #include "ERF_Interpolation_Bilinear.H"
+#include "ERF_CustomBinaryFiles.H"
 
 using namespace amrex;
 namespace fs = std::filesystem;
@@ -455,27 +456,10 @@ ERF::WeatherDataInterpolation (const int lev,
 
         std::string folder = solverChoice.custom_binary_boundary_data_dir;
 
-        // Check if folder exists and is a directory
-        if (!fs::exists(folder) || !fs::is_directory(folder)) {
-            throw std::runtime_error("Error: Folder '" + folder + "' does not exist or is not a directory.");
-        }
-
-        std::vector<std::string> bin_files;
-
-        for (const auto& entry : fs::directory_iterator(folder)) {
-            if (!entry.is_regular_file()) continue;
-
-            std::string fname = entry.path().filename().string();
-            if (fname.size() >= 4 && fname.substr(fname.size() - 4) == ".bin") {
-                bin_files.push_back(entry.path().string());
-            }
-        }
-        std::sort(bin_files.begin(), bin_files.end());
-
-    // Check if no .bin files were found
-        if (bin_files.empty()) {
-            throw std::runtime_error("Error: No .bin files found in folder '" + folder + "'.");
-        }
+        // The files in time order, by name (see ERF_CustomBinaryFiles.H)
+        const std::vector<std::string> bin_files =
+            custom_binary_files::list_files(folder, solverChoice.custom_binary_data_interval_in_hrs,
+                                            "erf.custom_binary.boundary_data_dir");
 
         std::string filename1, filename2;
 

@@ -28,6 +28,9 @@ DEPRECATED_KEYS = {
     "erf.anelastic": "set erf.compressibility_type = FullyCompressible, Anelastic or PseudoIncompressible instead",
     "erf.substepping_type": "set erf.timestepping_type = RK3_ImplicitSubstep or RK3_NoSubstepping instead",
     "erf.anelastic_type": "set erf.timestepping_type = RK2 or MidPoint instead",
+    "erf.io_hurricane_eye_tracker": "use erf.hurricane_tracker.output instead",
+    "erf.hurricane_eye_latitude": "use erf.hurricane_tracker.eye_latitude instead",
+    "erf.hurricane_eye_longitude": "use erf.hurricane_tracker.eye_longitude instead",
 }
 RETIRED_VALUES = {
     "erf.init_type": {"real": "WRFInput", "ideal": "WRFInput"},

@@ -34,9 +34,9 @@ erf.rotational_time_period = 86164.0
 
 # HURRICANE EYE TRACKER, from the latitude and longitude of the file; the synthetic low is
 # centered at x = y = 20 km
-erf.io_hurricane_eye_tracker = true
-erf.hurricane_eye_latitude   =  25.18
-erf.hurricane_eye_longitude  = -79.80
+erf.hurricane_tracker.output = true
+erf.hurricane_tracker.eye_latitude   =  25.18
+erf.hurricane_tracker.eye_longitude  = -79.80
 
 # TIME STEP CONTROL
 erf.fixed_dt           = 6.0
