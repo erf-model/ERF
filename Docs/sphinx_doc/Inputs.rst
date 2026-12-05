@@ -3894,10 +3894,14 @@ tools that write these files, are listed in :ref:`sec:WaysToStartARun`.
 | **erf.hindcast_zhi_sponge_strength**      | strength of the upper sponge; required if                | Real > 0           | -1.0 (must be    |
 |                                           | ``hindcast_zhi_sponge_damping`` is true                  |                    | set)             |
 +-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_surface_bcs**              | set the surface boundary conditions from hindcast data   | Boolean            | false            |
+| **erf.hindcast_surface_bcs**              | take the SST and the land-sea mask of the surface layer  | Boolean            | false            |
+|                                           | from the hindcast surface files (see                     |                    |                  |
+|                                           | :ref:`subsec:HindCastSurfaceForcing`); needs             |                    |                  |
+|                                           | ``init_type`` = CustomBinary                             |                    |                  |
 +-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_surface_data_dir**         | directory containing the hindcast surface data; read     | String             | None             |
-|                                           | only if ``hindcast_surface_bcs`` is true                 |                    |                  |
+| **erf.hindcast_surface_data_dir**         | directory containing the hindcast surface data; required | String             | None (must be    |
+|                                           | if ``hindcast_surface_bcs`` is true, which also needs    |                    | set)             |
+|                                           | ``hindcast_data_interval_in_hrs``                        |                    |                  |
 +-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.io_hurricane_eye_tracker**          | write out files tracking the eye of a hurricane          | Boolean            | false            |
 +-------------------------------------------+----------------------------------------------------------+--------------------+------------------+

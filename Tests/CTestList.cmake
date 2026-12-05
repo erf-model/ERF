@@ -2626,6 +2626,9 @@ add_test_plotfile_header(Plotfile3D_DryUnavailableSelection "" "erf_exec" "plt00
 # A start from a custom binary file, with lateral forcing from files of the same format, on the
 # standard executable (the files are synthetic; see test_files/CustomBinary)
 add_test_r(CustomBinary                      ""  "erf_exec" "plt00010")
+# With surface forcing: the surface layer takes the SST and the land-sea mask of the surface
+# files (in the CustomBinary test's directory)
+add_test_r(CustomBinary_Surface              ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent                    ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")
