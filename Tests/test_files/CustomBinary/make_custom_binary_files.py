@@ -19,6 +19,10 @@ The surface files (surface/) have the layout erftools writes for ERA5 surface da
 heat flux, friction velocity and land-sea mask, each nx*ny.  Land (mask 1) lies west of x = 0,
 water east of it; the SST warms eastward, and by 0.5 K from the first file to the second.
 
+input_sounding is a WRF-style sounding of the same atmosphere, away from the low (first line:
+surface pressure [hPa], potential temperature [K] and water vapor [g/kg]; then height [m],
+potential temperature, water vapor, u and v), for a run started from it and forced by the files.
+
 Only the Python standard library is used, so the files can be remade anywhere.
 """
 import math
@@ -54,6 +58,17 @@ def column(x, y, du):
         v = 8.0 * (x - XC) / R0 * bump
         prof.append((rho, u, v, 0.0, theta, qv, qc, 0.0))
     return prof
+
+
+def write_sounding(path):
+    x, y = X[0], Y[0]          # a column far from the low
+    prof = column(x, y, 0.0)
+    p_sfc = 101000.0
+    with open(path, "w") as f:
+        f.write("%.2f %.4f %.4f\n" % (p_sfc / 100.0, prof[0][4], prof[0][5] * 1000.0))
+        for k, z in enumerate(Z):
+            rho, u, v, w, theta, qv, qc, qr = prof[k]
+            f.write("%.1f %.4f %.4f %.4f %.4f\n" % (z, theta, qv * 1000.0, u, v))
 
 
 def write_surface(path, dsst):
@@ -102,6 +117,7 @@ if __name__ == "__main__":
     os.makedirs(os.path.join(here, "boundary"), exist_ok=True)
     write(os.path.join(here, "boundary", "ERF_IC_2025_01_01_00_00.bin"), 0.0)
     write(os.path.join(here, "boundary", "ERF_IC_2025_01_01_01_00.bin"), 1.0)
+    write_sounding(os.path.join(here, "input_sounding"))
     os.makedirs(os.path.join(here, "surface"), exist_ok=True)
     write_surface(os.path.join(here, "surface", "ERF_Surface_2025_01_01_00_00.bin"), 0.0)
     write_surface(os.path.join(here, "surface", "ERF_Surface_2025_01_01_01_00.bin"), 0.5)

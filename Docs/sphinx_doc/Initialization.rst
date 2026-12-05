@@ -707,7 +707,8 @@ ERA5 or GFS to custom binary files through erftools (``erf.init_type = CustomBin
   - The initial-condition file holds the atmosphere only, with no terrain or land fields,
     and one height per level.  Where terrain and land fields should come from for this route
     is open (issue `#5476 <https://github.com/erf-model/ERF/issues/5476>`__).
-  - The forcing options take effect only with ``erf.init_type = CustomBinary``.
+  - The forcing options work with any ``erf.init_type``: a ``wrfinput`` start, with its terrain
+    and land fields, can be forced by ERA5 data (:ref:`subsec:CustomBinaryForcingAnyStart`).
   - See :ref:`sec:ReanalysisData` for the full set of inputs.
 
 An input sounding or another idealized base state
