@@ -5592,7 +5592,9 @@ RRTMGP Radiation Model
 ERF allows for radiative heating computations with RRTMGP, in one of two implementations
 chosen by ``erf.rrtmgp_backend``, which give the same answers bit for bit: ERF's AMReX port
 (``amrex``), which needs neither Kokkos nor the RRTMGP library, or the RRTMGP library's
-Kokkos classes (``kokkos``).
+Kokkos classes (``kokkos``). In single precision (``PRECISION = FLOAT`` /
+``ERF_PRECISION=SINGLE``) only ``amrex`` is allowed: the RRTMGP library's minor-gas
+scaling overflows there, so ``kokkos`` and ``both`` abort.
 
 The AMReX backend is in every build with netCDF, which it uses to read the lookup tables:
 with cmake, ``-DERF_ENABLE_NETCDF:BOOL=ON``; with gmake, ``USE_NETCDF = TRUE``.
@@ -5643,9 +5645,9 @@ List of Parameters
 |                                       |                                                          |                    | kernel launch overhead.            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rrtmgp_backend**                | The implementation of RRTMGP: ``amrex``, ERF's AMReX     | amrex, kokkos,     | kokkos when built with             |
-|                                       | port, which needs neither Kokkos nor the RRTMGP library  | both               | ``USE_RRTMGP = TRUE``, otherwise   |
-|                                       | and is in every build with netCDF; ``kokkos``, the       |                    | amrex                              |
-|                                       | RRTMGP library's Kokkos classes, which needs             |                    |                                    |
+|                                       | port, which needs neither Kokkos nor the RRTMGP library  | both               | ``USE_RRTMGP = TRUE`` in double    |
+|                                       | and is in every build with netCDF; ``kokkos``, the       |                    | precision, otherwise amrex.        |
+|                                       | RRTMGP library's Kokkos classes, which needs             |                    | Single precision allows only amrex |
 |                                       | ``USE_RRTMGP = TRUE``; or ``both``, which runs the two,  |                    |                                    |
 |                                       | keeps the Kokkos answer, checks that their lookup        |                    |                                    |
 |                                       | tables are the same and prints, after each radiation     |                    |                                    |
