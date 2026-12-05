@@ -91,7 +91,8 @@ struct Case
         }
     }
 
-    // The even mirror of TerrainPoisson::apply_bcs on every face (x, then y, then z)
+    // The ghost cells of TerrainPoisson::apply_bcs: an even mirror on every face but the bottom,
+    // where the ghost is extrapolated linearly (x, then y, then z)
     void mirror (MultiFab& phi) const
     {
         phi.FillBoundary(geom.periodicity());
@@ -105,7 +106,20 @@ struct Case
             if (bx.smallEnd(1) == lo.y) { ParallelFor(makeSlab(bx2,1,lo.y), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j-1,k) = f(i,j,k); }); }
             if (bx.bigEnd(1)   == hi.y) { ParallelFor(makeSlab(bx2,1,hi.y), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j+1,k) = f(i,j,k); }); }
             Box gbx(bx); gbx.grow(0,1); gbx.grow(1,1);
-            if (bx.smallEnd(2) == lo.z) { ParallelFor(makeSlab(gbx,2,lo.z), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j,k-1) = f(i,j,k); }); }
+            if (bx.smallEnd(2) == lo.z) {
+                // extrapolate on the columns that are filled (inside the domain in x and y),
+                // then mirror that ghost row across the lateral walls, x first and then y
+                Box cbx(gbx);
+                cbx.setSmall(0, amrex::max(cbx.smallEnd(0), lo.x)); cbx.setBig(0, amrex::min(cbx.bigEnd(0), hi.x));
+                cbx.setSmall(1, amrex::max(cbx.smallEnd(1), lo.y)); cbx.setBig(1, amrex::min(cbx.bigEnd(1), hi.y));
+                ParallelFor(makeSlab(cbx,2,lo.z), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j,k-1) = Real(2.0)*f(i,j,k) - f(i,j,k+1); });
+                const Box row = makeSlab(cbx, 2, lo.z-1);
+                if (bx.smallEnd(0) == lo.x) { ParallelFor(makeSlab(row,0,lo.x), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i-1,j,k) = f(i,j,k); }); }
+                if (bx.bigEnd(0)   == hi.x) { ParallelFor(makeSlab(row,0,hi.x), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i+1,j,k) = f(i,j,k); }); }
+                Box rowy(row); rowy.setSmall(0, gbx.smallEnd(0)); rowy.setBig(0, gbx.bigEnd(0));
+                if (bx.smallEnd(1) == lo.y) { ParallelFor(makeSlab(rowy,1,lo.y), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j-1,k) = f(i,j,k); }); }
+                if (bx.bigEnd(1)   == hi.y) { ParallelFor(makeSlab(rowy,1,hi.y), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j+1,k) = f(i,j,k); }); }
+            }
             if (bx.bigEnd(2)   == hi.z) { ParallelFor(makeSlab(gbx,2,hi.z), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j,k+1) = f(i,j,k); }); }
         }
         phi.FillBoundary(geom.periodicity());
@@ -196,6 +210,9 @@ TEST(TerrainMLMG, FluxesAreTerrainPoissonFluxes)
     MultiFab tmp(c.ba, c.dm, 1, 0);
     mlmg.apply({&tmp}, {&x});
     mlmg.getFluxes({{&f[0], &f[1], &f[2]}}, {&x});
+    // getFluxes fills the ghost cells of x by AMReX's own rule (an even reflection, which
+    // differs from ERF's below the ground); the reference uses ERF's ghost cells
+    c.mirror(x);
 
     const auto dxinv = c.geom.InvCellSizeArray();
     const int top[3] = {NX, NY, NZ};
