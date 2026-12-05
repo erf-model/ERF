@@ -63,7 +63,6 @@ prognostic variables. See :ref:`sec:SpectralBinMicrophysics`.
 | Method (SDM)       |                         |             |             |                 |             |
 +--------------------+-------------------------+-------------+-------------+-----------------+-------------+
 
-
 .. warning::
 
    ``SBM`` currently provides resolved liquid-spectrum advection on one
@@ -81,23 +80,15 @@ prognostic variables. See :ref:`sec:SpectralBinMicrophysics`.
    number concentration fields: :math:`n_n` (CCN number concentration), :math:`n_c` (cloud droplet number
    concentration), and :math:`n_r` (rain drop number concentration).
 
-The super-droplet method (SDM) is a particle-based, probabilistic approach to cloud
-microphysics: it tracks computational particles ("super-droplets"), each standing for
-many real droplets with the same attributes, rather than bulk mixing ratios. It is
-selected with ``erf.moisture_model = SuperDroplets`` and needs a build with particles
-enabled. The method, its inputs and its outputs are described in
-:ref:`sec:SuperDroplets`.
+Common to all schemes
+---------------------
 
-.. toctree::
-   :hidden:
-
-   /SpectralBinMicrophysics
-   /SuperDroplets
+These apply whichever scheme is selected.
 
 .. _anelastic-microphysics-thermodynamics:
 
 Anelastic and pseudo-incompressible microphysics thermodynamics
----------------------------------------------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ERF supplies the thermodynamic pressure used by supported Eulerian
 microphysics schemes and by ``SuperDroplets``. The pressure and temperature
@@ -157,8 +148,63 @@ pressure; see :ref:`superdroplets-anelastic-compatibility` for its thermodynamic
 and particle-process coupling, including the fixed inverse Exner factor for
 latent heating.
 
+.. _saturation-vapor-pressure:
+
+Saturation Vapor Pressure
+~~~~~~~~~~~~~~~~~~~~~~~~~
+ERF computes the saturation vapor pressures over water, :math:`e_{sw}(T)`, and ice, :math:`e_{si}(T)`, with
+the correlation selected by ``erf.saturation_method``. The same choice is used by the microphysics schemes, the
+surface layer, the land surface model, the PBL schemes, the moist initializations and the diagnostics.
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``erf.saturation_method``
+     - Water
+     - Ice
+   * - ``Flatau`` (default)
+     - Flatau et al. (1992) polynomial over (-70, 70) C; Bolton above
+     - Flatau et al. (1992) polynomial over [-60, 0] C
+   * - ``MurphyKoop``
+     - Murphy & Koop (2005), fit over 123-332 K
+     - Murphy & Koop (2005), fit down to 110 K
+   * - ``GoffGratch``
+     - Goff & Gratch (1946) down to -70 C
+     - Goff & Gratch (1946) down to -100 C
+   * - ``Bolton``
+     - Bolton (1980) down to -35 C
+     - none; Murphy & Koop throughout
+   * - ``Huang``
+     - Huang (2018) down to -80 C
+     - Huang (2018) down to -100 C
+
+Colder than the range listed, every correlation falls back to Murphy & Koop (2005), which is evaluated
+unchanged below its own fit limits. The fallback is not blended, so the value and its derivative can jump
+slightly at the switch. The Flatau ice polynomial is published down to -90 C but runs up to ~28% low below
+about -75 C, so ERF switches to Murphy & Koop at -60 C, where the two curves cross (they differ there by less
+than 0.01% in value and about 0.1% in derivative). Above freezing (273.16 K) the ice saturation pressure is 0,
+except in Morrison, WSM6 and WDM6, which follow the water curve there.
+
+A run with a moisture model prints a one-time warning when any cell drops below 160 K, which is colder than
+any real tropopause and usually means the run is going unstable, and aborts below 110 K, the coldest
+temperature any correlation is fit to (the Murphy & Koop ice fit).
+
+``Flatau`` is the default because it is the correlation ERF has always used, so existing results are
+unchanged, and its polynomials are inexpensive to evaluate and match Murphy & Koop to within about 1%
+between -40 and 40 C. ``MurphyKoop`` is the most accurate choice over the widest range and
+is recommended for very cold (upper-troposphere, stratosphere or polar) conditions. ``GoffGratch``,
+``Bolton`` and ``Huang`` are available to match other models or reference solutions that use them; for
+example, the moist bubble, squall line and supercell initializations use Huang (2018) whenever
+``prob.use_empirical_psat = true``.
+
+Morrison, WSM6 and WDM6 keep their own correlations by default, so the native C++ schemes stay bit-for-bit
+with their Fortran originals: Morrison uses the Flatau polynomials with Goff-Gratch below 195.8 K (ice) and
+202 K (water), and WSM6/WDM6 integrate the Clausius-Clapeyron relation with a temperature-dependent latent
+heat. Setting ``erf.override_native_saturation = true`` makes them use ``erf.saturation_method`` instead;
+it requires their native C++ implementation.
+
 Surface precipitation accumulations
------------------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Each microphysics scheme that sediments precipitation keeps internal surface
 accumulator fields for the mass that reaches the lower boundary. The available
@@ -209,9 +255,20 @@ The flood coupling, the force-restore snow layer and the 2D plotfile use this
 split. Noah-MP still forms its snow ratio from the snow and graupel alone, so
 there the cloud ice of WSM6 and WDM6 counts as rain.
 
+Schemes
+-------
+
+The scheme is selected with ``erf.moisture_model``. The spectral-bin (SBM) and
+super-droplet (SDM) methods are described on pages of their own.
+
+.. toctree::
+   :hidden:
+
+   /SpectralBinMicrophysics
+   /SuperDroplets
 
 Kessler
--------
+~~~~~~~
 The Kessler microphysics model is a simple version of cloud microphysics which has precipitation only in the form of rain. Hence :math:`q_p = q_r`.
 Governing equations for the microphysical quantities for Kessler microphysics from `gabervsek2012dry`_ are
 
@@ -251,7 +308,7 @@ of the source terms are given below.
    \newgeometry{left=2cm,right=2cm,top=2cm,bottom=2cm}
 
 Rate of condensation of water vapor/evaporation of cloud water
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 From `klemp1978simulation`_, we have the following expressions.
 
@@ -268,7 +325,7 @@ If the air is not saturated, i.e. :math:`q_v < q_{vs}`, then cloud water evapora
     E_c = \frac{q_{vs} - q_v}{1 + \cfrac{q_{vs}^*4093L}{c_p(T-36)^2}}
 
 Rate of autoconversion of cloud water into rain
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The rate of autoconversion of cloud water into rain is given by
 
@@ -278,7 +335,7 @@ The rate of autoconversion of cloud water into rain is given by
 where :math:`k_1 = 0.001` s\ :sup:`-1`, :math:`a = 0.001` kg kg\ :sup:`-1`.
 
 Rate of accretion of cloud water into rain water drops
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The rate of accretion of cloud water into rain water drops is given by
 
@@ -288,7 +345,7 @@ The rate of accretion of cloud water into rain water drops is given by
 where :math:`k_2= 2.2` s\ :sup:`-1`.
 
 The rate of evaporation of rain into water vapor
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The rate of evaporation of rain into water vapor is given by
 
@@ -298,7 +355,7 @@ The rate of evaporation of rain into water vapor is given by
 where the ventilation factor :math:`C = 1.6 + 124.9(\overline{\rho}q_r)^{0.2046}`.
 
 Terminal fall velocity of rain
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The terminal fall velocity of rain is given by (Klemp and Wilhelmson, 1978)
 
@@ -315,9 +372,8 @@ with :math:`\overline{\rho}` in kg/m\ :sup:`3`.
 
    \restoregeometry
 
-
 Morrison
---------
+~~~~~~~~
 
 The Morrison microphysics model in ERF is a direct Fortran to C++ conversion of the Morrison
 microphysics module in WRF.  For the relevant paper, please see Morrison et al, MWR, 2009.
@@ -325,12 +381,11 @@ The specific Fortran file which was ported was `module_mp_morr_two_moment.F`_
 
 .. _`module_mp_morr_two_moment.F`: https://github.com/wrf-model/WRF/blob/master/phys/module_mp_morr_two_moment.F
 
-
 WRF Single-Moment 6-Class (WSM6)
---------------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Overview
-~~~~~~~~
+^^^^^^^^
 
 The WRF Single-Moment 6-class (WSM6) microphysics scheme is a bulk microphysics parameterization
 that predicts mass mixing ratios for water vapor and five hydrometeor species (cloud water, cloud
@@ -345,7 +400,7 @@ compiled only when explicitly enabled at build time.
 .. _`module_mp_wsm6.F`: https://github.com/wrf-model/WRF/blob/master/phys/module_mp_wsm6.F
 
 Prognostic Variables
-~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^
 
 WSM6 transports the following mass mixing ratios (in addition to :math:`q_v` and :math:`q_c`):
 
@@ -360,7 +415,7 @@ vary among hydrometeor species; for example, rain uses a Marshall–Palmer-type 
 while the snow intercept parameter has a temperature dependence.
 
 Implementation
-~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^
 
 ERF provides two implementations of WSM6. They are distinguished by what they are, not by
 where they run: the Fortran bridge never executes on the device, and the native C++ path runs
@@ -377,7 +432,7 @@ called on the host.
 processes. This is the path a default build takes on both CPU and GPU.
 
 Configuration
-~~~~~~~~~~~~~
+^^^^^^^^^^^^^
 
 WSM6 is enabled by setting the moisture model in the input file:
 
@@ -401,7 +456,7 @@ When built with the Fortran bridge enabled, runtime selection is controlled by
 ``erf.use_wsm6_cpp_answer`` (0 = Fortran bridge, 1 = native C++).
 
 Output Variables
-~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^
 
 WSM6 provides the following diagnostic outputs:
 
@@ -411,7 +466,7 @@ WSM6 provides the following diagnostic outputs:
 The surface precipitation fields are normalized to liquid-water-equivalent units of kg/m\ :sup:`2`.
 
 References
-~~~~~~~~~~
+^^^^^^^^^^
 
 The WSM6 scheme is documented in:
 
@@ -420,7 +475,7 @@ The WSM6 scheme is documented in:
 The ERF implementation is derived from WRF's `module_mp_wsm6.F`_.
 
 Example Cases
-~~~~~~~~~~~~~
+^^^^^^^^^^^^^
 
 WSM6 is used in several test cases:
 
@@ -429,12 +484,11 @@ WSM6 is used in several test cases:
 - ``Exec/CanonicalTests/Hurricanes/InputFiles/Katrina/inputs_Katrina_adv_most_bulk_WSM6_MRF_smag2d``: Hurricane Katrina simulation with WSM6 and MRF PBL scheme
 - ``Exec/CanonicalTests/Hurricanes/InputFiles/Katrina/inputs_Katrina_adv_most_bulk_WSM6_MYJ_smag2d``: Hurricane Katrina simulation with WSM6 and MYJ PBL scheme
 
-
 WRF Double-Moment 6-Class (WDM6)
---------------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Overview
-~~~~~~~~
+^^^^^^^^
 
 The WRF Double-Moment 6-class (WDM6) microphysics scheme extends WSM6 by adding double-moment
 (mass and number) prediction for warm-rain species while retaining single-moment (mass only)
@@ -452,7 +506,7 @@ water species (including water vapor) and three number concentration fields.
 .. _`module_mp_wdm6.F`: https://github.com/wrf-model/WRF/blob/v4.7.1/phys/module_mp_wdm6.F
 
 Prognostic Variables
-~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^
 
 WDM6 transports the following state variables (in addition to :math:`q_v` and :math:`q_c`):
 
@@ -473,7 +527,7 @@ The aerosol concentration :math:`n_n` serves as the source for cloud droplet act
 the scheme to represent aerosol indirect effects on cloud and precipitation development.
 
 Implementation
-~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^
 
 ERF provides two implementations of WDM6. As with WSM6, the Fortran bridge is CPU-only and the
 native C++ path runs on both CPU and GPU.
@@ -530,7 +584,7 @@ The implementation handles both graupel and hail regimes via the ``hail_opt`` pa
 modifies fall speed coefficients and size distribution parameters for the graupel/hail category.
 
 Configuration
-~~~~~~~~~~~~~
+^^^^^^^^^^^^^
 
 **Build Configuration**
 
@@ -589,7 +643,7 @@ properties:
 +-------------------------+--------------------+--------------------+
 
 Output Variables
-~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^
 
 WDM6 provides the following diagnostic outputs:
 
@@ -601,7 +655,7 @@ The surface precipitation fields accumulate throughout the simulation and are no
 liquid-water-equivalent units of kg/m\ :sup:`2` for consistent comparison across schemes.
 
 References
-~~~~~~~~~~
+^^^^^^^^^^
 
 The WDM6 scheme is documented in:
 
@@ -612,7 +666,7 @@ The WDM6 scheme is documented in:
 The ERF implementation is derived from WRF v4.7.1's `module_mp_wdm6.F`_.
 
 Example Cases
-~~~~~~~~~~~~~
+^^^^^^^^^^^^^
 
 Three test cases demonstrate WDM6 capabilities:
 
@@ -621,7 +675,7 @@ Three test cases demonstrate WDM6 capabilities:
 - ``Exec/RegTests/Bubble/inputs_BF02_moist_bubble_wdm6_hail``: Moist bubble with hail regime (``wdm6.hail_opt = 1``)
 
 Single Moment (SAM)
--------------------
+~~~~~~~~~~~~~~~~~~~
 The conversion rates among the moist hydrometeors are parameterized assuming that
 
 .. math::
@@ -644,7 +698,7 @@ Marat F. Khairoutdinov and David A. Randall's (J. Atm Sciences, 607, 1983).
 The implementation of microphysics model in ERF is similar to the that in the SAM code (http://rossby.msrc.sunysb.edu/SAM.html)
 
 Accretion
-~~~~~~~~~~~~
+^^^^^^^^^^^^
 There are several different type of accretional growth mechanisms that need to be included; these describe
 the interaction of water vapor and cloud water with rain water.
 
@@ -659,29 +713,28 @@ The accretion of raindrops by accretion of cloud water is
    Q_{racw} = \frac{\pi E_{RW}n_{0R}\alpha q_{c}\Gamma(3+b)}{4\lambda_{R}^{3+b}}(\frac{\rho_{0}}{\rho})^{1/2}
 
 The bergeron Process
-~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^
 The cloud water transform to snow by deposition and rimming can be written as
 
 .. math::
    Q_{sfw} = N_{150}\left(\alpha_{1}m_{150}^{\alpha_{2}}+\pi E_{iw}\rho q_{c}R_{150}^{2}U_{150}\right)
 
 Autoconversion
-~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^
 The collision and coalescence of cloud water to from raindrops is parameterized as following
 
 .. math::
    Q_{raut} = \rho\left(q_{c}-q_{c0}\right)^{2}\left[1.2 \times 10^{-4}+{1.569 \times 10^{-12}N_{1}/[D_{0}(q_{c}-q_{c0})]}\right]^{-1}
 
 Evaporation
-~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^
 The evaporation rate of rain is
 
 .. math::
    Q_{revp} = 2\pi(S-1)n_{0R}[0.78\lambda_{R}^{-2}+0.31S_{c}^{1/3}\Gamma[(b+5)/2]a^{1/2}\mu^{-1/2}(\frac{\rho_{0}}{\rho})^{1/4}\lambda_{R}^{(b+5)/2}](\frac{1}{\rho})(\frac{L_{v}^{2}}{K_{0}R_{w}T^{2}}+\frac{1}{\rho r_{s}\psi})^{-1}
 
-
 Saturation Adjustment (SatAdj)
-------------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The saturation adjustment microphysics model is a warm-cloud, cell-local adjustment scheme that only transports
 water vapor, :math:`q_v`, and cloud water, :math:`q_c`. It does not include rain, ice, sedimentation,
 autoconversion, accretion, or subgrid cloud fraction. Pressure is diagnosed from the local cell state and the
@@ -757,63 +810,8 @@ back to Pa when recomputing :math:`\theta` from :math:`T`.
 When SHOC is enabled, SatAdj condensation is disabled so that SHOC owns the phase-change adjustment and ERF
 does not double-apply condensation tendencies.
 
-.. _saturation-vapor-pressure:
-
-Saturation Vapor Pressure
--------------------------
-ERF computes the saturation vapor pressures over water, :math:`e_{sw}(T)`, and ice, :math:`e_{si}(T)`, with
-the correlation selected by ``erf.saturation_method``. The same choice is used by the microphysics schemes, the
-surface layer, the land surface model, the PBL schemes, the moist initializations and the diagnostics.
-
-.. list-table::
-   :header-rows: 1
-
-   * - ``erf.saturation_method``
-     - Water
-     - Ice
-   * - ``Flatau`` (default)
-     - Flatau et al. (1992) polynomial over (-70, 70) C; Bolton above
-     - Flatau et al. (1992) polynomial over [-60, 0] C
-   * - ``MurphyKoop``
-     - Murphy & Koop (2005), fit over 123-332 K
-     - Murphy & Koop (2005), fit down to 110 K
-   * - ``GoffGratch``
-     - Goff & Gratch (1946) down to -70 C
-     - Goff & Gratch (1946) down to -100 C
-   * - ``Bolton``
-     - Bolton (1980) down to -35 C
-     - none; Murphy & Koop throughout
-   * - ``Huang``
-     - Huang (2018) down to -80 C
-     - Huang (2018) down to -100 C
-
-Colder than the range listed, every correlation falls back to Murphy & Koop (2005), which is evaluated
-unchanged below its own fit limits. The fallback is not blended, so the value and its derivative can jump
-slightly at the switch. The Flatau ice polynomial is published down to -90 C but runs up to ~28% low below
-about -75 C, so ERF switches to Murphy & Koop at -60 C, where the two curves cross (they differ there by less
-than 0.01% in value and about 0.1% in derivative). Above freezing (273.16 K) the ice saturation pressure is 0,
-except in Morrison, WSM6 and WDM6, which follow the water curve there.
-
-A run with a moisture model prints a one-time warning when any cell drops below 160 K, which is colder than
-any real tropopause and usually means the run is going unstable, and aborts below 110 K, the coldest
-temperature any correlation is fit to (the Murphy & Koop ice fit).
-
-``Flatau`` is the default because it is the correlation ERF has always used, so existing results are
-unchanged, and its polynomials are inexpensive to evaluate and match Murphy & Koop to within about 1%
-between -40 and 40 C. ``MurphyKoop`` is the most accurate choice over the widest range and
-is recommended for very cold (upper-troposphere, stratosphere or polar) conditions. ``GoffGratch``,
-``Bolton`` and ``Huang`` are available to match other models or reference solutions that use them; for
-example, the moist bubble, squall line and supercell initializations use Huang (2018) whenever
-``prob.use_empirical_psat = true``.
-
-Morrison, WSM6 and WDM6 keep their own correlations by default, so the native C++ schemes stay bit-for-bit
-with their Fortran originals: Morrison uses the Flatau polynomials with Goff-Gratch below 195.8 K (ice) and
-202 K (water), and WSM6/WDM6 integrate the Clausius-Clapeyron relation with a temperature-dependent latent
-heat. Setting ``erf.override_native_saturation = true`` makes them use ``erf.saturation_method`` instead;
-it requires their native C++ implementation.
-
 Virtual Temperature Effects (MoistNoCondensation)
--------------------------------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The virtual temperature effects moisture model is a simplification of the
 saturation adjustment model above. It removes the condensation operation so
 that water vapor, :math:`q_{v}`, will impact pressure, through the EOS, and
