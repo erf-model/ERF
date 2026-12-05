@@ -46,7 +46,6 @@ In addition to this documentation, there is API documentation for ERF generated 
    Inputs.rst
    InputsSchema.rst
    Initialization.rst
-   CloudChamber.rst
    BestPractices.rst
    AgenticWorkFlow.rst
    ERFKnowledgeAssistant.rst
@@ -82,6 +81,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/FloodCoupling.rst
    theory/StructureCoupling.rst
    theory/DustCoupling.rst
+   CloudChamber.rst
 
 .. toctree::
    :caption: IMPLEMENTATION
