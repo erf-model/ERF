@@ -204,6 +204,11 @@ ERF can also start from a binary file of a simple custom format:
     its state by interpolation from it.
   - The domain must lie inside the data: four cells inside them in x and y, and below their
     top level in z.
+  - The latitude and longitude of each column are kept, as for a ``wrfinput`` or ``met_em``
+    file: Coriolis uses them (``erf.variable_coriolis`` defaults to true for this init type),
+    and so do the hurricane eye tracker, the earth-relative winds of the 2-D plotfile, and
+    stations and samplers placed by latitude and longitude.  The map factors are 1: the file
+    does not record its projection.
   - No problem perturbation is added and ``erf.prob_name`` is not needed.
   - ``erf.init_type = HindCast`` and ``erf.hindcast_IC_filename``, the former names, are still
     accepted, with a warning.

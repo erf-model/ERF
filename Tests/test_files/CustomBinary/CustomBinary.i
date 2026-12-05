@@ -33,10 +33,17 @@ erf.hindcast_data_interval_in_hrs    = 1.0
 erf.hindcast_lateral_sponge_strength = 0.3
 erf.hindcast_lateral_sponge_length   = 5000.0
 
-# CORIOLIS, with the latitude of the forcing data
+# CORIOLIS, with the latitude of each column of the file (erf.variable_coriolis is true by
+# default for CustomBinary)
 erf.use_coriolis = true
 erf.coriolis_3d  = true
 erf.rotational_time_period = 86164.0
+
+# HURRICANE EYE TRACKER, from the latitude and longitude of the file; the synthetic low is
+# centered at x = y = 20 km
+erf.io_hurricane_eye_tracker = true
+erf.hurricane_eye_latitude   =  25.18
+erf.hurricane_eye_longitude  = -79.80
 
 # TIME STEP CONTROL
 erf.fixed_dt           = 6.0
@@ -57,7 +64,7 @@ erf.check_int       = 1000
 
 # PLOTFILES
 erf.plot_file_1     = plt
-erf.plot_int_1      = 1000
+erf.plot_int_1      = 5
 erf.plot_vars_1     = density x_velocity y_velocity z_velocity pressure theta qv qc pres_hse dens_hse
 
 # PHYSICS

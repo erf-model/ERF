@@ -2626,6 +2626,9 @@ add_test_plotfile_header(Plotfile3D_DryUnavailableSelection "" "erf_exec" "plt00
 # A start from a custom binary file, with lateral forcing from files of the same format, on the
 # standard executable (the files are synthetic; see test_files/CustomBinary)
 add_test_r(CustomBinary                      ""  "erf_exec" "plt00010")
+# The same start without lateral forcing: Coriolis and the eye tracker take the latitude and
+# longitude of the file (it reads the file of the CustomBinary test from that test's directory)
+add_test_r(CustomBinary_NoForcing           ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent                    ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")

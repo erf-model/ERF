@@ -3254,8 +3254,10 @@ Gravity and Coriolis
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.use_coriolis**            | include the Coriolis forcing                             | Boolean            | false            |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.variable_coriolis**       | allow the Coriolis frequency to vary spatially rather    | Boolean            | false            |
-|                                 | than using a single latitude                             |                    |                  |
+| **erf.variable_coriolis**       | allow the Coriolis frequency to vary spatially rather    | Boolean            | false (true for  |
+|                                 | than using a single latitude, from the latitude of each  |                    | init_type =      |
+|                                 | column of a ``wrfinput``, ``met_em`` or custom binary    |                    | CustomBinary)    |
+|                                 | file                                                     |                    |                  |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.rotational_time_period**  | rotational period of the planet [s], used to form the    | Real > 0           | 86400.0          |
 |                                 | Coriolis factor; read only if ``use_coriolis`` is true   |                    |                  |
@@ -3899,7 +3901,9 @@ tools that write these files, are listed in :ref:`sec:WaysToStartARun`.
 | **erf.hindcast_surface_data_dir**         | directory containing the hindcast surface data; read     | String             | None             |
 |                                           | only if ``hindcast_surface_bcs`` is true                 |                    |                  |
 +-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.io_hurricane_eye_tracker**          | write out files tracking the eye of a hurricane          | Boolean            | false            |
+| **erf.io_hurricane_eye_tracker**          | write out files tracking the eye of a hurricane; needs   | Boolean            | false            |
+|                                           | the latitude and longitude of each column, so            |                    |                  |
+|                                           | ``init_type`` = WRFInput, Metgrid or CustomBinary        |                    |                  |
 +-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.hurricane_eye_latitude**            | approximate latitude of the hurricane eye in the initial | Real               | must be set      |
 |                                           | condition; required if ``io_hurricane_eye_tracker`` is   |                    |                  |
@@ -4074,9 +4078,9 @@ A few inputs read at initialization are documented with the feature they belong
 to rather than here: ``erf.init_vels_from_checkpoint`` reuses the velocity field
 from a checkpoint while re-initializing the rest of the state (see
 :ref:`sec:Initialization`), ``erf.prob_name`` selects the built-in problem setup,
-``erf.nc_low_file`` supplies the low-resolution NetCDF data used by
-:ref:`sec:HindCast` (and, with ``erf.init_type = WRFInput``, the wrflowinp SST for level 0;
-``erf.nc_low_file_<lev>`` gives a finer level its own, see :ref:`subsec:wrflow-per-level`),
+``erf.nc_low_file`` supplies, with ``erf.init_type = WRFInput``, the wrflowinp SST for level 0
+(``erf.nc_low_file_<lev>`` gives a finer level its own; see :ref:`sec:Initialization` and
+:ref:`subsec:wrflow-per-level`),
 ``erf.buildings_file_name`` supplies the building geometry
 used by the immersed-forcing path (see :ref:`Forcings`), and
 ``erf.cloud_chamber_budget_interval`` controls the budget output of the cloud
