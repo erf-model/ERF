@@ -30,6 +30,11 @@ A hurricane simulation needs the Coriolis force with the latitude of each column
     erf.coriolis_3d       = true
     erf.variable_coriolis = true   # the default for erf.init_type = CustomBinary
 
+The storm takes its heat and moisture from the ocean through the surface layer, so the bottom
+boundary should be a surface layer (``zlo.type = "surface_layer"``) with a sea-surface
+temperature: from a ``wrflowinp`` file (``erf.nc_low_file``) for a WRFInput run, or from the
+reanalysis surface files (:ref:`subsec:HindCastSurfaceForcing`) for a CustomBinary run.
+
 To track the hurricane -- to get the data for plotting its track -- use the following options.
 ::
 
