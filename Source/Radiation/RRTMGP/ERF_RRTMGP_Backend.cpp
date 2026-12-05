@@ -19,7 +19,8 @@ namespace ap = rrtmgp::amrex_port;
 
 namespace rrtmgp {
 
-Backend backend = have_kokkos_backend() ? Backend::Kokkos : Backend::AMReX;
+Backend backend = (have_kokkos_backend() && kokkos_backend_supports_precision())
+                ? Backend::Kokkos : Backend::AMReX;
 bool report_timing = false;
 
 namespace {
