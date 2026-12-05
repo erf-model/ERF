@@ -357,7 +357,7 @@ relevant section.
 
    WW3
       WAVEWATCH III -- the ocean surface wave model that ERF can couple to, through
-      COASTER.  See :ref:`CouplingToWW3`.
+      COASTER.  See `COASTER's documentation of the coupling <https://coaster-model.readthedocs.io/en/latest/CouplingToWW3.html>`__.
 
    YSU
       Yonsei University -- a nonlocal PBL scheme with countergradient mixing.  See
