@@ -504,7 +504,7 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
 #endif
 
     if(solverChoice.init_type == InitType::CustomBinary and
-        solverChoice.hindcast_lateral_forcing) {
+        solverChoice.custom_binary_lateral_forcing) {
 
         int ncomp_extra = 2;
         int nvars = vars_new[lev].size();
@@ -542,7 +542,7 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
 
 
     if(solverChoice.init_type == InitType::CustomBinary and
-        solverChoice.hindcast_surface_bcs)
+        solverChoice.custom_binary_surface_forcing)
 
     {
         const MultiFab& src = vars_new[lev][0];

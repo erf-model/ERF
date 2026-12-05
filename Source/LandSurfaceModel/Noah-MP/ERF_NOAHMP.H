@@ -81,6 +81,32 @@ public:
         // erf.nc_init_file_<lev>; an idealized one has none (see Init).
         m_idealized_init = (sc.init_type != InitType::WRFInput &&
                             sc.init_type != InitType::Metgrid);
+
+        // What a disagreement between Noah-MP's land mask (XLAND of its setup file) and
+        // ERF's (lmask_lev) does; see check_land_mask.
+        amrex::ParmParse pp("erf");
+        std::string mask_check = "abort";
+        pp.query("noahmp_mask_check", mask_check);
+        if (mask_check == "abort") {
+            m_mask_check = MaskCheck::Abort;
+        } else if (mask_check == "warn") {
+            m_mask_check = MaskCheck::Warn;
+        } else if (mask_check == "off") {
+            m_mask_check = MaskCheck::Off;
+        } else {
+            amrex::Abort("erf.noahmp_mask_check must be abort, warn or off");
+        }
+    }
+
+    // ERF's land mask is final here (set from erf.is_land or the init file's LANDMASK), so
+    // compare it with Noah-MP's on a level that runs the driver; see check_land_mask.
+    void
+    set_terrain_inputs (const amrex::Vector<std::unique_ptr<amrex::MultiFab>>& /*sst_in*/,
+                        const amrex::Vector<std::unique_ptr<amrex::iMultiFab>>& lmask_in) override
+    {
+        if (!m_has_nc_file || m_checked_land_mask || lmask_in.empty() || !lmask_in[0]) { return; }
+        check_land_mask(*lmask_in[0]);
+        m_checked_land_mask = true;
     }
 
     // Whether this level runs the Noah-MP driver on a land setup file of its own (level 0
@@ -335,6 +361,12 @@ public:
 
 private:
 
+    // Compare ERF's land mask with the columns Noah-MP integrates (not open water by
+    // XLAND, not sea ice by XICE), count the cells where they disagree, list the first
+    // few of each kind, and abort or warn as erf.noahmp_mask_check says. Collective.
+    // ERF_NOAHMP_Init.cpp.
+    void check_land_mask (const amrex::iMultiFab& lmask);
+
     // Runs fn(noahmpio) per local block on a land-owning MPI subcommunicator, so a
     // rank with zero local boxes doesn't join the collective nf90_create in
     // WriteLand/WriteRestart/ReadRestart. ERF_NOAHMP_IO.cpp.
@@ -443,6 +475,14 @@ private:
 
     // Not initialized from WRF or metgrid files (set in Define).
     bool m_idealized_init = false;
+
+    // What a land-mask disagreement does (erf.noahmp_mask_check, set in Define).
+    enum struct MaskCheck { Abort, Warn, Off };
+    MaskCheck m_mask_check = MaskCheck::Abort;
+
+    // Set once check_land_mask has run on this level's driver state; reset by Init, which
+    // rebuilds that state.
+    bool m_checked_land_mask = false;
 
     // Set once a land step has seen valid radiation inputs (or warned that a model
     // that never writes them is in use), so the check in Advance_With_State (a global

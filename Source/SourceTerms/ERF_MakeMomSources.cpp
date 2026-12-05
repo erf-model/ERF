@@ -761,7 +761,7 @@ void make_mom_sources (int level,
                                         r0, z_nd_arr, z_cc_arr);
             }
 
-            if(solverChoice.init_type == InitType::CustomBinary and solverChoice.hindcast_lateral_forcing){
+            if(solverChoice.init_type == InitType::CustomBinary and solverChoice.custom_binary_lateral_forcing){
 
                 const Array4<const Real>& rho_u_forecast_state  = (*forecast_state_at_lev)[IntVars::xmom].array(mfi);
                 const Array4<const Real>& rho_v_forecast_state  = (*forecast_state_at_lev)[IntVars::ymom].array(mfi);

@@ -1,8 +1,8 @@
 
-.. _sec:HindCast:
+.. _sec:ReanalysisData:
 
-Hindcasting using weather data
-===============================
+Driving ERF with reanalysis and forecast data
+==============================================
 
 Introduction
 -------------
@@ -30,6 +30,11 @@ A hurricane simulation needs the Coriolis force with the latitude of each column
     erf.coriolis_3d       = true
     erf.variable_coriolis = true   # the default for erf.init_type = CustomBinary
 
+The storm takes its heat and moisture from the ocean through the surface layer, so the bottom
+boundary should be a surface layer (``zlo.type = "surface_layer"``) with a sea-surface
+temperature: from a ``wrflowinp`` file (``erf.nc_low_file``) for a WRFInput run, or from the
+reanalysis surface files (:ref:`subsec:CustomBinarySurfaceForcing`) for a CustomBinary run.
+
 To track the hurricane -- to get the data for plotting its track -- use the following options.
 ::
 
@@ -52,9 +57,9 @@ example
 
 (see :ref:`MeshRefinement`).
 
-Hindcasting using weather data from ERA5/GFS
-----------------------------------------------------------
-This section contains the details for hindcasting simulations from real weather data using ERA5 or GFS.
+ERA5 and GFS data
+-----------------
+This section describes driving ERF with ERA5 or GFS data.
 
 1. Follow the steps in the ``erftools`` directory to generate the initial condition and boundary
    condition files.
@@ -64,7 +69,7 @@ This section contains the details for hindcasting simulations from real weather 
 
 2. From the step above, copy the ``Output/ERA5Data_3D`` (``Output/GFSData_3D`` for GFS) directory to the directory
    where ERF will be run. This is the boundary data for the lateral forcing of large-scale meteorology. Set the
-   inputs option ``erf.hindcast_boundary_data_dir = ERA5Data_3D``.
+   inputs option ``erf.custom_binary.boundary_data_dir = ERA5Data_3D``.
 
 3. The Python script also outputs the domain size to be used in the ``inputs`` file for the ERF run.
    For example::
@@ -73,29 +78,29 @@ This section contains the details for hindcasting simulations from real weather 
        geometry.prob_hi  =   2593434.0  2328015.0 25000.0
 
 4. Copy the initial condition file to the ERF run directory. This can be the first file in the
-   ``hindcast_boundary_data_dir``. It can also be a file that was generated at the same time as the first file in
-   ``hindcast_boundary_data_dir``. For example, the initial condition can be from ERA5 data, but the
+   ``erf.custom_binary.boundary_data_dir``. It can also be a file that was generated at the same time as the first file in
+   ``erf.custom_binary.boundary_data_dir``. For example, the initial condition can be from ERA5 data, but the
    boundary data can be from GFS data. However, the initial condition and the very first file in
-   ``hindcast_boundary_data_dir`` should correspond to the same date and geographical area.
+   ``erf.custom_binary.boundary_data_dir`` should correspond to the same date and geographical area.
 
-5. Run ``erf_exec`` with ``erf.init_type = CustomBinary`` and ``erf.custom_binary_file`` naming
+5. Run ``erf_exec`` with ``erf.init_type = CustomBinary`` and ``erf.custom_binary.init_file`` naming
    the initial-condition file.  :ref:`sec:WaysToStartARun` compares this route with the other
    ways to start a real-data run.
 
-.. _subsec:HindCastFileOrder:
+.. _subsec:CustomBinaryFileOrder:
 
 How ERF times the boundary and surface files
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Nothing inside a boundary or surface file records its time.  ERF takes every file ending in
-``.bin`` in ``erf.hindcast_boundary_data_dir`` (and, for the surface data, in
-``erf.hindcast_surface_data_dir``), sorts the names in alphabetical order, and treats the
-file in position *i* as the data at *i* × ``erf.hindcast_data_interval_in_hrs`` after the
+``.bin`` in ``erf.custom_binary.boundary_data_dir`` (and, for the surface data, in
+``erf.custom_binary.surface_data_dir``), sorts the names in alphabetical order, and treats the
+file in position *i* as the data at *i* × ``erf.custom_binary.data_interval_in_hrs`` after the
 start of the run.  So:
 
 * the names must sort in time order (the erftools writers put the date and time in the name
   in a form that does);
-* the files must be evenly spaced by ``erf.hindcast_data_interval_in_hrs``, with none
+* the files must be evenly spaced by ``erf.custom_binary.data_interval_in_hrs``, with none
   missing, and the first must be at the start of the run;
 * each folder must hold no other ``.bin`` files, for example from another source or another
   date.
@@ -103,7 +108,26 @@ start of the run.  So:
 A file out of place shifts every later boundary time without an error.  ERF stops only if
 the folder has no ``.bin`` file, or too few to cover the current time.
 
-The following are the inputs required for hindcast simulations with ERA5/GFS.
+.. _subsec:CustomBinarySurfaceForcing:
+
+Surface forcing
+~~~~~~~~~~~~~~~
+
+With ``erf.custom_binary.surface_forcing = true`` the surface layer takes the sea-surface temperature and
+the land-sea mask from the surface files erftools writes for ERA5 (``Output/ERA5Data_Surface``),
+in the folder ``erf.custom_binary.surface_data_dir``.  The files are timed like the boundary files
+(:ref:`subsec:CustomBinaryFileOrder`), one every ``erf.custom_binary.data_interval_in_hrs``, and the SST is
+interpolated in time between them.  It is used as the SST of a ``wrflowinp`` file is: the bottom
+boundary must be a surface layer (``zlo.type = "surface_layer"``), which computes the fluxes
+over water from it.  A cell is land where the file's land fraction exceeds one half; this mask
+replaces ``erf.is_land``.  The files also hold surface heat fluxes and a friction velocity, which
+ERF does not use.
+
+The run stops if a cell the mask calls water has no SST between 200 K and 350 K, for example
+where a land value has been mixed into a coastal cell.  Surface forcing needs
+``erf.init_type = CustomBinary``.
+
+The following are the inputs for a run driven by ERA5 or GFS data.
 
 .. code-block:: cpp
 
@@ -114,7 +138,7 @@ The following are the inputs required for hindcast simulations with ERA5/GFS.
     // obtained from running the python script
     // with the inputs file specifying the date and
     // geographical area
-    erf.custom_binary_file = "ERF_IC_2025_08_18_00_00_000.bin"
+    erf.custom_binary.init_file = "ERF_IC_2025_08_18_00_00_000.bin"
 
     // Boundary conditions
     geometry.is_periodic = 0 0 0
@@ -122,26 +146,31 @@ The following are the inputs required for hindcast simulations with ERA5/GFS.
     xhi.type = "Outflow"
     ylo.type = "Outflow"
     yhi.type = "Outflow"
-    zlo.type = "SlipWall"
+    zlo.type = "surface_layer"
     zhi.type = "SlipWall"
 
     // Lateral forcing with reanalysis/forecast data
-    erf.hindcast_boundary_data_dir = "ERA5Data_3D"
+    erf.custom_binary.boundary_data_dir = "ERA5Data_3D"
     // Time interval in hours between the boundary
     // data files
-    erf.hindcast_data_interval_in_hrs = 3.0
-    erf.hindcast_lateral_forcing = true
+    erf.custom_binary.data_interval_in_hrs = 3.0
+    erf.custom_binary.lateral_forcing = true
     // Sponge strength
-    erf.hindcast_lateral_sponge_strength = 0.3
+    erf.custom_binary.lateral_sponge_strength = 0.3
     // Sponge length of 144 km (for eg.)
-    erf.hindcast_lateral_sponge_length = 144000
+    erf.custom_binary.lateral_sponge_length = 144000
 
     // Sponge damping for top of domain
     // to absorb reflections
-    erf.hindcast_zhi_sponge_damping = true
-    // Sponge strnegth
-    erf.hindcast_zhi_sponge_strength = 0.3
+    erf.custom_binary.zhi_sponge_damping = true
+    // Sponge strength
+    erf.custom_binary.zhi_sponge_strength = 0.3
     // Sponge length of 5 km
-    erf.hindcast_zhi_sponge_length = 5000.0
+    erf.custom_binary.zhi_sponge_length = 5000.0
+
+    // SST and land-sea mask of the surface layer
+    // from the surface files
+    erf.custom_binary.surface_forcing = true
+    erf.custom_binary.surface_data_dir = "ERA5Data_Surface"
 
 For a hurricane simulation, add the inputs of :ref:`sec:HurricaneSimulations`.

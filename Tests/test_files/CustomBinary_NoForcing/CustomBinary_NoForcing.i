@@ -24,7 +24,7 @@ zhi.type = "SlipWall"
 
 # INITIAL STATE
 erf.init_type          = CustomBinary
-erf.custom_binary_file = ../CustomBinary/boundary/ERF_IC_2025_01_01_00_00.bin
+erf.custom_binary.init_file = ../CustomBinary/boundary/ERF_IC_2025_01_01_00_00.bin
 
 # CORIOLIS, with the latitude of each column of the file (erf.variable_coriolis is true by
 # default for CustomBinary)

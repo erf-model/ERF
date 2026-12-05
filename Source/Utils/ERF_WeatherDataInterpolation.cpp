@@ -434,7 +434,7 @@ ERF::WeatherDataInterpolation (const int lev,
 
     const int nlevs = static_cast<int>(a_z_phys_nd.size());
 
-    Real hindcast_data_interval = solverChoice.hindcast_data_interval_in_hrs*Real(3600.0);
+    Real custom_binary_data_interval = solverChoice.custom_binary_data_interval_in_hrs*Real(3600.0);
 
     // Initialize static vectors once
     if (next_read_forecast_time.empty()) {
@@ -444,8 +444,8 @@ ERF::WeatherDataInterpolation (const int lev,
     }
 
     if (next_read_forecast_time[lev] < zero) {
-        int next_multiple = static_cast<int>(time / hindcast_data_interval);
-        next_read_forecast_time[lev] = next_multiple * hindcast_data_interval;
+        int next_multiple = static_cast<int>(time / custom_binary_data_interval);
+        next_read_forecast_time[lev] = next_multiple * custom_binary_data_interval;
         last_read_forecast_time[lev] = next_read_forecast_time[lev];
     }
 
@@ -453,7 +453,7 @@ ERF::WeatherDataInterpolation (const int lev,
 
         Print() << "Data reading happening at level " << lev << std::endl;
 
-        std::string folder = solverChoice.hindcast_boundary_data_dir;
+        std::string folder = solverChoice.custom_binary_boundary_data_dir;
 
         // Check if folder exists and is a directory
         if (!fs::exists(folder) || !fs::is_directory(folder)) {
@@ -479,8 +479,8 @@ ERF::WeatherDataInterpolation (const int lev,
 
         std::string filename1, filename2;
 
-        int idx1 = static_cast<int>(time / hindcast_data_interval);
-        int idx2 = static_cast<int>(time / hindcast_data_interval)+1;
+        int idx1 = static_cast<int>(time / custom_binary_data_interval);
+        int idx2 = static_cast<int>(time / custom_binary_data_interval)+1;
         Print() << "Reading weather data " << time << " " << idx1 << " " << idx2 <<" " << bin_files.size() << std::endl;
 
         if (idx2 >= static_cast<int>(bin_files.size())) {
@@ -497,13 +497,13 @@ ERF::WeatherDataInterpolation (const int lev,
         //CreateForecastStateMultiFabs(forecast_state_interp);
         if(!regrid_forces_file_read){
             last_read_forecast_time[lev] = next_read_forecast_time[lev];
-            next_read_forecast_time[lev] += hindcast_data_interval;
+            next_read_forecast_time[lev] += custom_binary_data_interval;
             Print() << "Next forecast time getting updated here " << std::endl;
         }
     }
 
     double prev_read_time = last_read_forecast_time[lev];
-    Real alpha1 = static_cast<Real>(1.0 - (time - prev_read_time)/hindcast_data_interval);
+    Real alpha1 = static_cast<Real>(1.0 - (time - prev_read_time)/custom_binary_data_interval);
     Real alpha2 = one - alpha1;
 
     amrex::Print()<< "The values of alpha1 and alpha2 are " << alpha1 << " "<< alpha2 <<std::endl;
@@ -512,7 +512,7 @@ ERF::WeatherDataInterpolation (const int lev,
     alpha2 < zero || alpha2 > one)
     {
         std::stringstream ss;
-        ss << "Interpolation weights for hindcast files are incorrect: "
+        ss << "Interpolation weights for custom binary files are incorrect: "
         << "alpha1 = " << alpha1 << ", alpha2 = " << alpha2;
        Abort(ss.str());
     }

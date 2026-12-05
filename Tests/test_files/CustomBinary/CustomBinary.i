@@ -24,14 +24,14 @@ zhi.type = "SlipWall"
 
 # INITIAL STATE: the first of the forcing files
 erf.init_type          = CustomBinary
-erf.custom_binary_file = boundary/ERF_IC_2025_01_01_00_00.bin
+erf.custom_binary.init_file = boundary/ERF_IC_2025_01_01_00_00.bin
 
 # LATERAL FORCING from the files in boundary/, one an hour
-erf.hindcast_lateral_forcing         = true
-erf.hindcast_boundary_data_dir       = boundary
-erf.hindcast_data_interval_in_hrs    = 1.0
-erf.hindcast_lateral_sponge_strength = 0.3
-erf.hindcast_lateral_sponge_length   = 5000.0
+erf.custom_binary.lateral_forcing         = true
+erf.custom_binary.boundary_data_dir       = boundary
+erf.custom_binary.data_interval_in_hrs    = 1.0
+erf.custom_binary.lateral_sponge_strength = 0.3
+erf.custom_binary.lateral_sponge_length   = 5000.0
 
 # CORIOLIS, with the latitude of each column of the file (erf.variable_coriolis is true by
 # default for CustomBinary)

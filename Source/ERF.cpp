@@ -226,16 +226,17 @@ ERF::Evolve ()
 #endif
 
         if(solverChoice.init_type == InitType::CustomBinary and
-          solverChoice.hindcast_lateral_forcing) {
+          solverChoice.custom_binary_lateral_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 WeatherDataInterpolation(lev,cur_time,z_phys_nd,false);
             }
         }
 
         if(solverChoice.init_type == InitType::CustomBinary and
-          solverChoice.hindcast_surface_bcs) {
+          solverChoice.custom_binary_surface_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 SurfaceDataInterpolation(lev,cur_time,z_phys_nd,false);
+                apply_custom_binary_surface_data(lev);
             }
         }
 
@@ -3040,6 +3041,7 @@ ERF::InitData_post ()
             // to redefine the internal arrays in m_SurfaceLayer.
             for (int lev = 0; lev <= finest_level; lev++)
             {
+                apply_custom_binary_surface_data(lev);
                 Vector<MultiFab*> mfv_old = {&vars_old[lev][Vars::cons], &vars_old[lev][Vars::xvel],
                                              &vars_old[lev][Vars::yvel], &vars_old[lev][Vars::zvel]};
                 m_SurfaceLayer[ori]->make_SurfaceLayer_at_level(lev,finest_level+1,
