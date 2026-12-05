@@ -67,7 +67,6 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/Forcings.rst
    theory/Radiation.rst
    theory/LandSurface.rst
-   ProblemInputs.rst
    theory/Forest.rst
    theory/ImmersedBoundarySEB.rst
    theory/ReanalysisData.rst
