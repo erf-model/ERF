@@ -57,9 +57,17 @@ example
 
 (see :ref:`MeshRefinement`).
 
+``Exec/CanonicalTests/Hurricanes`` has complete inputs files for Hurricane Katrina on the
+standard executable: several started and forced from WRF files, and
+``inputs_Katrina_ERA5_CustomBinary``, started and forced from ERA5 data.  Its README says how
+to get the data, and ``PythonScripts`` plots the track, the intensity, the minimum pressure and
+the latent heat flux from the tracker's output.
+
 ERA5 and GFS data
 -----------------
-This section describes driving ERF with ERA5 or GFS data.
+This section describes driving ERF with ERA5 or GFS data.  For a complete example, see
+``Exec/CanonicalTests/Hurricanes/InputFiles/Katrina/inputs_Katrina_ERA5_CustomBinary`` and the
+README of ``Exec/CanonicalTests/Hurricanes``.
 
 1. Follow the steps in the ``erftools`` directory to generate the initial condition and boundary
    condition files.
