@@ -30,6 +30,11 @@ A hurricane simulation needs the Coriolis force with the latitude of each column
     erf.coriolis_3d       = true
     erf.variable_coriolis = true   # the default for erf.init_type = CustomBinary
 
+The storm takes its heat and moisture from the ocean through the surface layer, so the bottom
+boundary should be a surface layer (``zlo.type = "surface_layer"``) with a sea-surface
+temperature: from a ``wrflowinp`` file (``erf.nc_low_file``) for a WRFInput run, or from the
+reanalysis surface files (:ref:`subsec:HindCastSurfaceForcing`) for a CustomBinary run.
+
 To track the hurricane -- to get the data for plotting its track -- use the following options.
 ::
 
@@ -102,6 +107,25 @@ start of the run.  So:
 
 A file out of place shifts every later boundary time without an error.  ERF stops only if
 the folder has no ``.bin`` file, or too few to cover the current time.
+
+.. _subsec:HindCastSurfaceForcing:
+
+Surface forcing
+~~~~~~~~~~~~~~~
+
+With ``erf.hindcast_surface_bcs = true`` the surface layer takes the sea-surface temperature and
+the land-sea mask from the surface files erftools writes for ERA5 (``Output/ERA5Data_Surface``),
+in the folder ``erf.hindcast_surface_data_dir``.  The files are timed like the boundary files
+(:ref:`subsec:HindCastFileOrder`), one every ``erf.hindcast_data_interval_in_hrs``, and the SST is
+interpolated in time between them.  It is used as the SST of a ``wrflowinp`` file is: the bottom
+boundary must be a surface layer (``zlo.type = "surface_layer"``), which computes the fluxes
+over water from it.  A cell is land where the file's land fraction exceeds one half; this mask
+replaces ``erf.is_land``.  The files also hold surface heat fluxes and a friction velocity, which
+ERF does not use.
+
+The run stops if a cell the mask calls water has no SST between 200 K and 350 K, for example
+where a land value has been mixed into a coastal cell.  Surface forcing needs
+``erf.init_type = CustomBinary``.
 
 The following are the inputs required for hindcast simulations with ERA5/GFS.
 

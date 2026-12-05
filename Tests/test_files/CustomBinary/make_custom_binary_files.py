@@ -14,6 +14,11 @@ low in the middle of the domain, a cyclonic wind around it, a westerly shear, an
 layer near the low.  Two files an hour apart (the second with a stronger westerly) are the
 lateral-forcing data; the first is also the initial state.
 
+The surface files (surface/) have the layout erftools writes for ERA5 surface data: four int32
+(nx, ny, nz = 1, ndata = 5), then float32 x (nx), y (ny), z (nz), and SST, sensible and latent
+heat flux, friction velocity and land-sea mask, each nx*ny.  Land (mask 1) lies west of x = 0,
+water east of it; the SST warms eastward, and by 0.5 K from the first file to the second.
+
 Only the Python standard library is used, so the files can be remade anywhere.
 """
 import math
@@ -51,6 +56,26 @@ def column(x, y, du):
     return prof
 
 
+def write_surface(path, dsst):
+    nx, ny = len(X), len(Y)
+    with open(path, "wb") as f:
+        f.write(struct.pack("iiii", nx, ny, 1, 5))
+        f.write(struct.pack("%df" % nx, *X))
+        f.write(struct.pack("%df" % ny, *Y))
+        f.write(struct.pack("f", 0.0))
+        land = [[1.0 if X[i] <= 0.0 else 0.0 for i in range(nx)] for j in range(ny)]
+        fields = [
+            [[(295.0 if land[j][i] else 300.0 + 1.0e-4 * X[i]) + dsst for i in range(nx)] for j in range(ny)],
+            [[0.0] * nx for j in range(ny)],    # sensible heat flux (not used by ERF)
+            [[0.0] * nx for j in range(ny)],    # latent heat flux (not used by ERF)
+            [[0.0] * nx for j in range(ny)],    # friction velocity (not used by ERF)
+            land,
+        ]
+        for fld in fields:
+            for j in range(ny):
+                f.write(struct.pack("%df" % nx, *fld[j]))
+
+
 def write(path, du):
     nx, ny, nz = len(X), len(Y), len(Z)
     cols = {(i, j): column(X[i], Y[j], du) for j in range(ny) for i in range(nx)}
@@ -77,3 +102,6 @@ if __name__ == "__main__":
     os.makedirs(os.path.join(here, "boundary"), exist_ok=True)
     write(os.path.join(here, "boundary", "ERF_IC_2025_01_01_00_00.bin"), 0.0)
     write(os.path.join(here, "boundary", "ERF_IC_2025_01_01_01_00.bin"), 1.0)
+    os.makedirs(os.path.join(here, "surface"), exist_ok=True)
+    write_surface(os.path.join(here, "surface", "ERF_Surface_2025_01_01_00_00.bin"), 0.0)
+    write_surface(os.path.join(here, "surface", "ERF_Surface_2025_01_01_01_00.bin"), 0.5)

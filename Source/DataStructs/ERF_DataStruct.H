@@ -2441,7 +2441,20 @@ struct SolverChoice {
 
         pp.queryAdd("hindcast_surface_bcs", hindcast_surface_bcs);
         if(hindcast_surface_bcs) {
+            if (init_type != InitType::CustomBinary) {
+                amrex::Error("ERROR: 'erf.hindcast_surface_bcs' takes effect only with erf.init_type = CustomBinary");
+            }
             pp.queryAdd("hindcast_surface_data_dir", hindcast_surface_data_dir);
+            if (hindcast_surface_data_dir.empty()) {
+                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_surface_data_dir' for the surface data");
+            }
+            // The surface files are one every erf.hindcast_data_interval_in_hrs, as the
+            //    lateral-forcing files are, with or without lateral forcing
+            pp.queryAdd("hindcast_data_interval_in_hrs", hindcast_data_interval_in_hrs);
+            if (hindcast_data_interval_in_hrs <= zero) {
+                amrex::Error("ERROR: Input parameter 'erf.hindcast_data_interval_in_hrs' which is the time interval between the "
+                             "data files is either missing or not positive");
+            }
         }
 
         pp.queryAdd("io_hurricane_eye_tracker", io_hurricane_eye_tracker);

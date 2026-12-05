@@ -1301,6 +1301,10 @@ public:
                                    amrex::Vector<std::unique_ptr<amrex::MultiFab>>& z_phys_nd,
                                    bool regrid_forces_file_read);
 
+    // Copy the time-interpolated SST and land-sea mask of the custom binary surface files
+    //    into sst_lev and lmask_lev of level lev, where the surface layer reads them
+    void apply_custom_binary_surface_data (int lev);
+
     void create_background_state_for_ensemble (int lev,
                                                amrex::MultiFab& mf_cc_pert,
                                                amrex::MultiFab& cons_pert,
