@@ -58,25 +58,21 @@ In addition to this documentation, there is API documentation for ERF generated 
    :maxdepth: 1
 
    theory/GoverningEquations.rst
+   theory/UnitsAndConstants.rst
    theory/BaseState.rst
    theory/Buoyancy.rst
-   theory/MoistPotentialTemperatures.rst
    theory/Microphysics.rst
-   SpectralBinMicrophysics.rst
    theory/DNSvsLES.rst
    theory/RANS.rst
    theory/PBLschemes.rst
    theory/Forcings.rst
-   theory/ActuatorCore.rst
    theory/Radiation.rst
    theory/LandSurface.rst
    Particles.rst
-   SuperDroplets.rst
    ProblemInputs.rst
    theory/Forest.rst
    theory/ImmersedBoundarySEB.rst
    theory/ReanalysisData.rst
-   theory/UnitsAndConstants.rst
 
 .. toctree::
    :caption: APPLICATIONS
