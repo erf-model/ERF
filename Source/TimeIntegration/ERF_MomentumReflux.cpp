@@ -31,17 +31,27 @@
  * face.  The composite x-momentum (the control volume of each coarse/fine face being h wide) then
  * changes, up to the approximations below, only by what crosses the domain boundary.
  *
- * The impulse is not added to the momenta at once but as a momentum source on those faces of the
- * coarse level, at a constant rate over its steps in the next coarse step of level 0; the fine
- * level's coarse/fine faces follow the coarse level's as always.  Added at once, it acts as an
- * explicit acoustic update over a whole coarse step, at an acoustic Courant number far above one,
- * and where the coarse/fine faces of two directions meet (the vertical edges of a patch) it grows
- * from one step to the next.  As a source, the acoustic substeps take it in.  So the momentum at
- * the end of a step is short by the impulse of that step, which the next step gives.  That last
- * impulse is written to checkpoints (Level_<lev>/MomRefluxX and MomRefluxY) and read back, so a
- * restarted run gives it as the run that wrote the checkpoint does.  It is dropped when the
- * coarse level's grids change, and it is not made in a step in which the grids of either level
- * change.  A level that loses its fine level gives its last impulse once, in the next step, and
+ * The impulse is not added to the momenta at once but accumulated in a conserved per-face impulse
+ * reservoir R and applied as a momentum source on those faces of the coarse level at a constant
+ * rate (alpha * R / dt_0) over its steps in the next coarse step of level 0; the fine level's
+ * coarse/fine faces follow the coarse level's as always.  Added at once, it acts as an explicit
+ * acoustic update over a whole coarse step, at an acoustic Courant number far above one, and where
+ * the coarse/fine faces of two directions meet (the vertical edges of a patch) it grows from one
+ * step to the next.  Injecting the full step impulse at once (alpha = 1) also excites a 2*dt_0
+ * ping-pong oscillation across the coarse/fine face in turbulent ABL runs, with gain scaling with
+ * the horizontal refinement ratio r (erf-model/ERF#5478).  Updating the reservoir as
+ *
+ *     R^n = (1 - alpha) R^{n-1} + D^n,    injected impulse over step n+1 = alpha * R^n
+ *
+ * damps that feedback mode while preserving exact telescoping conservation
+ * (sum_{k=1}^n alpha R^{k-1} + R^n = sum_{k=1}^n D^k).  By default alpha = min(0.25, 1 / (2 r_max)),
+ * where r_max = max(rr[0], rr[1]), and may be overridden via erf.momentum_reflux_alpha in (0, 1].
+ * As a source, the acoustic substeps take it in.  So the momentum at the end of a step is short by
+ * the pending reservoir R^n, which subsequent steps give.  That pending impulse is written to
+ * checkpoints (Level_<lev>/MomRefluxX and MomRefluxY) and read back, so a restarted run gives it
+ * as the run that wrote the checkpoint does.  It is dropped when the coarse level's grids change,
+ * and it is not made in a step in which the grids of either level change.  A level that loses its
+ * fine level gives its entire remaining pending impulse once (alpha = 1), in the next step, and
  * none after that; the faces are then ordinary coarse faces, of width dx_c and not h, so the
  * budget does not close across that regrid.
  *
@@ -73,6 +83,24 @@ using namespace amrex;
 namespace {
     // The checkpoint files of the impulse still to be given, under Level_<lev>/
     const std::array<std::string,2> mom_reflux_chk_name = {"MomRefluxX", "MomRefluxY"};
+
+    // Fraction of the pending impulse reservoir injected per coarse step.
+    // Defaults to min(0.25, 1 / (2 * r_max)) where r_max = max(rr[0], rr[1]),
+    // keeping the 2*dt_0 coarse/fine acoustic feedback mode damped across refinement ratios
+    // (erf-model/ERF#5478).  May be overridden via erf.momentum_reflux_alpha in (0, 1].
+    Real momentum_reflux_alpha (const IntVect& rr)
+    {
+        ParmParse pp("erf");
+        Real user_alpha = -one;
+        if (pp.query("momentum_reflux_alpha", user_alpha)) {
+            if (user_alpha <= zero || user_alpha > one) {
+                Abort("erf.momentum_reflux_alpha must be in (0, 1]");
+            }
+            return user_alpha;
+        }
+        const int r_max = std::max(rr[0], rr[1]);
+        return std::min(Real(0.25), one / static_cast<Real>(2 * std::max(r_max, 1)));
+    }
 }
 
 /**
@@ -208,20 +236,20 @@ ERF::momentum_reflux (int crse_lev)
     const int c = crse_lev;
     const int f = crse_lev + 1;
 
-    // The impulse of the step before has been given over this one.  Whatever happens below, it
-    // is not given again
-    if (static_cast<int>(m_mom_reflux_src.size()) > c) {
-        for (auto& D : m_mom_reflux_src[c]) { D.clear(); }
-    }
-
     if (!momentum_reflux_enabled() || solverChoice.coupling_type != CouplingType::TwoWay ||
         f > finest_level || static_cast<int>(m_mom_reflux_p.size()) <= f) {
+        if (static_cast<int>(m_mom_reflux_src.size()) > c) {
+            for (auto& D : m_mom_reflux_src[c]) { D.clear(); }
+        }
         return;
     }
     for (int l : {c, f}) {
         const MultiFab& P = m_mom_reflux_p[l];
         if (!P.isDefined() || P.boxArray() != grids[l] || P.DistributionMap() != dmap[l] ||
             m_mom_reflux_stale[l]) {
+            if (static_cast<int>(m_mom_reflux_src.size()) > c) {
+                for (auto& D : m_mom_reflux_src[c]) { D.clear(); }
+            }
             if (verbose > 0) {
                 Print() << "Momentum reflux skipped at level " << c << " (grids changed in the step)\n";
             }
@@ -232,6 +260,7 @@ ERF::momentum_reflux (int crse_lev)
     if (static_cast<int>(m_mom_reflux_src.size()) <= c) { m_mom_reflux_src.resize(c+1); }
 
     const IntVect rr = refRatio(c);
+    const Real alpha = momentum_reflux_alpha(rr);
     MultiFab& Pc = m_mom_reflux_p[c];
     const MultiFab& Pf = m_mom_reflux_p[f];
     Pc.FillBoundary(geom[c].periodicity());
@@ -302,9 +331,19 @@ ERF::momentum_reflux (int crse_lev)
         const int  dlo   = domain.smallEnd(dir);
         const int  dhi   = domain.bigEnd(dir) + 1;
 
-        // The impulse, (rho u) per unit volume, on the coarse/fine faces of level c
+        // The pending impulse reservoir, (rho u) per unit volume, on the coarse/fine faces of
+        // level c: retain the undelivered fraction (1 - alpha) of the previous reservoir and add
+        // this step's mismatch dmom
         MultiFab& D = m_mom_reflux_src[c][dir];
-        D.define(convert(grids[c], IntVect::TheDimensionVector(dir)), dmap[c], 1, 0);
+        const BoxArray face_ba = convert(grids[c], IntVect::TheDimensionVector(dir));
+        const bool keep_res = (alpha < one) && D.isDefined() &&
+                              D.boxArray() == face_ba && D.DistributionMap() == dmap[c];
+        if (keep_res) {
+            D.mult(one - alpha, 0, 1, 0);
+        } else {
+            D.define(face_ba, dmap[c], 1, 0);
+            D.setVal(zero);
+        }
         ReduceOps<ReduceOpMax, ReduceOpSum> reduce_op;
         ReduceData<Real, Real> reduce_data(reduce_op);
         using ReduceTuple = typename decltype(reduce_data)::Type;
@@ -322,18 +361,24 @@ ERF::momentum_reflux (int crse_lev)
             {
                 IntVect iv(i,j,k);
                 IntVect im = iv; im[dir] -= 1;
-                d_arr(iv) = zero;
-                if (!per && (iv[dir] == dlo || iv[dir] == dhi)) { return {zero, zero}; }
+                if (!per && (iv[dir] == dlo || iv[dir] == dhi)) {
+                    d_arr(iv) = zero;
+                    return {zero, zero};
+                }
                 const int fhi = m_msk(iv);
                 const int flo = m_msk(im);
-                if (fhi == flo) { return {zero, zero}; }
+                if (fhi == flo) {
+                    d_arr(iv) = zero;
+                    return {zero, zero};
+                }
                 Real dmom_crse = -(p_arr(iv) - p_arr(im)) * dxc_i;
                 Real dmom_comp = (fhi) ? -(l_arr(iv,0) - p_arr(im)) * h_i
                                        : -(p_arr(iv) - l_arr(im,1)) * h_i;
                 Real dmom = dmom_comp - dmom_crse;
-                d_arr(iv) = dmom;
-                Real du = dmom / (myhalf * (r_arr(im,Rho_comp) + r_arr(iv,Rho_comp)));
-                return {std::abs(du), (iv[dir] < bhi) ? dmom * dA * dz_c[k] : zero};
+                Real res = d_arr(iv) + dmom;
+                d_arr(iv) = res;
+                Real du = (alpha * res) / (myhalf * (r_arr(im,Rho_comp) + r_arr(iv,Rho_comp)));
+                return {std::abs(du), (iv[dir] < bhi) ? res * dA * dz_c[k] : zero};
             });
         }
         ReduceTuple hv = reduce_data.value(reduce_op);
@@ -353,9 +398,11 @@ ERF::momentum_reflux (int crse_lev)
 }
 
 /**
- * Add the impulse of the last momentum reflux onto level lev (momentum_reflux) to its x- and
- * y-momentum sources, as a constant rate over the steps of level lev in this coarse step of
- * level 0
+ * Add the injected fraction of the pending momentum-reflux impulse reservoir onto level lev
+ * (momentum_reflux) to its x- and y-momentum sources, as a constant rate over the steps of
+ * level lev in this coarse step of level 0.  If level lev no longer has a fine level above it
+ * (lev >= finest_level), drain the entire remaining reservoir (alpha = 1) once before
+ * momentum_reflux_reset clears it.
  *
  * @param lev      the level
  * @param xmom_src the x-momentum source
@@ -365,12 +412,13 @@ void
 ERF::momentum_reflux_add_sources (int lev, MultiFab& xmom_src, MultiFab& ymom_src)
 {
     if (static_cast<int>(m_mom_reflux_src.size()) <= lev) { return; }
+    const Real alpha = (lev < finest_level) ? momentum_reflux_alpha(refRatio(lev)) : one;
     for (int dir = 0; dir < 2; ++dir) {
         const MultiFab& D = m_mom_reflux_src[lev][dir];
         MultiFab& src = (dir == 0) ? xmom_src : ymom_src;
         if (D.isDefined() && D.boxArray() == src.boxArray() &&
             D.DistributionMap() == src.DistributionMap()) {
-            MultiFab::Saxpy(src, one / static_cast<Real>(dt[0]), D, 0, 0, 1, 0);
+            MultiFab::Saxpy(src, alpha / static_cast<Real>(dt[0]), D, 0, 0, 1, 0);
         }
     }
 }
