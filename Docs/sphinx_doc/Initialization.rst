@@ -641,7 +641,7 @@ Ways to start a run
 This section lists the ways an ERF run can start, with the same four things for each:
 what ERF reads, which executable reads it, which tool writes the files and where that tool
 lives, and the caveats.  The details of each init type are in the sections above, and the
-tools are listed in :ref:`subsec:StartTools`.
+tools are listed in :ref:`sec:Tools`.
 
 WRF preprocessing to ``wrfinput`` (``erf.init_type = WRFInput``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -742,21 +742,3 @@ Restart from a checkpoint
 * **Tool:** an earlier ERF run.
 * **Caveats:** see :ref:`sec:Checkpoint`.  To keep only the winds of a checkpoint and
   re-initialize the rest, use ``erf.init_vels_from_checkpoint`` instead.
-
-.. _subsec:StartTools:
-
-Tools used to start a run
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The tools named above live in four places:
-
-* **erftools**, a separate repository (https://github.com/erf-model/erftools): the ERA5 and
-  GFS custom binary writers, the HRRR ``wrfinput``/``wrfbdy`` writer, the geogrid-style static
-  fields and the Noah-MP land state, and a WRF-namelist-to-ERF-inputs converter.
-* **Exec/Tools**, in ERF: the inputs-file creator, the inputs checker and the HRRR
-  domain advisor (:ref:`sec:running`), and the plotfile-to-NetCDF converter
-  (:ref:`sec:Plotfiles`).  The compiled ones are built with GNU Make in that directory or
-  with ``ERF_ENABLE_TOOLS``.
-* **AMReX's plotfile tools**, built by ERF for the tests or with ``ERF_ENABLE_FCOMPARE``:
-  ``fcompare``, ``fextrema`` and ``fextract``.
-* **Outside tools:** WPS, and WRF's ``real.exe`` and ``ndown.exe``.
