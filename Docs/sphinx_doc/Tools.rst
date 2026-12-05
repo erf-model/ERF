@@ -8,7 +8,8 @@ The tools used with ERF live in a few places, by what they work on:
 * **erftools** (https://github.com/erf-model/erftools), a separate repository, holds the tools
   that create new files from outside data: they read reanalysis, forecast or terrain data (ERA5,
   GFS, HRRR, geographic data sets) and write the files ERF reads.  A new tool that writes ERF
-  input from outside data belongs in erftools.
+  input from outside data belongs in erftools, as does one that only looks at outside data
+  (maps or 3-D views of a forecast, for example).
 * **Exec/Tools**, in ERF, holds the tools that work on ERF's own files: its inputs files, its
   plotfiles and its source.  A new tool that writes or checks an inputs file, or reads what ERF
   writes, belongs here.  These tools may read outside files to check them -- the headers of the
@@ -37,6 +38,10 @@ erftools
   Noah-MP land state (``erftools/preprocessing/noahmp_input.py``) for a ``wrfinput`` file.
 * **WRF namelist to ERF inputs** -- a converter from a WRF ``namelist.input`` to an ERF
   inputs file.
+* **Maps and 3-D views of HRRR forecasts** -- ``erftools.hrrr_diagnostics`` (the
+  ``hrrr_diagnostics`` command) downloads HRRR for a region and a range of cycles and writes
+  severe-weather maps (precipitation, CAPE, CIN, helicity, storm motion, reflectivity), GIF
+  animations and, optionally, the pressure-level fields as VTK.  It writes nothing ERF reads.
 
 :ref:`sec:WaysToStartARun` says which of these each way of starting a run needs.
 
