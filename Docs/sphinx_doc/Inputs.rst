@@ -4095,7 +4095,11 @@ List of Parameters
 |                                   |                                                          | Uniform, ConstantDensity,    |                    |
 |                                   |                                                          | ConstantDensityLinearTheta,  |                    |
 |                                   |                                                          | Isentropic, MoistBaseState,  |                    |
-|                                   |                                                          | HindCast                     |                    |
+|                                   |                                                          | CustomBinary                 |                    |
++-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
+| **erf.custom_binary_file**        | the file the state is read from when ``init_type`` =     | String                       | None (must be set) |
+|                                   | ``CustomBinary`` (see :ref:`sec:Initialization`); the    |                              |                    |
+|                                   | former name ``erf.hindcast_IC_filename`` is accepted     |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.input_sounding_file**       | Path to the WRF-style input sounding file.  When nudging | String(s)                    | "input_sounding"   |
 |                                   | from input soundings, more than one file may be named,   |                              |                    |

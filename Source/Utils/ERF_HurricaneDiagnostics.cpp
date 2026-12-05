@@ -158,7 +158,7 @@ ERF::ComputeGlobalMinLocation (const SolverChoice& sc,
         }
     }
 
-    if (sc.init_type == InitType::HindCast and rank == owner_rank) {
+    if (sc.init_type == InitType::CustomBinary and rank == owner_rank) {
         // On owner_rank, compute eye_lat and eye_lon
         if (rank == owner_rank) {
             for (amrex::MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
@@ -306,7 +306,7 @@ ERF::HurricaneEyeTrackerInitial (const SolverChoice& sc,
         }
     }
 
-    if(sc.init_type == InitType::HindCast){
+    if(sc.init_type == InitType::CustomBinary){
         for (amrex::MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
             const amrex::Box& box = mfi.validbox();
             const auto& mf_latlon = forecast_state_interp[levc][4];

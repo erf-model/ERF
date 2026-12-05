@@ -7,6 +7,7 @@
 
 #include <AMReX_ParmParse.H>
 #include <AMReX_Print.H>
+#include <AMReX_String.H>
 #include <AMReX_Gpu.H>
 #include <AMReX_Geometry.H>
 
@@ -57,7 +58,7 @@ enum TauType {
  */
 AMREX_ENUM(InitType,
     None, Input_Sounding, NCFile, WRFInput, Metgrid, Uniform, ConstantDensity, ConstantDensityLinearTheta,
-    Isentropic, MoistBaseState, HindCast
+    Isentropic, MoistBaseState, CustomBinary
 );
 
 /**
@@ -1055,6 +1056,11 @@ struct SolverChoice {
             amrex::Error("erf.init_type = Real is deprecated; please replace Real by WRFInput");
         } else if ( (init_type_temp_string == "Ideal") || (init_type_temp_string == "ideal") ) {
             amrex::Error("erf.init_type = Ideal is deprecated; please replace Ideal by WRFInput");
+        } else if (amrex::toLower(init_type_temp_string) == "hindcast") {
+            // The former name of CustomBinary, accepted for now
+            amrex::Print() << "WARNING: erf.init_type = HindCast is deprecated; please replace HindCast by CustomBinary" << std::endl;
+            init_type = InitType::CustomBinary;
+            use_real_bcs = false;
         } else {
             pp.query_enum_case_insensitive("init_type",init_type);
             use_real_bcs = ( (init_type == InitType::WRFInput) || (init_type == InitType::Metgrid) );
@@ -1092,7 +1098,7 @@ struct SolverChoice {
         if (found == 0 || init_type == InitType::None) {
             amrex::Print() << "init_type must now be set.  The options are " << std::endl;
             amrex::Print() << " Input_Sounding, NCFile, WRFInput, Metgrid, Uniform, " << std::endl;
-            amrex::Print() << " ConstantDensity, Isentropic, MoistBaseState, or HindCast " << std::endl;
+            amrex::Print() << " ConstantDensity, Isentropic, MoistBaseState, or CustomBinary " << std::endl;
             amrex::Error("Please add a string for init_type to your inputs file or command line");
         }
 
@@ -2385,14 +2391,14 @@ struct SolverChoice {
 
         pp.queryAdd("hindcast_lateral_forcing", hindcast_lateral_forcing);
 
-        // The hindcast latitude comes with the lateral-forcing data; without it, Coriolis
+        // The latitude comes with the lateral-forcing data; without it, Coriolis
         // takes the variable or constant latitude instead, so say which
-        if (init_type == InitType::HindCast && use_coriolis && !hindcast_lateral_forcing) {
+        if (init_type == InitType::CustomBinary && use_coriolis && !hindcast_lateral_forcing) {
             if (variable_coriolis) {
-                amrex::Print() << "WARNING: erf.init_type = hindcast without erf.hindcast_lateral_forcing:"
+                amrex::Print() << "WARNING: erf.init_type = CustomBinary without erf.hindcast_lateral_forcing:"
                                << " Coriolis uses the variable latitude (erf.variable_coriolis)" << std::endl;
             } else {
-                amrex::Print() << "WARNING: erf.init_type = hindcast without erf.hindcast_lateral_forcing:"
+                amrex::Print() << "WARNING: erf.init_type = CustomBinary without erf.hindcast_lateral_forcing:"
                                << " Coriolis uses the constant erf.latitude"
                                << (pp.contains("latitude") ? "" : ", which is not set (default 90 degrees)")
                                << std::endl;
@@ -2450,10 +2456,10 @@ struct SolverChoice {
                               " options in the inputs - erf.hurricane_eye_latitude and erf.hurricane_eye_longitude that gives an approximate"
                               " location of the eye in the initial condition");
             }
-            // With init_type = hindcast the tracker takes latitude and longitude from the
+            // With init_type = CustomBinary the tracker takes latitude and longitude from the
             // forecast state, which exists only with lateral forcing
-            if (init_type == InitType::HindCast && !hindcast_lateral_forcing) {
-                amrex::Error("ERROR: 'erf.io_hurricane_eye_tracker' with erf.init_type = hindcast needs"
+            if (init_type == InitType::CustomBinary && !hindcast_lateral_forcing) {
+                amrex::Error("ERROR: 'erf.io_hurricane_eye_tracker' with erf.init_type = CustomBinary needs"
                              " erf.hindcast_lateral_forcing = true: the tracker reads latitude and longitude"
                              " from the forecast state, which only lateral forcing provides");
             }

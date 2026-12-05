@@ -185,6 +185,29 @@ file **Exec/ERF_Prob.cpp** must still be present for the build.
     Optional HSE variables include ``RHO_HSE``, ``T_HSE``, and ``P_HSE``; the base state will be
     calculated if it is not specified.
 
+ERF can also start from a binary file of a simple custom format:
+
+* **erf.init_type = CustomBinary**
+
+  - The full state is read from ``erf.custom_binary_file``, a raw binary file holding an
+    atmosphere on a regular grid of projected x and y and one height per level: density,
+    the three velocity components, potential temperature, and the water vapor, cloud water
+    and rain mixing ratios, with the latitude and longitude of each column.  erftools writes
+    these from ERA5 and GFS data, and the lateral-forcing data of :ref:`sec:HindCast` are
+    files of the same format.
+  - The fields are interpolated to the cell centers and faces of level 0 at their physical
+    heights, so terrain from ``erf.terrain_file_name`` or an analytic terrain is followed.
+    Each column is then put in discrete hydrostatic balance from its lowest cell, holding
+    theta and the moisture, and the base state is the same column with water vapor as its
+    only water, so it varies in the horizontal as the data do.  A finer level made at the
+    start of the run, or later by a regrid, takes its base state from the coarser level and
+    its state by interpolation from it.
+  - The domain must lie inside the data: four cells inside them in x and y, and below their
+    top level in z.
+  - No problem perturbation is added and ``erf.prob_name`` is not needed.
+  - ``erf.init_type = HindCast`` and ``erf.hindcast_IC_filename``, the former names, are still
+    accepted, with a warning.
+
 .. _subsec:wrfinput-vertical-grid:
 
 The vertical grid built from a wrfinput file
@@ -658,18 +681,15 @@ WPS to ``met_em`` (``erf.init_type = Metgrid``)
   ``erf.land_surface_model = SLM``, SLM's initial land state is built from the first file
   (:ref:`sec:slm-metgrid-init`).
 
-ERA5 or GFS to the HindCast files through erftools (``erf.init_type = HindCast``)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ERA5 or GFS to custom binary files through erftools (``erf.init_type = CustomBinary``)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-* **What ERF reads:** an initial-condition file, ``erf.hindcast_IC_filename``, and a
+* **What ERF reads:** an initial-condition file, ``erf.custom_binary_file``, and a
   directory of boundary files, ``erf.hindcast_boundary_data_dir``, used for lateral forcing
   every ``erf.hindcast_data_interval_in_hrs`` hours; optionally a directory of surface files,
-  ``erf.hindcast_surface_data_dir``.  All are binary files written by erftools.
-* **Executable:** the initial-condition file is read only by the problem file of the
-  hurricane example in ``.Exec_dev/Hurricane``, so build that example in its own directory
-  (its ``GNUmakefile`` or ``CMakeLists.txt``) and run its executable.  ``erf_exec`` does
-  not read ``erf.hindcast_IC_filename`` (issue
-  `#5474 <https://github.com/erf-model/ERF/issues/5474>`__).
+  ``erf.hindcast_surface_data_dir``.  All are binary files written by erftools; the
+  initial-condition file is one of the boundary files, or one of the same format.
+* **Executable:** ``erf_exec``.
 * **Tool:** erftools, with the ERA5 and GFS scripts and READMEs in
   `notebooks/era5 <https://github.com/erf-model/erftools/tree/main/notebooks/era5>`__ and
   `notebooks/gfs <https://github.com/erf-model/erftools/tree/main/notebooks/gfs>`__.  There
@@ -680,8 +700,9 @@ ERA5 or GFS to the HindCast files through erftools (``erf.init_type = HindCast``
     ERF takes the files in alphabetical order, as consecutive times, so the names must sort
     in time order and the folder must hold no other ``.bin`` files.
   - The initial-condition file holds the atmosphere only, with no terrain or land fields,
-    and is read onto a flat column.  Where terrain and land fields should come from for
-    this route is open (issue `#5476 <https://github.com/erf-model/ERF/issues/5476>`__).
+    and one height per level.  Where terrain and land fields should come from for this route
+    is open (issue `#5476 <https://github.com/erf-model/ERF/issues/5476>`__).
+  - The forcing options take effect only with ``erf.init_type = CustomBinary``.
   - See :ref:`sec:HindCast` for the full set of inputs.
 
 An input sounding or another idealized base state
@@ -729,7 +750,7 @@ Tools used to start a run
 The tools named above live in four places:
 
 * **erftools**, a separate repository (https://github.com/erf-model/erftools): the ERA5 and
-  GFS HindCast writers, the HRRR ``wrfinput``/``wrfbdy`` writer, the geogrid-style static
+  GFS custom binary writers, the HRRR ``wrfinput``/``wrfbdy`` writer, the geogrid-style static
   fields and the Noah-MP land state, and a WRF-namelist-to-ERF-inputs converter.
 * **Exec/Tools**, in ERF: the inputs-file creator, the inputs checker and the HRRR
   domain advisor (:ref:`sec:running`), and the plotfile-to-NetCDF converter

@@ -225,14 +225,14 @@ ERF::Evolve ()
         initializeTracers((ParGDBBase*)GetParGDB(),z_phys_nd,cur_time);
 #endif
 
-        if(solverChoice.init_type == InitType::HindCast and
+        if(solverChoice.init_type == InitType::CustomBinary and
           solverChoice.hindcast_lateral_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 WeatherDataInterpolation(lev,cur_time,z_phys_nd,false);
             }
         }
 
-        if(solverChoice.init_type == InitType::HindCast and
+        if(solverChoice.init_type == InitType::CustomBinary and
           solverChoice.hindcast_surface_bcs) {
             for(int lev=0;lev<finest_level+1;lev++){
                 SurfaceDataInterpolation(lev,cur_time,z_phys_nd,false);
@@ -5029,11 +5029,15 @@ ERF::init_only (int lev, double elapsed_time)
         // we will rebalance after interpolation
         init_from_metgrid(lev);
 #endif
+    } else if (solverChoice.init_type == InitType::CustomBinary) {
+        // The state and the base state from a custom binary file (see
+        // ERF_InitFromCustomBinary.cpp); the physbc's are needed for the base state's ghost cells
+        make_physbcs(lev);
+        init_from_custom_binary(lev, elapsed_time);
     } else if ( (solverChoice.init_type == InitType::Uniform        ) ||
                 (solverChoice.init_type == InitType::ConstantDensity) ||
                 (solverChoice.init_type == InitType::Isentropic     ) ||
                 (solverChoice.init_type == InitType::ConstantDensityLinearTheta     ) ||
-                (solverChoice.init_type == InitType::HindCast       ) ||
                 (solverChoice.init_type == InitType::MoistBaseState ) ) {
         // Initialize a uniform density/entropy background field and base state
         // based on the problem-specified reference density and temperature

@@ -1277,6 +1277,15 @@ public:
                                      const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
                                      amrex::Vector<amrex::Vector<amrex::MultiFab>>& forecast_state);
 
+    void FillFromCustomBinaryFile (const int lev,
+                                   const std::string& filename,
+                                   const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
+                                   amrex::MultiFab& cons,
+                                   amrex::MultiFab& xvel,
+                                   amrex::MultiFab& yvel,
+                                   amrex::MultiFab& zvel,
+                                   amrex::MultiFab& latlon);
+
     void FillSurfaceStateMultiFabs (const int lev,
                                     const std::string& filename,
                                     amrex::Vector<amrex::MultiFab>& surface_state);
@@ -1420,6 +1429,10 @@ public:
     // to rebuild a base state would abort in init_base_state_from_wrfinput.
     void restore_base_state_params_on_restart ();
 #endif // ERF_USE_NETCDF
+
+    // The state and the base state of a CustomBinary run from erf.custom_binary_file
+    //    (see ERF_InitFromCustomBinary.cpp)
+    void init_from_custom_binary (int lev, double elapsed_time);
 
 #ifdef ERF_USE_WINDFARM
     void init_windfarm (int lev);

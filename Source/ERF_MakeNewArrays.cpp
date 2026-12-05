@@ -503,7 +503,7 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
                                                    // sampling marker in a cell - 2 components
 #endif
 
-    if(solverChoice.init_type == InitType::HindCast and
+    if(solverChoice.init_type == InitType::CustomBinary and
         solverChoice.hindcast_lateral_forcing) {
 
         int ncomp_extra = 2;
@@ -541,7 +541,7 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     }
 
 
-    if(solverChoice.init_type == InitType::HindCast and
+    if(solverChoice.init_type == InitType::CustomBinary and
         solverChoice.hindcast_surface_bcs)
 
     {

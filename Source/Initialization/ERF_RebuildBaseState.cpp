@@ -272,7 +272,8 @@ ERF::rebuild_base_state (int lev)
         // rebuild_base_state_from_wrfinput, or read it from this level's own file
     }
     else if (solverChoice.init_type == InitType::Metgrid ||
-             solverChoice.init_type == InitType::NCFile)
+             solverChoice.init_type == InitType::NCFile  ||
+             solverChoice.init_type == InitType::CustomBinary)
     {
         // Only the coarse level holds the data these were initialized from
         rebuild_base_state_from_coarse(lev);
@@ -280,7 +281,7 @@ ERF::rebuild_base_state (int lev)
     else
     {
         // Uniform, ConstantDensity, ConstantDensityLinearTheta, Isentropic, MoistBaseState,
-        // HindCast, and an input sounding of SoundingType::ConstantDensity: the hydrostatic
+        // and an input sounding of SoundingType::ConstantDensity: the hydrostatic
         // construction of initHSE, as at initialization
         initHSE(lev);
     }

@@ -541,6 +541,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Initialization/ERF_WRFSurfaceFields.cpp
        ${SRC_DIR}/Initialization/ERF_InitCustomPertState.cpp
        ${SRC_DIR}/Initialization/ERF_InitCustomTerrain.cpp
+       ${SRC_DIR}/Initialization/ERF_InitFromCustomBinary.cpp
        ${SRC_DIR}/Initialization/ERF_InitFromHSE.cpp
        ${SRC_DIR}/Initialization/ERF_InitFromInputSounding.cpp
        ${SRC_DIR}/Initialization/ERF_InitGeowind.cpp

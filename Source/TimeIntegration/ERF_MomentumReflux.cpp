@@ -109,7 +109,7 @@ ERF::momentum_reflux_enabled () const
         const bool unit_mapfac = !solverChoice.test_mapfactor &&
                                  solverChoice.test_mapfactor_amp == zero &&
                                  it != InitType::NCFile && it != InitType::WRFInput &&
-                                 it != InitType::Metgrid && it != InitType::HindCast;
+                                 it != InitType::Metgrid && it != InitType::CustomBinary;
 
         if (set) {
             if (!all_compressible) {

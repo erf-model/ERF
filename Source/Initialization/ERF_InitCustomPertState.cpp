@@ -88,11 +88,14 @@ ERF::init_custom (int lev)
         }
     }
 
+    // The file of a CustomBinary run gives the whole state, so no problem perturbation is
+    //    added to it (and erf.prob_name is not needed); the rest of this routine still applies
+    const bool add_problem_pert = (solverChoice.init_type != InitType::CustomBinary);
 
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
-    for (MFIter mfi(lev_new[Vars::cons], TileNoZ()); mfi.isValid(); ++mfi)
+    for (MFIter mfi(lev_new[Vars::cons], TileNoZ()); add_problem_pert && mfi.isValid(); ++mfi)
     {
         const Box &bx  = mfi.tilebox();
         const Box &xbx = mfi.tilebox(IntVect(1,0,0));

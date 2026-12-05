@@ -1,0 +1,32 @@
+HyperCLaw-V1.1
+10
+density
+x_velocity
+y_velocity
+z_velocity
+theta
+pres_hse
+dens_hse
+pressure
+qv
+qc
+3
+60
+0
+0 0 0 
+40000 40000 10000 
+
+((0,0,0) (15,15,19) (0,0,0)) 
+10 
+2500 2500 500 
+0
+0
+0 2 60
+10
+0 20000
+0 40000
+0 10000
+20000 40000
+0 40000
+0 10000
+Level_0/Cell
