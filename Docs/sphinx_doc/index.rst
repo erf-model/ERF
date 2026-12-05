@@ -67,12 +67,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/RANS.rst
    theory/PBLschemes.rst
    theory/Forcings.rst
-   theory/WindFarmModels.rst
-   theory/FireCoupling.rst
-   theory/FloodCoupling.rst
    theory/ActuatorCore.rst
-   theory/StructureCoupling.rst
-   theory/DustCoupling.rst
    theory/Radiation.rst
    theory/LandSurface.rst
    Particles.rst
@@ -82,6 +77,16 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/ImmersedBoundarySEB.rst
    theory/ReanalysisData.rst
    theory/UnitsAndConstants.rst
+
+.. toctree::
+   :caption: APPLICATIONS
+   :maxdepth: 1
+
+   theory/WindFarmModels.rst
+   theory/FireCoupling.rst
+   theory/FloodCoupling.rst
+   theory/StructureCoupling.rst
+   theory/DustCoupling.rst
 
 .. toctree::
    :caption: IMPLEMENTATION
@@ -108,8 +113,10 @@ In addition to this documentation, there is API documentation for ERF generated 
    :caption: EXTERNAL COUPLING
    :maxdepth: 1
 
-   CouplingToAMRWind.rst
    CouplingToNoahMP.rst
+
+.. CouplingToAMRWind.rst is left out of the docs for now (the file is kept); to restore
+   it, add it back to the EXTERNAL COUPLING toctree above.
 
 .. toctree::
    :caption: ERF vs WRF
