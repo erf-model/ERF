@@ -5277,6 +5277,12 @@ List of Parameters
 |                             | ``smois_<layer>`` / ``sh2o_<layer>`` / ``tslb_<layer>``  |                    |                  |
 |                             | 2-D diagnostics exist                                    |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.noahmp_mask_check**   | What happens at startup when ERF's land mask and         | abort, warn, off   | abort            |
+|                             | Noah-MP's (``XLAND`` and ``SEAICE`` of its setup file)   |                    |                  |
+|                             | disagree on a level that runs Noah-MP: ``abort`` stops   |                    |                  |
+|                             | the run, ``warn`` prints the count and the first cells,  |                    |                  |
+|                             | ``off`` skips the check (:ref:`sec:NoahMPModel`)         |                    |                  |
++-----------------------------+----------------------------------------------------------+--------------------+------------------+
 
 .. note::
 

@@ -87,10 +87,18 @@ The nested file must agree with its parent about which cells are land. ERF does 
 file itself: outside a run initialized from WRF or metgrid files a finer level has no
 ``erf.nc_init_file_<lev>``, so its land mask, land type and soil type are interpolated from
 level 0 (``Interp2DArrays``) while Noah-MP integrates on the surface its own setup file
-describes. The two are not reconciled, and nothing checks them. A cell the nested file marks
-as water (``XLAND = 2``) inside a land parent therefore gives Noah-MP a water column while the
-surface layer, which reads the interpolated mask to pick the roughness and the land or water
-flux branch, still treats it as land.
+describes. A cell the nested file marks as water (``XLAND = 2``) inside a land parent would
+therefore give Noah-MP a water column while the surface layer, which reads the interpolated
+mask to pick the roughness and the land or water flux branch, still treats it as land.
+
+ERF therefore compares the two masks at startup, on every level that runs Noah-MP on its own
+setup file. A cell is land to ERF if its land mask (``erf.is_land``, or ``LANDMASK`` of the file
+that initializes the level) is 1, and to Noah-MP if its setup file's ``XLAND`` is 1 and it is
+not sea ice (``SEAICE``). ERF counts the cells where they disagree, of each kind, and names the
+first few. The same check catches a level-0 setup file that does not match ``erf.nc_init_file_0``
+or the ``met_em`` files, and an idealized run whose ``erf.is_land`` does not match its setup
+file's coastline. By default a disagreement stops the run; ``erf.noahmp_mask_check = warn``
+prints it and continues, and ``off`` skips the check.
 
 Noah-MP also needs:
 
