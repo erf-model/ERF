@@ -45,10 +45,10 @@ erf.geometry
 erf.gradp_type
   Source/DataStructs/ERF_DataStruct.H:151
 
-erf.hindcast_surface_bcs
+erf.custom_binary.surface_forcing
   Source/DataStructs/ERF_DataStruct.H:737
 
-erf.hindcast_surface_data_dir
+erf.custom_binary.surface_data_dir
   Source/DataStructs/ERF_DataStruct.H:739
 
 erf.hurricane_eye_latitude

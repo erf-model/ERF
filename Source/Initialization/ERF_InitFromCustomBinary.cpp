@@ -15,7 +15,7 @@ using namespace amrex;
 
 /**
  * Initialize the state and the base state of level lev from the file named by
- * erf.custom_binary_file.
+ * erf.custom_binary.init_file.
  *
  * Level 0 is read from the file.  The fields are interpolated to the cell centers and faces of
  * the mesh, at their physical heights, by FillFromCustomBinaryFile, the routine that also
@@ -48,14 +48,24 @@ ERF::init_from_custom_binary (int lev, double elapsed_time)
         return;
     }
 
+    // The file, under erf.custom_binary.init_file or one of its former names
     std::string fname;
+    ParmParse pp_cb("erf.custom_binary");
     ParmParse pp("erf");
-    pp.query("custom_binary_file", fname);
-    if (fname.empty() && pp.query("hindcast_IC_filename", fname)) {
-        Print() << "WARNING: erf.hindcast_IC_filename is deprecated; please replace it by erf.custom_binary_file" << std::endl;
+    int n_names = pp_cb.query("init_file", fname);
+    for (const char* old_name : {"custom_binary_file", "hindcast_IC_filename"}) {
+        if (pp.contains(old_name)) {
+            n_names++;
+            pp.query(old_name, fname);
+            Print() << "WARNING: erf." << old_name << " is deprecated; please replace it by "
+                    << "erf.custom_binary.init_file" << std::endl;
+        }
+    }
+    if (n_names > 1) {
+        Abort("erf.custom_binary.init_file is given more than once, under its former names too");
     }
     if (fname.empty()) {
-        Abort("erf.init_type = CustomBinary needs erf.custom_binary_file, the file to read the initial state from");
+        Abort("erf.init_type = CustomBinary needs erf.custom_binary.init_file, the file to read the initial state from");
     }
     Print() << "Initializing level " << lev << " from the custom binary file " << fname << std::endl;
 

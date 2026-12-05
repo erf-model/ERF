@@ -1434,7 +1434,7 @@ public:
     void restore_base_state_params_on_restart ();
 #endif // ERF_USE_NETCDF
 
-    // The state and the base state of a CustomBinary run from erf.custom_binary_file
+    // The state and the base state of a CustomBinary run from erf.custom_binary.init_file
     //    (see ERF_InitFromCustomBinary.cpp)
     void init_from_custom_binary (int lev, double elapsed_time);
 

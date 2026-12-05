@@ -189,11 +189,11 @@ ERF can also start from a binary file of a simple custom format:
 
 * **erf.init_type = CustomBinary**
 
-  - The full state is read from ``erf.custom_binary_file``, a raw binary file holding an
+  - The full state is read from ``erf.custom_binary.init_file``, a raw binary file holding an
     atmosphere on a regular grid of projected x and y and one height per level: density,
     the three velocity components, potential temperature, and the water vapor, cloud water
     and rain mixing ratios, with the latitude and longitude of each column.  erftools writes
-    these from ERA5 and GFS data, and the lateral-forcing data of :ref:`sec:HindCast` are
+    these from ERA5 and GFS data, and the lateral-forcing data of :ref:`sec:ReanalysisData` are
     files of the same format.
   - The fields are interpolated to the cell centers and faces of level 0 at their physical
     heights, so terrain from ``erf.terrain_file_name`` or an analytic terrain is followed.
@@ -689,10 +689,10 @@ WPS to ``met_em`` (``erf.init_type = Metgrid``)
 ERA5 or GFS to custom binary files through erftools (``erf.init_type = CustomBinary``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-* **What ERF reads:** an initial-condition file, ``erf.custom_binary_file``, and a
-  directory of boundary files, ``erf.hindcast_boundary_data_dir``, used for lateral forcing
-  every ``erf.hindcast_data_interval_in_hrs`` hours; optionally a directory of surface files,
-  ``erf.hindcast_surface_data_dir``.  All are binary files written by erftools; the
+* **What ERF reads:** an initial-condition file, ``erf.custom_binary.init_file``, and a
+  directory of boundary files, ``erf.custom_binary.boundary_data_dir``, used for lateral forcing
+  every ``erf.custom_binary.data_interval_in_hrs`` hours; optionally a directory of surface files,
+  ``erf.custom_binary.surface_data_dir``.  All are binary files written by erftools; the
   initial-condition file is one of the boundary files, or one of the same format.
 * **Executable:** ``erf_exec``.
 * **Tool:** erftools, with the ERA5 and GFS scripts and READMEs in
@@ -701,14 +701,14 @@ ERA5 or GFS to custom binary files through erftools (``erf.init_type = CustomBin
   is no HRRR writer for these files.
 * **Caveats:**
 
-  - The boundary and surface files are timed by their names (:ref:`subsec:HindCastFileOrder`):
+  - The boundary and surface files are timed by their names (:ref:`subsec:CustomBinaryFileOrder`):
     ERF takes the files in alphabetical order, as consecutive times, so the names must sort
     in time order and the folder must hold no other ``.bin`` files.
   - The initial-condition file holds the atmosphere only, with no terrain or land fields,
     and one height per level.  Where terrain and land fields should come from for this route
     is open (issue `#5476 <https://github.com/erf-model/ERF/issues/5476>`__).
   - The forcing options take effect only with ``erf.init_type = CustomBinary``.
-  - See :ref:`sec:HindCast` for the full set of inputs.
+  - See :ref:`sec:ReanalysisData` for the full set of inputs.
 
 An input sounding or another idealized base state
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -47,7 +47,8 @@ FREE_PREFIXES = ("prob.", "amrex.", "fabarray.", "DistributionMapping.",
                  "erf.urban", "erf.canopy", "tiny_profiler.", "vismf.",
                  "erf.wps", "erf.cloud_chamber", "erf.seb", "erf.sdm",
                  "erf.inflow_log_law.", "erf.sampler", "erf.line_", "erf.plane_",
-                 "erf.station_", "erf.moving_bodies", "erf.hindcast", "erf.openfast")
+                 "erf.station_", "erf.moving_bodies", "erf.hindcast", "erf.custom_binary",
+                 "erf.openfast")
 
 
 def _find_docs() -> Optional[str]:

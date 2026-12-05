@@ -96,7 +96,7 @@ relevant section.
 
    ERA5
       ECMWF Reanalysis version 5 -- the global reanalysis dataset commonly used to
-      drive hindcast simulations.  See :ref:`sec:HindCast`.
+      drive ERF from real weather.  See :ref:`sec:ReanalysisData`.
 
    ERF
       Energy Research and Forecasting -- the atmospheric model documented here.
