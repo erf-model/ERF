@@ -11,7 +11,7 @@ per-level lists that may be a single value) and classifies the run:
                              default for each level's compressibility (or mapped from the
                              deprecated ``erf.substepping_type`` / ``erf.anelastic_type``)
 * ``substepping``         -- "Implicit" when level 0 is RK3_ImplicitSubstep, else "None"
-* ``init_mode``           -- "real" for WRFInput / Metgrid / NCFile / HindCast,
+* ``init_mode``           -- "real" for WRFInput / Metgrid / NCFile / CustomBinary,
                              "ideal" otherwise
 * ``terrain``             -- the ``erf.terrain_type`` value, normalized
 """
@@ -21,7 +21,7 @@ from typing import List, Optional
 
 from .deck import Deck, DeckError
 
-REAL_INIT_TYPES = {"wrfinput", "metgrid", "ncfile", "hindcast"}
+REAL_INIT_TYPES = {"wrfinput", "metgrid", "ncfile", "custombinary", "hindcast"}
 FITTED_TERRAIN = {"staticfittedmesh", "movingfittedmesh", "static", "moving"}
 
 # AMReX / ERF defaults (Source/main.cpp add_par and AMReX_AmrMesh)

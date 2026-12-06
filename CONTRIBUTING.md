@@ -212,6 +212,14 @@ host/device, MPI, portability, and test-design rules for new tests.
 The rendered guide is available in the
 [ERF documentation](https://erf.readthedocs.io/en/latest/UnitTests.html).
 
+## Where a new tool goes
+
+A tool that creates new files from outside data (ERA5, GFS, HRRR, terrain data sets) goes in
+[erftools](https://github.com/erf-model/erftools).  A tool that works on ERF's own files --
+its inputs files, plotfiles or source -- goes in `Exec/Tools`; such a tool may read outside
+files to check them, but not to create new files from them.  The
+[Tools page](Docs/sphinx_doc/Tools.rst) of the documentation lists the tools in each place.
+
 ## ERF Coding Style Guide
 
 ### Code Guidelines

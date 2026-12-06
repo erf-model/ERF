@@ -29,7 +29,6 @@ Real tol (Real scale) { return scale * (sizeof(Real) == 8 ? Real(1.e-12) : Real(
 
 constexpr int NX = 8, NY = 6, NZ = 6;
 constexpr Real DX = Real(80.0), DY = Real(60.0), DZ = Real(40.0);
-constexpr Real ZTOP = NZ * DZ;
 
 // A hill off the center on a tilted plane: the terrain slopes at every lateral face
 AMREX_GPU_HOST_DEVICE inline Real terrain (Real x, Real y)
@@ -39,20 +38,32 @@ AMREX_GPU_HOST_DEVICE inline Real terrain (Real x, Real y)
     return Real(60.0) * (Real(1.0) / (Real(1.0) + xr*xr + yr*yr) + Real(0.05) * x / DX + Real(0.02) * y / DY);
 }
 
-// Node heights of the hill (a free function: CUDA does not allow a device lambda in a constructor)
-void fill_heights (MultiFab& zp)
+// Height of node level k: uniform, or (ratio != 1) each layer ratio times the one below
+AMREX_GPU_HOST_DEVICE inline Real level (int k, Real ratio)
 {
+    return (ratio == Real(1.0)) ? Real(k) * DZ
+                                : DZ * (std::pow(ratio, Real(k)) - Real(1.0)) / (ratio - Real(1.0));
+}
+
+// Node heights of the hill (a free function: CUDA does not allow a device lambda in a constructor).
+// With flat_top the hill decays to nothing at the top, as on ERF's meshes; otherwise half of it
+// is left there, so that the top face slopes too.
+void fill_heights (MultiFab& zp, Real ratio, bool flat_top)
+{
+    const Real decay = flat_top ? Real(1.0) : Real(0.5);
+    const Real ztop = level(NZ, ratio);
     for (MFIter mfi(zp); mfi.isValid(); ++mfi) {
         auto z = zp.array(mfi);
         ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
-            const Real zeta = Real(k) * DZ;
-            z(i,j,k) = zeta + terrain(Real(i)*DX, Real(j)*DY) * (Real(1.0) - zeta / ZTOP);
+            const Real zeta = level(k, ratio);
+            z(i,j,k) = zeta + terrain(Real(i)*DX, Real(j)*DY) * (Real(1.0) - decay * zeta / ztop);
         });
     }
 }
 
-// The region with slip walls on every side, split into boxes, with the metrics ERF makes
+// The region with slip walls on every side, split into boxes, with the metrics ERF makes.
+// ratio stretches the mesh in z; flat_top = false leaves a slope at the top face.
 struct Case
 {
     Geometry geom;
@@ -60,7 +71,7 @@ struct Case
     DistributionMapping dm;
     MultiFab zp, ax, ay, az, dJ;
 
-    Case ()
+    explicit Case (Real ratio = Real(1.0), bool flat_top = true)
     {
         const Box domain(IntVect(0), IntVect(NX-1, NY-1, NZ-1));
         RealBox rb({Real(0.0), Real(0.0), Real(0.0)}, {NX*DX, NY*DY, NZ*DZ});
@@ -73,7 +84,7 @@ struct Case
         ay.define(convert(ba, IntVect(0,1,0)), dm, 1, 1);
         az.define(convert(ba, IntVect(0,0,1)), dm, 1, 1);
         dJ.define(ba, dm, 1, 1);
-        fill_heights(zp);
+        fill_heights(zp, ratio, flat_top);
         make_J(geom, zp, dJ);
         make_areas(geom, zp, ax, ay, az);
     }
@@ -91,7 +102,8 @@ struct Case
         }
     }
 
-    // The even mirror of TerrainPoisson::apply_bcs on every face (x, then y, then z)
+    // The ghost cells of TerrainPoisson::apply_bcs: an even mirror on the lateral faces (x, then
+    // y), and linear extrapolation below the bottom and above the (Neumann) top
     void mirror (MultiFab& phi) const
     {
         phi.FillBoundary(geom.periodicity());
@@ -105,18 +117,38 @@ struct Case
             if (bx.smallEnd(1) == lo.y) { ParallelFor(makeSlab(bx2,1,lo.y), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j-1,k) = f(i,j,k); }); }
             if (bx.bigEnd(1)   == hi.y) { ParallelFor(makeSlab(bx2,1,hi.y), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j+1,k) = f(i,j,k); }); }
             Box gbx(bx); gbx.grow(0,1); gbx.grow(1,1);
-            if (bx.smallEnd(2) == lo.z) { ParallelFor(makeSlab(gbx,2,lo.z), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j,k-1) = f(i,j,k); }); }
-            if (bx.bigEnd(2)   == hi.z) { ParallelFor(makeSlab(gbx,2,hi.z), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j,k+1) = f(i,j,k); }); }
+            // extrapolate on the columns that are filled (inside the domain in x and y),
+            // then mirror that ghost row across the lateral walls, x first and then y
+            Box cbx(gbx);
+            cbx.setSmall(0, amrex::max(cbx.smallEnd(0), lo.x)); cbx.setBig(0, amrex::min(cbx.bigEnd(0), hi.x));
+            cbx.setSmall(1, amrex::max(cbx.smallEnd(1), lo.y)); cbx.setBig(1, amrex::min(cbx.bigEnd(1), hi.y));
+            for (int side = 0; side < 2; ++side) {
+                const int kb = (side == 0) ? lo.z : hi.z;
+                const int dk = (side == 0) ? -1 : 1;
+                if ((side == 0 && bx.smallEnd(2) != lo.z) || (side == 1 && bx.bigEnd(2) != hi.z)) { continue; }
+                ParallelFor(makeSlab(cbx,2,kb), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j,k+dk) = Real(2.0)*f(i,j,k) - f(i,j,k-dk); });
+                const Box row = makeSlab(cbx, 2, kb+dk);
+                if (bx.smallEnd(0) == lo.x) { ParallelFor(makeSlab(row,0,lo.x), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i-1,j,k) = f(i,j,k); }); }
+                if (bx.bigEnd(0)   == hi.x) { ParallelFor(makeSlab(row,0,hi.x), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i+1,j,k) = f(i,j,k); }); }
+                Box rowy(row); rowy.setSmall(0, gbx.smallEnd(0)); rowy.setBig(0, gbx.bigEnd(0));
+                if (bx.smallEnd(1) == lo.y) { ParallelFor(makeSlab(rowy,1,lo.y), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j-1,k) = f(i,j,k); }); }
+                if (bx.bigEnd(1)   == hi.y) { ParallelFor(makeSlab(rowy,1,hi.y), [=] AMREX_GPU_DEVICE (int i, int j, int k) { f(i,j+1,k) = f(i,j,k); }); }
+            }
         }
         phi.FillBoundary(geom.periodicity());
     }
 
-    // ERF's zero-flux operator (all Neumann faces of the region; the ground is zero anyway)
+    // The mask of TerrainPoisson on this region: zero flux through its Neumann faces (the
+    // ground is zero anyway), and an extrapolated ghost cell at the bottom and at the top
+    static constexpr int ZF = tp_face_xlo | tp_face_xhi | tp_face_ylo | tp_face_yhi | tp_face_zhi
+                            | tp_ext_zlo | tp_ext_zhi;
+
+    // ERF's zero-flux operator
     void erf_apply (MultiFab& y, MultiFab& x) const
     {
         mirror(x);
         const Dim3 lo = lbound(geom.Domain()), hi = ubound(geom.Domain());
-        const int zf = tp_face_xlo | tp_face_xhi | tp_face_ylo | tp_face_yhi | tp_face_zhi;
+        const int zf = ZF;
         const auto dxinv = geom.InvCellSizeArray();
         auto const& ya = y.arrays();
         auto const& xa = x.const_arrays();
@@ -156,9 +188,15 @@ Real max_abs_diff (MultiFab const& a, MultiFab const& b)
 // same metrics, the same zero flux through the Neumann faces.  Measured: they agree to
 // 2.8e-16 of the largest value; ERF's old mirror-only operator differs from it by 3.8e-2,
 // the cross-term flux through the faces of this hill.
+//
+// The second case has a mesh stretched in z (each layer 1.3 times the one below) and a top
+// face that slopes: the two operators must also agree on the spacing they use for the slope
+// term at the bottom and at the top, and on the z-face fluxes next to the walls
+// (erf-model/ERF#5522).
 TEST(TerrainMLMG, ApplyIsDetJTimesTheZeroFluxOperator)
 {
-    Case c;
+  for (int n = 0; n < 2; ++n) {
+    Case c((n == 0) ? Real(1.0) : Real(1.3), n == 0);
     MultiFab x(c.ba, c.dm, 1, 1), y_erf(c.ba, c.dm, 1, 0), y_amrex(c.ba, c.dm, 1, 0);
     c.set_field(x);
     c.erf_apply(y_erf, x);
@@ -170,8 +208,9 @@ TEST(TerrainMLMG, ApplyIsDetJTimesTheZeroFluxOperator)
     mlmg.apply({&y_amrex}, {&x});
 
     const Real scale = y_erf.norm0();
-    EXPECT_GT(scale, Real(1.e-5));
-    EXPECT_LE(max_abs_diff(y_erf, y_amrex), tol(Real(10.0) * scale));
+    EXPECT_GT(scale, Real(1.e-5)) << "case " << n;
+    EXPECT_LE(max_abs_diff(y_erf, y_amrex), tol(Real(10.0) * scale)) << "case " << n;
+  }
 }
 
 // The fluxes ERF takes for the momentum correction (mlmg.getFluxes with the solution) are
@@ -179,7 +218,8 @@ TEST(TerrainMLMG, ApplyIsDetJTimesTheZeroFluxOperator)
 // zero on its Neumann faces: same sign and scale.
 TEST(TerrainMLMG, FluxesAreTerrainPoissonFluxes)
 {
-    Case c;
+  for (int n = 0; n < 2; ++n) {
+    Case c((n == 0) ? Real(1.0) : Real(1.3), n == 0);
     MultiFab x(c.ba, c.dm, 1, 1);
     c.set_field(x);
     c.mirror(x);
@@ -196,8 +236,13 @@ TEST(TerrainMLMG, FluxesAreTerrainPoissonFluxes)
     MultiFab tmp(c.ba, c.dm, 1, 0);
     mlmg.apply({&tmp}, {&x});
     mlmg.getFluxes({{&f[0], &f[1], &f[2]}}, {&x});
+    // getFluxes fills the ghost cells of x by AMReX's own rule (an even reflection, which
+    // differs from ERF's below the ground and above the top); the reference uses ERF's ghost cells
+    c.mirror(x);
 
     const auto dxinv = c.geom.InvCellSizeArray();
+    const Dim3 lo = lbound(c.geom.Domain()), hi = ubound(c.geom.Domain());
+    const int zf = Case::ZF;
     const int top[3] = {NX, NY, NZ};
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
         Real on_face = 0, inside = 0, scale = 0;
@@ -218,17 +263,18 @@ TEST(TerrainMLMG, FluxesAreTerrainPoissonFluxes)
                     on_face = amrex::max(on_face, std::abs(fa(i,j,k)));
                     continue;
                 }
-                const Real ref = (d == 0) ? terrpoisson_flux_x(i,j,k,xa,za,dxinv[0])
-                               : ((d == 1) ? terrpoisson_flux_y(i,j,k,xa,za,dxinv[1])
-                                           : terrpoisson_flux_z(i,j,k,xa,za,dxinv[0],dxinv[1]));
+                const Real ref = (d == 0) ? terrpoisson_flux_x(i,j,k,xa,za,dxinv[0],lo,hi,zf)
+                               : ((d == 1) ? terrpoisson_flux_y(i,j,k,xa,za,dxinv[1],lo,hi,zf)
+                                           : terrpoisson_flux_z(i,j,k,xa,za,dxinv[0],dxinv[1],{},{},lo,hi,zf));
                 scale = amrex::max(scale, std::abs(ref));
                 inside = amrex::max(inside, std::abs(fa(i,j,k) - ref));
             }}}
         }
-        EXPECT_EQ(on_face, Real(0.0)) << "direction " << d;
-        EXPECT_GT(scale, Real(1.e-4)) << "direction " << d;
-        EXPECT_LE(inside, tol(Real(10.0) * scale)) << "direction " << d;
+        EXPECT_EQ(on_face, Real(0.0)) << "case " << n << " direction " << d;
+        EXPECT_GT(scale, Real(1.e-4)) << "case " << n << " direction " << d;
+        EXPECT_LE(inside, tol(Real(10.0) * scale)) << "case " << n << " direction " << d;
     }
+  }
 }
 
 // The singular problem of a refined level or a walled domain, right-hand side with zero
@@ -236,7 +282,8 @@ TEST(TerrainMLMG, FluxesAreTerrainPoissonFluxes)
 // zero-flux operator to the same tolerance.
 TEST(TerrainMLMG, SolvesTheSingularProblem)
 {
-    Case c;
+  for (int n = 0; n < 2; ++n) {
+    Case c((n == 0) ? Real(1.0) : Real(1.3), n == 0);
     MultiFab rhs(c.ba, c.dm, 1, 0);
     c.set_field(rhs);
     const Real mean = MultiFab::Dot(c.dJ, 0, rhs, 0, 1, 0) / c.dJ.sum(0);
@@ -261,6 +308,7 @@ TEST(TerrainMLMG, SolvesTheSingularProblem)
         MultiFab Ax(c.ba, c.dm, 1, 0);
         c.erf_apply(Ax, phi);
         MultiFab::Subtract(Ax, rhs, 0, 0, 1, 0);
-        EXPECT_LE(Ax.norm2() / rhs.norm2(), Real(100.0) * rel) << (use_gmres ? "GMRESMLMG" : "MLMG");
+        EXPECT_LE(Ax.norm2() / rhs.norm2(), Real(100.0) * rel) << "case " << n << (use_gmres ? " GMRESMLMG" : " MLMG");
     }
+  }
 }

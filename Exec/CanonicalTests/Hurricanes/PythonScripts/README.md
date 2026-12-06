@@ -1,6 +1,6 @@
 # Post-processing hurricane simulations
 
-The script `PlotsForHurricaneTracking.py` visualizes hurricane simulation data by plotting storm tracks on a geographic map and generating intensity (maximum wind speed) and minimum pressure time-series plots. It supports comparing multiple data sources, such as **ERF** (Energy Research and Forecasting), **WRF** (Weather Research and Forecasting), and **Observed (Actual)** data.
+The script `PlotsForHurricaneTracking.py` visualizes hurricane simulation data by plotting storm tracks on a geographic map and generating intensity (maximum wind speed), minimum pressure and latent heat flux time-series plots. It supports comparing multiple data sources, such as **ERF** (Energy Research and Forecasting), **WRF** (Weather Research and Forecasting), and **Observed (Actual)** data.
 
 ## Required data
 
@@ -9,13 +9,15 @@ When running the hurricane simulations:
 1. The data for hurricane tracks are written in the `Output_StormTracker/xy` directory.
 2. The data for the intensity (i.e., maximum wind speed vs. time) are written into the `Output_StormTracker/maxvel` directory.
 3. The data for the minimum pressure (i.e., minimum pressure vs. time) are written into the `Output_StormTracker/minpressure` directory.
-4. The data is written at the same times as the plot files.
+4. The surface moisture flux averaged around the eye (time [s], flux [kg m^-2 s^-1]) is written into the `Output_StormTracker/surface_fluxes` directory; the script plots it as a latent heat flux (times L_v = 2.26e6 J/kg).
+5. The data is written at the same times as the plot files.
 
 ## Features
 
 - **Map Visualization**: Plots storm trajectories using Cartopy with coastlines and state borders.
 - **Intensity Comparison**: Generates time-series plots of maximum wind speeds.
 - **Minimum Pressure Comparison**: Generates time-series plots of minimum pressure.
+- **Latent Heat Flux Comparison**: Generates time-series plots of the latent heat flux near the eye.
 - **Unit Conversion**: Automatically converts ERF velocity data (assumed km/hr) to knots (via `/ 1.852`) for standardized comparison.
 
 ## Prerequisites
@@ -41,6 +43,11 @@ Ensure you have the following Python libraries installed:
 | `--actual_minpressure` | No | Path to actual observed minimum pressure data (Time, Minimum Pressure columns). |
 | `--wrf_minpressure` | No | Path to WRF simulation minimum pressure data (Time, Minimum Pressure columns). |
 | `--outfile_minpressure` | No | **Required if using minpressure flags.** Filename for the minimum pressure comparison plot. |
+| `--erf_lat_hf` | No | Path to ERF surface flux data (`Output_StormTracker/surface_fluxes`; Time [s], moisture flux columns). |
+| `--wrf_lat_hf` | No | Path to WRF latent heat flux data (Time [hr], latent heat flux [W m^-2] columns). |
+| `--scream_lat_hf` | No | Path to SCREAM latent heat flux data (Time [hr], latent heat flux [W m^-2] columns). |
+| `--era5_lat_hf` | No | Path to ERA5 latent heat flux data (Time [hr], latent heat flux [W m^-2] columns). |
+| `--outfile_lat_hf` | No | **Required if using lat_hf flags.** Filename for the latent heat flux plot. |
 
 ## Usage Examples
 

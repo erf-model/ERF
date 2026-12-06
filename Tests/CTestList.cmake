@@ -2623,6 +2623,18 @@ endif()
 
 # These tests will all be built in Exec
 add_test_plotfile_header(Plotfile3D_DryUnavailableSelection "" "erf_exec" "plt00000")
+# A start from a custom binary file, with lateral forcing from files of the same format, on the
+# standard executable (the files are synthetic; see test_files/CustomBinary)
+add_test_r(CustomBinary                      ""  "erf_exec" "plt00010")
+# The same start without lateral forcing: Coriolis and the eye tracker take the latitude and
+# longitude of the file (it reads the file of the CustomBinary test from that test's directory)
+add_test_r(CustomBinary_NoForcing           ""  "erf_exec" "plt00010")
+# With surface forcing: the surface layer takes the SST and the land-sea mask of the surface
+# files (in the CustomBinary test's directory)
+add_test_r(CustomBinary_Surface              ""  "erf_exec" "plt00010")
+# The same forcing with a start from an input sounding: the custom binary forcing works with
+# any initial state
+add_test_r(CustomBinary_SoundingForcing      ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent                    ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")
@@ -3484,6 +3496,24 @@ if(ERF_ENABLE_NETCDF AND ERF_ENABLE_FCOMPARE AND ERF_TEST_PYTHON AND NOT WIN32 A
       ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/coupled/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/wall/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
   unset(TEST_NAME)
   unset(TEST_FILES_DIR)
+endif()
+
+# erf.rad_cloud_fraction is checked when RRTMGP is set up, before its tables are read, so
+# these need neither the tables nor the RRTMGP library: shoc without SHOC, an unknown name,
+# and shoc without subcolumn sampling (the deck sets erf.rad_do_subcol_sampling = false),
+# under which SHOC's fractional cloud would overstate the cloud optical depth
+if(ERF_ENABLE_NETCDF)
+  set(_rad_cf_dir ${CMAKE_CURRENT_SOURCE_DIR}/test_files/RRTMGP_SEBHeldDown)
+  add_test_abort(RRTMGP_CloudFraction_NeedsShoc ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction = shoc needs SHOC as the PBL scheme"
+                 "erf.rad_cloud_fraction=shoc")
+  add_test_abort(RRTMGP_CloudFraction_Unknown ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction must be binary or shoc"
+                 "erf.rad_cloud_fraction=fractional")
+  add_test_abort(RRTMGP_CloudFraction_NeedsSampling ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction = shoc needs erf.rad_do_subcol_sampling = true"
+                 "erf.pbl_type=NATIVE_SHOC erf.les_type=None erf.rad_cloud_fraction=shoc")
+  unset(_rad_cf_dir)
 endif()
 
 # TwoStream radiation needs no external library and no gold plotfiles: the
@@ -8090,6 +8120,30 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     set(_tph_snd "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/TerrainPoisson_OutflowFace_SolverAgreement/input_sounding")
     add_test_box_parity(TerrainPoisson_OutflowFace_SolverAgreement TerrainPoisson_Hill "plt00006"
         COMMON_OPTIONS "${_tph_snd} ${_tp_tight} ${_tp_walls} xhi.type=Outflow"
+        REFERENCE_OPTIONS "erf.terrain_poisson_solver=gmres_fft"
+        SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 erf.terrain_poisson_solver=mlmg"
+        FCOMPARE_RTOL "1.0e-8")
+    # erf-model/ERF#5522: a mesh stretched in z (first layer 20 m, each layer 1.1 times the one
+    # below).  The two operators must take the slope term at the bottom and at the top of a
+    # region with the same spacing, the distance between the centres of the two cells inside.
+    # A refined level that stops inside the domain in z (k 4-11 of 16) has both faces on
+    # sloping coordinate surfaces: before, ERF took the spacing at its bottom from the node
+    # below and AMReX from the first cell, and FFT-GMRES and MLMG differed by 8.5e-4 on level
+    # 1 (measured on development); now they agree to 5e-12.  The walled hill on the same
+    # mesh covers the ground and the z-face fluxes next to the walls.  It is a consistency
+    # check: the two operators agreed there on development too (3.9e-11), and it fails
+    # (as SlopingWalls does) when only one of them drops the wall face from the z-face flux.
+    set(_tp_stretch "erf.initial_dz=20.0 erf.grid_stretching_ratio=1.1")
+    set(_tph_snd "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/TerrainPoisson_PartialDepthStretched_SolverAgreement/input_sounding")
+    add_test_box_parity(TerrainPoisson_PartialDepthStretched_SolverAgreement TerrainPoisson_Hill "plt00006"
+        COMMON_OPTIONS "${_tph_snd} ${_tp_tight} ${_tp_partial} ${_tp_stretch} geometry.prob_hi=1280 1280 718.9945972714437"
+        REFERENCE_OPTIONS "amr.max_grid_size=1024 erf.terrain_poisson_solver=gmres_fft"
+        SPLIT_OPTIONS "amr.max_grid_size_x=12 amr.max_grid_size_y=8 erf.terrain_poisson_solver=mlmg"
+        FCOMPARE_RTOL "1.0e-8")
+    set(_tp_walls_stretch "amr.max_level=0 geometry.is_periodic=0 0 0 xlo.type=SlipWall xhi.type=SlipWall ylo.type=SlipWall yhi.type=SlipWall geometry.prob_lo=-640 -640 0 geometry.prob_hi=640 640 718.9945972714437 amr.n_cell=16 16 16")
+    set(_tph_snd "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/TerrainPoisson_StretchedWalls_SolverAgreement/input_sounding")
+    add_test_box_parity(TerrainPoisson_StretchedWalls_SolverAgreement TerrainPoisson_Hill "plt00006"
+        COMMON_OPTIONS "${_tph_snd} ${_tp_tight} ${_tp_walls_stretch} ${_tp_stretch}"
         REFERENCE_OPTIONS "erf.terrain_poisson_solver=gmres_fft"
         SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 erf.terrain_poisson_solver=mlmg"
         FCOMPARE_RTOL "1.0e-8")
