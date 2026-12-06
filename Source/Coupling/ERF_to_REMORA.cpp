@@ -339,20 +339,29 @@ ERF::CoupledFieldsOnLevel (int lev)
 }
 
 // Each finer level takes the current, its coverage and the grid orientation of the level-0
-// cell it lies in, so it turns that current onto its axes as level 0 does. Nothing to do
-// before the first exchange.
+// cell it lies in, so it turns that current onto its axes as level 0 does. Levels below
+// lev_min keep what they were last given. Nothing to do before the first exchange.
 void
-ERF::FillCoupledCurrentOnFinerLevels ()
+ERF::FillCoupledCurrentOnFinerLevels (int lev_min)
 {
+    lev_min = std::max(lev_min, 1);
     SurfaceLayer* surface_layer = m_SurfaceLayer[amrex::Orientation::zlo()].get();
-    if (m_coupled_current_east == nullptr || surface_layer == nullptr) { return; }
+    if (m_coupled_current_east == nullptr || surface_layer == nullptr || lev_min > finest_level) { return; }
     const bool rotate = m_coupler_cos_alpha != nullptr && m_coupler_sin_alpha != nullptr;
     const amrex::MultiFab*  east  = m_coupled_current_east.get();
     const amrex::MultiFab*  north = m_coupled_current_north.get();
     const amrex::iMultiFab* valid = m_coupled_current_valid.get();
     const amrex::MultiFab*  cos_a = m_coupler_cos_alpha.get();
     const amrex::MultiFab*  sin_a = m_coupler_sin_alpha.get();
-    for (int lev = 1; lev <= finest_level; ++lev) {
+    if (lev_min > 1) {
+        auto& c = CoupledFieldsOnLevel(lev_min - 1);
+        east  = c.current_east.get();
+        north = c.current_north.get();
+        valid = c.current_valid.get();
+        cos_a = c.cos_alpha.get();
+        sin_a = c.sin_alpha.get();
+    }
+    for (int lev = lev_min; lev <= finest_level; ++lev) {
         auto& f = CoupledFieldsOnLevel(lev);
         const amrex::IntVect rr = refRatio(lev - 1);
         FillFromCoarser(DefineOnSurfaceLayout(f.current_east, ba2d[lev], dmap[lev]), *east, rr);
@@ -374,16 +383,22 @@ ERF::FillCoupledCurrentOnFinerLevels ()
     }
 }
 
-// Each finer level takes the SST and coverage of the level-0 cell it lies in. Nothing to do
-// before the first exchange.
+// Each finer level takes the SST and coverage of the level-0 cell it lies in. Levels below
+// lev_min keep what they were last given. Nothing to do before the first exchange.
 void
-ERF::FillCoupledSSTOnFinerLevels ()
+ERF::FillCoupledSSTOnFinerLevels (int lev_min)
 {
+    lev_min = std::max(lev_min, 1);
     SurfaceLayer* surface_layer = m_SurfaceLayer[amrex::Orientation::zlo()].get();
-    if (m_coupled_sst == nullptr || surface_layer == nullptr) { return; }
+    if (m_coupled_sst == nullptr || surface_layer == nullptr || lev_min > finest_level) { return; }
     const amrex::MultiFab*  sst   = m_coupled_sst.get();
     const amrex::iMultiFab* valid = m_coupled_sst_valid.get();
-    for (int lev = 1; lev <= finest_level; ++lev) {
+    if (lev_min > 1) {
+        auto& c = CoupledFieldsOnLevel(lev_min - 1);
+        sst   = c.sst.get();
+        valid = c.sst_valid.get();
+    }
+    for (int lev = lev_min; lev <= finest_level; ++lev) {
         auto& f = CoupledFieldsOnLevel(lev);
         const amrex::IntVect rr = refRatio(lev - 1);
         FillFromCoarser(DefineOnSurfaceLayout(f.sst, ba2d[lev], dmap[lev]), *sst, rr);

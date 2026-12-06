@@ -1570,9 +1570,10 @@ public:
     CoupledSurfaceFieldsOnLevel& CoupledFieldsOnLevel (int lev);
     // Copies the coupler's level-0 surface current and SST to every level above 0 and hands
     // them to the SurfaceLayer. Run at each exchange and after each regrid, which makes the
-    // finer levels' surface layer again without them.
-    void FillCoupledCurrentOnFinerLevels ();
-    void FillCoupledSSTOnFinerLevels ();
+    // finer levels' surface layer again without them. Only levels lev_min and up are filled:
+    // those below are unchanged since they were last filled.
+    void FillCoupledCurrentOnFinerLevels (int lev_min = 1);
+    void FillCoupledSSTOnFinerLevels (int lev_min = 1);
 
     // One-shot latch so a misconfigured deck says so once rather than every step.
     bool m_warned_coupled_sst_declined = false;
