@@ -2623,6 +2623,18 @@ endif()
 
 # These tests will all be built in Exec
 add_test_plotfile_header(Plotfile3D_DryUnavailableSelection "" "erf_exec" "plt00000")
+# A start from a custom binary file, with lateral forcing from files of the same format, on the
+# standard executable (the files are synthetic; see test_files/CustomBinary)
+add_test_r(CustomBinary                      ""  "erf_exec" "plt00010")
+# The same start without lateral forcing: Coriolis and the eye tracker take the latitude and
+# longitude of the file (it reads the file of the CustomBinary test from that test's directory)
+add_test_r(CustomBinary_NoForcing           ""  "erf_exec" "plt00010")
+# With surface forcing: the surface layer takes the SST and the land-sea mask of the surface
+# files (in the CustomBinary test's directory)
+add_test_r(CustomBinary_Surface              ""  "erf_exec" "plt00010")
+# The same forcing with a start from an input sounding: the custom binary forcing works with
+# any initial state
+add_test_r(CustomBinary_SoundingForcing      ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent                    ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")
@@ -3486,6 +3498,24 @@ if(ERF_ENABLE_NETCDF AND ERF_ENABLE_FCOMPARE AND ERF_TEST_PYTHON AND NOT WIN32 A
       ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/coupled/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/wall/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
   unset(TEST_NAME)
   unset(TEST_FILES_DIR)
+endif()
+
+# erf.rad_cloud_fraction is checked when RRTMGP is set up, before its tables are read, so
+# these need neither the tables nor the RRTMGP library: shoc without SHOC, an unknown name,
+# and shoc without subcolumn sampling (the deck sets erf.rad_do_subcol_sampling = false),
+# under which SHOC's fractional cloud would overstate the cloud optical depth
+if(ERF_ENABLE_NETCDF)
+  set(_rad_cf_dir ${CMAKE_CURRENT_SOURCE_DIR}/test_files/RRTMGP_SEBHeldDown)
+  add_test_abort(RRTMGP_CloudFraction_NeedsShoc ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction = shoc needs SHOC as the PBL scheme"
+                 "erf.rad_cloud_fraction=shoc")
+  add_test_abort(RRTMGP_CloudFraction_Unknown ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction must be binary or shoc"
+                 "erf.rad_cloud_fraction=fractional")
+  add_test_abort(RRTMGP_CloudFraction_NeedsSampling ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction = shoc needs erf.rad_do_subcol_sampling = true"
+                 "erf.pbl_type=NATIVE_SHOC erf.les_type=None erf.rad_cloud_fraction=shoc")
+  unset(_rad_cf_dir)
 endif()
 
 # TwoStream radiation needs no external library and no gold plotfiles: the

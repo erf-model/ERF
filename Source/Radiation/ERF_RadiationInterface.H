@@ -122,6 +122,12 @@ public:
      */
     virtual bool radiation_updated () const { return true; }
 
+    /**
+     * @brief Hands the model a subgrid cloud fraction for the next Run, or nullptr when
+     *        there is none for the current grids. Only RRTMGP uses it.
+     */
+    virtual void set_subgrid_cloud_fraction (const amrex::MultiFab* /*cldfrac*/) {}
+
     virtual
     void
     WriteDataLog (const double& time) = 0;

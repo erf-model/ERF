@@ -9,6 +9,8 @@ Inputs
 .. toctree::
    :maxdepth: 3
 
+   ProblemInputs
+
 The ERF executable reads run-time information from an inputs file which you name on the command line.
 This section describes the inputs which can be specified either in the inputs file or on the command line.
 A value specified on the command line will override a value specified in the inputs file.
@@ -1420,7 +1422,10 @@ generation.  The parameters documented there, rather than on this page, are
   ``erf.subvol_per``, ``erf.use_real_time_in_pltname``, ``erf.plot2d.cloud_optics.kext_qc``,
   ``erf.plot2d.cloud_optics.kext_qi``, ``erf.plot2d.cloud_optics.kext_qr``,
   ``erf.plot2d.cloud_optics.kext_qs``, ``erf.plot2d.cloud_optics.kext_qg``,
-  ``erf.plot2d.cloud_optics.reflectance_scale``.
+  ``erf.plot2d.cloud_optics.reflectance_scale``, ``erf.plot2d.cloudy_pbl.inv_min_z``,
+  ``erf.plot2d.cloudy_pbl.inv_max_z``, ``erf.plot2d.cloudy_pbl.inv_min_grad``,
+  ``erf.plot2d.cloudy_pbl.tke_threshold``, ``erf.plot2d.cloudy_pbl.tke_max_z``,
+  ``erf.plot2d.cloudy_pbl.cloud_q_threshold``.
 
 The names of the fields that may be selected are listed in
 :ref:`sec:Plotfile3DReference` and :ref:`sec:Plotfile2DReference`.
@@ -1599,7 +1604,7 @@ List of Parameters
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.acoustic_energy_data_log**    | Output filename for the volume integral (all levels) of  | One string         | NONE             |
 |                                     | the linear acoustic energy, p'^2/(2 rho_0 c_0^2) and     |                    |                  |
-|                                     | rho_0 |u'|^2/2, with p' = p - p_0 measured from the base |                    |                  |
+|                                     | rho_0 u'.u'/2, with p' = p - p_0 measured from the base  |                    |                  |
 |                                     | state and c_0^2 = gamma p_0/rho_0. Columns are time,     |                    |                  |
 |                                     | Ea_pot, Ea_kin and Ea_tot, written every                 |                    |                  |
 |                                     | erf.sum_interval steps or erf.sum_period seconds         |                    |                  |
@@ -3251,8 +3256,10 @@ Gravity and Coriolis
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.use_coriolis**            | include the Coriolis forcing                             | Boolean            | false            |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.variable_coriolis**       | allow the Coriolis frequency to vary spatially rather    | Boolean            | false            |
-|                                 | than using a single latitude                             |                    |                  |
+| **erf.variable_coriolis**       | allow the Coriolis frequency to vary spatially rather    | Boolean            | false (true for  |
+|                                 | than using a single latitude, from the latitude of each  |                    | init_type =      |
+|                                 | column of a ``wrfinput``, ``met_em`` or custom binary    |                    | CustomBinary)    |
+|                                 | file                                                     |                    |                  |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.rotational_time_period**  | rotational period of the planet [s], used to form the    | Real > 0           | 86400.0          |
 |                                 | Coriolis factor; read only if ``use_coriolis`` is true   |                    |                  |
@@ -3848,64 +3855,86 @@ Example file format for large scale forcing:
 
 .. _inputs-boundary-plane-i-o-coupling-support:
 
-.. _sec:HindcastInputs:
+.. _sec:CustomBinaryForcingInputs:
 
-Hindcast Forcing and Hurricane Tracking
----------------------------------------
+Custom Binary Forcing and Hurricane Tracking
+--------------------------------------------
 
-Hindcast forcing drives a simulation from a sequence of externally supplied
-data files, optionally with lateral and upper sponge layers, and can track a
-hurricane eye through the run.
+Custom binary forcing drives a simulation towards a sequence of externally supplied
+data files (see :ref:`sec:ReanalysisData`), with lateral and optionally upper sponge
+layers, and can supply the SST and the land-sea mask of the surface layer.  The keys
+``erf.hindcast_*`` are the former names of ``erf.custom_binary.*`` and are still accepted,
+with a warning.  The hurricane eye can be tracked through any run that has the latitude
+and longitude of each column.
 
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| Parameter                                 | Definition                                               | Acceptable Values  | Default          |
-+===========================================+==========================================================+====================+==================+
-| **erf.hindcast_lateral_forcing**          | drive the lateral boundaries from hindcast data          | Boolean            | false            |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_boundary_data_dir**        | directory containing the hindcast lateral boundary data; | String             | None (must be    |
-|                                           | required if ``hindcast_lateral_forcing`` is true         |                    | set)             |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_data_interval_in_hrs**     | time interval [hr] between successive hindcast data      | Real > 0           | -1.0 (must be    |
-|                                           | files; required if ``hindcast_lateral_forcing`` is true  |                    | set)             |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_lateral_sponge_strength**  | strength of the lateral sponge used with hindcast        | Real > 0           | -1.0 (must be    |
-|                                           | forcing; required if ``hindcast_lateral_forcing`` is     |                    | set)             |
-|                                           | true                                                     |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_lateral_sponge_length**    | width of the lateral sponge region used with hindcast    | Real > 0           | -1.0 (must be    |
-|                                           | forcing; required if ``hindcast_lateral_forcing`` is     |                    | set)             |
-|                                           | true                                                     |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_zhi_sponge_damping**       | apply sponge damping near the upper boundary with        | Boolean            | false            |
-|                                           | hindcast forcing                                         |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_zhi_sponge_length**        | depth of the upper sponge region; required if            | Real > 0           | -1.0 (must be    |
-|                                           | ``hindcast_zhi_sponge_damping`` is true                  |                    | set)             |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_zhi_sponge_strength**      | strength of the upper sponge; required if                | Real > 0           | -1.0 (must be    |
-|                                           | ``hindcast_zhi_sponge_damping`` is true                  |                    | set)             |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_surface_bcs**              | set the surface boundary conditions from hindcast data   | Boolean            | false            |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_surface_data_dir**         | directory containing the hindcast surface data; read     | String             | None             |
-|                                           | only if ``hindcast_surface_bcs`` is true                 |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.io_hurricane_eye_tracker**          | write out files tracking the eye of a hurricane          | Boolean            | false            |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hurricane_eye_latitude**            | approximate latitude of the hurricane eye in the initial | Real               | must be set      |
-|                                           | condition; required if ``io_hurricane_eye_tracker`` is   |                    |                  |
-|                                           | true                                                     |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hurricane_eye_longitude**           | approximate longitude of the hurricane eye in the        | Real               | must be set      |
-|                                           | initial condition; required if                           |                    |                  |
-|                                           | ``io_hurricane_eye_tracker`` is true                     |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+The boundary and surface data files are timed by their names: ERF takes the
+``.bin`` files of each directory in alphabetical order, one every
+``erf.custom_binary.data_interval_in_hrs`` from the start of the run (see
+:ref:`subsec:CustomBinaryFileOrder`).  The ways to start a real-data run, and the
+tools that write these files, are listed in :ref:`sec:WaysToStartARun`.
+
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| Parameter                                     | Definition                                               | Acceptable Values  | Default          |
++===============================================+==========================================================+====================+==================+
+| **erf.custom_binary.lateral_forcing**         | drive the lateral boundaries towards the data of the     | Boolean            | false            |
+|                                               | custom binary boundary files, with any ``init_type``;    |                    |                  |
+|                                               | not with ``erf.use_real_bcs``                            |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.boundary_data_dir**       | directory containing the custom binary boundary files;   | String             | None (must be    |
+|                                               | required if ``lateral_forcing`` is true                  |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.data_interval_in_hrs**    | time interval [hr] between successive boundary or        | Real > 0           | -1.0 (must be    |
+|                                               | surface files; required if ``lateral_forcing`` or        |                    | set)             |
+|                                               | ``surface_forcing`` is true                              |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.lateral_sponge_strength** | strength of the lateral sponge towards the boundary      | Real > 0           | -1.0 (must be    |
+|                                               | data; required if ``lateral_forcing`` is true            |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.lateral_sponge_length**   | width of the lateral sponge region; required if          | Real > 0           | -1.0 (must be    |
+|                                               | ``lateral_forcing`` is true                              |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.zhi_sponge_damping**      | apply sponge damping near the upper boundary with        | Boolean            | false            |
+|                                               | lateral forcing                                          |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.zhi_sponge_length**       | depth of the upper sponge region; required if            | Real > 0           | -1.0 (must be    |
+|                                               | ``zhi_sponge_damping`` is true                           |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.zhi_sponge_strength**     | strength of the upper sponge; required if                | Real > 0           | -1.0 (must be    |
+|                                               | ``zhi_sponge_damping`` is true                           |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.surface_forcing**         | take the SST and the land-sea mask of the surface layer  | Boolean            | false            |
+|                                               | from the custom binary surface files (see                |                    |                  |
+|                                               | :ref:`subsec:CustomBinarySurfaceForcing`); not with      |                    |                  |
+|                                               | ``erf.nc_low_file``                                      |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.mask_check**              | what a disagreement between the land mask of a           | abort, warn, off   | abort            |
+|                                               | WRFInput or Metgrid run and that of the surface files    |                    |                  |
+|                                               | does: ``abort`` stops the run, ``warn`` reports it and   |                    |                  |
+|                                               | goes on, ``off`` skips the check                         |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.surface_data_dir**        | directory containing the custom binary surface files;    | String             | None (must be    |
+|                                               | required if ``surface_forcing`` is true, which also      |                    | set)             |
+|                                               | needs ``data_interval_in_hrs``                           |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.hurricane_tracker.output**              | write out files tracking the eye of a hurricane; needs   | Boolean            | false            |
+|                                               | the latitude and longitude of each column, so            |                    |                  |
+|                                               | ``init_type`` = WRFInput, Metgrid or CustomBinary;       |                    |                  |
+|                                               | formerly ``erf.io_hurricane_eye_tracker``                |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.hurricane_tracker.eye_latitude**        | approximate latitude of the hurricane eye in the initial | Real               | must be set      |
+|                                               | condition; required if ``output`` is true; formerly      |                    |                  |
+|                                               | ``erf.hurricane_eye_latitude``                           |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.hurricane_tracker.eye_longitude**       | approximate longitude of the hurricane eye in the        | Real               | must be set      |
+|                                               | initial condition; required if ``output`` is true;       |                    |                  |
+|                                               | formerly ``erf.hurricane_eye_longitude``                 |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Boundary Plane I/O (Coupling Support)
 =====================================
 
 These options control writing and reading boundary-plane data for coupling
-workflows (e.g., AMR-Wind). See :ref:`CouplingToAMRWind` for examples.
+workflows (e.g., AMR-Wind).
 
 List of Parameters
 ------------------
@@ -4065,9 +4094,9 @@ A few inputs read at initialization are documented with the feature they belong
 to rather than here: ``erf.init_vels_from_checkpoint`` reuses the velocity field
 from a checkpoint while re-initializing the rest of the state (see
 :ref:`sec:Initialization`), ``erf.prob_name`` selects the built-in problem setup,
-``erf.nc_low_file`` supplies the low-resolution NetCDF data used by
-:ref:`sec:HindCast` (and, with ``erf.init_type = WRFInput``, the wrflowinp SST for level 0;
-``erf.nc_low_file_<lev>`` gives a finer level its own, see :ref:`subsec:wrflow-per-level`),
+``erf.nc_low_file`` supplies, with ``erf.init_type = WRFInput``, the wrflowinp SST for level 0
+(``erf.nc_low_file_<lev>`` gives a finer level its own; see :ref:`sec:Initialization` and
+:ref:`subsec:wrflow-per-level`),
 ``erf.buildings_file_name`` supplies the building geometry
 used by the immersed-forcing path (see :ref:`Forcings`), and
 ``erf.cloud_chamber_budget_interval`` controls the budget output of the cloud
@@ -4086,7 +4115,12 @@ List of Parameters
 |                                   |                                                          | Uniform, ConstantDensity,    |                    |
 |                                   |                                                          | ConstantDensityLinearTheta,  |                    |
 |                                   |                                                          | Isentropic, MoistBaseState,  |                    |
-|                                   |                                                          | HindCast                     |                    |
+|                                   |                                                          | CustomBinary                 |                    |
++-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
+| **erf.custom_binary.init_file**   | the file the state is read from when ``init_type`` =     | String                       | None (must be set) |
+|                                   | ``CustomBinary`` (see :ref:`sec:Initialization`); the    |                              |                    |
+|                                   | former names ``erf.custom_binary_file`` and              |                              |                    |
+|                                   | ``erf.hindcast_IC_filename`` are accepted                |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.input_sounding_file**       | Path to the WRF-style input sounding file.  When nudging | String(s)                    | "input_sounding"   |
 |                                   | from input soundings, more than one file may be named,   |                              |                    |
@@ -5260,6 +5294,12 @@ List of Parameters
 |                             | ``smois_<layer>`` / ``sh2o_<layer>`` / ``tslb_<layer>``  |                    |                  |
 |                             | 2-D diagnostics exist                                    |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.noahmp_mask_check**   | What happens at startup when ERF's land mask and         | abort, warn, off   | abort            |
+|                             | Noah-MP's (``XLAND`` and ``SEAICE`` of its setup file)   |                    |                  |
+|                             | disagree on a level that runs Noah-MP: ``abort`` stops   |                    |                  |
+|                             | the run, ``warn`` prints the count and the first cells,  |                    |                  |
+|                             | ``off`` skips the check (:ref:`sec:NoahMPModel`)         |                    |                  |
++-----------------------------+----------------------------------------------------------+--------------------+------------------+
 
 .. note::
 
@@ -5346,7 +5386,7 @@ Notes
 - **TwoWay**: Bidirectional coupling - ERF both receives and sends data
 - **OneWay**: ERF receives forcing but doesn't send data back
 
-See :ref:`CouplingToAMRWind` and :ref:`CouplingToWW3` for more information.
+See `COASTER's documentation <https://coaster-model.readthedocs.io/en/latest/CouplingToWW3.html>`__ for the coupling to WW3.
 
 .. _inputs-moisture:
 
@@ -5575,7 +5615,9 @@ RRTMGP Radiation Model
 ERF allows for radiative heating computations with RRTMGP, in one of two implementations
 chosen by ``erf.rrtmgp_backend``, which give the same answers bit for bit: ERF's AMReX port
 (``amrex``), which needs neither Kokkos nor the RRTMGP library, or the RRTMGP library's
-Kokkos classes (``kokkos``).
+Kokkos classes (``kokkos``). In single precision (``PRECISION = FLOAT`` /
+``ERF_PRECISION=SINGLE``) only ``amrex`` is allowed: the RRTMGP library's minor-gas
+scaling overflows there, so ``kokkos`` and ``both`` abort.
 
 The AMReX backend is in every build with netCDF, which it uses to read the lookup tables:
 with cmake, ``-DERF_ENABLE_NETCDF:BOOL=ON``; with gmake, ``USE_NETCDF = TRUE``.
@@ -5626,9 +5668,9 @@ List of Parameters
 |                                       |                                                          |                    | kernel launch overhead.            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rrtmgp_backend**                | The implementation of RRTMGP: ``amrex``, ERF's AMReX     | amrex, kokkos,     | kokkos when built with             |
-|                                       | port, which needs neither Kokkos nor the RRTMGP library  | both               | ``USE_RRTMGP = TRUE``, otherwise   |
-|                                       | and is in every build with netCDF; ``kokkos``, the       |                    | amrex                              |
-|                                       | RRTMGP library's Kokkos classes, which needs             |                    |                                    |
+|                                       | port, which needs neither Kokkos nor the RRTMGP library  | both               | ``USE_RRTMGP = TRUE`` in double    |
+|                                       | and is in every build with netCDF; ``kokkos``, the       |                    | precision, otherwise amrex.        |
+|                                       | RRTMGP library's Kokkos classes, which needs             |                    | Single precision allows only amrex |
 |                                       | ``USE_RRTMGP = TRUE``; or ``both``, which runs the two,  |                    |                                    |
 |                                       | keeps the Kokkos answer, checks that their lookup        |                    |                                    |
 |                                       | tables are the same and prints, after each radiation     |                    |                                    |
@@ -5651,9 +5693,28 @@ List of Parameters
 |                                       | g-points (no partial cloudiness), with the in-cloud      |                    |                                    |
 |                                       | condensate (grid mean divided by cloud fraction) spread  |                    |                                    |
 |                                       | over the whole layer. That is exact for the binary (0 or |                    |                                    |
-|                                       | 1) cloud fraction ERF uses now, but would overstate the  |                    |                                    |
-|                                       | cloud optical depth by 1/(cloud fraction) for a          |                    |                                    |
-|                                       | fractional one.                                          |                    |                                    |
+|                                       | 1) cloud fraction, but overstates the cloud optical      |                    |                                    |
+|                                       | depth by 1/(cloud fraction) for a fractional one, such   |                    |                                    |
+|                                       | as SHOC's (``erf.rad_cloud_fraction``).                  |                    |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_cloud_fraction**            | The cloud fraction RRTMGP sees. ``binary``: 1 where      | binary, shoc       | shoc where SHOC is the level's PBL |
+|                                       | there is cloud water or ice, 0 elsewhere. ``shoc``: 1    |                    | scheme and                         |
+|                                       | where there is ice, as in ``binary``, and elsewhere      |                    | erf.rad_do_subcol_sampling is      |
+|                                       | SHOC's liquid cloud fraction, raised where needed to     |                    | true, otherwise binary             |
+|                                       | hold all the cloud water at the 0.005 kg/kg in-cloud     |                    |                                    |
+|                                       | cap; it needs SHOC as the PBL scheme and                 |                    |                                    |
+|                                       | ``erf.rad_do_subcol_sampling = true``. One value is for  |                    |                                    |
+|                                       | the SHOC levels of the hierarchy (``binary`` elsewhere), |                    |                                    |
+|                                       | or one may be given per level. Radiation runs before     |                    |                                    |
+|                                       | SHOC within a step, so it sees SHOC's fraction from the  |                    |                                    |
+|                                       | previous step, and uses the binary one until SHOC has    |                    |                                    |
+|                                       | run on the level's current grids (the first step, and    |                    |                                    |
+|                                       | after a regrid or restart). When radiation does not run  |                    |                                    |
+|                                       | every step (``erf.rad_freq_in_steps``), that binary      |                    |                                    |
+|                                       | fraction is kept until the next radiation update; and as |                    |                                    |
+|                                       | SHOC's fraction is not checkpointed, a run restarted     |                    |                                    |
+|                                       | where radiation updates differs slightly from one that   |                    |                                    |
+|                                       | was not stopped.                                         |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_orbital_year**              | Fixed orbital year for zenith calcs                      | Integer            | < 0 uses timestamp year            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
@@ -6953,10 +7014,14 @@ are detected. These checks are activated at runtime using the input parameters b
 
 .. note::
 
-   When running on Macs using the Apple-Clang compilers with optimization
-   (``DEBUG = FALSE`` in the ``GNUmakefile``), these checks may lead to false positives
-   due to optimizations performed by the compiler and the flags should be turned off.
-   It is still possible to run with these error checks with Apple-Clang debug builds.
+   An optimized build assumes that floating-point exceptions are not trapped, so the compiler
+   may evaluate guarded code such as ``b != 0 ? a/b : 0`` on both branches, and these checks
+   then stop a run where nothing is wrong. This holds for Clang (Apple-Clang included) and,
+   since AMReX 26.12, for GCC. To use them, build with ``TEST = TRUE`` (GNU Make) or
+   ``-DAMReX_TESTING=ON`` (CMake), or a debug build. CMake turns ``AMReX_TESTING`` on
+   whenever ``ERF_ENABLE_TESTS`` is on, and the nightly tests build with ``TEST = TRUE``.
+   These builds also start every ``MultiFab`` as signaling NaNs, so that with
+   ``amrex.fpe_trap_invalid = 1`` a read of uninitialized data stops the run too.
 
 List of Parameters
 ------------------
@@ -7512,16 +7577,16 @@ Wind Farm Models
   ``erf.windfarm_spec_table``, ``erf.windfarm_spec_table_extra``, ``erf.windfarm_type``,
   ``erf.windfarm_x_shift``, ``erf.windfarm_y_shift``
 
-Hindcast Forcing and Hurricane Tracking
----------------------------------------
+Custom Binary Forcing and Hurricane Tracking
+--------------------------------------------
 
-* :ref:`Forcing Terms <inputs-forcing-terms>` -- ``erf.hindcast_boundary_data_dir``,
-  ``erf.hindcast_data_interval_in_hrs``, ``erf.hindcast_lateral_forcing``,
-  ``erf.hindcast_lateral_sponge_length``, ``erf.hindcast_lateral_sponge_strength``,
-  ``erf.hindcast_surface_bcs``, ``erf.hindcast_surface_data_dir``,
-  ``erf.hindcast_zhi_sponge_damping``, ``erf.hindcast_zhi_sponge_length``,
-  ``erf.hindcast_zhi_sponge_strength``, ``erf.hurricane_eye_latitude``,
-  ``erf.hurricane_eye_longitude``, ``erf.io_hurricane_eye_tracker``
+* :ref:`Forcing Terms <inputs-forcing-terms>` -- ``erf.custom_binary.boundary_data_dir``,
+  ``erf.custom_binary.data_interval_in_hrs``, ``erf.custom_binary.lateral_forcing``,
+  ``erf.custom_binary.lateral_sponge_length``, ``erf.custom_binary.lateral_sponge_strength``,
+  ``erf.custom_binary.surface_forcing``, ``erf.custom_binary.surface_data_dir``,
+  ``erf.custom_binary.zhi_sponge_damping``, ``erf.custom_binary.zhi_sponge_length``,
+  ``erf.custom_binary.zhi_sponge_strength``, ``erf.hurricane_tracker.eye_latitude``,
+  ``erf.hurricane_tracker.eye_longitude``, ``erf.hurricane_tracker.output``
 
 Diagnostics and Testing
 -----------------------
