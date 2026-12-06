@@ -14,6 +14,11 @@ itself by name, and plugs into a small interface, ``StructureModel``
 expected to use: ``-DERF_ENABLE_MOVING_BODIES=ON`` (CMake) or
 ``USE_MOVING_BODIES = TRUE`` (GNU make).
 
+.. toctree::
+   :hidden:
+
+   ActuatorCore
+
 What ERF does and what the model does
 -------------------------------------
 

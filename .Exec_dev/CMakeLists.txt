@@ -3,4 +3,3 @@ add_subdirectory(Shoc)
 
 #add_subdirectory(TropicalCyclone)
 #add_subdirectory(WindFarmTests)
-#add_subdirectory(Hurricane)
