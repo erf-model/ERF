@@ -5711,9 +5711,28 @@ List of Parameters
 |                                       | g-points (no partial cloudiness), with the in-cloud      |                    |                                    |
 |                                       | condensate (grid mean divided by cloud fraction) spread  |                    |                                    |
 |                                       | over the whole layer. That is exact for the binary (0 or |                    |                                    |
-|                                       | 1) cloud fraction ERF uses now, but would overstate the  |                    |                                    |
-|                                       | cloud optical depth by 1/(cloud fraction) for a          |                    |                                    |
-|                                       | fractional one.                                          |                    |                                    |
+|                                       | 1) cloud fraction, but overstates the cloud optical      |                    |                                    |
+|                                       | depth by 1/(cloud fraction) for a fractional one, such   |                    |                                    |
+|                                       | as SHOC's (``erf.rad_cloud_fraction``).                  |                    |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_cloud_fraction**            | The cloud fraction RRTMGP sees. ``binary``: 1 where      | binary, shoc       | shoc where SHOC is the level's PBL |
+|                                       | there is cloud water or ice, 0 elsewhere. ``shoc``: 1    |                    | scheme and                         |
+|                                       | where there is ice, as in ``binary``, and elsewhere      |                    | erf.rad_do_subcol_sampling is      |
+|                                       | SHOC's liquid cloud fraction, raised where needed to     |                    | true, otherwise binary             |
+|                                       | hold all the cloud water at the 0.005 kg/kg in-cloud     |                    |                                    |
+|                                       | cap; it needs SHOC as the PBL scheme and                 |                    |                                    |
+|                                       | ``erf.rad_do_subcol_sampling = true``. One value is for  |                    |                                    |
+|                                       | the SHOC levels of the hierarchy (``binary`` elsewhere), |                    |                                    |
+|                                       | or one may be given per level. Radiation runs before     |                    |                                    |
+|                                       | SHOC within a step, so it sees SHOC's fraction from the  |                    |                                    |
+|                                       | previous step, and uses the binary one until SHOC has    |                    |                                    |
+|                                       | run on the level's current grids (the first step, and    |                    |                                    |
+|                                       | after a regrid or restart). When radiation does not run  |                    |                                    |
+|                                       | every step (``erf.rad_freq_in_steps``), that binary      |                    |                                    |
+|                                       | fraction is kept until the next radiation update; and as |                    |                                    |
+|                                       | SHOC's fraction is not checkpointed, a run restarted     |                    |                                    |
+|                                       | where radiation updates differs slightly from one that   |                    |                                    |
+|                                       | was not stopped.                                         |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_orbital_year**              | Fixed orbital year for zenith calcs                      | Integer            | < 0 uses timestamp year            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
@@ -6902,10 +6921,14 @@ are detected. These checks are activated at runtime using the input parameters b
 
 .. note::
 
-   When running on Macs using the Apple-Clang compilers with optimization
-   (``DEBUG = FALSE`` in the ``GNUmakefile``), these checks may lead to false positives
-   due to optimizations performed by the compiler and the flags should be turned off.
-   It is still possible to run with these error checks with Apple-Clang debug builds.
+   An optimized build assumes that floating-point exceptions are not trapped, so the compiler
+   may evaluate guarded code such as ``b != 0 ? a/b : 0`` on both branches, and these checks
+   then stop a run where nothing is wrong. This holds for Clang (Apple-Clang included) and,
+   since AMReX 26.12, for GCC. To use them, build with ``TEST = TRUE`` (GNU Make) or
+   ``-DAMReX_TESTING=ON`` (CMake), or a debug build. CMake turns ``AMReX_TESTING`` on
+   whenever ``ERF_ENABLE_TESTS`` is on, and the nightly tests build with ``TEST = TRUE``.
+   These builds also start every ``MultiFab`` as signaling NaNs, so that with
+   ``amrex.fpe_trap_invalid = 1`` a read of uninitialized data stops the run too.
 
 List of Parameters
 ------------------
