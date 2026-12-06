@@ -6,6 +6,9 @@
 
 #include <AMReX_Box.H>
 #include <AMReX_IntVect.H>
+#include <AMReX_Vector.H>
+
+#include <string>
 
 namespace erf_wrfinput {
 
@@ -44,6 +47,13 @@ read_from_wrfinput (int lev,
                     amrex::Geometry& geom,
                     int& use_theta_m,
                     int& success);
+
+void
+read_domain_from_wrfinput (const std::string& fname,
+                           amrex::Vector<int>& n_cell,
+                           amrex::Real& len_x,
+                           amrex::Real& len_y,
+                           amrex::Real& z_top);
 
 void
 check_wrfinput_geometry (int lev,
