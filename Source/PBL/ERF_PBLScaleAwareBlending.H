@@ -152,19 +152,37 @@ amrex::Real pbl_kh_blend_and_cap (amrex::Real K_h,
 }
 
 /**
- * @brief Shin & Hong (2015, MWR, Eq. 3) stability-dependent coherent-structure factor C_cs.
+ * @brief Physical horizontal grid spacing from nominal computational spacing and map factors.
+ *
+ * @param dx_nom  Nominal computational horizontal grid spacing [m].
+ * @param mf_x    Cell-centered x map-scale factor.
+ * @param mf_y    Cell-centered y map-scale factor.
+ * @return        Physical horizontal grid spacing dx_nom / sqrt(mf_x * mf_y) [m].
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real pbl_phys_dx (amrex::Real dx_nom,
+                         amrex::Real mf_x,
+                         amrex::Real mf_y) noexcept
+{
+    return dx_nom / std::sqrt(amrex::max(mf_x * mf_y, amrex::Real(1.0e-12)));
+}
+
+/**
+ * @brief Shin & Hong (2015, MWR, Eq. 3; WRF module_bl_shinhong.F csfac) coherent-structure factor C_cs.
  *
  * Accounts for wider horizontal roll wavelengths (C_cs -> 2) in shear-convective
  * boundary layers (0.35 <= ustar / wstar <= 0.65, e.g. cold-air outbreak roll vortices)
  * versus cellular thermals (ustar / wstar <= 0.25, C_cs -> 1) and shear streaks
- * (ustar / wstar >= 0.75, C_cs -> 1).
+ * (ustar / wstar >= 0.75, C_cs -> 1), using WRF's hyperbolic-tangent fit:
+ *   C_cs = 0.5 * (tanh(-80 * |ustar / wstar - 0.5| + 14) + 3)
  *
  * Reference:
  *   Shin, H. H., & S.-Y. Hong (2015). Mon. Wea. Rev., 143, 250-271.
  *     https://doi.org/10.1175/MWR-D-14-00116.1
+ *   WRF phys/module_bl_shinhong.F (csfac).
  *
  * @param ustar  Surface friction velocity [m/s].
- * @param wstar  Deardorff convective velocity scale [m/s].
+ * @param wstar  Surface-flux Deardorff convective velocity scale [m/s].
  * @return       Dimensionless structure scale factor C_cs in [1.0, 2.0].
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -174,70 +192,137 @@ amrex::Real shinhong_c_cs (amrex::Real ustar,
     if (wstar <= amrex::Real(1.0e-6)) {
         return amrex::Real(1.0);
     }
-    const amrex::Real uow  = amrex::max(ustar, amrex::Real(0.0)) / wstar;
-    const amrex::Real diff = uow - amrex::Real(0.5);
-    const amrex::Real arg  = amrex::Real(-240.0) * diff * diff + amrex::Real(8.0);
-    const amrex::Real c_cs = amrex::Real(0.5) * (std::tanh(arg) + amrex::Real(3.0));
+    const amrex::Real uwst  = std::abs(amrex::max(ustar, amrex::Real(0.0)) / wstar - amrex::Real(0.5));
+    const amrex::Real uwstx = amrex::Real(-80.0) * uwst + amrex::Real(14.0);
+    const amrex::Real c_cs  = amrex::Real(0.5) * (std::tanh(uwstx) + amrex::Real(3.0));
     return amrex::min(amrex::max(c_cs, amrex::Real(1.0)), amrex::Real(2.0));
 }
 
 /**
- * @brief Shin & Hong (2015, MWR, Eq. 6) nonlocal subgrid flux partition function P_NL.
+ * @brief Effective horizontal grid spacing for Shin & Hong (2015) local diffusivity partitioning.
  *
- * Scales down parameterized nonlocal countergradient transport (and optional
- * PBL-top overshooting entrainment) as dx / (C_cs * h) enters the turbulence
- * gray zone: P_NL -> 1 for dx >> C_cs * h (mesoscale) and P_NL -> 0 for
- * dx << C_cs * h (LES).
+ * Preserves full subgrid surface-layer transport near the ground (z_rel < 0.2 * pblh)
+ * by amplifying dx by max(0.2 * pblh / z_rel, 1.0), matching WRF module_bl_shinhong.F
+ * (zfacdx = 0.2 * hpbl / zq(k+1); delxy_loc = delxy * max(zfacdx, 1.0)).
  *
  * @param dx     Physical horizontal grid spacing [m].
  * @param pblh   Boundary-layer height above local surface [m].
- * @param c_cs   Coherent-structure factor from shinhong_c_cs [1, 2].
- * @return       Nonlocal subgrid partition weight P_NL in [0.0, 1.0].
+ * @param z_rel  Interface height above local surface [m].
+ * @return       Effective horizontal spacing for local partition evaluation [m].
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-amrex::Real shinhong_p_nl (amrex::Real dx,
-                           amrex::Real pblh,
-                           amrex::Real c_cs) noexcept
+amrex::Real shinhong_local_dx (amrex::Real dx,
+                               amrex::Real pblh,
+                               amrex::Real z_rel) noexcept
 {
-    const amrex::Real denom_h = amrex::max(c_cs * amrex::max(pblh, amrex::Real(10.0)), amrex::Real(10.0));
-    const amrex::Real x       = amrex::max(dx, amrex::Real(0.0)) / denom_h;
-    const amrex::Real x2      = x * x;
-    const amrex::Real x78     = std::pow(x, amrex::Real(0.875));
-    const amrex::Real num     = x2 + amrex::Real(0.936) * x78 - amrex::Real(1.110);
-    const amrex::Real den     = amrex::max(x2 - amrex::Real(0.312) * x78 + amrex::Real(0.329),
-                                           amrex::Real(0.1));
-    const amrex::Real pnl     = amrex::Real(0.243) * (num / den) + amrex::Real(0.757);
-    return amrex::min(amrex::max(pnl, amrex::Real(0.0)), amrex::Real(1.0));
+    const amrex::Real h_safe = amrex::max(pblh, amrex::Real(10.0));
+    const amrex::Real z_safe = amrex::max(z_rel, amrex::Real(1.0e-4));
+    const amrex::Real zfacdx = amrex::max(amrex::Real(0.2) * h_safe / z_safe, amrex::Real(1.0));
+    return amrex::max(dx, amrex::Real(0.0)) * zfacdx;
 }
 
 /**
- * @brief Shin & Hong (2015, MWR, Eq. 7) local subgrid eddy-diffusivity partition function P_L.
+ * @brief Shin & Hong (2015, MWR, Eq. 6; WRF pthnl) nonlocal heat flux partition function.
  *
- * Scales down local PBL vertical eddy diffusivity in the gray zone while
- * preserving full subgrid surface-layer transport near the ground (z < 0.2 * h)
- * by evaluating Delta* against min(h, 5*z) following WRF's bl_shinhong scheme.
+ * Scales down parameterized nonlocal potential-temperature transport (and optional
+ * PBL-top heat entrainment) as d / h enters the turbulence gray zone, where
+ * h = C_cs * pblh: P_thnl -> 1 for d >> h (mesoscale) and P_thnl -> 0 for d << h (LES).
  *
- * @param dx     Physical horizontal grid spacing [m].
- * @param pblh   Boundary-layer height above local surface [m].
- * @param z_rel  Height above local surface [m].
- * @return       Local subgrid partition weight P_L in [0.0, 1.0].
+ * @param d  Physical horizontal grid spacing [m].
+ * @param h  Coherent-structure length scale C_cs * pblh [m].
+ * @return   Nonlocal potential-temperature subgrid partition weight in [0.0, 1.0].
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-amrex::Real shinhong_p_local (amrex::Real dx,
-                              amrex::Real pblh,
-                              amrex::Real z_rel) noexcept
+amrex::Real shinhong_p_thnl (amrex::Real d,
+                             amrex::Real h) noexcept
 {
-    const amrex::Real h_safe = amrex::max(pblh, amrex::Real(10.0));
-    const amrex::Real h_eff  = (z_rel < amrex::Real(0.2) * h_safe)
-                             ? amrex::max(amrex::Real(5.0) * z_rel, amrex::Real(1.0))
-                             : h_safe;
-    const amrex::Real x      = amrex::max(dx, amrex::Real(0.0)) / h_eff;
-    const amrex::Real x2     = x * x;
-    const amrex::Real x05    = std::sqrt(x);
-    const amrex::Real num    = x2 + amrex::Real(0.870) * x05 - amrex::Real(0.913);
-    const amrex::Real den    = x2 + amrex::Real(0.153) * x05 + amrex::Real(0.278);
-    const amrex::Real pl     = amrex::Real(0.280) * (num / den) + amrex::Real(0.720);
-    return amrex::min(amrex::max(pl, amrex::Real(0.0)), amrex::Real(1.0));
+    if (h <= amrex::Real(0.0)) {
+        return amrex::Real(1.0);
+    }
+    const amrex::Real doh    = amrex::max(d, amrex::Real(0.0)) / h;
+    const amrex::Real doh2   = doh * doh;
+    const amrex::Real doh875 = std::pow(doh, amrex::Real(0.875));
+    const amrex::Real num    = doh2 + amrex::Real(0.936) * doh875 - amrex::Real(1.110);
+    const amrex::Real den    = doh2 + amrex::Real(0.312) * doh875 + amrex::Real(0.329);
+    const amrex::Real pthnl  = amrex::Real(0.243) * (num / den) + amrex::Real(0.757);
+    return amrex::min(amrex::max(pthnl, amrex::Real(0.0)), amrex::Real(1.0));
+}
+
+/**
+ * @brief Shin & Hong (2015, MWR, Eq. 7; WRF pthl) local heat eddy-diffusivity partition function.
+ *
+ * Evaluates P_thl(d / h) for local potential-temperature diffusivity inside the
+ * unstable/neutral PBL, typically with d = shinhong_local_dx(dx, pblh, z_rel) and h = pblh.
+ *
+ * @param d  Effective horizontal grid spacing [m].
+ * @param h  Boundary-layer height above local surface [m].
+ * @return   Local potential-temperature subgrid partition weight in [0.0, 1.0].
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real shinhong_p_thl (amrex::Real d,
+                            amrex::Real h) noexcept
+{
+    if (h <= amrex::Real(0.0)) {
+        return amrex::Real(1.0);
+    }
+    const amrex::Real doh   = amrex::max(d, amrex::Real(0.0)) / h;
+    const amrex::Real doh2  = doh * doh;
+    const amrex::Real doh05 = std::sqrt(doh);
+    const amrex::Real num   = doh2 + amrex::Real(0.870) * doh05 - amrex::Real(0.913);
+    const amrex::Real den   = doh2 + amrex::Real(0.153) * doh05 + amrex::Real(0.278);
+    const amrex::Real pthl  = amrex::Real(0.280) * (num / den) + amrex::Real(0.720);
+    return amrex::min(amrex::max(pthl, amrex::Real(0.0)), amrex::Real(1.0));
+}
+
+/**
+ * @brief WRF module_bl_shinhong.F moisture subgrid partition function pq(d, h).
+ *
+ * Used with (dx, C_cs * pblh) for nonlocal moisture entrainment and with
+ * (shinhong_local_dx(dx, pblh, z_rel), pblh) for local moisture eddy diffusivity.
+ *
+ * @param d  Horizontal grid spacing (raw for nonlocal, surface-guarded for local) [m].
+ * @param h  Reference length scale (C_cs * pblh for nonlocal, pblh for local) [m].
+ * @return   Moisture subgrid partition weight in [0.0, 1.0].
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real shinhong_p_q (amrex::Real d,
+                          amrex::Real h) noexcept
+{
+    if (h <= amrex::Real(0.0)) {
+        return amrex::Real(1.0);
+    }
+    const amrex::Real doh  = amrex::max(d, amrex::Real(0.0)) / h;
+    const amrex::Real doh2 = doh * doh;
+    const amrex::Real num  = doh2 - amrex::Real(0.098);
+    const amrex::Real den  = doh2 + amrex::Real(0.106);
+    const amrex::Real pq   = amrex::Real(0.5) * (num / den) + amrex::Real(0.5);
+    return amrex::min(amrex::max(pq, amrex::Real(0.0)), amrex::Real(1.0));
+}
+
+/**
+ * @brief WRF module_bl_shinhong.F momentum subgrid partition function pu(d, h).
+ *
+ * Used with (dx, C_cs * pblh) for nonlocal momentum transport/entrainment and with
+ * (shinhong_local_dx(dx, pblh, z_rel), pblh) for local momentum eddy viscosity.
+ *
+ * @param d  Horizontal grid spacing (raw for nonlocal, surface-guarded for local) [m].
+ * @param h  Reference length scale (C_cs * pblh for nonlocal, pblh for local) [m].
+ * @return   Momentum subgrid partition weight in [0.0, 1.0].
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real shinhong_p_u (amrex::Real d,
+                          amrex::Real h) noexcept
+{
+    if (h <= amrex::Real(0.0)) {
+        return amrex::Real(1.0);
+    }
+    const amrex::Real doh   = amrex::max(d, amrex::Real(0.0)) / h;
+    const amrex::Real doh2  = doh * doh;
+    const amrex::Real doh23 = std::pow(doh, amrex::Real(2.0) / amrex::Real(3.0));
+    const amrex::Real num   = doh2 + amrex::Real(0.070) * doh23;
+    const amrex::Real den   = doh2 + amrex::Real(0.142) * doh23 + amrex::Real(0.071);
+    const amrex::Real pu    = num / den;
+    return amrex::min(amrex::max(pu, amrex::Real(0.0)), amrex::Real(1.0));
 }
 
 #endif // ERF_PBL_SCALE_AWARE_BLENDING_H

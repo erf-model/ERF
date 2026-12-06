@@ -937,8 +937,9 @@ This ensures backward compatibility and allows selective enabling per simulation
 
 **Supported Schemes:** Applied to both the MRF and YSU schemes via ``Source/PBL/ERF_PBLScaleAwareBlending.H``,
 using physical horizontal grid spacing :math:`\Delta x_{\rm phys} = \Delta x / \sqrt{m_x m_y}` when map-scale
-factors are active. In addition, YSU supports the Shin and Hong (2015) scale-adaptive nonlocal/local
-partitioning via ``erf.enable_ysu_shinhong`` (see :ref:`YSUPBL`).
+factors are active and the power-law ceiling ``pbl_blend_c_max`` (YSU parses ``pbl_blend_length`` and
+``pbl_blend_c_max``). Alternatively, YSU supports the Shin and Hong (2015) scale-adaptive nonlocal/local
+partitioning via ``erf.enable_ysu_shinhong`` (mutually exclusive with ``pbl_blend_length > 0``; see :ref:`YSUPBL`).
 
 **Regression Tests:**
 
@@ -1522,28 +1523,32 @@ Configuration: ``enable_ysu_cloud_pblh = true``, ``use_moisture = true``
 YSU Scale-Aware Gray-Zone Turbulence
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-At turbulence gray-zone grid spacings (:math:`\Delta x \sim 0.1\text{--}2\ \text{km}`), convective boundary-layer eddies and horizontal convective rolls become partially resolved on the mesh while mesoscale YSU still supplies full 1-D nonlocal transport. ERF provides two opt-in gray-zone controls for ``erf.pbl_type = YSU`` (both disabled by default so coarse-grid runs are unchanged):
+At turbulence gray-zone grid spacings (:math:`\Delta x \sim 0.1\text{--}2\ \text{km}`), convective boundary-layer eddies and horizontal convective rolls become partially resolved on the mesh while mesoscale YSU still supplies full 1-D nonlocal transport. ERF provides two mutually exclusive opt-in gray-zone controls for ``erf.pbl_type = YSU`` (both disabled by default so coarse-grid runs are unchanged):
 
 1. **Shin and Hong (2015) Scale-Adaptive Partitioning** (``erf.enable_ysu_shinhong = true``):
 
-   Following `Shin and Hong (2015, Monthly Weather Review) <https://doi.org/10.1175/MWR-D-14-00116.1>`_, a stability-dependent coherent-structure factor :math:`C_{\rm cs} \in [1, 2]` accounts for wider roll-vortex wavelengths in shear-convective boundary layers (:math:`u_* / w_* \approx 0.5`):
+   Following `Shin and Hong (2015, Monthly Weather Review) <https://doi.org/10.1175/MWR-D-14-00116.1>`_ and WRF ``module_bl_shinhong.F``, a stability-dependent coherent-structure factor :math:`C_{\rm cs} \in [1, 2]` evaluated with surface friction velocity :math:`u_*` and surface-flux convective velocity scale :math:`w_*` accounts for wider roll-vortex wavelengths in shear-convective boundary layers (:math:`u_* / w_* \approx 0.5`):
 
    .. math::
 
-      C_{\rm cs} = \frac{1}{2}\left[\tanh\!\left(-240\left(\frac{u_*}{w_*} - 0.5\right)^2 + 8\right) + 3\right]
+      C_{\rm cs} = \frac{1}{2}\left[\tanh\!\left(-80\left|\frac{u_*}{w_*} - 0.5\right| + 14\right) + 3\right]
 
-   Using physical horizontal spacing :math:`\Delta x_{\rm phys} = \Delta x / \sqrt{m_x m_y}` and boundary-layer depth :math:`h` above the local surface, the nonlocal subgrid partition :math:`P_{\rm NL}(\Delta_*)` with :math:`\Delta_* = \Delta x_{\rm phys} / (C_{\rm cs} h)` scales the convective thermal excess ``VPERT``, the nonlocal countergradient terms (``HGAMT``, ``HGAMQ``, ``HGAMU``, ``HGAMV``), and—when ``erf.enable_ysu_shinhong_entrainment = true`` (default)—the PBL-top entrainment diffusivity:
-
-   .. math::
-
-      P_{\rm NL}(\Delta_*) = \mathrm{clip}_{[0,1]}\!\left(0.243\,\frac{\Delta_*^2 + 0.936\,\Delta_*^{7/8} - 1.110}{\max(\Delta_*^2 - 0.312\,\Delta_*^{7/8} + 0.329,\ 0.1)} + 0.757\right)
-
-   Inside the unstable/neutral PBL, local vertical eddy diffusivities (:math:`K_m, K_\theta, K_q`) are scaled by :math:`P_{\rm L}(\Delta_*^{\rm loc})`, where :math:`\Delta_*^{\rm loc} = \Delta x_{\rm phys} / \min(h, 5z)` preserves full subgrid surface-layer transport for :math:`z < 0.2 h`:
+   The convective thermal excess ``VPERT`` and diagnosed boundary-layer height :math:`h` remain unscaled, matching WRF. Using physical horizontal spacing :math:`\Delta_{xy} = \sqrt{\Delta x\,\Delta y} / \sqrt{m_x m_y}` and :math:`\Delta_* = \Delta_{xy} / (C_{\rm cs} h)` in unstable/neutral columns, species-specific nonlocal partitions attenuate ``HGAMT/h`` by :math:`P_{\theta,{\rm nl}}(\Delta_*)`, ``HGAMQ/h`` by :math:`P_q(\Delta_*)`, ``HGAMU`` and ``HGAMV`` by :math:`P_u(\Delta_*)`, and—when ``erf.enable_ysu_shinhong_entrainment = true`` (default)—the PBL-top entrainment diffusivities for heat, moisture, and momentum by the same respective factors:
 
    .. math::
 
-      P_{\rm L}(\Delta_*^{\rm loc}) = \mathrm{clip}_{[0,1]}\!\left(0.280\,\frac{(\Delta_*^{\rm loc})^2 + 0.870\sqrt{\Delta_*^{\rm loc}} - 0.913}{(\Delta_*^{\rm loc})^2 + 0.153\sqrt{\Delta_*^{\rm loc}} + 0.278} + 0.720\right)
+      P_{\theta,{\rm nl}}(\Delta_*) &= \mathrm{clip}_{[0,1]}\!\left(0.243\,\frac{\Delta_*^2 + 0.936\,\Delta_*^{7/8} - 1.110}{\Delta_*^2 + 0.312\,\Delta_*^{7/8} + 0.329} + 0.757\right), \\
+      P_q(\Delta_*) &= \mathrm{clip}_{[0,1]}\!\left(0.5\,\frac{\Delta_*^2 - 0.098}{\Delta_*^2 + 0.106} + 0.5\right), \\
+      P_u(\Delta_*) &= \mathrm{clip}_{[0,1]}\!\left(\frac{\Delta_*^2 + 0.070\,\Delta_*^{2/3}}{\Delta_*^2 + 0.142\,\Delta_*^{2/3} + 0.071}\right)
+
+   Inside the unstable/neutral PBL, the surface-driven local K-profiles (leaving ``K_base`` and cloud-top radiative ``K_down`` unscaled) are scaled by :math:`P_{\theta,{\rm l}}(\Delta_*^{\rm loc})`, :math:`P_q(\Delta_*^{\rm loc})`, and :math:`P_u(\Delta_*^{\rm loc})` with :math:`\Delta_*^{\rm loc} = (\Delta_{xy} / h)\max(0.2 h / z,\, 1)`, preserving full subgrid surface-layer transport for :math:`z < 0.2 h`:
+
+   .. math::
+
+      P_{\theta,{\rm l}}(\Delta_*^{\rm loc}) = \mathrm{clip}_{[0,1]}\!\left(0.280\,\frac{(\Delta_*^{\rm loc})^2 + 0.870\sqrt{\Delta_*^{\rm loc}} - 0.913}{(\Delta_*^{\rm loc})^2 + 0.153\sqrt{\Delta_*^{\rm loc}} + 0.278} + 0.720\right)
+
+   Because ERF's implicit vertical solvers form nonlocal countergradient fluxes as :math:`K_{\rm turb}\gamma`, the stored ``HGAM*_v`` entries are compensated by :math:`K_{\rm unscaled} / K_{\rm turb}` so the nonlocal fluxes scale purely by :math:`P_{\rm NL}` rather than :math:`P_{\rm L} P_{\rm NL}`.
 
 2. **Boutle et al. (2014) Diffusivity Blending** (``erf.pbl_blend_length > 0``):
 
-   Applies the same ``pbl_kh_blend_and_cap`` filter and ceiling used by MRF to kinematic vertical heat and moisture diffusivities (:math:`K_\theta, K_q`).
+   Applies the ``pbl_kh_blend_and_cap`` filter and power-law ceiling (``erf.pbl_blend_c_max``) with :math:`\Delta x_{\rm phys} = \Delta x / \sqrt{m_x m_y}` (matching MRF) to kinematic vertical heat and moisture diffusivities (:math:`K_\theta, K_q`). Cannot be combined with ``erf.enable_ysu_shinhong = true``.
