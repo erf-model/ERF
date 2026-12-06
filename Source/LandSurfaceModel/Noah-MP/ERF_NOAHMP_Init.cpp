@@ -164,7 +164,9 @@ namelist_string_value (const std::string& file, const std::string& group,
 // For a run initialized from wrfinput files, wrfinput_file is the level's
 // erf.nc_init_file_<lev>, and the setup file is expected to be that same file, so that the
 // land state and ERF's terrain and land mask come from one source; a different file is
-// allowed (a land state spun up separately, for example) but warned about.
+// allowed (a land state spun up separately, for example) but warned about.  If namelist.erf
+// names no setup file for the level, NOAHMP::Init hands the driver wrfinput_file instead
+// (SetSetupFileIfUnset), and this says so.
 //
 // Called on every rank; the file system is checked on the I/O rank only and the others
 // wait at the barrier, so they do not run ahead into the driver while it is checked.
@@ -223,7 +225,12 @@ noahmp_preflight (int lev, const std::string& wrfinput_file)
 
         const std::string key = "ERF_SETUP_FILE_0" + std::to_string(lev + 1);
         std::string setup_file;
-        if (!namelist_string_value(namelist, group, key, setup_file) || setup_file.empty()) {
+        if ((!namelist_string_value(namelist, group, key, setup_file) || setup_file.empty())
+            && !wrfinput_file.empty()) {
+            amrex::Print() << "Noah-MP: " << namelist << " names no " << key << ", so level "
+                           << lev << " takes its land setup file from erf.nc_init_file_" << lev
+                           << " ('" << wrfinput_file << "')\n";
+        } else if (setup_file.empty()) {
             amrex::Print() << "WARNING: Noah-MP: could not find " << key << " in " << namelist
                            << ". It names the wrfinput-format NetCDF file Noah-MP reads its "
                               "land state from at level " << lev << " (soil and vegetation "
@@ -480,6 +487,18 @@ NOAHMP::Init (const int& lev,
             // namelist.erf holds noahmpio-specific parameters, read Fortran-side.
             noahmpio->ReadNamelist();
 
+            // A run started from wrfinput files gives Noah-MP each level's own file as its
+            // land setup file wherever namelist.erf names none, so the file is named once
+            // (erf.nc_init_file_<lev>).  The header reader opens the files of this level and
+            // every coarser one, so name them all; the namelist's own names are kept.
+            if (m_wrfinput_init) {
+                for (int ilev = 0; ilev <= lev && ilev <= 2; ++ilev) {
+                    if (!nc_init_file[ilev].empty() && !nc_init_file[ilev][0].empty()) {
+                        noahmpio->SetSetupFileIfUnset(ilev, nc_init_file[ilev][0]);
+                    }
+                }
+            }
+
             // Assert namelist NSOIL matches erf.lsm_nsoil (used to size the fabs) so a
             // mismatch fails loudly rather than truncating the soil diagnostics.
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(noahmpio->nsoil == m_nsoil,
@@ -638,7 +657,8 @@ NOAHMP::check_land_mask (const iMultiFab& lmask)
     }
     msg += "ERF's mask is erf.is_land, or LANDMASK of the file that initializes the level; "
            "Noah-MP's setup file is ERF_SETUP_FILE_0" + std::to_string(m_lev + 1) +
-           " in namelist.erf. Make the two describe the same coastline, or set "
+           " in namelist.erf, or erf.nc_init_file_" + std::to_string(m_lev) + " if the "
+           "namelist names none. Make the two describe the same coastline, or set "
            "erf.noahmp_mask_check = warn (or off) to run anyway.";
 
     if (m_mask_check == MaskCheck::Abort) {
