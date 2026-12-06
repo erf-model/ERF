@@ -267,6 +267,11 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 }
 #endif
 
+                // A regrid makes the finer levels' surface layer again without the fields an
+                //    ocean coupler supplies on level 0: hand them over again
+                FillCoupledCurrentOnFinerLevels();
+                FillCoupledSSTOnFinerLevels();
+
                 // mark that we have regridded this level already
                 for (int k = lev; k <= finest_level; ++k) {
                     last_regrid_step[k] = istep[k];

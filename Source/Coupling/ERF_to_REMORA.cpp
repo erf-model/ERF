@@ -338,6 +338,62 @@ ERF::CoupledFieldsOnLevel (int lev)
     return m_coupled_fine[lev];
 }
 
+// Each finer level takes the current, its coverage and the grid orientation of the level-0
+// cell it lies in, so it turns that current onto its axes as level 0 does. Nothing to do
+// before the first exchange.
+void
+ERF::FillCoupledCurrentOnFinerLevels ()
+{
+    SurfaceLayer* surface_layer = m_SurfaceLayer[amrex::Orientation::zlo()].get();
+    if (m_coupled_current_east == nullptr || surface_layer == nullptr) { return; }
+    const bool rotate = m_coupler_cos_alpha != nullptr && m_coupler_sin_alpha != nullptr;
+    const amrex::MultiFab*  east  = m_coupled_current_east.get();
+    const amrex::MultiFab*  north = m_coupled_current_north.get();
+    const amrex::iMultiFab* valid = m_coupled_current_valid.get();
+    const amrex::MultiFab*  cos_a = m_coupler_cos_alpha.get();
+    const amrex::MultiFab*  sin_a = m_coupler_sin_alpha.get();
+    for (int lev = 1; lev <= finest_level; ++lev) {
+        auto& f = CoupledFieldsOnLevel(lev);
+        const amrex::IntVect rr = refRatio(lev - 1);
+        FillFromCoarser(DefineOnSurfaceLayout(f.current_east, ba2d[lev], dmap[lev]), *east, rr);
+        FillFromCoarser(DefineOnSurfaceLayout(f.current_north, ba2d[lev], dmap[lev]), *north, rr);
+        FillFromCoarser(DefineOnSurfaceLayout(f.current_valid, ba2d[lev], dmap[lev]), *valid, rr);
+        if (rotate) {
+            FillFromCoarser(DefineOnSurfaceLayout(f.cos_alpha, ba2d[lev], dmap[lev]), *cos_a, rr);
+            FillFromCoarser(DefineOnSurfaceLayout(f.sin_alpha, ba2d[lev], dmap[lev]), *sin_a, rr);
+            cos_a = f.cos_alpha.get();
+            sin_a = f.sin_alpha.get();
+        }
+        surface_layer->update_coupled_surface_current(lev, *f.current_east, *f.current_north,
+                                                      f.current_valid.get(),
+                                                      rotate ? f.cos_alpha.get() : nullptr,
+                                                      rotate ? f.sin_alpha.get() : nullptr);
+        east  = f.current_east.get();
+        north = f.current_north.get();
+        valid = f.current_valid.get();
+    }
+}
+
+// Each finer level takes the SST and coverage of the level-0 cell it lies in. Nothing to do
+// before the first exchange.
+void
+ERF::FillCoupledSSTOnFinerLevels ()
+{
+    SurfaceLayer* surface_layer = m_SurfaceLayer[amrex::Orientation::zlo()].get();
+    if (m_coupled_sst == nullptr || surface_layer == nullptr) { return; }
+    const amrex::MultiFab*  sst   = m_coupled_sst.get();
+    const amrex::iMultiFab* valid = m_coupled_sst_valid.get();
+    for (int lev = 1; lev <= finest_level; ++lev) {
+        auto& f = CoupledFieldsOnLevel(lev);
+        const amrex::IntVect rr = refRatio(lev - 1);
+        FillFromCoarser(DefineOnSurfaceLayout(f.sst, ba2d[lev], dmap[lev]), *sst, rr);
+        FillFromCoarser(DefineOnSurfaceLayout(f.sst_valid, ba2d[lev], dmap[lev]), *valid, rr);
+        surface_layer->update_coupled_sst_ptr(lev, f.sst.get(), f.sst_valid.get());
+        sst   = f.sst.get();
+        valid = f.sst_valid.get();
+    }
+}
+
 double
 ERF::EvolveOneStep (double /*time*/, double /*dt_request*/)
 {
@@ -1059,34 +1115,7 @@ ERF::ApplyOceanSurfaceState (const amrex::Vector<amrex::MultiFab*>& state,
                                                       m_coupled_current_valid.get(),
                                                       m_coupler_cos_alpha.get(),
                                                       m_coupler_sin_alpha.get());
-        // Each finer level takes the current, its coverage and the grid orientation of the
-        // level-0 cell it lies in, so it turns that current onto its axes as level 0 does
-        const bool rotate = m_coupler_cos_alpha != nullptr && m_coupler_sin_alpha != nullptr;
-        const amrex::MultiFab*  east  = m_coupled_current_east.get();
-        const amrex::MultiFab*  north = m_coupled_current_north.get();
-        const amrex::iMultiFab* valid = m_coupled_current_valid.get();
-        const amrex::MultiFab*  cos_a = m_coupler_cos_alpha.get();
-        const amrex::MultiFab*  sin_a = m_coupler_sin_alpha.get();
-        for (int lev = 1; lev <= finest_level; ++lev) {
-            auto& f = CoupledFieldsOnLevel(lev);
-            const amrex::IntVect rr = refRatio(lev - 1);
-            FillFromCoarser(DefineOnSurfaceLayout(f.current_east, ba2d[lev], dmap[lev]), *east, rr);
-            FillFromCoarser(DefineOnSurfaceLayout(f.current_north, ba2d[lev], dmap[lev]), *north, rr);
-            FillFromCoarser(DefineOnSurfaceLayout(f.current_valid, ba2d[lev], dmap[lev]), *valid, rr);
-            if (rotate) {
-                FillFromCoarser(DefineOnSurfaceLayout(f.cos_alpha, ba2d[lev], dmap[lev]), *cos_a, rr);
-                FillFromCoarser(DefineOnSurfaceLayout(f.sin_alpha, ba2d[lev], dmap[lev]), *sin_a, rr);
-                cos_a = f.cos_alpha.get();
-                sin_a = f.sin_alpha.get();
-            }
-            surface_layer->update_coupled_surface_current(lev, *f.current_east, *f.current_north,
-                                                          f.current_valid.get(),
-                                                          rotate ? f.cos_alpha.get() : nullptr,
-                                                          rotate ? f.sin_alpha.get() : nullptr);
-            east  = f.current_east.get();
-            north = f.current_north.get();
-            valid = f.current_valid.get();
-        }
+        FillCoupledCurrentOnFinerLevels();
     } else if (state.size() > 2 && state[1] != nullptr && state[2] != nullptr &&
                !m_warned_coupled_current_declined) {
         m_warned_coupled_current_declined = true;
@@ -1133,19 +1162,7 @@ ERF::ApplyOceanSurfaceState (const amrex::Vector<amrex::MultiFab*>& state,
     if (m_SurfaceLayer[amrex::Orientation::zlo()]) {
         m_SurfaceLayer[amrex::Orientation::zlo()]->update_coupled_sst_ptr(
             0, m_coupled_sst.get(), m_coupled_sst_valid.get());
-        // Each finer level takes the SST and coverage of the level-0 cell it lies in
-        const amrex::MultiFab*  sst   = m_coupled_sst.get();
-        const amrex::iMultiFab* valid = m_coupled_sst_valid.get();
-        for (int lev = 1; lev <= finest_level; ++lev) {
-            auto& f = CoupledFieldsOnLevel(lev);
-            const amrex::IntVect rr = refRatio(lev - 1);
-            FillFromCoarser(DefineOnSurfaceLayout(f.sst, ba2d[lev], dmap[lev]), *sst, rr);
-            FillFromCoarser(DefineOnSurfaceLayout(f.sst_valid, ba2d[lev], dmap[lev]), *valid, rr);
-            m_SurfaceLayer[amrex::Orientation::zlo()]->update_coupled_sst_ptr(
-                lev, f.sst.get(), f.sst_valid.get());
-            sst   = f.sst.get();
-            valid = f.sst_valid.get();
-        }
+        FillCoupledSSTOnFinerLevels();
     }
 
     // Diagnostics only from here on. The driver calls this once per exchange with
