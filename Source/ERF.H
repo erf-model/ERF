@@ -641,7 +641,8 @@ public:
                            amrex::MultiFab& /*dJ_sub*/, amrex::MultiFab& znd_sub,
                            const amrex::MultiFab& mfux_sub, const amrex::MultiFab& mfvy_sub);
 
-    void ImposeBCsOnPhi (int lev, amrex::MultiFab& phi, const amrex::Box& subdomain);
+    void ImposeBCsOnPhi (int lev, amrex::MultiFab& phi, const amrex::Box& subdomain,
+                         bool terrain_extrap = false);
 
     // Init (NOT restart or regrid)
     void init_only (int lev, double time);
