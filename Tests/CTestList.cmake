@@ -2133,6 +2133,20 @@ add_test_abort(PBL_YSU_PblhCalcNeedsPBLType ${CMAKE_CURRENT_SOURCE_DIR}/test_fil
                PBL_NoCrossing_YSU.i
                "erf.most.pblh_calc = YSU takes its PBL height from erf.pbl_type = YSU"
                "erf.pbl_type=MRF")
+# YSU nonlocal countergradient fluxes exist only in the vertical implicit solves: turning the
+# implicit solves off while erf.enable_ysu_countergradient is true must abort rather than drop them
+add_test_abort(PBL_YSU_CountergradientNeedsVertImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires vertical implicit diffusion"
+               "erf.vert_implicit_fac=0")
+add_test_abort(PBL_YSU_CountergradientNeedsThermalImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires erf.implicit_thermal_diffusion = true"
+               "erf.implicit_thermal_diffusion=false")
+add_test_abort(PBL_YSU_CountergradientNeedsMomImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires erf.implicit_momentum_diffusion = true"
+               "erf.implicit_momentum_diffusion=false")
 # k-eqn RANS canopy terms in a uniform, fully forested box: one step of the wind (drag with
 # density) and of k (wake production, short-circuit sink, length cap, implicit dissipation)
 # against the closed-form stage solution in the deck. The wall at the bottom (needed for the

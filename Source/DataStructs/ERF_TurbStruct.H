@@ -1056,13 +1056,34 @@ public:
 
   /**
    * @brief Query whether the selected PBL scheme adds nonlocal countergradient
-   *        fluxes (HGAMT_v, HGAMQ_v) to the implicit vertical scalar solves.
+   *        heat fluxes (HGAMT_v) to the implicit vertical theta solve.
    * @return True when MRF or YSU is selected with its countergradient switch enabled.
    */
-  bool uses_scalar_countergradient () const noexcept
+  bool uses_theta_countergradient () const noexcept
   {
       return (enable_mrf_countergradient && (pbl_type == PBLType::MRF)) ||
              (enable_ysu_countergradient && (pbl_type == PBLType::YSU));
+  }
+
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        moisture fluxes (HGAMQ_v) to the implicit vertical water-vapor solve.
+   * @return True when MRF is selected with enable_mrf_countergradient (WRF's YSU
+   *         uses HGAMQ only in VPERT for PBL height diagnosis, not in qv diffusion).
+   */
+  bool uses_moisture_countergradient () const noexcept
+  {
+      return enable_mrf_countergradient && (pbl_type == PBLType::MRF);
+  }
+
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        momentum fluxes (HGAMU_v, HGAMV_v) to the implicit vertical momentum solves.
+   * @return True when YSU is selected with enable_ysu_countergradient.
+   */
+  bool uses_momentum_countergradient () const noexcept
+  {
+      return enable_ysu_countergradient && (pbl_type == PBLType::YSU);
   }
 
   MYNNLevel25 pbl_mynn;
@@ -1096,7 +1117,7 @@ public:
   amrex::Real pbl_ysu_land_Ribcr =
     fourth; // Critical Bulk Richardson number of Land for stable conditions
   bool enable_ysu_countergradient =
-    true; // if true, apply YSU-style HGAMT/HGAMQ/HGAMU/HGAMV countergradient correction
+    true; // if true, apply YSU HGAMT/HGAMU/HGAMV countergradient fluxes (and HGAMQ in VPERT)
   bool enable_ysu_sat_limiter =
     false; // if true, apply saturation limiter to moisture countergradient
   bool enable_ysu_topdown =

@@ -95,6 +95,8 @@
                     moist_bc_neumann_vals.push_back(l_bc_neumann_vals_d);
                 }
 
+                const bool l_moist_cg = solverChoice.turbChoice[level].uses_moisture_countergradient();
+
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
@@ -121,8 +123,7 @@
                         const bool is_q1 = (m_comp == RhoQ1_comp);
                         const Array4<const Real>& mfx_z = (is_q1 && Q1fx3) ? Q1fx3->const_array(mfi)
                                                                            : Array4<const Real> {};
-                        const bool l_use_scalar_cg = solverChoice.turbChoice[level].uses_scalar_countergradient()
-                                                   && is_q1;
+                        const bool l_use_scalar_cg = l_moist_cg && is_q1;
                         if (l_use_stretched_dz) {
                             ImplicitDiffForStateLU_S(bx, fine_geom.Domain(), level, m_comp,
                                                      slow_dt, l_bc_neumann_vals_d, cell_data,

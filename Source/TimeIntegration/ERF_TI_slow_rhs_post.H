@@ -149,8 +149,8 @@
             const bool l_implicit_metric = solverChoice.implicit_terrain_metric &&
                                            l_use_terrain_fitted_coords;
             const bool l_turb_post = solverChoice.turbChoice[level].use_kturb;
-            // As in ERF_ImplicitPost.H: the moisture solve adds the MRF/YSU countergradient flux for q1
-            const bool l_scalar_cg = solverChoice.turbChoice[level].uses_scalar_countergradient();
+            // As in ERF_ImplicitPost.H: the moisture solve adds the MRF countergradient flux for q1
+            const bool l_scalar_cg = solverChoice.turbChoice[level].uses_moisture_countergradient();
             const Real* l_dx = fine_geom.CellSize();
             const GpuArray<Real, AMREX_SPACEDIM> l_dxInv = fine_geom.InvCellSizeArray();
 

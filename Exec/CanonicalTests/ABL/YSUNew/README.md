@@ -6,7 +6,7 @@ implemented in ERF, covering neutral, unstable, stable, and moist atmospheric bo
 ## Overview
 
 The YSU scheme is an enhanced version of the YSU scheme with improved treatment of:
-- Countergradient fluxes (HGAMT/HGAMQ) for unstable conditions
+- Countergradient fluxes (HGAMT, HGAMU, HGAMV in vertical diffusion; HGAMQ in VPERT for PBLH) for unstable conditions
 - Entrainment effects at PBL top
 - Moisture effects on turbulent mixing
 - Stability-dependent mixing parameters
