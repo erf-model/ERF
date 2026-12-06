@@ -201,6 +201,8 @@ plot3d_fixed_unconditional_diagnostic (const std::string& name)
         "shoc_cldfrac", "shoc_ql", "shoc_ql2", "shoc_cond", "wqls_sec", "wthv_sec",
         "w_sec", "thl_sec", "qw_sec", "qwthl_sec", "wthl_sec", "wqw_sec", "w3",
         "brunt", "isotropy", "shear_prod", "buoy_prod", "diss_tke",
+        "mynn_cldfrac", "mynn_qc_bl", "mynn_qi_bl", "mynn_edmf_a", "mynn_edmf_w",
+        "mynn_edmf_qt", "mynn_edmf_thl", "mynn_edmf_qc", "mynn_ztop", "mynn_maxmf",
         "terrain_IB_mask", "volfrac",
         "ibseb_nfaces", "ibseb_tskin", "ibseb_sw_abs", "ibseb_shadow",
         "ibseb_lw_net", "ibseb_f_sky", "ibseb_H", "ibseb_G",

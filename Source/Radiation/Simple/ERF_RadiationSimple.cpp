@@ -108,6 +108,9 @@ void RadiationSimple::Run (int& level,
         const Array4<const Real>& zsfc_arr = (has_z) ? z_sfc->const_array(mfi) : Array4<const Real>{};
         const Array4<Real>& dl_arr  = (do_datalog) ? datalog_mf.array(mfi)     : Array4<Real>{};
         const Array4<Real>& bdy_arr = (do_datalog) ? datalog_bdy_mf.array(mfi) : Array4<Real>{};
+        // Subgrid clouds of the PBL scheme (WRF icloud_bl), merged as merge_subgrid_cloud says
+        const SubgridClouds sgc = m_subgrid_clouds;
+        const Array4<const Real>& cld_arr = sgc.active() ? sgc.mf->const_array(mfi) : Array4<const Real>{};
 
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int)
         {
@@ -121,6 +124,10 @@ void RadiationSimple::Run (int& level,
                 Real qv = (have_qv) ? cons_arr(i, j, k, qv_comp) / rho : zero;
                 Real qc = (have_qc) ? cons_arr(i, j, k, qc_comp) / rho : zero;
                 Real qi = (ice)     ? cons_arr(i, j, k, qi_comp) / rho : zero;
+                if (cld_arr) {
+                    merge_subgrid_cloud(qv, qc, qi, cld_arr(i,j,k,sgc.cf_comp), cld_arr(i,j,k,sgc.qc_comp),
+                                        (sgc.qi_comp >= 0) ? cld_arr(i,j,k,sgc.qi_comp) : zero);
+                }
 
                 Real dz = (z_nd_arr) ? Real(0.25) * ( (z_nd_arr(i  ,j  ,k+1) - z_nd_arr(i  ,j  ,k))
                                             + (z_nd_arr(i+1,j  ,k+1) - z_nd_arr(i+1,j  ,k))

@@ -1,6 +1,7 @@
 #include <ERF.H>
 #include "ERF_Constants.H"
 #include <ERF_Utils.H>
+#include "ERF_PBLModels.H"
 #include "Microphysics/SBM/ERF_SBMStateManager.H"
 #include "Microphysics/SBM/ERF_SBMTransport.H"
 
@@ -291,6 +292,37 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                                        true, false);
                 }
             }
+        }
+    }
+
+    // **************************************************************************************
+    // Update the "old" state with MYNN-EDMF's column solve (erf.mynnedmf.coupling = tendency)
+    // **************************************************************************************
+    if (solverChoice.turbChoice[lev].pbl_type == PBLType::MYNNEDMF &&
+        solverChoice.turbChoice[lev].mynnedmf_tendencies)
+    {
+        AMREX_ALWAYS_ASSERT(m_SurfaceLayer[Orientation::zlo()] && mynnedmf_state[lev]);
+        ApplyMYNNEDMFTendencies(dt_lev, S_old, U_old, V_old, W_old, Geom(lev),
+                                *m_SurfaceLayer[Orientation::zlo()],
+                                (solverChoice.moisture_type != MoistureType::None), lev,
+                                z_phys_nd[lev].get(), solverChoice.moisture_indices,
+                                qheating_rates[lev].get(), *mynnedmf_state[lev]);
+
+        // As for SHOC: re-fill the updated state and velocities, and the momenta, so the
+        // dycore sees coherent fields
+        Vector<MultiFab*> mfs_vel = {&S_old, &U_old, &V_old, &W_old};
+        if (lev == 0) {
+            FillPatchCrseLevel(lev, time, mfs_vel, false);
+            VelocityToMomentum(U_old, rU_old[lev].nGrowVect(),
+                               V_old, rV_old[lev].nGrowVect(),
+                               W_old, rW_old[lev].nGrowVect(),
+                               S_old, rU_old[lev], rV_old[lev], rW_old[lev],
+                               Geom(lev).Domain(),
+                               domain_bcs_type, c_vfrac);
+        } else {
+            Vector<MultiFab*> mfs_mom = {&S_old, &rU_old[lev], &rV_old[lev], &rW_old[lev]};
+            FillPatchFineLevel(lev, time, mfs_vel, mfs_mom,
+                               true, false);
         }
     }
 
