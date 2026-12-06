@@ -1547,7 +1547,7 @@ At turbulence gray-zone grid spacings (:math:`\Delta x \sim 0.1\text{--}2\ \text
 
       P_{\theta,{\rm l}}(\Delta_*^{\rm loc}) = \mathrm{clip}_{[0,1]}\!\left(0.280\,\frac{(\Delta_*^{\rm loc})^2 + 0.870\sqrt{\Delta_*^{\rm loc}} - 0.913}{(\Delta_*^{\rm loc})^2 + 0.153\sqrt{\Delta_*^{\rm loc}} + 0.278} + 0.720\right)
 
-   Because ERF's implicit vertical solvers form nonlocal countergradient fluxes as :math:`K_{\rm turb}\gamma`, the stored ``HGAM*_v`` entries are compensated by :math:`K_{\rm unscaled} / K_{\rm turb}` so the nonlocal fluxes scale purely by :math:`P_{\rm NL}` rather than :math:`P_{\rm L} P_{\rm NL}`.
+   Because ERF's implicit vertical solvers form nonlocal countergradient fluxes as :math:`K_{\rm turb}\gamma`, the stored ``HGAM*_v`` entries are compensated by :math:`K_{\rm unscaled} / K_{\rm turb}` so :math:`K_{\rm turb}\gamma` scales by :math:`P_{\rm NL}` rather than :math:`P_{\rm L} P_{\rm NL}`. This cancellation is exact at cell centers; because the implicit solver averages :math:`K_{\rm turb}` and ``HGAM*_v`` separately to vertical faces, face values differ slightly where :math:`K_{\rm unscaled} / K_{\rm turb}` varies across neighboring cells (near the surface and across the PBL top), and plotfile ``HGAM*_v`` outputs reflect the compensated effective gradient rather than raw ``HGAM/h`` when ``erf.enable_ysu_shinhong = true``.
 
 2. **Boutle et al. (2014) Diffusivity Blending** (``erf.pbl_blend_length > 0``):
 

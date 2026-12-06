@@ -2170,8 +2170,14 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                 if (l_use_shinhong) {
                     // ImplicitDiff forms the nonlocal countergradient flux as K_turb * HGAM*_v,
                     // using the P_L-scaled local diffusivity in K_turb. Compensate by
-                    // K_unscaled / K_turb (where K_turb >= rhoKmin > 0) so the nonlocal flux
-                    // scales purely by P_NL rather than P_L * P_NL, matching WRF module_bl_shinhong.F.
+                    // K_unscaled / K_turb (where K_turb >= rhoKmin > 0) so K_turb * HGAM*_v
+                    // equals K_unscaled * (HGAM* / h) * P_NL rather than P_L * P_NL, matching
+                    // WRF module_bl_shinhong.F. Note that this cancellation is exact at cell
+                    // centers: ImplicitDiff averages K_turb and HGAM*_v separately to z-faces
+                    // (avg(K_turb) * avg(HGAM*_v)), which differs slightly where K_unscaled / K_turb
+                    // varies between neighboring cells (near the surface via shinhong_local_dx and
+                    // across the PBL top), and plotfile outputs of HGAM*_v carry this compensated
+                    // effective gradient rather than raw HGAM / h when enable_ysu_shinhong is active.
                     K_turb(i, j, k, EddyDiff::HGAMT_v) = hgamt_arr(i, j, 0)
                         * (K_theta_unscaled / K_turb(i, j, k, EddyDiff::Theta_v));
                     K_turb(i, j, k, EddyDiff::HGAMQ_v) = hgamq_arr(i, j, 0)
