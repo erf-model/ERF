@@ -757,7 +757,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     // Older checkpoints do not carry the state; then the defaults set by
     // define_level stand. Every level, matching write_checkpoint. A checkpoint
     // written before the SEB ran on fine levels simply has no file for them, which
-    // the FileExists test below already handles.
+    // the file test below already handles.
     //
     // Each field is read on the grids in the file and redistributed onto the grids the
     // run uses, which differ when the restart re-made level 0 (issue 4225). The fields
@@ -766,13 +766,13 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     if (!active()) { return; }
     const std::string tsfc_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_TSfc");
-    if (m_t_sfc[lev] && amrex::FileExists(tsfc_name + "_H")) {
+    if (m_t_sfc[lev] && erf_checkpoint::file_exists_on_io(tsfc_name + "_H")) {
         erf_checkpoint::read_checkpoint_multifab(*m_t_sfc[lev], tsfc_name, 0, 0, 1,
                                                  m_t_sfc[lev]->nGrowVect(), true, period);
     }
     const std::string qsfc_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_QSfc");
-    if (m_q_sfc[lev] && amrex::FileExists(qsfc_name + "_H")) {
+    if (m_q_sfc[lev] && erf_checkpoint::file_exists_on_io(qsfc_name + "_H")) {
         erf_checkpoint::read_checkpoint_multifab(*m_q_sfc[lev], qsfc_name, 0, 0, 1,
                                                  m_q_sfc[lev]->nGrowVect(), true, period);
     }
@@ -790,7 +790,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
         for (int n = 0; n < (reservoir ? 2 : 1); ++n) {
             const std::string name =
                 MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", deep_names[n]);
-            if (deep[n] && amrex::FileExists(name + "_H")) {
+            if (deep[n] && erf_checkpoint::file_exists_on_io(name + "_H")) {
                 erf_checkpoint::read_checkpoint_multifab(*deep[n], name, 0, 0, 1,
                                                          deep[n]->nGrowVect(), true, period);
                 if (n == 0) { t_deep_read = true; }
@@ -807,7 +807,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                 amrex::Print() << "NOTE: the checkpoint has no " << deep_names[n]
                                << "; the deep temperature is the checkpoint's and "
                                   "erf.radiation.seb_q_deep_default starts the deep moisture\n";
-            } else if (deep[n] && lev == 0 && n == 0 && amrex::FileExists(
+            } else if (deep[n] && lev == 0 && n == 0 && erf_checkpoint::file_exists_on_io(
                            MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", deep_names[1]) + "_H")) {
                 // Written with seb_init_soil_moisture_from_file and without the reservoir
                 amrex::Print() << "NOTE: the checkpoint has no " << deep_names[n]
@@ -819,7 +819,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                                   "start the deep reservoir\n";
             }
         }
-    } else if (lev == 0 && amrex::FileExists(
+    } else if (lev == 0 && erf_checkpoint::file_exists_on_io(
                    MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_TDeep") + "_H")) {
         amrex::Print() << "NOTE: the checkpoint holds TwoStream_TDeep, which is not read: "
                           "neither erf.radiation.seb_deep_prognostic_enable nor "
@@ -833,7 +833,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     const std::string qdeep_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_QDeep");
     if (seb_q_deep_is_state() && !m_rad->seb_deep_prognostic_enable) {
-        if (m_q_deep[lev] && amrex::FileExists(qdeep_name + "_H")) {
+        if (m_q_deep[lev] && erf_checkpoint::file_exists_on_io(qdeep_name + "_H")) {
             erf_checkpoint::read_checkpoint_multifab(*m_q_deep[lev], qdeep_name, 0, 0, 1,
                                                      m_q_deep[lev]->nGrowVect(), true, period);
         } else if (m_q_deep[lev] && lev == 0) {
@@ -843,7 +843,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                               "erf.radiation.seb_q_deep_default = "
                            << m_rad->seb_q_deep_default << " in every column\n";
         }
-    } else if (!seb_q_deep_is_state() && lev == 0 && amrex::FileExists(qdeep_name + "_H")) {
+    } else if (!seb_q_deep_is_state() && lev == 0 && erf_checkpoint::file_exists_on_io(qdeep_name + "_H")) {
         amrex::Print() << "NOTE: the checkpoint holds TwoStream_QDeep, which is not read: "
                           "neither erf.radiation.seb_deep_prognostic_enable nor "
                           "erf.radiation.seb_init_soil_moisture_from_file is set, and the "
@@ -855,7 +855,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     const std::string swdown_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SWDown");
     m_sw_down_restart[lev].reset();
-    if (canopy_reads_shortwave() && m_sw_flux_sfc[lev] && amrex::FileExists(swdown_name + "_H")) {
+    if (canopy_reads_shortwave() && m_sw_flux_sfc[lev] && erf_checkpoint::file_exists_on_io(swdown_name + "_H")) {
         m_sw_down_restart[lev] = std::make_unique<MultiFab>(m_sw_flux_sfc[lev]->boxArray(),
                                                             m_sw_flux_sfc[lev]->DistributionMap(), 1, 0);
         erf_checkpoint::read_checkpoint_multifab(*m_sw_down_restart[lev], swdown_name, 0, 0, 1,

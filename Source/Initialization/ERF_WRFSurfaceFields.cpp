@@ -15,6 +15,7 @@
 #include <AMReX_VisMF.H>
 
 #include "ERF_WRFSurfaceFields.H"
+#include "ERF_ReadCheckpointMF.H"
 
 using namespace amrex;
 
@@ -607,7 +608,7 @@ WRFSurfaceFields::read_checkpoint (const std::string& checkpoint_dir, int nlevel
                                    const Vector<IntVect>& ratio)
 {
     const std::string name = checkpoint_dir + "/" + checkpoint_header_name;
-    if (!amrex::FileExists(name)) {
+    if (!erf_checkpoint::file_exists_on_io(name)) {
         Print() << "   " << name << " is not in the checkpoint (written before the wrfinput "
                 << "land and soil fields were stored): none is restored\n";
         return false;
@@ -643,7 +644,7 @@ WRFSurfaceFields::read_checkpoint (const std::string& checkpoint_dir, int nlevel
             if (d.kind == Kind::LayerColumn || ncomp < 1) { continue; }
             const std::string prefix = MultiFabFileFullPrefix(lev, checkpoint_dir, "Level_",
                                                               std::string(chk_mf_prefix) + d.nc_name);
-            if (!amrex::FileExists(prefix + "_H")) {
+            if (!erf_checkpoint::file_exists_on_io(prefix + "_H")) {
                 Print() << "Warning: " << prefix << " is not in the checkpoint: wrfinput "
                         << d.nc_name << " at level " << lev << " is not restored\n";
                 continue;

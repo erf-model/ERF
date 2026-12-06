@@ -4,6 +4,7 @@
 #include "AMReX_MFIter.H"
 #include <AMReX_PlotFileUtil.H>
 #include "ERF_TileNoZ.H"
+#include "ERF_ReadCheckpointMF.H"
 
 #include <algorithm>
 
@@ -980,7 +981,7 @@ void SurfaceModel::ReadCheckpoint (const std::string &checkpointname)
 
     // Header
     const std::string File(checkpointname + "/SurfaceModel_Header");
-    if (!amrex::FileExists(File)) {
+    if (!erf_checkpoint::file_exists_on_io(File)) {
         checkpoint_error("missing SurfaceModel_Header");
     }
 
@@ -1187,7 +1188,7 @@ void SurfaceModel::ReadCheckpoint (const std::string &checkpointname)
     IntVect ng = IntVect(1,1,0);
     auto validate_multifab_header = [&] (const std::string& name, int lev, int ncomp) {
         const std::string header_name = name + "_H";
-        if (!amrex::FileExists(header_name)) {
+        if (!erf_checkpoint::file_exists_on_io(header_name)) {
             checkpoint_error("missing MultiFab header '" + header_name + "'");
         }
 
@@ -1208,10 +1209,13 @@ void SurfaceModel::ReadCheckpoint (const std::string &checkpointname)
             checkpoint_error("MultiFab FAB count mismatch for level " + std::to_string(lev) +
                              " in '" + name + "'");
         }
-        const std::string data_dir = VisMF::DirName(name);
-        for (const auto& fab_file : header.m_fod) {
-            if (!amrex::FileExists(data_dir + fab_file.m_name)) {
-                checkpoint_error("missing MultiFab data file '" + data_dir + fab_file.m_name + "'");
+        // One file query per data file, on the I/O rank only; its abort stops every rank
+        if (ParallelDescriptor::IOProcessor()) {
+            const std::string data_dir = VisMF::DirName(name);
+            for (const auto& fab_file : header.m_fod) {
+                if (!amrex::FileExists(data_dir + fab_file.m_name)) {
+                    checkpoint_error("missing MultiFab data file '" + data_dir + fab_file.m_name + "'");
+                }
             }
         }
     };

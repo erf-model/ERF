@@ -11,6 +11,7 @@
 #include <AMReX_Utility.H>
 
 #include <ERF_NOAHMP.H>
+#include <ERF_ReadCheckpointMF.H>
 
 using namespace amrex;
 
@@ -79,7 +80,7 @@ NOAHMP::Read_Lsm_Restart (const std::string& dir)
     // into the live snapshots. Legacy checkpoints lack the files -> Advance cold-seeds.
     for (int s(0); s < NoahmpPrecipSlot::NumSlots; ++s) {
         const std::string name = m_precip_snapshot_name(dir, m_lev, s);
-        if (amrex::FileExists(name + "_H")) {
+        if (erf_checkpoint::file_exists_on_io(name + "_H")) {
             auto mf = std::make_unique<amrex::MultiFab>();
             amrex::VisMF::Read(*mf, name);
             m_precip_accum_restored[s] = std::move(mf);

@@ -162,7 +162,7 @@ ForceRestoreHydrology::read_checkpoint (int lev, const std::string& restart_chkf
     const std::string name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_HydrologyTotals");
     // A checkpoint written without the hydrology has no totals: they restart from zero.
-    if (!amrex::FileExists(name + "_H")) {
+    if (!erf_checkpoint::file_exists_on_io(name + "_H")) {
         // Once, not per level.
         if (lev == 0) {
             amrex::Print() << "NOTE: the checkpoint has no force-restore hydrology totals; "
