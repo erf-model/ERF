@@ -53,8 +53,9 @@ inline Real field (int i, int j, int k)
 }
 
 // One region of NX x NY x NZ cells with the metrics ERF builds (make_J, make_areas) on
-// host-accessible memory, and the even mirror that TerrainPoisson::apply_bcs puts in the
-// ghost cells of every non-periodic face (x first, then y, then z, as apply_bcs does).
+// host-accessible memory, and the ghost cells that TerrainPoisson::apply_bcs fills: an even
+// mirror on every non-periodic face except the bottom, where the ghost is extrapolated
+// linearly (x first, then y, then z, as apply_bcs does).
 struct Region
 {
     int K0;  // the region's lowest cell; above 0 its bottom is a coarse/fine face
@@ -137,7 +138,7 @@ struct Region
         for (int i = 0; i < NX; ++i) {
             f(i,j,k) = constant ? Real(3.5) : field(i,j,k);
         }}}
-        // even mirror, in the order of TerrainPoisson::apply_bcs
+        // ghost cells, in the order of TerrainPoisson::apply_bcs
         for (int k = K0; k < K0+NZ; ++k) {
         for (int j = 0; j < NY; ++j) {
             f(-1,j,k) = f(0,j,k);   f(NX,j,k) = f(NX-1,j,k);
@@ -146,9 +147,11 @@ struct Region
         for (int i = -1; i <= NX; ++i) {
             f(i,-1,k) = f(i,0,k);   f(i,NY,k) = f(i,NY-1,k);
         }}
+        // the ghost below the bottom is extrapolated linearly, as apply_bcs does (#5507)
         for (int j = -1; j <= NY; ++j) {
         for (int i = -1; i <= NX; ++i) {
-            f(i,j,K0-1) = f(i,j,K0);   f(i,j,K0+NZ) = f(i,j,K0+NZ-1);
+            f(i,j,K0-1) = Real(2.0)*f(i,j,K0) - f(i,j,K0+1);
+            f(i,j,K0+NZ) = f(i,j,K0+NZ-1);
         }}
     }
 
@@ -392,10 +395,11 @@ struct ClassCase
     Array<std::string,2*AMREX_SPACEDIM> bcs;
     Gpu::DeviceVector<Real> dz_d;
 
-    explicit ClassCase (bool flat_top = true)
+    // k0 > 0 puts the region's bottom above the ground, as on a refined level
+    explicit ClassCase (bool flat_top = true, int k0 = 0)
     {
-        const Box domain(IntVect(0), IntVect(NX-1, NY-1, NZ-1));
-        RealBox rb({Real(0.0), Real(0.0), Real(0.0)}, {NX*DX, NY*DY, NZ*DZ});
+        const Box domain(IntVect(0, 0, k0), IntVect(NX-1, NY-1, k0+NZ-1));
+        RealBox rb({Real(0.0), Real(0.0), k0*DZ}, {NX*DX, NY*DY, (k0+NZ)*DZ});
         geom.define(domain, rb, 0, {0, 0, 0});
         ba.define(domain);
         ba.maxSize(IntVect(4, 3, NZ));
@@ -409,8 +413,8 @@ struct ClassCase
         make_J(geom, zp, dJ);
         make_areas(geom, zp, ax, ay, az);
         for (auto& s : bcs) { s = "SlipWall"; }
-        dz_d.resize(NZ);
-        Gpu::HostVector<Real> dz_h(NZ, DZ);
+        dz_d.resize(k0+NZ);
+        Gpu::HostVector<Real> dz_h(k0+NZ, DZ);
         Gpu::copy(Gpu::hostToDevice, dz_h.begin(), dz_h.end(), dz_d.begin());
         Gpu::streamSynchronize();
     }
@@ -466,6 +470,48 @@ void fluxes_unmasked (ClassCase const& c, TerrainPoisson& tp, MultiFab& x, Array
     { fy[b](i,j,k) = terrpoisson_flux_y(i,j,k,xa[b],zpa[b],dxinv[1]); });
     ParallelFor(f[2], [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
     { fz[b](i,j,k) = terrpoisson_flux_z(i,j,k,xa[b],zpa[b],dxinv[0],dxinv[1]); });
+    Gpu::streamSynchronize();
+}
+
+// phi = z, the physical height of the cell centres (the mean of the eight corner heights)
+void fill_cell_heights (MultiFab const& zp, MultiFab& x)
+{
+    for (MFIter mfi(x); mfi.isValid(); ++mfi) {
+        auto f = x.array(mfi);
+        auto z = zp.const_array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            f(i,j,k) = Real(0.125) * ( z(i,j,k  ) + z(i+1,j,k  ) + z(i,j+1,k  ) + z(i+1,j+1,k  )
+                                     + z(i,j,k+1) + z(i+1,j,k+1) + z(i,j+1,k+1) + z(i+1,j+1,k+1) );
+        });
+    }
+    Gpu::streamSynchronize();
+}
+
+// The x- and y-fluxes with the ground ghost that apply_bcs used to fill: an even mirror
+void fluxes_with_ground_mirror (ClassCase const& c, TerrainPoisson& tp, MultiFab& x,
+                                Array<MultiFab,AMREX_SPACEDIM>& f)
+{
+    tp.apply_bcs(x);
+    for (MFIter mfi(x); mfi.isValid(); ++mfi) {
+        auto a = x.array(mfi);
+        const int kb = c.geom.Domain().smallEnd(2);
+        if (mfi.validbox().smallEnd(2) != kb) { continue; }
+        Box gb = grow(mfi.validbox(), IntVect(1,1,0));
+        gb.setSmall(2, kb); gb.setBig(2, kb);
+        ParallelFor(gb, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        { a(i,j,k-1) = a(i,j,k); });
+    }
+    Gpu::streamSynchronize();
+    auto const& dxinv = c.geom.InvCellSizeArray();
+    auto const& xa = x.const_arrays();
+    auto const& zpa = c.zp.const_arrays();
+    auto const& fx = f[0].arrays();
+    auto const& fy = f[1].arrays();
+    ParallelFor(f[0], [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
+    { fx[b](i,j,k) = terrpoisson_flux_x(i,j,k,xa[b],zpa[b],dxinv[0]); });
+    ParallelFor(f[1], [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
+    { fy[b](i,j,k) = terrpoisson_flux_y(i,j,k,xa[b],zpa[b],dxinv[1]); });
     Gpu::streamSynchronize();
 }
 
@@ -532,6 +578,77 @@ TEST(TerrainPoisson, ClassMaskApplyAndFluxes)
             }
         }
     }
+}
+
+// The ground ghost (erf-model/ERF#5507).  phi = z, the physical height of the cell centres,
+// has no horizontal gradient at constant height, so the x- and y-fluxes of the first row of
+// cells must be small next to the ground slope, as they are in the rows above.  The x-flux is
+// -(dphi/dxi - h_xi/h_zeta dphi/dzeta), and the slope term averages dphi/dzeta over the edges
+// above and below the cell centre.  With an even mirror in the ground ghost, as before, the
+// lower edge gets dphi/dzeta = 0: half of the slope term is lost, and the first-row flux is
+// about half of the ground slope.
+TEST(TerrainPoisson, GroundGhostKeepsTheSlopeTerm)
+{
+  // The ground, and the bottom of a region that starts above it (a refined level)
+  for (int k0 : {0, 2}) {
+    ClassCase c(true, k0);
+    TerrainPoisson tp(c.geom, c.geom, c.ba, c.dm, c.bcs, c.dz_d, c.ax, c.ay, c.az, c.dJ, &c.zp, false);
+
+    MultiFab x(c.ba, c.dm, 1, 1);
+    fill_cell_heights(c.zp, x);
+
+    Array<MultiFab,AMREX_SPACEDIM> f;
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        f[d].define(convert(c.ba, IntVect::TheDimensionVector(d)), c.dm, 1, 0);
+    }
+
+    // For each lateral direction: the largest |flux| over the interior faces of row k, and the
+    // largest ground slope over the same faces
+    auto row_max = [&] (int d, int krow) {
+        Real fmax = 0, smax = 0;
+        const Real hinv = (d == 0) ? Real(1.0)/DX : Real(1.0)/DY;
+        for (MFIter mfi(f[d]); mfi.isValid(); ++mfi) {
+            const Box& b = mfi.validbox();
+            FArrayBox fh(b, 1, The_Pinned_Arena());
+            fh.copy<RunOn::Device>(f[d][mfi]);
+            const Box& zb = c.zp[mfi].box();
+            FArrayBox zh(zb, 1, The_Pinned_Arena());
+            zh.copy<RunOn::Device>(c.zp[mfi]);
+            Gpu::streamSynchronize();
+            auto fa = fh.const_array();
+            auto z = zh.const_array();
+            for (int j = b.smallEnd(1); j <= b.bigEnd(1); ++j) {
+            for (int i = b.smallEnd(0); i <= b.bigEnd(0); ++i) {
+                const int n = (d == 0) ? i : j;
+                if (n == 0 || n == ((d == 0) ? NX : NY)) { continue; }   // zero-flux walls
+                const Real s = (d == 0)
+                    ? Real(0.25) * (z(i+1,j,k0) + z(i+1,j+1,k0) - z(i-1,j,k0) - z(i-1,j+1,k0)) * hinv
+                    : Real(0.25) * (z(i,j+1,k0) + z(i+1,j+1,k0) - z(i,j-1,k0) - z(i+1,j-1,k0)) * hinv;
+                fmax = amrex::max(fmax, std::abs(fa(i,j,krow)));
+                smax = amrex::max(smax, std::abs(s));
+            }}
+        }
+        ParallelDescriptor::ReduceRealMax(fmax);
+        ParallelDescriptor::ReduceRealMax(smax);
+        return std::make_pair(fmax, smax);
+    };
+
+    tp.getFluxes(x, f);
+    for (int d = 0; d < 2; ++d) {
+        const auto [f0, s0] = row_max(d, k0);
+        const auto [f1, s1] = row_max(d, k0+1);
+        ASSERT_GT(s0, Real(0.1)) << "k0 " << k0 << " direction " << d << ": the bottom does not slope";
+        EXPECT_LT(f0, Real(0.05) * s0) << "k0 " << k0 << " direction " << d << ": first row";
+        EXPECT_LT(f1, Real(0.05) * s0) << "k0 " << k0 << " direction " << d << ": second row";
+    }
+
+    // The earlier ground ghost, an even mirror, on the same field
+    fluxes_with_ground_mirror(c, tp, x, f);
+    for (int d = 0; d < 2; ++d) {
+        const auto [f0, s0] = row_max(d, k0);
+        EXPECT_GT(f0, Real(0.3) * s0) << "k0 " << k0 << " direction " << d << ": the mirror keeps the slope term";
+    }
+  }
 }
 
 // The singular solve ERF makes on a refined level or a walled domain: a right-hand side with

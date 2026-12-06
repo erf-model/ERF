@@ -29,7 +29,7 @@ relevant section.
 
    AMR-Wind
       An incompressible wind-energy flow solver, also built on AMReX, that ERF can
-      drive through boundary-plane data exchange.  See :ref:`CouplingToAMRWind`.
+      drive through boundary-plane data exchange.
 
    API
       Application Programming Interface -- here, the source-level interface of the
@@ -96,7 +96,7 @@ relevant section.
 
    ERA5
       ECMWF Reanalysis version 5 -- the global reanalysis dataset commonly used to
-      drive hindcast simulations.  See :ref:`sec:HindCast`.
+      drive ERF from real weather.  See :ref:`sec:ReanalysisData`.
 
    ERF
       Energy Research and Forecasting -- the atmospheric model documented here.
@@ -357,7 +357,7 @@ relevant section.
 
    WW3
       WAVEWATCH III -- the ocean surface wave model that ERF can couple to, through
-      COASTER.  See :ref:`CouplingToWW3`.
+      COASTER.  See `COASTER's documentation of the coupling <https://coaster-model.readthedocs.io/en/latest/CouplingToWW3.html>`__.
 
    YSU
       Yonsei University -- a nonlocal PBL scheme with countergradient mixing.  See

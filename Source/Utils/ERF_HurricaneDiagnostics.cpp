@@ -79,7 +79,7 @@ void unpack_ij (const Long idx, const int nx, const Dim3& dlo, int& i, int& j) n
  * @param[out] hurricane_eye_longitude Longitude of the hurricane eye
  */
 void
-ERF::ComputeGlobalMinLocation (const SolverChoice& sc,
+ERF::ComputeGlobalMinLocation (const SolverChoice& /*sc*/,
                                const Geometry& lev_geom,
                                const Vector<MultiFab>& S_data,
                                Real* d_val_min_ptr,
@@ -137,8 +137,10 @@ ERF::ComputeGlobalMinLocation (const SolverChoice& sc,
     Real* d_eye_lon_ptr = d_eye_lon.dataPtr();
 
     int levc = finest_level;
-    // On owner_rank, compute eye_lat and eye_lon
-    if (sc.init_type == InitType::WRFInput and rank == owner_rank) {
+    // On owner_rank, the latitude and longitude of the eye from those of its column
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(lat_m[levc] && lon_m[levc],
+        "The hurricane eye tracker needs the latitude and longitude of each column");
+    if (rank == owner_rank) {
         for (MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
             const Box& box = mfi.validbox();
             FArrayBox& fab_lat = (*(lat_m[levc]))[mfi];
@@ -152,23 +154,6 @@ ERF::ComputeGlobalMinLocation (const SolverChoice& sc,
                     if (i == global_i_min && j == global_j_min) {
                         *d_eye_lat_ptr = lat_arr(i,j,0);
                         *d_eye_lon_ptr = lon_arr(i,j,0);
-                    }
-                });
-            }
-        }
-    }
-
-    if (sc.init_type == InitType::HindCast and rank == owner_rank) {
-        // On owner_rank, compute eye_lat and eye_lon
-        if (rank == owner_rank) {
-            for (amrex::MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
-                const amrex::Box& box = mfi.validbox();
-                const auto& mf_latlon = forecast_state_interp[levc][4];
-                const auto latlon_arr = mf_latlon.array(mfi);
-                amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
-                    if (i == global_i_min && j == global_j_min && k == 0) {
-                        *d_eye_lat_ptr = latlon_arr(i,j,k,0);
-                        *d_eye_lon_ptr = latlon_arr(i,j,k,1);
                     }
                 });
             }
@@ -262,88 +247,48 @@ ERF::HurricaneEyeTrackerInitial (const SolverChoice& sc,
     Gpu::DeviceScalar<Long> d_idx_min(std::numeric_limits<Long>::max());
     Long* d_idx_min_ptr = d_idx_min.dataPtr();
 
-    if(sc.init_type == InitType::WRFInput){
-        for (MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
-            const Box& box = mfi.validbox();
-            FArrayBox& fab_lat = (*(lat_m[levc]))[mfi];
-            FArrayBox& fab_lon = (*(lon_m[levc]))[mfi];
-            const Array4<Real>& lat_arr = fab_lat.array();
-            const Array4<Real>& lon_arr = fab_lon.array();
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(lat_m[levc] && lon_m[levc],
+        "The hurricane eye tracker needs the latitude and longitude of each column");
+    for (MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
+        const Box& box = mfi.validbox();
+        FArrayBox& fab_lat = (*(lat_m[levc]))[mfi];
+        FArrayBox& fab_lon = (*(lon_m[levc]))[mfi];
+        const Array4<Real>& lat_arr = fab_lat.array();
+        const Array4<Real>& lon_arr = fab_lon.array();
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
-                if (k==0) {
+        ParallelFor(box, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
+            if (k==0) {
 
-                    Real dlat = lat_arr(i,j,0) - hurricane_eye_latitude;
-                    Real dlon = lon_arr(i,j,0) - hurricane_eye_longitude;
-                    Real dist = std::sqrt(dlat*dlat + dlon*dlon);
-                    Gpu::Atomic::Min(&d_val_min_ptr[0], dist);
-                }
-            });
-        }
-
-        // The minimum over every box on this rank must be known before the
-        // locating pass below can test against it.
-        Gpu::synchronize();
-
-        for (MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
-            const Box& box = mfi.validbox();
-            FArrayBox& fab_lat = (*(lat_m[levc]))[mfi];
-            FArrayBox& fab_lon = (*(lon_m[levc]))[mfi];
-            const Array4<Real>& lat_arr = fab_lat.array();
-            const Array4<Real>& lon_arr = fab_lon.array();
-
-            ParallelFor(box, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
-                if (k==0) {
-
-                    Real dlat = lat_arr(i,j,0) - hurricane_eye_latitude;
-                    Real dlon = lon_arr(i,j,0) - hurricane_eye_longitude;
-                    Real dist = std::sqrt(dlat*dlat + dlon*dlon);
-                    if (dist == d_val_min_ptr[0]) {
-                        Gpu::Atomic::Min(d_idx_min_ptr, pack_ij(i,j,nx,dlo));
-                    }
-                }
-            });
-        }
+                Real dlat = lat_arr(i,j,0) - hurricane_eye_latitude;
+                Real dlon = lon_arr(i,j,0) - hurricane_eye_longitude;
+                Real dist = std::sqrt(dlat*dlat + dlon*dlon);
+                Gpu::Atomic::Min(&d_val_min_ptr[0], dist);
+            }
+        });
     }
 
-    if(sc.init_type == InitType::HindCast){
-        for (amrex::MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
-            const amrex::Box& box = mfi.validbox();
-            const auto& mf_latlon = forecast_state_interp[levc][4];
-            const auto latlon_arr = mf_latlon.array(mfi);
+    // The minimum over every box on this rank must be known before the
+    // locating pass below can test against it.
+    Gpu::synchronize();
 
-            amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
-                if (k==0) {
+    for (MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
+        const Box& box = mfi.validbox();
+        FArrayBox& fab_lat = (*(lat_m[levc]))[mfi];
+        FArrayBox& fab_lon = (*(lon_m[levc]))[mfi];
+        const Array4<Real>& lat_arr = fab_lat.array();
+        const Array4<Real>& lon_arr = fab_lon.array();
 
-                    amrex::Real dlat = latlon_arr(i,j,k,0) - hurricane_eye_latitude;
-                    amrex::Real dlon = latlon_arr(i,j,k,1) - hurricane_eye_longitude;
-                    amrex::Real dist = std::sqrt(dlat*dlat + dlon*dlon);
-                    amrex::Gpu::Atomic::Min(&d_val_min_ptr[0], dist);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
+            if (k==0) {
+
+                Real dlat = lat_arr(i,j,0) - hurricane_eye_latitude;
+                Real dlon = lon_arr(i,j,0) - hurricane_eye_longitude;
+                Real dist = std::sqrt(dlat*dlat + dlon*dlon);
+                if (dist == d_val_min_ptr[0]) {
+                    Gpu::Atomic::Min(d_idx_min_ptr, pack_ij(i,j,nx,dlo));
                 }
-            });
-        }
-
-        // The minimum over every box on this rank must be known before the
-        // locating pass below can test against it.
-        Gpu::synchronize();
-
-        for (amrex::MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi) {
-            const amrex::Box& box = mfi.validbox();
-            const auto& mf_latlon = forecast_state_interp[levc][4];
-            const auto latlon_arr = mf_latlon.array(mfi);
-
-            amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
-                if (k==0) {
-
-                    amrex::Real dlat = latlon_arr(i,j,k,0) - hurricane_eye_latitude;
-                    amrex::Real dlon = latlon_arr(i,j,k,1) - hurricane_eye_longitude;
-                    amrex::Real dist = std::sqrt(dlat*dlat + dlon*dlon);
-                    if (dist == d_val_min_ptr[0]) {
-                        amrex::Gpu::Atomic::Min(d_idx_min_ptr, pack_ij(i,j,nx,dlo));
-                    }
-                }
-            });
-        }
+            }
+        });
     }
 
     Gpu::synchronize();

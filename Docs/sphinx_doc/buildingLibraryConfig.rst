@@ -308,6 +308,7 @@ the same answers bit for bit:
   which it uses to read the lookup tables, so ``erf.radiation_model = RRTMGP`` needs
   no other option.
 * ``kokkos``: the RRTMGP library's Kokkos classes, built with the options below.
+  Not available in single precision, where the library's minor-gas scaling overflows.
   ``both`` runs the two and reports how far apart they are.
 
 **Prerequisites for the Kokkos backend:**

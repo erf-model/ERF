@@ -1277,6 +1277,15 @@ public:
                                      const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
                                      amrex::Vector<amrex::Vector<amrex::MultiFab>>& forecast_state);
 
+    void FillFromCustomBinaryFile (const int lev,
+                                   const std::string& filename,
+                                   const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
+                                   amrex::MultiFab& cons,
+                                   amrex::MultiFab& xvel,
+                                   amrex::MultiFab& yvel,
+                                   amrex::MultiFab& zvel,
+                                   amrex::MultiFab& latlon);
+
     void FillSurfaceStateMultiFabs (const int lev,
                                     const std::string& filename,
                                     amrex::Vector<amrex::MultiFab>& surface_state);
@@ -1291,6 +1300,11 @@ public:
                                    const double time,
                                    amrex::Vector<std::unique_ptr<amrex::MultiFab>>& z_phys_nd,
                                    bool regrid_forces_file_read);
+
+    // Copy the time-interpolated SST and land-sea mask of the custom binary surface files
+    //    into sst_lev and lmask_lev of level lev, where the surface layer reads them; with
+    //    check_mask, compare the file's mask with the run's own where it has one
+    void apply_custom_binary_surface_data (int lev, bool check_mask);
 
     void create_background_state_for_ensemble (int lev,
                                                amrex::MultiFab& mf_cc_pert,
@@ -1421,6 +1435,10 @@ public:
     void restore_base_state_params_on_restart ();
 #endif // ERF_USE_NETCDF
 
+    // The state and the base state of a CustomBinary run from erf.custom_binary.init_file
+    //    (see ERF_InitFromCustomBinary.cpp)
+    void init_from_custom_binary (int lev, double elapsed_time);
+
 #ifdef ERF_USE_WINDFARM
     void init_windfarm (int lev);
     void fill_windfarm_markers (int lev);
@@ -1539,6 +1557,21 @@ public:
     std::unique_ptr<amrex::MultiFab>  m_coupled_current_east;
     std::unique_ptr<amrex::MultiFab>  m_coupled_current_north;
     std::unique_ptr<amrex::iMultiFab> m_coupled_current_valid;
+
+    // The coupled fields above on each level above 0 (entry 0 unused), on ba2d[lev], copied
+    // from the level below after each exchange: the coupler exchanges on level 0 only.
+    // Borrowed by the SurfaceLayer like the level-0 fields.
+    struct CoupledSurfaceFieldsOnLevel {
+        std::unique_ptr<amrex::MultiFab>  sst;
+        std::unique_ptr<amrex::iMultiFab> sst_valid;
+        std::unique_ptr<amrex::MultiFab>  current_east;
+        std::unique_ptr<amrex::MultiFab>  current_north;
+        std::unique_ptr<amrex::iMultiFab> current_valid;
+        std::unique_ptr<amrex::MultiFab>  cos_alpha;
+        std::unique_ptr<amrex::MultiFab>  sin_alpha;
+    };
+    amrex::Vector<CoupledSurfaceFieldsOnLevel> m_coupled_fine;
+    CoupledSurfaceFieldsOnLevel& CoupledFieldsOnLevel (int lev);
 
     // One-shot latch so a misconfigured deck says so once rather than every step.
     bool m_warned_coupled_sst_declined = false;

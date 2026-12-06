@@ -28,6 +28,9 @@ DEPRECATED_KEYS = {
     "erf.anelastic": "set erf.compressibility_type = FullyCompressible, Anelastic or PseudoIncompressible instead",
     "erf.substepping_type": "set erf.timestepping_type = RK3_ImplicitSubstep or RK3_NoSubstepping instead",
     "erf.anelastic_type": "set erf.timestepping_type = RK2 or MidPoint instead",
+    "erf.io_hurricane_eye_tracker": "use erf.hurricane_tracker.output instead",
+    "erf.hurricane_eye_latitude": "use erf.hurricane_tracker.eye_latitude instead",
+    "erf.hurricane_eye_longitude": "use erf.hurricane_tracker.eye_longitude instead",
 }
 RETIRED_VALUES = {
     "erf.init_type": {"real": "WRFInput", "ideal": "WRFInput"},
@@ -47,7 +50,8 @@ FREE_PREFIXES = ("prob.", "amrex.", "fabarray.", "DistributionMapping.",
                  "erf.urban", "erf.canopy", "tiny_profiler.", "vismf.",
                  "erf.wps", "erf.cloud_chamber", "erf.seb", "erf.sdm",
                  "erf.inflow_log_law.", "erf.sampler", "erf.line_", "erf.plane_",
-                 "erf.station_", "erf.moving_bodies", "erf.hindcast", "erf.openfast")
+                 "erf.station_", "erf.moving_bodies", "erf.hindcast", "erf.custom_binary",
+                 "erf.openfast")
 
 
 def _find_docs() -> Optional[str]:
