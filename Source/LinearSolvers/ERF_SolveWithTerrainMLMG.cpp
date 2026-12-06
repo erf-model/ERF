@@ -151,7 +151,7 @@ void ERF::solve_with_terrain_mlmg (int lev, const Box& subdomain, MultiFab& rhs,
     mlmg.getFluxes({{&fluxes[0], &fluxes[1], &fluxes[2]}}, {&phi});
 
     // ****************************************************************************
-    // Impose bc's on pprime
+    // Impose bc's on pprime (the Neumann z-faces as the terrain operator treats them)
     // ****************************************************************************
-    ImposeBCsOnPhi(lev, phi, subdomain);
+    ImposeBCsOnPhi(lev, phi, subdomain, true);
 }

@@ -125,8 +125,10 @@ and are called in **Exec/ERF_Prob.cpp**
 Initialization From Real Data
 ----------------------------------
 
-There are three options for ingesting the full 3D initial data from a NetCDF file;
-:ref:`sec:WaysToStartARun` below lists every way to start a real-data run and the tools each needs.
+The options below ingest the full 3D initial data from a file (WRFInput, Metgrid, NCFile
+and CustomBinary); :ref:`sec:WaysToStartARun` below lists every way to start a real-data run
+and the tools each needs, and :ref:`sec:WRFCaseInERF` walks through running an existing WRF
+case.
 In these cases, no additional initial conditions must be supplied by the user but the
 file **Exec/ERF_Prob.cpp** must still be present for the build.
 
@@ -159,6 +161,17 @@ file **Exec/ERF_Prob.cpp** must still be present for the build.
     own grids cover, so no rank ever holds a whole field.  To keep a large job from
     having every rank open the file at once, at most ``erf.wrfinput_max_readers``
     ranks (default 256; a value of zero or less removes the limit) read at the same time.
+  - **The level-0 domain comes from the file.**  ``amr.n_cell`` and ``geometry.prob_hi`` (or
+    ``prob_extent``) may be left out.  ERF then takes ``amr.n_cell`` as the file's number of
+    cells (``WEST-EAST_GRID_DIMENSION`` - 1, ``SOUTH-NORTH_GRID_DIMENSION`` - 1,
+    ``BOTTOM-TOP_GRID_DIMENSION`` - 1).  It sets ``geometry.prob_hi`` to ``prob_lo`` (zero
+    if not given) plus ``DX`` and ``DY`` times those cells in x and y.  In z it uses the top
+    ERF gives the mesh it builds from the file: midway between the lowest and highest
+    heights of the file's top face.  ERF prints the values it takes.  If you do give them,
+    ``amr.n_cell`` and the x and y extent must match the file (``amr.n_cell`` in z may be
+    smaller).  The z extent does not set the domain top, which always comes from the file,
+    as ERF reports at startup ("ProbHi(2) will be ignored"); a different z extent changes the
+    results only at round-off.
 
 * **erf.init_type = Metgrid**
 
@@ -733,7 +746,8 @@ WRF preprocessing to ``wrfinput`` (``erf.init_type = WRFInput``)
   from its land and soil fields (:ref:`subsec:wrfinput-surface-fields`).  Noah-MP reads its
   land state from its own setup file, which should be this same file
   (:ref:`Noah-MP's setup file <subsec:NoahMPSetupFile>`).  For fine grids, see
-  :ref:`subsec:TerrainOnFineGrids`.
+  :ref:`subsec:TerrainOnFineGrids`.  :ref:`sec:WRFCaseInERF` walks through a whole case:
+  a minimal inputs file, which file goes in which input, and the WRF namelist options.
 
 WPS to ``met_em`` (``erf.init_type = Metgrid``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -850,3 +864,161 @@ fine terrain-following mesh, steep slopes can make a run unstable, so check them
 
 ``erf.terrain_smoothing`` does not smooth the terrain: it chooses how the coordinate surfaces
 above the ground flatten with height (:ref:`sec:Meshing`).
+
+.. _sec:WRFCaseInERF:
+
+Running a WRF case in ERF
+-------------------------
+
+This section is for a user who already has a WRF case -- ``wrfinput``, ``wrfbdy`` and perhaps
+``wrflowinp`` files and the ``namelist.input`` that made them -- and wants to run it in ERF.
+ERF reads the files directly; nothing has to be converted.
+
+A minimal inputs file
+~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: none
+
+    erf.init_type      = WRFInput
+    erf.nc_init_file_0 = wrfinput_d01
+    erf.nc_bdy_file    = wrfbdy_d01
+    erf.real_width     = 5                  # WRF's spec_bdy_width
+    erf.terrain_type   = StaticFittedMesh
+    erf.moisture_model = Kessler            # any model but None; see the table below
+    zlo.type           = surface_layer
+    zhi.type           = SlipWall
+
+    stop_time          = 21600              # seconds after the file's start time
+    erf.fixed_dt       = 10.0
+
+    erf.plot_file_1    = plt
+    erf.plot_int_1     = 360
+    erf.plot_vars_1    = density x_velocity y_velocity z_velocity theta qv pressure
+
+The grid is not given: ERF takes ``amr.n_cell`` and the domain from the file
+(:ref:`sec:Initialization`, the ``erf.init_type = WRFInput`` entry).  The start time is the
+file's ``SIMULATION_START_DATE``; ``stop_time`` counts from it, or ``stop_datetime`` gives
+the end as a date.  The map factors, the terrain and each column's latitude (for Coriolis)
+also come from the file.
+
+Which WRF file goes where
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 35 40
+
+   * - WRF file
+     - ERF input
+     - Notes
+   * - ``wrfinput_d01``
+     - ``erf.nc_init_file_0``
+     - The initial and base state, terrain, map factors, land and soil fields.
+   * - ``wrfinput_d02``, ...
+     - ``erf.nc_init_file_1``, ...
+     - A refined level from its own file; see :ref:`sec:nested-wrfinput`.
+   * - ``wrfbdy_d01``
+     - ``erf.nc_bdy_file``
+     - Lateral boundary data.  ``erf.real_width`` (WRF's ``spec_bdy_width``) may be at most
+       the width written in the file; ERF checks it.
+   * - ``wrflowinp_d01``
+     - ``erf.nc_low_file``
+     - Sea surface temperature over time; ``erf.nc_low_file_<lev>`` for a refined level
+       (:ref:`subsec:wrflow-per-level`).
+   * - ``wrfinput_d01`` again
+     - ``ERF_SETUP_FILE_01`` in ``namelist.erf``
+     - Only with Noah-MP: its land state (:ref:`Noah-MP's setup file <subsec:NoahMPSetupFile>`).
+
+What has to match the files
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* ``amr.n_cell`` and the domain, if given: the x and y cells and extent must be the file's
+  (``WEST-EAST_GRID_DIMENSION`` - 1 and ``DX`` times it, and likewise in y); ``amr.n_cell`` in
+  z may be smaller than the file's number of layers.  ERF stops on a mismatch.  The domain
+  top always comes from the file; a z extent in the inputs changes the results only at
+  round-off.
+* ``erf.real_width``: at most the ``wrfbdy`` file's width.
+* ``start_datetime``, if given: the file's start time (ERF checks it; ``start_time`` is not
+  allowed).
+
+WRF namelist options and ERF inputs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+erftools converts a ``namelist.input`` to an ERF inputs file
+(``wrf_namelist_to_erf namelist.input inputs``; see :ref:`sec:Tools`).  Its physics choices
+are those below, where ERF has a counterpart; check the result, since the two models'
+schemes are not always the same.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 40 30
+
+   * - ``namelist.input``
+     - WRF option
+     - ERF input
+   * - ``mp_physics``
+     - 1 Kessler; 6 WSM6; 16 WDM6; 10 Morrison
+     - ``erf.moisture_model`` = ``Kessler``, ``WSM6``, ``WDM6``, ``Morrison``
+   * - ``bl_pbl_physics``
+     - 1 YSU; 2 MYJ; 5 MYNN (``bl_mynn_edmf = 1``: MYNN-EDMF); 99 MRF
+     - ``erf.pbl_type`` = ``YSU``, ``MYJ``, ``MYNN25`` (``MYNNEDMF``), ``MRF``
+   * - ``sf_sfclay_physics``
+     - 1, 2, 5 (Monin-Obukhov surface layers)
+     - ``zlo.type = surface_layer``
+   * - ``ra_lw_physics``, ``ra_sw_physics``
+     - 4 RRTMG
+     - ``erf.radiation_model = RRTMGP``
+   * - ``sf_surface_physics``
+     - 1 thermal diffusion; 4 Noah-MP
+     - ``erf.land_surface_model`` = ``SLM``, ``NoahMP``
+   * - ``km_opt``
+     - 2 TKE (3-D); 3 Smagorinsky (3-D); 4 horizontal Smagorinsky
+     - ``erf.les_type`` = ``Deardorff``, ``Smagorinsky``, ``Smagorinsky2D``
+   * - ``spec_bdy_width``
+     - lateral boundary width
+     - ``erf.real_width``
+
+Noah-MP
+~~~~~~~
+
+Noah-MP's options are set in ``namelist.erf`` (:ref:`sec:LandSurfaceModels`), not in the ERF
+inputs.  WRF's ``&noah_mp`` options and the ``namelist.erf`` entries set the same Noah-MP
+variables:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - WRF ``&noah_mp``
+     - ``namelist.erf``
+   * - ``dveg``
+     - ``DYNAMIC_VEG_OPTION``
+   * - ``opt_crs``, ``opt_btr``
+     - ``CANOPY_STOMATAL_RESISTANCE_OPTION``, ``BTR_OPTION``
+   * - ``opt_runsrf``, ``opt_runsub``
+     - ``SURFACE_RUNOFF_OPTION``, ``SUBSURFACE_RUNOFF_OPTION``
+   * - ``opt_sfc``, ``opt_frz``, ``opt_inf``
+     - ``SURFACE_DRAG_OPTION``, ``SUPERCOOLED_WATER_OPTION``, ``FROZEN_SOIL_OPTION``
+   * - ``opt_rad``, ``opt_alb``, ``opt_snf``, ``opt_tksno``
+     - ``RADIATIVE_TRANSFER_OPTION``, ``SNOW_ALBEDO_OPTION``, ``PCP_PARTITION_OPTION``,
+       ``SNOW_THERMAL_CONDUCTIVITY``
+   * - ``opt_tbot``, ``opt_stc``, ``opt_gla``, ``opt_rsf``
+     - ``TBOT_OPTION``, ``TEMP_TIME_SCHEME_OPTION``, ``GLACIER_OPTION``,
+       ``SURFACE_RESISTANCE_OPTION``
+   * - ``opt_soil``, ``opt_pedo``, ``opt_infdv``
+     - ``SOIL_DATA_OPTION``, ``PEDOTRANSFER_OPTION``, ``DVIC_INFILTRATION_OPTION``
+   * - ``opt_crop``, ``opt_irr``, ``opt_irrm``, ``opt_tdrn``
+     - ``CROP_OPTION``, ``IRRIGATION_OPTION``, ``IRRIGATION_METHOD``, ``TILE_DRAINAGE_OPTION``
+
+``namelist.erf`` also names Noah-MP's land setup file, ``ERF_SETUP_FILE_01``, which should be
+the same ``wrfinput`` as ``erf.nc_init_file_0``; ERF warns if they differ.  ``NSOIL`` must
+equal ``erf.lsm_nsoil`` (4 by default).
+
+Working examples
+~~~~~~~~~~~~~~~~
+
+* ``Exec/RegTests/WPS_Test/inputs_wps``: a WRFInput case with a ``wrfbdy`` file;
+  ``inputs_noah_rrtmgp`` and ``inputs_slm_rrtmgp`` add land models and radiation.
+* ``Exec/CanonicalTests/Hurricanes/InputFiles/Katrina/inputs_Katrina_*``: Hurricane Katrina
+  from ``wrfinput`` and ``wrfbdy`` files, with several microphysics and PBL schemes, and one
+  with Noah-MP and RRTMGP (with its ``namelist.erf``).

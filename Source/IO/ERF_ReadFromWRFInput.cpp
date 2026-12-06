@@ -5,6 +5,10 @@
 #include "AMReX_FArrayBox.H"
 #include "ERF_DataStruct.H"
 #include "ERF_WRFSurfaceFields.H"
+#include "ERF_ReadFromWRFInput.H"
+
+#include <algorithm>
+#include <limits>
 
 using namespace amrex;
 
@@ -147,9 +151,9 @@ check_wrfinput_geometry (int lev,
             AMREX_ASSERT(west_east_stag == NC_nx);
             AMREX_ASSERT(south_north_stag == NC_ny);
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(west_east_stag == geom.Domain().length(0)+1,
-                    "amr.n_cell[0] does not match wrfinput");
+                    "amr.n_cell[0] does not match wrfinput (leave amr.n_cell out to take it from the file)");
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(south_north_stag == geom.Domain().length(1)+1,
-                    "amr.n_cell[1] does not match wrfinput");
+                    "amr.n_cell[1] does not match wrfinput (leave amr.n_cell out to take it from the file)");
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(bottom_top >= geom.Domain().length(2),
                     "amr.n_cell[2] does not match wrfinput");
             if (geom.Domain().length(2) < bottom_top) {
@@ -163,18 +167,94 @@ check_wrfinput_geometry (int lev,
                 Print() << "X problem extent " << (geom.ProbHi(0) - geom.ProbLo(0)) << " does not match NETCDF file "
                             << Len_x << "!\n";
                 Print() << "dx: " << NC_dx << ' ' << "Nx: " << NC_nx-1 << "\n";
-                Abort("Domain specification error");
+                Abort("Domain specification error (leave geometry.prob_hi/prob_extent out to take it from the file)");
             }
             if (std::fabs((Len_y - (geom.ProbHi(1) - geom.ProbLo(1))) / Len_y) > rtol) {
                 Print() << "Y problem extent " << (geom.ProbHi(1) - geom.ProbLo(1)) << " does not match NETCDF file "
                         << Len_y << "!\n";
                 Print() << "dy: " << NC_dy << ' ' << "Ny: " << NC_ny-1 << "\n";
-                Abort("Domain specification error");
+                Abort("Domain specification error (leave geometry.prob_hi/prob_extent out to take it from the file)");
             }
         } // lev == 0
     } // IOProc
 
     ParallelDescriptor::Bcast(&use_theta_m, 1, ParallelDescriptor::IOProcessorNumber());
+}
+
+/**
+ * The level-0 domain a wrfinput file describes, for an inputs file that leaves it out.
+ *
+ * n_cell is the file's number of cells in x, y and z; len_x and len_y are DX and DY times
+ * the number of cells.  z_top is the top of the domain by the rule
+ * compute_terrain_top_and_bottom (ERF_InitFromWRFInput.cpp) applies when it builds the
+ * mesh: the top face's height at each node (the mean of the four columns around it), and
+ * z_top midway between the lowest and highest of them -- or, if the face below reaches
+ * above that, midway between its highest node and the top's.  Keep the two in step.
+ *
+ * Read on the I/O rank and broadcast; aborts, naming the file, if it can't be read.
+ */
+void
+read_domain_from_wrfinput (const std::string& fname,
+                           Vector<int>& n_cell,
+                           Real& len_x,
+                           Real& len_y,
+                           Real& z_top)
+{
+    n_cell.resize(3);
+    if (ParallelDescriptor::IOProcessor()) {
+        auto ncf = ncutils::NCFile::open(fname, NC_CLOBBER | NC_NETCDF4);
+        int nx, ny, nz;
+        {
+            std::vector<int> attr;
+            ncf.get_attr("WEST-EAST_GRID_DIMENSION"  , attr); nx = attr[0]-1;
+            ncf.get_attr("SOUTH-NORTH_GRID_DIMENSION", attr); ny = attr[0]-1;
+            ncf.get_attr("BOTTOM-TOP_GRID_DIMENSION" , attr); nz = attr[0]-1;
+        }
+        {
+            std::vector<Real> attr;
+            ncf.get_attr("DX", attr); len_x = attr[0] * Real(nx);
+            ncf.get_attr("DY", attr); len_y = attr[0] * Real(ny);
+        }
+
+        // PH + PHB on the top two faces, (face, j, i)
+        const size_t nxy = static_cast<size_t>(nx) * static_cast<size_t>(ny);
+        std::vector<double> ph(2*nxy), phb(2*nxy);
+        const std::vector<size_t> start{0, static_cast<size_t>(nz-1), 0, 0};
+        const std::vector<size_t> count{1, 2, static_cast<size_t>(ny), static_cast<size_t>(nx)};
+        ncf.var("PH" ).get(ph.data() , start, count);
+        ncf.var("PHB").get(phb.data(), start, count);
+        ncf.close();
+
+        // The height of face f at the node between columns (i-1,j-1) and (i,j), summed as
+        //    compute_terrain_top_and_bottom sums it
+        auto node_height = [&] (int f, int i, int j) {
+            auto c = [&] (int ii, int jj) { return f*nxy + static_cast<size_t>(jj)*nx + ii; };
+            const size_t a = c(i,j), b = c(i-1,j), d = c(i,j-1), e = c(i-1,j-1);
+            return Real(0.25) * ( Real(ph [a]) + Real(ph [b]) + Real(ph [d]) + Real(ph [e]) +
+                                  Real(phb[a]) + Real(phb[b]) + Real(phb[d]) + Real(phb[e]) ) / CONST_GRAV;
+        };
+        Real top_min = std::numeric_limits<Real>::max();
+        Real top_max = std::numeric_limits<Real>::lowest();
+        Real km1_max = std::numeric_limits<Real>::lowest();
+        for (int j = 1; j < ny; ++j) {
+            for (int i = 1; i < nx; ++i) {
+                const Real top = node_height(1, i, j);
+                top_min = std::min(top_min, top);
+                top_max = std::max(top_max, top);
+                km1_max = std::max(km1_max, node_height(0, i, j));
+            }
+        }
+        z_top = myhalf * (top_min + top_max);
+        if (km1_max > z_top) {
+            z_top = myhalf * (km1_max + top_max);
+        }
+        n_cell[0] = nx; n_cell[1] = ny; n_cell[2] = nz;
+    }
+    const int io = ParallelDescriptor::IOProcessorNumber();
+    ParallelDescriptor::Bcast(n_cell.data(), 3, io);
+    ParallelDescriptor::Bcast(&len_x, 1, io);
+    ParallelDescriptor::Bcast(&len_y, 1, io);
+    ParallelDescriptor::Bcast(&z_top, 1, io);
 }
 
 void

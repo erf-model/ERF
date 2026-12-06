@@ -75,11 +75,12 @@ level the coarse/fine faces, where the fine level takes the normal momentum from
 below, and on any level the faces of the domain that are neither periodic nor Dirichlet
 (``Outflow`` or ``Open``).  Those include walls, inflow, ``InflowOutflow``, ``HO_Outflow``
 and symmetry faces, and, when real-data boundary conditions are used, every lateral face.
-These are the Neumann faces.  ERF copies the solution into the ghost cell across such a
-face (an even mirror; at the bottom of a refined region the ghost is extrapolated instead,
-see :ref:`subsec:TerrainGround`).  That makes the first term of :math:`F_x` vanish there, but
-not the second wherever the terrain slopes and :math:`\phi` varies in the vertical, so on its
-own the ghost cell lets flux cross the face.
+These are the Neumann faces.  ERF copies the solution into the ghost cell across a lateral
+Neumann face (an even mirror; below the bottom and above a Neumann top of the region the
+ghost is extrapolated instead, see :ref:`subsec:TerrainGround` and
+:ref:`subsec:TerrainStretchedTopSide`).  The mirror makes the first term of :math:`F_x` vanish
+there, but not the second wherever the terrain slopes and :math:`\phi` varies in the vertical,
+so on its own the ghost cell lets flux cross the face.
 
 This matters because the problem on such a region is singular.  ERF makes it solvable by
 removing the :math:`J`-weighted mean of the right-hand side, :math:`J` being the left null
@@ -149,6 +150,66 @@ changes the solution everywhere, since the solve is global.
 The three solvers of ``erf.terrain_poisson_solver`` treat the ground the same way:
 ``mlmg`` and ``gmres_mlmg`` take it from ``amrex::MLTerrainPoisson`` (`AMReX-Codes/amrex#6335 <https://github.com/AMReX-Codes/amrex/pull/6335>`_).
 
+.. _subsec:TerrainStretchedTopSide:
+
+Stretched meshes, the top face and the side faces
+-------------------------------------------------
+
+Three more places follow from the same zero-flux condition (erf-model/ERF#5522).  The three
+solvers treat them the same way; ``mlmg`` and ``gmres_mlmg`` take them from
+``amrex::MLTerrainPoisson`` (`AMReX-Codes/amrex#6339 <https://github.com/AMReX-Codes/amrex/pull/6339>`_).
+
+**A mesh stretched in the vertical.**  With the extrapolated ghost cell, the cross term on
+the ground edge is the difference of the first two cells, :math:`\phi_1 - \phi_0`.  ERF
+divides it by the distance between the centres of those two cells,
+
+.. math::
+
+   \left. \frac{1}{h_\zeta} \frac{\partial \phi}{\partial \zeta} \right|_{\text{ground edge}}
+     \approx \frac{\phi_1 - \phi_0}{\tfrac{1}{2} (\Delta z_0 + \Delta z_1)},
+
+where :math:`\Delta z_0` and :math:`\Delta z_1` are the heights of the first and second
+cell.  Before erf-model/ERF#5522 it was divided by :math:`\Delta z_0` at the ground (at the
+bottom of a refined region above the ground, FFT-GMRES used the layer below instead,
+:math:`\tfrac{1}{2} (\Delta z_{-1} + \Delta z_0)`, and MLMG used :math:`\Delta z_0`).  With
+:math:`r = \Delta z_1 / \Delta z_0` that made the term too large by the factor
+:math:`(1 + r)/2`, an error in :math:`F_x` of
+:math:`\frac{(r - 1)\, h_\xi^2}{4 (1 + h_\xi^2)} \frac{\partial \phi}{\partial \xi}`:
+1.5 % of the gradient at :math:`r = 1.1` on a 51° slope and 4.5 % at :math:`r = 1.3`.  This
+part of the error does not shrink when the mesh is refined at a fixed ratio; with the
+distance between the centres the first-row gradient converges at first order.  In a column
+whose first two cells have the same height the two are the same.  Columns differ where the
+levels are stretched (``erf.grid_stretching_ratio``, ``erf.initial_dz``,
+``erf.terrain_z_levels``) and, over terrain, where the mesh is smoothed
+(``erf.terrain_smoothing`` 1 or 2).
+
+**The top face.**  A wall top (``SlipWall`` or ``NoSlipWall``), and the top of a refined
+region that stops below the model top, is a Neumann face like the ground, upside down.  ERF
+extrapolates the ghost cell above it in the same way, and takes the cross term on the top
+edge from the two cells below.  Before erf-model/ERF#5522 the ghost cell there was an even
+mirror, with the error of the ground before erf-model/ERF#5507 wherever the coordinate
+surfaces slope at that face.  They do not slope at the top of the usual terrain-following
+meshes, so a wall top there gives the same results bit for bit.  They do slope at the top of
+a refined region part-way up the column over terrain, and at the top of a mesh whose top
+surface is not flat.  An ``Outflow`` or ``Open`` top is a Dirichlet face and keeps its
+sign change.  A region one cell tall keeps the mirror at both ends.
+
+**The side faces.**  The flux through a :math:`z`-face holds the gradient at constant height
+on the :math:`x`- and :math:`y`-faces either side of the cell column,
+
+.. math::
+
+   F_z = \frac{1}{h_\zeta} \frac{\partial \phi}{\partial \zeta}
+         - h_\xi \, \overline{F_x} - h_\eta \, \overline{F_y},
+
+where the bar is the average over the two faces.  On a lateral Neumann face (a wall or
+inflow face of the domain, or a coarse/fine face of a refined level) :math:`F_x` is zero as
+a whole, so that face adds nothing to the average.  Before erf-model/ERF#5522 the mirrored
+ghost cell made only :math:`\partial \phi / \partial \xi` zero there and left the cross
+term, an error of about :math:`\frac{h_\xi^2}{2} \frac{1}{h_\zeta}
+\frac{\partial \phi}{\partial \zeta}` in :math:`F_z` of the cells next to the face.
+Nothing changes where the coordinate surfaces are flat across the face.
+
 .. _subsec:TerrainMLMG:
 
 Multigrid on terrain-fitted meshes
@@ -203,4 +264,5 @@ older external AMReX does not compile, whatever the option is set to.  The groun
 :ref:`subsec:TerrainGround` comes to ``mlmg`` and ``gmres_mlmg`` with
 `AMReX-Codes/amrex#6335 <https://github.com/AMReX-Codes/amrex/pull/6335>`_.  An external AMReX
 without it still compiles, but ``mlmg`` and ``gmres_mlmg`` then keep the mirrored ground and
-no longer match ``gmres_fft`` on a sloping ground.
+no longer match ``gmres_fft`` on a sloping ground.  The same holds for the treatment of
+:ref:`subsec:TerrainStretchedTopSide`, which comes with `AMReX-Codes/amrex#6339 <https://github.com/AMReX-Codes/amrex/pull/6339>`_.
