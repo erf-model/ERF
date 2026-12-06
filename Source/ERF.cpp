@@ -225,17 +225,16 @@ ERF::Evolve ()
         initializeTracers((ParGDBBase*)GetParGDB(),z_phys_nd,cur_time);
 #endif
 
-        if(solverChoice.init_type == InitType::HindCast and
-          solverChoice.hindcast_lateral_forcing) {
+        if (solverChoice.custom_binary_lateral_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 WeatherDataInterpolation(lev,cur_time,z_phys_nd,false);
             }
         }
 
-        if(solverChoice.init_type == InitType::HindCast and
-          solverChoice.hindcast_surface_bcs) {
+        if (solverChoice.custom_binary_surface_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 SurfaceDataInterpolation(lev,cur_time,z_phys_nd,false);
+                apply_custom_binary_surface_data(lev, false);
             }
         }
 
@@ -3040,6 +3039,7 @@ ERF::InitData_post ()
             // to redefine the internal arrays in m_SurfaceLayer.
             for (int lev = 0; lev <= finest_level; lev++)
             {
+                apply_custom_binary_surface_data(lev, true);
                 Vector<MultiFab*> mfv_old = {&vars_old[lev][Vars::cons], &vars_old[lev][Vars::xvel],
                                              &vars_old[lev][Vars::yvel], &vars_old[lev][Vars::zvel]};
                 m_SurfaceLayer[ori]->make_SurfaceLayer_at_level(lev,finest_level+1,
@@ -5029,11 +5029,15 @@ ERF::init_only (int lev, double elapsed_time)
         // we will rebalance after interpolation
         init_from_metgrid(lev);
 #endif
+    } else if (solverChoice.init_type == InitType::CustomBinary) {
+        // The state and the base state from a custom binary file (see
+        // ERF_InitFromCustomBinary.cpp); the physbc's are needed for the base state's ghost cells
+        make_physbcs(lev);
+        init_from_custom_binary(lev, elapsed_time);
     } else if ( (solverChoice.init_type == InitType::Uniform        ) ||
                 (solverChoice.init_type == InitType::ConstantDensity) ||
                 (solverChoice.init_type == InitType::Isentropic     ) ||
                 (solverChoice.init_type == InitType::ConstantDensityLinearTheta     ) ||
-                (solverChoice.init_type == InitType::HindCast       ) ||
                 (solverChoice.init_type == InitType::MoistBaseState ) ) {
         // Initialize a uniform density/entropy background field and base state
         // based on the problem-specified reference density and temperature
@@ -5566,6 +5570,11 @@ ERF::ReadParameters ()
 #endif
 
     solverChoice.init_params(max_level,pp_prefix);
+
+    // A wrflowinp file and the custom binary surface files would both give the surface layer its SST
+    if (!nc_low_file.empty() && solverChoice.custom_binary_surface_forcing) {
+        Abort("erf.nc_low_file and erf.custom_binary.surface_forcing both give the SST; use one of them");
+    }
 
     m_mass_source = MassSource::from_inputs();
     if (m_mass_source) {

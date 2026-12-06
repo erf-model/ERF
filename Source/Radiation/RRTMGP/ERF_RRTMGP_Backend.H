@@ -50,6 +50,22 @@ have_kokkos_backend ()
 #endif
 }
 
+/**
+ * Whether the Kokkos backend gives usable answers in this precision. In single
+ * precision the RRTMGP library's minor-gas scaling overflows (tau = inf, NaN
+ * fluxes; issue #5470), and the library is not ERF's to change, so single-precision
+ * builds must use the AMReX backend.
+ */
+constexpr bool
+kokkos_backend_supports_precision ()
+{
+#ifdef AMREX_USE_FLOAT
+    return false;
+#else
+    return true;
+#endif
+}
+
 /** The data files and sizes the backends are initialized with */
 struct Setup
 {

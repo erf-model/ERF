@@ -60,8 +60,7 @@ ERF::initHSE (int lev)
         (MultiFab& dens, MultiFab& pres, MultiFab& pi, MultiFab& theta, MultiFab& qv,
          std::unique_ptr<MultiFab>& z_phys_nd_in, std::unique_ptr<MultiFab>& z_phys_cc_in)
     {
-        if (solverChoice.init_type == InitType::MoistBaseState ||
-            solverChoice.init_type == InitType::HindCast)
+        if (solverChoice.init_type == InitType::MoistBaseState)
         {
             prob->erf_init_dens_hse_moist(dens, z_phys_nd_in, geom[lev], zlevels_stag[lev]);
         }

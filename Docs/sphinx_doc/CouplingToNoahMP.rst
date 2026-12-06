@@ -9,19 +9,17 @@ Coupling to Noah-MP
 Overview
 --------
 
-The Noah-MP Land Surface Model (LSM) is integrated with ERF to facilitate
-interaction with the Noah-MP (Multi-Physics) land surface processes.
+The Noah-MP Land Surface Model (LSM) is coupled to ERF through a C++ driver on the ERF side
+and Fortran glue in the Noah-MP submodule.  This page describes that coupling: how to build
+ERF with Noah-MP, how the two exchange data, and the data structures and routines of the
+interface, which are implemented in C++ and Fortran.
 
-This documentation covers key components of this interface and its
-associated data structures and routines, which are implemented in C++
-and Fortran, and provides details on initialization and management of
-data structures necessary for these processes.
+The model itself, the files a run reads, and what it needs from the rest of ERF (radiation, a
+surface layer, a timestep) are described in :ref:`sec:NoahMPModel`, which also compares Noah-MP
+with SLM and the force-restore surface energy balance of the two-stream radiation model.
 
-:ref:`sec:ForceRestoreVsSLMNoahMP` compares Noah-MP with SLM and the force-restore surface
-energy balance of the two-stream radiation model.
-
-Building and Running with Noah-MP
----------------------------------
+Building with Noah-MP
+---------------------
 To build ERF with Noah-MP support, the ``NetCDF``, ``NetCDF Fortran``, and ``HDF5`` libraries are
 required. Furthermore, ``ERF_ENABLE_NOAHMP=ON`` must be specified with CMake builds or ``USE_NOAHMP=TRUE``
 and ``USE_NETCDF=TRUE`` must be specified with GNU Make.
@@ -31,55 +29,11 @@ only a parallel build of ``netcdf-c`` (over an MPI-enabled HDF5) installs. ``nc-
 --has-parallel`` should report ``yes``. A serial NetCDF, such as the default Homebrew package,
 fails to compile with ``'netcdf_par.h' file not found``.
 
-Once an executable has been generated, the
-inputs file for the simulation must specify Noah-MP as the land surface model type:
+Errors from the driver
+----------------------
 
-.. code-block:: bash
-
-    erf.land_surface_model = "NOAHMP"
-
-Noah-MP runs WRF's driver, and that driver reads three files from the run directory:
-
-- ``namelist.erf`` -- the driver's physics options and timestep, and the name of its land setup
-  file (``ERF_SETUP_FILE_01`` for level 0, ``ERF_SETUP_FILE_02`` and ``_03`` for levels 1 and 2;
-  there is no fourth). A sample is provided: :download:`namelist.erf <namelist.erf>`.
-- ``NoahmpTable.TBL`` -- the parameter table (:download:`NoahmpTable.TBL <NoahmpTable.TBL>`).
-- the **land setup file** itself, a wrfinput-format NetCDF file carrying the WRF grid attributes
-  and the land-surface fields (vegetation and soil type, soil temperature and moisture, and so
-  on).
-
-The land state comes from that setup file whatever ERF's own ``erf.init_type`` is, so the
-atmosphere need not come from WRF: a run initialized from ``erf.init_type = "input_sounding"``
-can use Noah-MP as long as a setup file is supplied. For an idealized case a small synthetic
-setup file can be written as CDL text and turned into NetCDF with ``ncgen -o wrfinput_d01
-<file>.cdl``; it needs the WRF global attributes and the land fields Noah-MP reads.
-
-On a refined run, level 0 always runs the land model. A finer level runs it only if it has a
-land setup file of its own; otherwise it takes its land state from level 0, interpolated, every
-step, and the radiation written to its own inputs goes unused. Which levels have a file:
-
-- a run initialized from WRF or metgrid files: a level with ``erf.nc_init_file_<lev>``, which also
-  supplies that level's atmosphere;
-- any other run (``input_sounding``, a custom problem): a level for which ``namelist.erf`` names
-  ``ERF_SETUP_FILE_02`` (level 1) or ``ERF_SETUP_FILE_03`` (level 2).
-
-ERF prints which applies to each finer level at start-up. A nested setup file covers that level's
-refined region, on its cells: the WRF global attributes ``I_PARENT_START`` and
-``J_PARENT_START`` give the parent cell (1-based) its first cell lies in, and
-``PARENT_GRID_RATIO`` the refinement ratio, which must match the run's. A level that runs the
-land model on its own file keeps its soil state on its grids, so ERF stops if a regrid would
-rebuild them: keep that level's refinement region fixed.
-
-The nested file must agree with its parent about which cells are land. ERF does not read that
-file itself: outside a run initialized from WRF or metgrid files a finer level has no
-``erf.nc_init_file_<lev>``, so its land mask, land type and soil type are interpolated from
-level 0 (``Interp2DArrays``) while Noah-MP integrates on the surface its own setup file
-describes. The two are not reconciled, and nothing checks them. A cell the nested file marks
-as water (``XLAND = 2``) inside a land parent therefore gives Noah-MP a water column while the
-surface layer, which reads the interpolated mask to pick the roughness and the land or water
-flux branch, still treats it as land.
-
-ERF checks for all three files before the driver runs and names the one that is missing. It does
+ERF checks for the three files the driver reads (:ref:`sec:NoahMPModel`) before the driver
+runs and names the one that is missing. It does
 so because the driver reports its own errors by writing to standard output and then stopping,
 and that line is usually lost, leaving only ``Noah-MP fatal error``. If ERF cannot find the
 ``ERF_SETUP_FILE_0N`` entry for a level in ``namelist.erf`` it only warns, since the driver is the
@@ -88,43 +42,13 @@ exist. It also stops, naming the entry, if ``namelist.erf`` still sets ``ZLVL``:
 no longer accepts it, since ERF now passes the reference height for every column. A problem *inside* one of the files (a malformed namelist entry, for example -- every
 ``*_TIMESTEP`` and ``*_OPTION`` is an integer) still reaches the driver's generic message.
 
-Several other conditions are reported at start-up or on the first land step:
+Noah-MP's own physics checks end the run with a Fortran ``STOP``, which exits
+with status 0. ERF reports any exit that happens while the run is still in progress as a
+failure, whatever status was requested, so a stopped run is not mistaken for a successful one.
+This applies to every ERF run, not only those using Noah-MP.
 
-- **Radiation.** Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar
-  zenith angle a radiation model writes for it. ``erf.radiation_model = "RRTMGP"`` and
-  ``erf.radiation_model = "TwoStream"`` do so; the two-stream model writes the broadband
-  downwelling fluxes at the surface and the cosine of the zenith angle every step, on every level
-  (see :ref:`sec:TwoStreamLandForcing`). Under any other choice (including none) those inputs are replaced
-  with zero, so the land surface receives no radiative forcing, and ERF warns once at start-up
-  and once when it first sees them missing. Zero longwave is a 0 K sky, so the surface cools
-  quickly: on a small idealized grassland patch the skin temperature falls from 300 K to about
-  252 K in one land hour. With RRTMGP or TwoStream, inputs still missing on the first land step
-  mean the coupling did not reach that level (RRTMGP does not solve on a fine level that is a
-  nested patch), and ERF stops with a message instead of running on zero.
-  On static terrain-following grids with RRTMGP, ``erf.topo_shading`` and
-  ``erf.slope_rad`` optionally correct direct sunlight for terrain obstruction
-  and slope before supplying Noah-MP's broadband shortwave forcing. The mask
-  and correction follow ``erf.rad_freq_in_steps``; diffuse shortwave, longwave,
-  and the original solar zenith cosine are preserved. These terrain options
-  currently require RRTMGP. See :ref:`inputs-topographic-radiation` for controls
-  and :ref:`sec:Plotfile2DTopographicRadiation` for the diagnostic outputs.
-- **Surface layer.** The land model's fluxes reach the atmosphere only through the surface layer,
-  so a ``surface_layer`` boundary is needed (``zlo.type = "surface_layer"``); without one ERF warns
-  that the fluxes will not be applied. The surface layer in turn needs a diffusive closure.
-- **Timestep.** See below.
-- **Fortran STOP.** Noah-MP's own physics checks end the run with a Fortran ``STOP``, which exits
-  with status 0. ERF reports any exit that happens while the run is still in progress as a
-  failure, whatever status was requested, so a stopped run is not mistaken for a successful one.
-  This applies to every ERF run, not only those using Noah-MP.
-
-To improve computational efficiency, the Noah-MP timestep, specified via ``NOAH_TIMESTEP``
-in the **namelist.erf** file, may be set larger than the ERF timestep to allow subcycling
-in time. For example, if an 4s timestep is utilized for ERF and a 40s timestep is utilized for
-Noah-MP, then Noah-MP will be updated every 10 steps.
-
-The reverse is not allowed. Noah-MP advances at most one ``NOAH_TIMESTEP`` per ERF step, so an
-ERF timestep longer than ``NOAH_TIMESTEP`` would leave the land surface falling further behind the
-atmosphere every step. ERF stops with a message if the ERF timestep exceeds it.
+The exchange
+------------
 
 The latest completed exchange supplies the provider inventory used by 2D
 output. The transfer layer converts native Noah-MP specific humidity to dry-air
@@ -347,7 +271,7 @@ pieces of state in addition to the regular ERF MultiFab data:
 
 #. **The land-surface substep counter** (Noah-MP's ``itimestep``). When the
    Noah-MP timestep is larger than the ERF timestep (subcycling via
-   ``NOAH_TIMESTEP``; see `Building and Running with Noah-MP`_), the counter
+   ``NOAH_TIMESTEP``; see :ref:`the Noah-MP timestep <sec:NoahMPTimestep>`), the counter
    determines when Noah-MP fires relative to the ERF steps. It is written to
    ``<chkfile>/lsm_step`` (one value per AMR level) and restored on restart so
    that the firing schedule, and hence the LSM-to-atmosphere flux timing, is

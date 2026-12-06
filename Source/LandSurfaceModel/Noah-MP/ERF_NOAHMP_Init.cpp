@@ -3,11 +3,14 @@
  * and initializes one NoahmpIO_type per box, and broadcasts the firing parameters.
  */
 
+#include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <system_error>
 #include <vector>
 #include <limits>
 
@@ -15,6 +18,7 @@
 #include <AMReX_ParmParse.H>
 #include <AMReX_Print.H>
 #include <AMReX_ParallelDescriptor.H>
+#include <AMReX_ParallelReduce.H>
 #include <AMReX_Utility.H>
 
 #include <ERF_NOAHMP.H>
@@ -157,11 +161,16 @@ namelist_string_value (const std::string& file, const std::string& group,
 // that does not exist) and only warns when it cannot find the setup-file entry, since
 // the driver itself is the authority on what namelist.erf says.
 //
+// For a run initialized from wrfinput files, wrfinput_file is the level's
+// erf.nc_init_file_<lev>, and the setup file is expected to be that same file, so that the
+// land state and ERF's terrain and land mask come from one source; a different file is
+// allowed (a land state spun up separately, for example) but warned about.
+//
 // Called on every rank; the file system is checked on the I/O rank only and the others
 // wait at the barrier, so they do not run ahead into the driver while it is checked.
 //
 void
-noahmp_preflight (int lev)
+noahmp_preflight (int lev, const std::string& wrfinput_file)
 {
     if (ParallelDescriptor::IOProcessor()) {
         const std::string namelist = "namelist.erf";
@@ -223,6 +232,16 @@ noahmp_preflight (int lev)
         } else if (!amrex::FileExists(setup_file)) {
             amrex::Abort("Noah-MP: the land setup file '" + setup_file + "' named by " + key +
                          " in " + namelist + " does not exist.");
+        } else if (!wrfinput_file.empty()) {
+            std::error_code ec;
+            const bool same = std::filesystem::equivalent(setup_file, wrfinput_file, ec);
+            if (!same) {
+                amrex::Print() << "WARNING: Noah-MP: " << key << " in " << namelist << " names '"
+                               << setup_file << "', but ERF starts level " << lev << " from '"
+                               << wrfinput_file << "'. Noah-MP takes its land state from the "
+                                  "first and ERF its terrain and land mask from the second; "
+                                  "they are expected to be the same file.\n";
+            }
         }
     }
     ParallelDescriptor::Barrier();
@@ -305,6 +324,7 @@ NOAHMP::Init (const int& lev,
     // verdict from before the wipe, and let it see that this is a rebuild.
     m_checked_radiation_inputs = false;
     m_warned_radiation_inputs  = false;
+    m_checked_land_mask        = false;
     m_first_advance_nstep      = -1;
 
     // Likewise drop the precip snapshots: they carry the BoxArray and DistributionMapping
@@ -418,7 +438,8 @@ NOAHMP::Init (const int& lev,
     if (m_has_nc_file) {
         Print() << "Noah-MP initialization started" << std::endl;
 
-        noahmp_preflight(lev);
+        noahmp_preflight(lev, (m_wrfinput_init && has_init_file) ? nc_init_file[lev][0]
+                                                                  : std::string());
 
         // Size noahmpio_vect to the local boxes. A rank owning no boxes leaves it
         // empty and relies on the class-level m_itimestep/m_dtbl instead.
@@ -526,5 +547,104 @@ NOAHMP::Init (const int& lev,
     } // has nc_init_file
 
 };
+
+//
+// Compare ERF's land mask with Noah-MP's (#5490).
+//
+// The surface layer picks land or water for a column from ERF's mask (lmask_lev: 0 is
+// water, 1 or more land), which comes from erf.is_land or the init file's LANDMASK. Noah-MP
+// integrates a column where its setup file's XLAND is below 1.5 and XICE below the sea-ice
+// threshold, and skips the rest (NoahmpDriverMainMod.F90). Nothing reconciles the two: a
+// column ERF treats as land that Noah-MP skips gets no land fluxes, and a column Noah-MP
+// integrates that ERF treats as water has its fluxes ignored. Count both kinds and name the
+// first few cells.
+//
+void
+NOAHMP::check_land_mask (const iMultiFab& lmask)
+{
+    if (m_mask_check == MaskCheck::Off) { return; }
+
+    // NoahmpIO%XICE_THRESHOLD, which the driver sets in NoahmpIOVarInitMod and does not
+    // expose to C++
+    constexpr Real xice_threshold = Real(0.5);
+
+    // The first few cells of each kind, by linear index in the level's domain
+    constexpr int nlist = 5;
+    const Box& domain = m_geom.Domain();
+    const Long nx = domain.length(0);
+    auto linear = [&] (int i, int j) {
+        return Long(j - domain.smallEnd(1)) * nx + Long(i - domain.smallEnd(0));
+    };
+
+    // [0]: ERF land, no Noah-MP land column; [1]: ERF water, a Noah-MP land column
+    Long count[2] = {0, 0};
+    std::vector<Long> first[2];
+
+    // noahmpio_vect is indexed by the local boxes of cons, whose BoxArray and
+    // DistributionMapping lmask shares (as a 2D slab)
+    int idb = 0;
+    for (MFIter mfi(lmask); mfi.isValid(); ++mfi, ++idb) {
+        const Box bx = mfi.validbox();
+        IArrayBox host(bx, 1, The_Pinned_Arena());
+        host.copy<RunOn::Device>(lmask[mfi], bx);
+        Gpu::streamSynchronize();
+        const auto mask = host.const_array();
+        const NoahmpIO_type& io = noahmpio_vect[idb];
+        const int k = bx.smallEnd(2);
+        for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+            for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                const bool erf_land    = mask(i,j,k) >= 1;
+                const bool noahmp_land = (io.XLAND(i,j) - 1.5) < 0. &&
+                                         io.XICE(i,j) < xice_threshold;
+                if (erf_land == noahmp_land) { continue; }
+                const int kind = erf_land ? 0 : 1;
+                ++count[kind];
+                first[kind].push_back(linear(i,j));
+            }
+        }
+    }
+    ParallelDescriptor::ReduceLongSum(count, 2);
+    if (count[0] == 0 && count[1] == 0) { return; }
+
+    // Gather each rank's first nlist cells of each kind (padded) to every rank, so that
+    // every rank aborts with the same message
+    constexpr Long none = std::numeric_limits<Long>::max();
+    const std::string kind_text[2] = {
+        "where ERF has land but Noah-MP has open water or sea ice, so no land fluxes",
+        "where ERF has water but Noah-MP has land, whose fluxes go unused"};
+    std::string cells[2];
+    for (int kind = 0; kind < 2; ++kind) {
+        auto& v = first[kind];
+        std::sort(v.begin(), v.end());
+        v.resize(nlist, none);
+        std::vector<Long> all(std::size_t(nlist) * ParallelDescriptor::NProcs());
+        ParallelAllGather::AllGather(v.data(), nlist, all.data(),
+                                     ParallelDescriptor::Communicator());
+        std::sort(all.begin(), all.end());
+        for (int n = 0; n < nlist && all[n] != none; ++n) {
+            const int i = domain.smallEnd(0) + int(all[n] % nx);
+            const int j = domain.smallEnd(1) + int(all[n] / nx);
+            cells[kind] += " (" + std::to_string(i) + "," + std::to_string(j) + ")";
+        }
+    }
+
+    std::string msg = "Noah-MP at level " + std::to_string(m_lev) + ": ERF's land mask and "
+        "Noah-MP's (XLAND and SEAICE of its land setup file) disagree on " +
+        std::to_string(count[0] + count[1]) + " cells:\n";
+    for (int kind = 0; kind < 2; ++kind) {
+        if (count[kind] == 0) { continue; }
+        msg += "  " + std::to_string(count[kind]) + " " + kind_text[kind] + "; the first (i,j):" +
+               cells[kind] + "\n";
+    }
+    msg += "ERF's mask is erf.is_land, or LANDMASK of the file that initializes the level; "
+           "Noah-MP's setup file is ERF_SETUP_FILE_0" + std::to_string(m_lev + 1) +
+           " in namelist.erf. Make the two describe the same coastline, or set "
+           "erf.noahmp_mask_check = warn (or off) to run anyway.";
+
+    if (m_mask_check == MaskCheck::Abort) {
+        amrex::Abort(msg);
+    }
+    amrex::Print() << "WARNING: " << msg << std::endl;
+}
 
 

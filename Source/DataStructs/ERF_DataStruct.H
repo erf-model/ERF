@@ -7,6 +7,7 @@
 
 #include <AMReX_ParmParse.H>
 #include <AMReX_Print.H>
+#include <AMReX_String.H>
 #include <AMReX_Gpu.H>
 #include <AMReX_Geometry.H>
 
@@ -57,7 +58,7 @@ enum TauType {
  */
 AMREX_ENUM(InitType,
     None, Input_Sounding, NCFile, WRFInput, Metgrid, Uniform, ConstantDensity, ConstantDensityLinearTheta,
-    Isentropic, MoistBaseState, HindCast
+    Isentropic, MoistBaseState, CustomBinary
 );
 
 /**
@@ -1055,6 +1056,11 @@ struct SolverChoice {
             amrex::Error("erf.init_type = Real is deprecated; please replace Real by WRFInput");
         } else if ( (init_type_temp_string == "Ideal") || (init_type_temp_string == "ideal") ) {
             amrex::Error("erf.init_type = Ideal is deprecated; please replace Ideal by WRFInput");
+        } else if (amrex::toLower(init_type_temp_string) == "hindcast") {
+            // The former name of CustomBinary, accepted for now
+            amrex::Print() << "WARNING: erf.init_type = HindCast is deprecated; please replace HindCast by CustomBinary" << std::endl;
+            init_type = InitType::CustomBinary;
+            use_real_bcs = false;
         } else {
             pp.query_enum_case_insensitive("init_type",init_type);
             use_real_bcs = ( (init_type == InitType::WRFInput) || (init_type == InitType::Metgrid) );
@@ -1092,7 +1098,7 @@ struct SolverChoice {
         if (found == 0 || init_type == InitType::None) {
             amrex::Print() << "init_type must now be set.  The options are " << std::endl;
             amrex::Print() << " Input_Sounding, NCFile, WRFInput, Metgrid, Uniform, " << std::endl;
-            amrex::Print() << " ConstantDensity, Isentropic, MoistBaseState, or HindCast " << std::endl;
+            amrex::Print() << " ConstantDensity, Isentropic, MoistBaseState, or CustomBinary " << std::endl;
             amrex::Error("Please add a string for init_type to your inputs file or command line");
         }
 
@@ -1461,6 +1467,9 @@ struct SolverChoice {
 
         // Include Coriolis forcing?
         pp.queryAdd("use_coriolis", use_coriolis);
+        // A CustomBinary file gives the latitude of every column, so Coriolis takes it unless
+        //    the inputs say otherwise
+        if (init_type == InitType::CustomBinary) { variable_coriolis = true; }
         pp.queryAdd("variable_coriolis", variable_coriolis);
 
         // Include four stream radiation approximation
@@ -2383,79 +2392,136 @@ struct SolverChoice {
                          "erf.mean_vars_reset_mode = 'time'");
         }
 
-        pp.queryAdd("hindcast_lateral_forcing", hindcast_lateral_forcing);
-
-        // The hindcast latitude comes with the lateral-forcing data; without it, Coriolis
-        // takes the variable or constant latitude instead, so say which
-        if (init_type == InitType::HindCast && use_coriolis && !hindcast_lateral_forcing) {
-            if (variable_coriolis) {
-                amrex::Print() << "WARNING: erf.init_type = hindcast without erf.hindcast_lateral_forcing:"
-                               << " Coriolis uses the variable latitude (erf.variable_coriolis)" << std::endl;
-            } else {
-                amrex::Print() << "WARNING: erf.init_type = hindcast without erf.hindcast_lateral_forcing:"
-                               << " Coriolis uses the constant erf.latitude"
-                               << (pp.contains("latitude") ? "" : ", which is not set (default 90 degrees)")
-                               << std::endl;
+        // The inputs of the custom binary forcing, under erf.custom_binary.<name>, or (deprecated)
+        //    under their former names erf.hindcast_<...>; giving both stops the run
+        amrex::ParmParse pp_cb("erf.custom_binary");
+        auto query_custom_binary = [&] (const char* name, const char* old_name, auto& val) {
+            const bool has_new = pp_cb.contains(name);
+            const bool has_old = pp.contains(old_name);
+            if (has_new && has_old) {
+                amrex::Error(std::string("ERROR: erf.custom_binary.") + name +
+                             " is also given under its former name erf." + old_name);
             }
+            if (has_old) {
+                amrex::Print() << "WARNING: erf." << old_name << " is deprecated; please replace it by "
+                               << "erf.custom_binary." << name << std::endl;
+                pp.query(old_name, val);
+            } else {
+                pp_cb.queryAdd(name, val);
+            }
+        };
+
+        query_custom_binary("lateral_forcing", "hindcast_lateral_forcing", custom_binary_lateral_forcing);
+
+        // The file of a CustomBinary run gives the latitude of every column; say so if Coriolis
+        //    has been told not to use it
+        if (init_type == InitType::CustomBinary && use_coriolis && !variable_coriolis) {
+            amrex::Print() << "WARNING: erf.init_type = CustomBinary with erf.variable_coriolis = false:"
+                           << " Coriolis uses the constant erf.latitude, not the latitude of the file"
+                           << (pp.contains("latitude") ? "" : ", and erf.latitude is not set (default 90 degrees)")
+                           << std::endl;
         }
 
-        if (hindcast_lateral_forcing) {
-            pp.queryAdd("hindcast_boundary_data_dir", hindcast_boundary_data_dir);
+        if (custom_binary_lateral_forcing) {
+            query_custom_binary("boundary_data_dir", "hindcast_boundary_data_dir", custom_binary_boundary_data_dir);
 
-            if(hindcast_boundary_data_dir.empty()) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_boundary_data_dir' for boundary data for lateral forcing");
+            if(custom_binary_boundary_data_dir.empty()) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.boundary_data_dir' for boundary data for lateral forcing");
             }
-            pp.queryAdd("hindcast_data_interval_in_hrs", hindcast_data_interval_in_hrs);
-            if(hindcast_data_interval_in_hrs < zero) {
-                amrex::Error("ERROR: Input parameter 'erf.hindcast_data_interval_in_hrs' which is the time interval between the "
+            query_custom_binary("data_interval_in_hrs", "hindcast_data_interval_in_hrs", custom_binary_data_interval_in_hrs);
+            if(custom_binary_data_interval_in_hrs < zero) {
+                amrex::Error("ERROR: Input parameter 'erf.custom_binary.data_interval_in_hrs' which is the time interval between the "
                              "data files is either missing or set to less than zero");
             }
-            pp.queryAdd("hindcast_lateral_sponge_strength", hindcast_lateral_sponge_strength);
-            pp.queryAdd("hindcast_lateral_sponge_length", hindcast_lateral_sponge_length);
+            query_custom_binary("lateral_sponge_strength", "hindcast_lateral_sponge_strength", custom_binary_lateral_sponge_strength);
+            query_custom_binary("lateral_sponge_length", "hindcast_lateral_sponge_length", custom_binary_lateral_sponge_length);
 
-            pp.queryAdd("hindcast_zhi_sponge_length", hindcast_zhi_sponge_length);
-            pp.queryAdd("hindcast_zhi_sponge_strength", hindcast_zhi_sponge_strength);
+            query_custom_binary("zhi_sponge_length", "hindcast_zhi_sponge_length", custom_binary_zhi_sponge_length);
+            query_custom_binary("zhi_sponge_strength", "hindcast_zhi_sponge_strength", custom_binary_zhi_sponge_strength);
 
-            pp.queryAdd("hindcast_zhi_sponge_damping", hindcast_zhi_sponge_damping);
+            query_custom_binary("zhi_sponge_damping", "hindcast_zhi_sponge_damping", custom_binary_zhi_sponge_damping);
 
-            if (hindcast_lateral_forcing and hindcast_lateral_sponge_strength < zero) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_lateral_sponge_strength' or it is specified to be less than zero");
+            if (custom_binary_lateral_forcing and custom_binary_lateral_sponge_strength < zero) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.lateral_sponge_strength' or it is specified to be less than zero");
             }
 
-            if (hindcast_lateral_forcing and hindcast_lateral_sponge_length < zero) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_lateral_sponge_length' or it is specified to be less than zero");
+            if (custom_binary_lateral_forcing and custom_binary_lateral_sponge_length < zero) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.lateral_sponge_length' or it is specified to be less than zero");
             }
 
-            if (hindcast_zhi_sponge_damping and hindcast_zhi_sponge_length < zero) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_zhi_sponge_length' or it is specified to be less than zero");
+            if (custom_binary_zhi_sponge_damping and custom_binary_zhi_sponge_length < zero) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.zhi_sponge_length' or it is specified to be less than zero");
             }
 
-            if (hindcast_zhi_sponge_damping and hindcast_zhi_sponge_strength < zero) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_zhi_sponge_strength' or it is specified to be less than zero");
+            if (custom_binary_zhi_sponge_damping and custom_binary_zhi_sponge_strength < zero) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.zhi_sponge_strength' or it is specified to be less than zero");
             }
         }
 
-        pp.queryAdd("hindcast_surface_bcs", hindcast_surface_bcs);
-        if(hindcast_surface_bcs) {
-            pp.queryAdd("hindcast_surface_data_dir", hindcast_surface_data_dir);
+        // The lateral forcing and the real-data boundary conditions of a wrfbdy or met_em file
+        //    would both drive the lateral boundaries
+        if (custom_binary_lateral_forcing && use_real_bcs) {
+            amrex::Error("ERROR: 'erf.custom_binary.lateral_forcing' cannot be used with the real-data lateral "
+                         "boundary conditions; set erf.use_real_bcs = false");
         }
 
-        pp.queryAdd("io_hurricane_eye_tracker", io_hurricane_eye_tracker);
+        query_custom_binary("surface_forcing", "hindcast_surface_bcs", custom_binary_surface_forcing);
+        if(custom_binary_surface_forcing) {
+            // What a disagreement between the run's own land mask (WRFInput, Metgrid) and the
+            //    surface files' does
+            pp_cb.queryAdd("mask_check", custom_binary_mask_check);
+            if (custom_binary_mask_check != "abort" && custom_binary_mask_check != "warn" &&
+                custom_binary_mask_check != "off") {
+                amrex::Error("ERROR: erf.custom_binary.mask_check must be abort, warn or off");
+            }
+            query_custom_binary("surface_data_dir", "hindcast_surface_data_dir", custom_binary_surface_data_dir);
+            if (custom_binary_surface_data_dir.empty()) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.surface_data_dir' for the surface data");
+            }
+            // The surface files are one every erf.custom_binary.data_interval_in_hrs, as the
+            //    lateral-forcing files are, with or without lateral forcing (which has read it)
+            if (!custom_binary_lateral_forcing) {
+                query_custom_binary("data_interval_in_hrs", "hindcast_data_interval_in_hrs", custom_binary_data_interval_in_hrs);
+            }
+            if (custom_binary_data_interval_in_hrs <= zero) {
+                amrex::Error("ERROR: Input parameter 'erf.custom_binary.data_interval_in_hrs' which is the time interval between the "
+                             "data files is either missing or not positive");
+            }
+        }
+
+        // The hurricane eye tracker, under erf.hurricane_tracker.<name> (beside the keys of the
+        //    hurricane_tracker refinement indicator), or (deprecated) under its former names
+        amrex::ParmParse pp_ht("erf.hurricane_tracker");
+        auto query_tracker = [&] (const char* name, const char* old_name, auto& val) {
+            const bool has_new = pp_ht.contains(name);
+            const bool has_old = pp.contains(old_name);
+            if (has_new && has_old) {
+                amrex::Error(std::string("ERROR: erf.hurricane_tracker.") + name +
+                             " is also given under its former name erf." + old_name);
+            }
+            if (has_old) {
+                amrex::Print() << "WARNING: erf." << old_name << " is deprecated; please replace it by "
+                               << "erf.hurricane_tracker." << name << std::endl;
+                pp.query(old_name, val);
+            } else {
+                pp_ht.queryAdd(name, val);
+            }
+        };
+        query_tracker("output", "io_hurricane_eye_tracker", io_hurricane_eye_tracker);
         if (io_hurricane_eye_tracker) {
-            pp.queryAdd("hurricane_eye_latitude", hurricane_eye_latitude);
-            pp.queryAdd("hurricane_eye_longitude", hurricane_eye_longitude);
+            query_tracker("eye_latitude", "hurricane_eye_latitude", hurricane_eye_latitude);
+            query_tracker("eye_longitude", "hurricane_eye_longitude", hurricane_eye_longitude);
             if(hurricane_eye_latitude == amrex::Real(-1e10) or hurricane_eye_longitude == amrex::Real(-1e10)) {
-                amrex::Error("ERROR: You are using 'erf.io_hurricane_eye_tracker' to write out the files that track the eye of the hurricane"
-                              " but have not provided the initial location of the eye of the hurricane to be tracked. There has to be two"
-                              " options in the inputs - erf.hurricane_eye_latitude and erf.hurricane_eye_longitude that gives an approximate"
-                              " location of the eye in the initial condition");
+                amrex::Error("ERROR: 'erf.hurricane_tracker.output' writes out the files that track the eye of the hurricane,"
+                             " and needs its approximate location in the initial condition:"
+                             " erf.hurricane_tracker.eye_latitude and erf.hurricane_tracker.eye_longitude");
             }
-            // With init_type = hindcast the tracker takes latitude and longitude from the
-            // forecast state, which exists only with lateral forcing
-            if (init_type == InitType::HindCast && !hindcast_lateral_forcing) {
-                amrex::Error("ERROR: 'erf.io_hurricane_eye_tracker' with erf.init_type = hindcast needs"
-                             " erf.hindcast_lateral_forcing = true: the tracker reads latitude and longitude"
-                             " from the forecast state, which only lateral forcing provides");
+            // The tracker reads the latitude and longitude of each column, which only these
+            // initializations give
+            if (init_type != InitType::WRFInput && init_type != InitType::Metgrid &&
+                init_type != InitType::CustomBinary) {
+                amrex::Error("ERROR: 'erf.hurricane_tracker.output' needs the latitude and longitude of each"
+                             " column: erf.init_type must be WRFInput, Metgrid or CustomBinary");
             }
         }
 
@@ -3594,13 +3660,14 @@ struct SolverChoice {
     int massflux_klo {0}; // these are updated in ERF.cpp
     int massflux_khi {0};
 
-    std::string hindcast_boundary_data_dir, hindcast_surface_data_dir;
-    amrex::Real hindcast_data_interval_in_hrs = -one;
-    bool hindcast_lateral_forcing = false;
-    bool hindcast_surface_bcs = false;
-    amrex::Real hindcast_lateral_sponge_strength = -one, hindcast_lateral_sponge_length = -one;
-    amrex::Real hindcast_zhi_sponge_strength = -one, hindcast_zhi_sponge_length = -one;
-    bool hindcast_zhi_sponge_damping = false;
+    std::string custom_binary_boundary_data_dir, custom_binary_surface_data_dir;
+    amrex::Real custom_binary_data_interval_in_hrs = -one;
+    bool custom_binary_lateral_forcing = false;
+    bool custom_binary_surface_forcing = false;
+    amrex::Real custom_binary_lateral_sponge_strength = -one, custom_binary_lateral_sponge_length = -one;
+    amrex::Real custom_binary_zhi_sponge_strength = -one, custom_binary_zhi_sponge_length = -one;
+    bool custom_binary_zhi_sponge_damping = false;
+    std::string custom_binary_mask_check = "abort";
 
     bool io_hurricane_eye_tracker = false;
     amrex::Real hurricane_eye_latitude = -1e10, hurricane_eye_longitude = -1e10;
@@ -3927,26 +3994,28 @@ struct SolverChoice {
  * @brief Lower vertical index for constant-mass-flux forcing.
  * @var SolverChoice::massflux_khi
  * @brief Upper vertical index for constant-mass-flux forcing.
- * @var SolverChoice::hindcast_boundary_data_dir
- * @brief Directory containing hindcast lateral boundary data.
- * @var SolverChoice::hindcast_surface_data_dir
- * @brief Directory containing hindcast surface boundary data.
- * @var SolverChoice::hindcast_data_interval_in_hrs
- * @brief Time interval between hindcast data files [hr].
- * @var SolverChoice::hindcast_lateral_forcing
- * @brief Whether hindcast lateral forcing is enabled.
- * @var SolverChoice::hindcast_surface_bcs
- * @brief Whether hindcast surface boundary conditions are enabled.
- * @var SolverChoice::hindcast_lateral_sponge_strength
- * @brief Strength of the hindcast lateral sponge layer.
- * @var SolverChoice::hindcast_lateral_sponge_length
- * @brief Length of the hindcast lateral sponge layer.
- * @var SolverChoice::hindcast_zhi_sponge_strength
- * @brief Strength of the upper hindcast sponge layer.
- * @var SolverChoice::hindcast_zhi_sponge_length
- * @brief Length of the upper hindcast sponge layer.
- * @var SolverChoice::hindcast_zhi_sponge_damping
- * @brief Whether upper-boundary hindcast sponge damping is enabled.
+ * @var SolverChoice::custom_binary_boundary_data_dir
+ * @brief Directory containing lateral-forcing data (custom binary files).
+ * @var SolverChoice::custom_binary_surface_data_dir
+ * @brief Directory containing surface data (custom binary files).
+ * @var SolverChoice::custom_binary_data_interval_in_hrs
+ * @brief Time interval between custom binary data files [hr].
+ * @var SolverChoice::custom_binary_lateral_forcing
+ * @brief Whether lateral forcing from custom binary files is enabled.
+ * @var SolverChoice::custom_binary_surface_forcing
+ * @brief Whether the surface layer takes the SST and land mask of the custom binary surface files.
+ * @var SolverChoice::custom_binary_lateral_sponge_strength
+ * @brief Strength of the lateral sponge toward the custom binary data.
+ * @var SolverChoice::custom_binary_lateral_sponge_length
+ * @brief Length of the lateral sponge toward the custom binary data.
+ * @var SolverChoice::custom_binary_zhi_sponge_strength
+ * @brief Strength of the upper sponge of custom binary forcing.
+ * @var SolverChoice::custom_binary_zhi_sponge_length
+ * @brief Length of the upper sponge of custom binary forcing.
+ * @var SolverChoice::custom_binary_zhi_sponge_damping
+ * @brief Whether upper sponge damping of custom binary forcing is enabled.
+ * @var SolverChoice::custom_binary_mask_check
+ * @brief What a disagreement between the run's own land mask and the custom binary surface files' does: abort, warn or off.
  * @var SolverChoice::io_hurricane_eye_tracker
  * @brief Whether hurricane-eye tracking output is enabled.
  * @var SolverChoice::hurricane_eye_latitude

@@ -1014,7 +1014,7 @@ Tiling and threading invariance
 A loop that iterates correctly over ``MFIter`` tiles does the same arithmetic on
 every cell as the untiled loop, only visiting the cells in a different order. So
 changing the tile size or the number of OpenMP threads must not change the
-answer, not even in the last bit. The tests labelled ``tiling`` check this. They
+answer, not even in the last bit. The tests labeled ``tiling`` check this. They
 are not part of the ``regression`` label, because each runs its deck six to ten
 times and is meant for an OpenMP build:
 
