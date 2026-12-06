@@ -8,6 +8,8 @@
 #include "ERF_TurbStruct.H"
 #include "ERF_PBLModels.H"
 #include "ERF_PBLRibCrossing.H"
+#include "ERF_PBLScaleAwareBlending.H"
+#include "ERF_LengthScaleCellSize.H"
 #include "ERF_TileNoZ.H"
 #include "ERF_MoistUtils.H"
 
@@ -40,6 +42,8 @@ using namespace amrex;
  * @param[in] z_phys_cc Cell-centered physical height field.
  * @param[in] moisture_indices Indices for moisture variables in the state vector.
  * @param[in] qheating_rates Optional heating rates for cloud-top mixing.
+ * @param[in] terrain_blank Optional immersed-boundary cell blanking mask.
+ * @param[in] mf_m Optional cell-centered map-scale factors {m_x, m_y}.
  */
 void
 ComputeDiffusivityYSU (const MultiFab& xvel,
@@ -59,7 +63,8 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                        const std::unique_ptr<MultiFab>& z_phys_cc,
                        const MoistureComponentIndices& moisture_indices,
                        const MultiFab* qheating_rates,
-                       const MultiFab* terrain_blank)
+                       const MultiFab* terrain_blank,
+                       GpuArray<const MultiFab*, 2> mf_m)
 {
     const StratType pbl_strat = turbChoice.pbl_strat_type;
     /*
@@ -135,6 +140,15 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
     const Real dz     = geom.CellSize(2);
     const Real dz_inv = geom.InvCellSize(2);
     const auto& dxInv = geom.InvCellSizeArray();
+    const auto l_dx_arr        = LengthScaleCellSize(geom);
+    const Real l_dx_shinhong   = std::sqrt(l_dx_arr[0] * l_dx_arr[1]);
+    const Real l_dx_blend      = l_dx_arr[0];
+    const bool l_use_shinhong  = turbChoice.enable_ysu_shinhong;
+    const bool l_shinhong_entr = turbChoice.enable_ysu_shinhong_entrainment;
+    const Real l_blend_length  = turbChoice.pbl_blend_length;
+    const Real l_blend_cmax    = turbChoice.pbl_blend_c_max;
+    const bool l_use_mf        = (l_use_shinhong || (l_blend_length > zero))
+                              && (mf_m[0] != nullptr && mf_m[1] != nullptr);
 
     // Collect the YSU-computed PBLH for writing back to SurfaceLayer.
     // NOTE: OpenMP is not used here; if re-enabled, this MultiFab must remain
@@ -266,6 +280,9 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
         FArrayBox wstar3_fab(xybx_work, 1, The_Async_Arena());       // Convective velocity scale cubed per column
         FArrayBox zol1_fab(xybx_work, 1, The_Async_Arena());         // Monin-Obukhov stability parameter at first level
         FArrayBox sfcflg_fab(xybx_work, 1, The_Async_Arena());       // Surface stability flag: 1=unstable/neutral, 0=stable
+        FArrayBox pthnl_fab(xybx, 1, The_Async_Arena());             // Shin-Hong (2015) nonlocal heat factor P_thnl
+        FArrayBox pqnl_fab(xybx, 1, The_Async_Arena());              // Shin-Hong (2015) nonlocal moisture factor P_q
+        FArrayBox punl_fab(xybx, 1, The_Async_Arena());              // Shin-Hong (2015) nonlocal momentum factor P_u
         // REQUIRED: zero-initialize all FArrayBoxes before GPU kernels read them.
         // The_Async_Arena() does not zero memory; reading uninitialized data
         // corrupts rib_enhan_arr (via vpert_arr) and SFCFLG (via sflux_arr).
@@ -274,6 +291,9 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
         wstar3_fab.setVal<RunOn::Device>(zero);
         wstar3_down_fab.setVal<RunOn::Device>(zero);
         sfcflg_fab.setVal<RunOn::Device>(zero);
+        pthnl_fab.setVal<RunOn::Device>(one);
+        pqnl_fab.setVal<RunOn::Device>(one);
+        punl_fab.setVal<RunOn::Device>(one);
         hgamt_fab.setVal<RunOn::Device>(zero);
         hgamq_fab.setVal<RunOn::Device>(zero);
         hgamu_fab.setVal<RunOn::Device>(zero);
@@ -297,6 +317,14 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
         const auto& wstar3_arr      = wstar3_fab.array();      // Convective velocity scale cubed
         const auto& zol1_arr        = zol1_fab.array();        // Monin-Obukhov stability parameter
         const auto& sfcflg_arr      = sfcflg_fab.array();      // Surface stability flag (1=unstable/neutral, 0=stable)
+        const auto& pthnl_arr       = pthnl_fab.array();       // Shin-Hong (2015) nonlocal heat factor P_thnl
+        const auto& pqnl_arr        = pqnl_fab.array();        // Shin-Hong (2015) nonlocal moisture factor P_q
+        const auto& punl_arr        = punl_fab.array();        // Shin-Hong (2015) nonlocal momentum factor P_u
+        const Array4<Real const> mf_mx = l_use_mf ? mf_m[0]->const_array(mfi) : Array4<Real const>{};
+        const Array4<Real const> mf_my = l_use_mf ? mf_m[1]->const_array(mfi) : Array4<Real const>{};
+        auto dx_phys_at = [=] AMREX_GPU_DEVICE (int i, int j, Real dx_nom) noexcept {
+            return l_use_mf ? pbl_phys_dx(dx_nom, mf_mx(i, j, 0), mf_my(i, j, 0)) : dx_nom;
+        };
 
         // Get some data in arrays
         const auto& cell_data = cons_in.const_array(mfi);
@@ -1132,6 +1160,36 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
         });
         }
 
+        // Shin & Hong (2015, MWR; WRF module_bl_shinhong.F) nonlocal gray-zone partitions:
+        // evaluate C_cs(u*/w*) * h using the finalized corrector PBL height and surface-only w*,
+        // and attenuate HGAMT/h, HGAMQ/h, HGAMU, HGAMV by pthnl, pq, pu over xybx (1 ghost cell,
+        // so mf_m never restricts pblh_smoothing_passes).
+        if (l_use_shinhong) {
+            ParallelFor(xybx, [=, zero_d=zero] AMREX_GPU_DEVICE(int i, int j, int) noexcept {
+                if (sfcflg_arr(i, j, 0) <= zero_d) {
+                    return;
+                }
+                const Real dx_sh      = dx_phys_at(i, j, l_dx_shinhong);
+                const Real pblh_agl   = amrex::max(pblh_corr_arr(i, j, 0) - zib_arr(i, j, 0), amrex::Real(10.0));
+                const Real bfx0_sfc   = amrex::max(sflux_arr(i, j, 0), zero_d);
+                const Real t_sfc_dry  = t10_eff_arr(i, j, 0);
+                const Real wstar3_sfc = (CONST_GRAV / t_sfc_dry) * bfx0_sfc * pblh_agl;
+                const Real wstar_sfc  = (wstar3_sfc > zero_d) ? std::cbrt(wstar3_sfc) : zero_d;
+                const Real c_cs       = shinhong_c_cs(us_eff_arr(i, j, 0), wstar_sfc);
+                const Real cslen      = c_cs * pblh_agl;
+                const Real p_thnl     = shinhong_p_thnl(dx_sh, cslen);
+                const Real p_qnl      = shinhong_p_q(dx_sh, cslen);
+                const Real p_unl      = shinhong_p_u(dx_sh, cslen);
+                pthnl_arr(i, j, 0)    = p_thnl;
+                pqnl_arr(i, j, 0)     = p_qnl;
+                punl_arr(i, j, 0)     = p_unl;
+                hgamt_arr(i, j, 0)   *= p_thnl;
+                hgamq_arr(i, j, 0)   *= p_qnl;
+                hgamu_arr(i, j, 0)   *= p_unl;
+                hgamv_arr(i, j, 0)   *= p_unl;
+            });
+        }
+
         // Copy corrected PBL height into pblh_mf for SurfaceLayer storage.
         // pbl_height_corrector only covers this tile (grown by one), so loop over
         // the tile, not the valid box: with tiling in x/y the valid box reaches
@@ -1534,6 +1592,9 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
             // - Alternative (pbl_mrf_use_zero_ri_extent=true): use pbli_zero_arr (Ri=0)
             //   This provides a ~30-60% taller mixing region for convective ABL cases
             const int pbli_extent = turbChoice.pbl_mrf_use_zero_ri_extent ? pbli_zero_arr(i, j, 0) : pbli_arr(i, j, 0);
+            Real K_mom_unscaled   = zero_d;
+            Real K_theta_unscaled = zero_d;
+            Real K_q_unscaled     = zero_d;
 
             if (k < pbli_extent) {
                 // Within PBL: use nonlocal mixing with diagnostic stability functions
@@ -1720,22 +1781,49 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                     // The mixing length is the height above the column's own
                     // surface (zib with erf.pbl_ib_aware, zero otherwise).
                     constexpr Real ckz_pbl = Real(0.001);
-                    const Real K_base = ckz_pbl * dz_terrain * rho;
+                    const Real K_base   = ckz_pbl * dz_terrain * rho;
                     constexpr Real pfac = amrex::Real(2.0);
-                    K_turb(i, j, k, EddyDiff::Mom_v) = K_base + rho * wscalek_val * KAPPA * (zq_kp1 - zib) * std::pow(zfac, pfac);
+                    const Real K_prof_m = rho * wscalek_val * KAPPA * (zq_kp1 - zib) * std::pow(zfac, pfac);
 
-                    // Apply Prandtl number to get heat and moisture diffusivity
-                    K_turb(i, j, k, EddyDiff::Theta_v) = K_turb(i, j, k, EddyDiff::Mom_v) / Prt;
+                    K_mom_unscaled   = K_base + K_prof_m;
+                    K_theta_unscaled = K_mom_unscaled / Prt;
                     if (turbChoice.ysu_moistvars) {
-                        K_turb(i, j, k, EddyDiff::Q_v) = K_turb(i, j, k, EddyDiff::Mom_v) / prnum_q;
+                        K_q_unscaled = K_mom_unscaled / prnum_q;
                     } else {
-                        K_turb(i, j, k, EddyDiff::Q_v) = K_turb(i, j, k, EddyDiff::Theta_v);
+                        K_q_unscaled = K_theta_unscaled;
                     }
 
                     // Add top-down contribution (H10 Eq. 11)
                     if (enable_ysu_topdown && k < pbli_arr(i, j, 0)) {
-                        K_turb(i, j, k, EddyDiff::Mom_v)   += K_down_arr(i, j, k);
-                        K_turb(i, j, k, EddyDiff::Theta_v) += K_down_arr(i, j, k);
+                        K_mom_unscaled   += K_down_arr(i, j, k);
+                        K_theta_unscaled += K_down_arr(i, j, k);
+                    }
+
+                    // Shin & Hong (2015, MWR; WRF module_bl_shinhong.F) local diffusivity partitions:
+                    // apply species-specific pu, pthl, pq only to the surface-driven profile K_prof,
+                    // leaving K_base and cloud-top radiative K_down unscaled.
+                    if (l_use_shinhong) {
+                        const Real dx_sh    = dx_phys_at(i, j, l_dx_shinhong);
+                        const Real pblh_agl = amrex::max(pblh_corr_arr(i, j, 0) - zib, amrex::Real(10.0));
+                        const Real dx_loc   = shinhong_local_dx(dx_sh, pblh_agl, zq_kp1 - zib);
+                        const Real p_u_loc  = shinhong_p_u(dx_loc, pblh_agl);
+                        const Real p_th_loc = shinhong_p_thl(dx_loc, pblh_agl);
+                        const Real p_q_loc  = shinhong_p_q(dx_loc, pblh_agl);
+
+                        const Real K_prof_t = K_prof_m / Prt;
+                        const Real K_prof_q = turbChoice.ysu_moistvars ? (K_prof_m / prnum_q) : K_prof_t;
+                        const Real K_base_t = K_base / Prt;
+                        const Real K_base_q = turbChoice.ysu_moistvars ? (K_base / prnum_q) : K_base_t;
+                        const Real K_down_k = (enable_ysu_topdown && k < pbli_arr(i, j, 0))
+                                            ? K_down_arr(i, j, k) : zero_d;
+
+                        K_turb(i, j, k, EddyDiff::Mom_v)   = K_base   + p_u_loc  * K_prof_m + K_down_k;
+                        K_turb(i, j, k, EddyDiff::Theta_v) = K_base_t + p_th_loc * K_prof_t + K_down_k;
+                        K_turb(i, j, k, EddyDiff::Q_v)     = K_base_q + p_q_loc  * K_prof_q;
+                    } else {
+                        K_turb(i, j, k, EddyDiff::Mom_v)   = K_mom_unscaled;
+                        K_turb(i, j, k, EddyDiff::Theta_v) = K_theta_unscaled;
+                        K_turb(i, j, k, EddyDiff::Q_v)     = K_q_unscaled;
                     }
                 } else {
                     // SECTION B: Stable PBL (sfcflg=false, k < pbli_extent)
@@ -1790,6 +1878,9 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                     } else {
                         K_turb(i, j, k, EddyDiff::Q_v) = K_turb(i, j, k, EddyDiff::Theta_v);
                     }
+                    K_mom_unscaled   = K_turb(i, j, k, EddyDiff::Mom_v);
+                    K_theta_unscaled = K_turb(i, j, k, EddyDiff::Theta_v);
+                    K_q_unscaled     = K_turb(i, j, k, EddyDiff::Q_v);
                 }
             } else if (k >= pbli_extent) {
                 // Free atmosphere above PBL: use local Richardson number-dependent mixing
@@ -1945,10 +2036,19 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
             // Add entrainment diffusivity at PBL top cell (HND06 Eqs. A9-A13, A21)
             // Applied only at k == pbli_arr(i,j,0) (the first cell above the PBL)
             if (k == pbli_arr(i,j,0)) {
-                K_turb(i,j,k,EddyDiff::Mom_v)   += entr_arr(i,j,0);
-                K_turb(i,j,k,EddyDiff::Theta_v) += entr_arr(i,j,0);
+                const bool scale_entr = l_use_shinhong && l_shinhong_entr && (sfcflg_arr_cap(i, j, 0) > zero_d);
+                const Real entr_base  = entr_arr(i,j,0);
+                K_turb(i,j,k,EddyDiff::Mom_v)   += scale_entr ? (entr_base * punl_arr(i, j, 0))  : entr_base;
+                K_turb(i,j,k,EddyDiff::Theta_v) += scale_entr ? (entr_base * pthnl_arr(i, j, 0)) : entr_base;
                 if (turbChoice.ysu_moistvars) {
-                    K_turb(i,j,k,EddyDiff::Q_v) += entr_arr(i,j,0);
+                    K_turb(i,j,k,EddyDiff::Q_v) += scale_entr ? (entr_base * pqnl_arr(i, j, 0))  : entr_base;
+                }
+                if (k < pbli_extent) {
+                    K_mom_unscaled   += entr_base;
+                    K_theta_unscaled += entr_base;
+                    if (turbChoice.ysu_moistvars) {
+                        K_q_unscaled += entr_base;
+                    }
                 }
             }
 
@@ -1998,6 +2098,23 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
             //       windfarm_tke(i,j,k) > 0, augment K_turb by rho * sqrt(windfarm_tke(i,j,k)) * lscale.
             #endif
 
+            // Scale-aware blending for gray-zone resolution (Boutle et al. 2014), gated by pbl_blend_length > 0.
+            // K_turb holds rho*K [kg/m/s], whereas pbl_kh_blend_and_cap operates on kinematic K [m^2/s].
+            // YSU does not carry 3-D SmnSmn, so the power-law ceiling (pbl_blend_c_max) is always used,
+            // with l_dx_blend = LengthScaleCellSize(geom)[0] matching ERF_ComputeDiffusivityMRF.cpp.
+            if (l_blend_length > zero) {
+                const Real rho_inv = one / rho;
+                const Real dx_phys = dx_phys_at(i, j, l_dx_blend);
+                K_turb(i, j, k, EddyDiff::Theta_v) = rho * pbl_kh_blend_and_cap(
+                    K_turb(i, j, k, EddyDiff::Theta_v) * rho_inv,
+                    dx_phys, l_blend_length, zero_d, l_blend_cmax,
+                    amrex::Real(-1.0), false);
+                K_turb(i, j, k, EddyDiff::Q_v) = rho * pbl_kh_blend_and_cap(
+                    K_turb(i, j, k, EddyDiff::Q_v) * rho_inv,
+                    dx_phys, l_blend_length, zero_d, l_blend_cmax,
+                    amrex::Real(-1.0), false);
+            }
+
             // SECTION C: Asymmetric Background Diffusivity Floor (WRF bl_ysu.F90 lines 141-142, 972-974)
             // Applied INSIDE the PBL only (k < pbli_extent)
             // WRF parameters:
@@ -2009,6 +2126,11 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                 K_turb(i, j, k, EddyDiff::Mom_v)   += rho * xkzminm;
                 K_turb(i, j, k, EddyDiff::Theta_v) += rho * xkzminh;
                 K_turb(i, j, k, EddyDiff::Q_v)     += rho * xkzminh;
+                if (l_use_shinhong) {
+                    K_mom_unscaled   = std::max(std::min(K_mom_unscaled   + rho * xkzminm, rhoKmax), rhoKmin);
+                    K_theta_unscaled = std::max(std::min(K_theta_unscaled + rho * xkzminh, rhoKmax), rhoKmin);
+                    K_q_unscaled     = std::max(std::min(K_q_unscaled     + rho * xkzminh, rhoKmax), rhoKmin);
+                }
             }
             // NOTE: The free-atmosphere branch (k >= pbli_extent) keeps the existing
             // ckz*dz*rho floor from the WRF high-res bounds parameterization.
@@ -2045,11 +2167,32 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
             // countergradient balance check in that case. Do NOT re-add dz_inv
             // to the gam_hi/gam_lo terms in ERF_ImplicitDiff_T.cpp.
             if (k < pbli_extent) {
-                // Inside PBL: store the normalized countergradient terms
-                K_turb(i, j, k, EddyDiff::HGAMT_v) = hgamt_arr(i, j, 0);
-                K_turb(i, j, k, EddyDiff::HGAMQ_v) = hgamq_arr(i, j, 0);
-                K_turb(i, j, k, EddyDiff::HGAMU_v) = hgamu_arr(i, j, 0);
-                K_turb(i, j, k, EddyDiff::HGAMV_v) = hgamv_arr(i, j, 0);
+                if (l_use_shinhong) {
+                    // ImplicitDiff forms the nonlocal countergradient flux as K_turb * HGAM*_v,
+                    // using the P_L-scaled local diffusivity in K_turb. Compensate by
+                    // K_unscaled / K_turb (where K_turb >= rhoKmin > 0) so K_turb * HGAM*_v
+                    // equals K_unscaled * (HGAM* / h) * P_NL rather than P_L * P_NL, matching
+                    // WRF module_bl_shinhong.F. Note that this cancellation is exact at cell
+                    // centers: ImplicitDiff averages K_turb and HGAM*_v separately to z-faces
+                    // (avg(K_turb) * avg(HGAM*_v)), which differs slightly where K_unscaled / K_turb
+                    // varies between neighboring cells (near the surface via shinhong_local_dx and
+                    // across the PBL top), and plotfile outputs of HGAM*_v carry this compensated
+                    // effective gradient rather than raw HGAM / h when enable_ysu_shinhong is active.
+                    K_turb(i, j, k, EddyDiff::HGAMT_v) = hgamt_arr(i, j, 0)
+                        * (K_theta_unscaled / K_turb(i, j, k, EddyDiff::Theta_v));
+                    K_turb(i, j, k, EddyDiff::HGAMQ_v) = hgamq_arr(i, j, 0)
+                        * (K_q_unscaled     / K_turb(i, j, k, EddyDiff::Q_v));
+                    K_turb(i, j, k, EddyDiff::HGAMU_v) = hgamu_arr(i, j, 0)
+                        * (K_mom_unscaled   / K_turb(i, j, k, EddyDiff::Mom_v));
+                    K_turb(i, j, k, EddyDiff::HGAMV_v) = hgamv_arr(i, j, 0)
+                        * (K_mom_unscaled   / K_turb(i, j, k, EddyDiff::Mom_v));
+                } else {
+                    // Inside PBL: store the normalized countergradient terms
+                    K_turb(i, j, k, EddyDiff::HGAMT_v) = hgamt_arr(i, j, 0);
+                    K_turb(i, j, k, EddyDiff::HGAMQ_v) = hgamq_arr(i, j, 0);
+                    K_turb(i, j, k, EddyDiff::HGAMU_v) = hgamu_arr(i, j, 0);
+                    K_turb(i, j, k, EddyDiff::HGAMV_v) = hgamv_arr(i, j, 0);
+                }
             } else {
                 // Outside PBL: zero countergradient
                 K_turb(i, j, k, EddyDiff::HGAMT_v) = zero;
