@@ -6,7 +6,7 @@ from ..checker import Checker, register
 
 INIT_TYPES = {"none", "input_sounding", "ncfile", "wrfinput", "metgrid", "uniform",
               "constantdensity", "constantdensitylineartheta", "isentropic",
-              "moistbasestate", "hindcast"}
+              "moistbasestate", "custombinary", "hindcast"}
 
 
 class InitChecker(Checker):
@@ -70,7 +70,22 @@ class RealInitChecker(InitChecker):
         self.common()
         c, d = self.ctx, self.deck
         t = c.init_type.lower()
-        if not d.get_strs("erf.nc_init_file_0") and t != "hindcast":
+        if t == "hindcast":
+            self.warn("erf.init_type", "HindCast is deprecated; ERF reads it as CustomBinary",
+                      "Replace erf.init_type = HindCast by CustomBinary.")
+        if t in ("custombinary", "hindcast"):
+            olds = [k for k in ("erf.custom_binary_file", "erf.hindcast_IC_filename") if d.has(k)]
+            for k in olds:
+                self.warn(k, "deprecated; ERF reads it as erf.custom_binary.init_file",
+                          "Replace %s by erf.custom_binary.init_file." % k)
+            if not d.has("erf.custom_binary.init_file") and not olds:
+                self.error("erf.custom_binary.init_file", "init_type = %s needs the file to read the initial state from; ERF stops" % c.init_type)
+            renamed = {"erf.hindcast_surface_bcs": "erf.custom_binary.surface_forcing"}
+            for k in d.keys():
+                if k.startswith("erf.hindcast_") and k != "erf.hindcast_IC_filename":
+                    new = renamed.get(k, "erf.custom_binary." + k[len("erf.hindcast_"):])
+                    self.warn(k, "deprecated; ERF reads it as %s" % new, "Replace %s by %s." % (k, new))
+        elif not d.get_strs("erf.nc_init_file_0"):
             self.error("erf.nc_init_file_0", "init_type = %s needs a level-0 input file; ERF stops" % c.init_type)
         if t in ("wrfinput", "metgrid"):
             if not c.use_real_bcs and not self.bool_("erf.input_bndry_planes", False):

@@ -45,9 +45,8 @@ In addition to this documentation, there is API documentation for ERF generated 
    buildingConfiguration.rst
    Inputs.rst
    InputsSchema.rst
-   SLM.rst
    Initialization.rst
-   CloudChamber.rst
+   Tools.rst
    BestPractices.rst
    AgenticWorkFlow.rst
    ERFKnowledgeAssistant.rst
@@ -59,29 +58,28 @@ In addition to this documentation, there is API documentation for ERF generated 
    :maxdepth: 1
 
    theory/GoverningEquations.rst
+   theory/UnitsAndConstants.rst
    theory/BaseState.rst
    theory/Buoyancy.rst
-   theory/MoistPotentialTemperatures.rst
    theory/Microphysics.rst
-   SpectralBinMicrophysics.rst
-   theory/DNSvsLES.rst
-   theory/RANS.rst
-   theory/PBLschemes.rst
+   theory/Turbulence.rst
    theory/Forcings.rst
+   theory/Radiation.rst
+   theory/LandSurface.rst
+   theory/Forest.rst
+   theory/ImmersedBoundarySEB.rst
+   theory/ReanalysisData.rst
+
+.. toctree::
+   :caption: APPLICATIONS
+   :maxdepth: 1
+
+   CloudChamber.rst
    theory/WindFarmModels.rst
    theory/FireCoupling.rst
    theory/FloodCoupling.rst
-   theory/ActuatorCore.rst
    theory/StructureCoupling.rst
    theory/DustCoupling.rst
-   theory/Radiation.rst
-   Particles.rst
-   SuperDroplets.rst
-   ProblemInputs.rst
-   theory/Forest.rst
-   theory/ImmersedBoundarySEB.rst
-   theory/HindCast.rst
-   theory/UnitsAndConstants.rst
 
 .. toctree::
    :caption: IMPLEMENTATION
@@ -95,6 +93,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    Discretizations.rst
    LinearSolvers.rst
    MeshRefinement.rst
+   Particles.rst
    BoundaryConditions.rst
    InflowTurbulenceGeneration.rst
    SurfaceLayer.rst
@@ -108,9 +107,10 @@ In addition to this documentation, there is API documentation for ERF generated 
    :caption: EXTERNAL COUPLING
    :maxdepth: 1
 
-   CouplingToAMRWind.rst
-   CouplingToWW3.rst
    CouplingToNoahMP.rst
+
+.. CouplingToAMRWind.rst is left out of the docs for now (the file is kept); to restore
+   it, add it back to the EXTERNAL COUPLING toctree above.
 
 .. toctree::
    :caption: ERF vs WRF

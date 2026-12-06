@@ -453,7 +453,7 @@ the smoke tracer is fed at the surface with
 
 where :math:`\epsilon` = :cpp:`erf.fire.smoke_emission_factor` (kg of smoke
 per kg of fuel, default 0.02) and :math:`H_c` is the heat the engine releases
-per kilogram of fuel burnt (``FireEngine::smoke_heat_per_kg``). The emission
+per kilogram of fuel burned (``FireEngine::smoke_heat_per_kg``). The emission
 uses the same held, area-averaged heat flux as the energy injection and is
 placed in the lowest atmospheric cell. The tracer is advected and diffused
 like any other scalar and is plotted as ``smoke``; its integral is printed

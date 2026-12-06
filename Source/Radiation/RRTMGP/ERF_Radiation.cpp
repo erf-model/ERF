@@ -195,6 +195,10 @@ Radiation::Radiation (const int& lev,
             Abort("erf.rrtmgp_backend = " + backend_name + " needs the RRTMGP library, which this"
                   " build does not have: build with USE_RRTMGP=TRUE, or use erf.rrtmgp_backend = amrex");
         }
+        if (rrtmgp::backend != rrtmgp::Backend::AMReX && !rrtmgp::kokkos_backend_supports_precision()) {
+            Abort("erf.rrtmgp_backend = " + backend_name + " is not supported in single precision:"
+                  " the RRTMGP library overflows there (issue #5470); use erf.rrtmgp_backend = amrex");
+        }
     }
 
     // Print the time each radiation update spends in the SW and LW

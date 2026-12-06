@@ -2637,6 +2637,18 @@ endif()
 
 # These tests will all be built in Exec
 add_test_plotfile_header(Plotfile3D_DryUnavailableSelection "" "erf_exec" "plt00000")
+# A start from a custom binary file, with lateral forcing from files of the same format, on the
+# standard executable (the files are synthetic; see test_files/CustomBinary)
+add_test_r(CustomBinary                      ""  "erf_exec" "plt00010")
+# The same start without lateral forcing: Coriolis and the eye tracker take the latitude and
+# longitude of the file (it reads the file of the CustomBinary test from that test's directory)
+add_test_r(CustomBinary_NoForcing           ""  "erf_exec" "plt00010")
+# With surface forcing: the surface layer takes the SST and the land-sea mask of the surface
+# files (in the CustomBinary test's directory)
+add_test_r(CustomBinary_Surface              ""  "erf_exec" "plt00010")
+# The same forcing with a start from an input sounding: the custom binary forcing works with
+# any initial state
+add_test_r(CustomBinary_SoundingForcing      ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent                    ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")
