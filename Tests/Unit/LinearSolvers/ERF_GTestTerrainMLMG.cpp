@@ -258,8 +258,8 @@ TEST(TerrainMLMG, FluxesAreTerrainPoissonFluxes)
             for (int k = b.smallEnd(2); k <= b.bigEnd(2); ++k) {
             for (int j = b.smallEnd(1); j <= b.bigEnd(1); ++j) {
             for (int i = b.smallEnd(0); i <= b.bigEnd(0); ++i) {
-                const int n = (d == 0) ? i : ((d == 1) ? j : k);
-                if (n == 0 || n == top[d]) {
+                const int m = (d == 0) ? i : ((d == 1) ? j : k);
+                if (m == 0 || m == top[d]) {
                     on_face = amrex::max(on_face, std::abs(fa(i,j,k)));
                     continue;
                 }
