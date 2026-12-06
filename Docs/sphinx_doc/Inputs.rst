@@ -5707,14 +5707,11 @@ List of Parameters
 |                                       | the SHOC levels of the hierarchy (``binary`` elsewhere), |                    |                                    |
 |                                       | or one may be given per level. Radiation runs before     |                    |                                    |
 |                                       | SHOC within a step, so it sees SHOC's fraction from the  |                    |                                    |
-|                                       | previous step, and uses the binary one until SHOC has    |                    |                                    |
-|                                       | run on the level's current grids (the first step, and    |                    |                                    |
-|                                       | after a regrid or restart). When radiation does not run  |                    |                                    |
-|                                       | every step (``erf.rad_freq_in_steps``), that binary      |                    |                                    |
-|                                       | fraction is kept until the next radiation update; and as |                    |                                    |
-|                                       | SHOC's fraction is not checkpointed, a run restarted     |                    |                                    |
-|                                       | where radiation updates differs slightly from one that   |                    |                                    |
-|                                       | was not stopped.                                         |                    |                                    |
+|                                       | previous step. A restart reads that fraction from the    |                    |                                    |
+|                                       | checkpoint, and a regrid keeps it where the old grids    |                    |                                    |
+|                                       | cover the new ones; radiation uses the binary one before |                    |                                    |
+|                                       | SHOC's first step on a level, and in cells a regrid      |                    |                                    |
+|                                       | added to it, until SHOC has run there.                   |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_orbital_year**              | Fixed orbital year for zenith calcs                      | Integer            | < 0 uses timestamp year            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
