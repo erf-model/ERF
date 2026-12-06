@@ -591,6 +591,15 @@ ERF::WriteCheckpointFile () const
             VisMF::Write(mf_rad, amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "Qrad"));
         }
 
+        // SHOC's carried state: its turbulence and buoyancy flux from its last call, and the
+        // cloud fraction radiation reads before its next one
+        if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_carried_state()) {
+            MultiFab shoc_carried(grids[lev],dmap[lev],ShocDriver::NumCarried,0);
+            ShocDriver::set_carried_state_unknown(shoc_carried);
+            native_shoc_driver[lev]->get_carried_state(shoc_carried);
+            VisMF::Write(shoc_carried, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "ShocCarried"));
+        }
+
         IntVect ng = mapfac[lev][MapFacType::m_x]->nGrowVect();
         MultiFab mf_m(ba2d[lev],dmap[lev],1,ng);
         MultiFab::Copy(mf_m,*mapfac[lev][MapFacType::m_x],0,0,1,ng);
@@ -2291,6 +2300,17 @@ ERF::ReadCheckpointFile ()
             read_checkpoint_mf(*qheating_rates[lev],
                                MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "Qrad"),
                                lev, 0, 0, nrad, IntVect(0));
+        }
+
+        // SHOC's carried state. Without it (a checkpoint from before it was written, or from a
+        // run without SHOC on this level) SHOC starts afresh, as on a new level.
+        if (native_shoc_driver[lev]) {
+            MultiFab shoc_carried(grids[lev],dmap[lev],ShocDriver::NumCarried,0);
+            if (read_checkpoint_mf_if_present(shoc_carried,
+                    MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "ShocCarried"),
+                    lev, 0, 0, ShocDriver::NumCarried, IntVect(0))) {
+                native_shoc_driver[lev]->set_carried_state(shoc_carried);
+            }
         }
 
         IntVect ng = mapfac[lev][MapFacType::m_x]->nGrowVect();
