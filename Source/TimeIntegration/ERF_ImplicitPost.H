@@ -95,6 +95,8 @@
                     moist_bc_neumann_vals.push_back(l_bc_neumann_vals_d);
                 }
 
+                const bool l_moist_cg = solverChoice.turbChoice[level].uses_moisture_countergradient();
+
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
@@ -121,23 +123,21 @@
                         const bool is_q1 = (m_comp == RhoQ1_comp);
                         const Array4<const Real>& mfx_z = (is_q1 && Q1fx3) ? Q1fx3->const_array(mfi)
                                                                            : Array4<const Real> {};
-                        const bool l_use_mrf_cg = solverChoice.turbChoice[level].enable_mrf_countergradient
-                                                && (solverChoice.turbChoice[level].pbl_type == PBLType::MRF)
-                                                && is_q1;
+                        const bool l_use_scalar_cg = l_moist_cg && is_q1;
                         if (l_use_stretched_dz) {
                             ImplicitDiffForStateLU_S(bx, fine_geom.Domain(), level, m_comp,
                                                      slow_dt, l_bc_neumann_vals_d, cell_data,
                                                      stretched_dz_d[level], mfx_z,
                                                      mu_turb, solverChoice,
                                                      bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                     l_use_mrf_cg);
+                                                     l_use_scalar_cg);
                         } else if (l_use_terrain_fitted_coords) {
                             ImplicitDiffForStateLU_T(bx, fine_geom.Domain(), level, m_comp,
                                                      slow_dt, l_bc_neumann_vals_d, cell_data,
                                                      z_nd_arr, detJ_arr, dxInv, mfx_z,
                                                      mu_turb, solverChoice,
                                                      bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                     l_use_mrf_cg,
+                                                     l_use_scalar_cg,
                                                      mf_mx, mf_my, l_implicit_metric);
                         } else { // no terrain
                             // the fraction-stress wall face is closed to the moisture species as
@@ -146,7 +146,7 @@
                                                      slow_dt, l_bc_neumann_vals_d, cell_data,
                                                      dxInv, mfx_z, mu_turb, solverChoice,
                                                      bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                     l_use_mrf_cg,
+                                                     l_use_scalar_cg,
                                                      (ib_wall_face33[level]) ? ib_wall_face33[level]->const_array(mfi)
                                                                              : Array4<const Real>{},
                                                      Array4<const Real>{});

@@ -2895,9 +2895,17 @@ List of Parameters
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_ysu_use_consistent_coriolis**  | Ignore above param and use the value from ERF coriolis   | Boolean            | false            |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.enable_ysu_countergradient**       | YSU only: apply the nonlocal countergradient             | Boolean            | true             |
-|                                          | corrections to heat, moisture and momentum (HGAMT,       |                    |                  |
-|                                          | HGAMQ, HGAMU, HGAMV); false gives strict HND06 mixing    |                    |                  |
+| **erf.enable_ysu_countergradient**       | YSU only: apply nonlocal countergradient fluxes to       | Boolean            | true             |
+|                                          | heat and momentum (HGAMT, HGAMU, HGAMV) in the vertical  |                    |                  |
+|                                          | implicit solves and HGAMT, HGAMQ in VPERT for PBL height |                    |                  |
+|                                          | diagnosis (moisture diffusion carries no -HGAMQ/h term,  |                    |                  |
+|                                          | as in WRF module_bl_ysu.F); false gives strict local     |                    |                  |
+|                                          | mixing. Aborts without vertical implicit thermal and     |                    |                  |
+|                                          | momentum diffusion (including RK2 anelastic and EB). Set |                    |                  |
+|                                          | ``erf.vert_implicit_fac = 1 1 1`` on compressible levels |                    |                  |
+|                                          | for full countergradient flux in all 3 RK stages; on     |                    |                  |
+|                                          | MidPoint anelastic levels stage 2 has fac = 0, so only   |                    |                  |
+|                                          | the midpoint predictor receives the countergradient flux |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_entrainment**           | YSU only: add the entrainment diffusivity at the         | Boolean            | true             |
 |                                          | first cell above the PBL top (HND06 A9-A13)              |                    |                  |
@@ -2945,8 +2953,11 @@ List of Parameters
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_sf**                       | ratio of surface layer height to boundary layer height   | Real               | 0.1              |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.enable_mrf_countergradient**       | Enable countergradient correction terms in MRF PBL       | Boolean            | false            |
-|                                          | scheme                                                   |                    |                  |
+| **erf.enable_mrf_countergradient**       | Enable nonlocal countergradient heat and moisture fluxes | Boolean            | false            |
+|                                          | (HGAMT, HGAMQ) in MRF PBL scheme; requires vertical      |                    |                  |
+|                                          | implicit diffusion (set ``erf.vert_implicit_fac = 1 1 1``|                    |                  |
+|                                          | on compressible levels for all RK3 stages; MidPoint      |                    |                  |
+|                                          | anelastic levels apply it only in stage 1)               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_highres_bounds**           | Enable alternative high-resolution grid-dependent        | Boolean            | false            |
 |                                          | diffusivity bounds                                       |                    |                  |
