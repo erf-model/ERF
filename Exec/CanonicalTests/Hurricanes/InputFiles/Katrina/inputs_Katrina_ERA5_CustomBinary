@@ -67,9 +67,9 @@ erf.coriolis_3d  = true
 erf.rotational_time_period = 86165.734375
 
 # HURRICANE EYE TRACKER (output in Output_StormTracker; see PythonScripts for the plots)
-erf.io_hurricane_eye_tracker = true
-erf.hurricane_eye_latitude   =  25.0    # deg N
-erf.hurricane_eye_longitude  = -82.0    # deg E
+erf.hurricane_tracker.output = true
+erf.hurricane_tracker.eye_latitude   =  25.0    # deg N
+erf.hurricane_tracker.eye_longitude  = -82.0    # deg E
 
 # TIME STEP CONTROL
 erf.fixed_dt       = 3.0      # fixed time step [s]

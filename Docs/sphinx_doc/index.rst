@@ -46,7 +46,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    Inputs.rst
    InputsSchema.rst
    Initialization.rst
-   CloudChamber.rst
+   Tools.rst
    BestPractices.rst
    AgenticWorkFlow.rst
    ERFKnowledgeAssistant.rst
@@ -58,30 +58,23 @@ In addition to this documentation, there is API documentation for ERF generated 
    :maxdepth: 1
 
    theory/GoverningEquations.rst
+   theory/UnitsAndConstants.rst
    theory/BaseState.rst
    theory/Buoyancy.rst
-   theory/MoistPotentialTemperatures.rst
    theory/Microphysics.rst
-   SpectralBinMicrophysics.rst
-   theory/DNSvsLES.rst
-   theory/RANS.rst
-   theory/PBLschemes.rst
+   theory/Turbulence.rst
    theory/Forcings.rst
-   theory/ActuatorCore.rst
    theory/Radiation.rst
    theory/LandSurface.rst
-   Particles.rst
-   SuperDroplets.rst
-   ProblemInputs.rst
    theory/Forest.rst
    theory/ImmersedBoundarySEB.rst
    theory/ReanalysisData.rst
-   theory/UnitsAndConstants.rst
 
 .. toctree::
    :caption: APPLICATIONS
    :maxdepth: 1
 
+   CloudChamber.rst
    theory/WindFarmModels.rst
    theory/FireCoupling.rst
    theory/FloodCoupling.rst
@@ -100,6 +93,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    Discretizations.rst
    LinearSolvers.rst
    MeshRefinement.rst
+   Particles.rst
    BoundaryConditions.rst
    InflowTurbulenceGeneration.rst
    SurfaceLayer.rst

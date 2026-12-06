@@ -81,6 +81,7 @@ public:
         // erf.nc_init_file_<lev>; an idealized one has none (see Init).
         m_idealized_init = (sc.init_type != InitType::WRFInput &&
                             sc.init_type != InitType::Metgrid);
+        m_wrfinput_init = (sc.init_type == InitType::WRFInput);
 
         // What a disagreement between Noah-MP's land mask (XLAND of its setup file) and
         // ERF's (lmask_lev) does; see check_land_mask.
@@ -475,6 +476,10 @@ private:
 
     // Not initialized from WRF or metgrid files (set in Define).
     bool m_idealized_init = false;
+
+    // Initialized from wrfinput files (set in Define): the land setup file should be the
+    // level's erf.nc_init_file_<lev> (see noahmp_preflight).
+    bool m_wrfinput_init = false;
 
     // What a land-mask disagreement does (erf.noahmp_mask_check, set in Define).
     enum struct MaskCheck { Abort, Warn, Off };

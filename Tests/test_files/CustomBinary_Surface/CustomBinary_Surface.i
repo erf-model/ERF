@@ -37,7 +37,8 @@ erf.custom_binary.lateral_sponge_length   = 5000.0
 erf.custom_binary.surface_forcing         = true
 erf.custom_binary.surface_data_dir        = ../CustomBinary/surface
 
-# CORIOLIS, with the latitude of the forcing data
+# CORIOLIS, with the latitude of each column of the file (erf.variable_coriolis is true by
+# default for CustomBinary)
 erf.use_coriolis = true
 erf.coriolis_3d  = true
 erf.rotational_time_period = 86164.0

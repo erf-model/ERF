@@ -51,10 +51,10 @@ erf.custom_binary.surface_forcing
 erf.custom_binary.surface_data_dir
   Source/DataStructs/ERF_DataStruct.H:739
 
-erf.hurricane_eye_latitude
+erf.hurricane_tracker.eye_latitude
   Source/DataStructs/ERF_DataStruct.H:744
 
-erf.hurricane_eye_longitude
+erf.hurricane_tracker.eye_longitude
   Source/DataStructs/ERF_DataStruct.H:745
 
 erf.implicit_before_substep
@@ -70,7 +70,7 @@ erf.in_rad
   Source/IO/ERF_ReadBndryPlanes.cpp:148
   Source/IO/ERF_WriteBndryPlanes.cpp:60
 
-erf.io_hurricane_eye_tracker
+erf.hurricane_tracker.output
   Source/DataStructs/ERF_DataStruct.H:742
 
 erf.is_land

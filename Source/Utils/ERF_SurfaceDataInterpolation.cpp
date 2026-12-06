@@ -11,6 +11,7 @@
 #include "ERF.H"
 #include "ERF_ReadCustomBinaryIC.H"
 #include "ERF_Interpolation_Bilinear.H"
+#include "ERF_CustomBinaryFiles.H"
 
 using namespace amrex;
 namespace fs = std::filesystem;
@@ -221,27 +222,10 @@ ERF::SurfaceDataInterpolation (const int lev,
 
         std::string folder = solverChoice.custom_binary_surface_data_dir;
 
-        // Check if folder exists and is a directory
-        if (!fs::exists(folder) || !fs::is_directory(folder)) {
-            throw std::runtime_error("Error: Folder '" + folder + "' does not exist or is not a directory.");
-        }
-
-        std::vector<std::string> bin_files;
-
-        for (const auto& entry : fs::directory_iterator(folder)) {
-            if (!entry.is_regular_file()) continue;
-
-            std::string fname = entry.path().filename().string();
-            if (fname.size() >= 4 && fname.substr(fname.size() - 4) == ".bin") {
-                bin_files.push_back(entry.path().string());
-            }
-        }
-        std::sort(bin_files.begin(), bin_files.end());
-
-    // Check if no .bin files were found
-        if (bin_files.empty()) {
-            throw std::runtime_error("Error: No .bin files found in folder '" + folder + "'.");
-        }
+        // The files in time order, by name (see ERF_CustomBinaryFiles.H)
+        const std::vector<std::string> bin_files =
+            custom_binary_files::list_files(folder, solverChoice.custom_binary_data_interval_in_hrs,
+                                            "erf.custom_binary.surface_data_dir");
 
         std::string filename1, filename2;
 
@@ -327,23 +311,30 @@ ERF::SurfaceDataInterpolation (const int lev,
 
 
 /**
- * Copy the surface data of a CustomBinary run with erf.custom_binary.surface_forcing into the arrays
- * the surface layer reads: the time-interpolated SST into sst_lev[lev][0], as an absolute
- * temperature [K] like the SST of a wrflowinp file, and the land-sea mask into lmask_lev,
- * a cell being land where the file's land fraction exceeds one half.  The file's mask
- * replaces the uniform erf.is_land, the only other mask such a run has.
+ * Copy the surface data of a run with erf.custom_binary.surface_forcing into the arrays the
+ * surface layer reads: the time-interpolated SST into sst_lev[lev][0], as an absolute
+ * temperature [K] like the SST of a wrflowinp file, and the land-sea mask, a cell being land
+ * where the file's land fraction exceeds one half.
  *
- * Called each time the surface data are interpolated in time, and before the surface layer
- * of a level is made, which keeps a pointer to sst_lev[lev][0].
+ * Where the run has no land mask of its own -- every init type but WRFInput and Metgrid, whose
+ * file gives one -- the file's mask replaces the uniform erf.is_land.  A WRFInput or Metgrid run
+ * keeps its own mask, which matches that file's terrain and land fields; with check_mask the
+ * file's mask is compared with it, and erf.custom_binary.mask_check says what a disagreement
+ * does (abort, warn or off).
  *
- * Stops if a cell the mask calls water has no plausible SST: the surface layer would use it.
+ * Called each time the surface data are interpolated in time (check_mask false), and before
+ * the surface layer of a level is made, which keeps a pointer to sst_lev[lev][0] (check_mask
+ * true).
  *
- * @param[in] lev level to fill
+ * Stops if a cell the run's mask calls water has no plausible SST: the surface layer would use it.
+ *
+ * @param[in] lev        level to fill
+ * @param[in] check_mask compare the file's mask with the run's own, where it has one
  */
 void
-ERF::apply_custom_binary_surface_data (int lev)
+ERF::apply_custom_binary_surface_data (int lev, bool check_mask)
 {
-    if (solverChoice.init_type != InitType::CustomBinary || !solverChoice.custom_binary_surface_forcing) { return; }
+    if (!solverChoice.custom_binary_surface_forcing) { return; }
     if (lev >= static_cast<int>(surface_state_interp.size()) || surface_state_interp[lev].empty()) { return; }
 
     const MultiFab& surf = surface_state_interp[lev];
@@ -357,12 +348,16 @@ ERF::apply_custom_binary_surface_data (int lev)
     }
     MultiFab::Copy(*sst_lev[lev][0], surf, 1, 0, 1, ngv);
 
-    // The land-sea mask, on the cells both arrays have
+    // The land-sea mask, on the cells both arrays have: the file's, unless the run has its own
+    const bool own_mask = (solverChoice.init_type == InitType::WRFInput ||
+                           solverChoice.init_type == InitType::Metgrid);
     iMultiFab& lmask = *lmask_lev[lev][0];
     const IntVect ngm = amrex::min(ngv, lmask.nGrowVect());
 
-    ReduceOps<ReduceOpSum> reduce_op;
-    ReduceData<int> reduce_data(reduce_op);
+    // Counts over the valid cells: water without a plausible SST, and the two kinds of
+    //    disagreement between the run's mask and the file's
+    ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpSum> reduce_op;
+    ReduceData<int, int, int> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
 
     for (MFIter mfi(lmask); mfi.isValid(); ++mfi)
@@ -371,29 +366,53 @@ ERF::apply_custom_binary_surface_data (int lev)
         const Box& vbx = mfi.validbox();
         const Array4<int       >& mask_arr = lmask.array(mfi);
         const Array4<Real const>& surf_arr = surf.const_array(mfi);
-        ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-        {
-            mask_arr(i,j,k) = (surf_arr(i,j,k,0) > myhalf) ? 1 : 0;
-        });
+        if (!own_mask) {
+            ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                mask_arr(i,j,k) = (surf_arr(i,j,k,0) > myhalf) ? 1 : 0;
+            });
+        }
         reduce_op.eval(vbx, reduce_data,
         [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
         {
+            const bool file_land = (surf_arr(i,j,k,0) > myhalf);
+            const bool run_land  = (mask_arr(i,j,k) != 0);
             const Real sst = surf_arr(i,j,k,1);
-            const bool bad = (surf_arr(i,j,k,0) <= myhalf) &&
-                             !(sst >= Real(200.) && sst <= Real(350.));
-            return { bad ? 1 : 0 };
+            const bool bad_sst = !run_land && !(sst >= Real(200.) && sst <= Real(350.));
+            return { bad_sst ? 1 : 0, (run_land && !file_land) ? 1 : 0, (!run_land && file_land) ? 1 : 0 };
         });
     }
-    int n_bad = amrex::get<0>(reduce_data.value());
-    ParallelDescriptor::ReduceIntSum(n_bad);
-    if (n_bad > 0) {
-        Abort("erf.custom_binary.surface_forcing: " + std::to_string(n_bad) + " cells of level " +
-              std::to_string(lev) + " are water in the land-sea mask of the surface files (in " +
-              solverChoice.custom_binary_surface_data_dir + ") but have no SST between 200 K and 350 K");
+    auto counts = reduce_data.value();
+    int n_bad_sst    = amrex::get<0>(counts);
+    int n_land_water = amrex::get<1>(counts);
+    int n_water_land = amrex::get<2>(counts);
+    ParallelDescriptor::ReduceIntSum(n_bad_sst);
+    ParallelDescriptor::ReduceIntSum(n_land_water);
+    ParallelDescriptor::ReduceIntSum(n_water_land);
+
+    if (n_bad_sst > 0) {
+        Abort("erf.custom_binary.surface_forcing: " + std::to_string(n_bad_sst) + " cells of level " +
+              std::to_string(lev) + " are water but have no SST between 200 K and 350 K in the surface "
+              "files (in " + solverChoice.custom_binary_surface_data_dir + ")");
+    }
+
+    if (own_mask && check_mask && solverChoice.custom_binary_mask_check != "off" &&
+        n_land_water + n_water_land > 0)
+    {
+        const std::string msg = "erf.custom_binary.surface_forcing at level " + std::to_string(lev) +
+            ": the land mask of the file that initializes the level and that of the surface files (in " +
+            solverChoice.custom_binary_surface_data_dir + ") disagree on " +
+            std::to_string(n_land_water + n_water_land) + " cells: " + std::to_string(n_land_water) +
+            " are land in the run and water in the surface files, " + std::to_string(n_water_land) +
+            " water in the run and land in the surface files.  The run keeps its own mask, so the SST "
+            "of the surface files is used only where the run has water.  Set "
+            "erf.custom_binary.mask_check = warn (or off) to run anyway.";
+        if (solverChoice.custom_binary_mask_check == "abort") { Abort(msg); }
+        Print() << "WARNING: " << msg << std::endl;
     }
 
     static bool warned = false;
-    if (!warned && ParmParse("erf").contains("is_land")) {
+    if (!own_mask && !warned && ParmParse("erf").contains("is_land")) {
         Print() << "WARNING: erf.is_land is ignored: with erf.custom_binary.surface_forcing the land-sea mask "
                 << "comes from the surface files" << std::endl;
         warned = true;
