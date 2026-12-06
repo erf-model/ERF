@@ -71,20 +71,19 @@ setup file can be written as CDL text and turned into NetCDF with ``ncgen -o wrf
 
 **The setup file of a run started from WRF or met_em files.** For a run started from a
 ``wrfinput`` file (``erf.init_type = WRFInput``), the setup file should be that same file, so
-that Noah-MP's land state and ERF's terrain and land mask come from one source:
+that Noah-MP's land state and ERF's terrain and land mask come from one source.  Leave
+``ERF_SETUP_FILE_01`` out of ``namelist.erf`` and ERF gives Noah-MP the file named by
 
 .. code-block:: bash
 
     # inputs
     erf.nc_init_file_0 = "wrfinput_d01"
 
-    # namelist.erf
-    ERF_SETUP_FILE_01 = "wrfinput_d01"
-
-and likewise ``ERF_SETUP_FILE_02`` and ``erf.nc_init_file_1`` for a refined level with its own
-file.  ERF warns at startup when the two name different files; a different file is allowed, for
-example a land state spun up separately, but its land mask must then agree with ERF's (see
-below).  Noah-MP cannot yet start from ``met_em`` files (issue
+and likewise ``erf.nc_init_file_1`` for a refined level with its own file, where
+``ERF_SETUP_FILE_02`` is left out; ERF says at startup which file each level takes.  A
+``namelist.erf`` that does name a setup file is followed.  ERF warns at startup when that file
+differs from ``erf.nc_init_file_<lev>``; a different file is allowed, for example a land state
+spun up separately, but its land mask must then agree with ERF's (see below).  Noah-MP cannot yet start from ``met_em`` files (issue
 `#5514 <https://github.com/erf-model/ERF/issues/5514>`__): a run with ``erf.init_type =
 Metgrid`` needs a ``wrfinput`` file as Noah-MP's setup file, or can use SLM, which builds its
 land state from the ``met_em`` files.
