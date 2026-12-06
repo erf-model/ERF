@@ -59,6 +59,7 @@
 #include "ERF.H"
 #include "ERF_Constants.H"
 #include "ERF_EOS.H"
+#include "ERF_ReadCheckpointMF.H"
 
 #include <AMReX_PlotFileUtil.H>
 #include <AMReX_VisMF.H>
@@ -434,8 +435,8 @@ ERF::read_momentum_reflux_checkpoint (int lev)
     }
     const std::string fx = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", mom_reflux_chk_name[0]);
     const std::string fy = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", mom_reflux_chk_name[1]);
-    const bool have_x = FileExists(fx + "_H");
-    const bool have_y = FileExists(fy + "_H");
+    const bool have_x = erf_checkpoint::file_exists_on_io(fx + "_H");
+    const bool have_y = erf_checkpoint::file_exists_on_io(fy + "_H");
     if (!have_x || !have_y) {
         if (have_x != have_y) {
             Print() << "Momentum reflux: " << restart_chkfile << " holds only one of "
