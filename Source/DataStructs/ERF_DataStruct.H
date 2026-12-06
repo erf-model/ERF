@@ -2738,7 +2738,8 @@ struct SolverChoice {
         }
 
         // Countergradient validation: ensure required implicit diffusion is enabled
-        bool cg_partial_stage_warn = false;
+        bool cg_partial_compressible_warn = false;
+        bool cg_partial_anelastic_warn    = false;
         for (int lev = 0; lev <= max_level; lev++) {
             const bool theta_cg = turbChoice[lev].uses_theta_countergradient();
             const bool moist_cg = turbChoice[lev].uses_moisture_countergradient();
@@ -2766,23 +2767,37 @@ struct SolverChoice {
                     amrex::Abort(cg_opt + " requires erf.implicit_momentum_diffusion = true at level " +
                                  std::to_string(lev));
                 }
-                const int n_stages =
-                    (compressibility_type[lev] == CompressibilityType::FullyCompressible) ? 3 : 2;
-                for (int s = 0; s < n_stages; ++s) {
-                    if (vert_implicit_fac[lev][s] < one) {
-                        cg_partial_stage_warn = true;
+                if (compressibility_type[lev] == CompressibilityType::FullyCompressible) {
+                    for (int s = 0; s < 3; ++s) {
+                        if (vert_implicit_fac[lev][s] < one) {
+                            cg_partial_compressible_warn = true;
+                        }
+                    }
+                } else {
+                    for (int s = 0; s < 2; ++s) {
+                        if (vert_implicit_fac[lev][s] < one) {
+                            cg_partial_anelastic_warn = true;
+                        }
                     }
                 }
             }
         }
-        if (cg_partial_stage_warn) {
-            amrex::Print() << "WARNING: nonlocal PBL countergradient transport is active on a level "
+        if (cg_partial_compressible_warn) {
+            amrex::Print() << "WARNING: nonlocal PBL countergradient transport is active on a compressible level "
                            << "where erf.vert_implicit_fac is below 1 in at least one Runge-Kutta stage "
                            << "(the default is 1 1 0).  Because the countergradient flux is applied only "
                            << "in the implicit vertical solve weighted by vert_implicit_fac, stages with "
                            << "vert_implicit_fac < 1 apply a reduced or zero countergradient flux; set "
-                           << "erf.vert_implicit_fac = 1 1 1 on compressible levels to apply the full "
-                           << "countergradient flux in every stage." << std::endl;
+                           << "erf.vert_implicit_fac = 1 1 1 to apply the full countergradient flux in "
+                           << "every stage." << std::endl;
+        }
+        if (cg_partial_anelastic_warn) {
+            amrex::Print() << "WARNING: nonlocal PBL countergradient transport is active on an anelastic or "
+                           << "pseudo-incompressible MidPoint level.  Because MidPoint forces "
+                           << "vert_implicit_fac to 0 in its second stage and the countergradient flux is "
+                           << "applied only in the implicit vertical solve, the countergradient flux enters "
+                           << "the first-stage midpoint predictor but is omitted from the final stage update."
+                           << std::endl;
         }
     }
 

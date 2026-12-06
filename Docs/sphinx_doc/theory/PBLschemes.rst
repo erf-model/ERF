@@ -1453,12 +1453,16 @@ unstable/neutral PBL (:math:`z \le h`) follow WRF's ``module_bl_ysu.F`` (Hong et
    \gamma_{q_k} = \gamma_C = 0.
 
 Note that the moisture scale ``HGAMQ`` enters the virtual temperature excess :math:`\theta_T` (`VPERT`) used to
-diagnose :math:`h`, whereas the vertical moisture diffusion equation carries no :math:`-\gamma_q` countergradient
-flux in YSU (matching WRF ``module_bl_ysu.F``). Because ERF applies :math:`\gamma_\theta, \gamma_u, \gamma_v` in
-the vertical implicit diffusion solves weighted by ``erf.vert_implicit_fac``, vertical implicit diffusion must be
-enabled (`erf.vert_implicit_fac > 0`), and setting ``erf.vert_implicit_fac = 1 1 1`` on compressible levels is
-recommended so that all three Runge-Kutta stages include the full countergradient flux (ERF prints a startup
-warning if any active stage has ``vert_implicit_fac < 1``).
+diagnose :math:`h` (scaled by ``erf.enable_ysu_sat_limiter`` near saturation when enabled), whereas the vertical
+moisture diffusion equation carries no :math:`-\gamma_q` countergradient flux in YSU (matching WRF
+``module_bl_ysu.F``). Because ERF applies :math:`\gamma_\theta, \gamma_u, \gamma_v` only in the vertical implicit
+diffusion solves weighted by ``erf.vert_implicit_fac``, setups without implicit vertical thermal and momentum
+diffusion (such as ``erf.vert_implicit = false``, ``erf.vert_implicit_fac = 0``, ``erf.terrain_type = EB``, or
+anelastic/pseudo-incompressible ``RK2`` levels) abort unless ``erf.enable_ysu_countergradient = false``. On
+compressible levels, setting ``erf.vert_implicit_fac = 1 1 1`` is recommended so that all three Runge-Kutta stages
+include the full countergradient flux; on anelastic/pseudo-incompressible ``MidPoint`` levels, ERF forces
+``vert_implicit_fac = 0`` in the second stage, so the countergradient flux enters the first-stage midpoint
+predictor and is omitted from the final stage update (ERF prints a startup warning in both partial-stage cases).
 
 .. _YSUReferences:
 

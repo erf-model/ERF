@@ -1119,7 +1119,7 @@ public:
   bool enable_ysu_countergradient =
     true; // if true, apply YSU HGAMT/HGAMU/HGAMV countergradient fluxes (and HGAMQ in VPERT)
   bool enable_ysu_sat_limiter =
-    false; // if true, apply saturation limiter to moisture countergradient
+    false; // if true, apply near-saturation limiter to HGAMQ in VPERT
   bool enable_ysu_topdown =
     true; // if true, enable top-down mixing for cloud-topped boundary layers
   bool enable_ysu_entrainment =
@@ -1260,7 +1260,7 @@ public:
  * @var TurbChoice::enable_ysu_countergradient
  * @brief Whether YSU countergradient corrections are enabled.
  * @var TurbChoice::enable_ysu_sat_limiter
- * @brief Whether YSU applies a saturation limiter to moisture countergradient terms.
+ * @brief Whether YSU applies a near-saturation limiter to HGAMQ in VPERT.
  * @var TurbChoice::enable_ysu_topdown
  * @brief Whether YSU top-down mixing is enabled.
  * @var TurbChoice::enable_ysu_entrainment

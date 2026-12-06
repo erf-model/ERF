@@ -52,7 +52,8 @@ The YSU scheme is an enhanced version of the YSU scheme with improved treatment 
 **Key parameters:**
 - `erf.pbl_type = YSU`
 - `erf.pbl_ysu_land_Ribcr = 0.25`
-- `erf.enable_ysu_countergradient = true` (critical for accurate PBL height)
+- `erf.enable_ysu_countergradient = true` (critical for accurate PBL height and nonlocal heat/momentum fluxes)
+- `erf.vert_implicit_fac = 1.0 1.0 1.0` (applies full countergradient fluxes in all three RK3 stages)
 - `erf.enable_ysu_entrainment = true` (important for convective PBL top)
 - `erf.pbl_ysunew_phifac = 8.0` (stability function parameter)
 - `erf.most.surf_temp_flux = 0.1 K*m/s` (prescribed surface heat flux, positive = unstable)
@@ -119,6 +120,7 @@ The YSU scheme is an enhanced version of the YSU scheme with improved treatment 
 **Key parameters:**
 - `erf.pbl_type = YSU`
 - `erf.enable_ysu_countergradient = true`
+- `erf.vert_implicit_fac = 1.0 1.0 1.0`
 - `erf.enable_ysu_entrainment = true`
 - `erf.pbl_ysunew_phifac = 8.0`
 - `erf.ysu_moistvars = true` (moisture effects on diffusivity)

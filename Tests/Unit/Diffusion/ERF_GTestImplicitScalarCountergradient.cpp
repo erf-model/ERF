@@ -323,21 +323,21 @@ TEST(ImplicitScalarCountergradient, YSUThetaConservesAndMatchesReferenceOnFullCo
       ScalarColumn c((form == 0) ? uniform_levels() : stretched_levels());
       c.set_scalar(RhoTheta_comp, th0);
       c.solve(RhoTheta_comp, form, use_sfc_flux);
-      const auto thn    = c.scalar(RhoTheta_comp);
+      const auto th_new = c.scalar(RhoTheta_comp);
       const auto ref_cg = c.reference(RhoTheta_comp, th0, true, use_sfc_flux);
       const auto ref_no = c.reference(RhoTheta_comp, th0, false, use_sfc_flux);
 
       const double expected_budget = c.integral(th0) + (use_sfc_flux ? double(DT) * double(HFX_SFC) : 0.0);
-      EXPECT_NEAR(c.integral(thn), expected_budget, double(tol_for_scale(scale)))
+      EXPECT_NEAR(c.integral(th_new), expected_budget, double(tol_for_scale(scale)))
         << "sfc " << use_sfc_flux << " form " << form_name(form);
 
       for (int k = 0; k < NZ; ++k) {
-        EXPECT_NEAR(thn[k], ref_cg[k], double(tol_for_scale(scale)))
+        EXPECT_NEAR(th_new[k], ref_cg[k], double(tol_for_scale(scale)))
           << "sfc " << use_sfc_flux << " form " << form_name(form) << " k " << k;
       }
       // Positive gamma_theta moves heat upward out of the lowest cell relative to pure downgradient
-      EXPECT_LT(thn[0], ref_no[0]) << "sfc " << use_sfc_flux << " form " << form_name(form);
-      EXPECT_GT(thn[NZ-1], ref_no[NZ-1]) << "sfc " << use_sfc_flux << " form " << form_name(form);
+      EXPECT_LT(th_new[0], ref_no[0]) << "sfc " << use_sfc_flux << " form " << form_name(form);
+      EXPECT_GT(th_new[NZ-1], ref_no[NZ-1]) << "sfc " << use_sfc_flux << " form " << form_name(form);
     }
   }
 }

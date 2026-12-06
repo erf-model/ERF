@@ -2898,9 +2898,12 @@ List of Parameters
 |                                          | implicit solves and HGAMT, HGAMQ in VPERT for PBL height |                    |                  |
 |                                          | diagnosis (moisture diffusion carries no -HGAMQ/h term,  |                    |                  |
 |                                          | as in WRF module_bl_ysu.F); false gives strict local     |                    |                  |
-|                                          | mixing. Requires vertical implicit diffusion; set        |                    |                  |
-|                                          | ``erf.vert_implicit_fac = 1 1 1`` to apply the full      |                    |                  |
-|                                          | countergradient flux in all three RK stages              |                    |                  |
+|                                          | mixing. Aborts without vertical implicit thermal and     |                    |                  |
+|                                          | momentum diffusion (including RK2 anelastic and EB). Set |                    |                  |
+|                                          | ``erf.vert_implicit_fac = 1 1 1`` on compressible levels |                    |                  |
+|                                          | for full countergradient flux in all 3 RK stages; on     |                    |                  |
+|                                          | MidPoint anelastic levels stage 2 has fac = 0, so only   |                    |                  |
+|                                          | the midpoint predictor receives the countergradient flux |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_entrainment**           | YSU only: add the entrainment diffusivity at the         | Boolean            | true             |
 |                                          | first cell above the PBL top (HND06 A9-A13)              |                    |                  |
@@ -2951,7 +2954,8 @@ List of Parameters
 | **erf.enable_mrf_countergradient**       | Enable nonlocal countergradient heat and moisture fluxes | Boolean            | false            |
 |                                          | (HGAMT, HGAMQ) in MRF PBL scheme; requires vertical      |                    |                  |
 |                                          | implicit diffusion (set ``erf.vert_implicit_fac = 1 1 1``|                    |                  |
-|                                          | for full countergradient transport in all RK3 stages)    |                    |                  |
+|                                          | on compressible levels for all RK3 stages; MidPoint      |                    |                  |
+|                                          | anelastic levels apply it only in stage 1)               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_highres_bounds**           | Enable alternative high-resolution grid-dependent        | Boolean            | false            |
 |                                          | diffusivity bounds                                       |                    |                  |
