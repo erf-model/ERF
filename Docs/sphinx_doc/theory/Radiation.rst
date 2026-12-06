@@ -923,12 +923,14 @@ read under ``erf.radiation.``; RRTMGP keys are written in full.
        includes the resolved ``qc``, and ``cloud_fraction`` blends in only the prescribed band). The fraction diagnosed from RH and
        ``qc`` (``cloud_fraction_prog_enable``; see `Cloud Fraction Diagnosis`_) does not
        change this blend; it only scales the cloud-band optical depth in the cloudy column.
-     - Cloud fraction 1 where :math:`q_c + q_i > 0`, else 0. McICA with maximum-random overlap
-       is coded, but with this fraction ``erf.rad_do_subcol_sampling`` has no effect (#5212).
-     - The overlap of cloud layers is not represented, and the blend weight does not vary in
-       space. With ``cloud_fraction = 0``, setting ``cloud_fraction_prog_enable = true`` gives
-       clear-sky fluxes only. Neither model represents overlap in ERF today; only the
-       two-stream model represents partial cloud cover.
+     - Cloud fraction 1 where :math:`q_c + q_i > 0`, else 0, by default; with this fraction
+       ``erf.rad_do_subcol_sampling`` has no effect (#5212). Where SHOC is the PBL scheme,
+       SHOC's fractional cloud cover instead (``erf.rad_cloud_fraction``), sampled by McICA
+       with maximum-random overlap.
+     - In the two-stream model, the overlap of cloud layers is not represented, and the blend
+       weight does not vary in space. With ``cloud_fraction = 0``, setting
+       ``cloud_fraction_prog_enable = true`` gives clear-sky fluxes only. RRTMGP represents
+       partial cloud cover and overlap only with SHOC's cloud fraction.
    * - Cloud optics
      - Cloud band, both modes and both bands: ``cloud_tau_per_layer``, with
        ``cloud_single_scattering_albedo`` and ``cloud_asymmetry_factor`` in the shortwave.
