@@ -3518,6 +3518,24 @@ if(ERF_ENABLE_NETCDF AND ERF_ENABLE_FCOMPARE AND ERF_TEST_PYTHON AND NOT WIN32 A
   unset(TEST_FILES_DIR)
 endif()
 
+# erf.rad_cloud_fraction is checked when RRTMGP is set up, before its tables are read, so
+# these need neither the tables nor the RRTMGP library: shoc without SHOC, an unknown name,
+# and shoc without subcolumn sampling (the deck sets erf.rad_do_subcol_sampling = false),
+# under which SHOC's fractional cloud would overstate the cloud optical depth
+if(ERF_ENABLE_NETCDF)
+  set(_rad_cf_dir ${CMAKE_CURRENT_SOURCE_DIR}/test_files/RRTMGP_SEBHeldDown)
+  add_test_abort(RRTMGP_CloudFraction_NeedsShoc ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction = shoc needs SHOC as the PBL scheme"
+                 "erf.rad_cloud_fraction=shoc")
+  add_test_abort(RRTMGP_CloudFraction_Unknown ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction must be binary or shoc"
+                 "erf.rad_cloud_fraction=fractional")
+  add_test_abort(RRTMGP_CloudFraction_NeedsSampling ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction = shoc needs erf.rad_do_subcol_sampling = true"
+                 "erf.pbl_type=NATIVE_SHOC erf.les_type=None erf.rad_cloud_fraction=shoc")
+  unset(_rad_cf_dir)
+endif()
+
 # TwoStream radiation needs no external library and no gold plotfiles: the
 # column-physics checker verifies the vertical structure of the heating
 # rates, and the header test verifies that qsrc_sw/qsrc_lw are written.
