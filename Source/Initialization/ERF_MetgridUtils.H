@@ -634,10 +634,21 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
         }
     }
 
-    // Check if the data is top-down instead of bottom-up.
-    bool flip_data_required = false;
-    if (orig_z_p[1] > orig_z_p[kmax_orig-1]) flip_data_required = true;
-    if (flip_data_required) amrex::Abort("metgrid initialization flip_data_required. Not yet implemented.");
+    // Level 0 is the surface. metgrid writes the levels above it bottom-up for pressure-level
+    // input but top-down, in the order of the GRIB file, for model-level input such as HRRR's
+    // native hybrid levels (Vtable.raphrrr); WRF's real.exe accepts both. Read the levels
+    // above the surface through kmap, which puts them bottom-up either way.
+    amrex::GpuArray<int,256> kmap;
+    const bool top_down = (kmax_orig > 2) && (orig_z_p[1] > orig_z_p[kmax_orig-1]);
+    kmap[0] = 0;
+    for (int k=1; k < kmax_orig; k++) {
+        kmap[k] = top_down ? kmax_orig - k : k;
+    }
+    if (top_down) {
+        for (int k=1, kk=kmax_orig-1; k < kk; k++, kk--) {
+            amrex::Real tmp = orig_z_p[k]; orig_z_p[k] = orig_z_p[kk]; orig_z_p[kk] = tmp;
+        }
+    }
 
     // Search for the first level above the surface in the origin data.
     // This is needed since the origin model topography will be
@@ -663,7 +674,7 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
         // Insert levels that are below the surface.
         for (int k=1; k < k_above_sfc; k++) {
             ordered_z_p[count] = orig_z_p[k];
-            ordered_data_p[count] = orig_data(i,j,k,src_comp);
+            ordered_data_p[count] = orig_data(i,j,kmap[k],src_comp);
             count++;
         }
 
@@ -714,7 +725,7 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
         // Insert levels that are above the surface.
         for (int k=knext; k < kmax_orig; k++) {
             ordered_z_p[count] = orig_z_p[k];
-            ordered_data_p[count] = orig_data(i,j,k,src_comp);
+            ordered_data_p[count] = orig_data(i,j,kmap[k],src_comp);
             count++;
         }
 
@@ -751,7 +762,7 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
                 continue;
             }
             ordered_z_p[count] = orig_z_p[k];
-            ordered_data_p[count] = orig_data(i,j,k,src_comp);
+            ordered_data_p[count] = orig_data(i,j,kmap[k],src_comp);
             count++;
         }
         kend_order = count;
