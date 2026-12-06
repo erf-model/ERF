@@ -591,6 +591,15 @@ ERF::WriteCheckpointFile () const
             VisMF::Write(mf_rad, amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "Qrad"));
         }
 
+        // SHOC's carried state: its turbulence and buoyancy flux from its last call, and the
+        // cloud fraction radiation reads before its next one
+        if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_carried_state()) {
+            MultiFab shoc_carried(grids[lev],dmap[lev],ShocDriver::NumCarried,0);
+            ShocDriver::set_carried_state_unknown(shoc_carried);
+            native_shoc_driver[lev]->get_carried_state(shoc_carried);
+            VisMF::Write(shoc_carried, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "ShocCarried"));
+        }
+
         IntVect ng = mapfac[lev][MapFacType::m_x]->nGrowVect();
         MultiFab mf_m(ba2d[lev],dmap[lev],1,ng);
         MultiFab::Copy(mf_m,*mapfac[lev][MapFacType::m_x],0,0,1,ng);
@@ -974,7 +983,7 @@ ERF::read_checkpoint_mf_if_present (MultiFab& dst,
                                     const IntVect& dst_ghosts,
                                     bool src_ghosts)
 {
-    if (!amrex::FileExists(mf_name + "_H")) { return false; }
+    if (!erf_checkpoint::file_exists_on_io(mf_name + "_H")) { return false; }
     read_checkpoint_mf(dst, mf_name, lev, scomp, dcomp, ncomp, dst_ghosts, src_ghosts);
     return true;
 }
@@ -1378,7 +1387,7 @@ ERF::ReadCheckpointFile ()
 
     if (sbm_state_manager) {
         const std::string schema_file = restart_chkfile + "/SBM_Schema";
-        if (!FileExists(schema_file)) {
+        if (!erf_checkpoint::file_exists_on_io(schema_file)) {
             Abort("SBM restart is missing required exact-schema file '" + schema_file + "'");
         }
         Vector<char> schema_chars;
@@ -1395,7 +1404,7 @@ ERF::ReadCheckpointFile ()
         }
         if (!boundaries.all_periodic()) {
             const std::string ledger_file = restart_chkfile + "/SBM_BoundaryLedger";
-            if (!FileExists(ledger_file)) {
+            if (!erf_checkpoint::file_exists_on_io(ledger_file)) {
                 Abort("SBM restart is missing its boundary ledger '" + ledger_file + "'");
             }
             Vector<char> ledger_chars;
@@ -1538,7 +1547,7 @@ ERF::ReadCheckpointFile ()
     // NOTE: This read should occur before MakeNewLevelFromScratch
     {
         std::string ZLevelsFile(restart_chkfile + "/zlevels");
-        if (amrex::FileExists(ZLevelsFile)) {
+        if (erf_checkpoint::file_exists_on_io(ZLevelsFile)) {
             Vector<char> ZLevelsfileCharPtr;
             ParallelDescriptor::ReadAndBcastFile(ZLevelsFile, ZLevelsfileCharPtr);
             std::string ZLevelsfileCharPtrString(ZLevelsfileCharPtr.dataPtr());
@@ -1751,7 +1760,7 @@ ERF::ReadCheckpointFile ()
 
     if (solverChoice.compute_mean_vars) {
         const std::string metadata_name(restart_chkfile + "/IntervalMeansHeader");
-        if (!amrex::FileExists(metadata_name)) {
+        if (!erf_checkpoint::file_exists_on_io(metadata_name)) {
             for (int lev = 0; lev <= finest_level; ++lev) {
                 AMREX_ALWAYS_ASSERT(interval_means[lev] != nullptr);
                 interval_means[lev]->setVal(zero);
@@ -1796,7 +1805,7 @@ ERF::ReadCheckpointFile ()
 
                 const std::string mf_name =
                     MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "IntervalMeans");
-                if (!amrex::FileExists(mf_name + "_H")) {
+                if (!erf_checkpoint::file_exists_on_io(mf_name + "_H")) {
                     Abort("Interval-mean metadata exists but data is missing for level " +
                           std::to_string(lev));
                 }
@@ -1856,7 +1865,7 @@ ERF::ReadCheckpointFile ()
     {
          std::string BaseStateFile(restart_chkfile + "/num_base_state_comps");
 
-         if (amrex::FileExists(BaseStateFile))
+         if (erf_checkpoint::file_exists_on_io(BaseStateFile))
          {
              Vector<char> BaseStatefileCharPtr;
              ParallelDescriptor::ReadAndBcastFile(BaseStateFile, BaseStatefileCharPtr);
@@ -1902,7 +1911,7 @@ ERF::ReadCheckpointFile ()
         if (sbm_state_manager) {
             const std::string spectrum_file =
                 MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "SBMSpectrum");
-            if (!FileExists(spectrum_file + "_H")) {
+            if (!erf_checkpoint::file_exists_on_io(spectrum_file + "_H")) {
                 Abort("SBM restart is missing authoritative spectrum for level " + std::to_string(lev));
             }
             auto& spectrum = sbm_state_manager->new_state_for_initialization(lev);
@@ -2008,7 +2017,7 @@ ERF::ReadCheckpointFile ()
                 if (dst == nullptr) { return; }
                 const std::string name =
                     MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", tag);
-                if (amrex::FileExists(name + "_H")) {
+                if (erf_checkpoint::file_exists_on_io(name + "_H")) {
                     MultiFab tmp(convert(ba_chkfile[lev],ixtype),dm_chkfile[lev],1,0);
                     VisMF::Read(tmp, name);
                     dst->ParallelCopy(tmp,0,0,1,IntVect(0),IntVect(0));
@@ -2244,7 +2253,7 @@ ERF::ReadCheckpointFile ()
             if (solverChoice.lsm_type == LandSurfaceType::SLM) {
                 const std::string precip_file =
                     MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "SlmPrecip");
-                if (amrex::FileExists(precip_file + "_H")) {
+                if (erf_checkpoint::file_exists_on_io(precip_file + "_H")) {
                     read_checkpoint_mf(*precip[lev], precip_file, lev, 0, 0, precip[lev]->nComp(),
                                        precip[lev]->nGrowVect(), /*src_ghosts=*/true);
                 } else {
@@ -2285,12 +2294,23 @@ ERF::ReadCheckpointFile ()
 
         // Read the radiation heating rates
         std::string RadFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "Qrad_H");
-        if ((solverChoice.rad_type != RadiationType::None) && amrex::FileExists(RadFileName)) {
+        if ((solverChoice.rad_type != RadiationType::None) && erf_checkpoint::file_exists_on_io(RadFileName)) {
             amrex::Print() << "Reading radiation heating rates" << std::endl;
             int nrad = qheating_rates[lev]->nComp();
             read_checkpoint_mf(*qheating_rates[lev],
                                MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "Qrad"),
                                lev, 0, 0, nrad, IntVect(0));
+        }
+
+        // SHOC's carried state. Without it (a checkpoint from before it was written, or from a
+        // run without SHOC on this level) SHOC starts afresh, as on a new level.
+        if (native_shoc_driver[lev]) {
+            MultiFab shoc_carried(grids[lev],dmap[lev],ShocDriver::NumCarried,0);
+            if (read_checkpoint_mf_if_present(shoc_carried,
+                    MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "ShocCarried"),
+                    lev, 0, 0, ShocDriver::NumCarried, IntVect(0))) {
+                native_shoc_driver[lev]->set_carried_state(shoc_carried);
+            }
         }
 
         IntVect ng = mapfac[lev][MapFacType::m_x]->nGrowVect();
@@ -2301,7 +2321,7 @@ ERF::ReadCheckpointFile ()
         std::string MapFacMFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MapFactor_mx_H");
         read_checkpoint_mf(*mapfac[lev][MapFacType::m_x],
                            MultiFabFileFullPrefix(lev, restart_chkfile, "Level_",
-                                                  amrex::FileExists(MapFacMFileName) ? "MapFactor_mx" : "MapFactor_m"),
+                                                  erf_checkpoint::file_exists_on_io(MapFacMFileName) ? "MapFactor_mx" : "MapFactor_m"),
                            lev, 0, 0, 1, ng, /*src_ghosts=*/true);
 
 #if 0
@@ -2319,7 +2339,7 @@ ERF::ReadCheckpointFile ()
         std::string MapFacUFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MapFactor_ux_H");
         read_checkpoint_mf(*mapfac[lev][MapFacType::u_x],
                            MultiFabFileFullPrefix(lev, restart_chkfile, "Level_",
-                                                  amrex::FileExists(MapFacUFileName) ? "MapFactor_ux" : "MapFactor_u"),
+                                                  erf_checkpoint::file_exists_on_io(MapFacUFileName) ? "MapFactor_ux" : "MapFactor_u"),
                            lev, 0, 0, 1, ng, /*src_ghosts=*/true);
 
 #if 0
@@ -2337,7 +2357,7 @@ ERF::ReadCheckpointFile ()
         std::string MapFacVFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MapFactor_vx_H");
         read_checkpoint_mf(*mapfac[lev][MapFacType::v_x],
                            MultiFabFileFullPrefix(lev, restart_chkfile, "Level_",
-                                                  amrex::FileExists(MapFacVFileName) ? "MapFactor_vx" : "MapFactor_v"),
+                                                  erf_checkpoint::file_exists_on_io(MapFacVFileName) ? "MapFactor_vx" : "MapFactor_v"),
                            lev, 0, 0, 1, ng, /*src_ghosts=*/true);
 
 #if 0
@@ -2353,7 +2373,7 @@ ERF::ReadCheckpointFile ()
         // See if we wrote out LMASK data.  It is restored before the SST and TSK, as it
         // decides where the surface layer takes each of them.
         std::string LMaskFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "LMASK_0_H");
-        if (amrex::FileExists(LMaskFileName))
+        if (erf_checkpoint::file_exists_on_io(LMaskFileName))
         {
             amrex::Print() << "Reading LMASK data" << std::endl;
             int ntimes = 1;
@@ -2391,7 +2411,7 @@ ERF::ReadCheckpointFile ()
 
         // See if we wrote out SST data
         std::string FirstSSTFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "SST_0_H");
-        if (amrex::FileExists(FirstSSTFileName))
+        if (erf_checkpoint::file_exists_on_io(FirstSSTFileName))
         {
             amrex::Print() << "Reading SST data" << std::endl;
             int ntimes = 1;
@@ -2407,7 +2427,7 @@ ERF::ReadCheckpointFile ()
 
         // See if we wrote out TSK data
         std::string FirstTSKFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TSK_0_H");
-        if (amrex::FileExists(FirstTSKFileName))
+        if (erf_checkpoint::file_exists_on_io(FirstTSKFileName))
         {
             amrex::Print() << "Reading TSK data" << std::endl;
             int ntimes = 1;
@@ -2431,7 +2451,7 @@ ERF::ReadCheckpointFile ()
         }
 
         std::string LTypeFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "LANDTYPE_0_H");
-        if (amrex::FileExists(LTypeFileName))
+        if (erf_checkpoint::file_exists_on_io(LTypeFileName))
         {
             amrex::Print() << "Reading LANDTYPE data" << std::endl;
             int ntimes = 1;
@@ -2460,7 +2480,7 @@ ERF::ReadCheckpointFile ()
         }
 
         std::string STypeFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "SOILTYPE_0_H");
-        if (amrex::FileExists(STypeFileName))
+        if (erf_checkpoint::file_exists_on_io(STypeFileName))
         {
             amrex::Print() << "Reading SOILTYPE data" << std::endl;
             int ntimes = 1;
@@ -2489,7 +2509,7 @@ ERF::ReadCheckpointFile ()
         }
 
         std::string FirstUrbanFracFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "URBAN_FRAC_0_H");
-        if (amrex::FileExists(FirstUrbanFracFileName))
+        if (erf_checkpoint::file_exists_on_io(FirstUrbanFracFileName))
         {
             amrex::Print() << "Reading Urban fraction" << std::endl;
             int ntimes = 1;
@@ -2507,7 +2527,7 @@ ERF::ReadCheckpointFile ()
 
         // Read lat/lon if it exists
         std::string LatFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "LAT_H");
-        if (amrex::FileExists(LatFileName)) {
+        if (erf_checkpoint::file_exists_on_io(LatFileName)) {
             amrex::Print() << "Reading Lat/Lon variables" << std::endl;
             lat_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dmap[lev],1,ngv);
             lon_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dmap[lev],1,ngv);
@@ -2519,7 +2539,7 @@ ERF::ReadCheckpointFile ()
 
         // Read sinPhi and cosPhi if it exists
         std::string VarCorFileName = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "SinPhi_H");
-        if (amrex::FileExists(VarCorFileName)) {
+        if (erf_checkpoint::file_exists_on_io(VarCorFileName)) {
             amrex::Print() << "Reading Coriolis factors" << std::endl;
             sinPhi_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dmap[lev],1,ngv);
             cosPhi_m[lev] = std::make_unique<MultiFab>(ba2d[lev],dmap[lev],1,ngv);
@@ -2588,7 +2608,7 @@ ERF::ReadCheckpointFile ()
     // erf.cfl the restored grids are taken as checked, so the restart continues exactly as the
     // run would have; with a different erf.cfl, ComputeDt checks them again
     if (fixed_dt_cfl_limit && fixed_dt[0] > zero &&
-        amrex::FileExists(restart_chkfile + "/fixed_dt_cfl_limit")) {
+        erf_checkpoint::file_exists_on_io(restart_chkfile + "/fixed_dt_cfl_limit")) {
         Vector<char> FixedDtCharPtr;
         ParallelDescriptor::ReadAndBcastFile(restart_chkfile + "/fixed_dt_cfl_limit", FixedDtCharPtr);
         std::istringstream fixed_dt_is(std::string(FixedDtCharPtr.dataPtr()), std::istringstream::in);
@@ -2625,7 +2645,7 @@ ERF::ReadCheckpointFile ()
     // erf.use_variable_beta_s, if it was turned on during the run that wrote the checkpoint and
     // the inputs still leave it unset
     if (solverChoice.auto_variable_beta_s && !solverChoice.use_variable_beta_s &&
-        amrex::FileExists(restart_chkfile + "/variable_beta_s")) {
+        erf_checkpoint::file_exists_on_io(restart_chkfile + "/variable_beta_s")) {
         solverChoice.use_variable_beta_s = true;
         Print() << "Restored erf.use_variable_beta_s = true from the checkpoint" << std::endl;
     }
@@ -2637,7 +2657,7 @@ ERF::ReadCheckpointFile ()
     // restart with the legacy reset-to-zero behavior.
     if (solverChoice.lsm_type == LandSurfaceType::NOAHMP) {
         std::string LsmStepFileName(restart_chkfile + "/lsm_step");
-        if (amrex::FileExists(LsmStepFileName)) {
+        if (erf_checkpoint::file_exists_on_io(LsmStepFileName)) {
             Vector<char> LsmStepCharPtr;
             ParallelDescriptor::ReadAndBcastFile(LsmStepFileName, LsmStepCharPtr);
             std::string LsmStepStr(LsmStepCharPtr.dataPtr());
@@ -2670,7 +2690,7 @@ ERF::ReadCheckpointFile ()
             std::string LsmRestartDir(restart_chkfile + "/noahmp_restart");
             for (int lev = 0; lev <= finest_level; ++lev) {
                 std::string LsmRestartFile = LsmRestartDir + "/Level_" + std::to_string(lev) + ".nc";
-                if (amrex::FileExists(LsmRestartFile)) {
+                if (erf_checkpoint::file_exists_on_io(LsmRestartFile)) {
                     lsm.Read_Lsm_Restart(lev, LsmRestartDir);
                     Print() << "Restored full NoahMP prognostic state from "
                             << LsmRestartFile << " at level " << lev << std::endl;
@@ -2866,7 +2886,7 @@ ERF::ReadVelsOnlyFromCheckpointFile (int lev_to_fill, std::string& chkfile_for_v
     const char* face_name[3] = {"XFace", "YFace", "ZFace"};
     for (int idir = 0; idir < 3; ++idir) {
         const std::string mf_name = MultiFabFileFullPrefix(lev, chkfile_for_vels, "Level_", face_name[idir]);
-        if (!FileExists(mf_name + "_H")) {
+        if (!erf_checkpoint::file_exists_on_io(mf_name + "_H")) {
             Abort("erf.init_vels_from_checkpoint: " + mf_name + "_H not found; does " + chkfile_for_vels +
                   " have level " + std::to_string(lev) + "?");
         }
@@ -2923,7 +2943,7 @@ ERF::ReadCheckpointFileSurfaceLayer ()
             Vector<Vector<Real>> most_plane_avg;
             if (most_time_avg) {
                 const std::string MostAvgFile(restart_chkfile + "/most_time_average" + face);
-                if (amrex::FileExists(MostAvgFile)) {
+                if (erf_checkpoint::file_exists_on_io(MostAvgFile)) {
                     Vector<char> fileCharPtr;
                     ParallelDescriptor::ReadAndBcastFile(MostAvgFile, fileCharPtr);
                     std::string fileCharPtrString(fileCharPtr.dataPtr());
@@ -2963,7 +2983,7 @@ ERF::ReadCheckpointFileSurfaceLayer ()
 
                 auto read_most_var = [&] (const std::string& name, MultiFab* dst) {
                     const std::string mf_name = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", name);
-                    if (amrex::FileExists(mf_name + "_H")) {
+                    if (erf_checkpoint::file_exists_on_io(mf_name + "_H")) {
                         MultiFab m_var;
                         VisMF::Read(m_var, mf_name);
                         // The number of ghost cells depends on whether these live on a 2D or a 3D

@@ -744,7 +744,8 @@ WRF preprocessing to ``wrfinput`` (``erf.init_type = WRFInput``)
 * **Caveats:** only ``erf.terrain_type = StaticFittedMesh`` is allowed.  The vertical grid
   is built from the file (:ref:`subsec:wrfinput-vertical-grid`), and the land models start
   from its land and soil fields (:ref:`subsec:wrfinput-surface-fields`).  Noah-MP reads its
-  land state from its own setup file, which should be this same file
+  land state from its own setup file, which should be this same file; leave
+  ``ERF_SETUP_FILE_01`` out of ``namelist.erf`` and ERF gives Noah-MP this file
   (:ref:`Noah-MP's setup file <subsec:NoahMPSetupFile>`).  For fine grids, see
   :ref:`subsec:TerrainOnFineGrids`.  :ref:`sec:WRFCaseInERF` walks through a whole case:
   a minimal inputs file, which file goes in which input, and the WRF namelist options.

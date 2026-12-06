@@ -15,6 +15,7 @@
 #include "ERF_EOS.H"
 #include "ERF_SaturationUtils.H"
 #include "ERF.H"
+#include "ERF_ReadCheckpointMF.H"
 #include "AMReX_buildInfo.H"
 #include "AMReX_FileSystem.H"
 #include "AMReX_Random.H"
@@ -2880,7 +2881,7 @@ ERF::InitData_post ()
         if (restart_chkfile != "") {
             // Update surface fields if needed (and available)
             const std::string surface_model_header = restart_chkfile + "/SurfaceModel_Header";
-            if (amrex::FileExists(surface_model_header)) {
+            if (erf_checkpoint::file_exists_on_io(surface_model_header)) {
                 m_SurfaceModel->ReadCheckpoint(restart_chkfile);
             } else {
                 amrex::Warning("Checkpoint has no SurfaceModel state; rebuilding it from LSM fields");

@@ -190,8 +190,8 @@ ForceRestoreSnow::read_checkpoint (int lev, const std::string& restart_chkfile,
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SnowSWE");
     const std::string totals_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SnowTotals");
-    const bool has_swe = amrex::FileExists(swe_name + "_H");
-    const bool has_totals = amrex::FileExists(totals_name + "_H");
+    const bool has_swe = erf_checkpoint::file_exists_on_io(swe_name + "_H");
+    const bool has_totals = erf_checkpoint::file_exists_on_io(totals_name + "_H");
     // A checkpoint written without the snow layer has no snow: it starts from the input.
     if (!has_swe && !has_totals) {
         // Once, not per level.

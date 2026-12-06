@@ -6695,6 +6695,40 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
 endif()
 
 #=============================================================================
+# met_em levels written top-down (Tests/test_files/Metgrid_TopDownLevels): metgrid writes
+# the levels above the surface bottom-up for pressure-level input and top-down for
+# model-level input such as HRRR's native levels. flip_met_em.py copies the
+# Exec/RegTests/MetGrid files to bottom_up/ as they are and to top_down/ with those levels
+# reversed; the deck, run from each, must give the same plotfile bit for bit.
+#=============================================================================
+if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND FCOMPARE_EXE AND NOT WIN32)
+  execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                  RESULT_VARIABLE _metgrid_tdl_python_status
+                  OUTPUT_QUIET ERROR_QUIET)
+  if(_metgrid_tdl_python_status EQUAL 0)
+    set(TEST_NAME Metgrid_TopDownLevels)
+    set(TEST_FILES_DIR Metgrid_TopDownLevels)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_make "${ERF_TEST_PYTHON} flip_met_em.py ${PROJECT_SOURCE_DIR}/Exec/RegTests/MetGrid > flip.log")
+    set(_runs "")
+    foreach(_d bottom_up top_down)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${_d}/run.log)
+      string(APPEND _runs " && ( cd ${_d} && rm -rf plt00001 && ( ${MPI_COMMANDS} ${TEST_EXE} ../${TEST_NAME}.i amrex.call_addr2line=0 > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) ) )")
+    endforeach()
+    set(_cmp "${MPI_FCOMP_COMMANDS} ${FCOMPARE_EXE} --abort_if_not_all_found bottom_up/plt00001 top_down/plt00001")
+    add_test(NAME ${TEST_NAME} COMMAND sh -c "${_make}${_runs} && ${_cmp}")
+    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;metgrid"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bottom_up/run.log;${CURRENT_TEST_BINARY_DIR}/top_down/run.log")
+    unset(TEST_FILES_DIR)
+  else()
+    message(STATUS "Skipping Metgrid_TopDownLevels: Python netCDF4 and numpy are required")
+  endif()
+endif()
+
+#=============================================================================
 # A constant sea roughness (erf.most.roughness_type_sea = constant,
 # Tests/test_files/MOST_ConstantSeaRoughness): the deck runs all-water (erf.is_land = 0)
 # and again over land (erf.is_land = 1) with the same options. A water column keeps
