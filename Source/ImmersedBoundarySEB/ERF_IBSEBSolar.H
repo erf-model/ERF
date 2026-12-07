@@ -316,7 +316,7 @@ amrex::Real hemisphere_ray_weight (int n_az, int n_el) noexcept
  * top: buildings stand on the ground, so the lowest point of the ray inside
  * a column is at its entry, and the height only grows along a ray toward a
  * sun above the horizon. The walk over the columns is a 2D digital
- * differential analyser. It stops when the ray rises above the tallest
+ * differential analyzer. It stops when the ray rises above the tallest
  * column or leaves the map (the far field is open ground; in a periodic
  * direction the map spans, the ray wraps round instead).
  *
