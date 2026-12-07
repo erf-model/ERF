@@ -901,7 +901,12 @@ patches meeting across a periodic boundary), and in double precision
 ``TerrainPoisson_Abort_MLMGNotConverged`` (MLMG stops with a message naming the inputs to
 change). In FFT builds ``TerrainPoisson_Hill_SolverAgreement``,
 ``TerrainPoisson_SlopingWalls_SolverAgreement`` and ``TerrainPoisson_OutflowFace_SolverAgreement``
-compare FFT-GMRES on one box with MLMG on split boxes, to 1e-8.
+compare FFT-GMRES on one box with MLMG on split boxes, to 1e-8. ``TerrainPoisson_StretchedWalls_SolverAgreement``
+and ``TerrainPoisson_PartialDepthStretched_SolverAgreement`` make the same comparison on a mesh
+stretched in z (first layer 20 m, ratio 1.1), the first inside slip walls and the second with a
+refined level that covers k = 4 to 11 of 16 layers, so that the slope term at the bottom and at the
+top of a region is taken with the same spacing by both operators
+(:ref:`subsec:TerrainStretchedTopSide`).
 
 Test Location: `Tests/test_files/TerrainPoisson_Hill`_
 
@@ -1014,7 +1019,7 @@ Tiling and threading invariance
 A loop that iterates correctly over ``MFIter`` tiles does the same arithmetic on
 every cell as the untiled loop, only visiting the cells in a different order. So
 changing the tile size or the number of OpenMP threads must not change the
-answer, not even in the last bit. The tests labelled ``tiling`` check this. They
+answer, not even in the last bit. The tests labeled ``tiling`` check this. They
 are not part of the ``regression`` label, because each runs its deck six to ten
 times and is meant for an OpenMP build:
 

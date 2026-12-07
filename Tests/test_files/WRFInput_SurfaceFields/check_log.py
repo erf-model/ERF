@@ -8,7 +8,12 @@
   check_log.py surfacezs LOG         ZS starts at zero: held
   check_log.py drop LOG NAME=N...    the named fields reported with N values outside their
                                      range and not held; the others read; the run completed
-  check_log.py restart LOG           a restart: every field restored from the checkpoint
+  check_log.py restart LOG [--boxes N] [--no-note]
+                                     a restart: every field restored from the checkpoint;
+                                     with --boxes, level 0 of the restart has N boxes;
+                                     with --no-note, no NOTE that the checkpoint holds none
+  check_log.py nofields LOG          a restart with the balance from a checkpoint without
+                                     the fields: none restored, and the NOTE that says so
   check_log.py regrid LOG            level 1 made by a regrid, then moved and widened by the
                                      next: every field of level 0 on its grids both times
   check_log.py tagged LOG            level 1 made by tagging at the start: every field of
@@ -27,6 +32,11 @@ FIELD = re.compile(r"wrfinput surface field (\w+) at level 0: (\d+) components?,
 RESTORED = re.compile(r"wrfinput surface field (\w+) at level 0 restored from the checkpoint: "
                       r"(\d+) components?, min (\S+), max (\S+) \[")
 
+
+# Level 0 of a restart that re-made its grids (erf.regrid_level_0_on_restart)
+BOXES = re.compile(r"RESTART: reading level 0 onto new grids -- the checkpoint has \d+ boxes "
+                   r"at level 0 and this run uses (\d+)")
+NO_FIELDS = "NOTE: the checkpoint holds no wrfinput land and soil field at level 0"
 
 ON_NEW_GRIDS = re.compile(r"wrfinput surface field (\w+) at level 1 on the new grids: "
                           r"(\d+) components?, (\d+) of (\d+) columns from level 0, "
@@ -155,6 +165,24 @@ def main():
         errors = check_fields(log, [], restored=True)
         if "Checking for ALBEDO " in log:
             errors.append("the restart read the fields from the wrfinput file again")
+        if "--boxes" in sys.argv:
+            want = int(sys.argv[sys.argv.index("--boxes") + 1])
+            match = BOXES.search(log)
+            if not match:
+                errors.append("the restart's log does not give the number of level 0 boxes")
+            elif int(match.group(1)) != want:
+                errors.append(f"level 0 of the restart has {match.group(1)} box(es), expected {want}: "
+                              "the restart did not change the grids")
+        if "--no-note" in sys.argv and NO_FIELDS in log:
+            errors.append("the NOTE that the checkpoint holds no field is printed")
+    elif mode == "nofields":
+        errors = []
+        if RESTORED.search(log) or "restored from the checkpoint" in log:
+            errors.append("a field was restored from the checkpoint")
+        if "Checking for ALBEDO " in log:
+            errors.append("the restart read the fields from the wrfinput file again")
+        if NO_FIELDS not in log:
+            errors.append("the NOTE that the checkpoint holds no field is missing")
     elif mode == "regrid":
         errors = check_fields(log, []) + check_regrid(log)
     elif mode == "tagged":

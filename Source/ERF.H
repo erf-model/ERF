@@ -91,6 +91,7 @@
 #include "ERF_ForceRestoreRRTMGP.H"
 #include "ERF_WRFSurfaceFields.H"
 #include "ERF_Plotfile2DCloudOptics.H"
+#include "ERF_Plotfile2DCloudyPBL.H"
 
 #ifdef ERF_USE_WINDFARM
 #include "ERF_WindFarm.H"
@@ -640,7 +641,8 @@ public:
                            amrex::MultiFab& /*dJ_sub*/, amrex::MultiFab& znd_sub,
                            const amrex::MultiFab& mfux_sub, const amrex::MultiFab& mfvy_sub);
 
-    void ImposeBCsOnPhi (int lev, amrex::MultiFab& phi, const amrex::Box& subdomain);
+    void ImposeBCsOnPhi (int lev, amrex::MultiFab& phi, const amrex::Box& subdomain,
+                         bool terrain_extrap = false);
 
     // Init (NOT restart or regrid)
     void init_only (int lev, double time);
@@ -734,6 +736,14 @@ public:
     //! runs (without the input).
     amrex::MultiFab apply_seb_roughness_map (int lev);
 
+    //! With erf.radiation.seb_snow_roughness, give the land columns of level lev the
+    //! roughness length with snow (Douville et al. 1995, Eqs. 9-10): the snow-free roughness
+    //! (the map of apply_seb_roughness_map, or the one land roughness) blended with the snow
+    //! roughness by the level's snow water equivalent. Called before each update of the zlo
+    //! surface layer's fluxes, so also at the start, after a restart and after a regrid. A
+    //! level that runs no ground balance keeps the snow-free roughness.
+    void set_surface_layer_snow_roughness (int lev, bool after_restart = false);
+
     //! The start-up checks of erf.most.roughness_type_land = vegetation_table, then
     //! apply_seb_roughness_map with a report of the range; called once per level from
     //! InitData_post, after the surface layers are made (and the checkpoint is read)
@@ -751,6 +761,11 @@ public:
 
     //! check_seb_surface_layer has run
     bool m_seb_surface_layer_checked = false;
+
+    //! Per level, for set_surface_layer_snow_roughness: bit 1 when the "no ground balance,
+    //! snow-free roughness" warning has been printed, bit 2 when the snow roughness length
+    //! has been checked against the reference height
+    amrex::Vector<int> m_snow_roughness_level_seen;
 
     //! Per level: the "takes its radiation from its parent, no skin coupling" warning
     //! of set_surface_layer_skin has been printed since the level last coupled
@@ -1276,6 +1291,15 @@ public:
                                      const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
                                      amrex::Vector<amrex::Vector<amrex::MultiFab>>& forecast_state);
 
+    void FillFromCustomBinaryFile (const int lev,
+                                   const std::string& filename,
+                                   const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
+                                   amrex::MultiFab& cons,
+                                   amrex::MultiFab& xvel,
+                                   amrex::MultiFab& yvel,
+                                   amrex::MultiFab& zvel,
+                                   amrex::MultiFab& latlon);
+
     void FillSurfaceStateMultiFabs (const int lev,
                                     const std::string& filename,
                                     amrex::Vector<amrex::MultiFab>& surface_state);
@@ -1290,6 +1314,11 @@ public:
                                    const double time,
                                    amrex::Vector<std::unique_ptr<amrex::MultiFab>>& z_phys_nd,
                                    bool regrid_forces_file_read);
+
+    // Copy the time-interpolated SST and land-sea mask of the custom binary surface files
+    //    into sst_lev and lmask_lev of level lev, where the surface layer reads them; with
+    //    check_mask, compare the file's mask with the run's own where it has one
+    void apply_custom_binary_surface_data (int lev, bool check_mask);
 
     void create_background_state_for_ensemble (int lev,
                                                amrex::MultiFab& mf_cc_pert,
@@ -1420,6 +1449,10 @@ public:
     void restore_base_state_params_on_restart ();
 #endif // ERF_USE_NETCDF
 
+    // The state and the base state of a CustomBinary run from erf.custom_binary.init_file
+    //    (see ERF_InitFromCustomBinary.cpp)
+    void init_from_custom_binary (int lev, double elapsed_time);
+
 #ifdef ERF_USE_WINDFARM
     void init_windfarm (int lev);
     void fill_windfarm_markers (int lev);
@@ -1538,6 +1571,28 @@ public:
     std::unique_ptr<amrex::MultiFab>  m_coupled_current_east;
     std::unique_ptr<amrex::MultiFab>  m_coupled_current_north;
     std::unique_ptr<amrex::iMultiFab> m_coupled_current_valid;
+
+    // The coupled fields above on each level above 0 (entry 0 unused), on ba2d[lev], copied
+    // from the level below after each exchange and each regrid: the coupler exchanges on
+    // level 0 only.
+    // Borrowed by the SurfaceLayer like the level-0 fields.
+    struct CoupledSurfaceFieldsOnLevel {
+        std::unique_ptr<amrex::MultiFab>  sst;
+        std::unique_ptr<amrex::iMultiFab> sst_valid;
+        std::unique_ptr<amrex::MultiFab>  current_east;
+        std::unique_ptr<amrex::MultiFab>  current_north;
+        std::unique_ptr<amrex::iMultiFab> current_valid;
+        std::unique_ptr<amrex::MultiFab>  cos_alpha;
+        std::unique_ptr<amrex::MultiFab>  sin_alpha;
+    };
+    amrex::Vector<CoupledSurfaceFieldsOnLevel> m_coupled_fine;
+    CoupledSurfaceFieldsOnLevel& CoupledFieldsOnLevel (int lev);
+    // Copies the coupler's level-0 surface current and SST to every level above 0 and hands
+    // them to the SurfaceLayer. Run at each exchange and after each regrid, which makes the
+    // finer levels' surface layer again without them. Only levels lev_min and up are filled:
+    // those below are unchanged since they were last filled.
+    void FillCoupledCurrentOnFinerLevels (int lev_min = 1);
+    void FillCoupledSSTOnFinerLevels (int lev_min = 1);
 
     // One-shot latch so a misconfigured deck says so once rather than every step.
     bool m_warned_coupled_sst_declined = false;
@@ -1845,9 +1900,20 @@ private:
     // The land and soil fields of the wrfinput file that no land model takes (LAI, VEGFRA,
     // TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, TSLB, SMOIS, ZS, DZS), as read at the initial
     // time. Filled by init_from_wrfinput when the two-stream force-restore balance runs
-    // without a land model; empty otherwise. Written to the checkpoint and read back on a
-    // restart; carried onto the new grids by RemakeLevel.
+    // without a land model (reads_wrf_surface_fields); empty otherwise at a start. Written
+    // to the checkpoint and read back on every restart, whatever that run's inputs, so the
+    // fields stay in the checkpoints of a run that does not use them; carried onto the new
+    // grids by RemakeLevel.
     WRFSurfaceFields wrf_surface_fields;
+
+    //! True when wrf_surface_fields is filled from the wrfinput file at a start: the
+    //! two-stream force-restore balance evolves the surface and no land model takes the
+    //! fields
+    [[nodiscard]] bool reads_wrf_surface_fields () const {
+        return (solverChoice.lsm_type == LandSurfaceType::None) &&
+               (solverChoice.rad_type == RadiationType::TwoStream) &&
+               solverChoice.radChoice.seb_prognostic_enable;
+    }
 
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> sinPhi_m, cosPhi_m; // Coriolis factors on the grid
 
@@ -2517,6 +2583,10 @@ private:
     // are printed once, when a Plot2D stream or a station first needs them
     plotfile2d::CloudOpticsParameters cloud_optics_parameters;
     bool cloud_optics_parameters_printed = false;
+    // erf.plot2d.cloudy_pbl.*, read and checked at startup; the resolved values
+    // are printed once, when a Plot2D stream first needs them
+    plotfile2d::CloudyPBLParameters cloudy_pbl_parameters;
+    bool cloudy_pbl_parameters_printed = false;
     // Raw conserved-state names in component order; the list and its
     // name-to-component map live together in IO/ERF_PlotfileSelection.H
     const amrex::Vector<std::string> cons_names = erf_plotfile::plot3d_conserved_state_names();

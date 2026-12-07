@@ -56,13 +56,14 @@ period (measured in seconds), and :math:`\phi` the latitude.
 Values for ``erf.rotational_time_period``, ``erf.latitude``, and ``erf.coriolis_3d``; the first two are used
 to compute the Coriolis frequency and the last of these determines whether to include the z-component in the Coriolis forcing.
 
-When initializing from a ``wrfinput`` or ``met_em`` file, the latitude at the grid cell centers will be known. For this case, a user may specify
+When initializing from a ``wrfinput``, ``met_em`` or custom binary file, the latitude at the grid cell centers will be known. For this case, a user may specify
 
 ::
 
       variable_coriolis == true
 
 to use the grid latitude, :math:`\phi(y)`, when computing the sine and cosine coefficients above.
+For ``erf.init_type = CustomBinary`` this is the default.
 
 There is no dependence on the radial distance from the center of the earth, thus the curvature of the earth is neglected.
 
@@ -236,6 +237,8 @@ The :math:`u` and :math:`v` velocity forcing in the sponge zones will be read in
           erf.use_xlo_sponge_damping = true
           erf.xlo_sponge_end = 4.0
 
+
+.. _sec:IFTerrain:
 
 Immersed forcing to represent terrain
 -------------------------------------
@@ -564,131 +567,9 @@ The log-law share of the wall coarse face's flux, ``erf.cf_loglaw_fill``, applie
 Immersed forcing to represent buildings
 ---------------------------------------
 
-The immersed forcing capability can also be used to represent buildings.
-The user can specify the use of a wall model (``erf.if_use_most = true``), which follows Monin Obukhov similarity theory but is slightly different than the formulation as described above as there are now horizontal wall cells.
-However, the default behavior is to not use the wall model ((``erf.if_use_most = false``)), in which the behavior would be identical to the first equation described in the previous section.
-
-The top-down schematic below can help breakdown the wall-model behavior when using immersed forcing to represent buildings.
-
-.. _fig:ImmersedForcing_Building:
-
-.. figure:: ../figures/IF_schematic.png
-   :width: 600
-   :align: center
-
-   Top-down view of a building footprint when using immersed forcing.
-
-If a cell is fully immersed (:math:`\beta_r = V_f = 1.0`), then the forcing term takes the following form:
-
-.. math::
-
-    F_{\rho u_i} = -C_{d,m} \left(\sqrt[3]{\Delta x_1 \Delta x_2 \Delta x_3}\right)^{-1} \rho u_i U
-
-If a cell is partially immersed (:math:`0.0 < V_f < 1.0`), then a target velocity is calculated using MOST:
-
-.. math::
-
-    F_{\rho u_i} = -C_{d,m} \left(\sqrt[3]{\Delta x_1 \Delta x_2 \Delta x_3}\right)^{-1} \rho |U_s| (u_i - u_{i,target})
-
-where :math:`u_{i,target} = \left(1 - V_f\right) u_{i,\textrm{MOST}}`. :math:`u_{i,\textrm{MOST}}` is defined as:
-
-.. math::
-
-      u_{i,\mathrm{MOST}} = \frac{u_{\*,i+1}}{\kappa} \left[ \log \left( \frac{0.5 \Delta x_i}{z_{0,\mathrm{w}}} \right) \right]
-
-with
-
-.. math::
-
-          u_{\*,i+1} = U_{i+1, \textrm{tangent}} \frac{\kappa}{\log \left[\frac{1.5 \Delta x_i}{z_{0,\textrm{w}}} \right]}
-
-This formulation is used for all three direction and we assume walls are orthogonal to cell faces.
-If ``erf.if_stability_correction = false`` (which is the default), then MOST simply becomes the log law, for the
-momentum and the temperature forcing alike (see the terrain section above).
-The stability corrections are available for the similarity functions ``erf.if_stability_correction = true``; however, they should only be used with extreme caution as their validity for horizontal walls is questionable.
-For additional details on this formulation, please see see `Wise et al. (2025) <https://essopenarchive.org/doi/full/10.22541/essoar.176659709.97467775/v1>`_.
-
-Similar to the previous section, temperature forcing is also available for the building 'surface'.
-However, the user should proceed with caution when specifying a surface flux or Obukhov length as this pathway is more susceptible to numerical instability as there is no temporal or spatial averaging done in the MOST formulation.
-Efforts to have more realistic thermal boundary conditions using building properties and radiation are a subject of ongoing work.
-
-Inputs that can be used with immersed forcing for buildings are as follows:
-
-::
-
-        erf.buildings_type             = STRING #ImmersedForcing or None
-        erf.buildings_file_name        = STRING
-        erf.if_Cd_scalar               = FLOAT
-        erf.if_Cd_momentum             = FLOAT
-        erf.if_z0                      = FLOAT
-        erf.if_surf_temp_flux          = FLOAT
-        erf.if_init_surf_temp          = FLOAT
-        erf.if_surf_heating_rate       = FLOAT
-        erf.if_Olen                    = FLOAT
-        erf.if_use_most                = BOOL
-        erf.if_stability_correction    = BOOL
-        erf.if_implicit_drag           = BOOL
-        erf.if_implicit_projection     = BOOL
-        erf.immersed_forcing_substep   = BOOL
-
-.. _sec:IFBuildingsImplicitProjection:
-
-With the anelastic or pseudo-incompressible solver the building faces are held by the projection as the terrain faces are
-(see above). By default the drag is a source term and the faces between two solid cells are set to
-zero after the projection, so the partial cells at the walls and the roof (and, when a box edge is
-not on a cell mid-plane, the solid cells next to them) keep a divergence that advects a uniform
-:math:`\theta` into a spurious source.
-``erf.if_implicit_projection = true`` applies the linear drag of the building kernels inside the
-projection instead: :math:`r = w\, C_{d,m} / \sqrt[3]{\Delta x_1 \Delta x_2 \Delta x_3}` on each
-face, without the cap :math:`\min(1, U)` the source term applies, with :math:`w` the weight of the
-kernel's drag toward zero on that face: the blanking :math:`\beta_f` on a partial face without a
-wall law (a partial wall face of :math:`u` or :math:`v` not under the MOST law, or the roof face of
-:math:`w`), one on an interior face, and one on every face between two solid cells, which the
-explicit treatment zeroes after the projection. The MOST wall law itself adds no weight: a
-horizontal wall-law face has :math:`w = 0`, and a :math:`w`-face on the roof row that carries a side
-wall law keeps the roof weight :math:`\beta_f`. The kernels then apply the wall law only, on the
-partial faces that carry it, and the solid faces are not zeroed afterwards. The requirements and
-the choice of solver are those of the terrain case: a mesh without terrain-fitted coordinates
-and ``erf.compressibility_type`` not ``FullyCompressible`` on at least
-one level (a ``FullyCompressible`` level keeps the drag in the source term). A level coarser than the 50 m cutoff of the building forcing
-(:math:`\sqrt{\Delta x \Delta y} > 50` m) has no building blanking, and its faces keep
-:math:`\sigma = 1`. As for terrain, the faces on a non-periodic lateral domain boundary and on a
-coarse/fine boundary keep :math:`\sigma = 1` and take their data from the boundary condition or the
-coarse level. The ``ImmersedBuildingHeatBalance`` test (a box building whose walls and roof are
-half-solid cells, uniform :math:`\theta`, four unequal boxes, 20 steps) requires the fluid-mass-weighted
-mean :math:`\theta` of the domain to stay within 1e-6 K of its start with the implicit projection,
-with and without ``erf.if_snap_partial_cells``, and checks that the explicit treatment exceeds that
-(0.012 K measured). Two limits of the option, shared with the terrain case: a partial face of
-:math:`w` on the roof row that carries a side wall law takes that law from the source term and the
-roof drag from the projection, so its equilibrium velocity is lower than with both in one term
-(by a factor :math:`1/(1 + \mu\,\Delta t)` with :math:`\mu` the law's rate); and the fully
-solid cells still hold their :math:`\rho` and :math:`\rho\theta` while the small flow through them
-(about :math:`0.5` m/s at :math:`C_{d,m} = 50` on 20 m cells) carries :math:`\rho\theta` in and
-out of them, so with a non-uniform :math:`\theta` the building acts as a reservoir at its initial
-value. Dropping the cap also makes the drag on a partial face in a slow wake (:math:`U < 1` m/s)
-stronger than the source term's. See
-`erf-model/ERF#4887 <https://github.com/erf-model/ERF/issues/4887>`_.
-
-The default drag coefficients are different when using the fully compressible solver compared to the anelastic or
-pseudo-incompressible solver (the latter defaults apply if any level is anelastic or pseudo-incompressible).
-This is because the timestep of these two solvers, which get their pressure from a projection and so take no acoustic
-substeps, is typically much coarser than the substep timestep of the fully compressible solver.
-A larger drag coefficient will more quickly force a cell to the desired value; however, there is a stability limit related to the timestep due to the explicit form of the drag term.
-The recommended values are ``erf.if_Cd_scalar = 50.0`` and ``erf.if_Cd_momentum = 500.0`` for the fully compressible solver and
-``erf.if_Cd_scalar = 5.0`` and ``erf.if_Cd_momentum = 50.0`` for the anelastic and pseudo-incompressible solvers
-(note that these are the default values).
-The immersed forcing formulation for buildings has been rigorously tested at grid spacings of 5.0 m and less.
-Caution is needed when using immersed forcing at coarser grid spacings.
-If immersed forcing is causing your simulations to become unstable, the first recommendation is to reduce the drag coefficients.
-
-Immersed forcing for buildings can be used in conjunction with the ``StaticFittedMesh`` terrain option.
-However, currently, the user must specify the z-coordinates using ``erf.terrain_z_levels``.
-In the future, this requirement will be removed.
-Note that the volume fraction is calculated prior to the grid transformation; therefore, building heights when located in steep terrain should be considered approximate.
-
-An example of immersed forcing for a building located on top of a Witch of Agnesi hill is available in ``Exec/RegTests/ImmersedForcingTest``.
-Additional examples are in ``Exec/RegTests/ImmersedForcingTest/wall_model`` demonstrating the wall model and different idealized thermal boundary conditions.
-
+The immersed forcing can also represent buildings. That use, with its wall model, its
+projection and its inputs, is described in :ref:`sec:BuildingsImmersedForcing`, with
+the other building pages under :ref:`sec:Buildings`.
 
 .. _sec:ObsNudging:
 
@@ -768,12 +649,12 @@ north.  The inputs and the station file are described in :ref:`Nudging towards o
 <inputs-obs-nudging>`.
 
 Problem-Specific Forcing
-========================
+------------------------
 
 The following two options can be used to specify external forcing terms.
 
 Pressure Gradient
------------------
+~~~~~~~~~~~~~~~~~
 
 If
 
@@ -790,7 +671,7 @@ then
 where :math:`(\nabla p_{x,ext}, \nabla p_{y,ext}, \nabla p_{z,ext})` are user-specified through ``erf.abl_pressure_grad``.
 
 Geostrophic Forcing
--------------------
+~~~~~~~~~~~~~~~~~~~
 
 If
 

@@ -453,7 +453,7 @@ the smoke tracer is fed at the surface with
 
 where :math:`\epsilon` = :cpp:`erf.fire.smoke_emission_factor` (kg of smoke
 per kg of fuel, default 0.02) and :math:`H_c` is the heat the engine releases
-per kilogram of fuel burnt (``FireEngine::smoke_heat_per_kg``). The emission
+per kilogram of fuel burned (``FireEngine::smoke_heat_per_kg``). The emission
 uses the same held, area-averaged heat flux as the energy injection and is
 placed in the lowest atmospheric cell. The tracer is advected and diffused
 like any other scalar and is plotted as ``smoke``; its integral is printed
@@ -462,11 +462,89 @@ condition, so on a face that ingests the ``scalar`` boundary plane
 (:cpp:`erf.bndry_input_var_names`) the smoke takes the base scalar's plane
 values too.
 
+.. _sec:InputsFire:
+
 Inputs
 ------
 
-The coupling's inputs are listed under :ref:`Inputs <sec:InputsFire>`; an
-engine's own inputs are its own.
+These inputs configure the atmosphere side of the fire coupling described above;
+they need a build with ``ERF_ENABLE_FIRE=ON``
+(``USE_FIRE = TRUE`` with GNU make). The ``erf.fire`` keys are read once at
+start-up by ``FireCouplingParams::read()``, which stops the run on a value
+outside the range given here, naming the key; the three plotfile keys are read
+from ``erf`` with the other output keys. A fire engine reads its own inputs
+besides.
+
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| Parameter                                      | Definition                                                 | Acceptable Values              | Default                |
++================================================+============================================================+================================+========================+
+| **erf.fire.enable**                            | Run a fire (needs a fire engine compiled in, see           | Boolean                        | false                  |
+|                                                | :ref:`sec:FireCoupling`)                                   |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.engine**                            | The fire engine behind the coupling, one of the engines    | String                         | the only one built     |
+|                                                | compiled in (ERF_REGISTER_FIRE_ENGINE); required when      |                                |                        |
+|                                                | several are; with none, setting it stops the run           |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.fire_debug**                        | Print per-step coupling diagnostics                        | Boolean                        | false                  |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.grid_ratio**                        | Fire cells per atmospheric cell in x and y; every x,y box  | Integer >= 1                   | 5                      |
+|                                                | length on the fire grid's level must divide by it          |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.anchor_level**                      | AMR level whose grid the fire grid refines; -1 is the      | -1, or 0 to the finest level   | -1                     |
+|                                                | finest level at start-up. Above level 0 the level must     |                                |                        |
+|                                                | keep its boxes (erf.regrid_int = -1, and no                |                                |                        |
+|                                                | erf.nc_init_file_<lev> at that level or below that starts  |                                |                        |
+|                                                | after the run) and cover one rectangle of full-height      |                                |                        |
+|                                                | columns; with -1, no such file may start after the run     |                                |                        |
+|                                                | above it either; a level below the finest prints a warning |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.coupling_type**                     | Wind used by the fire and whether its heat is injected     | "passive", "lagged",           | "lagged"               |
+|                                                |                                                            | "synchronous"                  |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.heat_flux_alfg**                    | E-folding height of the injected heat [m]                  | Real > 0                       | 45.0                   |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.fire_atm_feedback**                 | Multiplier on the injected fluxes; 0 is one-way coupling   | Real >= 0                      | 1.0                    |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.inject_latent**                     | Inject the latent flux into the vapor equation when        | Boolean                        | true                   |
+|                                                | moisture is active                                         |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.source_mode**                       | Replace the theta and vapor source slots or add to the     | "overwrite", "add"             | "overwrite"            |
+|                                                | rebuilt stage source. Left at the default with another     |                                |                        |
+|                                                | theta source on the fire level (radiation, Rayleigh        |                                |                        |
+|                                                | damping of T, custom forcing or subsidence, slow-step      |                                |                        |
+|                                                | immersed forcing) the run stops: set it explicitly         |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.heat_open_fraction**                | Place the injected heat by the open fraction and roof      | Boolean                        | false                  |
+|                                                | height the engine reports per column                       |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.heat_tendency_density**             | Multiply the injected tendency by the air density          | Boolean                        | false                  |
+|                                                | (injects rho times the flux; for comparison with runs made |                                |                        |
+|                                                | in that form)                                              |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.heat_tendency_exner**               | Divide the rho theta tendency by the cell's Exner function | Boolean                        | true                   |
+|                                                | so the column enthalpy integrates to the fire flux; false  |                                |                        |
+|                                                | (WRF-SFIRE's form) injects Pi times the flux               |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.heat_profile**                      | How the fire heat is placed in the column: "exponential"   | String                         | exponential            |
+|                                                | (e-folding erf.fire.heat_flux_alfg, WRF-SFIRE) or          |                                |                        |
+|                                                | "bottom_cell" (all of it in the lowest cell, as LSFIRE)    |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.smoke_enable**                      | Inject the smoke tracer (needs erf.transport_scalar =      | Boolean                        | false                  |
+|                                                | true)                                                      |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.smoke_emission_factor**             | Smoke mass per unit fuel burned [kg/kg]; needs             | Real >= 0                      | 0.02                   |
+|                                                | ``erf.fire.smoke_enable = true`` (set without it the run   |                                |                        |
+|                                                | stops, or warns when ``smoke_enable = false`` or           |                                |                        |
+|                                                | ``erf.fire.enable = false`` is given)                      |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.plot_file**                         | Prefix of the engine's fire plotfile                       | String                         | ``plt_fire_``          |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.plot_int**                          | Steps between fire plotfiles; <= 0 disables. With neither  | Integer                        | erf.plot_int_1         |
+|                                                | this nor plot_per given, both take erf.plot_int_1 and      |                                |                        |
+|                                                | erf.plot_per_1 (the old erf.fire_plot_* keys stop the run) |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.plot_per**                          | Seconds between fire plotfiles; <= 0 disables              | Real                           | erf.plot_per_1         |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 
 References
 ----------

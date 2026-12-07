@@ -2503,7 +2503,7 @@ TEST(AuxiliaryDiffusion, CombinedBoundCatchesSeparatelyPassingTerms)
 TEST(AuxiliaryDiffusion, DissipationIdentityAndEnergyDecay) { run_dissipation(); }
 TEST(AuxiliaryDiffusion, NGridManufacturedRefinement) { run_refinement(false); }
 TEST(AuxiliaryDiffusion, StretchedGridManufacturedRefinement) { run_refinement(true); }
-TEST(AuxiliaryDiffusion, TerrainCentredStencilIsNotPositive) { run_terrain_counterexample(); }
+TEST(AuxiliaryDiffusion, TerrainCenteredStencilIsNotPositive) { run_terrain_counterexample(); }
 TEST(AuxiliaryDiffusion, TerrainConductancesMatchAffineSlopeOracle) { run_terrain_conductances(); }
 TEST(AuxiliaryDiffusion, TerrainHorizontalDiffusionCrossesKFaces)
 {

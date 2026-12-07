@@ -400,6 +400,10 @@ target_sources(${erf_exe_name}
     # the surface precipitation into rain and frozen parts without counting either twice,
     # and hand its melt water to the hydrology.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSnow.cpp
+    # Motivation: the seb_ground_heat_flux output must be the heat the force-restore surface
+    # conducts into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's
+    # ground heat flux term, and that term alone without the force-restore update.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBGroundHeatFlux.cpp
     # Motivation: the forcing the two-stream model hands Noah-MP must be the
     # downwelling SW and LW at the surface interface and a zenith cosine floored
     # at zero; for SLM its gray direct/diffuse shortwave partition must preserve
@@ -419,6 +423,7 @@ target_sources(${erf_exe_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTopographicShading.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestPlotfile2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudOptics.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudyPBL.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestPlotfileSelection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestStationSampler.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestProvenance.cpp
@@ -1612,6 +1617,7 @@ if(ERF_ENABLE_MPI)
       ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTopographicShading.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudOptics.cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudyPBL.cpp
       # The immersed average down copies the fine sums to the coarse layout: check it across ranks
       ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestImmersedAverageDown.cpp
       # The mismatch count reduces over the ranks: check it across ranks

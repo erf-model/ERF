@@ -684,9 +684,15 @@ endfunction(add_test_two_stream_seb_hydrology)
 # the snow layer (fcompare); a 50 kg/m^2 snowpack melting, which must hold the surface at
 # 273.16 K, close each cell's snow budget, sublimate the covered fraction of the evaporation
 # and absorb the shortwave of the albedo with snow; 1 kg/m^2 melting in one step, which must
-# leave the surface colder than bare ground by L_f melt / C_s and the soil wetter by the
-# snow's water; the melting leg restarted half-way, which must match it (fcompare); and the
-# melting leg with a second level made half-way (Tests/RunTwoStreamSEBSnow.cmake,
+# leave the surface colder than bare ground by L_f (melt + sublimation) / C_s and the soil
+# wetter by the snow's water; the seb_ground_heat_flux output of the bare, melting and
+# one-step legs, which must be C_s (2 pi / tau) (T_s - T_deep) of the plotfile one step
+# earlier; the melting leg restarted half-way, which must match it (fcompare); the
+# melting leg with a second level made half-way; the melting leg under a canopy
+# (seb_vegetation_type); and the melting leg with the snow roughness
+# (seb_snow_roughness), whose z0 must follow Douville et al. (1995) Eqs. 9-10, also after
+# a restart, on two levels, and back to the snow-free value on a restart without the input
+# (Tests/RunTwoStreamSEBSnow.cmake,
 # Tests/test_files/TwoStream_SEBSnow/check_two_stream_seb_snow.py).
 function(add_test_two_stream_seb_snow TEST_NAME)
     set(TEST_FILES_DIR "TwoStream_SEBSnow")
@@ -2623,6 +2629,18 @@ endif()
 
 # These tests will all be built in Exec
 add_test_plotfile_header(Plotfile3D_DryUnavailableSelection "" "erf_exec" "plt00000")
+# A start from a custom binary file, with lateral forcing from files of the same format, on the
+# standard executable (the files are synthetic; see test_files/CustomBinary)
+add_test_r(CustomBinary                      ""  "erf_exec" "plt00010")
+# The same start without lateral forcing: Coriolis and the eye tracker take the latitude and
+# longitude of the file (it reads the file of the CustomBinary test from that test's directory)
+add_test_r(CustomBinary_NoForcing           ""  "erf_exec" "plt00010")
+# With surface forcing: the surface layer takes the SST and the land-sea mask of the surface
+# files (in the CustomBinary test's directory)
+add_test_r(CustomBinary_Surface              ""  "erf_exec" "plt00010")
+# The same forcing with a start from an input sounding: the custom binary forcing works with
+# any initial state
+add_test_r(CustomBinary_SoundingForcing      ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent                    ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")
@@ -2724,7 +2742,7 @@ endfunction(add_test_v_perturbation)
 if(NOT WIN32 AND ERF_TEST_PYTHON)
   add_test_shift_invariance(MovingTerrain_ShiftInvariance MovingTerrain_nosub 10
       "x_velocity z_velocity z_phys" "" "'geometry.prob_lo=50 0 0'")
-  add_test_shift_invariance(ScalarAdvDiff_CentreShiftInvariance ScalarAdvectionUniformU 0
+  add_test_shift_invariance(ScalarAdvDiff_CenterShiftInvariance ScalarAdvectionUniformU 0
       "rhoadv_0" "prob.prob_type=12 prob.rad_0=0.3 prob.xc_frac=0.25 prob.zc_frac=0.25"
       "prob.prob_type=12 prob.rad_0=0.3 prob.xc_frac=0.25 prob.zc_frac=0.25 'geometry.prob_lo=1 1 1'")
   # Couette (prob_type 1): u grows linearly with the height above the bottom, so moving
@@ -3484,6 +3502,24 @@ if(ERF_ENABLE_NETCDF AND ERF_ENABLE_FCOMPARE AND ERF_TEST_PYTHON AND NOT WIN32 A
       ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/coupled/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/wall/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
   unset(TEST_NAME)
   unset(TEST_FILES_DIR)
+endif()
+
+# erf.rad_cloud_fraction is checked when RRTMGP is set up, before its tables are read, so
+# these need neither the tables nor the RRTMGP library: shoc without SHOC, an unknown name,
+# and shoc without subcolumn sampling (the deck sets erf.rad_do_subcol_sampling = false),
+# under which SHOC's fractional cloud would overstate the cloud optical depth
+if(ERF_ENABLE_NETCDF)
+  set(_rad_cf_dir ${CMAKE_CURRENT_SOURCE_DIR}/test_files/RRTMGP_SEBHeldDown)
+  add_test_abort(RRTMGP_CloudFraction_NeedsShoc ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction = shoc needs SHOC as the PBL scheme"
+                 "erf.rad_cloud_fraction=shoc")
+  add_test_abort(RRTMGP_CloudFraction_Unknown ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction must be binary or shoc"
+                 "erf.rad_cloud_fraction=fractional")
+  add_test_abort(RRTMGP_CloudFraction_NeedsSampling ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
+                 "erf.rad_cloud_fraction = shoc needs erf.rad_do_subcol_sampling = true"
+                 "erf.pbl_type=NATIVE_SHOC erf.les_type=None erf.rad_cloud_fraction=shoc")
+  unset(_rad_cf_dir)
 endif()
 
 # TwoStream radiation needs no external library and no gold plotfiles: the
@@ -4269,11 +4305,39 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSnow.i
                  "surface_albedo_sw_diffuse cannot be given with"
                  "erf.radiation.surface_albedo_sw_diffuse=0.2")
-  add_test_abort(TwoStream_SEBSnowAbortVegetation
+  # The snow roughness (erf.radiation.seb_snow_roughness): given without the snow layer, its
+  # length given without it or out of range, and a surface layer whose land roughness the
+  # snow cannot blend onto (a flux type without a roughness length, a roughness file).
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessUnused
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
                  TwoStream_SEBSurfaceLayerFluxes.i
-                 "seb_vegetation_type cannot be given with"
-                 "erf.radiation.seb_snow_enable=true erf.radiation.seb_vegetation_type=10 erf.radiation.seb_surface_layer_uses_moisture=true erf.radiation.seb_soil_type=3 erf.radiation.seb_leaf_area_index=2.0 erf.radiation.seb_surface_layer_uses_skin=true")
+                 "seb_snow_roughness is used only with"
+                 "erf.radiation.seb_snow_roughness=true")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessLengthUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_roughness_length_m is used only with"
+                 "erf.radiation.seb_snow_roughness_length_m=0.002")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessLengthRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_roughness_length_m must be finite and > 0"
+                 "erf.radiation.seb_snow_roughness=true erf.radiation.seb_snow_roughness_length_m=0.0")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessLengthAboveZref
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_roughness_length_m .* must be below erf.most.zref"
+                 "erf.radiation.seb_snow_roughness=true erf.radiation.seb_snow_roughness_length_m=30.0")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessFluxType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_roughness = true cannot be used: the surface layer.s flux type is not moeng"
+                 "erf.radiation.seb_snow_roughness=true erf.surface_layer.flux_type=bulk_coeff erf.most.Cd=0.001 erf.most.Ch=0.001 erf.most.Cq=0.001")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessFile
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "most.roughness_file_name gives each column its roughness"
+                 "erf.radiation.seb_snow_roughness=true erf.most.roughness_file_name=snow_roughness.txt")
   add_test_abort(TwoStream_SEBSnowAbortTMinAboveMelt
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
                  TwoStream_SEBSnow.i
@@ -5616,7 +5680,7 @@ if(NOT WIN32)
                  MoistBubble_Kessler_Restart.i
                  "'qsnow' is a 3D plotfile variable but is not available in this configuration"
                  "${_st_kessler_opts} 'erf.S1.field=qv qsnow'")
-  add_test_abort(StationSampling_Unavailable3D_MisspeltAborts ${_st_kessler_dir}
+  add_test_abort(StationSampling_Unavailable3D_MisspelledAborts ${_st_kessler_dir}
                  MoistBubble_Kessler_Restart.i
                  "'qsnoww' is neither a 3D plotfile variable nor a built-in 2D diagnostic"
                  "${_st_kessler_opts} erf.station_allow_unavailable=true 'erf.S1.field=qv qsnoww'")
@@ -5814,9 +5878,19 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     # level must hold every field of level 0 each time, with the range of the level 0
     # columns under it, and the second regrid must take 64 of its 96 columns from level 0.
     function(add_test_wrfinput_surface_fields TEST_NAME MAKE_OPTIONS RUNTIME_OPTIONS CHECK_MODE RESTART_OPTIONS)
+      # ARGV5: the number of ranks, or "" for a serial run. ARGV6: options of the first run
+      # of a restart leg only; that run then has the balance off and is checked with "off".
       set(_launch "")
-      if(ARGC GREATER 5)
+      set(_np 1)
+      if(ARGC GREATER 5 AND NOT "${ARGV5}" STREQUAL "")
+        set(_np ${ARGV5})
         set(_launch "${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${ARGV5} ${MPIEXEC_PREFLAGS} ")
+      endif()
+      set(_first_only "")
+      set(_first_mode full)
+      if(ARGC GREATER 6)
+        set(_first_only "${ARGV6}")
+        set(_first_mode off)
       endif()
       set(TEST_FILES_DIR WRFInput_SurfaceFields)
       setup_test()
@@ -5829,15 +5903,11 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       else()
         # The first run writes chk00000; the log that is checked is the restart's
         set(_first ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}_first.log)
-        set(_run "rm -rf chk00000 && ${_exe} ${RUNTIME_OPTIONS} erf.check_file=chk erf.check_int=1 > ${_first} 2>&1 && ${ERF_TEST_PYTHON} check_log.py full ${_first} && ${_exe} ${RUNTIME_OPTIONS} erf.restart=chk00000 ${RESTART_OPTIONS} > ${_log} 2>&1")
+        set(_run "rm -rf chk00000 && ${_exe} ${RUNTIME_OPTIONS} ${_first_only} erf.check_file=chk erf.check_int=1 > ${_first} 2>&1 && ${ERF_TEST_PYTHON} check_log.py ${_first_mode} ${_first} && ${_exe} ${RUNTIME_OPTIONS} erf.restart=chk00000 ${RESTART_OPTIONS} > ${_log} 2>&1")
       endif()
       set(_check "${ERF_TEST_PYTHON} check_log.py ${CHECK_MODE}")
       add_test(${TEST_NAME} sh -c
           "${_make} && ( ${_run} || ( tail -n 40 ${_log} && false ) ) && ${_check}")
-      set(_np 1)
-      if(ARGC GREATER 5)
-        set(_np ${ARGV5})
-      endif()
       set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${_np}
           WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
           LABELS "regression;wrfinput" ATTACHED_FILES_ON_FAIL "${_log}")
@@ -5870,7 +5940,17 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "restart WRFInput_SurfaceFields_Restart.log" "max_step=0")
     add_test_wrfinput_surface_fields(WRFInput_SurfaceFields_Restart_OtherGrids
         "" ""
-        "restart WRFInput_SurfaceFields_Restart_OtherGrids.log" "amr.max_grid_size=4")
+        "restart WRFInput_SurfaceFields_Restart_OtherGrids.log --boxes 6" "amr.max_grid_size=4 erf.regrid_level_0_on_restart=true")
+    # A restart without the balance still restores the fields, so they reach the next
+    # checkpoint; a restart that turns the balance on from a checkpoint written without it
+    # finds none and says so in a NOTE
+    add_test_wrfinput_surface_fields(WRFInput_SurfaceFields_Restart_BalanceTurnedOff
+        "" ""
+        "restart WRFInput_SurfaceFields_Restart_BalanceTurnedOff.log --no-note" "erf.radiation.seb_prognostic_enable=false")
+    add_test_wrfinput_surface_fields(WRFInput_SurfaceFields_Restart_BalanceTurnedOn
+        "" ""
+        "nofields WRFInput_SurfaceFields_Restart_BalanceTurnedOn.log" "max_step=0" ""
+        "erf.radiation.seb_prognostic_enable=false")
     set(_sfc_two_levels "amr.max_level=1 amr.ref_ratio_vect=2 2 1 amr.n_error_buf=0 amr.blocking_factor=2 erf.regrid_int=1 erf.v=1 erf.boxa.max_level=1 erf.boxa.in_box_lo=2000.0 2000.0 erf.boxa.in_box_hi=6000.0 6000.0")
     set(_sfc_regrid "${_sfc_two_levels} max_step=3 erf.refinement_indicators=boxa boxb erf.boxa.start_time=0.5 erf.boxa.end_time=1.5 erf.boxb.max_level=1 erf.boxb.in_box_lo=4000.0 2000.0 erf.boxb.in_box_hi=10000.0 6000.0 erf.boxb.start_time=1.5")
     add_test_wrfinput_surface_fields(WRFInput_SurfaceFields_TaggedLevel
@@ -5934,14 +6014,24 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         # checkpoint is then one of a run without the input.
         set(_first ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}_first.log)
         set(_two "max_step=2 erf.check_file=chk erf.check_int=1")
-        # With "restart_deep_off" only the first run sets it.
+        # With "restart_deep_off" only the first run sets it. With "restart_reservoir_off"
+        # the first run has the deep reservoir (seb_deep_prognostic_enable) and the restart
+        # has seb_init_t_deep_from_file in its place.
+        set(_first_only "")
         set(_second "")
         if("${EXPECT}" STREQUAL "restart_deep_on")
           set(_second "erf.radiation.seb_init_t_deep_from_file=true")
         elseif("${EXPECT}" STREQUAL "restart_deep_off")
           set(_second "erf.radiation.seb_init_t_deep_from_file=false")
+        elseif("${EXPECT}" STREQUAL "restart_other_q_deep")
+          # The restart has another seb_q_deep_default: the deep moisture of the two runs
+          # agrees only if the restart reads it from the checkpoint
+          set(_second "erf.radiation.seb_q_deep_default=0.25")
+        elseif("${EXPECT}" STREQUAL "restart_reservoir_off")
+          set(_first_only "erf.radiation.seb_deep_prognostic_enable=true erf.radiation.seb_soil_porosity=0.4")
+          set(_second "erf.radiation.seb_init_t_deep_from_file=true")
         endif()
-        set(_run "rm -rf chk0000? && ( ${_exe} ${RUNTIME_OPTIONS} ${_two} erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} ${RUNTIME_OPTIONS} ${_second} ${_two} erf.restart=chk00001 erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
+        set(_run "rm -rf chk0000? && ( ${_exe} ${RUNTIME_OPTIONS} ${_first_only} ${_two} erf.plot2d_file_1=plt2dA > ${_first} 2>&1 || ( tail -n 40 ${_first} && false ) ) && ( ${_exe} ${RUNTIME_OPTIONS} ${_second} ${_two} erf.restart=chk00001 erf.plot2d_file_1=plt2dB > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
       endif()
       string(REPLACE "@PY@" "${_py}" _check "${CHECK}")
       string(REPLACE "@LOG@" "${_log}" _check "${_check}")
@@ -5951,7 +6041,9 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
           LABELS "regression;wrfinput" ATTACHED_FILES_ON_FAIL "${_log}")
     endfunction(add_test_wrfinput_seb_skin)
     set(_skin_named "@PY@ log @LOG@ 'erf.radiation.seb_init_skin_from_file = true'")
-    # The water column (8, 1) of the file holds -999 K here: a water value is not read
+    # The water column (8, 1) of the file holds -999 K here. The lower boundary file puts its
+    # sea surface temperature there before the copy, so the unit test SEBSkinInit, not this
+    # leg, is the test that the copy does not read a water value
     add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit "--water -999" "" runs
         "@PY@ file plt2d00000 --log @LOG@ --count 78 && @PY@ log @LOG@ 'The restoring temperature stays erf.radiation.seb_t_deep_default = 290 K in every column, up to 10 K from the values set'")
     add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_Off "" "erf.radiation.seb_init_skin_from_file=false" runs
@@ -5965,7 +6057,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_NoFile "" "erf.init_type=Uniform" stops
         "${_skin_named} && @PY@ log @LOG@ 'the initial file of level 0 gave no skin temperature'")
     add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_NotTwoStream "" "erf.radiation_model=None" stops
-        "${_skin_named} && @PY@ log @LOG@ 'needs erf.radiation_model = TwoStream'")
+        "${_skin_named} && @PY@ log @LOG@ 'needs erf.radiation_model = TwoStream' && test ! -e plt2d00000")
     # A second level with a wrfinput file of its own, and a lower boundary file of its own
     set(_skin_nest "amr.max_level=1 amr.ref_ratio_vect='2 2 1' erf.nc_init_file_1=wrfinput_d02")
     add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_Nested "--nest"
@@ -5973,7 +6065,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "@PY@ nested plt2d00000 --log @LOG@ --count 78 --count 62")
     # ... and without one: the level's surface temperature follows its parent's
     add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_NestedParentLow "--nest" "${_skin_nest}" runs
-        "@PY@ file plt2d00000 --log @LOG@ --count 78 && @PY@ log @LOG@ 'level 1: the skin temperature is that of level 0, interpolated'")
+        "@PY@ parentlow plt2d00000 --log @LOG@ --count 78 && @PY@ log @LOG@ 'level 1: the skin temperature is that of level 0, interpolated'")
     add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_AboveRange "--land 350" "" stops
         "${_skin_named} && @PY@ log @LOG@ 'on 1 land column(s)' && @PY@ log @LOG@ '= [200.000000, 340.000000] K'")
     add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_RangeRaised "--land 350"
@@ -5982,6 +6074,11 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_NotPrognostic ""
         "erf.radiation.seb_prognostic_enable=false" stops
         "${_skin_named} && @PY@ log @LOG@ 'needs erf.radiation.seb_prognostic_enable = true'")
+    # The range the balance holds the skin in: a reversed range stops the run with the
+    # two inputs named
+    add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_RangeReversed ""
+        "erf.radiation.seb_prognostic_t_min_k=340 erf.radiation.seb_prognostic_t_max_k=200" stops
+        "@PY@ log @LOG@ 'erf.radiation.seb_prognostic_t_min_k and seb_prognostic_t_max_k must satisfy 0 < t_min_k < t_max_k'")
     if(ERF_ENABLE_MPI)
       add_test_wrfinput_seb_skin(WRFInput_SEBSkinInit_MPI "" "" runs
           "@PY@ file plt2d00000 --log @LOG@ --count 78" 4)
@@ -6048,7 +6145,9 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     # those of the run without a restart, bit for bit; a restart with the input from a
     # checkpoint of a run without it, which keeps 290 K and says so; the input with the deep
     # reservoir (seb_deep_prognostic_enable), at the start, after two steps (within 0.01 K
-    # of TMN and not equal to it) and through a restart; a restart without the input from a
+    # of TMN and not equal to it) and through a restart, where the deep moisture comes back
+    # too; a checkpoint of the reservoir restarted with the input in its place; a second
+    # level made by a regrid after the start; a restart without the input from a
     # checkpoint that holds the field, which goes back to 290 K and says so; a restart of
     # the nest, where the coarse columns under the nest hold the mean of the nest's land
     # TMN after the first step; a land TMN of 150 K, below seb_prognostic_t_min_k; a file
@@ -6059,7 +6158,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     # land TMN of 350 K on each of two ranks, the nest on small boxes and the restart.
     set(_deep_on "erf.radiation.seb_init_t_deep_from_file=true")
     set(_deep_named "@PY@ log @LOG@ 'erf.radiation.seb_init_t_deep_from_file = true'")
-    set(_deep_restart "@PY@ same plt2dA00002 plt2dB00002 --field deep && @PY@ file plt2dB00002 --field deep && @PY@ same plt2dA00002 plt2dB00002 && @PY@ log @LOG@ 'ERF::init_seb_t_deep_from_file' --absent")
+    set(_deep_restart "@PY@ same plt2dA00002 plt2dB00002 --field deep && @PY@ file plt2dB00002 --field deep && @PY@ same plt2dA00002 plt2dB00002 && @PY@ log @LOG@ 'ERF::init_seb_t_deep_from_file' --absent && @PY@ log @LOG@ 'NOTE: erf.radiation.seb_init_t_deep_from_file is not used on a restart'")
     add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit "--tmn-water 350" "${_deep_on} max_step=2" runs
         "@PY@ file plt2d00000 --field deep --log @LOG@ --count 78 && @PY@ file plt2d00002 --field deep && @PY@ file plt2d00000 --log @LOG@ --count 78 && @PY@ log @LOG@ 'water columns keep erf.radiation.seb_t_deep_default = 290 K. The balance does not evolve it.' && @PY@ log @LOG@ 'The restoring temperature stays' --absent")
     add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_Off "" "max_step=2" runs
@@ -6084,8 +6183,17 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "${_deep_on} erf.radiation.seb_deep_prognostic_enable=true erf.radiation.seb_soil_porosity=0.4 max_step=2" runs
         "@PY@ file plt2d00000 --field deep --log @LOG@ --count 78 && @PY@ near plt2d00002 --field deep --tol 0.01 && @PY@ log @LOG@ 'It is the first value of the deep reservoir, which evolves.'")
     add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_DeepPrognostic_Restart ""
-        "${_deep_on} erf.radiation.seb_deep_prognostic_enable=true erf.radiation.seb_soil_porosity=0.4" restart
-        "@PY@ same plt2dA00002 plt2dB00002 --field deep && @PY@ near plt2dB00002 --field deep --tol 0.01 && @PY@ same plt2dA00002 plt2dB00002 && @PY@ log @LOG@ 'ERF::init_seb_t_deep_from_file' --absent")
+        "${_deep_on} erf.radiation.seb_deep_prognostic_enable=true erf.radiation.seb_soil_porosity=0.4" restart_other_q_deep
+        "@PY@ same plt2dA00002 plt2dB00002 --field deep && @PY@ near plt2dB00002 --field deep --tol 0.01 && @PY@ same plt2dA00002 plt2dB00002 && @PY@ same plt2dA00002 plt2dB00002 --field qdeep && @PY@ log @LOG@ 'ERF::init_seb_t_deep_from_file' --absent")
+    # A checkpoint of a run with the deep reservoir, restarted with the deep input in its
+    # place: the deep temperature of the checkpoint is read and stays as it is, and the log
+    # says that the deep moisture of the checkpoint is not read
+    add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_ReservoirCheckpoint "" "" restart_reservoir_off
+        "@PY@ same plt2dA00001 plt2dB00002 --field deep && @PY@ log @LOG@ 'NOTE: the checkpoint holds TwoStream_QDeep, which is not read' && @PY@ log @LOG@ 'NOTE: the deep temperature of the checkpoint is read and does not evolve in this run' && @PY@ log @LOG@ 'NOTE: erf.radiation.seb_init_t_deep_from_file is not used on a restart' && @PY@ log @LOG@ 'ERF::init_seb_t_deep_from_file' --absent")
+    # A second level made by a regrid after the start: its deep temperature is its parent's
+    add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_RegridLevel "--all-land"
+        "${_deep_on} max_step=2 amr.max_level=1 amr.ref_ratio_vect=2 2 1 amr.n_error_buf=0 amr.blocking_factor=2 erf.regrid_int=1 erf.refinement_indicators=boxa erf.boxa.max_level=1 erf.boxa.start_time=0.5 erf.boxa.in_box_lo=2000.0 2000.0 erf.boxa.in_box_hi=6000.0 6000.0"
+        runs "@PY@ file plt2d00000 --all-land --field deep --levels 1 --log @LOG@ --count 96 && @PY@ tagged plt2d00002 --field deep")
     # The input on in the first run only: the restart goes back to the default
     add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_RestartInputOff "" "${_deep_on}" restart_deep_off
         "@PY@ file plt2dA00002 --field deep && @PY@ default plt2dB00002 --field deep && @PY@ log @LOG@ 'NOTE: the checkpoint holds TwoStream_TDeep, which is not read'")
@@ -6103,7 +6211,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_FlagOnWater "--tmn-water -999" "${_deep_on}" stops
         "${_deep_named} && @PY@ log @LOG@ 'the initial file of level 0 gave no usable TMN'")
     add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_NotTwoStream "" "${_deep_on} erf.radiation.seb_init_skin_from_file=false erf.radiation_model=None" stops
-        "${_deep_named} && @PY@ log @LOG@ 'needs erf.radiation_model = TwoStream'")
+        "${_deep_named} && @PY@ log @LOG@ 'needs erf.radiation_model = TwoStream' && test ! -e plt2d00000")
     add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_AboveRange "--tmn-land 350" "${_deep_on}" stops
         "${_deep_named} && @PY@ log @LOG@ 'on 1 land column(s)' && @PY@ log @LOG@ '= [200.000000, 340.000000] K'")
     add_test_wrfinput_seb_skin(WRFInput_SEBDeepInit_BelowRange "--tmn-land 150" "${_deep_on}" stops
@@ -6641,6 +6749,40 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     endif()
   else()
     message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
+  endif()
+endif()
+
+#=============================================================================
+# met_em levels written top-down (Tests/test_files/Metgrid_TopDownLevels): metgrid writes
+# the levels above the surface bottom-up for pressure-level input and top-down for
+# model-level input such as HRRR's native levels. flip_met_em.py copies the
+# Exec/RegTests/MetGrid files to bottom_up/ as they are and to top_down/ with those levels
+# reversed; the deck, run from each, must give the same plotfile bit for bit.
+#=============================================================================
+if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND FCOMPARE_EXE AND NOT WIN32)
+  execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                  RESULT_VARIABLE _metgrid_tdl_python_status
+                  OUTPUT_QUIET ERROR_QUIET)
+  if(_metgrid_tdl_python_status EQUAL 0)
+    set(TEST_NAME Metgrid_TopDownLevels)
+    set(TEST_FILES_DIR Metgrid_TopDownLevels)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_make "${ERF_TEST_PYTHON} flip_met_em.py ${PROJECT_SOURCE_DIR}/Exec/RegTests/MetGrid > flip.log")
+    set(_runs "")
+    foreach(_d bottom_up top_down)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${_d}/run.log)
+      string(APPEND _runs " && ( cd ${_d} && rm -rf plt00001 && ( ${MPI_COMMANDS} ${TEST_EXE} ../${TEST_NAME}.i amrex.call_addr2line=0 > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) ) )")
+    endforeach()
+    set(_cmp "${MPI_FCOMP_COMMANDS} ${FCOMPARE_EXE} --abort_if_not_all_found bottom_up/plt00001 top_down/plt00001")
+    add_test(NAME ${TEST_NAME} COMMAND sh -c "${_make}${_runs} && ${_cmp}")
+    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;metgrid"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bottom_up/run.log;${CURRENT_TEST_BINARY_DIR}/top_down/run.log")
+    unset(TEST_FILES_DIR)
+  else()
+    message(STATUS "Skipping Metgrid_TopDownLevels: Python netCDF4 and numpy are required")
   endif()
 endif()
 
@@ -8090,6 +8232,30 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     set(_tph_snd "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/TerrainPoisson_OutflowFace_SolverAgreement/input_sounding")
     add_test_box_parity(TerrainPoisson_OutflowFace_SolverAgreement TerrainPoisson_Hill "plt00006"
         COMMON_OPTIONS "${_tph_snd} ${_tp_tight} ${_tp_walls} xhi.type=Outflow"
+        REFERENCE_OPTIONS "erf.terrain_poisson_solver=gmres_fft"
+        SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 erf.terrain_poisson_solver=mlmg"
+        FCOMPARE_RTOL "1.0e-8")
+    # erf-model/ERF#5522: a mesh stretched in z (first layer 20 m, each layer 1.1 times the one
+    # below).  The two operators must take the slope term at the bottom and at the top of a
+    # region with the same spacing, the distance between the centers of the two cells inside.
+    # A refined level that stops inside the domain in z (k 4-11 of 16) has both faces on
+    # sloping coordinate surfaces: before, ERF took the spacing at its bottom from the node
+    # below and AMReX from the first cell, and FFT-GMRES and MLMG differed by 8.5e-4 on level
+    # 1 (measured on development); now they agree to 5e-12.  The walled hill on the same
+    # mesh covers the ground and the z-face fluxes next to the walls.  It is a consistency
+    # check: the two operators agreed there on development too (3.9e-11), and it fails
+    # (as SlopingWalls does) when only one of them drops the wall face from the z-face flux.
+    set(_tp_stretch "erf.initial_dz=20.0 erf.grid_stretching_ratio=1.1")
+    set(_tph_snd "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/TerrainPoisson_PartialDepthStretched_SolverAgreement/input_sounding")
+    add_test_box_parity(TerrainPoisson_PartialDepthStretched_SolverAgreement TerrainPoisson_Hill "plt00006"
+        COMMON_OPTIONS "${_tph_snd} ${_tp_tight} ${_tp_partial} ${_tp_stretch} geometry.prob_hi=1280 1280 718.9945972714437"
+        REFERENCE_OPTIONS "amr.max_grid_size=1024 erf.terrain_poisson_solver=gmres_fft"
+        SPLIT_OPTIONS "amr.max_grid_size_x=12 amr.max_grid_size_y=8 erf.terrain_poisson_solver=mlmg"
+        FCOMPARE_RTOL "1.0e-8")
+    set(_tp_walls_stretch "amr.max_level=0 geometry.is_periodic=0 0 0 xlo.type=SlipWall xhi.type=SlipWall ylo.type=SlipWall yhi.type=SlipWall geometry.prob_lo=-640 -640 0 geometry.prob_hi=640 640 718.9945972714437 amr.n_cell=16 16 16")
+    set(_tph_snd "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/TerrainPoisson_StretchedWalls_SolverAgreement/input_sounding")
+    add_test_box_parity(TerrainPoisson_StretchedWalls_SolverAgreement TerrainPoisson_Hill "plt00006"
+        COMMON_OPTIONS "${_tph_snd} ${_tp_tight} ${_tp_walls_stretch} ${_tp_stretch}"
         REFERENCE_OPTIONS "erf.terrain_poisson_solver=gmres_fft"
         SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 erf.terrain_poisson_solver=mlmg"
         FCOMPARE_RTOL "1.0e-8")

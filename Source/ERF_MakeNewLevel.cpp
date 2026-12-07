@@ -1072,6 +1072,7 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     // ********************************************************************************************
     // Create the SurfaceLayer arrays at this (new) level
     // ********************************************************************************************
+    apply_custom_binary_surface_data(lev, true);
     for (OrientationIter oit; oit; ++oit) {
         Orientation ori = oit();
         const bool eb_surface_layer = static_cast<int>(ori) == Orientation::zlo() && use_eb_surface_layer();
@@ -1837,6 +1838,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // ********************************************************************************************
     // Update the SurfaceLayer arrays at this level
     // ********************************************************************************************
+    apply_custom_binary_surface_data(lev, true);
     for (OrientationIter oit; oit; ++oit) {
         Orientation ori = oit();
         if (m_SurfaceLayer[ori] != nullptr) {
@@ -1889,6 +1891,15 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // The custom forcing of this level, on its new grids
     init_custom_forcing(lev, time);
 
+    // SHOC's carried state, on the new grids where the old ones cover them. Elsewhere SHOC
+    // starts afresh, as on a new level.
+    if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_carried_state()) {
+        MultiFab shoc_carried(ba, dm, ShocDriver::NumCarried, 0);
+        ShocDriver::set_carried_state_unknown(shoc_carried);
+        native_shoc_driver[lev]->get_carried_state(shoc_carried);
+        native_shoc_driver[lev]->set_carried_state(shoc_carried);
+    }
+
     // Particle redistribute handled in timeStep() after regrid() completes.
     // Calling it here causes stale-grid crashes.
 }
@@ -1913,6 +1924,11 @@ ERF::ClearLevel (int lev)
     }
     if (auxiliary_inert_tracer && auxiliary_inert_tracer->is_defined(lev)) {
         auxiliary_inert_tracer->destroy(lev);
+    }
+    // A fresh SHOC driver: the old one's diagnostics (the cloud fraction radiation reads)
+    // and carried state must not carry over to a level later made again on the same grids
+    if (native_shoc_driver[lev]) {
+        native_shoc_driver[lev] = std::make_unique<ShocDriver>(lev, solverChoice);
     }
     if (sbm_state_manager && sbm_state_manager->is_defined(lev)) {
         sbm_state_manager->destroy(lev);

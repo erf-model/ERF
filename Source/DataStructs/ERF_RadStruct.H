@@ -848,14 +848,17 @@ public:
 
   /**
    * @brief One bulk snow layer on the force-restore surface (ERF_ForceRestoreSnow.H): the
-   * snow routine of the ISBA scheme as in Douville, Royer and Mahfouf (1995), Sec. 2.1, for
-   * bare ground. Frozen surface precipitation (snow, graupel, hail; for WSM6 and WDM6 also
-   * the cloud ice that fell out) builds a snow water
-   * equivalent; the snow raises the surface albedo, sublimates, and melts where the balance
-   * takes T_s above 273.16 K, with the melt water going to the soil as rain. Needs
-   * seb_prognostic_enable, seb_use_radiation_fluxes, seb_precipitation_source = microphysics,
-   * no surface_albedo_sw_diffuse, no seb_vegetation_type and seb_prognostic_t_min_k at or
-   * below 273.16; init_params() stops otherwise. Default false: the surface has no snow and results are unchanged.
+   * snow routine of the ISBA scheme as in Douville, Royer and Mahfouf (1995), Sec. 2.1, on
+   * bare ground and under vegetation (seb_vegetation_type; the snow then covers the canopy
+   * as it covers the ground, their Eq. 8). Frozen surface precipitation (snow, graupel,
+   * hail; for WSM6 and WDM6 also the cloud ice that fell out) builds a snow water
+   * equivalent; the snow raises the surface albedo, sublimates (taking the latent heat of
+   * fusion from the surface as well, not below seb_prognostic_t_min_k), and melts where
+   * the balance takes T_s above 273.16 K, with the melt water going to the soil as rain.
+   * Needs seb_prognostic_enable, seb_use_radiation_fluxes,
+   * seb_precipitation_source = microphysics, no surface_albedo_sw_diffuse and
+   * seb_prognostic_t_min_k at or below 273.16; init_params() stops otherwise. Default
+   * false: the surface has no snow and results are unchanged.
    */
   bool seb_snow_enable = false;
 
@@ -878,6 +881,25 @@ public:
    * and > 0; given without seb_snow_enable stops at start-up.
    */
   amrex::Real seb_snow_critical_swe_kg_m2 = 10.0;
+
+  /**
+   * @brief With seb_snow_enable, the snow moves the roughness length of the zlo surface
+   * layer's land columns toward the snow's (Douville et al. 1995, Eqs. 9-10): z_0t =
+   * (1 - p_nz0) z_0 + p_nz0 z_0n with p_nz0 = W_n / (W_n + W_crn + 0.408 g z_0), z_0 the
+   * snow-free roughness. Needs seb_snow_enable and a zlo surface layer with the moeng or
+   * rotated flux, a land roughness that is constant or erf.most.roughness_type_land =
+   * vegetation_table, no erf.most.roughness_file_name and no EB terrain (checked by ERF at
+   * start-up, SurfaceLayer::snow_roughness_conflict). Default
+   * false: the snow does not change the roughness and results are unchanged.
+   */
+  bool seb_snow_roughness = false;
+
+  /**
+   * @brief Snow roughness length z_0n [m] (Douville et al. 1995, Eq. 9; their 1e-3 m).
+   * Must be finite and > 0, and below the surface layer's reference height (checked by ERF
+   * once the surface layer exists); given without seb_snow_roughness stops at start-up.
+   */
+  amrex::Real seb_snow_roughness_length_m = 1.0e-3;
 
   /// True when any of the force-restore hydrology inputs is on.
   [[nodiscard]] bool seb_hydrology_enabled () const noexcept
@@ -1103,6 +1125,8 @@ public:
    * - erf.radiation.seb_snow_initial_swe_kg_m2 (real, optional, default 0, >= 0; only with seb_snow_enable)
    * - erf.radiation.seb_snow_albedo (real, optional, default 0.70, in [0, 1]; only with seb_snow_enable)
    * - erf.radiation.seb_snow_critical_swe_kg_m2 (real, optional, default 10, > 0; only with seb_snow_enable)
+   * - erf.radiation.seb_snow_roughness (bool, optional, default false; only with seb_snow_enable)
+   * - erf.radiation.seb_snow_roughness_length_m (real, optional, default 1e-3, > 0; only with seb_snow_roughness)
    *
    * Sub-option queries are only performed when the two-stream model is selected.
    */
@@ -1638,6 +1662,8 @@ public:
     pp.query("radiation.seb_snow_initial_swe_kg_m2", seb_snow_initial_swe_kg_m2);
     pp.query("radiation.seb_snow_albedo", seb_snow_albedo);
     pp.query("radiation.seb_snow_critical_swe_kg_m2", seb_snow_critical_swe_kg_m2);
+    pp.query("radiation.seb_snow_roughness", seb_snow_roughness);
+    pp.query("radiation.seb_snow_roughness_length_m", seb_snow_roughness_length_m);
 
     // The prognostic update needs the SEB fields and the residual, so
     // requesting it turns on the infrastructure it depends on. Report that,
@@ -1873,13 +1899,28 @@ public:
         }
     }
 
-    // Clamp temperature bounds
-    if (!std::isfinite(seb_prognostic_t_min_k)) seb_prognostic_t_min_k = 200.0;
-    if (!std::isfinite(seb_prognostic_t_max_k)) seb_prognostic_t_max_k = 340.0;
-    if (seb_prognostic_t_min_k > seb_prognostic_t_max_k) {
-        amrex::Real tmp = seb_prognostic_t_min_k;
-        seb_prognostic_t_min_k = seb_prognostic_t_max_k;
-        seb_prognostic_t_max_k = tmp;
+    // The range the balance holds the skin in. With the prognostic balance a range that
+    // is not one stops the run. erf.rad_t_sfc and seb_t_deep_default are not tested
+    // against it: with the snow layer a start above the upper bound is a set-up in use
+    // (the bound acts once the snow has melted; CTest TwoStream_SEBSnow, low_bound).
+    if (seb_prognostic_enable) {
+        if (!(std::isfinite(seb_prognostic_t_min_k) && std::isfinite(seb_prognostic_t_max_k) &&
+              seb_prognostic_t_min_k > amrex::Real(0.0) &&
+              seb_prognostic_t_min_k < seb_prognostic_t_max_k)) {
+            amrex::Abort("erf.radiation.seb_prognostic_t_min_k and seb_prognostic_t_max_k "
+                         "must satisfy 0 < t_min_k < t_max_k [K]; got t_min_k = " +
+                         std::to_string(seb_prognostic_t_min_k) + ", t_max_k = " +
+                         std::to_string(seb_prognostic_t_max_k));
+        }
+    } else {
+        // Not used without the prognostic balance
+        if (!std::isfinite(seb_prognostic_t_min_k)) seb_prognostic_t_min_k = 200.0;
+        if (!std::isfinite(seb_prognostic_t_max_k)) seb_prognostic_t_max_k = 340.0;
+        if (seb_prognostic_t_min_k > seb_prognostic_t_max_k) {
+            amrex::Real tmp = seb_prognostic_t_min_k;
+            seb_prognostic_t_min_k = seb_prognostic_t_max_k;
+            seb_prognostic_t_max_k = tmp;
+        }
     }
 
     // Clamp moisture bounds
@@ -2048,7 +2089,8 @@ public:
   {
       if (!seb_snow_enable) {
           for (const char* name : {"seb_snow_initial_swe_kg_m2", "seb_snow_albedo",
-                                   "seb_snow_critical_swe_kg_m2"}) {
+                                   "seb_snow_critical_swe_kg_m2", "seb_snow_roughness",
+                                   "seb_snow_roughness_length_m"}) {
               if (pp.contains((std::string("radiation.") + name).c_str())) {
                   amrex::Abort(std::string("erf.radiation.") + name + " is used only with "
                                "erf.radiation.seb_snow_enable = true");
@@ -2056,11 +2098,15 @@ public:
           }
           return;
       }
-      // The routine is DRM95 Sec. 2.1 with no vegetation: a canopy would neither mask the
-      // snow's albedo nor hold snow.
-      if (seb_vegetation_type != 0) {
-          amrex::Abort("erf.radiation.seb_vegetation_type cannot be given with "
-                       "erf.radiation.seb_snow_enable = true: the snow layer is for bare ground");
+      // With seb_vegetation_type the routine is still DRM95 Sec. 2.1: the snow covers the
+      // canopy as it covers the ground (their Eq. 8), and nothing more is checked here.
+      if (!seb_snow_roughness && pp.contains("radiation.seb_snow_roughness_length_m")) {
+          amrex::Abort("erf.radiation.seb_snow_roughness_length_m is used only with "
+                       "erf.radiation.seb_snow_roughness = true");
+      }
+      if (!(std::isfinite(seb_snow_roughness_length_m) && seb_snow_roughness_length_m > 0.0)) {
+          amrex::Abort("erf.radiation.seb_snow_roughness_length_m must be finite and > 0; got " +
+                       std::to_string(seb_snow_roughness_length_m));
       }
       if (!seb_prognostic_enable) {
           amrex::Abort("erf.radiation.seb_snow_enable needs "

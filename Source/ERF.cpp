@@ -15,6 +15,7 @@
 #include "ERF_EOS.H"
 #include "ERF_SaturationUtils.H"
 #include "ERF.H"
+#include "ERF_ReadCheckpointMF.H"
 #include "AMReX_buildInfo.H"
 #include "AMReX_FileSystem.H"
 #include "AMReX_Random.H"
@@ -225,17 +226,16 @@ ERF::Evolve ()
         initializeTracers((ParGDBBase*)GetParGDB(),z_phys_nd,cur_time);
 #endif
 
-        if(solverChoice.init_type == InitType::HindCast and
-          solverChoice.hindcast_lateral_forcing) {
+        if (solverChoice.custom_binary_lateral_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 WeatherDataInterpolation(lev,cur_time,z_phys_nd,false);
             }
         }
 
-        if(solverChoice.init_type == InitType::HindCast and
-          solverChoice.hindcast_surface_bcs) {
+        if (solverChoice.custom_binary_surface_forcing) {
             for(int lev=0;lev<finest_level+1;lev++){
                 SurfaceDataInterpolation(lev,cur_time,z_phys_nd,false);
+                apply_custom_binary_surface_data(lev, false);
             }
         }
 
@@ -780,11 +780,31 @@ ERF::check_seb_surface_layer ()
                    "skin temperature comes from the checkpoint, or is erf.rad_t_sfc where "
                    "the checkpoint holds none.\n";
     }
+    // The same for the deep temperature. read_checkpoint says what a checkpoint without
+    // TwoStream_TDeep starts it from.
+    if (rc.seb_init_t_deep_from_file && !restart_chkfile.empty()) {
+        Print() << "NOTE: erf.radiation.seb_init_t_deep_from_file is not used on a restart: "
+                   "the deep temperature comes from the checkpoint, or is "
+                   "erf.radiation.seb_t_deep_default where the checkpoint holds none.\n";
+    }
     if (rc.seb_init_soil_moisture_from_file && !restart_chkfile.empty()) {
         Print() << "NOTE: erf.radiation.seb_init_soil_moisture_from_file is not used on a "
                    "restart: the soil water comes from the checkpoint, or is "
                    "erf.radiation.seb_q_sfc_default and seb_q_deep_default where the "
                    "checkpoint holds none.\n";
+    }
+
+    // The snow roughness acts on the zlo surface layer's roughness length; without that
+    // layer set_surface_layer_snow_roughness is never called and the input would go unread.
+    if (rc.seb_snow_roughness) {
+        if (!surface_layer) {
+            Abort("erf.radiation.seb_snow_roughness = true needs zlo.type = surface_layer: the "
+                  "snow changes that layer's roughness length");
+        }
+        const std::string snow_conflict = surface_layer->snow_roughness_conflict();
+        if (!snow_conflict.empty()) {
+            Abort("erf.radiation.seb_snow_roughness = true cannot be used: " + snow_conflict);
+        }
     }
 
     if (!rc.seb_surface_layer_uses_skin) { return; }
@@ -1342,6 +1362,111 @@ ERF::apply_seb_roughness_map (int lev)
                                     solverChoice.radChoice.seb_vegetation_fraction);
     sl->set_land_roughness(lev, z0);
     return z0;
+}
+
+// With erf.radiation.seb_snow_roughness, the land columns of level lev take the roughness
+// length with snow (Douville et al. 1995, Eqs. 9-10; ERF_ForceRestoreSnow.H): the snow-free
+// roughness of each column, blended with the snow roughness by the column's snow water
+// equivalent. The snow-free roughness is formed again at each call (the map of
+// seb_roughness_map with erf.most.roughness_type_land = vegetation_table, else the one land
+// roughness), so the snow acts on it once however often this runs. The water columns keep
+// their roughness. Called before each update of the zlo surface layer's fluxes, and with
+// after_restart once the checkpoint's surface-layer fields are read.
+//
+// after_restart without the switch: the checkpoint's z0 may hold the blend of a run that had
+// the switch on, so the land columns of a constant land roughness are set to it again (the
+// map type is set again by apply_seb_roughness_map). The same values when the checkpoint's
+// run had the switch off.
+//
+// A level that runs no ground balance (it takes its radiation from its parent) evolves no
+// snow and keeps the snow-free roughness; a warning says so once. The ghost columns of a
+// level at a coarse/fine boundary keep it too: set_land_roughness does not fill them. A
+// building footprint holds the initial snow until the first step removes it, and its
+// roughness follows that.
+void
+ERF::set_surface_layer_snow_roughness (int lev, bool after_restart)
+{
+    const RadChoice& rc = solverChoice.radChoice;
+    if (!rc.seb_radiation_selected() || !rc.seb_snow_enable) { return; }
+    const bool blend = rc.seb_snow_roughness;
+    if (!blend && !after_restart) { return; }
+    SurfaceLayer* sl = m_SurfaceLayer.empty() ? nullptr : m_SurfaceLayer[Orientation::zlo()].get();
+    // check_seb_surface_layer stops a run with the switch and no zlo surface layer.
+    if (!sl) { return; }
+    // The initial update_fluxes runs inside InitData_post, before InitData's own call of
+    // the check, which refuses the surface layers the snow roughness cannot act on.
+    if (!m_seb_surface_layer_checked) { check_seb_surface_layer(); }
+    // Without the switch only a surface layer the switch could have acted on is reset.
+    if (!blend && (sl->land_roughness_from_map() || !sl->snow_roughness_conflict().empty())) {
+        return;
+    }
+    const MultiFab* swe = force_restore_land.snow_swe(lev);
+    if (!swe) { return; }
+    if (lev >= static_cast<int>(m_snow_roughness_level_seen.size())) {
+        m_snow_roughness_level_seen.resize(lev + 1, 0);
+    }
+    if (!seb_balance_runs(lev)) {
+        if (blend && !(m_snow_roughness_level_seen[lev] & 1)) {
+            Print() << "WARNING: erf.radiation.seb_snow_roughness: level " << lev
+                    << " takes its radiation from its parent and runs no ground balance (a "
+                       "box that does not start on the ground, or "
+                       "erf.ibseb.two_stream_buildings), so it holds no snow and its surface "
+                       "layer keeps the snow-free roughness.\n";
+            m_snow_roughness_level_seen[lev] |= 1;
+        }
+        return;
+    }
+    // The roughness with snow lies between the snow-free one and the snow's, so the snow's
+    // must be below the reference height too. Checked once per level, by name; a later
+    // change of the reference height is caught by set_land_roughness's own check.
+    if (blend && !(m_snow_roughness_level_seen[lev] & 2)) {
+        const MultiFab* zref = sl->get_zref(lev);
+        if (zref) {
+            const Real zref_min = zref->min(0);
+            if (!(rc.seb_snow_roughness_length_m < zref_min)) {
+                Abort("erf.radiation.seb_snow_roughness_length_m (" +
+                      std::to_string(rc.seb_snow_roughness_length_m) + " m) must be below " +
+                      sl->pp_prefix() + ".most.zref (or the first cell center), " +
+                      std::to_string(zref_min) + " m at its lowest on level " +
+                      std::to_string(lev));
+            }
+        }
+        m_snow_roughness_level_seen[lev] |= 2;
+    }
+
+    // The snow-free roughness of each land column, -1 in each water column.
+    MultiFab z0(swe->boxArray(), swe->DistributionMap(), 1, 0);
+    if (sl->land_roughness_from_map()) {
+        const SEBTypeMaps maps = seb_type_maps(lev);
+        if (!maps.vegetation || !maps.land_mask) {
+            Abort("erf.radiation.seb_snow_roughness = true with " + sl->pp_prefix() +
+                  ".most.roughness_type_land = "
+                  "vegetation_table: level " + std::to_string(lev) +
+                  " holds no land-use categories or land mask");
+        }
+        const MultiFab map = seb_roughness_map(*maps.vegetation, *maps.land_mask,
+                                               rc.seb_vegetation_fraction);
+        // The copy below is box by box: the map and the snow must share their grids.
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            map.boxArray() == z0.boxArray() && map.DistributionMap() == z0.DistributionMap(),
+            "ERF::set_surface_layer_snow_roughness: the land-use roughness map and the snow "
+            "are on different grids");
+        MultiFab::Copy(z0, map, 0, 0, 1, 0);
+    } else {
+        const Real z0_land = sl->roughness();
+        const iMultiFab* land_mask = lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get();
+        seb_assert_land_mask_layout(land_mask, z0, "ERF::set_surface_layer_snow_roughness");
+        for (MFIter mfi(z0, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            const Array4<Real> z = z0.array(mfi);
+            const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
+            ParallelFor(mfi.tilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                z(i, j, k) = mask.water(i, j) ? Real(-1.0) : z0_land;
+            });
+        }
+    }
+    if (blend) { force_restore_land.apply_snow_roughness(lev, z0, rc); }
+    sl->set_land_roughness(lev, z0);
 }
 
 // The start-up checks of erf.most.roughness_type_land = vegetation_table, then
@@ -2881,7 +3006,7 @@ ERF::InitData_post ()
         if (restart_chkfile != "") {
             // Update surface fields if needed (and available)
             const std::string surface_model_header = restart_chkfile + "/SurfaceModel_Header";
-            if (amrex::FileExists(surface_model_header)) {
+            if (erf_checkpoint::file_exists_on_io(surface_model_header)) {
                 m_SurfaceModel->ReadCheckpoint(restart_chkfile);
             } else {
                 amrex::Warning("Checkpoint has no SurfaceModel state; rebuilding it from LSM fields");
@@ -3040,6 +3165,7 @@ ERF::InitData_post ()
             // to redefine the internal arrays in m_SurfaceLayer.
             for (int lev = 0; lev <= finest_level; lev++)
             {
+                apply_custom_binary_surface_data(lev, true);
                 Vector<MultiFab*> mfv_old = {&vars_old[lev][Vars::cons], &vars_old[lev][Vars::xvel],
                                              &vars_old[lev][Vars::yvel], &vars_old[lev][Vars::zvel]};
                 m_SurfaceLayer[ori]->make_SurfaceLayer_at_level(lev,finest_level+1,
@@ -3147,7 +3273,10 @@ ERF::InitData_post ()
 #else
                     double elapsed_time_since_start_low = t_new[lev] + start_time;
 #endif
-                    if (static_cast<int>(ori) == Orientation::zlo()) { set_surface_layer_skin(lev); }
+                    if (static_cast<int>(ori) == Orientation::zlo()) {
+                        set_surface_layer_skin(lev);
+                        set_surface_layer_snow_roughness(lev);
+                    }
                     m_SurfaceLayer[ori]->update_fluxes(lev, t_new[lev], elapsed_time_since_start_low,
                                                        vars_new[lev][Vars::cons],
                                                        z_phys_nd[lev],
@@ -3238,9 +3367,15 @@ ERF::InitData_post ()
 
     // A checkpoint's z0 replaces the map set when the surface layers were made: set it
     // again over land (the same values unless the categories, the table or
-    // erf.radiation.seb_vegetation_fraction changed).
+    // erf.radiation.seb_vegetation_fraction changed). Then the roughness with snow, from
+    // the checkpoint's snow (erf.radiation.seb_snow_roughness), so that z0 is the same
+    // before the first step as in the run that wrote the checkpoint; without the switch,
+    // the snow-free roughness in place of a blend the checkpoint may hold.
     if (!restart_chkfile.empty()) {
-        for (int lev = 0; lev <= finest_level; ++lev) { apply_seb_roughness_map(lev); }
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            apply_seb_roughness_map(lev);
+            set_surface_layer_snow_roughness(lev, true);
+        }
     }
 
     // Initialize the fire coupling and its engine once every surface layer
@@ -3506,6 +3641,12 @@ ERF::InitData_post ()
     // exist, before the step-0 outputs
     if (m_structure_model) { initialize_structure_model(); }
 #endif
+
+    // The combinations the surface energy balance refuses stop the run here, before the
+    // step-0 plotfiles and the initial checkpoint are written. The surface model and the
+    // surface layer exist by now. The check always runs here; the later calls, in
+    // InitData and at the first skin update, act only on a path that did not pass here.
+    if (!m_seb_surface_layer_checked) { check_seb_surface_layer(); }
 
 #ifdef ERF_USE_DUST
     // Dust output of step 0 before the plotfiles and the initial checkpoint
@@ -5029,11 +5170,15 @@ ERF::init_only (int lev, double elapsed_time)
         // we will rebalance after interpolation
         init_from_metgrid(lev);
 #endif
+    } else if (solverChoice.init_type == InitType::CustomBinary) {
+        // The state and the base state from a custom binary file (see
+        // ERF_InitFromCustomBinary.cpp); the physbc's are needed for the base state's ghost cells
+        make_physbcs(lev);
+        init_from_custom_binary(lev, elapsed_time);
     } else if ( (solverChoice.init_type == InitType::Uniform        ) ||
                 (solverChoice.init_type == InitType::ConstantDensity) ||
                 (solverChoice.init_type == InitType::Isentropic     ) ||
                 (solverChoice.init_type == InitType::ConstantDensityLinearTheta     ) ||
-                (solverChoice.init_type == InitType::HindCast       ) ||
                 (solverChoice.init_type == InitType::MoistBaseState ) ) {
         // Initialize a uniform density/entropy background field and base state
         // based on the problem-specified reference density and temperature
@@ -5389,8 +5534,9 @@ ERF::ReadParameters ()
         // their schedules); off, a restart writes nothing until the next scheduled output
         pp.queryAdd("plot_file_on_restart", plot_file_on_restart);
 
-        // Abort on an invalid cloud-optics setting now, not at the first Plot2D write
+        // Abort on an invalid cloud-optics or cloudy-PBL setting now, not at the first Plot2D write
         cloud_optics_parameters = plotfile2d::parse_cloud_optics_parameters();
+        cloudy_pbl_parameters = plotfile2d::parse_cloudy_pbl_parameters();
 
 #ifdef ERF_USE_FIRE
         // The engine's own fire plotfile, on the 3D plotfile schedule unless
@@ -5565,6 +5711,11 @@ ERF::ReadParameters ()
 #endif
 
     solverChoice.init_params(max_level,pp_prefix);
+
+    // A wrflowinp file and the custom binary surface files would both give the surface layer its SST
+    if (!nc_low_file.empty() && solverChoice.custom_binary_surface_forcing) {
+        Abort("erf.nc_low_file and erf.custom_binary.surface_forcing both give the SST; use one of them");
+    }
 
     m_mass_source = MassSource::from_inputs();
     if (m_mass_source) {

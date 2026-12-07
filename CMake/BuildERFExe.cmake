@@ -472,12 +472,11 @@ function(build_erf_lib erf_lib_name)
                    ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp)
   endif()
 
-  # Coupling source is present only on coupling branches.
-  # Build/link branches should compile without requiring this file.
-  if(EXISTS "${SRC_DIR}/Coupling/ERF_to_REMORA.cpp")
-    target_sources(${erf_lib_name} PRIVATE
-                   ${SRC_DIR}/Coupling/ERF_to_REMORA.cpp)
-  endif()
+  # The ERF side of the coupling to an ocean model, which a driver (COASTER) runs.
+  # Compiled in every build, as in GNU make: timeStep calls into it, and it does
+  # nothing unless a driver supplies coupled fields.
+  target_sources(${erf_lib_name} PRIVATE
+                 ${SRC_DIR}/Coupling/ERF_to_REMORA.cpp)
 
   target_sources(${erf_lib_name}
      PRIVATE
@@ -541,6 +540,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Initialization/ERF_WRFSurfaceFields.cpp
        ${SRC_DIR}/Initialization/ERF_InitCustomPertState.cpp
        ${SRC_DIR}/Initialization/ERF_InitCustomTerrain.cpp
+       ${SRC_DIR}/Initialization/ERF_InitFromCustomBinary.cpp
        ${SRC_DIR}/Initialization/ERF_InitFromHSE.cpp
        ${SRC_DIR}/Initialization/ERF_InitFromInputSounding.cpp
        ${SRC_DIR}/Initialization/ERF_InitGeowind.cpp
@@ -566,6 +566,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/IO/ERF_Plotfile2DFill.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DMetadata.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DCloudOptics.cpp
+       ${SRC_DIR}/IO/ERF_Plotfile2DCloudyPBL.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DWaterPath.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DPrecip.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DSampledField.cpp

@@ -14,6 +14,11 @@ itself by name, and plugs into a small interface, ``StructureModel``
 expected to use: ``-DERF_ENABLE_MOVING_BODIES=ON`` (CMake) or
 ``USE_MOVING_BODIES = TRUE`` (GNU make).
 
+.. toctree::
+   :hidden:
+
+   ActuatorCore
+
 What ERF does and what the model does
 -------------------------------------
 
@@ -379,3 +384,20 @@ checkpoint: the first fields after the restart must hold the time of the restart
 and the heat of the fire step before it, which the example engine restores.
 ``Structures_ExampleModel``, without a fire, checks that the model gets no fire
 view.
+
+.. _sec:InputsStructures:
+
+Inputs
+------
+
+This input selects the structure model described above; it needs a build with ``ERF_ENABLE_MOVING_BODIES=ON`` (``USE_MOVING_BODIES = TRUE``
+with GNU make), and a build without it stops the run when the key is set. The
+model reads its own inputs under its own prefix besides.
+
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| Parameter                                      | Definition                                                 | Acceptable Values              | Default                |
++================================================+============================================================+================================+========================+
+| **erf.structures.model**                       | The structure model to run, one of the models compiled in  | String: a registered model     | (none: no model)       |
+|                                                | (ERF_REGISTER_STRUCTURE_MODEL); any other name stops the   | name                           |                        |
+|                                                | run, listing the names that are                            |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+

@@ -200,7 +200,10 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
 #else
             double elapsed_time_since_start_low = time;
 #endif
-            if (static_cast<int>(ori) == Orientation::zlo()) { set_surface_layer_skin(lev); }
+            if (static_cast<int>(ori) == Orientation::zlo()) {
+                set_surface_layer_skin(lev);
+                set_surface_layer_snow_roughness(lev);
+            }
             m_SurfaceLayer[ori]->update_fluxes(lev, time, elapsed_time_since_start_low,
                                                S_old, z_phys_nd[lev], walldist[lev]);
         }

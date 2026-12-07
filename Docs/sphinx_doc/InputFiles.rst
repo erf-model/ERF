@@ -123,6 +123,11 @@ levels and the box of each level. Every value is a best guess from common
 mesoscale-to-LES downscaling practice, not a value taken from a paper; ``--list`` prints
 the phenomena and their guesses, and every guess can be replaced on the command line.
 
+.. tip::
+
+   erftools' agent skill (:ref:`sec:ERFReanalysisSkill`) runs this tool for an HRRR case, along
+   with checking and getting the HRRR files and giving the WPS steps.
+
 ::
 
     python3 Exec/Tools/erfdomainadvisor.py --list

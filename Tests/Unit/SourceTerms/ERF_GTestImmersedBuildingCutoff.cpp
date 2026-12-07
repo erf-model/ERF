@@ -4,7 +4,7 @@
 
 #include "ERF_DataStruct.H"
 
-TEST(ImmersedBuildingCutoff, AllowsNominalFiftyMetreSpacingWithRoundoff)
+TEST(ImmersedBuildingCutoff, AllowsNominalFiftyMeterSpacingWithRoundoff)
 {
     using namespace amrex;
     SolverChoice choice;

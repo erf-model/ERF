@@ -44,7 +44,6 @@ def read_da_inputs(path):
     STRIDE = tuple(int(kv.get("da.roi_stride_" + c, ["1"])[0]) for c in "xyz")
     print("ROI_LO", ROI_LO, "ROI_HI", ROI_HI, "STRIDE", STRIDE)
 
-
 # ------------------------------- plotfile I/O --------------------------------
 class PlotFile:
     """Single-level AMReX plotfile held as one array data[c, k, j, i]."""
