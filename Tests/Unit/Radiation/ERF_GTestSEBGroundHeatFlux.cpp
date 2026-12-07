@@ -157,13 +157,12 @@ TEST(SEBGroundHeatFlux, ZeroWhereTheUpdateDoesNotRun)
     Ground g(true, Real(3.0));
     set_skin(*g.land.seb_t_sfc(0));
     // Water (0) on the columns i < 2, land (1) elsewhere.
+    // No device lambda here: one cannot be launched from a TEST body (a private member).
     iMultiFab mask(g.ba2d, g.dm, 1, 0);
-    for (MFIter mfi(mask); mfi.isValid(); ++mfi) {
-        const auto m = mask.array(mfi);
-        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            m(i, j, k) = (i < 2) ? 0 : 1;
-        });
-    }
+    mask.setVal(1);
+    Box water = g.ba2d.minimalBox();
+    water.setBig(0, 1);
+    mask.setVal(0, water, 0, 1);
     Gpu::streamSynchronize();
     // An update of every column first, so that the water columns hold a restoring heat
     // the masked update has to clear.

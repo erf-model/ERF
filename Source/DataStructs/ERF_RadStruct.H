@@ -852,11 +852,12 @@ public:
    * bare ground. Frozen surface precipitation (snow, graupel, hail; for WSM6 and WDM6 also
    * the cloud ice that fell out) builds a snow water
    * equivalent; the snow raises the surface albedo, sublimates (taking the latent heat of
-   * fusion from the surface as well, not below seb_prognostic_t_min_k), and melts where the balance
-   * takes T_s above 273.16 K, with the melt water going to the soil as rain. Needs
-   * seb_prognostic_enable, seb_use_radiation_fluxes, seb_precipitation_source = microphysics,
-   * no surface_albedo_sw_diffuse, no seb_vegetation_type and seb_prognostic_t_min_k at or
-   * below 273.16; init_params() stops otherwise. Default false: the surface has no snow and results are unchanged.
+   * fusion from the surface as well, not below seb_prognostic_t_min_k), and melts where
+   * the balance takes T_s above 273.16 K, with the melt water going to the soil as rain.
+   * Needs seb_prognostic_enable, seb_use_radiation_fluxes,
+   * seb_precipitation_source = microphysics, no surface_albedo_sw_diffuse, no
+   * seb_vegetation_type and seb_prognostic_t_min_k at or below 273.16; init_params() stops
+   * otherwise. Default false: the surface has no snow and results are unchanged.
    */
   bool seb_snow_enable = false;
 

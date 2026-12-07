@@ -1296,6 +1296,10 @@ The second term is zero where no update ran: without the prognostic mode, before
 update, on a water column, under a building footprint, and where a land-surface model owns the
 surface temperature. The update does not read this field and it is not checkpointed.
 
+**What the field holds without an update:** with ``seb_prognostic_enable = false``, and in the
+first plotfile of a run or of a restart, the field is the input ``seb_grdflx_default`` alone
+(0 by default). It is then an input written back, not a computed flux.
+
 **What this is and is not:** :math:`G_{\text{out}}` is the heat that leaves the bottom of the
 surface layer. The heat that enters it through the surface is
 :math:`R_{\text{net}} - H - \text{LE}` (``seb_sw_net + seb_lw_net - seb_hfx - seb_lh``), the
@@ -1491,7 +1495,9 @@ surface, before the melt:
    T_s^{*} \leftarrow \max\!\left(T_{\min},\; T_s^{*} - \frac{L_f\,E_n\,\Delta t}{C_s}\right),
 
 with :math:`E_n\,\Delta t` the snow the step sublimated and :math:`T_{\min}` =
-``seb_prognostic_t_min_k``.
+``seb_prognostic_t_min_k``. Where :math:`T_{\min}` stops the cooling, the rest of
+:math:`L_f\,E_n\,\Delta t` is not taken from anywhere: it leaves the energy budget of the
+surface, as the heat the balance's own lower bound cuts does.
 
 **What this does:** a snow surface that loses mass to the air cools by
 :math:`L_f E_n` [W m\ :sup:`-2`] more than the balance alone gives (1.7 W m\ :sup:`-2` for
