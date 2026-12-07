@@ -206,8 +206,9 @@ ERF can also start from a binary file of a simple custom format:
     atmosphere on a regular grid of projected x and y and one height per level: density,
     the three velocity components, potential temperature, and the water vapor, cloud water
     and rain mixing ratios, with the latitude and longitude of each column.  erftools writes
-    these from ERA5 and GFS data, and the lateral-forcing data of :ref:`subsec:CustomBinaryRoute` are
-    files of the same format.
+    these from ERA5 and GFS data, most easily through its agent skill
+    (:ref:`sec:ERFReanalysisSkill`), and the lateral-forcing data of
+    :ref:`subsec:CustomBinaryRoute` are files of the same format.
   - The fields are interpolated to the cell centers and faces of level 0 at their physical
     heights, so terrain from ``erf.terrain_file_name`` or an analytic terrain is followed.
     Each column is then put in discrete hydrostatic balance from its lowest cell, holding
@@ -678,6 +679,14 @@ An ERF user should never need to build WRF.  Choose the first of these that fits
    directly, and the run starts as in 1.  This route is available but not yet verified against
    the WPS route (issue `#5511 <https://github.com/erf-model/ERF/issues/5511>`__).
 
+.. tip::
+
+   For routes 2 to 4 -- starting from HRRR, ERA5 or GFS data -- let an AI coding agent do
+   the data steps with erftools' agent skill, ``erf-reanalysis-data``: it chooses the route,
+   checks that the data exist, downloads and converts them, and writes the inputs lines that
+   connect ERF to the files.  See :ref:`sec:ERFReanalysisSkill`.  The sections below
+   describe the routes and the steps it takes.
+
 What each of the first three gives:
 
 .. list-table::
@@ -753,6 +762,12 @@ WRF preprocessing to ``wrfinput`` (``erf.init_type = WRFInput``)
 WPS to ``met_em`` (``erf.init_type = Metgrid``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+.. tip::
+
+   erftools' agent skill (:ref:`sec:ERFReanalysisSkill`) gets the HRRR or GFS files for WPS,
+   runs ``erfdomainadvisor.py`` for an HRRR case, gives the WPS steps, and writes the inputs
+   lines for the ``met_em`` files.
+
 * **What ERF reads:** the sequence of ``met_em`` files named by ``erf.nc_init_file_0``, in
   time order.  The first gives the initial state; all of them give the lateral boundary
   data, so at least two are needed.
@@ -776,6 +791,13 @@ WPS to ``met_em`` (``erf.init_type = Metgrid``)
 
 ERA5 or GFS to custom binary files through erftools (``erf.init_type = CustomBinary``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. tip::
+
+   The recommended way to follow this route is erftools' agent skill
+   (:ref:`sec:ERFReanalysisSkill`): an AI coding agent checks that the ERA5 or GFS data
+   exist, runs ``era5_to_erf`` or ``gfs_to_erf``, checks the files, and writes the inputs
+   lines below with the real file names, times and extents.
 
 * **What ERF reads:** an initial-condition file, ``erf.custom_binary.init_file``, and a
   directory of boundary files, ``erf.custom_binary.boundary_data_dir``, used for lateral forcing
@@ -951,6 +973,11 @@ take the values of that level.
 
 HRRR to ``wrfinput`` and ``wrfbdy`` through erftools (``erf.init_type = WRFInput``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. tip::
+
+   erftools' agent skill (:ref:`sec:ERFReanalysisSkill`) covers this route too, as the
+   unverified alternative to WPS when WPS isn't available.
 
 * **What ERF reads:** the same files as the WRF route above.
 * **Executable:** ``erf_exec``.

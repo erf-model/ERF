@@ -25,6 +25,9 @@ this page says where each one is and links to the pages of this guide that use i
 erftools
 --------
 
+* **An agent skill for real-data runs** -- ``skills/erf-reanalysis-data`` lets an AI coding agent find, download
+  and convert ERA5, GFS or HRRR data with the tools below and write the inputs lines; this is the
+  recommended way to use them.  See :ref:`sec:ERFReanalysisSkill`.
 * **ERA5 and GFS to custom binary files** -- the initial state and the lateral and surface
   forcing of a run with ``erf.init_type = CustomBinary``, and the domain extents for the inputs
   file.  See the READMEs in `notebooks/era5

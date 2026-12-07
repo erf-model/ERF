@@ -8,6 +8,12 @@ binary files (:ref:`sec:WaysToStartARun`), and forced towards the data at the la
 as the run goes on.  This page gives the inputs a hurricane simulation adds, whatever data it
 starts from.
 
+.. tip::
+
+   To get the data for a hurricane case, ask an AI coding agent with erftools' agent skill:
+   for example, "Set up an ERF run of Hurricane Laura from ERA5, starting 2020-08-26 00 UTC,
+   with 3-hourly forcing for 72 hours."  See :ref:`sec:ERFReanalysisSkill`.
+
 Coriolis and the ocean surface
 ------------------------------
 
