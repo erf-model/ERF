@@ -9,6 +9,7 @@
 #include <ctime>
 
 #include <AMReX_FArrayBox.H>
+#include <AMReX_GpuAtomic.H>
 #include <AMReX_Geometry.H>
 #include <AMReX_MultiFabUtil.H>
 #include <AMReX_iMultiFab.H>
@@ -168,6 +169,40 @@ namespace SLM_DSW {
 }
 
 using SLMParameterTable = std::unordered_map<std::string, amrex::Vector<std::pair<std::string, amrex::Vector<amrex::Real>>>>;
+
+/**
+ * The first land cell of an SLM step where a kernel met a state it cannot step from, for
+ * AdvanceSLM to stop the run with after the kernels. A device assert does nothing in a GPU
+ * release build (erf-model/ERF#5554), so the kernels record the cell here instead.
+ */
+struct SLMCellFailure {
+    enum Code : int {
+        none = 0,
+        ground_balance_not_finite,      // value0 = ground skin temperature, value1 = top soil temperature
+        reference_below_displacement    // value0 = reference height, value1 = displacement height
+    };
+    int code = none;
+    int i = 0;
+    int j = 0;
+    amrex::Real value0 = 0.0;
+    amrex::Real value1 = 0.0;
+};
+
+/**
+ * Records a failure at (i, j) unless another cell has already been recorded.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void slm_record_failure (SLMCellFailure* fail, const int code, const int i, const int j,
+                         const amrex::Real value0, const amrex::Real value1) noexcept
+{
+    if (amrex::Gpu::Atomic::CAS(&fail->code, static_cast<int>(SLMCellFailure::none), code)
+        == static_cast<int>(SLMCellFailure::none)) {
+        fail->i = i;
+        fail->j = j;
+        fail->value0 = value0;
+        fail->value1 = value1;
+    }
+}
 
 /**
  * The Simplified Land-surface Model (SLM) supplies lower-boundary
@@ -666,7 +701,9 @@ public:
                                   amrex::Real& bgap, amrex::Real& wgap,
                                   amrex::Real& xl_out, amrex::Real& chil_out, amrex::Real& phi1_out, amrex::Real& phi2_out);
 
-    void transfer_coeff (const amrex::MFIter &mfi);
+    // fail: where a land cell whose reference height is not above its displacement height
+    // is recorded
+    void transfer_coeff (const amrex::MFIter &mfi, SLMCellFailure* fail);
 
     void resistances (const amrex::MFIter &mfi);
 
@@ -676,7 +713,12 @@ public:
     // does not treat (erf-model/ERF#4467).
     void check_canopy_above_freezing (const char* when) const;
 
-    void solve_ground_skin_temperature (const amrex::MFIter &mfi);
+    // fail: where a land cell whose ground energy balance is not finite is recorded; its
+    // ground skin temperature is then left as it was
+    void solve_ground_skin_temperature (const amrex::MFIter &mfi, SLMCellFailure* fail);
+
+    // Stop the run with the cell an SLM step recorded in fail, if any
+    void abort_on_cell_failure (const SLMCellFailure& fail) const;
 
     void soil_water (const amrex::MFIter &mfi);
 
@@ -777,6 +819,9 @@ private:
 
     // timestep
     amrex::Real m_dt;
+
+    // the AMR level of this SLM, for messages
+    int m_lev = 0;
 
     // domain klo-1 or lsm khi
     int khi_lsm;

@@ -2,6 +2,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -267,6 +268,20 @@ void configure_slm_parameters ()
         amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0),
         amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0),
         amrex::Real(1.0)});
+}
+
+/**
+ * Sets one cell of an SLM field (all ranks call it; the rank that owns the cell sets it).
+ */
+void set_cell_value (amrex::MultiFab& mf, const amrex::IntVect& iv, const amrex::Real value)
+{
+    for (amrex::MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        if (!mfi.validbox().contains(iv)) { continue; }
+        auto arr = mf.array(mfi);
+        amrex::ParallelFor(amrex::Box(iv, iv), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            arr(i, j, k) = value;
+        });
+    }
 }
 
 amrex::BoxArray make_surface_box_array (const amrex::BoxArray& soil_boxes)
@@ -1425,6 +1440,146 @@ TEST_F(SLMInterfaceTest, SoilCategoriesOutsideRangeAbortOnLandOnly)
         EXPECT_NO_THROW(land_surface.Initialize_From_Source(
             1, 0, amrex::IntVect(2), LSMTransferMode::ProcessedState))
             << "water cell with soil type " << water_soil;
+    }
+}
+
+
+/**
+ * Couples level 0 of the fixture to its atmosphere, all of it land, and advances it by
+ * nsteps steps of 0.3 s.
+ */
+void advance_land_level (LandSurface& land_surface, SLMTestState& state, const int nsteps)
+{
+    const auto lsm_box = get_slm_data(land_surface, 0, "tsurf")->boxArray();
+    const auto lsm_dm = get_slm_data(land_surface, 0, "tsurf")->DistributionMap();
+    const auto surface_box = make_surface_box_array(lsm_box);
+
+    amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>> sst(1);
+    amrex::Vector<amrex::Vector<std::unique_ptr<amrex::iMultiFab>>> landmask(1);
+    sst[0].resize(1);
+    landmask[0].resize(1);
+    sst[0][0] = std::make_unique<amrex::MultiFab>(surface_box, lsm_dm, 1, amrex::IntVect(0));
+    landmask[0][0] = std::make_unique<amrex::iMultiFab>(surface_box, lsm_dm, 1, amrex::IntVect(0));
+    sst[0][0]->setVal(301.0);
+    landmask[0][0]->setVal(1);
+
+    amrex::MultiFab precip(surface_box, lsm_dm, 1, amrex::IntVect(0));
+    precip.setVal(0.0);
+
+    for (int n = 0; n < nsteps; ++n) {
+        land_surface.Update_Lsm_Vars_Lev(0, state.cons, state.uvel, state.vvel);
+        land_surface.set_LSM_terrain_inputs(0, sst, landmask);
+        land_surface.set_LSM_precip_input(0, &precip);
+        const amrex::Real t = amrex::Real(0.3) * (n + 1);
+        land_surface.Advance(0, amrex::Real(0.3), t, amrex::Real(0.0));
+    }
+}
+
+/**
+ * Gives every soil layer of a level the thickness (DZS) and the depth of its center (ZS) that a
+ * wrfinput file holds, as layers of 0.25 m.
+ */
+void seed_wrfinput_soil_layers (LandSurface& land_surface, const int lev)
+{
+    auto* thickness = get_slm_data(land_surface, lev, "soil_thickness");
+    auto* depth = get_slm_data(land_surface, lev, "node_z");
+    for (amrex::MFIter mfi(*thickness); mfi.isValid(); ++mfi) {
+        auto dz = thickness->array(mfi);
+        auto z = depth->array(mfi);
+        amrex::ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            dz(i, j, k) = amrex::Real(0.25);
+            z(i, j, k) = amrex::Real(0.25) * (amrex::Real(-k) - amrex::Real(0.5));
+        });
+    }
+}
+
+/**
+ * Gives level 0 a state the atmosphere can be coupled to: the fixture's sounding, set as in
+ * SetUp, on the level's own grid.
+ */
+void set_level_atmosphere (SLMTestState& state)
+{
+    state.cons.setVal(1.0);
+    state.cons.setVal(amrex::Real(1.0), Rho_comp, 1);
+    state.cons.setVal(amrex::Real(300.0), RhoTheta_comp, 1);
+    state.cons.setVal(amrex::Real(0.01), RhoQ1_comp, 1);
+    state.uvel.setVal(0.1);
+    state.vvel.setVal(0.1);
+}
+
+// Motivation (erf-model/ERF#5555): real.exe can leave small negative SMOIS on land. Its
+// wetness raised to a fractional power in soil_water made the column's soil state NaN within
+// a few steps. SLM now takes such a value as 0, says how many there were, and stays finite.
+TEST_F(SLMInterfaceTest, NegativeInitialSoilMoistureIsTakenAsZero)
+{
+    ScopedSLMParameterFile parameter_file;
+    initialize_multilevel(1, InitType::WRFInput);
+    set_level_atmosphere(*multilevel_states[0]);
+    seed_transfer_state(0, amrex::Real(295.0), amrex::Real(295.0),
+                        amrex::Real(0.2), amrex::Real(0.0));
+    seed_wrfinput_soil_layers(land_surface, 0);
+    // The top soil layer (k = -1) and the next one of one column
+    auto* wsoil = get_slm_data(land_surface, 0, "wsoil");
+    set_cell_value(*wsoil, amrex::IntVect(AMREX_D_DECL(1, 0, -1)), amrex::Real(-0.005));
+    set_cell_value(*wsoil, amrex::IntVect(AMREX_D_DECL(1, 0, -2)), amrex::Real(-0.0067));
+
+    testing::internal::CaptureStdout();
+    advance_land_level(land_surface, *multilevel_states[0], 5);
+    const std::string log = testing::internal::GetCapturedStdout();
+
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        EXPECT_NE(log.find("SMOIS of the initial file is negative in 2 land soil cells"),
+                  std::string::npos) << log;
+    }
+    EXPECT_GE(wsoil->min(0), amrex::Real(0.0));
+    for (const char* name : {"wsoil", "tsoil", "tsurf"}) {
+        EXPECT_FALSE(get_slm_data(land_surface, 0, name)->contains_nan()) << name;
+    }
+}
+
+// Motivation (erf-model/ERF#5555): a SMOIS that is not finite is a field the file does not
+// give, so the run stops at the start rather than clip it.
+TEST_F(SLMInterfaceTest, NonFiniteInitialSoilMoistureStops)
+{
+    ScopedSLMParameterFile parameter_file;
+    ScopedThrowOnAbort throw_on_abort;
+    initialize_multilevel(1, InitType::WRFInput);
+    set_level_atmosphere(*multilevel_states[0]);
+    seed_transfer_state(0, amrex::Real(295.0), amrex::Real(295.0),
+                        amrex::Real(0.2), amrex::Real(0.0));
+    seed_wrfinput_soil_layers(land_surface, 0);
+    set_cell_value(*get_slm_data(land_surface, 0, "wsoil"),
+                   amrex::IntVect(AMREX_D_DECL(0, 1, -1)),
+                   std::numeric_limits<amrex::Real>::quiet_NaN());
+    try {
+        advance_land_level(land_surface, *multilevel_states[0], 1);
+        ADD_FAILURE() << "expected an abort for a NaN SMOIS";
+    } catch (const amrex::RuntimeError& e) {
+        EXPECT_NE(std::string(e.what()).find("SMOIS of the initial file is not finite in 1 land"),
+                  std::string::npos) << e.what();
+    }
+}
+
+// Motivation (erf-model/ERF#5554): a NaN soil state made the Newton step of the ground skin
+// temperature NaN, which the limit on the step turned into +5 K per iteration, and the device
+// assert meant to catch it does nothing in a GPU release build. The run now stops at the first
+// such step, naming the cell, on every platform and build type.
+TEST_F(SLMInterfaceTest, NonFiniteGroundBalanceStopsWithTheCell)
+{
+    ScopedThrowOnAbort throw_on_abort;
+    advance_land_level(land_surface, *state, 1);
+    ASSERT_FALSE(get_slm_data(land_surface, 0, "tsurf")->contains_nan());
+
+    set_cell_value(*get_slm_data(land_surface, 0, "tsoil"),
+                   amrex::IntVect(AMREX_D_DECL(1, 1, -1)),
+                   std::numeric_limits<amrex::Real>::quiet_NaN());
+    try {
+        advance_land_level(land_surface, *state, 1);
+        ADD_FAILURE() << "expected an abort for a NaN soil temperature";
+    } catch (const amrex::RuntimeError& e) {
+        const std::string msg(e.what());
+        EXPECT_NE(msg.find("the ground energy balance is not finite at level 0, "
+                           "cell (i, j) = (1, 1)"), std::string::npos) << msg;
     }
 }
 

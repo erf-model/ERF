@@ -72,7 +72,7 @@ soil_dz_string (const std::vector<Real>& dz)
 
 /* Initialize lsm data structures */
 void
-SLM::Init (const int& /*lev*/,
+SLM::Init (const int& lev,
            const MultiFab& cons_in,
            const MultiFab& /*u_in*/,
            const MultiFab& /*v_in*/,
@@ -84,6 +84,7 @@ SLM::Init (const int& /*lev*/,
            std::unique_ptr<amrex::MultiFab>& z_phys_nd_in,
            Vector<Vector<std::string>>& nc_init_file)
 {
+    m_lev = lev;
     m_dt = dt;
     m_geom = geom;
     m_geom0 = geom0;
@@ -1192,6 +1193,43 @@ void SLM::init_wrfinput_vars ()
     // If using WRFInput, SLM init needs to be delayed here to use correct values set from WRFInput
     slm_init();
 
+    // The soil moisture SMOIS of the land cells. real.exe can leave small negative values,
+    // whose wetness would make the soil state NaN (a negative number to a fractional power in
+    // soil_water; erf-model/ERF#5555): they are raised to zero, and their number is reported.
+    // A value that is not finite is a field the file does not hold, and stops the run.
+    {
+        const MultiFab& smois = *lsm_fab_vars[LsmVar_SLM::soilw];
+        auto const& smois_ma = smois.const_arrays();
+        auto const& landmask_ma = landmask.const_arrays();
+        const auto r = ParReduce(TypeList<ReduceOpSum, ReduceOpSum, ReduceOpMin>{},
+                                 TypeList<Long, Long, Real>{}, smois, IntVect(0),
+            [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k) noexcept
+                -> GpuTuple<Long, Long, Real>
+            {
+                if (landmask_ma[box_no](i, j, 0) != 1) {
+                    return {0, 0, std::numeric_limits<Real>::max()};
+                }
+                const Real w = smois_ma[box_no](i, j, k);
+                if (!amrex::Math::isfinite(w)) { return {1, 0, std::numeric_limits<Real>::max()}; }
+                return {0, (w < zero) ? 1 : 0, w};
+            });
+        Long n_bad = amrex::get<0>(r);
+        Long n_negative = amrex::get<1>(r);
+        Real smois_min = amrex::get<2>(r);
+        ParallelDescriptor::ReduceLongSum({n_bad, n_negative});
+        ParallelDescriptor::ReduceRealMin(smois_min);
+        if (n_bad > 0) {
+            amrex::Abort("SLM: SMOIS of the initial file is not finite in " + std::to_string(n_bad)
+                         + " land soil cells of level " + std::to_string(m_lev)
+                         + "; the file must give the soil moisture of every land column");
+        }
+        if (n_negative > 0) {
+            amrex::Print() << "NOTE: SLM: SMOIS of the initial file is negative in " << n_negative
+                           << " land soil cells of level " << m_lev << " (smallest "
+                           << smois_min << " m3/m3); those values are taken as 0\n";
+        }
+    }
+
     // Convert soil moisture from wrfinput to soil wetness for SLM
     for (MFIter mfi(*lsm_fab_vars[LsmVar_SLM::soilw], TileNoZ()); mfi.isValid(); ++mfi) {
         const Box box = mfi.tilebox();
@@ -1202,7 +1240,8 @@ void SLM::init_wrfinput_vars ()
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             if (landmask_arr(i, j, 0) == 1) {
-                wsoil_arr(i, j, k) /= poro_soil_arr(i, j, k);
+                wsoil_arr(i, j, k) = std::max(amrex::Real(zero), wsoil_arr(i, j, k))
+                                   / poro_soil_arr(i, j, k);
             }
         });
     }
@@ -3250,6 +3289,10 @@ SLM::AdvanceSLM ()
         soil_nudging(mfi);
     }
 
+    // The first land cell this step cannot be stepped from, checked once after the loop
+    Gpu::DeviceScalar<SLMCellFailure> d_fail(SLMCellFailure{});
+    SLMCellFailure* fail = d_fail.dataPtr();
+
     for ( MFIter mfi(landtype, TileNoZ()); mfi.isValid(); ++mfi) {
         auto box = mfi.tilebox();
 
@@ -3432,7 +3475,7 @@ SLM::AdvanceSLM ()
         });
 
         // Calculate turbulent transfer coeff between reference level and surface
-        transfer_coeff(mfi);
+        transfer_coeff(mfi, fail);
 
         // Calculate aerodynamic resistances + stomatal resistance
         resistances(mfi);
@@ -3444,7 +3487,7 @@ SLM::AdvanceSLM ()
         //from gSAM-SLM
         fluxes_canopy(mfi); // compute both sHF and LHF of canopy
 
-        solve_ground_skin_temperature(mfi);
+        solve_ground_skin_temperature(mfi, fail);
 
         // Calculate soil moisture increment
         soil_water(mfi);
@@ -3532,6 +3575,8 @@ SLM::AdvanceSLM ()
         });
     }
 
+    abort_on_cell_failure(d_fail.dataValue());
+
     lsm_fab_vars[LsmVar_SLM::tsurf]->FillBoundary(m_geom.periodicity());
     lsm_fab_vars[LsmVar_SLM::ustar]->FillBoundary(m_geom.periodicity());
     lsm_fab_vars[LsmVar_SLM::tstar]->FillBoundary(m_geom.periodicity());
@@ -3547,6 +3592,25 @@ SLM::AdvanceSLM ()
     lsm_fab_flux[LsmFlux_SLM::olen]->FillBoundary(m_geom.periodicity());
 
     check_canopy_above_freezing("after an SLM step");
+}
+
+void SLM::abort_on_cell_failure (const SLMCellFailure& fail) const
+{
+    if (fail.code == SLMCellFailure::none) { return; }
+    const std::string where = "level " + std::to_string(m_lev) + ", cell (i, j) = ("
+        + std::to_string(fail.i) + ", " + std::to_string(fail.j) + ") on rank "
+        + std::to_string(ParallelDescriptor::MyProc());
+    if (fail.code == SLMCellFailure::ground_balance_not_finite) {
+        amrex::Abort("SLM: the ground energy balance is not finite at " + where
+                     + " (ground skin temperature " + std::to_string(fail.value0)
+                     + " K, top soil temperature " + std::to_string(fail.value1) + " K)."
+                     + " The soil state of that column is not finite; a negative or missing"
+                     + " SMOIS or TSLB in the initial file is a usual cause (erf-model/ERF#5555).");
+    }
+    amrex::Abort("SLM: the reference height " + std::to_string(fail.value0)
+                 + " m is not above the displacement height " + std::to_string(fail.value1)
+                 + " m at " + where + ". With a wrfinput file the reference height is"
+                 + " slm.zref, which must lie above the canopy.");
 }
 
 void SLM::check_canopy_above_freezing (const char* when) const
@@ -3573,7 +3637,7 @@ void SLM::check_canopy_above_freezing (const char* when) const
 }
 
 
-void SLM::transfer_coeff (const amrex::MFIter &mfi)
+void SLM::transfer_coeff (const amrex::MFIter &mfi, SLMCellFailure* fail)
 {
     const int d_khi_lsm = khi_lsm;
     const Real dt = m_dt;
@@ -3697,9 +3761,14 @@ void SLM::transfer_coeff (const amrex::MFIter &mfi)
         amrex::Real z0_adjusted = z0_sfc_arr(i, j, 0) * std::pow(one + vel/amrex::Real(10.0), amrex::Real(-0.6));
         amrex::Real zt0 = 0.135 * z0_adjusted; // roughness length for scalars: ln(z0/zt0)=2 (from Garatte BL textbook, p.93)
 
+        // (h - disp) must be positive, otherwise z0dym,z0dyh become nan. A device assert does
+        // nothing in a GPU release build, so the cell is recorded and AdvanceSLM stops the run.
+        if (!(d_zref - disp_hgt_arr(i, j, 0) > zero)) {
+            slm_record_failure(fail, SLMCellFailure::reference_below_displacement, i, j,
+                               d_zref, disp_hgt_arr(i, j, 0));
+            return;
+        }
         amrex::Real z0h = z0_adjusted / (d_zref - disp_hgt_arr(i, j, 0));
-        // make sure (h - disp) is not negative, otherwise z0dym,z0dyh become nan
-        AMREX_ALWAYS_ASSERT(d_zref - disp_hgt_arr(i, j, 0) > zero);
         amrex::Real zTh = zt0 / (d_zref - disp_hgt_arr(i, j, 0));
 
         amrex::Real zodym = std::log(one / z0h);
@@ -4254,7 +4323,7 @@ void SLM::fluxes_canopy (const amrex::MFIter &mfi)
     });
 }
 
-void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi)
+void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi, SLMCellFailure* fail)
 {
     const int d_khi_lsm = khi_lsm;
     const Real dt = m_dt;
@@ -4468,7 +4537,15 @@ void SLM::solve_ground_skin_temperature (const amrex::MFIter &mfi)
             const amrex::Real f = residual(tg);
             const amrex::Real fprime = (residual(tg + derivative_step)
                                       - residual(tg - derivative_step)) / (two * derivative_step);
-            AMREX_ALWAYS_ASSERT(std::isfinite(f) && std::isfinite(fprime));
+            // A non-finite balance (a NaN soil state, for one) must stop the run: the limit on
+            // delta below would turn a NaN step into +correction_limit (erf-model/ERF#5554), and
+            // a device assert does nothing in a GPU release build. Leave this cell as it was and
+            // record it; AdvanceSLM stops the run after the step's kernels.
+            if (!(amrex::Math::isfinite(f) && amrex::Math::isfinite(fprime))) {
+                slm_record_failure(fail, SLMCellFailure::ground_balance_not_finite, i, j,
+                                   t_ground_skin_arr(i, j, 0), tsoil);
+                return;
+            }
             if (std::abs(fprime) < 1.0e-12) break;
             const amrex::Real delta = std::max(-correction_limit,
                 std::min(correction_limit, -f / fprime));
@@ -4634,25 +4711,21 @@ void SLM::soil_water (const amrex::MFIter &mfi)
                     const amrex::Real sd_lo = dsw_vars(i, j, lsm_k - 1, SLM_DSW::sdepth_mm);
                     const amrex::Real sd    = dsw_vars(i, j, lsm_k    , SLM_DSW::sdepth_mm);
                     const amrex::Real dz = sd + sd_lo;
+                    // A negative wetness to a fractional power is NaN (erf-model/ERF#5555); the
+                    // bottom layer is not kept non-negative by the solve below
+                    const amrex::Real w    = std::max(amrex::Real(zero), soilw_arr(i, j, lsm_k));
+                    const amrex::Real w_lo = std::max(amrex::Real(zero), soilw_arr(i, j, lsm_k - 1));
 
                     dsw_vars(i, j, lsm_k, SLM_DSW::sh_eff_cond) =
-                      (sd * std::pow(
-                              soilw_arr(i, j, lsm_k),
-                              Bconst_arr(i, j, lsm_k) + two) +
-                       sd_lo * std::pow(
-                                 soilw_arr(i, j, lsm_k - 1),
-                                 Bconst_arr(i, j, lsm_k) + two)) /
+                      (sd * std::pow(w, Bconst_arr(i, j, lsm_k) + two) +
+                       sd_lo * std::pow(w_lo, Bconst_arr(i, j, lsm_k) + two)) /
                       dz * ks_arr(i, j, lsm_k) * Bconst_arr(i, j, lsm_k) *
                       std::abs(m_pot_sat_arr(i, j, lsm_k)) /
                       poro_soil_arr(i, j, lsm_k);
 
                     dsw_vars(i, j, lsm_k, SLM_DSW::sh_eff_vel) =
-                      (sd * std::pow(
-                              soilw_arr(i, j, lsm_k),
-                              two * Bconst_arr(i, j, lsm_k) + two) +
-                       sd_lo * std::pow(
-                                 soilw_arr(i, j, lsm_k - 1),
-                                 two * Bconst_arr(i, j, lsm_k) + two)) /
+                      (sd * std::pow(w, two * Bconst_arr(i, j, lsm_k) + two) +
+                       sd_lo * std::pow(w_lo, two * Bconst_arr(i, j, lsm_k) + two)) /
                       dz * ks_arr(i, j, lsm_k) / poro_soil_arr(i, j, lsm_k);
                 } else {
                     // no water movement between two layers, one of which is frozen
