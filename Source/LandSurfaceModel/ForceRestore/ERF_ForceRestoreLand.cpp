@@ -58,6 +58,7 @@ ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
     m_hfx_sfc.resize(nlevs_max);
     m_lh_sfc.resize(nlevs_max);
     m_grdflx_sfc.resize(nlevs_max);
+    m_restore_flux.resize(nlevs_max);
     m_q_sfc.resize(nlevs_max);
     m_t_deep.resize(nlevs_max);
     m_q_deep.resize(nlevs_max);
@@ -94,6 +95,7 @@ ForceRestoreLand::define_level (int lev,
     m_hfx_sfc[lev]     = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_lh_sfc[lev]      = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_grdflx_sfc[lev]  = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
+    m_restore_flux[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
     m_q_sfc[lev]       = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_t_deep[lev]      = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_q_deep[lev]      = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
@@ -102,6 +104,8 @@ ForceRestoreLand::define_level (int lev,
     m_hfx_sfc[lev]->setVal(rad_choice.seb_hfx_default);
     m_lh_sfc[lev]->setVal(rad_choice.seb_lh_default);
     m_grdflx_sfc[lev]->setVal(rad_choice.seb_grdflx_default);
+    // No update has run on the level yet: no heat has been conducted to the deep soil.
+    m_restore_flux[lev]->setVal(Real(0.0));
     m_q_sfc[lev]->setVal(rad_choice.seb_q_sfc_default);
     m_t_deep[lev]->setVal(rad_choice.seb_t_deep_default);
     m_q_deep[lev]->setVal(rad_choice.seb_q_deep_default);
@@ -311,6 +315,31 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
     return out;
 }
 
+bool
+ForceRestoreLand::fill_ground_heat_flux (int lev, MultiFab& dst, int dst_comp) const
+{
+    if (!defined(lev)) { return false; }
+    // As the other 2D outputs (plotfile2d::fill_component_from_klevel): the destination
+    // defines the layout and is on the level's 2D grids.
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        dst.boxArray() == m_grdflx_sfc[lev]->boxArray() &&
+        dst.DistributionMap() == m_grdflx_sfc[lev]->DistributionMap(),
+        "ForceRestoreLand::fill_ground_heat_flux: the destination is not on the level's 2D grids");
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(dst, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        const Array4<Real> out = dst.array(mfi);
+        const Array4<const Real> g = m_grdflx_sfc[lev]->const_array(mfi);
+        const Array4<const Real> r = m_restore_flux[lev]->const_array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            out(i, j, k, dst_comp) = g(i, j, 0) + r(i, j, 0);
+        });
+    }
+    return true;
+}
+
 ForceRestoreLand::StepStats
 ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                         bool has_external_surface_temperature,
@@ -337,7 +366,8 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                          "here; turn them off with a land-surface model");
         }
         // An external provider owns the boundary; leave the unused
-        // state untouched and do not report it as active.
+        // state untouched and do not report it as active. Nothing restores T_s here.
+        m_restore_flux[lev]->setVal(Real(0.0));
         return stats;
     }
 
@@ -368,6 +398,9 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         // Get SEB state arrays (read-write for prognostic update)
         Array4<amrex::Real> t_s_arr = m_t_sfc[lev]->array(mfi);
         Array4<amrex::Real> q_s_arr = m_q_sfc[lev]->array(mfi);
+        // The heat this update conducts into the deep soil, for the seb_ground_heat_flux
+        // output: zero where the update does not run.
+        Array4<amrex::Real> restore_arr = m_restore_flux[lev]->array(mfi);
         // A building's footprint keeps its state (see TwoStreamRadiation::set_building_cover).
         const bool hold_footprints = (footprint != nullptr);
         Array4<const amrex::Real> foot_arr;
@@ -398,6 +431,7 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 AMREX_GPU_DEVICE (int i, int j, int /*k_unused*/) -> ProgReduceTuple {
                 if ((hold_footprints && foot_arr(i, j, 0) > amrex::Real(0.5)) ||
                     lmask.water(i, j)) {
+                    restore_arr(i, j, 0) = amrex::Real(0.0);
                     constexpr amrex::Real lowest = std::numeric_limits<amrex::Real>::lowest();
                     return {amrex::Real(0.0), lowest, amrex::Real(0.0), lowest, amrex::Long(0)};
                 }
@@ -421,6 +455,9 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                                                          C_s, tau);
                 amrex::Real dq_s_dt = prognostic_dqs_dt(lh, q_s_old, q_deep_val,
                                                          d_s, tau_q);
+                // A diagnostic of the restoring term above; the update does not read it.
+                restore_arr(i, j, 0) = force_restore_ground_heat_flux(t_s_old, t_deep_val,
+                                                                      C_s, tau);
 
                 // Explicit Euler update over the step size
                 amrex::Real t_s_new = t_s_old + dt_step * dT_s_dt;
@@ -848,6 +885,16 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                           "neither erf.radiation.seb_deep_prognostic_enable nor "
                           "erf.radiation.seb_init_soil_moisture_from_file is set, and the "
                           "deep moisture is erf.radiation.seb_q_deep_default in every column\n";
+        // The deep temperature beside it is read when it is part of this run's state. If the
+        // checkpoint was written with the deep reservoir, that temperature had evolved, and
+        // without the reservoir it is now the fixed restoring temperature.
+        if (seb_t_deep_is_state() && erf_checkpoint::file_exists_on_io(
+                MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_TDeep") + "_H")) {
+            amrex::Print() << "NOTE: the deep temperature of the checkpoint is read and does "
+                              "not evolve in this run. If the checkpoint was written with "
+                              "erf.radiation.seb_deep_prognostic_enable, it is the reservoir's "
+                              "evolved temperature, kept fixed from here on\n";
+        }
     }
     // The shortwave down the canopy resistance read in the step before the checkpoint
     // (see write_checkpoint). It is used until the first radiation call; a checkpoint

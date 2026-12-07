@@ -191,6 +191,11 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``W/m^2``
      - ``FillMinus999WhenUnavailable``
      - Latent heat flux in the two-stream simplified surface energy balance
+   * - ``seb_ground_heat_flux``
+     - ``Radiation``
+     - ``W/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Heat the surface energy balance passed to the ground at its last update, positive into the ground: the heat the force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's ground heat flux term
    * - ``seb_sw_net``
      - ``Radiation``
      - ``W/m^2``
@@ -681,6 +686,26 @@ The selection contract and the value written after selection are separate:
        equal ``sensible_heat_flux`` and ``latent_heat_flux`` wherever no land-surface
        model supplies them. ``-999`` unless the two-stream solver is running with
        ``erf.radiation.seb_enable = true``.
+   * - ``seb_ground_heat_flux``
+     - Selectable: fixed request name.
+     - Value: the heat the surface energy balance passed to the ground at its last
+       update, positive into the ground:
+       :math:`G + C_s (2\pi/\tau)(T_s - T_{\text{deep}})`. The second term is the heat
+       the force-restore update conducted from the surface layer into the deep soil, with
+       the :math:`T_s` and :math:`T_{\text{deep}}` that update started from (those of the
+       plotfile one step earlier), ``seb_surface_heat_capacity`` and
+       ``seb_restore_timescale_s``. :math:`G` is the ground heat flux term of the balance
+       (``seb_grdflx_default``, 0 by default, or a land-surface model's ``grdflx``). The
+       second term is zero where no update ran: without
+       ``erf.radiation.seb_prognostic_enable``, before a level's first update (the first
+       plotfile of a run, of a restart and of a new level), on a water column of the land
+       mask, under a building footprint, and where a land-surface model owns the surface
+       temperature. It is the flux out of the bottom of the surface layer, not the flux
+       through the surface: that one is ``seb_sw_net + seb_lw_net - seb_hfx - seb_lh``,
+       and the two differ by the heat the surface layer stores (and, under snow, by the
+       heat of the melt and of the sublimation). The Bowen ratio is ``seb_hfx`` over
+       ``seb_lh``. ``-999`` unless the surface energy balance is on
+       (``erf.radiation.seb_enable = true``).
    * - ``sens_flux``, ``laten_flux``
      - Selectable: fixed request names.
      - Value: legacy conservative surface flux outputs.

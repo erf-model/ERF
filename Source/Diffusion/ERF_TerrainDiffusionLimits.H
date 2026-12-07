@@ -157,7 +157,7 @@ Smag2DLimitedViscosity (amrex::Real nu, amrex::Real strain, amrex::Real DeltaH,
  * (ExplicitVerticalFraction): 0 when the implicit solve keeps every stage bounded,
  * 1 otherwise.  All diffusivities are dynamic (rho * nu); rates are in 1/s.
  * The caller passes the largest diffusivities and the smallest density around the
- * cell (NeighbourhoodMax, NeighbourhoodMinPositive), which bounds the row whatever
+ * cell (NeighborhoodMax, NeighborhoodMinPositive), which bounds the row whatever
  * face or edge averaging the operator uses.
  */
 AMREX_GPU_HOST_DEVICE
@@ -182,7 +182,7 @@ MomentumDiffusiveRate (amrex::Real rho, amrex::Real mu_h, amrex::Real mu_v,
 /**
  * Largest value of component n over cell (i,j,k) and its 26 neighbors.  The diffusion
  * operators average the cell diffusivities to faces and edges, so a row of the operator
- * never carries more than this.  With NeighbourhoodMinPositive for the density and the
+ * never carries more than this.  With NeighborhoodMinPositive for the density and the
  * coefficients frozen, the scalar rate is a Gershgorin bound on the centered interior stencil
  * of the Cartesian operator (the higher-order one-sided gradients next to Dirichlet
  * boundaries, ERF_ScalarDiffusion.H, whose row is about 4/3 larger, are not covered); for
@@ -194,7 +194,7 @@ MomentumDiffusiveRate (amrex::Real rho, amrex::Real mu_h, amrex::Real mu_v,
 AMREX_GPU_HOST_DEVICE
 AMREX_FORCE_INLINE
 amrex::Real
-NeighbourhoodMax (int i, int j, int k, int n, const amrex::Array4<const amrex::Real>& a) noexcept
+NeighborhoodMax (int i, int j, int k, int n, const amrex::Array4<const amrex::Real>& a) noexcept
 {
     amrex::Real m = a(i,j,k,n);
     for (int kk = -1; kk <= 1; ++kk) {
@@ -213,7 +213,7 @@ NeighbourhoodMax (int i, int j, int k, int n, const amrex::Array4<const amrex::R
 AMREX_GPU_HOST_DEVICE
 AMREX_FORCE_INLINE
 amrex::Real
-NeighbourhoodMinPositive (int i, int j, int k, int n, const amrex::Array4<const amrex::Real>& a,
+NeighborhoodMinPositive (int i, int j, int k, int n, const amrex::Array4<const amrex::Real>& a,
                           amrex::Real fallback) noexcept
 {
     amrex::Real m = fallback;
@@ -298,17 +298,17 @@ CellDiffusiveRates (int i, int j, int k,
     }
     const amrex::Real rho = s_arr(i,j,k,Rho_comp);
     if (!(rho > zero)) { rate_mom = zero; rate_scal = zero; return; }
-    const amrex::Real rdiv   = NeighbourhoodMinPositive(i,j,k,Rho_comp,s_arr,rho);
+    const amrex::Real rdiv   = NeighborhoodMinPositive(i,j,k,Rho_comp,s_arr,rho);
     const amrex::Real a2     = ax*ax;
     const amrex::Real b2     = ay*ay;
     const amrex::Real dzinv2 = dzinv*dzinv;
     // Largest eddy diffusivity around the cell, or none without a turbulence model
     auto K = [&] (int n) -> amrex::Real {
-        return (set.has_eddy) ? NeighbourhoodMax(i,j,k,n,k_arr) : zero;
+        return (set.has_eddy) ? NeighborhoodMax(i,j,k,n,k_arr) : zero;
     };
     // Molecular diffusivities, made dynamic with the largest density around the cell for
     // ConstantAlpha, so that divided by the smallest one they still bound the rate
-    const amrex::Real mol_rho = (set.mol_times_rho) ? NeighbourhoodMax(i,j,k,Rho_comp,s_arr) : one;
+    const amrex::Real mol_rho = (set.mol_times_rho) ? NeighborhoodMax(i,j,k,Rho_comp,s_arr) : one;
     const amrex::Real m_mom = set.mol_mom * mol_rho;
     const amrex::Real m_th  = set.mol_th  * mol_rho;
     const amrex::Real m_c   = set.mol_c   * mol_rho;

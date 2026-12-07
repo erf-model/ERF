@@ -1863,6 +1863,30 @@ public:
   }
 
   /**
+   * Why set_land_roughness cannot give this surface layer the roughness length with snow
+   * of erf.radiation.seb_snow_roughness; empty when it can. The snow-free roughness of a
+   * land column must be the one land roughness or the land-use map's, and the flux type
+   * must use it.
+   */
+  [[nodiscard]] std::string snow_roughness_conflict () const
+  {
+      if (m_terrain_type == TerrainType::EB) {
+          return "the surface layer is on EB terrain";
+      }
+      if (flux_type != FluxCalcType::MOENG && flux_type != FluxCalcType::ROTATE) {
+          return "the surface layer's flux type is not moeng (or the rotated flux of "
+                 "erf.use_rotate_surface_flux): the custom, rico and bulk_coeff fluxes use no "
+                 "roughness length over land";
+      }
+      const amrex::ParmParse pp(m_pp_prefix);
+      if (pp.contains("most.roughness_file_name")) {
+          return m_pp_prefix + ".most.roughness_file_name gives each column its roughness, "
+                 "which the snow-free roughness would replace";
+      }
+      return "";
+  }
+
+  /**
    * The land roughness length [m] to use when erf.most.z0 is not given (the two-stream
    * balance's, from Noah-MP's tables). Call before the levels are made, which set z0 from
    * it.
@@ -1918,9 +1942,10 @@ public:
    * cells and the copies of a grid split in z are filled after, and the check that the
    * reference height lies above z0 runs again.
    *
-   * Only with land_roughness_from_map(), on the z-low face; call it after
-   * make_SurfaceLayer_at_level (which sets z0_const everywhere) and after a checkpoint is
-   * read.
+   * Only with land_roughness_is_fixed() (constant, or most.roughness_type_land =
+   * vegetation_table), on the z-low face; call it after make_SurfaceLayer_at_level (which
+   * sets z0_const everywhere) and after a checkpoint is read. With the constant type it is
+   * the snow of erf.radiation.seb_snow_roughness that changes the land columns.
    */
   void set_land_roughness (int lev, const amrex::MultiFab& z0_columns);
 

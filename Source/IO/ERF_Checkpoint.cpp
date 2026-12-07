@@ -2618,14 +2618,31 @@ ERF::ReadCheckpointFile ()
     }
 
     // The wrfinput land and soil fields that no land model takes: data of the initial time,
-    // restored onto this run's grids. A checkpoint written before they were stored leaves
-    // the holder empty.
+    // restored onto this run's grids. Every restart restores what the checkpoint holds,
+    // also one that does not use the fields (the balance off, or a land model): they then
+    // reach the next checkpoint, and a later restart with the balance still finds them.
+    // A checkpoint written before they were stored, or by a run that held none, leaves
+    // the holder empty; where this run would read them at a start (reads_wrf_surface_fields,
+    // from a wrfinput file) a NOTE says so, since the erf.radiation.seb_*_from_file inputs
+    // that are applied again on a restart need the fields.
     {
         IntVect ng_sfc = vars_new[0][Vars::cons].nGrowVect(); ng_sfc[2] = 0;
         Vector<Periodicity> period(finest_level+1);
         for (int lev = 0; lev <= finest_level; ++lev) { period[lev] = geom[lev].periodicity(); }
         wrf_surface_fields.read_checkpoint(restart_chkfile, finest_level+1, ba2d, dmap,
                                            ng_sfc, period, refRatio());
+        bool any_field = false;
+        for (const auto& d : WRFSurfaceFields::catalog()) {
+            any_field = any_field || (wrf_surface_fields.get(0, d.id) != nullptr);
+        }
+        if (!any_field && reads_wrf_surface_fields() &&
+            solverChoice.init_type == InitType::WRFInput) {
+            Print() << "NOTE: the checkpoint holds no wrfinput land and soil field at level 0: "
+                       "it was written without the prognostic two-stream balance, with a land "
+                       "model, from a wrfinput file that gave none, or before these fields "
+                       "were stored. None is restored, and the wrfinput file is not read again "
+                       "on a restart.\n";
+        }
     }
 
     // The fixed dt of the run that wrote the checkpoint, if the inputs still give the same fixed

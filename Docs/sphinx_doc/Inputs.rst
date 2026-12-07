@@ -3879,7 +3879,7 @@ Custom Binary Forcing and Hurricane Tracking
 --------------------------------------------
 
 Custom binary forcing drives a simulation towards a sequence of externally supplied
-data files (see :ref:`sec:ReanalysisData`), with lateral and optionally upper sponge
+data files (see :ref:`subsec:CustomBinaryRoute`), with lateral and optionally upper sponge
 layers, and can supply the SST and the land-sea mask of the surface layer.  The keys
 ``erf.hindcast_*`` are the former names of ``erf.custom_binary.*`` and are still accepted,
 with a warning.  The hurricane eye can be tracked through any run that has the latitude
@@ -5391,7 +5391,10 @@ List of Parameters
 | **erf.rad_nvar**                      | Size of block memory allocation                          | Integer > 0        | 12                                 |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_t_sfc**                     | Absolute surface temperature [K] where no land-surface   | Real > 0           | Required (RRTMGP and TwoStream)    |
-|                                       | model or surface layer supplies one                      |                    |                                    |
+|                                       | model or surface layer supplies one. With the two-stream |                    |                                    |
+|                                       | model and erf.radiation.seb_prognostic_enable it starts  |                    |                                    |
+|                                       | the skin temperature; it is not tested against           |                    |                                    |
+|                                       | [seb_prognostic_t_min_k, seb_prognostic_t_max_k]         |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_freq_in_steps**             | Radiation update frequency (steps)                       | Integer >= 1       | 1                                  |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
@@ -6223,7 +6226,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_init_t_deep_from_file the value of the water columns,  |                    |                  |
 |                                                    | of a fine land column with no coarse land column next to   |                    |                  |
 |                                                    | it, and of every column after a restart from a checkpoint  |                    |                  |
-|                                                    | without TwoStream_TDeep                                    |                    |                  |
+|                                                    | without TwoStream_TDeep. Not tested against                |                    |                  |
+|                                                    | [seb_prognostic_t_min_k, seb_prognostic_t_max_k]           |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_q_deep_default**               | Deep soil moisture q_s restores to, in q_s's units. With   | Real [0,1]         | 0.0              |
 |                                                    | seb_surface_layer_uses_moisture a NOTE at start-up flags a |                    |                  |
@@ -6253,9 +6257,14 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_moisture_restore_timescale_s** | Force-restore timescale for surface moisture [s]           | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    |                                                            | start-up if not    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
-| **erf.radiation.seb_prognostic_t_min_k**           | Minimum clamping bound for prognostic surface T [K]        | Real               | 200.0            |
+| **erf.radiation.seb_prognostic_t_min_k**           | Lower bound of the prognostic surface temperature [K],     | Real; with the     | 200.0            |
+|                                                    | applied after each update. With seb_prognostic_enable the  | balance > 0 and    |                  |
+|                                                    | run stops unless 0 < seb_prognostic_t_min_k <              | < t_max_k          |                  |
+|                                                    | seb_prognostic_t_max_k                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
-| **erf.radiation.seb_prognostic_t_max_k**           | Maximum clamping bound for prognostic surface T [K]        | Real               | 340.0            |
+| **erf.radiation.seb_prognostic_t_max_k**           | Upper bound of the prognostic surface temperature [K],     | Real; with the     | 340.0            |
+|                                                    | applied after each update. Checked with                    | balance > t_min_k  |                  |
+|                                                    | seb_prognostic_t_min_k                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_prognostic_q_min**             | Minimum clamping bound for prognostic surface moisture q_s | Real [0,1]         | 0.0              |
 |                                                    | (m³/m³ with seb_prognostic_enable). With                   |                    |                  |
@@ -6320,24 +6329,28 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | giving it otherwise stops at start-up                      |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_enable**                  | One bulk snow layer on the force-restore surface: the ISBA | Boolean            | false            |
-|                                                    | snow routine as in Douville et al. (1995), Sec. 2.1, for   |                    |                  |
-|                                                    | bare ground. Frozen surface precipitation (snow, graupel,  |                    |                  |
-|                                                    | hail; for WSM6 and WDM6 also cloud ice) builds a snow      |                    |                  |
-|                                                    | water equivalent, and the hydrology                        |                    |                  |
-|                                                    | then takes the rain only. Snow raises the surface albedo   |                    |                  |
-|                                                    | (their Eq. 8), sublimates, and melts where the balance     |                    |                  |
-|                                                    | takes T_s above 273.16 K (their Eq. 12), which holds T_s   |                    |                  |
-|                                                    | at 273.16 K while snow remains; the melt water enters the  |                    |                  |
-|                                                    | soil as rain. Under snow, seb_prognostic_t_max_k bounds    |                    |                  |
-|                                                    | T_s after the melt, so heat above it melts snow first.     |                    |                  |
+|                                                    | snow routine as in Douville et al. (1995), Sec. 2.1.       |                    |                  |
+|                                                    | Frozen surface precipitation (snow, graupel, hail; for     |                    |                  |
+|                                                    | WSM6 and WDM6 also cloud ice) builds a snow water          |                    |                  |
+|                                                    | equivalent, and the hydrology then takes the rain only.    |                    |                  |
+|                                                    | Snow raises the surface albedo (their Eq. 8), sublimates   |                    |                  |
+|                                                    | (taking the latent heat of fusion from the surface as      |                    |                  |
+|                                                    | well, not below seb_prognostic_t_min_k), and melts where   |                    |                  |
+|                                                    | the balance takes T_s above 273.16 K (their Eq. 12),       |                    |                  |
+|                                                    | which holds T_s at 273.16 K while snow remains; the melt   |                    |                  |
+|                                                    | water enters the soil as rain. Under snow,                 |                    |                  |
+|                                                    | seb_prognostic_t_max_k bounds T_s after the melt, so heat  |                    |                  |
+|                                                    | above it melts snow first. With seb_vegetation_type the    |                    |                  |
+|                                                    | snow covers the canopy as it covers the ground: one cover  |                    |                  |
+|                                                    | fraction, one snow-free albedo, and the canopy resistance  |                    |                  |
+|                                                    | stays in the latent heat flux over snow.                   |                    |                  |
 |                                                    | Checkpointed. Needs seb_prognostic_enable,                 |                    |                  |
 |                                                    | seb_use_radiation_fluxes and seb_precipitation_source =    |                    |                  |
-|                                                    | microphysics, no surface_albedo_sw_diffuse, no             |                    |                  |
-|                                                    | seb_vegetation_type, no land-surface model, and            |                    |                  |
-|                                                    | seb_prognostic_t_min_k at or below 273.16; stops           |                    |                  |
-|                                                    | otherwise. With a scheme that has no snow, graupel or hail |                    |                  |
-|                                                    | accumulation (Kessler) no snow falls, and the run prints a |                    |                  |
-|                                                    | note. false: no snow, results unchanged                    |                    |                  |
+|                                                    | microphysics, no surface_albedo_sw_diffuse, no land-       |                    |                  |
+|                                                    | surface model, and seb_prognostic_t_min_k at or below      |                    |                  |
+|                                                    | 273.16; stops otherwise. With a scheme that has no snow,   |                    |                  |
+|                                                    | graupel or hail accumulation (Kessler) no snow falls, and  |                    |                  |
+|                                                    | the run prints a note. false: no snow, results unchanged   |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_initial_swe_kg_m2**       | Snow water equivalent at the start [kg/m^2], every column  | Real >= 0; stops   | 0.0              |
 |                                                    | and level; a restart takes the snow from the checkpoint.   | at start-up if not |                  |
@@ -6353,6 +6366,30 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | cover fraction W_n / (W_n + W_crn) (Douville et al. 1995,  | start-up if not    |                  |
 |                                                    | Eq. 7: 10 mm). Giving it without seb_snow_enable stops at  |                    |                  |
 |                                                    | start-up                                                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_roughness**               | Snow moves the land roughness length of the zlo surface    | Boolean            | false            |
+|                                                    | layer toward the snow's (Douville et al. 1995, Eqs. 9-10): |                    |                  |
+|                                                    | z0t = (1 - p) z0 + p z0n with p = W_n / (W_n + W_crn +     |                    |                  |
+|                                                    | 0.408 g z0), where z0 is the snow-free land roughness of   |                    |                  |
+|                                                    | the column (erf.most.z0, or the land-use map with          |                    |                  |
+|                                                    | erf.most.roughness_type_land = vegetation_table), W_n the  |                    |                  |
+|                                                    | snow water equivalent at the end of the last step and g =  |                    |                  |
+|                                                    | 9.81 m/s^2. It lowers the roughness where z0 > z0n. Set    |                    |                  |
+|                                                    | each step on the levels where the balance runs (a WARNING  |                    |                  |
+|                                                    | names a level where it does not); water columns keep the   |                    |                  |
+|                                                    | sea roughness. Needs seb_snow_enable and zlo.type =        |                    |                  |
+|                                                    | surface_layer with the moeng flux (the default; or         |                    |                  |
+|                                                    | erf.use_rotate_surface_flux), no                           |                    |                  |
+|                                                    | erf.most.roughness_file_name and no EB terrain; stops      |                    |                  |
+|                                                    | otherwise. false: the roughness is unchanged by snow,      |                    |                  |
+|                                                    | results unchanged. A restart with seb_snow_enable sets the |                    |                  |
+|                                                    | land columns to the snow-free roughness of the inputs      |                    |                  |
+|                                                    | again, with or without this input                          |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_roughness_length_m**      | Roughness length of snow z0n [m] (Douville et al. 1995,    | Real > 0 and <     | 1.0e-3           |
+|                                                    | Eq. 9: 0.001 m). Must be below the surface layer's         | zref; stops at     |                  |
+|                                                    | reference height erf.most.zref. Giving it without          | start-up if not    |                  |
+|                                                    | seb_snow_roughness stops at start-up                       |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **Diagnostics Control Parameters**                 |                                                            |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
