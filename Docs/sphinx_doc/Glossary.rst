@@ -96,7 +96,7 @@ relevant section.
 
    ERA5
       ECMWF Reanalysis version 5 -- the global reanalysis dataset commonly used to
-      drive ERF from real weather.  See :ref:`sec:ReanalysisData`.
+      drive ERF from real weather.  See :ref:`sec:WaysToStartARun`.
 
    ERF
       Energy Research and Forecasting -- the atmospheric model documented here.

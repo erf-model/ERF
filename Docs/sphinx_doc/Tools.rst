@@ -30,7 +30,7 @@ erftools
   file.  See the READMEs in `notebooks/era5
   <https://github.com/erf-model/erftools/tree/main/notebooks/era5>`__ and `notebooks/gfs
   <https://github.com/erf-model/erftools/tree/main/notebooks/gfs>`__, and
-  :ref:`sec:ReanalysisData`.
+  :ref:`subsec:CustomBinaryRoute`.
 * **HRRR to wrfinput and wrfbdy** -- ``erftools/preprocessing/hrrr.py``, with the notebook
   ``notebooks/generate_inputs_from_hrrr.ipynb``, for a run with ``erf.init_type = WRFInput``.
   This is the documented route for preparing HRRR data in ERF's own tools.
