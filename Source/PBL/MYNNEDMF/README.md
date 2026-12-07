@@ -60,7 +60,9 @@ Fortran automatic arrays come from a per-column stack of work columns in a scrat
   diffusion and TKE equation (`ComputeQKESourceTerms`) use them.  WRF's diffusivities and
   length scale live on faces; ERF's are cell-centered, so each cell takes the mean of its
   two faces, which ERF averages back to faces.  The mass flux enters only through the
-  plume statistics in `mym_length`.
+  plume statistics in `mym_length`, so the plumes carry no heat or moisture: in a
+  cumulus-topped layer (BOMEX) moisture collects under the mixed-layer top and the grid
+  saturates, as with MYNN2.5.  Use `tendency` for moist convective boundary layers.
 - `tendency`: once per step, before the dycore (`ERF::Advance`, as for native SHOC), the
   scheme's own implicit column solve (`mynn_tendencies`, mass-flux transport included)
   and TKE prediction (`mym_predict`) update theta, the water species, the TKE and the

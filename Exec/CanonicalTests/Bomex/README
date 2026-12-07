@@ -5,3 +5,8 @@ with the SAM moisture model and the Smagorinsky LES model.
 
 The initial state is defined using the values read from the file "input_sounding" with additional
 perturbations as defined by prob_type = BOMEX.
+
+"inputs_bomex_mynnedmf" runs the case as a near single column (4 x 4 x 100, dx = 2 km) with the
+MYNN-EDMF PBL scheme (erf.pbl_type = MYNNEDMF, tendency coupling), the prescribed BOMEX surface
+fluxes over water, and no initial perturbations.  Averaged over hours 3-6 it matches WRF
+v4.6.1's MYNN-EDMF run as a single column with the same setup.

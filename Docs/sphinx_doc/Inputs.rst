@@ -6421,6 +6421,20 @@ plume transport, on the **bottom face** of each cell (z at the cell's lower face
 lowest cell holds the surface flux).  The stress is ``-mynn_uw``, ``-mynn_vw``.  With
 ``coupling = diffusivity`` they are -999.
 
+For cumulus-topped (moist convective) boundary layers use ``coupling = tendency``.  With
+``coupling = diffusivity`` the plumes carry no heat or moisture (they enter only through
+the length scale), so, as with MYNN Level 2.5, moisture collects under the top of the
+mixed layer and the grid saturates into a cloud deck; on BOMEX this gives a deck at
+550-800 m where the tendency coupling, like WRF, gives shallow cumulus.  Where the grid
+holds cloud water above the PBL height, the subgrid cloud of ``cloudpdf = 2`` largely
+repeats it in ``mynn_qc_bl`` and ``mynn_cldfrac``.
+
+With ``cloudpdf = 2`` the subgrid cloud water drops from about 0.37 sigma to near zero
+where a cell's mean total water reaches saturation, as in WRF, so ``mynn_qc_bl`` can show a
+one-cell maximum at the top of the mixed layer with a near-empty cell above it;
+``cloudpdf = 1`` gives a smooth profile there, with little change to the rest of the
+solution.
+
 .. list-table::
    :header-rows: 1
    :widths: 30 46 14 10
@@ -6430,7 +6444,7 @@ lowest cell holds the surface flux).  The stress is ``-mynn_uw``, ``-mynn_vw``. 
      - Acceptable Values
      - Default
    * - **erf.mynnedmf.coupling**
-     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities) or ``tendency`` (its own column solve, mass flux included, updates the state). See :ref:`MYNNEDMF`.
+     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities) or ``tendency`` (its own column solve, mass flux included, updates the state; use it for cumulus-topped boundary layers). See :ref:`MYNNEDMF`.
      - diffusivity, tendency
      - diffusivity
    * - **erf.mynnedmf.thermo**
