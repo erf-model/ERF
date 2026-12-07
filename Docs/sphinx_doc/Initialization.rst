@@ -1031,8 +1031,8 @@ Terrain on fine grids
 
 ERF takes the terrain of a ``wrfinput`` or ``met_em`` file as it is; it does not filter it.  On a
 fine terrain-following mesh, steep slopes can make a run unstable, so check them before a run:
-``Exec/Tools/erfdomainadvisor.py`` reports the terrain slope on each refined level
-(:ref:`sec:running`).  Where the slopes are too steep:
+for a run driven by HRRR, ``Exec/Tools/erfdomainadvisor.py`` reports the terrain slope on each
+refined level (:ref:`sec:running`).  Where the slopes are too steep:
 
 * smooth the terrain in ``geogrid`` (``smooth_option`` and ``smooth_passes`` in
   ``namelist.wps``);

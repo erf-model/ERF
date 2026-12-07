@@ -29,7 +29,7 @@ tools used by ERF's tests.  The table says where each tool is described.
 +-------------------------------------+-------------+----------------------------------------------+
 | Tool                                | Lives in    | Section                                      |
 +=====================================+=============+==============================================+
-| ``erfdomainadvisor.py``             | Exec/Tools  | :ref:`sec:ToolsPlanning`                     |
+| ``erfdomainadvisor.py`` (HRRR only) | Exec/Tools  | :ref:`sec:ToolsPlanning`                     |
 +-------------------------------------+-------------+----------------------------------------------+
 | ``skills/erf-reanalysis-data``      | erftools    | :ref:`sec:ToolsInputData`                    |
 +-------------------------------------+-------------+----------------------------------------------+
@@ -61,13 +61,25 @@ tools used by ERF's tests.  The table says where each tool is described.
 
 .. _sec:ToolsPlanning:
 
-Before the run: planning the domain
------------------------------------
+Before the run: planning the domain of an HRRR run
+--------------------------------------------------
+
+.. note::
+
+   ``erfdomainadvisor.py`` is only for runs started from **HRRR** data through WPS
+   (``erf.init_type = Metgrid``) over the HRRR CONUS grid.  For any other start -- ERA5 or GFS
+   data, a ``wrfinput`` file made another way, or an idealized case -- skip this section.
 
 * ``erfdomainadvisor.py`` (Exec/Tools) suggests the domain, base cell size and refined levels
   of a run driven by HRRR, and writes a ``namelist.wps`` and a starting inputs file
   (:ref:`sec:running`).  It reads terrain data only to check the slopes on each level; the
   inputs file and ``namelist.wps`` it writes come from its plan, not from the terrain.
+
+  HRRR is built into its rules, not only its defaults: the outer domain is placed on the HRRR
+  grid and kept inside its edges, the base cell is capped at a third of HRRR's 3 km spacing,
+  and the ``namelist.wps`` it writes reads HRRR files.  For a point outside the HRRR CONUS grid
+  it only warns that HRRR cannot drive the case.  It does not plan domains for HRRR Alaska,
+  ERA5 or GFS.
 
 .. _sec:ToolsInputData:
 
