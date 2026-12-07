@@ -183,7 +183,7 @@ TEST(IBSEBRayMap, APatchSpanningThePeriodicDomainWrapsRound)
 // order of their first column (C at (2, 12), A at (6, 2), B at (12, 0): C 1,
 // A 2, B 3), with every face carrying its building's id, and the same on one
 // box as on four.
-TEST(IBSEBRayMap, BuildingsAreLabelledAcrossBoxesAndSeams)
+TEST(IBSEBRayMap, BuildingsAreLabeledAcrossBoxesAndSeams)
 {
     IBSEBParams params;
     const amrex::Geometry g = level_geom(16, 16);

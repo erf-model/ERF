@@ -26,6 +26,7 @@ ForceRestoreSnow::params (const RadChoice& rc)
     p.albedo = rc.seb_snow_albedo;
     p.c_s    = rc.seb_surface_heat_capacity;
     p.t_max  = rc.seb_prognostic_t_max_k;
+    p.t_min  = rc.seb_prognostic_t_min_k;
     p.z0n    = rc.seb_snow_roughness_length_m;
     return p;
 }

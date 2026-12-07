@@ -511,7 +511,7 @@ void fluxes_unmasked (ClassCase const& c, TerrainPoisson& tp, MultiFab& x, Array
     Gpu::streamSynchronize();
 }
 
-// phi = z, the physical height of the cell centres (the mean of the eight corner heights)
+// phi = z, the physical height of the cell centers (the mean of the eight corner heights)
 void fill_cell_heights (MultiFab const& zp, MultiFab& x)
 {
     for (MFIter mfi(x); mfi.isValid(); ++mfi) {
@@ -701,11 +701,11 @@ TEST(TerrainPoisson, ClassMaskApplyAndFluxes)
     }
 }
 
-// The ground ghost (erf-model/ERF#5507).  phi = z, the physical height of the cell centres,
+// The ground ghost (erf-model/ERF#5507).  phi = z, the physical height of the cell centers,
 // has no horizontal gradient at constant height, so the x- and y-fluxes of the first row of
 // cells must be small next to the ground slope, as they are in the rows above.  The x-flux is
 // -(dphi/dxi - h_xi/h_zeta dphi/dzeta), and the slope term averages dphi/dzeta over the edges
-// above and below the cell centre.  With an even mirror in the ground ghost, as before, the
+// above and below the cell center.  With an even mirror in the ground ghost, as before, the
 // lower edge gets dphi/dzeta = 0: half of the slope term is lost, and the first-row flux is
 // about half of the ground slope.
 TEST(TerrainPoisson, GroundGhostKeepsTheSlopeTerm)
@@ -809,12 +809,12 @@ TEST(TerrainPoisson, TopGhostKeepsTheSlopeTerm)
 
 // A mesh stretched in z (erf-model/ERF#5522): each layer is 1.5 times the one below.  The
 // slope term on the bottom (top) edge is the difference of the two cells inside, which for
-// phi = z is the distance between their centres; divided by that distance (the mask's
+// phi = z is the distance between their centers; divided by that distance (the mask's
 // tp_ext_* bits) it is exact.  Divided by h_zeta at the boundary node, as before, it is off by
 // the ratio of the two, and the first-row (last-row) flux is not small: measured 0.25 and
 // 0.17 of the slope here, where the ghost nodes follow the stretching (with ERF's linearly
 // extrapolated ghost nodes below the ground it is (r-1)/4 of the slope, r the layer ratio).
-TEST(TerrainPoisson, StretchedMeshUsesTheCentreSpacing)
+TEST(TerrainPoisson, StretchedMeshUsesTheCenterSpacing)
 {
     ClassCase c(false, 0, Real(1.5));
     TerrainPoisson tp(c.geom, c.geom, c.ba, c.dm, c.bcs, c.dz_d, c.ax, c.ay, c.az, c.dJ, &c.zp, false);

@@ -580,9 +580,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
     // them is optional, and they go to wrf_surface_fields as the file gives them.
     // A level put together from several files takes each file's part; a field that the
     // files do not give on every column of the level is reported and not held.
-    const bool read_surface_fields = !use_lsm &&
-        (solverChoice.rad_type == RadiationType::TwoStream) &&
-        solverChoice.radChoice.seb_prognostic_enable;
+    const bool read_surface_fields = reads_wrf_surface_fields();
     wrf_surface_fields.clear(lev);
     if (read_surface_fields) {
         for (const auto& d : WRFSurfaceFields::catalog()) { NC_names.push_back(d.nc_name); }

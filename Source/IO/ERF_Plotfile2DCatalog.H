@@ -41,6 +41,7 @@ enum class DiagnosticID
     SebQsfc,
     SebHfx,
     SebLh,
+    SebGroundHeatFlux,
     SebSwNet,
     IbsebGroundShadow,
     SebLwNet,

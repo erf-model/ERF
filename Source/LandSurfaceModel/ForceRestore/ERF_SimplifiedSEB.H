@@ -137,6 +137,40 @@ amrex::Real prognostic_dTs_dt (amrex::Real seb_residual,
 }
 
 /**
+ * @brief Heat the force-restore surface conducts into the deep soil [W/m^2], positive
+ *        into the ground: the restoring term of prognostic_dTs_dt() times C_s,
+ *
+ *   G_fr = C_s * (2*pi/tau) * (T_s - T_deep).
+ *
+ * In the force-restore method this term plays the part of the ground heat flux in the
+ * balance. It is the heat leaving the bottom of the surface layer, not the flux through
+ * the surface (R_net - H - LE, the G of Deardorff 1978 and Noilhan and Planton 1989): the
+ * two differ by the storage C_s dT_s/dt. A diagnostic only: the update uses
+ * prognostic_dTs_dt(). Returns 0.0 where that function returns a zero tendency (a
+ * non-finite input, or C_s <= 0 or tau <= 0).
+ *
+ * @param[in] t_s    surface temperature [K]
+ * @param[in] t_deep deep soil temperature [K]
+ * @param[in] c_s    effective surface heat capacity [J/(m^2*K)]
+ * @param[in] tau    force-restore timescale [s]
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real force_restore_ground_heat_flux (amrex::Real t_s,
+                                            amrex::Real t_deep,
+                                            amrex::Real c_s,
+                                            amrex::Real tau)
+{
+    if (!amrex::Math::isfinite(t_s) || !amrex::Math::isfinite(t_deep) ||
+        !amrex::Math::isfinite(c_s) || !amrex::Math::isfinite(tau)) {
+        return amrex::Real(0.0);
+    }
+    if (c_s <= amrex::Real(0.0) || tau <= amrex::Real(0.0)) {
+        return amrex::Real(0.0);
+    }
+    return c_s * (amrex::Real(2.0) * PI / tau) * (t_s - t_deep);
+}
+
+/**
  * @brief Compute prognostic surface moisture tendency using force-restore formulation.
  *
  * Computes dq_s/dt from latent heat flux and restoring term toward deep soil moisture:

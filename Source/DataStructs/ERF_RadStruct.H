@@ -852,12 +852,13 @@ public:
    * bare ground and under vegetation (seb_vegetation_type; the snow then covers the canopy
    * as it covers the ground, their Eq. 8). Frozen surface precipitation (snow, graupel,
    * hail; for WSM6 and WDM6 also the cloud ice that fell out) builds a snow water
-   * equivalent; the snow raises the surface albedo, sublimates, and melts where the balance
-   * takes T_s above 273.16 K, with the melt water going to the soil as rain. Needs
-   * seb_prognostic_enable, seb_use_radiation_fluxes, seb_precipitation_source = microphysics,
-   * no surface_albedo_sw_diffuse and seb_prognostic_t_min_k at or below 273.16;
-   * init_params() stops otherwise. Default false: the surface has no snow and results are
-   * unchanged.
+   * equivalent; the snow raises the surface albedo, sublimates (taking the latent heat of
+   * fusion from the surface as well, not below seb_prognostic_t_min_k), and melts where
+   * the balance takes T_s above 273.16 K, with the melt water going to the soil as rain.
+   * Needs seb_prognostic_enable, seb_use_radiation_fluxes,
+   * seb_precipitation_source = microphysics, no surface_albedo_sw_diffuse and
+   * seb_prognostic_t_min_k at or below 273.16; init_params() stops otherwise. Default
+   * false: the surface has no snow and results are unchanged.
    */
   bool seb_snow_enable = false;
 
@@ -1898,13 +1899,28 @@ public:
         }
     }
 
-    // Clamp temperature bounds
-    if (!std::isfinite(seb_prognostic_t_min_k)) seb_prognostic_t_min_k = 200.0;
-    if (!std::isfinite(seb_prognostic_t_max_k)) seb_prognostic_t_max_k = 340.0;
-    if (seb_prognostic_t_min_k > seb_prognostic_t_max_k) {
-        amrex::Real tmp = seb_prognostic_t_min_k;
-        seb_prognostic_t_min_k = seb_prognostic_t_max_k;
-        seb_prognostic_t_max_k = tmp;
+    // The range the balance holds the skin in. With the prognostic balance a range that
+    // is not one stops the run. erf.rad_t_sfc and seb_t_deep_default are not tested
+    // against it: with the snow layer a start above the upper bound is a set-up in use
+    // (the bound acts once the snow has melted; CTest TwoStream_SEBSnow, low_bound).
+    if (seb_prognostic_enable) {
+        if (!(std::isfinite(seb_prognostic_t_min_k) && std::isfinite(seb_prognostic_t_max_k) &&
+              seb_prognostic_t_min_k > amrex::Real(0.0) &&
+              seb_prognostic_t_min_k < seb_prognostic_t_max_k)) {
+            amrex::Abort("erf.radiation.seb_prognostic_t_min_k and seb_prognostic_t_max_k "
+                         "must satisfy 0 < t_min_k < t_max_k [K]; got t_min_k = " +
+                         std::to_string(seb_prognostic_t_min_k) + ", t_max_k = " +
+                         std::to_string(seb_prognostic_t_max_k));
+        }
+    } else {
+        // Not used without the prognostic balance
+        if (!std::isfinite(seb_prognostic_t_min_k)) seb_prognostic_t_min_k = 200.0;
+        if (!std::isfinite(seb_prognostic_t_max_k)) seb_prognostic_t_max_k = 340.0;
+        if (seb_prognostic_t_min_k > seb_prognostic_t_max_k) {
+            amrex::Real tmp = seb_prognostic_t_min_k;
+            seb_prognostic_t_min_k = seb_prognostic_t_max_k;
+            seb_prognostic_t_max_k = tmp;
+        }
     }
 
     // Clamp moisture bounds
