@@ -227,7 +227,7 @@ ForceRestoreRRTMGP::read_checkpoint (int lev, const std::string& restart_chkfile
 {
     if (!held(lev)) { return; }
     const std::string name = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "RRTMGP_Land_Down");
-    if (!FileExists(name + "_H")) {
+    if (!erf_checkpoint::file_exists_on_io(name + "_H")) {
         // A checkpoint written without this ground, or before RRTMGP's first call on the
         // level: RRTMGP runs at the restart's first step instead (needs_radiation).
         Print() << "NOTE: the checkpoint has no RRTMGP_Land_Down for level " << lev

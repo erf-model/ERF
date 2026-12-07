@@ -472,12 +472,11 @@ function(build_erf_lib erf_lib_name)
                    ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp)
   endif()
 
-  # Coupling source is present only on coupling branches.
-  # Build/link branches should compile without requiring this file.
-  if(EXISTS "${SRC_DIR}/Coupling/ERF_to_REMORA.cpp")
-    target_sources(${erf_lib_name} PRIVATE
-                   ${SRC_DIR}/Coupling/ERF_to_REMORA.cpp)
-  endif()
+  # The ERF side of the coupling to an ocean model, which a driver (COASTER) runs.
+  # Compiled in every build, as in GNU make: timeStep calls into it, and it does
+  # nothing unless a driver supplies coupled fields.
+  target_sources(${erf_lib_name} PRIVATE
+                 ${SRC_DIR}/Coupling/ERF_to_REMORA.cpp)
 
   target_sources(${erf_lib_name}
      PRIVATE

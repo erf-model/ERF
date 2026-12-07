@@ -415,11 +415,12 @@ void ERF::advance_radiation (int lev,
         // erf.rad_freq_in_steps = 1, which a user can ask for directly.
         //
         // SHOC's cloud fraction (erf.rad_cloud_fraction), from its last call. Radiation runs
-        // before SHOC within a step, so it is the previous step's, and there is none before
-        // SHOC's first call on this level's current grids.
+        // before SHOC within a step, so it is the previous step's. A restart reads it from the
+        // checkpoint and a regrid keeps it where the old grids cover the new ones; there is none
+        // before SHOC's first call on a level.
         {
             const MultiFab* shoc_cldfrac = nullptr;
-            if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_native_diagnostics()) {
+            if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_cloud_fraction()) {
                 const MultiFab& cf = native_shoc_driver[lev]->shoc_cldfrac_diagnostics();
                 if (cf.boxArray() == cons.boxArray() && cf.DistributionMap() == cons.DistributionMap()) {
                     shoc_cldfrac = &cf;

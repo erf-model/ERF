@@ -737,9 +737,9 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
     Real rdOcp = m_rdOcp;
     const Real qmax = max_incloud_mixing_ratio;
 
-    // SHOC's cloud fraction, when it is asked for and SHOC has computed one for these
-    // grids. Before SHOC's first call on them (the first step, and after a regrid or a
-    // restart), the binary fraction stands in.
+    // SHOC's cloud fraction, when it is asked for and SHOC has one for these grids. Before
+    // SHOC's first call on a level, and in the cells a regrid added to it (where the
+    // fraction is negative), the binary fraction stands in.
     const MultiFab* shoc_cldfrac = nullptr;
     if (m_cloud_fraction == CloudFraction::Shoc) {
         if (m_subgrid_cldfrac) {
@@ -816,8 +816,8 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
             //       otherwise SHOC's liquid fraction. That is from SHOC's previous call, so cloud water may
             //       have moved into a cell it saw as clear, or exceed what its fraction holds at the in-cloud
             //       cap of mixing_ratio_to_cloud_mass; the fraction is raised to hold it all.
-            if (cf_arr) {
-                AMREX_ASSERT(amrex::Math::isfinite(cf_arr(i,j,k)));
+            if (cf_arr) { AMREX_ASSERT(amrex::Math::isfinite(cf_arr(i,j,k))); }
+            if (cf_arr && cf_arr(i,j,k) >= Real(0.)) {
                 Real cf_liq = amrex::Clamp(cf_arr(i,j,k), Real(0.), Real(1.));
                 if (qc > Real(0.)) {
                     cf_liq = amrex::max(cf_liq, amrex::min(qc / qmax, Real(1.)));
