@@ -780,6 +780,13 @@ ERF::check_seb_surface_layer ()
                    "skin temperature comes from the checkpoint, or is erf.rad_t_sfc where "
                    "the checkpoint holds none.\n";
     }
+    // The same for the deep temperature. read_checkpoint says what a checkpoint without
+    // TwoStream_TDeep starts it from.
+    if (rc.seb_init_t_deep_from_file && !restart_chkfile.empty()) {
+        Print() << "NOTE: erf.radiation.seb_init_t_deep_from_file is not used on a restart: "
+                   "the deep temperature comes from the checkpoint, or is "
+                   "erf.radiation.seb_t_deep_default where the checkpoint holds none.\n";
+    }
     if (rc.seb_init_soil_moisture_from_file && !restart_chkfile.empty()) {
         Print() << "NOTE: erf.radiation.seb_init_soil_moisture_from_file is not used on a "
                    "restart: the soil water comes from the checkpoint, or is "
@@ -3634,6 +3641,11 @@ ERF::InitData_post ()
     // exist, before the step-0 outputs
     if (m_structure_model) { initialize_structure_model(); }
 #endif
+
+    // The combinations the surface energy balance refuses stop the run here, before the
+    // step-0 plotfiles and the initial checkpoint are written. The surface model and the
+    // surface layer exist by now. InitData calls the check again if this was not reached.
+    if (!m_seb_surface_layer_checked) { check_seb_surface_layer(); }
 
 #ifdef ERF_USE_DUST
     // Dust output of step 0 before the plotfiles and the initial checkpoint

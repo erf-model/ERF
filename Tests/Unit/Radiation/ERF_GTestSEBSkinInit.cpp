@@ -1,3 +1,4 @@
+#include <cmath>
 #include <limits>
 #include <utility>
 
@@ -129,6 +130,23 @@ TEST(SEBSkinInit, UsableIsFiniteAndInsideTheBalanceRange)
     EXPECT_FALSE(seb_skin_init_usable(Real(-999.0), t_lo, t_hi));
     EXPECT_FALSE(seb_skin_init_usable(std::numeric_limits<Real>::quiet_NaN(), t_lo, t_hi));
     EXPECT_FALSE(seb_skin_init_usable(std::numeric_limits<Real>::infinity(), t_lo, t_hi));
+}
+
+// The initial file holds the field in single precision. A file value equal to a bound that
+// single precision cannot hold reads back just outside it in a double precision build
+// (250.15 K as 250.149994 K) and is usable; the next single precision value outside is not.
+TEST(SEBSkinInit, UsableTakesAFileValueEqualToABound)
+{
+    for (const Real bound : {Real(250.15), Real(330.15), Real(200.0), Real(340.0)}) {
+        const float stored = static_cast<float>(bound);
+        const Real read_back = static_cast<Real>(stored);
+        EXPECT_TRUE(seb_skin_init_usable(read_back, bound, Real(400.0))) << bound;
+        EXPECT_TRUE(seb_skin_init_usable(read_back, Real(100.0), bound)) << bound;
+        const Real below = static_cast<Real>(std::nextafter(stored, 0.0F));
+        const Real above = static_cast<Real>(std::nextafter(stored, 1000.0F));
+        EXPECT_FALSE(seb_skin_init_usable(below, bound, Real(400.0))) << bound;
+        EXPECT_FALSE(seb_skin_init_usable(above, Real(100.0), bound)) << bound;
+    }
 }
 
 // Land columns take the file's value; water columns and every ghost column keep 300 K.

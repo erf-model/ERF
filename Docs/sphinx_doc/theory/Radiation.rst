@@ -543,7 +543,9 @@ Limitations
 - **First skin temperature from the initial file.** One value for every column is a poor first
   guess over real terrain: the skin of a mountain and of a valley can differ by tens of kelvin,
   and the restoring term alone brings the skin back over the time :math:`\tau/2\pi`, 3.8 hours
-  for a restoring period :math:`\tau` of one day. With
+  for a restoring period :math:`\tau` of one day. The longwave emission and the turbulent
+  fluxes answer the skin temperature too, so the skin of a running case adjusts sooner than
+  that. With
   ``erf.radiation.seb_init_skin_from_file = true`` and the prognostic balance, a land column
   :math:`(i,j)` of a level that read an initial file begins at that file's skin temperature,
 
@@ -573,15 +575,18 @@ Limitations
   skin heat capacity per area: 1.45 W m\ :sup:`-2` per kelvin for
   :math:`C_s = 2\times10^{4}` J m\ :sup:`-2` K\ :sup:`-1` and :math:`\tau` of one day. A
   column that starts at 270 K with the default :math:`T_{\text{deep}}` of 300 K is pulled back
-  by about 43 W m\ :sup:`-2`, over the time :math:`\tau/2\pi` of 3.8 hours, so a start far
+  by about 44 W m\ :sup:`-2`, over the time :math:`\tau/2\pi` of 3.8 hours or less, so a start far
   from ``seb_t_deep_default`` relaxes toward it and the per-column start is partly lost. Set
   ``seb_t_deep_default`` near the mean of the file's land values; the log line of each level
   prints the largest difference, or set the deep temperature per column from the file as
   described next. A real file can hold land values outside
   the default range of 200 K to 340 K (a hot desert, a polar plateau); the two range inputs
   widen it. Without
-  ``erf.radiation.seb_surface_layer_uses_skin`` the surface layer keeps using the file's skin
-  temperature on land for the whole run, while the balance's skin evolves from it. The run stops
+  ``erf.radiation.seb_surface_layer_uses_skin`` the surface layer does not read the balance's
+  skin, which evolves from the file's value. It keeps its own surface temperature for the
+  whole run: on a level that has a sea surface temperature (``erf.nc_low_file``, or ``SST`` in
+  the initial file) that is the file's skin temperature on land. The run stops, before the
+  first plotfile and checkpoint are written,
   when the file of level 0, or of a finer level that takes its own file's value, lacks the field,
   when the radiation model is not the two-stream one, when a land-surface, urban or surface
   model is on, and when a land
@@ -633,7 +638,10 @@ Limitations
   model is not the two-stream one, when the balance is not prognostic, when a land-surface,
   urban or surface model is on, and when a land value is not finite or lies outside
   ``[seb_prognostic_t_min_k, seb_prognostic_t_max_k]``. The last range is the one the balance
-  holds :math:`T_s` in: a skin cannot reach a deep temperature outside it.
+  holds :math:`T_s` in: a skin cannot reach a deep temperature outside it. The file holds
+  ``TMN`` and ``TSK`` in single precision, so in a double precision build each bound is taken
+  at its single precision value when that lies outside the range: a file value equal to a
+  bound is inside it.
 
   **What the file's value stands for.** With :math:`\tau` of one day the term restores the
   skin toward :math:`T_{\text{deep}}` over a few hours, so a :math:`T_{\text{deep}}` that
@@ -641,8 +649,12 @@ Limitations
   :math:`C_s (2\pi/\tau)\,\Delta T` to the balance, 1.45 W m\ :sup:`-2` per kelvin with the
   defaults. ERF takes ``TMN`` as the file gives it and does not test how near it is to that
   mean. Without ``seb_deep_prognostic_enable`` the difference acts for the whole run. With
-  it :math:`T_{\text{deep}}` relaxes toward the skin with the e-folding time :math:`\tau`,
-  so the file's value is mostly replaced after a few days.
+  it :math:`T_{\text{deep}}` relaxes toward the skin with the e-folding time :math:`\tau`.
+  The skin in turn is held near the value the radiative and turbulent fluxes balance at, so
+  the file's value is mostly replaced after a few days. Without that response of the fluxes
+  the two temperatures would only exchange heat and keep
+  :math:`T_s + 2\pi\,T_{\text{deep}}` (to first order in :math:`\Delta t/\tau` in the
+  discrete update).
 
   **Restart.** The file is not read on a restart. :math:`T_{\text{deep}}` comes from
   ``TwoStream_TDeep`` of the checkpoint, so a restarted run continues bit for bit. A checkpoint
@@ -650,7 +662,12 @@ Limitations
   which is what that run used, and a NOTE says so. A fine land column with no coarse land column next to it also holds
   ``seb_t_deep_default``, as described for the skin. The input must stay set on the restart;
   without it ERF again sets :math:`T_{\text{deep}}` to ``seb_t_deep_default`` before every
-  step, and a NOTE says that the checkpoint's field is not read.
+  step, and a NOTE says that the checkpoint's field is not read. With the input set, a NOTE
+  says once that the file is not read on the restart. A checkpoint of a run with
+  ``seb_deep_prognostic_enable`` also holds ``TwoStream_QDeep``. Restarted with the input
+  and without ``seb_deep_prognostic_enable``, the run reads the deep temperature of that
+  checkpoint, which had evolved, and keeps it as it is from then on; two NOTEs say that the
+  deep moisture is not read and that the deep temperature no longer evolves.
 - **Soil water from the initial file.** The balance holds two water contents per column
   [m\ :sup:`3`/m\ :sup:`3`]: :math:`q_s`, the mean of the top :math:`d_1` =
   ``seb_moisture_layer_depth_m`` of soil, and :math:`q_{\text{deep}}`, which :math:`q_s`
@@ -1279,6 +1296,28 @@ In discretized form (Euler forward step), the update is:
    T_s^{n+1} = T_s^n + \Delta t \left[ \frac{R_{\text{net}} - H - \text{LE} - G}{C_s} - \left( \frac{2\pi}{\tau} \right) (T_s^n - T_{\text{deep}}) \right]
 
 After the update, :math:`T_s` is clamped to physically reasonable bounds [``seb_prognostic_t_min_k``, ``seb_prognostic_t_max_k``].
+With the prognostic balance the run stops at input when the two bounds do not satisfy
+:math:`0 < T_{\min} < T_{\max}`. ``erf.rad_t_sfc`` and ``seb_t_deep_default`` are not tested
+against the bounds: a start outside them is moved to the nearer bound by the first update,
+or, under the snow layer, once the snow has melted.
+
+The step is explicit. With the restoring term alone a difference :math:`T_s - T_{\text{deep}}`
+is multiplied by
+
+.. math::
+
+   g = 1 - \frac{2\pi\,\Delta t}{\tau}
+
+each step, where :math:`\Delta t` is the time step of the level [s]. It decays without a
+change of sign for :math:`\Delta t \le \tau/2\pi` (13751 s for :math:`\tau` of one day) and
+grows for :math:`\Delta t > \tau/\pi` (27502 s). The fluxes that answer :math:`T_s`
+(longwave emission and, with ``seb_surface_layer_uses_skin``, the turbulent fluxes) add
+their own rate :math:`\lambda/C_s` to :math:`2\pi/\tau`, with :math:`\lambda` the change of
+the net flux per kelvin [W m\ :sup:`-2` K\ :sup:`-1`], so the limit on :math:`\Delta t` is lower
+with a small :math:`C_s`. ERF does not test the time step against these limits, and the two
+bounds hide a growing oscillation: choose :math:`\tau` and :math:`C_s` so that
+:math:`\Delta t\,(2\pi/\tau + \lambda/C_s) < 1`. Below 1 the difference decays without a
+change of sign; between 1 and 2 it decays with alternating sign; above 2 it grows.
 
 In the force-restore method the restoring term is the heat conducted into the soil, so it already
 plays the part of :math:`G`. Leave ``seb_grdflx_default`` at 0 with the prognostic mode: a nonzero
