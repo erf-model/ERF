@@ -9,7 +9,7 @@
 #              with snow;
 #   full_melt  1 kg/m^2 of snow with the snow albedo set to the ground's: it melts in the
 #              first step, which leaves the surface colder than the bare leg's by
-#              L_f melt / C_s and the soil wetter by the snow's water;
+#              L_f (melt + sublimation) / C_s and the soil wetter by the snow's water;
 #   restart    the melt leg checkpointed half-way and restarted: its last 2D plotfile equals
 #              the melt leg's (the snow and its totals are checkpointed);
 #   two_level  the melt leg on two levels, the second made over part of the domain half-way
@@ -44,20 +44,22 @@ erf_mpi_launcher_command(launch
 
 get_filename_component(input_dir "${INPUT}" DIRECTORY)
 
-# The values the checker's closed forms use. The first four are the deck's; the ground albedo
-# and the moisture layer depth are given to every leg, so that the checker does not rest on
-# their defaults.
+# The values the checker's closed forms use. The first four are the deck's; the ground albedo,
+# the moisture layer depth and the restoring timescale are given to every leg, so that the
+# checker does not rest on their defaults.
 set(SWE0 50.0)
 set(W_CRN 10.0)
 set(ALBEDO_SNOW 0.70)
 set(C_S 2.0e4)
 set(ALBEDO_GROUND 0.3)
 set(D_S 0.1)
+set(TAU 86400.0)
 set(FULL_MELT_SWE0 1.0)
 set(common
     erf.radiation.surface_albedo_sw=${ALBEDO_GROUND}
-    erf.radiation.seb_moisture_layer_depth_m=${D_S})
-set(bare_vars "seb_t_sfc seb_q_sfc seb_lh seb_sw_net seb_rain_total seb_runoff_total precip_rain_accum")
+    erf.radiation.seb_moisture_layer_depth_m=${D_S}
+    erf.radiation.seb_restore_timescale_s=${TAU})
+set(bare_vars "seb_t_sfc seb_q_sfc seb_lh seb_sw_net seb_rain_total seb_runoff_total precip_rain_accum seb_ground_heat_flux seb_t_deep")
 
 # The deck without its snow inputs (an input cannot be taken away on the command line).
 file(STRINGS "${INPUT}" deck_lines)
@@ -158,7 +160,7 @@ execute_process(
             --two-level-dir "${WORKING_DIRECTORY}/two_level"
             --steps ${STEPS} --dt ${DT} --swe0 ${SWE0} --full-melt-swe0 ${FULL_MELT_SWE0}
             --w-crn ${W_CRN} --albedo-snow ${ALBEDO_SNOW} --albedo-ground ${ALBEDO_GROUND}
-            --c-s ${C_S} --d-s ${D_S}
+            --c-s ${C_S} --d-s ${D_S} --tau ${TAU}
     WORKING_DIRECTORY "${WORKING_DIRECTORY}"
     OUTPUT_FILE "${WORKING_DIRECTORY}/checker.log"
     ERROR_FILE "${WORKING_DIRECTORY}/checker.log"

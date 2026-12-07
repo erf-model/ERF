@@ -214,6 +214,28 @@ public:
     }
 
     /**
+     * @brief Write the ground heat flux [W/m^2] the balance of @p lev last used, positive
+     * into the ground, into component @p dst_comp of @p dst (valid cells; @p dst is on
+     * the level's 2D grids):
+     *
+     *   G + C_s (2 pi / tau) (T_s - T_deep),
+     *
+     * where G is the ground heat flux term of the balance's residual R_net - H - LE - G
+     * (erf.radiation.seb_grdflx_default, or a land model's value) and the second term is
+     * the heat the last force-restore update conducted into the deep soil
+     * (force_restore_ground_heat_flux() in ERF_SimplifiedSEB.H), with the T_s and T_deep
+     * that update started from. The second term is zero where no update ran: without
+     * erf.radiation.seb_prognostic_enable, before the level's first update, on a water
+     * column or a building footprint, and where a land-surface model owns the surface
+     * temperature. A diagnostic for output: the update does not read it, and it is not
+     * checkpointed (a restart writes G alone until the first update).
+     *
+     * @return false, with @p dst untouched, when the balance is off or the level has not
+     *         been built.
+     */
+    bool fill_ground_heat_flux (int lev, amrex::MultiFab& dst, int dst_comp) const;
+
+    /**
      * @brief What level lev's surface hands the surface layer for its surface mixing ratio
      * (erf.radiation.seb_surface_layer_uses_moisture), per column, in the components of
      * erf_surface_moisture::Component: the soil-water factor (seb_moisture_availability
@@ -461,6 +483,8 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_hfx_sfc;     // sensible heat flux [W/m^2]
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_lh_sfc;      // latent heat flux [W/m^2]
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_grdflx_sfc;  // ground heat flux [W/m^2]
+    /// Heat the last force-restore update conducted into the deep soil [W/m^2]; output only
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_restore_flux;
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_q_sfc;       // surface moisture, prognostic (see RadChoice::seb_q_sfc_default)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_t_deep;      // deep-soil temperature [K]
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_q_deep;      // deep-soil moisture q_s restores to

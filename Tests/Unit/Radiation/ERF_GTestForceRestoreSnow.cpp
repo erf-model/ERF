@@ -194,6 +194,82 @@ TEST(ForceRestoreSnow, SublimationIsTheCoveredFractionOfTheEvaporation)
     EXPECT_EQ(w, Real(5.0));
 }
 
+// Motivation: snow that sublimates takes L_s = L_v + L_f per unit mass; the balance's
+// latent heat flux has taken L_v, so the step must take L_f E_n dt from the surface.
+TEST(ForceRestoreSnow, SublimationTakesTheHeatOfFusionFromTheSurface)
+{
+    const ForceRestoreSnowParams prm = base();
+    // p_ng = 0.5 at W_n = W_crn: E_n dt = 0.5 * 1e-4 * 100 = 0.005 kg/m^2, and
+    // L_f E_n dt / C_s = 3.337e5 * 0.005 / 2e4 = 0.083425 K.
+    Real w = Real(10.0), ts = Real(265.0);
+    auto f = force_restore_snow_step(w, ts, Real(0.0), Real(1.0e-4), Real(100.0), prm);
+    const Real loose = sizeof(Real) == 8 ? Real(1.0e-9) : Real(1.0e-4);
+    EXPECT_NEAR(f.sublimation_cooling, Real(0.083425), loose);
+    EXPECT_NEAR(ts, Real(265.0) - Real(0.083425), loose);
+    // In J/m^2; in single precision one ulp of T_s (3e-5 K) is 0.6 J/m^2.
+    EXPECT_NEAR(prm.c_s * f.sublimation_cooling, l_f * f.sublimation,
+                sizeof(Real) == 8 ? Real(1.0e-4) : Real(2.0));
+    EXPECT_EQ(f.melt, Real(0.0));
+    // No sublimation, no cooling: a downward flux, no evaporation, and no snow.
+    w = Real(10.0); ts = Real(265.0);
+    f = force_restore_snow_step(w, ts, Real(0.0), Real(-1.0e-4), Real(100.0), prm);
+    EXPECT_EQ(f.sublimation_cooling, Real(0.0));
+    EXPECT_EQ(ts, Real(265.0));
+    f = force_restore_snow_step(w, ts, Real(1.0e-3), Real(0.0), Real(100.0), prm);
+    EXPECT_EQ(f.sublimation_cooling, Real(0.0));
+    EXPECT_EQ(ts, Real(265.0));
+    w = Real(0.0);
+    f = force_restore_snow_step(w, ts, Real(0.0), Real(1.0e-4), Real(100.0), prm);
+    EXPECT_EQ(f.sublimation_cooling, Real(0.0));
+    EXPECT_EQ(ts, Real(265.0));
+}
+
+// Motivation: the heat of sublimation comes before the melt, so an estimate just above
+// the melting point that the sublimation takes below it melts nothing, and one that stays
+// above it melts with what is left: the surface's heat loss is L_f (E_n dt + F_n dt).
+TEST(ForceRestoreSnow, TheMeltActsOnTheTemperatureTheSublimationLeaves)
+{
+    const ForceRestoreSnowParams prm = base();
+    const Real loose = sizeof(Real) == 8 ? Real(1.0e-9) : Real(1.0e-3);
+    // 0.05 K above T_00, cooled by 0.083425 K: below T_00, no melt.
+    Real w = Real(10.0), ts = t00 + Real(0.05);
+    auto f = force_restore_snow_step(w, ts, Real(0.0), Real(1.0e-4), Real(100.0), prm);
+    EXPECT_EQ(f.melt, Real(0.0));
+    EXPECT_NEAR(ts, t00 + Real(0.05) - Real(0.083425), loose);
+    EXPECT_LT(ts, t00);
+    // 1 K above T_00: the melt takes the 0.916575 K the sublimation left,
+    // F_n dt = 2e4 * 0.916575 / 3.337e5 = 0.0549341 kg/m^2, and the surface is at T_00.
+    w = Real(10.0); ts = t00 + Real(1.0);
+    f = force_restore_snow_step(w, ts, Real(0.0), Real(1.0e-4), Real(100.0), prm);
+    EXPECT_NEAR(f.melt, Real(0.0549341), sizeof(Real) == 8 ? Real(1.0e-6) : Real(1.0e-5));
+    EXPECT_NEAR(ts, t00, loose);
+    EXPECT_NEAR(prm.c_s * Real(1.0), l_f * (f.sublimation + f.melt),
+                sizeof(Real) == 8 ? Real(1.0e-6) : Real(20.0));
+}
+
+// Motivation: the heat of sublimation must not take T_s below the balance's lower bound,
+// and must leave alone an estimate that is already below it.
+TEST(ForceRestoreSnow, SublimationCoolingStopsAtTheLowerBound)
+{
+    ForceRestoreSnowParams prm = base();
+    prm.t_min = Real(264.95);
+    const Real loose = sizeof(Real) == 8 ? Real(1.0e-10) : Real(1.0e-4);
+    Real w = Real(10.0), ts = Real(265.0);
+    auto f = force_restore_snow_step(w, ts, Real(0.0), Real(1.0e-4), Real(100.0), prm);
+    EXPECT_EQ(ts, Real(264.95));
+    EXPECT_NEAR(f.sublimation_cooling, Real(0.05), loose);
+    EXPECT_NEAR(f.sublimation, Real(0.005), tol);   // the snow still sublimates
+    w = Real(10.0); ts = Real(264.0);
+    f = force_restore_snow_step(w, ts, Real(0.0), Real(1.0e-4), Real(100.0), prm);
+    EXPECT_EQ(ts, Real(264.0));
+    EXPECT_EQ(f.sublimation_cooling, Real(0.0));
+    // Without a bound (the default of the parameters) the whole heat is taken.
+    const ForceRestoreSnowParams unbounded = base();
+    w = Real(10.0); ts = Real(265.0);
+    f = force_restore_snow_step(w, ts, Real(0.0), Real(1.0e-4), Real(100.0), unbounded);
+    EXPECT_NEAR(f.sublimation_cooling, Real(0.083425), sizeof(Real) == 8 ? Real(1.0e-9) : Real(1.0e-4));
+}
+
 TEST(ForceRestoreSnow, ColumnBudgetClosesEq6)
 {
     const ForceRestoreSnowParams prm = base();
@@ -732,6 +808,10 @@ TEST(ForceRestoreSnow, HeatAboveTheUpperBoundMeltsSnowBeforeTheBoundApplies)
     RadChoice rc;
     rc.seb_prognostic_t_max_k = Real(300.0);
     EXPECT_EQ(ForceRestoreSnow::params(rc).t_max, Real(300.0));
+    // So for the lower bound, which stops the heat of sublimation.
+    EXPECT_EQ(ForceRestoreSnowParams().t_min, std::numeric_limits<Real>::lowest());
+    rc.seb_prognostic_t_min_k = Real(210.0);
+    EXPECT_EQ(ForceRestoreSnow::params(rc).t_min, Real(210.0));
 }
 
 TEST(ForceRestoreSnow, StepCountsTheColumnsItLeavesInARefusedState)

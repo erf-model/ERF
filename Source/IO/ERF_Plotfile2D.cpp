@@ -571,6 +571,17 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     } // seb_lh
 
+    // The heat the balance passed to the ground at its last update, positive into the
+    // ground: the heat the force-restore update conducted into the deep soil,
+    // C_s (2 pi / tau) (T_s - T_deep), added to the balance's ground heat flux term
+    // (ForceRestoreLand::fill_ground_heat_flux).
+    if (containerHasElement(plot_var_names, "seb_ground_heat_flux")) {
+        if (!force_restore_land.fill_ground_heat_flux(lev, mf_dst, mf_comp)) {
+            plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
+        }
+        mf_comp++;
+    } // seb_ground_heat_flux
+
     // The net shortwave the balance used at its last update after the dycore: with
     // erf.ibseb.two_stream_buildings, zero under the buildings and without the direct
     // beam where they shade the ground; -999 before the level's first update (the

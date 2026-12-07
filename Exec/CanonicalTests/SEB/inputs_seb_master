@@ -145,6 +145,8 @@ erf.radiation.seb_leaf_area_index     = 2.0     # Leaf area index [m2/m2], >= 0,
 erf.plot2d_vars_1 = seb_t_sfc seb_q_sfc seb_hfx seb_lh t_surf q_surf sensible_heat_flux latent_heat_flux
 #   seb_t_sfc, seb_q_sfc  the balance's T_s [K] and q_s
 #   seb_hfx, seb_lh       the H and LE [W/m2] the balance removed
+#   seb_ground_heat_flux  (not requested above) the heat [W/m2] the last update conducted into
+#                         the deep soil, C_s (2 pi / tau) (T_s - T_deep), plus seb_grdflx_default
 #   t_surf, q_surf        the surface layer's surface potential temperature and mixing ratio
 #   sensible_heat_flux, latent_heat_flux   what the surface layer applies to the air [W/m2]
 erf.radiation.diag_enable     = true            # Write the radiation CSV (domain means per level and call):

@@ -400,6 +400,10 @@ target_sources(${erf_exe_name}
     # the surface precipitation into rain and frozen parts without counting either twice,
     # and hand its melt water to the hydrology.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSnow.cpp
+    # Motivation: the seb_ground_heat_flux output must be the heat the force-restore surface
+    # conducts into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's
+    # ground heat flux term, and that term alone without the force-restore update.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBGroundHeatFlux.cpp
     # Motivation: the forcing the two-stream model hands Noah-MP must be the
     # downwelling SW and LW at the surface interface and a zenith cosine floored
     # at zero; for SLM its gray direct/diffuse shortwave partition must preserve

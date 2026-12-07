@@ -32,8 +32,14 @@
  * - Sublimation. DRM95 states that p_ng partitions the surface evaporation between the soil
  *   and the snow, without an equation. Here E_n = p_ng E for an upward E = LE / L_v, at most
  *   the snow there is; the soil keeps the rest. A downward flux (dew, frost) stays with the
- *   soil, as in the balance without snow. The latent heat flux itself is not changed: it
- *   uses L_v over the snow too.
+ *   soil, as in the balance without snow.
+ * - Heat of sublimation. Snow that sublimates takes L_s = L_v + L_f per unit mass. The balance
+ *   has taken L_v E for the whole evaporation (its latent heat flux uses L_v everywhere), so
+ *   the snow step takes the rest, L_f E_n dt, from the surface:
+ *     T_s = T_s* - L_f E_n dt / C_s,
+ *   not below the balance's lower bound (erf.radiation.seb_prognostic_t_min_k). It comes
+ *   before the melt, which then acts on the temperature the sublimation leaves. The latent
+ *   heat flux the atmosphere and the plotfile see (seb_lh) stays L_v E.
  * - Melt (DRM95 Eq. 12). The balance gives a first estimate T_s* of the surface temperature.
  *   Where snow lies and T_s* > T_00 = 273.16 K,
  *     F_n dt = (T_s* - T_00) / (C_t L_f),
@@ -45,8 +51,8 @@
  * - Melt water and the sublimated water the balance took from the soil go to the soil with
  *   the rain (ERF_ForceRestoreHydrology.H).
  *
- * The update is forward Euler, in the order snowfall, sublimation, melt, and satisfies
- * to round-off W_n_new - W_n_old = snowfall - sublimation - melt.
+ * The update is forward Euler, in the order snowfall, sublimation (with its heat), melt, and
+ * satisfies to round-off W_n_new - W_n_old = snowfall - sublimation - melt.
  *
  * Not here (DRM95 Sec. 2.2, their new scheme): prognostic snow density and albedo, the snow
  * heat capacity, the vegetation masking, and the snow roughness length (DRM95 Eqs. 9-10).
@@ -70,6 +76,8 @@ struct ForceRestoreSnowParams
     amrex::Real c_s    = amrex::Real(2.0e4);  ///< Surface heat capacity C_s = 1 / C_t [J/m^2/K] (seb_surface_heat_capacity)
     /// Upper bound of T_s after the melt [K] (seb_prognostic_t_max_k); no bound by default
     amrex::Real t_max  = std::numeric_limits<amrex::Real>::max();
+    /// Lower bound of T_s after the heat of sublimation [K] (seb_prognostic_t_min_k); no bound by default
+    amrex::Real t_min  = std::numeric_limits<amrex::Real>::lowest();
 };
 
 /**
@@ -80,6 +88,8 @@ struct ForceRestoreSnowFluxes
     amrex::Real snowfall    = amrex::Real(0.0);  ///< Frozen precipitation taken in
     amrex::Real sublimation = amrex::Real(0.0);  ///< Snow sublimated
     amrex::Real melt        = amrex::Real(0.0);  ///< Snow melted
+    /// Cooling of T_s by the latent heat of fusion of the sublimated snow [K], >= 0
+    amrex::Real sublimation_cooling = amrex::Real(0.0);
 };
 
 /**
@@ -117,13 +127,14 @@ amrex::Real force_restore_snow_albedo (amrex::Real alb_ground, amrex::Real w_n,
  *
  * @param[in,out] w_n snow water equivalent [kg/m^2]
  * @param[in,out] t_s surface temperature [K]: the balance's estimate in, the value after
- *                    the melt out, at most prm.t_max. The estimate of a snow-covered column
- *                    comes in without that bound, so the heat above it melts snow first.
+ *                    the heat of sublimation and the melt out, at least prm.t_min (where the
+ *                    estimate was) and at most prm.t_max. The estimate of a snow-covered column
+ *                    comes in without the upper bound, so the heat above it melts snow first.
  * @param[in]     p_n frozen precipitation [kg/m^2/s]
  * @param[in]     e   evaporation LE / L_v [kg/m^2/s], positive upward
  * @param[in]     dt  the step [s]
  * @param[in]     prm parameters
- * @return the snow taken in, sublimated and melted
+ * @return the snow taken in, sublimated and melted, and the cooling by the sublimation
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 ForceRestoreSnowFluxes
@@ -153,6 +164,19 @@ force_restore_snow_step (amrex::Real& w_n, amrex::Real& t_s, amrex::Real p_n, am
     w_new = w_n - amrex::min(p_ng * e * dt, amrex::max(w_n, amrex::Real(0.0)));
     out.sublimation = w_n - w_new;
     w_n = w_new;
+
+    // The heat of sublimation the balance did not take: its latent heat flux is L_v E, and
+    // the part of E that left the snow costs L_f more per unit mass (L_s = L_v + L_f). It is
+    // the heat of what W_n actually lost, and it does not take T_s below the balance's lower
+    // bound; an estimate already below that bound (a corrupt state) is left as it is.
+    // In single precision an increment below the resolution of T_s is lost or rounded up,
+    // as in the balance's own update; sublimation_cooling reports what T_s changed by.
+    if (out.sublimation > zero) {
+        const amrex::Real t_cooled = amrex::max(amrex::min(t_s, prm.t_min),
+                                                t_s - lat_ice * out.sublimation / prm.c_s);
+        out.sublimation_cooling = t_s - t_cooled;
+        t_s = t_cooled;
+    }
 
     // Melt: DRM95 Eq. (12), with C_t = 1 / C_s.
     if (w_n > zero && t_s > force_restore_snow_t_melt) {

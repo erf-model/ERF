@@ -6593,7 +6593,9 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | hail; for WSM6 and WDM6 also cloud ice) builds a snow      |                    |                  |
 |                                                    | water equivalent, and the hydrology                        |                    |                  |
 |                                                    | then takes the rain only. Snow raises the surface albedo   |                    |                  |
-|                                                    | (their Eq. 8), sublimates, and melts where the balance     |                    |                  |
+|                                                    | (their Eq. 8), sublimates (taking the latent heat of       |                    |                  |
+|                                                    | fusion from the surface as well, not below                 |                    |                  |
+|                                                    | seb_prognostic_t_min_k), and melts where the balance       |                    |                  |
 |                                                    | takes T_s above 273.16 K (their Eq. 12), which holds T_s   |                    |                  |
 |                                                    | at 273.16 K while snow remains; the melt water enters the  |                    |                  |
 |                                                    | soil as rain. Under snow, seb_prognostic_t_max_k bounds    |                    |                  |

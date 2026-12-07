@@ -259,7 +259,7 @@ TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
         "t_surf", "q_surf", "z0", "u_10m", "v_10m", "u_east_10m", "v_north_10m",
         "OLR", "topographic_shadow", "terrain_direct_factor", "terrain_incidence",
         "unshaded_sw_flux_dn", "terrain_sw_flux_dn", "seb_t_sfc", "seb_q_sfc",
-        "seb_hfx", "seb_lh", "seb_sw_net", "ibseb_ground_shadow",
+        "seb_hfx", "seb_lh", "seb_ground_heat_flux", "seb_sw_net", "ibseb_ground_shadow",
         "seb_lw_net", "ibseb_ground_wall_view",
         "seb_t_deep", "seb_q_deep", "seb_albedo", "seb_emissivity", "seb_rain_rate", "seb_rain_total",
         "seb_runoff_total", "seb_drainage_total", "seb_deficit_total",
