@@ -787,6 +787,19 @@ ERF::check_seb_surface_layer ()
                    "checkpoint holds none.\n";
     }
 
+    // The snow roughness acts on the zlo surface layer's roughness length; without that
+    // layer set_surface_layer_snow_roughness is never called and the input would go unread.
+    if (rc.seb_snow_roughness) {
+        if (!surface_layer) {
+            Abort("erf.radiation.seb_snow_roughness = true needs zlo.type = surface_layer: the "
+                  "snow changes that layer's roughness length");
+        }
+        const std::string snow_conflict = surface_layer->snow_roughness_conflict();
+        if (!snow_conflict.empty()) {
+            Abort("erf.radiation.seb_snow_roughness = true cannot be used: " + snow_conflict);
+        }
+    }
+
     if (!rc.seb_surface_layer_uses_skin) { return; }
     if (!surface_layer) {
         Abort("erf.radiation.seb_surface_layer_uses_skin = true needs zlo.type = surface_layer");
@@ -1342,6 +1355,106 @@ ERF::apply_seb_roughness_map (int lev)
                                     solverChoice.radChoice.seb_vegetation_fraction);
     sl->set_land_roughness(lev, z0);
     return z0;
+}
+
+// With erf.radiation.seb_snow_roughness, the land columns of level lev take the roughness
+// length with snow (Douville et al. 1995, Eqs. 9-10; ERF_ForceRestoreSnow.H): the snow-free
+// roughness of each column, blended with the snow roughness by the column's snow water
+// equivalent. The snow-free roughness is formed again at each call (the map of
+// seb_roughness_map with erf.most.roughness_type_land = vegetation_table, else the one land
+// roughness), so the snow acts on it once however often this runs. The water columns keep
+// their roughness. Called before each update of the zlo surface layer's fluxes, and with
+// after_restart once the checkpoint's surface-layer fields are read.
+//
+// after_restart without the switch: the checkpoint's z0 may hold the blend of a run that had
+// the switch on, so the land columns of a constant land roughness are set to it again (the
+// map type is set again by apply_seb_roughness_map). The same values when the checkpoint's
+// run had the switch off.
+//
+// A level that runs no ground balance (it takes its radiation from its parent) evolves no
+// snow and keeps the snow-free roughness; a warning says so once. The ghost columns of a
+// level at a coarse/fine boundary keep it too: set_land_roughness does not fill them. A
+// building footprint holds the initial snow until the first step removes it, and its
+// roughness follows that.
+void
+ERF::set_surface_layer_snow_roughness (int lev, bool after_restart)
+{
+    const RadChoice& rc = solverChoice.radChoice;
+    if (!rc.seb_radiation_selected() || !rc.seb_snow_enable) { return; }
+    const bool blend = rc.seb_snow_roughness;
+    if (!blend && !after_restart) { return; }
+    SurfaceLayer* sl = m_SurfaceLayer.empty() ? nullptr : m_SurfaceLayer[Orientation::zlo()].get();
+    // check_seb_surface_layer stops a run with the switch and no zlo surface layer.
+    if (!sl) { return; }
+    // The initial update_fluxes runs inside InitData_post, before InitData's own call of
+    // the check, which refuses the surface layers the snow roughness cannot act on.
+    if (!m_seb_surface_layer_checked) { check_seb_surface_layer(); }
+    // Without the switch only a surface layer the switch could have acted on is reset.
+    if (!blend && (sl->land_roughness_from_map() || !sl->snow_roughness_conflict().empty())) {
+        return;
+    }
+    const MultiFab* swe = force_restore_land.snow_swe(lev);
+    if (!swe) { return; }
+    if (lev >= static_cast<int>(m_snow_roughness_level_seen.size())) {
+        m_snow_roughness_level_seen.resize(lev + 1, 0);
+    }
+    if (!seb_balance_runs(lev)) {
+        if (blend && !(m_snow_roughness_level_seen[lev] & 1)) {
+            Print() << "WARNING: erf.radiation.seb_snow_roughness: level " << lev
+                    << " takes its radiation from its parent and runs no ground balance (a "
+                       "box that does not start on the ground, or "
+                       "erf.ibseb.two_stream_buildings), so it holds no snow and its surface "
+                       "layer keeps the snow-free roughness.\n";
+            m_snow_roughness_level_seen[lev] |= 1;
+        }
+        return;
+    }
+    // The roughness with snow lies between the snow-free one and the snow's, so the snow's
+    // must be below the reference height too. Checked once per level, by name; a later
+    // change of the reference height is caught by set_land_roughness's own check.
+    if (blend && !(m_snow_roughness_level_seen[lev] & 2)) {
+        const MultiFab* zref = sl->get_zref(lev);
+        if (zref) {
+            const Real zref_min = zref->min(0);
+            if (!(rc.seb_snow_roughness_length_m < zref_min)) {
+                Abort("erf.radiation.seb_snow_roughness_length_m (" +
+                      std::to_string(rc.seb_snow_roughness_length_m) + " m) must be below " +
+                      sl->pp_prefix() + ".most.zref (or the first cell center), " +
+                      std::to_string(zref_min) + " m at its lowest on level " +
+                      std::to_string(lev));
+            }
+        }
+        m_snow_roughness_level_seen[lev] |= 2;
+    }
+
+    // The snow-free roughness of each land column, -1 in each water column.
+    MultiFab z0(swe->boxArray(), swe->DistributionMap(), 1, 0);
+    if (sl->land_roughness_from_map()) {
+        const SEBTypeMaps maps = seb_type_maps(lev);
+        if (!maps.vegetation || !maps.land_mask) {
+            Abort("erf.radiation.seb_snow_roughness = true with " + sl->pp_prefix() +
+                  ".most.roughness_type_land = "
+                  "vegetation_table: level " + std::to_string(lev) +
+                  " holds no land-use categories or land mask");
+        }
+        const MultiFab map = seb_roughness_map(*maps.vegetation, *maps.land_mask,
+                                               rc.seb_vegetation_fraction);
+        MultiFab::Copy(z0, map, 0, 0, 1, 0);
+    } else {
+        const Real z0_land = sl->roughness();
+        const iMultiFab* land_mask = lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get();
+        seb_assert_land_mask_layout(land_mask, z0, "ERF::set_surface_layer_snow_roughness");
+        for (MFIter mfi(z0, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            const Array4<Real> z = z0.array(mfi);
+            const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
+            ParallelFor(mfi.tilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                z(i, j, k) = mask.water(i, j) ? Real(-1.0) : z0_land;
+            });
+        }
+    }
+    if (blend) { force_restore_land.apply_snow_roughness(lev, z0, rc); }
+    sl->set_land_roughness(lev, z0);
 }
 
 // The start-up checks of erf.most.roughness_type_land = vegetation_table, then
@@ -3148,7 +3261,10 @@ ERF::InitData_post ()
 #else
                     double elapsed_time_since_start_low = t_new[lev] + start_time;
 #endif
-                    if (static_cast<int>(ori) == Orientation::zlo()) { set_surface_layer_skin(lev); }
+                    if (static_cast<int>(ori) == Orientation::zlo()) {
+                        set_surface_layer_skin(lev);
+                        set_surface_layer_snow_roughness(lev);
+                    }
                     m_SurfaceLayer[ori]->update_fluxes(lev, t_new[lev], elapsed_time_since_start_low,
                                                        vars_new[lev][Vars::cons],
                                                        z_phys_nd[lev],
@@ -3239,9 +3355,15 @@ ERF::InitData_post ()
 
     // A checkpoint's z0 replaces the map set when the surface layers were made: set it
     // again over land (the same values unless the categories, the table or
-    // erf.radiation.seb_vegetation_fraction changed).
+    // erf.radiation.seb_vegetation_fraction changed). Then the roughness with snow, from
+    // the checkpoint's snow (erf.radiation.seb_snow_roughness), so that z0 is the same
+    // before the first step as in the run that wrote the checkpoint; without the switch,
+    // the snow-free roughness in place of a blend the checkpoint may hold.
     if (!restart_chkfile.empty()) {
-        for (int lev = 0; lev <= finest_level; ++lev) { apply_seb_roughness_map(lev); }
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            apply_seb_roughness_map(lev);
+            set_surface_layer_snow_roughness(lev, true);
+        }
     }
 
     // Initialize the fire coupling and its engine once every surface layer

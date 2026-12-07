@@ -23,8 +23,9 @@
 
 // One step of the force-restore snow layer (ERF_ForceRestoreSnow.H) against the closed forms
 // of Douville, Royer and Mahfouf (1995, "DRM95") Sec. 2.1: the cover fraction (Eq. 7), the
-// albedo (Eq. 8 with veg = 0), the mass balance (Eq. 6) and the melt (Eq. 12); then the
-// liquid/frozen split of the surface precipitation, and the state class with the hydrology.
+// albedo (Eq. 8), the roughness length (Eqs. 9-10), the mass balance (Eq. 6) and the melt
+// (Eq. 12); then the liquid/frozen split of the surface precipitation, and the state class
+// with the hydrology.
 
 namespace {
 using amrex::Real;
@@ -69,6 +70,14 @@ TEST(ForceRestoreSnow, ConstantsAreThePapersAndERFs)
     EXPECT_EQ(rc.seb_snow_critical_swe_kg_m2, Real(10.0));
     EXPECT_EQ(rc.seb_snow_albedo, Real(0.70));
     EXPECT_EQ(rc.seb_snow_initial_swe_kg_m2, Real(0.0));
+    // DRM95 Eqs. (9)-(10): z_0n = 1e-3 m, beta = 0.408; off by default.
+    EXPECT_EQ(p.z0n, Real(1.0e-3));
+    EXPECT_EQ(force_restore_snow_beta, Real(0.408));
+    EXPECT_EQ(CONST_GRAV, Real(9.81));
+    EXPECT_FALSE(rc.seb_snow_roughness);
+    EXPECT_EQ(rc.seb_snow_roughness_length_m, Real(1.0e-3));
+    rc.seb_snow_roughness_length_m = Real(2.0e-3);
+    EXPECT_EQ(ForceRestoreSnow::params(rc).z0n, Real(2.0e-3));
 }
 
 TEST(ForceRestoreSnow, CoverFractionIsEq7)
@@ -94,6 +103,133 @@ TEST(ForceRestoreSnow, AlbedoIsEq8ForBareGround)
     EXPECT_NEAR(force_restore_snow_albedo(Real(0.2), Real(30.0), prm), Real(0.575), tol);
     // No snow: the ground's albedo, bit for bit.
     EXPECT_EQ(force_restore_snow_albedo(Real(0.2), Real(0.0), prm), Real(0.2));
+}
+
+TEST(ForceRestoreSnow, AlbedoIsEq8WithVegetation)
+{
+    const ForceRestoreSnowParams prm = base();
+    // DRM95 Eq. (8): (1 - veg)(1 - p_ng) alpha_g + p_ng alpha_n + veg (1 - p_ng) alpha_v, with
+    // veg = 0.6, alpha_g = 0.25, alpha_v = 0.15 and p_ng = 0.75 (W_n = 30):
+    //   0.4 * 0.25 * 0.25 + 0.75 * 0.7 + 0.6 * 0.25 * 0.15 = 0.5725.
+    // The balance holds the snow-free albedo of the column, 0.4 * 0.25 + 0.6 * 0.15 = 0.19.
+    const Real veg = Real(0.6), alpha_g = Real(0.25), alpha_v = Real(0.15);
+    const Real snow_free = (Real(1.0) - veg) * alpha_g + veg * alpha_v;
+    EXPECT_NEAR(snow_free, Real(0.19), tol);
+    EXPECT_NEAR(force_restore_snow_albedo(snow_free, Real(30.0), prm), Real(0.5725), tol);
+    // Deep snow covers the canopy in this scheme: the albedo tends to the snow's.
+    EXPECT_NEAR(force_restore_snow_albedo(snow_free, Real(1.0e7), prm), Real(0.70), Real(1.0e-5));
+}
+
+TEST(ForceRestoreSnow, RoughnessFractionIsEq10)
+{
+    // p_nz0 = W_n / (W_n + W_crn + beta g z_0), beta g = 0.408 * 9.81 = 4.00248.
+    const Real rtol = sizeof(Real) == 8 ? Real(1.0e-13) : Real(1.0e-6);
+    EXPECT_NEAR(force_restore_snow_roughness_fraction(Real(10.0), Real(10.0), Real(0.1)),
+                Real(0.4901901192573737), rtol);
+    EXPECT_NEAR(force_restore_snow_roughness_fraction(Real(50.0), Real(10.0), Real(1.0)),
+                Real(0.7812197277355502), rtol);
+    // On a surface with no roughness it is the cover fraction of Eq. (7).
+    EXPECT_EQ(force_restore_snow_roughness_fraction(Real(30.0), Real(10.0), Real(0.0)),
+              force_restore_snow_fraction(Real(30.0), Real(10.0)));
+    // A rougher surface needs more snow: the fraction falls with z_0.
+    EXPECT_LT(force_restore_snow_roughness_fraction(Real(10.0), Real(10.0), Real(1.0)),
+              force_restore_snow_roughness_fraction(Real(10.0), Real(10.0), Real(0.1)));
+    // No snow, or a W_n that is not a snow amount: none.
+    EXPECT_EQ(force_restore_snow_roughness_fraction(Real(0.0), Real(10.0), Real(0.1)), Real(0.0));
+    EXPECT_EQ(force_restore_snow_roughness_fraction(Real(-1.0), Real(10.0), Real(0.1)), Real(0.0));
+    EXPECT_EQ(force_restore_snow_roughness_fraction(std::numeric_limits<Real>::quiet_NaN(),
+                                                    Real(10.0), Real(0.1)), Real(0.0));
+    EXPECT_EQ(force_restore_snow_roughness_fraction(std::numeric_limits<Real>::infinity(),
+                                                    Real(10.0), Real(0.1)), Real(0.0));
+}
+
+TEST(ForceRestoreSnow, RoughnessIsEq9)
+{
+    const ForceRestoreSnowParams prm = base();
+    const Real rtol = sizeof(Real) == 8 ? Real(1.0e-13) : Real(1.0e-6);
+    // z_0t = (1 - p_nz0) z_0 + p_nz0 z_0n with z_0n = 1e-3 m.
+    // Grass, z_0 = 0.1 m, W_n = 10: p_nz0 = 0.49019..., z_0t = 0.05147... m.
+    EXPECT_NEAR(force_restore_snow_roughness(Real(0.1), Real(10.0), prm),
+                Real(0.05147117819352001), rtol);
+    // Forest, z_0 = 1 m, W_n = 50: p_nz0 = 0.78121..., z_0t = 0.21956... m.
+    EXPECT_NEAR(force_restore_snow_roughness(Real(1.0), Real(50.0), prm),
+                Real(0.2195614919921854), rtol);
+    // The same 50 kg/m^2 smooths the grass more than the forest.
+    EXPECT_NEAR(force_restore_snow_roughness(Real(0.1), Real(50.0), prm),
+                Real(0.018046694112911585), rtol);
+    // No snow: the snow-free roughness, bit for bit.
+    EXPECT_EQ(force_restore_snow_roughness(Real(0.1), Real(0.0), prm), Real(0.1));
+    EXPECT_EQ(force_restore_snow_roughness(Real(0.1), Real(-3.0), prm), Real(0.1));
+    // Between z_0n and z_0, falling as the snow deepens, toward z_0n.
+    Real last = Real(0.1);
+    for (const Real w : {Real(1.0), Real(10.0), Real(100.0), Real(1.0e4)}) {
+        const Real z = force_restore_snow_roughness(Real(0.1), w, prm);
+        EXPECT_LT(z, last);
+        EXPECT_GT(z, prm.z0n);
+        last = z;
+    }
+    EXPECT_NEAR(force_restore_snow_roughness(Real(0.1), Real(1.0e9), prm), prm.z0n, Real(1.0e-7));
+    // A surface smoother than the snow is roughened toward z_0n (Eq. 9 as written):
+    // z_0 = 1e-4 m, W_n = 10 -> 5.4999e-4 m.
+    EXPECT_NEAR(force_restore_snow_roughness(Real(1.0e-4), Real(10.0), prm),
+                Real(0.0005499909946002198), rtol);
+    // The snow roughness length is the parameter's.
+    ForceRestoreSnowParams rough = prm;
+    rough.z0n = Real(0.01);
+    const Real p = force_restore_snow_roughness_fraction(Real(10.0), Real(10.0), Real(0.1));
+    EXPECT_NEAR(force_restore_snow_roughness(Real(0.1), Real(10.0), rough),
+                (Real(1.0) - p) * Real(0.1) + p * Real(0.01), rtol);
+}
+
+TEST(ForceRestoreSnow, StateRoughnessBlendsLandColumnsAndLeavesWaterMarkers)
+{
+    using namespace amrex;
+    RadChoice rc;
+    rc.seb_snow_enable = true;
+    rc.seb_snow_roughness = true;
+    rc.seb_snow_initial_swe_kg_m2 = Real(10.0);
+    const BoxArray ba2d(Box(IntVect(0, 0, 0), IntVect(3, 3, 0)));
+    const DistributionMapping dm(ba2d);
+    ForceRestoreSnow snow;
+    snow.resize(2);
+    snow.define_level(0, rc, ba2d, dm, IntVect(1, 1, 0));
+    const ForceRestoreSnowParams prm = ForceRestoreSnow::params(rc);
+    const Box land(IntVect(0, 0, 0), IntVect(1, 3, 0)), water(IntVect(2, 0, 0), IntVect(3, 3, 0));
+    // The snow differs from column to column: 10 kg/m^2 at i = 0, 50 at i = 1.
+    for (MFIter mfi(*snow.swe(0)); mfi.isValid(); ++mfi) {
+        const Array4<Real> w = snow.swe(0)->array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            w(i, j, k) = (i == 1) ? Real(50.0) : Real(10.0);
+        });
+    }
+    MultiFab z0(ba2d, dm, 1, 0);
+    z0.setVal(Real(0.1), land, 0, 1);
+    z0.setVal(Real(-1.0), water, 0, 1);
+    snow.apply_roughness(0, z0, prm);
+    const Real rtol = sizeof(Real) == 8 ? Real(1.0e-13) : Real(1.0e-6);
+    const Box i0(IntVect(0, 0, 0), IntVect(0, 3, 0)), i1(IntVect(1, 0, 0), IntVect(1, 3, 0));
+    EXPECT_NEAR(z0.min(i0, 0), Real(0.05147117819352001), rtol);
+    EXPECT_NEAR(z0.max(i0, 0), Real(0.05147117819352001), rtol);
+    EXPECT_NEAR(z0.min(i1, 0), Real(0.018046694112911585), rtol);
+    EXPECT_NEAR(z0.max(i1, 0), Real(0.018046694112911585), rtol);
+    // A water column's marker is left as it is, whatever snow the state holds there.
+    EXPECT_EQ(z0.min(water, 0), Real(-1.0));
+    EXPECT_EQ(z0.max(water, 0), Real(-1.0));
+    // A level without the snow layer: nothing is written.
+    MultiFab z1(ba2d, dm, 1, 0);
+    z1.setVal(Real(0.1));
+    snow.apply_roughness(1, z1, prm);
+    EXPECT_EQ(z1.min(0), Real(0.1));
+    EXPECT_EQ(z1.max(0), Real(0.1));
+    // A roughness on other grids is refused.
+    {
+        ScopedThrowOnAbort guard;
+        const BoxArray other(Box(IntVect(0, 0, 0), IntVect(7, 3, 0)));
+        MultiFab zo(other, DistributionMapping(other), 1, 0);
+        zo.setVal(Real(0.1));
+        EXPECT_ANY_THROW(snow.apply_roughness(0, zo, prm));
+    }
 }
 
 TEST(ForceRestoreSnow, SnowfallBuildsTheSnowBelowFreezing)

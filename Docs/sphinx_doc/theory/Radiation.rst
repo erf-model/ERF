@@ -1407,10 +1407,11 @@ Force-Restore Snow
 
 ``erf.radiation.seb_snow_enable`` puts one bulk snow layer on the force-restore surface
 (``ERF_ForceRestoreSnow.H``). It needs ``seb_prognostic_enable``, ``seb_use_radiation_fluxes``,
-``seb_precipitation_source = microphysics``, no ``surface_albedo_sw_diffuse``, no
-``seb_vegetation_type`` and ``seb_prognostic_t_min_k`` at or below 273.16; the run stops at
+``seb_precipitation_source = microphysics``, no ``surface_albedo_sw_diffuse`` and
+``seb_prognostic_t_min_k`` at or below 273.16; the run stops at
 start-up otherwise. It is the snow routine of the ISBA scheme as Douville, Royer and
-Mahfouf (1995, DRM95) describe it in their Sec. 2.1, for bare ground (vegetation fraction 0).
+Mahfouf (1995, DRM95) describe it in their Sec. 2.1, on bare ground and, with
+``seb_vegetation_type``, on a vegetated surface.
 The default is off, and the results are then unchanged. The state is the snow water equivalent
 :math:`W_n` [kg m\ :sup:`-2`]; 1 kg m\ :sup:`-2` of water is 1 mm.
 
@@ -1438,17 +1439,57 @@ SAM without ice) has no frozen part: snow then comes only from
 
 with :math:`W_{crn}` = ``seb_snow_critical_swe_kg_m2`` (10 kg m\ :sup:`-2` in DRM95).
 
-**Albedo** (DRM95 Eq. 8 with no vegetation):
+**Albedo** (DRM95 Eq. 8):
 
 .. math::
 
-   \alpha_t = (1 - p_{ng})\,\alpha_g + p_{ng}\,\alpha_n,
+   \alpha_t = (1 - \text{veg})(1 - p_{ng})\,\alpha_g + p_{ng}\,\alpha_n
+              + \text{veg}\,(1 - p_{ng})\,\alpha_v
+            = (1 - p_{ng})\,\alpha_{sf} + p_{ng}\,\alpha_n,
+   \qquad \alpha_{sf} = (1 - \text{veg})\,\alpha_g + \text{veg}\,\alpha_v,
 
-where :math:`\alpha_g` is the snow-free albedo (``surface_albedo_sw``) and :math:`\alpha_n` =
-``seb_snow_albedo`` (0.70 in DRM95, constant). The column sweep uses :math:`\alpha_t` for the
+where veg is the vegetated fraction, :math:`\alpha_g` and :math:`\alpha_v` are the albedos of
+the bare ground and of the vegetation, and :math:`\alpha_n` =
+``seb_snow_albedo`` (0.70 in DRM95, constant). The balance holds one snow-free albedo per
+column, :math:`\alpha_{sf}` (``surface_albedo_sw``, or the map of
+``seb_albedo_from_file``), which is the albedo of the ground and the vegetation together. Eq. 8
+is then the same blend with and without ``seb_vegetation_type``: in this routine the snow
+covers the vegetation as it covers the ground. The column sweep uses :math:`\alpha_t` for the
 direct and the diffuse beam, so ``surface_albedo_sw_diffuse`` cannot be given with the snow
 layer. The albedo acts on the balance through the sweep's surface fluxes, so the snow layer
 needs ``seb_use_radiation_fluxes``.
+
+**Roughness** (DRM95 Eqs. 9-10), with ``erf.radiation.seb_snow_roughness`` (default off):
+
+.. math::
+
+   z_{0t} = (1 - p_{nz0})\,z_0 + p_{nz0}\,z_{0n},
+   \qquad
+   p_{nz0} = \frac{W_n}{W_n + W_{crn} + \beta\,g\,z_0},
+
+where :math:`z_0` [m] is the snow-free land roughness length of the column
+(``erf.most.z0``, or the land-use map with ``erf.most.roughness_type_land = vegetation_table``),
+:math:`z_{0n}` = ``seb_snow_roughness_length_m`` (10\ :sup:`-3` m in DRM95), :math:`g` =
+9.81 m s\ :sup:`-2` and :math:`\beta` = 0.408 (DRM95; with :math:`W` in kg m\ :sup:`-2` it
+carries the units s\ :sup:`2` kg m\ :sup:`-4`).
+
+**Why the extra term:** tall vegetation stands above the snow. For :math:`z_0` = 1 m the term
+:math:`\beta g z_0` is 4.0 kg m\ :sup:`-2`, so 10 kg m\ :sup:`-2` of snow gives
+:math:`p_{nz0}` = 0.42 where :math:`p_{ng}` = 0.50; for :math:`z_0` = 0.01 m the two differ
+by 0.001.
+
+Where :math:`z_0 < z_{0n}` (smooth bare soil, or a larger ``seb_snow_roughness_length_m``)
+the snow raises the roughness toward :math:`z_{0n}`: Eq. 9 moves it toward :math:`z_{0n}`
+from either side.
+
+**What this does:** before each step the zlo surface layer takes :math:`z_{0t}` in the land
+columns of each level where the balance runs, from :math:`W_n` at the end of the last step.
+The friction velocity, the exchange coefficients and so the fluxes of the balance follow. The
+snow-free :math:`z_0` is formed anew each time, so the snow acts once. Water columns keep the
+sea roughness. The 2D plotfile field ``z0`` shows :math:`z_{0t}`. The surface layer must use
+a roughness length over land (``erf.surface_layer.flux_type = moeng``, the default, or
+``erf.use_rotate_surface_flux``), with no
+``erf.most.roughness_file_name`` and no EB terrain; the run stops at start-up otherwise.
 
 **Sublimation.** DRM95 states that :math:`p_{ng}` divides the surface evaporation between the
 soil and the snow and gives no equation. Here :math:`E_n = p_{ng} E` for an upward
@@ -1519,10 +1560,29 @@ to the rain.
 - :math:`E` is the balance's evaporation, so it carries the soil's moisture availability:
   snow over a soil at or below wilting does not sublimate;
 - a downward :math:`E` (dew, frost) goes to the soil, also under full cover;
-- the surface roughness and the longwave emissivity are unchanged by snow (DRM95 Eqs. 9-10
-  are not used);
+- the longwave emissivity is unchanged by snow, and the surface roughness too unless
+  ``seb_snow_roughness`` is set;
+- with ``seb_vegetation_type`` the snow covers the canopy as it covers the ground. The
+  masking of the snow by tall vegetation (DRM95 Eqs. 20-22, their new scheme) is not used,
+  so the albedo of a snow-covered forest is too high: DRM95 Sec. 2.1 names the missing
+  masking, and their Sec. 3.4 shows its effect on a forest site. The roughness of
+  ``seb_snow_roughness`` has no masking either: a forest of :math:`z_0` = 1 m takes 0.22 m
+  under 50 kg m\ :sup:`-2` of snow. The split :math:`E_n = p_{ng} E` is this code's choice
+  with vegetation as on bare ground. The canopy resistance stays in the latent heat flux of the snow-covered part, and
+  the root-zone moisture limits it as it limits the snow-free part;
+- the snow roughness is not applied on a level where the balance does not run (a WARNING
+  names the level), in the coarse-fine ghost columns of a finer level, or to the per-column
+  roughness of ``erf.most.roughness_file_name`` (stops at start-up);
+- a checkpoint holds the surface layer's roughness, with the snow in it. A restart with
+  ``seb_snow_enable`` forms the land roughness again from the inputs, with the checkpoint's
+  snow when ``seb_snow_roughness`` is set and without it otherwise. A restart that turns
+  ``seb_snow_enable`` itself off after a run with ``seb_snow_roughness`` keeps the
+  checkpoint's roughness;
+- a building footprint holds the initial snow until the first step removes it, and the
+  roughness there follows it for that step;
+- with ``seb_snow_roughness`` each step sets the roughness on each level again and checks it
+  against the reference height (one reduction over the ranks per level and step);
 - the soil does not freeze, so melt water that enters a soil below freezing stays liquid;
-- no vegetation: ``seb_vegetation_type`` stops the run at start-up with the snow layer;
 - a land-surface model (SLM, Noah-MP) owns the surface and stops the run with the snow layer;
 - no snow lies on a building footprint: the albedo there is the snow-free one, and the first
   step takes the initial cover off ``seb_snow_swe``.
