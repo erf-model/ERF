@@ -107,7 +107,7 @@ def _source_key_names(path):
 
 
 def documented_keys(docs_path: Optional[str] = None) -> Set[str]:
-    """Every key named in bold or as inline code in Inputs.rst."""
+    """Every key named in bold or as inline code in Inputs.rst or another page of the docs."""
     path = docs_path or _find_docs()
     if ("doc", path) in _CACHE:
         return _CACHE[("doc", path)]
@@ -123,7 +123,8 @@ _OBS_LEAVES = {"file", "x", "y", "lat", "long"}
 
 
 def _documented_keys(path):
-    """Keys named in Inputs.rst and every other .rst page beside it."""
+    """Keys named in Inputs.rst and every other .rst page beside it or below it, such as the
+    application pages that list their own inputs (buildings/, for one)."""
     keys: Set[str] = set()
     if not path or not os.path.exists(path):
         return keys
@@ -340,8 +341,10 @@ class UnknownKeys(Checker):
             last = parts[-1]
             # the code reads it but the docs do not list it: a documentation gap, not a typo
             if last in read_names or ".".join(parts[1:]) in read_names:
-                self.info(key, "read by the code (Source/) but not listed in Docs/sphinx_doc/Inputs.rst",
+                self.info(key, "read by the code (Source/) but not listed in the documentation "
+                          "(Docs/sphinx_doc/Inputs.rst or an application page under Docs/sphinx_doc)",
                           "Worth a documentation row.")
             else:
-                self.advise(key, "not listed in Docs/sphinx_doc/Inputs.rst",
+                self.advise(key, "not listed in the documentation (Docs/sphinx_doc/Inputs.rst or an "
+                            "application page under Docs/sphinx_doc)",
                             "Check the spelling, or that the key belongs to a model built into this executable.")

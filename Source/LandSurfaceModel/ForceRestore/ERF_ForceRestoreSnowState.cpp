@@ -27,6 +27,7 @@ ForceRestoreSnow::params (const RadChoice& rc)
     p.c_s    = rc.seb_surface_heat_capacity;
     p.t_max  = rc.seb_prognostic_t_max_k;
     p.t_min  = rc.seb_prognostic_t_min_k;
+    p.z0n    = rc.seb_snow_roughness_length_m;
     return p;
 }
 
@@ -168,6 +169,28 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
             // Nor on a water column, the same columns step() leaves out.
             if (mask.water(i, j)) { return; }
             a(i, j, k) = force_restore_snow_albedo(a(i, j, k), wn(i, j, k), prm);
+        });
+    }
+}
+
+void
+ForceRestoreSnow::apply_roughness (int lev, MultiFab& z0, const ForceRestoreSnowParams& prm) const
+{
+    if (!defined(lev)) { return; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(z0.boxArray() == m_swe[lev]->boxArray() &&
+                                     z0.DistributionMap() == m_swe[lev]->DistributionMap(),
+        "ForceRestoreSnow::apply_roughness: the roughness is not on the layout of the snow");
+    // Valid cells only: step() does not refresh the ghost cells of W_n.
+    for (MFIter mfi(z0, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        Array4<Real> z = z0.array(mfi);
+        Array4<const Real> wn = m_swe[lev]->const_array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            // A water column (value <= 0) keeps its marker; the snow is not kept there.
+            if (z(i, j, k) > Real(0.0)) {
+                z(i, j, k) = force_restore_snow_roughness(z(i, j, k), wn(i, j, k), prm);
+            }
         });
     }
 }
