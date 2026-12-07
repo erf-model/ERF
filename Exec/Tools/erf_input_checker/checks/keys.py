@@ -1,4 +1,4 @@
-"""Key-level checks: duplicates, retired names, and misspelt keys."""
+"""Key-level checks: duplicates, retired names, and misspelled keys."""
 
 import difflib
 import os
@@ -262,7 +262,7 @@ class RetiredKeys(Checker):
 class UnknownKeys(Checker):
     """Keys with an erf./amr./geometry./<face>. prefix that the docs do not list.
 
-    ParmParse never complains about a key nobody reads, so a misspelt key is
+    ParmParse never complains about a key nobody reads, so a misspelled key is
     silently ignored and the default is used instead.
     """
 
@@ -272,7 +272,7 @@ class UnknownKeys(Checker):
     def run(self) -> None:
         known = documented_keys(self.docs_path)
         if not known:
-            self.info("docs", "Docs/sphinx_doc/Inputs.rst not found; misspelt keys are not checked",
+            self.info("docs", "Docs/sphinx_doc/Inputs.rst not found; misspelled keys are not checked",
                       "Run from the ERF repository or pass --docs <path to Inputs.rst>.")
             return
         known_l = {k.lower(): k for k in known}

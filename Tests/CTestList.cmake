@@ -8191,7 +8191,7 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
         FCOMPARE_RTOL "1.0e-8")
     # erf-model/ERF#5522: a mesh stretched in z (first layer 20 m, each layer 1.1 times the one
     # below).  The two operators must take the slope term at the bottom and at the top of a
-    # region with the same spacing, the distance between the centres of the two cells inside.
+    # region with the same spacing, the distance between the centers of the two cells inside.
     # A refined level that stops inside the domain in z (k 4-11 of 16) has both faces on
     # sloping coordinate surfaces: before, ERF took the spacing at its bottom from the node
     # below and AMReX from the first cell, and FFT-GMRES and MLMG differed by 8.5e-4 on level

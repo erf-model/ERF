@@ -119,7 +119,7 @@ The ground on terrain-fitted meshes
 The flux through the ground is zero, and ERF sets it to zero in the operator, so the ghost
 cell below the ground does not enter :math:`F_z` there.  It does enter :math:`F_x` and
 :math:`F_y` in the first row of cells: their cross term averages
-:math:`\partial \phi / \partial \zeta` over the cell edges above and below the cell centre,
+:math:`\partial \phi / \partial \zeta` over the cell edges above and below the cell center,
 and the lower edge lies on the ground and uses the ghost cell.  Zero normal flux through a
 sloping ground means
 
@@ -161,7 +161,7 @@ solvers treat them the same way; ``mlmg`` and ``gmres_mlmg`` take them from
 
 **A mesh stretched in the vertical.**  With the extrapolated ghost cell, the cross term on
 the ground edge is the difference of the first two cells, :math:`\phi_1 - \phi_0`.  ERF
-divides it by the distance between the centres of those two cells,
+divides it by the distance between the centers of those two cells,
 
 .. math::
 
@@ -177,7 +177,7 @@ bottom of a refined region above the ground, FFT-GMRES used the layer below inst
 :math:`\frac{(r - 1)\, h_\xi^2}{4 (1 + h_\xi^2)} \frac{\partial \phi}{\partial \xi}`:
 1.5 % of the gradient at :math:`r = 1.1` on a 51° slope and 4.5 % at :math:`r = 1.3`.  This
 part of the error does not shrink when the mesh is refined at a fixed ratio; with the
-distance between the centres the first-row gradient converges at first order.  In a column
+distance between the centers the first-row gradient converges at first order.  In a column
 whose first two cells have the same height the two are the same.  Columns differ where the
 levels are stretched (``erf.grid_stretching_ratio``, ``erf.initial_dz``,
 ``erf.terrain_z_levels``) and, over terrain, where the mesh is smoothed
