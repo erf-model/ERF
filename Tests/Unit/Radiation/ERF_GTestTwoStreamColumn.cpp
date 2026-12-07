@@ -1149,7 +1149,7 @@ TEST(TwoStreamColumn, RelativeHumidityStaysBoundedWhenSaturationPressureExceedsP
 // (seb_nest_net_radiation()). Over the parent's own surface those must give back
 // the parent's net fluxes; over a different surface they must follow the nest's
 // albedo, emissivity and skin. A scattering column with separate direct and diffuse
-// albedo, a grey surface and a skin warmer than the air exercises every term.
+// albedo, a gray surface and a skin warmer than the air exercises every term.
 TEST(TwoStreamColumn, NestNetRadiationReproducesTheSweepSurfaceFluxes)
 {
     RadChoice rc = base_choice();

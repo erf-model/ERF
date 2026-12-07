@@ -206,8 +206,9 @@ ERF can also start from a binary file of a simple custom format:
     atmosphere on a regular grid of projected x and y and one height per level: density,
     the three velocity components, potential temperature, and the water vapor, cloud water
     and rain mixing ratios, with the latitude and longitude of each column.  erftools writes
-    these from ERA5 and GFS data, and the lateral-forcing data of :ref:`sec:ReanalysisData` are
-    files of the same format.
+    these from ERA5 and GFS data, most easily through its agent skill
+    (:ref:`sec:ERFReanalysisSkill`), and the lateral-forcing data of
+    :ref:`subsec:CustomBinaryRoute` are files of the same format.
   - The fields are interpolated to the cell centers and faces of level 0 at their physical
     heights, so terrain from ``erf.terrain_file_name`` or an analytic terrain is followed.
     Each column is then put in discrete hydrostatic balance from its lowest cell, holding
@@ -678,6 +679,14 @@ An ERF user should never need to build WRF.  Choose the first of these that fits
    directly, and the run starts as in 1.  This route is available but not yet verified against
    the WPS route (issue `#5511 <https://github.com/erf-model/ERF/issues/5511>`__).
 
+.. tip::
+
+   For routes 2 to 4 -- starting from HRRR, ERA5 or GFS data -- let an AI coding agent do
+   the data steps with erftools' agent skill, ``erf-reanalysis-data``: it chooses the route,
+   checks that the data exist, downloads and converts them, and writes the inputs lines that
+   connect ERF to the files.  See :ref:`sec:ERFReanalysisSkill`.  The sections below
+   describe the routes and the steps it takes.
+
 What each of the first three gives:
 
 .. list-table::
@@ -753,6 +762,12 @@ WRF preprocessing to ``wrfinput`` (``erf.init_type = WRFInput``)
 WPS to ``met_em`` (``erf.init_type = Metgrid``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+.. tip::
+
+   erftools' agent skill (:ref:`sec:ERFReanalysisSkill`) gets the HRRR or GFS files for WPS,
+   runs ``erfdomainadvisor.py`` for an HRRR case, gives the WPS steps, and writes the inputs
+   lines for the ``met_em`` files.
+
 * **What ERF reads:** the sequence of ``met_em`` files named by ``erf.nc_init_file_0``, in
   time order.  The first gives the initial state; all of them give the lateral boundary
   data, so at least two are needed.
@@ -772,8 +787,17 @@ WPS to ``met_em`` (``erf.init_type = Metgrid``)
   initialization interpolates to the Noah depths, but ERA5 ``met_em`` files are not yet
   tested.  For fine grids, see :ref:`subsec:TerrainOnFineGrids`.
 
+.. _subsec:CustomBinaryRoute:
+
 ERA5 or GFS to custom binary files through erftools (``erf.init_type = CustomBinary``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. tip::
+
+   The recommended way to follow this route is erftools' agent skill
+   (:ref:`sec:ERFReanalysisSkill`): an AI coding agent checks that the ERA5 or GFS data
+   exist, runs ``era5_to_erf`` or ``gfs_to_erf``, checks the files, and writes the inputs
+   lines below with the real file names, times and extents.
 
 * **What ERF reads:** an initial-condition file, ``erf.custom_binary.init_file``, and a
   directory of boundary files, ``erf.custom_binary.boundary_data_dir``, used for lateral forcing
@@ -797,10 +821,163 @@ ERA5 or GFS to custom binary files through erftools (``erf.init_type = CustomBin
     or ``met_em`` files instead.
   - The forcing options work with any ``erf.init_type``: a ``wrfinput`` start, with its terrain
     and land fields, can be forced by ERA5 data (:ref:`subsec:CustomBinaryForcingAnyStart`).
-  - See :ref:`sec:ReanalysisData` for the full set of inputs.
+  - The steps, a minimal inputs file and the forcing options are below.
+
+Steps
+^^^^^
+
+1. Generate the initial condition and boundary condition files with erftools: ``era5_to_erf``
+   (with ``--forecast-hours`` and ``--interval-hours`` for a series) or ``gfs_to_erf`` (with
+   ``--forecast-hours``).
+
+   - For ERA5 data see the README section `here <https://github.com/erf-model/erftools/tree/main/notebooks/era5>`__.
+   - For GFS data see the README section `here <https://github.com/erf-model/erftools/tree/main/notebooks/gfs>`__.
+
+2. From the step above, copy the ``Output/ERA5Data_3D`` (``Output/GFSData_3D`` for GFS) directory to the directory
+   where ERF will be run. This is the boundary data for the lateral forcing of large-scale meteorology. Set the
+   inputs option ``erf.custom_binary.boundary_data_dir = ERA5Data_3D``.
+
+3. erftools also writes the domain size to be used in the ``inputs`` file for the ERF run, in
+   ``Output/domain_extents.txt``.  For example::
+
+       geometry.prob_lo  =  -2593434.0 -2065213.0 0.0
+       geometry.prob_hi  =   2593434.0  2328015.0 25000.0
+
+4. Copy the initial condition file to the ERF run directory. This can be the first file in the
+   ``erf.custom_binary.boundary_data_dir``. It can also be a file that was generated at the same time as the first file in
+   ``erf.custom_binary.boundary_data_dir``. For example, the initial condition can be from ERA5 data, but the
+   boundary data can be from GFS data. However, the initial condition and the very first file in
+   ``erf.custom_binary.boundary_data_dir`` should correspond to the same date and geographical area.
+
+5. Run ``erf_exec`` with ``erf.init_type = CustomBinary`` and ``erf.custom_binary.init_file`` naming
+   the initial-condition file.
+
+A minimal inputs file
+^^^^^^^^^^^^^^^^^^^^^
+
+These are the inputs for a run started and forced from ERA5 data; for GFS data, the
+boundary directory is ``GFSData_3D``, the files are 3 hours apart, and there are no surface
+files.  ``Exec/CanonicalTests/Hurricanes/InputFiles/Katrina/inputs_Katrina_ERA5_CustomBinary``
+is a complete inputs file.
+
+.. code-block:: cpp
+
+    // If using era5 or gfs data to initialize
+    // and for boundary forcing
+    erf.init_type = "CustomBinary"
+    // Initial condition filename -
+    // obtained from running the python script
+    // with the inputs file specifying the date and
+    // geographical area
+    erf.custom_binary.init_file = "ERF_IC_2025_08_18_00_00_000.bin"
+
+    // Boundary conditions
+    geometry.is_periodic = 0 0 0
+    xlo.type = "Outflow"
+    xhi.type = "Outflow"
+    ylo.type = "Outflow"
+    yhi.type = "Outflow"
+    zlo.type = "surface_layer"
+    zhi.type = "SlipWall"
+
+    // Lateral forcing with reanalysis/forecast data
+    erf.custom_binary.boundary_data_dir = "ERA5Data_3D"
+    // Time interval in hours between the boundary
+    // data files
+    erf.custom_binary.data_interval_in_hrs = 3.0
+    erf.custom_binary.lateral_forcing = true
+    // Sponge strength
+    erf.custom_binary.lateral_sponge_strength = 0.3
+    // Sponge length of 144 km (for eg.)
+    erf.custom_binary.lateral_sponge_length = 144000
+
+    // Sponge damping for top of domain
+    // to absorb reflections
+    erf.custom_binary.zhi_sponge_damping = true
+    // Sponge strength
+    erf.custom_binary.zhi_sponge_strength = 0.3
+    // Sponge length of 5 km
+    erf.custom_binary.zhi_sponge_length = 5000.0
+
+    // SST and land-sea mask of the surface layer
+    // from the surface files
+    erf.custom_binary.surface_forcing = true
+    erf.custom_binary.surface_data_dir = "ERA5Data_Surface"
+
+For a hurricane simulation, add the inputs of :ref:`sec:HurricaneSimulations`.
+
+.. _subsec:CustomBinaryFileOrder:
+
+How ERF times the boundary and surface files
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Nothing inside a boundary or surface file records its time.  ERF takes every file ending in
+``.bin`` in ``erf.custom_binary.boundary_data_dir`` (and, for the surface data, in
+``erf.custom_binary.surface_data_dir``), sorts the names in alphabetical order, and treats the
+file in position *i* as the data at *i* × ``erf.custom_binary.data_interval_in_hrs`` after the
+start of the run.  So:
+
+* the names must sort in time order (the erftools writers put the date and time in the name
+  in a form that does);
+* the files must be evenly spaced by ``erf.custom_binary.data_interval_in_hrs``, with none
+  missing, and the first must be at the start of the run;
+* each folder must hold no other ``.bin`` files, for example from another source or another
+  date.
+
+erftools ends each name with the time of its data, ``YYYY_MM_DD_HH_MM.bin`` (ERA5), or
+``YYYY_MM_DD_HH_MM_FFF.bin`` with ``FFF`` the forecast hour from that time (GFS).  The first time
+ERF lists a folder it reads these times, and stops if two consecutive files are not
+``erf.custom_binary.data_interval_in_hrs`` apart -- a file missing, a stray file, or files of two
+sources -- naming the two files.  For ``erf.init_type = CustomBinary`` it also stops if the first
+file of a folder is not at the time of the initial state, ``erf.custom_binary.init_file``.  If a
+name does not end in such a time, these checks are skipped with a warning, and a file out of place
+shifts every later time without an error.  ERF also stops if a folder has no ``.bin`` file, or too
+few to cover the current time.
+
+.. _subsec:CustomBinarySurfaceForcing:
+
+Surface forcing
+^^^^^^^^^^^^^^^
+
+With ``erf.custom_binary.surface_forcing = true`` the surface layer takes the sea-surface temperature and
+the land-sea mask from the surface files erftools writes for ERA5 (``Output/ERA5Data_Surface``),
+in the folder ``erf.custom_binary.surface_data_dir``.  The files are timed like the boundary files
+(:ref:`subsec:CustomBinaryFileOrder`), one every ``erf.custom_binary.data_interval_in_hrs``, and the SST is
+interpolated in time between them.  It is used as the SST of a ``wrflowinp`` file is: the bottom
+boundary must be a surface layer (``zlo.type = "surface_layer"``), which computes the fluxes
+over water from it.  The files also hold surface heat fluxes and a friction velocity, which ERF
+does not use.  The SST cannot also come from a ``wrflowinp`` file (``erf.nc_low_file``).
+
+A cell is land where the file's land fraction exceeds one half.  Where the run has no land mask of
+its own, this mask replaces ``erf.is_land``.  A run started from a ``wrfinput`` or ``met_em`` file
+(``erf.init_type = WRFInput`` or ``Metgrid``) keeps that file's mask, which matches its terrain
+and land fields, and compares the surface files' mask with it when each level's surface layer is
+made: ``erf.custom_binary.mask_check`` says what a disagreement does -- ``abort`` (the default)
+stops the run, ``warn`` reports the counts and goes on, and ``off`` skips the check.
+
+The run stops if a cell its mask calls water has no SST between 200 K and 350 K, for example
+where a land value has been mixed into a coastal cell.
+
+.. _subsec:CustomBinaryForcingAnyStart:
+
+Forcing a run started from other data
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The lateral forcing (``erf.custom_binary.lateral_forcing``) and the surface forcing
+(``erf.custom_binary.surface_forcing``) work with any ``erf.init_type``, not only
+``CustomBinary``: for example a run started from a ``wrfinput`` file, which brings its terrain and
+land fields, can be forced by ERA5 data.  Such a run must not also take the real-data lateral
+boundary conditions of a ``wrfbdy`` or ``met_em`` file: set ``erf.use_real_bcs = false``.  The
+custom binary files hold one height per level, so over terrain the data below the lowest level
+take the values of that level.
 
 HRRR to ``wrfinput`` and ``wrfbdy`` through erftools (``erf.init_type = WRFInput``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. tip::
+
+   erftools' agent skill (:ref:`sec:ERFReanalysisSkill`) covers this route too, as the
+   unverified alternative to WPS when WPS isn't available.
 
 * **What ERF reads:** the same files as the WRF route above.
 * **Executable:** ``erf_exec``.
@@ -854,8 +1031,8 @@ Terrain on fine grids
 
 ERF takes the terrain of a ``wrfinput`` or ``met_em`` file as it is; it does not filter it.  On a
 fine terrain-following mesh, steep slopes can make a run unstable, so check them before a run:
-``Exec/Tools/erfdomainadvisor.py`` reports the terrain slope on each refined level
-(:ref:`sec:running`).  Where the slopes are too steep:
+for a run driven by HRRR, ``Exec/Tools/erfdomainadvisor.py`` reports the terrain slope on each
+refined level (:ref:`sec:running`).  Where the slopes are too steep:
 
 * smooth the terrain in ``geogrid`` (``smooth_option`` and ``smooth_passes`` in
   ``namelist.wps``);

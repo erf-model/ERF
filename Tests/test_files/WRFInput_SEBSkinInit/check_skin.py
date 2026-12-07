@@ -27,6 +27,16 @@ below are written for the skin and read the same way for the deep temperature.
                                            file's value, and at least one differs from it
   check_skin.py log LOG TEXT [--absent]    LOG holds TEXT (or does not, with --absent)
 
+  check_skin.py parentlow PLT              the nested file without a lower boundary file for
+                                           level 1: level 0 as "file", and level 1 holds the
+                                           skin of level 0 interpolated, not wrfinput_d02's
+
+--field qdeep is the deep moisture seb_q_deep of the deep reservoir, for "same" only. The
+field is one value in every column of the deck, so the leg that compares it gives the
+restart another erf.radiation.seb_q_deep_default: the two runs then agree only if the
+restart reads the checkpoint's field.
+--levels N: the plotfile of "file", "default", "tagged" or "nested" has N levels.
+
 The plotfile modes also take --log LOG --count N: the log must report N land columns set
 (by ERF::init_seb_skin_from_file, or with --field deep by ERF::init_seb_t_deep_from_file).
 """
@@ -55,6 +65,8 @@ FIELDS = {
     "deep": ("seb_t_deep", mw.T_DEEP_DEFAULT, mw.tmn, mw.nest_tmn,
              re.compile(r"ERF::init_seb_t_deep_from_file: level (\d+): the deep temperature of (\d+) "
                         r"land column\(s\) is the TMN of the initial file")),
+    # The deep moisture of the deep reservoir: compared between two plotfiles only ("same")
+    "qdeep": ("seb_q_deep", None, None, None, None),
 }
 FIELD, DEFAULT, value, nest_value, REPORT = FIELDS["skin"]
 
@@ -85,7 +97,7 @@ def compare(plotfile, expected, level=0, boxes=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("file", "default", "tagged", "nested", "same", "near", "log"))
+    parser.add_argument("mode", choices=("file", "default", "tagged", "nested", "parentlow", "same", "near", "log"))
     parser.add_argument("args", nargs="+")
     parser.add_argument("--all-land", action="store_true")
     parser.add_argument("--absent", action="store_true")
@@ -95,7 +107,10 @@ def main():
     parser.add_argument("--log")
     parser.add_argument("--count", type=int, action="append", default=[])
     parser.add_argument("--field", choices=sorted(FIELDS), default="skin")
+    parser.add_argument("--levels", type=int, default=None)
     a = parser.parse_args()
+    if a.field == "qdeep" and a.mode != "same":
+        parser.error("--field qdeep is compared between two plotfiles only (mode same)")
     global FIELD, DEFAULT, value, nest_value, REPORT
     FIELD, DEFAULT, value, nest_value, REPORT = FIELDS[a.field]
 
@@ -118,6 +133,8 @@ def main():
             elif da != db:
                 errors.append(f"level {level}: {a.args[0]} and {a.args[1]} hold different {FIELD}")
             elif level == 0 and all(v[0] == DEFAULT for row in da for v in row):
+                # Guards the deep temperature, which the balance does not move from its
+                # default. The skin has left erf.rad_t_sfc after one step in any run.
                 errors.append(f"both plotfiles hold the default {DEFAULT} K everywhere: the comparison shows nothing")
         print(f"{finest + 1} level(s) compared")
     elif a.mode == "near":
@@ -155,6 +172,8 @@ def main():
                 return value(i, j)
 
             n, errors = compare(plotfile, expected)
+        if a.levels is not None and erf_plotfile.finest_level(plotfile) + 1 != a.levels:
+            errors.append(f"the plotfile has {erf_plotfile.finest_level(plotfile) + 1} level(s), expected {a.levels}")
         if n != NX * NY:
             errors.append(f"level 0 has {n} columns, expected {NX * NY}")
         if a.mode == "nested":
@@ -172,6 +191,44 @@ def main():
                               for i in range(lo, lo + NEST_N) for j in range(lo, lo + NEST_N))
                 if n1 != NEST_N * NEST_N or not covered:
                     errors.append(f"level 1 has {n1} columns, expected the {NEST_N * NEST_N} of wrfinput_d02")
+        if a.mode == "parentlow":
+            if erf_plotfile.finest_level(plotfile) != 1:
+                errors.append("the plotfile has no level 1")
+            else:
+                # The fine column takes the level 0 skin, interpolated with limited slopes.
+                # Where the level 0 column under it and its eight neighbours are land, the
+                # field of the file is linear and the value is the linear one at the fine
+                # column's center, bit for bit (see "tagged"). Next to water the slopes are
+                # dropped and the fine column takes a level 0 land value, so only the range
+                # of the land columns among the nine is tested there. Level 0 holds
+                # erf.rad_t_sfc (300 K) on water and wrfinput_d02 holds 290 K and more: both
+                # lie outside that range and must not appear.
+                boxes = erf_plotfile.level_boxes(plotfile, 1)
+                lo1, hi1, got1 = skin(plotfile, 1)
+                n_exact = 0
+                for i in range(lo1[0], hi1[0] + 1):
+                    for j in range(lo1[1], hi1[1] + 1):
+                        if not any(b[0][0] <= i <= b[1][0] and b[0][1] <= j <= b[1][1] for b in boxes):
+                            continue
+                        have = got1[i - lo1[0]][j - lo1[1]][0]
+                        ic, jc = i // NEST_RATIO, j // NEST_RATIO
+                        near = [(I, J) for I in range(ic - 1, ic + 2) for J in range(jc - 1, jc + 2)]
+                        if all(0 <= I < NX and 0 <= J < NY and not is_water(I, J) for I, J in near):
+                            want = value((i + 0.5) / NEST_RATIO - 0.5, (j + 0.5) / NEST_RATIO - 0.5)
+                            n_exact += 1
+                            if have != want:
+                                errors.append(f"level 1 column ({i}, {j}): {have!r}, expected {want!r}")
+                        else:
+                            held = [value(I, J) for I, J in near
+                                    if 0 <= I < NX and 0 <= J < NY and not is_water(I, J)]
+                            if not min(held) <= have <= max(held):
+                                errors.append(f"level 1 column ({i}, {j}): {have!r} is outside the "
+                                              f"level 0 land values around it, {min(held)} to {max(held)}")
+                        if have == nest_value(i, j):
+                            errors.append(f"level 1 column ({i}, {j}) holds the value of wrfinput_d02")
+                if n_exact == 0:
+                    errors.append("no level 1 column lies over level 0 land away from water")
+                print(f"level 1: {n_exact} columns compared with the interpolated level 0 skin")
         if a.mode == "tagged":
             if erf_plotfile.finest_level(plotfile) != 1:
                 errors.append("the plotfile has no level 1")

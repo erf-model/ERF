@@ -1034,8 +1034,9 @@ SurfaceLayer::fill_planar_boundary (const int& lev, MultiFab& mf)
 void
 SurfaceLayer::set_land_roughness (int lev, const MultiFab& z0_columns)
 {
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(land_roughness_from_map(),
-        "SurfaceLayer::set_land_roughness needs most.roughness_type_land = vegetation_table");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(land_roughness_is_fixed(),
+        "SurfaceLayer::set_land_roughness needs most.roughness_type_land = constant or "
+        "vegetation_table");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_face.coordDir() == 2 && m_face.isLow() &&
                                      m_terrain_type != TerrainType::EB,
         "SurfaceLayer::set_land_roughness is defined for the planar z-low face only");

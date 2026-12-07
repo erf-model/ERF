@@ -189,7 +189,7 @@ TEST(ForestDrag, OverlappingDiscretePatchesAddTheirDrag)
 // erf-model/ERF#4541: a type-2 patch whose top is exactly at a cell center. The
 // profile tends to zero at the tree top; before the fix that cell divided by
 // hf - z = 0 and gave NaN drag (sqrt(inf) * exp(-inf)).
-TEST(ForestDrag, TypeTwoTreeTopAtCellCentreHasZeroDrag)
+TEST(ForestDrag, TypeTwoTreeTopAtCellCenterHasZeroDrag)
 {
     // Cell centers are at 31.25, 93.75, 156.25 m: the top is the k = 1 center
     const auto f = discrete_forest_fields("2 500 500 93.75 400 0.2 2.0 0.4\n",

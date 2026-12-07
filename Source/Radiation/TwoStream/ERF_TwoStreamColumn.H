@@ -356,7 +356,7 @@ bool two_stream_starts_on_roof (int k_lower, int kbot) noexcept
  * ground and for a roof (TwoStreamRoof), so the two give the same number to the last bit.
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-amrex::Real grey_surface_lw_up (amrex::Real emissivity, amrex::Real temperature, amrex::Real lw_down,
+amrex::Real gray_surface_lw_up (amrex::Real emissivity, amrex::Real temperature, amrex::Real lw_down,
                                 amrex::Real sigma) noexcept
 {
     return emissivity * compute_thermal_intensity(temperature, sigma) + (amrex::Real(1.0) - emissivity) * lw_down;
@@ -1331,7 +1331,7 @@ void vertical_two_stream_sweep (
         // and reflects the fraction (1 - eps) of the downwelling flux that
         // reaches it (gray surface, Kirchhoff's law).
         if (on_roof) {
-            F_lw_up_iface(0) = grey_surface_lw_up(roof->emissivity, roof->temperature, F_lw_down_iface(0), sigma);
+            F_lw_up_iface(0) = gray_surface_lw_up(roof->emissivity, roof->temperature, F_lw_down_iface(0), sigma);
         } else {
             bool t_sfc_from_surface_layer = false;
             amrex::Real t_surface = resolve_surface_temp_k(
@@ -1355,7 +1355,7 @@ void vertical_two_stream_sweep (
                 }
             }
             amrex::Real emiss_lw  = resolve_surface_emissivity_lw(i, j, hetero_emiss_lw, rad_choice, has_hetero_emiss_lw);
-            F_lw_up_iface(0) = grey_surface_lw_up(emiss_lw, t_surface, F_lw_down_iface(0), sigma);
+            F_lw_up_iface(0) = gray_surface_lw_up(emiss_lw, t_surface, F_lw_down_iface(0), sigma);
         }
         for (int k = kmin; k <= kmax; ++k) {
             const int m = k - kmin;

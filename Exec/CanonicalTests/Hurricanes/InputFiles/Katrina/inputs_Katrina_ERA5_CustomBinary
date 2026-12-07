@@ -2,9 +2,9 @@
 # Hurricane Katrina (2005) from ERA5 data, on the standard executable (erf_exec).
 #
 # The initial state, the lateral forcing and the surface forcing are custom binary files that
-# erftools writes from ERA5 data; see the README in Exec/CanonicalTests/Hurricanes and
-# "Driving ERF with reanalysis and forecast data" in the documentation.  Run from a directory
-# that holds:
+# erftools writes from ERA5 data; see the README in Exec/CanonicalTests/Hurricanes, and
+# "Hurricanes" and the CustomBinary route of "Ways to start a run" in the documentation.  Run
+# from a directory that holds:
 #   ERF_IC_2005_08_27_00_00.bin   the initial state (the first file of ERA5Data_3D_Katrina)
 #   ERA5Data_3D_Katrina/          the 3-D files, one every 3 hours
 #   ERA5Data_Surface_Katrina/     the surface files (SST and land-sea mask), one every 3 hours
