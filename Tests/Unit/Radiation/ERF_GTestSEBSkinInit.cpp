@@ -149,6 +149,16 @@ TEST(SEBSkinInit, UsableTakesAFileValueEqualToABound)
     }
 }
 
+// A bound beyond the largest single precision value is used as given.
+TEST(SEBSkinInit, UsableKeepsABoundBeyondSinglePrecision)
+{
+    const Real huge = std::numeric_limits<Real>::max();
+    EXPECT_TRUE(seb_skin_init_usable(Real(300.0), Real(200.0), huge));
+    EXPECT_TRUE(seb_skin_init_usable(Real(300.0), -huge, Real(340.0)));
+    EXPECT_FALSE(seb_skin_init_usable(Real(100.0), Real(200.0), huge));
+    EXPECT_FALSE(seb_skin_init_usable(Real(400.0), -huge, Real(340.0)));
+}
+
 // Land columns take the file's value; water columns and every ghost column keep 300 K.
 TEST(SEBSkinInit, LandTakesTheFileWaterKeepsTheDefault)
 {

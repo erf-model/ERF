@@ -3644,7 +3644,8 @@ ERF::InitData_post ()
 
     // The combinations the surface energy balance refuses stop the run here, before the
     // step-0 plotfiles and the initial checkpoint are written. The surface model and the
-    // surface layer exist by now. InitData calls the check again if this was not reached.
+    // surface layer exist by now. The check always runs here; the later calls, in
+    // InitData and at the first skin update, act only on a path that did not pass here.
     if (!m_seb_surface_layer_checked) { check_seb_surface_layer(); }
 
 #ifdef ERF_USE_DUST

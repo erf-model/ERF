@@ -6257,13 +6257,13 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_moisture_restore_timescale_s** | Force-restore timescale for surface moisture [s]           | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    |                                                            | start-up if not    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
-| **erf.radiation.seb_prognostic_t_min_k**           | Lower bound of the prognostic surface temperature [K],     | Real > 0, <        | 200.0            |
-|                                                    | applied after each update. With seb_prognostic_enable the  | t_max_k            |                  |
-|                                                    | run stops unless 0 < seb_prognostic_t_min_k <              |                    |                  |
+| **erf.radiation.seb_prognostic_t_min_k**           | Lower bound of the prognostic surface temperature [K],     | Real; with the     | 200.0            |
+|                                                    | applied after each update. With seb_prognostic_enable the  | balance > 0 and    |                  |
+|                                                    | run stops unless 0 < seb_prognostic_t_min_k <              | < t_max_k          |                  |
 |                                                    | seb_prognostic_t_max_k                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
-| **erf.radiation.seb_prognostic_t_max_k**           | Upper bound of the prognostic surface temperature [K],     | Real > t_min_k     | 340.0            |
-|                                                    | applied after each update. Checked with                    |                    |                  |
+| **erf.radiation.seb_prognostic_t_max_k**           | Upper bound of the prognostic surface temperature [K],     | Real; with the     | 340.0            |
+|                                                    | applied after each update. Checked with                    | balance > t_min_k  |                  |
 |                                                    | seb_prognostic_t_min_k                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_prognostic_q_min**             | Minimum clamping bound for prognostic surface moisture q_s | Real [0,1]         | 0.0              |
