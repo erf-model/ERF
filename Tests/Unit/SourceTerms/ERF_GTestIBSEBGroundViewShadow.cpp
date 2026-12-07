@@ -508,7 +508,7 @@ TEST(IBSEBGroundViewShadow, ShadowWalkIsTheGroundShadowsWalk)
             const Real sx = std::sin(az) * std::sin(zen), sy = std::cos(az) * std::sin(zen), sz = std::cos(zen);
             for (int ci = 0; ci < 64; ++ci) {
                 for (int cj = 0; cj < 3; ++cj) {
-                    const bool ground = ibseb::ray_blocked(m.centre_x(ci), m.centre_y(cj), m.z_ground, sx, sy, sz, m);
+                    const bool ground = ibseb::ray_blocked(m.center_x(ci), m.center_y(cj), m.z_ground, sx, sy, sz, m);
                     EXPECT_EQ(ibseb::ray_blocked_near(ci, cj, sx, sy, sz, m, 32, 1), ground)
                         << "column " << ci << "," << cj << " sun " << zen_deg << "/" << az_deg;
                     (ground ? n_shaded : n_sunlit) += 1;
@@ -518,8 +518,8 @@ TEST(IBSEBGroundViewShadow, ShadowWalkIsTheGroundShadowsWalk)
     }
     EXPECT_GT(n_shaded, 200);
     EXPECT_GT(n_sunlit, 200);
-    EXPECT_EQ(m.centre_x(22), Real(225.0));
-    EXPECT_EQ(m.centre_y(1), Real(15.0));
+    EXPECT_EQ(m.center_x(22), Real(225.0));
+    EXPECT_EQ(m.center_y(1), Real(15.0));
 }
 
 // The same face on two maps of the same periodic street: the whole domain, wrapped, as

@@ -2740,7 +2740,7 @@ endfunction(add_test_v_perturbation)
 if(NOT WIN32 AND ERF_TEST_PYTHON)
   add_test_shift_invariance(MovingTerrain_ShiftInvariance MovingTerrain_nosub 10
       "x_velocity z_velocity z_phys" "" "'geometry.prob_lo=50 0 0'")
-  add_test_shift_invariance(ScalarAdvDiff_CentreShiftInvariance ScalarAdvectionUniformU 0
+  add_test_shift_invariance(ScalarAdvDiff_CenterShiftInvariance ScalarAdvectionUniformU 0
       "rhoadv_0" "prob.prob_type=12 prob.rad_0=0.3 prob.xc_frac=0.25 prob.zc_frac=0.25"
       "prob.prob_type=12 prob.rad_0=0.3 prob.xc_frac=0.25 prob.zc_frac=0.25 'geometry.prob_lo=1 1 1'")
   # Couette (prob_type 1): u grows linearly with the height above the bottom, so moving
@@ -5678,7 +5678,7 @@ if(NOT WIN32)
                  MoistBubble_Kessler_Restart.i
                  "'qsnow' is a 3D plotfile variable but is not available in this configuration"
                  "${_st_kessler_opts} 'erf.S1.field=qv qsnow'")
-  add_test_abort(StationSampling_Unavailable3D_MisspeltAborts ${_st_kessler_dir}
+  add_test_abort(StationSampling_Unavailable3D_MisspelledAborts ${_st_kessler_dir}
                  MoistBubble_Kessler_Restart.i
                  "'qsnoww' is neither a 3D plotfile variable nor a built-in 2D diagnostic"
                  "${_st_kessler_opts} erf.station_allow_unavailable=true 'erf.S1.field=qv qsnoww'")

@@ -253,9 +253,9 @@ struct RayMap
 
     /** Center of column ``ci`` in x (``cj`` in y) [m]; the column is counted from the domain's low corner and may lie outside it. */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    amrex::Real centre_x (int ci) const noexcept { return x_lo + (static_cast<amrex::Real>(ci - ilo) + amrex::Real(0.5)) * dx; }
+    amrex::Real center_x (int ci) const noexcept { return x_lo + (static_cast<amrex::Real>(ci - ilo) + amrex::Real(0.5)) * dx; }
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    amrex::Real centre_y (int cj) const noexcept { return y_lo + (static_cast<amrex::Real>(cj - jlo) + amrex::Real(0.5)) * dy; }
+    amrex::Real center_y (int cj) const noexcept { return y_lo + (static_cast<amrex::Real>(cj - jlo) + amrex::Real(0.5)) * dy; }
 };
 
 /**
@@ -410,7 +410,7 @@ bool ray_blocked_near (int ci0, int cj0,
                        amrex::Real sx, amrex::Real sy, amrex::Real sz, const RayMap& m,
                        int ci_ref, int cj_ref)
 {
-    return ray_blocked_walk(m.centre_x(ci0), m.centre_y(cj0), m.z_ground, sx, sy, sz, m,
+    return ray_blocked_walk(m.center_x(ci0), m.center_y(cj0), m.z_ground, sx, sy, sz, m,
                             true, ci0 - ci_ref, cj0 - cj_ref);
 }
 
