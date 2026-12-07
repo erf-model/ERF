@@ -1452,3 +1452,274 @@ list.
    :width: 70%
 
    Every face at 11:00 colored by skin temperature, seen from above.
+
+.. _sec:IBSEBInputs:
+
+Inputs
+------
+
+These inputs configure the surface energy balance on the faces of resolved
+buildings; the sections above give the formulation. They need
+``erf.buildings_type = ImmersedForcing`` without terrain by immersed
+forcing (``erf.terrain_type = ImmersedForcing`` is not supported: every solid
+column would be taken for a building), a uniform vertical grid (no
+``erf.terrain_z_levels`` or stretched mesh) and no regridding
+(``erf.regrid_int`` unset, and no ``erf.nc_init_file_<lev>`` that starts after
+the run, since such a nest regrids when it starts); they are off by default.
+
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| Parameter                         | Definition                                               | Acceptable         | Default                |
+|                                   |                                                          | Values             |                        |
++===================================+==========================================================+====================+========================+
+| **erf.ibseb.enable**              | build the face set of the resolved buildings and run     | Boolean            | false                  |
+|                                   | the balance on it                                        |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.n_slab_layers**       | conduction layers per face                               | Integer in [1, 32] | 4                      |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.T_skin_init**         | initial skin temperature of every face [K]               | Real > 0           | 300.0                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.T_interior**          | interior (deep) temperature of the slabs [K]             | Real > 0           | 293.0                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.csv_file**            | per-building report file; a restart appends from its     | String             | "ibseb_buildings.csv"  |
+|                                   | next report (the step it starts from is not written      |                    |                        |
+|                                   | again). With radiation = two_stream its dni_Wm2 and      |                    |                        |
+|                                   | diffuse_h_Wm2 columns are the means over the level's     |                    |                        |
+|                                   | faces of what each face takes from its own column, not   |                    |                        |
+|                                   | one sky's irradiance as with radiation = prescribed      |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.csv_int**             | steps between report rows; <= 0 disables the report      | Integer            | 100                    |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.debug**               | ``[IBSEB DEBUG]`` prints: the set's description at build | Boolean            | false                  |
+|                                   | (per-rank counts, buildings), a summary every step and   |                    |                        |
+|                                   | per-building rows                                        |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.dump_faces_file**     | prefix of a per-rank CSV of every face (geometry, view   | String             | ""                     |
+|                                   | fractions, shadow, shortwave, skin temperature), written |                    |                        |
+|                                   | at every report; a refined level N adds ``.levN`` to the |                    |                        |
+|                                   | prefix; with ground_view_shadow a column f_ground_lit    |                    |                        |
+|                                   | after f_bldg; empty disables                             |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.radiation**           | where the faces' sunlight, sky light and longwave come   | "prescribed",      | "prescribed"           |
+|                                   | from. ``prescribed``: the clear-sky formulas and inputs  | "two_stream"       |                        |
+|                                   | below. ``two_stream``: the two-stream radiation's        |                    |                        |
+|                                   | columns, each face reading the column next to it at its  |                    |                        |
+|                                   | own height; needs erf.radiation_model = TwoStream with   |                    |                        |
+|                                   | its shortwave on, and every level must span the domain   |                    |                        |
+|                                   | in z. Then sw_direct_normal, sw_diffuse,                 |                    |                        |
+|                                   | sw_transmission, sw_diffuse_coeff, solar_constant and    |                    |                        |
+|                                   | albedo_ground must not be given                          |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.two_stream_buildings**| with erf.radiation_model = TwoStream, the columns see    | Boolean            | true                   |
+|                                   | the buildings: no two-stream heating in a building's     |                    |                        |
+|                                   | solid cells; the two-stream ground balance holds its     |                    |                        |
+|                                   | state under a building (a column whose bottom cell is    |                    |                        |
+|                                   | solid), gives it no shortwave and leaves it out of its   |                    |                        |
+|                                   | means; with erf.radiation.seb_use_radiation_fluxes, the  |                    |                        |
+|                                   | shortwave on and a level that sweeps its own columns,    |                    |                        |
+|                                   | the open ground the buildings shade (the faces' ray cast |                    |                        |
+|                                   | from each column's ground toward the sun, within the ray |                    |                        |
+|                                   | map's halo) loses the direct beam. false: the columns    |                    |                        |
+|                                   | are blind to the buildings, as before. Without the two-  |                    |                        |
+|                                   | stream radiation: stops when no erf.radiation_model is   |                    |                        |
+|                                   | set, warns when another one (or None) is named; ignored, |                    |                        |
+|                                   | with a warning, when erf.ibseb.enable is off             |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.sun_mode**            | the sun's position, and with the prescribed provider its | "fixed", "solar",  | "fixed"                |
+|                                   | irradiances: ``fixed``: the given zenith and azimuth     | "two_stream"       |                        |
+|                                   | (prescribed: with the given irradiances); ``solar``: sun |                    |                        |
+|                                   | and clear-sky irradiances from the site and time;        |                    |                        |
+|                                   | ``two_stream``: the sun of erf.radiation_model =         |                    |                        |
+|                                   | TwoStream (start_datetime, erf.rad_cons_lat / lon;       |                    |                        |
+|                                   | prescribed: its top-of-atmosphere irradiance with the    |                    |                        |
+|                                   | clear-sky irradiances), required with the two-stream     |                    |                        |
+|                                   | calendar sun; the solar site, day, time and solar        |                    |                        |
+|                                   | constant must not be given with it                       |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.sun_zenith_deg**      | fixed sun: zenith angle [deg]                            | Real in [0, 180]   | 45.0                   |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.sun_azimuth_deg**     | fixed sun: azimuth clockwise from north [deg]; 90 east,  | Real               | 180.0                  |
+|                                   | 180 south, 270 west                                      |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.sw_direct_normal**    | fixed sun: direct-normal irradiance [W/m2]; not with     | Real >= 0          | 800.0                  |
+|                                   | radiation = two_stream                                   |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.sw_diffuse**          | fixed sun: diffuse irradiance on a horizontal surface    | Real >= 0          | 100.0                  |
+|                                   | [W/m2]; not with radiation = two_stream                  |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.latitude_deg**        | solar: site latitude, north positive                     | Real in [-90, 90]  | 40.0                   |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.longitude_deg**       | solar: site longitude, east positive                     | Real in [-180,180] | -105.0                 |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.day_of_year**         | solar: day of year (1 = 1 January) of the UTC date at    | Real in [1, 366]   | 172                    |
+|                                   | simulation time zero; advances by one at each 00:00 UTC  |                    |                        |
+|                                   | during the run                                           |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.time_zero_utc_s**     | solar: seconds after 00:00 UTC of day_of_year at         | Real               | 43200.0                |
+|                                   | simulation time zero (86400 or more starts on a later    |                    |                        |
+|                                   | day)                                                     |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.solar_constant**      | solar: solar constant [W/m2]; not with radiation =       | Real > 0           | 1361.0                 |
+|                                   | two_stream                                               |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.sw_transmission**     | prescribed provider, sun_mode solar or two_stream: bulk  | Real in (0, 1]     | 0.7                    |
+|                                   | clear-sky transmission of the Bird form                  |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.sw_diffuse_coeff**    | prescribed provider, sun_mode solar or two_stream: share | Real in [0, 1]     | 0.5                    |
+|                                   | of the attenuated beam that arrives as diffuse light     |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.albedo**              | shortwave albedo of the faces (uniform until the         | Real in [0, 1]     | 0.3                    |
+|                                   | material library)                                        |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.albedo_ground**       | ground albedo for the reflected diffuse term; not with   | Real in [0, 1]     | 0.2                    |
+|                                   | radiation = two_stream                                   |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.ground_view_shadow**  | true: the ground reflects the direct beam onto a face    | Boolean            | false                  |
+|                                   | through the sunlit part of the face's ground view only   |                    |                        |
+|                                   | (the buildings' shadow at each column its view rays land |                    |                        |
+|                                   | in, cast every step); false: through the whole ground    |                    |                        |
+|                                   | view, the ground a face sees being sunlit everywhere     |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.two_stream_roofs**    | true: the two-stream column under a building starts on   | Boolean            | false                  |
+|                                   | the building's roof, with the roof face's albedo,        |                    |                        |
+|                                   | emissivity and skin temperature; false: it passes        |                    |                        |
+|                                   | through the building down to the held ground under it.   |                    |                        |
+|                                   | The run stops unless erf.ibseb.enable,                   |                    |                        |
+|                                   | erf.radiation_model = TwoStream and                      |                    |                        |
+|                                   | erf.ibseb.two_stream_buildings are set and no            |                    |                        |
+|                                   | land-surface model is used                               |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.ground_sky_view**     | true: the two-stream ground balance beside the buildings | Boolean            | false                  |
+|                                   | keeps the sky's diffuse light and longwave through the   |                    |                        |
+|                                   | part of the ground's view the walls leave open, and      |                    |                        |
+|                                   | takes the walls' reflected light and longwave through    |                    |                        |
+|                                   | the rest; false: the ground sees the whole sky. The run  |                    |                        |
+|                                   | stops unless erf.ibseb.enable, erf.radiation_model =     |                    |                        |
+|                                   | TwoStream, erf.ibseb.two_stream_buildings,               |                    |                        |
+|                                   | erf.ibseb.radiation = two_stream, erf.radiation          |                    |                        |
+|                                   | seb_enable, seb_use_radiation_fluxes, sw_enabled and     |                    |                        |
+|                                   | lw_enabled are all set and no land-surface model is used.|                    |                        |
+|                                   | In street canyons raise erf.ibseb.view_n_az / view_n_el  |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.emissivity**          | longwave emissivity of the faces                         | Real in (0, 1]     | 0.9                    |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.emissivity_ground**   | ground emissivity for the ground term; not with lw_mode  | Real in (0, 1]     | 0.95                   |
+|                                   | = two_stream                                             |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.view_n_az**           | azimuths of the hemisphere sampling for the view         | Integer >= 1       | 16                     |
+|                                   | fractions. With erf.ibseb.ground_sky_view in street      |                    |                        |
+|                                   | canyons, use 32 (and view_n_el = 16), or 64 and 32 for   |                    |                        |
+|                                   | walls more than five times as high as the street is      |                    |                        |
+|                                   | wide: the default counts too little wall from the street |                    |                        |
+|                                   | floor (see the sections above)                           |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.view_n_el**           | elevations of the hemisphere sampling; see view_n_az for | Integer >= 1       | 8                      |
+|                                   | street canyons with erf.ibseb.ground_sky_view            |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.sun_min_elev_deg**    | lowest sun elevation [deg] at which the shadow test is   | Real in (0, 90)    | 2.0                    |
+|                                   | exact everywhere: each rank's ray map reaches (tallest   |                    |                        |
+|                                   | building) / tan(elevation) beyond its own columns; with  |                    |                        |
+|                                   | the sun lower, a building farther than that from a face  |                    |                        |
+|                                   | casts no shadow on it. The map reaches at least as far   |                    |                        |
+|                                   | as the shallowest view ray (view_n_az, view_n_el) too,   |                    |                        |
+|                                   | and a domain it covers whole is exact whatever the value |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.lw_mode**             | sky longwave. ``fixed``: lw_down. ``gray``:              | "fixed", "gray",   | "gray"; "two_stream"   |
+|                                   | sky_emissivity sigma T_air^4, with the air temperature   | "two_stream"       | with radiation =       |
+|                                   | of the face's fluid cell. ``two_stream`` (only with      |                    | two_stream             |
+|                                   | radiation = two_stream, and the two-stream longwave on): |                    |                        |
+|                                   | the column's longwave down and up at the face's height,  |                    |                        |
+|                                   | for the sky and the ground; then lw_down,                |                    |                        |
+|                                   | sky_emissivity, T_ground and emissivity_ground must not  |                    |                        |
+|                                   | be given                                                 |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.lw_down**             | fixed sky longwave [W/m2]; not with lw_mode = two_stream | Real >= 0          | 300.0                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.sky_emissivity**      | gray sky: effective clear-sky emissivity; not with       | Real in (0, 1]     | 0.83                   |
+|                                   | lw_mode = two_stream                                     |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.T_ground**            | ground temperature for the ground longwave term [K]; not | Real > 0           | 300.0                  |
+|                                   | with lw_mode = two_stream                                |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.z0_wall**             | momentum roughness length of the faces for the wall      | Real > 0           | 0.01                   |
+|                                   | function [m]                                             |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.z0h_wall**            | heat roughness length of the faces [m]                   | Real > 0           | 0.001                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.stability_correction**| apply the surface layer's similarity functions to the    | Boolean            | false                  |
+|                                   | wall function on roofs, iterated on the face's own       |                    |                        |
+|                                   | Obukhov length; walls stay on the log law                |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.couple_heat**         | add the face sensible flux to the temperature equation;  | Boolean            | true                   |
+|                                   | false diagnoses it only                                  |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.material_file**       | material library CSV in the SLUCM schema (mat_id, name,  | String             | ""                     |
+|                                   | albedo, emissivity, k_therm, rho_cp, thickness,          |                    |                        |
+|                                   | description); empty keeps the uniform inputs             |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.material_default**    | material id of every building not listed below           | Integer            | 1                      |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.material_by_building**| one material id per building, in level 0's building      | Integers           | none                   |
+|                                   | order (every level maps its buildings to level 0's)      |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.k_therm**             | uniform slab conductivity [W/m/K]                        | Real > 0           | 1.0                    |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.rho_cp**              | uniform slab volumetric heat capacity [J/m3/K]           | Real > 0           | 1.6e6                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.thickness**           | uniform slab thickness [m]                               | Real > 0           | 0.3                    |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.prognostic**          | solve the balance for the skin temperature every step;   | Boolean            | true                   |
+|                                   | false keeps the skin fixed and diagnoses the terms       |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.T_skin_min**          | lower bound of the skin temperature [K]                  | Real > 0           | 260.0                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.T_skin_max**          | upper bound of the skin temperature [K]; raise it for    | Real > T_skin_min  | 380.0                  |
+|                                   | faces under a fire                                       |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.newton_max_iter**     | Newton iteration cap per face and step                   | Integer >= 1       | 20                     |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.newton_tol_K**        | Newton stops when a step changes the skin temperature    | Real > 0           | 1.0e-3                 |
+|                                   | by less than this [K]                                    |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.newton_max_step_K**   | largest Newton step [K]                                  | Real > 0           | 20.0                   |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.Q_ext_uniform**       | external incident flux on every face [W/m2], absorbed    | Real >= 0          | 0.0                    |
+|                                   | with the emissivity (test hook for the fire coupling)    |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.dump_faces_tag_step** | name each face dump by its step so every one is kept     | Boolean            | false                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.obukhov_seed**        | with the stability correction, seed the roof's Obukhov   | String             | "ground"               |
+|                                   | iteration from the ground surface layer's field at the   |                    |                        |
+|                                   | face's column ("ground") or from neutral ("neutral")     |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.convective_velocity** | "deardorff" adds a convective velocity scale to the wind |  String            | "none"                 |
+|                                   | of the wall function, sqrt(U_tan^2 + (beta w*)^2), with  |                    |                        |
+|                                   | w* from the previous step's flux out of the face; "none" |                    |                        |
+|                                   | keeps the neutral log law on the tangential wind         |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.beta_conv**           | gustiness factor on w*                                   | Real > 0           | 1.2                    |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.z_i_mode**            | depth in w* on roofs: "bulk_ri" diagnoses the mixed      | String             | "bulk_ri"              |
+|                                   | layer on the horizontal-mean profile every step, "pblh"  |                    |                        |
+|                                   | reads the surface layer's boundary-layer height at the   |                    |                        |
+|                                   | column (falling back to bulk_ri), "fixed" uses z_i; the  |                    |                        |
+|                                   | roof height is subtracted and the building height is the |                    |                        |
+|                                   | floor; walls use the building height                     |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.z_i**                 | fixed mixed-layer depth [m]                              | Real > 0           | 1000.0                 |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.ri_crit**             | critical bulk Richardson number of the depth diagnostic  | Real > 0           | 0.25                   |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+| **erf.ibseb.obukhov_relax**       | under-relaxation of u* between passes of the roof's      | Real in (0, 1]     | 0.5                    |
+|                                   | Obukhov iteration (1 = none), as the surface layer's     |                    |                        |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
+
+The plotfile variables ``ibseb_nfaces`` (wall faces touching each fluid
+cell), ``ibseb_tskin`` (their mean skin temperature), ``ibseb_sw_abs`` (their
+mean absorbed shortwave), ``ibseb_shadow`` (their mean shadow flag),
+``ibseb_lw_net`` (their mean net longwave), ``ibseb_f_sky`` (their mean
+sky view fraction), ``ibseb_H`` (their mean sensible flux) and ``ibseb_G``
+(their mean conduction into the wall) are available when the balance is on. The immersed forcing's own surface-temperature
+inputs (``erf.if_init_surf_temp``, ``erf.if_surf_temp_flux``,
+``erf.if_Olen``) must be absent when the balance is on: it owns the
+temperature condition at the buildings.
+
