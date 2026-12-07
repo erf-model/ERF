@@ -85,18 +85,24 @@ relevant section.
       Eddy-Diffusivity Mass-Flux -- a boundary-layer closure that combines local
       diffusion with a nonlocal mass-flux plume contribution.  See :ref:`MYNNEDMF`.
 
-   EKAT
-      E3SM Kokkos Application Toolkit -- the utility library through which ERF
-      releases up to 26.11 obtained Kokkos for RRTMGP radiation.  ERF now uses
-      the Kokkos submodule directly.  See :ref:`sec:build:library`.
-
    EOS
       Equation of State -- the thermodynamic relation between pressure, density and
       temperature.  See :ref:`GoverningEquations`.
 
    ERA5
       ECMWF Reanalysis version 5 -- the global reanalysis dataset commonly used to
-      drive ERF from real weather.  See :ref:`sec:WaysToStartARun`.
+      drive ERF from real weather.  See :ref:`sec:WaysToStartARun` and
+      :ref:`sec:ERFReanalysisSkill`.
+
+   GFS
+      Global Forecast System -- NOAA's global weather forecast model; its 0.25-degree
+      analyses and forecasts can start and drive an ERF run, through erftools or WPS.
+      See :ref:`sec:WaysToStartARun` and :ref:`sec:ERFReanalysisSkill`.
+
+   HRRR
+      High-Resolution Rapid Refresh -- NOAA's hourly 3-km forecast model over the
+      continental United States; its analyses can start and drive an ERF run, through
+      WPS or erftools.  See :ref:`sec:WaysToStartARun` and :ref:`sec:ERFReanalysisSkill`.
 
    ERF
       Energy Research and Forecasting -- the atmospheric model documented here.
