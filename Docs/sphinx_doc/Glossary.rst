@@ -209,9 +209,10 @@ relevant section.
       Noah Multi-Parameterization -- the community land surface model that ERF can
       couple to.  See :ref:`CouplingToNoahMP`.
 
-   NREL
-      National Renewable Energy Laboratory -- the source of the reference wind
-      turbine specifications used by the wind farm models.  See
+   NLR
+      National Laboratory of the Rockies (formerly the National Renewable Energy
+      Laboratory, NREL) -- the source of the reference wind turbine specifications used by
+      the wind farm models; the turbines and files keep their NREL names.  See
       :ref:`sec:WindFarmModels`.
 
    OpenMP
@@ -349,8 +350,10 @@ relevant section.
       flow-over-terrain test case.  See :ref:`sec:Meshing`.
 
    WPS
-      WRF Preprocessing System -- the toolchain that generates the ``wrfinput`` and
-      ``wrfbdy`` files ERF can be initialized from.  See :ref:`sec:Initialization`.
+      WRF Preprocessing System -- the toolchain (``geogrid``, ``ungrib``, ``metgrid``) that
+      turns gridded data such as HRRR, GFS or ERA5 into the ``met_em`` files ERF can start
+      from (``erf.init_type = Metgrid``).  WRF's ``real.exe`` turns ``met_em`` files into the
+      ``wrfinput`` and ``wrfbdy`` files of a WRF case.  See :ref:`sec:WaysToStartARun`.
 
    WRF
       Weather Research and Forecasting model -- the widely used mesoscale model that
