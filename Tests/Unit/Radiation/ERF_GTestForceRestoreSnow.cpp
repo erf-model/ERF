@@ -195,20 +195,16 @@ TEST(ForceRestoreSnow, StateRoughnessBlendsLandColumnsAndLeavesWaterMarkers)
     snow.define_level(0, rc, ba2d, dm, IntVect(1, 1, 0));
     const ForceRestoreSnowParams prm = ForceRestoreSnow::params(rc);
     const Box land(IntVect(0, 0, 0), IntVect(1, 3, 0)), water(IntVect(2, 0, 0), IntVect(3, 3, 0));
-    // The snow differs from column to column: 10 kg/m^2 at i = 0, 50 at i = 1.
-    for (MFIter mfi(*snow.swe(0)); mfi.isValid(); ++mfi) {
-        const Array4<Real> w = snow.swe(0)->array(mfi);
-        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-        {
-            w(i, j, k) = (i == 1) ? Real(50.0) : Real(10.0);
-        });
-    }
+    const Box i0(IntVect(0, 0, 0), IntVect(0, 3, 0)), i1(IntVect(1, 0, 0), IntVect(1, 3, 0));
+    // The snow differs from column to column: 10 kg/m^2 at i = 0, 50 at i = 1. Set with
+    // setVal: a device lambda cannot sit in a gtest TEST body under CUDA.
+    snow.swe(0)->setVal(Real(10.0));
+    snow.swe(0)->setVal(Real(50.0), i1, 0, 1);
     MultiFab z0(ba2d, dm, 1, 0);
     z0.setVal(Real(0.1), land, 0, 1);
     z0.setVal(Real(-1.0), water, 0, 1);
     snow.apply_roughness(0, z0, prm);
     const Real rtol = sizeof(Real) == 8 ? Real(1.0e-13) : Real(1.0e-6);
-    const Box i0(IntVect(0, 0, 0), IntVect(0, 3, 0)), i1(IntVect(1, 0, 0), IntVect(1, 3, 0));
     EXPECT_NEAR(z0.min(i0, 0), Real(0.05147117819352001), rtol);
     EXPECT_NEAR(z0.max(i0, 0), Real(0.05147117819352001), rtol);
     EXPECT_NEAR(z0.min(i1, 0), Real(0.018046694112911585), rtol);

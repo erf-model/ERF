@@ -1439,6 +1439,11 @@ ERF::set_surface_layer_snow_roughness (int lev, bool after_restart)
         }
         const MultiFab map = seb_roughness_map(*maps.vegetation, *maps.land_mask,
                                                rc.seb_vegetation_fraction);
+        // The copy below is box by box: the map and the snow must share their grids.
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            map.boxArray() == z0.boxArray() && map.DistributionMap() == z0.DistributionMap(),
+            "ERF::set_surface_layer_snow_roughness: the land-use roughness map and the snow "
+            "are on different grids");
         MultiFab::Copy(z0, map, 0, 0, 1, 0);
     } else {
         const Real z0_land = sl->roughness();
