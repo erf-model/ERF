@@ -6333,15 +6333,17 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | Frozen surface precipitation (snow, graupel, hail; for     |                    |                  |
 |                                                    | WSM6 and WDM6 also cloud ice) builds a snow water          |                    |                  |
 |                                                    | equivalent, and the hydrology then takes the rain only.    |                    |                  |
-|                                                    | Snow raises the surface albedo (their Eq. 8), sublimates,  |                    |                  |
-|                                                    | and melts where the balance takes T_s above 273.16 K       |                    |                  |
-|                                                    | (their Eq. 12), which holds T_s at 273.16 K while snow     |                    |                  |
-|                                                    | remains; the melt water enters the soil as rain. Under     |                    |                  |
-|                                                    | snow, seb_prognostic_t_max_k bounds T_s after the melt, so |                    |                  |
-|                                                    | heat above it melts snow first. With seb_vegetation_type   |                    |                  |
-|                                                    | the snow covers the canopy as it covers the ground: one    |                    |                  |
-|                                                    | cover fraction, one snow-free albedo, and the canopy       |                    |                  |
-|                                                    | resistance stays in the latent heat flux over snow.        |                    |                  |
+|                                                    | Snow raises the surface albedo (their Eq. 8), sublimates   |                    |                  |
+|                                                    | (taking the latent heat of fusion from the surface as      |                    |                  |
+|                                                    | well, not below seb_prognostic_t_min_k), and melts where   |                    |                  |
+|                                                    | the balance takes T_s above 273.16 K (their Eq. 12),       |                    |                  |
+|                                                    | which holds T_s at 273.16 K while snow remains; the melt   |                    |                  |
+|                                                    | water enters the soil as rain. Under snow,                 |                    |                  |
+|                                                    | seb_prognostic_t_max_k bounds T_s after the melt, so heat  |                    |                  |
+|                                                    | above it melts snow first. With seb_vegetation_type the    |                    |                  |
+|                                                    | snow covers the canopy as it covers the ground: one cover  |                    |                  |
+|                                                    | fraction, one snow-free albedo, and the canopy resistance  |                    |                  |
+|                                                    | stays in the latent heat flux over snow.                   |                    |                  |
 |                                                    | Checkpointed. Needs seb_prognostic_enable,                 |                    |                  |
 |                                                    | seb_use_radiation_fluxes and seb_precipitation_source =    |                    |                  |
 |                                                    | microphysics, no surface_albedo_sw_diffuse, no land-       |                    |                  |

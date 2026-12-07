@@ -21,10 +21,21 @@ full_melt (a 1 kg/m^2 snowpack with the snow albedo set to the ground's, so the 
 balance is the bare leg's), at step 1:
 
 5. all the snow is gone, and melt + sublimation = 1 kg/m^2;
-6. the surface is colder than the bare leg's by the heat of the melt (DRM95 Eq. 12),
-     T_s_bare(1) - T_s(1) = L_f melt / C_s,
-   and still above the melting point;
+6. the surface is colder than the bare leg's by the heat of the melt (DRM95 Eq. 12) and by
+   the latent heat of fusion of the sublimated snow (L_s = L_v + L_f; the balance's LE has
+   taken L_v),
+     T_s_bare(1) - T_s(1) = L_f (melt + sublimation) / C_s,
+   with a sublimation above zero, and still above the melting point;
 7. the soil has the snow's water: q_s(1) - q_s_bare(1) = (melt + sublimation) / (rho_w d_s).
+
+ground heat flux (the bare, melt and full_melt legs), every cell:
+
+8. the seb_ground_heat_flux output is the heat the last update conducted into the deep soil
+   (positive into the ground), from the T_s and T_deep that update started from, which are
+   those of the plotfile one step earlier,
+     G(n) = C_s (2 pi / tau) (T_s(n-1) - T_deep(n-1)),   n >= 1,
+   it is zero at step 0 (no update yet), and it is not one value over the bare leg's steps
+   (T_s moves there).
 
 two_level (the melt leg with a second level made half-way through): checks 1 and 2 on every
 cell of the finest data at the last step, the snow and the melt total there equal the melt
@@ -53,6 +64,7 @@ is the blend before the restart and z_0 in every plotfile after it (a checkpoint
 
 import argparse
 import glob
+import math
 import os
 import subprocess
 import sys
@@ -191,16 +203,55 @@ def check_full_melt(args):
             raise CheckError(f"full_melt: {swe[c]} kg/m^2 of snow left after step 1, cell {c}")
         close(melt[c] + sub[c], args.full_melt_swe0, 1e-12, 0.0,
               f"full_melt: melt + sublimation, cell {c}")
-        close(ts_bare[c] - ts[c], L_F * melt[c] / args.c_s, 1e-9, 0.0,
-              f"full_melt: cooling by the melt, cell {c} (DRM95 Eq. 12)")
+        # The heat of sublimation must stand well clear of the tolerance below (1e-9 of
+        # about 16.7 K), or the check could not tell it from none.
+        if not L_F * sub[c] / args.c_s > 1.0e-6:
+            raise CheckError(f"full_melt: sublimation {sub[c]} kg/m^2 in step 1, cell {c}, "
+                             "cools the surface by less than 1e-6 K; the check of the heat "
+                             "of sublimation needs more")
+        close(ts_bare[c] - ts[c], L_F * (melt[c] + sub[c]) / args.c_s, 1e-9, 0.0,
+              f"full_melt: cooling by the melt and the sublimation, cell {c} (DRM95 Eq. 12, "
+              "L_f for each)")
         if not ts[c] > T_00:
             raise CheckError(f"full_melt: T_s {ts[c]} not above the melting point with no snow "
                              f"left, cell {c}")
         close(qs[c] - qs_bare[c], (melt[c] + sub[c]) / (RHO_W * args.d_s), 1e-9, 0.0,
               f"full_melt: snow water in the soil, cell {c}")
     print(f"PASS full_melt: {args.full_melt_swe0} kg/m^2 melted in one step, the surface "
-          f"{max(ts_bare) - max(ts):.6f} K colder than bare ground (L_f melt / C_s), the soil "
+          f"{max(ts_bare) - max(ts):.6f} K colder than bare ground (L_f (melt + sublimation) / "
+          f"C_s, sublimation {max(sub):.6e} kg/m^2), the soil "
           "holds the water")
+
+
+def check_ground_heat_flux(args):
+    scale = args.c_s * 2.0 * math.pi / args.tau
+    seen = {}
+    for label, directory in (('bare', args.bare_dir), ('melt', args.melt_dir),
+                             ('full_melt', args.full_melt_dir)):
+        run = Run(args, directory, args.steps)
+        values = []
+        ts_prev = td_prev = None
+        for n in range(0, args.steps + 1):
+            g, ts, td = (run.get(n, v) for v in ('seb_ground_heat_flux', 'seb_t_sfc', 'seb_t_deep'))
+            for c in range(len(g)):
+                if n == 0:
+                    if g[c] != 0.0:
+                        raise CheckError(f"ground heat flux: {label} leg, {g[c]} W/m^2 at "
+                                         f"step 0, cell {c}, before any update")
+                    continue
+                close(g[c], scale * (ts_prev[c] - td_prev[c]), 1e-9, 1e-9,
+                      f"ground heat flux: {label} leg, step {n}, cell {c}")
+            if n > 0:
+                values.extend(g)
+            ts_prev, td_prev = ts, td
+        seen[label] = (min(values), max(values))
+    lo, hi = seen['bare']
+    if not hi - lo > 1.0e-3:
+        raise CheckError(f"ground heat flux: the bare leg's values span {lo} to {hi} W/m^2; "
+                         "the check needs a surface temperature that moves")
+    print("PASS ground heat flux: C_s (2 pi / tau) (T_s - T_deep) of the step before, per "
+          "cell and step; W/m^2 "
+          + ", ".join(f"{k} {v[0]:.4f} to {v[1]:.4f}" for k, v in seen.items()))
 
 
 def check_two_level(args):
@@ -329,9 +380,10 @@ def main():
     parser.add_argument('--albedo-ground', type=float, required=True, help='surface_albedo_sw')
     parser.add_argument('--c-s', type=float, required=True, help='seb_surface_heat_capacity')
     parser.add_argument('--d-s', type=float, required=True, help='seb_moisture_layer_depth_m')
+    parser.add_argument('--tau', type=float, required=True, help='seb_restore_timescale_s')
     args = parser.parse_args()
-    checks = [check_melt, check_full_melt, check_two_level, check_veg, check_rough,
-              check_rough_two_level, check_rough_restart_off]
+    checks = [check_melt, check_full_melt, check_ground_heat_flux, check_two_level, check_veg,
+              check_rough, check_rough_two_level, check_rough_restart_off]
     failed = False
     for check in checks:
         try:

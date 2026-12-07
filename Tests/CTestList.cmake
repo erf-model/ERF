@@ -684,8 +684,10 @@ endfunction(add_test_two_stream_seb_hydrology)
 # the snow layer (fcompare); a 50 kg/m^2 snowpack melting, which must hold the surface at
 # 273.16 K, close each cell's snow budget, sublimate the covered fraction of the evaporation
 # and absorb the shortwave of the albedo with snow; 1 kg/m^2 melting in one step, which must
-# leave the surface colder than bare ground by L_f melt / C_s and the soil wetter by the
-# snow's water; the melting leg restarted half-way, which must match it (fcompare); the
+# leave the surface colder than bare ground by L_f (melt + sublimation) / C_s and the soil
+# wetter by the snow's water; the seb_ground_heat_flux output of the bare, melting and
+# one-step legs, which must be C_s (2 pi / tau) (T_s - T_deep) of the plotfile one step
+# earlier; the melting leg restarted half-way, which must match it (fcompare); the
 # melting leg with a second level made half-way; the melting leg under a canopy
 # (seb_vegetation_type); and the melting leg with the snow roughness
 # (seb_snow_roughness), whose z0 must follow Douville et al. (1995) Eqs. 9-10, also after

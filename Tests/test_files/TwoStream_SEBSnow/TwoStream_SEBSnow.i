@@ -43,7 +43,7 @@ erf.plot_file_1 = plt
 erf.plot_int_1 = -1
 erf.plot2d_file_1 = plt2d
 erf.plot2d_int_1 = 1
-erf.plot2d_vars_1 = seb_t_sfc seb_q_sfc seb_lh seb_sw_net seb_snow_swe seb_snowfall_total seb_snow_sublimation_total seb_snow_melt_total seb_rain_total seb_runoff_total precip_rain_accum precip_frozen_accum z0 u_star
+erf.plot2d_vars_1 = seb_t_sfc seb_q_sfc seb_lh seb_sw_net seb_ground_heat_flux seb_t_deep seb_snow_swe seb_snowfall_total seb_snow_sublimation_total seb_snow_melt_total seb_rain_total seb_runoff_total precip_rain_accum precip_frozen_accum z0 u_star
 
 erf.use_gravity = true
 erf.molec_diff_type = "None"

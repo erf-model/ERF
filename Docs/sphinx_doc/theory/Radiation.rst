@@ -1323,6 +1323,36 @@ In the force-restore method the restoring term is the heat conducted into the so
 plays the part of :math:`G`. Leave ``seb_grdflx_default`` at 0 with the prognostic mode: a nonzero
 value removes that heat a second time, and ERF prints a warning when it is set.
 
+The 2D plotfile field ``seb_ground_heat_flux`` [W m\ :sup:`-2`] is that heat, positive into the
+ground, as the last update used it:
+
+.. math::
+
+   G_{\text{out}} = G + C_s \left( \frac{2\pi}{\tau} \right) (T_s^n - T_{\text{deep}}),
+
+with the :math:`T_s^n` the update started from (``seb_t_sfc`` of the plotfile one step earlier).
+The second term is zero where no update ran: without the prognostic mode, before a level's first
+update, on a water column, under a building footprint, and where a land-surface model owns the
+surface temperature. The update does not read this field and it is not checkpointed.
+
+**What the field holds without an update:** with ``seb_prognostic_enable = false``, and in the
+first plotfile of a run or of a restart, the field is the input ``seb_grdflx_default`` alone
+(0 by default). It is then an input written back, not a computed flux.
+
+**What this is and is not:** :math:`G_{\text{out}}` is the heat that leaves the bottom of the
+surface layer. The heat that enters it through the surface is
+:math:`R_{\text{net}} - H - \text{LE}` (``seb_sw_net + seb_lw_net - seb_hfx - seb_lh``), the
+quantity Deardorff (1978) and Noilhan and Planton (1989) call :math:`G`; the two differ by the
+storage :math:`C_s\,dT_s/dt` and, under snow, by the heat of the melt and of the sublimation.
+Over a day they have the same mean; for a daily sine wave with :math:`\tau` = 1 day the
+restoring heat has 0.71 of the amplitude of the surface flux and lags it by 3 h. The deep
+temperature has no heat capacity of its own in this model, so :math:`G_{\text{out}}` is not a
+conserved exchange with ``seb_t_deep``.
+
+The Bowen ratio is ``seb_hfx`` over ``seb_lh``; the 2 m temperature and humidity and the 10 m
+wind are the surface-layer fields ``temperature_2m``, ``water_vapor_mixing_ratio_2m``, ``u_10m``
+and ``v_10m`` (see :ref:`the 2D plotfile reference <sec:Plotfile2DReference>`).
+
 Surface Moisture Evolution
 ---------------------------
 
@@ -1535,6 +1565,32 @@ soil and the snow and gives no equation. Here :math:`E_n = p_{ng} E` for an upwa
 :math:`E = \text{LE}/L_v`, at most the snow present. A downward flux (dew, frost) stays with
 the soil.
 
+**Heat of sublimation.** Snow that sublimates takes the latent heat of sublimation
+:math:`L_s = L_v + L_f` per unit mass. The balance's latent heat flux is
+:math:`\text{LE} = L_v E` for the whole evaporation, so the snow step takes the rest from the
+surface, before the melt:
+
+.. math::
+
+   T_s^{*} \leftarrow \max\!\left(T_{\min},\; T_s^{*} - \frac{L_f\,E_n\,\Delta t}{C_s}\right),
+
+with :math:`E_n\,\Delta t` the snow the step sublimated and :math:`T_{\min}` =
+``seb_prognostic_t_min_k``. Where :math:`T_{\min}` stops the cooling, the rest of
+:math:`L_f\,E_n\,\Delta t` is not taken from anywhere: it leaves the energy budget of the
+surface, as the heat the balance's own lower bound cuts does.
+
+**What this does:** a snow surface that loses mass to the air cools by
+:math:`L_f E_n` [W m\ :sup:`-2`] more than the balance alone gives (1.7 W m\ :sup:`-2` for
+:math:`E` = 10\ :sup:`-5` kg m\ :sup:`-2` s\ :sup:`-1` and :math:`p_{ng}` = 0.5;
+30 W m\ :sup:`-2` for 10\ :sup:`-4` and 0.9). The flux the atmosphere receives and the
+``seb_lh`` output stay :math:`L_v E`: the vapour flux is unchanged, and the extra heat is a sink
+of the surface only. Without snow nothing changes. The heat taken is not a separate output:
+it is :math:`L_f` times the change of ``seb_snow_sublimation_total``, except in a step the lower
+bound cut. With ``seb_prognostic_t_min_k`` at 273.16 K a snow surface at the melting point is at
+the bound, so its sublimation takes :math:`L_v` only. In single precision an increment below the
+resolution of :math:`T_s` (3 x 10\ :sup:`-5` K near 270 K) is lost or rounded up, as for the
+balance's own update.
+
 **Melt** (DRM95 Eq. 12). The balance above gives a first estimate :math:`T_s^*`. Where snow
 lies and :math:`T_s^* > T_{00} = 273.16` K,
 
@@ -1547,7 +1603,7 @@ lies and :math:`T_s^* > T_{00} = 273.16` K,
 where :math:`C_s` = ``seb_surface_heat_capacity`` [J m\ :sup:`-2` K\ :sup:`-1`] is the inverse
 of the coefficient :math:`C_t` of DRM95, :math:`L_f = 3.337 \times 10^5` J kg\ :sup:`-1` is
 the latent heat of fusion and :math:`W_n'` is the snow after this step's snowfall and
-sublimation.
+sublimation. :math:`T_s^*` here is the estimate after the heat of sublimation above.
 
 **What this does:** the surface stays at :math:`T_{00}` while snow remains, and rises above it
 only after the last snow has melted (DRM95 Sec. 2.1).
@@ -1560,7 +1616,7 @@ first, and the bound then acts on the temperature the melt leaves. The lower bou
 **Order of the step.** The snow step runs after the balance and before the hydrology step, on
 every land column outside a building footprint (a water column of the land mask carries no
 snow): snowfall, then sublimation with :math:`p_{ng}` of
-the step's start, then melt. The albedo the radiation uses in a step is that of :math:`W_n`
+the step's start and its heat, then melt. The albedo the radiation uses in a step is that of :math:`W_n`
 at the end of the previous step; a building footprint keeps the snow-free albedo. The rain
 is the change over the step of the total accumulation minus the frozen one, not below zero;
 the bound is on the change, not on the accumulation. The balance has already taken the whole evaporation from the
@@ -1593,9 +1649,9 @@ to the rain.
 
 - the snow has no density, depth, heat capacity or thermal conductivity of its own, and its
   albedo does not age;
-- the latent heat flux uses :math:`L_v` over snow, so the heat :math:`L_f E_n` is not taken
-  from the surface (1.7 W m\ :sup:`-2` for :math:`E` = 10\ :sup:`-5` kg m\ :sup:`-2`
-  s\ :sup:`-1` and :math:`p_{ng}` = 0.5; 30 W m\ :sup:`-2` for 10\ :sup:`-4` and 0.9);
+- the surface layer's moisture flux is computed as over soil, so the saturation over ice and
+  the latent heat :math:`L_s` do not enter :math:`E` itself; only the surface heat sink
+  :math:`L_f E_n` above is added;
 - :math:`E` is the balance's evaporation, so it carries the soil's moisture availability:
   snow over a soil at or below wilting does not sublimate;
 - a downward :math:`E` (dew, frost) goes to the soil, also under full cover;
