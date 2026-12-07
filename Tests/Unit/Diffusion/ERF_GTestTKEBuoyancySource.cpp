@@ -293,7 +293,7 @@ TEST(TKEBuoyancySource, FaceFluxesAreFullForExplicitAndImplicitDiffusion)
 
 // With theta quadratic in z the flux varies linearly, so the average of the two face fluxes is the
 // exact cell-centered flux; reading the lower face alone is off by K c dz.
-TEST(TKEBuoyancySource, CellCentredFluxIsTheAverageOfTheTwoFaces)
+TEST(TKEBuoyancySource, CellCenteredFluxIsTheAverageOfTheTwoFaces)
 {
     const Real c = Real(0.3);
     // The lower-face error the check has to be able to see, also in single precision

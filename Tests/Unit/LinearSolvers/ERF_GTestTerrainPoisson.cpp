@@ -814,7 +814,7 @@ TEST(TerrainPoisson, TopGhostKeepsTheSlopeTerm)
 // the ratio of the two, and the first-row (last-row) flux is not small: measured 0.25 and
 // 0.17 of the slope here, where the ghost nodes follow the stretching (with ERF's linearly
 // extrapolated ghost nodes below the ground it is (r-1)/4 of the slope, r the layer ratio).
-TEST(TerrainPoisson, StretchedMeshUsesTheCentreSpacing)
+TEST(TerrainPoisson, StretchedMeshUsesTheCenterSpacing)
 {
     ClassCase c(false, 0, Real(1.5));
     TerrainPoisson tp(c.geom, c.geom, c.ba, c.dm, c.bcs, c.dz_d, c.ax, c.ay, c.az, c.dJ, &c.zp, false);

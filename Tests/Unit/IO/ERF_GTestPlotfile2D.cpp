@@ -1626,7 +1626,7 @@ TEST(Plotfile2DSampledField, DryRunUsesZeroVaporForThermodynamicFields)
 
 // Motivation: Wind fields should be first-class sampled-level fields, not
 // special-case output names that bypass descriptor metadata.
-TEST(Plotfile2DSampledField, WindFieldsAreCataloguedAndAlwaysAvailable)
+TEST(Plotfile2DSampledField, WindFieldsAreCatalogedAndAlwaysAvailable)
 {
     SolverChoice sc;
     const auto available = available_sampled_field_names(sc);
