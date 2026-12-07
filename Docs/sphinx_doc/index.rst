@@ -67,7 +67,6 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/Radiation.rst
    theory/LandSurface.rst
    theory/Forest.rst
-   theory/ImmersedBoundarySEB.rst
    theory/ReanalysisData.rst
 
 .. toctree::
@@ -80,6 +79,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/FloodCoupling.rst
    theory/StructureCoupling.rst
    theory/DustCoupling.rst
+   buildings/index.rst
 
 .. toctree::
    :caption: IMPLEMENTATION
