@@ -68,6 +68,11 @@ Exec/Tools
 * ``erf_plotfile.py`` is a standard-library reader of single-level plotfiles, which the
   regression-check scripts in ``Tests`` use.
 
+.. toctree::
+   :maxdepth: 1
+
+   InputsSchema
+
 AMReX
 -----
 

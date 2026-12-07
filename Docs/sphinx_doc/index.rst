@@ -44,7 +44,6 @@ In addition to this documentation, there is API documentation for ERF generated 
    GettingStarted.rst
    buildingConfiguration.rst
    Inputs.rst
-   InputsSchema.rst
    Initialization.rst
    Tools.rst
    BestPractices.rst
