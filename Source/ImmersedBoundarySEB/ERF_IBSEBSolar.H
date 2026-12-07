@@ -568,6 +568,34 @@ void hemisphere_direction (int dir, int nsign, int ia, int ie, int n_az, int n_e
     sz = cn * n[2] + ct * t1[2] + st * t2[2];
 }
 
+/** Cosine-weighted hemisphere about a physical normal on a sloping roof. */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void hemisphere_direction (amrex::Real nx, amrex::Real ny, amrex::Real nz,
+                           int ia, int ie, int n_az, int n_el,
+                           amrex::Real& sx, amrex::Real& sy, amrex::Real& sz)
+{
+    const amrex::Real u = (ie + 0.5) / n_el;
+    const amrex::Real theta = std::asin(std::sqrt(u));
+    const amrex::Real phi = 2.0 * PI * (ia + 0.5) / n_az;
+    const amrex::Real cn = std::cos(theta), ct = std::sin(theta) * std::cos(phi);
+    const amrex::Real st = std::sin(theta) * std::sin(phi);
+    // Project x into the tangent plane. Near an x-aligned normal use y.
+    amrex::Real t1x, t1y, t1z;
+    if (std::abs(nx) < 0.9) {
+        const amrex::Real inv = 1.0 / std::sqrt(1.0 - nx*nx);
+        t1x = (1.0 - nx*nx) * inv; t1y = -nx*ny*inv; t1z = -nx*nz*inv;
+    } else {
+        const amrex::Real inv = 1.0 / std::sqrt(1.0 - ny*ny);
+        t1x = -ny*nx*inv; t1y = (1.0 - ny*ny)*inv; t1z = -ny*nz*inv;
+    }
+    const amrex::Real t2x = ny*t1z - nz*t1y;
+    const amrex::Real t2y = nz*t1x - nx*t1z;
+    const amrex::Real t2z = nx*t1y - ny*t1x;
+    sx = cn*nx + ct*t1x + st*t2x;
+    sy = cn*ny + ct*t1y + st*t2y;
+    sz = cn*nz + ct*t1z + st*t2z;
+}
+
 /**
  * Where a ground ray of a face lands, as kept for erf.ibseb.ground_view_shadow: the
  * landing column's offset from the column of the face's fluid cell, in x and in y,

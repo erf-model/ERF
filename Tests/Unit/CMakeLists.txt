@@ -289,6 +289,7 @@ target_sources(${erf_exe_name}
     # materials by building, even when its tallest column is a spire level 0
     # leaves fluid, or the level holds only some of the buildings.
     ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestIBSEBLevelNumbering.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestIBSEBTerrainGeometry.cpp
     # Motivation: the ray cast of the building faces reads a per-rank patch of the
     # column map with a halo sized for the shallowest ray, instead of a map of the whole
     # domain on every rank (erf-model/ERF#4020): a ray that leaves the patch is in open

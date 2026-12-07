@@ -271,6 +271,12 @@ ERF::ibseb_rebuild_after_regrid (const std::vector<IBFaceSet::RegridState>& old_
             m_ibseb[lev-1]->release_labels();
         }
         if (lev == finest_level) { m_ibseb[lev]->release_labels(); }
+        // TwoStream drops its level-local building cover when the level is
+        // redefined. Recreate it on the new grids before the next sweep.
+        if (ibseb_two_stream_buildings()) {
+            two_stream_rad.set_building_cover(lev, *terrain_blanking[lev], geom[lev].Domain(),
+                                              ibseb_params.ground_sky_view, ibseb_params.two_stream_roofs);
+        }
         m_ibseb[lev]->assign_materials();
         m_ibseb[lev]->compute_view_fractions();
         if (lev < static_cast<int>(old_state.size())) {

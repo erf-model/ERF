@@ -22,6 +22,8 @@ building reports (ibseb_buildings.csv).
   two_level_*/  IBSEB_TwoStreamProviderTwoLevel.i: a cube on level 1, a taller tower outside
                 it, level 1 refined in z too (--two-level-ref-z times nz layers), the
                 columns' longwave on the faces; a transparent and an absorbing sky
+  shallow/      the same buildings on a level-1 patch of partial height, whose canopy
+                forcing and source time are interpolated from the level-0 sweep
 
 Each face reads its column at its own height: a roof at the bottom of its fluid cell
 (interface m = k), a wall at the mean of its cell's two interfaces (k and k + 1).
@@ -61,6 +63,9 @@ The checks, and the defect each one catches:
      a gray column rebuilt here from the faces' air temperatures (linear in height for the
      deck's neutral sounding). Catches the walls reading the ground's longwave at the
      ground instead of at their height (17 W/m2 on the higher walls here).
+ 11. A shallow level gets nonzero, finite shortwave and longwave on its faces. Its run also
+     enables ground_view_shadow, so the beam, solar cosine and direct-beam ground albedo are
+     interpolated together.
 Stdlib only.
 """
 import argparse
@@ -336,6 +341,16 @@ def main():
           f"{len(lbad)} of {len(ab)} faces off the rebuilt column (relative {lw_tol:g})"
           + (f" (first {lbad[0]}: {ab[lbad[0]]['LW_ext']} vs {lexp[lbad[0]]})" if lbad else "")
           + f"; reading the ground's longwave at the ground would add up to {at_ground:.1f} W/m2")
+
+    shallow = faces(f"{w}/shallow/faces/set.lev1.rank*.csv")
+    bad_shallow = [k for k, f in shallow.items()
+                   if not all(math.isfinite(v) for v in f.values())]
+    lit_shallow = [k for k, f in shallow.items() if f["SW_abs"] > 1.0]
+    warm_shallow = [k for k, f in shallow.items() if f["LW_ext"] > 1.0]
+    check("11. shallow level: interpolated canopy forcing reaches the faces",
+          shallow and lit_shallow and warm_shallow and not bad_shallow,
+          f"{len(shallow)} faces, {len(lit_shallow)} with shortwave, "
+          f"{len(warm_shallow)} with longwave, {len(bad_shallow)} non-finite")
 
     print("ALL PASS" if ok else "FAILED")
     return 0 if ok else 1

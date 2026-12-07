@@ -852,6 +852,9 @@ checks:
   beam down to the ground, then the reflected light back up);
 - the same on two levels, the second refined in height too, with the columns'
   longwave;
+- on a shallow refined level, finite nonzero shortwave and longwave interpolated
+  from the coarse-level sweep, including the beam, solar cosine and direct-beam
+  ground albedo used by ground-view shadowing;
 - under a scattering sky, the same beam, and on every face the diffuse light of
   the column at its height, against the column solved independently in the
   checker;
@@ -865,9 +868,9 @@ checks:
 ``IBSEB_TwoStreamProviderWithoutTwoStream``,
 ``IBSEB_TwoStreamProviderShortwaveOff``, ``IBSEB_TwoStreamProviderLongwaveOff``,
 ``IBSEB_TwoStreamProviderLwMode``, ``IBSEB_TwoStreamProviderPrescribedInputs``,
-``IBSEB_TwoStreamProviderLwInputs`` and ``IBSEB_TwoStreamProviderShallowLevel``
-check the start-up stops. The unit tests ``TwoStreamCanopyForcing.*`` check the
-beam the model keeps and how a face picks its height;
+and ``IBSEB_TwoStreamProviderLwInputs`` check the start-up stops.
+The unit tests ``TwoStreamCanopyForcing.*`` check the beam the model keeps and
+how a face picks its height;
 ``IBSEBTwoStreamFaces.*`` check that every face of a level split into several
 boxes reads its own column at its own height, and the highest interface kept.
 

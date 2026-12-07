@@ -5223,10 +5223,10 @@ endfunction(add_test_ibseb_two_stream_sun)
 # under an absorbing sky each face gets the exact beam and reflected light at its height, on
 # one level and on two (level 1 refined in z too); a scattering sky adds diffuse light and
 # leaves the beam alone; at night the faces get no sunlight; a restart keeps the reports.
-# Then the start-up aborts: no two-stream radiation, its shortwave off, its longwave off
-# with lw_mode = two_stream, lw_mode = two_stream without the two-stream radiation, inputs
-# of the faces' own clear-sky radiation given with it, and a refined level whose grids do
-# not span the domain in z (it has no column sweep of its own).
+# A shallow refined level also receives interpolated canopy forcing from the coarse-level
+# sweep. Then the start-up aborts: no two-stream radiation, its shortwave off, its longwave
+# off with lw_mode = two_stream, lw_mode = two_stream without the two-stream radiation,
+# and inputs of the faces' own clear-sky radiation given with it.
 function(add_test_ibseb_two_stream_provider TEST_NAME)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -5476,11 +5476,6 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  IBSEB_TwoStreamProvider.i
                  "T_ground is not used with erf.ibseb.lw_mode = two_stream"
                  "erf.ibseb.T_ground=300.0")
-  add_test_abort(IBSEB_TwoStreamProviderShallowLevel
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
-                 IBSEB_RefinedLevels.i
-                 "grids of level 1 do not span the domain in z"
-                 "erf.radiation_model=TwoStream erf.fixed_solar_zenith_angle=0.3420201433256688 erf.rad_t_sfc=300.0 erf.ibseb.radiation=two_stream amr.refine_whole_domain_dir=-1 erf.city.in_box_lo=100.0 180.0 0.0 erf.city.in_box_hi=220.0 300.0 100.0")
   # A report file from an earlier version (20 columns, no building_level0): a restart
   # appending to it must stop rather than write rows its header does not describe.
   add_test_abort(IBSEB_ReportOldColumns
