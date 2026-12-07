@@ -474,3 +474,128 @@ TEST(MYNNEDMFTracers, MixScalarConservesAndSmooths)
     mynn_mix_scalar(nz, dt, dz, rho, kh, phi, dphi, ws);
     for (int k = 0; k < nz; ++k) { EXPECT_EQ(dphi(k), Real(0)); }
 }
+
+// The face fluxes mynn_tendencies reports (MYNNTendOutput uw, vw, wthl, wqv) are the ones its
+// implicit solve applied: on a column with updrafts, downdrafts, an ocean current and a face
+// diffusivity alternating from face to face, rho dz (phi_new - phi)/delt equals minus the
+// difference of rho_f F across each cell below the top (whose value the solve holds)
+TEST(MYNNEDMFTendencies, FaceFluxesReproduceTheTendencies)
+{
+    constexpr int nz = 24;
+    const Real delt = Real(20.0);
+    const MYNNConstants c{};
+
+    enum { dz = 0, rho, p, exner, u, v, th, tk, qv, thl, sqv, sqw, zero_c, dfm, dfh,
+           s_aw, s_awthl, s_awqv, s_awu, s_awv, sd_aw, sd_awthl, sd_awqv, sd_awu, sd_awv,
+           du, dv, dth, dqv, dqc, dqi, dqs, dqnc, dqni, dqnwfa, dqnifa, dqnbca, dozone,
+           uw, vw, wthl, wqv, ncols };
+    std::vector<std::vector<Real>> v_(ncols, std::vector<Real>(nz + 1, Real(0)));
+    auto col = [&](int n) { return MYNNCol{v_[n].data(), 1}; };
+    std::vector<Real> wsdata(std::size_t(mynn_tendencies_nwork)*(nz + 1));
+    MYNNWorkspace ws;
+    ws.base = wsdata.data(); ws.kstride = 1; ws.cstride = nz + 1; ws.nz = nz;
+    ws.ncol = mynn_tendencies_nwork;
+
+    Real z = 0;
+    for (int k = 0; k < nz; ++k) {
+        col(dz)(k)    = Real(20.0) + Real(1.5)*k;
+        const Real zc = z + Real(0.5)*col(dz)(k);
+        z += col(dz)(k);
+        const Real T  = Real(290.0) - Real(0.0065)*zc;
+        col(rho)(k)   = Real(1.2)*std::exp(-zc/Real(8000.0));
+        col(p)(k)     = col(rho)(k)*c.r_d*T;
+        col(exner)(k) = std::pow(col(p)(k)/Real(1.e5), c.rcp());
+        col(tk)(k)    = T;
+        col(th)(k)    = T/col(exner)(k);
+        col(thl)(k)   = col(th)(k);
+        col(sqv)(k)   = Real(0.01)*std::exp(-zc/Real(2000.0));
+        col(sqw)(k)   = col(sqv)(k);
+        col(qv)(k)    = col(sqv)(k)/(Real(1.0) - col(sqv)(k));
+        col(u)(k)     = Real(5.0) + Real(3.0)*std::sin(zc/Real(150.0));
+        col(v)(k)     = Real(2.0)*std::cos(zc/Real(200.0));
+    }
+    // Face diffusivities (K/dz, zero at the ground), alternating as in a stable layer
+    for (int k = 1; k < nz; ++k) {
+        const Real dzk = Real(0.5)*(col(dz)(k) + col(dz)(k-1));
+        col(dfm)(k) = (Real(3.0) + Real(2.0)*((k % 2) ? Real(1) : Real(-1)))/dzk;
+        col(dfh)(k) = Real(0.8)*col(dfm)(k);
+    }
+    // Updrafts in the lowest 12 faces, downdrafts a third as strong (rho*a*w, kg/m2/s),
+    // carrying values that differ from the face mean
+    for (int k = 1; k <= 12; ++k) {
+        const Real m = Real(0.02)*std::sin(Real(3.14159)*k/Real(13.0));
+        auto face = [&](int n) { return Real(0.5)*(col(n)(k-1) + col(n)(k)); };
+        col(s_aw)(k)    = m;
+        col(s_awthl)(k) = m*(face(thl) + Real(0.5));
+        col(s_awqv)(k)  = m*(face(sqv) + Real(5.e-4));
+        col(s_awu)(k)   = m*(face(u) - Real(0.3));
+        col(s_awv)(k)   = m*(face(v) + Real(0.2));
+        col(sd_aw)(k)    = -m/Real(3.0);
+        col(sd_awthl)(k) = col(sd_aw)(k)*(face(thl) - Real(0.4));
+        col(sd_awqv)(k)  = col(sd_aw)(k)*(face(sqv) - Real(3.e-4));
+        col(sd_awu)(k)   = col(sd_aw)(k)*(face(u) + Real(0.2));
+        col(sd_awv)(k)   = col(sd_aw)(k)*(face(v) - Real(0.1));
+    }
+
+    MYNNTendColumns tc;
+    tc.dz = col(dz); tc.rho = col(rho); tc.p = col(p); tc.exner = col(exner);
+    tc.u = col(u); tc.v = col(v); tc.th = col(th); tc.tk = col(tk); tc.qv = col(qv);
+    tc.qnc = tc.qni = col(zero_c);
+    tc.thl = col(thl); tc.sqv = col(sqv); tc.sqc = tc.sqi = tc.sqs = col(zero_c); tc.sqw = col(sqw);
+    tc.qnwfa = tc.qnifa = tc.qnbca = tc.ozone = col(zero_c);
+    tc.tcd = tc.qcd = tc.diss_heat = col(zero_c);   // no sources: the fluxes alone
+    tc.dfm = col(dfm); tc.dfh = col(dfh);
+
+    MYNNTendSurface sfc;
+    sfc.psfc = col(p)(0) + col(rho)(0)*c.grav*Real(0.5)*col(dz)(0);
+    sfc.ust = Real(0.3); sfc.flt = Real(0.05); sfc.flq = sfc.flqv = Real(1.e-4); sfc.flqc = Real(0);
+    sfc.wspd = std::sqrt(col(u)(0)*col(u)(0) + col(v)(0)*col(v)(0));
+    sfc.uoce = Real(0.1); sfc.voce = Real(-0.05);
+
+    MYNNTendMassFlux mf;
+    mf.s_aw = col(s_aw); mf.s_awthl = col(s_awthl); mf.s_awqt = col(s_awqv); mf.s_awqv = col(s_awqv);
+    mf.s_awqc = col(zero_c); mf.s_awu = col(s_awu); mf.s_awv = col(s_awv);
+    mf.s_awqnc = mf.s_awqni = mf.s_awqnwfa = mf.s_awqnifa = mf.s_awqnbca = col(zero_c);
+    mf.sd_aw = col(sd_aw); mf.sd_awthl = col(sd_awthl); mf.sd_awqt = col(sd_awqv);
+    mf.sd_awqv = col(sd_awqv); mf.sd_awqc = col(zero_c); mf.sd_awu = col(sd_awu); mf.sd_awv = col(sd_awv);
+    mf.sub_thl = mf.sub_sqv = mf.sub_u = mf.sub_v = col(zero_c);
+    mf.det_thl = mf.det_sqv = mf.det_sqc = mf.det_u = mf.det_v = col(zero_c);
+
+    MYNNTendFlags flag;
+    flag.qc = false;
+    MYNNOptions opt;   // edmf_mom = 1, mixqt = 0
+
+    MYNNTendOutput out;
+    out.du = col(du); out.dv = col(dv); out.dth = col(dth); out.dqv = col(dqv); out.dqc = col(dqc);
+    out.dqi = col(dqi); out.dqs = col(dqs); out.dqnc = col(dqnc); out.dqni = col(dqni);
+    out.dqnwfa = col(dqnwfa); out.dqnifa = col(dqnifa); out.dqnbca = col(dqnbca); out.dozone = col(dozone);
+    out.uw = col(uw); out.vw = col(vw); out.wthl = col(wthl); out.wqv = col(wqv);
+
+    const std::vector<Real> thl0 = v_[thl];
+    mynn_tendencies(nz, delt, tc, sfc, mf, flag, opt, out, ws, c);
+
+    // The solve's face densities: the surface density at face 0, interpolated above
+    std::vector<Real> rhof(nz);
+    rhof[0] = sfc.psfc/(c.r_d*(col(tk)(0) + c.p608()*col(qv)(0)));
+    for (int k = 1; k < nz; ++k) {
+        rhof[k] = amrex::max((col(rho)(k)*col(dz)(k-1) + col(rho)(k-1)*col(dz)(k))
+                             /(col(dz)(k-1) + col(dz)(k)), Real(1.e-4));
+    }
+
+    EXPECT_EQ(out.wthl(0), sfc.flt);
+    EXPECT_EQ(out.wqv(0), sfc.flqv);
+    auto check = [&](const char* name, int flux, auto tend) {
+        Real scale = 0;
+        for (int k = 0; k < nz-1; ++k) { scale = amrex::max(scale, std::abs(col(rho)(k)*col(dz)(k)*tend(k))); }
+        ASSERT_GT(scale, Real(0)) << name;
+        for (int k = 0; k < nz-1; ++k) {
+            const Real lhs = col(rho)(k)*col(dz)(k)*tend(k);
+            const Real rhs = -(rhof[k+1]*col(flux)(k+1) - rhof[k]*col(flux)(k));
+            EXPECT_NEAR(lhs, rhs, Real(1.e-10)*scale) << name << " k=" << k;
+        }
+    };
+    check("u",   uw,   [&](int k) { return col(du)(k); });
+    check("v",   vw,   [&](int k) { return col(dv)(k); });
+    check("thl", wthl, [&](int k) { return (col(thl)(k) - thl0[k])/delt; });
+    check("qv",  wqv,  [&](int k) { return col(dqv)(k); });
+}

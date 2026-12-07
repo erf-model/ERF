@@ -71,7 +71,12 @@ Fortran automatic arrays come from a per-column stack of work columns in a scrat
   tendencies are averaged from cells to faces.  The cloud number concentrations `nc`, `ni`
   are mixed by the column solve (`mixscalars`, 1 in ERF), the passive scalars and the
   aerosol number `nn` by an eddy-diffusion solve with K_h (`mynn_mix_scalar`,
-  `mix_tracers`); precipitating species are not mixed, as in WRF.
+  `mix_tracers`); precipitating species are not mixed, as in WRF.  With `diagnostics`,
+  the fluxes the solve applied (`mynn_tendencies`, eddy diffusion plus plume transport)
+  are kept on the bottom face of each cell and plotted as `mynn_uw`, `mynn_vw`,
+  `mynn_wthl`, `mynn_wqv`: the cell-averaged `Kmv`/`Khv` times the resolved gradient
+  does not reproduce them, since the face diffusivities can alternate from face to face
+  with the gradients alternating the other way.
 
 ## Radiation
 
@@ -88,7 +93,7 @@ entries, with WRF's defaults:
 `closure` (2.6), `mixlength` (1), `cloudpdf` (2), `edmf` (1), `edmf_mom` (1),
 `edmf_tke` (0), `mixscalars` (0), `cloudmix` (1), `mixqt` (0), `icloud_bl` (1),
 `scaleaware` (true); plus `max_columns_per_chunk` and `diagnostics` (keep the
-exchange coefficients and plume profiles).
+exchange coefficients, plume profiles and, with tendency coupling, the face fluxes).
 
 ## Differences from WRF
 

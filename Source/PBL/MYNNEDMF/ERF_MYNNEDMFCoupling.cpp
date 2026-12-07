@@ -137,6 +137,12 @@ run_columns (Real dt,
     MultiFab* diag_mf   = mynn.diagnostics();
     MultiFab& exch_mf   = mynn.vertical_exchange();
 
+    // The column solve's face fluxes exist only with tendency coupling; with diffusivity
+    // coupling ERF applies its own diffusion
+    if (diag_mf && !tendencies) {
+        diag_mf->setVal(Real(-999), DiagComp::uw, DiagComp::wqv - DiagComp::uw + 1);
+    }
+
     // Columns still to be initialized (the first step; outside the old grids after a regrid)
     if (mynn.verbose() > 0) {
         const Real ncol = Real(column_mf.boxArray().numPts());
@@ -306,6 +312,12 @@ run_columns (Real dt,
                     out.dth = tcol(TendComp::dth); out.dqv = tcol(TendComp::dqv);
                     out.dqc = tcol(TendComp::dqc); out.dqi = tcol(TendComp::dqi);
                     out.dqnc = tcol(TendComp::dqnc); out.dqni = tcol(TendComp::dqni);
+                }
+                if (with_diag && tendencies) {
+                    out.uw   = MYNNCol{&dg(i,j,klo,DiagComp::uw),   dg.get_stride<2>()};
+                    out.vw   = MYNNCol{&dg(i,j,klo,DiagComp::vw),   dg.get_stride<2>()};
+                    out.wthl = MYNNCol{&dg(i,j,klo,DiagComp::wthl), dg.get_stride<2>()};
+                    out.wqv  = MYNNCol{&dg(i,j,klo,DiagComp::wqv),  dg.get_stride<2>()};
                 }
                 if (with_diag) {
                     out.edmf_a   = MYNNCol{&dg(i,j,klo,DiagComp::edmf_a),   dg.get_stride<2>()};

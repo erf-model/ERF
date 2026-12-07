@@ -32,7 +32,10 @@ struct ColumnComp {
 
 /** Components of the optional 3-D diagnostics */
 struct DiagComp {
-    enum { exch_m = 0, exch_h, edmf_a, edmf_w, edmf_qt, edmf_thl, edmf_qc, NumComps };
+    // uw, vw, wthl, wqv: the column solve's fluxes on the bottom face of each cell
+    // (tendency coupling; -999 with diffusivity coupling)
+    enum { exch_m = 0, exch_h, edmf_a, edmf_w, edmf_qt, edmf_thl, edmf_qc,
+           uw, vw, wthl, wqv, NumComps };
 };
 
 class MYNNEDMFState

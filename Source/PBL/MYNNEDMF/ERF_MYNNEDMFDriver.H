@@ -58,12 +58,15 @@ struct MYNNColumnState
  * Results of one column.  exch_m, exch_h and exch_q are the eddy diffusivities (m2/s)
  * on faces 1..nz-1 (face k between cells k-1 and k; face 0 is 0), as WRF's exch_m,
  * exch_h.  The tendencies are filled only when the step is asked for them; the
- * diagnostics only when their columns are valid.
+ * diagnostics only when their columns are valid.  uw, vw, wthl and wqv are the kinematic
+ * fluxes the column solve applied, on faces 0..nz-1 (face 0 the surface; see
+ * MYNNTendOutput), filled with the tendencies.
  */
 struct MYNNColumnOutput
 {
     MYNNCol exch_m, exch_h, exch_q;
     MYNNCol du, dv, dth, dqv, dqc, dqi, dqs, dqnc, dqni, dqnwfa, dqnifa, dqnbca, dozone;
+    MYNNCol uw, vw, wthl, wqv;
     MYNNCol edmf_a, edmf_w, edmf_qt, edmf_thl, edmf_ent, edmf_qc;
     MYNNCol sub_thl, sub_sqv, det_thl, det_sqv;
     Real maxwidth = 0, maxmf = 0, ztop = 0;
@@ -349,6 +352,7 @@ void mynn_column_step (int nz, Real delt, const MYNNColumnInput& in, MYNNColumnS
     to.dqni = detail::or_work(out.dqni, ws);     to.dqnwfa = detail::or_work(out.dqnwfa, ws);
     to.dqnifa = detail::or_work(out.dqnifa, ws); to.dqnbca = detail::or_work(out.dqnbca, ws);
     to.dozone = detail::or_work(out.dozone, ws);
+    to.uw = out.uw; to.vw = out.vw; to.wthl = out.wthl; to.wqv = out.wqv;  // optional
 
     mynn_tendencies(nz, delt, tc, sfc, tm, flag, opt, to, ws, c);
 }

@@ -53,10 +53,20 @@ struct MYNNTendFlags
     bool qnwfa = false, qnifa = false, qnbca = false, ozone = false;
 };
 
-/** Output tendencies (per second) */
+/**
+ * Output tendencies (per second) and, optionally (an invalid MYNNCol is not computed), the
+ * kinematic vertical fluxes the solve applied, on faces 0..nz-1 (face k below cell k; face
+ * 0 the surface): uw, vw (m2/s2), wthl (K m/s) and wqv (m/s, of the specific content; of
+ * total water with mixqt > 0).  Eddy diffusion, updraft and downdraft transport are summed,
+ * so that for k < nz-1
+ *     rho(k) dz(k) (phi_new(k) - phi(k))/delt = -(rho_f(k+1) F(k+1) - rho_f(k) F(k)) + sources,
+ * with rho_f the face density of the solve (the surface density at face 0) and the sources
+ * the countergradient, dissipative heating, subsidence and detrainment terms.
+ */
 struct MYNNTendOutput
 {
     MYNNCol du, dv, dth, dqv, dqc, dqi, dqs, dqnc, dqni, dqnwfa, dqnifa, dqnbca, dozone;
+    MYNNCol uw, vw, wthl, wqv;
 };
 
 /** Work columns needed by mynn_tendencies, including tridiag2 */
@@ -250,6 +260,28 @@ void tend_solve_momentum (int nz, Real delt, MYNNCol phi, MYNNCol phi2,
     tridiag2(nz, a, b, cc, d, phi2, ws);
 }
 
+/**
+ * Kinematic flux on the faces 1..nz-1 of a field solved by tend_solve_scalar or
+ * tend_solve_momentum, from its new values phi2: the eddy diffusion with the solve's
+ * rho K/dz (kdz) plus the updraft and downdraft terms, divided by the face density.
+ * mfon scales the plume terms (edmf_mom for momentum); dnsign is the sign the downdraft
+ * flux sd_awphi enters with (+1 in the scalar solves, -1 in the momentum solves, as WRF
+ * writes them).  An invalid s_aw or sd_aw drops its term.
+ */
+AMREX_GPU_HOST_DEVICE inline
+void tend_face_flux (int nz, MYNNCol phi2, MYNNCol kdz, MYNNCol rhoz,
+                     MYNNCol s_aw, MYNNCol s_awphi, MYNNCol sd_aw, MYNNCol sd_awphi,
+                     Real mfon, Real dnsign, MYNNCol flux) noexcept
+{
+    for (int k = 1; k < nz; ++k) {
+        const Real phif = Real(0.5)*(phi2(k-1) + phi2(k));
+        Real f = -kdz(k)*(phi2(k) - phi2(k-1));
+        if (s_aw.valid())  { f = f + mfon*(s_awphi(k) - s_aw(k)*phif); }
+        if (sd_aw.valid()) { f = f + mfon*(dnsign*sd_awphi(k) - sd_aw(k)*phif); }
+        flux(k) = f/rhoz(k);
+    }
+}
+
 } // namespace detail
 
 /**
@@ -325,16 +357,32 @@ void mynn_tendencies (int nz, Real delt,
 
     for (int k = 0; k < nz; ++k) { out.dth(k) = Real(0.0); }  // moisture_check adds to it
 
+    // Surface drag on the lowest level, with the ocean current, as the momentum solve
+    // applies it (the current term carries the cell density, as WRF writes it)
+    auto drag_flux = [&] (Real phi0, Real ocean) {
+        return -(rhosfc*phi0 - col.rho(0)*ocean)*(sfc.ust*sfc.ust)/sfc.wspd/rhosfc;
+    };
+
     // Momentum
     detail::tend_solve_momentum(nz, delt, col.u, x, dtz, kmdz, rhoinv,
                                 mf.s_aw, mf.s_awu, mf.sd_aw, mf.sd_awu, mf.sub_u, mf.det_u,
                                 onoff, rhosfc, sfc.ust, sfc.wspd, sfc.uoce, a, b, cc, d, ws);
     for (int k = 0; k < nz; ++k) { out.du(k) = (x(k) - col.u(k))/delt; }
+    if (out.uw.valid()) {
+        out.uw(0) = drag_flux(x(0), sfc.uoce);
+        detail::tend_face_flux(nz, x, kmdz, rhoz, mf.s_aw, mf.s_awu, mf.sd_aw, mf.sd_awu,
+                               onoff, Real(-1.), out.uw);
+    }
 
     detail::tend_solve_momentum(nz, delt, col.v, x, dtz, kmdz, rhoinv,
                                 mf.s_aw, mf.s_awv, mf.sd_aw, mf.sd_awv, mf.sub_v, mf.det_v,
                                 onoff, rhosfc, sfc.ust, sfc.wspd, sfc.voce, a, b, cc, d, ws);
     for (int k = 0; k < nz; ++k) { out.dv(k) = (x(k) - col.v(k))/delt; }
+    if (out.vw.valid()) {
+        out.vw(0) = drag_flux(x(0), sfc.voce);
+        detail::tend_face_flux(nz, x, kmdz, rhoz, mf.s_aw, mf.s_awv, mf.sd_aw, mf.sd_awv,
+                               onoff, Real(-1.), out.vw);
+    }
 
     // thl
     detail::tend_solve_scalar(nz, delt, col.thl, x, dtz, khdz, rhoinv,
@@ -342,6 +390,11 @@ void mynn_tendencies (int nz, Real delt,
                               true, rhosfc, sfc.flt, col.tcd,
                               col.diss_heat, mf.sub_thl, mf.det_thl, a, b, cc, d, ws);
     for (int k = 0; k < nz; ++k) { col.thl(k) = x(k); }
+    if (out.wthl.valid()) {
+        out.wthl(0) = sfc.flt;
+        detail::tend_face_flux(nz, x, khdz, rhoz, mf.s_aw, mf.s_awthl, mf.sd_aw, mf.sd_awthl,
+                               Real(1.), Real(1.), out.wthl);
+    }
 
     // Total water
     if (opt.mixqt > 0) {
@@ -349,6 +402,11 @@ void mynn_tendencies (int nz, Real delt,
                                   mf.s_aw, mf.s_awqt, mf.sd_aw, mf.sd_awqt,
                                   true, rhosfc, sfc.flq, col.qcd,
                                   none, none, none, a, b, cc, d, ws);
+        if (out.wqv.valid()) {
+            out.wqv(0) = sfc.flq;
+            detail::tend_face_flux(nz, sqw2, khdz, rhoz, mf.s_aw, mf.s_awqt, mf.sd_aw, mf.sd_awqt,
+                                   Real(1.), Real(1.), out.wqv);
+        }
     } else {
         for (int k = 0; k < nz; ++k) { sqw2(k) = col.sqw(k); }
     }
@@ -373,6 +431,11 @@ void mynn_tendencies (int nz, Real delt,
                                   mf.s_aw, mf.s_awqv, mf.sd_aw, mf.sd_awqv,
                                   true, rhosfc, qvflux, col.qcd,
                                   mf.sub_sqv, mf.det_sqv, none, a, b, cc, d, ws);
+        if (out.wqv.valid()) {
+            out.wqv(0) = qvflux;
+            detail::tend_face_flux(nz, sqv2, khdz, rhoz, mf.s_aw, mf.s_awqv, mf.sd_aw, mf.sd_awqv,
+                                   Real(1.), Real(1.), out.wqv);
+        }
     } else {
         for (int k = 0; k < nz; ++k) { sqv2(k) = col.sqv(k); }
     }

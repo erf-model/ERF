@@ -6410,6 +6410,17 @@ velocity, total water, liquid-water potential temperature and condensate, and
 are -999.  With ``coupling = tendency``, ``Kmv``, ``Khv`` and ``nut`` show the scheme's
 diffusivities, since ERF's own vertical ones are then zero.
 
+The scheme computes its diffusivities on cell faces, and ``Kmv`` and ``Khv`` are the mean
+of each cell's two faces, so a flux formed from them and the resolved gradient is not the
+one the scheme applied (in stable layers its face diffusivity alternates from face to face,
+with the shear alternating the other way).  With ``coupling = tendency`` and
+``erf.mynnedmf.diagnostics = true``, ``mynn_uw``, ``mynn_vw`` (m\ :sup:`2`/s\ :sup:`2`),
+``mynn_wthl`` (K m/s) and ``mynn_wqv`` (m/s, of the specific humidity; of total water with
+``mixqt > 0``) are the kinematic fluxes the column solve applied: eddy diffusion plus the
+plume transport, on the **bottom face** of each cell (z at the cell's lower face; the
+lowest cell holds the surface flux).  The stress is ``-mynn_uw``, ``-mynn_vw``.  With
+``coupling = diffusivity`` they are -999.
+
 .. list-table::
    :header-rows: 1
    :widths: 30 46 14 10
@@ -6487,7 +6498,7 @@ diffusivities, since ERF's own vertical ones are then zero.
      - Integer
      - 0
    * - **erf.mynnedmf.diagnostics**
-     - Keep the exchange coefficients and the plume area, velocity, total water, theta_l and condensate profiles
+     - Keep the exchange coefficients, the plume area, velocity, total water, theta_l and condensate profiles, and (tendency coupling) the column solve's face fluxes
      - Boolean
      - false
 

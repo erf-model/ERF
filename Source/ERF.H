@@ -2612,6 +2612,7 @@ private:
                                                     // MYNN-EDMF diagnostics (subgrid clouds; plumes with erf.mynnedmf.diagnostics)
                                                     "mynn_cldfrac", "mynn_qc_bl", "mynn_qi_bl",
                                                     "mynn_edmf_a", "mynn_edmf_w", "mynn_edmf_qt", "mynn_edmf_thl", "mynn_edmf_qc",
+                                                    "mynn_uw", "mynn_vw", "mynn_wthl", "mynn_wqv",
                                                     "mynn_ztop", "mynn_maxmf",
                                                     // wall distance
                                                     "walldist",

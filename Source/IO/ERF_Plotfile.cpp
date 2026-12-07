@@ -1833,7 +1833,8 @@ ERF::FillPlot3DVars (int lev,
     }
 
     // MYNN-EDMF: the subgrid clouds it carries, and (erf.mynnedmf.diagnostics) the plume
-    // area, velocity, total water, theta_l and condensate; -999 where unavailable
+    // area, velocity, total water, theta_l and condensate and the column solve's face
+    // fluxes; -999 where unavailable
     {
         mynnedmf::MYNNEDMFState* mynn = (mynnedmf_state[lev] && mynnedmf_state[lev]->initialized())
                                       ? mynnedmf_state[lev].get() : nullptr;
@@ -1877,6 +1878,11 @@ ERF::FillPlot3DVars (int lev,
         if (containerHasElement(plot_var_names, "mynn_edmf_qt"))  { copy_mynn(mynn_diag, DiagComp::edmf_qt); }
         if (containerHasElement(plot_var_names, "mynn_edmf_thl")) { copy_mynn(mynn_diag, DiagComp::edmf_thl); }
         if (containerHasElement(plot_var_names, "mynn_edmf_qc"))  { copy_mynn(mynn_diag, DiagComp::edmf_qc); }
+        // The column solve's fluxes on the bottom face of each cell (tendency coupling)
+        if (containerHasElement(plot_var_names, "mynn_uw"))       { copy_mynn(mynn_diag, DiagComp::uw); }
+        if (containerHasElement(plot_var_names, "mynn_vw"))       { copy_mynn(mynn_diag, DiagComp::vw); }
+        if (containerHasElement(plot_var_names, "mynn_wthl"))     { copy_mynn(mynn_diag, DiagComp::wthl); }
+        if (containerHasElement(plot_var_names, "mynn_wqv"))      { copy_mynn(mynn_diag, DiagComp::wqv); }
         if (containerHasElement(plot_var_names, "mynn_ztop"))     { copy_mynn_column(ColumnComp::ztop); }
         if (containerHasElement(plot_var_names, "mynn_maxmf"))    { copy_mynn_column(ColumnComp::maxmf); }
     }
