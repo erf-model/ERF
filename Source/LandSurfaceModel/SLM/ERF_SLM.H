@@ -778,6 +778,9 @@ private:
     // timestep
     amrex::Real m_dt;
 
+    // the AMR level of this SLM, for messages
+    int m_lev = 0;
+
     // domain klo-1 or lsm khi
     int khi_lsm;
 

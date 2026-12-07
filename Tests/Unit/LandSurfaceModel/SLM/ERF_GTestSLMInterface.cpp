@@ -2,6 +2,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -243,6 +244,25 @@ read_checkpoint_range (const std::filesystem::path& checkpoint, const int lev,
     return {mf.min(0), mf.max(0)};
 }
 
+/**
+ * Returns the value of an SLM field at one cell, from whichever rank owns it. The cell may
+ * be in a z ghost layer, as the surface plane k = 0 is.
+ */
+amrex::Real value_at (const amrex::MultiFab& mf, const amrex::IntVect& iv)
+{
+    amrex::Real v = std::numeric_limits<amrex::Real>::lowest();
+    for (amrex::MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        if (amrex::grow(mfi.validbox(), 2, mf.nGrow(2)).contains(iv)) {
+            amrex::FArrayBox fab(amrex::Box(iv, iv), 1, amrex::The_Pinned_Arena());
+            fab.copy<amrex::RunOn::Device>(mf[mfi], amrex::Box(iv, iv), 0, amrex::Box(iv, iv), 0, 1);
+            amrex::Gpu::streamSynchronize();
+            v = fab(iv);
+        }
+    }
+    amrex::ParallelDescriptor::ReduceRealMax(v);
+    return v;
+}
+
 void configure_slm_parameters ()
 {
     amrex::ParmParse pp("slm");
@@ -267,6 +287,20 @@ void configure_slm_parameters ()
         amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0),
         amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0),
         amrex::Real(1.0)});
+}
+
+/**
+ * Sets one cell of an SLM field (all ranks call it; the rank that owns the cell sets it).
+ */
+void set_cell_value (amrex::MultiFab& mf, const amrex::IntVect& iv, const amrex::Real value)
+{
+    for (amrex::MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        if (!mfi.validbox().contains(iv)) { continue; }
+        auto arr = mf.array(mfi);
+        amrex::ParallelFor(amrex::Box(iv, iv), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            arr(i, j, k) = value;
+        });
+    }
 }
 
 amrex::BoxArray make_surface_box_array (const amrex::BoxArray& soil_boxes)
@@ -1275,6 +1309,68 @@ TEST_F(SLMInterfaceTest, LandTypesTakeParametersFromNoahMPTable)
         }
     }
     std::filesystem::remove_all(checkpoint);
+}
+
+// Motivation (erf-model/ERF#5557): WRF's urban local climate zones (LU_INDEX and IVGTYP
+// 51-61, from use_wudapt_lcz) stopped SLM at the start. They are urban, so SLM takes them as
+// urban and built-up (class 13), also on a level made from it; a category that is neither
+// MODIS nor a zone still stops it.
+TEST_F(SLMInterfaceTest, UrbanLocalClimateZonesAreUrban)
+{
+    ScopedSLMParameterFile parameter_file;
+    ScopedThrowOnAbort throw_on_abort;
+    const amrex::IntVect top_lcz(AMREX_D_DECL(0, 0, -1));
+    const amrex::IntVect top_grass(AMREX_D_DECL(1, 1, -1));
+
+    for (const int zone : {51, 55, 61}) {
+        initialize_multilevel(2, InitType::WRFInput);
+        auto& level = *multilevel_states[0];
+        level.cons.setVal(amrex::Real(1.0), Rho_comp, 1);
+        level.cons.setVal(amrex::Real(300.0), RhoTheta_comp, 1);
+        level.cons.setVal(amrex::Real(0.01), RhoQ1_comp, 1);
+        seed_transfer_state(0, amrex::Real(295.0), amrex::Real(295.0),
+                            amrex::Real(0.2), amrex::Real(0.0));
+        auto* vegtype = get_slm_data(land_surface, 0, "vegtype");
+        vegtype->setVal(zone);
+        set_cell_value(*vegtype, top_grass, amrex::Real(10.0));
+
+        testing::internal::CaptureStdout();
+        land_surface.Update_Lsm_Vars_Lev(0, level.cons, level.uvel, level.vvel);
+        const std::string log = testing::internal::GetCapturedStdout();
+
+        EXPECT_EQ(value_at(*vegtype, top_lcz), amrex::Real(13.0)) << "zone " << zone;
+        EXPECT_EQ(value_at(*vegtype, top_grass), amrex::Real(10.0)) << "zone " << zone;
+        if (amrex::ParallelDescriptor::IOProcessor()) {
+            EXPECT_NE(log.find("hold a WRF urban local climate zone (51-61)"), std::string::npos)
+                << log;
+        }
+
+        // The reader also writes the category into the second soil layer, where the zone stays
+        EXPECT_NO_THROW(land_surface.Initialize_From_Source(1, 0, amrex::IntVect(2),
+                                                            LSMTransferMode::ProcessedState))
+            << "zone " << zone;
+        EXPECT_EQ(value_at(*get_slm_data(land_surface, 1, "vegtype"),
+                           amrex::IntVect(AMREX_D_DECL(0, 0, -1))), amrex::Real(13.0))
+            << "zone " << zone;
+    }
+
+    for (const int bad : {22, 50, 62}) {
+        initialize_multilevel(1, InitType::WRFInput);
+        seed_transfer_state(0, amrex::Real(295.0), amrex::Real(295.0),
+                            amrex::Real(0.2), amrex::Real(0.0));
+        auto* vegtype = get_slm_data(land_surface, 0, "vegtype");
+        set_cell_value(*vegtype, top_lcz, amrex::Real(bad));
+        auto& level = *multilevel_states[0];
+        try {
+            land_surface.Update_Lsm_Vars_Lev(0, level.cons, level.uvel, level.vvel);
+            ADD_FAILURE() << "expected an abort for vegetation category " << bad;
+        } catch (const amrex::RuntimeError& e) {
+            const std::string msg(e.what());
+            EXPECT_NE(msg.find("urban local climate zone 51-61; 1 cells of level 0 hold others, "
+                               "from " + std::to_string(bad) + " to " + std::to_string(bad)),
+                      std::string::npos) << msg;
+        }
+    }
 }
 
 TEST_F(SLMInterfaceTest, CanopyWaterCapacityUsesLAIAndSAIOnly)
