@@ -254,7 +254,7 @@ namespace erf_detail_ActuatorSampling {
 
 // height of the center of cell (i,j,k): the mean of its bottom and top face heights
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real centre_height (int i, int j, int k, Array4<Real const> const& znd, bool has_znd, Real zlo, Real dz)
+Real center_height (int i, int j, int k, Array4<Real const> const& znd, bool has_znd, Real zlo, Real dz)
 {
     return Real(0.5) * (face_height(2, i, j, k, znd, has_znd, zlo, dz) + face_height(2, i, j, k+1, znd, has_znd, zlo, dz));
 }
@@ -262,15 +262,15 @@ Real centre_height (int i, int j, int k, Array4<Real const> const& znd, bool has
 // the cell-centered field in column (i,j) at height z: linear between the two centers that
 // bracket z, the nearest pair extrapolating beyond the first and last center
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real centre_column_value (Array4<Real const> const& f, int comp, int i, int j, int klo, int khi, Real z,
+Real center_column_value (Array4<Real const> const& f, int comp, int i, int j, int klo, int khi, Real z,
                           Array4<Real const> const& znd, bool has_znd, Real zlo, Real dz)
 {
     int k0 = klo;
     for (int k = klo; k < khi; ++k) {
-        if (z >= centre_height(i, j, k, znd, has_znd, zlo, dz)) { k0 = k; } else { break; }
+        if (z >= center_height(i, j, k, znd, has_znd, zlo, dz)) { k0 = k; } else { break; }
     }
-    const Real h0 = centre_height(i, j, k0,   znd, has_znd, zlo, dz);
-    const Real h1 = centre_height(i, j, k0+1, znd, has_znd, zlo, dz);
+    const Real h0 = center_height(i, j, k0,   znd, has_znd, zlo, dz);
+    const Real h1 = center_height(i, j, k0+1, znd, has_znd, zlo, dz);
     const Real w  = (z - h0) / (h1 - h0);
     return (Real(1.0) - w) * f(i,j,k0,comp) + w * f(i,j,k0+1,comp);
 }
@@ -360,10 +360,10 @@ sample_cell_scalar (const MultiFab& mf, int comp, const MultiFab* z_phys_nd, con
             const int i0 = static_cast<int>(std::floor(xi));
             const int j0 = static_cast<int>(std::floor(yi));
             const Real wx = xi - i0, wy = yi - j0;
-            const Real f00 = centre_column_value(f, comp, i0,   j0,   kb, kt, z, znd, has_znd, plo[2], dz);
-            const Real f10 = centre_column_value(f, comp, i0+1, j0,   kb, kt, z, znd, has_znd, plo[2], dz);
-            const Real f01 = centre_column_value(f, comp, i0,   j0+1, kb, kt, z, znd, has_znd, plo[2], dz);
-            const Real f11 = centre_column_value(f, comp, i0+1, j0+1, kb, kt, z, znd, has_znd, plo[2], dz);
+            const Real f00 = center_column_value(f, comp, i0,   j0,   kb, kt, z, znd, has_znd, plo[2], dz);
+            const Real f10 = center_column_value(f, comp, i0+1, j0,   kb, kt, z, znd, has_znd, plo[2], dz);
+            const Real f01 = center_column_value(f, comp, i0,   j0+1, kb, kt, z, znd, has_znd, plo[2], dz);
+            const Real f11 = center_column_value(f, comp, i0+1, j0+1, kb, kt, z, znd, has_znd, plo[2], dz);
             p_val[p] = (Real(1.0) - wy) * ((Real(1.0) - wx) * f00 + wx * f10) + wy * ((Real(1.0) - wx) * f01 + wx * f11);
             // a count, not a flag: boxes of one rank may run on different streams, and a point held by two of
             // them must still be refused by the caller
