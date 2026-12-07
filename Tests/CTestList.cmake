@@ -685,8 +685,12 @@ endfunction(add_test_two_stream_seb_hydrology)
 # 273.16 K, close each cell's snow budget, sublimate the covered fraction of the evaporation
 # and absorb the shortwave of the albedo with snow; 1 kg/m^2 melting in one step, which must
 # leave the surface colder than bare ground by L_f melt / C_s and the soil wetter by the
-# snow's water; the melting leg restarted half-way, which must match it (fcompare); and the
-# melting leg with a second level made half-way (Tests/RunTwoStreamSEBSnow.cmake,
+# snow's water; the melting leg restarted half-way, which must match it (fcompare); the
+# melting leg with a second level made half-way; the melting leg under a canopy
+# (seb_vegetation_type); and the melting leg with the snow roughness
+# (seb_snow_roughness), whose z0 must follow Douville et al. (1995) Eqs. 9-10, also after
+# a restart, on two levels, and back to the snow-free value on a restart without the input
+# (Tests/RunTwoStreamSEBSnow.cmake,
 # Tests/test_files/TwoStream_SEBSnow/check_two_stream_seb_snow.py).
 function(add_test_two_stream_seb_snow TEST_NAME)
     set(TEST_FILES_DIR "TwoStream_SEBSnow")
@@ -4299,11 +4303,39 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSnow.i
                  "surface_albedo_sw_diffuse cannot be given with"
                  "erf.radiation.surface_albedo_sw_diffuse=0.2")
-  add_test_abort(TwoStream_SEBSnowAbortVegetation
+  # The snow roughness (erf.radiation.seb_snow_roughness): given without the snow layer, its
+  # length given without it or out of range, and a surface layer whose land roughness the
+  # snow cannot blend onto (a flux type without a roughness length, a roughness file).
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessUnused
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
                  TwoStream_SEBSurfaceLayerFluxes.i
-                 "seb_vegetation_type cannot be given with"
-                 "erf.radiation.seb_snow_enable=true erf.radiation.seb_vegetation_type=10 erf.radiation.seb_surface_layer_uses_moisture=true erf.radiation.seb_soil_type=3 erf.radiation.seb_leaf_area_index=2.0 erf.radiation.seb_surface_layer_uses_skin=true")
+                 "seb_snow_roughness is used only with"
+                 "erf.radiation.seb_snow_roughness=true")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessLengthUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_roughness_length_m is used only with"
+                 "erf.radiation.seb_snow_roughness_length_m=0.002")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessLengthRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_roughness_length_m must be finite and > 0"
+                 "erf.radiation.seb_snow_roughness=true erf.radiation.seb_snow_roughness_length_m=0.0")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessLengthAboveZref
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_roughness_length_m .* must be below erf.most.zref"
+                 "erf.radiation.seb_snow_roughness=true erf.radiation.seb_snow_roughness_length_m=30.0")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessFluxType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_roughness = true cannot be used: the surface layer.s flux type is not moeng"
+                 "erf.radiation.seb_snow_roughness=true erf.surface_layer.flux_type=bulk_coeff erf.most.Cd=0.001 erf.most.Ch=0.001 erf.most.Cq=0.001")
+  add_test_abort(TwoStream_SEBSnowAbortRoughnessFile
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "most.roughness_file_name gives each column its roughness"
+                 "erf.radiation.seb_snow_roughness=true erf.most.roughness_file_name=snow_roughness.txt")
   add_test_abort(TwoStream_SEBSnowAbortTMinAboveMelt
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
                  TwoStream_SEBSnow.i

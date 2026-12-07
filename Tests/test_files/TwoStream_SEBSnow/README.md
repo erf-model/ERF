@@ -5,7 +5,9 @@
 Checks the force-restore snow layer of the two-stream surface energy balance
 (`erf.radiation.seb_snow_enable`, `Source/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSnow.H`)
 against the closed forms of the scheme it implements: the snow routine of ISBA as described
-in Sec. 2.1 of Douville, Royer and Mahfouf (1995), for bare ground.
+in Sec. 2.1 of Douville, Royer and Mahfouf (1995), on bare ground, with vegetation
+(`erf.radiation.seb_vegetation_type`) and with the snow roughness length
+(`erf.radiation.seb_snow_roughness`, their Eqs. 9-10).
 
 The column is the one of `TwoStream_SEBSurfaceLayerFluxes`: 4 x 4 x 16 cells, Kessler
 microphysics, a fixed sun, surface-layer fluxes, and a skin that starts at 299 K. A snowpack
@@ -17,6 +19,7 @@ given at the start therefore melts.
 |---|---|
 | `TwoStream_SEBSnow.i` | The deck: a 50 kg/m^2 snowpack with the paper's albedo (0.70) and critical snow water equivalent (10 kg/m^2). |
 | `input_sounding` | The sounding of `TwoStream_SEBSurfaceLayerFluxes`. |
+| `snow_roughness.txt` | A roughness file for the 5 x 5 nodes of the deck (0.1 m), read only by the abort test `TwoStream_SEBSnowAbortRoughnessFile`. |
 | `check_two_stream_seb_snow.py` | Reads the 2D plotfiles of the legs with `amrex_fextract` and checks them per cell. |
 | `../../RunTwoStreamSEBSnow.cmake` | Runs the legs, the two `fcompare` comparisons and the checker. |
 
@@ -50,6 +53,11 @@ mpiexec -n 1 ./erf_exec TwoStream_SEBSnow.i
 | `low_bound` | `seb_prognostic_t_max_k = 274` | last 2D plotfile equal to the `melt` leg's (`fcompare`): under snow the upper bound of `T_s` applies after the melt, so the heat above it still melts snow |
 | `full_melt` | `seb_snow_initial_swe_kg_m2 = 1`, `seb_snow_albedo = 0.3` (the ground's) | after step 1: no snow left; melt + sublimation = 1 kg/m^2; `seb_t_sfc` below the bare leg's by `L_f melt / C_s` (about 16.7 K) and above 273.16 K; `seb_q_sfc` above the bare leg's by `1 / (rho_w d_s)` = 0.01 |
 | `restart` | checkpoint at step 5, restart to step 10 | last 2D plotfile equal to the `melt` leg's (`fcompare`) |
+| `veg` | `seb_vegetation_type = 10`, `seb_soil_type = 3`, `seb_leaf_area_index = 2`, `seb_surface_layer_uses_skin` and `_uses_moisture` | the `melt` leg's four checks with the canopy in the balance; an upward `LE` is not required, so the sublimation check holds for either sign |
+| `rough` | `seb_snow_roughness = true`, `seb_snow_roughness_length_m = 0.002` | every step and cell: `z0 = (1 - p) 0.1 + p 0.002` with `p = W_n / (W_n + W_crn + 0.408 g 0.1)` (Eqs. 9-10) and `W_n` of the step before; the `melt` leg's `z0` stays 0.1; `u_star` below the `melt` leg's; the melting point and the budget |
+| `rough_restart` | the `rough` leg with a checkpoint at step 5, restart to step 10 | last 2D plotfile equal to the `rough` leg's (`fcompare`) |
+| `rough_restart_off` | the `rough` leg to step 5, then restarted without `seb_snow_roughness` | `z0` is the blend at step 4 and 0.1 in every plotfile from the restart on: the checkpoint holds `z0`, and the restart puts the snow-free value back |
+| `rough_two_level` | the `rough` leg with the second level of `two_level` | Eqs. 9-10 on the cells of the finest data along x; the last plotfile has level 1 |
 | `two_level` | a second level over the middle half of x after step 5 | the melting point and the budget on every cell of the finest data; the snow and the melt total there equal the `melt` leg's; the last plotfile has level 1 |
 
 Equation numbers are those of Douville et al. (1995). `p_ng = W_n / (W_n + W_crn)` uses the
@@ -57,6 +65,14 @@ snow at the start of the step, `alpha_t = alpha_g + (alpha_n - alpha_g) p_ng`.
 
 The start-up checks of the snow inputs have one abort test each
 (`TwoStream_SEBSnowAbort*` in `Tests/CTestList.cmake`).
+
+The checker prints the old-vs-new table of the roughness: `z0`, `u_star` and the melt total
+of the `melt` leg (roughness unchanged by snow) beside the `rough` leg's.
+
+The land-use map of `erf.most.roughness_type_land = vegetation_table` under the snow needs a
+NetCDF build and an initial file; the unit test
+`ForceRestoreSnow.StateRoughnessBlendsLandColumnsAndLeavesWaterMarkers` covers the blend
+on a field with different roughness per column and with water columns.
 
 Frozen precipitation reaching the snow layer is covered by the unit tests
 (`ForceRestoreSnow*` in `Tests/Unit/Radiation/ERF_GTestForceRestoreSnow.cpp`); this deck's

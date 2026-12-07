@@ -736,6 +736,14 @@ public:
     //! runs (without the input).
     amrex::MultiFab apply_seb_roughness_map (int lev);
 
+    //! With erf.radiation.seb_snow_roughness, give the land columns of level lev the
+    //! roughness length with snow (Douville et al. 1995, Eqs. 9-10): the snow-free roughness
+    //! (the map of apply_seb_roughness_map, or the one land roughness) blended with the snow
+    //! roughness by the level's snow water equivalent. Called before each update of the zlo
+    //! surface layer's fluxes, so also at the start, after a restart and after a regrid. A
+    //! level that runs no ground balance keeps the snow-free roughness.
+    void set_surface_layer_snow_roughness (int lev, bool after_restart = false);
+
     //! The start-up checks of erf.most.roughness_type_land = vegetation_table, then
     //! apply_seb_roughness_map with a report of the range; called once per level from
     //! InitData_post, after the surface layers are made (and the checkpoint is read)
@@ -753,6 +761,11 @@ public:
 
     //! check_seb_surface_layer has run
     bool m_seb_surface_layer_checked = false;
+
+    //! Per level, for set_surface_layer_snow_roughness: bit 1 when the "no ground balance,
+    //! snow-free roughness" warning has been printed, bit 2 when the snow roughness length
+    //! has been checked against the reference height
+    amrex::Vector<int> m_snow_roughness_level_seen;
 
     //! Per level: the "takes its radiation from its parent, no skin coupling" warning
     //! of set_surface_layer_skin has been printed since the level last coupled

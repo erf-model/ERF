@@ -371,6 +371,16 @@ public:
     [[nodiscard]] const amrex::MultiFab* snow_swe (int lev) { return active() ? m_snow.swe(lev) : nullptr; }
     [[nodiscard]] const amrex::MultiFab* snow_totals (int lev) { return active() ? m_snow.totals(lev) : nullptr; }
 
+    /**
+     * @brief With erf.radiation.seb_snow_roughness, write the roughness length with snow
+     * into @p z0 (ForceRestoreSnow::apply_roughness): it holds the snow-free roughness
+     * length [m] of each land column on the layout of snow_swe(lev), and a value <= 0 in
+     * each water column, which is left as it is. A no-op for a level without the snow layer.
+     */
+    void apply_snow_roughness (int lev, amrex::MultiFab& z0, const RadChoice& rad_choice) const {
+        if (active()) { m_snow.apply_roughness(lev, z0, ForceRestoreSnow::params(rad_choice)); }
+    }
+
     /** @brief True when the force-restore state is being evolved and so needs transferring. */
     [[nodiscard]] bool seb_prognostic_active () const {
         return active() && m_rad->seb_prognostic_enable;

@@ -14,6 +14,16 @@
 #              the melt leg's (the snow and its totals are checkpointed);
 #   two_level  the melt leg on two levels, the second made over part of the domain half-way
 #              through: the melting point and the budget hold on every cell of the finest data.
+#   veg        the melt leg under vegetation (erf.radiation.seb_vegetation_type): the checks of
+#              the melt leg hold, with the snow albedo blended onto the column's snow-free
+#              albedo (the snow covers the canopy);
+#   rough      the melt leg with erf.radiation.seb_snow_roughness: the surface layer's
+#              roughness length is that of the snow at the start of each step, and the
+#              friction velocity is below the melt leg's (the old against the new);
+#   rough_restart    the rough leg checkpointed half-way and restarted: its last 2D plotfile
+#                    equals the rough leg's (the roughness is formed again from the snow);
+#   rough_two_level  the rough leg on the two levels of two_level: the roughness length on
+#                    every cell of the finest data.
 # -DX= defines X as empty, so test for a value, not for DEFINED
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ResolveExecutable.cmake")
@@ -54,6 +64,9 @@ set(C_S 2.0e4)
 set(ALBEDO_GROUND 0.3)
 set(D_S 0.1)
 set(FULL_MELT_SWE0 1.0)
+# The deck's erf.most.z0, and the snow roughness length the rough legs are given.
+set(Z0 0.1)
+set(Z0N 0.002)
 set(common
     erf.radiation.surface_albedo_sw=${ALBEDO_GROUND}
     erf.radiation.seb_moisture_layer_depth_m=${D_S})
@@ -151,11 +164,56 @@ run_in(two_level simulation.log TRUE "${INPUT}" ${STEPS}
        "erf.patch.in_box_lo=200.0 0.0" "erf.patch.in_box_hi=600.0 400.0"
        erf.patch.start_time=${chk_step}.5 erf.regrid_int=1 erf.dt_ref_ratio=1)
 
+# The melt leg under a canopy: grassland (Noah-MP MODIS category 10) on a sandy loam, with
+# the inputs a vegetation type needs.
+# The soil type sets the porosity, so the deck's own porosity line is left out, and the soil
+# water starts between the type's wilting point and field capacity.
+set(veg_deck "${WORKING_DIRECTORY}/TwoStream_SEBSnow_veg.i")
+file(WRITE "${veg_deck}" "")
+foreach(line IN LISTS deck_lines)
+    if(NOT line MATCHES "^erf\\.radiation\\.seb_soil_porosity")
+        file(APPEND "${veg_deck}" "${line}\n")
+    endif()
+endforeach()
+run_in(veg simulation.log TRUE "${veg_deck}" ${STEPS}
+       erf.radiation.seb_vegetation_type=10 erf.radiation.seb_soil_type=3
+       erf.radiation.seb_q_sfc_default=0.25 erf.radiation.seb_q_deep_default=0.25
+       erf.radiation.seb_leaf_area_index=2.0
+       erf.radiation.seb_surface_layer_uses_skin=true
+       erf.radiation.seb_surface_layer_uses_moisture=true)
+
+# The melt leg with the snow roughness length.
+set(rough erf.radiation.seb_snow_roughness=true erf.radiation.seb_snow_roughness_length_m=${Z0N})
+run_in(rough simulation.log TRUE "${INPUT}" ${STEPS} ${rough})
+run_in(rough_restart checkpoint.log TRUE "${INPUT}" ${chk_step} erf.check_int=${chk_step} ${rough})
+run_in(rough_restart restart.log FALSE "${INPUT}" ${STEPS} erf.restart=${chkfile} ${rough})
+same_last_plotfile(rough rough_restart "${WORKING_DIRECTORY}/rough_restart/fcompare.log")
+# The rough leg to half-way, then restarted without the snow roughness: the checkpoint's z0
+# holds the blend, and the restart must put the snow-free roughness back.
+run_in(rough_restart_off checkpoint.log TRUE "${INPUT}" ${chk_step} erf.check_int=${chk_step} ${rough})
+run_in(rough_restart_off restart.log FALSE "${INPUT}" ${STEPS} erf.restart=${chkfile})
+# The restart writes the plotfile of its first step again and keeps the first one under
+# another name; the checker reads one plotfile per step.
+file(GLOB old_plotfiles "${WORKING_DIRECTORY}/rough_restart_off/plt2d*.old.*")
+if(old_plotfiles)
+    file(REMOVE_RECURSE ${old_plotfiles})
+endif()
+run_in(rough_two_level simulation.log TRUE "${INPUT}" ${STEPS} ${rough}
+       "geometry.prob_extent=800 400 800" "amr.n_cell=8 4 16"
+       amr.max_level=1 "amr.ref_ratio_vect=2 2 1" amr.n_error_buf=0 amr.blocking_factor=2
+       amr.refine_whole_domain_dir=2 erf.refinement_indicators=patch erf.patch.max_level=1
+       "erf.patch.in_box_lo=200.0 0.0" "erf.patch.in_box_hi=600.0 400.0"
+       erf.patch.start_time=${chk_step}.5 erf.regrid_int=1 erf.dt_ref_ratio=1)
+
 execute_process(
     COMMAND "${PYTHON_EXE}" "${CHECKER}" --fextract "${FEXTRACT}"
             --melt-dir "${WORKING_DIRECTORY}/melt" --bare-dir "${WORKING_DIRECTORY}/bare"
             --full-melt-dir "${WORKING_DIRECTORY}/full_melt"
             --two-level-dir "${WORKING_DIRECTORY}/two_level"
+            --veg-dir "${WORKING_DIRECTORY}/veg" --rough-dir "${WORKING_DIRECTORY}/rough"
+            --rough-two-level-dir "${WORKING_DIRECTORY}/rough_two_level"
+            --rough-restart-off-dir "${WORKING_DIRECTORY}/rough_restart_off"
+            --z0 ${Z0} --z0n ${Z0N}
             --steps ${STEPS} --dt ${DT} --swe0 ${SWE0} --full-melt-swe0 ${FULL_MELT_SWE0}
             --w-crn ${W_CRN} --albedo-snow ${ALBEDO_SNOW} --albedo-ground ${ALBEDO_GROUND}
             --c-s ${C_S} --d-s ${D_S}
