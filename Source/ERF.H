@@ -1900,9 +1900,20 @@ private:
     // The land and soil fields of the wrfinput file that no land model takes (LAI, VEGFRA,
     // TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, TSLB, SMOIS, ZS, DZS), as read at the initial
     // time. Filled by init_from_wrfinput when the two-stream force-restore balance runs
-    // without a land model; empty otherwise. Written to the checkpoint and read back on a
-    // restart; carried onto the new grids by RemakeLevel.
+    // without a land model (reads_wrf_surface_fields); empty otherwise at a start. Written
+    // to the checkpoint and read back on every restart, whatever that run's inputs, so the
+    // fields stay in the checkpoints of a run that does not use them; carried onto the new
+    // grids by RemakeLevel.
     WRFSurfaceFields wrf_surface_fields;
+
+    //! True when wrf_surface_fields is filled from the wrfinput file at a start: the
+    //! two-stream force-restore balance evolves the surface and no land model takes the
+    //! fields
+    [[nodiscard]] bool reads_wrf_surface_fields () const {
+        return (solverChoice.lsm_type == LandSurfaceType::None) &&
+               (solverChoice.rad_type == RadiationType::TwoStream) &&
+               solverChoice.radChoice.seb_prognostic_enable;
+    }
 
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> sinPhi_m, cosPhi_m; // Coriolis factors on the grid
 

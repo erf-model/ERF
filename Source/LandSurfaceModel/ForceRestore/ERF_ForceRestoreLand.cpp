@@ -848,6 +848,16 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                           "neither erf.radiation.seb_deep_prognostic_enable nor "
                           "erf.radiation.seb_init_soil_moisture_from_file is set, and the "
                           "deep moisture is erf.radiation.seb_q_deep_default in every column\n";
+        // The deep temperature beside it is read when it is part of this run's state. If the
+        // checkpoint was written with the deep reservoir, that temperature had evolved, and
+        // without the reservoir it is now the fixed restoring temperature.
+        if (seb_t_deep_is_state() && erf_checkpoint::file_exists_on_io(
+                MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_TDeep") + "_H")) {
+            amrex::Print() << "NOTE: the deep temperature of the checkpoint is read and does "
+                              "not evolve in this run. If the checkpoint was written with "
+                              "erf.radiation.seb_deep_prognostic_enable, it is the reservoir's "
+                              "evolved temperature, kept fixed from here on\n";
+        }
     }
     // The shortwave down the canopy resistance read in the step before the checkpoint
     // (see write_checkpoint). It is used until the first radiation call; a checkpoint

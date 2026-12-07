@@ -5391,7 +5391,10 @@ List of Parameters
 | **erf.rad_nvar**                      | Size of block memory allocation                          | Integer > 0        | 12                                 |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_t_sfc**                     | Absolute surface temperature [K] where no land-surface   | Real > 0           | Required (RRTMGP and TwoStream)    |
-|                                       | model or surface layer supplies one                      |                    |                                    |
+|                                       | model or surface layer supplies one. With the two-stream |                    |                                    |
+|                                       | model and erf.radiation.seb_prognostic_enable it starts  |                    |                                    |
+|                                       | the skin temperature; it is not tested against           |                    |                                    |
+|                                       | [seb_prognostic_t_min_k, seb_prognostic_t_max_k]         |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_freq_in_steps**             | Radiation update frequency (steps)                       | Integer >= 1       | 1                                  |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
@@ -6223,7 +6226,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_init_t_deep_from_file the value of the water columns,  |                    |                  |
 |                                                    | of a fine land column with no coarse land column next to   |                    |                  |
 |                                                    | it, and of every column after a restart from a checkpoint  |                    |                  |
-|                                                    | without TwoStream_TDeep                                    |                    |                  |
+|                                                    | without TwoStream_TDeep. Not tested against                |                    |                  |
+|                                                    | [seb_prognostic_t_min_k, seb_prognostic_t_max_k]           |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_q_deep_default**               | Deep soil moisture q_s restores to, in q_s's units. With   | Real [0,1]         | 0.0              |
 |                                                    | seb_surface_layer_uses_moisture a NOTE at start-up flags a |                    |                  |
@@ -6253,9 +6257,14 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_moisture_restore_timescale_s** | Force-restore timescale for surface moisture [s]           | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    |                                                            | start-up if not    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
-| **erf.radiation.seb_prognostic_t_min_k**           | Minimum clamping bound for prognostic surface T [K]        | Real               | 200.0            |
+| **erf.radiation.seb_prognostic_t_min_k**           | Lower bound of the prognostic surface temperature [K],     | Real; with the     | 200.0            |
+|                                                    | applied after each update. With seb_prognostic_enable the  | balance > 0 and    |                  |
+|                                                    | run stops unless 0 < seb_prognostic_t_min_k <              | < t_max_k          |                  |
+|                                                    | seb_prognostic_t_max_k                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
-| **erf.radiation.seb_prognostic_t_max_k**           | Maximum clamping bound for prognostic surface T [K]        | Real               | 340.0            |
+| **erf.radiation.seb_prognostic_t_max_k**           | Upper bound of the prognostic surface temperature [K],     | Real; with the     | 340.0            |
+|                                                    | applied after each update. Checked with                    | balance > t_min_k  |                  |
+|                                                    | seb_prognostic_t_min_k                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_prognostic_q_min**             | Minimum clamping bound for prognostic surface moisture q_s | Real [0,1]         | 0.0              |
 |                                                    | (m³/m³ with seb_prognostic_enable). With                   |                    |                  |
