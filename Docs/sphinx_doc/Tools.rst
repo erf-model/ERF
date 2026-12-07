@@ -25,12 +25,15 @@ this page says where each one is and links to the pages of this guide that use i
 erftools
 --------
 
+* **An agent skill for real-data runs** -- ``skills/erf-reanalysis-data`` lets an AI coding agent find, download
+  and convert ERA5, GFS or HRRR data with the tools below and write the inputs lines; this is the
+  recommended way to use them.  See :ref:`sec:ERFReanalysisSkill`.
 * **ERA5 and GFS to custom binary files** -- the initial state and the lateral and surface
   forcing of a run with ``erf.init_type = CustomBinary``, and the domain extents for the inputs
   file.  See the READMEs in `notebooks/era5
   <https://github.com/erf-model/erftools/tree/main/notebooks/era5>`__ and `notebooks/gfs
   <https://github.com/erf-model/erftools/tree/main/notebooks/gfs>`__, and
-  :ref:`sec:ReanalysisData`.
+  :ref:`subsec:CustomBinaryRoute`.
 * **HRRR to wrfinput and wrfbdy** -- ``erftools/preprocessing/hrrr.py``, with the notebook
   ``notebooks/generate_inputs_from_hrrr.ipynb``, for a run with ``erf.init_type = WRFInput``.
   This is the documented route for preparing HRRR data in ERF's own tools.

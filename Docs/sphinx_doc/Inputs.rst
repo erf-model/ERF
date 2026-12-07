@@ -3879,7 +3879,7 @@ Custom Binary Forcing and Hurricane Tracking
 --------------------------------------------
 
 Custom binary forcing drives a simulation towards a sequence of externally supplied
-data files (see :ref:`sec:ReanalysisData`), with lateral and optionally upper sponge
+data files (see :ref:`subsec:CustomBinaryRoute`), with lateral and optionally upper sponge
 layers, and can supply the SST and the land-sea mask of the surface layer.  The keys
 ``erf.hindcast_*`` are the former names of ``erf.custom_binary.*`` and are still accepted,
 with a warning.  The hurricane eye can be tracked through any run that has the latitude

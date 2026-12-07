@@ -67,13 +67,13 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/Radiation.rst
    theory/LandSurface.rst
    theory/Forest.rst
-   theory/ReanalysisData.rst
 
 .. toctree::
    :caption: APPLICATIONS
    :maxdepth: 1
 
    CloudChamber.rst
+   Hurricanes.rst
    theory/WindFarmModels.rst
    theory/FireCoupling.rst
    theory/FloodCoupling.rst
