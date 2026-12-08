@@ -271,7 +271,10 @@ void ERF::advance_radiation (int lev,
         // SW down and its direct part stay on the same fine-grid stencil.
         if (solverChoice.rad_type == RadiationType::TwoStream &&
             two_stream_rad.supplies_canopy_forcing(lev)) {
-            const int parent_step = istep[lev-1] - 1; // the parent has already advanced
+            // timeStep advances and increments the parent before it recursively advances
+            // this child. That order also holds without AMR subcycling (nsubsteps[lev] == 1):
+            // the parent canopy is keyed by its pre-increment step, hence the minus one.
+            const int parent_step = istep[lev-1] - 1;
             const TwoStreamCanopyView parent = two_stream_rad.canopy_forcing(lev-1, parent_step);
             if (!parent.beam || !parent.cos_zenith) {
                 Abort("erf.ibseb.radiation = two_stream: level " + std::to_string(lev)
