@@ -349,7 +349,10 @@ General behavior
 ================
 
 * Native AMReX 3D plotfiles contain all active refinement levels in one
-  plotfile hierarchy. NetCDF output is written separately by level.
+  plotfile hierarchy. NetCDF output is written separately by level, one file per
+  region: ``<plotfile>_d01.nc`` for level 0, then ``_d02.nc``, ``_d03.nc``, ... for
+  the boxes of level 1 in the order their box indicators are listed, then
+  those of level 2, and so on.
 * NetCDF output requires an ERF build with NetCDF enabled.
 * A negative interval or period disables that scheduling control.
 * Constructing fixed and sampled 2D diagnostics does not change prognostic
