@@ -86,9 +86,13 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
     ReduceData<Real, Real, Real, Real, Real, Real, Long> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
 
-    // Untiled, on the valid boxes: the update is in place.
-    for (MFIter mfi(q_s, false); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // The update is in place and pointwise in (i, j): the tiles partition the valid
+    // boxes, so each column is visited once.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(q_s, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         Array4<const Real> ts  = t_s.const_array(mfi);
         Array4<Real>       qs  = q_s.array(mfi);
         Array4<Real>       qd  = q_deep.array(mfi);
