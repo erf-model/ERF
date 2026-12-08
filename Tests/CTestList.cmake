@@ -3620,6 +3620,38 @@ if(NOT WIN32)
                  IVA_NumDiff.i "erf.num_diff_coeff must be 0" "")
 endif()
 
+# Static refinement boxes given by box-only refinement indicators (#5184), on RefineBoxes.i: two
+#   boxes at level 1 and one at level 2.
+#   - NetCDFTwoBoxesPerLevel: every box keeps its place in boxes_at_level (a later indicator at the
+#     same level used to drop the earlier one's box) and the NetCDF files are numbered across the
+#     levels, _d01 (level 0), _d02 and _d03 (level 1), _d04 (level 2), rather than the second box of
+#     level 1 and the box of level 2 both writing _d03.
+#   - RealSpaceAboveMaxLevel: a box given in real space at max_level 2 in a run with amr.max_level = 1
+#     is refined to level 1 (it used to stop the run as an unrecognized indicator).
+#   - IndexSpaceAboveMaxLevel: the same in index space stops the run, since its indices belong to a
+#     level the run does not have.
+function(add_test_refine_boxes TEST_NAME RUNTIME_OPTIONS CHECK_COMMAND)
+  set(TEST_FILES_DIR RefineBoxes)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+  add_test(NAME ${TEST_NAME} COMMAND sh -c
+      "rm -f plt00000_d*.nc && ( ${TEST_EXE} RefineBoxes.i amrex.call_addr2line=0 ${RUNTIME_OPTIONS} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) ) && ${CHECK_COMMAND}")
+  set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression;refinement" ATTACHED_FILES_ON_FAIL "${_log}")
+endfunction(add_test_refine_boxes)
+
+if(ERF_ENABLE_NETCDF)
+  add_test_refine_boxes(RefineBoxes_NetCDFTwoBoxesPerLevel "erf.plotfile_type_1=netcdf"
+      "ls plt00000_d*.nc && test -f plt00000_d01.nc && test -f plt00000_d02.nc && test -f plt00000_d03.nc && test -f plt00000_d04.nc && ! test -e plt00000_d05.nc")
+endif()
+add_test_refine_boxes(RefineBoxes_RealSpaceAboveMaxLevel "amr.max_level=1 erf.refinement_indicators=box3"
+    "test -d plt00000/Level_1 && ! test -e plt00000/Level_2")
+add_test_abort(RefineBoxes_IndexSpaceAboveMaxLevel ${CMAKE_CURRENT_SOURCE_DIR}/test_files/RefineBoxes RefineBoxes.i
+    "gives its box in index space at max_level = 2, above amr.max_level = 1"
+    "amr.max_level=1 erf.refinement_indicators=bad erf.bad.max_level=2 erf.bad.in_box_lo_indices=16 16 erf.bad.in_box_hi_indices=31 31")
+
 # A moist run's temperature planes need the qv planes to be converted back to theta: reading
 # them without qv (the planes BndryPlanes_MoistTemperature writes), and writing them without qv
 # from a moist run, both stop (erf-model/ERF#4290)
