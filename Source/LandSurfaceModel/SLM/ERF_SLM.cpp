@@ -1089,6 +1089,7 @@ void SLM::slm_init ()
     // TODO: VEGYES and set minimum LAI
     vege_YES.setVal(one);
 
+    const int d_khi_lsm = khi_lsm;
     for ( MFIter mfi(landtype, TileNoZ()); mfi.isValid(); ++mfi) {
         const auto& box = mfi.tilebox();
 
@@ -1118,6 +1119,7 @@ void SLM::slm_init ()
                 if (vegetype_arr(i, j, 0) == 0) {
                     vege_YES_arr(i, j, 0) = zero;
                     veg_frac_arr(i, j, 0) = zero;
+                    veg_frac_arr(i, j, d_khi_lsm) = zero;
                     nroot_arr(i, j, 0) = 0;
                 } else {
                     // set minimum LAI for vegetated land
@@ -1141,6 +1143,7 @@ void SLM::slm_init ()
             } else {
                 vege_YES_arr(i, j, 0) = zero;
                 veg_frac_arr(i, j, 0) = zero;
+                veg_frac_arr(i, j, d_khi_lsm) = zero;
             }
         });
     }
@@ -1770,12 +1773,18 @@ SLM::initialize_processed_state (const bool preserve_checkpoint_fields)
     // the canopy from tref, qref and pref at k = 0, which would otherwise be 0 K on a level made
     // or remade after the atmosphere was coupled (issue 5163).  Before the atmosphere has been
     // coupled the khi plane is zero too, and init_from_atmos_pending sets the canopy again later.
+    // The vegetation fraction and its range are kept in both planes the same way (as read from
+    // the file, and by initialize_surface_outputs); at k = 0 they would otherwise keep the 1 and
+    // the 0 of Init, and initialize_surface_outputs below would copy that 1 into the khi plane
+    // over the transferred fraction (erf-model/ERF#5558).
     // This is done first so that the fields saved below for preserve_checkpoint_fields have it.
     for (const int var : {LsmVar_SLM::tref, LsmVar_SLM::qref, LsmVar_SLM::pref, LsmVar_SLM::dref,
                           LsmVar_SLM::uref, LsmVar_SLM::vref, LsmVar_SLM::precipref,
                           LsmVar_SLM::swdsvisxyref, LsmVar_SLM::swdsnirxyref,
                           LsmVar_SLM::swdsvisdxyref, LsmVar_SLM::swdsnirdxyref,
-                          LsmVar_SLM::lwref, LsmVar_SLM::coszrsxy})
+                          LsmVar_SLM::lwref, LsmVar_SLM::coszrsxy,
+                          LsmVar_SLM::veg_frac, LsmVar_SLM::veg_frac_min,
+                          LsmVar_SLM::veg_frac_max})
     {
         for (MFIter mfi(*lsm_fab_vars[var], TileNoZ()); mfi.isValid(); ++mfi) {
             const Box box = mfi.tilebox().makeSlab(2, 0);
@@ -3183,6 +3192,7 @@ void SLM::init_from_params ()
  */
 void SLM::UpdateLAI (const amrex::MFIter &mfi)
 {
+    const int d_khi_lsm = khi_lsm;
     if (interpolate_lai) {
         Box box = mfi.tilebox();
         box.makeSlab(2, 0);
@@ -3290,6 +3300,7 @@ void SLM::UpdateLAI (const amrex::MFIter &mfi)
 
                 if (ltype + 1 == 13) { // urban cells
                     veg_frac_arr(i,j,0) = d_params(ltype,1);
+                    veg_frac_arr(i,j,d_khi_lsm) = veg_frac_arr(i,j,0); // the two planes stay equal
                 }
 
                 //    LAI min = col 8, lai max = col 9

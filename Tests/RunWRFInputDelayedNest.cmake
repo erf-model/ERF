@@ -7,7 +7,7 @@ if(DEFINED ENV{CRAY_MPICH_DIR})
   set(ENV{MPICH_GPU_SUPPORT_ENABLED} 0)
 endif()
 
-foreach(arg PYTHON TEST_DIR RUN_DIR ERF_EXECUTABLE PLOTFILE_READER_DIR)
+foreach(arg PYTHON TEST_DIR RUN_DIR ERF_EXECUTABLE PLOTFILE_READER_DIR SLM_PARAMETER_FILE)
   if("${${arg}}" STREQUAL "")
     message(FATAL_ERROR "RunWRFInputDelayedNest.cmake: ${arg} must be given and non-empty")
   endif()
@@ -25,7 +25,11 @@ function(run_leg name expect)
   set(dir "${RUN_DIR}/${name}")
   file(REMOVE_RECURSE "${dir}")
   file(MAKE_DIRECTORY "${dir}")
-  file(GLOB inputs "${RUN_DIR}/wrfinput_d0*")
+  # The SLM leg reads its own files (inputs_glob set around it); the others the plain ones
+  if(NOT DEFINED inputs_glob)
+    set(inputs_glob "wrfinput_d0*")
+  endif()
+  file(GLOB inputs "${RUN_DIR}/${inputs_glob}")
   file(COPY ${inputs} DESTINATION "${dir}")
   execute_process(COMMAND "${ERF_EXECUTABLE}" "${TEST_DIR}/WRFInput_DelayedNest.i" ${ARGN}
     WORKING_DIRECTORY "${dir}" OUTPUT_FILE "${dir}/run.log" ERROR_FILE "${dir}/run.err"
@@ -57,6 +61,17 @@ run_leg(restart4 pass erf.restart=../noregrid/chk00004)
 run_leg(dt02 pass erf.fixed_dt=0.2 max_step=24)
 # d03 starts with d02: it can only be tagged once level 1 exists
 run_leg(same pass erf.nc_init_file_2=wrfinput_d03_same)
+# With SLM: each nest reads its land state from its own file into the SLM of its level, so
+# that SLM must exist before the read although the level is made during the run (#5559),
+# and each nest must hold its own file's land state, which differs from d01's
+set(inputs_glob "wrfinput_slm_d0*")
+run_leg(slm pass
+  erf.nc_init_file_0=wrfinput_slm_d01 erf.nc_init_file_1=wrfinput_slm_d02
+  erf.nc_init_file_2=wrfinput_slm_d03 erf.land_surface_model=SLM
+  slm.nsoil=4 "slm.soil_dz=0.1 0.3 0.6 1.0" slm.use_parameter_file=true
+  slm.parameter_file=${SLM_PARAMETER_FILE} slm.veg_dataset=modis slm.soil_dataset=stas
+  erf.plot_lsm=true)
+unset(inputs_glob)
 # d03 closer to d02's corner than the proper-nesting buffer: stop, do not clip or grow d02
 run_leg(edge fail erf.nc_init_file_2=wrfinput_d03_edge)
 file(READ "${RUN_DIR}/edge/run.log" edge_log)
