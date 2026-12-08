@@ -1311,6 +1311,103 @@ TEST_F(SLMInterfaceTest, LandTypesTakeParametersFromNoahMPTable)
     std::filesystem::remove_all(checkpoint);
 }
 
+// Motivation (erf-model/ERF#5557): WRF's urban local climate zones (LU_INDEX and IVGTYP
+// 51-61, from use_wudapt_lcz) stopped SLM at the start. They are urban, so SLM takes them as
+// urban and built-up (class 13), also on a level made from it, and also when that level is
+// made from one whose categories were never normalized; vegtype then holds class 13 too,
+// since radiation_noahmp indexes its tables with it. A category that is neither MODIS nor a
+// zone, or is not finite, still stops the run.
+TEST_F(SLMInterfaceTest, UrbanLocalClimateZonesAreUrban)
+{
+    ScopedSLMParameterFile parameter_file;
+    ScopedThrowOnAbort throw_on_abort;
+    const amrex::IntVect top_lcz(AMREX_D_DECL(0, 0, -1));
+    const amrex::IntVect top_grass(AMREX_D_DECL(1, 1, -1));
+
+    for (const int zone : {51, 55, 61}) {
+        initialize_multilevel(2, InitType::WRFInput);
+        auto& level = *multilevel_states[0];
+        level.cons.setVal(amrex::Real(1.0), Rho_comp, 1);
+        level.cons.setVal(amrex::Real(300.0), RhoTheta_comp, 1);
+        level.cons.setVal(amrex::Real(0.01), RhoQ1_comp, 1);
+        seed_transfer_state(0, amrex::Real(295.0), amrex::Real(295.0),
+                            amrex::Real(0.2), amrex::Real(0.0));
+        // The category is in the top soil layer, where the wrfinput reader writes it; the
+        // fourth column stays grassland
+        auto* vegtype = get_slm_data(land_surface, 0, "vegtype");
+        for (const auto& iv : {top_lcz, amrex::IntVect(AMREX_D_DECL(1, 0, -1)),
+                               amrex::IntVect(AMREX_D_DECL(0, 1, -1))}) {
+            set_cell_value(*vegtype, iv, amrex::Real(zone));
+        }
+
+        testing::internal::CaptureStdout();
+        land_surface.Update_Lsm_Vars_Lev(0, level.cons, level.uvel, level.vvel);
+        const std::string log = testing::internal::GetCapturedStdout();
+
+        EXPECT_EQ(value_at(*vegtype, top_lcz), amrex::Real(13.0)) << "zone " << zone;
+        EXPECT_EQ(value_at(*vegtype, top_grass), amrex::Real(10.0)) << "zone " << zone;
+        if (amrex::ParallelDescriptor::IOProcessor()) {
+            EXPECT_NE(log.find("hold a WRF urban local climate zone (51-61)"), std::string::npos)
+                << log;
+        }
+
+        EXPECT_NO_THROW(land_surface.Initialize_From_Source(1, 0, amrex::IntVect(2),
+                                                            LSMTransferMode::ProcessedState))
+            << "zone " << zone;
+        EXPECT_EQ(value_at(*get_slm_data(land_surface, 1, "vegtype"),
+                           amrex::IntVect(AMREX_D_DECL(0, 0, -1))), amrex::Real(13.0))
+            << "zone " << zone;
+    }
+
+    // A level made from one that still holds the zone as read
+    for (const int zone : {51, 61}) {
+        initialize_multilevel(2, InitType::WRFInput);
+        seed_transfer_state(0, amrex::Real(295.0), amrex::Real(295.0),
+                            amrex::Real(0.2), amrex::Real(0.0));
+        set_cell_value(*get_slm_data(land_surface, 0, "vegtype"), top_lcz, amrex::Real(zone));
+        EXPECT_NO_THROW(land_surface.Initialize_From_Source(1, 0, amrex::IntVect(2),
+                                                            LSMTransferMode::ProcessedState))
+            << "zone " << zone;
+        EXPECT_EQ(value_at(*get_slm_data(land_surface, 1, "vegtype"), top_lcz), amrex::Real(13.0))
+            << "zone " << zone << " made from a level that was not normalized";
+    }
+
+    {
+        initialize_multilevel(1, InitType::WRFInput);
+        seed_transfer_state(0, amrex::Real(295.0), amrex::Real(295.0),
+                            amrex::Real(0.2), amrex::Real(0.0));
+        set_cell_value(*get_slm_data(land_surface, 0, "vegtype"), top_lcz,
+                       std::numeric_limits<amrex::Real>::quiet_NaN());
+        auto& level = *multilevel_states[0];
+        try {
+            land_surface.Update_Lsm_Vars_Lev(0, level.cons, level.uvel, level.vvel);
+            ADD_FAILURE() << "expected an abort for a NaN vegetation category";
+        } catch (const amrex::RuntimeError& e) {
+            const std::string msg(e.what());
+            EXPECT_NE(msg.find("1 cells of level 0 hold others, none of them finite"),
+                      std::string::npos) << msg;
+        }
+    }
+
+    for (const int bad : {22, 50, 62}) {
+        initialize_multilevel(1, InitType::WRFInput);
+        seed_transfer_state(0, amrex::Real(295.0), amrex::Real(295.0),
+                            amrex::Real(0.2), amrex::Real(0.0));
+        auto* vegtype = get_slm_data(land_surface, 0, "vegtype");
+        set_cell_value(*vegtype, top_lcz, amrex::Real(bad));
+        auto& level = *multilevel_states[0];
+        try {
+            land_surface.Update_Lsm_Vars_Lev(0, level.cons, level.uvel, level.vvel);
+            ADD_FAILURE() << "expected an abort for vegetation category " << bad;
+        } catch (const amrex::RuntimeError& e) {
+            const std::string msg(e.what());
+            EXPECT_NE(msg.find("urban local climate zone 51-61; 1 cells of level 0 hold others, "
+                               "from " + std::to_string(bad) + " to " + std::to_string(bad)),
+                      std::string::npos) << msg;
+        }
+    }
+}
+
 TEST_F(SLMInterfaceTest, CanopyWaterCapacityUsesLAIAndSAIOnly)
 {
     initialize_multilevel(2);
