@@ -633,6 +633,10 @@ ERF::FillPlot2DVars (int lev,
         // The snow layer (ERF_ForceRestoreSnow.H): -999 without erf.radiation.seb_snow_enable.
         const MultiFab* snow_swe = force_restore_land.snow_swe(lev);
         const MultiFab* snow_totals = force_restore_land.snow_totals(lev);
+        // The soil ice (ERF_ForceRestoreSoilIce.H): -999 without
+        // erf.radiation.seb_soil_freezing_enable.
+        const MultiFab* soil_ice = force_restore_land.soil_ice(lev);
+        const MultiFab* soil_ice_totals = force_restore_land.soil_ice_totals(lev);
         // The surface moisture of the balance (erf.radiation.seb_surface_layer_uses_moisture),
         // as last handed to the surface layer.
         const MultiFab* moisture = force_restore_land.seb_surface_moisture_field(lev);
@@ -650,6 +654,12 @@ ERF::FillPlot2DVars (int lev,
             {"seb_snowfall_total", snow_totals, ForceRestoreSnow::Snowfall},
             {"seb_snow_sublimation_total", snow_totals, ForceRestoreSnow::Sublimation},
             {"seb_snow_melt_total", snow_totals, ForceRestoreSnow::Melt},
+            {"seb_soil_ice_sfc", soil_ice, ForceRestoreSoilIce::Surface},
+            {"seb_soil_ice_deep", soil_ice, ForceRestoreSoilIce::Deep},
+            {"seb_soil_freeze_sfc_total", soil_ice_totals, ForceRestoreSoilIce::SurfaceFreeze},
+            {"seb_soil_melt_sfc_total", soil_ice_totals, ForceRestoreSoilIce::SurfaceMelt},
+            {"seb_soil_freeze_deep_total", soil_ice_totals, ForceRestoreSoilIce::DeepFreeze},
+            {"seb_soil_melt_deep_total", soil_ice_totals, ForceRestoreSoilIce::DeepMelt},
             {"seb_soil_factor", moisture, erf_surface_moisture::SoilFactor},
             {"seb_veg_fraction", moisture, erf_surface_moisture::VegetationFraction},
             {"seb_canopy_resistance", moisture, erf_surface_moisture::CanopyResistanceWithoutVPD},

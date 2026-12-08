@@ -6391,6 +6391,48 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | reference height erf.most.zref. Giving it without          | start-up if not    |                  |
 |                                                    | seb_snow_roughness stops at start-up                       |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
+|                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |
+|                                                    | surface layer (seb_moisture_layer_depth_m) and one in the  |                    |                  |
+|                                                    | layer below it, down to seb_deep_layer_depth_m. Water      |                    |                  |
+|                                                    | freezes where the layer is below 273.16 K and ice melts    |                    |                  |
+|                                                    | where it is above, over a time scale of 3300 s (their Eqs. |                    |                  |
+|                                                    | 9-10); the latent heat of fusion warms or cools T_s and    |                    |                  |
+|                                                    | T_deep (their Eqs. 1-2), neither past 273.16 K. Freezing   |                    |                  |
+|                                                    | leaves a liquid water content of 0.01. Snow slows the      |                    |                  |
+|                                                    | phase change by 1 - W_n / (W_n + W_crn), a canopy that of  |                    |                  |
+|                                                    | the surface layer by (1 - veg / 5)(1 - LAI / 30) (their    |                    |                  |
+|                                                    | Eqs. 8, 11), and the deep layer stops freezing once its    |                    |                  |
+|                                                    | ice is deeper than 4 C_s / c_g (their Eqs. 13-15): 0.034 m |                    |                  |
+|                                                    | at the default seb_surface_heat_capacity, so little deep   |                    |                  |
+|                                                    | ice forms there. The ice takes pore space: the hydrology   |                    |                  |
+|                                                    | bounds the water by the porosity less the ice and drains   |                    |                  |
+|                                                    | toward a field capacity scaled by the same ratio, and the  |                    |                  |
+|                                                    | soil-water factor uses a wilting point and field capacity  |                    |                  |
+|                                                    | scaled likewise (their Eqs. 16-17). Checkpointed. Needs    |                    |                  |
+|                                                    | seb_deep_prognostic_enable, a porosity above 0.01,         |                    |                  |
+|                                                    | seb_prognostic_t_min_k at or below and                     |                    |                  |
+|                                                    | seb_prognostic_t_max_k at or above 273.16,                 |                    |                  |
+|                                                    | seb_prognostic_q_min at or below 0.01 and                  |                    |                  |
+|                                                    | seb_prognostic_q_max at or above the porosity; stops       |                    |                  |
+|                                                    | otherwise. Water columns hold no soil ice. Not included:   |                    |                  |
+|                                                    | sublimation of soil ice and the change of the soil thermal |                    |                  |
+|                                                    | coefficient with ice. false: no soil ice, results          |                    |                  |
+|                                                    | unchanged                                                  |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_ice_sfc_default**         | Ice content of the surface layer at the start [m^3/m^3 of  | Real in [0,        | 0.0              |
+|                                                    | liquid water equivalent], every land column and level; a   | porosity - 0.01];  |                  |
+|                                                    | restart takes it from the checkpoint. With                 | stops at start-up  |                  |
+|                                                    | seb_q_sfc_default it must not exceed the porosity. Giving  | if not             |                  |
+|                                                    | it without seb_soil_freezing_enable stops at start-up      |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_ice_deep_default**        | Ice content of the layer below the surface layer at the    | Real in [0,        | 0.0              |
+|                                                    | start [m^3/m^3 of liquid water equivalent], every land     | porosity - 0.01];  |                  |
+|                                                    | column and level; a restart takes it from the checkpoint.  | stops at start-up  |                  |
+|                                                    | With seb_q_deep_default it must not exceed the porosity.   | if not             |                  |
+|                                                    | Giving it without seb_soil_freezing_enable stops at start- |                    |                  |
+|                                                    | up                                                         |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **Diagnostics Control Parameters**                 |                                                            |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.v**                                | Verbosity level for radiation debug output (0=off)         | Integer            | 0                |
