@@ -297,6 +297,7 @@ jobs:
       working-directory: ${{runner.workspace}}/ERF/build-${{matrix.os}}
 
     - name: Regression Tests
+      if: github.event_name != 'pull_request' || matrix.particles == 'ON'
       run: |
         ctest -L regression --parallel "$(nproc)" -VV --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build-${{matrix.os}}
