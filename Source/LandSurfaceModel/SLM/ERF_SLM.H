@@ -178,27 +178,31 @@ using SLMParameterTable = std::unordered_map<std::string, amrex::Vector<std::pai
 struct SLMCellFailure {
     enum Code : int {
         none = 0,
+        soil_state_not_finite,          // value0 = soil temperature, value1 = soil wetness at k
         ground_balance_not_finite,      // value0 = ground skin temperature, value1 = top soil temperature
         reference_below_displacement    // value0 = reference height, value1 = displacement height
     };
     int code = none;
     int i = 0;
     int j = 0;
+    int k = 0;
     amrex::Real value0 = 0.0;
     amrex::Real value1 = 0.0;
 };
 
 /**
- * Records a failure at (i, j) unless another cell has already been recorded.
+ * Records a failure at (i, j, k) unless another cell has already been recorded.
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void slm_record_failure (SLMCellFailure* fail, const int code, const int i, const int j,
-                         const amrex::Real value0, const amrex::Real value1) noexcept
+                         const amrex::Real value0, const amrex::Real value1,
+                         const int k = 0) noexcept
 {
     if (amrex::Gpu::Atomic::CAS(&fail->code, static_cast<int>(SLMCellFailure::none), code)
         == static_cast<int>(SLMCellFailure::none)) {
         fail->i = i;
         fail->j = j;
+        fail->k = k;
         fail->value0 = value0;
         fail->value1 = value1;
     }
@@ -719,6 +723,9 @@ public:
 
     // Stop the run with the cell an SLM step recorded in fail, if any
     void abort_on_cell_failure (const SLMCellFailure& fail) const;
+
+    // Record in fail the first land soil cell whose temperature or wetness is not finite
+    void check_soil_state_finite (SLMCellFailure* fail) const;
 
     void soil_water (const amrex::MFIter &mfi);
 
