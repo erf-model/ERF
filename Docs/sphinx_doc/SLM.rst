@@ -278,9 +278,21 @@ class whose hydraulic parameters they match (playa = clay, white sand = sand,
 lava = bedrock-like). SLM aborts if a land cell has a soil category outside
 [1, 19]. Water cells are not checked, since they often carry ISLTYP 14 or 0.
 
-WRF land categories are read as MODIS categories and must be in [0, 21].
-Categories 0, 17 (water) and 21 (``islake``, lake) are water cells. Every other
-category is kept as is; in particular urban (13) stays urban and is not remapped.
+WRF land categories are read as MODIS categories in [0, 21]. Categories 0, 17
+(water) and 21 (``islake``, lake) are water cells, and every other one in that
+range is kept as is; in particular urban (13) stays urban. WRF's urban local
+climate zones, ``LCZ_1`` to ``LCZ_11`` at categories 51--61 (from WPS with
+``use_wudapt_lcz = 1``, or from the W2W tool), are urban cells: SLM takes them as
+urban and built-up (13) and prints how many cells held one. Any other category,
+or one that is not a number, stops the run.
+
+All eleven zones become the one SLM urban surface. LCZ 1 (compact high-rise),
+LCZ 9 (sparsely built) and LCZ 10 (heavy industry) get the same canopy height,
+roughness, displacement height, albedo and impervious fraction (0.75), although
+WRF's ``URBPARM_LCZ.TBL`` gives them very different buildings and impervious
+fractions; SLM does not read ``FRC_URB2D`` either. Noah-MP without an urban
+canopy model makes the same simplification. A zone therefore marks a cell as
+urban, but does not change its urban surface.
 
 The category-specific defaults applied by this branch are:
 
