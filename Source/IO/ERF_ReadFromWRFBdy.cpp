@@ -205,7 +205,8 @@ convert_wrfbdy_data (const int itime,
                      const char* check_side = nullptr,
                      const MultiFab* xvel = nullptr,
                      const MultiFab* yvel = nullptr,
-                     const MultiFab* cons = nullptr)
+                     const MultiFab* cons = nullptr,
+                     Real* n_outside = nullptr)
 {
     // Invariant check (erf.check_wrfbdy_invariant): at the first boundary time the wrfbdy
     // data are the wrfinput state coupled with the WRF mass, so once decoupled and
@@ -535,6 +536,25 @@ convert_wrfbdy_data (const int itime,
                 }
             }
         });
+
+        // The cells this rank owns on this side, and those of them whose height lies outside
+        //    the WRF column (filled by the end policy above rather than interpolated)
+        if (n_outside) {
+            ReduceOps<ReduceOpSum, ReduceOpSum> count_op;
+            ReduceData<Real, Real> count_data(count_op);
+            using CountTuple = typename decltype(count_data)::Type;
+            count_op.eval(bx_th, count_data,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> CountTuple
+            {
+                if (!mask_c_arr(i,j,k)) { return {zero, zero}; }
+                const Real z_dst = bdy_c_z_dst(i,j,k);
+                const bool outside = (z_dst < bdy_c_z_src(i,j,klo) || z_dst >= bdy_c_z_src(i,j,khi));
+                return {one, (outside) ? one : zero};
+            });
+            CountTuple hv = count_data.value(count_op);
+            n_outside[0] += amrex::get<0>(hv);
+            n_outside[1] += amrex::get<1>(hv);
+        }
 
         ParallelFor(bx_u, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
@@ -1176,6 +1196,12 @@ read_and_convert_from_wrfbdy (const int itime, const std::string& nc_bdy_file,
             pp.query("check_wrfbdy_invariant", check_invariant);
         }
 
+        // At the first boundary time, how many boundary cells lie outside the WRF column, as
+        //    the initial-state remap reports for the domain (cells in a corner where two sides
+        //    meet are counted on each)
+        Real n_outside[2] = {zero, zero};
+        Real* count_outside = (itime == 0) ? n_outside : nullptr;
+
         if (do_tendency) {
             convert_wrfbdy_data(itime-1, domain, bdy_data_xlo,
                                 wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
@@ -1209,28 +1235,40 @@ read_and_convert_from_wrfbdy (const int itime, const std::string& nc_bdy_file,
                             z_phys_cc, z_phys_nd,
                             mask_u.get(), mask_v.get(), mask_c.get(),
                             use_moist, use_theta_m_bdy, rebalance_wrf_state,
-                            check_invariant ? "xlo" : nullptr, &xvel, &yvel, &cons);
+                            check_invariant ? "xlo" : nullptr, &xvel, &yvel, &cons, count_outside);
         convert_wrfbdy_data(itime, domain, bdy_data_xhi,
                             wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
                             mapfac,
                             z_phys_cc, z_phys_nd,
                             mask_u.get(), mask_v.get(), mask_c.get(),
                             use_moist, use_theta_m_bdy, rebalance_wrf_state,
-                            check_invariant ? "xhi" : nullptr, &xvel, &yvel, &cons);
+                            check_invariant ? "xhi" : nullptr, &xvel, &yvel, &cons, count_outside);
         convert_wrfbdy_data(itime, domain, bdy_data_ylo,
                             wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
                             mapfac,
                             z_phys_cc, z_phys_nd,
                             mask_u.get(), mask_v.get(), mask_c.get(),
                             use_moist, use_theta_m_bdy, rebalance_wrf_state,
-                            check_invariant ? "ylo" : nullptr, &xvel, &yvel, &cons);
+                            check_invariant ? "ylo" : nullptr, &xvel, &yvel, &cons, count_outside);
         convert_wrfbdy_data(itime, domain, bdy_data_yhi,
                             wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
                             mapfac,
                             z_phys_cc, z_phys_nd,
                             mask_u.get(), mask_v.get(), mask_c.get(),
                             use_moist, use_theta_m_bdy, rebalance_wrf_state,
-                            check_invariant ? "yhi" : nullptr, &xvel, &yvel, &cons);
+                            check_invariant ? "yhi" : nullptr, &xvel, &yvel, &cons, count_outside);
+
+        if (count_outside) {
+            ParallelDescriptor::ReduceRealSum(n_outside, 2);
+            Print() << "wrfbdy: " << n_outside[1] << " of " << n_outside[0] << " boundary cells (mass"
+                    << " points, summed over the sides) lie outside the WRF column and take the end"
+                    << " policy of the initial state: theta and rho extrapolated linearly, qv, u"
+                    << " and v held at the nearest level" << std::endl;
+            if (n_outside[1] > zero && !rebalance_wrf_state) {
+                Print() << "  (erf.rebalance_wrf_input = false, so their extrapolated density is"
+                        << " used as it is, as in the initial state)" << std::endl;
+            }
+        }
 
         if (is_anelastic) {
             if (do_tendency) {

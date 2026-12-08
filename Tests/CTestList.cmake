@@ -6123,7 +6123,9 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
           WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
           LABELS "regression;wrfinput;wrfbdy" ATTACHED_FILES_ON_FAIL "${_log}")
     endfunction(add_test_wrfbdy_hybrid)
-    add_test_wrfbdy_hybrid(WRFBdy_HybridInvariant "" "")
+    # The first leg also requires boundary points outside the WRF column (#5562), where the
+    #   boundary remap must apply the initial state's end policy
+    add_test_wrfbdy_hybrid(WRFBdy_HybridInvariant "" "--outside")
     add_test_wrfbdy_hybrid(WRFBdy_HybridInvariant_NoCF "--no-cf"
         "--fail u --fail v --fail rho --log 'wrfinput has no C1F/C2F'")
     add_test_wrfbdy_hybrid(WRFBdy_HybridInvariant_Sigma_NoCF "--hybrid0 --no-cf"
