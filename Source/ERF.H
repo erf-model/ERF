@@ -689,6 +689,9 @@ public:
     //! from the parent.
     void check_rad_level_grids (int lev, const amrex::BoxArray& ba);
 
+    //! Reject a z-split level before any arrays or physics that IBSEB needs are initialized.
+    void check_ibseb_level_grid (int lev, const amrex::BoxArray& ba) const;
+
     //! Fill a newly built level's two-stream SEB state from its parent
     void fill_seb_from_coarse (int lev);
 

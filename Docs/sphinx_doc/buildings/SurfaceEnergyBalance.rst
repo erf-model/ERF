@@ -95,7 +95,11 @@ below that column's top. The column tops are a map with one integer per
 column, the index of its highest solid cell rather than its height, held on
 the level's own boxes like any other field (so the grids must not be split
 in z, which :cpp:`amr.no_box_split_dir = 2`, the ERF default, keeps them from
-being). Each rank's ray cast reads its
+being). IBSEB checks every level at start-up and after a regrid and stops with
+a message naming the level and the grid inputs when a column is split across
+boxes. This is stricter than radiation alone: a refined level whose boxes do
+not span whole columns can interpolate radiation from its parent, but IBSEB's
+building and ray maps still require one box per column. Each rank's ray cast reads its
 own *patch* of that map: the rank's boxes grown by a halo, filled once at
 initialization by a parallel copy, so the test needs no communication and
 costs a few operations per column crossed, and nothing of the size of the

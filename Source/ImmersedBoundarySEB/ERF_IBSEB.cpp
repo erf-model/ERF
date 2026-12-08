@@ -292,6 +292,19 @@ ERF::ibseb_rebuild_after_regrid (const std::vector<IBFaceSet::RegridState>& old_
     ibseb_request_two_stream_canopy();
 }
 
+/** Reject a box decomposition IBSEB's one-entry-per-column maps cannot represent. */
+void
+ERF::check_ibseb_level_grid (int lev, const BoxArray& ba) const
+{
+    if (ibseb_params.enable && grids_are_split_in_z(ba)) {
+        Abort("erf.ibseb.enable does not support grids split in z: level " + std::to_string(lev) +
+              " has at least one (i,j) column spread across multiple boxes, while IBSEB's"
+              " building and ray maps require each column to belong to one box. Leave"
+              " amr.no_box_split_dir = 2 (the default), or set amr.max_grid_size_z for"
+              " this level to at least its number of cells in z.");
+    }
+}
+
 /**
  * Report when a building of the level below crosses the edge of a refined
  * level, or comes within one cell of the level below of it.

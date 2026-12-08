@@ -5161,6 +5161,11 @@ add_test_abort(IBSEB_SunFloorNinety
                IBSEB_Cube.i
                "erf.ibseb.sun_min_elev_deg must be in"
                "erf.ibseb.sun_min_elev_deg=90.0")
+add_test_abort(IBSEB_GridSplitInZ
+               ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
+               IBSEB_RefinedLevels.i
+               "erf.ibseb.enable does not support grids split in z: level 1"
+               "amr.no_box_split_dir=-1 'amr.max_grid_size_z=16 8' erf.timestepping_type=RK3_NoSubstepping 'erf.vert_implicit_fac=0 0 0'")
 
 # The balance on two levels (Tests/RunIBSEBRefinedLevels.cmake): a cube on level 1 and a
 # tower outside it, whose shadow the cube's level-1 faces must find through level 0's
