@@ -133,10 +133,10 @@ main_main ()
         BoxArray ba(pf_data.boxArray(lev));
         Box bounding_region = (lev == 0) ? pf_data.probDomain(lev) : ba.minimalBox();
 
-        // We assume only one "subdomain" at each level
-        int which = 0;
+        // We assume only one "subdomain" at each level, so level lev is file _d<lev+1>
+        int file_number = lev+1;
 
-        writeNCPlotFile(lev, which, iFile, GetVecOfConstPtrs(mfvec), varnames, istep,
+        writeNCPlotFile(lev, file_number, iFile, GetVecOfConstPtrs(mfvec), varnames, istep,
                         pf_data.probLo(), pf_data.probHi(), pf_data.cellSize(lev), bounding_region,
                         time, start_bdy_time, solverChoice, zlevels_stag);
     }

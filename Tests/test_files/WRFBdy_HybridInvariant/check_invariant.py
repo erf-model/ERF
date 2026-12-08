@@ -12,6 +12,9 @@ time and the initial state:
                                     of tolerance on at least one side; the fields not named
                                     are reported but not judged
   check_invariant.py LOG --log TEXT TEXT must also appear in the log
+  check_invariant.py LOG --outside  some boundary points must lie outside the WRF column
+                                    (the "wrfbdy: N of M boundary cells" line, N > 0), so
+                                    that the end policy there is judged too
 
 The tolerances: the winds and qv agree to the float precision of the files (both remaps
 interpolate qv itself); theta and the density agree less closely because the initial state
@@ -25,6 +28,7 @@ import sys
 SIDES = ("xlo", "xhi", "ylo", "yhi")
 TOLERANCES = {"u": 1.0e-5, "v": 1.0e-5, "theta": 1.0e-4, "qv": 1.0e-5, "rho": 1.0e-4}
 LINE = re.compile(r"wrfbdy invariant (\w+) (\w+): max \|bdy - init\| = (\S+) \(rel (\S+)\)")
+OUTSIDE = re.compile(r"wrfbdy: (\S+) of (\S+) boundary cells")
 
 
 def main():
@@ -32,6 +36,7 @@ def main():
     parser.add_argument("log")
     parser.add_argument("--fail", action="append", default=[], choices=sorted(TOLERANCES))
     parser.add_argument("--log", dest="texts", action="append", default=[])
+    parser.add_argument("--outside", action="store_true")
     args = parser.parse_args()
 
     with open(args.log) as f:
@@ -61,6 +66,18 @@ def main():
             status = "ok" if worst <= tol else "FAIL"
             ok = ok and worst <= tol
         print(f"{field:6s} max rel {worst:.3e}  tol {tol:.1e}  {status}")
+
+    if args.outside:
+        m = OUTSIDE.search(text)
+        if not m:
+            print(f"FAIL: no count of the boundary cells outside the WRF column in {args.log}")
+            ok = False
+        else:
+            n_out, n_all = float(m.group(1)), float(m.group(2))
+            print(f"outside the WRF column: {n_out:.0f} of {n_all:.0f} boundary cells")
+            if n_out <= 0:
+                print("FAIL: no boundary cell lies outside the WRF column, so the end policy is not tested")
+                ok = False
 
     for t in args.texts:
         if t not in text:
