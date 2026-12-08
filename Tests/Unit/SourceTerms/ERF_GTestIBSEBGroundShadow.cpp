@@ -234,3 +234,72 @@ TEST(IBSEBGroundShadow, TerrainRaysStartAtEachColumnsGround)
         }
     }
 }
+
+TEST(IBSEBGroundShadow, EachColumnUsesItsOwnTwoStreamSun)
+{
+    using namespace amrex;
+
+    const Box domain(IntVect(0, 0, 0), IntVect(7, 7, 7));
+    const RealBox rb({0.0, 0.0, 0.0}, {160.0, 160.0, 160.0});
+    const Geometry geom(domain, rb, 0, {0, 0, 0});
+    BoxArray ba(domain);
+    ba.maxSize(IntVect(4, 4, 8));
+    const DistributionMapping dm(ba);
+    const std::vector<Cells> tower{{3, 4, 3, 4, 2}};
+
+    MultiFab blanking(ba, dm, 1, 1);
+    fill_blanking(blanking, geom, tower);
+    MultiFab latitude(ba, dm, 1, 0);
+    MultiFab longitude(ba, dm, 1, 0);
+    latitude.setVal(0.0);
+    for (MFIter mfi(longitude); mfi.isValid(); ++mfi) {
+        const Box box = mfi.validbox();
+        auto lon = longitude.array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            lon(i, j, k) = (i < 4) ? Real(-45.0) : Real(45.0);
+        });
+    }
+
+    IBSEBParams params;
+    params.sun_mode = "two_stream";
+    IBFaceSet faces(params, 0);
+    faces.build(blanking, geom);
+    faces.release_labels();
+    faces.compute_view_fractions();
+    const double calday = 100.5; // noon UTC
+    const Real decl = 0.0;
+    const Real utc_hour_angle = ibseb::orbital_hour_angle(calday, Real(0.0));
+    faces.set_two_stream_sun(decl, utc_hour_angle, Real(0.0), Real(1360.0), calday);
+    faces.compute_shortwave(Real(0.0));
+
+    BoxList ground_bl = ba.boxList();
+    for (Box& b : ground_bl) { b.setRange(2, 0); }
+    MultiFab shadow(BoxArray(std::move(ground_bl)), dm, 1, 0);
+    faces.compute_ground_shadow(shadow, &latitude, &longitude);
+
+    int n_shaded = 0;
+    int n_different_from_shared_sun = 0;
+    for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+        FArrayBox h(mfi.validbox(), 1, The_Pinned_Arena());
+        h.copy<RunOn::Device>(shadow[mfi], mfi.validbox(), 0, mfi.validbox(), 0, 1);
+        Gpu::streamSynchronize();
+        const auto s = h.const_array();
+        const Box& bx = mfi.validbox();
+        for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+            for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                const Real lon = (i < 4) ? Real(-45.0) : Real(45.0);
+                Real sx, sy, sz;
+                ibseb::orbital_sun_vector(Real(0.0), lon, decl, utc_hour_angle, sx, sy, sz);
+                const int expected = expected_shadow(i, j, tower, 8, 8, 20.0, 20.0, sx, sy, sz, false);
+                EXPECT_EQ(s(i, j, 0), Real(expected)) << "column (" << i << "," << j << ")";
+                n_shaded += expected;
+                n_different_from_shared_sun += expected != expected_shadow(
+                    i, j, tower, 8, 8, 20.0, 20.0, 0.0, 0.0, 1.0, false);
+            }
+        }
+    }
+    ParallelDescriptor::ReduceIntSum(n_shaded);
+    ParallelDescriptor::ReduceIntSum(n_different_from_shared_sun);
+    EXPECT_GT(n_shaded, 4); // more than the tower footprint
+    EXPECT_GT(n_different_from_shared_sun, 0);
+}

@@ -400,7 +400,7 @@ public:
     /**
      * The buildings' shadow on the ground of the level, for the two-stream ground
      * balance (erf.ibseb.two_stream_buildings): 1 in a column where the ray from the
-     * center of its ground toward the sun of the last compute_shortwave() meets a
+     * center of its ground toward that column's sun meets a
      * building (the same column walk as the faces' shadow, ibseb::ray_blocked(), on the
      * rank's ray map, build_ray_map(), with the buildings outside a refined level
      * included and the far field beyond its halo open ground), and where the sun is
@@ -409,8 +409,13 @@ public:
      * shaded or not, as a face is.
      * @param[out] shadow A 2D field (k = 0) on the level's grids flattened in z; its
      *                    valid cells are written.
+     * @param latitude,longitude WRF column coordinates when present. With
+     *                    sun_mode = two_stream each ground column uses its own sun,
+     *                    as the building faces do.
      */
-    void compute_ground_shadow (amrex::MultiFab& shadow) const;
+    void compute_ground_shadow (amrex::MultiFab& shadow,
+                                const amrex::MultiFab* latitude = nullptr,
+                                const amrex::MultiFab* longitude = nullptr) const;
 
     /**
      * The highest interface of the level's vertical grid that any of its faces

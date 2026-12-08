@@ -181,7 +181,9 @@ ERF::init_ibseb ()
         // (the first step gives it again for its own sun).
         if (solverChoice.rad_type == RadiationType::TwoStream) {
             if (MultiFab* shadow = two_stream_rad.ground_shadow_for_step(lev, istep[lev])) {
-                m_ibseb[lev]->compute_ground_shadow(*shadow);
+                const MultiFab* latitude  = lev < static_cast<int>(lat_m.size()) ? lat_m[lev].get() : nullptr;
+                const MultiFab* longitude = lev < static_cast<int>(lon_m.size()) ? lon_m[lev].get() : nullptr;
+                m_ibseb[lev]->compute_ground_shadow(*shadow, latitude, longitude);
             }
         }
         m_ibseb[lev]->compute_longwave(vars_new[lev][Vars::cons]);
@@ -689,7 +691,7 @@ ERF::ibseb_advance (int lev, Real time, Real dt_lev, const MultiFab& cons,
     // two-stream ground balance's update after the dycore (erf.ibseb.two_stream_buildings).
     if (solverChoice.rad_type == RadiationType::TwoStream) {
         if (MultiFab* shadow = two_stream_rad.ground_shadow_for_step(lev, istep[lev])) {
-            m_ibseb[lev]->compute_ground_shadow(*shadow);
+            m_ibseb[lev]->compute_ground_shadow(*shadow, latitude, longitude);
         }
     }
     m_ibseb[lev]->compute_longwave(cons, canopy);

@@ -1878,10 +1878,11 @@ IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy,
                 // view takes the whole reflection, as without the input.
                 // (The beam at the column's lower boundary: the ground, or the roof it starts on.)
                 const bool beam_up = ibseb::ground_view_beam_up(
-                    sz, beam(pi[f], pj[f], two_stream_column_base(pi[f], pj[f], alb_g)));
+                    face_sz, beam(pi[f], pj[f], two_stream_column_base(pi[f], pj[f], alb_g)));
                 const Real fgl = beam_up
                                ? ibseb::ground_view_lit(pi[f], pj[f], pgf[f], pgl + pgs[f], pgr + pgs[f],
-                                                        pgs[f + 1] - pgs[f], ray_weight, sx, sy, sz, rm)
+                                                        pgs[f + 1] - pgs[f], ray_weight,
+                                                        face_sx, face_sy, face_sz, rm)
                                : Real(0.0);
                 pfgl[f] = fgl;
                 // The shaded part of the ground view loses the beam's share of the reflection.
@@ -1914,6 +1915,12 @@ IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy,
         m_sun.sx = sun_sums[0] / nf_all;
         m_sun.sy = sun_sums[1] / nf_all;
         m_sun.sz = sun_sums[2] / nf_all;
+        const Real norm = std::sqrt(m_sun.sx*m_sun.sx + m_sun.sy*m_sun.sy + m_sun.sz*m_sun.sz);
+        if (norm > Real(0.0)) {
+            m_sun.sx /= norm;
+            m_sun.sy /= norm;
+            m_sun.sz /= norm;
+        }
         m_sun.zenith = std::acos(amrex::max(Real(-1.0), amrex::min(Real(1.0), m_sun.sz)));
         m_sun.azimuth = std::atan2(m_sun.sx, m_sun.sy);
         if (m_sun.azimuth < 0.0) { m_sun.azimuth += 2.0 * PI; }
@@ -1938,20 +1945,50 @@ IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy,
 }
 
 void
-IBFaceSet::compute_ground_shadow (MultiFab& shadow) const
+IBFaceSet::compute_ground_shadow (MultiFab& shadow, const MultiFab* latitude,
+                                  const MultiFab* longitude) const
 {
     const Real sx = m_sun.sx, sy = m_sun.sy, sz = m_sun.sz;
+    const bool per_column_sun = m_params.sun_mode == "two_stream" && latitude && longitude;
+    const Real decl = m_ts_sun.decl;
+    const Real utc_hour_angle = ibseb::orbital_hour_angle(m_ts_sun.calday, Real(0.0));
+    if (per_column_sun) {
+        const auto& shadow_ba = shadow.boxArray();
+        bool layout_ok = latitude->boxArray().size() == shadow_ba.size() &&
+                         longitude->boxArray().size() == shadow_ba.size() &&
+                         latitude->DistributionMap() == shadow.DistributionMap() &&
+                         longitude->DistributionMap() == shadow.DistributionMap();
+        for (int n = 0; layout_ok && n < static_cast<int>(shadow_ba.size()); ++n) {
+            const Box& b = shadow_ba[n];
+            const Box& a = latitude->boxArray()[n];
+            const Box& o = longitude->boxArray()[n];
+            for (int d = 0; d < 2; ++d) {
+                layout_ok = layout_ok && a.smallEnd(d) == b.smallEnd(d) && a.bigEnd(d) == b.bigEnd(d) &&
+                            o.smallEnd(d) == b.smallEnd(d) && o.bigEnd(d) == b.bigEnd(d);
+            }
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(layout_ok,
+            "erf.ibseb: the WRF latitude and longitude fields do not cover the ground-shadow columns");
+    }
     // The rank's ray map holds every column of its boxes and the halo a ray from
     // them can cross (build_ray_map()), so the walk from a ground center needs no
     // communication: the shadow field is on this level's boxes.
     const ibseb::RayMap rm = ray_map();
     for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
         const auto out = shadow.array(mfi);
+        const auto lat = per_column_sun ? latitude->const_array(mfi) : Array4<const Real>{};
+        const auto lon = per_column_sun ? longitude->const_array(mfi) : Array4<const Real>{};
         ParallelFor(makeSlab(mfi.validbox(), 2, 0), [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
+            Real column_sx = sx, column_sy = sy, column_sz = sz;
+            if (per_column_sun) {
+                ibseb::orbital_sun_vector(lat(i, j, 0), lon(i, j, 0), decl, utc_hour_angle,
+                                          column_sx, column_sy, column_sz);
+            }
             // The start of ibseb::ray_blocked_near(), so the faces' sunlit ground view and
             // this shadow are one walk from one point.
             out(i, j, 0) = ibseb::ray_blocked(rm.center_x(i), rm.center_y(j), rm.ground(i, j),
-                                              sx, sy, sz, rm) ? Real(1.0) : Real(0.0);
+                                              column_sx, column_sy, column_sz, rm)
+                         ? Real(1.0) : Real(0.0);
         });
     }
     Gpu::streamSynchronize();

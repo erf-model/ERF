@@ -668,10 +668,13 @@ two-stream sun following the calendar the faces must use ``two_stream``; with
 it fixed at :cpp:`erf.fixed_solar_zenith_angle` (a cosine, with no azimuth)
 :cpp:`erf.ibseb.sun_mode = fixed` at the same zenith; ERF stops at start-up
 otherwise, and on ``two_stream`` without the two-stream radiation. In a
-WRFInput or Metgrid run, each face instead uses the latitude and longitude
-of its own column for its illumination and shadow ray. A shallow refined
-level retains the source sweep's solar time while interpolating the beam
-from its parent, including through fine-level substeps. With the two-stream shortwave off only a
+WRFInput or Metgrid run, each face and each two-stream ground-shadow column
+instead uses its own latitude and longitude for its illumination and shadow
+ray. The sunlit part of a face's ground view uses the sun of the face's
+column. The vector retained for the level-wide report is the normalized mean
+over its faces. A shallow refined level retains the source sweep's solar time
+while interpolating the beam from its parent, including through fine-level
+substeps. With the two-stream shortwave off only a
 ``two_stream`` request is checked. RRTMGP places its sun by the same orbital
 formula and is not checked: the faces' ``solar`` sun sits as far off it.
 
