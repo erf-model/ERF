@@ -1,0 +1,297 @@
+/**
+ * \file ERF_CFFineMomentum.cpp
+ *
+ * The normal momentum on the x- and y- coarse/fine faces of a refined level, owned by the fine
+ * level.
+ *
+ * Under two-way coupling the composite solution is the fine level where there is one and the
+ * coarse level elsewhere.  The control volume of a coarse/fine face then runs from the center of
+ * the uncovered coarse cell I-1 beside it to the center of the first fine cell f1, a width
+ * h = (dx_c + dx_f)/2.  The composite divergence, which takes the mass and (rho theta) fluxes
+ * through the face into I-1 and f1, has as its negative adjoint the gradient over that volume,
+ *
+ *     d(rho u)/dt = - (p_f1 - p_c,I-1) / h   (fine level on the high side of the face).
+ *
+ * The discrete acoustic energy, the sum of the kinetic energy of the faces and the potential
+ * energy of the cells over their volumes, is then conserved by the semi-discrete acoustic system
+ * across the interface, as it is inside each level.  If the face is advanced with any other
+ * gradient -- the coarse level's, from I-1 to the covered cell I over dx_c, which the fine level
+ * once took through its fluxes (ERF_CFFluxHistory.cpp) -- the gradient and divergence are not
+ * adjoint, and the interface is a source of acoustic energy.
+ *
+ * So the fine level advances these faces itself, in every RK stage, with this gradient, in both
+ * of the parts the substeps split the pressure into: the stage pressure p' of the slow RHS
+ * (cf_fine_momentum_gradp, in gradp) and the change of (rho theta) since the stage in the acoustic
+ * substeps (cf_fine_momentum_targets, in CFFaceFluxes::cmp).  The coarse pressure is taken from
+ * the coarse level's own acoustic substeps of its last RK stage, or from the start and end of
+ * that stage without substeps (cf_fine_momentum_record), interpolated linearly between them in
+ * time.  Each level's p' is taken from its own base state, so that where the level is refined in
+ * z the coarse cell's hydrostatic pressure does not enter the gradient.
+ *
+ * After each step of the coarse level the coarse level takes the momentum on these faces from
+ * the fine level by averaging down (AverageDownTo), so that the two levels agree on the one
+ * composite momentum there.  The coarse level advanced rho and (rho theta) in I-1 with its own
+ * momentum on these faces, which is not the one the fine level moved mass and (rho theta) with, so
+ * both are refluxed onto the uncovered coarse cells (ERF::synchronize_with_finer): the composite
+ * mass and (rho theta) are conserved.  The z coarse/fine faces of a level that stops inside the
+ * domain in z keep the coarse flux history.
+ *
+ * This is done on flat meshes (ConstantDz or StretchedDz) without EB, for each pair of fully
+ * compressible levels (SolverChoice::cf_fine_momentum), with or without acoustic substeps.
+ */
+#include "ERF.H"
+#include "ERF_Constants.H"
+#include "ERF_EOS.H"
+
+using namespace amrex;
+
+namespace {
+
+/**
+ * The recorded time interval [times[m], times[m+1]] that holds t, and the fraction f of the
+ * way through it
+ *
+ * @param times the recorded times, increasing
+ * @param t     the time
+ * @param m     the start of the interval
+ * @param f     the fraction
+ */
+void
+bracket_time (const Vector<Real>& times, Real t, int& m, Real& f)
+{
+    const int n = static_cast<int>(times.size()) - 1;
+    const Real tol = Real(1.e-6) * (times[n] - times[0]);
+    if (t < times[0] - tol || t > times[n] + tol) {
+        Abort("cf_fine_momentum: the time is not inside the coarse level's last stage");
+    }
+    m = 0;
+    while (m < n-1 && times[m+1] < t) { ++m; }
+    f = (t - times[m]) / (times[m+1] - times[m]);
+    f = amrex::min(amrex::max(f, Real(0)), one);
+}
+
+} // namespace
+
+/**
+ * Whether level lev (> 0) advances the momentum on its x- and y- coarse/fine faces itself: on a
+ * flat mesh without EB, with the level and the one under it fully compressible
+ * (SolverChoice::cf_fine_momentum)
+ *
+ * @param lev the fine level
+ */
+bool
+ERF::cf_fine_momentum_active (int lev) const
+{
+    return lev > 0 && lev <= finest_level && solverChoice.cf_fine_momentum(lev);
+}
+
+/**
+ * The p', (rho theta) and qv of level crse_lev in the cells cba
+ *
+ * @param crse_lev the coarse level
+ * @param cba      the coarse cells
+ * @param sdm      their distribution
+ * @param out      the three of them
+ * @param cons     the coarse conserved state
+ */
+void
+ERF::cf_fine_momentum_store (int crse_lev, const BoxArray& cba, const DistributionMapping& sdm,
+                             MultiFab& out, const MultiFab& cons)
+{
+    const Periodicity& period = geom[crse_lev].periodicity();
+    const bool moist = (solverChoice.moisture_type != MoistureType::None);
+
+    MultiFab tmp(cba, sdm, 4, 0);
+    tmp.setVal(zero);
+    tmp.ParallelCopy(cons, Rho_comp, 0, 2, IntVect(0), IntVect(0), period);
+    if (moist) {
+        tmp.ParallelCopy(cons, RhoQ1_comp, 2, 1, IntVect(0), IntVect(0), period);
+    }
+    tmp.ParallelCopy(base_state[crse_lev], BaseState::p0_comp, 3, 1, IntVect(0), IntVect(0), period);
+
+    out.define(cba, sdm, 3, 0);
+    for (MFIter mfi(out); mfi.isValid(); ++mfi) {
+        const Array4<const Real> t = tmp.const_array(mfi);
+        const Array4<      Real> o = out.array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            const Real qv = (moist) ? t(i,j,k,2) / t(i,j,k,0) : zero;
+            o(i,j,k,0) = getPgivenRTh(t(i,j,k,1), qv) - t(i,j,k,3);
+            o(i,j,k,1) = t(i,j,k,1);
+            o(i,j,k,2) = qv;
+        });
+    }
+}
+
+/**
+ * Record, over the acoustic substeps of the last RK stage of level crse_lev, the coarse cells just
+ * outside the x- and y- coarse/fine faces of level crse_lev+1: their p', (rho theta) and qv at
+ * the start of the stage and at the end of each substep
+ *
+ * @param crse_lev the coarse level
+ * @param fast_step the substep, from 0
+ * @param n_sub    the number of substeps in the stage
+ * @param t_beg    the time at the start of the substep
+ * @param t_end    the time at its end
+ * @param cons_old the conserved state at the start of the substep
+ * @param cons_new the conserved state at its end
+ */
+void
+ERF::cf_fine_momentum_record (int crse_lev, int fast_step, int n_sub, Real t_beg, Real t_end,
+                              const MultiFab& cons_old, const MultiFab& cons_new)
+{
+    CFFluxHistory& H = cf_flux_history(crse_lev+1);
+
+    if (fast_step == 0) {
+        for (int dir = 0; dir < 2; ++dir) {
+            H.cell[dir].clear();
+            H.cell[dir].resize(n_sub+1);
+        }
+        H.cell_time.assign(n_sub+1, Real(0));
+        H.cell_time[0] = t_beg;
+        for (int dir = 0; dir < 2; ++dir) {
+            if (H.cba[dir].empty()) { continue; }
+            cf_fine_momentum_store(crse_lev, H.cba[dir], H.sdm[dir], H.cell[dir][0], cons_old);
+        }
+    }
+    H.cell_complete = false;
+    if (static_cast<int>(H.cell_time.size()) != n_sub+1) { return; }
+
+    for (int dir = 0; dir < 2; ++dir) {
+        if (H.cba[dir].empty()) { continue; }
+        cf_fine_momentum_store(crse_lev, H.cba[dir], H.sdm[dir], H.cell[dir][fast_step+1], cons_new);
+    }
+    H.cell_time[fast_step+1] = t_end;
+    H.cell_complete = (fast_step == n_sub-1);
+}
+
+/**
+ * The gradient of the stage pressure p' on the x- and y- coarse/fine faces of level lev, from
+ * the first fine cell to the coarse cell outside over (dx_c + dx_f)/2, in place of the one
+ * make_gradp_pert formed there with the ghost cell.  Each level's p' is taken from its own base
+ * state, so that, where the level is refined in z, the coarse cell's hydrostatic pressure does not
+ * enter the gradient.
+ *
+ * @param lev     the fine level (> 0)
+ * @param t_stage the time of the stage
+ * @param cons    the fine stage state
+ * @param base    the fine base state
+ * @param gradp   the fine pressure gradient, its x and y components set on these faces
+ */
+void
+ERF::cf_fine_momentum_gradp (int lev, Real t_stage, const MultiFab& cons, const MultiFab& base,
+                             Vector<MultiFab>& gradp)
+{
+    CFFluxHistory& H = cf_flux_history(lev);
+    if (!H.cell_complete) {
+        Abort("cf_fine_momentum_gradp: the coarse level has not recorded its substeps");
+    }
+
+    int m;
+    Real f;
+    bracket_time(H.cell_time, t_stage, m, f);
+
+    const IntVect rr = refRatio(lev-1);
+    const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom[lev].InvCellSizeArray();
+    const bool moist = (solverChoice.moisture_type != MoistureType::None);
+
+    for (int dir = 0; dir < 2; ++dir) {
+        if (H.cba[dir].empty()) { continue; }
+        const Real inv_h = dxInv[dir] * Real(2) / Real(rr[dir] + 1);
+        MultiFab& gp_mf = gradp[(dir == 0) ? GpVars::gpx : GpVars::gpy];
+        const MultiFab& mf_mf = *mapfac[lev][(dir == 0) ? MapFacType::u_x : MapFacType::v_y];
+
+        for (MFIter mfi(H.cell[dir][0]); mfi.isValid(); ++mfi) {
+            const int n    = H.slab_box[dir][mfi.index()];
+            const int side = H.slab_side[dir][mfi.index()];
+            const Array4<const Real> c0 = H.cell[dir][m  ].const_array(mfi);
+            const Array4<const Real> c1 = H.cell[dir][m+1].const_array(mfi);
+            const Array4<      Real> gp = gp_mf.array(n);
+            const Array4<const Real> cs = cons.const_array(n);
+            const Array4<const Real> b  = base.const_array(n);
+            const Array4<const Real> mf = mf_mf.const_array(n);
+
+            ParallelFor(H.slab_faces[dir][mfi.index()], [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                // The coarse cell outside the face, and the fine cell inside it
+                IntVect ci(amrex::coarsen(i, rr[0]), amrex::coarsen(j, rr[1]), amrex::coarsen(k, rr[2]));
+                IntVect fc(i, j, k);
+                if (side == 0) { ci[dir] -= 1; } else { fc[dir] -= 1; }
+
+                const Real qv = (moist) ? cs(fc,RhoQ1_comp) / cs(fc,Rho_comp) : zero;
+                const Real pf = getPgivenRTh(cs(fc,RhoTheta_comp), qv) - b(fc,BaseState::p0_comp);
+                const Real pc = (one - f) * c0(ci,0) + f * c1(ci,0);
+
+                gp(i,j,k) = ((side == 0) ? (pf - pc) : (pc - pf)) * inv_h * mf(i,j,0);
+            });
+        }
+    }
+}
+
+/**
+ * Fill CFFluxHistory::cmp of level lev for one of its acoustic substeps: on its x- and y-
+ * coarse/fine faces, the coarse (rho theta)'' outside the face, extrapolated as the substeps
+ * extrapolate their own, and the side of the face the level is on (+1 high, -1 low, 0 elsewhere)
+ *
+ * The substeps form the acoustic pressure from theta_extrap, the change of (rho theta) since the
+ * stage, (1 + R_v/R_d qv), and its extrapolation by beta_d along the change over the previous
+ * substep.  The coarse value is formed the same way, from the coarse (rho theta) at the stage,
+ * at the start of the substep and one substep before it.
+ *
+ * @param lev     the fine level (> 0)
+ * @param t_stage the time of the stage
+ * @param t_sub   the time at the start of the substep
+ * @param dtau    the substep
+ * @param extrap  whether the substep extrapolates (not on the first substep of a stage)
+ * @param beta_d  the extrapolation coefficient
+ */
+void
+ERF::cf_fine_momentum_targets (int lev, Real t_stage, Real t_sub, Real dtau, bool extrap, Real beta_d)
+{
+    CFFluxHistory& H = cf_flux_history(lev);
+    if (!H.cell_complete) {
+        Abort("cf_fine_momentum_targets: the coarse level has not recorded its substeps");
+    }
+
+    int ms, m1, m0 = 0;
+    Real fs, f1, f0 = Real(0);
+    bracket_time(H.cell_time, t_stage, ms, fs);
+    bracket_time(H.cell_time, t_sub,   m1, f1);
+    if (extrap) { bracket_time(H.cell_time, t_sub - dtau, m0, f0); }
+
+    const IntVect rr = refRatio(lev-1);
+
+    for (int dir = 0; dir < 2; ++dir) {
+        H.cmp[dir].setVal(zero);
+        if (H.cba[dir].empty()) { continue; }
+
+        for (MFIter mfi(H.cell[dir][0]); mfi.isValid(); ++mfi) {
+            const int n    = H.slab_box[dir][mfi.index()];
+            const int side = H.slab_side[dir][mfi.index()];
+            const Array4<const Real> s0 = H.cell[dir][ms  ].const_array(mfi);
+            const Array4<const Real> s1 = H.cell[dir][ms+1].const_array(mfi);
+            const Array4<const Real> a0 = H.cell[dir][m1  ].const_array(mfi);
+            const Array4<const Real> a1 = H.cell[dir][m1+1].const_array(mfi);
+            const Array4<const Real> l0 = H.cell[dir][m0  ].const_array(mfi);
+            const Array4<const Real> l1 = H.cell[dir][m0+1].const_array(mfi);
+            const Array4<      Real> cmp = H.cmp[dir].array(n);
+
+            ParallelFor(H.slab_faces[dir][mfi.index()], [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                IntVect ci(amrex::coarsen(i, rr[0]), amrex::coarsen(j, rr[1]), amrex::coarsen(k, rr[2]));
+                if (side == 0) { ci[dir] -= 1; }
+
+                const Real rt_stage = (one - fs) * s0(ci,1) + fs * s1(ci,1);
+                const Real qv       = (one - fs) * s0(ci,2) + fs * s1(ci,2);
+                const Real rt_now   = (one - f1) * a0(ci,1) + f1 * a1(ci,1);
+                Real d = rt_now - rt_stage;
+                if (extrap) {
+                    const Real rt_lag = (one - f0) * l0(ci,1) + f0 * l1(ci,1);
+                    d += beta_d * (rt_now - rt_lag);
+                }
+                cmp(i,j,k,0) = d * (one + RvoRd * qv);
+                cmp(i,j,k,1) = (side == 0) ? one : -one;
+            });
+        }
+    }
+}

@@ -8,7 +8,6 @@
                               const int nrk)
     {
         BL_PROFILE("no_substep_fun");
-        amrex::ignore_unused(nrk);
         int n_data = IntVars::NumTypes;
 
         amrex::Real slow_dt = static_cast<Real>(slow_dt_d);
@@ -289,6 +288,15 @@
                     rho_w(i,j,k) = (rho_w(i,j,k) + a * rho_on_w_face * wbar[k]) / (one + a);
                 });
             }
+        }
+
+        // A coarse level records, in the stage its step ends with, the cells just outside the x-
+        // and y- coarse/fine faces of the level above at the start and the end of the step: that
+        // level advances those faces itself, with the pressure in them (ERF_CFFineMomentum.cpp)
+        if (StageFluxWeight(solverChoice, level, nrk) > Real(0) && cf_fine_momentum_active(level+1)) {
+            cf_fine_momentum_record(level, 0, 1, static_cast<Real>(time_for_fp - slow_dt_d),
+                                    static_cast<Real>(time_for_fp),
+                                    S_old[IntVars::cons], S_sum[IntVars::cons]);
         }
 
         // Even if we update all the conserved variables we don't need

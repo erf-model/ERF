@@ -21,7 +21,9 @@ a plain average of :math:`\rho w` would not fit the coarse :math:`\rho u` and me
 which gives up conservation over the covered partial cells; see :ref:`Forcings <Forcings>`.)
 For coarse-to-fine communication we provide "ghost cell" data for cell-centered data and tangential momentum components to
 the fine level by interpolating in space and time outside the region covered by the fine level.
-We also interpolate the normal momentum from coarse to fine on the coarse-fine interface itself;
+Except on the x- and y- coarse-fine faces of fully compressible levels on a flat mesh, which the fine level
+advances itself (see :ref:`subsec:cf-fine-momentum` below), we also interpolate the normal momentum from coarse
+to fine on the coarse-fine interface itself;
 this ensures mass conservation since the normal momentum is in fact the flux for the density field.
 Next to a wall that interpolation is linear in :math:`z` and does not know the log profile, so the fine face at the
 wall gets too much flow. With ``erf.cf_loglaw_fill = true`` (constant dz; the immersed surface, or a
@@ -52,37 +54,17 @@ last RK stage. On its coarse-fine faces the fine level then uses the average of 
 each of its own substeps, interpolated conservatively in space, and in the vertical sets the normal
 momentum (with terrain, the contravariant flux Omega) at the end of each substep from the same
 record. The fine fluxes through the interface then add up, over the coarse step, to the coarse ones,
-and the total mass is conserved to round-off.  Setting ``erf.cf_flux_history = false`` (the default
+and the total mass is conserved to round-off.  On a flat mesh this is done only on the z coarse-fine faces
+of a level that stops inside the domain in z: the fine level advances its x- and y- coarse-fine faces itself
+(see :ref:`subsec:cf-fine-momentum`).  Setting ``erf.cf_flux_history = false`` (the default
 is ``true``) goes back to interpolating the coarse momentum linearly in time on these faces; it is
 not done with moving terrain.  This is done under one-way coupling as well as two-way, so that
 the fine level sees the same fluxes through its coarse-fine faces whichever coupling is used.
 
-Without a reflux of the momenta, the composite momentum under two-way coupling is not conserved
-across coarse-fine faces normal to it: the fine interior gives up its momentum flux at the first fine
-cell, while the coarse level updates the coarse-fine face with its own flux at the covered coarse cell
-(issue #5017). With ``erf.momentum_reflux = true`` (the default) the
-pressure part of that flux, which is most of it in still air, is refluxed on the coarse-fine faces
-normal to the x- and y-momenta. Each level adds up the pressure its momenta saw over the coarse step
-of level 0, and at the end of that step each such coarse face is given the difference between the
-impulse of the pressure difference from the uncovered coarse cell to the first fine cell, over the
-width of the composite control volume :math:`(\Delta x_c + \Delta x_f)/2`, and the one the coarse level
-gave it. The impulse is given as a momentum source on those faces over the next coarse step, not at
-once: added at once it acts as an explicit acoustic update over a whole coarse step and grows where
-the coarse-fine faces of two directions meet. The momentum at the end of a step is therefore short
-by that step's impulse. With ``erf.v = 1`` each reflux prints it for the x- and the y-momentum, so
-that a momentum budget can count it. It is written to checkpoints (``Level_<lev>/MomRefluxX`` and
-``MomRefluxY``) and read on a restart, so a restarted run gives it as the run that wrote the
-checkpoint does; a checkpoint without it restarts with none. It is dropped when the coarse level's
-grids change, and it is not made in a step in which the grids of either level change. A level that
-loses its fine level gives its last impulse once, in the next step, and none after that; the
-budget does not close across that regrid. The advective and diffusive momentum
-fluxes, the momentum sources on these faces, the tangential momenta and :math:`\rho w` on z-faces are
-not refluxed. This is done only for fully compressible levels on flat meshes, of constant or
-stretched dz, without EB, and takes the map factors to be one. Left at its default, the option is
-off where it is not done (an anelastic or pseudo-incompressible level, terrain or EB) and where the
-map factors can differ from one (``erf.test_mapfactor``, ``erf.test_mapfactor_amp``, or map factors
-read with the initial data); set to ``true`` with an anelastic or pseudo-incompressible level,
-terrain or EB, the run stops.
+Under two-way coupling each level is refluxed and averaged down onto the level below it at the end of
+each step of that coarser level, once the finer level's substeps have caught up with it.  The flux register
+of the interface is reset at the start of that coarse step, so it then holds exactly the fluxes of that step
+and of the fine substeps inside it; this holds for any number of levels.
 
 When using the anelastic or pseudo-incompressible approximation, interpolating the source term for
 the normal momentum on the coarse-fine interface (described above) also ensures that the computation of
@@ -150,6 +132,56 @@ that region, i.e. the grids are not decomposed in the z direction; see
    A level can therefore be created with the same dz as its parent, spanning the
    full depth of the domain, in boxes that are not split vertically -- and each of
    those three statements is arranged by a different parameter.
+
+.. _subsec:cf-fine-momentum:
+
+Fine-owned momentum on coarse-fine faces
+----------------------------------------
+
+On fully compressible levels on a flat mesh (constant or stretched dz, without EB), with or without acoustic
+substepping, the fine level owns the normal momentum on its x- and y- coarse-fine faces and advances it in time
+with a composite control volume.
+
+Under two-way coupling the composite solution is the fine level where there is one and the coarse level
+elsewhere. The control volume of a coarse-fine face therefore runs from the center of the uncovered coarse cell
+:math:`I-1` beside it to the center of the first fine cell :math:`f_1`, a width
+:math:`h = (\Delta x_c + \Delta x_f)/2`. The composite divergence takes the mass and :math:`\rho\theta`
+fluxes through the face into :math:`I-1` and :math:`f_1`. The gradient that is its negative adjoint,
+:math:`G = -W^{-1} D^T` with :math:`W` the face volumes, is the one over that control volume:
+
+.. math::
+
+   \frac{\partial (\rho u)}{\partial t} = -\frac{p_{f_1} - p_{c,I-1}}{h}
+   \qquad \text{(fine level on the high side of the face)}.
+
+With a gradient and divergence that are adjoint, the semi-discrete acoustic subsystem conserves the discrete
+acoustic energy (the kinetic energy of the faces and the potential energy of the cells, each over its volume)
+across the interface as it does inside each level. The coarse level advances the same face with its own
+gradient, from :math:`I-1` to the covered cell :math:`I` over :math:`\Delta x_c`. If the fine level takes
+that momentum, or the fluxes the coarse level moved with it, the gradient and divergence are not adjoint at
+the interface, and the interface is a source of acoustic energy.
+
+So the fine level advances these faces itself, in every RK stage, with the composite gradient. It does so in
+both of the parts the substeps split the pressure into: the stage perturbation pressure :math:`p'` in the slow
+right-hand side, and the change of :math:`\rho\theta` since the stage in the acoustic substeps (extrapolated
+with ``erf.beta_d`` as the substeps extrapolate their own). Each level's :math:`p'` is taken relative to its
+own base state, so that where the level is also refined in z the coarse cell's hydrostatic pressure does not
+enter the gradient. The coarse pressure outside the face is taken from the coarse level's own acoustic
+substeps of its last RK stage (without substeps, from the start and end of that stage), interpolated linearly
+in time to the fine stage and substep times. These faces are not set from the coarse level when the fine
+level is filled, and the coarse level's fluxes are not imposed on them.
+
+After each step of the coarse level the coarse level takes the momentum on these faces from the fine level by
+averaging down, so that the two levels agree on the one composite momentum there. The coarse level advanced
+:math:`\rho` and :math:`\rho\theta` in the uncovered cells :math:`I-1` with its own momentum on these faces,
+which is not the momentum the fine level moved mass and :math:`\rho\theta` with, so both are refluxed onto the
+uncovered coarse cells. The composite mass and :math:`\rho\theta` are then conserved to round-off, and a
+uniform flow stays uniform to round-off also when the fine level is refined in z.
+
+The z coarse-fine faces of a level that stops inside the domain in z keep the coarse flux history above.
+With terrain, EB, or anelastic or pseudo-incompressible levels the coarse-fine faces are treated as described
+above. The inputs ``erf.momentum_reflux`` (an earlier correction that refluxed the pressure impulse on these
+faces) and ``erf.cf_fine_momentum`` have been removed; setting either stops the run.
 
 Static Mesh Refinement
 ----------------------

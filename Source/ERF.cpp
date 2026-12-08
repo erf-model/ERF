@@ -1846,135 +1846,11 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
         micro->Diagnostics(nstep + 1, static_cast<Real>(time), z_phys_nd, file_name_digits);
     }
 
+    // Levels 1 and up were synchronized with their finer levels at the end of each of their
+    // steps (timeStep); level 0 is here, once its finer levels have caught up with it
     if (solverChoice.coupling_type == CouplingType::TwoWay)
     {
-        int ncomp = vars_new[0][Vars::cons].nComp();
-        for (int lev = finest_level-1; lev >= 0; lev--)
-        {
-            // This call refluxes the cell-centered variables from the lev/lev+1 interface onto lev:
-            // all "slow" variables, plus (rho theta) on anelastic and compressible levels and rho and
-            // (rho theta) on pseudo-incompressible levels.  Density is not refluxed on anelastic levels
-            // (it is fixed), nor on compressible levels, whose fine coarse/fine faces carry the coarse
-            // level's mass flux (CFFaceFluxes).
-            int reflux_comp;
-            if (solverChoice.compressibility_type[lev] == CompressibilityType::PseudoIncompressible) {
-                reflux_comp = Rho_comp;
-            } else {
-                reflux_comp = RhoTheta_comp;
-            }
-            const int nreflux = ncomp - reflux_comp;
-
-            // The quantity that is conserved is not (rho S), but rather (rho S detJ / m^2), with m
-            // the map scale factor at cell centers.  The reflux correction is to that quantity, so
-            // it goes into a temporary and is added to (rho S) times m^2 / detJ.  Scaling the state
-            // itself and back again is not exact in floating point and changed every cell of the
-            // level by round-off; the correction is zero away from the coarse/fine boundary, so
-            // there the state is left exactly as it is.
-            MultiFab reflux_corr(vars_new[lev][Vars::cons].boxArray(),
-                                 vars_new[lev][Vars::cons].DistributionMap(), nreflux, 0);
-            reflux_corr.setVal(zero);
-            getAdvFluxReg(lev+1)->Reflux(reflux_corr, reflux_comp, 0, nreflux);
-
-            for (MFIter mfi(vars_new[lev][Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-                const Box& bx = mfi.tilebox();
-                const Array4<      Real> cons_arr = vars_new[lev][Vars::cons].array(mfi);
-                const Array4<const Real> corr_arr = reflux_corr.const_array(mfi);
-                const Array4<const Real>  mfx_arr = mapfac[lev][MapFacType::m_x]->const_array(mfi);
-                const Array4<const Real>  mfy_arr = mapfac[lev][MapFacType::m_y]->const_array(mfi);
-                if (SolverChoice::mesh_type == MeshType::ConstantDz) {
-                    ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
-                    {
-                        cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0));
-                    });
-                } else {
-                    const Array4<const Real>   detJ_arr = detJ_cc[lev]->const_array(mfi);
-                    ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
-                    {
-                        cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0))
-                                                       / detJ_arr(i,j,k);
-                    });
-                }
-            } // mfi
-
-            // We need to do this before anything else because refluxing changes the
-            // values of coarse cells underneath fine grids with the assumption they'll
-            // be over-written by averaging down
-            // (rho is not averaged down on an anelastic level, where it is rho0)
-            int src_comp = (solverChoice.compressibility_type[lev] == CompressibilityType::Anelastic) ? 1 : 0;
-            int num_comp = ncomp - src_comp;
-            AverageDownTo(lev,src_comp,num_comp);
-
-            // The impulse the reflux of the pressure gives the coarse/fine faces normal to the
-            // momentum, from this step, given over the next (erf.momentum_reflux, ERF_MomentumReflux.cpp)
-            momentum_reflux(lev);
-
-            // The surface precipitation accumulators under the fine level's patches that
-            // stand on the ground, which (like the state) the fine level tracks better
-            average_down_precip_accumulators(lev);
-
-            // The two-stream surface energy balance's prognostic state, for the same
-            // reason and at the same moment as the state above: level lev+1 has just
-            // finished its subcycles, and every level evolves its own copy of t_sfc
-            // and q_sfc. Left alone those two estimates of one surface drift apart,
-            // and since that surface temperature IS the longwave boundary condition,
-            // the ground would radiate at two temperatures depending on which level
-            // asked.
-            //
-            // Inside the TwoWay block deliberately: under OneWay ERF does not correct
-            // a coarse level with its fine solution at all, and the surface should not
-            // be the one exception. The levels then keep independent surfaces, which
-            // is what OneWay means.
-            //
-            // The ratio is horizontal only -- these are 2D fields collapsed to a single
-            // z index. Note the force-restore ODE is nonlinear in T_s, so the mean of
-            // the fine temperatures is not the temperature the coarse column would have
-            // reached on its own; defining the coarse value as that mean is the ordinary
-            // AMR compromise. The coarse column's next longwave emission then uses
-            // sigma*mean(T)^4 where mean(sigma*T^4) would be exact: about 0.03, 0.2 and
-            // 0.75 W/m^2 low for fine skins spread by +-1, +-2.5 and +-5 K.
-            // ... but only off a level that actually advanced it (seb_balance_runs): every
-            // level that sweeps, and a nest on the ground, whose balance runs on its
-            // parent's downwelling radiation. A nest aloft, one under
-            // erf.ibseb.two_stream_buildings, or one fed by a land-surface model never
-            // advances it: TwoStreamRadiation::advance returns at its top. Its t_sfc and
-            // q_sfc therefore sit frozen at whatever fill_seb_from_coarse wrote when the
-            // level was built, and averaging that down would overwrite the coarse level's
-            // own evolving surface underneath the nest -- pinning the longwave boundary
-            // condition there at its level-creation value.
-            if (force_restore_land.seb_prognostic_active() &&
-                seb_balance_runs(lev+1))
-            {
-                // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and
-                // running totals (seb_prognostic_fields).
-                const IntVect rr2d(refRatio(lev)[0], refRatio(lev)[1], 1);
-                const Vector<MultiFab*> crse_fields = force_restore_land.seb_prognostic_fields(lev);
-                const Vector<MultiFab*> fine_fields = force_restore_land.seb_prognostic_fields(lev+1);
-                AMREX_ALWAYS_ASSERT(fine_fields.size() == crse_fields.size());
-                // With a water column on either level the mean is over the fine land
-                // columns, and a coarse water column keeps its values: the balance does not
-                // run on water, which holds what it started with (ERF_SEBLandAverageDown.H).
-                // The masks are read here each time (one or two reductions and collectives
-                // per pair of levels and coarse step): the answer does not wait for the
-                // radiation to have run on a level, and it follows a mask that is rewritten
-                // during the run. With no water the call is amrex::average_down, as before.
-                const iMultiFab* crse_lmask = lmask_lev[lev  ].empty() ? nullptr : lmask_lev[lev  ][0].get();
-                const iMultiFab* fine_lmask = lmask_lev[lev+1].empty() ? nullptr : lmask_lev[lev+1][0].get();
-                const bool land_only = crse_lmask && fine_lmask &&
-                                       (seb_land_mask_has_water(crse_lmask) ||
-                                        seb_land_mask_has_water(fine_lmask));
-                if (land_only) {
-                    // All fields in one call: one count of the land columns, one copy.
-                    const Vector<const MultiFab*> fine_const(fine_fields.begin(), fine_fields.end());
-                    seb_average_down_land(fine_const, crse_fields, *fine_lmask, *crse_lmask, rr2d);
-                } else {
-                    for (int n = 0; n < fine_fields.size(); ++n) {
-                        if (crse_fields[n] && fine_fields[n]) {
-                            average_down(*fine_fields[n], *crse_fields[n], 0, fine_fields[n]->nComp(), rr2d);
-                        }
-                    }
-                }
-            }
-        }
+        if (finest_level > 0) { synchronize_with_finer(0); }
 
         if (sbm_state_manager && sbm_moisture) {
             sbm_synchronize_levels(nstep);
@@ -1987,9 +1863,6 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
     if (sbm_state_manager && sbm_moisture) {
         sbm_check_budget(nstep);
     }
-
-    // The next coarse step sums the pressure afresh
-    if (momentum_reflux_enabled()) { momentum_reflux_reset(); }
 
     if (is_it_time_for_action(nstep, time, dt_lev0, sum_interval, sum_per)) {
         sum_integrated_quantities(time);
@@ -2129,6 +2002,145 @@ ERF::InitData ()
     InitData_post();
     if (!m_seb_surface_layer_checked) { check_seb_surface_layer(); }
     BL_PROFILE_VAR_STOP(InitData);
+}
+
+/**
+ * Two-way coupling: reflux the fluxes through the coarse/fine faces between levels lev and lev+1
+ * onto level lev, and average level lev+1 down onto it.  This is done once level lev+1 has caught
+ * up with level lev, at the end of each step of level lev: the flux register of the interface is
+ * reset at the start of that step (ERF_TI_slow_rhs_pre.H), so it then holds exactly the fluxes of
+ * that step and of the substeps of level lev+1 inside it.
+ *
+ * @param lev the coarse level (< finest_level)
+ */
+void
+ERF::synchronize_with_finer (int lev)
+{
+    BL_PROFILE("ERF::synchronize_with_finer()");
+    AMREX_ASSERT(lev < finest_level);
+    int ncomp = vars_new[0][Vars::cons].nComp();
+    // This call refluxes the cell-centered variables from the lev/lev+1 interface onto lev:
+    // all "slow" variables, plus (rho theta) on anelastic levels and rho and (rho theta) on
+    // pseudo-incompressible levels and on compressible levels of a flat mesh, where the fine
+    // level advances the momentum on its x- and y- coarse/fine faces itself
+    // (ERF_CFFineMomentum.cpp).  Density is not refluxed on anelastic levels (it is fixed), nor
+    // on compressible levels with terrain, whose fine coarse/fine faces carry the coarse
+    // level's mass flux (CFFaceFluxes).
+    int reflux_comp;
+    if (solverChoice.compressibility_type[lev] == CompressibilityType::PseudoIncompressible ||
+        cf_fine_momentum_active(lev+1)) {
+        reflux_comp = Rho_comp;
+    } else {
+        reflux_comp = RhoTheta_comp;
+    }
+    const int nreflux = ncomp - reflux_comp;
+
+    // The quantity that is conserved is not (rho S), but rather (rho S detJ / m^2), with m
+    // the map scale factor at cell centers.  The reflux correction is to that quantity, so
+    // it goes into a temporary and is added to (rho S) times m^2 / detJ.  Scaling the state
+    // itself and back again is not exact in floating point and changed every cell of the
+    // level by round-off; the correction is zero away from the coarse/fine boundary, so
+    // there the state is left exactly as it is.
+    MultiFab reflux_corr(vars_new[lev][Vars::cons].boxArray(),
+                         vars_new[lev][Vars::cons].DistributionMap(), nreflux, 0);
+    reflux_corr.setVal(zero);
+    getAdvFluxReg(lev+1)->Reflux(reflux_corr, reflux_comp, 0, nreflux);
+
+    for (MFIter mfi(vars_new[lev][Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        const Array4<      Real> cons_arr = vars_new[lev][Vars::cons].array(mfi);
+        const Array4<const Real> corr_arr = reflux_corr.const_array(mfi);
+        const Array4<const Real>  mfx_arr = mapfac[lev][MapFacType::m_x]->const_array(mfi);
+        const Array4<const Real>  mfy_arr = mapfac[lev][MapFacType::m_y]->const_array(mfi);
+        if (SolverChoice::mesh_type == MeshType::ConstantDz) {
+            ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+            {
+                cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0));
+            });
+        } else {
+            const Array4<const Real>   detJ_arr = detJ_cc[lev]->const_array(mfi);
+            ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+            {
+                cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0))
+                                               / detJ_arr(i,j,k);
+            });
+        }
+    } // mfi
+
+    // We need to do this before anything else because refluxing changes the
+    // values of coarse cells underneath fine grids with the assumption they'll
+    // be over-written by averaging down
+    // (rho is not averaged down on an anelastic level, where it is rho0)
+    int src_comp = (solverChoice.compressibility_type[lev] == CompressibilityType::Anelastic) ? 1 : 0;
+    int num_comp = ncomp - src_comp;
+    AverageDownTo(lev,src_comp,num_comp);
+
+    // The surface precipitation accumulators under the fine level's patches that
+    // stand on the ground, which (like the state) the fine level tracks better
+    average_down_precip_accumulators(lev);
+
+    // The two-stream surface energy balance's prognostic state, for the same
+    // reason and at the same moment as the state above: level lev+1 has just
+    // finished its subcycles, and every level evolves its own copy of t_sfc
+    // and q_sfc. Left alone those two estimates of one surface drift apart,
+    // and since that surface temperature IS the longwave boundary condition,
+    // the ground would radiate at two temperatures depending on which level
+    // asked.
+    //
+    // Inside the TwoWay block deliberately: under OneWay ERF does not correct
+    // a coarse level with its fine solution at all, and the surface should not
+    // be the one exception. The levels then keep independent surfaces, which
+    // is what OneWay means.
+    //
+    // The ratio is horizontal only -- these are 2D fields collapsed to a single
+    // z index. Note the force-restore ODE is nonlinear in T_s, so the mean of
+    // the fine temperatures is not the temperature the coarse column would have
+    // reached on its own; defining the coarse value as that mean is the ordinary
+    // AMR compromise. The coarse column's next longwave emission then uses
+    // sigma*mean(T)^4 where mean(sigma*T^4) would be exact: about 0.03, 0.2 and
+    // 0.75 W/m^2 low for fine skins spread by +-1, +-2.5 and +-5 K.
+    // ... but only off a level that actually advanced it (seb_balance_runs): every
+    // level that sweeps, and a nest on the ground, whose balance runs on its
+    // parent's downwelling radiation. A nest aloft, one under
+    // erf.ibseb.two_stream_buildings, or one fed by a land-surface model never
+    // advances it: TwoStreamRadiation::advance returns at its top. Its t_sfc and
+    // q_sfc therefore sit frozen at whatever fill_seb_from_coarse wrote when the
+    // level was built, and averaging that down would overwrite the coarse level's
+    // own evolving surface underneath the nest -- pinning the longwave boundary
+    // condition there at its level-creation value.
+    if (force_restore_land.seb_prognostic_active() &&
+        seb_balance_runs(lev+1))
+    {
+        // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and
+        // running totals (seb_prognostic_fields).
+        const IntVect rr2d(refRatio(lev)[0], refRatio(lev)[1], 1);
+        const Vector<MultiFab*> crse_fields = force_restore_land.seb_prognostic_fields(lev);
+        const Vector<MultiFab*> fine_fields = force_restore_land.seb_prognostic_fields(lev+1);
+        AMREX_ALWAYS_ASSERT(fine_fields.size() == crse_fields.size());
+        // With a water column on either level the mean is over the fine land
+        // columns, and a coarse water column keeps its values: the balance does not
+        // run on water, which holds what it started with (ERF_SEBLandAverageDown.H).
+        // The masks are read here each time (one or two reductions and collectives
+        // per pair of levels and coarse step): the answer does not wait for the
+        // radiation to have run on a level, and it follows a mask that is rewritten
+        // during the run. With no water the call is amrex::average_down, as before.
+        const iMultiFab* crse_lmask = lmask_lev[lev  ].empty() ? nullptr : lmask_lev[lev  ][0].get();
+        const iMultiFab* fine_lmask = lmask_lev[lev+1].empty() ? nullptr : lmask_lev[lev+1][0].get();
+        const bool land_only = crse_lmask && fine_lmask &&
+                               (seb_land_mask_has_water(crse_lmask) ||
+                                seb_land_mask_has_water(fine_lmask));
+        if (land_only) {
+            // All fields in one call: one count of the land columns, one copy.
+            const Vector<const MultiFab*> fine_const(fine_fields.begin(), fine_fields.end());
+            seb_average_down_land(fine_const, crse_fields, *fine_lmask, *crse_lmask, rr2d);
+        } else {
+            for (int n = 0; n < fine_fields.size(); ++n) {
+                if (crse_fields[n] && fine_fields[n]) {
+                    average_down(*fine_fields[n], *crse_fields[n], 0, fine_fields[n]->nComp(), rr2d);
+                }
+            }
+        }
+    }
 }
 // This is called from main.cpp and handles all initialization, whether from start or restart
 void

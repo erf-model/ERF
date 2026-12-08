@@ -990,12 +990,16 @@ void erf_slow_rhs_pre (int level, int finest_level,
         // On anelastic levels we reflux (rho theta); the density is fixed so there is no density flux.
         //       On pseudo-incompressible levels the density evolves, so we reflux rho and (rho theta).
         //       On compressible levels we reflux (rho theta): its flux here is the part carried by the
-        //       stage momenta, and the acoustic substeps register the rest; their density is not refluxed
-        //       (see ERF::post_timestep).
+        //       stage momenta (all of it without substeps), and the acoustic substeps register the rest.
+        //       On a flat mesh, where a fine level advances its x- and y- coarse/fine faces itself
+        //       (ERF_CFFineMomentum.cpp), we reflux rho too; with terrain the coarse/fine faces of a
+        //       fine level carry the coarse mass flux, and density is not refluxed
+        //       (see ERF::synchronize_with_finer).
         // The flux components are indexed by conserved state component, which is why srccomp and
         //       destcomp below are both the state component being refluxed.
         if (l_reflux) {
-            int strt_comp_reflux = (l_fixed_rho || !l_anelastic) ? RhoTheta_comp : Rho_comp;
+            int strt_comp_reflux = (l_fixed_rho || (!l_anelastic && !SolverChoice::cf_fine_momentum_mesh()))
+                                 ? RhoTheta_comp : Rho_comp;
             int  num_comp_reflux = RhoTheta_comp + 1 - strt_comp_reflux;
             if (level < finest_level) {
                 fr_as_crse->CrseAdd(mfi, {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},

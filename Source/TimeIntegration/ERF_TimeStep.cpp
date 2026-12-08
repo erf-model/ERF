@@ -365,6 +365,12 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
         // The finer level has now reached this level's new time; make the two agree
         // exactly rather than to within the roundoff of summing its substeps.
         t_new[lev+1] = t_new[lev];
+
+        // Two-way coupling: the finer level onto this one, before this level's next step resets
+        // the flux register of their interface.  Level 0 is synchronized in post_timestep.
+        if (solverChoice.coupling_type == CouplingType::TwoWay && lev > 0) {
+            synchronize_with_finer(lev);
+        }
 #ifdef ERF_USE_FIRE
         // A fire on a finer level has reached this time too; its fields take the same time
         if (m_fire_coupler && m_fire_coupler->level() > lev) {

@@ -1681,6 +1681,17 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
+        // The fine level always advances the normal momentum on its x- and y- coarse/fine faces
+        // where it can (ERF_CFFineMomentum.cpp); the options that chose between that and the
+        // reflux of the pressure impulse are gone
+        for (const char* gone : {"cf_fine_momentum", "momentum_reflux"}) {
+            if (pp.contains(gone)) {
+                amrex::Abort(std::string("erf.") + gone + " has been removed: on fully compressible "
+                             "levels of a flat mesh the fine level advances the momentum on its x- and "
+                             "y- coarse/fine faces itself, and rho and (rho theta) are refluxed");
+            }
+        }
+
         // Log-law share of the wall coarse face's flux among its fine sub-faces at the lateral
         // coarse/fine faces (erf-model/ERF#4920): the immersed surface or a surface-layer bottom
         // (checked in check_params); constant dz, not EB terrain. The roughness length defaults
@@ -3361,6 +3372,26 @@ struct SolverChoice {
     {
         return level_substeps(lev) &&
                dampingChoice.rayleigh_damping_type == RayleighDampingType::FastExplicit;
+    }
+
+    // Whether the mesh is one on which a fine level advances the normal momentum on its x- and y-
+    // coarse/fine faces itself (ERF_CFFineMomentum.cpp): flat, of constant or stretched dz, without EB
+    [[nodiscard]] static bool cf_fine_momentum_mesh () noexcept
+    {
+        return mesh_type != MeshType::VariableDz &&
+               terrain_type != TerrainType::EB &&
+               terrain_type != TerrainType::MovingFittedMesh;
+    }
+
+    // Whether level lev (> 0) advances the normal momentum on its x- and y- coarse/fine faces
+    // itself, with the composite pressure gradient (ERF_CFFineMomentum.cpp): on such a mesh, with
+    // the level and the one under it fully compressible
+    [[nodiscard]] bool cf_fine_momentum (int lev) const noexcept
+    {
+        return lev > 0 && lev < static_cast<int>(compressibility_type.size()) &&
+               cf_fine_momentum_mesh() &&
+               compressibility_type[lev  ] == CompressibilityType::FullyCompressible &&
+               compressibility_type[lev-1] == CompressibilityType::FullyCompressible;
     }
 
     // Whether the vertical pressure gradient on level lev, in the slow and the fast terms, uses

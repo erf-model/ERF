@@ -832,6 +832,10 @@ void ERF::advance_dycore (int level,
         }
     }
 
+    // The time of the stage state, which slow_rhs_fun_pre sets for the acoustic substeps of the
+    // stage (ERF_CFFineMomentum.cpp)
+    double cf_stage_time = old_time;
+
 #include "ERF_TI_no_substep_fun.H"
 #include "ERF_TI_substep_fun.H"
 #include "ERF_TI_slow_rhs_pre.H"

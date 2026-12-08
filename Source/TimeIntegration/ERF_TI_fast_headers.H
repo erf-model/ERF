@@ -31,6 +31,11 @@ struct CFFaceFluxes {
     amrex::MultiFab* rec_w_old = nullptr;
     std::array<const amrex::MultiFab*, AMREX_SPACEDIM> tgt {{AMREX_D_DECL(nullptr, nullptr, nullptr)}};
     const amrex::MultiFab* tgt_w = nullptr;
+    // The fine-owned momentum (ERF_CFFineMomentum.cpp): on the x- and y- coarse/fine faces of a fine
+    // level, the coarse (rho theta)'' outside the face and the side the level is on, and dx_f
+    // over the distance between the centers of the fine and the coarse cell, 2/(r+1)
+    std::array<const amrex::MultiFab*, 2> cmp {{nullptr, nullptr}};
+    std::array<amrex::Real, 2> cmp_fac {{amrex::Real(1), amrex::Real(1)}};
 };
 
 /**
@@ -67,7 +72,6 @@ void erf_substep_NS (int step, int nrk, int level, int finest_level,
                      const amrex::Real l_damp_coef,
                      const amrex::Real beta_d,
                      const CFFaceFluxes& cf_fluxes,
-                     amrex::MultiFab* mom_reflux_p,
                      const amrex::GpuArray<bool,4>& lateral_walls);
 
 /**

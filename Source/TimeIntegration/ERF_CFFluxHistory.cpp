@@ -28,6 +28,10 @@
  * the Omega of its coarse/fine z-faces, and so (rho w) there follows from its own (rho u) and
  * (rho v) and the terrain slopes.
  *
+ * On a flat mesh (erf_substep_NS) the fine level advances the momentum on its x- and y-
+ * coarse/fine faces itself instead, with the composite pressure gradient, and rho and (rho theta)
+ * are refluxed (ERF_CFFineMomentum.cpp): only its z coarse/fine faces take the coarse fluxes here.
+ *
  * This is done for the fast integrators without terrain and with fixed terrain (erf_substep_NS,
  * erf_substep_T), not with moving terrain (erf_substep_MT).  It is done under one-way coupling
  * too, so that the fine level sees the same fluxes through its coarse/fine faces whether or
@@ -103,6 +107,7 @@ ERF::cf_flux_history (int lev)
 
     for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
         BoxList slabs;
+        BoxList cells;
         Vector<int> owner;
         for (int n = 0; n < fba.size(); ++n) {
             const Box& b = fba[n];
@@ -126,6 +131,16 @@ ERF::cf_flux_history (int lev)
 
                     // The coarse faces under them, with a face on each side for the slopes
                     Box slab = amrex::coarsen(f, rr);
+
+                    // In x and y, the coarse cells outside them (ERF_CFFineMomentum.cpp)
+                    if (dir < 2) {
+                        const int ic = slab.smallEnd(dir);
+                        Box c = amrex::convert(slab, IntVect::TheZeroVector());
+                        c.setRange(dir, (side == 0) ? ic - 1 : ic);
+                        cells.push_back(c);
+                        H.slab_side[dir].push_back(side);
+                    }
+
                     for (int t = 0; t < AMREX_SPACEDIM; ++t) {
                         if (t != dir) { slab.grow(t, 1); }
                     }
@@ -139,6 +154,7 @@ ERF::cf_flux_history (int lev)
         if (!slabs.isEmpty()) {
             H.sba[dir] = BoxArray(slabs);
             H.sdm[dir] = DistributionMapping(owner);
+            if (dir < 2) { H.cba[dir] = BoxArray(cells); }
         }
     }
 
@@ -146,6 +162,11 @@ ERF::cf_flux_history (int lev)
         H.tgt[dir].define(convert(fba, IntVect::TheDimensionVector(dir)), fdm, 2, 0);
     }
     H.tgt_w.define(convert(fba, IntVect::TheDimensionVector(2)), fdm, 1, 0);
+    if (cf_fine_momentum_active(lev)) {
+        for (int dir = 0; dir < 2; ++dir) {
+            H.cmp[dir].define(convert(fba, IntVect::TheDimensionVector(dir)), fdm, 2, 0);
+        }
+    }
 
     return H;
 }
@@ -189,7 +210,9 @@ ERF::cf_flux_history_record (int crse_lev, int fast_step, int n_sub, Real t_beg,
     H.complete = false;
     if (static_cast<int>(H.flux[0].size()) != n_sub) { return; }
 
-    for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+    // A fine level that advances its x- and y- coarse/fine faces itself takes only the z-fluxes
+    const int dir_lo = cf_fine_momentum_active(crse_lev+1) ? 2 : 0;
+    for (int dir = dir_lo; dir < AMREX_SPACEDIM; ++dir) {
         if (H.sba[dir].empty()) { continue; }
         MultiFab& f = H.flux[dir][fast_step];
         f.define(H.sba[dir], H.sdm[dir], 1, 0);
@@ -255,7 +278,9 @@ ERF::cf_flux_history_targets (int lev, Real t_beg, Real t_end)
     }
     H.tgt_w.setVal(zero);
 
-    for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+    // A level on a flat mesh advances its x- and y- coarse/fine faces itself (ERF_CFFineMomentum.cpp)
+    const int dir_lo = cf_fine_momentum_active(lev) ? 2 : 0;
+    for (int dir = dir_lo; dir < AMREX_SPACEDIM; ++dir) {
         if (H.sba[dir].empty()) { continue; }
         const bool do_w = (dir == 2);
         for (MFIter mfi(H.flux[dir][0]); mfi.isValid(); ++mfi) {
