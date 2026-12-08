@@ -2,7 +2,7 @@
 """
 Dense reference test for the matrix-free EnKF-SRF (SquallLine2D), initial state.
 
-    python3 -I dense_reference_test.py [--case-dir DIR] [--out-dir DIR]
+    python3 -I dense_reference_test.py --inputs-file FILE [--case-dir DIR] [--out-dir DIR]
 
 Steps
   1. read the N forecast members (DA_Cycle_0/member_XX/plotfiles/plt00000)
