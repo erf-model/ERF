@@ -199,7 +199,10 @@ refinement indicator, the region is refined up to the maximum level specified in
 If a box indicator's ``max_level`` is above ``amr.max_level`` (for example an inputs file written for
 more levels than the run has), a box given in real space (``in_box_lo``/``in_box_hi``) is refined up to
 ``amr.max_level``, while a box given in index space (``in_box_lo_indices`` or ``in_box_lo_indices_crse``)
-stops the run, since its indices belong to a level the run does not have.
+stops the run, since its indices belong to a level the run does not have. A real-space box so lowered is
+ignored, with a message, where level ``amr.max_level`` is read from ``nc_init_file_<lev>`` files.
+A box whose ``in_box_hi`` does not exceed ``in_box_lo`` in every direction, or that lies outside the
+domain, stops the run.
 Error messages are generated to help users adjust the refinements to create a valid box at each level.
 
 

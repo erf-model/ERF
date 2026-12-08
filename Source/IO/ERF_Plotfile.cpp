@@ -2485,9 +2485,13 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
         } else if (plotfile_type == PlotFileType::Netcdf) {
              AMREX_ALWAYS_ASSERT(solverChoice.mesh_type != MeshType::VariableDz);
              // One file per region, numbered _d01 (level 0), _d02, ... across all the levels, so that
-             //    two regions at one level do not write the same file as a region at the next level
+             //    two regions at one level do not write the same file as a region at the next level.
+             //    The regions of level lev start at _d<lev+1> or after the last file of the levels
+             //    below, whichever is later, so a level that has no region does not move the names
+             //    of the finer levels
              int file_number = 0;
              for (int lev = 0; lev <= finest_level; ++lev) {
+                 file_number = std::max(file_number, lev);
                  for (int which_box = 0; which_box < num_boxes_at_level[lev]; which_box++) {
                      ++file_number;
                      Box bounding_region = (lev == 0)  ? geom[lev].Domain() : boxes_at_level[lev][which_box];
