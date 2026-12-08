@@ -2,7 +2,7 @@
 """
 Dense reference test for the matrix-free EnKF-SRF (SquallLine2D), initial state.
 
-    python3 -I dense_reference_test.py [--case-dir DIR] [--out-dir DIR]
+    python3 -I dense_reference_test.py --inputs-file FILE [--case-dir DIR] [--out-dir DIR]
 
 Steps
   1. read the N forecast members (DA_Cycle_0/member_XX/plotfiles/plt00000)
@@ -21,11 +21,28 @@ VARNAMES_ENS = ["density", "theta", "x_velocity", "y_velocity",
 THETA = 1                      # index of theta in VARNAMES_ENS (as in Apply_H)
 R_DIAG_THETA = 1.0             # compute_R_diag_vals: R[0] = 1.0 (variance)
 
-# ---- da.* inputs (copied from inputs_fine_mesh_withDA) ----------------------
-ROI_LO = (-10000.0, 0.0, 0.0)
-ROI_HI = (10000.0, 400.0, 12000.0)
-STRIDE = (8, 4, 8)
+# ---- da.* inputs, set from --inputs-file by read_da_inputs() ----------------
+ROI_LO = ROI_HI = STRIDE = None
 
+
+def read_da_inputs(path):
+    """Parse da.obs_roi_lo/hi and da.roi_stride_{x,y,z} from an ERF inputs file."""
+    global ROI_LO, ROI_HI, STRIDE
+    kv = {}
+    with open(path) as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if "=" in line:
+                k, v = line.split("=", 1)
+                kv[k.strip()] = v.split()
+    def vec(key):
+        if key not in kv or len(kv[key]) != 3:
+            raise SystemExit("%s: missing or malformed '%s'" % (path, key))
+        return tuple(float(v) for v in kv[key])
+    ROI_LO = vec("da.obs_roi_lo")
+    ROI_HI = vec("da.obs_roi_hi")
+    STRIDE = tuple(int(kv.get("da.roi_stride_" + c, ["1"])[0]) for c in "xyz")
+    print("ROI_LO", ROI_LO, "ROI_HI", ROI_HI, "STRIDE", STRIDE)
 
 # ------------------------------- plotfile I/O --------------------------------
 class PlotFile:
@@ -141,12 +158,15 @@ def obs_selector(idx):
 def main():
     ap = argparse.ArgumentParser()
     here = os.path.dirname(os.path.abspath(__file__))
+    ap.add_argument("--inputs-file", required=True,
+                    help="ERF inputs file with da.obs_roi_lo/hi and da.roi_stride_x/y/z")
     ap.add_argument("--case-dir", default=os.path.dirname(here))
     ap.add_argument("--out-dir", default=here)
     ap.add_argument("--da-iter", type=int, default=0)
     ap.add_argument("--fcst-plt", default="plt00000")
     ap.add_argument("--obs-plt", default="plt03600")
     a = ap.parse_args()
+    read_da_inputs(a.inputs_file)
 
     cyc = os.path.join(a.case_dir, "DA_Cycle_%d" % a.da_iter)
     mdirs = sorted(glob.glob(os.path.join(cyc, "member_[0-9]*")))
