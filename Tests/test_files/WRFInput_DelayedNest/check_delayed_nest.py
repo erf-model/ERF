@@ -16,6 +16,8 @@ Each leg ran in its own directory under run_dir and wrote a plotfile every step:
   same      d03 starts with d02: both appear on the step that starts at t = 2 s
   dt02      steps of 0.2 s, whose sum after ten is 1.9999999999999998 s: d02 and d03
             must still appear on the steps that start at 2 s and 4 s
+  slm       with SLM, whose nests read their land state from their own files: d02 and d03
+            must appear as in noregrid
 """
 
 import argparse
@@ -105,6 +107,7 @@ def main():
     check_timing(noregrid, (2.0, 4.0), _read_cell_h)
     check_timing(args.run_dir / "same", (2.0, 2.0), _read_cell_h)
     check_timing(args.run_dir / "dt02", (2.0, 4.0), _read_cell_h)
+    check_timing(args.run_dir / "slm", (2.0, 4.0), _read_cell_h)
 
     names = [p.name for p in plotfiles(noregrid)]
     n = same_files(noregrid, args.run_dir / "regrid1", names)

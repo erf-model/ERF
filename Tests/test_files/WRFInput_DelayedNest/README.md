@@ -26,7 +26,10 @@ The case checks that:
 - a d03 that starts with d02 appears on the same step as d02, although it can only be tagged
   once level 1 exists;
 - a d03 closer to d02's corner than the proper-nesting buffer stops the run. Without the
-  check, a regrid would either clip d03 or grow level 1 beyond d02.
+  check, a regrid would either clip d03 or grow level 1 beyond d02;
+- with the SLM land model, each nest reads its land state from its own file when it is
+  made. SLM must exist on the level before that read; it used to be built after it, and
+  the run crashed (issue 5559).
 
 Before the change, without `erf.regrid_int` neither nest appeared; with it, d03 was tagged
 at t = 2 s, the time of d02's start plus the elapsed time, which counts d02's delay twice.
@@ -36,9 +39,9 @@ at t = 2 s, the time of d02's start plus the elapsed time, which counts d02's de
 | File | Role |
 |---|---|
 | `WRFInput_DelayedNest.i` | The deck: 16 x 16 x 8 cells of 1 km, three levels, ratio 2 in x and y, blocking factor 4, a plotfile every step for 8 steps of 1 s. |
-| `make_wrfinput.py` | Writes `wrfinput_d01`, `wrfinput_d02` (12 x 12 cells of 500 m, level-1 cells 12..23, 8..19), `wrfinput_d03` (8 x 8 cells of 250 m, level-2 cells 32..39, 24..31), `wrfinput_d03_same` (that d03 starting with d02) and `wrfinput_d03_edge` (d03 two d02 cells in from its corner). The state is at rest with a 0.5 K theta bump, placed by position so the files agree where they overlap. |
+| `make_wrfinput.py` | Writes `wrfinput_d01`, `wrfinput_d02` (12 x 12 cells of 500 m, level-1 cells 12..23, 8..19), `wrfinput_d03` (8 x 8 cells of 250 m, level-2 cells 32..39, 24..31), `wrfinput_d03_same` (that d03 starting with d02) and `wrfinput_d03_edge` (d03 two d02 cells in from its corner), and `wrfinput_slm_d01`..`d03`: the first three with the land and soil fields SLM reads (grassland on loam, four Noah soil layers). The state is at rest with a 0.5 K theta bump, placed by position so the files agree where they overlap. |
 | `check_delayed_nest.py` | The checker (below). |
-| `../../RunWRFInputDelayedNest.cmake` | Writes the files, runs the eight legs, checks that the edge leg stops, then runs the checker. |
+| `../../RunWRFInputDelayedNest.cmake` | Writes the files, runs the nine legs, checks that the edge leg stops, then runs the checker. |
 
 ## Data
 
@@ -60,18 +63,20 @@ By hand, from an empty directory:
 cmake -DPYTHON=python3 -DTEST_DIR=<ERF>/Tests/test_files/WRFInput_DelayedNest \
       -DRUN_DIR=$PWD -DERF_EXECUTABLE=<erf executable> \
       -DPLOTFILE_READER_DIR=<ERF>/Exec/Tools \
+      -DSLM_PARAMETER_FILE=<ERF>/Tests/test_files/SLM_AWAKEN/NoahmpTable.TBL \
       -P <ERF>/Tests/RunWRFInputDelayedNest.cmake
 ```
 
 ## Expected Results
 
 The legs run in `noregrid/`, `regrid1/`, `restart/`, `restart2/`, `restart4/`, `same/`,
-`dt02/` and `edge/`. The checker prints:
+`dt02/`, `slm/` and `edge/`. The checker prints:
 
 ```
 noregrid: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
 same: d02 and d03 appear at (2.0, 2.0) s on the boxes of their files
 dt02: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
+slm: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
 regrid1: <n> plotfile files equal to noregrid, byte for byte
 restart: <n> plotfile files equal to noregrid, byte for byte
 restart2: <n> plotfile files equal to noregrid, byte for byte

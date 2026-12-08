@@ -856,10 +856,14 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
         }
         rad_interp_from_coarse_pending[lev] = use_surface_only ? 1 : 0;
 
-        // SLM must allocate its exposed fields before ERF reads the WRF
-        // surface fields into them. NoahMP initialization remains deferred
-        // until the atmospheric state has been filled from coarse.
-        if (use_surface_only && solverChoice.lsm_type == LandSurfaceType::SLM) {
+        // SLM must allocate its exposed fields before ERF reads the level's own file into
+        // them (init_from_wrfinput, init_lsm_from_metgrid), whether or not the atmospheric
+        // state comes from the file too: a nest whose file starts after level 0 is made here,
+        // during the run (erf-model/ERF#5559). With its own file the level takes nothing from
+        // its parent, as in MakeNewLevelFromScratch, which also builds SLM before the read.
+        // NoahMP initialization remains deferred until the atmospheric state has been filled
+        // from coarse.
+        if (solverChoice.lsm_type == LandSurfaceType::SLM) {
             make_lsm_at_level(lev, false, lev-1, false, true);
             lsm_initialized = true;
         }

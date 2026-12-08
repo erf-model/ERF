@@ -2,6 +2,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -241,6 +242,25 @@ read_checkpoint_range (const std::filesystem::path& checkpoint, const int lev,
     amrex::VisMF::Read(mf, (checkpoint / ("Level_" + std::to_string(lev)) /
                             ("SLM_" + name)).generic_string());
     return {mf.min(0), mf.max(0)};
+}
+
+/**
+ * Returns the value of an SLM field at one cell, from whichever rank owns it. The cell may
+ * be in a z ghost layer, as the surface plane k = 0 is.
+ */
+amrex::Real value_at (const amrex::MultiFab& mf, const amrex::IntVect& iv)
+{
+    amrex::Real v = std::numeric_limits<amrex::Real>::lowest();
+    for (amrex::MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        if (amrex::grow(mfi.validbox(), 2, mf.nGrow(2)).contains(iv)) {
+            amrex::FArrayBox fab(amrex::Box(iv, iv), 1, amrex::The_Pinned_Arena());
+            fab.copy<amrex::RunOn::Device>(mf[mfi], amrex::Box(iv, iv), 0, amrex::Box(iv, iv), 0, 1);
+            amrex::Gpu::streamSynchronize();
+            v = fab(iv);
+        }
+    }
+    amrex::ParallelDescriptor::ReduceRealMax(v);
+    return v;
 }
 
 void configure_slm_parameters ()
@@ -1091,6 +1111,33 @@ TEST_F(SLMInterfaceTest, TransfersCategoriesPiecewiseConstant)
         }
     }
     EXPECT_GT(n_checked, 0);
+}
+
+// Motivation (erf-model/ERF#5558): SLM keeps the vegetation fraction and its range in the
+// surface plane k = 0 and the top soil layer, but a level made from another gets only the soil
+// layers. The k = 0 plane kept the 1 (fraction) and 0 (range) of Init, and the fraction 1 was
+// then copied over the transferred one, so the canopy covered every cell of the new level.
+TEST_F(SLMInterfaceTest, ProcessedTransferKeepsTheVegetationFraction)
+{
+    initialize_multilevel(2);
+    seed_transfer_state(0, amrex::Real(290.0), amrex::Real(290.0),
+                        amrex::Real(0.3), amrex::Real(0.0));
+    get_slm_data(land_surface, 0, "veg_frac")->setVal(0.38);
+    get_slm_data(land_surface, 0, "veg_frac_min")->setVal(0.2);
+    get_slm_data(land_surface, 0, "veg_frac_max")->setVal(0.6);
+
+    land_surface.Initialize_From_Source(1, 0, amrex::IntVect(2),
+                                         LSMTransferMode::ProcessedState);
+
+    const amrex::Real tol = amrex::Real(1.0e-12);
+    for (const auto& [name, value] : std::vector<std::pair<std::string, amrex::Real>>{
+             {"veg_frac", 0.38}, {"veg_frac_min", 0.2}, {"veg_frac_max", 0.6}}) {
+        const auto* mf = get_slm_data(land_surface, 1, name.c_str());
+        for (const int k : {0, -1}) {
+            EXPECT_NEAR(value_at(*mf, amrex::IntVect(AMREX_D_DECL(2, 1, k))), value, tol)
+                << name << " at k = " << k;
+        }
+    }
 }
 
 TEST_F(SLMInterfaceTest, TransfersProcessedStateFromLevelZero)
