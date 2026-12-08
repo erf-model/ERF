@@ -136,7 +136,7 @@ read_from_metgrid (int lev, int /*itime*/,
 {
     Print() << "Loading header data from NetCDF file at level " << lev << std::endl;
 
-    int NC_nlev = 0; // the met_em levels, num_metgrid_levels
+    int NC_nlev = 0; // the number of met_em levels
 
     if (ParallelDescriptor::IOProcessor()) {
         auto ncf = ncutils::NCFile::open(fname, NC_CLOBBER | NC_NETCDF4);
@@ -153,7 +153,14 @@ read_from_metgrid (int lev, int /*itime*/,
             ncf.get_attr("DY", attr); NC_dy = attr[0];
         }
 
-        if (ncf.has_dim("num_metgrid_levels")) {
+        // Count the levels from GHT itself, (Time, levels, south_north, west_east), rather
+        // than from the name of its level dimension, so that a file whose dimension is not
+        // called num_metgrid_levels is still read in full
+        if (ncf.has_var("GHT")) {
+            const std::vector<size_t> shape = ncf.var("GHT").shape();
+            if (shape.size() == 4) { NC_nlev = static_cast<int>(shape[1]); }
+        }
+        if (NC_nlev == 0 && ncf.has_dim("num_metgrid_levels")) {
             NC_nlev = static_cast<int>(ncf.dim("num_metgrid_levels").len());
         }
 
@@ -204,6 +211,14 @@ read_from_metgrid (int lev, int /*itime*/,
     ParallelDescriptor::Bcast(&NC_dx,        1, ioproc);
     ParallelDescriptor::Bcast(&NC_dy,        1, ioproc);
     ParallelDescriptor::Bcast(&NC_nlev,      1, ioproc);
+
+    if (NC_nlev <= 0) {
+        Abort("Could not find the number of levels of GHT in " + fname);
+    }
+    if (NC_nlev > METGRID_MAX_LEVELS) {
+        Abort(fname + " has " + std::to_string(NC_nlev) + " levels; the metgrid interpolation "
+              "holds at most " + std::to_string(METGRID_MAX_LEVELS));
+    }
 
     // The date string, so that every rank has the same value
     int date_len = ParallelDescriptor::IOProcessor() ? static_cast<int>(NC_dateTime.size()) : 0;
@@ -290,6 +305,7 @@ read_from_metgrid (int lev, int /*itime*/,
     // Read the netcdf file and fill these IABs
     Print() << "Building initial IABS from file " << fname << std::endl;
     Vector<int> success_i; success_i.resize(NC_iabs.size());
+    // LANDMASK is 2D, so ERF's domain (rather than read_domain) is right here
     BuildFABsFromNetCDFFile<IArrayBox,int>(domain, fname, NC_inames, NC_idim_types, NC_iabs, success_i);
     for (int i = 0; i < success_i.size(); i++) {
         flag_lmask = (NC_inames[i] == "LANDMASK" && success_i[i] == 1) ? 1 : 0;
