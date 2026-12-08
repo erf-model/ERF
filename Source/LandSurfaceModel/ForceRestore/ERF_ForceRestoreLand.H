@@ -17,6 +17,7 @@
 #include <ERF_ForceRestoreHydrologyState.H>
 #include <ERF_ForceRestorePrecipRate.H>
 #include <ERF_ForceRestoreSnowState.H>
+#include <ERF_ForceRestoreSoilIceState.H>
 #include <ERF_SEBSurfaceMaps.H>
 #include <ERF_SEBTypeMaps.H>
 #include <ERF_SurfacePrecipitation.H>
@@ -393,6 +394,10 @@ public:
     [[nodiscard]] const amrex::MultiFab* snow_swe (int lev) { return active() ? m_snow.swe(lev) : nullptr; }
     [[nodiscard]] const amrex::MultiFab* snow_totals (int lev) { return active() ? m_snow.totals(lev) : nullptr; }
 
+    /** @brief The soil ice content [m^3/m^3] (ForceRestoreSoilIce::Layer components) and its running totals (ForceRestoreSoilIce::Total components) [kg/m^2]; nullptr without erf.radiation.seb_soil_freezing_enable. Read-only: for output. */
+    [[nodiscard]] const amrex::MultiFab* soil_ice (int lev) { return active() ? m_soil_ice.ice(lev) : nullptr; }
+    [[nodiscard]] const amrex::MultiFab* soil_ice_totals (int lev) { return active() ? m_soil_ice.totals(lev) : nullptr; }
+
     /**
      * @brief With erf.radiation.seb_snow_roughness, write the roughness length with snow
      * into @p z0 (ForceRestoreSnow::apply_roughness): it holds the snow-free roughness
@@ -503,6 +508,7 @@ private:
     ForceRestorePrecipRate m_precip;                                // rain and snowfall of the step (ERF_ForceRestorePrecipRate.H)
     ForceRestoreHydrology m_hydro;                                  // rain, runoff, drainage (ERF_ForceRestoreHydrologyState.H)
     ForceRestoreSnow m_snow;                                        // snow water equivalent (ERF_ForceRestoreSnowState.H)
+    ForceRestoreSoilIce m_soil_ice;                                 // frozen soil water (ERF_ForceRestoreSoilIceState.H)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_moisture;    // seb_surface_moisture (seb_surface_layer_uses_moisture)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_down_restart; // shortwave down of the checkpoint, until the first radiation call (read_checkpoint)
     std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;            // the category tables of seb_surface_moisture, in device memory

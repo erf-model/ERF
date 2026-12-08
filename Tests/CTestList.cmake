@@ -723,6 +723,45 @@ function(add_test_two_stream_seb_snow TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_snow)
 
+# The force-restore soil ice of the two-stream surface energy balance, on the
+# TwoStream_SEBSoilIce deck: cold soil without and with the soil ice, where the surface and
+# deep water must freeze at the rates of Boone et al. (2000) Eqs. 9-10 with the latent heat
+# in T_s and T_deep and each layer's water kept; deep ice beyond the depth limit (Eq. 13);
+# the freezing leg restarted half-way, which must match it (fcompare), and on two levels;
+# warm soil, the same with and without the soil ice when there is no ice (fcompare), and
+# melting when there is; under snow (Eq. 8) and under a canopy (Eqs. 11 and 17); and with
+# drainage toward the field capacity of the pores the ice leaves (Eq. 17a)
+# (Tests/RunTwoStreamSEBSoilIce.cmake,
+# Tests/test_files/TwoStream_SEBSoilIce/check_two_stream_seb_soil_ice.py).
+function(add_test_two_stream_seb_soil_ice TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSoilIce")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSoilIce.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_SEB_SOIL_ICE_CHECKER}"
+        "-DSTEPS=10"
+        "-DDT=1.0"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilIce.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_soil_ice)
+
 # The land mask in the two-stream force-restore balance: the case's deck with erf.is_land = 1
 # and = 0. A water column must keep its skin and soil water, be left out of the means, and
 # give the sweep the surface layer's sea surface temperature as the longwave boundary
@@ -4215,6 +4254,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
+    # The force-restore soil ice on its own deck: freezing, the depth limit, melting, no ice,
+    # under snow, under a canopy and with drainage, across a restart and on two levels.
+    add_test_two_stream_seb_soil_ice(TwoStream_SEBSoilIce)
     # The balance over water: the state is held and the sweep takes the sea surface
     # temperature. With the balance run on every column (the behavior before this test) the
     # water run's skin moves and the two runs' net longwave agree at step 1.
@@ -4340,6 +4382,84 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  "must be at or above erf.radiation.seb_soil_porosity"
                  "erf.radiation.seb_precipitation_source=microphysics erf.radiation.seb_soil_porosity=0.4 erf.radiation.seb_prognostic_q_max=0.3")
 
+  # Each start-up check of the force-restore soil ice stops the run with its own message:
+  # one step per check, with the inputs that reach it. The checks of an input given without
+  # the soil ice use the deck without it; the others the soil-ice deck.
+  add_test_abort(TwoStream_SEBSoilIceAbortSfcDefaultUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_soil_ice_sfc_default is used only with"
+                 "erf.radiation.seb_soil_ice_sfc_default=0.05")
+  add_test_abort(TwoStream_SEBSoilIceAbortDeepDefaultUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_soil_ice_deep_default is used only with"
+                 "erf.radiation.seb_soil_ice_deep_default=0.05")
+  add_test_abort(TwoStream_SEBSoilIceAbortNeedsDeepReservoir
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_freezing_enable needs erf.radiation.seb_deep_prognostic_enable"
+                 "erf.radiation.seb_deep_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBSoilIceAbortSoilTypeMap
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_freezing_enable = true cannot be used with erf.radiation.seb_soil_type_from_file"
+                 "erf.radiation.seb_soil_type_from_file=true erf.radiation.seb_soil_type=3 erf.radiation.seb_surface_layer_uses_moisture=true")
+  add_test_abort(TwoStream_SEBSoilIceAbortPorosity
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "must be above 0.01 with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_soil_porosity=0.01 erf.radiation.seb_q_sfc_default=0.005 erf.radiation.seb_q_deep_default=0.005")
+  add_test_abort(TwoStream_SEBSoilIceAbortTMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_prognostic_t_min_k .274.000000. must be at or below 273.16"
+                 "erf.radiation.seb_prognostic_t_min_k=274.0 erf.rad_t_sfc=280.0 erf.radiation.seb_t_deep_default=280.0")
+  add_test_abort(TwoStream_SEBSoilIceAbortTMax
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_prognostic_t_max_k .273.000000. must be at or above 273.16"
+                 "erf.radiation.seb_prognostic_t_max_k=273.0")
+  add_test_abort(TwoStream_SEBSoilIceAbortSfcDefaultNegative
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_ice_sfc_default must be in .0, 0.440000."
+                 "erf.radiation.seb_soil_ice_sfc_default=-0.01")
+  add_test_abort(TwoStream_SEBSoilIceAbortSfcDefaultRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_ice_sfc_default must be in .0, 0.440000."
+                 "erf.radiation.seb_soil_ice_sfc_default=0.445 erf.radiation.seb_q_sfc_default=0.0")
+  add_test_abort(TwoStream_SEBSoilIceAbortDeepDefaultNegative
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_ice_deep_default must be in .0, 0.440000."
+                 "erf.radiation.seb_soil_ice_deep_default=-0.01")
+  add_test_abort(TwoStream_SEBSoilIceAbortDeepDefaultRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_ice_deep_default must be in .0, 0.440000."
+                 "erf.radiation.seb_soil_ice_deep_default=0.445 erf.radiation.seb_q_deep_default=0.0")
+  add_test_abort(TwoStream_SEBSoilIceAbortSfcPoresFull
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "plus seb_q_sfc_default .0.300000. must not exceed"
+                 "erf.radiation.seb_soil_ice_sfc_default=0.2")
+  add_test_abort(TwoStream_SEBSoilIceAbortDeepPoresFull
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "plus seb_q_deep_default .0.300000. must not exceed"
+                 "erf.radiation.seb_soil_ice_deep_default=0.2")
+  add_test_abort(TwoStream_SEBSoilIceAbortQMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_prognostic_q_min .0.050000. must be at or below 0.01"
+                 "erf.radiation.seb_prognostic_q_min=0.05")
+  add_test_abort(TwoStream_SEBSoilIceAbortQMax
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_prognostic_q_max .0.400000. must be at or above"
+                 "erf.radiation.seb_prognostic_q_max=0.40 erf.radiation.seb_precipitation_source=none")
   # Each start-up check of the force-restore snow layer stops the run with its own message:
   # one step per check, with the inputs that reach it. The checks of an input that is absent
   # from a deck (the first three, and the prognostic balance and the precipitation source

@@ -262,8 +262,9 @@ keys are written in full.
        (option 2); optional dynamic vegetation.
      - SLM's defaults (``slm.landtype0 = 16``, ``slm.LAI0 = 0``) give bare soil.
    * - Snow and frozen soil
-     - Optional single snow bucket on bare ground (``seb_snow_enable``, default false). No
-       frozen soil.
+     - Optional single snow bucket on bare ground (``seb_snow_enable``, default false).
+       Optional soil ice in two reservoirs with its latent heat
+       (``seb_soil_freezing_enable``, default false; Boone et al. 2000).
      - No snow. No latent heat of soil freezing; no water moves between a frozen layer and its
        neighbor. Stops if the canopy of a vegetated cell is at or below 273.15 K.
      - Several snow layers (``NSNOW``); frozen soil and supercooled water.
@@ -307,7 +308,8 @@ keys are written in full.
      - --
    * - Tests
      - Unit tests against closed forms (Noilhan and Planton 1989, Mahfouf and Noilhan 1996,
-       Douville et al. 1995). CTests for soil moisture, hydrology, snow and the land mask; the
+       Douville et al. 1995, Boone et al. 2000). CTests for soil moisture, hydrology, snow,
+       soil ice and the land mask; the
        multi-level, regrid, restart and surface-layer-flux CTests are registered but disabled.
      - Restart, regrid, two-level and new-level CTests (bitwise), and a frozen-canopy abort test.
        The gold-file cases need ``ERF_TEST_ENABLE_EXTRA_LSM_TESTS`` and files from

@@ -9,6 +9,7 @@
 
 #include <ERF_MicrophysicsConstants.H>   // rhor, the density of water
 #include <ERF_NumericalConstants.H>     // zero, one
+#include <ERF_ForceRestoreSoilIce.H>    // force_restore_soil_ice_porosity
 
 /**
  * @file ERF_ForceRestoreHydrology.H
@@ -50,6 +51,12 @@
  *   MN96 Eq. (15) makes C_3 proportional to tau, and Table 1 is computed with tau = 1 day
  *   (MN96 appendix), so the drainage uses tau_1d = 86400 s, not seb_restore_timescale_s. The
  *   drainage rate then does not depend on that input.
+ *
+ * - Soil ice (erf.radiation.seb_soil_freezing_enable, ERF_ForceRestoreSoilIce.H). Ice is
+ *   part of the solid soil for the water: the porosity left to liquid water is
+ *   w_sat - w_f in each layer (Boone et al. 2000, "B00", Eq. 16), so runoff starts
+ *   sooner, and the field capacity of the drainage falls in proportion,
+ *   w_fc (w_sat - w_pf) / w_sat (B00 Eq. 17a).
  *
  * The relaxation terms (drainage, deep temperature) are linear in the state, so each is
  * integrated exactly over the step, x_new - x_eq = (x_old - x_eq) exp(-k dt); the update
@@ -137,15 +144,30 @@ amrex::Real force_restore_rain_rate (amrex::Real accum_end, amrex::Real accum_st
  * @param[in]     e      evaporation LE / L_v [kg/m^2/s], positive upward
  * @param[in]     dt     the step [s]
  * @param[in]     prm    parameters
+ * @param[in]     w_sf   ice content of the surface layer [m^3/m^3]; 0 without soil freezing
+ * @param[in]     w_pf   ice content of the layer below it [m^3/m^3]; 0 without soil freezing
  * @return the water that left the column, and any deficit
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 ForceRestoreHydrologyFluxes
 force_restore_hydrology_step (amrex::Real& q_s, amrex::Real& q_deep, amrex::Real& t_deep,
                               amrex::Real t_s, amrex::Real p, amrex::Real e, amrex::Real dt,
-                              const ForceRestoreHydrologyParams& prm) noexcept
+                              const ForceRestoreHydrologyParams& prm,
+                              amrex::Real w_sf = amrex::Real(0.0),
+                              amrex::Real w_pf = amrex::Real(0.0)) noexcept
 {
     ForceRestoreHydrologyFluxes out;
+    // The pore space the ice leaves to liquid water (B00 Eq. 16) and the field capacity
+    // with it (B00 Eq. 17a). Without ice these are prm.w_sat and prm.w_fc themselves.
+    const amrex::Real w_sat_s = force_restore_soil_ice_porosity(prm.w_sat, w_sf);
+    // q_deep is the column mean over d_2 and w_pf the ice of the layer d_2 - d_s, so the
+    // column's ice per unit depth of d_2 is w_pf (d_2 - d_s) / d_2.
+    const amrex::Real w_pf_col = (w_pf > amrex::Real(0.0) && prm.d_2 > amrex::Real(0.0))
+                               ? w_pf * amrex::max(amrex::Real(0.0), prm.d_2 - prm.d_s) / prm.d_2
+                               : amrex::Real(0.0);
+    const amrex::Real w_sat_p = force_restore_soil_ice_porosity(prm.w_sat, w_pf_col);
+    const amrex::Real w_fc = (w_pf_col > amrex::Real(0.0) && prm.w_sat > amrex::Real(0.0))
+                           ? prm.w_fc * (w_sat_p / prm.w_sat) : prm.w_fc;
     if (!prm.rain) { p = zero; }
     if (!amrex::Math::isfinite(p)) { p = zero; }
     if (!amrex::Math::isfinite(e)) { e = zero; }
@@ -158,11 +180,15 @@ force_restore_hydrology_step (amrex::Real& q_s, amrex::Real& q_deep, amrex::Real
     amrex::Real surface_runoff = zero;
     if (prm.rain) {
         q_s += dt * p / (rhor * prm.d_s);
-        if (q_s > prm.w_sat) {
-            surface_runoff = amrex::min(rhor * prm.d_s * (q_s - prm.w_sat), p * dt);
-            q_s = prm.w_sat;
+        if (q_s > w_sat_s) {
+            surface_runoff = amrex::min(rhor * prm.d_s * (q_s - w_sat_s), p * dt);
+            q_s = w_sat_s;
             out.runoff += surface_runoff;
         }
+    } else if (w_sf > amrex::Real(0.0) && q_s > w_sat_s) {
+        // Without rain nothing else bounds q_s by the pores the surface ice leaves. As
+        // above, the water stays in the column.
+        q_s = w_sat_s;
     }
 
     if (prm.deep) {
@@ -172,8 +198,8 @@ force_restore_hydrology_step (amrex::Real& q_s, amrex::Real& q_deep, amrex::Real
 
         // Gravitational drainage toward field capacity: MN96 Eq. (4), second term, exact
         // over the step for the linear relaxation.
-        if (prm.drain && q_deep > prm.w_fc) {
-            const amrex::Real removed = (q_deep - prm.w_fc) *
+        if (prm.drain && q_deep > w_fc) {
+            const amrex::Real removed = (q_deep - w_fc) *
                                         (one - std::exp(-prm.c3 * dt / force_restore_c3_tau));
             q_deep -= removed;
             out.drainage = rhor * prm.d_2 * removed;
@@ -183,9 +209,9 @@ force_restore_hydrology_step (amrex::Real& q_s, amrex::Real& q_deep, amrex::Real
         t_deep += (t_s - t_deep) * (one - std::exp(-dt / prm.tau));
 
         // Runoff of the column above saturation.
-        if (q_deep > prm.w_sat) {
-            out.runoff += rhor * prm.d_2 * (q_deep - prm.w_sat);
-            q_deep = prm.w_sat;
+        if (q_deep > w_sat_p) {
+            out.runoff += rhor * prm.d_2 * (q_deep - w_sat_p);
+            q_deep = w_sat_p;
         }
     }
 
