@@ -47,9 +47,10 @@ column (outside it the two remaps fill differently):
 
 ## Tolerances
 
-u and v: 1e-5 (they agree to the float precision of the files). theta 1e-4, qv 5e-4,
-density 1e-4: the initial state is remapped as rho theta, rho qv and rho, the boundary data
-as theta, qv and rho, which differ at second order in the layer thickness.
+u, v and qv: 1e-5 (they agree to the float precision of the files; both remaps interpolate
+qv itself, log-linearly). theta 1e-4, density 1e-4: the initial state is remapped as
+rho theta and rho, the boundary data as theta and rho, which differ at second order in the
+layer thickness.
 
 ## Data
 
