@@ -52,21 +52,31 @@ ERF::read_box_for_refinement (std::string& ref_prefix, int& lev_for_box, RealBox
     }
 
     // If this indicator doesn't specify a box at all then there is nothing to do here --
-    //    in particular we must not touch num_boxes_at_level / boxes_at_level, since
-    //    lev_for_box has just defaulted to max_level and we would wipe out the boxes
-    //    registered by a previously processed indicator
+    //    in particular we must not register a box at lev_for_box, which has just defaulted
+    //    to max_level
     if (num_real_lo == 0 && num_indx_lo == 0 && num_indx_lo_crse == 0) {
         return;
     }
 
+    // A box above the finest level of this run (an inputs file written for more levels):
+    //    one in real space still describes a region, so it is refined up to the finest level
+    //    there is; one in index space gives indices of a level this run does not have, so it
+    //    cannot be honored
+    if (lev_for_box > max_level) {
+        if (num_real_lo > 0) {
+            lev_for_box = max_level;
+        } else {
+            amrex::Abort("Refinement indicator " + ref_prefix + " gives its box in index space at max_level = " +
+                         std::to_string(lev_for_box) + ", above amr.max_level = " + std::to_string(max_level) +
+                         "; give the box in real space (in_box_lo/in_box_hi), or the indices of a level this run has");
+        }
+    }
+
     // Validate lev_for_box *before* using it to index the per-level containers, which
-    //    are only sized (max_level+1).  We tolerate an out-of-range level -- e.g. an
-    //    inputs file written for more levels than we are currently running with --
-    //    but we must not read or write out of bounds, so we simply ignore this box.
-    if (lev_for_box < 1 || lev_for_box > max_level) {
+    //    are only sized (max_level+1): a box at level 0 or below refines nothing, so it is ignored
+    if (lev_for_box < 1) {
         Print() << "Refinement indicator " << ref_prefix << " specifies max_level = " << lev_for_box
-                << " which is outside the range of refined levels [1," << max_level
-                << "] in this run -- ignoring the box specified there" << std::endl;
+                << ", which refines nothing -- ignoring the box specified there" << std::endl;
         return;
     }
 

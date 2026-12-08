@@ -1063,9 +1063,17 @@ ERF::refinement_criteria_setup ()
                         index_boxes_at_level[lev_for_box] += 1;
                     }
                 }
-                else if ( (lev_for_box > 0) && (refinement_indicators[i] != "storm_tracker") )
+                else
                 {
-                    Abort(std::string("Unrecognized refinement indicator for " + refinement_indicators[i]).c_str());
+                    // No box came back.  An indicator that gives one at level 0 or below has just been
+                    //    told (by read_box_for_refinement) that its box is ignored; only one that gives
+                    //    no box, no field test and is not storm_tracker is unrecognized
+                    const bool gives_box = (ppr.countval("in_box_lo")              > 0 ||
+                                            ppr.countval("in_box_lo_indices")      > 0 ||
+                                            ppr.countval("in_box_lo_indices_crse") > 0);
+                    if (!gives_box && refinement_indicators[i] != "storm_tracker") {
+                        Abort(std::string("Unrecognized refinement indicator for " + refinement_indicators[i]).c_str());
+                    }
                 }
             }
         } // loop over criteria
