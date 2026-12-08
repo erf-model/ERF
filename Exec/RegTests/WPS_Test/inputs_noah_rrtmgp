@@ -70,7 +70,7 @@ erf.init_type      = "WRFInput"
 erf.nc_init_file_0 = "wrfinput_d01"
 erf.nc_bdy_file    = "wrfbdy_d01"
 
-erf.avg_grid_faces_to_nodes  = false
+erf.terrain_reconstruction  = lim4
 erf.terrain_smoothing        = 1
 erf.use_wrf_bdy_density      = true
 erf.bdy_moist_nudge_type     = 1

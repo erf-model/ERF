@@ -355,7 +355,7 @@ ERF::init_from_metgrid (int lev)
         if (itime == 0) {
 
             // Initialize the terrain
-            init_terrain_from_metgrid(solverChoice.avg_grid_faces_to_nodes, geom[lev],
+            init_terrain_from_metgrid(solverChoice.terrain_reconstruction, geom[lev],
                                       z_phys_nd[lev].get(), NC_hgt_fab);
 
             // This defines all the z(i,j,k) values given z(i,j,0) from above.
@@ -409,8 +409,8 @@ ERF::init_from_metgrid (int lev)
                     std::string msg("The metgrid terrain gives a non-positive first layer "
                                     "thickness; the terrain is too rough to represent on the "
                                     "ERF nodal mesh.");
-                    if (!solverChoice.avg_grid_faces_to_nodes) {
-                        msg += "  Consider running with erf.avg_grid_faces_to_nodes = true.";
+                    if (solverChoice.terrain_reconstruction != NodalTerrainReconstruction::Average) {
+                        msg += "  Consider running with erf.terrain_reconstruction = Average.";
                     }
                     Error(msg);
                 }
@@ -680,7 +680,7 @@ ERF::init_from_metgrid (int lev)
                                              geom[lev].Domain(), valid_bx, flag_psfc, cons_fab,
                                              r_hse_fab, p_hse_fab, pi_hse_fab, th_hse_fab,
                                              qv_hse_fab, z_phys_nd_fab, z_phys_cc_fab, NC_psfc_fab,
-                                             base_state_column_failed,
+                                             NC_hgt_fab, base_state_column_failed,
                                              bsp);
             } // mf
 
@@ -797,14 +797,14 @@ ERF::init_from_metgrid (int lev)
 /**
  * Helper function to initialize terrain nodal z coordinates given metgrid data.
  *
- * @param avg_grid_faces_to_nodes Average the metgrid surface heights onto the nodes rather
- *                                than reconstructing nodal heights that reproduce them
+ * @param terrain_reconstruction Average the metgrid surface heights onto the nodes, or
+ *                               reconstruct nodal heights from them (Exact or Lim4)
  * @param geom Geometry at this level
  * @param z_phys_nd MultiFab holding the nodal z coordinates for terrain data we want to fill
  * @param NC_hgt_fab FArrayBox (Fab) holding height data read from the first NetCDF file of metgrid data
  */
 void
-init_terrain_from_metgrid (const bool& avg_grid_faces_to_nodes,
+init_terrain_from_metgrid (NodalTerrainReconstruction terrain_reconstruction,
                            Geometry& geom,
                            MultiFab* z_phys_nd,
                            FArrayBox& NC_hgt_fab)
@@ -834,7 +834,7 @@ init_terrain_from_metgrid (const bool& avg_grid_faces_to_nodes,
     // NC height array
     const Array4<Real const>& nc_hgt_arr = NC_hgt_fab.const_array();
 
-    if (avg_grid_faces_to_nodes) {
+    if (terrain_reconstruction == NodalTerrainReconstruction::Average) {
         // Average the mass-grid cells that touch each node onto the node,
         // clamping at the domain edges so that a boundary node takes the
         // average of only the cells that exist
@@ -868,11 +868,12 @@ init_terrain_from_metgrid (const bool& avg_grid_faces_to_nodes,
 
         // Solve for the nodal heights of the surface
         FArrayBox z_slice_erf = reconstruct_nodal_height_slice(hgt_box, geom, z_slice_hgt,
-                                                              klo, "MetGrid heights");
+                                                              klo, "MetGrid heights",
+                                                              terrain_reconstruction);
 
         // Copy back to z_phys, filling the lateral ghost nodes
         fill_nodal_level_from_slice(*z_phys_nd, klo, z_slice_erf);
-    } // avg_grid_faces_to_nodes
+    } // terrain_reconstruction
 }
 
 /**
@@ -1424,6 +1425,7 @@ init_state_from_metgrid (const int  lev,
  * @param z_phys_nd_fab FArrayBox object holding node-centered z heights for terrain
  * @param z_phys_cc_fab FArrayBox object holding cell center z heights for terrain
  * @param NC_psfc_fab FArrayBox object holding metgrid data for surface pressure
+ * @param NC_hgt_fab FArrayBox object holding the metgrid surface heights (HGT_M)
  * @param bsp WRF base state parameters and the layer interfaces derived from them
  */
 void
@@ -1442,6 +1444,7 @@ init_base_state_from_metgrid (const bool use_moisture,
                               FArrayBox& z_phys_nd_fab,
                               FArrayBox& z_phys_cc_fab,
                               const FArrayBox& NC_psfc_fab,
+                              const FArrayBox& NC_hgt_fab,
                               int* base_state_column_failed,
                               const BaseStateParams& bsp)
 {
@@ -1680,6 +1683,7 @@ init_base_state_from_metgrid (const bool use_moisture,
         Box valid_bx2d = valid_bx;
         valid_bx2d.setRange(2,0);
         auto const orig_psfc = NC_psfc_fab.const_array();
+        auto const orig_hgt  = NC_hgt_fab.const_array();
         auto       new_data  = state_fab.array();
         auto const new_z     = z_phys_cc_fab.const_array();
         auto const z_nd      = z_phys_nd_fab.const_array();
@@ -1697,8 +1701,8 @@ init_base_state_from_metgrid (const bool use_moisture,
             Real t_hi;
 
             // Height of the ground (z_phys is nodal). Note that psurf is the
-            // pressure at the ground, not at z = 0, so all heights used in the
-            // hydrostatic integration below must be relative to z_sfc.
+            // pressure at a ground height (z_psurf below), not at z = 0, so the
+            // first step of the hydrostatic integration must start from there.
             Real z_sfc = Real(0.25) * ( z_nd(i,j  ,klo) + z_nd(i+1,j  ,klo)
                                       + z_nd(i,j+1,klo) + z_nd(i+1,j+1,klo) );
 
@@ -1711,6 +1715,17 @@ init_base_state_from_metgrid (const bool use_moisture,
                 amrex::Gpu::Atomic::Max(base_state_column_failed, 1);
                 return;
             }
+
+            // The file's PSFC is taken to be the pressure at the file's ground, HGT_M.
+            // (Strictly, metgrid interpolates the source model's surface pressure, which
+            // belongs to the source model's own terrain, SOILHGT; real.exe recomputes it
+            // at HGT_M.  ERF does not read SOILHGT.)  ERF's ground is the four-node
+            // average of the nodal surface, which equals HGT_M only when the nodes are an
+            // exact de-averaging of it; with Average or Lim4 the two can differ by
+            // hundreds of meters.  So anchor the column at HGT_M: the first step below
+            // integrates from there to the first cell center, up or down.  The debug and
+            // standard-atmosphere pressures are computed at z_sfc itself.
+            const Real z_psurf = (flag_psfc == 1 && !metgrid_debug_psfc) ? orig_hgt(i,j,0) : z_sfc;
 
             for (int k = klo; k <= kmax; ++k) {
                 const Real theta = new_data(i,j,k,RhoTheta_comp);
@@ -1725,13 +1740,14 @@ init_base_state_from_metgrid (const bool use_moisture,
                 z_lo  = new_z(i,j,0);
                 qv_lo = (use_moisture) ? new_data(i,j,0,RhoQ_comp) : zero;
                 th_lo = new_data(i,j,0,RhoTheta_comp);
-                // NOTE: The first iteration is from the ground to z_cc(i,j,0) since
-                //       the reference pressure (psurf) is at the ground. Over terrain
-                //       z_cc is the height above mean sea level, so we must subtract
-                //       the height of the ground to get the height above it.
-                //       p_lo = psurf - (z_lo - z_sfc) * rho_tot_lo * g is the form
-                //       P + 1/2 rho_tot g dz + C = 0 with dz = 2 (z_lo - z_sfc), C = -psurf.
-                Real dz_sfc = two * (z_lo - z_sfc);
+                // NOTE: The first iteration is from the height of psurf, z_psurf, to
+                //       z_cc(i,j,0).  Over terrain z_cc is the height above mean sea
+                //       level, so we must subtract z_psurf to get the height above it;
+                //       when ERF's ground is below HGT_M the difference is negative and
+                //       the step goes down.
+                //       p_lo = psurf - (z_lo - z_psurf) * rho_tot_lo * g is the form
+                //       P + 1/2 rho_tot g dz + C = 0 with dz = 2 (z_lo - z_psurf), C = -psurf.
+                Real dz_sfc = two * (z_lo - z_psurf);
                 Real C_sfc  = -psurf;
 
                 // Initial guess and residual

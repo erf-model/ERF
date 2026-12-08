@@ -887,7 +887,7 @@ ERF::WriteCheckpointFile () const
 #ifdef ERF_USE_NETCDF
             //
             // The height of the top of the domain that the wrfinput path derived from PH/PHB
-            // at level 0.  zlevels_stag does not carry it: with erf.avg_grid_faces_to_nodes
+            // at level 0.  zlevels_stag does not carry it: with erf.terrain_reconstruction = Average
             // the vertical grid is never rebuilt from z_top, so the two differ there.  A level
             // created from a wrfinput file AFTER a restart -- a nest whose start time has not
             // been reached yet when the checkpoint was written -- builds its terrain from this
@@ -1605,15 +1605,16 @@ ERF::ReadCheckpointFile ()
         // restart does not do, so without the value just read it would stay at zero and any
         // level created from a wrfinput file later in the run would build a degenerate
         // vertical grid.  Fall back to the top of the level-0 grid for a checkpoint written
-        // before z_top was stored; that is exactly z_top unless avg_grid_faces_to_nodes is
-        // set, in which case the vertical grid was never rebuilt from it and we cannot know.
+        // before z_top was stored; that is exactly z_top unless terrain_reconstruction is
+        // Average, in which case the vertical grid was never rebuilt from it and we cannot know.
         //
         if (z_top == zero && !zlevels_stag.empty() && !zlevels_stag[0].empty()) {
             z_top = zlevels_stag[0].back();
-            if (solverChoice.init_type == InitType::WRFInput && solverChoice.avg_grid_faces_to_nodes) {
+            if (solverChoice.init_type == InitType::WRFInput &&
+                solverChoice.terrain_reconstruction == NodalTerrainReconstruction::Average) {
                 Print() << "WARNING: this checkpoint does not store z_top; falling back to the top "
                            "of the level-0 grid (" << z_top << " m), which with "
-                           "erf.avg_grid_faces_to_nodes is not the value the original run used.\n";
+                           "erf.terrain_reconstruction = Average is not the value the original run used.\n";
             }
         }
 #endif

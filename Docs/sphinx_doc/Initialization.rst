@@ -227,12 +227,52 @@ ERF can also start from a binary file of a simple custom format:
   - ``erf.init_type = HindCast`` and ``erf.hindcast_IC_filename``, the former names, are still
     accepted, with a warning.
 
+.. _subsec:terrain-reconstruction:
+
+The terrain surface built from a wrfinput or met_em file
+--------------------------------------------------------
+
+A wrfinput file (``PH + PHB`` at the surface) and a met_em file (``HGT_M``) give the
+terrain height at cell centers in x and y, while ERF's terrain-fitted mesh needs it at the
+nodes.  ``erf.terrain_reconstruction`` chooses how the nodal heights are built:
+
+- ``lim4`` (the default) takes each file height as the average of the terrain over its
+  cell.  Each node is the fourth-order reconstruction from the 4 x 4 cells around it,
+
+  .. math::
+
+     z_{i+1/2,\,j+1/2} = \sum_{a=-1}^{2}\sum_{b=-1}^{2} w_a\, w_b\, h_{i+a,\,j+b},
+     \qquad w = \left(-\tfrac{1}{12},\ \tfrac{7}{12},\ \tfrac{7}{12},\ -\tfrac{1}{12}\right),
+
+  clamped to the range of the four cells that touch it.  It reproduces smooth terrain to
+  fourth order, creates no new extrema, and keeps flat regions (the ocean, a plain) exactly
+  flat next to rough ones.
+- ``exact`` chooses nodal heights whose four-node average reproduces the file to round-off.
+  That inverse has a null space of alternating modes, so over terrain that is rough at the
+  grid scale it can leave a sawtooth of hundreds of meters, also over flat ocean.  If the
+  nodes leave the range of the file by more than half its relief, ERF falls back to a
+  regularized fit that no longer reproduces the file exactly.
+- ``average`` sets each node to the mean of the cells around it.  For a wrfinput file this
+  is done at every level, and ERF takes the file's own vertical grid rather than building
+  one (see :ref:`subsec:wrfinput-vertical-grid`).  It smooths the terrain more than ``lim4``.
+
+With ``lim4`` and ``average`` the four-node average of the nodes differs from the file
+heights, most where the terrain bends sharply; ERF prints the largest difference.  The
+file's heights are cell averages of a finer terrain dataset, so this difference is of the
+size of the terrain's own variation within a cell.  Nothing downstream assumes the two
+agree: the atmospheric state and the ``wrfbdy`` data are placed on ERF's mesh by height,
+extrapolating (and reporting) where an ERF cell lies below the lowest level of the file,
+and the Metgrid base state anchors ``PSFC`` at ``HGT_M`` rather than at ERF's ground.
+
+``erf.avg_grid_faces_to_nodes = true`` is the older way to ask for ``average`` and is
+still accepted with a warning.
+
 .. _subsec:wrfinput-vertical-grid:
 
 The vertical grid built from a wrfinput file
 --------------------------------------------
 
-With ``erf.avg_grid_faces_to_nodes = false`` (the default) ERF does not adopt the wrfinput
+Unless ``erf.terrain_reconstruction = average``, ERF does not adopt the wrfinput
 mesh; it builds its own staggered z-levels and remaps the state onto them.  The vertical
 distribution of those levels is chosen by ``erf.wrfinput_zlevels_from_file``.
 
@@ -461,14 +501,14 @@ not have, and ERF does so as it reads each file:
    cell-centered heights, then rebalanced into discrete hydrostatic equilibrium.  It is
    not interpolated from the coarse level.  See `The base state at each level`_ below.
 
-With the default ``erf.avg_grid_faces_to_nodes = false``, ERF does not use the refined
+Unless ``erf.terrain_reconstruction = average``, ERF does not use the refined
 WRF heights as its mesh; it builds this level's own z-levels with this level's (now
 :math:`r_z` times as many) layers, as described in
 :ref:`subsec:wrfinput-vertical-grid`, and remaps the state onto them from the refined WRF
 heights.  The profile is the mean over this level's own region, which for a nest is not
 the whole domain; a nest that stops below the domain top has no profile over the upper
 part of its column and falls back to the geometric construction, whose first layer is
-:math:`1/r_z` as thick as the parent's.  With ``erf.avg_grid_faces_to_nodes = true`` the
+:math:`1/r_z` as thick as the parent's.  With ``erf.terrain_reconstruction = average`` the
 mesh is the refined WRF mesh itself, so every :math:`r_z`-th fine interface coincides
 exactly with a WRF interface.
 

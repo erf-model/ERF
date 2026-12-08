@@ -20,6 +20,7 @@
 #include "AMReX_Print.H"
 #include "AMReX_REAL.H"
 
+#include "ERF_DataStruct.H"
 #include "ERF_NumericalConstants.H"
 
 enum class VariationOperator
@@ -1012,6 +1013,113 @@ deaverage_nodal_slice (amrex::Box const& w_face_box,
 }
 
 /**
+ * Reconstruct one horizontal slice of nodal heights by treating each w-face height
+ * as the average of the terrain over its cell, rather than as the four-node average
+ * that the nodes must reproduce.
+ *
+ * Each node takes the tensor product of the fourth-order interface formula
+ *
+ *     z(i+1/2) = 7/12 ( T(i) + T(i+1) ) - 1/12 ( T(i-1) + T(i+2) ) ,
+ *
+ * i.e. weights w = (-1, 7, 7, -1)/12 in each direction over the 4 x 4 cells
+ * around it, and is then clamped to the range of the four cells that touch it.
+ * The formula is exact when T holds the cell averages of a cubic in each direction.
+ * The clamp removes the overshoot that its negative weights produce next to a sharp
+ * change, so no node is a new extremum and a node surrounded by flat cells takes
+ * their value exactly.  Cells beyond the domain edge are copies of the edge cells.
+ *
+ * Because nothing is inverted there is no null space to excite, so the result has
+ * no grid-scale sawtooth.  The price is that avg4(S) no longer reproduces T: on
+ * smooth terrain the mismatch is about dx^2/12 times the Laplacian of the terrain,
+ * which the true point values of a smooth surface share, and it is larger where
+ * the clamp acts.  It is reported, not imposed.
+ *
+ * \param[in] w_face_box box of the w-face slice
+ * \param[in] z_w_face   w-face heights on \p w_face_box
+ * \param[in] z_ref      direct interpolation of \p z_w_face to the nodes, for diagnostics only
+ * \return the nodal heights and the diagnostics describing them
+ */
+inline std::pair<amrex::FArrayBox,SolveInfo>
+lim4_nodal_slice (amrex::Box const& w_face_box,
+                  amrex::FArrayBox const& z_w_face,
+                  amrex::FArrayBox const& z_ref)
+{
+    using amrex::Real;
+
+    amrex::Box nd_box = amrex::surroundingNodes(w_face_box);
+    nd_box.setSmall(2,0);
+    nd_box.setBig(2,0);
+
+    amrex::FArrayBox S(nd_box, 1, amrex::The_Managed_Arena());
+
+    int const ilo = w_face_box.smallEnd(0), ihi = w_face_box.bigEnd(0);
+    int const jlo = w_face_box.smallEnd(1), jhi = w_face_box.bigEnd(1);
+
+    auto const T_arr = z_w_face.const_array();
+    auto const R_arr = z_ref.const_array();
+    auto const S_arr = S.array();
+
+    // Weights on cells i-2 .. i+1 of node i
+    Real const w[4] = { -one/Real(12.0), Real(7.0)/Real(12.0),
+                        Real(7.0)/Real(12.0), -one/Real(12.0) };
+
+    for (int j(jlo); j<=jhi+1; ++j) {
+        for (int i(ilo); i<=ihi+1; ++i) {
+            Real s(zero);
+            for (int b(0); b<4; ++b) {
+                int const jj = std::max(std::min(j-2+b,jhi),jlo);
+                for (int a(0); a<4; ++a) {
+                    int const ii = std::max(std::min(i-2+a,ihi),ilo);
+                    s += w[a] * w[b] * T_arr(ii,jj,0);
+                }
+            }
+
+            int const im = std::max(i-1,ilo), ip = std::min(i,ihi);
+            int const jm = std::max(j-1,jlo), jp = std::min(j,jhi);
+            Real const tmin = std::min(std::min(T_arr(im,jm,0), T_arr(ip,jm,0)),
+                                       std::min(T_arr(im,jp,0), T_arr(ip,jp,0)));
+            Real const tmax = std::max(std::max(T_arr(im,jm,0), T_arr(ip,jm,0)),
+                                       std::max(T_arr(im,jp,0), T_arr(ip,jp,0)));
+
+            S_arr(i,j,0) = std::min(std::max(s, tmin), tmax);
+        }
+    }
+
+    SolveInfo info;
+    info.converged      = true;
+    info.iterations     = 0;
+    info.refinements    = 0;
+    info.regularization = zero;
+    info.deviation_cap  = zero;
+    info.min_value      =  std::numeric_limits<Real>::max();
+    info.max_value      = -std::numeric_limits<Real>::max();
+
+    for (int j(jlo); j<=jhi+1; ++j) {
+        for (int i(ilo); i<=ihi+1; ++i) {
+            Real const v = S_arr(i,j,0);
+            info.min_value = std::min(info.min_value, v);
+            info.max_value = std::max(info.max_value, v);
+            info.deviation = std::max(info.deviation, std::abs(v - R_arr(i,j,0)));
+        }
+    }
+    for (int j(jlo); j<=jhi; ++j) {
+        for (int i(ilo); i<=ihi; ++i) {
+            Real const a4 = fourth * ( S_arr(i,j,0) + S_arr(i+1,j,0)
+                                     + S_arr(i,j+1,0) + S_arr(i+1,j+1,0) );
+            Real const r4 = fourth * ( R_arr(i,j,0) + R_arr(i+1,j,0)
+                                     + R_arr(i,j+1,0) + R_arr(i+1,j+1,0) );
+            info.max_average_error    = std::max(info.max_average_error,
+                                                 std::abs(a4 - T_arr(i,j,0)));
+            info.interp_average_error = std::max(info.interp_average_error,
+                                                 std::abs(r4 - T_arr(i,j,0)));
+        }
+    }
+    info.final_residual = info.max_average_error;
+
+    return {std::move(S), info};
+}
+
+/**
  * Reconstruct one horizontal slice of nodal heights from heights that live at
  * w-faces, reporting diagnostics and aborting if the result is unusable as
  * terrain.
@@ -1035,6 +1143,8 @@ deaverage_nodal_slice (amrex::Box const& w_face_box,
  * @param[in] z_w_face_slice Heights on \p w_face_slice_box.
  * @param[in] klev Vertical index of the slice; used only in messages.
  * @param[in] src_name Name of the source data; used only in messages.
+ * @param[in] method Exact (exact de-averaging, with its regularized fallback) or Lim4;
+ *                   the callers handle Average themselves.
  * @return The nodal heights on surroundingNodes(w_face_slice_box), indexed at k = 0.
  */
 inline amrex::FArrayBox
@@ -1042,7 +1152,8 @@ reconstruct_nodal_height_slice (amrex::Box const& w_face_slice_box,
                                 amrex::Geometry const& geom,
                                 amrex::FArrayBox const& z_w_face_slice,
                                 int klev,
-                                std::string const& src_name)
+                                std::string const& src_name,
+                                NodalTerrainReconstruction method)
 {
     // Fail here, with a message naming the data, rather than deep inside the
     // solver: an empty box means the source heights were never read, and the
@@ -1098,67 +1209,86 @@ reconstruct_nodal_height_slice (amrex::Box const& w_face_slice_box,
         NodalReconstruction NR_solver(w_face_slice_box, geom);
         amrex::FArrayBox z_ref = NR_solver.makeReference(z_w_face_slice);
 
-        // Invert the four-node averaging operator exactly.  The operator is
-        // surjective, so this is always possible; what it costs is grid-scale
-        // structure in the nodal field, because the sawtooth it cannot control is
-        // the operator's own null space.  See deaverage_nodal_slice.
-        //
-        // Exactness is what the callers actually need.  Each w-face height is the
-        // average of the four nodes around it, and each cell-centered height is in
-        // turn the average of the two w-faces bracketing it, so avg4(S) = T makes
-        // both of them -- and hence what the vertical remap of the atmospheric state
-        // searches against, and what the lateral pressure-gradient metric
-        // differences -- agree with the source to round-off rather than to within a
-        // regularization-dependent error.
-        std::pair<amrex::FArrayBox,SolveInfo> result = deaverage_nodal_slice(w_face_slice_box,
-                                                                            z_w_face_slice, z_ref);
-        SolveInfo info = result.second;
-        bool const exact_usable = in_range(info);
-
-        if (exact_usable) {
-            amrex::Print() << "Nodal reconstruction at k = " << klev << ": exact de-averaging"
+        if (method == NodalTerrainReconstruction::Lim4) {
+            // Clamped to the range of the cells around each node, so it is always in
+            // range and needs no fallback.  See lim4_nodal_slice.
+            std::pair<amrex::FArrayBox,SolveInfo> result = lim4_nodal_slice(w_face_slice_box,
+                                                                           z_w_face_slice, z_ref);
+            SolveInfo const& info = result.second;
+            amrex::Print() << "Nodal reconstruction at k = " << klev << ": limited fourth order (lim4)"
                            << "\n    nodal heights in [" << info.min_value << ", " << info.max_value
                            << "] m vs " << src_name << " in [" << src_min << ", " << src_max << "] m"
                            << "\n    max |avg4(nodal) - " << src_name << "| = " << info.max_average_error
                            << " m (direct interpolation gives " << info.interp_average_error << " m)"
                            << "\n    max deviation from direct interpolation = " << info.deviation
                            << " m" << std::endl;
-        } else {
-            // Rough enough terrain can force an exact solution whose nodal heights are
-            // nowhere near the source.  Fall back to the regularized least-squares fit,
-            // which stays bounded but no longer reproduces the source exactly, and say so.
-            amrex::Print() << "WARNING: exact de-averaging at k = " << klev
-                           << " gives nodal heights in [" << info.min_value << ", " << info.max_value
-                           << "] m, outside the range of the " << src_name << " ["
-                           << src_min << ", " << src_max << "] m.\n"
-                           << "         Falling back to the regularized least-squares fit, which "
-                              "does NOT reproduce the " << src_name << " exactly; the w-face "
-                              "heights will differ from the source by the error reported below.\n";
-
-            amrex::Real const tol = amrex::Real(1.e-10);
-            result = NR_solver.solve(z_w_face_slice, z_ref, VariationOperator::FirstDeriv, tol);
-            info   = result.second;
-
-            if (!info.converged) {
-                amrex::Print() << "WARNING: Nodal reconstruction did not converge at k = " << klev
-                               << "; residual is: " << info.final_residual
-                               << " and requested tolerance was: " << tol << "\n";
-            }
-
-            amrex::Print() << "Nodal reconstruction at k = " << klev << ": "
-                           << info.iterations << " CG iterations, " << info.refinements
-                           << " refinements, regularization " << info.regularization
-                           << "\n    nodal heights in [" << info.min_value << ", " << info.max_value
-                           << "] m vs " << src_name << " in [" << src_min << ", " << src_max << "] m"
-                           << "\n    max |avg4(nodal) - " << src_name << "| = " << info.max_average_error
-                           << " m (direct interpolation gives " << info.interp_average_error << " m)"
-                           << "\n    max deviation from direct interpolation = " << info.deviation
-                           << " m (cap " << info.deviation_cap << " m)" << std::endl;
 
             if (!in_range(info)) { bad_reconstruction = 1; }
-        }
 
-        z_nd_slice.copy<amrex::RunOn::Host>(result.first, nd_box, 0, nd_box, 0, 1);
+            z_nd_slice.copy<amrex::RunOn::Host>(result.first, nd_box, 0, nd_box, 0, 1);
+        } else {
+            // Invert the four-node averaging operator exactly.  The operator is
+            // surjective, so this is always possible; what it costs is grid-scale
+            // structure in the nodal field, because the sawtooth it cannot control is
+            // the operator's own null space.  See deaverage_nodal_slice.
+            //
+            // Exactness is what this choice buys.  Each w-face height is the
+            // average of the four nodes around it, and each cell-centered height is in
+            // turn the average of the two w-faces bracketing it, so avg4(S) = T makes
+            // both of them -- and hence what the vertical remap of the atmospheric state
+            // searches against, and what the lateral pressure-gradient metric
+            // differences -- agree with the source to round-off rather than to within a
+            // regularization-dependent error.
+            std::pair<amrex::FArrayBox,SolveInfo> result = deaverage_nodal_slice(w_face_slice_box,
+                                                                                z_w_face_slice, z_ref);
+            SolveInfo info = result.second;
+            bool const exact_usable = in_range(info);
+
+            if (exact_usable) {
+                amrex::Print() << "Nodal reconstruction at k = " << klev << ": exact de-averaging"
+                               << "\n    nodal heights in [" << info.min_value << ", " << info.max_value
+                               << "] m vs " << src_name << " in [" << src_min << ", " << src_max << "] m"
+                               << "\n    max |avg4(nodal) - " << src_name << "| = " << info.max_average_error
+                               << " m (direct interpolation gives " << info.interp_average_error << " m)"
+                               << "\n    max deviation from direct interpolation = " << info.deviation
+                               << " m" << std::endl;
+            } else {
+                // Rough enough terrain can force an exact solution whose nodal heights are
+                // nowhere near the source.  Fall back to the regularized least-squares fit,
+                // which stays bounded but no longer reproduces the source exactly, and say so.
+                amrex::Print() << "WARNING: exact de-averaging at k = " << klev
+                               << " gives nodal heights in [" << info.min_value << ", " << info.max_value
+                               << "] m, outside the range of the " << src_name << " ["
+                               << src_min << ", " << src_max << "] m.\n"
+                               << "         Falling back to the regularized least-squares fit, which "
+                                  "does NOT reproduce the " << src_name << " exactly; the w-face "
+                                  "heights will differ from the source by the error reported below.\n";
+
+                amrex::Real const tol = amrex::Real(1.e-10);
+                result = NR_solver.solve(z_w_face_slice, z_ref, VariationOperator::FirstDeriv, tol);
+                info   = result.second;
+
+                if (!info.converged) {
+                    amrex::Print() << "WARNING: Nodal reconstruction did not converge at k = " << klev
+                                   << "; residual is: " << info.final_residual
+                                   << " and requested tolerance was: " << tol << "\n";
+                }
+
+                amrex::Print() << "Nodal reconstruction at k = " << klev << ": "
+                               << info.iterations << " CG iterations, " << info.refinements
+                               << " refinements, regularization " << info.regularization
+                               << "\n    nodal heights in [" << info.min_value << ", " << info.max_value
+                               << "] m vs " << src_name << " in [" << src_min << ", " << src_max << "] m"
+                               << "\n    max |avg4(nodal) - " << src_name << "| = " << info.max_average_error
+                               << " m (direct interpolation gives " << info.interp_average_error << " m)"
+                               << "\n    max deviation from direct interpolation = " << info.deviation
+                               << " m (cap " << info.deviation_cap << " m)" << std::endl;
+
+                if (!in_range(info)) { bad_reconstruction = 1; }
+            }
+
+            z_nd_slice.copy<amrex::RunOn::Host>(result.first, nd_box, 0, nd_box, 0, 1);
+        }
     }
 
     amrex::ParallelDescriptor::Bcast(&bad_reconstruction, 1, ioproc);

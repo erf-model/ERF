@@ -147,6 +147,9 @@ target_sources(${erf_exe_name}
     # Motivation: the input sponge's per-height reduction read every k from every box, so a
     # refined region that does not reach the top was read outside its data.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
+    # Motivation: exact de-averaging leaves a sawtooth over flat terrain next to rough
+    # terrain (erf-model/ERF#5531); lim4 must keep flat regions flat and add no extrema.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestNodalLim4.cpp
     # Motivation: PlaneAverage counted no box for the first plane of a box that sits on
     # another in z, so the profiles it feeds were wrong wherever the grids were split in z.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp

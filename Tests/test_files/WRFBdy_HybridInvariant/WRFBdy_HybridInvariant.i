@@ -24,7 +24,7 @@ erf.real_width = 3
 erf.terrain_type = StaticFittedMesh
 # The ERF heights come from the WRF ones and the state is not rebalanced, so that the
 # initial density is 1/ALT, as the boundary density from the geopotential is
-erf.avg_grid_faces_to_nodes = true
+erf.terrain_reconstruction = average
 erf.rebalance_wrf_input = false
 erf.moisture_model = "Kessler"
 erf.pbl_type = None
