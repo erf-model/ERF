@@ -304,8 +304,8 @@ TEST(ForceRestoreSoilIce, SnowCoverScalesThePhaseChangeEq8)
     const Real bare = freeze(Real(0.0));
     // p_ng = W_n / (W_n + W_crn): 5 / 15 = 1/3 with W_crn = 10 kg/m^2. For rate * dt << 1
     // the freeze is (1 - p_ng) times the bare one.
-    const Real third = freeze(Real(5.0));
-    EXPECT_NEAR(third / bare, Real(2.0) / Real(3.0), Real(1.0e-4));
+    const Real shallow = freeze(Real(5.0));
+    EXPECT_NEAR(shallow / bare, Real(2.0) / Real(3.0), Real(1.0e-4));
     // Deep snow: nearly none.
     EXPECT_LT(freeze(Real(1.0e6)), bare * Real(2.0e-5));
     EXPECT_GT(bare, Real(0.0));
