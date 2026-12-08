@@ -176,3 +176,61 @@ TEST(IBSEBGroundShadow, SunBelowTheHorizonShadesEveryColumn)
     const auto shadow = ground_shadow(true, 100.0, 90.0, {{3, 4, 3, 4, 1}});
     for (double v : shadow) { EXPECT_EQ(v, 1.0); }
 }
+
+TEST(IBSEBGroundShadow, TerrainRaysStartAtEachColumnsGround)
+{
+    using namespace amrex;
+
+    const Box domain(IntVect(0, 0, 0), IntVect(3, 2, 2));
+    const RealBox rb({0.0, 0.0, 0.0}, {40.0, 30.0, 30.0});
+    const Geometry geom(domain, rb, 0, {0, 0, 0});
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+
+    MultiFab blanking(ba, dm, 1, 1);
+    blanking.setVal(0.0);
+    for (MFIter mfi(blanking); mfi.isValid(); ++mfi) {
+        auto b = blanking.array(mfi);
+        ParallelFor(Box(IntVect(1, 1, 0), IntVect(1, 1, 0)),
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept { b(i, j, k) = 1.0; });
+    }
+    blanking.FillBoundary(geom.periodicity());
+
+    const BoxArray nba = amrex::convert(ba, IntVect(1, 1, 1));
+    MultiFab z_phys_nd(nba, dm, 1, 0);
+    for (MFIter mfi(z_phys_nd); mfi.isValid(); ++mfi) {
+        const Box box = mfi.validbox();
+        auto z = z_phys_nd.array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            z(i, j, k) = Real(2.0) * Real(i) + Real(10.0) * Real(k);
+        });
+    }
+
+    IBSEBParams params;
+    params.sun_mode = "fixed";
+    params.sun_zenith_deg = 0.0;
+    params.sun_azimuth_deg = 0.0;
+    IBFaceSet faces(params, 0);
+    faces.build(blanking, geom, &z_phys_nd);
+    faces.release_labels();
+    faces.compute_view_fractions();
+    faces.compute_shortwave(Real(0.0));
+
+    BoxList ground_bl = ba.boxList();
+    for (Box& b : ground_bl) { b.setRange(2, 0); }
+    MultiFab shadow(BoxArray(std::move(ground_bl)), dm, 1, 0);
+    faces.compute_ground_shadow(shadow);
+
+    for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+        FArrayBox h(mfi.validbox(), 1, The_Pinned_Arena());
+        h.copy<RunOn::Device>(shadow[mfi], mfi.validbox(), 0, mfi.validbox(), 0, 1);
+        Gpu::streamSynchronize();
+        const auto s = h.const_array();
+        const Box& bx = mfi.validbox();
+        for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+            for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                EXPECT_EQ(s(i, j, 0), (i == 1 && j == 1) ? Real(1.0) : Real(0.0));
+            }
+        }
+    }
+}

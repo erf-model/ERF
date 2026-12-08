@@ -439,7 +439,9 @@ bool ray_blocked_near (int ci0, int cj0,
                        amrex::Real sx, amrex::Real sy, amrex::Real sz, const RayMap& m,
                        int ci_ref, int cj_ref)
 {
-    return ray_blocked_walk(m.center_x(ci0), m.center_y(cj0), m.z_ground, sx, sy, sz, m,
+    int ci = ci0, cj = cj0;
+    if (!m.locate(ci, cj)) { return false; }
+    return ray_blocked_walk(m.center_x(ci0), m.center_y(cj0), m.ground(ci, cj), sx, sy, sz, m,
                             true, ci0 - ci_ref, cj0 - cj_ref);
 }
 
