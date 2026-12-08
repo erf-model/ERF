@@ -4187,10 +4187,9 @@ List of Parameters
 |                                   | start, print for each side the largest difference        |                              |                    |
 |                                   | between the decoupled, interpolated boundary u, v,       |                              |                    |
 |                                   | theta, qv and density and the initial state built from   |                              |                    |
-|                                   | ``wrfinput`` (points whose height lies inside the WRF    |                              |                    |
-|                                   | column).  The two should agree when the files come from  |                              |                    |
-|                                   | the same real.exe run; the initial density matches only  |                              |                    |
-|                                   | without the rebalance                                    |                              |                    |
+|                                   | ``wrfinput``.  The two should agree when the files come  |                              |                    |
+|                                   | from the same real.exe run; the initial density matches  |                              |                    |
+|                                   | only without the rebalance                               |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.interp_atmos_from_coarse**  | For fine levels (lev > 0) with ``WRFInput``              | Boolean                      | false              |
 |                                   | initialization, interpolate atmospheric state (U, V, W,  |                              |                    |
