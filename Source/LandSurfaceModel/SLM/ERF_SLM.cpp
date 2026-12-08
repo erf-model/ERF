@@ -68,11 +68,25 @@ soil_dz_string (const std::vector<Real>& dz)
 }
 
 /**
+ * Whether a WRF vegetation category is one of WRF's urban local climate zones, LCZ_1 ..
+ * LCZ_11 at 51-61 (use_wudapt_lcz, or the W2W tool; Noah-MP's URBTYPE_beg = 50).
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE constexpr
+bool slm_is_wrf_lcz (const int v) noexcept { return v >= 51 && v <= 61; }
+
+/**
+ * The SLM class of a WRF vegetation category: a local climate zone is urban and built-up
+ * (MODIS 13), as without an urban canopy model in Noah-MP; any other category is kept.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE constexpr
+int slm_class_from_wrf (const int v) noexcept { return slm_is_wrf_lcz(v) ? 13 : v; }
+
+/**
  * Stops the run if a WRF vegetation category is not one SLM takes: the MODIS classes 1-20,
- * the lake 21, 0 for no land, or one of WRF's urban local climate zones 51-61 (use_wudapt_lcz),
- * which SLM takes as urban (erf-model/ERF#5557). Only the top soil layer khi is checked: SLM
- * takes the category from there, and the wrfinput reader writes the 2D field into the layer
- * below too, where a zone is left as it was read. Returns the number of cells with a zone.
+ * the lake 21, 0 for no land, or one of WRF's urban local climate zones 51-61, which SLM
+ * takes as urban (erf-model/ERF#5557). Only the top soil layer khi is checked: the wrfinput
+ * reader writes the 2D field there, SLM takes the category from there, and the layers below
+ * hold no category. Returns the number of cells with a zone.
  */
 Long
 check_vegetation_categories (const MultiFab& vegtype, const int khi, const int lev)
@@ -86,8 +100,11 @@ check_vegetation_categories (const MultiFab& vegtype, const int khi, const int l
             constexpr int no_min = std::numeric_limits<int>::max();
             constexpr int no_max = std::numeric_limits<int>::lowest();
             if (k != khi) { return {0, 0, no_min, no_max}; }
-            const int v = static_cast<int>(vt_ma[box_no](i, j, k));
-            const bool lcz = v >= 51 && v <= 61;
+            const Real vr = vt_ma[box_no](i, j, k);
+            // A category that is not finite cannot be converted to int: it is a bad one
+            if (!amrex::Math::isfinite(vr)) { return {1, 0, no_min, no_max}; }
+            const int v = static_cast<int>(vr);
+            const bool lcz = slm_is_wrf_lcz(v);
             const bool bad = !((v >= 0 && v <= 21) || lcz);
             return {bad ? 1 : 0, lcz ? 1 : 0, bad ? v : no_min, bad ? v : no_max};
         });
@@ -99,11 +116,13 @@ check_vegetation_categories (const MultiFab& vegtype, const int khi, const int l
     ParallelDescriptor::ReduceIntMin(bad_min);
     ParallelDescriptor::ReduceIntMax(bad_max);
     if (n_bad > 0) {
+        const std::string range = (bad_min <= bad_max)
+            ? "from " + std::to_string(bad_min) + " to " + std::to_string(bad_max)
+            : "none of them finite";
         amrex::Abort("SLM: WRF vegetation categories must be in [0, 21], where 0 denotes "
                      "water/non-land, or a WRF urban local climate zone 51-61; " +
                      std::to_string(n_bad) + " cells of level " + std::to_string(lev) +
-                     " hold others, from " + std::to_string(bad_min) + " to " +
-                     std::to_string(bad_max));
+                     " hold others, " + range);
     }
     return n_lcz;
 }
@@ -1146,7 +1165,6 @@ void SLM::init_wrfinput_vars ()
     const int d_khi_lsm = khi_lsm;
 
     const int islake   = 21; // lake cell
-    const int isurban  = 13; // urban and built-up, the class SLM's urban surface takes
 
     // WRF's urban local climate zones are urban, so SLM takes them as class 13 below
     const Long n_lcz = check_vegetation_categories(*lsm_fab_vars[LsmVar_SLM::vegtype],
@@ -1185,9 +1203,7 @@ void SLM::init_wrfinput_vars ()
 
         ParallelFor(bx2d, [=] AMREX_GPU_DEVICE(int i, int j, int) noexcept
         {
-            const int input_landtype = static_cast<int>(vegtype_arr(i, j, d_khi_lsm));
-            landtype_arr(i, j, 0) = (input_landtype >= 51 && input_landtype <= 61)
-                                  ? isurban : input_landtype;
+            landtype_arr(i, j, 0) = slm_class_from_wrf(static_cast<int>(vegtype_arr(i, j, d_khi_lsm)));
             lai_arr(i, j, 0) = in_lai_arr(i, j, d_khi_lsm);
 
             const amrex::Real tsk = in_tsk_arr(i, j, d_khi_lsm);
@@ -1711,7 +1727,7 @@ SLM::initialize_processed_state (const bool preserve_checkpoint_fields)
 
     for (MFIter mfi(landtype, TileNoZ()); mfi.isValid(); ++mfi) {
         const Box box = mfi.tilebox();
-        auto vegtype_arr = lsm_fab_vars[LsmVar_SLM::vegtype]->const_array(mfi);
+        auto vegtype_arr = lsm_fab_vars[LsmVar_SLM::vegtype]->array(mfi);
         auto lai_in_arr = lsm_fab_vars[LsmVar_SLM::lai]->const_array(mfi);
         auto tsurf_arr = lsm_fab_vars[LsmVar_SLM::tsurf]->const_array(mfi);
 
@@ -1725,10 +1741,10 @@ SLM::initialize_processed_state (const bool preserve_checkpoint_fields)
 
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
             // A source normalized by init_wrfinput_vars holds class 13 for a local climate zone
-            // already; one that is not is mapped as there
-            const int read_landtype = static_cast<int>(vegtype_arr(i, j, d_khi_lsm));
-            const int input_landtype = (read_landtype >= 51 && read_landtype <= 61)
-                                     ? 13 : read_landtype;
+            // already; one that is not is mapped as there, and the class written back, so that
+            // a reader of vegtype (radiation_noahmp indexes its tables with it) never meets a zone
+            const int input_landtype = slm_class_from_wrf(static_cast<int>(vegtype_arr(i, j, d_khi_lsm)));
+            vegtype_arr(i, j, d_khi_lsm) = input_landtype;
             const bool water = input_landtype <= 0 || input_landtype == 17 || input_landtype == islake;
 
             landmask_arr(i, j, 0) = water ? 0 : 1;
