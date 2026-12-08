@@ -220,7 +220,7 @@ jobs:
       working-directory: ${{runner.workspace}}/ERF/build
 
     - name: CMake Regression Tests # see file ERF/Tests/CTestList.cmake
-      if: matrix.particles_precision == 'DOUBLE' && matrix.mesh_precision == 'DOUBLE'
+      if: matrix.particles_precision == 'DOUBLE' && matrix.mesh_precision == 'DOUBLE' && (github.event_name != 'pull_request' || matrix.particles == 'ON')
       run: |
         # CTest accounts for each test's MPI ranks through its PROCESSORS property.
         ctest -L regression --parallel "$(nproc)" -VV
