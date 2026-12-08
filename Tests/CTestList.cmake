@@ -5767,6 +5767,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       "-DRUN_DIR=${CURRENT_TEST_BINARY_DIR}"
       "-DERF_EXECUTABLE=${TEST_EXE}"
       "-DPLOTFILE_READER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+      "-DSLM_PARAMETER_FILE=${CMAKE_CURRENT_SOURCE_DIR}/test_files/SLM_AWAKEN/NoahmpTable.TBL"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFInputDelayedNest.cmake")
     set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
       WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
@@ -6759,7 +6760,12 @@ endif()
 # the levels above the surface bottom-up for pressure-level input and top-down for
 # model-level input such as HRRR's native levels. flip_met_em.py copies the
 # Exec/RegTests/MetGrid files to bottom_up/ as they are and to top_down/ with those levels
-# reversed; the deck, run from each, must give the same plotfile bit for bit.
+# reversed; the deck, run from each, must give the same plotfile bit for bit. So must
+# Metgrid_TopDownLevels_nz8.i, with 8 cells in z, far fewer than the 34 met_em levels, moist
+# and with theta computed on the met_em levels: the reader once kept only nz+1 levels, the
+# highest ones of a top-down file. Agreeing is not enough, since both orders could lose the
+# same levels, so its runs must also report all 34 levels read and data up to the model top.
+# Both decks run in bottom_up/ and top_down/, one level below them (FILE = ../...).
 #=============================================================================
 if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND FCOMPARE_EXE AND NOT WIN32)
   execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
@@ -6774,14 +6780,18 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND FCOMPARE_EXE AND NOT WIN32)
     set(_runs "")
     foreach(_d bottom_up top_down)
       set(_log ${CURRENT_TEST_BINARY_DIR}/${_d}/run.log)
-      string(APPEND _runs " && ( cd ${_d} && rm -rf plt00001 && ( ${MPI_COMMANDS} ${TEST_EXE} ../${TEST_NAME}.i amrex.call_addr2line=0 > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) ) )")
+      set(_log8 ${CURRENT_TEST_BINARY_DIR}/${_d}/run_nz8.log)
+      string(APPEND _runs " && ( cd ${_d} && rm -rf plt00001 pltnz800001 && ( ${MPI_COMMANDS} ${TEST_EXE} ../${TEST_NAME}.i amrex.call_addr2line=0 > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) ) && ( ${MPI_COMMANDS} ${TEST_EXE} ../${TEST_NAME}_nz8.i amrex.call_addr2line=0 > ${_log8} 2>&1 || ( tail -n 40 ${_log8} && false ) ) )")
     endforeach()
-    set(_cmp "${MPI_FCOMP_COMMANDS} ${FCOMPARE_EXE} --abort_if_not_all_found bottom_up/plt00001 top_down/plt00001")
+    set(_cmp "${MPI_FCOMP_COMMANDS} ${FCOMPARE_EXE} --abort_if_not_all_found bottom_up/plt00001 top_down/plt00001 && ${MPI_FCOMP_COMMANDS} ${FCOMPARE_EXE} --abort_if_not_all_found bottom_up/pltnz800001 top_down/pltnz800001")
+    foreach(_d bottom_up top_down)
+      string(APPEND _cmp " && grep -q 'Read 34 met_em levels' ${_d}/run_nz8.log && ! grep -q 'met_em data stop below' ${_d}/run_nz8.log")
+    endforeach()
     add_test(NAME ${TEST_NAME} COMMAND sh -c "${_make}${_runs} && ${_cmp}")
     set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;metgrid"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bottom_up/run.log;${CURRENT_TEST_BINARY_DIR}/top_down/run.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bottom_up/run.log;${CURRENT_TEST_BINARY_DIR}/top_down/run.log;${CURRENT_TEST_BINARY_DIR}/bottom_up/run_nz8.log;${CURRENT_TEST_BINARY_DIR}/top_down/run_nz8.log")
     unset(TEST_FILES_DIR)
   else()
     message(STATUS "Skipping Metgrid_TopDownLevels: Python netCDF4 and numpy are required")

@@ -186,6 +186,12 @@ ERF::init_from_metgrid (int lev)
         }
     }
 
+    // interpolate_column_metgrid holds the ERF column in arrays of METGRID_MAX_LEVELS
+    if (metgrid_domain.length(2) >= METGRID_MAX_LEVELS) {
+        Abort("init_from_metgrid supports fewer than " + std::to_string(METGRID_MAX_LEVELS) +
+              " cells in z; this level has " + std::to_string(metgrid_domain.length(2)));
+    }
+
     z_phys_nd[lev]->setVal(0);
 
     AMREX_ALWAYS_ASSERT(SolverChoice::terrain_type != TerrainType::None);
@@ -424,6 +430,43 @@ ERF::init_from_metgrid (int lev)
             make_zcc(geom[lev],*z_phys_nd[lev],*z_phys_cc[lev]);
 
         } // itime==0
+
+        //
+        // How high the met_em data reach.  The highest level of a column is its top whichever
+        // way the file is ordered, and the lowest such top over the domain is the height up to
+        // which every column has data.  Above it the interpolation extrapolates, so say so.
+        // NC_ght_fab holds the whole domain on every rank, so there is nothing to reduce
+        // across ranks.
+        //
+        {
+            const Box& gbx = NC_ght_fab.box();
+            const int klo_g = gbx.smallEnd(2);
+            const int khi_g = gbx.bigEnd(2);
+            Box bx2d = gbx;
+            bx2d.setRange(2, klo_g);
+            auto const ght = NC_ght_fab.const_array();
+
+            ReduceOps<ReduceOpMin> reduce_op;
+            ReduceData<Real> reduce_data(reduce_op);
+            using ReduceTuple = typename decltype(reduce_data)::Type;
+            reduce_op.eval(bx2d, reduce_data,
+            [=] AMREX_GPU_DEVICE (int i, int j, int) -> ReduceTuple
+            {
+                Real z_col_top = ght(i,j,klo_g);
+                for (int k = klo_g+1; k <= khi_g; ++k) { z_col_top = amrex::max(z_col_top, ght(i,j,k)); }
+                return { z_col_top };
+            });
+            const Real src_top = amrex::get<0>(reduce_data.value(reduce_op));
+            const Real erf_top = z_phys_nd[lev]->max(0);
+
+            Print() << "Read " << gbx.length(2) << " met_em levels from " << nc_init_file[lev][itime]
+                    << "; every column has data up to " << src_top << " m (ERF top "
+                    << erf_top << " m)" << std::endl;
+            if (src_top < erf_top) {
+                Print() << "WARNING: the met_em data stop below the top of the ERF domain; above "
+                        << src_top << " m they are extrapolated" << std::endl;
+            }
+        }
 
         // Copy LATITUDE, LONGITUDE, SST and LANDMASK data into MF and iMF data structures
 
@@ -1086,7 +1129,10 @@ init_state_from_metgrid (const int  lev,
         // then interpolate that onto the ERF vertical levels.
 
         { // calculate potential temperature.
-            Box bx = NC_temp_fab.box() & tbxc;
+            // Every origin level, not just the first nz: limit to the tile in x and y only
+            Box bx = tbxc;
+            bx.setRange(2, NC_temp_fab.box().smallEnd(2), NC_temp_fab.box().length(2));
+            bx &= NC_temp_fab.box();
             auto const temp  = NC_temp_fab.const_array();
             auto const pres  = NC_pres_fab.const_array();
             auto       tmp_src_arr = tmp_src_fab.array();
@@ -1246,7 +1292,10 @@ init_state_from_metgrid (const int  lev,
         // could be specific humidity or a mixing ratio.
         //
         { // calculate vapor mixing ratio from relative humidity.
-            Box bx = NC_temp_fab.box() & tbxc;
+            // Every origin level, not just the first nz: limit to the tile in x and y only
+            Box bx = tbxc;
+            bx.setRange(2, NC_temp_fab.box().smallEnd(2), NC_temp_fab.box().length(2));
+            bx &= NC_temp_fab.box();
             auto const rhum  = NC_rhum_fab.const_array();
             auto const temp  = NC_temp_fab.const_array();
             auto const pres  = NC_pres_fab.const_array();
