@@ -136,11 +136,12 @@ jobs:
             "-DERF_TEST_NRANKS:STRING=2"
           )
         }
-        $test_args = if ($env:MESH_PRECISION -eq "DOUBLE" -and $env:PARTICLES -eq "ON") {
-          @("-DERF_ENABLE_TESTS:BOOL=ON", "-DERF_ENABLE_FCOMPARE:BOOL=ON")
+        # @(...) prevents PowerShell from unrolling a 1-element array into a string.
+        $test_args = @(if ($env:MESH_PRECISION -eq "DOUBLE" -and $env:PARTICLES -eq "ON") {
+          "-DERF_ENABLE_TESTS:BOOL=ON", "-DERF_ENABLE_FCOMPARE:BOOL=ON"
         } else {
-          @("-DERF_ENABLE_UNIT_TESTS:BOOL=ON")
-        }
+          "-DERF_ENABLE_UNIT_TESTS:BOOL=ON"
+        })
         cmake -S . -B build -G Ninja `
           -DCMAKE_C_COMPILER=cl `
           -DCMAKE_CXX_COMPILER=cl `
