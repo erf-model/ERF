@@ -3,7 +3,12 @@
 using namespace amrex;
 
 /**
- * Read the refinement box from the inputs file.
+ * Read the refinement box from the inputs file and append it to boxes_at_level.
+ *
+ * This is called once for each box-only refinement indicator, from refinement_criteria_setup,
+ * so every indicator that gives a box at a level adds its box there, in the order the
+ * indicators are listed.  It only appends: a moving box is moved in ErrorEst from the box
+ * read here (RefinementCriterion::base_box), not by reading it again.
  *
  * @param[in] ref_prefix Prefix for parsing input parameters.
  * @param[out] lev_for_box Level associated with the refinement box.
@@ -64,11 +69,6 @@ ERF::read_box_for_refinement (std::string& ref_prefix, int& lev_for_box, RealBox
                 << "] in this run -- ignoring the box specified there" << std::endl;
         return;
     }
-
-    // Clear stale data at this level (this matters when we are moving boxes and
-    //    therefore re-reading them at every regrid)
-    num_boxes_at_level[lev_for_box] = 0;
-    boxes_at_level[lev_for_box].clear();
 
     if (num_real_lo > 0) {
 
@@ -198,17 +198,6 @@ ERF::read_box_for_refinement (std::string& ref_prefix, int& lev_for_box, RealBox
             Print() << "Saving in 'boxes at level' as " << bx << std::endl;
         } // (lev_for_box > 0 && lev_for_box <= max_level)
 
-        if (solverChoice.init_type == InitType::WRFInput) {
-            amrex::Print() << "Size of num_boxes " << num_boxes_at_level.size() << std::endl;
-            amrex::Print() << "Size of num_files " << num_files_at_level.size() << std::endl;
-            amrex::Print() << "Consider lev_for_box = " << lev_for_box << std::endl;
-            amrex::Print() << "Number of boxes at level  " << num_boxes_at_level[lev_for_box] << std::endl;
-            amrex::Print() << "Number of available files " << num_files_at_level[lev_for_box] << std::endl;
-            if (num_boxes_at_level[lev_for_box] != num_files_at_level[lev_for_box]) {
-                amrex::Print() << "Will need to rely on refinement criteria from inputs file" << std::endl;
-            }
-        }
-
     } else if (num_indx_lo > 0) {
 
         std::vector<int> box_lo(3), box_hi(3);
@@ -290,14 +279,6 @@ ERF::read_box_for_refinement (std::string& ref_prefix, int& lev_for_box, RealBox
             Print() << "Saving in 'boxes at level' as " << bx << std::endl;
         } // lev
 
-        if (solverChoice.init_type == InitType::WRFInput) {
-            if ( (num_files_at_level[lev_for_box] > 0) &&
-                 (num_boxes_at_level[lev_for_box] != num_files_at_level[lev_for_box]) ) {
-                amrex::Error("Number of boxes doesn't match number of input files");
-
-            }
-        }
-
     } else if (num_indx_lo_crse > 0) {
 
         std::vector<int> box_lo(3), box_hi(3);
@@ -349,14 +330,6 @@ ERF::read_box_for_refinement (std::string& ref_prefix, int& lev_for_box, RealBox
             boxes_at_level[lev_for_box].push_back(bx);
             Print() << "Saving in 'boxes at level' as " << bx << std::endl;
         } // lev
-
-        if (solverChoice.init_type == InitType::WRFInput) {
-            if ( (num_files_at_level[lev_for_box] > 0) &&
-                 (num_boxes_at_level[lev_for_box] != num_files_at_level[lev_for_box]) ) {
-                amrex::Error("Number of boxes doesn't match number of input files");
-
-            }
-        }
     }
 }
 
@@ -420,29 +393,4 @@ ERF::refinement_box_offset (const std::string& ref_prefix, const double time, Re
             offset_y += move_speed_y[i] * static_cast<Real>(std::min(time,move_stop_time[i]) - move_start_time[i]);
         }
     }
-}
-
-/**
- * Update the refinement box position for moving grids.
- *
- * @param[in] ref_prefix Prefix for parsing input parameters.
- * @param[out] lev_for_box Level associated with the refinement box.
- * @param[out] real_box Updated real-space coordinates of the refinement box.
- * @param[in] time Current simulation time.
- */
-void
-ERF::update_box_for_refinement (std::string& ref_prefix, int& lev_for_box, RealBox& real_box, const double time)
-{
-    Real offset_x, offset_y;
-    refinement_box_offset(ref_prefix, time, offset_x, offset_y);
-
-    RealBox orig_real_box;
-    read_box_for_refinement (ref_prefix, lev_for_box, orig_real_box);
-
-    Real xlo = orig_real_box.lo(0) + offset_x; Real ylo = orig_real_box.lo(1) + offset_y;
-    Real xhi = orig_real_box.hi(0) + offset_x; Real yhi = orig_real_box.hi(1) + offset_y;
-    Real zlo = orig_real_box.lo(2); Real zhi = orig_real_box.hi(2);
-
-    real_box.setLo(RealVect(xlo,ylo,zlo));
-    real_box.setHi(RealVect(xhi,yhi,zhi));
 }
