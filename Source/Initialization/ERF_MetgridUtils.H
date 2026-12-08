@@ -19,6 +19,13 @@
 #include <ERF_BaseStateParams.H>
 
 /**
+ * The most levels a column can hold in interpolate_column_metgrid, which keeps the met_em
+ * column and the ERF column in fixed-size arrays of this length.  read_from_metgrid and
+ * init_from_metgrid check the met_em level count and nz against it, in every build.
+ */
+constexpr int METGRID_MAX_LEVELS = 256;
+
+/**
  * Return the physical surface pressure used by the Metgrid initialization.
  *
  * A debug pressure deliberately overrides file data.  Otherwise a PSFC value
@@ -590,12 +597,13 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
     int kmax_orig = amrex::ubound(amrex::Box(orig_data)).z + 1;
     int kmax_new  = kmax + 1;
 
-    AMREX_ASSERT(kmax_orig <= 256);
-    AMREX_ASSERT(kmax_new  < 256);
+    // Checked on the host, in every build, by read_from_metgrid and init_from_metgrid
+    AMREX_ASSERT(kmax_orig <= METGRID_MAX_LEVELS);
+    AMREX_ASSERT(kmax_new  <  METGRID_MAX_LEVELS);
 
-    amrex::GpuArray<amrex::Real,256> new_z;
-    amrex::GpuArray<amrex::Real,256> new_p;
-    amrex::GpuArray<amrex::Real,256> new_data;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> new_z;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> new_p;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> new_data;
     amrex::Real* new_z_p = new_z.data();
     amrex::Real* new_p_p = new_p.data();
     amrex::Real* new_data_p = new_data.data();
@@ -611,7 +619,7 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
         calc_p_isothermal(new_z_p[k], new_p_p[k]);
     }
 
-    amrex::GpuArray<amrex::Real,256> orig_z;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> orig_z;
     amrex::Real* orig_z_p = orig_z.data();
     for (int k=0; k < kmax_orig; k++) {
         if (stag == 'M') {
@@ -639,7 +647,7 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
     // input but top-down, in the order of the GRIB file, for model-level input such as HRRR's
     // native hybrid levels (Vtable.raphrrr); WRF's real.exe accepts both. Read the levels
     // above the surface through kmap, which puts them bottom-up either way.
-    amrex::GpuArray<int,256> kmap;
+    amrex::GpuArray<int,METGRID_MAX_LEVELS> kmap;
     const bool top_down = (kmax_orig > 2) && (orig_z_p[1] > orig_z_p[kmax_orig-1]);
     kmap[0] = 0;
     for (int k=1; k < kmax_orig; k++) {
@@ -663,8 +671,8 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
     }
 
     int kend_order;
-    amrex::GpuArray<amrex::Real,256> ordered_z;
-    amrex::GpuArray<amrex::Real,256> ordered_data;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> ordered_z;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> ordered_data;
     amrex::Real* ordered_z_p = ordered_z.data();
     amrex::Real* ordered_data_p = ordered_data.data();
     if (k_above_sfc > 1) {
@@ -818,7 +826,7 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
 //        amrex::Abort("metgrid initialization, use_trop not yet implemented");
 //    }
 
-    amrex::GpuArray<amrex::Real,256> ordered_p;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> ordered_p;
     amrex::Real* ordered_p_p = ordered_p.data();
     for (int k=0; k < kend_order; k++) {
         calc_p_isothermal(ordered_z_p[k], ordered_p_p[k]);
@@ -827,9 +835,9 @@ interpolate_column_metgrid (const bool& metgrid_use_below_sfc,
     // kfinal is the index of the topmost level retained in the final_*
     // arrays, so those arrays hold kfinal+1 points.
     int kfinal = 0;
-    amrex::GpuArray<amrex::Real,256> final_z;
-    amrex::GpuArray<amrex::Real,256> final_p;
-    amrex::GpuArray<amrex::Real,256> final_data;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> final_z;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> final_p;
+    amrex::GpuArray<amrex::Real,METGRID_MAX_LEVELS> final_data;
     amrex::Real* final_z_p = final_z.data();
     amrex::Real* final_p_p = final_p.data();
     amrex::Real* final_data_p = final_data.data();
