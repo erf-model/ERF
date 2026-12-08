@@ -24,7 +24,7 @@ constexpr int mym_predict_nwork = 16;
  *
  * pdk(0), pdt(0), pdq(0), pdc(0) are overwritten with the surface values, as in WRF.
  * qwt and qdiss (the TKE transport and dissipation budget terms) are set only for
- * tke_budget = 1; qdiss is not defined in the top cell (WRF leaves it unset).
+ * tke_budget = 1; qdiss is zero in the top cell (WRF leaves it unset).
  *
  * pmz, phh are the surface similarity values (phi_m - z/L, phi_h) at z = dz(0)/2.
  */
@@ -105,6 +105,7 @@ void mym_predict (int nz, Real closure_level, Real delt, MYNNCol dz,
         bp(k) = Real(2.)*qkw(k)/b1l;
         rp(k) = pdk(k+1) + pdk(k);
     }
+    bp(kte) = Real(0.);   // WRF leaves it unset; only qdiss(kte) reads it
     for (int k = 0; k <= kte-1; ++k) {
         a(k)  =           - dtz(k)*kqdz(k)*rhoinv(k)
                 + Real(0.5)*dtz(k)*rhoinv(k)*s_aw(k)*onoff;
@@ -148,7 +149,7 @@ void mym_predict (int nz, Real closure_level, Real delt, MYNNCol dz,
         k = kte;
         qwt(k) = (Real(1.)/dz(k))*(-kqdz(k)*(tke_up(k) - tke_up(k-1))
                  + Real(0.5)*rhoinv(k)*(-s_aw(k)*tke_up(k) - s_aw(k)*tke_up(k-1) + s_awqke(k))*onoff);
-        // TKE dissipation rate; bp(kte) is not set in WRF, here it is zero
+        // TKE dissipation rate (zero in the top cell, where bp(kte) = 0)
         for (k = 0; k <= kte; ++k) {
             qdiss(k) = bp(k)*tke_up(k);
         }

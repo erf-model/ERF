@@ -30,9 +30,9 @@ void get_pblh (int nz, Real& zi, int& kzi,
     kzi = 1;
 
     // Minimum theta_v in the lowest 200 m.  (WRF does not bound this search; it would
-    // read past the column for a domain under 200 m deep.)
+    // read past the column for a domain 200 m deep or less.)
     Real minthv = Real(9.E9);
-    for (int k = 1; k <= nz && zw(k) <= Real(200.); ++k) {
+    for (int k = 1; k <= kte && zw(k) <= Real(200.); ++k) {
         if (minthv > thetav(k)) { minthv = thetav(k); }
     }
 

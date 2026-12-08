@@ -197,7 +197,7 @@ void mym_length (int nz, Real /*xland*/, MYNNCol dz, Real /*dx*/, MYNNCol zw,
         }
 
         Real elt, vsc;
-        detail::integral_length(nz, zw, dz, qkw, zi2 + h1, Real(0.03), Real(1.e300), elt, vsc);
+        detail::integral_length(nz, zw, dz, qkw, zi2 + h1, Real(0.03), std::numeric_limits<Real>::max(), elt, vsc);
         elt = alp1*elt/vsc;
         const Real vflx = (vt(0) + Real(1.0))*flt + (vq(0) + c.tv0())*flq;
         vsc = std::pow(gtr*elt*amrex::max(vflx, Real(0.0)), onethird);

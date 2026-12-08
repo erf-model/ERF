@@ -80,7 +80,8 @@ constexpr int n_sc = 5;
 struct FieldTol { const char* name; double floor; };
 
 // Differences are judged against the largest |value| in the column, or the floor where
-// that is smaller: tendencies are (new - old)/dt and inherit the roundoff of the state
+// that is smaller: tendencies are (new - old)/dt and inherit the roundoff of the state.
+// The fixtures are double precision, and run_fixture skips in single precision.
 constexpr FieldTol tols[] = {
     {"qke", 1e-6}, {"el", 1e-3}, {"sh", 1e-6}, {"sm", 1e-6}, {"tsq", 1e-12}, {"qsq", 1e-16},
     {"cov", 1e-14}, {"qc_bl", 1e-12}, {"qi_bl", 1e-12}, {"cldfra_bl", 1e-6},
@@ -268,12 +269,15 @@ TEST(MYNNEDMFThermo, JimenezPhiIsCompanionOfPsi)
     for (int i = 0; i <= 400; ++i) {
         const Real z = Real(-20.0) + Real(0.1)*i;
         if (std::abs(z) < Real(1.e-6)) { continue; }
-        const Real h = Real(1.e-5)*amrex::max(Real(1.0), std::abs(z));
+        // Central difference with the step that balances truncation and roundoff,
+        // accurate to about eps^(2/3)
+        const Real h = std::cbrt(real_eps)*amrex::max(Real(1.0), std::abs(z));
         if (z - h < 0 && z + h > 0) { continue; }
         const Real dpm = (sf.calc_psi_m2(z + h) - sf.calc_psi_m2(z - h))/(2*h);
         const Real dph = (sf.calc_psi_h2(z + h) - sf.calc_psi_h2(z - h))/(2*h);
-        EXPECT_NEAR(sf.calc_phi_m2(z), one - z*dpm, Real(1.e-6)*std::abs(sf.calc_phi_m2(z))) << "zeta=" << z;
-        EXPECT_NEAR(sf.calc_phi_h2(z), one - z*dph, Real(1.e-6)*std::abs(sf.calc_phi_h2(z))) << "zeta=" << z;
+        const Real fd_tol = Real(1000.)*std::cbrt(real_eps*real_eps);
+        EXPECT_NEAR(sf.calc_phi_m2(z), one - z*dpm, fd_tol*std::abs(sf.calc_phi_m2(z))) << "zeta=" << z;
+        EXPECT_NEAR(sf.calc_phi_h2(z), one - z*dph, fd_tol*std::abs(sf.calc_phi_h2(z))) << "zeta=" << z;
         EXPECT_NEAR(sf.calc_phi_m2(z), phim(z, cw), Real(1.e-3)*std::abs(phim(z, cw))) << "zeta=" << z;
         EXPECT_NEAR(sf.calc_phi_h2(z), phih(z, cw), Real(1.e-3)*std::abs(phih(z, cw))) << "zeta=" << z;
         EXPECT_EQ(phim(z, ce), ce.sfuns.calc_phi_m(z)) << "zeta=" << z;
@@ -450,7 +454,7 @@ TEST(MYNNEDMFTracers, MixScalarConservesAndSmooths)
     // Uniform field: no tendency
     for (int k = 0; k < nz; ++k) { phi(k) = Real(2.5); }
     mynn_mix_scalar(nz, dt, dz, rho, kh, phi, dphi, ws);
-    for (int k = 0; k < nz; ++k) { EXPECT_NEAR(dphi(k), Real(0), Real(1.e-12)); }
+    for (int k = 0; k < nz; ++k) { EXPECT_NEAR(dphi(k), Real(0), Real(100.)*real_eps); }
 
     // A spike at k = 10: conserved, smoothed, no new extremes
     for (int k = 0; k < nz; ++k) { phi(k) = (k == 10) ? Real(1.0) : Real(0.0); }
@@ -463,9 +467,9 @@ TEST(MYNNEDMFTracers, MixScalarConservesAndSmooths)
         mass1 += rho(k)*p1*dz(k);
         maxv = amrex::max(maxv, p1); minv = amrex::min(minv, p1);
     }
-    EXPECT_NEAR(mass1, mass0, Real(1.e-12)*mass0);
+    EXPECT_NEAR(mass1, mass0, Real(1000.)*real_eps*mass0);
     EXPECT_LT(maxv, Real(1.0));
-    EXPECT_GE(minv, Real(-1.e-14));
+    EXPECT_GE(minv, -Real(100.)*real_eps);
     EXPECT_GT(phi(9) + dt*dphi(9), Real(0));
     EXPECT_GT(phi(11) + dt*dphi(11), Real(0));
 
@@ -591,7 +595,8 @@ TEST(MYNNEDMFTendencies, FaceFluxesReproduceTheTendencies)
         for (int k = 0; k < nz-1; ++k) {
             const Real lhs = col(rho)(k)*col(dz)(k)*tend(k);
             const Real rhs = -(rhof[k+1]*col(flux)(k+1) - rhof[k]*col(flux)(k));
-            EXPECT_NEAR(lhs, rhs, Real(1.e-10)*scale) << name << " k=" << k;
+            // thl's tendency is (new - old)/delt of a value near 300 K: about 2e4 eps of scale
+            EXPECT_NEAR(lhs, rhs, Real(2.e5)*real_eps*scale) << name << " k=" << k;
         }
     };
     check("u",   uw,   [&](int k) { return col(du)(k); });

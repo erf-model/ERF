@@ -80,6 +80,8 @@ run_columns (Real dt,
     const Box& domain = geom.Domain();
     const int klo = domain.smallEnd(2);
     const int nz  = domain.length(2);
+    // The column routines index up to three cells deep (zw(kte-2) in mym_length)
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(nz >= 3, "erf.pbl_type = MYNNEDMF needs at least 3 cells in z");
     const Real dz_uniform = geom.CellSize(2);
     const Real dx_grid = std::sqrt(geom.CellSize(0)*geom.CellSize(1));  // WRF dx
     const bool has_z_nd = (z_phys_nd != nullptr);
@@ -266,8 +268,9 @@ run_columns (Real dt,
 
                 // Surface forcing from the surface layer's fluxes: hfx and qfx are formed so
                 // that the scheme's kinematic fluxes are -u* theta* and -u* q* exactly.
-                // (ERF does not allow MYNN-EDMF with surface_layer.flux_type = custom or
-                // rico, whose stars are not similarity scales.)
+                // (ERF stops at setup when a PBL scheme other than SHOC meets
+                // surface_layer.flux_type = custom or rico, whose stars are not
+                // similarity scales: see ERF::InitData_post.)
                 const Real rho0  = cin.rho(0);
                 const Real us    = ustar(i,j,0);
                 const Real flt   = -us*tstar(i,j,0);
@@ -345,9 +348,7 @@ run_columns (Real dt,
                     // face 0 is the surface, whose flux the surface layer supplies): the
                     // mean of the two faces, or the one interior face at the bottom and top
                     Real km, kh, kq;
-                    if (nz == 1) {
-                        km = kh = kq = Real(0);
-                    } else if (kk == 0) {
+                    if (kk == 0) {
                         km = exm(1); kh = exh(1); kq = exq(1);
                     } else if (kk == nz-1) {
                         km = exm(nz-1); kh = exh(nz-1); kq = exq(nz-1);
@@ -470,7 +471,8 @@ ComputeDiffusivityMYNNEDMF (Real dt,
         // vertical diffusion by ERF; the length scale is kept for output
         // ApplyMYNNEDMFTendencies ran this step, on these grids
         const bool have_state = mynn->initialized() &&
-                                mynn->state().boxArray() == cons_in.boxArray();
+                                mynn->state().boxArray() == eddyViscosity.boxArray() &&
+                                mynn->state().DistributionMap() == eddyViscosity.DistributionMap();
         for (MFIter mfi(eddyViscosity, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             const Box& bx = mfi.tilebox();
             const Array4<Real> K_turb = eddyViscosity.array(mfi);

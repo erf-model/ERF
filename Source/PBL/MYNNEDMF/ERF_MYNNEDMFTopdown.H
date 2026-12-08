@@ -70,8 +70,10 @@ void topdown_cloudrad (int nz, MYNNCol dz1, MYNNCol zw, Real fltv, Real xland, i
              *(ep_2/p1(k+1));
         const Real rcldb = amrex::max(sqw(k) - rvls, Real(0.));
 
-        // Entrainment efficiency
-        Real dthvx = (thl(k+2) + th1(k+2)*p608*sqw(k+2)) - (thl(k) + th1(k)*p608*sqw(k));
+        // Entrainment efficiency.  k+2 is clamped to the column top: with the PBL top or
+        // the strongest cooling in the top two cells, k = kte-1 and WRF reads above the column
+        const int k2 = amrex::min(k+2, kte);
+        Real dthvx = (thl(k2) + th1(k2)*p608*sqw(k2)) - (thl(k) + th1(k)*p608*sqw(k));
         dthvx = amrex::max(dthvx, Real(0.1));
         const Real tmp1    = xlvcp*rcldb/(ex1(k)*dthvx);
         const Real ent_eff = Real(0.2) + Real(0.2)*Real(8.)*tmp1;

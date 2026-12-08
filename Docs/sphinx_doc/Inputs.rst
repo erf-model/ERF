@@ -6423,8 +6423,10 @@ MYNN-EDMF
 =========
 
 ``erf.pbl_type = MYNNEDMF`` selects the native port of WRF's MYNN-EDMF scheme
-(:ref:`MYNNEDMF`).  It needs ``zlo.type = "surface_layer"`` and boxes (and tiles) that
-span the whole column.  Its options use the ``erf.mynnedmf`` namespace and follow the WRF
+(:ref:`MYNNEDMF`).  It needs ``zlo.type = "surface_layer"`` with similarity-based
+fluxes (not ``surface_layer.flux_type = custom`` or ``rico``, or ``most.use_sfc_fluxes``,
+whose prescribed u*, theta*, q* are not similarity scales), at least 3 cells in z, and
+boxes (and tiles) that span the whole column.  Its options use the ``erf.mynnedmf`` namespace and follow the WRF
 namelist entries, with WRF's defaults.  The closure constants are WRF's and are not set
 by the ``erf.pbl_mynn_*`` inputs of MYNN Level 2.5; ``erf.pbl_mynn_B1`` only enters the
 TKE dissipation ERF computes with ``coupling = diffusivity``.
@@ -6489,7 +6491,7 @@ solution.
      - erf, wrf
      - erf
    * - **erf.mynnedmf.topdown**
-     - Top-down mixing driven by cloud-top radiative cooling (``bl_mynn_topdown``, ``topdown_cloudrad``): where a cloud sits near the PBL top, the radiative cooling there (from ``erf.radiation_model``) adds TKE production, which deepens the mixing and the entrainment of stratocumulus-topped layers. Needs a radiation model; 0 in WRF.
+     - Top-down mixing driven by cloud-top radiative cooling (``bl_mynn_topdown``, ``topdown_cloudrad``): where a cloud sits near the PBL top, the radiative cooling there (from ``erf.radiation_model``) adds TKE production, which deepens the mixing and the entrainment of stratocumulus-topped layers. Needs a radiation model (ERF stops without one); 0 in WRF.
      - 0, 1
      - 0
    * - **erf.mynnedmf.closure**

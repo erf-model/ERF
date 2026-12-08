@@ -114,8 +114,9 @@ exchange coefficients, plume profiles and, with tendency coupling, the face flux
   deposition (`mynn_mix_chem`; tracers are eddy-diffused, see Coupling) and SPP stochastic
   perturbations; the first two are off by default in WRF.
 - Where WRF reads past a column (`mym_length` integrations above the top, `GET_PBLH` in a
-  column under 200 m deep, the environmental-subsidence surface term of `DMP_mf`), the
-  port stops at the column top.
+  column 200 m deep or less, the environmental-subsidence surface term of `DMP_mf`, the
+  entrainment efficiency of `topdown_cloudrad` with the PBL top or the strongest cooling
+  in the top two cells), the port stops at the column top.
 - `mym_condensation` keeps no subgrid clouds above the tropopause; in a column without one
   (shallower than 4 km, or with no stable layer) WRF cuts them off above the second level,
   which in ERF's often shallow domains (BOMEX: 4 km) would remove them altogether.  ERF runs

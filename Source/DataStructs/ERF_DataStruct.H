@@ -2175,6 +2175,9 @@ struct SolverChoice {
                 use_native_shoc = true;
                 read_shoc_transport_modes(shoc_transport_mode, shoc_momentum_transport);
             }
+            // Global, as use_native_shoc: one level whose PBL scheme mixes its columns
+            // (MYNN-EDMF with tendency coupling) turns off ERF's implicit vertical
+            // diffusion on every level
             if (turbChoice[lev].pbl_owns_vertical_mixing()) {
                 use_pbl_column_mixing = true;
             }
