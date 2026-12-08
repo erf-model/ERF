@@ -29,7 +29,9 @@ The case checks that:
   check, a regrid would either clip d03 or grow level 1 beyond d02;
 - with the SLM land model, each nest reads its land state from its own file when it is
   made. SLM must exist on the level before that read; it used to be built after it, and
-  the run crashed (issue 5559).
+  the run crashed (issue 5559). Each SLM file has its own soil temperature, soil moisture
+  and vegetation fraction, and on the step a nest appears it must hold its own file's, not
+  its parent's.
 
 Before the change, without `erf.regrid_int` neither nest appeared; with it, d03 was tagged
 at t = 2 s, the time of d02's start plus the elapsed time, which counts d02's delay twice.
@@ -39,7 +41,7 @@ at t = 2 s, the time of d02's start plus the elapsed time, which counts d02's de
 | File | Role |
 |---|---|
 | `WRFInput_DelayedNest.i` | The deck: 16 x 16 x 8 cells of 1 km, three levels, ratio 2 in x and y, blocking factor 4, a plotfile every step for 8 steps of 1 s. |
-| `make_wrfinput.py` | Writes `wrfinput_d01`, `wrfinput_d02` (12 x 12 cells of 500 m, level-1 cells 12..23, 8..19), `wrfinput_d03` (8 x 8 cells of 250 m, level-2 cells 32..39, 24..31), `wrfinput_d03_same` (that d03 starting with d02) and `wrfinput_d03_edge` (d03 two d02 cells in from its corner), and `wrfinput_slm_d01`..`d03`: the first three with the land and soil fields SLM reads (grassland on loam, four Noah soil layers). The state is at rest with a 0.5 K theta bump, placed by position so the files agree where they overlap. |
+| `make_wrfinput.py` | Writes `wrfinput_d01`, `wrfinput_d02` (12 x 12 cells of 500 m, level-1 cells 12..23, 8..19), `wrfinput_d03` (8 x 8 cells of 250 m, level-2 cells 32..39, 24..31), `wrfinput_d03_same` (that d03 starting with d02) and `wrfinput_d03_edge` (d03 two d02 cells in from its corner), and `wrfinput_slm_d01`..`d03`: the first three with the land and soil fields SLM reads (grassland on loam, four Noah soil layers), each with its own soil temperature, moisture and vegetation fraction (`SLM_LAND`). The state is at rest with a 0.5 K theta bump, placed by position so the files agree where they overlap. |
 | `check_delayed_nest.py` | The checker (below). |
 | `../../RunWRFInputDelayedNest.cmake` | Writes the files, runs the nine legs, checks that the edge leg stops, then runs the checker. |
 
@@ -77,6 +79,8 @@ noregrid: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
 same: d02 and d03 appear at (2.0, 2.0) s on the boxes of their files
 dt02: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
 slm: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
+slm: d02 holds the land state of its own file on plt_lsm_<n>
+slm: d03 holds the land state of its own file on plt_lsm_<n>
 regrid1: <n> plotfile files equal to noregrid, byte for byte
 restart: <n> plotfile files equal to noregrid, byte for byte
 restart2: <n> plotfile files equal to noregrid, byte for byte

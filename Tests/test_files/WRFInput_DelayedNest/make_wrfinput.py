@@ -14,7 +14,9 @@ position, so every file holds the same field where they overlap.
   wrfinput_d03_edge  d03 starting 2 d02 cells in (level-1 cells 14..17, 10..13), 4 s later:
                      closer to d02's corner than the proper-nesting buffer allows
   wrfinput_slm_d0N   d01, d02 and d03 with the land and soil fields SLM reads: grassland
-                     (IVGTYP 10) on loam (ISLTYP 6), four Noah soil layers
+                     (IVGTYP 10) on loam (ISLTYP 6), four Noah soil layers. Each file has its
+                     own soil temperature, moisture and vegetation fraction (SLM_LAND), so
+                     that a nest which took its land state from its parent would show
 """
 
 import netCDF4 as nc
@@ -27,10 +29,18 @@ GRAV = 9.81
 BUMP_X, BUMP_Y, BUMP_R, BUMP_DT = 9000.0, 7000.0, 2000.0, 0.5
 SOIL_DZ = (0.1, 0.3, 0.6, 1.0)  # the four Noah soil layers of real.exe [m]
 
+# The land state of each SLM file: TSLB [K] and SMOIS [m3/m3] from the top soil layer down,
+# and VEGFRA [%]. check_delayed_nest.py reads the same table.
+SLM_LAND = {
+    "d01": {"TSLB": (290.0, 289.0, 288.0, 287.0), "SMOIS": (0.25, 0.26, 0.27, 0.28), "VEGFRA": 38.0},
+    "d02": {"TSLB": (292.0, 291.0, 290.0, 289.0), "SMOIS": (0.20, 0.21, 0.22, 0.23), "VEGFRA": 55.0},
+    "d03": {"TSLB": (294.0, 293.0, 292.0, 291.0), "SMOIS": (0.15, 0.16, 0.17, 0.18), "VEGFRA": 70.0},
+}
 
-def write_input(path, date, nx, ny, dx, ratio, parent_start, origin, slm=False):
+
+def write_input(path, date, nx, ny, dx, ratio, parent_start, origin, slm=None):
     """Write a wrfinput file of nx x ny cells of dx whose lower-left corner is at origin [m];
-    with slm, also the land and soil fields SLM reads."""
+    with slm, one entry of SLM_LAND, also the land and soil fields SLM reads."""
     with nc.Dataset(path, "w", format="NETCDF4_CLASSIC") as ds:
         for name, size in (
             ("Time", 1), ("DateStrLen", len(date)),
@@ -102,15 +112,15 @@ def write_input(path, date, nx, ny, dx, ratio, parent_start, origin, slm=False):
         put("DZS", soil, dz[None, :])
         put("ZS", soil, (np.cumsum(dz) - dz / 2)[None, :])
         soil_xy = ("Time", "soil_layers_stag", "south_north", "west_east")
-        put("TSLB", soil_xy, np.array([290.0, 289.0, 288.0, 287.0])[None, :, None, None])
-        put("SMOIS", soil_xy, np.array([0.25, 0.26, 0.27, 0.28])[None, :, None, None])
-        put("SH2O", soil_xy, np.array([0.25, 0.26, 0.27, 0.28])[None, :, None, None])
-        for name, value in (("LAI", 2.0), ("VEGFRA", 38.0), ("SHDMIN", 20.0), ("SHDMAX", 60.0),
-                            ("TMN", 286.0)):
+        put("TSLB", soil_xy, np.array(slm["TSLB"])[None, :, None, None])
+        put("SMOIS", soil_xy, np.array(slm["SMOIS"])[None, :, None, None])
+        put("SH2O", soil_xy, np.array(slm["SMOIS"])[None, :, None, None])
+        for name, value in (("LAI", 2.0), ("VEGFRA", slm["VEGFRA"]), ("SHDMIN", 20.0),
+                            ("SHDMAX", 80.0), ("TMN", 286.0)):
             put(name, xy, value)
 
 
-def d03(path, date, start_in_d02, slm=False):
+def d03(path, date, start_in_d02, slm=None):
     """d03: 8 x 8 cells of 250 m, starting start_in_d02 d02 cells into d02."""
     origin = (6 * DX + start_in_d02[0] * DX / 2, 4 * DX + start_in_d02[1] * DX / 2)
     write_input(path, date, 8, 8, DX / 4, 2, start_in_d02, origin, slm)
@@ -118,10 +128,11 @@ def d03(path, date, start_in_d02, slm=False):
 
 if __name__ == "__main__":
     for prefix, slm in (("wrfinput", False), ("wrfinput_slm", True)):
+        land = {d: SLM_LAND[d] if slm else None for d in SLM_LAND}
         write_input(prefix + "_d01", "2026-06-21_12:00:00", 16, 16, DX, 1, (0, 0), (0.0, 0.0),
-                    slm)
+                    land["d01"])
         write_input(prefix + "_d02", "2026-06-21_12:00:02", 12, 12, DX / 2, 2, (6, 4),
-                    (6 * DX, 4 * DX), slm)
-        d03(prefix + "_d03", "2026-06-21_12:00:04", (4, 4), slm)
+                    (6 * DX, 4 * DX), land["d02"])
+        d03(prefix + "_d03", "2026-06-21_12:00:04", (4, 4), land["d03"])
     d03("wrfinput_d03_same", "2026-06-21_12:00:02", (4, 4))
     d03("wrfinput_d03_edge", "2026-06-21_12:00:04", (2, 2))

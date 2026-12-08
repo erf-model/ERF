@@ -861,6 +861,10 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
         // state comes from the file too: a nest whose file starts after level 0 is made here,
         // during the run (erf-model/ERF#5559). With its own file the level takes nothing from
         // its parent, as in MakeNewLevelFromScratch, which also builds SLM before the read.
+        // SLM::Init takes only the layout of the still-empty state here, not its values: the
+        // canopy is set from the air by init_wrfinput_vars on the level's first
+        // Update_Lsm_Vars (a new SLM starts with first_step), after the state is filled, and
+        // the reference height from the terrain on its first Advance (initialize_zrefxy).
         // NoahMP initialization remains deferred until the atmospheric state has been filled
         // from coarse.
         if (solverChoice.lsm_type == LandSurfaceType::SLM) {

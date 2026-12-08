@@ -1026,6 +1026,7 @@ void SLM::slm_init ()
     // TODO: VEGYES and set minimum LAI
     vege_YES.setVal(one);
 
+    const int d_khi_lsm = khi_lsm;
     for ( MFIter mfi(landtype, TileNoZ()); mfi.isValid(); ++mfi) {
         const auto& box = mfi.tilebox();
 
@@ -1055,6 +1056,7 @@ void SLM::slm_init ()
                 if (vegetype_arr(i, j, 0) == 0) {
                     vege_YES_arr(i, j, 0) = zero;
                     veg_frac_arr(i, j, 0) = zero;
+                    veg_frac_arr(i, j, d_khi_lsm) = zero;
                     nroot_arr(i, j, 0) = 0;
                 } else {
                     // set minimum LAI for vegetated land
@@ -1078,6 +1080,7 @@ void SLM::slm_init ()
             } else {
                 vege_YES_arr(i, j, 0) = zero;
                 veg_frac_arr(i, j, 0) = zero;
+                veg_frac_arr(i, j, d_khi_lsm) = zero;
             }
         });
     }
@@ -3052,6 +3055,7 @@ void SLM::init_from_params ()
  */
 void SLM::UpdateLAI (const amrex::MFIter &mfi)
 {
+    const int d_khi_lsm = khi_lsm;
     if (interpolate_lai) {
         Box box = mfi.tilebox();
         box.makeSlab(2, 0);
@@ -3159,6 +3163,7 @@ void SLM::UpdateLAI (const amrex::MFIter &mfi)
 
                 if (ltype + 1 == 13) { // urban cells
                     veg_frac_arr(i,j,0) = d_params(ltype,1);
+                    veg_frac_arr(i,j,d_khi_lsm) = veg_frac_arr(i,j,0); // the two planes stay equal
                 }
 
                 //    LAI min = col 8, lai max = col 9

@@ -289,6 +289,20 @@ void configure_slm_parameters ()
         amrex::Real(1.0)});
 }
 
+/**
+ * Sets one cell of an SLM field (all ranks call it; the rank that owns the cell sets it).
+ */
+void set_cell_value (amrex::MultiFab& mf, const amrex::IntVect& iv, const amrex::Real value)
+{
+    for (amrex::MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        if (!mfi.validbox().contains(iv)) { continue; }
+        auto arr = mf.array(mfi);
+        amrex::ParallelFor(amrex::Box(iv, iv), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            arr(i, j, k) = value;
+        });
+    }
+}
+
 amrex::BoxArray make_surface_box_array (const amrex::BoxArray& soil_boxes)
 {
     amrex::BoxList surface_boxes = soil_boxes.boxList();
@@ -1117,26 +1131,44 @@ TEST_F(SLMInterfaceTest, TransfersCategoriesPiecewiseConstant)
 // surface plane k = 0 and the top soil layer, but a level made from another gets only the soil
 // layers. The k = 0 plane kept the 1 (fraction) and 0 (range) of Init, and the fraction 1 was
 // then copied over the transferred one, so the canopy covered every cell of the new level.
+// The source differs across its two columns of coarse cells, so each fine cell must also take
+// its own coarse cell's side.
 TEST_F(SLMInterfaceTest, ProcessedTransferKeepsTheVegetationFraction)
 {
     initialize_multilevel(2);
     seed_transfer_state(0, amrex::Real(290.0), amrex::Real(290.0),
                         amrex::Real(0.3), amrex::Real(0.0));
-    get_slm_data(land_surface, 0, "veg_frac")->setVal(0.38);
-    get_slm_data(land_surface, 0, "veg_frac_min")->setVal(0.2);
-    get_slm_data(land_surface, 0, "veg_frac_max")->setVal(0.6);
+    struct Field { const char* name; amrex::Real west, east; };
+    const Field fields[] = {{"veg_frac", 0.30, 0.50}, {"veg_frac_min", 0.10, 0.20},
+                            {"veg_frac_max", 0.60, 0.80}};
+    for (const Field& f : fields) {
+        auto* mf = get_slm_data(land_surface, 0, f.name);
+        for (int j = 0; j < 2; ++j) {
+            set_cell_value(*mf, amrex::IntVect(AMREX_D_DECL(0, j, -1)), f.west);
+            set_cell_value(*mf, amrex::IntVect(AMREX_D_DECL(1, j, -1)), f.east);
+        }
+    }
 
     land_surface.Initialize_From_Source(1, 0, amrex::IntVect(2),
                                          LSMTransferMode::ProcessedState);
 
-    const amrex::Real tol = amrex::Real(1.0e-12);
-    for (const auto& [name, value] : std::vector<std::pair<std::string, amrex::Real>>{
-             {"veg_frac", 0.38}, {"veg_frac_min", 0.2}, {"veg_frac_max", 0.6}}) {
-        const auto* mf = get_slm_data(land_surface, 1, name.c_str());
-        for (const int k : {0, -1}) {
-            EXPECT_NEAR(value_at(*mf, amrex::IntVect(AMREX_D_DECL(2, 1, k))), value, tol)
-                << name << " at k = " << k;
+    for (const Field& f : fields) {
+        const auto* mf = get_slm_data(land_surface, 1, f.name);
+        amrex::Real west_max = std::numeric_limits<amrex::Real>::lowest();
+        amrex::Real east_min = std::numeric_limits<amrex::Real>::max();
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                const amrex::Real top = value_at(*mf, amrex::IntVect(AMREX_D_DECL(i, j, -1)));
+                const amrex::Real sfc = value_at(*mf, amrex::IntVect(AMREX_D_DECL(i, j, 0)));
+                EXPECT_EQ(sfc, top) << f.name << " at (" << i << ", " << j << ")";
+                EXPECT_GE(top, f.west) << f.name << " at (" << i << ", " << j << ")";
+                EXPECT_LE(top, f.east) << f.name << " at (" << i << ", " << j << ")";
+                if (i < 2) { west_max = std::max(west_max, top); }
+                else       { east_min = std::min(east_min, top); }
+            }
         }
+        // The fine cells over the west coarse column are not the east column's values
+        EXPECT_LT(west_max, east_min) << f.name;
     }
 }
 
