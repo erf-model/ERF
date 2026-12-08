@@ -136,6 +136,8 @@ read_from_metgrid (int lev, int /*itime*/,
 {
     Print() << "Loading header data from NetCDF file at level " << lev << std::endl;
 
+    int NC_nlev = 0; // the met_em levels, num_metgrid_levels
+
     if (ParallelDescriptor::IOProcessor()) {
         auto ncf = ncutils::NCFile::open(fname, NC_CLOBBER | NC_NETCDF4);
 
@@ -149,6 +151,10 @@ read_from_metgrid (int lev, int /*itime*/,
             std::vector<Real> attr;
             ncf.get_attr("DX", attr); NC_dx = attr[0];
             ncf.get_attr("DY", attr); NC_dy = attr[0];
+        }
+
+        if (ncf.has_dim("num_metgrid_levels")) {
+            NC_nlev = static_cast<int>(ncf.dim("num_metgrid_levels").len());
         }
 
         ncf.close();
@@ -197,6 +203,7 @@ read_from_metgrid (int lev, int /*itime*/,
     ParallelDescriptor::Bcast(&NC_epochTime, 1, ioproc);
     ParallelDescriptor::Bcast(&NC_dx,        1, ioproc);
     ParallelDescriptor::Bcast(&NC_dy,        1, ioproc);
+    ParallelDescriptor::Bcast(&NC_nlev,      1, ioproc);
 
     // The date string, so that every rank has the same value
     int date_len = ParallelDescriptor::IOProcessor() ? static_cast<int>(NC_dateTime.size()) : 0;
@@ -235,8 +242,16 @@ read_from_metgrid (int lev, int /*itime*/,
     // Read the netcdf file and fill these FABs
     Print() << "Building initial FABS from file " << fname << std::endl;
 
+    // The met_em levels have nothing to do with ERF's cells in z, but the reader takes the
+    // levels 0 .. min(domain.bigEnd(2), levels-1) of a 3D field, so ask it for all of them.
+    // With only nz+1 of them, a file written top-down (model-level input such as HRRR's native
+    // levels) kept the surface and its highest levels and lost the lowest, and one written
+    // bottom-up lost its highest, which with few cells in z can lie below the model top.
+    Box read_domain = domain;
+    read_domain.setBig(2, std::max(domain.bigEnd(2), domain.smallEnd(2) + NC_nlev - 1));
+
     Vector<int> success; success.resize(NC_fabs.size());
-    BuildFABsFromNetCDFFile<FArrayBox,Real>(domain, fname, NC_fnames, NC_fdim_types, NC_fabs, success);
+    BuildFABsFromNetCDFFile<FArrayBox,Real>(read_domain, fname, NC_fnames, NC_fdim_types, NC_fabs, success);
 
     for (int i = 0; i < success.size(); ++i) {
         if (success[i] != 1) { continue; }
