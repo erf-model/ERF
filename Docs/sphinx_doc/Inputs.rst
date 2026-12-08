@@ -4779,10 +4779,10 @@ the ones marked **Required** abort the run if they are not given.
 |                                       | ``erf.most.pblh_calc`` to be set                         |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.pblh_calc**                | which scheme diagnoses the PBL height used by the *w*\*  | none, MYNN25,       | none             |
-|                                       | correction. YSU and MRF take the height from that PBL    | MYNNEDMF, YSU,      |                  |
-|                                       | scheme, so they require the same ``erf.pbl_type``        | MRF (YSUNew is a    |                  |
-|                                       |                                                          | deprecated name for |                  |
-|                                       |                                                          | YSU)                |                  |
+|                                       | correction. MYNN25 is diagnosed by the surface layer     | MYNNEDMF, YSU,      |                  |
+|                                       | itself, with any ``erf.pbl_type``. MYNNEDMF, YSU and MRF | MRF (YSUNew is a    |                  |
+|                                       | take the height from that PBL scheme, so they require    | deprecated name for |                  |
+|                                       | the same ``erf.pbl_type``                                | YSU)                |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.pot_surf_temp**            | prescribed surface potential temperature [K]; a positive | Real > 0            | -1.0 (not set)   |
 |                                       | value selects the surface-temperature formulation.       |                     |                  |

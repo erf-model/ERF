@@ -429,6 +429,11 @@ run_columns (Real dt,
         }
     }
 
+    // With erf.most.pblh_calc = MYNNEDMF the surface layer's w* correction uses the
+    // scheme's own hybrid theta_v / TKE height (ColumnComp::pblh is component 0)
+    if (SurfLayer.pblh_type == SurfaceLayer::PBLHeightCalcType::MYNNEDMF) {
+        SurfLayer.set_pblh(level, column_mf);
+    }
 }
 
 // Neighbor cell of a face, clamped to the domain along a non-periodic direction
