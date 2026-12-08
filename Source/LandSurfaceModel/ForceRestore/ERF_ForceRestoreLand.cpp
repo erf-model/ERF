@@ -545,6 +545,8 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     if (ice_on) {
         amrex::Real t_s_sum_ice = 0.0;
         amrex::Real t_s_max_ice = -std::numeric_limits<amrex::Real>::max();
+        amrex::Real q_s_sum_ice = 0.0;
+        amrex::Real q_s_max_ice = -std::numeric_limits<amrex::Real>::max();
         // The vegetation fraction of each column, as the surface layer last formed it
         // (seb_surface_moisture); bare ground without it.
         const bool vegetated = rad_choice.seb_vegetation_type != 0 && m_moisture[lev] != nullptr;
@@ -553,10 +555,13 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             snow_on ? m_snow.swe(lev) : nullptr,
             vegetated ? m_moisture[lev].get() : nullptr, erf_surface_moisture::VegetationFraction,
             footprint, dt_step, ForceRestoreSoilIce::params(rad_choice),
-            t_s_sum_ice, t_s_max_ice, land_mask);
-        // The latent heat changed T_s: the step's T_s statistics are those after it.
+            t_s_sum_ice, t_s_max_ice, q_s_sum_ice, q_s_max_ice, land_mask);
+        // The latent heat changed T_s and the phase change q_s: the step's T_s and q_s
+        // statistics are those after it (and before the hydrology, as without the ice).
         t_s_sum = t_s_sum_ice;
         t_s_max_val = t_s_max_ice;
+        q_s_sum = q_s_sum_ice;
+        q_s_max_val = q_s_max_ice;
         if (is.bad_columns > 0) {
             amrex::Abort("ForceRestoreLand: non-finite temperature or soil water, or "
                          "non-finite or negative soil ice, at the force-restore soil ice step at level " +

@@ -6415,7 +6415,9 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_prognostic_t_max_k at or above 273.16,                 |                    |                  |
 |                                                    | seb_prognostic_q_min at or below 0.01 and                  |                    |                  |
 |                                                    | seb_prognostic_q_max at or above the porosity; stops       |                    |                  |
-|                                                    | otherwise. Water columns hold no soil ice. Not included:   |                    |                  |
+|                                                    | otherwise. Stops with seb_soil_type_from_file: the ice uses|                    |                  |
+|                                                    | one porosity for the run, not each column's soil type's.   |                    |                  |
+|                                                    | Water columns hold no soil ice. Not included:              |                    |                  |
 |                                                    | sublimation of soil ice and the change of the soil thermal |                    |                  |
 |                                                    | coefficient with ice. false: no soil ice, results          |                    |                  |
 |                                                    | unchanged                                                  |                    |                  |

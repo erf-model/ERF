@@ -4325,6 +4325,11 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSoilIce.i
                  "seb_soil_freezing_enable needs erf.radiation.seb_deep_prognostic_enable"
                  "erf.radiation.seb_deep_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBSoilIceAbortSoilTypeMap
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_freezing_enable = true cannot be used with erf.radiation.seb_soil_type_from_file"
+                 "erf.radiation.seb_soil_type_from_file=true erf.radiation.seb_soil_type=3 erf.radiation.seb_surface_layer_uses_moisture=true")
   add_test_abort(TwoStream_SEBSoilIceAbortPorosity
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
                  TwoStream_SEBSoilIce.i

@@ -85,6 +85,8 @@ public:
      * @param prm       params(rc)
      * @param[out] t_s_sum_local sum of T_s over this rank's open columns after the step
      * @param[out] t_s_max_local max |T_s| over this rank's open columns after the step
+     * @param[out] q_s_sum_local sum of q_s over this rank's open columns after the step
+     * @param[out] q_s_max_local max |q_s| over this rank's open columns after the step
      * @param land_mask the level's land mask (0 water), or nullptr: every column is land
      * @return the step's domain sums, reduced over ranks
      */
@@ -94,6 +96,7 @@ public:
                    const amrex::MultiFab* footprint, amrex::Real dt,
                    const ForceRestoreSoilIceParams& prm,
                    amrex::Real& t_s_sum_local, amrex::Real& t_s_max_local,
+                   amrex::Real& q_s_sum_local, amrex::Real& q_s_max_local,
                    const amrex::iMultiFab* land_mask = nullptr);
 
     /** @brief The ice content (Layer components) [m^3/m^3], or nullptr. */

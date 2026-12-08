@@ -58,11 +58,14 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
                            int veg_comp, const MultiFab* footprint, Real dt,
                            const ForceRestoreSoilIceParams& prm,
                            Real& t_s_sum_local, Real& t_s_max_local,
+                           Real& q_s_sum_local, Real& q_s_max_local,
                            const iMultiFab* land_mask)
 {
     StepSums sums;
     t_s_sum_local = Real(0.0);
     t_s_max_local = std::numeric_limits<Real>::lowest();
+    q_s_sum_local = Real(0.0);
+    q_s_max_local = std::numeric_limits<Real>::lowest();
     if (!defined(lev)) { return sums; }
     seb_assert_land_mask_layout(land_mask, t_s, "ForceRestoreSoilIce::step");
     for (const MultiFab* mf : {static_cast<const MultiFab*>(&t_s),
@@ -81,9 +84,9 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
 
     ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpSum, ReduceOpSum, ReduceOpSum, ReduceOpSum,
               ReduceOpMax, ReduceOpMax, ReduceOpSum, ReduceOpSum,
-              ReduceOpSum, ReduceOpMax> reduce_op;
+              ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax> reduce_op;
     ReduceData<Real, Real, Real, Real, Real, Real, Real, Real, Long, Long,
-               Real, Real> reduce_data(reduce_op);
+               Real, Real, Real, Real> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
 
     // Untiled, on the valid boxes: the update is in place.
@@ -116,7 +119,8 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
                     wf(i, j, k, Deep) = Real(0.0);
                 }
                 return {Real(0.), Real(0.), Real(0.), Real(0.), Real(0.), Real(0.),
-                        Real(0.), Real(0.), Long(0), Long(0), Real(0.), lowest};
+                        Real(0.), Real(0.), Long(0), Long(0), Real(0.), lowest,
+                        Real(0.), lowest};
             }
             const Real t_s_old = ts(i, j, k), t_d_old = td(i, j, k);
             const Real q_s_old = qs(i, j, k), q_d_old = qd(i, j, k);
@@ -160,7 +164,8 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
                              w_sf_c < Real(0.0) || w_pf_c < Real(0.0);
             return {f.sfc_freeze, f.sfc_melt, f.deep_freeze, f.deep_melt,
                     mass_s * w_sf_c, mass_p * w_pf_c, res_w, res_h, Long(1),
-                    bad ? Long(1) : Long(0), t_s_c, amrex::Math::abs(t_s_c)};
+                    bad ? Long(1) : Long(0), t_s_c, amrex::Math::abs(t_s_c),
+                    q_s_c, amrex::Math::abs(q_s_c)};
         });
     }
 
@@ -171,6 +176,8 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
     Long counts[2] = {amrex::get<8>(h), amrex::get<9>(h)};
     t_s_sum_local = amrex::get<10>(h);
     t_s_max_local = amrex::get<11>(h);
+    q_s_sum_local = amrex::get<12>(h);
+    q_s_max_local = amrex::get<13>(h);
     ParallelDescriptor::ReduceRealSum(s, 6);
     ParallelDescriptor::ReduceRealMax(r, 2);
     ParallelDescriptor::ReduceLongSum(counts, 2);

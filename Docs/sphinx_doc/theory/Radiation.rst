@@ -1706,7 +1706,10 @@ melt (``ERF_ForceRestoreSoilIce.H``). It is the soil-ice scheme of ISBA as descr
 Masson, Meyers and Noilhan (2000, "B00"), Sec. 3a. It needs ``seb_deep_prognostic_enable``, a
 porosity above 0.01, ``seb_prognostic_t_min_k`` at or below 273.16,
 ``seb_prognostic_t_max_k`` at or above 273.16, ``seb_prognostic_q_min`` at or below 0.01 and
-``seb_prognostic_q_max`` at or above the porosity; the run stops at start-up otherwise. Without
+``seb_prognostic_q_max`` at or above the porosity; the run stops at start-up otherwise. It
+also stops with ``seb_soil_type_from_file``: the ice is capped by, and its rates use, the one
+porosity of the run (``seb_soil_porosity`` or that of ``seb_soil_type``), while the
+soil-water factor would scale the porosity of each column's soil type. Without
 the input the soil holds no ice and results do not change.
 
 **Why:** without it the soil water stays liquid below the freezing point. The latent heat of
@@ -1917,9 +1920,9 @@ column residuals.
 - a restart with ``seb_soil_freezing_enable = false`` from a checkpoint that holds soil
   ice drops the ice with the water it held, and prints a note;
 - one porosity for the domain in the phase change and the hydrology
-  (``seb_soil_porosity``, or that of ``seb_soil_type``); with a soil type map the
-  soil-water factor uses the column's, and where the surface ice is above a column's own
-  porosity the pore space left is :math:`w_{\min}`;
+  (``seb_soil_porosity``, or that of ``seb_soil_type``). A soil type map
+  (``seb_soil_type_from_file``) is refused at start-up: the soil-water factor would use
+  each column's own porosity, which the ice could exceed;
 - a level on which the balance does not run (`Nests on the ground`_) keeps the ice it was
   filled with, and the soil-water factor there uses it;
 - ``seb_init_soil_moisture_from_file`` reads the total soil water (``SMOIS``), not the

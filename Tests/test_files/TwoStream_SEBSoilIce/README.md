@@ -84,7 +84,7 @@ budgets, and 1e-12 on the soil-water factor.
 | Test | What it runs |
 |---|---|
 | `TwoStream_SEBSoilIce` | The legs above and the checker (`Tests/RunTwoStreamSEBSoilIce.cmake`). |
-| `TwoStream_SEBSoilIceAbort*` | Fourteen one-step runs, one per start-up check of the soil-ice inputs: an initial ice content given without `seb_soil_freezing_enable` (2); the soil ice without the deep reservoir; a porosity at 0.01; `seb_prognostic_t_min_k` above and `seb_prognostic_t_max_k` below 273.16 K; an initial ice content below zero or above the porosity less 0.01 (4); ice plus liquid water above the porosity (2); `seb_prognostic_q_min` above 0.01 and `seb_prognostic_q_max` below the porosity. Each must stop with its own message. |
+| `TwoStream_SEBSoilIceAbort*` | Fifteen one-step runs, one per start-up check of the soil-ice inputs: an initial ice content given without `seb_soil_freezing_enable` (2); the soil ice without the deep reservoir; the soil ice with `seb_soil_type_from_file`; a porosity at 0.01; `seb_prognostic_t_min_k` above and `seb_prognostic_t_max_k` below 273.16 K; an initial ice content below zero or above the porosity less 0.01 (4); ice plus liquid water above the porosity (2); `seb_prognostic_q_min` above 0.01 and `seb_prognostic_q_max` below the porosity. Each must stop with its own message. |
 
 The unit tests of the kernel and of the state class are in
 `Tests/Unit/Radiation/ERF_GTestForceRestoreSoilIce.cpp`.

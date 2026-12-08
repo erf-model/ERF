@@ -710,9 +710,9 @@ TEST(ForceRestoreSoilIce, StateStepsLandColumnsHoldsFootprintsAndClearsWater)
     land.setVal(0, Box(IntVect(3, 0, 0), IntVect(3, 0, 0)), 0, 1);
 
     const Real dt = Real(2.0);
-    Real ts_sum = 0.0, ts_max = 0.0;
+    Real ts_sum = 0.0, ts_max = 0.0, qs_sum = 0.0, qs_max = 0.0;
     const auto ss = ice.step(0, t_s, t_d, q_s, q_d, nullptr, nullptr, 0, &foot, dt, prm,
-                             ts_sum, ts_max, &land);
+                             ts_sum, ts_max, qs_sum, qs_max, &land);
     EXPECT_EQ(ss.bad_columns, Long(0));
     EXPECT_EQ(ss.columns, Long(14));
     EXPECT_LE(ss.max_water_residual, Real(1.0e3) * tol);
@@ -730,6 +730,10 @@ TEST(ForceRestoreSoilIce, StateStepsLandColumnsHoldsFootprintsAndClearsWater)
     EXPECT_EQ(ss.sfc_melt, Real(0.0));
     EXPECT_EQ(ss.deep_freeze, Real(0.0));
     EXPECT_NEAR(ts_sum, Real(14.0) * (t_f - Real(5.0) + l_f * freeze / Real(1.2e5)), Real(1.0e5) * tol);
+    // The q_s statistics are those after the phase change, over the same 14 columns.
+    EXPECT_NEAR(qs_sum, Real(14.0) * (Real(0.30) - freeze / Real(100.0)), Real(1.0e2) * tol);
+    EXPECT_NEAR(qs_max, Real(0.30) - freeze / Real(100.0), tol);
+    EXPECT_LT(qs_max, Real(0.30));
 
     for (MFIter mfi(t_s); mfi.isValid(); ++mfi) {
         const auto ts = t_s.const_array(mfi);
@@ -804,9 +808,9 @@ TEST(ForceRestoreSoilIce, StateRefusesACorruptColumn)
     ice.ice(0)->setVal(Real(-0.1), Box(IntVect(0, 0, 0), IntVect(0, 0, 0)),
                        ForceRestoreSoilIce::Surface, 1);
     t_d.setVal(std::numeric_limits<Real>::quiet_NaN(), Box(IntVect(1, 1, 0), IntVect(1, 1, 0)), 0, 1);
-    Real ts_sum = 0.0, ts_max = 0.0;
+    Real ts_sum = 0.0, ts_max = 0.0, qs_sum = 0.0, qs_max = 0.0;
     const auto ss = ice.step(0, t_s, t_d, q_s, q_d, nullptr, nullptr, 0, nullptr, Real(1.0),
-                             ForceRestoreSoilIce::params(rc), ts_sum, ts_max);
+                             ForceRestoreSoilIce::params(rc), ts_sum, ts_max, qs_sum, qs_max);
     EXPECT_EQ(ss.columns, Long(4));
     EXPECT_EQ(ss.bad_columns, Long(2));
 }

@@ -1157,7 +1157,7 @@ public:
    * - erf.radiation.seb_snow_critical_swe_kg_m2 (real, optional, default 10, > 0; only with seb_snow_enable)
    * - erf.radiation.seb_snow_roughness (bool, optional, default false; only with seb_snow_enable)
    * - erf.radiation.seb_snow_roughness_length_m (real, optional, default 1e-3, > 0; only with seb_snow_roughness)
-   * - erf.radiation.seb_soil_freezing_enable (bool, optional, default false; needs seb_deep_prognostic_enable)
+   * - erf.radiation.seb_soil_freezing_enable (bool, optional, default false; needs seb_deep_prognostic_enable; not with seb_soil_type_from_file)
    * - erf.radiation.seb_soil_ice_sfc_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
    * - erf.radiation.seb_soil_ice_deep_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
    *
@@ -1698,6 +1698,15 @@ public:
     pp.query("radiation.seb_snow_roughness", seb_snow_roughness);
     pp.query("radiation.seb_snow_roughness_length_m", seb_snow_roughness_length_m);
     pp.query("radiation.seb_soil_freezing_enable", seb_soil_freezing_enable);
+    // Checked here, before the hydrology's checks, so that the message names the two
+    // inputs that were set. The soil ice caps the ice and forms its rates with the one
+    // porosity of the run, while the soil-water factor would scale each column's own.
+    if (seb_soil_freezing_enable && seb_soil_type_from_file) {
+        amrex::Abort("erf.radiation.seb_soil_freezing_enable = true cannot be used with "
+                     "erf.radiation.seb_soil_type_from_file = true: the soil ice uses one "
+                     "porosity for the run (erf.radiation.seb_soil_porosity or that of "
+                     "erf.radiation.seb_soil_type), not that of each column's soil type");
+    }
     pp.query("radiation.seb_soil_ice_sfc_default", seb_soil_ice_sfc_default);
     pp.query("radiation.seb_soil_ice_deep_default", seb_soil_ice_deep_default);
 
