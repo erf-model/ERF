@@ -78,25 +78,14 @@ jobs:
     - name: Free up disk space
       uses: ./erf_clone/.github/actions/free-space-ubuntu
 
-    # GHCR trunk per configuration; the old Actions cache seeds the first restore.
+    # GHCR trunk per configuration.
     - name: Restore Cache
-      id: ghcr-cache
       uses: ./erf_clone/.github/actions/ccache-trunk
       with:
         mode: restore
         key: ${{ env.CCACHE_TRUNK_KEY }}
         path: ~/.cache/ccache
         token: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Restore legacy Actions cache
-      if: steps.ghcr-cache.outputs.hit != 'true'
-      continue-on-error: true
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.cache/ccache
-        key: ccache-${{ github.workflow }}-${{ github.job }}-${{ matrix.netcdf }}-${{ matrix.rrtmgp }}-git-${{ github.sha }}
-        restore-keys: |
-             ccache-${{ github.workflow }}-${{ github.job }}-${{ matrix.netcdf }}-${{ matrix.rrtmgp }}-git-
 
     - name: Setup Spack
       uses: spack/setup-spack@16b756799ede8b28951287f89bcd3fdb32ec1ca3 # v3.0.0
@@ -230,9 +219,13 @@ jobs:
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: backtraces-gcc-rrtmgp-netcdf-${{matrix.netcdf}}-rrtmgp-${{matrix.rrtmgp}}
-        path: ${{ github.workspace }}/erf_clone/build/Tests/**/Backtrace.*
+        path: |
+          ${{ github.workspace }}/erf_clone/build/Testing/Temporary/LastTest.log
+          ${{ github.workspace }}/erf_clone/build/Testing/Temporary/LastTestsFailed.log
+          ${{ github.workspace }}/erf_clone/build/Tests/**/Backtrace.*
         if-no-files-found: ignore
         retention-days: 14
+        overwrite: true
 
     - name: Push Spack binaries to GHCR
       if: always() && github.event_name != 'pull_request'
