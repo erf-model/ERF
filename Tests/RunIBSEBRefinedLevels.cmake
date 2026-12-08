@@ -132,6 +132,9 @@ file(READ "${CUT_DIR}/simulation.log" cut_log)
 if(NOT cut_log MATCHES "WARNING: erf.ibseb:.*edge of level 1")
     message(FATAL_ERROR "RunIBSEBRefinedLevels.cmake: cut building was not reported")
 endif()
+if(NOT cut_log MATCHES "supplies no sensible heat to the atmosphere on either level.*Per-building reports and face CSV files")
+    message(FATAL_ERROR "RunIBSEBRefinedLevels.cmake: cut-building warning did not state the heat and reporting loss")
+endif()
 
 set(LOW_DIR "${WORKING_DIRECTORY}/cut_low")
 file(REMOVE_RECURSE "${LOW_DIR}")
@@ -142,6 +145,9 @@ run_leg("${LOW_DIR}" "amr.ref_ratio_vect=2 2 2"
 file(READ "${LOW_DIR}/simulation.log" low_log)
 if(NOT low_log MATCHES "cell faces against solid cells outside its grids")
     message(FATAL_ERROR "RunIBSEBRefinedLevels.cmake: clipped low building was not reported")
+endif()
+if(NOT low_log MATCHES "supplies no sensible heat to the atmosphere on either level.*Per-building reports and face CSV files")
+    message(FATAL_ERROR "RunIBSEBRefinedLevels.cmake: clipped-building warning did not state the heat and reporting loss")
 endif()
 
 execute_process(

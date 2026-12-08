@@ -617,9 +617,15 @@ Metgrid nest that starts after the run.
 A refinement edge may cross a building. The refined level keeps faces only
 where both the fluid and solid cells belong to its grids and reports omitted
 edge contacts at start-up. Its face list and per-building flux report then
-represent only the portion on that level. A building outside a refined level
-has its faces only on the levels below, and the refined level's rays find it
-where a coarser level resolves it: each column of the refined
+represent only the portion on that level, as do the rows in its face CSV file.
+An omitted face supplies no sensible heat to the atmosphere on either level:
+the refined level has no source for that face, while averaging down replaces
+the matching coarse source beneath the refined grids. Thus cutting a building
+with a refinement edge loses that face's atmospheric heat flux; keep whole
+buildings inside or outside refined grids when energy conservation and complete
+building reports are required. A building outside a refined level has its faces
+only on the levels below, and the refined level's rays find it where a coarser
+level resolves it: each column of the refined
 level's ray patch that its own grids do not cover takes the top of the
 finest level below that covers it, so the building shades the refined faces
 and enters their view fractions at the coarser resolution. The copy takes

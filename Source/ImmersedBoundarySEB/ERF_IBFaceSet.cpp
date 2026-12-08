@@ -397,7 +397,11 @@ IBFaceSet::build (const MultiFab& blanking, const Geometry& geom, const MultiFab
                << " m, z = " << plo[2] + (fk + 0.5) * dx[2] << " m)";
             Print() << "WARNING: " << os.str()
                     << "; IBSEB models only faces inside this level's grids."
-                       " Shadows outside the grids use the coarser level's building map.\n";
+                       " Shadows outside the grids use the coarser level's building map."
+                       " An omitted face supplies no sensible heat to the atmosphere on either level:"
+                       " the refined level has no face source, and averaging down replaces the coarse"
+                       " source beneath the refined grids. Per-building reports and face CSV files"
+                       " include only the modeled part of the building.\n";
         }
     }
 

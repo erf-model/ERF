@@ -364,7 +364,11 @@ ERF::ibseb_check_refined_levels () const
                     << lev-1 << where.str() << " lie on the edge of level " << lev
                     << " or within one level-" << lev-1 << " cell of it. The refined level models"
                        " only faces within its grids; its rays use the coarser building map"
-                       " outside its grids.\n";
+                       " outside its grids. Where the edge cuts a building face, that face supplies"
+                       " no sensible heat to the atmosphere on either level: the refined level has"
+                       " no face source, and averaging down replaces the coarse source beneath the"
+                       " refined grids. Per-building reports and face CSV files then include only"
+                       " the modeled part of the building.\n";
         }
     }
 }
