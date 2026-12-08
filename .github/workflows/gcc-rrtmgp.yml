@@ -211,7 +211,11 @@ jobs:
 
     - name: CMake Regression Tests # see file ERF/Tests/CTestList.cmake
       run: |
-        ctest -L regression --parallel "$(nproc)" -VV
+        if [ "${{ github.event_name }}" = "pull_request" ]; then
+          ctest -L '^(radiation|netcdf|wrfinput)$' --parallel "$(nproc)" -VV --no-tests=error
+        else
+          ctest -L regression --parallel "$(nproc)" -VV
+        fi
       working-directory: ${{ github.workspace }}/erf_clone/build
 
     - name: Upload backtraces from failed tests
