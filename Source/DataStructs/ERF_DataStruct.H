@@ -3464,6 +3464,22 @@ struct SolverChoice {
     }
 
     /**
+     * @brief Query whether a SHOC-family PBL scheme is active on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if a SHOC-family PBL scheme is active on level @p lev.
+     */
+    bool uses_shoc_family (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return uses_shoc_family();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::uses_shoc_family(lev): level index out of range");
+        return turbChoice[lev].uses_shoc_family();
+    }
+
+    /**
      * @brief Test whether the host owns momentum diffusion.
      * @return True if ERF dycore does vertical diffusion of momentum.
      */
@@ -3490,6 +3506,22 @@ struct SolverChoice {
     bool pbl_suppresses_microphysics_condensation () const noexcept
     {
         return uses_shoc_family();
+    }
+
+    /**
+     * @brief Query whether the PBL scheme on a specific level suppresses microphysics condensation.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True when the PBL scheme on level @p lev owns condensation handling.
+     */
+    bool pbl_suppresses_microphysics_condensation (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return pbl_suppresses_microphysics_condensation();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::pbl_suppresses_microphysics_condensation(lev): level index out of range");
+        return turbChoice[lev].pbl_suppresses_microphysics_condensation();
     }
 
     /**

@@ -506,6 +506,9 @@ target_sources(${erf_exe_name}
     # Motivation: WSM6 and WDM6 add the cloud-ice fallout to their total, so the
     # liquid/frozen split read by the flood, the snow layer and the plotfile counts it as frozen.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestSurfacePrecipCloudIce.cpp
+    # Motivation: enabling SHOC on a coarse level must only suppress microphysics
+    # condensation on SHOC levels, leaving finer LES levels free to condense.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestPerLevelShocCondensation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjThermo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjCell.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjMultiFab.cpp
