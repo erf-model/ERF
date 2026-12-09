@@ -1205,13 +1205,18 @@ struct SolverChoice {
         // when creating a finer level from coarse at a later time?
         pp.queryAdd("interp_atmos_from_coarse", interp_atmos_from_coarse);
 
-        // Rebalance wrf state?
-        pp.queryAdd("rebalance_wrf_input", rebalance_wrf_input);
-
-        // Must rebalance if the nodal heights were reconstructed rather than averaged
-        if (!avg_grid_faces_to_nodes && !rebalance_wrf_input) {
-            amrex::Print() << "Must rebalance when not averaging the input height grid. Setting rebalance_wrf_input to true \n";
-            rebalance_wrf_input = true;
+        // The state read from wrfinput and wrfbdy is always rebalanced; the flag that
+        // turned this off has been removed
+        if (pp.contains("rebalance_wrf_input")) {
+            bool rebalance_wrf_input = true;
+            pp.query("rebalance_wrf_input", rebalance_wrf_input);
+            if (rebalance_wrf_input) {
+                amrex::Print() << "WARNING: erf.rebalance_wrf_input is deprecated and will be ignored; "
+                                  "the WRF state is always rebalanced.\n";
+            } else {
+                amrex::Abort("erf.rebalance_wrf_input = false is no longer supported; the WRF state "
+                             "is always rebalanced.  Remove erf.rebalance_wrf_input from the inputs.");
+            }
         }
 
         // These default to true but are used for unit testing
@@ -3296,9 +3301,6 @@ struct SolverChoice {
     // This defaults to true but can be set to false for moving terrain cases only
     bool        use_lagged_delta_rt   = true;
 
-    // Flag to rebalance states from wrfinput and wrfbdy
-    bool        rebalance_wrf_input   = true;
-
     // Constants
     amrex::Real gravity;
     amrex::Real c_p = Cp_d; // specific heat at constant pressure for dry air [J/(kg-K)]
@@ -3948,8 +3950,6 @@ struct SolverChoice {
  * @brief Cap on psi_m in the immersed momentum wall law as a fraction of ln(z/z0) (1: none).
  * @var SolverChoice::use_lagged_delta_rt
  * @brief Whether to use lagged delta terms for moving terrain.
- * @var SolverChoice::rebalance_wrf_input
- * @brief Whether to rebalance states from wrfinput and wrfbdy data.
  * @var SolverChoice::gravity
  * @brief Effective gravitational acceleration.
  * @var SolverChoice::c_p
