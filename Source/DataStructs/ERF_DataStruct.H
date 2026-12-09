@@ -1686,6 +1686,19 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
+        // The reflux of the pressure impulse on the coarse/fine faces is gone: the fine level's
+        // coarse/fine faces are filled from the coarse level, and the momentum is not refluxed.
+        // Asking for the reflux stops the run; turning it off is what is done anyway
+        if (pp.contains("momentum_reflux")) {
+            bool momentum_reflux = false;
+            pp.query("momentum_reflux", momentum_reflux);
+            if (momentum_reflux) {
+                amrex::Abort("erf.momentum_reflux has been removed: the momentum on the coarse/fine faces "
+                             "of a fine level is filled from the coarse level and is not refluxed");
+            }
+            amrex::Warning("erf.momentum_reflux has been removed and is ignored");
+        }
+
         // Log-law share of the wall coarse face's flux among its fine sub-faces at the lateral
         // coarse/fine faces (erf-model/ERF#4920): the immersed surface or a surface-layer bottom
         // (checked in check_params); constant dz, not EB terrain. The roughness length defaults
