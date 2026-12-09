@@ -1110,7 +1110,7 @@ TEST(ForceRestoreSnowAgeing, ConstantsAndDefaultsAreThePapers)
     EXPECT_EQ(force_restore_snow_conductivity_exponent, Real(1.88)); // Eq. 14
     EXPECT_EQ(force_restore_soil_ice_lambda_i, Real(2.22));         // Eq. 14
     EXPECT_EQ(rhor, Real(1000.0));                                  // Eq. 14
-    const ForceRestoreSnowParams p;
+    const ForceRestoreSnowParams p{};
     EXPECT_FALSE(p.ageing);
     EXPECT_EQ(p.rho_min, Real(100.0));
     EXPECT_EQ(p.rho_max, Real(300.0));

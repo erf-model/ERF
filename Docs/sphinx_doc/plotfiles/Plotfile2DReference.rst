@@ -195,7 +195,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``W/m^2``
      - ``FillMinus999WhenUnavailable``
-     - Heat the surface energy balance passed to the ground at its last update, positive into the ground: the heat the force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's ground heat flux term
+     - Heat the surface energy balance passed to the ground at its last update, positive into the ground: the heat the force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep) (with erf.radiation.seb_snow_ageing_enable, C_s is the heat capacity of the surface with its snow), added to the balance's ground heat flux term
    * - ``seb_sw_net``
      - ``Radiation``
      - ``W/m^2``
