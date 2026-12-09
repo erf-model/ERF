@@ -1549,6 +1549,8 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                 K_turb(i, j, k, EddyDiff::Q_v)     = zero_d;
                 K_turb(i, j, k, EddyDiff::HGAMT_v) = zero_d;
                 K_turb(i, j, k, EddyDiff::HGAMQ_v) = zero_d;
+                K_turb(i, j, k, EddyDiff::HGAMU_v) = zero_d;
+                K_turb(i, j, k, EddyDiff::HGAMV_v) = zero_d;
                 K_turb(i, j, k, EddyDiff::Turb_lengthscale) = zero_d;
                 return;
             }
@@ -2157,19 +2159,19 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
             // scaling from the WRF formulation — see hgamu_arr/hgamv_arr above).
             //
             // None of these four fields require an extra 1/dz (dz_inv) factor
-            // when consumed by the implicit solver. In ERF_ImplicitDiff_T.cpp
-            // (ImplicitDiffForStateLU_T and ImplicitDiffForMomLU_T), the RHS
-            // countergradient contribution is:
-            //     RHS -= Fact * (rhoAlpha_hi * gam_hi - rhoAlpha_lo * gam_lo)
-            // with no metric factor (the term carries no vertical derivative), and
-            // where `Fact = implicit_fac * dt * dz_inv` ALREADY contains the
-            // single grid-spacing factor required. Multiplying by dz_inv a
-            // second time  double-applies the grid spacing and
+            // when consumed by explicit vertical diffusion
+            // (AddScalarCountergradientVerticalFlux and AddMomCountergradientSrc):
+            // the countergradient contribution to the RHS is
+            //     RHS -= (rhoAlpha_hi * gam_hi - rhoAlpha_lo * gam_lo) * dz_inv / detJ
+            // with no inner metric factor (the term carries no vertical derivative), and
+            // where the outer divergence `dz_inv` ALREADY provides the single
+            // grid-spacing factor required. Multiplying by dz_inv a
+            // second time double-applies the grid spacing and
             // produces an incorrect (grid-resolution-dependent) correction.
             // This was verified against Exec/CanonicalTests/ABL/MRF_YSUNew_Enhancements/
             // canonical/veryunstable_cgcheck_abl — the extra dz_inv breaks the
             // countergradient balance check in that case. Do NOT re-add dz_inv
-            // to the gam_hi/gam_lo terms in ERF_ImplicitDiff_T.cpp.
+            // to the gam_hi/gam_lo terms in vertical diffusion.
             if (k < pbli_extent) {
                 if (l_use_shinhong) {
                     // ImplicitDiff forms the nonlocal countergradient flux as K_turb * HGAM*_v,

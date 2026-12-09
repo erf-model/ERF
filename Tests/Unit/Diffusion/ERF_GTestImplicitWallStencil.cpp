@@ -168,7 +168,7 @@ struct WallColumn
     ImplicitDiffForMomLU_N<0>(col, domain, 0, double(DT), col_kext.const_array(),
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(), dxInv,
-                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0), false);
+                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0));
     Gpu::streamSynchronize();
   }
 
@@ -181,7 +181,7 @@ struct WallColumn
     ImplicitDiffForMomLU_S<0>(col, domain, 0, double(DT), col_kext.const_array(),
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(), dzd,
-                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0), false);
+                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0));
     Gpu::streamSynchronize();
   }
 
@@ -191,7 +191,7 @@ struct WallColumn
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(),
                               z_nd.const_array(), detJ.const_array(), dxInv,
-                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0), false,
+                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0),
                               mf.const_array(), mf.const_array(), false);
     Gpu::streamSynchronize();
   }
