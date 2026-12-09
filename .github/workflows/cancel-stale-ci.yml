@@ -1,11 +1,12 @@
 name: CancelStaleCI
 
-# Cancels unfinished CI runs for closed or superseded PRs.
-# pull_request_target never checks out or runs PR code; fork inputs stay data in github-script.
+# Cancels unfinished CI runs for closed or superseded PRs via workflow_run.
 
 on:
-  pull_request_target:
-    types: [synchronize, closed]
+  workflow_run:
+    workflows: [PostPR, PRSync]
+    types:
+      - requested
 
 permissions:
   contents: read
@@ -24,25 +25,19 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const pr = context.payload.pull_request;
-            const isClose = context.payload.action === 'closed';
+            const trigger = context.payload.workflow_run;
+            const isClose = trigger.name === 'PostPR';
 
-            if (!pr || !pr.head || !pr.head.repo) {
-              core.warning('Pull request has no head repository; not cancelling anything.');
+            if (!trigger.head_repository) {
+              core.warning('Triggering run has no head repository; not cancelling anything.');
               return;
             }
 
-            const sourceRepoId = pr.head.repo.id;
-            const sourceOwner  = pr.head.repo.owner.login;
-            const branch       = pr.head.ref;
-            const triggerSha   = pr.head.sha;
-
-            const { data: selfRun } = await github.rest.actions.getWorkflowRun({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              run_id: context.runId,
-            });
-            const cutoff = new Date(selfRun.created_at);
+            const sourceRepoId = trigger.head_repository.id;
+            const sourceOwner  = trigger.head_repository.owner.login;
+            const branch       = trigger.head_branch;
+            const triggerSha   = trigger.head_sha;
+            const cutoff       = new Date(trigger.created_at);
 
             if (isClose) {
               // Stand down if the PR was reopened or the branch reused.
@@ -53,13 +48,13 @@ jobs:
                 head: `${sourceOwner}:${branch}`,
                 per_page: 100,
               });
-              if (prs.some(openPr => openPr.head.repo && openPr.head.repo.id === sourceRepoId)) {
+              if (prs.some(pr => pr.head.repo && pr.head.repo.id === sourceRepoId)) {
                 core.info(`A PR from ${sourceOwner}:${branch} is open again; not cancelling anything.`);
                 return;
               }
-              core.info(`PR #${pr.number} closed -- cancelling unfinished runs for ${sourceOwner}:${branch} older than this event`);
+              core.info(`PR closed -- cancelling unfinished runs for ${sourceOwner}:${branch} older than this event`);
             } else {
-              core.info(`PR #${pr.number} synced to ${triggerSha} on ${sourceOwner}:${branch} -- cancelling older unfinished runs`);
+              core.info(`New commit ${triggerSha} on ${sourceOwner}:${branch} -- cancelling older unfinished runs`);
             }
 
             // Only PR CI workflows may be cancelled; add new ones here.
