@@ -6548,7 +6548,7 @@ solution.
      - Acceptable Values
      - Default
    * - **erf.mynnedmf.coupling**
-     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities) or ``tendency`` (its own column solve, mass flux included, updates the state; use it for cumulus-topped boundary layers). See :ref:`MYNNEDMF`.
+     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities; the mass flux transports nothing) or ``tendency`` (its own column solve, mass flux included, updates the state; use it for cumulus-topped boundary layers). ``tendency`` is how WRF applies the scheme: to reproduce WRF, set ``coupling = tendency`` and ``thermo = wrf``. See :ref:`MYNNEDMF`.
      - diffusivity, tendency
      - diffusivity
    * - **erf.mynnedmf.thermo**
@@ -6572,15 +6572,15 @@ solution.
      - -2 to 2
      - 2
    * - **erf.mynnedmf.edmf**
-     - Mass flux (``bl_mynn_edmf``): 0 off, 1 dynamic multi-plume
+     - Mass flux (``bl_mynn_edmf``): 0 off, 1 dynamic multi-plume. The plumes transport heat, moisture and momentum only with ``coupling = tendency``; with ``coupling = diffusivity`` they act only through the length scale
      - 0, 1
      - 1
    * - **erf.mynnedmf.edmf_mom**
-     - Mass-flux transport of momentum (``bl_mynn_edmf_mom``)
+     - Mass-flux transport of momentum (``bl_mynn_edmf_mom``); only with ``coupling = tendency``
      - 0, 1
      - 1
    * - **erf.mynnedmf.edmf_tke**
-     - Mass-flux transport of TKE (``bl_mynn_edmf_tke``)
+     - Mass-flux transport of TKE (``bl_mynn_edmf_tke``); only with ``coupling = tendency``
      - 0, 1
      - 0
    * - **erf.mynnedmf.mixscalars**
