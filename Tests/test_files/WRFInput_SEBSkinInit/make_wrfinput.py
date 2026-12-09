@@ -129,6 +129,89 @@ def write_file(path, nx, ny, ratio, parent_start, dx, skin, landmask, deep=None)
         put("ISLTYP", xy, 14, "i4")
 
 
+def write_ibseb_terrain_case():
+    """A 10 m WRF mesh whose ground rises by 2 m per column in x.
+
+    The vertical coordinate reaches the common 160 m model top.  A 20 m by 20 m
+    building near the middle of the domain has an absolute roof height of 60 m.
+    """
+    dx = 10.0
+    top = 160.0
+    i = np.arange(NX, dtype=np.float64)[None, :] + np.zeros((NY, 1))
+    ground = 2.0 * (i + 0.5)
+    skin = np.full((NY, NX), RAD_T_SFC)
+    landmask = np.ones((NY, NX))
+
+    with nc.Dataset("wrfinput_d01", "w", format="NETCDF4_CLASSIC") as ds:
+        for name, size in (
+            ("Time", 1), ("DateStrLen", len(DATE)),
+            ("west_east", NX), ("west_east_stag", NX + 1),
+            ("south_north", NY), ("south_north_stag", NY + 1),
+            ("bottom_top", NZ), ("bottom_top_stag", NZ + 1),
+        ):
+            ds.createDimension(name, size)
+        for name, value in (
+            ("WEST-EAST_GRID_DIMENSION", NX + 1),
+            ("SOUTH-NORTH_GRID_DIMENSION", NY + 1),
+            ("BOTTOM-TOP_GRID_DIMENSION", NZ + 1),
+            ("I_PARENT_START", 1), ("J_PARENT_START", 1),
+            ("PARENT_GRID_RATIO", 1), ("USE_THETA_M", 0),
+        ):
+            ds.setncattr(name, np.int32(value))
+        ds.setncattr("DX", np.float32(dx))
+        ds.setncattr("DY", np.float32(dx))
+        ds.setncattr("START_DATE", DATE)
+        ds.setncattr("SIMULATION_START_DATE", DATE)
+
+        xy = ("Time", "south_north", "west_east")
+        xyz = ("Time", "bottom_top", "south_north", "west_east")
+        zface = ("Time", "bottom_top_stag", "south_north", "west_east")
+
+        def put(name, dims, data, dtype="f4"):
+            var = ds.createVariable(name, dtype, dims)
+            var[:] = np.broadcast_to(data, var.shape)
+
+        eta = np.arange(NZ + 1, dtype=np.float64)[:, None, None] / NZ
+        height = ground[None, ...] + eta * (top - ground[None, ...])
+        put("Times", ("Time", "DateStrLen"), np.array(list(DATE), dtype="S1"), "S1")
+        put("ALT", xyz, 1.0)
+        put("THM", xyz, 0.0)
+        put("U", ("Time", "bottom_top", "south_north", "west_east_stag"), 0.0)
+        put("V", ("Time", "bottom_top", "south_north_stag", "west_east"), 0.0)
+        put("W", zface, 0.0)
+        put("PH", zface, 0.0)
+        put("PHB", zface, (GRAV * height)[None, ...])
+        put("PB", xyz, 100000.0)
+        put("P", xyz, 0.0)
+        for name, value in (("PSFC", 100000.0), ("MUB", 10000.0),
+                            ("MAPFAC_M", 1.0), ("SST", SST)):
+            put(name, xy, value)
+        put("HGT", xy, ground[None, ...])
+        put("TSK", xy, skin[None, ...])
+        put("LANDMASK", xy, landmask[None, ...])
+        put("MAPFAC_U", ("Time", "south_north", "west_east_stag"), 1.0)
+        put("MAPFAC_V", ("Time", "south_north_stag", "west_east"), 1.0)
+        put("C1H", ("Time", "bottom_top"), 1.0)
+        put("C2H", ("Time", "bottom_top"), 0.0)
+        put("RDNW", ("Time", "bottom_top"), 1.0 / NZ)
+        put("XLAT", xy, 30.0)
+        put("XLONG", xy, -100.0)
+        put("IVGTYP", xy, 16, "i4")
+        put("ISLTYP", xy, 14, "i4")
+
+    # The height-map reader takes y fastest.  Three nodes in each direction make
+    # a 20 m by 20 m building aligned with cells (5..6, 3..4).
+    bx = [50.0, 60.0, 70.0]
+    by = [30.0, 40.0, 50.0]
+    with open("building.txt", "w") as f:
+        f.write(f"{len(bx)}\n{len(by)}\n")
+        for value in bx + by:
+            f.write(f"{value:.1f}\n")
+        for _x in bx:
+            for _y in by:
+                f.write("60.0\n")
+
+
 def write_low_file(path, nx, ny):
     """The lower boundary file: one time, a uniform sea surface temperature."""
     with nc.Dataset(path, "w", format="NETCDF4_CLASSIC") as ds:
@@ -151,7 +234,13 @@ def main():
     parser.add_argument("--tmn-land", type=float, default=None)
     parser.add_argument("--tmn-land-west", type=float, default=None)
     parser.add_argument("--tmn-water", type=float, default=None)
+    parser.add_argument("--ibseb-terrain", action="store_true",
+                        help="write the small sloped-terrain IBSEB integration case")
     args = parser.parse_args()
+
+    if args.ibseb_terrain:
+        write_ibseb_terrain_case()
+        return
 
     i = np.arange(NX, dtype=np.float64)[None, :] + np.zeros((NY, 1))
     j = np.arange(NY, dtype=np.float64)[:, None] + np.zeros((1, NX))

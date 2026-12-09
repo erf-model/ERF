@@ -195,7 +195,8 @@
         if (ibseb_params.enable && ibseb_params.couple_heat &&
             level < static_cast<int>(m_ibseb.size()) && m_ibseb[level]) {
             m_ibseb[level]->add_heat_flux_to_source(cc_src, S_data[IntVars::cons], fine_geom,
-                                                    solverChoice.c_p, solverChoice.rdOcp);
+                                                    solverChoice.c_p, solverChoice.rdOcp,
+                                                    detJ_cc[level].get());
         }
 
         // Nudging of potential temperature towards observations at stations

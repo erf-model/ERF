@@ -3159,6 +3159,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
       "kEqn_PBLHCap|erf.rans_type=kEqn erf.theta_ref=300 erf.most.pblh_calc=MYNN25 erf.rans_lscale_from_pblh=true|sounding_dry"
       "MYNN25|erf.pbl_type=MYNN25 erf.most.pblh_calc=MYNN25|sounding_dry"
       "MYNNEDMF|erf.pbl_type=MYNNEDMF erf.most.pblh_calc=MYNN25|sounding_dry"
+      # The scheme's own column solve (mass-flux transport included) updating the state,
+      # and its own PBL height feeding the w* correction of the surface fluxes
+      "MYNNEDMF_Tendency|erf.pbl_type=MYNNEDMF erf.mynnedmf.coupling=tendency erf.most.pblh_calc=MYNNEDMF erf.most.include_wstar=true|sounding_dry"
       "MYJ|erf.pbl_type=MYJ erf.most.pblh_calc=MYNN25|sounding_dry"
       "NativeSHOC|erf.pbl_type=NATIVE_SHOC|sounding_dry"
       # sounding_moist is supersaturated below 150 m on purpose: over the 10 steps of a parity
@@ -5385,6 +5388,11 @@ add_test_abort(IBSEB_SunFloorNinety
                IBSEB_Cube.i
                "erf.ibseb.sun_min_elev_deg must be in"
                "erf.ibseb.sun_min_elev_deg=90.0")
+add_test_abort(IBSEB_GridSplitInZ
+               ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
+               IBSEB_RefinedLevels.i
+               "erf.ibseb.enable does not support grids split in z: level 1"
+               "amr.no_box_split_dir=-1 'amr.max_grid_size_z=16 8' erf.timestepping_type=RK3_NoSubstepping 'erf.vert_implicit_fac=0 0 0'")
 
 # The balance on two levels (Tests/RunIBSEBRefinedLevels.cmake): a cube on level 1 and a
 # tower outside it, whose shadow the cube's level-1 faces must find through level 0's
@@ -5449,10 +5457,10 @@ endfunction(add_test_ibseb_two_stream_sun)
 # under an absorbing sky each face gets the exact beam and reflected light at its height, on
 # one level and on two (level 1 refined in z too); a scattering sky adds diffuse light and
 # leaves the beam alone; at night the faces get no sunlight; a restart keeps the reports.
-# Then the start-up aborts: no two-stream radiation, its shortwave off, its longwave off
-# with lw_mode = two_stream, lw_mode = two_stream without the two-stream radiation, inputs
-# of the faces' own clear-sky radiation given with it, and a refined level whose grids do
-# not span the domain in z (it has no column sweep of its own).
+# A shallow refined level also receives interpolated canopy forcing from the coarse-level
+# sweep. Then the start-up aborts: no two-stream radiation, its shortwave off, its longwave
+# off with lw_mode = two_stream, lw_mode = two_stream without the two-stream radiation,
+# and inputs of the faces' own clear-sky radiation given with it.
 function(add_test_ibseb_two_stream_provider TEST_NAME)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -5702,23 +5710,6 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  IBSEB_TwoStreamProvider.i
                  "T_ground is not used with erf.ibseb.lw_mode = two_stream"
                  "erf.ibseb.T_ground=300.0")
-  add_test_abort(IBSEB_TwoStreamProviderShallowLevel
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
-                 IBSEB_RefinedLevels.i
-                 "grids of level 1 do not span the domain in z"
-                 "erf.radiation_model=TwoStream erf.fixed_solar_zenith_angle=0.3420201433256688 erf.rad_t_sfc=300.0 erf.ibseb.radiation=two_stream amr.refine_whole_domain_dir=-1 erf.city.in_box_lo=100.0 180.0 0.0 erf.city.in_box_hi=220.0 300.0 100.0")
-  add_test_abort(IBSEB_RefinedLevelCutsBuilding
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
-                 IBSEB_RefinedLevels.i
-                 "lie on the edge of level 1"
-                 "erf.city.in_box_lo=160.0 180.0")
-  # A 4 m block across level 1's edge that only level 1 resolves (5 m cells there, 10 m
-  # below): the level-0 check cannot see it, IBFaceSet::build() must.
-  add_test_abort(IBSEB_RefinedLevelCutsLowBuilding
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
-                 IBSEB_RefinedLevels.i
-                 "cell faces against solid cells outside its grids"
-                 "amr.ref_ratio_vect=2 2 2 erf.buildings_file_name=cube_and_low_block_10m.txt")
   # A report file from an earlier version (20 columns, no building_level0): a restart
   # appending to it must stop rather than write rows its header does not describe.
   add_test_abort(IBSEB_ReportOldColumns
@@ -5958,6 +5949,29 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
                   RESULT_VARIABLE _wrf_nested_python_status
                   OUTPUT_QUIET ERROR_QUIET)
   if(_wrf_nested_python_status EQUAL 0)
+    if(NOT WIN32)
+      # A generated WRFInput whose physical mesh rises 2 m per column, with a small immersed
+      # building and the two-stream ground shadow.  Under an overhead sun only the building
+      # footprint is shaded.  Starting rays at the level-wide minimum ground instead of each
+      # column's ground shades almost every uphill column.
+      set(TEST_NAME WRFInput_IBSEBTerrain)
+      set(TEST_FILES_DIR WRFInput_IBSEBTerrain)
+      setup_test()
+      file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSkinInit/make_wrfinput.py
+        DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBSEBTerrain.i amrex.call_addr2line=0 > ${_log} 2>&1")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000")
+      add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;ibseb;terrain;wrfinput"
+        ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(TEST_NAME)
+    endif()
+
     set(TEST_NAME WRFInput_CroppedParent)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)

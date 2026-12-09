@@ -265,6 +265,50 @@ void ERF::advance_radiation (int lev,
             }
         }
 
+        // A shallow level has no column sweep. Its building faces need the
+        // parent's direct beam and solar cosine as well as the interface
+        // fluxes above; use the same spatial interpolation for the beam so
+        // SW down and its direct part stay on the same fine-grid stencil.
+        if (solverChoice.rad_type == RadiationType::TwoStream &&
+            two_stream_rad.supplies_canopy_forcing(lev)) {
+            // timeStep advances and increments the parent before it recursively advances
+            // this child. That order also holds without AMR subcycling (nsubsteps[lev] == 1):
+            // the parent canopy is keyed by its pre-increment step, hence the minus one.
+            const int parent_step = istep[lev-1] - 1;
+            const TwoStreamCanopyView parent = two_stream_rad.canopy_forcing(lev-1, parent_step);
+            if (!parent.beam || !parent.cos_zenith) {
+                Abort("erf.ibseb.radiation = two_stream: level " + std::to_string(lev)
+                      + " needs the beam from level " + std::to_string(lev-1)
+                      + " at its current step, but that level has no canopy forcing");
+            }
+            MultiFab* beam = two_stream_rad.canopy_beam_for_interpolation(lev);
+            MultiFab* cosz = two_stream_rad.canopy_cosine_for_interpolation(lev);
+            MultiFab* albedo = two_stream_rad.canopy_albedo_for_interpolation(lev);
+            InterpFromCoarseLevel(*beam, IntVect(0,0,0), IntVect(0,0,0),
+                                  *parent.beam, 0, 0, 1,
+                                  geom[lev-1], geom[lev], refRatio(lev-1),
+                                  &cell_cons_interp, domain_bcs_type, BCVars::cons_bc);
+            const IntVect rr2d(refRatio(lev-1)[0], refRatio(lev-1)[1], 1);
+            InterpFromCoarseLevel(*cosz, IntVect(0,0,0), IntVect(0,0,0),
+                                  *parent.cos_zenith, 0, 0, 1,
+                                  geom[lev-1], geom[lev], rr2d,
+                                  &cell_cons_interp, domain_bcs_type, BCVars::cons_bc);
+            if (albedo) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(parent.ground_albedo_dir,
+                    "A shallow IBSEB level requested ground albedo without its swept ancestor");
+                InterpFromCoarseLevel(*albedo, IntVect(0,0,0), IntVect(0,0,0),
+                                      *parent.ground_albedo_dir, 0, 0, 2,
+                                      geom[lev-1], geom[lev], rr2d,
+                                      &cell_cons_interp, domain_bcs_type, BCVars::cons_bc);
+            }
+            const IntVect per = geom[lev].periodicity().intVect();
+            beam->FillBoundary(Periodicity(IntVect(per[0],per[1],0)));
+            cosz->FillBoundary(Periodicity(IntVect(per[0],per[1],0)));
+            if (albedo) { albedo->FillBoundary(Periodicity(IntVect(per[0],per[1],0))); }
+            two_stream_rad.mark_canopy_interpolated(
+                lev, istep[lev], two_stream_rad.canopy_source_epoch_time(lev-1, parent_step));
+        }
+
         if (terrain_radiation) {
             topographic_radiation.interpolate_from_coarse(lev);
             apply_terrain_radiation();
@@ -431,6 +475,20 @@ void ERF::advance_radiation (int lev,
 
         // Enter radiation class driver
         double time_for_rad = t_old[lev] + start_time;
+        // Subgrid clouds of MYNN-EDMF, from its last step (WRF icloud_bl: radiation runs
+        //    before the PBL scheme, so on the first step and after a regrid there are none)
+        SubgridClouds sgc;
+        if (mynnedmf_state[lev] && mynnedmf_state[lev]->initialized() &&
+            mynnedmf_state[lev]->options().icloud_bl > 0 &&
+            mynnedmf_state[lev]->state().boxArray() == cons.boxArray() &&
+            mynnedmf_state[lev]->state().DistributionMap() == cons.DistributionMap()) {
+            sgc.mf      = &mynnedmf_state[lev]->state();
+            sgc.cf_comp = mynnedmf::StateComp::cldfra_bl;
+            sgc.qc_comp = mynnedmf::StateComp::qc_bl;
+            sgc.qi_comp = mynnedmf::StateComp::qi_bl;
+        }
+        rad[lev]->set_subgrid_clouds(sgc);
+
         rad[lev]->Run(lev, istep[lev], time_for_rad, dt_advance,
                       cons.boxArray(), geom[lev], &(cons),
                       lmask_lev[lev][0].get(), t_surf,

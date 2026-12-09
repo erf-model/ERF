@@ -523,6 +523,17 @@ ERF::ERF_shared ()
         }
     }
 
+    mynnedmf_state.resize(nlevs_max);
+    for (int lev = 0; lev <= max_level; ++lev) {
+        if (solverChoice.turbChoice[lev].pbl_type == PBLType::MYNNEDMF) {
+            mynnedmf_state[lev] = std::make_unique<mynnedmf::MYNNEDMFState>(lev, SolverChoice::saturation_method);
+            // Top-down mixing is driven by the radiative cooling; without radiation it would do nothing
+            if (mynnedmf_state[lev]->options().topdown > 0 && solverChoice.rad_type == RadiationType::None) {
+                Abort("erf.mynnedmf.topdown = 1 needs a radiation model (erf.radiation_model)");
+            }
+        }
+    }
+
     rad.resize(nlevs_max);
     for (int lev = 0; lev <= max_level; ++lev) {
         if (solverChoice.rad_type == RadiationType::RRTMGP) {
