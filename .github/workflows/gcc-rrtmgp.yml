@@ -211,6 +211,8 @@ jobs:
       working-directory: ${{ github.workspace }}/erf_clone/build
 
     - name: CMake Regression Tests # see file ERF/Tests/CTestList.cmake
+      env:
+        PRTE_MCA_rmaps_default_mapping_policy: :oversubscribe
       run: |
         if [ "${{ github.event_name }}" = "pull_request" ]; then
           ctest -L '^(radiation|netcdf|wrfinput)$' --parallel "$(nproc)" -VV --no-tests=error
