@@ -2133,10 +2133,12 @@ add_test_field_bounds(PBL_RibHeight_YSU "plt2d00002" pblh 146.0 146.6)
 set(TEST_FILES_DIR PBL_RibHeight_YSU)
 add_test_field_bounds(PBL_RibHeight_YSU_Stretched "plt2d00002" pblh 146.0 146.6)
 # The same over a heated surface (0.2 K m/s), where the first guess feeds the corrector:
-# 230.2 m on both meshes with HGAMT active in the theta solve (230.5 m without it; 233.6 m
-# before erf-model/ERF#5167, and 229.0 m with only the corrector fixed)
-add_test_field_bounds(PBL_RibHeight_YSU_Heated "plt2d00002" pblh 230.0 231.0)
-add_test_field_bounds(PBL_RibHeight_YSU_Heated_Stretched "plt2d00002" pblh 230.0 231.0)
+# 230.0 m on both meshes with HGAMT active in all three RK stages (230.5 m without it; 233.6 m
+# before erf-model/ERF#5167, and 229.0 m with only the corrector fixed), and the same 230.0 m
+# when vertical diffusion is purely explicit (erf.vert_implicit_fac = 0; erf-model/ERF#5586)
+add_test_field_bounds(PBL_RibHeight_YSU_Heated "plt2d00002" pblh 229.6 230.6)
+add_test_field_bounds(PBL_RibHeight_YSU_Heated_Stretched "plt2d00002" pblh 229.6 230.6)
+add_test_field_bounds(PBL_RibHeight_YSU_Heated_Explicit "plt2d00002" pblh 229.8 230.2)
 unset(TEST_FILES_DIR)
 # YSU cloud PBLH extension with the entrainment term off (erf-model/ERF#5191). The PBL-top cell
 # (z = 496 m, dz = 32 m) is cloudy, so erf.enable_ysu_cloud_pblh raises the PBL-top index by one
@@ -2185,24 +2187,16 @@ add_test_abort(PBL_YSU_PblhCalcNeedsPBLType ${CMAKE_CURRENT_SOURCE_DIR}/test_fil
                PBL_NoCrossing_YSU.i
                "erf.most.pblh_calc = YSU takes its PBL height from erf.pbl_type = YSU"
                "erf.pbl_type=MRF")
-# YSU nonlocal countergradient fluxes exist only in the vertical implicit solves: turning the
-# implicit solves off while erf.enable_ysu_countergradient is true must abort rather than drop them
-add_test_abort(PBL_YSU_CountergradientNeedsVertImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+# EB diffusion does not carry nonlocal PBL countergradient fluxes: reject YSU/MRF countergradient
+# on EB rather than silently dropping the countergradient terms
+add_test_abort(PBL_YSU_CountergradientWithEB ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
                PBL_NoCrossing_YSU.i
-               "erf.enable_ysu_countergradient requires vertical implicit diffusion"
-               "erf.vert_implicit_fac=0")
-add_test_abort(PBL_YSU_CountergradientNeedsThermalImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               "erf.enable_ysu_countergradient is not supported with erf.terrain_type = EB"
+               "erf.terrain_type=EB eb2.geometry=all_regular")
+add_test_abort(PBL_MRF_CountergradientWithEB ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
                PBL_NoCrossing_YSU.i
-               "erf.enable_ysu_countergradient requires erf.implicit_thermal_diffusion = true"
-               "erf.implicit_thermal_diffusion=false")
-add_test_abort(PBL_YSU_CountergradientNeedsMomImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
-               PBL_NoCrossing_YSU.i
-               "erf.enable_ysu_countergradient requires erf.implicit_momentum_diffusion = true"
-               "erf.implicit_momentum_diffusion=false")
-add_test_abort(PBL_YSU_CountergradientAnelasticRK2 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
-               PBL_NoCrossing_YSU.i
-               "erf.enable_ysu_countergradient requires vertical implicit diffusion"
-               "erf.anelastic=1 erf.timestepping_type=RK2 erf.use_fft=false")
+               "erf.enable_mrf_countergradient is not supported with erf.terrain_type = EB"
+               "erf.terrain_type=EB eb2.geometry=all_regular erf.pbl_type=MRF erf.most.pblh_calc=MRF erf.enable_mrf_countergradient=true")
 # k-eqn RANS canopy terms in a uniform, fully forested box: one step of the wind (drag with
 # density) and of k (wake production, short-circuit sink, length cap, implicit dissipation)
 # against the closed-form stage solution in the deck. The wall at the bottom (needed for the

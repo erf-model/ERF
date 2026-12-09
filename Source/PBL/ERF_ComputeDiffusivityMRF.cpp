@@ -1323,10 +1323,11 @@ Real fire_kbfs_max      = Real(0);
             // divided by the PBL height, NOT as a raw physical gradient needing
             // an extra 1/dz scaling downstream.
             //
-            // The implicit solver (ERF_ImplicitDiff_T.cpp, ImplicitDiffForStateLU_T)
-            // multiplies this stored value by `Fact = implicit_fac * dt * dz_inv`
-            // and `rhoAlpha / met_h_zeta` ONLY — it must NOT apply an additional
-            // dz_inv factor. `Fact` already carries the single grid-spacing
+            // The explicit and implicit vertical diffusion solvers multiply this
+            // stored value by rhoAlpha and a single vertical divergence spacing
+            // factor ONLY — they must NOT apply an additional dz_inv factor.
+            // In ERF_ImplicitDiff_T.cpp (ImplicitDiffForStateLU_T), `Fact =
+            // implicit_fac * dt * dz_inv` already carries the single grid-spacing
             // factor needed to convert the countergradient correction into a
             // flux-divergence contribution consistent with the K*d(phi)/dz terms
             // it is being added alongside. Adding a second dz_inv

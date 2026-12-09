@@ -166,6 +166,14 @@ DiffusionSrcForState_T (const Box& bx, const Box& domain,
             SubtractTerrainMetricImplicitPart_T(
                 bx, domain, field, flux_policy, z_nd, cellSizeInv, mf_mx, mf_my, implicit_fac);
         }
+        const bool use_cg =
+            (native_policy.is_theta && turbChoice.uses_theta_countergradient()) ||
+            (native_policy.is_q1 && turbChoice.uses_moisture_countergradient());
+        if (native_policy.scale_raw_vertical_flux && use_cg) {
+            const int eddy_cg_comp = native_policy.is_theta ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
+            AddScalarCountergradientVerticalFlux(
+                zbx, domain, field, flux_policy, eddy_cg_comp, explicit_fac);
+        }
 
         // No diffusive transfer through a bottom or top domain face where the surface layer
         // supplies the flux of this quantity separately, or where its boundary condition is

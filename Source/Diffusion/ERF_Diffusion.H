@@ -35,6 +35,22 @@ void DiffusionSrcForMom (const amrex::Box& bxx, const amrex::Box& bxy, const amr
                          const amrex::Array4<const amrex::Real>& mf_vy     ,
                          const bool use_stretched_dz, const bool use_variable_dz);
 
+/** \brief Add the explicit (1 - vert_implicit_fac) PBL countergradient source to horizontal momentum RHS. */
+void AddMomCountergradientSrc (const amrex::Box& bxx, const amrex::Box& bxy,
+                               const amrex::Box& domain,
+                               const int level,
+                               const amrex::Array4<      amrex::Real>& rho_u_rhs,
+                               const amrex::Array4<      amrex::Real>& rho_v_rhs,
+                               const amrex::Array4<const amrex::Real>& cell_data,
+                               const amrex::Array4<const amrex::Real>& mu_turb,
+                               const amrex::Array4<const amrex::Real>& detJ,
+                               const amrex::Gpu::DeviceVector<amrex::Real>& stretched_dz_d,
+                               const amrex::GpuArray<amrex::Real, AMREX_SPACEDIM>& dxInv,
+                               const SolverChoice& solverChoice,
+                               const amrex::Real implicit_fac,
+                               const bool use_stretched_dz,
+                               const bool use_variable_dz);
+
 /** \brief Add embedded-boundary stress-divergence diffusion source terms to the momentum RHS. */
 void DiffusionSrcForMom_EB (const amrex::MFIter& mfi,
                             [[maybe_unused]] const amrex::Box& domain,

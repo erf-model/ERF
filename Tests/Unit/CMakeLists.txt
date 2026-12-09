@@ -225,13 +225,15 @@ target_sources(${erf_exe_name}
     # second-order one-sided gradient the explicit strain uses, or the steady state of a
     # wall-bounded flow (PoiseuilleFlow) drifts at the wall cells.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitWallStencil.cpp
-    # Motivation: the implicit vertical momentum solves must carry the YSU countergradient flux
-    # through the lower face of the top row and both faces of a coarse/fine row, or the column
-    # loses momentum through the face below the top cell (erf-model/ERF#4822).
+    # Motivation: the vertical momentum diffusion split must carry the YSU countergradient flux
+    # (HGAMU_v and HGAMV_v) across both explicit (1 - vert_implicit_fac) and implicit
+    # vert_implicit_fac updates, through the lower face of the top row and both faces of a
+    # coarse/fine row, without losing momentum or polluting rho_w_rhs (erf-model/ERF#4822, #5586).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitMomCountergradient.cpp
     # Motivation: erf.pbl_type = YSU with erf.enable_ysu_countergradient must route HGAMT_v into
-    # the implicit vertical theta solve while keeping moisture downgradient (matching WRF YSU),
-    # whereas MRF with erf.enable_mrf_countergradient routes both HGAMT_v and HGAMQ_v.
+    # both explicit and implicit vertical theta diffusion and reflux while keeping moisture
+    # downgradient (matching WRF YSU), whereas MRF with erf.enable_mrf_countergradient routes both
+    # HGAMT_v and HGAMQ_v across all vert_implicit_fac values (erf-model/ERF#5512, #5586).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitScalarCountergradient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainPoisson.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainMLMG.cpp

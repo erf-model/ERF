@@ -1741,6 +1741,71 @@ ScaleScalarDiffusionVerticalFlux (
   });
 }
 
+/**
+ * Add the explicit (1 - vert_implicit_fac) share of the nonlocal PBL countergradient
+ * flux +explicit_fac * rhoAlpha * gamma to raw F_z on interior z/zeta faces
+ * (dom_klo < k <= dom_khi), matching the face averaging and domain bottom/top
+ * exclusions of ImplicitDiffForStateLU_{N,S,T} and ImplicitVerticalFluxForReflux_{N,S,T}.
+ */
+template <bool MultiplyMolecularByDensity, bool AddTurbulence>
+inline void
+AddScalarCountergradientVerticalFlux_Impl (
+  const amrex::Box& zbx,
+  const amrex::Box& domain,
+  const ScalarDiffusionFieldViews& field,
+  const ScalarDiffusionCoefficients& coefficients,
+  const int eddy_cg_comp,
+  const amrex::Real explicit_fac)
+{
+  using namespace amrex;
+  const int dom_klo = domain.smallEnd(2);
+  const int dom_khi = domain.bigEnd(2);
+  const auto density = field.density;
+  const auto mu_turb = field.mu_turb;
+  const auto zflux = field.zflux;
+  const int rho_comp = field.rho_comp;
+  const int flux_comp = field.flux_comp;
+  ParallelFor(zbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+    if (k <= dom_klo || k > dom_khi) { return; }
+    const Real rhoAlpha = ScalarDiffusionFaceCoefficient<
+      MultiplyMolecularByDensity, AddTurbulence>(
+      density, rho_comp, mu_turb, coefficients, i, j, k, 0, 0, 1,
+      coefficients.eddy_v_comp);
+    const Real gam_face = Real(0.5) *
+      (mu_turb(i, j, k, eddy_cg_comp) + mu_turb(i, j, k - 1, eddy_cg_comp));
+    zflux(i, j, k, flux_comp) += explicit_fac * rhoAlpha * gam_face;
+  });
+}
+
+/** Dispatch AddScalarCountergradientVerticalFlux_Impl on the coefficient mode. */
+inline void
+AddScalarCountergradientVerticalFlux (
+  const amrex::Box& zbx,
+  const amrex::Box& domain,
+  const ScalarDiffusionFieldViews& field,
+  const ScalarDiffusionFluxPolicy& policy,
+  const int eddy_cg_comp,
+  const amrex::Real explicit_fac)
+{
+  if (explicit_fac == amrex::Real(0.0) || !field.mu_turb) { return; }
+  const auto mode = policy.coefficient_mode;
+  if (mode.molecular_is_kinematic) {
+    if (mode.add_turbulence) {
+      AddScalarCountergradientVerticalFlux_Impl<true, true>(
+        zbx, domain, field, policy.coefficients, eddy_cg_comp, explicit_fac);
+    } else {
+      AddScalarCountergradientVerticalFlux_Impl<true, false>(
+        zbx, domain, field, policy.coefficients, eddy_cg_comp, explicit_fac);
+    }
+  } else if (mode.add_turbulence) {
+    AddScalarCountergradientVerticalFlux_Impl<false, true>(
+      zbx, domain, field, policy.coefficients, eddy_cg_comp, explicit_fac);
+  } else {
+    AddScalarCountergradientVerticalFlux_Impl<false, false>(
+      zbx, domain, field, policy.coefficients, eddy_cg_comp, explicit_fac);
+  }
+}
+
 
 /**
  * Face views into which the diffusive fluxes of each component are accumulated for refluxing,

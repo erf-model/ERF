@@ -2157,7 +2157,8 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
             // scaling from the WRF formulation — see hgamu_arr/hgamv_arr above).
             //
             // None of these four fields require an extra 1/dz (dz_inv) factor
-            // when consumed by the implicit solver. In ERF_ImplicitDiff_T.cpp
+            // when consumed by the vertical diffusion solvers (explicit and implicit).
+            // In ERF_ImplicitDiff_T.cpp
             // (ImplicitDiffForStateLU_T and ImplicitDiffForMomLU_T), the RHS
             // countergradient contribution is:
             //     RHS -= Fact * (rhoAlpha_hi * gam_hi - rhoAlpha_lo * gam_lo)
