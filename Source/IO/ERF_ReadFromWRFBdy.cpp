@@ -550,10 +550,14 @@ convert_wrfbdy_data (const int itime,
             count_op.eval(bx_th, count_data,
             [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> CountTuple
             {
-                if (!mask_c_arr(i,j,k)) { return {zero, zero}; }
+                // Local copies: braced-initializing the tuple binds by reference,
+                //    which would odr-use the namespace-scope zero/one in device code
+                const Real r0 = zero;
+                const Real r1 = one;
+                if (!mask_c_arr(i,j,k)) { return {r0, r0}; }
                 const Real z_dst = bdy_c_z_dst(i,j,k);
                 const bool outside = (z_dst < bdy_c_z_src(i,j,klo) || z_dst >= bdy_c_z_src(i,j,khi));
-                return {one, (outside) ? one : zero};
+                return {r1, (outside) ? r1 : r0};
             });
             CountTuple hv = count_data.value(count_op);
             n_outside[0] += amrex::get<0>(hv);
