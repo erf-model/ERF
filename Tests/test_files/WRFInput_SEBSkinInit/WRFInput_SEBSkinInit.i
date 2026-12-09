@@ -37,7 +37,7 @@ erf.plot_int_1 = -1
 # The skin and the deep temperature of every column, at the start
 erf.plot2d_file_1 = plt2d
 erf.plot2d_int_1 = 1
-erf.plot2d_vars_1 = seb_t_sfc seb_t_deep
+erf.plot2d_vars_1 = seb_t_sfc seb_t_deep seb_q_deep
 
 # The force-restore balance without a land model
 erf.radiation_model = "TwoStream"

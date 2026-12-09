@@ -16,7 +16,7 @@
  * (vertical_two_stream_sweep()):
  *
  *   SW_net = (1 - alb_dir) beam + (1 - alb_dif) diffuse,
- *   LW_net = lw_down - [emis sigma T_s^4 + (1 - emis) lw_down]   (grey_surface_lw_up()),
+ *   LW_net = lw_down - [emis sigma T_s^4 + (1 - emis) lw_down]   (gray_surface_lw_up()),
  *
  * both positive into the ground. On a column whose surface is the parent's, these are the
  * parent's own net fluxes to rounding. The diffuse light and the longwave down are the
@@ -30,7 +30,7 @@ void seb_nest_net_radiation (amrex::Real beam, amrex::Real diffuse, amrex::Real 
                              amrex::Real& sw_net, amrex::Real& lw_net) noexcept
 {
     sw_net = (amrex::Real(1.0) - alb_dir) * beam + (amrex::Real(1.0) - alb_dif) * diffuse;
-    lw_net = lw_down - grey_surface_lw_up(emissivity, t_skin, lw_down, sigma);
+    lw_net = lw_down - gray_surface_lw_up(emissivity, t_skin, lw_down, sigma);
 }
 
 #endif

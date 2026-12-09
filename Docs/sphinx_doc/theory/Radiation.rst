@@ -543,7 +543,9 @@ Limitations
 - **First skin temperature from the initial file.** One value for every column is a poor first
   guess over real terrain: the skin of a mountain and of a valley can differ by tens of kelvin,
   and the restoring term alone brings the skin back over the time :math:`\tau/2\pi`, 3.8 hours
-  for a restoring period :math:`\tau` of one day. With
+  for a restoring period :math:`\tau` of one day. The longwave emission and the turbulent
+  fluxes answer the skin temperature too, so the skin of a running case adjusts sooner than
+  that. With
   ``erf.radiation.seb_init_skin_from_file = true`` and the prognostic balance, a land column
   :math:`(i,j)` of a level that read an initial file begins at that file's skin temperature,
 
@@ -573,15 +575,18 @@ Limitations
   skin heat capacity per area: 1.45 W m\ :sup:`-2` per kelvin for
   :math:`C_s = 2\times10^{4}` J m\ :sup:`-2` K\ :sup:`-1` and :math:`\tau` of one day. A
   column that starts at 270 K with the default :math:`T_{\text{deep}}` of 300 K is pulled back
-  by about 43 W m\ :sup:`-2`, over the time :math:`\tau/2\pi` of 3.8 hours, so a start far
+  by about 44 W m\ :sup:`-2`, over the time :math:`\tau/2\pi` of 3.8 hours or less, so a start far
   from ``seb_t_deep_default`` relaxes toward it and the per-column start is partly lost. Set
   ``seb_t_deep_default`` near the mean of the file's land values; the log line of each level
   prints the largest difference, or set the deep temperature per column from the file as
   described next. A real file can hold land values outside
   the default range of 200 K to 340 K (a hot desert, a polar plateau); the two range inputs
   widen it. Without
-  ``erf.radiation.seb_surface_layer_uses_skin`` the surface layer keeps using the file's skin
-  temperature on land for the whole run, while the balance's skin evolves from it. The run stops
+  ``erf.radiation.seb_surface_layer_uses_skin`` the surface layer does not read the balance's
+  skin, which evolves from the file's value. It keeps its own surface temperature for the
+  whole run: on a level that has a sea surface temperature (``erf.nc_low_file``, or ``SST`` in
+  the initial file) that is the file's skin temperature on land. The run stops, before the
+  first plotfile and checkpoint are written,
   when the file of level 0, or of a finer level that takes its own file's value, lacks the field,
   when the radiation model is not the two-stream one, when a land-surface, urban or surface
   model is on, and when a land
@@ -633,7 +638,10 @@ Limitations
   model is not the two-stream one, when the balance is not prognostic, when a land-surface,
   urban or surface model is on, and when a land value is not finite or lies outside
   ``[seb_prognostic_t_min_k, seb_prognostic_t_max_k]``. The last range is the one the balance
-  holds :math:`T_s` in: a skin cannot reach a deep temperature outside it.
+  holds :math:`T_s` in: a skin cannot reach a deep temperature outside it. The file holds
+  ``TMN`` and ``TSK`` in single precision, so in a double precision build each bound is taken
+  at its single precision value when that lies outside the range: a file value equal to a
+  bound is inside it.
 
   **What the file's value stands for.** With :math:`\tau` of one day the term restores the
   skin toward :math:`T_{\text{deep}}` over a few hours, so a :math:`T_{\text{deep}}` that
@@ -641,8 +649,12 @@ Limitations
   :math:`C_s (2\pi/\tau)\,\Delta T` to the balance, 1.45 W m\ :sup:`-2` per kelvin with the
   defaults. ERF takes ``TMN`` as the file gives it and does not test how near it is to that
   mean. Without ``seb_deep_prognostic_enable`` the difference acts for the whole run. With
-  it :math:`T_{\text{deep}}` relaxes toward the skin with the e-folding time :math:`\tau`,
-  so the file's value is mostly replaced after a few days.
+  it :math:`T_{\text{deep}}` relaxes toward the skin with the e-folding time :math:`\tau`.
+  The skin in turn is held near the value the radiative and turbulent fluxes balance at, so
+  the file's value is mostly replaced after a few days. Without that response of the fluxes
+  the two temperatures would only exchange heat and keep
+  :math:`T_s + 2\pi\,T_{\text{deep}}` (to first order in :math:`\Delta t/\tau` in the
+  discrete update).
 
   **Restart.** The file is not read on a restart. :math:`T_{\text{deep}}` comes from
   ``TwoStream_TDeep`` of the checkpoint, so a restarted run continues bit for bit. A checkpoint
@@ -650,7 +662,12 @@ Limitations
   which is what that run used, and a NOTE says so. A fine land column with no coarse land column next to it also holds
   ``seb_t_deep_default``, as described for the skin. The input must stay set on the restart;
   without it ERF again sets :math:`T_{\text{deep}}` to ``seb_t_deep_default`` before every
-  step, and a NOTE says that the checkpoint's field is not read.
+  step, and a NOTE says that the checkpoint's field is not read. With the input set, a NOTE
+  says once that the file is not read on the restart. A checkpoint of a run with
+  ``seb_deep_prognostic_enable`` also holds ``TwoStream_QDeep``. Restarted with the input
+  and without ``seb_deep_prognostic_enable``, the run reads the deep temperature of that
+  checkpoint, which had evolved, and keeps it as it is from then on; two NOTEs say that the
+  deep moisture is not read and that the deep temperature no longer evolves.
 - **Soil water from the initial file.** The balance holds two water contents per column
   [m\ :sup:`3`/m\ :sup:`3`]: :math:`q_s`, the mean of the top :math:`d_1` =
   ``seb_moisture_layer_depth_m`` of soil, and :math:`q_{\text{deep}}`, which :math:`q_s`
@@ -1279,10 +1296,62 @@ In discretized form (Euler forward step), the update is:
    T_s^{n+1} = T_s^n + \Delta t \left[ \frac{R_{\text{net}} - H - \text{LE} - G}{C_s} - \left( \frac{2\pi}{\tau} \right) (T_s^n - T_{\text{deep}}) \right]
 
 After the update, :math:`T_s` is clamped to physically reasonable bounds [``seb_prognostic_t_min_k``, ``seb_prognostic_t_max_k``].
+With the prognostic balance the run stops at input when the two bounds do not satisfy
+:math:`0 < T_{\min} < T_{\max}`. ``erf.rad_t_sfc`` and ``seb_t_deep_default`` are not tested
+against the bounds: a start outside them is moved to the nearer bound by the first update,
+or, under the snow layer, once the snow has melted.
+
+The step is explicit. With the restoring term alone a difference :math:`T_s - T_{\text{deep}}`
+is multiplied by
+
+.. math::
+
+   g = 1 - \frac{2\pi\,\Delta t}{\tau}
+
+each step, where :math:`\Delta t` is the time step of the level [s]. It decays without a
+change of sign for :math:`\Delta t \le \tau/2\pi` (13751 s for :math:`\tau` of one day) and
+grows for :math:`\Delta t > \tau/\pi` (27502 s). The fluxes that answer :math:`T_s`
+(longwave emission and, with ``seb_surface_layer_uses_skin``, the turbulent fluxes) add
+their own rate :math:`\lambda/C_s` to :math:`2\pi/\tau`, with :math:`\lambda` the change of
+the net flux per kelvin [W m\ :sup:`-2` K\ :sup:`-1`], so the limit on :math:`\Delta t` is lower
+with a small :math:`C_s`. ERF does not test the time step against these limits, and the two
+bounds hide a growing oscillation: choose :math:`\tau` and :math:`C_s` so that
+:math:`\Delta t\,(2\pi/\tau + \lambda/C_s) < 1`. Below 1 the difference decays without a
+change of sign; between 1 and 2 it decays with alternating sign; above 2 it grows.
 
 In the force-restore method the restoring term is the heat conducted into the soil, so it already
 plays the part of :math:`G`. Leave ``seb_grdflx_default`` at 0 with the prognostic mode: a nonzero
 value removes that heat a second time, and ERF prints a warning when it is set.
+
+The 2D plotfile field ``seb_ground_heat_flux`` [W m\ :sup:`-2`] is that heat, positive into the
+ground, as the last update used it:
+
+.. math::
+
+   G_{\text{out}} = G + C_s \left( \frac{2\pi}{\tau} \right) (T_s^n - T_{\text{deep}}),
+
+with the :math:`T_s^n` the update started from (``seb_t_sfc`` of the plotfile one step earlier).
+The second term is zero where no update ran: without the prognostic mode, before a level's first
+update, on a water column, under a building footprint, and where a land-surface model owns the
+surface temperature. The update does not read this field and it is not checkpointed.
+
+**What the field holds without an update:** with ``seb_prognostic_enable = false``, and in the
+first plotfile of a run or of a restart, the field is the input ``seb_grdflx_default`` alone
+(0 by default). It is then an input written back, not a computed flux.
+
+**What this is and is not:** :math:`G_{\text{out}}` is the heat that leaves the bottom of the
+surface layer. The heat that enters it through the surface is
+:math:`R_{\text{net}} - H - \text{LE}` (``seb_sw_net + seb_lw_net - seb_hfx - seb_lh``), the
+quantity Deardorff (1978) and Noilhan and Planton (1989) call :math:`G`; the two differ by the
+storage :math:`C_s\,dT_s/dt` and, under snow, by the heat of the melt and of the sublimation.
+Over a day they have the same mean; for a daily sine wave with :math:`\tau` = 1 day the
+restoring heat has 0.71 of the amplitude of the surface flux and lags it by 3 h. The deep
+temperature has no heat capacity of its own in this model, so :math:`G_{\text{out}}` is not a
+conserved exchange with ``seb_t_deep``.
+
+The Bowen ratio is ``seb_hfx`` over ``seb_lh``; the 2 m temperature and humidity and the 10 m
+wind are the surface-layer fields ``temperature_2m``, ``water_vapor_mixing_ratio_2m``, ``u_10m``
+and ``v_10m`` (see :ref:`the 2D plotfile reference <sec:Plotfile2DReference>`).
 
 Surface Moisture Evolution
 ---------------------------
@@ -1407,10 +1476,11 @@ Force-Restore Snow
 
 ``erf.radiation.seb_snow_enable`` puts one bulk snow layer on the force-restore surface
 (``ERF_ForceRestoreSnow.H``). It needs ``seb_prognostic_enable``, ``seb_use_radiation_fluxes``,
-``seb_precipitation_source = microphysics``, no ``surface_albedo_sw_diffuse``, no
-``seb_vegetation_type`` and ``seb_prognostic_t_min_k`` at or below 273.16; the run stops at
+``seb_precipitation_source = microphysics``, no ``surface_albedo_sw_diffuse`` and
+``seb_prognostic_t_min_k`` at or below 273.16; the run stops at
 start-up otherwise. It is the snow routine of the ISBA scheme as Douville, Royer and
-Mahfouf (1995, DRM95) describe it in their Sec. 2.1, for bare ground (vegetation fraction 0).
+Mahfouf (1995, DRM95) describe it in their Sec. 2.1, on bare ground and, with
+``seb_vegetation_type``, on a vegetated surface.
 The default is off, and the results are then unchanged. The state is the snow water equivalent
 :math:`W_n` [kg m\ :sup:`-2`]; 1 kg m\ :sup:`-2` of water is 1 mm.
 
@@ -1438,22 +1508,88 @@ SAM without ice) has no frozen part: snow then comes only from
 
 with :math:`W_{crn}` = ``seb_snow_critical_swe_kg_m2`` (10 kg m\ :sup:`-2` in DRM95).
 
-**Albedo** (DRM95 Eq. 8 with no vegetation):
+**Albedo** (DRM95 Eq. 8):
 
 .. math::
 
-   \alpha_t = (1 - p_{ng})\,\alpha_g + p_{ng}\,\alpha_n,
+   \alpha_t = (1 - \text{veg})(1 - p_{ng})\,\alpha_g + p_{ng}\,\alpha_n
+              + \text{veg}\,(1 - p_{ng})\,\alpha_v
+            = (1 - p_{ng})\,\alpha_{sf} + p_{ng}\,\alpha_n,
+   \qquad \alpha_{sf} = (1 - \text{veg})\,\alpha_g + \text{veg}\,\alpha_v,
 
-where :math:`\alpha_g` is the snow-free albedo (``surface_albedo_sw``) and :math:`\alpha_n` =
-``seb_snow_albedo`` (0.70 in DRM95, constant). The column sweep uses :math:`\alpha_t` for the
+where veg is the vegetated fraction, :math:`\alpha_g` and :math:`\alpha_v` are the albedos of
+the bare ground and of the vegetation, and :math:`\alpha_n` =
+``seb_snow_albedo`` (0.70 in DRM95, constant). The balance holds one snow-free albedo per
+column, :math:`\alpha_{sf}` (``surface_albedo_sw``, or the map of
+``seb_albedo_from_file``), which is the albedo of the ground and the vegetation together. Eq. 8
+is then the same blend with and without ``seb_vegetation_type``: in this routine the snow
+covers the vegetation as it covers the ground. The column sweep uses :math:`\alpha_t` for the
 direct and the diffuse beam, so ``surface_albedo_sw_diffuse`` cannot be given with the snow
 layer. The albedo acts on the balance through the sweep's surface fluxes, so the snow layer
 needs ``seb_use_radiation_fluxes``.
+
+**Roughness** (DRM95 Eqs. 9-10), with ``erf.radiation.seb_snow_roughness`` (default off):
+
+.. math::
+
+   z_{0t} = (1 - p_{nz0})\,z_0 + p_{nz0}\,z_{0n},
+   \qquad
+   p_{nz0} = \frac{W_n}{W_n + W_{crn} + \beta\,g\,z_0},
+
+where :math:`z_0` [m] is the snow-free land roughness length of the column
+(``erf.most.z0``, or the land-use map with ``erf.most.roughness_type_land = vegetation_table``),
+:math:`z_{0n}` = ``seb_snow_roughness_length_m`` (10\ :sup:`-3` m in DRM95), :math:`g` =
+9.81 m s\ :sup:`-2` and :math:`\beta` = 0.408 (DRM95; with :math:`W` in kg m\ :sup:`-2` it
+carries the units s\ :sup:`2` kg m\ :sup:`-4`).
+
+**Why the extra term:** tall vegetation stands above the snow. For :math:`z_0` = 1 m the term
+:math:`\beta g z_0` is 4.0 kg m\ :sup:`-2`, so 10 kg m\ :sup:`-2` of snow gives
+:math:`p_{nz0}` = 0.42 where :math:`p_{ng}` = 0.50; for :math:`z_0` = 0.01 m the two differ
+by 0.001.
+
+Where :math:`z_0 < z_{0n}` (smooth bare soil, or a larger ``seb_snow_roughness_length_m``)
+the snow raises the roughness toward :math:`z_{0n}`: Eq. 9 moves it toward :math:`z_{0n}`
+from either side.
+
+**What this does:** before each step the zlo surface layer takes :math:`z_{0t}` in the land
+columns of each level where the balance runs, from :math:`W_n` at the end of the last step.
+The friction velocity, the exchange coefficients and so the fluxes of the balance follow. The
+snow-free :math:`z_0` is formed anew each time, so the snow acts once. Water columns keep the
+sea roughness. The 2D plotfile field ``z0`` shows :math:`z_{0t}`. The surface layer must use
+a roughness length over land (``erf.surface_layer.flux_type = moeng``, the default, or
+``erf.use_rotate_surface_flux``), with no
+``erf.most.roughness_file_name`` and no EB terrain; the run stops at start-up otherwise.
 
 **Sublimation.** DRM95 states that :math:`p_{ng}` divides the surface evaporation between the
 soil and the snow and gives no equation. Here :math:`E_n = p_{ng} E` for an upward
 :math:`E = \text{LE}/L_v`, at most the snow present. A downward flux (dew, frost) stays with
 the soil.
+
+**Heat of sublimation.** Snow that sublimates takes the latent heat of sublimation
+:math:`L_s = L_v + L_f` per unit mass. The balance's latent heat flux is
+:math:`\text{LE} = L_v E` for the whole evaporation, so the snow step takes the rest from the
+surface, before the melt:
+
+.. math::
+
+   T_s^{*} \leftarrow \max\!\left(T_{\min},\; T_s^{*} - \frac{L_f\,E_n\,\Delta t}{C_s}\right),
+
+with :math:`E_n\,\Delta t` the snow the step sublimated and :math:`T_{\min}` =
+``seb_prognostic_t_min_k``. Where :math:`T_{\min}` stops the cooling, the rest of
+:math:`L_f\,E_n\,\Delta t` is not taken from anywhere: it leaves the energy budget of the
+surface, as the heat the balance's own lower bound cuts does.
+
+**What this does:** a snow surface that loses mass to the air cools by
+:math:`L_f E_n` [W m\ :sup:`-2`] more than the balance alone gives (1.7 W m\ :sup:`-2` for
+:math:`E` = 10\ :sup:`-5` kg m\ :sup:`-2` s\ :sup:`-1` and :math:`p_{ng}` = 0.5;
+30 W m\ :sup:`-2` for 10\ :sup:`-4` and 0.9). The flux the atmosphere receives and the
+``seb_lh`` output stay :math:`L_v E`: the vapour flux is unchanged, and the extra heat is a sink
+of the surface only. Without snow nothing changes. The heat taken is not a separate output:
+it is :math:`L_f` times the change of ``seb_snow_sublimation_total``, except in a step the lower
+bound cut. With ``seb_prognostic_t_min_k`` at 273.16 K a snow surface at the melting point is at
+the bound, so its sublimation takes :math:`L_v` only. In single precision an increment below the
+resolution of :math:`T_s` (3 x 10\ :sup:`-5` K near 270 K) is lost or rounded up, as for the
+balance's own update.
 
 **Melt** (DRM95 Eq. 12). The balance above gives a first estimate :math:`T_s^*`. Where snow
 lies and :math:`T_s^* > T_{00} = 273.16` K,
@@ -1467,7 +1603,7 @@ lies and :math:`T_s^* > T_{00} = 273.16` K,
 where :math:`C_s` = ``seb_surface_heat_capacity`` [J m\ :sup:`-2` K\ :sup:`-1`] is the inverse
 of the coefficient :math:`C_t` of DRM95, :math:`L_f = 3.337 \times 10^5` J kg\ :sup:`-1` is
 the latent heat of fusion and :math:`W_n'` is the snow after this step's snowfall and
-sublimation.
+sublimation. :math:`T_s^*` here is the estimate after the heat of sublimation above.
 
 **What this does:** the surface stays at :math:`T_{00}` while snow remains, and rises above it
 only after the last snow has melted (DRM95 Sec. 2.1).
@@ -1480,7 +1616,7 @@ first, and the bound then acts on the temperature the melt leaves. The lower bou
 **Order of the step.** The snow step runs after the balance and before the hydrology step, on
 every land column outside a building footprint (a water column of the land mask carries no
 snow): snowfall, then sublimation with :math:`p_{ng}` of
-the step's start, then melt. The albedo the radiation uses in a step is that of :math:`W_n`
+the step's start and its heat, then melt. The albedo the radiation uses in a step is that of :math:`W_n`
 at the end of the previous step; a building footprint keeps the snow-free albedo. The rain
 is the change over the step of the total accumulation minus the frozen one, not below zero;
 the bound is on the change, not on the accumulation. The balance has already taken the whole evaporation from the
@@ -1513,16 +1649,36 @@ to the rain.
 
 - the snow has no density, depth, heat capacity or thermal conductivity of its own, and its
   albedo does not age;
-- the latent heat flux uses :math:`L_v` over snow, so the heat :math:`L_f E_n` is not taken
-  from the surface (1.7 W m\ :sup:`-2` for :math:`E` = 10\ :sup:`-5` kg m\ :sup:`-2`
-  s\ :sup:`-1` and :math:`p_{ng}` = 0.5; 30 W m\ :sup:`-2` for 10\ :sup:`-4` and 0.9);
+- the surface layer's moisture flux is computed as over soil, so the saturation over ice and
+  the latent heat :math:`L_s` do not enter :math:`E` itself; only the surface heat sink
+  :math:`L_f E_n` above is added;
 - :math:`E` is the balance's evaporation, so it carries the soil's moisture availability:
   snow over a soil at or below wilting does not sublimate;
 - a downward :math:`E` (dew, frost) goes to the soil, also under full cover;
-- the surface roughness and the longwave emissivity are unchanged by snow (DRM95 Eqs. 9-10
-  are not used);
-- the soil does not freeze, so melt water that enters a soil below freezing stays liquid;
-- no vegetation: ``seb_vegetation_type`` stops the run at start-up with the snow layer;
+- the longwave emissivity is unchanged by snow, and the surface roughness too unless
+  ``seb_snow_roughness`` is set;
+- with ``seb_vegetation_type`` the snow covers the canopy as it covers the ground. The
+  masking of the snow by tall vegetation (DRM95 Eqs. 20-22, their new scheme) is not used,
+  so the albedo of a snow-covered forest is too high: DRM95 Sec. 2.1 names the missing
+  masking, and their Sec. 3.4 shows its effect on a forest site. The roughness of
+  ``seb_snow_roughness`` has no masking either: a forest of :math:`z_0` = 1 m takes 0.22 m
+  under 50 kg m\ :sup:`-2` of snow. The split :math:`E_n = p_{ng} E` is this code's choice
+  with vegetation as on bare ground. The canopy resistance stays in the latent heat flux of the snow-covered part, and
+  the root-zone moisture limits it as it limits the snow-free part;
+- the snow roughness is not applied on a level where the balance does not run (a WARNING
+  names the level), in the coarse-fine ghost columns of a finer level, or to the per-column
+  roughness of ``erf.most.roughness_file_name`` (stops at start-up);
+- a checkpoint holds the surface layer's roughness, with the snow in it. A restart with
+  ``seb_snow_enable`` forms the land roughness again from the inputs, with the checkpoint's
+  snow when ``seb_snow_roughness`` is set and without it otherwise. A restart that turns
+  ``seb_snow_enable`` itself off after a run with ``seb_snow_roughness`` keeps the
+  checkpoint's roughness;
+- a building footprint holds the initial snow until the first step removes it, and the
+  roughness there follows it for that step;
+- with ``seb_snow_roughness`` each step sets the roughness on each level again and checks it
+  against the reference height (one reduction over the ranks per level and step);
+- without ``seb_soil_freezing_enable`` (`Force-Restore Soil Ice`_) the soil does not freeze,
+  so melt water that enters a soil below freezing stays liquid;
 - a land-surface model (SLM, Noah-MP) owns the surface and stops the run with the snow layer;
 - no snow lies on a building footprint: the albedo there is the snow-free one, and the first
   step takes the initial cover off ``seb_snow_swe``.
@@ -1539,6 +1695,251 @@ snow layer, or the run stops at start-up: a higher bound would hold a snow-cover
 above the melting point.
 
 Reference: Douville, H., J.-F. Royer and J.-F. Mahfouf, 1995, Climate Dynamics, 12, 21-35.
+
+.. _sec:TwoStreamForceRestoreSoilIce:
+
+Force-Restore Soil Ice
+----------------------
+
+``erf.radiation.seb_soil_freezing_enable`` lets the water of the force-restore soil freeze and
+melt (``ERF_ForceRestoreSoilIce.H``). It is the soil-ice scheme of ISBA as described by Boone,
+Masson, Meyers and Noilhan (2000, "B00"), Sec. 3a. It needs ``seb_deep_prognostic_enable``, a
+porosity above 0.01, ``seb_prognostic_t_min_k`` at or below 273.16,
+``seb_prognostic_t_max_k`` at or above 273.16, ``seb_prognostic_q_min`` at or below 0.01 and
+``seb_prognostic_q_max`` at or above the porosity; the run stops at start-up otherwise. It
+also stops with ``seb_soil_type_from_file``: the ice is capped by, and its rates use, the one
+porosity of the run (``seb_soil_porosity`` or that of ``seb_soil_type``), while the
+soil-water factor would scale the porosity of each column's soil type. Without
+the input the soil holds no ice and results do not change.
+
+**Why:** without it the soil water stays liquid below the freezing point. The latent heat of
+fusion is then missing from the surface energy balance, so a soil that crosses 273.16 K
+cools and warms too fast, and melt water or rain entering a frozen soil is stored as if the
+pores were open.
+
+**State.** Two ice contents, in volume of liquid water equivalent per volume of soil:
+:math:`w_{sf}` in the surface layer of depth :math:`d_s` (``seb_moisture_layer_depth_m``) and
+:math:`w_{pf}` in the layer below it, of depth :math:`d_2 - d_s`
+(:math:`d_2` = ``seb_deep_layer_depth_m``). They start from ``seb_soil_ice_sfc_default`` and
+``seb_soil_ice_deep_default`` on every column; a water column loses its ice at the first
+step. The liquid contents stay
+:math:`q_s` and :math:`q_{\text{deep}}` of the hydrology above.
+
+**Phase change** (B00 Eqs. 9-10, with 8). With :math:`T_f` = 273.16 K, the mass frozen less
+the mass melted per unit area and time is, in the surface layer,
+
+.. math::
+
+   F_s = \frac{1 - p_{ng}}{\tau_i}
+   \begin{cases}
+   \min\!\left[\dfrac{K_s\,\epsilon_{sf}\,(T_f - T_s)}{C_I L_f},\;
+               \rho_w d_s\,(q_s - w_{\min})\right], & T_s < T_f,\\[2ex]
+   -\min\!\left[\dfrac{K_s\,\epsilon_{sm}\,(T_s - T_f)}{C_I L_f},\;
+               \rho_w d_s\,w_{sf}\right], & T_s > T_f,
+   \end{cases}
+
+and in the layer below it
+
+.. math::
+
+   F_p = \frac{1 - p_{ng}}{\tau_i}
+   \begin{cases}
+   \delta_{pf}\,\min\!\left[\dfrac{\epsilon_{pf}\,(T_f - T_{\text{deep}})}{C_I L_f},\;
+               \rho_w (d_2 - d_s)\,(q_{\text{deep}} - w_{\min})\right], & T_{\text{deep}} < T_f,\\[2ex]
+   -\min\!\left[\dfrac{\epsilon_{pm}\,(T_{\text{deep}} - T_f)}{C_I L_f},\;
+               \rho_w (d_2 - d_s)\,w_{pf}\right], & T_{\text{deep}} > T_f,
+   \end{cases}
+
+where
+
+- :math:`\tau_i` = 3300 s is the time scale of the phase change and :math:`w_{\min}` = 0.01
+  the liquid water content that never freezes (B00 Sec. 3a);
+- :math:`L_f` = 3.337 x 10\ :sup:`5` J kg\ :sup:`-1` is the latent heat of fusion and
+  :math:`\rho_w` = 1000 kg m\ :sup:`-3` the density of water;
+- :math:`\epsilon_{jf} = (w_j - w_{\min})/w_{\text{sat}}` and
+  :math:`\epsilon_{jm} = w_{jf}/(w_{\text{sat}} - w_{\min})`, each between 0 and 1, are the
+  fractions of water that can freeze and of ice that can melt (B00 Eq. 12), with
+  :math:`w_{\text{sat}}` the porosity and :math:`w_j` the liquid content of the layer;
+- :math:`C_I = 2\sqrt{\pi/(\lambda_i c_i \rho_i \tau)}` is the thermal coefficient of ice
+  (B00 Eq. B3) with :math:`\lambda_i` = 2.22 W m\ :sup:`-1` K\ :sup:`-1`, :math:`c_i` = 2106
+  J kg\ :sup:`-1` K\ :sup:`-1`, :math:`\rho_i` = 900 kg m\ :sup:`-3` (B00 Table 1) and
+  :math:`\tau` = ``seb_restore_timescale_s``: :math:`1/C_I` = 1.70 x 10\ :sup:`5`
+  J m\ :sup:`-2` K\ :sup:`-1` for one day;
+- :math:`K_s = (1 - \text{veg}/K_2)(1 - \text{LAI}/K_3)` with :math:`K_2` = 5 and
+  :math:`K_3` = 30 is the insulation by the canopy (B00 Eq. 11), 1 on bare ground, with the
+  column's vegetation fraction and ``seb_leaf_area_index``;
+- :math:`p_{ng} = W_n/(W_n + W_{crn})` is the snow cover fraction of the snow layer above
+  (zero without ``seb_snow_enable``);
+- :math:`\delta_{pf}` is 1 while the ice of the lower layer is shallower than the depth the
+  daily temperature wave reaches and 0 beyond it (B00 Eqs. 13-15):
+
+.. math::
+
+   \delta_{pf} = \begin{cases} 1, & z_f < z_{f\max},\\ 0, & z_f \ge z_{f\max}, \end{cases}
+   \qquad
+   z_f = d_2\,\frac{w_{pf}}{w_{pf} + q_{\text{deep}}},
+   \qquad
+   z_{f\max} = \frac{4\,C_s}{c_g},
+
+with :math:`C_s` = ``seb_surface_heat_capacity`` and :math:`c_g` the volumetric heat capacity
+of the soil at its liquid content (the soil's solids at 2 x 10\ :sup:`6`, water at 4.188 x
+10\ :sup:`6` J m\ :sup:`-3` K\ :sup:`-1`).
+
+**Water and heat** (B00 Eqs. 1-2 and 4-7). The phase change moves water between liquid and
+ice in each layer and puts its latent heat in that layer's temperature:
+
+.. math::
+
+   \rho_w d_s \frac{dw_{sf}}{dt} = F_s, \qquad
+   \rho_w d_s \frac{dq_s}{dt} = \dots - F_s, \qquad
+   C_s \frac{dT_s}{dt} = \dots + L_f F_s,
+
+.. math::
+
+   \rho_w (d_2 - d_s) \frac{dw_{pf}}{dt} = F_p, \qquad
+   \rho_w d_2 \frac{dq_{\text{deep}}}{dt} = \dots - F_p, \qquad
+   C_s \frac{dT_{\text{deep}}}{dt} = \dots + L_f F_p,
+
+where the dots stand for the terms of the balance and the hydrology above. The ice is
+bounded by :math:`0 \le w_{jf} \le w_{\text{sat}} - w_{\min}`.
+
+**What this does:** freezing releases heat and holds a cooling soil near 273.16 K; melting
+takes heat and holds a warming soil there. For :math:`C_s` = 2 x 10\ :sup:`4`
+J m\ :sup:`-2` K\ :sup:`-1`, a porosity of 0.45 and a soil 8 K below :math:`T_f` with a water
+content of 0.30, the surface layer freezes 8 x 10\ :sup:`-4` kg m\ :sup:`-2` s\ :sup:`-1`,
+which is 266 W m\ :sup:`-2` of latent heat.
+
+**Time integration.** While the first argument of a minimum applies, the layer's temperature
+relaxes toward :math:`T_f` at the rate
+:math:`r = (1 - p_{ng}) K_s\,\epsilon/(\tau_i C_I C_s)`, with :math:`\epsilon` held at its
+value at the start of the step. The step integrates this exactly,
+
+.. math::
+
+   T^{n+1} - T_f = (T^{*} - T_f)\,e^{-r\,\Delta t},
+
+with :math:`T^{*}` the temperature after the balance and the snow layer, and the second
+argument becomes the fraction :math:`1 - e^{-(1 - p_{ng})\Delta t/\tau_i}` of the water
+(ice) there is.
+
+**Why exact relaxation:** :math:`1/C_I` is 8.5 times the default :math:`C_s`, so one forward
+Euler step of the rate above moves the temperature past :math:`T_f` for
+:math:`\Delta t` above about 600 s in the example above (390 s for
+:math:`\epsilon = 1`), and the phase change would then reverse each step. The
+exact form cannot pass :math:`T_f` for any step. For :math:`r\,\Delta t \ll 1` and
+:math:`\Delta t \ll \tau_i` it is B00's rate times :math:`\Delta t`. Since
+:math:`\epsilon` is held over the step while the water freezes, a long step moves a little
+more than B00's equations integrated together: 0.1 % or less for steps up to 60 s, 3 % for
+3600 s with :math:`C_s` = 1.2 x 10\ :sup:`5` J m\ :sup:`-2` K\ :sup:`-1`, and up to 29 % for
+a step of one day with :math:`C_s` = 10\ :sup:`6`.
+
+The soil ice runs after the balance and the snow layer and before the hydrology, on the land
+columns outside building footprints. A water column holds no soil ice after the first step.
+The ground that RRTMGP drives (`RRTMGP as the radiation of the ground`_) takes the same
+step; no test of this change runs it.
+
+**Pore space** (B00 Eqs. 16-17). Ice takes pore space from liquid water. Each layer's
+porosity, and the field capacity and wilting point with it, become
+
+.. math::
+
+   w_{\text{sat}}^{*} = w_{\text{sat}} - w_{jf}, \qquad
+   w_{fc}^{*} = w_{fc}\,\frac{w_{\text{sat}}^{*}}{w_{\text{sat}}}, \qquad
+   w_{wilt}^{*} = w_{wilt}\,\frac{w_{\text{sat}}^{*}}{w_{\text{sat}}},
+
+with :math:`w_{\min} \le w_{\text{sat}}^{*} \le w_{\text{sat}}`. The hydrology bounds
+:math:`q_s` by :math:`w_{\text{sat}} - w_{sf}`: rain above it runs off, and other water above
+it stays in the column, as without ice. :math:`q_{\text{deep}}` is the mean over the whole
+column :math:`d_2`, and :math:`w_{pf}` the ice of the layer :math:`d_2 - d_s`, so the column
+uses the ice per depth of :math:`d_2`:
+
+.. math::
+
+   w_{\text{sat},2}^{*} = w_{\text{sat}} - w_{pf}\,\frac{d_2 - d_s}{d_2}.
+
+The column runs off above :math:`w_{\text{sat},2}^{*}` and drains toward
+:math:`w_{fc}\,w_{\text{sat},2}^{*}/w_{\text{sat}}`. With this weight a saturated column
+that freezes stays exactly full; with :math:`w_{\text{sat}} - w_{pf}` it would run off
+:math:`d_s/(d_2 - d_s)` of the water it freezes. The
+soil-water factor of the surface moisture, the bare-soil resistance and the pore-air
+humidity use :math:`w_{wilt}^{*}`, :math:`w_{fc}^{*}` and :math:`w_{\text{sat}}^{*}` of the
+surface layer.
+
+**What is conserved:** each land column satisfies, to round-off, in one soil-ice step,
+
+.. math::
+
+   \rho_w d_s\,(\Delta q_s + \Delta w_{sf}) = 0, \qquad
+   \rho_w \left[d_2\,\Delta q_{\text{deep}} + (d_2 - d_s)\,\Delta w_{pf}\right] = 0,
+
+.. math::
+
+   C_s\,\Delta T_s = L_f\,\rho_w d_s\,\Delta w_{sf}, \qquad
+   C_s\,\Delta T_{\text{deep}} = L_f\,\rho_w (d_2 - d_s)\,\Delta w_{pf}.
+
+The column water budget of the hydrology above holds with
+:math:`-\rho_w (d_2 - d_s)\,\Delta w_{pf}` added to its right-hand side: the water of the
+column is :math:`\rho_w [d_2\,q_{\text{deep}} + (d_2 - d_s)\,w_{pf}]`, which includes the
+surface ice (see the limits). The two ice contents
+and the running totals of the water frozen and the ice melted in each layer
+[kg m\ :sup:`-2`] are checkpointed (a checkpoint without the soil ice starts it from the two
+inputs and prints a note; a checkpoint with only one of the two soil-ice files stops the
+run) and written to the 2D plotfile (``seb_soil_ice_sfc``, ``seb_soil_ice_deep``,
+``seb_soil_freeze_sfc_total``, ``seb_soil_melt_sfc_total``, ``seb_soil_freeze_deep_total``,
+``seb_soil_melt_deep_total``). They are filled from the coarse level on a new level and
+averaged down. With ``erf.radiation.v >= 2`` each step logs the column means and the largest
+column residuals.
+
+**Limits.** This is the phase change of B00 Sec. 3a, not the whole of their scheme:
+
+- soil ice does not sublimate (B00 Eq. 20): evaporation takes liquid water only, and it
+  can take the liquid water below :math:`w_{\min}`;
+- the lower layer freezes little at the default ``seb_surface_heat_capacity``: with
+  :math:`C_s` = 2 x 10\ :sup:`4` J m\ :sup:`-2` K\ :sup:`-1`, :math:`z_{f\max}` is
+  0.034 m, which a 1 m column with a water content of 0.30 reaches at
+  :math:`w_{pf}` = 0.011. A :math:`C_s` of 1.2 x 10\ :sup:`5` gives 0.2 m;
+- the coefficients of the force-restore equations do not change with ice (B00 appendix B:
+  :math:`C_G^{*}`, :math:`C_1^{*}`, :math:`C_2^{*}`, :math:`w_{seq}^{*}`). The balance uses
+  one input :math:`C_s` for the surface, so :math:`z_{f\max}` uses :math:`C_s` where B00
+  Eq. (14) has :math:`1/C_G^{*}`, and the latent heat of the lower layer changes
+  :math:`T_{\text{deep}}` through :math:`C_s` as B00 Eq. (2) does through :math:`C_G`;
+- B00 Eq. (8) uses the snow fraction of the vegetation, :math:`p_{nc}`. The snow layer above
+  has one cover fraction, :math:`p_{ng}`, which is used here;
+- surface freezing takes its water from :math:`q_s` and leaves :math:`q_{\text{deep}}`
+  unchanged, as B00 Eqs. (4)-(6) are written. :math:`q_{\text{deep}}` is the mean water
+  content of the column, which contains the surface layer, so it counts the surface ice
+  as liquid for as long as that ice exists. The restore term of :math:`q_s` refills a
+  freezing surface layer from :math:`q_{\text{deep}}` without an ice factor (B00 Eq. B5 is
+  not used), so over weeks of frost the surface layer can freeze more water than it held
+  at the start, up to :math:`w_{\text{sat}} - w_{\min}`;
+- the evaporation is not split between ice and liquid (B00 Eq. 20). With the wilting
+  point and field capacity of Eq. (17), a surface layer that is nearly all ice has a
+  soil-water factor near 1 and evaporates as a wet soil;
+- :math:`K_s` uses the vegetation fraction the surface layer last formed
+  (``seb_surface_layer_uses_moisture``); it is 1 where that has not been formed;
+- a restart with ``seb_soil_freezing_enable = false`` from a checkpoint that holds soil
+  ice drops the ice with the water it held, and prints a note;
+- one porosity for the domain in the phase change and the hydrology
+  (``seb_soil_porosity``, or that of ``seb_soil_type``). A soil type map
+  (``seb_soil_type_from_file``) is refused at start-up: the soil-water factor would use
+  each column's own porosity, which the ice could exceed;
+- a level on which the balance does not run (`Nests on the ground`_) keeps the ice it was
+  filled with, and the soil-water factor there uses it;
+- ``seb_init_soil_moisture_from_file`` reads the total soil water (``SMOIS``), not the
+  liquid part (``SH2O``): the soil then starts with all of it liquid, and the ice from the
+  two inputs. The start-up check of ice plus liquid water against the porosity is made on
+  the default values only and is skipped with this input; a column that starts above its
+  pore space is brought back by the hydrology's bounds in the first step;
+- under snow, the hydrology returns the snow's melt water and sublimation to :math:`q_s`
+  after the soil ice of the same step;
+- a building footprint keeps its initial ice;
+- in single precision a change of an ice content below its resolution is not taken; the
+  liquid water and the temperature are then not changed either;
+- a land-surface model (SLM, Noah-MP) owns the surface and stops the run with the deep
+  reservoir this needs.
+
+Reference: Boone, A., V. Masson, T. Meyers and J. Noilhan, 2000, J. Appl. Meteor., 39,
+1544-1569.
 
 .. _sec:TwoStreamSurfaceMaps:
 

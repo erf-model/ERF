@@ -44,7 +44,6 @@ In addition to this documentation, there is API documentation for ERF generated 
    GettingStarted.rst
    buildingConfiguration.rst
    Inputs.rst
-   InputsSchema.rst
    Initialization.rst
    Tools.rst
    BestPractices.rst
@@ -67,19 +66,19 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/Radiation.rst
    theory/LandSurface.rst
    theory/Forest.rst
-   theory/ImmersedBoundarySEB.rst
-   theory/ReanalysisData.rst
 
 .. toctree::
    :caption: APPLICATIONS
    :maxdepth: 1
 
    CloudChamber.rst
+   Hurricanes.rst
    theory/WindFarmModels.rst
    theory/FireCoupling.rst
    theory/FloodCoupling.rst
    theory/StructureCoupling.rst
    theory/DustCoupling.rst
+   buildings/index.rst
 
 .. toctree::
    :caption: IMPLEMENTATION

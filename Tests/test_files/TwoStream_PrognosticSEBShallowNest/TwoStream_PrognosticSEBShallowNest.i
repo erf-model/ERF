@@ -18,7 +18,7 @@
 #   - every covered level-0 cell is the mean of its level-1 cells, to round-off. The
 #     subcycled nest differs from the uncovered skin by about 1e-5 K (time splitting),
 #     so a coarse level that kept its own skin under the nest fails this.
-# A frozen nest (the behaviour before this change) leaves level 1 at exactly 300 K.
+# A frozen nest (the behavior before this change) leaves level 1 at exactly 300 K.
 # Dropping the albedo factor from the nest's shortwave puts level 1 about 40 % of that
 # change above the uncovered cells.
 #

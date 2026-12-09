@@ -453,7 +453,7 @@ TEST(UniformCPMRefresh, LevelsKeepIndependentClocks)
     EXPECT_FALSE(pert.calc_tpi_uniform_update(1, 3603.));
 }
 
-TEST(AutomaticPerturbationWind, SamplesTwentyMetresOnEveryEdge)
+TEST(AutomaticPerturbationWind, SamplesTwentyMetersOnEveryEdge)
 {
     const Box domain(IntVect(0), IntVect(11));
     const RealBox physical({0.,0.,0.}, {24.,24.,24.});

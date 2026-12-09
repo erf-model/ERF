@@ -36,6 +36,12 @@ For **Hurricane Katrina**:
 (`erf.init_type = CustomBinary`), relaxes the lateral boundaries towards it, and takes the
 sea-surface temperature and the land-sea mask of the surface layer from it.
 
+The easiest way to get the data is to ask an AI coding agent with erftools' agent skill,
+[erf-reanalysis-data](https://github.com/erf-model/erftools/tree/main/skills/erf-reanalysis-data)
+(see "Setting up a real-data run with an agent skill" in ERF's documentation), for example "Set
+up an ERF run of Hurricane Katrina from ERA5, starting 2005-08-27 00 UTC, with 3-hourly forcing
+for 4 days".  By hand, the steps are:
+
 1. Generate the files with erftools, following the README of
    [notebooks/era5](https://github.com/erf-model/erftools/tree/main/notebooks/era5)
    (or [notebooks/gfs](https://github.com/erf-model/erftools/tree/main/notebooks/gfs) for GFS

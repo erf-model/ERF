@@ -1,4 +1,23 @@
 #26.12
+    -- Two-stream force-restore soil: new erf.radiation.seb_soil_freezing_enable (default
+       false) lets the soil water freeze and melt, after Boone et al. (2000), Sec. 3a: an
+       ice content in the surface layer and one in the layer below, the latent heat of
+       fusion in T_s and T_deep, and the pore space the ice takes in the runoff, the
+       drainage and the soil-water factor. Initial ice from
+       erf.radiation.seb_soil_ice_sfc_default and seb_soil_ice_deep_default. Needs
+       erf.radiation.seb_deep_prognostic_enable. Six new 2D plotfile fields
+       (seb_soil_ice_sfc, seb_soil_ice_deep and four running totals). Runs without the
+       input do not change
+
+    -- Two-stream force-restore snow layer (erf.radiation.seb_snow_enable): snow that
+       sublimates now takes the latent heat of fusion from the surface as well,
+       T_s -= L_f E_n dt / C_s before the melt, so the surface loses L_s = L_v + L_f per unit
+       mass of sublimated snow. It took L_v only. Runs with the snow layer and an upward
+       latent heat flux over snow change (a cooler snow surface, less melt); runs without
+       the snow layer do not. New 2D plotfile field seb_ground_heat_flux: the heat the last
+       force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep),
+       added to the balance's ground heat flux term
+
     -- ERF no longer uses EKAT. RRTMGP's Kokkos now comes from the new Submodules/kokkos
        submodule (Kokkos 5.1.0, the version EKAT bundled, so answers do not change), and
        Submodules/ekat is gone; run git submodule update --init Submodules/kokkos after
@@ -132,6 +151,14 @@
        built with. A nest aloft, or one under erf.ibseb.two_stream_buildings or with a land-surface model,
        is unchanged.
        Answers change for runs with such a nest (TwoStream_PrognosticSEBShallowNest)
+
+    -- The force-restore snow layer (erf.radiation.seb_snow_enable) now runs with
+       erf.radiation.seb_vegetation_type, which used to stop the run at start-up. The snow
+       covers the canopy as it covers the ground (Douville et al. 1995, Eq. 8). New
+       erf.radiation.seb_snow_roughness (default false) moves the land roughness length of
+       the zlo surface layer toward that of snow (their Eqs. 9-10), the length
+       erf.radiation.seb_snow_roughness_length_m (default 0.001 m). Answers do not change
+       without the new input
 
     -- The force-restore surface energy balance moves out of the two-stream radiation model
        into its own class, ForceRestoreLand (Source/LandSurfaceModel/ForceRestore). It holds
