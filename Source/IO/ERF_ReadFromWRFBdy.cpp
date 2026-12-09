@@ -500,7 +500,8 @@ convert_wrfbdy_data (const int itime,
                 if (found) {
                     Real dz_rat = (z_dst - z_lo_src) / (z_hi_src - z_lo_src);
                     bdy_th_int(i,j,k) = ( bdy_th_tmp(i,j,kend) - bdy_th_tmp(i,j,kstart) ) * dz_rat + bdy_th_tmp(i,j,kstart);
-                    // Log-linear in qv when both values are positive, as in the initial state
+                    // Log-linear in qv when both values are positive and linear otherwise, as in
+                    //    the initial state (the switch at zero is deliberate)
                     const Real qv_lo = bdy_qv_tmp(i,j,kstart);
                     const Real qv_hi = bdy_qv_tmp(i,j,kend  );
                     bdy_qv_int(i,j,k) = (qv_lo > zero && qv_hi > zero) ? qv_lo * std::pow(qv_hi/qv_lo, dz_rat)
