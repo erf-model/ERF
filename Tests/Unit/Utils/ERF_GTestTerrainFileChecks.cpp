@@ -5,6 +5,7 @@
 #include <string>
 
 #include <AMReX_Geometry.H>
+#include <AMReX_EB2.H>
 #include <AMReX_Gpu.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_ParallelDescriptor.H>
@@ -622,8 +623,32 @@ TEST(TerrainFileChecks, CroppedTerrainIFIsZeroOutsideItsData)
     Vector<Real> host(3);
     Gpu::copy(Gpu::deviceToHost, result.begin(), result.end(), host.begin());
     EXPECT_NEAR(host[0], Real(2.), tol);
-    EXPECT_NEAR(host[1], Real(-2.), tol);
-    EXPECT_NEAR(host[2], Real(-2.), tol);
+    EXPECT_NEAR(host[1], Real(-2.0001), tol);
+    EXPECT_NEAR(host[2], Real(-2.0001), tol);
+}
+
+// Zero is part of the body under EB2's sign convention. Therefore a zero-height roof on
+// the bottom domain face is not all regular: it makes every horizontal EB build box a cut
+// box. This is catastrophic when the full fine domain is much larger than its refinement
+// patch. No-building columns must instead place the implicit surface just below the domain.
+TEST(TerrainFileChecks, ZeroHeightBuildingMapBuildsAnAllRegularEBLevel)
+{
+    const Box domain(IntVect(0,0,0), IntVect(99,79,9));
+    const RealBox rb({Real(0.), Real(0.), Real(0.)},
+                     {Real(100.), Real(80.), Real(10.)});
+    const Geometry geom(domain, rb, CoordSys::cartesian, {0, 0, 0});
+    FArrayBox heights(Box(IntVect(39,29,0), IntVect(51,41,0)), 1);
+    heights.setVal<RunOn::Gpu>(Real(0.));
+    Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
+
+    const TerrainIF local(heights, geom, dz, false, true);
+    auto shop = EB2::makeShop(local);
+    EB2::Build(shop, geom, 0, 0, 4, false);
+    auto* index_space = &EB2::IndexSpace::top();
+    const EB2::Level& level = index_space->getLevel(geom);
+    EXPECT_TRUE(level.isAllRegular());
+    EXPECT_TRUE(level.boxArray().empty());
+    EB2::IndexSpace::erase(index_space);
 }
 
 // A roof that has already been inverted through z_phys is expressed in ERF's

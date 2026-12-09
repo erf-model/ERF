@@ -32,8 +32,9 @@ public:
      * \param a_periodic_wrap In a periodic direction of a_geom, evaluate at the periodic image
      *        inside the domain, so that the surface is the same across the periodic faces.
      * \param a_zero_outside_data Treat points beyond the horizontal extent of a_z_terrain as a
-     *        zero-height surface.  This permits a local building height map to be stored without
-     *        allocating a slab over the whole finest-level domain.
+     *        location with no building. This permits a local building height map to be stored without
+     *        allocating a slab over the whole finest-level domain or making the domain's
+     *        entire bottom face an EB surface.
      * \param a_height_is_computational The table values are computational z coordinates obtained
      *        by inverting the completed mapped mesh, rather than physical heights to map through
      *        a_dz_stretched.
@@ -60,6 +61,7 @@ public:
           per_y(a_periodic_wrap && a_geom.isPeriodic(1)),
           zero_outside_data(a_zero_outside_data),
           height_is_computational(a_height_is_computational),
+          regular_offset(amrex::Real(1.e-4)*std::min({dx,dy,dz})),
           data_x_lo(prob_lo_x + a_z_terrain.box().smallEnd(0)*dx),
           data_x_hi(prob_lo_x + a_z_terrain.box().bigEnd(0)*dx),
           data_y_lo(prob_lo_y + a_z_terrain.box().smallEnd(1)*dy),
@@ -116,11 +118,13 @@ public:
             z_mapped += remainder_z * dz_s[k1];
         }
 
-        // A local building table carries a ring of zero-height nodes around its footprint.
-        // Beyond that ring the answer is also zero, without dereferencing the cropped array.
+        // A zero-height roof exactly on the bottom domain face is still an EB surface:
+        // GeometryShop classifies zero as body. Put no-building points a tiny distance below
+        // the domain instead, so boxes outside a cropped table are genuinely all regular.
+        // The offset is large compared with roundoff but negligible compared with one cell.
         if (zero_outside_data &&
-            (x < data_x_lo || x > data_x_hi || y < data_y_lo || y > data_y_hi)) {
-            return -z_mapped;
+            (x < data_x_lo || x >= data_x_hi || y < data_y_lo || y >= data_y_hi)) {
+            return -(z_mapped - (prob_lo_z-regular_offset));
         }
 
         // Interpolation (nine subregions of x-y plane)
@@ -174,6 +178,7 @@ public:
             const amrex::Real w22 = (x-x1)*(y-y1)/denom;
             terr_z = w11*terr_arr(i1,j1,0) + w12*terr_arr(i1,j2,0) + w21*terr_arr(i2,j1,0) + w22*terr_arr(i2,j2,0);
         }
+        if (terr_z <= prob_lo_z) { terr_z = prob_lo_z-regular_offset; }
         return -(z_mapped - terr_z);
     }
 
@@ -209,6 +214,8 @@ protected:
     bool zero_outside_data;
     //! Whether terrain heights and the query z already use the computational coordinate.
     bool height_is_computational;
+    //! Small distance below the domain used to represent the absence of a building.
+    amrex::Real regular_offset;
     //! Physical extent of the stored horizontal slab.
     amrex::Real data_x_lo, data_x_hi, data_y_lo, data_y_hi;
     /**
