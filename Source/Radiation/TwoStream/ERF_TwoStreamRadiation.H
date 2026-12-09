@@ -281,12 +281,32 @@ public:
         return lev >= 0 && lev < static_cast<int>(m_canopy.size()) && m_canopy[lev] != nullptr;
     }
 
+    /** Destinations for ERF's parent-to-child interpolation on a shallow level. */
+    [[nodiscard]] amrex::MultiFab* canopy_beam_for_interpolation (int lev) noexcept {
+        return supplies_canopy_forcing(lev) ? m_canopy[lev].get() : nullptr;
+    }
+    [[nodiscard]] amrex::MultiFab* canopy_cosine_for_interpolation (int lev) noexcept {
+        return supplies_canopy_forcing(lev) ? m_canopy_cosz[lev].get() : nullptr;
+    }
+    [[nodiscard]] amrex::MultiFab* canopy_albedo_for_interpolation (int lev) noexcept {
+        return supplies_canopy_forcing(lev) ? m_canopy_alb[lev].get() : nullptr;
+    }
+    void mark_canopy_interpolated (int lev, int nstep, double source_epoch_time) {
+        AMREX_ALWAYS_ASSERT(supplies_canopy_forcing(lev));
+        m_canopy_step[lev] = nstep;
+        m_canopy_epoch_time[lev] = source_epoch_time;
+    }
+
+    /** UTC time of the sweep that produced this step's canopy, including through parent interpolation. */
+    [[nodiscard]] double canopy_source_epoch_time (int lev, int nstep) const {
+        AMREX_ALWAYS_ASSERT(supplies_canopy_forcing(lev) && m_canopy_step[lev] == nstep);
+        return m_canopy_epoch_time[lev];
+    }
+
     /**
-     * @brief The beam and the cosine of the zenith of @p lev as the sweep of step
-     * @p nstep wrote them (the view's fluxes are left for the caller, who owns
-     * rad_fluxes), or an empty view when the level does not supply them or has not
-     * swept at that step: the faces must not take a previous step's radiation, nor
-     * the zeros of a level whose radiation came from its parent.
+     * @brief The beam and solar cosine supplied for @p nstep, by a sweep or
+     * parent interpolation (the caller owns rad_fluxes), or an empty view
+     * before this step's fields are ready.
      */
     [[nodiscard]] TwoStreamCanopyView canopy_forcing (int lev, int nstep) const noexcept {
         TwoStreamCanopyView v;
@@ -497,13 +517,14 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_cos_zenith;  // cosine of the solar zenith angle, >= 0 [1]
 
     // The canopy forcing of the building faces (see supply_canopy_forcing), its top
-    // interface counted from the surface, and the step of the sweep that last wrote it
-    // (-1 before any).
+    // interface counted from the surface, the step at which it was supplied,
+    // and the UTC time of its source sweep (propagated through interpolation).
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_canopy;       // the beam, interfaces 0 .. m_top
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_canopy_cosz;  // cos z, floored at zero (2D)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_canopy_alb;   // the ground's direct-beam albedo of the sweep (2D)
     amrex::Vector<int> m_canopy_m;
     amrex::Vector<int> m_canopy_step;
+    amrex::Vector<double> m_canopy_epoch_time;
 
     // The buildings as the columns see them (see set_building_cover): whether the level
     // has them, the solid cells (the state's boxes cut at the tallest building, no ghost
