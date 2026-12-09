@@ -17,6 +17,9 @@
 //   2. The direct-beam reflectance and transmittance are clamped to
 //      0 <= Rdir, 0 <= Tdir, Rdir + Tdir <= 1 - Tnoscat, in both precisions.
 //   3. The clamp passes a NaN through rather than replacing it by a bound.
+//   4. Near the removable singularity k mu0 = 1 of the direct-beam terms the
+//      kernel matches a long-double reference in both precisions
+//      (erf-model/ERF#5601). Before, the float errors there were up to 0.13.
 
 namespace {
 
@@ -31,6 +34,15 @@ run_sw_two_stream (double tau, double w0, double g, double mu0)
                                              Rdif, Tdif, Rdir, Tdir, Tnoscat);
     return {double(Rdif), double(Tdif), double(Rdir), double(Tdir), double(Tnoscat)};
 }
+
+// A layer with tau = 1, w0 = 1/2, g = 0, so k = sqrt(1.75), and mu0 = (1 + delta) / k
+// with delta = 1e-7, -1e-5 and 1e-4. Rdir and Tdir are from a long-double evaluation
+// of Eqs. 14-15 at these mu0.
+struct NearSingularCase { double mu0, Rdir, Tdir; };
+constexpr NearSingularCase kNearSingular[] = {
+    {0.75592902161134901, 0.128734489527743, 0.095571419833853},
+    {0.75592138672899423, 0.128735280862682, 0.095571733637556},
+    {0.7560045389130563,  0.128726662852016, 0.095568315922489} };
 
 } // namespace
 
@@ -81,5 +93,20 @@ TEST(RRTMGPSWTwoStream, ClampPassesNaNThrough)
                            run_sw_two_stream<double>(1.0, nan, 0.75, 0.5)}) {
         EXPECT_TRUE(std::isnan(L.Rdir));
         EXPECT_TRUE(std::isnan(L.Tdir));
+    }
+}
+
+TEST(RRTMGPSWTwoStream, DirectBeamIsAccurateNearKMu0EqualOne)
+{
+    for (const NearSingularCase& c : kNearSingular) {
+        SCOPED_TRACE("mu0=" + std::to_string(c.mu0));
+        // The float kernel's error was 0.13 at delta = 1e-7 and 7e-4 at delta = -1e-5;
+        // it is now 4e-6. The double kernel's is now below 1e-11.
+        const Layer f = run_sw_two_stream<float >(1.0, 0.5, 0.0, c.mu0);
+        EXPECT_NEAR(f.Rdir, c.Rdir, 2.0e-5);
+        EXPECT_NEAR(f.Tdir, c.Tdir, 2.0e-5);
+        const Layer d = run_sw_two_stream<double>(1.0, 0.5, 0.0, c.mu0);
+        EXPECT_NEAR(d.Rdir, c.Rdir, 1.0e-9);
+        EXPECT_NEAR(d.Tdir, c.Tdir, 1.0e-9);
     }
 }
