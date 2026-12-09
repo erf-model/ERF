@@ -941,9 +941,10 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                     HGAMQ *= rh_scaling;
                 }
             }
-            // Store HGAMT/h and HGAMQ/h for implicit solver (normalized by corrected PBL height)
-            // Also compute VPERT = max(HGAMT + 0.61*θ*HGAMQ, 0) for Pass 3 use
-            // WRF Reference: module_bl_ysu.F lines 230-240 (THERMAL update with VPERT)
+            // Store HGAMT/h for the implicit theta solver (normalized by corrected PBL height),
+            // and compute VPERT = max(HGAMT + 0.61*theta*HGAMQ, 0) for the PBL height diagnosis.
+            // In WRF's module_bl_ysu.F (lines 868-870, 1236, 1336; Hong et al. 2006, Section 2a),
+            // HGAMQ enters only VPERT and is not added to the vertical moisture diffusion solve.
             if (pbli_arr(i, j, 0) <= ksrf + 1) {
                 hgamt_arr(i, j, 0) = zero;
                 hgamq_arr(i, j, 0) = zero;
@@ -953,7 +954,7 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
             } else {
                 const Real pblh = pblh_corr_arr(i, j, 0);
                 hgamt_arr(i, j, 0) = (enable_ysu_countergradient) ? HGAMT / pblh : zero;
-                hgamq_arr(i, j, 0) = (enable_ysu_countergradient && use_moisture) ? HGAMQ / pblh : zero;
+                hgamq_arr(i, j, 0) = zero;
 
                 // Compute YSU momentum countergradient terms (hgamu, hgamv)
                 // WRF bl_ysu.F90 lines 694-696:

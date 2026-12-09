@@ -1054,6 +1054,38 @@ public:
       return uses_shoc_family();
   }
 
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        heat fluxes (HGAMT_v) to the implicit vertical theta solve.
+   * @return True when MRF or YSU is selected with its countergradient switch enabled.
+   */
+  bool uses_theta_countergradient () const noexcept
+  {
+      return (enable_mrf_countergradient && (pbl_type == PBLType::MRF)) ||
+             (enable_ysu_countergradient && (pbl_type == PBLType::YSU));
+  }
+
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        moisture fluxes (HGAMQ_v) to the implicit vertical water-vapor solve.
+   * @return True when MRF is selected with enable_mrf_countergradient (WRF's YSU
+   *         uses HGAMQ only in VPERT for PBL height diagnosis, not in qv diffusion).
+   */
+  bool uses_moisture_countergradient () const noexcept
+  {
+      return enable_mrf_countergradient && (pbl_type == PBLType::MRF);
+  }
+
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        momentum fluxes (HGAMU_v, HGAMV_v) to the implicit vertical momentum solves.
+   * @return True when YSU is selected with enable_ysu_countergradient.
+   */
+  bool uses_momentum_countergradient () const noexcept
+  {
+      return enable_ysu_countergradient && (pbl_type == PBLType::YSU);
+  }
+
   MYNNLevel25 pbl_mynn;
   MYNNLevel2 pbl_mynn_level2; // limiting in the decaying turbulence regime
 
@@ -1085,9 +1117,9 @@ public:
   amrex::Real pbl_ysu_land_Ribcr =
     fourth; // Critical Bulk Richardson number of Land for stable conditions
   bool enable_ysu_countergradient =
-    true; // if true, apply YSU-style HGAMT/HGAMQ/HGAMU/HGAMV countergradient correction
+    true; // if true, apply YSU HGAMT/HGAMU/HGAMV countergradient fluxes (and HGAMQ in VPERT)
   bool enable_ysu_sat_limiter =
-    false; // if true, apply saturation limiter to moisture countergradient
+    false; // if true, apply near-saturation limiter to HGAMQ in VPERT
   bool enable_ysu_topdown =
     true; // if true, enable top-down mixing for cloud-topped boundary layers
   bool enable_ysu_entrainment =
@@ -1228,7 +1260,7 @@ public:
  * @var TurbChoice::enable_ysu_countergradient
  * @brief Whether YSU countergradient corrections are enabled.
  * @var TurbChoice::enable_ysu_sat_limiter
- * @brief Whether YSU applies a saturation limiter to moisture countergradient terms.
+ * @brief Whether YSU applies a near-saturation limiter to HGAMQ in VPERT.
  * @var TurbChoice::enable_ysu_topdown
  * @brief Whether YSU top-down mixing is enabled.
  * @var TurbChoice::enable_ysu_entrainment
