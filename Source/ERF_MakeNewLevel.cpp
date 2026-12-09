@@ -81,8 +81,8 @@ ERF::make_eb_factories (int lev, const BoxArray& ba, const DistributionMapping& 
          solverChoice.terrain_type == TerrainType::ImmersedForcing ||
          solverChoice.buildings_type == BuildingsType::ImmersedForcing)
     {
-        // WRFInput building geometry is deferred until this level's z_phys has been built.
-        if (defer_wrfinput_building_eb()) { return; }
+        // Fitted-terrain building geometry is deferred until this level's z_phys exists.
+        if (defer_fitted_building_eb()) { return; }
         if (lev >= static_cast<int>(eb_index_space.size()) || eb_index_space[lev] == nullptr) {
             amrex::Abort("The EB index space is unavailable before factory construction");
         }
@@ -403,10 +403,9 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
         // run forces the same cells
         if (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
             solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
-            // A WRFInput restart restores z_phys and building_heights later in
-            // ReadCheckpointFile.  That routine rebuilds the deferred EB and blanking
-            // once both inputs are available.
-            if (!defer_wrfinput_building_eb()) { make_terrain_blanking(lev); }
+            // A restart rebuilds fitted building EB after z_phys is available. WRFInput also
+            // restores building_heights before ReadCheckpointFile performs that rebuild.
+            if (!defer_fitted_building_eb()) { make_terrain_blanking(lev); }
         }
     }
 
@@ -706,12 +705,12 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     t_new[lev] = time;
     t_old[lev] = time - bogus_large_value;
 
-    // A delayed WRFInput nest with its own file has not read that file yet. Its first
-    // z_phys is only provisional, so do not consume building_heights or make EB factories
-    // until the read below has supplied the final terrain and surface fields.
-    const bool wrf_buildings_wait_for_file =
-        defer_wrfinput_building_eb() && has_own_init_file(lev);
-    init_zphys(lev, time, !wrf_buildings_wait_for_file);
+    // A delayed real-data nest with its own file has not read that file yet. Its first z_phys
+    // is only provisional, so do not make its fitted building EB until the read below has
+    // supplied the final terrain and, for WRFInput, building_heights.
+    const bool fitted_buildings_wait_for_file =
+        defer_fitted_building_eb() && has_own_init_file(lev);
+    init_zphys(lev, time, !fitted_buildings_wait_for_file);
     update_terrain_arrays(lev);
 
 #ifdef ERF_USE_WINDFARM
@@ -2071,9 +2070,9 @@ ERF::ClearLevel (int lev)
     if (lev < static_cast<int>(eb.size()) && eb[lev]) {
         eb[lev]->clear_factories();
     }
-    // Only the deferred WRF path owns one index space per level.  Every other EB path
-    // shares the hierarchy made by initializeEB(), so deleting one level must not erase it.
-    if (defer_wrfinput_building_eb() &&
+    // Only deferred fitted-building geometry owns one index space per level. Every other EB
+    // path shares the hierarchy made by initializeEB(), so deleting one level must not erase it.
+    if (defer_fitted_building_eb() &&
         lev < static_cast<int>(eb_index_space.size()) && eb_index_space[lev] != nullptr) {
         amrex::EB2::IndexSpace::erase(
             const_cast<amrex::EB2::IndexSpace*>(eb_index_space[lev]));

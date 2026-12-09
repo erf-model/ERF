@@ -74,12 +74,18 @@ Inputs that can be used with immersed forcing for buildings are as follows:
         erf.if_implicit_projection     = BOOL
         erf.immersed_forcing_substep   = BOOL
 
+With ``erf.terrain_type = StaticFittedMesh``, ERF waits until each level's physical
+``z_phys`` mesh has been completed before constructing its immersed buildings.  Building
+heights are interpreted above the local terrain surface and inverted through that actual
+mapped column.  This applies to idealized, Metgrid and WRFInput initialization, so
+``erf.terrain_z_levels`` is not required merely to construct the building volume fraction.
+Each level builds its representation from its own ``z_phys``.
+
 For a non-periodic ``WRFInput`` case, the building heights can instead be supplied by
 a two-dimensional mass-grid variable named ``building_heights`` in a wrfinput file.  Its
 values are building height above the local ground in meters.  ERF adds that height to the
 level's completed ``z_phys`` surface and inverts the resulting roof through the same
-``z_phys`` column, so ``erf.terrain_z_levels`` is not needed merely to construct the
-building volume fraction.
+``z_phys`` column.
 
 Levels eligible for building forcing
 (:math:`\sqrt{\Delta x\Delta y}\leq 50` m) request the variable even when forcing has
@@ -163,9 +169,8 @@ Caution is needed when using immersed forcing at coarser grid spacings.
 If immersed forcing is causing your simulations to become unstable, the first recommendation is to reduce the drag coefficients.
 
 Immersed forcing for buildings can be used in conjunction with the ``StaticFittedMesh`` terrain option.
-However, currently, the user must specify the z-coordinates using ``erf.terrain_z_levels``.
-In the future, this requirement will be removed.
-Note that the volume fraction is calculated prior to the grid transformation; therefore, building heights when located in steep terrain should be considered approximate.
+The building roof is mapped through each level's completed ``z_phys`` mesh, so the volume
+fraction follows the actual grid transformation and does not require ``erf.terrain_z_levels``.
 
 An example of immersed forcing for a building located on top of a Witch of Agnesi hill is available in ``Exec/RegTests/ImmersedForcingTest``.
 Additional examples are in ``Exec/RegTests/ImmersedForcingTest/wall_model`` demonstrating the wall model and different idealized thermal boundary conditions.

@@ -1540,6 +1540,7 @@ public:
     void update_zsfc_nd        (int lev);
     void make_terrain_blanking (int lev);
     void sync_immersed_landmask (int lev);
+    void rebuild_fitted_building_fillpatch_index_space ();
 
     [[nodiscard]] bool immersed_forcing_active (int lev) const noexcept
     {
@@ -1729,16 +1730,14 @@ private:
     // Initialize embedded boundary geometries
     void initializeEB ();
 
-    //! WRFInput immersed buildings are mapped through the completed z_phys before EB is built.
-    [[nodiscard]] bool defer_wrfinput_building_eb () const noexcept {
-        return solverChoice.init_type == InitType::WRFInput &&
-               solverChoice.terrain_type == TerrainType::StaticFittedMesh &&
-               solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
-               !geom[0].isAnyPeriodic();
+    //! Buildings over a static fitted mesh are mapped through completed, per-level z_phys.
+    [[nodiscard]] bool defer_fitted_building_eb () const noexcept {
+        return solverChoice.terrain_type == TerrainType::StaticFittedMesh &&
+               solverChoice.buildings_type == BuildingsType::ImmersedForcing;
     }
 
-    //! Build one WRFInput level's building EB from heights mapped through its actual z_phys.
-    void build_wrfinput_building_eb (int lev);
+    //! Build one level's building EB from heights mapped through its actual z_phys.
+    void build_fitted_building_eb (int lev);
 
     // Compute a vector of new MultiFabs by copying from valid region and filling ghost cells
     //
@@ -1944,7 +1943,7 @@ private:
         amrex::ParmParse pp("erf");
         std::string text_file;
         const bool explicit_text = pp.query("buildings_file_name", text_file);
-        return !explicit_text && defer_wrfinput_building_eb() &&
+        return !explicit_text && defer_fitted_building_eb() &&
                solverChoice.building_immersed_forcing_resolution(geom[lev]);
     }
 
@@ -3209,9 +3208,15 @@ private:
     // array of EB objects
     amrex::Vector<std::unique_ptr<eb_>> eb;
 
-    // The EB2 index space used by each level. WRFInput buildings get a separate, deferred
-    // index space per level because their roof coordinate is obtained from that level's z_phys.
+    // The EB2 index space used by each level. Buildings on a static fitted mesh get a separate,
+    // deferred index space per level because their roof coordinate comes from that level's z_phys.
     amrex::Vector<const amrex::EB2::IndexSpace*> eb_index_space;
+
+    // AMReX's default coarse/fine fill asks the top EB2 index space for both participating
+    // domains. Deferred fitted-mesh building geometry cannot be one hierarchy because every level
+    // maps the physical roof through a different z_phys, so keep a lightweight all-regular
+    // hierarchy on top for interpolation. The level factories retain their actual spaces above.
+    const amrex::EB2::IndexSpace* fitted_building_fillpatch_index_space = nullptr;
 
     // Own the compact mapped roof arrays referenced by the deferred EB2 geometry shops.
     amrex::Vector<std::unique_ptr<amrex::FArrayBox>> mapped_building_roof;

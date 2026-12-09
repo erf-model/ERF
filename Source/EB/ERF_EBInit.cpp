@@ -68,6 +68,33 @@ prolong_surface_field (const MultiFab& coarse, int source_lev, int lev,
 
 } // namespace
 
+/**
+ * Keep AMReX's implicit coarse/fine interpolation independent of the per-level EB geometry.
+ *
+ * FillPatchTwoLevels uses the top EB2 index space to construct temporary coarse and fine patch
+ * factories.  Deferred fitted-mesh buildings need a distinct index space at every level because
+ * their physical heights map through that level's z_phys; none of those spaces contains both
+ * domains.  Immersed forcing treats the state as regular across the building and applies the
+ * solid through blanking/source terms, so an all-regular multilevel space is the appropriate
+ * interpolation description.  It is deliberately pushed last while the actual per-level spaces
+ * remain alive for the persistent factories that reference them.
+ */
+void
+ERF::rebuild_fitted_building_fillpatch_index_space ()
+{
+    if (!defer_fitted_building_eb()) { return; }
+
+    if (fitted_building_fillpatch_index_space != nullptr) {
+        EB2::IndexSpace::erase(
+            const_cast<EB2::IndexSpace*>(fitted_building_fillpatch_index_space));
+        fitted_building_fillpatch_index_space = nullptr;
+    }
+
+    auto shop = EB2::makeShop(EB2::AllRegularIF());
+    EB2::Build(shop, this->Geom(), 0);
+    fitted_building_fillpatch_index_space = &EB2::IndexSpace::top();
+}
+
 // Initialize embedded boundary geometries
 void
 ERF::initializeEB ()
@@ -256,8 +283,8 @@ ERF::initializeEB ()
                 << (use_native_fc_factories() ? "native face-centered" : "cell-centered")
                 << "\n";
         if (geometry == "terrain") {
-            if (defer_wrfinput_building_eb()) {
-                Print() << "Building EB geometry: deferred until WRFInput z_phys is available\n";
+            if (defer_fitted_building_eb()) {
+                Print() << "Building EB geometry: deferred until level z_phys is available\n";
                 return;
             }
             Box full_buildings_bx(surroundingNodes(geom[max_level].Domain()));
@@ -335,14 +362,14 @@ ERF::initializeEB ()
 }
 
 /**
- * Build immersed-building EB geometry after a WRFInput level's mapped nodal heights exist.
+ * Build immersed-building EB geometry after a level's mapped nodal heights exist.
  * Physical AGL building heights are inverted through each z_phys column into computational z;
  * the resulting compact two-dimensional roof is what EB2 evaluates.
  */
 void
-ERF::build_wrfinput_building_eb (int lev)
+ERF::build_fitted_building_eb (int lev)
 {
-    if (!defer_wrfinput_building_eb()) { return; }
+    if (!defer_fitted_building_eb()) { return; }
     AMREX_ALWAYS_ASSERT(z_phys_nd[lev] != nullptr);
 
     // A previous life of this level (regrid) may own another mapped index space.
@@ -362,10 +389,13 @@ ERF::build_wrfinput_building_eb (int lev)
 
     // WRF source at this level, or the closest coarser supplied WRF source for a fileless
     // or variable-less finer level. Piecewise-constant prolongation keeps building edges sharp.
+    // Every other fitted-mesh path, including an explicit text file with WRFInput, continues
+    // to obtain its heights through the problem's existing init_buildings_surface hook.
+    const bool use_wrf_height = solverChoice.init_type == InitType::WRFInput && !use_text;
     const MultiFab* wrf_height = nullptr;
     int source_lev = lev;
     std::unique_ptr<MultiFab> prolonged_height;
-    if (!use_text) {
+    if (use_wrf_height) {
         for (int l = lev; l >= 0 && wrf_height == nullptr; --l) {
             wrf_height = wrf_surface_fields.get(l, WRFSurfaceFields::Field::BuildingHeights);
             if (wrf_height != nullptr) { source_lev = l; }
@@ -377,7 +407,7 @@ ERF::build_wrfinput_building_eb (int lev)
         }
     }
 
-    if (!active || (!use_text && wrf_height == nullptr)) {
+    if (!active || (use_wrf_height && wrf_height == nullptr)) {
         if (active) {
             Abort("Immersed buildings are active at level " + std::to_string(lev) +
                   ", but neither erf.buildings_file_name nor building_heights in this or a "
@@ -422,12 +452,12 @@ ERF::build_wrfinput_building_eb (int lev)
             }
         }
 
-        // Text tables are evaluated directly at this level's nodes. WRF values remain on the
-        // mass grid and are averaged over the cells touching each node below.
-        std::unique_ptr<FArrayBox> text_height;
-        if (use_text) {
-            text_height = std::make_unique<FArrayBox>(roof_box, 1);
-            prob->init_buildings_surface(geom[lev], *text_height, 0.0);
+        // Problem/text heights are evaluated directly at this level's nodes. WRF values remain
+        // on the mass grid and are averaged over the cells touching each node below.
+        std::unique_ptr<FArrayBox> problem_height;
+        if (!use_wrf_height) {
+            problem_height = std::make_unique<FArrayBox>(roof_box, 1);
+            prob->init_buildings_surface(geom[lev], *problem_height, 0.0);
         }
 
         mapped_building_roof[lev] =
@@ -435,7 +465,7 @@ ERF::build_wrfinput_building_eb (int lev)
         const Real missing = -std::numeric_limits<Real>::max();
         mapped_building_roof[lev]->setVal<RunOn::Device>(missing);
         const auto roof = mapped_building_roof[lev]->array();
-        const auto text = use_text ? text_height->const_array() : Array4<const Real>{};
+        const auto problem_h = problem_height ? problem_height->const_array() : Array4<const Real>{};
         const Box hdom = wrf_height ? wrf_height->boxArray().minimalBox() : Box();
         const int h_k = wrf_height ? hdom.smallEnd(2) : 0;
         const int dom_klo = geom[lev].Domain().smallEnd(2);
@@ -457,8 +487,8 @@ ERF::build_wrfinput_building_eb (int lev)
 
             ParallelFor(nbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
                 Real bh = zero;
-                if (use_text) {
-                    bh = text(i,j,dom_klo);
+                if (!use_wrf_height) {
+                    bh = problem_h(i,j,dom_klo);
                 } else {
                     const int i0 = amrex::min(amrex::max(i-1,hlo.x),hhi.x);
                     const int i1 = amrex::min(amrex::max(i,  hlo.x),hhi.x);
@@ -493,15 +523,16 @@ ERF::build_wrfinput_building_eb (int lev)
         Gpu::streamSynchronize();
 
         TerrainIF mapped_if(*mapped_building_roof[lev], geom[lev], stretched_dz_d[lev],
-                            false, true, true);
+                            geom[lev].isAnyPeriodic(), true, true);
         auto shop = EB2::makeShop(mapped_if);
         EB2::Build(shop, geom[lev], 0, 0, ngrow_for_eb, false);
 #if USE_FC_FACTORY
         if (use_native_fc_factories()) { EB2::BuildFC(); }
 #endif
         eb_index_space[lev] = &EB2::IndexSpace::top();
-        Print() << "Mapped WRFInput building roof at level " << lev << " from "
-                << (use_text ? "erf.buildings_file_name" :
+        Print() << "Mapped building roof at level " << lev << " from "
+                << (!use_wrf_height ?
+                    (use_text ? "erf.buildings_file_name" : "the problem building initializer") :
                     (source_lev == lev ? "this level's building_heights" :
                      "level " + std::to_string(source_lev) + " building_heights"))
                 << " through z_phys on " << roof_box.length(0) << " x "
@@ -514,4 +545,8 @@ ERF::build_wrfinput_building_eb (int lev)
     } else {
         eb[lev]->make_cc_factory(lev, geom[lev], grids[lev], dmap[lev], eb_level);
     }
+
+    // The build above left this level's one-domain space on top. Restore the multilevel
+    // all-regular interpolation space before any AMReX coarse/fine fill is attempted.
+    rebuild_fitted_building_fillpatch_index_space();
 }
