@@ -138,7 +138,7 @@ public:
         m_rdOcp = sc.rdOcp;
         set_anelastic_reference_pressure_mode(sc);
         m_axis = sc.ave_plane;
-        m_do_cond = (!sc.uses_shoc_family());
+        m_do_cond = (!sc.pbl_suppresses_microphysics_condensation(m_level));
     }
 
     // WSM6 module parameter constants (Fortran: parameter, private)

@@ -369,9 +369,13 @@ where :math:`w_*` is the (Deardorff) convective velocity scale and
 boundary layer depth, ``erf.most.include_wstar`` requires ``erf.most.pblh_calc`` to
 name a PBL height scheme; leaving it at its default of ``none`` is an error, since no
 boundary layer depth would ever be diagnosed. The surface layer diagnoses the
-``MYNN25`` height itself, but ``YSU`` and ``MRF`` take the height from the PBL scheme
-of the same name, so ``erf.most.pblh_calc = YSU`` or ``MRF`` requires the same
-``erf.pbl_type`` on every level; any other combination is an error.
+``MYNN25`` height itself, with any ``erf.pbl_type``, but ``MYNNEDMF``, ``YSU`` and
+``MRF`` take the height from the PBL scheme of the same name, so
+``erf.most.pblh_calc = MYNNEDMF``, ``YSU`` or ``MRF`` requires the same
+``erf.pbl_type`` on every level; any other combination is an error. ``MYNNEDMF`` is
+the scheme's own hybrid :math:`\theta_v` / TKE height (WRF's ``get_pblh``), the one
+it writes to the ``pblh`` plot variable; it is taken from the previous call of the
+scheme, so the fluxes at the start of a run use no *w*\* correction.
 
 .. _sec:MovingSurface:
 

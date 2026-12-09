@@ -500,7 +500,12 @@ convert_wrfbdy_data (const int itime,
                 if (found) {
                     Real dz_rat = (z_dst - z_lo_src) / (z_hi_src - z_lo_src);
                     bdy_th_int(i,j,k) = ( bdy_th_tmp(i,j,kend) - bdy_th_tmp(i,j,kstart) ) * dz_rat + bdy_th_tmp(i,j,kstart);
-                    bdy_qv_int(i,j,k) = ( bdy_qv_tmp(i,j,kend) - bdy_qv_tmp(i,j,kstart) ) * dz_rat + bdy_qv_tmp(i,j,kstart);
+                    // Log-linear in qv when both values are positive and linear otherwise, as in
+                    //    the initial state (the switch at zero is deliberate)
+                    const Real qv_lo = bdy_qv_tmp(i,j,kstart);
+                    const Real qv_hi = bdy_qv_tmp(i,j,kend  );
+                    bdy_qv_int(i,j,k) = (qv_lo > zero && qv_hi > zero) ? qv_lo * std::pow(qv_hi/qv_lo, dz_rat)
+                                                                       : ( qv_hi - qv_lo ) * dz_rat + qv_lo;
                     bdy_r_int(i,j,k)  = (  bdy_r_tmp(i,j,kend) -  bdy_r_tmp(i,j,kstart) ) * dz_rat +  bdy_r_tmp(i,j,kstart);
                 } else if (khi > klo) {
                     //
@@ -546,10 +551,14 @@ convert_wrfbdy_data (const int itime,
             count_op.eval(bx_th, count_data,
             [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> CountTuple
             {
-                if (!mask_c_arr(i,j,k)) { return {zero, zero}; }
+                // Local copies: braced-initializing the tuple binds by reference,
+                //    which would odr-use the namespace-scope zero/one in device code
+                const Real r0 = zero;
+                const Real r1 = one;
+                if (!mask_c_arr(i,j,k)) { return {r0, r0}; }
                 const Real z_dst = bdy_c_z_dst(i,j,k);
                 const bool outside = (z_dst < bdy_c_z_src(i,j,klo) || z_dst >= bdy_c_z_src(i,j,khi));
-                return {one, (outside) ? one : zero};
+                return {r1, (outside) ? r1 : r0};
             });
             CountTuple hv = count_data.value(count_op);
             n_outside[0] += amrex::get<0>(hv);

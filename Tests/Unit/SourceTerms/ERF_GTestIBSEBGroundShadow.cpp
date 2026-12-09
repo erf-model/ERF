@@ -42,6 +42,30 @@ void fill_blanking (amrex::MultiFab& b, const amrex::Geometry& geom, const std::
     b.FillBoundary(geom.periodicity());
 }
 
+void fill_sloped_nodes (amrex::MultiFab& z_phys_nd)
+{
+    using namespace amrex;
+    for (MFIter mfi(z_phys_nd); mfi.isValid(); ++mfi) {
+        const Box box = mfi.validbox();
+        auto z = z_phys_nd.array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            z(i, j, k) = Real(2.0) * Real(i) + Real(10.0) * Real(k);
+        });
+    }
+}
+
+void fill_split_longitude (amrex::MultiFab& longitude)
+{
+    using namespace amrex;
+    for (MFIter mfi(longitude); mfi.isValid(); ++mfi) {
+        const Box box = mfi.validbox();
+        auto lon = longitude.array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            lon(i, j, k) = (i < 4) ? Real(-45.0) : Real(45.0);
+        });
+    }
+}
+
 // Expected shadow of column (i, j): the ray from its ground center along s meets the box
 // [x, x + dx] x [y, y + dy] x [0, top] of a solid column (the column map's model of a
 // building: solid from the ground to its top), or of one of its periodic images, below
@@ -175,4 +199,113 @@ TEST(IBSEBGroundShadow, SunBelowTheHorizonShadesEveryColumn)
 {
     const auto shadow = ground_shadow(true, 100.0, 90.0, {{3, 4, 3, 4, 1}});
     for (double v : shadow) { EXPECT_EQ(v, 1.0); }
+}
+
+TEST(IBSEBGroundShadow, TerrainRaysStartAtEachColumnsGround)
+{
+    using namespace amrex;
+
+    const Box domain(IntVect(0, 0, 0), IntVect(3, 2, 2));
+    const RealBox rb({0.0, 0.0, 0.0}, {40.0, 30.0, 30.0});
+    const Geometry geom(domain, rb, 0, {0, 0, 0});
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+
+    MultiFab blanking(ba, dm, 1, 1);
+    fill_blanking(blanking, geom, {{1, 1, 1, 1, 0}});
+
+    const BoxArray nba = amrex::convert(ba, IntVect(1, 1, 1));
+    MultiFab z_phys_nd(nba, dm, 1, 0);
+    fill_sloped_nodes(z_phys_nd);
+
+    IBSEBParams params;
+    params.sun_mode = "fixed";
+    params.sun_zenith_deg = 0.0;
+    params.sun_azimuth_deg = 0.0;
+    IBFaceSet faces(params, 0);
+    faces.build(blanking, geom, &z_phys_nd);
+    faces.release_labels();
+    faces.compute_view_fractions();
+    faces.compute_shortwave(Real(0.0));
+
+    BoxList ground_bl = ba.boxList();
+    for (Box& b : ground_bl) { b.setRange(2, 0); }
+    MultiFab shadow(BoxArray(std::move(ground_bl)), dm, 1, 0);
+    faces.compute_ground_shadow(shadow);
+
+    for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+        FArrayBox h(mfi.validbox(), 1, The_Pinned_Arena());
+        h.copy<RunOn::Device>(shadow[mfi], mfi.validbox(), 0, mfi.validbox(), 0, 1);
+        Gpu::streamSynchronize();
+        const auto s = h.const_array();
+        const Box& bx = mfi.validbox();
+        for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+            for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                EXPECT_EQ(s(i, j, 0), (i == 1 && j == 1) ? Real(1.0) : Real(0.0));
+            }
+        }
+    }
+}
+
+TEST(IBSEBGroundShadow, EachColumnUsesItsOwnTwoStreamSun)
+{
+    using namespace amrex;
+
+    const Box domain(IntVect(0, 0, 0), IntVect(7, 7, 7));
+    const RealBox rb({0.0, 0.0, 0.0}, {160.0, 160.0, 160.0});
+    const Geometry geom(domain, rb, 0, {0, 0, 0});
+    BoxArray ba(domain);
+    ba.maxSize(IntVect(4, 4, 8));
+    const DistributionMapping dm(ba);
+    const std::vector<Cells> tower{{3, 4, 3, 4, 2}};
+
+    MultiFab blanking(ba, dm, 1, 1);
+    fill_blanking(blanking, geom, tower);
+    MultiFab latitude(ba, dm, 1, 0);
+    MultiFab longitude(ba, dm, 1, 0);
+    latitude.setVal(0.0);
+    fill_split_longitude(longitude);
+
+    IBSEBParams params;
+    params.sun_mode = "two_stream";
+    IBFaceSet faces(params, 0);
+    faces.build(blanking, geom);
+    faces.release_labels();
+    faces.compute_view_fractions();
+    const double calday = 100.5; // noon UTC
+    const Real decl = 0.0;
+    const Real utc_hour_angle = ibseb::orbital_hour_angle(calday, Real(0.0));
+    faces.set_two_stream_sun(decl, utc_hour_angle, Real(0.0), Real(1360.0), calday);
+    faces.compute_shortwave(Real(0.0));
+
+    BoxList ground_bl = ba.boxList();
+    for (Box& b : ground_bl) { b.setRange(2, 0); }
+    MultiFab shadow(BoxArray(std::move(ground_bl)), dm, 1, 0);
+    faces.compute_ground_shadow(shadow, &latitude, &longitude);
+
+    int n_shaded = 0;
+    int n_different_from_shared_sun = 0;
+    for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+        FArrayBox h(mfi.validbox(), 1, The_Pinned_Arena());
+        h.copy<RunOn::Device>(shadow[mfi], mfi.validbox(), 0, mfi.validbox(), 0, 1);
+        Gpu::streamSynchronize();
+        const auto s = h.const_array();
+        const Box& bx = mfi.validbox();
+        for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+            for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                const Real lon = (i < 4) ? Real(-45.0) : Real(45.0);
+                Real sx, sy, sz;
+                ibseb::orbital_sun_vector(Real(0.0), lon, decl, utc_hour_angle, sx, sy, sz);
+                const int expected = expected_shadow(i, j, tower, 8, 8, 20.0, 20.0, sx, sy, sz, false);
+                EXPECT_EQ(s(i, j, 0), Real(expected)) << "column (" << i << "," << j << ")";
+                n_shaded += expected;
+                n_different_from_shared_sun += expected != expected_shadow(
+                    i, j, tower, 8, 8, 20.0, 20.0, 0.0, 0.0, 1.0, false);
+            }
+        }
+    }
+    ParallelDescriptor::ReduceIntSum(n_shaded);
+    ParallelDescriptor::ReduceIntSum(n_different_from_shared_sun);
+    EXPECT_GT(n_shaded, 4); // more than the tower footprint
+    EXPECT_GT(n_different_from_shared_sun, 0);
 }

@@ -33,7 +33,8 @@
  * building in IBFaceSet's view fractions, which take each column as solid up to
  * its top, so its column's fluxes carry no weight), and the
  * upwelling fluxes there are the ground as seen from that height, through the air
- * in between.
+ * in between. A shallow refined level interpolates the beam and cosine from its
+ * parent along with the interface fluxes; its faces then read the fine-level fields.
  */
 
 /**

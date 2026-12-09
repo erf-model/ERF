@@ -171,7 +171,8 @@ ERF::turbPert_update_automatic (int lev, double time)
         pblh = &native_shoc_driver[pbl_level]->pblh_diagnostics();
     } else if (m_SurfaceLayer[Orientation::zlo()]) {
         // YSU/MRF supply their scheme's height via set_pblh, including when the
-        // separate MOST estimator is disabled. MYNN and LES use most.pblh_calc.
+        // separate MOST estimator is disabled (MYNNEDMF does with most.pblh_calc =
+        // MYNNEDMF). MYNN25 and LES use most.pblh_calc.
         pblh = m_SurfaceLayer[Orientation::zlo()]->get_pblh(pbl_level);
     }
     if (!pblh) {

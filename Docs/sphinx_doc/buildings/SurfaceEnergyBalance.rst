@@ -95,7 +95,11 @@ below that column's top. The column tops are a map with one integer per
 column, the index of its highest solid cell rather than its height, held on
 the level's own boxes like any other field (so the grids must not be split
 in z, which :cpp:`amr.no_box_split_dir = 2`, the ERF default, keeps them from
-being). Each rank's ray cast reads its
+being). IBSEB checks every level at start-up and after a regrid and stops with
+a message naming the level and the grid inputs when a column is split across
+boxes. This is stricter than radiation alone: a refined level whose boxes do
+not span whole columns can interpolate radiation from its parent, but IBSEB's
+building and ray maps still require one box per column. Each rank's ray cast reads its
 own *patch* of that map: the rank's boxes grown by a halo, filled once at
 initialization by a parallel copy, so the test needs no communication and
 costs a few operations per column crossed, and nothing of the size of the
@@ -599,10 +603,7 @@ reads from the face dump rather than assuming.
 Refined levels
 --------------
 
-The balance runs on every level of a static hierarchy (regridding,
-:cpp:`erf.regrid_int` > 0, is not supported, nor is a wrfinput or met_em
-nest that starts after the run, since its level is made or regridded when it
-starts). Each level builds its own
+The balance runs on every active level. Each level builds its own
 face list, building ids, view fractions and ray cast from its own
 blanking, and its faces heat its own cells. Where a refined level covers
 a building, the levels below keep their coarser faces of it, whose balance
@@ -611,25 +612,33 @@ values. So the reports carry a ``level`` column, and with
 :cpp:`erf.ibseb.dump_faces_file` a refined level writes its faces to
 ``<prefix>.lev<N>...`` beside the coarse level's ``<prefix>...``.
 
-A building must lie wholly inside a refined level, with at least one cell
-of the level below around it, or wholly outside it. A level that covered
-part of a building would give it a partial face list. ERF checks this at
-start-up and stops, naming the first cell that lies on the edge: on the
-level below for the buildings it resolves, and on the refined level itself
-for one only that level resolves (a low block under the coarser cell height),
-including a block that runs across the edge solid against solid. A
-building outside a refined level has its faces only on the levels below,
-and the refined level's rays still find it: each column of the refined
+After a regrid, the face geometry and view factors are rebuilt on the new
+hierarchy. Skin temperature, slab temperature and the preceding sensible
+flux are restored by face key where a face persists; a newly created face
+starts from :cpp:`erf.ibseb.T_skin_init`. This also covers a WRFInput or
+Metgrid nest that starts after the run.
+
+A refinement edge may cross a building. The refined level keeps faces only
+where both the fluid and solid cells belong to its grids and reports omitted
+edge contacts at start-up. Its face list and per-building flux report then
+represent only the portion on that level, as do the rows in its face CSV file.
+An omitted face supplies no sensible heat to the atmosphere on either level:
+the refined level has no source for that face, while averaging down replaces
+the matching coarse source beneath the refined grids. Thus cutting a building
+with a refinement edge loses that face's atmospheric heat flux; keep whole
+buildings inside or outside refined grids when energy conservation and complete
+building reports are required. A building outside a refined level has its faces
+only on the levels below, and the refined level's rays find it where a coarser
+level resolves it: each column of the refined
 level's ray patch that its own grids do not cover takes the top of the
 finest level below that covers it, so the building shades the refined faces
 and enters their view fractions at the coarser resolution. The copy takes
 ratio x ratio entries per coarse column, at the refined level's resolution,
-and the halo of the patch is sized for the tallest building of every level. On the coarse level a building can reach one cell beyond its
-footprint, where the embedded boundary ramps from its roof to the ground,
-so a street that carries the edge of a refined level must be four coarse
-cells wide: two ramp cells and the two cells between which the edge falls.
+and the halo of the patch is sized for the tallest building of every level.
+Where the coarser level has no building mask, the portion beyond the refined
+grids is absent from its shadow map.
 
-**Make refinement regions for this feature with**
+**To keep whole buildings inside a refinement region, use**
 ``Exec/CanonicalTests/SEB/ibseb_refinement_box.py``. Given a deck (it
 follows ``FILE`` includes and reads the height map of
 :cpp:`erf.buildings_file_name`), it checks the refined level that the deck's
@@ -642,8 +651,8 @@ for the smallest box the check accepts, ``--fit relaxed`` for one padded by
 refined level, where the coarse level fills the fine one, away from the
 buildings and the flow around them. It judges the grids AMReX builds from
 the box (grown to whole :cpp:`amr.blocking_factor` blocks), and its model of
-the coarse footprint is conservative, so a box it accepts passes the start-up
-check. It handles a level-1 box spanning the depth, and stops unless the deck
+the coarse footprint is conservative, so a box it accepts avoids clipping.
+It handles a level-1 box spanning the depth, and stops unless the deck
 sets :cpp:`amr.n_error_buf = 0` (ERF stops on an explicit box otherwise).
 
 With :cpp:`erf.radiation_model = TwoStream` the faces must see the sun the
@@ -655,16 +664,21 @@ through the year whatever the inputs (1.5 degrees on 5 August).
 faces the two-stream sun itself: the declination and the Earth-Sun distance
 factor of :cpp:`start_datetime` from the routine the sweep uses
 (``two_stream_sun_date``), the hour angle of the same formula at
-:cpp:`erf.rad_cons_lon`, the site latitude :cpp:`erf.rad_cons_lat`, and the
+:cpp:`erf.rad_cons_lon`, the fallback site latitude :cpp:`erf.rad_cons_lat`, and the
 sweep's top-of-atmosphere irradiance (:cpp:`erf.fixed_total_solar_irradiance`,
 or the reference scaled by the distance factor), from which the clear-sky
 formulas of ``solar`` give the direct and diffuse light. With the
 two-stream sun following the calendar the faces must use ``two_stream``; with
 it fixed at :cpp:`erf.fixed_solar_zenith_angle` (a cosine, with no azimuth)
 :cpp:`erf.ibseb.sun_mode = fixed` at the same zenith; ERF stops at start-up
-otherwise, and on ``two_stream`` without the two-stream radiation or on a
-grid that carries a latitude and longitude per column (in a NetCDF build,
-where the columns follow it). With the two-stream shortwave off only a
+otherwise, and on ``two_stream`` without the two-stream radiation. In a
+WRFInput or Metgrid run, each face and each two-stream ground-shadow column
+instead uses its own latitude and longitude for its illumination and shadow
+ray. The sunlit part of a face's ground view uses the sun of the face's
+column. The vector retained for the level-wide report is the normalized mean
+over its faces. A shallow refined level retains the source sweep's solar time
+while interpolating the beam from its parent, including through fine-level
+substeps. With the two-stream shortwave off only a
 ``two_stream`` request is checked. RRTMGP places its sun by the same orbital
 formula and is not checked: the faces' ``solar`` sun sits as far off it.
 
@@ -695,9 +709,8 @@ The per-building report carries each level's own number and, in
 ``Tests/test_files/IBSEB_RefinedLevels`` (CTest ``IBSEB_RefinedLevels``)
 puts a cube on level 1 and a tower outside it under a low eastern sun and
 checks that the cube's refined faces see the same shadow as when level 1
-holds both, and runs a refined level with no building and the script's
-verdicts; ``IBSEB_RefinedLevelCutsBuilding``,
-``IBSEB_RefinedLevelCutsLowBuilding``, ``IBSEB_TwoStreamSunSolar``,
+holds both, and runs a refined level with no building, clipped buildings,
+and the script's verdicts; ``IBSEB_TwoStreamSunSolar``,
 ``IBSEB_TwoStreamSunFixed``, ``IBSEB_TwoStreamSunNoDate``,
 ``IBSEB_TwoStreamSunSolarInputs`` and ``IBSEB_TwoStreamSunWithoutTwoStream`` check the
 start-up stops, and the unit tests ``IBSEBTwoStreamSun.*`` that the faces'
@@ -852,6 +865,9 @@ checks:
   beam down to the ground, then the reflected light back up);
 - the same on two levels, the second refined in height too, with the columns'
   longwave;
+- on a shallow refined level, finite nonzero shortwave and longwave interpolated
+  from the coarse-level sweep, including the beam, solar cosine and direct-beam
+  ground albedo used by ground-view shadowing;
 - under a scattering sky, the same beam, and on every face the diffuse light of
   the column at its height, against the column solved independently in the
   checker;
@@ -865,9 +881,9 @@ checks:
 ``IBSEB_TwoStreamProviderWithoutTwoStream``,
 ``IBSEB_TwoStreamProviderShortwaveOff``, ``IBSEB_TwoStreamProviderLongwaveOff``,
 ``IBSEB_TwoStreamProviderLwMode``, ``IBSEB_TwoStreamProviderPrescribedInputs``,
-``IBSEB_TwoStreamProviderLwInputs`` and ``IBSEB_TwoStreamProviderShallowLevel``
-check the start-up stops. The unit tests ``TwoStreamCanopyForcing.*`` check the
-beam the model keeps and how a face picks its height;
+and ``IBSEB_TwoStreamProviderLwInputs`` check the start-up stops.
+The unit tests ``TwoStreamCanopyForcing.*`` check the beam the model keeps and
+how a face picks its height;
 ``IBSEBTwoStreamFaces.*`` check that every face of a level split into several
 boxes reads its own column at its own height, and the highest interface kept.
 
@@ -1462,10 +1478,12 @@ These inputs configure the surface energy balance on the faces of resolved
 buildings; the sections above give the formulation. They need
 ``erf.buildings_type = ImmersedForcing`` without terrain by immersed
 forcing (``erf.terrain_type = ImmersedForcing`` is not supported: every solid
-column would be taken for a building), a uniform vertical grid (no
-``erf.terrain_z_levels`` or stretched mesh) and no regridding
-(``erf.regrid_int`` unset, and no ``erf.nc_init_file_<lev>`` that starts after
-the run, since such a nest regrids when it starts); they are off by default.
+column would be taken for a building). A flat mesh or static terrain-fitted
+mesh is supported, including a stretched vertical grid; moving terrain is
+not. Terrain-fitted geometry uses the nodal physical heights for face centers,
+roof normals and areas, wall distances, solar rays and heat-source volumes.
+Regridding and nests that start after the run are supported. The balance is
+off by default.
 
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
 | Parameter                         | Definition                                               | Acceptable         | Default                |

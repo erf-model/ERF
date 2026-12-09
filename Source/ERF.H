@@ -105,6 +105,7 @@
 #include <ERF_RadiationModels.H>
 
 #include "ERF_ShocDriver.H"
+#include "ERF_MYNNEDMFState.H"
 #include "AuxiliaryState/ERF_AuxiliaryInertTracer.H"
 
 #include <iostream>
@@ -688,6 +689,9 @@ public:
     //! from the parent.
     void check_rad_level_grids (int lev, const amrex::BoxArray& ba);
 
+    //! Reject a z-split level before any arrays or physics that IBSEB needs are initialized.
+    void check_ibseb_level_grid (int lev, const amrex::BoxArray& ba) const;
+
     //! Fill a newly built level's two-stream SEB state from its parent
     void fill_seb_from_coarse (int lev);
 
@@ -1259,6 +1263,8 @@ public:
 
     // Immersed-boundary surface energy balance (Source/ImmersedBoundarySEB)
     void init_ibseb ();
+    void ibseb_rebuild_after_regrid (const std::vector<IBFaceSet::RegridState>& old_state);
+    void ibseb_request_two_stream_canopy ();
     void ibseb_check_refined_levels () const;
     void ibseb_check_sun_matches_two_stream () const;
     void ibseb_check_two_stream_provider () const;
@@ -2158,6 +2164,7 @@ private:
     TopographicShading topographic_radiation;
 
     amrex::Vector<std::unique_ptr<ShocDriver>> native_shoc_driver; // Native SHOC model at each level
+    amrex::Vector<std::unique_ptr<mynnedmf::MYNNEDMFState>> mynnedmf_state; // MYNN-EDMF state at each level
 
     bool plot_rad = false;
     int rad_datalog_int = -1;
@@ -2630,6 +2637,11 @@ private:
                                                     "wqls_sec", "wthv_sec", "w_sec",
                                                     "thl_sec", "qw_sec", "qwthl_sec", "wthl_sec", "wqw_sec", "w3",
                                                     "brunt", "isotropy", "shear_prod", "buoy_prod", "diss_tke",
+                                                    // MYNN-EDMF diagnostics (subgrid clouds; plumes with erf.mynnedmf.diagnostics)
+                                                    "mynn_cldfrac", "mynn_qc_bl", "mynn_qi_bl",
+                                                    "mynn_edmf_a", "mynn_edmf_w", "mynn_edmf_qt", "mynn_edmf_thl", "mynn_edmf_qc",
+                                                    "mynn_uw", "mynn_vw", "mynn_wthl", "mynn_wqv",
+                                                    "mynn_ztop", "mynn_maxmf",
                                                     // wall distance
                                                     "walldist",
                                                     // dissipation

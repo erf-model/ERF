@@ -2213,6 +2213,12 @@ struct SolverChoice {
                 use_native_shoc = true;
                 read_shoc_transport_modes(shoc_transport_mode, shoc_momentum_transport);
             }
+            // Global, as use_native_shoc: one level whose PBL scheme mixes its columns
+            // (MYNN-EDMF with tendency coupling) turns off ERF's implicit vertical
+            // diffusion on every level
+            if (turbChoice[lev].pbl_owns_vertical_mixing()) {
+                use_pbl_column_mixing = true;
+            }
         }
 
         // Set up the vertical implicit diffusion solve
@@ -2264,8 +2270,9 @@ struct SolverChoice {
             }
         }
 
-        // Handle shoc case -- SHOC owns whatever vertical diffusion the host does not
-        if (uses_shoc_family()) {
+        // A PBL scheme with its own column solve (SHOC, MYNN-EDMF with tendency coupling)
+        // owns whatever vertical diffusion the host does not
+        if (uses_shoc_family() || use_pbl_column_mixing) {
             const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion();
             const bool host_owns_momentum = host_owns_vertical_momentum_diffusion();
             if (!host_owns_scalars &&
@@ -2273,11 +2280,11 @@ struct SolverChoice {
                   (user_set_imp_moisture && implicit_moisture_diffusion) ||
                   (user_set_imp_ke       && implicit_ke_diffusion      ) ) ) {
                 amrex::Print() << "Ignoring erf.implicit_{thermal,moisture,ke}_diffusion = true; "
-                               << "SHOC owns vertical scalar diffusion." << "\n";
+                               << "the PBL scheme owns vertical scalar diffusion." << "\n";
             }
             if (!host_owns_momentum && user_set_imp_momentum && implicit_momentum_diffusion) {
                 amrex::Print() << "Ignoring erf.implicit_momentum_diffusion = true; "
-                               << "SHOC owns vertical momentum diffusion." << "\n";
+                               << "the PBL scheme owns vertical momentum diffusion." << "\n";
             }
 
             implicit_thermal_diffusion  = (implicit_thermal_diffusion  && host_owns_scalars);
@@ -2287,9 +2294,9 @@ struct SolverChoice {
 
             // Make the resulting configuration visible in the run log
             if (!host_owns_scalars && !host_owns_momentum) {
-                amrex::Print() << "Turning off vertical implicit solve for all components since SHOC owns diffusion." << "\n";
+                amrex::Print() << "Turning off vertical implicit solve for all components since the PBL scheme owns diffusion." << "\n";
             } else {
-                amrex::Print() << "SHOC hands vertical diffusion of"
+                amrex::Print() << "The PBL scheme hands vertical diffusion of"
                                << (host_owns_scalars  ? " scalars"  : "")
                                << (host_owns_momentum ? " momentum" : "")
                                << " to the host; keeping the vertical implicit solve on (theta = "
@@ -2298,7 +2305,7 @@ struct SolverChoice {
                                << ", tke = "      << implicit_ke_diffusion
                                << ", momenta = "  << implicit_momentum_diffusion << ")." << "\n";
             }
-        } // uses_shoc_family
+        } // use_pbl_column_mixing
 
         // Do not allow implicit vertical diff if user turns it off
         bool do_vert_implicit = true;
@@ -3383,6 +3390,7 @@ struct SolverChoice {
 
     // Should we use SHOC?
     bool use_native_shoc = false;
+    bool use_pbl_column_mixing = false; // some level's PBL scheme mixes vertically itself
 
     // Native shoc transport mode
     ShocTransportMode     shoc_transport_mode     = ShocTransportMode::StateUpdate;
@@ -3546,12 +3554,29 @@ struct SolverChoice {
     }
 
     /**
+     * @brief Query whether a SHOC-family PBL scheme is active on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if a SHOC-family PBL scheme is active on level @p lev.
+     */
+    bool uses_shoc_family (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return uses_shoc_family();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::uses_shoc_family(lev): level index out of range");
+        return turbChoice[lev].uses_shoc_family();
+    }
+
+    /**
      * @brief Test whether the host owns momentum diffusion.
      * @return True if ERF dycore does vertical diffusion of momentum.
      */
     bool host_owns_vertical_momentum_diffusion () const noexcept
     {
-        if (!use_native_shoc) { return true;  }
+        // MYNN-EDMF's column solve (use_pbl_column_mixing without SHOC) always mixes momentum
+        if (!use_native_shoc) { return !use_pbl_column_mixing; }
         return shoc_disables_momentum_transport(shoc_momentum_transport);
     }
 
@@ -3561,7 +3586,7 @@ struct SolverChoice {
      */
     bool host_owns_vertical_scalar_diffusion () const noexcept
     {
-        if (!use_native_shoc) { return true;  }
+        if (!use_native_shoc && !use_pbl_column_mixing) { return true; }
         return false;
     }
 
@@ -3572,6 +3597,22 @@ struct SolverChoice {
     bool pbl_suppresses_microphysics_condensation () const noexcept
     {
         return uses_shoc_family();
+    }
+
+    /**
+     * @brief Query whether the PBL scheme on a specific level suppresses microphysics condensation.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True when the PBL scheme on level @p lev owns condensation handling.
+     */
+    bool pbl_suppresses_microphysics_condensation (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return pbl_suppresses_microphysics_condensation();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::pbl_suppresses_microphysics_condensation(lev): level index out of range");
+        return turbChoice[lev].pbl_suppresses_microphysics_condensation();
     }
 
     /**

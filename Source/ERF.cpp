@@ -3201,14 +3201,17 @@ ERF::InitData_post ()
                 }
             }
 
-            // The surface layer computes the MYNN25 PBL height itself, but the YSU and MRF
-            // heights come from those PBL schemes (set_pblh). With any other erf.pbl_type the
-            // PBL height would keep its initial bogus_large_value, which the w* correction
-            // turns into a velocity scale of ~1e50.
+            // The surface layer computes the MYNN25 PBL height itself, but the MYNNEDMF, YSU
+            // and MRF heights come from those PBL schemes (set_pblh). With any other
+            // erf.pbl_type the PBL height would keep its initial bogus_large_value, which the
+            // w* correction turns into a velocity scale of ~1e50.
             const auto pblh_type = m_SurfaceLayer[ori]->pblh_type;
-            if (pblh_type == SurfaceLayer::PBLHeightCalcType::YSU ||
+            if (pblh_type == SurfaceLayer::PBLHeightCalcType::MYNNEDMF ||
+                pblh_type == SurfaceLayer::PBLHeightCalcType::YSU ||
                 pblh_type == SurfaceLayer::PBLHeightCalcType::MRF) {
-                const PBLType needed = (pblh_type == SurfaceLayer::PBLHeightCalcType::YSU)
+                const PBLType needed = (pblh_type == SurfaceLayer::PBLHeightCalcType::MYNNEDMF)
+                                     ? PBLType::MYNNEDMF
+                                     : (pblh_type == SurfaceLayer::PBLHeightCalcType::YSU)
                                      ? PBLType::YSU : PBLType::MRF;
                 for (const auto& tc : solverChoice.turbChoice) {
                     if (tc.pbl_type != needed) {

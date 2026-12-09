@@ -16,9 +16,9 @@ time and the initial state:
                                     (the "wrfbdy: N of M boundary cells" line, N > 0), so
                                     that the end policy there is judged too
 
-The tolerances: the winds agree to the float precision of the files; theta, qv and the
-density agree less closely because the initial state is remapped as rho theta, rho qv and
-rho, and the boundary data as theta, qv and rho.
+The tolerances: the winds and qv agree to the float precision of the files (both remaps
+interpolate qv itself); theta and the density agree less closely because the initial state
+is remapped as rho theta and rho, and the boundary data as theta and rho.
 """
 
 import argparse
@@ -26,7 +26,7 @@ import re
 import sys
 
 SIDES = ("xlo", "xhi", "ylo", "yhi")
-TOLERANCES = {"u": 1.0e-5, "v": 1.0e-5, "theta": 1.0e-4, "qv": 5.0e-4, "rho": 1.0e-4}
+TOLERANCES = {"u": 1.0e-5, "v": 1.0e-5, "theta": 1.0e-4, "qv": 1.0e-5, "rho": 1.0e-4}
 LINE = re.compile(r"wrfbdy invariant (\w+) (\w+): max \|bdy - init\| = (\S+) \(rel (\S+)\)")
 OUTSIDE = re.compile(r"wrfbdy: (\S+) of (\S+) boundary cells")
 

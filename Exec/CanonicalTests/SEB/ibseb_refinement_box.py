@@ -6,12 +6,11 @@
     python3 ibseb_refinement_box.py inputs --all --fit relaxed          # the same, padded by 3 coarse cells
     python3 ibseb_refinement_box.py inputs --region 200 440 200 440 --fit relaxed --margin 5 --name city
 
-With erf.ibseb.enable on more than one level, every building must lie wholly
-inside a refined level, with at least one cell of the level below around it,
-or wholly outside it: each level builds its faces from its own cells, and a
-building the level covers in part would get a partial face list. ERF checks
-that at start-up and stops (ERF::ibseb_check_refined_levels()); this script
-says before the run where the edges of a static refined box may go.
+With erf.ibseb.enable on more than one level, a building cut by a refinement
+edge has a partial face list on that level. ERF allows this and reports the
+omitted edge contacts. Use this script when you want a static refined box that
+contains whole buildings, with at least one coarse cell around each one, so
+their fine-level face reports and shadows do not depend on a clipped edge.
 
 It reads the deck (following FILE includes) for geometry.prob_lo/prob_extent,
 amr.n_cell, amr.max_level, amr.ref_ratio(_vect), amr.blocking_factor,
@@ -25,11 +24,11 @@ the ground over a cell, so on the coarse level a building can fill the cell
 beyond its footprint (a 20 m cell next to a 10 m ramp, for example). The
 script takes a coarse column as built when any node of the finest level on
 its closed footprint stands above the ground, which is the most the
-building can occupy. That is conservative: a box this script accepts passes
-the start-up check; a box it rejects may still pass by a cell.
+building can occupy. That is conservative: a box this script accepts avoids
+clipping; a box it rejects may still leave a complete fine-level face list.
 
-A proposed box needs --fit. ``tight`` is the smallest box the start-up check
-accepts: every building it holds with one coarse cell around its coarse
+A proposed box needs --fit. ``tight`` is the smallest box that holds every
+building it contains with one coarse cell around its coarse
 extent. ``relaxed`` pads that box by --margin coarse cells (3 by default) on
 every side before the check, which keeps the edge of the refined level, where
 the coarse level fills the fine one, away from the buildings and the flow
@@ -200,7 +199,7 @@ def columns_of(lab, b):
 
 
 def margin_cells(lab, b, per_x, per_y):
-    """Coarse columns of building b grown by one column (the 3 x 3 rule of ERF's check)."""
+    """Coarse columns of building b grown by one column for a complete refined face list."""
     nx, ny = len(lab), len(lab[0])
     cells = set()
     for i, j in columns_of(lab, b):
@@ -380,7 +379,7 @@ def main():
         print(f"erf.{a.name}.in_box_lo = {lo[0]:g} {lo[1]:g}")
         print(f"erf.{a.name}.in_box_hi = {hi[0]:g} {hi[1]:g}")
     else:
-        # Checking the deck's own boxes: ERF would stop on them as they stand.
+        # Check whether the deck's boxes preserve whole buildings on level 1.
         if nerr != 0:
             raise SystemExit(nerr_note)
         names = keys.get("erf.refinement_indicators", [])

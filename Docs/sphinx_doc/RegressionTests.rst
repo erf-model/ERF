@@ -733,7 +733,11 @@ tiles. The plotfiles after 10 steps must agree to a relative tolerance of 1e-9
 the command line: the Deardorff closure, once with ``erf.vert_implicit = false``
 and once with the implicit vertical solve that ERF uses by default; the k-eqn
 closure with its PBL-height length cap; the MYNN25, MYNNEDMF, MYJ and native
-SHOC PBL schemes; Kessler microphysics on a moist sounding; and Smagorinsky on a
+SHOC PBL schemes; MYNNEDMF again with ``erf.mynnedmf.coupling = tendency``
+(``MYNNEDMF_Tendency``), in which the scheme's column solve, mass-flux transport
+included, updates the state itself, and with ``erf.most.pblh_calc = MYNNEDMF`` and
+``erf.most.include_wstar = true``, so that the scheme's PBL height reaches the
+surface fluxes; Kessler microphysics on a moist sounding; and Smagorinsky on a
 stretched mesh whose levels are chosen so that they sum to the top of the domain.
 With the FFT build, two more run the anelastic MidPoint integrator with the
 Deardorff closure and with Kessler microphysics.

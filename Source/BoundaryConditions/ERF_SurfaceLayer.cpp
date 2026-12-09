@@ -3651,10 +3651,10 @@ SurfaceLayer::update_pblh (const int& lev,
     if (pblh_type == PBLHeightCalcType::MYNN25) {
         MYNNPBLH estimator;
         compute_pblh(lev, vars, z_phys_cc, estimator, moisture_indices);
-    } else if (pblh_type == PBLHeightCalcType::YSU || pblh_type == PBLHeightCalcType::MRF)
+    } else if (pblh_type == PBLHeightCalcType::MYNNEDMF ||
+               pblh_type == PBLHeightCalcType::YSU || pblh_type == PBLHeightCalcType::MRF)
     {
-        //amrex::Error("YSU/MRF PBLH calc not implemented yet");
-        // PBLH for MRF/YSU is computed inside ComputeDiffusivityMRF
+        // PBLH for MYNNEDMF/MRF/YSU is computed by that PBL scheme
         // and written back via set_pblh(). Nothing to do here.
     }
 }
