@@ -1082,7 +1082,7 @@ void run_terrain_counterexample ()
     constexpr Real slope = Real(0.5);
     constexpr int n = 7;
     const Box domain(IntVect(0), IntVect(n - 1, 2, n - 1));
-    const amrex::RealBox real_box({0.0, 0.0, 0.0}, {1.0, 3.0 / Real(n), 1.0});
+    const amrex::RealBox real_box({0.0, 0.0, 0.0}, {1.0, Real(3.0) / Real(n), 1.0});
     const std::array<int, 3> periodic{0, 1, 0};
     const Geometry geom(domain, &real_box, amrex::CoordSys::cartesian, periodic.data());
     const BoxArray ba(domain);
