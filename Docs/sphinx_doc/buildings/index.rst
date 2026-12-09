@@ -68,7 +68,9 @@ on its own page: :ref:`sec:BuildingsIFInputs`, :ref:`sec:IBSEBInputs` and
 |                                  | precedence over the optional ``building_heights``        |                    |                  |
 |                                  | variable in the wrfinput files                            |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.buildings_fc_factories**   | use native face-centered EB factories for immersed       | Boolean            | false            |
-|                                  | buildings with ``StaticFittedMesh`` terrain; see         |                    |                  |
+| **erf.buildings_fc_factories**   | use native face-centered EB factories for immersed       | Boolean            | conditional      |
+|                                  | buildings with ``StaticFittedMesh`` or no terrain;       |                    |                  |
+|                                  | default false for the former and true for the latter;    |                    |                  |
+|                                  | set false for complex idealized building geometry;       |                    |                  |
 |                                  | :ref:`sec:BuildingsIFInputs`                             |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+

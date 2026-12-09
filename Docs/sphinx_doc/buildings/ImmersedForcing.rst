@@ -178,12 +178,13 @@ On restart, ``landmask = 2`` values saved by older checkpoints are converted
 back to land on levels where the building cutoff disables immersed forcing.
 This keeps MOST and the land-surface model active on those coarse levels.
 
-For ``erf.buildings_type = ImmersedForcing`` with
-``erf.terrain_type = StaticFittedMesh``, ``erf.buildings_fc_factories``
-selects the native face-centered EB factories when set to ``true``. The default
-``false`` uses the cell-centered building mask averaged to velocity faces for
-momentum forcing. Native face-centered factories represent the face geometry
-directly, but complex building geometry may cause the EB geometry construction
-or solver convergence to fail. If that occurs, use the default cell-centered
-option as a troubleshooting step. This input does not affect other terrain or
-building combinations.
+For ``erf.buildings_type = ImmersedForcing`` with either
+``erf.terrain_type = StaticFittedMesh`` or ``erf.terrain_type = None``,
+``erf.buildings_fc_factories`` selects the native face-centered EB factories when
+set to ``true``. ``false`` uses the cell-centered building mask averaged to velocity
+faces for momentum forcing. The conditional defaults preserve existing behavior:
+``false`` for ``StaticFittedMesh`` (including WRFInput) and ``true`` for ``None``
+(building-only idealized cases). Native face-centered factories represent the face
+geometry directly, but complex building geometry may cause EB construction or solver
+convergence to fail; an idealized case can now select ``false`` in that situation.
+This input does not affect other terrain or building combinations.

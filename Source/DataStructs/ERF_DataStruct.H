@@ -1043,7 +1043,13 @@ struct SolverChoice {
         if (buildings_type_temp == "ImmersedForcing") {
             buildings_type = BuildingsType::ImmersedForcing;
         }
-        pp.queryAdd("buildings_fc_factories", buildings_fc_factories);
+        // Preserve the established defaults while allowing the same input to select either
+        // factory path for building-only idealized cases. WRFInput uses StaticFittedMesh.
+        buildings_fc_factories =
+            buildings_type == BuildingsType::ImmersedForcing &&
+            terrain_type == TerrainType::None;
+        buildings_fc_factories_set =
+            pp.queryAdd("buildings_fc_factories", buildings_fc_factories) != 0;
 
         //
         // Read the init_type here to make sure we correctly set the mesh and terrain types
@@ -3156,6 +3162,9 @@ struct SolverChoice {
     bool buildings_fc_factories = false;
 
     inline static
+    bool buildings_fc_factories_set = false;
+
+    inline static
     bool use_real_bcs = false;
 
     inline static
@@ -3760,7 +3769,7 @@ struct SolverChoice {
  * @var SolverChoice::buildings_type
  * @brief Building representation.
  * @var SolverChoice::buildings_fc_factories
- * @brief Use native face-centered EB factories for immersed buildings on a static fitted mesh.
+ * @brief Use native face-centered EB factories for immersed buildings with no terrain or a static fitted mesh.
  * @var SolverChoice::use_real_bcs
  * @brief Whether real-data lateral boundary conditions are used.
  * @var SolverChoice::mesh_type

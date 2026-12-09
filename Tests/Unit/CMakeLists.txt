@@ -724,15 +724,23 @@ add_test(NAME erf_unit_tests_shuffle_repeat
 )
 
 if(TARGET erf_exec AND ERF_DIM STREQUAL "3")
-  foreach(_factory_choice IN ITEMS default native)
-    if(_factory_choice STREQUAL "native")
-      set(_expected_factory "native face-centered")
-      set(_factory_override erf.buildings_fc_factories=true)
-    else()
+  # StaticFittedMesh keeps its cell-centered default and can opt into native face
+  # factories. Building-only idealized cases keep their native default and can opt out.
+  foreach(_factory_case IN ITEMS fitted_default fitted_native none_default none_cell)
+    if(_factory_case STREQUAL "fitted_default")
       set(_expected_factory "cell-centered")
       set(_factory_override)
+    elseif(_factory_case STREQUAL "fitted_native")
+      set(_expected_factory "native face-centered")
+      set(_factory_override erf.buildings_fc_factories=true)
+    elseif(_factory_case STREQUAL "none_default")
+      set(_expected_factory "native face-centered")
+      set(_factory_override erf.terrain_type=None)
+    else()
+      set(_expected_factory "cell-centered")
+      set(_factory_override "erf.terrain_type=None erf.buildings_fc_factories=false")
     endif()
-    add_test(NAME ImmersedBuildingFactories_${_factory_choice}
+    add_test(NAME ImmersedBuildingFactories_${_factory_case}
       COMMAND ${CMAKE_COMMAND}
         -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
         -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/ImmersedForcing/inputs_building_fc_factories
@@ -740,7 +748,7 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3")
         -DFACTORY_OVERRIDES=${_factory_override}
         -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingFactories.cmake)
-    set_tests_properties(ImmersedBuildingFactories_${_factory_choice} PROPERTIES
+    set_tests_properties(ImmersedBuildingFactories_${_factory_case} PROPERTIES
       LABELS "integration;immersed-forcing"
       RUN_SERIAL TRUE
       TIMEOUT 120)

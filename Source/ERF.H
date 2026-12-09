@@ -3212,11 +3212,13 @@ private:
     amrex::Vector<std::unique_ptr<amrex::FArrayBox>> mapped_building_roof;
 
     // Keep EB geometry construction, factories, and face-mask allocation in agreement.
-    // Immersed buildings on a static fitted mesh default to cell-centered blanking.
+    // Immersed buildings on a static fitted mesh default to cell-centered blanking;
+    // building-only cases retain their native face-centered default. Both are selectable.
     [[nodiscard]] bool use_native_fc_factories () const noexcept {
         return USE_FC_FACTORY &&
             !(solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
-              solverChoice.terrain_type == TerrainType::StaticFittedMesh &&
+              (solverChoice.terrain_type == TerrainType::StaticFittedMesh ||
+               solverChoice.terrain_type == TerrainType::None) &&
               !solverChoice.buildings_fc_factories);
     }
 
