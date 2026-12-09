@@ -365,9 +365,40 @@ void erf_substep_NS (int step, int nrk,
             });
         } // nrk > 0 and/or step > 0
 
-        // The x- and y- coarse/fine faces of a fine level are advanced above, with the composite
-        // gradient (CFFaceFluxes::cmp), and not taken from the coarse level: only the z-faces take
-        // its fluxes (ERF_CFFluxHistory.cpp)
+        // On the coarse/fine faces of a fine level under one-way coupling, the coarse level's flux
+        // over this substep (CFFaceFluxes) in place of the level's own.  Under two-way coupling the
+        // fine level advances its x- and y- coarse/fine faces above, with the composite gradient
+        // (CFFaceFluxes::cmp), and only its z-faces take the coarse fluxes (ERF_CFFluxHistory.cpp)
+        for (int dir = 0; dir < 2; ++dir) {
+            if (!cf_fluxes.tgt[dir]) { continue; }
+            const Box& fbx = (dir == 0) ? tbx : tby;
+            const Array4<const Real>& tgt = cf_fluxes.tgt[dir]->const_array(mfi);
+            const Array4<Real>& cur = (dir == 0) ? temp_cur_xmom_arr : temp_cur_ymom_arr;
+            const Array4<Real>& avg = (dir == 0) ? avg_xmom_arr      : avg_ymom_arr;
+            const Array4<const Real>& mf = (dir == 0) ? mf_uy : mf_vx;
+            ParallelFor(fbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                if (tgt(i,j,k,1) > myhalf) {
+                    Real new_mom = tgt(i,j,k,0) * mf(i,j,0);
+                    Real h_zeta  = dz_ptr[k] * dzi;
+                    avg(i,j,k) += facinv * (new_mom - cur(i,j,k)) * h_zeta / mf(i,j,0);
+                    cur(i,j,k)  = new_mom;
+                }
+            });
+        }
+
+        // On a coarse level, the flux each face applied over this substep
+        for (int dir = 0; dir < 2; ++dir) {
+            if (!cf_fluxes.rec[dir]) { continue; }
+            const Box& fbx = (dir == 0) ? tbx : tby;
+            const Array4<Real>& rec = cf_fluxes.rec[dir]->array(mfi);
+            const Array4<const Real>& cur = (dir == 0) ? temp_cur_xmom_arr : temp_cur_ymom_arr;
+            const Array4<const Real>& mf  = (dir == 0) ? mf_uy : mf_vx;
+            ParallelFor(fbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                rec(i,j,k) = cur(i,j,k) / mf(i,j,0);
+            });
+        }
     } //mfi
 
 #ifdef _OPENMP
@@ -706,8 +737,8 @@ void erf_substep_NS (int step, int nrk,
         // We only add to the flux registers in the final RK step
         if (l_reflux) {
             int strt_comp_reflux = 0;
-            // rho and (rho theta), both refluxed (see ERF::synchronize_with_finer): the fine level
-            // advances its x- and y- coarse/fine faces itself (ERF_CFFineMomentum.cpp)
+            // rho and (rho theta); rho is refluxed only where the fine level advances its x- and y-
+            // coarse/fine faces itself (ERF_CFFineMomentum.cpp, ERF::synchronize_with_finer)
             int  num_comp_reflux = 2;
             if (level < finest_level) {
                 fr_as_crse->CrseAdd(mfi,

@@ -4824,6 +4824,16 @@ add_test_conservation(Conservation_ThetaAdvection_AnelasticRK2 ScalarDiffusion_R
 # ground under a uniform wind would conserve it either way
 add_test_conservation(Conservation_Mass_Hill ScalarDiffusion_Reflux "MASS"
     OPTIONS "erf.terrain_type=StaticFittedMesh prob.custom_terrain_type=WoA prob.dir=2 prob.hmax=0.25 prob.L=0.15 prob.U_0=10 prob.V_0=5")
+# On a flat mesh under two-way coupling the fine level advances the momentum on its x- and y-
+# coarse/fine faces itself, and rho and (rho theta) are refluxed (ERF_CFFineMomentum.cpp).  Three
+# levels, the third inside the second, with a uniform wind and a theta perturbation that sends
+# sound through every coarse/fine face: the composite (rho theta) is conserved to round-off, which
+# takes each pair of levels synchronized at the end of each step of its coarse level
+# (ERF::synchronize_with_finer).  Under one-way coupling it changes by 4e-8 relative.  (The
+# composite mass of this deck does not change measurably even under one-way coupling.)
+set(_cf_fine_mom_options "amr.max_level=2 'amr.ref_ratio_vect=2 2 2 2 2 2' 'erf.refinement_indicators=box1 box2' erf.box2.max_level=2 'erf.box2.in_box_lo=0.375 0.375 0.0' 'erf.box2.in_box_hi=0.625 0.625 0.25' erf.molec_diff_type=None prob.U_0=10 prob.V_0=5 prob.theta_pert_amp=10")
+add_test_conservation(Conservation_RHOTHETA_ThreeLevels_FineOwnedCF ScalarDiffusion_Reflux "RHO THETA"
+    OPTIONS "${_cf_fine_mom_options}")
 add_test_0(PoiseuilleFlow_x                  "" "erf_exec" "plt00010")
 add_test_0(PoiseuilleFlow_y                  "" "erf_exec" "plt00010")
 add_test_0(InitSoundingIdeal_stationary      "" "erf_exec" "plt00010")

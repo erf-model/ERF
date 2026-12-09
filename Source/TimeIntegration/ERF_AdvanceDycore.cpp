@@ -796,7 +796,7 @@ void ERF::advance_dycore (int level,
                        state_old[IntVars::xmom],
                        state_old[IntVars::ymom],
                        state_old[IntVars::zmom],
-                       domain, domain_bcs_type, c_vfrac);
+                       domain, domain_bcs_type, c_vfrac, cf_fine_side(level, density));
 
     MultiFab::Copy(xvel_new,xvel_old,0,0,1,xvel_old.nGrowVect());
     MultiFab::Copy(yvel_new,yvel_old,0,0,1,yvel_old.nGrowVect());

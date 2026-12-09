@@ -197,7 +197,8 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
             cf_flux_history_targets(level, static_cast<Real>(old_substep_time),
                                            static_cast<Real>(new_substep_time));
             CFFluxHistory& H = cf_flux_history(level);
-            for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+            // A level that advances its x- and y- coarse/fine faces itself takes only the z-fluxes
+            for (int dir = cf_fine_momentum_active(level) ? 2 : 0; dir < AMREX_SPACEDIM; ++dir) {
                 cf_fluxes.tgt[dir] = &H.tgt[dir];
             }
             cf_fluxes.tgt_w = &H.tgt_w;
@@ -209,11 +210,8 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
         const bool cf_fine_mom     = (level > 0) && cf_fine_momentum_active(level);
         const bool cf_record_cells = cf_stage && cf_fine_momentum_active(level+1);
         if (cf_fine_mom) {
-            cf_fluxes.tgt[0] = nullptr;
-            cf_fluxes.tgt[1] = nullptr;
             if (nrk > 0 || fast_step > 0) {
-                cf_fine_momentum_targets(level, static_cast<Real>(cf_stage_time),
-                                         static_cast<Real>(old_substep_time), static_cast<Real>(dtau),
+                cf_fine_momentum_targets(level, cf_stage_time, old_substep_time, dtau,
                                          fast_step > 0, solverChoice.beta_d);
                 CFFluxHistory& H = cf_flux_history(level);
                 const IntVect rr = refRatio(level-1);
@@ -423,8 +421,7 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
         // of the substep (after the implicit solves of the last one); Svec_to_use holds the state
         // at the start of the stage when fast_step is 0, the only substep at which the record reads it
         if (cf_record_cells) {
-            cf_fine_momentum_record(level, fast_step, n_sub,
-                                    static_cast<Real>(old_substep_time), static_cast<Real>(new_substep_time),
+            cf_fine_momentum_record(level, fast_step, n_sub, old_substep_time, new_substep_time,
                                     Svec_to_use[IntVars::cons], S_data[IntVars::cons]);
         }
 

@@ -1020,25 +1020,27 @@ void erf_slow_rhs_pre (int level, int finest_level,
         //       On pseudo-incompressible levels the density evolves, so we reflux rho and (rho theta).
         //       On compressible levels we reflux (rho theta): its flux here is the part carried by the
         //       stage momenta (all of it without substeps), and the acoustic substeps register the rest.
-        //       On a flat mesh, where a fine level advances its x- and y- coarse/fine faces itself
-        //       (ERF_CFFineMomentum.cpp), we reflux rho too; with terrain the coarse/fine faces of a
+        //       At an interface where the fine level advances its x- and y- coarse/fine faces itself
+        //       (ERF_CFFineMomentum.cpp), we reflux rho too; elsewhere the coarse/fine faces of a
         //       fine level carry the coarse mass flux, and density is not refluxed
         //       (see ERF::synchronize_with_finer).
         // The flux components are indexed by conserved state component, which is why srccomp and
         //       destcomp below are both the state component being refluxed.
         if (l_reflux) {
-            int strt_comp_reflux = (l_fixed_rho || (!l_anelastic && !SolverChoice::cf_fine_momentum_mesh()))
-                                 ? RhoTheta_comp : Rho_comp;
-            int  num_comp_reflux = RhoTheta_comp + 1 - strt_comp_reflux;
+            // The first component refluxed at the interface of fine level fine_lev
+            auto strt_comp_reflux = [&] (int fine_lev) {
+                return (l_fixed_rho || (!l_anelastic && !solverChoice.cf_fine_momentum(fine_lev)))
+                       ? RhoTheta_comp : Rho_comp;
+            };
             if (level < finest_level) {
+                const int strt = strt_comp_reflux(level+1);
                 fr_as_crse->CrseAdd(mfi, {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
-                                    dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux,
-                                    num_comp_reflux, RunOn::Device);
+                                    dx, l_reflux_dt, strt, strt, RhoTheta_comp + 1 - strt, RunOn::Device);
             }
             if (level > 0) {
+                const int strt = strt_comp_reflux(level);
                 fr_as_fine->FineAdd(mfi, {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
-                                    dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux,
-                                    num_comp_reflux, RunOn::Device);
+                                    dx, l_reflux_dt, strt, strt, RhoTheta_comp + 1 - strt, RunOn::Device);
             }
 
         } // two-way coupling

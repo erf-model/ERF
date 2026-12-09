@@ -254,7 +254,7 @@
         // On the x- and y- coarse/fine faces of a level that advances them itself, the gradient
         // from the first fine cell to the coarse cell outside (ERF_CFFineMomentum.cpp)
         if (cf_fine_momentum_active(level)) {
-            cf_fine_momentum_gradp(level, static_cast<Real>(old_stage_time), S_data[IntVars::cons],
+            cf_fine_momentum_gradp(level, old_stage_time, S_data[IntVars::cons],
                                    base_to_use, gradp[level]);
         }
 

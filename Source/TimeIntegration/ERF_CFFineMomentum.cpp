@@ -36,8 +36,15 @@
  * mass and (rho theta) are conserved.  The z coarse/fine faces of a level that stops inside the
  * domain in z keep the coarse flux history.
  *
- * This is done on flat meshes (ConstantDz or StretchedDz) without EB, for each pair of fully
- * compressible levels (SolverChoice::cf_fine_momentum), with or without acoustic substeps.
+ * This is done under two-way coupling on flat meshes (ConstantDz or StretchedDz) without EB, for
+ * each pair of fully compressible levels (SolverChoice::cf_fine_momentum), with or without
+ * acoustic substeps.  Under one-way coupling there is no composite solution, and the fine level
+ * takes the coarse fluxes on these faces (ERF_CFFluxHistory.cpp).
+ *
+ * The interior faces take the gradient of the full pressure (use_pert_pres_gradient = false),
+ * these the gradient of p' of each level: the two agree where p0 is the same function of height
+ * on both levels and does not vary horizontally across the interface.  The map factor is applied
+ * at the face, over h in the computational coordinates, as in the interior.
  */
 #include "ERF.H"
 #include "ERF_Constants.H"
@@ -57,17 +64,18 @@ namespace {
  * @param f     the fraction
  */
 void
-bracket_time (const Vector<Real>& times, Real t, int& m, Real& f)
+bracket_time (const Vector<double>& times, double t, int& m, Real& f)
 {
     const int n = static_cast<int>(times.size()) - 1;
-    const Real tol = Real(1.e-6) * (times[n] - times[0]);
+    const double tol = 1.e-6 * (times[n] - times[0]);
     if (t < times[0] - tol || t > times[n] + tol) {
         Abort("cf_fine_momentum: the time is not inside the coarse level's last stage");
     }
     m = 0;
     while (m < n-1 && times[m+1] < t) { ++m; }
-    f = (t - times[m]) / (times[m+1] - times[m]);
-    f = amrex::min(amrex::max(f, Real(0)), one);
+    // In double, as the times are: in single precision the fraction would be coarse at large t
+    const double fd = (t - times[m]) / (times[m+1] - times[m]);
+    f = static_cast<Real>(amrex::min(amrex::max(fd, 0.0), 1.0));
 }
 
 } // namespace
@@ -83,6 +91,27 @@ bool
 ERF::cf_fine_momentum_active (int lev) const
 {
     return lev > 0 && lev <= finest_level && solverChoice.cf_fine_momentum(lev);
+}
+
+/**
+ * The side of level lev on its x- and y- coarse/fine faces (+1 high, -1 low, 0 elsewhere), where
+ * it owns them: the conversions between velocity and momentum use the density of the fine cell
+ * alone there, so that the momentum the level advanced does not change with the coarse ghost
+ * density when the coarse level is refluxed and averaged down.  None for a state that is not on
+ * the level's grids (one being made for new grids while the level is remade)
+ *
+ * @param lev  the level
+ * @param cons the state whose density the conversion uses
+ */
+std::array<const MultiFab*,2>
+ERF::cf_fine_side (int lev, const MultiFab& cons)
+{
+    if (!cf_fine_momentum_active(lev) ||
+        cons.DistributionMap() != dmap[lev] || !cons.boxArray().CellEqual(grids[lev])) {
+        return {nullptr, nullptr};
+    }
+    CFFluxHistory& H = cf_flux_history(lev);
+    return {&H.cmp[0], &H.cmp[1]};
 }
 
 /**
@@ -137,7 +166,7 @@ ERF::cf_fine_momentum_store (int crse_lev, const BoxArray& cba, const Distributi
  * @param cons_new the conserved state at its end
  */
 void
-ERF::cf_fine_momentum_record (int crse_lev, int fast_step, int n_sub, Real t_beg, Real t_end,
+ERF::cf_fine_momentum_record (int crse_lev, int fast_step, int n_sub, double t_beg, double t_end,
                               const MultiFab& cons_old, const MultiFab& cons_new)
 {
     CFFluxHistory& H = cf_flux_history(crse_lev+1);
@@ -147,7 +176,7 @@ ERF::cf_fine_momentum_record (int crse_lev, int fast_step, int n_sub, Real t_beg
             H.cell[dir].clear();
             H.cell[dir].resize(n_sub+1);
         }
-        H.cell_time.assign(n_sub+1, Real(0));
+        H.cell_time.assign(n_sub+1, 0.0);
         H.cell_time[0] = t_beg;
         for (int dir = 0; dir < 2; ++dir) {
             if (H.cba[dir].empty()) { continue; }
@@ -179,7 +208,7 @@ ERF::cf_fine_momentum_record (int crse_lev, int fast_step, int n_sub, Real t_beg
  * @param gradp   the fine pressure gradient, its x and y components set on these faces
  */
 void
-ERF::cf_fine_momentum_gradp (int lev, Real t_stage, const MultiFab& cons, const MultiFab& base,
+ERF::cf_fine_momentum_gradp (int lev, double t_stage, const MultiFab& cons, const MultiFab& base,
                              Vector<MultiFab>& gradp)
 {
     CFFluxHistory& H = cf_flux_history(lev);
@@ -231,7 +260,8 @@ ERF::cf_fine_momentum_gradp (int lev, Real t_stage, const MultiFab& cons, const 
 /**
  * Fill CFFluxHistory::cmp of level lev for one of its acoustic substeps: on its x- and y-
  * coarse/fine faces, the coarse (rho theta)'' outside the face, extrapolated as the substeps
- * extrapolate their own, and the side of the face the level is on (+1 high, -1 low, 0 elsewhere)
+ * extrapolate their own.  The side of the face the level is on (+1 high, -1 low, 0 elsewhere),
+ * the second component, is set with the layout (ERF::cf_flux_history)
  *
  * The substeps form the acoustic pressure from theta_extrap, the change of (rho theta) since the
  * stage, (1 + R_v/R_d qv), and its extrapolation by beta_d along the change over the previous
@@ -246,7 +276,7 @@ ERF::cf_fine_momentum_gradp (int lev, Real t_stage, const MultiFab& cons, const 
  * @param beta_d  the extrapolation coefficient
  */
 void
-ERF::cf_fine_momentum_targets (int lev, Real t_stage, Real t_sub, Real dtau, bool extrap, Real beta_d)
+ERF::cf_fine_momentum_targets (int lev, double t_stage, double t_sub, double dtau, bool extrap, Real beta_d)
 {
     CFFluxHistory& H = cf_flux_history(lev);
     if (!H.cell_complete) {
@@ -262,7 +292,6 @@ ERF::cf_fine_momentum_targets (int lev, Real t_stage, Real t_sub, Real dtau, boo
     const IntVect rr = refRatio(lev-1);
 
     for (int dir = 0; dir < 2; ++dir) {
-        H.cmp[dir].setVal(zero);
         if (H.cba[dir].empty()) { continue; }
 
         for (MFIter mfi(H.cell[dir][0]); mfi.isValid(); ++mfi) {
@@ -290,7 +319,6 @@ ERF::cf_fine_momentum_targets (int lev, Real t_stage, Real t_sub, Real dtau, boo
                     d += beta_d * (rt_now - rt_lag);
                 }
                 cmp(i,j,k,0) = d * (one + RvoRd * qv);
-                cmp(i,j,k,1) = (side == 0) ? one : -one;
             });
         }
     }

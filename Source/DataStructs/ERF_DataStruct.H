@@ -1681,15 +1681,19 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
-        // The fine level always advances the normal momentum on its x- and y- coarse/fine faces
-        // where it can (ERF_CFFineMomentum.cpp); the options that chose between that and the
-        // reflux of the pressure impulse are gone
-        for (const char* gone : {"cf_fine_momentum", "momentum_reflux"}) {
-            if (pp.contains(gone)) {
-                amrex::Abort(std::string("erf.") + gone + " has been removed: on fully compressible "
-                             "levels of a flat mesh the fine level advances the momentum on its x- and "
-                             "y- coarse/fine faces itself, and rho and (rho theta) are refluxed");
+        // The reflux of the pressure impulse on the x- and y- coarse/fine faces is gone: under
+        // two-way coupling the fine level advances the normal momentum there itself where it can
+        // (ERF_CFFineMomentum.cpp).  Asking for the reflux stops the run; turning it off is what
+        // is done anyway
+        if (pp.contains("momentum_reflux")) {
+            bool momentum_reflux = false;
+            pp.query("momentum_reflux", momentum_reflux);
+            if (momentum_reflux) {
+                amrex::Abort("erf.momentum_reflux has been removed: under two-way coupling, on fully "
+                             "compressible levels of a flat mesh the fine level advances the momentum "
+                             "on its x- and y- coarse/fine faces itself, and rho and (rho theta) are refluxed");
             }
+            amrex::Warning("erf.momentum_reflux has been removed and is ignored");
         }
 
         // Log-law share of the wall coarse face's flux among its fine sub-faces at the lateral
@@ -3436,11 +3440,14 @@ struct SolverChoice {
     }
 
     // Whether level lev (> 0) advances the normal momentum on its x- and y- coarse/fine faces
-    // itself, with the composite pressure gradient (ERF_CFFineMomentum.cpp): on such a mesh, with
-    // the level and the one under it fully compressible
+    // itself, with the composite pressure gradient (ERF_CFFineMomentum.cpp): under two-way
+    // coupling, on such a mesh, with the level and the one under it fully compressible.  Under
+    // one-way coupling there is no composite solution, and the fine level takes the coarse
+    // fluxes on those faces (ERF_CFFluxHistory.cpp)
     [[nodiscard]] bool cf_fine_momentum (int lev) const noexcept
     {
         return lev > 0 && lev < static_cast<int>(compressibility_type.size()) &&
+               coupling_type == CouplingType::TwoWay &&
                cf_fine_momentum_mesh() &&
                compressibility_type[lev  ] == CompressibilityType::FullyCompressible &&
                compressibility_type[lev-1] == CompressibilityType::FullyCompressible;
