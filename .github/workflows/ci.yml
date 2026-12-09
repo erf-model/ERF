@@ -299,7 +299,11 @@ jobs:
     - name: Regression Tests
       if: github.event_name != 'pull_request' || matrix.particles == 'ON'
       run: |
-        ctest -L regression --parallel "$(nproc)" -VV --no-tests=error
+        if [ "${{ github.event_name }}" = "pull_request" ]; then
+          ctest -L structures --parallel "$(nproc)" -VV --no-tests=error
+        else
+          ctest -L regression --parallel "$(nproc)" -VV --no-tests=error
+        fi
       working-directory: ${{runner.workspace}}/ERF/build-${{matrix.os}}
 
     - name: Verify test reports

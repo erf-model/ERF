@@ -8272,15 +8272,18 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
       add_test_abort(Structures_Abort_ExampleLevel ${_smx_src} inputs_structure_example
                      "structure.example.level must be -1 .the finest level. or 0 to amr.max_level = 0, got 1"
                      "structure.example.level=1")
+      set_property(TEST Structures_Abort_FinerLevelCovers Structures_Abort_FinerLevelAloft Structures_Abort_UnknownModel Structures_Abort_SupportNaN Structures_Abort_SupportInverted Structures_Abort_ExampleTestSupport Structures_Abort_ExampleLevel APPEND PROPERTY LABELS "structures")
     elseif(NOT ERF_STRUCTURE_MODEL_DIRS)
       add_test_abort(Structures_Abort_NoModelBuiltIn ${_smx_src} inputs_structure_example
                      "erf.structures.model = .example. is not one of the structure models compiled in .none"
                      "")
+      set_property(TEST Structures_Abort_NoModelBuiltIn APPEND PROPERTY LABELS "structures")
     endif()
   else()
     add_test_abort(Structures_Abort_NoCoupling ${_smx_src} inputs_structure_example
                    "erf.structures.model needs ERF built with the structure coupling"
                    "")
+    set_property(TEST Structures_Abort_NoCoupling APPEND PROPERTY LABELS "structures")
   endif()
 endif()
 
