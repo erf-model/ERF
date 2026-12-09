@@ -151,6 +151,27 @@ TEST(TwoStreamSWKernels, ConservativeLayerAtKZeroMatchesReference)
     }
 }
 
+// Near the removable singularity k mu0 = 1 of the direct-beam terms
+// (erf-model/ERF#5601): a layer with tau = 1, omega = 1/2, g = 0, so k = sqrt(1.75),
+// and mu0 = (1 + delta) / k with delta = 1e-7, -1e-5 and 1e-4. R_dir and T_dir are
+// from a long-double evaluation of Eqs. 14-15. The earlier nudge of k mu0 to
+// 1 -/+ 1e-2 within |1 - (k mu0)^2| < 1e-4 gave errors of 0.1 at the first two, in
+// either precision.
+TEST(TwoStreamSWKernels, DirectBeamIsAccurateNearKMu0EqualOne)
+{
+    struct Case { amrex::Real mu0, R_dir, T_dir; };
+    const Case cases[] = { {0.75592902161134901, 0.128734489527743, 0.095571419833853},
+                           {0.75592138672899423, 0.128735280862682, 0.095571733637556},
+                           {0.7560045389130563,  0.128726662852016, 0.095568315922489} };
+    const amrex::Real tol = (sizeof(amrex::Real) == sizeof(float)) ? 2.0e-5 : 1.0e-9;
+    for (const Case& c : cases) {
+        SCOPED_TRACE("mu0=" + std::to_string(c.mu0));
+        const TwoStreamLayerSW L = compute_sw_layer_two_stream(1.0, 0.5, 0.0, c.mu0);
+        EXPECT_NEAR(L.R_dir, c.R_dir, tol);
+        EXPECT_NEAR(L.T_dir, c.T_dir, tol);
+    }
+}
+
 TEST(TwoStreamSWKernels, PartlyAbsorbingLayerStaysWithinPhysicalBounds)
 {
     for (amrex::Real omega : {0.3, 0.9, 0.9999}) {
