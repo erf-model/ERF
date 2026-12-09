@@ -219,6 +219,10 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 // IBSEB faces index the current boxes and carry prognostic skin/slab
                 // temperatures. Save their compact keyed state before AMR replaces
                 // any boxes; rebuild the geometry only when the hierarchy changes.
+                // This collective snapshot is also taken when regrid() ultimately leaves
+                // the grids unchanged. The current regrid callbacks leave m_ibseb intact,
+                // so the capture could be deferred until a change is detected if profiling
+                // shows this conservative, pre-regrid snapshot to be significant.
                 std::vector<IBFaceSet::RegridState> ibseb_old_state;
                 Vector<BoxArray> ibseb_old_grids;
                 Vector<Vector<int>> ibseb_old_pmap;
