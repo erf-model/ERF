@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <AMReX_REAL.H>
 
@@ -28,6 +30,12 @@ namespace {
 
 constexpr amrex::Real kSigma = amrex::Real(5.670374419e-8);
 constexpr amrex::Real kRelTol = amrex::Real(1.0e-12);
+// 1e-12 and 1e-9 where a single-precision result is good only to a few ulp: in single precision
+//    they become a small multiple of the epsilon of amrex::Real (erf-model/ERF#5605); in double
+//    they are unchanged
+constexpr amrex::Real kRealEps = std::numeric_limits<amrex::Real>::epsilon();
+constexpr amrex::Real kTightTol = std::max(amrex::Real(1.0e-12), amrex::Real(64.0) * kRealEps);
+constexpr amrex::Real kLooseTol = std::max(amrex::Real(1.0e-9),  amrex::Real(64.0) * kRealEps);
 
 } // namespace
 
@@ -87,7 +95,7 @@ TEST(TwoStreamSWKernels, LayerWithoutScatteringOnlyAbsorbs)
     EXPECT_EQ(L.R_dir, 0.0);
     EXPECT_EQ(L.T_dir, 0.0);
     // Diffuse light crosses a pure absorber with the diffusivity factor 2.
-    EXPECT_NEAR(L.T_dif, std::exp(-2.0 * tau), 1.0e-9);
+    EXPECT_NEAR(L.T_dif, std::exp(-2.0 * tau), kLooseTol);
     EXPECT_NEAR(L.T_noscat, std::exp(-tau / mu0), kRelTol);
 
     // An empty layer is transparent to everything.
@@ -143,6 +151,27 @@ TEST(TwoStreamSWKernels, ConservativeLayerAtKZeroMatchesReference)
     }
 }
 
+// Near the removable singularity k mu0 = 1 of the direct-beam terms
+// (erf-model/ERF#5601): a layer with tau = 1, omega = 1/2, g = 0, so k = sqrt(1.75),
+// and mu0 = (1 + delta) / k with delta = 1e-7, -1e-5 and 1e-4. R_dir and T_dir are
+// from a long-double evaluation of Eqs. 14-15. The earlier nudge of k mu0 to
+// 1 -/+ 1e-2 within |1 - (k mu0)^2| < 1e-4 gave errors of 0.1 at the first two, in
+// either precision.
+TEST(TwoStreamSWKernels, DirectBeamIsAccurateNearKMu0EqualOne)
+{
+    struct Case { amrex::Real mu0, R_dir, T_dir; };
+    const Case cases[] = { {0.75592902161134901, 0.128734489527743, 0.095571419833853},
+                           {0.75592138672899423, 0.128735280862682, 0.095571733637556},
+                           {0.7560045389130563,  0.128726662852016, 0.095568315922489} };
+    const amrex::Real tol = (sizeof(amrex::Real) == sizeof(float)) ? 2.0e-5 : 1.0e-9;
+    for (const Case& c : cases) {
+        SCOPED_TRACE("mu0=" + std::to_string(c.mu0));
+        const TwoStreamLayerSW L = compute_sw_layer_two_stream(1.0, 0.5, 0.0, c.mu0);
+        EXPECT_NEAR(L.R_dir, c.R_dir, tol);
+        EXPECT_NEAR(L.T_dir, c.T_dir, tol);
+    }
+}
+
 TEST(TwoStreamSWKernels, PartlyAbsorbingLayerStaysWithinPhysicalBounds)
 {
     for (amrex::Real omega : {0.3, 0.9, 0.9999}) {
@@ -193,7 +222,7 @@ TEST(TwoStreamLWKernels, ThermalIntensityIsStefanBoltzmann)
 TEST(TwoStreamLWKernels, TransmittanceIsExpMinusTau)
 {
     EXPECT_EQ(compute_lw_transmit(0.0), 1.0);
-    EXPECT_NEAR(compute_lw_transmit(1.0), std::exp(-1.0), kRelTol);
+    EXPECT_NEAR(compute_lw_transmit(1.0), std::exp(-1.0), kTightTol);
     EXPECT_LT(compute_lw_transmit(50.0), 1.0e-20);
     // Negative (unphysical) optical depth is treated as transparent.
     EXPECT_EQ(compute_lw_transmit(-0.1), 1.0);

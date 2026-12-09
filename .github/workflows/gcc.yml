@@ -199,12 +199,24 @@ jobs:
               --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build
 
-    # The SW two-stream layer kernels near conservative scattering, where single precision
-    # lost the most accuracy (#5491).
+    # The SW two-stream layer kernels near conservative scattering (#5491) and near the
+    # singularity k mu0 = 1 (#5601), where single precision lost the most accuracy.
     - name: Run SINGLE SW Two-Stream Kernel Tests
       if: matrix.mesh_precision == 'SINGLE' && matrix.particles == 'ON' && matrix.particles_precision == 'SINGLE'
       run: |
-        ctest -R '^(RRTMGPSWTwoStream\.|TwoStreamSWKernels\.Conservative)' -j 4 \
+        ctest -R '^(RRTMGPSWTwoStream\.|TwoStreamSWKernels\.(Conservative|DirectBeamIsAccurate))' -j 4 \
+              --output-on-failure \
+              --no-tests=error
+      working-directory: ${{runner.workspace}}/ERF/build
+
+    # The radiation and force-restore unit tests, whose tolerances follow the precision (#5605).
+    # ForceRestoreSnow.MeltHeatEqualsTheSurfaceCooling is left out until #5588 makes its
+    # tolerance follow the precision too.
+    - name: Run SINGLE Radiation Unit Tests
+      if: matrix.mesh_precision == 'SINGLE' && matrix.particles == 'ON' && matrix.particles_precision == 'SINGLE'
+      run: |
+        ctest -R '^(TwoStream|RadiationSimple\.|ForceRestore)' \
+              -E '^ForceRestoreSnow\.MeltHeatEqualsTheSurfaceCooling$' -j 4 \
               --output-on-failure \
               --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build
