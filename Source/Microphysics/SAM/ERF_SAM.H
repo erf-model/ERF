@@ -87,7 +87,7 @@ public:
         m_fac_sub  = lsub / sc.c_p;
         m_axis     = sc.ave_plane;
         m_rdOcp    = sc.rdOcp;
-        m_do_cond  = (!sc.uses_shoc_family());
+        m_do_cond  = (!sc.pbl_suppresses_microphysics_condensation(m_level));
         set_anelastic_reference_pressure_mode(sc);
     }
 

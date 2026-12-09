@@ -1,0 +1,18 @@
+name: PRSync
+
+on:
+  pull_request:
+    types:
+      - synchronize
+
+# Beacon to trigger CancelStaleCI via workflow_run (fork PRs get a read-only token).
+
+permissions: {}
+
+jobs:
+  noop:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: No OP
+        run: echo "This workflow is going to trigger CancelStaleCI."
