@@ -982,7 +982,8 @@ void ComputeTurbulentViscosity (double dt,
                                 const MultiFab* qheating_rates,
                                 const MultiFab* terrain_blank,
                                 const MultiFab* forest_drag,
-                                const MultiFab* Q_fire_atm)
+                                const MultiFab* Q_fire_atm,
+                                mynnedmf::MYNNEDMFState* mynnedmf_state)
 {
     BL_PROFILE_VAR("ComputeTurbulentViscosity()",ComputeTurbulentViscosity);
     //
@@ -1055,11 +1056,11 @@ void ComputeTurbulentViscosity (double dt,
                                  level, bc_ptr, vert_only, z_phys_nd, z_sfc_nd, z_phys_cc,
                                  solverChoice.moisture_indices);
     } else if (turbChoice.pbl_type == PBLType::MYNNEDMF) {
-        ComputeDiffusivityMYNNEDMF(xvel, yvel, cons_in, eddyViscosity,
+        ComputeDiffusivityMYNNEDMF(dt, xvel, yvel, cons_in, eddyViscosity,
                                    geom, turbChoice, SurfLayer,
                                    use_terrain_fitted_coords, use_moisture,
                                    level, bc_ptr, vert_only, z_phys_nd, z_sfc_nd, z_phys_cc,
-                                   solverChoice.moisture_indices);
+                                   solverChoice.moisture_indices, qheating_rates, mynnedmf_state);
     } else if (turbChoice.pbl_type == PBLType::MRF) {
         ComputeDiffusivityMRF(xvel, yvel, cons_in, eddyViscosity,
                               geom, turbChoice, SurfLayer,

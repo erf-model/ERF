@@ -176,7 +176,7 @@ public:
       } else if (pblh_string == "mynn25") {
           pblh_type = PBLHeightCalcType::MYNN25;
       } else if (pblh_string == "mynnedmf") {
-          pblh_type = PBLHeightCalcType::MYNN25;
+          pblh_type = PBLHeightCalcType::MYNNEDMF;
       } else if (pblh_string == "ysu") {
           pblh_type = PBLHeightCalcType::YSU;
       } else if (pblh_string == "mrf") {
@@ -205,7 +205,7 @@ public:
       // convective velocity scale of ~1e50, which destroys the surface fluxes.
       if (m_include_wstar && (pblh_type == PBLHeightCalcType::None)) {
           amrex::Abort("erf.most.include_wstar requires a PBL height: set "
-                       "erf.most.pblh_calc to MYNN25 (or MYNNEDMF), or to YSU or MRF "
+                       "erf.most.pblh_calc to MYNN25, or to MYNNEDMF, YSU or MRF "
                        "with the same erf.pbl_type");
       }
 
@@ -2251,7 +2251,7 @@ public:
     VEGETATION_TABLE ///< Land only: per-column z0 from the land-use map (set_land_roughness)
   };
 
-  enum struct PBLHeightCalcType { None, MYNN25, YSU, MRF };
+  enum struct PBLHeightCalcType { None, MYNN25, MYNNEDMF, YSU, MRF };
 
   FluxCalcType flux_type{FluxCalcType::MOENG};
   ThetaCalcType theta_type{ThetaCalcType::ADIABATIC};

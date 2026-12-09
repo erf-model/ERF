@@ -459,10 +459,25 @@ public:
       }
     }
 
+    // MYNN-EDMF coupling: "diffusivity" (ERF mixes with the scheme's diffusivities) or
+    // "tendency" (the scheme's own column solve, mass flux included, updates the state)
+    if (pbl_type == PBLType::MYNNEDMF) {
+        std::string coupling = "diffusivity";
+        amrex::ParmParse pp_mynn("erf.mynnedmf");
+        pp_mynn.query("coupling", coupling);
+        coupling = amrex::toLower(coupling);
+        if (coupling == "tendency") {
+            mynnedmf_tendencies = true;
+        } else if (coupling != "diffusivity") {
+            amrex::Abort("erf.mynnedmf.coupling must be diffusivity or tendency");
+        }
+    }
+
     // Flags for QKE/TKE equation
     if (pbl_type == PBLType::MYJ || pbl_type == PBLType::MYNN25 || pbl_type == PBLType::MYNNEDMF) {
-        // Add sources/sinks to QKE/TKE? (MYJ does this inline)
-        if (pbl_type == PBLType::MYNN25 || pbl_type == PBLType::MYNNEDMF) {
+        // Add sources/sinks to QKE/TKE? (MYJ does this inline; MYNN-EDMF with tendency
+        // coupling predicts the TKE itself)
+        if (pbl_type == PBLType::MYNN25 || (pbl_type == PBLType::MYNNEDMF && !mynnedmf_tendencies)) {
             use_pbl_tke = true;
         }
         // Advect QKE/TKE?
@@ -1044,6 +1059,16 @@ public:
   }
 
   /**
+   * @brief Query whether the PBL scheme mixes vertically itself, updating the state with
+   *        its own column solve (native SHOC; MYNN-EDMF with erf.mynnedmf.coupling =
+   *        tendency), so that ERF's vertical diffusion and surface fluxes are off.
+   */
+  bool pbl_owns_vertical_mixing () const noexcept
+  {
+      return uses_native_shoc() || (pbl_type == PBLType::MYNNEDMF && mynnedmf_tendencies);
+  }
+
+  /**
    * @brief Query whether the horizontal and vertical eddy viscosities can differ on this level.
    * @return True for Smagorinsky-2D, anisotropic Smagorinsky or Deardorff, and any PBL scheme
    *         (which sets the vertical diffusivities on its own).
@@ -1076,6 +1101,8 @@ public:
   {
       return uses_shoc_family();
   }
+
+  bool mynnedmf_tendencies = false; // erf.mynnedmf.coupling = tendency
 
   /**
    * @brief Query whether the selected PBL scheme adds nonlocal countergradient
