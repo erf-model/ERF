@@ -1153,6 +1153,14 @@ Notes
      is zeroed for that midpoint stage; with **erf.timestepping_type = RK2** the implicit solve is
      turned off entirely.
 
+-  | **erf.implicit_thermal_diffusion**, **erf.implicit_moisture_diffusion**,
+     **erf.implicit_ke_diffusion** and **erf.implicit_momentum_diffusion** apply to every level,
+     except that they are turned off at a level whose PBL scheme does its own column solve
+     (**erf.pbl_type = NATIVE_SHOC**, or MYNNEDMF with **erf.mynnedmf.coupling = tendency**) for
+     what that scheme owns: the scalars, and the momenta unless
+     **erf.shoc.momentum_transport = none**.  The other levels keep the implicit solve, so a
+     nested LES level under a SHOC level still solves its vertical diffusion implicitly.
+
 -  | The implicit vertical diffusion solves invert one tridiagonal system per column, so a
      column of the domain must lie entirely within a single grid.  If the grids at any level
      are decomposed in the vertical -- for example because **amr.max_grid_size_z** is smaller

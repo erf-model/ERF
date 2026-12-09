@@ -2193,9 +2193,9 @@ struct SolverChoice {
                 use_native_shoc = true;
                 read_shoc_transport_modes(shoc_transport_mode, shoc_momentum_transport);
             }
-            // Global, as use_native_shoc: one level whose PBL scheme mixes its columns
-            // (MYNN-EDMF with tendency coupling) turns off ERF's implicit vertical
-            // diffusion on every level
+            // Whether any level's PBL scheme mixes its columns (SHOC, MYNN-EDMF with tendency
+            // coupling); which levels hand their vertical diffusion to it is decided per level
+            // below (host_owns_vertical_*_diffusion(lev))
             if (turbChoice[lev].pbl_owns_vertical_mixing()) {
                 use_pbl_column_mixing = true;
             }
@@ -2225,16 +2225,27 @@ struct SolverChoice {
         const bool user_set_imp_momentum = pp.contains("implicit_momentum_diffusion");
 
         // If true (default), include implicit contributions to vertical thermal diffusion
-        pp.queryAdd("implicit_thermal_diffusion", implicit_thermal_diffusion);
+        bool imp_thermal = true;
+        pp.queryAdd("implicit_thermal_diffusion", imp_thermal);
 
         // If true (default), include implicit contributions to vertical moisture diffusion
-        pp.queryAdd("implicit_moisture_diffusion", implicit_moisture_diffusion);
+        bool imp_moisture = true;
+        pp.queryAdd("implicit_moisture_diffusion", imp_moisture);
 
         // If true (default), include implicit contributions to vertical KE diffusion
-        pp.queryAdd("implicit_ke_diffusion", implicit_ke_diffusion);
+        bool imp_ke = true;
+        pp.queryAdd("implicit_ke_diffusion", imp_ke);
 
         // If true (default), include implicit contributions in tau13, tau23,
-        pp.queryAdd("implicit_momentum_diffusion", implicit_momentum_diffusion);
+        bool imp_momentum = true;
+        pp.queryAdd("implicit_momentum_diffusion", imp_momentum);
+
+        // The inputs apply to every level; the levels whose PBL scheme owns vertical
+        // diffusion turn them off below
+        implicit_thermal_diffusion.assign (max_level+1, imp_thermal);
+        implicit_moisture_diffusion.assign(max_level+1, imp_moisture);
+        implicit_ke_diffusion.assign      (max_level+1, imp_ke);
+        implicit_momentum_diffusion.assign(max_level+1, imp_momentum);
 
         // If true (default false), also solve the compact terrain-metric part of the vertical
         // diffusion, K_h M d2/dz2 (ERF_TerrainImplicitMetric.H), implicitly (terrain-fitted
@@ -2251,41 +2262,45 @@ struct SolverChoice {
         }
 
         // A PBL scheme with its own column solve (SHOC, MYNN-EDMF with tendency coupling)
-        // owns whatever vertical diffusion the host does not
-        if (uses_shoc_family() || use_pbl_column_mixing) {
-            const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion();
-            const bool host_owns_momentum = host_owns_vertical_momentum_diffusion();
+        // owns whatever vertical diffusion the host does not, on the levels where it runs.
+        // The other levels (e.g. nested LES levels without a PBL scheme) keep ERF's vertical
+        // implicit solve (erf-model/ERF#5589)
+        for (int lev = 0; lev <= max_level; lev++) {
+            if (!turbChoice[lev].pbl_owns_vertical_mixing()) { continue; }
+            const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion(lev);
+            const bool host_owns_momentum = host_owns_vertical_momentum_diffusion(lev);
             if (!host_owns_scalars &&
-                ( (user_set_imp_thermal  && implicit_thermal_diffusion ) ||
-                  (user_set_imp_moisture && implicit_moisture_diffusion) ||
-                  (user_set_imp_ke       && implicit_ke_diffusion      ) ) ) {
-                amrex::Print() << "Ignoring erf.implicit_{thermal,moisture,ke}_diffusion = true; "
-                               << "the PBL scheme owns vertical scalar diffusion." << "\n";
+                ( (user_set_imp_thermal  && imp_thermal ) ||
+                  (user_set_imp_moisture && imp_moisture) ||
+                  (user_set_imp_ke       && imp_ke      ) ) ) {
+                amrex::Print() << "Ignoring erf.implicit_{thermal,moisture,ke}_diffusion = true at level " << lev
+                               << "; the PBL scheme owns vertical scalar diffusion." << "\n";
             }
-            if (!host_owns_momentum && user_set_imp_momentum && implicit_momentum_diffusion) {
-                amrex::Print() << "Ignoring erf.implicit_momentum_diffusion = true; "
-                               << "the PBL scheme owns vertical momentum diffusion." << "\n";
+            if (!host_owns_momentum && user_set_imp_momentum && imp_momentum) {
+                amrex::Print() << "Ignoring erf.implicit_momentum_diffusion = true at level " << lev
+                               << "; the PBL scheme owns vertical momentum diffusion." << "\n";
             }
 
-            implicit_thermal_diffusion  = (implicit_thermal_diffusion  && host_owns_scalars);
-            implicit_moisture_diffusion = (implicit_moisture_diffusion && host_owns_scalars);
-            implicit_ke_diffusion       = (implicit_ke_diffusion       && host_owns_scalars);
-            implicit_momentum_diffusion = (implicit_momentum_diffusion && host_owns_momentum);
+            implicit_thermal_diffusion [lev] = (imp_thermal  && host_owns_scalars);
+            implicit_moisture_diffusion[lev] = (imp_moisture && host_owns_scalars);
+            implicit_ke_diffusion      [lev] = (imp_ke       && host_owns_scalars);
+            implicit_momentum_diffusion[lev] = (imp_momentum && host_owns_momentum);
 
             // Make the resulting configuration visible in the run log
             if (!host_owns_scalars && !host_owns_momentum) {
-                amrex::Print() << "Turning off vertical implicit solve for all components since the PBL scheme owns diffusion." << "\n";
+                amrex::Print() << "Turning off vertical implicit solve for all components at level " << lev
+                               << " since the PBL scheme owns diffusion." << "\n";
             } else {
-                amrex::Print() << "The PBL scheme hands vertical diffusion of"
+                amrex::Print() << "The PBL scheme at level " << lev << " hands vertical diffusion of"
                                << (host_owns_scalars  ? " scalars"  : "")
                                << (host_owns_momentum ? " momentum" : "")
                                << " to the host; keeping the vertical implicit solve on (theta = "
-                               << implicit_thermal_diffusion
-                               << ", moisture = " << implicit_moisture_diffusion
-                               << ", tke = "      << implicit_ke_diffusion
-                               << ", momenta = "  << implicit_momentum_diffusion << ")." << "\n";
+                               << implicit_thermal_diffusion[lev]
+                               << ", moisture = " << implicit_moisture_diffusion[lev]
+                               << ", tke = "      << implicit_ke_diffusion[lev]
+                               << ", momenta = "  << implicit_momentum_diffusion[lev] << ")." << "\n";
             }
-        } // use_pbl_column_mixing
+        }
 
         // Do not allow implicit vertical diff if user turns it off
         bool do_vert_implicit = true;
@@ -2366,12 +2381,13 @@ struct SolverChoice {
         }
 
         // Do not allow implicit vertical diff when all the components are false
-        if (!implicit_thermal_diffusion  &&
-            !implicit_moisture_diffusion &&
-            !implicit_ke_diffusion       &&
-            !implicit_momentum_diffusion) {
-            amrex::Print() << "Thermal, moisture, KE, and momentum diffusion are all turned off; turning off vertical implicit solve." << std::endl;
-            for (int lev = 0; lev <= max_level; lev++) {
+        for (int lev = 0; lev <= max_level; lev++) {
+            if (!implicit_thermal_diffusion [lev] &&
+                !implicit_moisture_diffusion[lev] &&
+                !implicit_ke_diffusion      [lev] &&
+                !implicit_momentum_diffusion[lev]) {
+                amrex::Print() << "Thermal, moisture, KE, and momentum diffusion are all turned off at level " << lev
+                               << "; turning off vertical implicit solve." << std::endl;
                 vert_implicit_fac[lev][0] = zero;
                 vert_implicit_fac[lev][1] = zero;
                 vert_implicit_fac[lev][2] = zero;
@@ -2806,10 +2822,12 @@ struct SolverChoice {
             }
             // The momentum solves carry most of the stiffness; with them explicit the option
             // treats only the scalar metric terms implicitly
-            if (!implicit_momentum_diffusion) {
-                amrex::Print() << "WARNING: erf.implicit_terrain_metric = true with "
-                               << "erf.implicit_momentum_diffusion = false: the momentum terrain-metric "
-                               << "terms stay explicit; only the scalars are treated implicitly" << std::endl;
+            for (int lev = 0; lev <= max_level; lev++) {
+                if (!implicit_momentum_diffusion[lev]) {
+                    amrex::Print() << "WARNING: erf.implicit_terrain_metric = true with the implicit "
+                                   << "momentum diffusion off at level " << lev << ": the momentum terrain-metric "
+                                   << "terms stay explicit there; only the scalars are treated implicitly" << std::endl;
+                }
             }
         } else if (mesh_type == MeshType::VariableDz) {
             // On a terrain-fitted mesh the projected horizontal stresses carry K_h, and their
@@ -2882,10 +2900,10 @@ struct SolverChoice {
                 vert_implicit_fac[lev][1] > zero ||
                 vert_implicit_fac[lev][2] > zero)
             {
-                amrex::Print() << " (theta = " << implicit_thermal_diffusion
-                               << ", moisture = " << implicit_moisture_diffusion
-                               << ", tke = " << implicit_ke_diffusion
-                               << ", momenta = " << implicit_momentum_diffusion;
+                amrex::Print() << " (theta = " << implicit_thermal_diffusion[lev]
+                               << ", moisture = " << implicit_moisture_diffusion[lev]
+                               << ", tke = " << implicit_ke_diffusion[lev]
+                               << ", momenta = " << implicit_momentum_diffusion[lev];
                 if (implicit_terrain_metric) {
                     amrex::Print() << "; terrain metric implicit";
                 }
@@ -3178,11 +3196,12 @@ struct SolverChoice {
     // 1: fully implicit
     amrex::Vector<amrex::Vector<amrex::Real>> vert_implicit_fac; // one value per RK stage
 
-    // if any vert_implicit_fac > 0, then the following apply:
-    bool implicit_thermal_diffusion  = true;
-    bool implicit_moisture_diffusion = true;
-    bool implicit_ke_diffusion       = true;
-    bool implicit_momentum_diffusion = true;
+    // if any vert_implicit_fac > 0, then the following apply (one value per level, 0 or 1;
+    // off at a level whose PBL scheme owns that vertical diffusion):
+    amrex::Vector<int> implicit_thermal_diffusion;
+    amrex::Vector<int> implicit_moisture_diffusion;
+    amrex::Vector<int> implicit_ke_diffusion;
+    amrex::Vector<int> implicit_momentum_diffusion;
     bool implicit_before_substep     = true;
     // On a terrain-fitted mesh, also treat the compact terrain-metric part of the vertical
     // diffusion (K_h M d2/dz2, ERF_TerrainImplicitMetric.H) implicitly, in every implicit solve
@@ -3495,7 +3514,7 @@ struct SolverChoice {
     }
 
     /**
-     * @brief Test whether the host owns momentum diffusion.
+     * @brief Test whether the host owns momentum diffusion on every level (false if any level hands it to its PBL scheme).
      * @return True if ERF dycore does vertical diffusion of momentum.
      */
     bool host_owns_vertical_momentum_diffusion () const noexcept
@@ -3506,13 +3525,48 @@ struct SolverChoice {
     }
 
     /**
-     * @brief Test whether the host owns scalar diffusion.
+     * @brief Test whether the host owns scalar diffusion on every level (false if any level hands it to its PBL scheme).
      * @return True if ERF dycore does vertical diffusion of scalars.
      */
     bool host_owns_vertical_scalar_diffusion () const noexcept
     {
         if (!use_native_shoc && !use_pbl_column_mixing) { return true; }
         return false;
+    }
+
+    /**
+     * @brief Test whether the host owns momentum diffusion on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if ERF dycore does vertical diffusion of momentum on level @p lev.
+     */
+    bool host_owns_vertical_momentum_diffusion (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return host_owns_vertical_momentum_diffusion();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::host_owns_vertical_momentum_diffusion(lev): level index out of range");
+        const TurbChoice& tc = turbChoice[lev];
+        // MYNN-EDMF's column solve (tendency coupling, without SHOC) always mixes momentum
+        if (!tc.uses_native_shoc()) { return !tc.pbl_owns_vertical_mixing(); }
+        return shoc_disables_momentum_transport(shoc_momentum_transport);
+    }
+
+    /**
+     * @brief Test whether the host owns scalar diffusion on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if ERF dycore does vertical diffusion of scalars on level @p lev.
+     */
+    bool host_owns_vertical_scalar_diffusion (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return host_owns_vertical_scalar_diffusion();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::host_owns_vertical_scalar_diffusion(lev): level index out of range");
+        return !turbChoice[lev].pbl_owns_vertical_mixing();
     }
 
     /**
@@ -3783,13 +3837,13 @@ struct SolverChoice {
  * @var SolverChoice::vert_implicit_fac
  * @brief Per-level, per-stage implicit vertical diffusion factors.
  * @var SolverChoice::implicit_thermal_diffusion
- * @brief Whether implicit vertical thermal diffusion is included.
+ * @brief Per level, whether implicit vertical thermal diffusion is included.
  * @var SolverChoice::implicit_moisture_diffusion
- * @brief Whether implicit vertical moisture diffusion is included.
+ * @brief Per level, whether implicit vertical moisture diffusion is included.
  * @var SolverChoice::implicit_ke_diffusion
- * @brief Whether implicit vertical TKE diffusion is included.
+ * @brief Per level, whether implicit vertical TKE diffusion is included.
  * @var SolverChoice::implicit_momentum_diffusion
- * @brief Whether implicit vertical momentum diffusion is included.
+ * @brief Per level, whether implicit vertical momentum diffusion is included.
  * @var SolverChoice::implicit_before_substep
  * @brief Whether implicit diffusion is applied before acoustic substepping.
  * @var SolverChoice::implicit_terrain_metric

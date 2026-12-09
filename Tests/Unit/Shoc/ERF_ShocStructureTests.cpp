@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <vector>
 
 TEST(ShocRuntimeOptions, DefaultsValidate)
 {
@@ -236,6 +237,94 @@ TEST(SolverChoice, NonNativeShocRetainsGenericHostOwnership)
 
     EXPECT_TRUE(choice.host_owns_vertical_scalar_diffusion());
     EXPECT_TRUE(choice.host_owns_vertical_momentum_diffusion());
+}
+
+// Motivation: the vertical diffusion is handed to the PBL scheme only on the levels where it
+// runs; a nested LES level without one keeps it (erf-model/ERF#5589)
+TEST(SolverChoice, HostOwnershipFollowsEachLevelsPBLScheme)
+{
+    SolverChoice choice;
+    choice.turbChoice.resize(4);
+    choice.turbChoice[0].pbl_type = PBLType::NATIVE_SHOC;
+    choice.turbChoice[1].pbl_type = PBLType::None;
+    choice.turbChoice[2].pbl_type = PBLType::MYNNEDMF;
+    choice.turbChoice[2].mynnedmf_tendencies = true;
+    choice.turbChoice[3].pbl_type = PBLType::MYNNEDMF;
+    choice.use_native_shoc = true;
+    choice.use_pbl_column_mixing = true;
+    choice.shoc_momentum_transport = ShocMomentumTransport::None;
+
+    // Over all levels the host owns no scalar diffusion, as before
+    EXPECT_FALSE(choice.host_owns_vertical_scalar_diffusion());
+
+    EXPECT_FALSE(choice.host_owns_vertical_scalar_diffusion(0));   // SHOC
+    EXPECT_TRUE (choice.host_owns_vertical_momentum_diffusion(0)); // erf.shoc.momentum_transport = none
+    EXPECT_TRUE (choice.host_owns_vertical_scalar_diffusion(1));   // no PBL scheme
+    EXPECT_TRUE (choice.host_owns_vertical_momentum_diffusion(1));
+    EXPECT_FALSE(choice.host_owns_vertical_scalar_diffusion(2));   // MYNN-EDMF, tendency coupling
+    EXPECT_FALSE(choice.host_owns_vertical_momentum_diffusion(2));
+    EXPECT_TRUE (choice.host_owns_vertical_scalar_diffusion(3));   // MYNN-EDMF, diffusivities only
+    EXPECT_TRUE (choice.host_owns_vertical_momentum_diffusion(3));
+}
+
+// Motivation: SolverChoice::init_params turned the vertical implicit diffusion off on every
+// level when any level used SHOC.  With SHOC on level 0 and Deardorff LES on level 1, level 1
+// must keep it (erf-model/ERF#5589)
+TEST(SolverChoice, InitParamsKeepsImplicitDiffusionOnNonShocLevels)
+{
+    constexpr char prefix[] = "shoc_per_level_implicit_test";
+    amrex::ParmParse pp(prefix);
+    pp.add("init_type", "ConstantDensity");
+    pp.addarr("pbl_type", std::vector<std::string>{"NATIVE_SHOC", "None"});
+    pp.addarr("les_type", std::vector<std::string>{"None", "Deardorff"});
+
+    // SHOC needs a surface layer at the bottom; take the key out again for the tests that follow
+    struct ScopedZloType {
+        amrex::ParmParse zlo{"zlo"};
+        std::string previous;
+        bool had_previous = zlo.query("type", previous);
+        ScopedZloType () { zlo.remove("type"); zlo.add("type", std::string("surface_layer")); }
+        ~ScopedZloType () { zlo.remove("type"); if (had_previous) { zlo.add("type", previous); } }
+    } zlo_type;
+
+    // init_params writes the static members of SolverChoice; restore them for the tests that follow
+    struct ScopedSolverChoiceStatics {
+        InitType      init_type      = SolverChoice::init_type;
+        SoundingType  sounding_type  = SolverChoice::sounding_type;
+        TerrainType   terrain_type   = SolverChoice::terrain_type;
+        bool          flat_terrain   = SolverChoice::flat_terrain;
+        BuildingsType buildings_type = SolverChoice::buildings_type;
+        bool          use_real_bcs   = SolverChoice::use_real_bcs;
+        MeshType      mesh_type      = SolverChoice::mesh_type;
+        ~ScopedSolverChoiceStatics () {
+            SolverChoice::init_type      = init_type;
+            SolverChoice::sounding_type  = sounding_type;
+            SolverChoice::terrain_type   = terrain_type;
+            SolverChoice::flat_terrain   = flat_terrain;
+            SolverChoice::buildings_type = buildings_type;
+            SolverChoice::use_real_bcs   = use_real_bcs;
+            SolverChoice::mesh_type      = mesh_type;
+        }
+    } restore_statics;
+
+    SolverChoice choice;
+    choice.init_params(1, prefix);
+
+    ASSERT_EQ(choice.implicit_thermal_diffusion.size(), 2);
+    // Level 0: SHOC owns the vertical diffusion of scalars and momenta
+    EXPECT_FALSE(choice.implicit_thermal_diffusion [0]);
+    EXPECT_FALSE(choice.implicit_moisture_diffusion[0]);
+    EXPECT_FALSE(choice.implicit_ke_diffusion      [0]);
+    EXPECT_FALSE(choice.implicit_momentum_diffusion[0]);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(choice.vert_implicit_fac[0][i], amrex::Real(0));
+    }
+    // Level 1: the default implicit solve
+    EXPECT_TRUE(choice.implicit_thermal_diffusion [1]);
+    EXPECT_TRUE(choice.implicit_moisture_diffusion[1]);
+    EXPECT_TRUE(choice.implicit_ke_diffusion      [1]);
+    EXPECT_TRUE(choice.implicit_momentum_diffusion[1]);
+    EXPECT_GT(choice.vert_implicit_fac[1][0], amrex::Real(0));
 }
 
 TEST(ShocStructure, SurfaceLayerUsesUstarFloorAndFiniteObukhov)

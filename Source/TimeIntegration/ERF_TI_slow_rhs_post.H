@@ -109,10 +109,10 @@
         // One component list for the solve, stage ghosts and implicit reflux.
         Vector<int> implicit_post_comps;
         if (solverChoice.vert_implicit_fac[level][nrk] > zero) {
-            if (solverChoice.implicit_ke_diffusion && solverChoice.turbChoice[level].use_tke) {
+            if (solverChoice.implicit_ke_diffusion[level] && solverChoice.turbChoice[level].use_tke) {
                 implicit_post_comps.push_back(RhoKE_comp);
             }
-            if (solverChoice.implicit_moisture_diffusion && solverChoice.moisture_type != MoistureType::None) {
+            if (solverChoice.implicit_moisture_diffusion[level] && solverChoice.moisture_type != MoistureType::None) {
                 const int q_end = (solverChoice.moisture_type == MoistureType::SBM) ?
                     RhoQ1_comp + 1 : S_new[IntVars::cons].nComp();
                 for (int n = RhoQ1_comp; n < q_end; ++n) {

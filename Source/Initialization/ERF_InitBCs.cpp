@@ -944,9 +944,9 @@ void ERF::init_bcs ()
                     << (bc_comp >= BCVars::RhoQ1_bc_comp
                         ? "All host-transported moisture species fall back to explicit diffusion."
                         : "Turning off implicit diffusion for this component.") << "\n";
-            if (bc_comp == BCVars::RhoTheta_bc_comp) { solverChoice.implicit_thermal_diffusion  = false; }
-            if (bc_comp == BCVars::RhoKE_bc_comp)    { solverChoice.implicit_ke_diffusion       = false; }
-            if (bc_comp >= BCVars::RhoQ1_bc_comp)    { solverChoice.implicit_moisture_diffusion = false; }
+            if (bc_comp == BCVars::RhoTheta_bc_comp) { solverChoice.implicit_thermal_diffusion.assign (solverChoice.implicit_thermal_diffusion.size(), 0); }
+            if (bc_comp == BCVars::RhoKE_bc_comp)    { solverChoice.implicit_ke_diffusion.assign      (solverChoice.implicit_ke_diffusion.size(), 0); }
+            if (bc_comp >= BCVars::RhoQ1_bc_comp)    { solverChoice.implicit_moisture_diffusion.assign(solverChoice.implicit_moisture_diffusion.size(), 0); }
         }
     }
     Vector<int> vel_comp_map = {BCVars::xvel_bc, BCVars::yvel_bc};
@@ -962,7 +962,7 @@ void ERF::init_bcs ()
         if ( (!foextrap_on_zlo && !ext_dir_on_zlo && !use_surfacelayer) ||
              (!foextrap_on_zhi && !ext_dir_on_zhi) ) {
             Print() << "WARNING: Selected BCs for " << vel_comp_name[icomp] << " are not supported with implicit diffusion. Turning off implicit diffusion for this component." << "\n";
-            solverChoice.implicit_momentum_diffusion  = false;
+            solverChoice.implicit_momentum_diffusion.assign(solverChoice.implicit_momentum_diffusion.size(), 0);
         }
     }
 
