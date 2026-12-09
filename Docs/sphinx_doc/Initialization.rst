@@ -248,6 +248,11 @@ between ``z_top`` and the file's mean column depth is taken up aloft.  ERF repor
 first and last layer thickness it built, how much stretching went in aloft, and the range
 of the layer-to-layer stretch ratio.
 
+Between two bracketing WRF levels the conserved state is interpolated linearly in height,
+except for water vapor: the mixing ratio :math:`q_v` is interpolated log-linearly when both
+bracketing values are positive (linearly otherwise) and then multiplied by the interpolated
+density.  The wrfbdy boundary data are remapped the same way.
+
 With ``erf.wrfinput_zlevels_from_file = false`` ERF instead uses a single **geometric
 stretch**: the first layer is the thickest first layer anywhere in the file, and the
 stretch factor is found by a Newton solve on the geometric sum so that the column reaches

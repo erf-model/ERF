@@ -1532,12 +1532,16 @@ TwoStreamRadiation::advance (int lev,
             amrex::Real lw_sum = 0.0;
             amrex::Long n_cols = 0;
             if (sw_flux_from_rad || lw_flux_from_rad) {
-                ReduceOps<ReduceOpSum, ReduceOpSum> nest_ops;
-                ReduceData<amrex::Real, amrex::Real> nest_data(nest_ops);
+                // The net shortwave and longwave sums and the column count
+                ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpSum> nest_ops;
+                ReduceData<amrex::Real, amrex::Real, amrex::Long> nest_data(nest_ops);
                 using NestTuple = typename decltype(nest_data)::Type;
-                for (MFIter mfi(*nest_down); mfi.isValid(); ++mfi) {
-                    const Box xy_box = makeSlab(mfi.validbox(), 2, 0);
-                    n_cols += xy_box.numPts();
+                // Pointwise in (i, j), on the level's 2D grids: the tiles partition them.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+                for (MFIter mfi(*nest_down, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                    const Box xy_box = makeSlab(mfi.tilebox(), 2, 0);
                     const auto down = nest_down->const_array(mfi);
                     // The albedo and emissivity in the sweep's order (a land model is excluded
                     // on a nest): the surface model's fields where it gives them, else the
@@ -1570,12 +1574,13 @@ TwoStreamRadiation::advance (int lev,
                                                    t_s(i, j, 0), sigma, sw_net, lw_net);
                             if (do_sw) { sw_out(i, j, 0) = sw_net; }
                             if (do_lw) { lw_out(i, j, 0) = lw_net; }
-                            return {sw_net, lw_net};
+                            return {sw_net, lw_net, amrex::Long(1)};
                         });
                 }
                 auto nest_tuple = nest_data.value(nest_ops);
                 sw_sum = amrex::get<0>(nest_tuple);
                 lw_sum = amrex::get<1>(nest_tuple);
+                n_cols = amrex::get<2>(nest_tuple);
                 amrex::Real sums[2] = {sw_sum, lw_sum};
                 ParallelDescriptor::ReduceRealSum(sums, 2);
                 sw_sum = sums[0];
@@ -1639,8 +1644,12 @@ TwoStreamRadiation::advance (int lev,
                     std::to_string(m_walls_step[lev]) + ", its sweep of step " + std::to_string(m_sweep_step[lev]) +
                     "; the immersed-boundary balance must give it between the sweep and the update (ERF::Advance())");
             }
-            for (MFIter mfi(*m_land->sw_net_field(lev)); mfi.isValid(); ++mfi) {
-                const Box xy_box = makeSlab(mfi.validbox(), 2, 0);
+            // Pointwise in (i, j), in place, on the level's 2D grids: the tiles partition them.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+            for (MFIter mfi(*m_land->sw_net_field(lev), TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                const Box xy_box = makeSlab(mfi.tilebox(), 2, 0);
                 const auto sw = m_land->sw_net_field(lev)->array(mfi);
                 const auto foot = m_footprint[lev]->const_array(mfi);
                 const auto shadow = take_beam ? m_ground_shadow[lev]->const_array(mfi) : Array4<const Real>{};

@@ -1962,6 +1962,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
         MultiFab remap_flag(lev_new[Vars::cons].boxArray(), lev_new[Vars::cons].DistributionMap(), 1, 0);
         remap_flag.setVal(0.);
 
+        // Local copy of the water vapor component for the device lambda (absent if dry)
+        const int qv_comp = solverChoice.moisture_indices.qv;
+
         for (MFIter mfi(lev_new[Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             const Box& bx  = mfi.tilebox();
             const Array4<Real>& remap_flag_arr = remap_flag.array(mfi);
@@ -2043,6 +2046,25 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                         Real cons_hi = cons_tmp_arr(i,j,kend  ,icons);
                         Real cons_lo = cons_tmp_arr(i,j,kstart,icons);
                         cons_arr(i,j,k,icons) = ( cons_hi - cons_lo ) * dz_rat + cons_lo;
+                    }
+
+                    // Water vapor falls off roughly exponentially with height, and WRF's upper
+                    //    levels can be kilometers apart, so a linear fit in rho*qv overstates
+                    //    qv between them.  Interpolate the mixing ratio log-linearly instead
+                    //    when both source values are positive and linearly otherwise, as the
+                    //    wrfbdy remap does, and re-weight with the interpolated density.  The
+                    //    switch is deliberate: as one source value goes to zero the log-linear
+                    //    value goes to zero, but at zero the linear value is used.
+                    if (qv_comp >= 0) {
+                        const Real rho_lo = cons_tmp_arr(i,j,kstart,Rho_comp);
+                        const Real rho_hi = cons_tmp_arr(i,j,kend  ,Rho_comp);
+                        if (rho_lo > zero && rho_hi > zero) {
+                            const Real q_lo  = cons_tmp_arr(i,j,kstart,qv_comp) / rho_lo;
+                            const Real q_hi  = cons_tmp_arr(i,j,kend  ,qv_comp) / rho_hi;
+                            const Real q_int = (q_lo > zero && q_hi > zero) ? q_lo * std::pow(q_hi/q_lo, dz_rat)
+                                                                            : ( q_hi - q_lo ) * dz_rat + q_lo;
+                            cons_arr(i,j,k,qv_comp) = cons_arr(i,j,k,Rho_comp) * q_int;
+                        }
                     }
                 } else {
                     //

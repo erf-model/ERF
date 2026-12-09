@@ -76,9 +76,13 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
     ReduceData<Real, Real, Real, Real, Real, Long, Real, Real, Long> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
 
-    // Untiled, on the valid boxes: the update is in place.
-    for (MFIter mfi(*m_swe[lev], false); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // The update is in place and pointwise in (i, j): the tiles partition the valid
+    // boxes, so each column is visited once.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(*m_swe[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         Array4<Real>       ts  = t_s.array(mfi);
         Array4<Real>       wn  = m_swe[lev]->array(mfi);
         Array4<Real>       tot = m_totals[lev]->array(mfi);
@@ -153,6 +157,9 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
     seb_assert_land_mask_layout(land_mask, alb_sw, "ForceRestoreSnow::apply_albedo");
     // Valid cells only: step() does not refresh the ghost cells of W_n, and the sweep reads
     // the albedo on valid cells.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     for (MFIter mfi(alb_sw, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         Array4<Real> a = alb_sw.array(mfi);
@@ -181,6 +188,9 @@ ForceRestoreSnow::apply_roughness (int lev, MultiFab& z0, const ForceRestoreSnow
                                      z0.DistributionMap() == m_swe[lev]->DistributionMap(),
         "ForceRestoreSnow::apply_roughness: the roughness is not on the layout of the snow");
     // Valid cells only: step() does not refresh the ghost cells of W_n.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     for (MFIter mfi(z0, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         Array4<Real> z = z0.array(mfi);
