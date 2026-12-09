@@ -22,7 +22,6 @@ erf.nc_init_file_0 = "wrfinput_crop_small"
 erf.use_real_bcs = false
 erf.terrain_type = StaticFittedMesh
 erf.avg_grid_faces_to_nodes = true
-erf.rebalance_wrf_input = false
 erf.moisture_model = MoistNoCondensation
 erf.pbl_type = None
 erf.les_type = None
