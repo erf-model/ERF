@@ -202,6 +202,8 @@ write_metgrid_surface_file (const char* filename,
     file.enter_def_mode();
     file.def_dim("Time", 1);
     file.def_dim("DateStrLen", 19);
+    // read_from_metgrid needs a level count, from GHT or from this dimension
+    file.def_dim("num_metgrid_levels", 1);
     file.def_dim("south_north", 1);
     file.def_dim("west_east", 1);
     file.def_var("Times", NC_CHAR, {"Time", "DateStrLen"});
@@ -256,14 +258,14 @@ write_metgrid_profile_sentinel_file (const char* filename, const bool declared_a
     file.enter_def_mode();
     file.def_dim("Time", 1);
     file.def_dim("DateStrLen", 19);
-    file.def_dim("bottom_top", 2);
+    file.def_dim("num_metgrid_levels", 2);
     file.def_dim("south_north", 1);
     file.def_dim("west_east", 1);
     file.def_var("Times", NC_CHAR, {"Time", "DateStrLen"});
     file.def_var("TT", NC_FLOAT,
-                 {"Time", "bottom_top", "south_north", "west_east"});
+                 {"Time", "num_metgrid_levels", "south_north", "west_east"});
     file.def_var("PRES", NC_DOUBLE,
-                 {"Time", "bottom_top", "south_north", "west_east"});
+                 {"Time", "num_metgrid_levels", "south_north", "west_east"});
     file.def_var("SST", ncutils::NCDType::Real,
                  {"Time", "south_north", "west_east"});
     file.def_var("HGT_M", ncutils::NCDType::Real,

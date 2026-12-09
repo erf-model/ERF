@@ -88,7 +88,7 @@ public:
 
     /**
      * @brief Write the surface albedo with snow into @p alb_sw, which holds the snow-free
-     * albedo: DRM95 Eq. (8) with veg = 0, per column, on valid cells. A footprint cell
+     * albedo of the column: DRM95 Eq. (8), per column, on valid cells. A footprint cell
      * (@p footprint > 0.5, or none with nullptr) keeps the snow-free albedo: no snow lies on
      * a building, whatever W_n holds there before the first step. The same holds for a
      * water column (@p land_mask 0): step() and this function leave out the same columns.
@@ -96,6 +96,15 @@ public:
     void apply_albedo (int lev, amrex::MultiFab& alb_sw, const ForceRestoreSnowParams& prm,
                        const amrex::MultiFab* footprint = nullptr,
                        const amrex::iMultiFab* land_mask = nullptr) const;
+
+    /**
+     * @brief Write the roughness length with snow into @p z0, which holds the snow-free
+     * roughness length [m] of each land column and a value <= 0 in each water column:
+     * DRM95 Eqs. (9)-(10), per column, on valid cells. A column with a value <= 0 is left as
+     * it is. @p z0 is on the layout of the snow water equivalent. A no-op for a level
+     * without the snow layer.
+     */
+    void apply_roughness (int lev, amrex::MultiFab& z0, const ForceRestoreSnowParams& prm) const;
 
     /** @brief The snow water equivalent [kg/m^2], or nullptr. */
     [[nodiscard]] amrex::MultiFab* swe (int lev) noexcept {

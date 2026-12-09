@@ -848,14 +848,17 @@ public:
 
   /**
    * @brief One bulk snow layer on the force-restore surface (ERF_ForceRestoreSnow.H): the
-   * snow routine of the ISBA scheme as in Douville, Royer and Mahfouf (1995), Sec. 2.1, for
-   * bare ground. Frozen surface precipitation (snow, graupel, hail; for WSM6 and WDM6 also
-   * the cloud ice that fell out) builds a snow water
-   * equivalent; the snow raises the surface albedo, sublimates, and melts where the balance
-   * takes T_s above 273.16 K, with the melt water going to the soil as rain. Needs
-   * seb_prognostic_enable, seb_use_radiation_fluxes, seb_precipitation_source = microphysics,
-   * no surface_albedo_sw_diffuse, no seb_vegetation_type and seb_prognostic_t_min_k at or
-   * below 273.16; init_params() stops otherwise. Default false: the surface has no snow and results are unchanged.
+   * snow routine of the ISBA scheme as in Douville, Royer and Mahfouf (1995), Sec. 2.1, on
+   * bare ground and under vegetation (seb_vegetation_type; the snow then covers the canopy
+   * as it covers the ground, their Eq. 8). Frozen surface precipitation (snow, graupel,
+   * hail; for WSM6 and WDM6 also the cloud ice that fell out) builds a snow water
+   * equivalent; the snow raises the surface albedo, sublimates (taking the latent heat of
+   * fusion from the surface as well, not below seb_prognostic_t_min_k), and melts where
+   * the balance takes T_s above 273.16 K, with the melt water going to the soil as rain.
+   * Needs seb_prognostic_enable, seb_use_radiation_fluxes,
+   * seb_precipitation_source = microphysics, no surface_albedo_sw_diffuse and
+   * seb_prognostic_t_min_k at or below 273.16; init_params() stops otherwise. Default
+   * false: the surface has no snow and results are unchanged.
    */
   bool seb_snow_enable = false;
 
@@ -878,6 +881,55 @@ public:
    * and > 0; given without seb_snow_enable stops at start-up.
    */
   amrex::Real seb_snow_critical_swe_kg_m2 = 10.0;
+
+  /**
+   * @brief With seb_snow_enable, the snow moves the roughness length of the zlo surface
+   * layer's land columns toward the snow's (Douville et al. 1995, Eqs. 9-10): z_0t =
+   * (1 - p_nz0) z_0 + p_nz0 z_0n with p_nz0 = W_n / (W_n + W_crn + 0.408 g z_0), z_0 the
+   * snow-free roughness. Needs seb_snow_enable and a zlo surface layer with the moeng or
+   * rotated flux, a land roughness that is constant or erf.most.roughness_type_land =
+   * vegetation_table, no erf.most.roughness_file_name and no EB terrain (checked by ERF at
+   * start-up, SurfaceLayer::snow_roughness_conflict). Default
+   * false: the snow does not change the roughness and results are unchanged.
+   */
+  bool seb_snow_roughness = false;
+
+  /**
+   * @brief Snow roughness length z_0n [m] (Douville et al. 1995, Eq. 9; their 1e-3 m).
+   * Must be finite and > 0, and below the surface layer's reference height (checked by ERF
+   * once the surface layer exists); given without seb_snow_roughness stops at start-up.
+   */
+  amrex::Real seb_snow_roughness_length_m = 1.0e-3;
+
+  /**
+   * @brief Frozen soil water on the force-restore surface (ERF_ForceRestoreSoilIce.H): the
+   * two-reservoir soil ice of Boone et al. (2000, Sec. 3a). Each land column carries the ice
+   * content of the surface layer (seb_moisture_layer_depth_m deep) and of the layer below it
+   * (down to seb_deep_layer_depth_m). Water freezes where T_s or T_deep is below 273.16 K
+   * and the ice melts above it, at the rates of their Eqs. (8)-(13); the latent heat of
+   * fusion warms or cools the layer (their Eqs. 1-2); the ice takes pore space from the
+   * liquid water, so runoff starts sooner and the field capacity and wilting point fall
+   * (their Eqs. 16-17). Needs seb_deep_prognostic_enable (so a porosity), a porosity above
+   * 0.01, and seb_prognostic_t_min_k <= 273.16 <= seb_prognostic_t_max_k; init_params()
+   * stops otherwise. Default false: the soil holds no ice and results are unchanged.
+   */
+  bool seb_soil_freezing_enable = false;
+
+  /**
+   * @brief Ice content of the surface layer at the start of the run [m^3/m^3 of liquid
+   * water equivalent], every land column, every level. Must be finite, >= 0 and at most
+   * the porosity less 0.01, and seb_q_sfc_default plus it must not exceed the porosity;
+   * given without seb_soil_freezing_enable stops at start-up.
+   */
+  amrex::Real seb_soil_ice_sfc_default = 0.0;
+
+  /**
+   * @brief Ice content of the layer below the surface layer at the start of the run
+   * [m^3/m^3 of liquid water equivalent], every land column, every level. Must be finite,
+   * >= 0 and at most the porosity less 0.01, and seb_q_deep_default plus it must not exceed
+   * the porosity; given without seb_soil_freezing_enable stops at start-up.
+   */
+  amrex::Real seb_soil_ice_deep_default = 0.0;
 
   /// True when any of the force-restore hydrology inputs is on.
   [[nodiscard]] bool seb_hydrology_enabled () const noexcept
@@ -1103,6 +1155,11 @@ public:
    * - erf.radiation.seb_snow_initial_swe_kg_m2 (real, optional, default 0, >= 0; only with seb_snow_enable)
    * - erf.radiation.seb_snow_albedo (real, optional, default 0.70, in [0, 1]; only with seb_snow_enable)
    * - erf.radiation.seb_snow_critical_swe_kg_m2 (real, optional, default 10, > 0; only with seb_snow_enable)
+   * - erf.radiation.seb_snow_roughness (bool, optional, default false; only with seb_snow_enable)
+   * - erf.radiation.seb_snow_roughness_length_m (real, optional, default 1e-3, > 0; only with seb_snow_roughness)
+   * - erf.radiation.seb_soil_freezing_enable (bool, optional, default false; needs seb_deep_prognostic_enable; not with seb_soil_type_from_file)
+   * - erf.radiation.seb_soil_ice_sfc_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
+   * - erf.radiation.seb_soil_ice_deep_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
    *
    * Sub-option queries are only performed when the two-stream model is selected.
    */
@@ -1638,6 +1695,20 @@ public:
     pp.query("radiation.seb_snow_initial_swe_kg_m2", seb_snow_initial_swe_kg_m2);
     pp.query("radiation.seb_snow_albedo", seb_snow_albedo);
     pp.query("radiation.seb_snow_critical_swe_kg_m2", seb_snow_critical_swe_kg_m2);
+    pp.query("radiation.seb_snow_roughness", seb_snow_roughness);
+    pp.query("radiation.seb_snow_roughness_length_m", seb_snow_roughness_length_m);
+    pp.query("radiation.seb_soil_freezing_enable", seb_soil_freezing_enable);
+    // Checked here, before the hydrology's checks, so that the message names the two
+    // inputs that were set. The soil ice caps the ice and forms its rates with the one
+    // porosity of the run, while the soil-water factor would scale each column's own.
+    if (seb_soil_freezing_enable && seb_soil_type_from_file) {
+        amrex::Abort("erf.radiation.seb_soil_freezing_enable = true cannot be used with "
+                     "erf.radiation.seb_soil_type_from_file = true: the soil ice uses one "
+                     "porosity for the run (erf.radiation.seb_soil_porosity or that of "
+                     "erf.radiation.seb_soil_type), not that of each column's soil type");
+    }
+    pp.query("radiation.seb_soil_ice_sfc_default", seb_soil_ice_sfc_default);
+    pp.query("radiation.seb_soil_ice_deep_default", seb_soil_ice_deep_default);
 
     // The prognostic update needs the SEB fields and the residual, so
     // requesting it turns on the infrastructure it depends on. Report that,
@@ -1873,13 +1944,28 @@ public:
         }
     }
 
-    // Clamp temperature bounds
-    if (!std::isfinite(seb_prognostic_t_min_k)) seb_prognostic_t_min_k = 200.0;
-    if (!std::isfinite(seb_prognostic_t_max_k)) seb_prognostic_t_max_k = 340.0;
-    if (seb_prognostic_t_min_k > seb_prognostic_t_max_k) {
-        amrex::Real tmp = seb_prognostic_t_min_k;
-        seb_prognostic_t_min_k = seb_prognostic_t_max_k;
-        seb_prognostic_t_max_k = tmp;
+    // The range the balance holds the skin in. With the prognostic balance a range that
+    // is not one stops the run. erf.rad_t_sfc and seb_t_deep_default are not tested
+    // against it: with the snow layer a start above the upper bound is a set-up in use
+    // (the bound acts once the snow has melted; CTest TwoStream_SEBSnow, low_bound).
+    if (seb_prognostic_enable) {
+        if (!(std::isfinite(seb_prognostic_t_min_k) && std::isfinite(seb_prognostic_t_max_k) &&
+              seb_prognostic_t_min_k > amrex::Real(0.0) &&
+              seb_prognostic_t_min_k < seb_prognostic_t_max_k)) {
+            amrex::Abort("erf.radiation.seb_prognostic_t_min_k and seb_prognostic_t_max_k "
+                         "must satisfy 0 < t_min_k < t_max_k [K]; got t_min_k = " +
+                         std::to_string(seb_prognostic_t_min_k) + ", t_max_k = " +
+                         std::to_string(seb_prognostic_t_max_k));
+        }
+    } else {
+        // Not used without the prognostic balance
+        if (!std::isfinite(seb_prognostic_t_min_k)) seb_prognostic_t_min_k = 200.0;
+        if (!std::isfinite(seb_prognostic_t_max_k)) seb_prognostic_t_max_k = 340.0;
+        if (seb_prognostic_t_min_k > seb_prognostic_t_max_k) {
+            amrex::Real tmp = seb_prognostic_t_min_k;
+            seb_prognostic_t_min_k = seb_prognostic_t_max_k;
+            seb_prognostic_t_max_k = tmp;
+        }
     }
 
     // Clamp moisture bounds
@@ -1895,6 +1981,7 @@ public:
 
     check_seb_hydrology(pp);
     check_seb_snow(pp);
+    check_seb_soil_freezing(pp);
   }
 
   /**
@@ -2048,7 +2135,8 @@ public:
   {
       if (!seb_snow_enable) {
           for (const char* name : {"seb_snow_initial_swe_kg_m2", "seb_snow_albedo",
-                                   "seb_snow_critical_swe_kg_m2"}) {
+                                   "seb_snow_critical_swe_kg_m2", "seb_snow_roughness",
+                                   "seb_snow_roughness_length_m"}) {
               if (pp.contains((std::string("radiation.") + name).c_str())) {
                   amrex::Abort(std::string("erf.radiation.") + name + " is used only with "
                                "erf.radiation.seb_snow_enable = true");
@@ -2056,11 +2144,15 @@ public:
           }
           return;
       }
-      // The routine is DRM95 Sec. 2.1 with no vegetation: a canopy would neither mask the
-      // snow's albedo nor hold snow.
-      if (seb_vegetation_type != 0) {
-          amrex::Abort("erf.radiation.seb_vegetation_type cannot be given with "
-                       "erf.radiation.seb_snow_enable = true: the snow layer is for bare ground");
+      // With seb_vegetation_type the routine is still DRM95 Sec. 2.1: the snow covers the
+      // canopy as it covers the ground (their Eq. 8), and nothing more is checked here.
+      if (!seb_snow_roughness && pp.contains("radiation.seb_snow_roughness_length_m")) {
+          amrex::Abort("erf.radiation.seb_snow_roughness_length_m is used only with "
+                       "erf.radiation.seb_snow_roughness = true");
+      }
+      if (!(std::isfinite(seb_snow_roughness_length_m) && seb_snow_roughness_length_m > 0.0)) {
+          amrex::Abort("erf.radiation.seb_snow_roughness_length_m must be finite and > 0; got " +
+                       std::to_string(seb_snow_roughness_length_m));
       }
       if (!seb_prognostic_enable) {
           amrex::Abort("erf.radiation.seb_snow_enable needs "
@@ -2103,6 +2195,99 @@ public:
       if (!(std::isfinite(seb_snow_critical_swe_kg_m2) && seb_snow_critical_swe_kg_m2 > 0.0)) {
           amrex::Abort("erf.radiation.seb_snow_critical_swe_kg_m2 must be finite and > 0; got " +
                        std::to_string(seb_snow_critical_swe_kg_m2));
+      }
+  }
+
+  /**
+   * @brief Checks of the force-restore soil ice inputs (ERF_ForceRestoreSoilIce.H): each
+   * stops the run naming the input, never clamps. Called after check_seb_hydrology, which
+   * has set the porosity.
+   */
+  void check_seb_soil_freezing (amrex::ParmParse& pp)
+  {
+      if (!seb_soil_freezing_enable) {
+          for (const char* name : {"seb_soil_ice_sfc_default", "seb_soil_ice_deep_default"}) {
+              if (pp.contains((std::string("radiation.") + name).c_str())) {
+                  amrex::Abort(std::string("erf.radiation.") + name + " is used only with "
+                               "erf.radiation.seb_soil_freezing_enable = true");
+              }
+          }
+          return;
+      }
+      // B00's w_min and T_f (ERF_ForceRestoreSoilIce.H).
+      const amrex::Real w_min = amrex::Real(0.01);
+      const amrex::Real t_f = amrex::Real(273.16);
+      if (!seb_deep_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_soil_freezing_enable needs "
+                       "erf.radiation.seb_deep_prognostic_enable = true: the deep ice takes "
+                       "its water from the deep reservoir and its latent heat changes the "
+                       "deep temperature (Boone et al. 2000, Eqs. 2, 5 and 7)");
+      }
+      // check_seb_hydrology has required and checked the porosity (deep reservoir).
+      if (!(seb_soil_porosity > w_min)) {
+          amrex::Abort("erf.radiation.seb_soil_porosity (" + std::to_string(seb_soil_porosity) +
+                       ") must be above 0.01 with erf.radiation.seb_soil_freezing_enable = "
+                       "true: 0.01 is the liquid water that never freezes");
+      }
+      // The latent heat moves T_s and T_deep toward 273.16 K; the balance's bounds must
+      // allow that temperature.
+      if (seb_prognostic_t_min_k > t_f) {
+          amrex::Abort("erf.radiation.seb_prognostic_t_min_k (" +
+                       std::to_string(seb_prognostic_t_min_k) + ") must be at or below 273.16 "
+                       "with erf.radiation.seb_soil_freezing_enable = true: melting soil ice "
+                       "cools the surface toward 273.16 K");
+      }
+      if (seb_prognostic_t_max_k < t_f) {
+          amrex::Abort("erf.radiation.seb_prognostic_t_max_k (" +
+                       std::to_string(seb_prognostic_t_max_k) + ") must be at or above 273.16 "
+                       "with erf.radiation.seb_soil_freezing_enable = true: freezing soil "
+                       "water warms the surface toward 273.16 K");
+      }
+      // The balance and the hydrology bound q_s by these two. A lower bound above w_min
+      // would put back the water a freezing layer gave to the ice, and an upper bound
+      // below the porosity would cut melt water; neither is counted anywhere.
+      if (seb_prognostic_q_min > w_min) {
+          amrex::Abort("erf.radiation.seb_prognostic_q_min (" +
+                       std::to_string(seb_prognostic_q_min) + ") must be at or below 0.01 "
+                       "with erf.radiation.seb_soil_freezing_enable = true: freezing takes "
+                       "the liquid water down to 0.01");
+      }
+      if (seb_prognostic_q_max < seb_soil_porosity) {
+          amrex::Abort("erf.radiation.seb_prognostic_q_max (" +
+                       std::to_string(seb_prognostic_q_max) + ") must be at or above "
+                       "erf.radiation.seb_soil_porosity (" + std::to_string(seb_soil_porosity) +
+                       ") with erf.radiation.seb_soil_freezing_enable = true: melt water "
+                       "fills the pores");
+      }
+      const amrex::Real ice_max = seb_soil_porosity - w_min;
+      if (!(std::isfinite(seb_soil_ice_sfc_default) && seb_soil_ice_sfc_default >= 0.0 &&
+            seb_soil_ice_sfc_default <= ice_max)) {
+          amrex::Abort("erf.radiation.seb_soil_ice_sfc_default must be in [0, " +
+                       std::to_string(ice_max) + "] (the porosity less 0.01); got " +
+                       std::to_string(seb_soil_ice_sfc_default));
+      }
+      if (!(std::isfinite(seb_soil_ice_deep_default) && seb_soil_ice_deep_default >= 0.0 &&
+            seb_soil_ice_deep_default <= ice_max)) {
+          amrex::Abort("erf.radiation.seb_soil_ice_deep_default must be in [0, " +
+                       std::to_string(ice_max) + "] (the porosity less 0.01); got " +
+                       std::to_string(seb_soil_ice_deep_default));
+      }
+      // With the soil water from a file the two defaults below are not the land columns'
+      // water; the hydrology's bounds then act on each column in its first step.
+      if (seb_init_soil_moisture_from_file) { return; }
+      if (seb_q_sfc_default + seb_soil_ice_sfc_default > seb_soil_porosity) {
+          amrex::Abort("erf.radiation.seb_soil_ice_sfc_default (" +
+                       std::to_string(seb_soil_ice_sfc_default) + ") plus seb_q_sfc_default (" +
+                       std::to_string(seb_q_sfc_default) + ") must not exceed "
+                       "erf.radiation.seb_soil_porosity (" + std::to_string(seb_soil_porosity) +
+                       "): ice and liquid water share the pores");
+      }
+      if (seb_q_deep_default + seb_soil_ice_deep_default > seb_soil_porosity) {
+          amrex::Abort("erf.radiation.seb_soil_ice_deep_default (" +
+                       std::to_string(seb_soil_ice_deep_default) + ") plus seb_q_deep_default (" +
+                       std::to_string(seb_q_deep_default) + ") must not exceed "
+                       "erf.radiation.seb_soil_porosity (" + std::to_string(seb_soil_porosity) +
+                       "): ice and liquid water share the pores");
       }
   }
 

@@ -25,6 +25,7 @@
 #include <ERF.H>
 #include <ERF_PlaneAverage.H>
 #include <ERF_DirectionSelector.H>
+#include <ERF_ReadCheckpointMF.H>
 #include <AMReX_VisMF.H>
 #include <AMReX_MultiFabUtil.H>
 #include <ERF_IBSEBSolar.H>
@@ -171,11 +172,11 @@ ERF::init_ibseb ()
         std::string state_file;
         if (!restart_chkfile.empty()) {
             const std::string name = MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "IBSEBFaces");
-            if (FileExists(name)) {
+            if (erf_checkpoint::file_exists_on_io(name)) {
                 state_file = name;
                 m_ibseb[lev]->read_state(state_file);
                 Print() << "[IBSEB] Face state restored from " << restart_chkfile << "\n";
-            } else if (FileExists(MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "IBSEBState") + "_H")) {
+            } else if (erf_checkpoint::file_exists_on_io(MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "IBSEBState") + "_H")) {
                 Abort("erf.ibseb: " + restart_chkfile + " holds the face state as the cell field IBSEBState of an"
                       " earlier ERF; this ERF reads one record per face (Level_" + std::to_string(lev)
                       + "/IBSEBFaces) and cannot unpack it. Restart from a checkpoint written by this ERF, or start"

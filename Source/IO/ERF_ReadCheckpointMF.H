@@ -7,10 +7,29 @@
 #include <AMReX_Geometry.H>
 #include <AMReX_IntVect.H>
 #include <AMReX_MultiFab.H>
+#include <AMReX_MultiFabUtil.H>
+#include <AMReX_ParallelDescriptor.H>
 #include <AMReX_Periodicity.H>
+#include <AMReX_Utility.H>
 #include <AMReX_VisMF.H>
 
 namespace erf_checkpoint {
+
+/**
+ * Whether path exists, as the I/O rank sees it, on every rank.  A restart that reads a field
+ * only when its file is present must take the same branch on every rank, since the read is
+ * collective; asking each rank separately could give different answers where a file system
+ * caches metadata on each node, and costs one query per rank.  This is itself collective:
+ * every rank must call it.
+ */
+inline bool
+file_exists_on_io (const std::string& path)
+{
+    int exists = 0;
+    if (amrex::ParallelDescriptor::IOProcessor()) { exists = amrex::FileExists(path) ? 1 : 0; }
+    amrex::ParallelDescriptor::Bcast(&exists, 1, amrex::ParallelDescriptor::IOProcessorNumber());
+    return exists != 0;
+}
 
 /**
  * The periodicity of geom in x and y only. For planar fields, and for the terrain heights,

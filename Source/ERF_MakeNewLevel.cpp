@@ -856,10 +856,18 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
         }
         rad_interp_from_coarse_pending[lev] = use_surface_only ? 1 : 0;
 
-        // SLM must allocate its exposed fields before ERF reads the WRF
-        // surface fields into them. NoahMP initialization remains deferred
-        // until the atmospheric state has been filled from coarse.
-        if (use_surface_only && solverChoice.lsm_type == LandSurfaceType::SLM) {
+        // SLM must allocate its exposed fields before ERF reads the level's own file into
+        // them (init_from_wrfinput, init_lsm_from_metgrid), whether or not the atmospheric
+        // state comes from the file too: a nest whose file starts after level 0 is made here,
+        // during the run (erf-model/ERF#5559). With its own file the level takes nothing from
+        // its parent, as in MakeNewLevelFromScratch, which also builds SLM before the read.
+        // SLM::Init takes only the layout of the still-empty state here, not its values: the
+        // canopy is set from the air by init_wrfinput_vars on the level's first
+        // Update_Lsm_Vars (a new SLM starts with first_step), after the state is filled, and
+        // the reference height from the terrain on its first Advance (initialize_zrefxy).
+        // NoahMP initialization remains deferred until the atmospheric state has been filled
+        // from coarse.
+        if (solverChoice.lsm_type == LandSurfaceType::SLM) {
             make_lsm_at_level(lev, false, lev-1, false, true);
             lsm_initialized = true;
         }
@@ -1891,6 +1899,15 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // The custom forcing of this level, on its new grids
     init_custom_forcing(lev, time);
 
+    // SHOC's carried state, on the new grids where the old ones cover them. Elsewhere SHOC
+    // starts afresh, as on a new level.
+    if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_carried_state()) {
+        MultiFab shoc_carried(ba, dm, ShocDriver::NumCarried, 0);
+        ShocDriver::set_carried_state_unknown(shoc_carried);
+        native_shoc_driver[lev]->get_carried_state(shoc_carried);
+        native_shoc_driver[lev]->set_carried_state(shoc_carried);
+    }
+
     // Particle redistribute handled in timeStep() after regrid() completes.
     // Calling it here causes stale-grid crashes.
 }
@@ -1916,9 +1933,8 @@ ERF::ClearLevel (int lev)
     if (auxiliary_inert_tracer && auxiliary_inert_tracer->is_defined(lev)) {
         auxiliary_inert_tracer->destroy(lev);
     }
-    // A fresh SHOC driver, as on restart: the old one's diagnostics (the cloud fraction
-    // radiation reads) and previous-step state must not carry over to a level later made
-    // again on the same grids
+    // A fresh SHOC driver: the old one's diagnostics (the cloud fraction radiation reads)
+    // and carried state must not carry over to a level later made again on the same grids
     if (native_shoc_driver[lev]) {
         native_shoc_driver[lev] = std::make_unique<ShocDriver>(lev, solverChoice);
     }

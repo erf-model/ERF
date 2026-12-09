@@ -22,6 +22,7 @@
 #include <AMReX_Utility.H>
 
 #include "ERF_EOS.H"
+#include "ERF_ReadCheckpointMF.H"
 #include "ERF_SurfaceTemperature.H"
 
 namespace erf_checkpoint_surface_temperature {
@@ -60,9 +61,9 @@ first_legacy_surface_temperature_level (const std::string& checkpointname,
                                          const int finest_level)
 {
     for (int lev = 0; lev <= finest_level; ++lev) {
-        const bool has_sst = amrex::FileExists(
+        const bool has_sst = erf_checkpoint::file_exists_on_io(
             amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "SST_0_H"));
-        const bool has_tsk = amrex::FileExists(
+        const bool has_tsk = erf_checkpoint::file_exists_on_io(
             amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TSK_0_H"));
         if (has_sst || has_tsk) {
             return lev;
@@ -803,7 +804,7 @@ read_surface_temperature_provenance (const std::string& checkpointname,
 {
     int marker_version = 0;
     const std::string marker_name = checkpointname + "/" + contract_file_name;
-    if (amrex::FileExists(marker_name)) {
+    if (erf_checkpoint::file_exists_on_io(marker_name)) {
         amrex::Vector<char> marker_chars;
         amrex::ParallelDescriptor::ReadAndBcastFile(marker_name, marker_chars);
         std::istringstream marker_stream(std::string(marker_chars.dataPtr()),
@@ -827,7 +828,7 @@ read_surface_temperature_provenance (const std::string& checkpointname,
         StoredSurfaceTemperature::Absolute)
     {
         const std::string job_info_name = checkpointname + "/job_info";
-        if (amrex::FileExists(job_info_name)) {
+        if (erf_checkpoint::file_exists_on_io(job_info_name)) {
             amrex::Vector<char> job_info_chars;
             amrex::ParallelDescriptor::ReadAndBcastFile(job_info_name, job_info_chars);
             std::istringstream job_info_stream(std::string(job_info_chars.dataPtr()),

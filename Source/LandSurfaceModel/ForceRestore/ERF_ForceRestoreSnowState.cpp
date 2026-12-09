@@ -26,6 +26,8 @@ ForceRestoreSnow::params (const RadChoice& rc)
     p.albedo = rc.seb_snow_albedo;
     p.c_s    = rc.seb_surface_heat_capacity;
     p.t_max  = rc.seb_prognostic_t_max_k;
+    p.t_min  = rc.seb_prognostic_t_min_k;
+    p.z0n    = rc.seb_snow_roughness_length_m;
     return p;
 }
 
@@ -172,6 +174,28 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
 }
 
 void
+ForceRestoreSnow::apply_roughness (int lev, MultiFab& z0, const ForceRestoreSnowParams& prm) const
+{
+    if (!defined(lev)) { return; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(z0.boxArray() == m_swe[lev]->boxArray() &&
+                                     z0.DistributionMap() == m_swe[lev]->DistributionMap(),
+        "ForceRestoreSnow::apply_roughness: the roughness is not on the layout of the snow");
+    // Valid cells only: step() does not refresh the ghost cells of W_n.
+    for (MFIter mfi(z0, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        Array4<Real> z = z0.array(mfi);
+        Array4<const Real> wn = m_swe[lev]->const_array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            // A water column (value <= 0) keeps its marker; the snow is not kept there.
+            if (z(i, j, k) > Real(0.0)) {
+                z(i, j, k) = force_restore_snow_roughness(z(i, j, k), wn(i, j, k), prm);
+            }
+        });
+    }
+}
+
+void
 ForceRestoreSnow::write_checkpoint (int lev, const std::string& checkpointname) const
 {
     if (!defined(lev)) { return; }
@@ -190,8 +214,8 @@ ForceRestoreSnow::read_checkpoint (int lev, const std::string& restart_chkfile,
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SnowSWE");
     const std::string totals_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SnowTotals");
-    const bool has_swe = amrex::FileExists(swe_name + "_H");
-    const bool has_totals = amrex::FileExists(totals_name + "_H");
+    const bool has_swe = erf_checkpoint::file_exists_on_io(swe_name + "_H");
+    const bool has_totals = erf_checkpoint::file_exists_on_io(totals_name + "_H");
     // A checkpoint written without the snow layer has no snow: it starts from the input.
     if (!has_swe && !has_totals) {
         // Once, not per level.

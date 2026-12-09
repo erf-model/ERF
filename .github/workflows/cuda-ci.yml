@@ -84,9 +84,8 @@ jobs:
         run: Submodules/AMReX/.github/workflows/dependencies/dependencies_nvcc.sh ${{matrix.cuda_ver}}
       - name: Install CCache
         run: Submodules/AMReX/.github/workflows/dependencies/dependencies_ccache.sh
-      # GHCR trunk per configuration; the old Actions cache seeds the first restore.
+      # GHCR trunk per configuration.
       - name: Restore Cache
-        id: ghcr-cache
         uses: ./.github/actions/ccache-trunk
         with:
           mode: restore
@@ -94,15 +93,6 @@ jobs:
           path: ~/.cache/ccache
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Restore legacy Actions cache
-        if: steps.ghcr-cache.outputs.hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ccache
-          key: ccache-${{ github.workflow }}-${{ github.job }}-${{ matrix.mesh_precision }}-git-${{ github.sha }}
-          restore-keys: |
-               ccache-${{ github.workflow }}-${{ github.job }}-${{ matrix.mesh_precision }}-git-
       - name: Show disk space
         run: df -h
       # Also builds the SDM ML-uphys diagnostics (build only, no tests).
@@ -194,3 +184,4 @@ jobs:
             ${{ github.workspace }}/build-${{ matrix.cuda_pkg }}/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: ignore
           retention-days: 7
+          overwrite: true

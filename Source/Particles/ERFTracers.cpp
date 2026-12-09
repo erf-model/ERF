@@ -1,6 +1,7 @@
 #include <string>
 #include <ERF.H>
 #include <ERFPC.H>
+#include <ERF_ReadCheckpointMF.H>
 
 #ifdef ERF_USE_PARTICLES
 
@@ -66,7 +67,7 @@ void ERF::restartTracers ( ParGDBBase* a_gdb,
             AMREX_ASSERT(m_use_tracer_particles);
             std::string m_name = ERFParticleNames::tracers;
             std::string HeaderFileName(a_fname + "/" + m_name + "/Header");
-            if (FileExists(HeaderFileName)) {
+            if (erf_checkpoint::file_exists_on_io(HeaderFileName)) {
                 ERFPC* pc = new ERFPC(a_gdb, m_name);
                 pc->Restart(a_fname, m_name);
                 amrex::Print() << "Restarted " << pc->TotalNumberOfParticles() << " tracer particles.\n";

@@ -259,11 +259,13 @@ TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
         "t_surf", "q_surf", "z0", "u_10m", "v_10m", "u_east_10m", "v_north_10m",
         "OLR", "topographic_shadow", "terrain_direct_factor", "terrain_incidence",
         "unshaded_sw_flux_dn", "terrain_sw_flux_dn", "seb_t_sfc", "seb_q_sfc",
-        "seb_hfx", "seb_lh", "seb_sw_net", "ibseb_ground_shadow",
+        "seb_hfx", "seb_lh", "seb_ground_heat_flux", "seb_sw_net", "ibseb_ground_shadow",
         "seb_lw_net", "ibseb_ground_wall_view",
         "seb_t_deep", "seb_q_deep", "seb_albedo", "seb_emissivity", "seb_rain_rate", "seb_rain_total",
         "seb_runoff_total", "seb_drainage_total", "seb_deficit_total",
         "seb_snow_swe", "seb_snowfall_total", "seb_snow_sublimation_total", "seb_snow_melt_total",
+        "seb_soil_ice_sfc", "seb_soil_ice_deep", "seb_soil_freeze_sfc_total",
+        "seb_soil_melt_sfc_total", "seb_soil_freeze_deep_total", "seb_soil_melt_deep_total",
         "seb_soil_factor", "seb_veg_fraction", "seb_canopy_resistance", "seb_soil_resistance",
         "seb_ground_rh", "seb_canopy_hs", "seb_sw_down", "seb_lw_down",
         "sens_flux", "laten_flux",
@@ -1626,7 +1628,7 @@ TEST(Plotfile2DSampledField, DryRunUsesZeroVaporForThermodynamicFields)
 
 // Motivation: Wind fields should be first-class sampled-level fields, not
 // special-case output names that bypass descriptor metadata.
-TEST(Plotfile2DSampledField, WindFieldsAreCataloguedAndAlwaysAvailable)
+TEST(Plotfile2DSampledField, WindFieldsAreCatalogedAndAlwaysAvailable)
 {
     SolverChoice sc;
     const auto available = available_sampled_field_names(sc);

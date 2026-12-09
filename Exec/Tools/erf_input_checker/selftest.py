@@ -181,7 +181,7 @@ CASES: List[Tuple[str, str, List[Tuple[str, str]], List[Tuple[str, str]]]] = [
     ("retired value EAMXX_SHOC", "erf.pbl_type = EAMXX_SHOC", [("ERROR", "erf.pbl_type")], []),
     ("legacy SHOC is native SHOC", "erf.pbl_type = SHOC\nzlo.type = surface_layer", [("WARNING", "erf.pbl_type")], [("ERROR", "erf.pbl_type")]),
     ("retired key shoc apply_tms", "erf.shoc.apply_tms = false", [("ERROR", "erf.shoc.apply_tms")], []),
-    ("misspelt key", "erf.dynamicViscosity = 1e-5", [("WARNING", "erf.dynamicViscosity")], []),
+    ("misspelled key", "erf.dynamicViscosity = 1e-5", [("WARNING", "erf.dynamicViscosity")], []),
     ("duplicate differing", "erf.fixed_dt = 2.0", [("WARNING", "erf.fixed_dt")], []),
     ("gravity missing", "erf.init_type = Input_Sounding", [("WARNING", "erf.use_gravity")], []),
     ("real keys in ideal deck", "erf.nc_bdy_file = wrfbdy_d01", [("WARNING", "erf.nc_bdy_file")], []),

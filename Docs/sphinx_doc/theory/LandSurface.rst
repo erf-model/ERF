@@ -71,20 +71,19 @@ setup file can be written as CDL text and turned into NetCDF with ``ncgen -o wrf
 
 **The setup file of a run started from WRF or met_em files.** For a run started from a
 ``wrfinput`` file (``erf.init_type = WRFInput``), the setup file should be that same file, so
-that Noah-MP's land state and ERF's terrain and land mask come from one source:
+that Noah-MP's land state and ERF's terrain and land mask come from one source.  Leave
+``ERF_SETUP_FILE_01`` out of ``namelist.erf`` and ERF gives Noah-MP the file named by
 
 .. code-block:: bash
 
     # inputs
     erf.nc_init_file_0 = "wrfinput_d01"
 
-    # namelist.erf
-    ERF_SETUP_FILE_01 = "wrfinput_d01"
-
-and likewise ``ERF_SETUP_FILE_02`` and ``erf.nc_init_file_1`` for a refined level with its own
-file.  ERF warns at startup when the two name different files; a different file is allowed, for
-example a land state spun up separately, but its land mask must then agree with ERF's (see
-below).  Noah-MP cannot yet start from ``met_em`` files (issue
+and likewise ``erf.nc_init_file_1`` for a refined level with its own file, where
+``ERF_SETUP_FILE_02`` is left out; ERF says at startup which file each level takes.  A
+``namelist.erf`` that does name a setup file is followed.  ERF warns at startup when that file
+differs from ``erf.nc_init_file_<lev>``; a different file is allowed, for example a land state
+spun up separately, but its land mask must then agree with ERF's (see below).  Noah-MP cannot yet start from ``met_em`` files (issue
 `#5514 <https://github.com/erf-model/ERF/issues/5514>`__): a run with ``erf.init_type =
 Metgrid`` needs a ``wrfinput`` file as Noah-MP's setup file, or can use SLM, which builds its
 land state from the ``met_em`` files.
@@ -263,8 +262,9 @@ keys are written in full.
        (option 2); optional dynamic vegetation.
      - SLM's defaults (``slm.landtype0 = 16``, ``slm.LAI0 = 0``) give bare soil.
    * - Snow and frozen soil
-     - Optional single snow bucket on bare ground (``seb_snow_enable``, default false). No
-       frozen soil.
+     - Optional single snow bucket on bare ground (``seb_snow_enable``, default false).
+       Optional soil ice in two reservoirs with its latent heat
+       (``seb_soil_freezing_enable``, default false; Boone et al. 2000).
      - No snow. No latent heat of soil freezing; no water moves between a frozen layer and its
        neighbor. Stops if the canopy of a vegetated cell is at or below 273.15 K.
      - Several snow layers (``NSNOW``); frozen soil and supercooled water.
@@ -308,7 +308,8 @@ keys are written in full.
      - --
    * - Tests
      - Unit tests against closed forms (Noilhan and Planton 1989, Mahfouf and Noilhan 1996,
-       Douville et al. 1995). CTests for soil moisture, hydrology, snow and the land mask; the
+       Douville et al. 1995, Boone et al. 2000). CTests for soil moisture, hydrology, snow,
+       soil ice and the land mask; the
        multi-level, regrid, restart and surface-layer-flux CTests are registered but disabled.
      - Restart, regrid, two-level and new-level CTests (bitwise), and a frozen-canopy abort test.
        The gold-file cases need ``ERF_TEST_ENABLE_EXTRA_LSM_TESTS`` and files from

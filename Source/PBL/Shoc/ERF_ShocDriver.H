@@ -103,6 +103,24 @@ public:
     const amrex::MultiFab& shear_prod_diagnostics () const { return m_shear_prod_cc; }
     const amrex::MultiFab& buoy_prod_diagnostics () const { return m_buoy_prod_cc; }
     const amrex::MultiFab& diss_tke_diagnostics () const { return m_diss_tke_cc; }
+    // SHOC's cloud fraction from its last call, or from set_carried_state before its first
+    bool has_cloud_fraction () const { return m_shoc_cldfrac_cc.isDefined(); }
+
+    // The state SHOC carries from one call to the next, packed for checkpoints and regrids:
+    // its tk and tkh, a flag that is 1 where they are SHOC's own (and 0 where SHOC seeds them
+    // from the host eddy diffusivities), its buoyancy flux, and its cloud fraction, which
+    // radiation reads before SHOC's next call (a negative value there means none, so radiation
+    // takes the binary cloud fraction in that cell)
+    enum CarriedComp { Carried_tk = 0, Carried_tkh, Carried_known, Carried_wthv_sec,
+                       Carried_cldfrac, NumCarried };
+    bool has_carried_state () const { return m_prev_turb_valid; }
+    // Copies the carried state into dst wherever this level's grids cover it, and leaves the
+    // rest of dst as it is
+    void get_carried_state (amrex::MultiFab& dst) const;
+    // Takes the carried state from src, whose grids become this level's
+    void set_carried_state (const amrex::MultiFab& src);
+    // Marks every cell of mf as holding no carried state
+    static void set_carried_state_unknown (amrex::MultiFab& mf);
 
 private:
     int m_lev;

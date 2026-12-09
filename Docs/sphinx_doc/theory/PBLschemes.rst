@@ -20,10 +20,9 @@ for any quantity :math:`\phi`). PBL schemes may be used in
 conjunction with an LES model that specifies horizontal turbulent transport, in
 which case the vertical component of the LES model is ignored.
 
-Right now, ERF supports several PBL schemes: MYNN Level 2.5, MYJ, native SHOC,
-MRF, and YSU.
+ERF supports several PBL schemes: MYNN Level 2.5, MYNN-EDMF, MYJ, native SHOC, MRF and YSU.
 
-The MYNN Level 2.5 model is the Mellor-Yamada-Nakanishi-Niino Level 2.5 model, largely matching the original forumulation proposed by Nakanishi and Niino in a series of papers from 2001 to 2009.
+The MYNN Level 2.5 model is the Mellor-Yamada-Nakanishi-Niino Level 2.5 model, largely matching the original formulation proposed by Nakanishi and Niino in a series of papers from 2001 to 2009.
 
 .. _MYNN25:
 
@@ -122,20 +121,20 @@ the implementation of MYNN PBL models in ERF.
 MYNN-EDMF Level 2.5 PBL Model
 -----------------------------
 
-.. warning::
+.. note::
 
-   Implementation is in progress with basic support.
+   ERF's MYNN-EDMF is a port of the MYNN-EDMF scheme of WRF.  It is tested in ERF's
+   continuous integration for results that do not depend on the domain decomposition, but it
+   has not yet been compared with WRF on a real case.
 
-More recent advancements that add significant complexity to the MYNN scheme have been incorporated into WRF, as described in Olson et al. 2019. These advancements are not included in ERF, but may be in the future.
+MYNN-EDMF extends the MYNN Level 2.5 model with the advancements that Olson et al. (2019)
+describe for WRF: an eddy-diffusivity mass-flux (EDMF) treatment of the nonlocal transport by
+convective plumes, with its coupling to the subgrid clouds.
 
 .. _MYJ:
 
 MYJ PBL Model
 -------------
-
-.. warning::
-
-   Implementation is in progress with basic support.
 
 The Mellor-Yamada-Janjic (MYJ) scheme is a 1.5-order turbulence closure that solves
 a prognostic equation for turbulent kinetic energy (TKE). It uses a local closure approach
@@ -597,10 +596,6 @@ References
 MRF PBL Model
 -------------
 
-.. warning::
-
-   Implementation is in progress with basic support. Need to be tuned in future for real flows.
-
 The Medium Range Forecast (MRF) PBL model is a nonlocal boundary layer scheme that was originally
 developed for the MRF model, which was used in the NCEP global forecast system. It is a nonlocal
 scheme that uses a countergradient diffusion approach to model vertical turbulent transport within
@@ -984,225 +979,6 @@ or shear-driven ABL and collapse the PBL height to its floor.
 
 The flux carries 5 ghost columns, so with the fire boost ``erf.pblh_smoothing_passes`` is at most 5.
 
-Older MRF Enhancements (Deprecated/Documented for Historical Completeness)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-These features are historically documented but superseded by the above enhancements:
-
-Iterative Thermal Excess Correction
-""""""""""""""""""""""""""""""""""""
-
-**Purpose:** The thermal excess correction (:math:`\theta_T`) modifies the surface virtual potential
-temperature to account for cumulative heating effects in the PBL. The iterative method refines this
-estimate through multiple passes, similar to WRF's HGAMT/HGAMQ formulation, providing better estimates
-than the single-pass simple method:
-
-.. math::
-
-   \theta_T = -b \frac{u_* \theta_*}{w_*}
-
-**Parameters:**
-
-- ``pbl.enable_mrf_iterative_thermal_excess`` (bool): Enable iterative refinement (default: false)
-- ``pbl.mrf_thermal_excess_iterations`` (int): Number of refinement iterations (default: 3)
-
-**Usage Example:**
-
-.. code-block:: bash
-
-   pbl.pbl_type = "mrf"
-   pbl.enable_mrf_iterative_thermal_excess = true
-   pbl.mrf_thermal_excess_iterations = 3
-
-**Physical Justification:**
-
-- Simple method: Valid for most stable/neutral conditions
-- Iterative method: Better for strong convective conditions with multiple heating cycles
-- Convergence: Typically reaches solution within 3-5 iterations
-
-Saturated Layer Handling (IMVDIF)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**Purpose:** Modulates moisture diffusivity in cloud/saturated layers using a height-dependent cloud
-fraction estimate. This addresses the reduced diffusivity characteristic of stratocumulus-topped
-boundary layers and fog/stratus evolution.
-
-**Parameters:**
-
-- ``pbl.enable_mrf_cloudy_layers`` (bool): Enable cloud-aware modulation (default: false)
-- ``pbl.mrf_cloud_diffusivity_factor`` (Real): Diffusivity reduction factor in cloudy layers (default: 0.8)
-
-  - Range: [0, 1]
-  - 1.0 = no reduction (default diffusivity)
-  - 0.8 = 20% reduction in cloudy regions
-  - 0.0 = complete suppression
-
-**Implementation Details:**
-
-- Uses a simple heuristic: reduces diffusivity in lower layers (z < 2000 m)
-- Gradual transition: full reduction near surface, tapering upward
-- Can be enhanced with actual cloud fraction variables from microphysics
-
-**Usage Example:**
-
-.. code-block:: bash
-
-   pbl.pbl_type = "mrf"
-   pbl.enable_mrf_cloudy_layers = true
-   pbl.mrf_cloud_diffusivity_factor = 0.8
-
-**Physical Justification:**
-
-- Stratocumulus layers are less turbulent than well-mixed layers
-- Reduced diffusivity better captures cloud-top entrainment dynamics
-- Improves representation of fog/stratus evolution
-
-Countergradient Term Bounding
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**Purpose:** Applies bounds to countergradient (non-local) turbulent flux terms, preventing unrealistic
-amplification of fluxes. This follows WRF's approach with GAMCRT and GAMCRQ parameters.
-
-**Parameters:**
-
-- ``pbl.enable_mrf_countergradient_bounds`` (bool): Enable bounds (default: false)
-- ``pbl.mrf_countergradient_max_theta`` (Real): Maximum heat countergradient (default: 3.0)
-
-  - WRF equivalent: GAMCRT = 3
-
-- ``pbl.mrf_countergradient_max_q`` (Real): Maximum moisture countergradient (default: 0.002)
-
-  - WRF equivalent: GAMCRQ = 2E-3
-
-**Implementation Details:**
-
-The bounds are applied as:
-
-.. code-block:: cpp
-
-   cg_theta = min(countergradient_theta, mrf_countergradient_max_theta)
-   cg_q = min(countergradient_q, mrf_countergradient_max_q)
-
-**Usage Example:**
-
-.. code-block:: bash
-
-   pbl.pbl_type = "mrf"
-   pbl.enable_mrf_countergradient = true
-   pbl.enable_mrf_countergradient_bounds = true
-   pbl.mrf_countergradient_max_theta = 3.0
-   pbl.mrf_countergradient_max_q = 0.002
-
-**Physical Justification:**
-
-- Prevents countergradient fluxes from exceeding realistic bounds
-- Critical for very strong convective conditions
-- Improves model stability in extreme parameter regimes
-
-Iterative Thermal Excess Correction
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**Purpose:** The thermal excess correction (:math:`\theta_T`) modifies the surface virtual potential temperature to account for cumulative heating effects in the PBL. The iterative method refines this estimate through multiple passes, similar to WRF's HGAMT/HGAMQ formulation, providing better estimates than the single-pass simple method:
-
-.. math::
-
-   \theta_T = -b \frac{u_* \theta_*}{w_*}
-
-**Parameters:**
-
-- ``pbl.enable_mrf_iterative_thermal_excess`` (bool): Enable iterative refinement (default: false)
-- ``pbl.mrf_thermal_excess_iterations`` (int): Number of refinement iterations (default: 3)
-
-**Usage Example:**
-
-.. code-block:: bash
-
-   pbl.pbl_type = "mrf"
-   pbl.enable_mrf_iterative_thermal_excess = true
-   pbl.mrf_thermal_excess_iterations = 3
-
-**Physical Justification:**
-
-- Simple method: Valid for most stable/neutral conditions
-- Iterative method: Better for strong convective conditions with multiple heating cycles
-- Convergence: Typically reaches solution within 3-5 iterations
-
-Saturated Layer Handling (IMVDIF)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**Purpose:** Modulates moisture diffusivity in cloud/saturated layers using a height-dependent cloud fraction estimate. This addresses the reduced diffusivity characteristic of stratocumulus-topped boundary layers and fog/stratus evolution.
-
-**Parameters:**
-
-- ``pbl.enable_mrf_cloudy_layers`` (bool): Enable cloud-aware modulation (default: false)
-- ``pbl.mrf_cloud_diffusivity_factor`` (Real): Diffusivity reduction factor in cloudy layers (default: 0.8)
-
-  - Range: [0, 1]
-  - 1.0 = no reduction (default diffusivity)
-  - 0.8 = 20% reduction in cloudy regions
-  - 0.0 = complete suppression
-
-**Implementation Details:**
-
-- Uses a simple heuristic: reduces diffusivity in lower layers (z < 2000 m)
-- Gradual transition: full reduction near surface, tapering upward
-- Can be enhanced with actual cloud fraction variables from microphysics
-
-**Usage Example:**
-
-.. code-block:: bash
-
-   pbl.pbl_type = "mrf"
-   pbl.enable_mrf_cloudy_layers = true
-   pbl.mrf_cloud_diffusivity_factor = 0.8
-
-**Physical Justification:**
-
-- Stratocumulus layers are less turbulent than well-mixed layers
-- Reduced diffusivity better captures cloud-top entrainment dynamics
-- Improves representation of fog/stratus evolution
-
-Countergradient Term Bounding
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**Purpose:** Applies bounds to countergradient (non-local) turbulent flux terms, preventing unrealistic amplification of fluxes. This follows WRF's approach with GAMCRT and GAMCRQ parameters.
-
-**Parameters:**
-
-- ``pbl.enable_mrf_countergradient_bounds`` (bool): Enable bounds (default: false)
-- ``pbl.mrf_countergradient_max_theta`` (Real): Maximum heat countergradient (default: 3.0)
-
-  - WRF equivalent: GAMCRT = 3
-
-- ``pbl.mrf_countergradient_max_q`` (Real): Maximum moisture countergradient (default: 0.002)
-
-  - WRF equivalent: GAMCRQ = 2E-3
-
-**Implementation Details:**
-
-The bounds are applied as:
-
-.. code-block:: cpp
-
-   cg_theta = min(countergradient_theta, mrf_countergradient_max_theta)
-   cg_q = min(countergradient_q, mrf_countergradient_max_q)
-
-**Usage Example:**
-
-.. code-block:: bash
-
-   pbl.pbl_type = "mrf"
-   pbl.enable_mrf_countergradient = true
-   pbl.enable_mrf_countergradient_bounds = true
-   pbl.mrf_countergradient_max_theta = 3.0
-   pbl.mrf_countergradient_max_q = 0.002
-
-**Physical Justification:**
-
-- Prevents countergradient fluxes from exceeding realistic bounds
-- Critical for very strong convective conditions
-- Improves model stability in extreme parameter regimes
-
 High-Resolution Grid-Dependent Diffusivity Bounds
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -1210,7 +986,7 @@ High-Resolution Grid-Dependent Diffusivity Bounds
 
 **Parameters:**
 
-- ``pbl.pbl_mrf_highres_bounds`` (bool): Enable high-resolution grid-dependent bounds (default: false)
+- ``erf.pbl_mrf_highres_bounds`` (bool): Enable high-resolution grid-dependent bounds (default: false)
 
 **Implementation Details:**
 
@@ -1234,68 +1010,19 @@ Whether scalars should have different coefficients is erf-model/ERF#5080. Before
 left ``Scalar_v`` at zero, so a run with MRF and no LES model did not mix the passive
 scalars vertically at all, and with an LES model alongside they took its vertical value.
 
-Combined Usage Examples
-^^^^^^^^^^^^^^^^^^^^^^^
-
-**Default Configuration (All Features Off):**
+Default Configuration
+^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
-   # Standard MRF configuration (existing parameters)
-   pbl.pbl_type = "mrf"
-   pbl.pbl_mrf_Ribcr = 0.5
-   pbl.pbl_mrf_const_b = 7.8
-   pbl.pbl_mrf_sf = 0.1
+   # Standard MRF configuration
+   erf.pbl_type = "MRF"
+   erf.pbl_mrf_Ribcr = 0.5
+   erf.pbl_mrf_const_b = 7.8
+   erf.pbl_mrf_sf = 0.1
 
-Use this configuration for:
-
-- Standard ABL simulations
-- Backward compatibility
-- Neutral/stable boundary layers
-
-**Conservative Enhancement:**
-
-.. code-block:: bash
-
-   pbl.pbl_type = "mrf"
-   pbl.enable_mrf_iterative_thermal_excess = true
-   pbl.mrf_thermal_excess_iterations = 3
-
-Use for: Improving strong convection without other changes
-
-**Cloud-Aware Configuration:**
-
-.. code-block:: bash
-
-   pbl.pbl_type = "mrf"
-   pbl.enable_mrf_cloudy_layers = true
-   pbl.mrf_cloud_diffusivity_factor = 0.8
-
-Use for: Stratocumulus-topped or fog/stratus simulations
-
-**Full WRF-Style Configuration:**
-
-.. code-block:: bash
-
-   pbl.pbl_type = "mrf"
-   pbl.enable_mrf_iterative_thermal_excess = true
-   pbl.mrf_thermal_excess_iterations = 3
-   pbl.enable_mrf_cloudy_layers = true
-   pbl.mrf_cloud_diffusivity_factor = 0.8
-   pbl.enable_mrf_countergradient = true
-   pbl.enable_mrf_countergradient_bounds = true
-   pbl.mrf_countergradient_max_theta = 3.0
-   pbl.mrf_countergradient_max_q = 0.002
-
-Use for: Maximum realism in challenging conditions
-
-Performance Impact
-^^^^^^^^^^^^^^^^^^
-
-- **Iterative thermal excess**: ~1-5% additional computation
-- **Cloud-aware moisture**: <1% overhead (simple height-based heuristic)
-- **Countergradient bounds**: <1% overhead (minimal arithmetic)
-- **Total impact with all enabled**: ~1-5% runtime increase
+Use this configuration for standard ABL simulations and neutral or stable boundary layers;
+the enhancements above are switched on one at a time on top of it.
 
 .. _MRFReferences:
 
@@ -1316,7 +1043,7 @@ YSU PBL Model
 incomplete YSU implementation existed; that implementation has been removed, and
 ``YSUNew`` is still accepted as a deprecated name for ``YSU``.
 
-The Yonsei University (YSU) PBL model is another commonly use scheme in WRF. It includes nonlocal mixing with  contergradient diffusion within
+The Yonsei University (YSU) PBL model is another commonly used scheme in WRF. It includes nonlocal mixing with countergradient diffusion within
 the PBL, and a local mixing treatment outside the PBL.
 
 Turbulent diffusion for prognostic variables (:math:`C, u, v, \theta, q_k`), where :math:`q_k` includes all moisture variables and :math:`C`
@@ -1331,7 +1058,9 @@ any additional scalars (other terms in the equations omitted for brevity):
 
 .. note::
 
-   Not applied for vertical velocity?
+   The countergradient and entrainment terms are applied to :math:`\theta`, the moisture
+   variables and :math:`u` and :math:`v`, not to :math:`w`.  The eddy viscosity itself does
+   reach :math:`w`, through the stress tensor, as for every PBL scheme in ERF.
 
 Where for each variable the turbulent diffusion coefficient :math:`K_c`, countergradient correction :math:`\gamma_c`,
 and entrainment flux at the PBL top :math:`\overline{\left(w'c' \right)_h}` must be diagnosed for each variable.
