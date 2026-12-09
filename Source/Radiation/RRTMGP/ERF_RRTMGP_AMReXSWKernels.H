@@ -202,6 +202,49 @@ increment_2stream (RealT& tau1, RealT& ssa1, RealT& g1, RealT tau2, RealT ssa2, 
 }
 
 /**
+ * Direct-beam reflectance Rdir and transmittance Tdir of a layer (Meador and Weaver,
+ * 1980, Eqs. 14 and 15, before the energy clamp), for the cosine mu0 of the solar
+ * zenith angle; Tnoscat_mu0 = exp(-tau/mu0) is the unscattered transmittance for that
+ * mu0. RT_diffuse is the reciprocal of the denominator of Eqs. 25 and 26, which does
+ * not depend on mu0. The denominator 1 - (k mu0)^2 must not be near zero: see
+ * sw_two_stream.
+ */
+template <typename RealT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void
+sw_two_stream_direct (RealT mu0, RealT Tnoscat_mu0, RealT w0, RealT g, RealT gamma1, RealT gamma2,
+                      RealT k, RealT exp_minusktau, RealT exp_minus2ktau, RealT RT_diffuse,
+                      RealT& Rdir, RealT& Tdir) noexcept
+{
+    RealT gamma3= (2. - 3. * mu0  *     g ) * .25;
+    RealT gamma4=  1. - gamma3;
+
+    RealT alpha1 = gamma1 * gamma4 + gamma2 * gamma3;           // Eq. 16
+    RealT alpha2 = gamma1 * gamma3 + gamma2 * gamma4;           // Eq. 17
+
+    RealT k_mu     = k * mu0;
+    RealT k_gamma3 = k * gamma3;
+    RealT k_gamma4 = k * gamma4;
+
+    // Equation 14, multiplying top and bottom by exp(-k*tau)
+    //   and rearranging to avoid div by 0.
+    RealT RT_term = w0 * RT_diffuse / (1. - k_mu*k_mu);
+
+    Rdir = RT_term  *
+       ((1. - k_mu) * (alpha2 + k_gamma3)                  -
+        (1. + k_mu) * (alpha2 - k_gamma3) * exp_minus2ktau -
+        2.0 * (k_gamma3 - alpha2 * k_mu)  * exp_minusktau  * Tnoscat_mu0);
+
+    // Equation 15, multiplying top and bottom by exp(-k*tau),
+    //   multiplying through by exp(-tau/mu0) to
+    //   prefer underflow to overflow
+    // Omitting direct transmittance
+    Tdir = -RT_term * ((1. + k_mu) * (alpha1 + k_gamma4) * Tnoscat_mu0 -
+                       (1. - k_mu) * (alpha1 - k_gamma4) * exp_minus2ktau * Tnoscat_mu0 -
+                        2.0 * (k_gamma4 + alpha1 * k_mu)  * exp_minusktau );
+}
+
+/**
  * Two-stream solutions to direct and diffuse reflectance and transmittance for a
  * layer with optical depth tau, single scattering albedo w0, and asymmetery
  * parameter g (Meador and Weaver, 1980, doi:10.1175/1520-0469(1980)037<0630:TSATRT>2.0.CO;2),
@@ -213,24 +256,30 @@ void
 sw_two_stream (RealT mu0, RealT mu0_inv, RealT tau, RealT w0, RealT g,
                RealT& Rdif, RealT& Tdif, RealT& Rdir, RealT& Tdir, RealT& Tnoscat) noexcept
 {
-    RealT eps = std::numeric_limits<RealT>::epsilon();
-
     // Zdunkowski Practical Improved Flux Method "PIFM"
     //  (Zdunkowski et al., 1980;  Contributions to Atmospheric Physics 53, 147-66)
     RealT gamma1= (8. - w0 * (5. + 3. * g)) * .25;
     RealT gamma2=  3. *(w0 * (1. -      g)) * .25;
-    RealT gamma3= (2. - 3. * mu0  *     g ) * .25;
-    RealT gamma4=  1. - gamma3;
 
-    RealT alpha1 = gamma1 * gamma4 + gamma2 * gamma3;           // Eq. 16
-    RealT alpha2 = gamma1 * gamma3 + gamma2 * gamma4;           // Eq. 17
     // Eq 18;  k = SQRT(gamma1**2 - gamma2**2), limited below to avoid div by 0.
-    //   k = 0 for isotropic, conservative scattering; this lower limit on k
-    //   gives relative error with respect to conservative solution
-    //   of < 0.1% in Rdif down to tau = 10^-9
-    RealT k = std::sqrt(std::fmax((gamma1 - gamma2) *
-                                  (gamma1 + gamma2),
-                                  1.e-12));
+    //   k = 0 for isotropic, conservative scattering; in double precision the lower
+    //   limit k^2 >= 1e-12 gives relative error with respect to conservative solution
+    //   of < 0.1% in Rdif down to tau = 10^-9.
+    //   In single precision the limit is k >= 1e-3 / (1 + gamma1*tau): the brackets of
+    //   Eqs. 14 and 15 cancel while RT_term ~ 1 / (2k (1 + gamma1*tau)), so with k = 1e-6
+    //   the float rounding of the brackets became errors of a few percent per layer and
+    //   negative fluxes. Letting the limit fall with tau keeps thick, nearly conservative
+    //   layers accurate; the float error is then below 1e-4 for tau up to 1e4
+    //   (erf-model/ERF#5491)
+    RealT k;
+    if constexpr (sizeof(RealT) == sizeof(float)) {
+        k = std::fmax(std::sqrt(std::fmax((gamma1 - gamma2) * (gamma1 + gamma2), RealT(0.))),
+                      RealT(1.e-3) / (RealT(1.) + gamma1 * tau));
+    } else {
+        k = std::sqrt(std::fmax((gamma1 - gamma2) *
+                                (gamma1 + gamma2),
+                                RealT(1.e-12)));
+    }
     RealT exp_minusktau = std::exp(-tau*k);
 
     // Diffuse reflection and transmission
@@ -249,27 +298,42 @@ sw_two_stream (RealT mu0, RealT mu0_inv, RealT tau, RealT w0, RealT g,
     // Transmittance of direct, unscattered beam. Also used below
     Tnoscat = std::exp(-tau*mu0_inv);
 
-    // Direct reflect and transmission
-    RealT k_mu     = k * mu0;
-    RealT k_gamma3 = k * gamma3;
-    RealT k_gamma4 = k * gamma4;
+    // Direct reflect and transmission.
+    //   Eqs. 14 and 15 have a removable singularity at k mu0 = 1: there both the
+    //   denominator 1 - (k mu0)^2 and the brackets vanish, so near it the rounding of
+    //   the brackets is amplified by 1 / |1 - k mu0| (errors of 1e-2 within 1e-4 of it in
+    //   single precision). Within |1 - k mu0| < t the terms are instead interpolated
+    //   linearly in k mu0 between their values at k mu0 = 1 - t and 1 + t, with mu0 moved
+    //   to (1 -/+ t) / k there. The interpolation error grows as t^2 and the rounding error
+    //   as eps / t, so t = 2 eps^(1/3) balances them: 1e-2 in single precision (error
+    //   below 1e-5) and 1.2e-5 in double (error about 1e-10) (erf-model/ERF#5601)
+    constexpr RealT t_kmu = (sizeof(RealT) == sizeof(float)) ? RealT(9.84e-3) : RealT(1.21e-5);
+    const RealT k_mu = k * mu0;
+    if (std::fabs(RealT(1.) - k_mu) >= t_kmu) {
+        sw_two_stream_direct(mu0, Tnoscat, w0, g, gamma1, gamma2, k,
+                             exp_minusktau, exp_minus2ktau, RT_term, Rdir, Tdir);
+    } else {
+        const RealT mu_lo = (RealT(1.) - t_kmu) / k;
+        const RealT mu_hi = (RealT(1.) + t_kmu) / k;
+        RealT Rdir_lo, Tdir_lo, Rdir_hi, Tdir_hi;
+        sw_two_stream_direct(mu_lo, RealT(std::exp(-tau / mu_lo)), w0, g, gamma1, gamma2, k,
+                             exp_minusktau, exp_minus2ktau, RT_term, Rdir_lo, Tdir_lo);
+        sw_two_stream_direct(mu_hi, RealT(std::exp(-tau / mu_hi)), w0, g, gamma1, gamma2, k,
+                             exp_minusktau, exp_minus2ktau, RT_term, Rdir_hi, Tdir_hi);
+        const RealT a = (k_mu - (RealT(1.) - t_kmu)) / (RealT(2.) * t_kmu);
+        Rdir = Rdir_lo + a * (Rdir_hi - Rdir_lo);
+        Tdir = Tdir_lo + a * (Tdir_hi - Tdir_lo);
+    }
 
-    // Equation 14, multiplying top and bottom by exp(-k*tau)
-    //   and rearranging to avoid div by 0.
-    RT_term =  w0 * RT_term/((std::fabs(1. - k_mu*k_mu) >= eps) ? 1. - k_mu*k_mu : eps);
-
-    Rdir = RT_term  *
-       ((1. - k_mu) * (alpha2 + k_gamma3)                  -
-        (1. + k_mu) * (alpha2 - k_gamma3) * exp_minus2ktau -
-        2.0 * (k_gamma3 - alpha2 * k_mu)  * exp_minusktau  * Tnoscat);
-
-    // Equation 15, multiplying top and bottom by exp(-k*tau),
-    //   multiplying through by exp(-tau/mu0) to
-    //   prefer underflow to overflow
-    // Omitting direct transmittance
-    Tdir = -RT_term * ((1. + k_mu) * (alpha1 + k_gamma4) * Tnoscat -
-                       (1. - k_mu) * (alpha1 - k_gamma4) * exp_minus2ktau * Tnoscat -
-                        2.0 * (k_gamma4 + alpha1 * k_mu)  * exp_minusktau );
+    // Energy conservation: the direct beam reflected and transmitted after scattering
+    //   cannot be negative or exceed what the layer did not transmit unscattered
+    //   (as in rte-rrtmgp; Hogan and Ukkonen).
+    //   Comparisons rather than fmax/fmin: a comparison with NaN is false, so a NaN passes
+    //   through instead of being replaced by a bound and hidden
+    const RealT Rdir_max = RealT(1.) - Tnoscat;
+    Rdir = (Rdir < RealT(0.)) ? RealT(0.) : ((Rdir > Rdir_max) ? Rdir_max : Rdir);
+    const RealT Tdir_max = Rdir_max - Rdir;
+    Tdir = (Tdir < RealT(0.)) ? RealT(0.) : ((Tdir > Tdir_max) ? Tdir_max : Tdir);
 }
 
 /**
