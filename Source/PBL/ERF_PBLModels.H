@@ -246,6 +246,8 @@ ComputeDiffusivityMRF (const amrex::MultiFab& xvel,
  * @param[in]  z_phys_cc  physical cell-center heights
  * @param[in]  moisture_indices  component index mapping for moisture variables
  * @param[in]  qheating_rates  radiation heating rates (SW, LW components); optional
+ * @param[in]  terrain_blank   optional immersed-boundary cell blanking mask
+ * @param[in]  mf_m            optional cell-centered map-scale factors {m_x, m_y}
  */
 void
 ComputeDiffusivityYSU (const amrex::MultiFab& xvel,
@@ -265,7 +267,8 @@ ComputeDiffusivityYSU (const amrex::MultiFab& xvel,
                        const std::unique_ptr<amrex::MultiFab>& z_phys_cc,
                        const MoistureComponentIndices& moisture_indices,
                        const amrex::MultiFab* qheating_rates = nullptr,
-                       const amrex::MultiFab* terrain_blank = nullptr);
+                       const amrex::MultiFab* terrain_blank = nullptr,
+                       amrex::GpuArray<const amrex::MultiFab*, 2> mf_m = {{nullptr, nullptr}});
 
 /**
  * Function for computing vertical derivatives for use in PBL model

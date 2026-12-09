@@ -79,6 +79,9 @@ ForceRestorePrecipRate::end_step (int lev, const SurfacePrecipAccumulationSource
     m_elapsed[lev] += dt;
     const Real elapsed = m_elapsed[lev];
     const int ncomp = m_rate[lev]->nComp();
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     for (MFIter mfi(*m_rate[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         Array4<Real> r = m_rate[lev]->array(mfi);

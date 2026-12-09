@@ -1807,9 +1807,13 @@ IBFaceSet::compute_ground_shadow (MultiFab& shadow) const
     // communication: the shadow field is on this level's boxes.
     const ibseb::RayMap rm = ray_map();
     const Real  z_ground = m_z_ground;
-    for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+    // Each ground column's walk writes that column only: the tiles partition the boxes.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(shadow, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const auto out = shadow.array(mfi);
-        ParallelFor(makeSlab(mfi.validbox(), 2, 0), [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
+        ParallelFor(makeSlab(mfi.tilebox(), 2, 0), [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
             // The start of ibseb::ray_blocked_near(), so the faces' sunlit ground view and
             // this shadow are one walk from one point.
             out(i, j, 0) = ibseb::ray_blocked(rm.center_x(i), rm.center_y(j), z_ground, sx, sy, sz, rm) ? Real(1.0) : Real(0.0);

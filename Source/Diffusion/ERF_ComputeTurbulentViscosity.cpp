@@ -1074,7 +1074,8 @@ void ComputeTurbulentViscosity (double dt,
                               use_terrain_fitted_coords, use_moisture,
                               level, bc_ptr, vert_only, z_phys_nd, z_sfc_nd, z_phys_cc,
                               solverChoice.moisture_indices,
-                              qheating_rates, terrain_blank);
+                              qheating_rates, terrain_blank,
+                              {{mapfac[MapFacType::m_x].get(), mapfac[MapFacType::m_y].get()}});
     } else if (turbChoice.uses_shoc_family()) {
         // NOTE: Nothing to do here. The SHOC class handles setting the vertical
         //       components of eddyDiffs in slow RHS pre.

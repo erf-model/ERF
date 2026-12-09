@@ -322,6 +322,21 @@ public:
           pp, "ysu_moistvars", ysu_moistvars, lev, max_level);
         query_one_or_per_level(
           pp, "pbl_ysunew_highres_bounds", pbl_ysunew_highres_bounds, lev, max_level);
+        // Scale-aware gray-zone options: Shin & Hong (2015) partitioning or Boutle et al. (2014)
+        // power-law-capped diffusivity blending (YSU does not carry 3-D SmnSmn, so pbl_blend_cs
+        // and pbl_blend_use_smag are not used here).
+        query_one_or_per_level(
+          pp, "enable_ysu_shinhong", enable_ysu_shinhong, lev, max_level);
+        query_one_or_per_level(
+          pp, "enable_ysu_shinhong_entrainment", enable_ysu_shinhong_entrainment, lev, max_level);
+        query_one_or_per_level(
+          pp, "pbl_blend_length", pbl_blend_length, lev, max_level);
+        query_one_or_per_level(
+          pp, "pbl_blend_c_max", pbl_blend_c_max, lev, max_level);
+        if (enable_ysu_shinhong && (pbl_blend_length > zero)) {
+          amrex::Abort("erf.enable_ysu_shinhong and erf.pbl_blend_length > 0 cannot both be "
+                       "enabled: both attenuate gray-zone PBL mixing");
+        }
         // Radiative tendency limiter (YSU only)
         query_one_or_per_level(
           pp, "enable_ysu_rad_tend_limiter", enable_ysu_rad_tend_limiter, lev, max_level);
@@ -841,6 +856,14 @@ public:
                      << ysu_moistvars << std::endl;
       amrex::Print() << "    pbl_ysunew_highres_bounds          : "
                      << pbl_ysunew_highres_bounds << std::endl;
+      amrex::Print() << "    enable_ysu_shinhong                : "
+                     << enable_ysu_shinhong << std::endl;
+      amrex::Print() << "    enable_ysu_shinhong_entrainment    : "
+                     << enable_ysu_shinhong_entrainment << std::endl;
+      amrex::Print() << "    pbl_blend_length                   : "
+                     << pbl_blend_length << std::endl;
+      amrex::Print() << "    pbl_blend_c_max                    : "
+                     << pbl_blend_c_max << std::endl;
       // Radiative tendency limiter/smoothing (YSU only)
       amrex::Print() << "    enable_ysu_rad_tend_limiter        : "
                      << enable_ysu_rad_tend_limiter << std::endl;
@@ -1081,6 +1104,38 @@ public:
 
   bool mynnedmf_tendencies = false; // erf.mynnedmf.coupling = tendency
 
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        heat fluxes (HGAMT_v) to the implicit vertical theta solve.
+   * @return True when MRF or YSU is selected with its countergradient switch enabled.
+   */
+  bool uses_theta_countergradient () const noexcept
+  {
+      return (enable_mrf_countergradient && (pbl_type == PBLType::MRF)) ||
+             (enable_ysu_countergradient && (pbl_type == PBLType::YSU));
+  }
+
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        moisture fluxes (HGAMQ_v) to the implicit vertical water-vapor solve.
+   * @return True when MRF is selected with enable_mrf_countergradient (WRF's YSU
+   *         uses HGAMQ only in VPERT for PBL height diagnosis, not in qv diffusion).
+   */
+  bool uses_moisture_countergradient () const noexcept
+  {
+      return enable_mrf_countergradient && (pbl_type == PBLType::MRF);
+  }
+
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        momentum fluxes (HGAMU_v, HGAMV_v) to the implicit vertical momentum solves.
+   * @return True when YSU is selected with enable_ysu_countergradient.
+   */
+  bool uses_momentum_countergradient () const noexcept
+  {
+      return enable_ysu_countergradient && (pbl_type == PBLType::YSU);
+  }
+
   MYNNLevel25 pbl_mynn;
   MYNNLevel2 pbl_mynn_level2; // limiting in the decaying turbulence regime
 
@@ -1112,9 +1167,9 @@ public:
   amrex::Real pbl_ysu_land_Ribcr =
     fourth; // Critical Bulk Richardson number of Land for stable conditions
   bool enable_ysu_countergradient =
-    true; // if true, apply YSU-style HGAMT/HGAMQ/HGAMU/HGAMV countergradient correction
+    true; // if true, apply YSU HGAMT/HGAMU/HGAMV countergradient fluxes (and HGAMQ in VPERT)
   bool enable_ysu_sat_limiter =
-    false; // if true, apply saturation limiter to moisture countergradient
+    false; // if true, apply near-saturation limiter to HGAMQ in VPERT
   bool enable_ysu_topdown =
     true; // if true, enable top-down mixing for cloud-topped boundary layers
   bool enable_ysu_entrainment =
@@ -1126,6 +1181,10 @@ public:
     amrex::Real(1.0e-4); // Cloud water plus cloud ice threshold for YSU (kg/kg)
   bool ysu_moistvars = false; // if true, adds turbulence to moisture
   bool pbl_ysunew_highres_bounds = false; // if true, apply high-resolution grid-dependent diffusivity bounds
+  bool enable_ysu_shinhong =
+    false; // if true, apply Shin & Hong (2015, MWR) scale-aware gray-zone partitioning
+  bool enable_ysu_shinhong_entrainment =
+    true; // if true (with enable_ysu_shinhong), scale PBL-top entrainment diffusivity by species P_NL
   // Radiative tendency limiter (YSU only)
   bool enable_ysu_rad_tend_limiter = false; // if true, guard and bound the qheating_rates top-down forcing
   amrex::Real ysu_rad_tend_limiter_magnitude = amrex::Real(1.0); // Bound on the limited radiative tendency (K/s)
@@ -1255,7 +1314,7 @@ public:
  * @var TurbChoice::enable_ysu_countergradient
  * @brief Whether YSU countergradient corrections are enabled.
  * @var TurbChoice::enable_ysu_sat_limiter
- * @brief Whether YSU applies a saturation limiter to moisture countergradient terms.
+ * @brief Whether YSU applies a near-saturation limiter to HGAMQ in VPERT.
  * @var TurbChoice::enable_ysu_topdown
  * @brief Whether YSU top-down mixing is enabled.
  * @var TurbChoice::enable_ysu_entrainment
@@ -1268,6 +1327,10 @@ public:
  * @brief Whether YSU applies turbulence to moisture variables.
  * @var TurbChoice::pbl_ysunew_highres_bounds
  * @brief Whether YSU applies high-resolution grid-dependent diffusivity bounds.
+ * @var TurbChoice::enable_ysu_shinhong
+ * @brief Whether YSU applies Shin & Hong (2015) scale-aware gray-zone partitioning.
+ * @var TurbChoice::enable_ysu_shinhong_entrainment
+ * @brief Whether YSU scales PBL-top entrainment diffusivity by species P_NL when enable_ysu_shinhong is active.
  * @var TurbChoice::enable_vh96_shear_correction
  * @brief Whether Vogelezang & Holtslag (1996) shear-correction term is enabled.
  * @var TurbChoice::vh96_shear_const_b

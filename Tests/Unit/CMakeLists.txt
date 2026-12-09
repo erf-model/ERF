@@ -199,6 +199,10 @@ target_sources(${erf_exe_name}
     # Motivation: erf.pbl_type = YSUNew, the former name of YSU, must still select YSU,
     # since the original YSU it replaced has been removed.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLTypeInputs.cpp
+    # Motivation: the YSU/MRF gray-zone scale-aware partition functions (Shin & Hong 2015 and
+    # Boutle et al. 2014) must approach 1 on mesoscale grids, 0 on LES grids, peak C_cs -> 2
+    # in the roll-vortex regime, preserve near-surface subgrid transport, and parse for YSU.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLScaleAwareBlending.cpp
     # Motivation: reusable scalar diffusion must honor explicit scalar, coefficient,
     # flux, and tendency components while preserving ERF's N/S/T mapped discretizations.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestScalarDiffusion.cpp
@@ -225,6 +229,10 @@ target_sources(${erf_exe_name}
     # through the lower face of the top row and both faces of a coarse/fine row, or the column
     # loses momentum through the face below the top cell (erf-model/ERF#4822).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitMomCountergradient.cpp
+    # Motivation: erf.pbl_type = YSU with erf.enable_ysu_countergradient must route HGAMT_v into
+    # the implicit vertical theta solve while keeping moisture downgradient (matching WRF YSU),
+    # whereas MRF with erf.enable_mrf_countergradient routes both HGAMT_v and HGAMQ_v.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitScalarCountergradient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainPoisson.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainMLMG.cpp
     # Motivation: the opt-in WRF Smagorinsky-2D limits must reproduce WRF's smag2d_km numbers

@@ -13,6 +13,7 @@
 #include <iomanip>
 #include <limits>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <AMReX_Math.H>
 
@@ -2771,7 +2772,12 @@ SLMParameterTable SLM::ReadParameterFile (const std::string &filename, amrex::Ve
     }
 
 
-    // Print out all the variables:
+    // Print out all the variables, the first time this file is read only: it is read
+    //    again for every level SLM is initialized on, and the table is about 500 lines
+    static std::set<std::string> printed_files;
+    if (!printed_files.insert(filename).second) {
+        return table;
+    }
     amrex::Print() << "---------------------------------------------------" << std::endl;
     amrex::Print() << " SLM Parameter File '" << filename << "':" << std::endl;
     amrex::Print() << "---------------------------------------------------" << std::endl;
