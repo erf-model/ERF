@@ -42,6 +42,30 @@ void fill_blanking (amrex::MultiFab& b, const amrex::Geometry& geom, const std::
     b.FillBoundary(geom.periodicity());
 }
 
+void fill_sloped_nodes (amrex::MultiFab& z_phys_nd)
+{
+    using namespace amrex;
+    for (MFIter mfi(z_phys_nd); mfi.isValid(); ++mfi) {
+        const Box box = mfi.validbox();
+        auto z = z_phys_nd.array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            z(i, j, k) = Real(2.0) * Real(i) + Real(10.0) * Real(k);
+        });
+    }
+}
+
+void fill_split_longitude (amrex::MultiFab& longitude)
+{
+    using namespace amrex;
+    for (MFIter mfi(longitude); mfi.isValid(); ++mfi) {
+        const Box box = mfi.validbox();
+        auto lon = longitude.array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            lon(i, j, k) = (i < 4) ? Real(-45.0) : Real(45.0);
+        });
+    }
+}
+
 // Expected shadow of column (i, j): the ray from its ground center along s meets the box
 // [x, x + dx] x [y, y + dy] x [0, top] of a solid column (the column map's model of a
 // building: solid from the ground to its top), or of one of its periodic images, below
@@ -188,23 +212,11 @@ TEST(IBSEBGroundShadow, TerrainRaysStartAtEachColumnsGround)
     const DistributionMapping dm(ba);
 
     MultiFab blanking(ba, dm, 1, 1);
-    blanking.setVal(0.0);
-    for (MFIter mfi(blanking); mfi.isValid(); ++mfi) {
-        auto b = blanking.array(mfi);
-        ParallelFor(Box(IntVect(1, 1, 0), IntVect(1, 1, 0)),
-            [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept { b(i, j, k) = 1.0; });
-    }
-    blanking.FillBoundary(geom.periodicity());
+    fill_blanking(blanking, geom, {{1, 1, 1, 1, 0}});
 
     const BoxArray nba = amrex::convert(ba, IntVect(1, 1, 1));
     MultiFab z_phys_nd(nba, dm, 1, 0);
-    for (MFIter mfi(z_phys_nd); mfi.isValid(); ++mfi) {
-        const Box box = mfi.validbox();
-        auto z = z_phys_nd.array(mfi);
-        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            z(i, j, k) = Real(2.0) * Real(i) + Real(10.0) * Real(k);
-        });
-    }
+    fill_sloped_nodes(z_phys_nd);
 
     IBSEBParams params;
     params.sun_mode = "fixed";
@@ -252,13 +264,7 @@ TEST(IBSEBGroundShadow, EachColumnUsesItsOwnTwoStreamSun)
     MultiFab latitude(ba, dm, 1, 0);
     MultiFab longitude(ba, dm, 1, 0);
     latitude.setVal(0.0);
-    for (MFIter mfi(longitude); mfi.isValid(); ++mfi) {
-        const Box box = mfi.validbox();
-        auto lon = longitude.array(mfi);
-        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            lon(i, j, k) = (i < 4) ? Real(-45.0) : Real(45.0);
-        });
-    }
+    fill_split_longitude(longitude);
 
     IBSEBParams params;
     params.sun_mode = "two_stream";

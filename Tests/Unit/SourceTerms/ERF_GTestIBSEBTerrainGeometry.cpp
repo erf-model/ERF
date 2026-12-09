@@ -22,6 +22,37 @@ std::vector<T> host (const amrex::Gpu::DeviceVector<T>& device)
     return result;
 }
 
+amrex::MultiFab make_blanking (amrex::BoxArray ba, const amrex::Geometry& geom,
+                               const amrex::Box& solid)
+{
+    using namespace amrex;
+    const DistributionMapping dm(ba);
+    MultiFab result(ba, dm, 1, 1);
+    result.setVal(0.0);
+    for (MFIter mfi(result); mfi.isValid(); ++mfi) {
+        const Box overlap = mfi.validbox() & solid;
+        if (overlap.isEmpty()) { continue; }
+        auto b = result.array(mfi);
+        ParallelFor(overlap, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            b(i, j, k) = 1.0;
+        });
+    }
+    result.FillBoundary(geom.periodicity());
+    return result;
+}
+
+void fill_sloped_nodes (amrex::MultiFab& z_phys_nd)
+{
+    using namespace amrex;
+    for (MFIter mfi(z_phys_nd); mfi.isValid(); ++mfi) {
+        const Box box = mfi.validbox();
+        auto z = z_phys_nd.array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            z(i, j, k) = Real(0.2) * Real(10 * i) + Real(10 * k);
+        });
+    }
+}
+
 } // namespace
 
 // A one-cell building on terrain z(x,y,k) = 0.2 x + 10 k. The roof follows
@@ -37,24 +68,12 @@ TEST(IBSEBTerrainGeometry, RoofUsesPhysicalNodalHeights)
     const BoxArray ba(domain);
     const DistributionMapping dm(ba);
 
-    MultiFab blanking(ba, dm, 1, 1);
-    blanking.setVal(0.0);
-    for (MFIter mfi(blanking); mfi.isValid(); ++mfi) {
-        auto b = blanking.array(mfi);
-        ParallelFor(Box(IntVect(1, 1, 0), IntVect(1, 1, 0)),
-            [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept { b(i, j, k) = 1.0; });
-    }
-    blanking.FillBoundary(geom.periodicity());
+    MultiFab blanking = make_blanking(ba, geom,
+        Box(IntVect(1, 1, 0), IntVect(1, 1, 0)));
 
     const BoxArray nba = amrex::convert(ba, IntVect(1, 1, 1));
     MultiFab z_phys_nd(nba, dm, 1, 0);
-    for (MFIter mfi(z_phys_nd); mfi.isValid(); ++mfi) {
-        const Box box = mfi.validbox();
-        auto z = z_phys_nd.array(mfi);
-        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            z(i, j, k) = Real(0.2) * Real(10 * i) + Real(10 * k);
-        });
-    }
+    fill_sloped_nodes(z_phys_nd);
 
     IBSEBParams params;
     IBFaceSet faces(params, 0);
@@ -102,26 +121,10 @@ TEST(IBSEBRegridState, SurvivesAChangedBoxDecomposition)
     const RealBox real_box({0.0, 0.0, 0.0}, {60.0, 60.0, 30.0});
     const Geometry geom(domain, real_box, 0, {1, 1, 0});
 
-    auto make_blanking = [&] (BoxArray ba) {
-        const DistributionMapping dm(ba);
-        MultiFab result(ba, dm, 1, 1);
-        result.setVal(0.0);
-        const Box solid(IntVect(2, 2, 0), IntVect(3, 3, 1));
-        for (MFIter mfi(result); mfi.isValid(); ++mfi) {
-            const Box overlap = mfi.validbox() & solid;
-            if (overlap.isEmpty()) { continue; }
-            auto b = result.array(mfi);
-            ParallelFor(overlap, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-                b(i, j, k) = 1.0;
-            });
-        }
-        result.FillBoundary(geom.periodicity());
-        return result;
-    };
-
     IBSEBParams params;
     params.n_slab_layers = 3;
-    MultiFab old_blanking = make_blanking(BoxArray(domain));
+    const Box solid(IntVect(2, 2, 0), IntVect(3, 3, 1));
+    MultiFab old_blanking = make_blanking(BoxArray(domain), geom, solid);
     IBFaceSet old_faces(params, 0);
     old_faces.build(old_blanking, geom);
 
@@ -148,7 +151,7 @@ TEST(IBSEBRegridState, SurvivesAChangedBoxDecomposition)
 
     BoxArray split(domain);
     split.maxSize(IntVect(3, 2, 3));
-    MultiFab new_blanking = make_blanking(split);
+    MultiFab new_blanking = make_blanking(split, geom, solid);
     IBFaceSet new_faces(params, 0);
     new_faces.build(new_blanking, geom);
     new_faces.restore_regrid_state(state);
