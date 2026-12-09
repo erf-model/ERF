@@ -576,19 +576,19 @@ void hemisphere_direction (amrex::Real nx, amrex::Real ny, amrex::Real nz,
                            int ia, int ie, int n_az, int n_el,
                            amrex::Real& sx, amrex::Real& sy, amrex::Real& sz)
 {
-    const amrex::Real u = (ie + 0.5) / n_el;
+    const amrex::Real u = (ie + amrex::Real(0.5)) / n_el;
     const amrex::Real theta = std::asin(std::sqrt(u));
-    const amrex::Real phi = 2.0 * PI * (ia + 0.5) / n_az;
+    const amrex::Real phi = amrex::Real(2.0) * PI * (ia + amrex::Real(0.5)) / n_az;
     const amrex::Real cn = std::cos(theta), ct = std::sin(theta) * std::cos(phi);
     const amrex::Real st = std::sin(theta) * std::sin(phi);
     // Project x into the tangent plane. Near an x-aligned normal use y.
     amrex::Real t1x, t1y, t1z;
-    if (std::abs(nx) < 0.9) {
-        const amrex::Real inv = 1.0 / std::sqrt(1.0 - nx*nx);
-        t1x = (1.0 - nx*nx) * inv; t1y = -nx*ny*inv; t1z = -nx*nz*inv;
+    if (std::abs(nx) < amrex::Real(0.9)) {
+        const amrex::Real inv = amrex::Real(1.0) / std::sqrt(amrex::Real(1.0) - nx*nx);
+        t1x = (amrex::Real(1.0) - nx*nx) * inv; t1y = -nx*ny*inv; t1z = -nx*nz*inv;
     } else {
-        const amrex::Real inv = 1.0 / std::sqrt(1.0 - ny*ny);
-        t1x = -ny*nx*inv; t1y = (1.0 - ny*ny)*inv; t1z = -ny*nz*inv;
+        const amrex::Real inv = amrex::Real(1.0) / std::sqrt(amrex::Real(1.0) - ny*ny);
+        t1x = -ny*nx*inv; t1y = (amrex::Real(1.0) - ny*ny)*inv; t1z = -ny*nz*inv;
     }
     const amrex::Real t2x = ny*t1z - nz*t1y;
     const amrex::Real t2y = nz*t1x - nx*t1z;
