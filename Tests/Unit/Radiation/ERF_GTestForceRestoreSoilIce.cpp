@@ -214,12 +214,17 @@ TEST(ForceRestoreSoilIce, SurfaceMeltIsEq9b)
     Real t = t_f + Real(2.0), w = Real(0.20), w_f = Real(0.11);
     const Real eps = Real(0.11) / (Real(0.45) - w_min);
     const Real rate = eps * c_ice_day / (tau_i * Real(1.2e5));
-    const Real exact = Real(1.2e5) * Real(2.0) * (Real(1.0) - std::exp(-rate * dt)) / l_f;
+    // expm1, as the scheme takes it: rate * dt is about 1e-4, and 1 - exp loses three digits
+    //    of it in single precision
+    const Real exact = Real(1.2e5) * Real(2.0) * (-std::expm1(-rate * dt)) / l_f;
     const Real m = force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), Real(1.0),
                                                 true, dt, prm);
     // Melt is returned negative.
     EXPECT_NEAR(-m, exact, exact * Real(1.0e3) * tol);
-    EXPECT_NEAR(-m, eps * Real(2.0) * c_ice_day / l_f * dt / tau_i, exact * rate * dt);
+    // The melt the layer can take is a change of w_f, so in single precision it is only good
+    //    to an ulp or two of w_f (0.11 here, against a change of 8e-7)
+    const Real w_res = Real(4.0) * std::numeric_limits<Real>::epsilon() * Real(0.11) * rho_w * Real(0.1);
+    EXPECT_NEAR(-m, eps * Real(2.0) * c_ice_day / l_f * dt / tau_i, exact * rate * dt + w_res);
     EXPECT_NEAR(w_f, Real(0.11) + m / (rho_w * Real(0.1)), tol);
     EXPECT_NEAR(w, Real(0.20) - m / (rho_w * Real(0.1)), tol);
     // Eq. (1): melting cools the layer.
@@ -233,7 +238,9 @@ TEST(ForceRestoreSoilIce, SurfaceMeltIsEq9b)
     const Real by_ice = rho_w * Real(0.1) * Real(1.0e-9) * (Real(1.0) - std::exp(-dt / tau_i));
     const Real m2 = force_restore_soil_ice_layer(t2, w2, w_f2, fast.d_s, fast.d_s, Real(1.0),
                                                  Real(1.0), true, dt, fast);
-    EXPECT_NEAR(-m2, by_ice, by_ice * Real(1.0e-6));
+    // As above, to an ulp or two of the ice there was (1e-9)
+    const Real w_res2 = Real(4.0) * std::numeric_limits<Real>::epsilon() * Real(1.0e-9) * rho_w * Real(0.1);
+    EXPECT_NEAR(-m2, by_ice, by_ice * Real(1.0e-6) + w_res2);
     EXPECT_GE(w_f2, Real(0.0));
 }
 

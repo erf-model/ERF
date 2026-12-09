@@ -59,6 +59,8 @@ enum class DiagnosticID
     SebSnowfallTotal,
     SebSnowSublimationTotal,
     SebSnowMeltTotal,
+    SebSnowDensity,
+    SebSnowAlbedo,
     SebSoilIceSfc,
     SebSoilIceDeep,
     SebSoilFreezeSfcTotal,

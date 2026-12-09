@@ -28,12 +28,20 @@ struct RadChoice;
  * the hydrology step takes.
  * The snow water equivalent and the totals are checkpointed, and TwoStreamRadiation lists
  * them with its prognostic fields for regrid, coarse-fine filling and averaging down.
+ * With erf.radiation.seb_snow_ageing_enable the same holds for the snow density, the snow
+ * albedo and the snowfall since the last albedo refresh (age(lev)).
  */
 class ForceRestoreSnow
 {
 public:
     /** @brief Components of totals(lev), each a running total [kg/m^2] since the start. */
     enum Total : int { Snowfall = 0, Sublimation, Melt, NumTotals };
+
+    /**
+     * @brief Components of age(lev) (seb_snow_ageing_enable): the snow density [kg/m^3], the
+     * snow albedo [-] and the snowfall since the albedo was last refreshed [kg/m^2].
+     */
+    enum Age : int { Density = 0, Albedo, FreshSnow, NumAge };
 
     /** @brief Domain sums of one step on one level (rank-reduced), for the log. */
     struct StepSums {
@@ -43,7 +51,8 @@ public:
         amrex::Real swe = 0.0;           ///< sum of W_n after the step [kg/m^2]
         amrex::Real max_residual = 0.0;  ///< max |column budget residual| [kg/m^2]
         amrex::Long columns = 0;         ///< open columns updated
-        /// open columns left with a non-finite T_s, or a non-finite or negative W_n
+        /// open columns left with a non-finite T_s, or a non-finite or negative W_n; with
+        /// seb_snow_ageing_enable also a density or an albedo outside its two bounds
         amrex::Long bad_columns = 0;
     };
 
@@ -78,17 +87,21 @@ public:
      * @param[out] t_s_sum_local sum of T_s over this rank's open columns after the step
      * @param[out] t_s_max_local max |T_s| over this rank's open columns after the step
      * @param land_mask the level's land mask (0 water), or nullptr: every column is land
+     * @param veg       with seb_snow_ageing_enable, the vegetation fraction of each column
+     *                  in component @p veg_comp, on the layout of T_s; nullptr: bare ground
      * @return the step's domain sums, reduced over ranks
      */
     StepSums step (int lev, amrex::MultiFab& t_s, const amrex::MultiFab& lh,
                    const amrex::MultiFab* footprint, amrex::Real dt,
                    const ForceRestoreSnowParams& prm, const ForceRestorePrecipInput& snowfall,
                    amrex::Real& t_s_sum_local, amrex::Real& t_s_max_local,
-                   const amrex::iMultiFab* land_mask = nullptr);
+                   const amrex::iMultiFab* land_mask = nullptr,
+                   const amrex::MultiFab* veg = nullptr, int veg_comp = 0);
 
     /**
      * @brief Write the surface albedo with snow into @p alb_sw, which holds the snow-free
-     * albedo of the column: DRM95 Eq. (8), per column, on valid cells. A footprint cell
+     * albedo of the column: DRM95 Eq. (8), per column, on valid cells, with the snow albedo
+     * of each column where seb_snow_ageing_enable carries it. A footprint cell
      * (@p footprint > 0.5, or none with nullptr) keeps the snow-free albedo: no snow lies on
      * a building, whatever W_n holds there before the first step. The same holds for a
      * water column (@p land_mask 0): step() and this function leave out the same columns.
@@ -111,6 +124,14 @@ public:
         return defined(lev) ? m_swe[lev].get() : nullptr;
     }
 
+    /** @brief Density, albedo and snowfall since the last refresh (Age components); nullptr without seb_snow_ageing_enable. */
+    [[nodiscard]] amrex::MultiFab* age (int lev) noexcept {
+        return (defined(lev) && m_age[lev]) ? m_age[lev].get() : nullptr;
+    }
+    [[nodiscard]] const amrex::MultiFab* age (int lev) const noexcept {
+        return (defined(lev) && m_age[lev]) ? m_age[lev].get() : nullptr;
+    }
+
     /** @brief The running totals (Total components) [kg/m^2], or nullptr. */
     [[nodiscard]] amrex::MultiFab* totals (int lev) noexcept {
         return defined(lev) ? m_totals[lev].get() : nullptr;
@@ -126,6 +147,8 @@ public:
      * @brief Read W_n and the totals. A checkpoint with neither file was written without
      * the snow layer: the snow starts from the input (noted once). One file without the
      * other is an incomplete checkpoint and stops the run, naming the missing file.
+     * With seb_snow_ageing_enable, a checkpoint without the density and albedo file was
+     * written without it: they start from the input (noted once).
      */
     void read_checkpoint (int lev, const std::string& restart_chkfile,
                           const amrex::Periodicity& period);
@@ -134,6 +157,9 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_swe;          ///< W_n
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_totals;       ///< Total components
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_soil_water;   ///< melt + sublimation of the last step
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_age;          ///< Age components (seb_snow_ageing_enable)
+    amrex::Real m_restart_density = amrex::Real(100.0);             ///< Density of the snow of a checkpoint without Age [kg/m^3]
+    amrex::Real m_restart_albedo = amrex::Real(0.70);               ///< Albedo of the snow of a checkpoint without Age [-]
 };
 
 #endif // ERF_FORCE_RESTORE_SNOW_STATE_H_

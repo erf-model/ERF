@@ -393,6 +393,8 @@ public:
     /** @brief The snow water equivalent [kg/m^2] and the snow layer's running totals (ForceRestoreSnow::Total components) [kg/m^2]; nullptr without erf.radiation.seb_snow_enable. Read-only: for output. */
     [[nodiscard]] const amrex::MultiFab* snow_swe (int lev) { return active() ? m_snow.swe(lev) : nullptr; }
     [[nodiscard]] const amrex::MultiFab* snow_totals (int lev) { return active() ? m_snow.totals(lev) : nullptr; }
+    /** @brief The snow density [kg/m^3], the snow albedo [-] and the snowfall since the last albedo refresh [kg/m^2] (ForceRestoreSnow::Age components); nullptr without erf.radiation.seb_snow_ageing_enable. Read-only: for output. */
+    [[nodiscard]] const amrex::MultiFab* snow_age (int lev) { return active() ? m_snow.age(lev) : nullptr; }
 
     /** @brief The soil ice content [m^3/m^3] (ForceRestoreSoilIce::Layer components) and its running totals (ForceRestoreSoilIce::Total components) [kg/m^2]; nullptr without erf.radiation.seb_soil_freezing_enable. Read-only: for output. */
     [[nodiscard]] const amrex::MultiFab* soil_ice (int lev) { return active() ? m_soil_ice.ice(lev) : nullptr; }
@@ -507,6 +509,7 @@ private:
     // deep temperature is also kept per column with erf.radiation.seb_init_t_deep_from_file)
     ForceRestorePrecipRate m_precip;                                // rain and snowfall of the step (ERF_ForceRestorePrecipRate.H)
     ForceRestoreHydrology m_hydro;                                  // rain, runoff, drainage (ERF_ForceRestoreHydrologyState.H)
+    bool m_snow_step_warned = false;                                // the step warning of seb_snow_ageing_enable was considered
     ForceRestoreSnow m_snow;                                        // snow water equivalent (ERF_ForceRestoreSnowState.H)
     ForceRestoreSoilIce m_soil_ice;                                 // frozen soil water (ERF_ForceRestoreSoilIceState.H)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_moisture;    // seb_surface_moisture (seb_surface_layer_uses_moisture)
