@@ -28,8 +28,6 @@
                 const bool l_use_SurfLayer = (m_SurfaceLayer[Orientation(Direction::z, Orientation::low)] != nullptr);
 
                 const bool l_use_turb       = solverChoice.turbChoice[level].use_kturb;
-                const bool l_use_theta_cg   = solverChoice.turbChoice[level].uses_theta_countergradient();
-                const bool l_use_mom_cg     = solverChoice.turbChoice[level].uses_momentum_countergradient();
 
                 const bool l_use_stretched_dz = (solverChoice.mesh_type == MeshType::StretchedDz);
 
@@ -81,8 +79,7 @@
                                                      stage_dt, l_bc_neumann_vals_d, cell_data,
                                                      stretched_dz_d[level], hfx_z,
                                                      mu_turb, solverChoice,
-                                                     bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                     l_use_theta_cg);
+                                                     bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac);
                         }
                         if (l_do_implicit_mom) {
                             ImplicitDiffForMomLU_S<0>(tbx, fine_geom.Domain(), level, stage_dt,
@@ -90,16 +87,14 @@
                                                       cell_data, rho_u, tau13, tau13_corr,
                                                       stretched_dz_d[level],
                                                       mu_turb, solverChoice,
-                                                      bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                      l_use_mom_cg);
+                                                      bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac);
 
                             ImplicitDiffForMomLU_S<1>(tby, fine_geom.Domain(), level, stage_dt,
                                                       col_kext,
                                                       cell_data, rho_v, tau23, tau23_corr,
                                                       stretched_dz_d[level],
                                                       mu_turb, solverChoice,
-                                                      bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                      l_use_mom_cg);
+                                                      bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac);
                         }
                     } else if (l_use_terrain_fitted_coords) {
                         if (l_do_implicit_theta) {
@@ -108,7 +103,6 @@
                                                      z_nd_arr, detJ_arr, dxInv, hfx_z,
                                                      mu_turb, solverChoice,
                                                      bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                     l_use_theta_cg,
                                                      mf_mx, mf_my, l_implicit_metric);
                         }
                         if (l_do_implicit_mom) {
@@ -118,7 +112,6 @@
                                                       z_nd_arr, detJ_arr, dxInv,
                                                       mu_turb, solverChoice,
                                                       bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                      l_use_mom_cg,
                                                       mf_ux, mf_uy, l_implicit_metric);
 
                             ImplicitDiffForMomLU_T<1>(tby, fine_geom.Domain(), level, stage_dt,
@@ -127,7 +120,6 @@
                                                       z_nd_arr, detJ_arr, dxInv,
                                                       mu_turb, solverChoice,
                                                       bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                      l_use_mom_cg,
                                                       mf_vx, mf_vy, l_implicit_metric);
                         }
                     } else { // no terrain
@@ -136,7 +128,6 @@
                                                      stage_dt, l_bc_neumann_vals_d, cell_data,
                                                      dxInv, hfx_z, mu_turb, solverChoice,
                                                      bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                     l_use_theta_cg,
                                                      (ib_wall_face33[level]) ? ib_wall_face33[level]->const_array(mfi)
                                                                              : Array4<const Real>{});
                         }
@@ -152,7 +143,7 @@
                                                       dxInv,
                                                       mu_turb, solverChoice,
                                                       bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                      l_use_mom_cg, wall13);
+                                                      wall13);
 
                             ImplicitDiffForMomLU_N<1>(tby, fine_geom.Domain(), level, stage_dt,
                                                       col_kext,
@@ -160,7 +151,7 @@
                                                       dxInv,
                                                       mu_turb, solverChoice,
                                                       bc_ptr_h, l_use_SurfLayer, l_vert_implicit_fac,
-                                                      l_use_mom_cg, wall23);
+                                                      wall23);
                         }
                     }
                 } // mfi

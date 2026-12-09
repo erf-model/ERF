@@ -225,12 +225,24 @@ sw_two_stream (RealT mu0, RealT mu0_inv, RealT tau, RealT w0, RealT g,
     RealT alpha1 = gamma1 * gamma4 + gamma2 * gamma3;           // Eq. 16
     RealT alpha2 = gamma1 * gamma3 + gamma2 * gamma4;           // Eq. 17
     // Eq 18;  k = SQRT(gamma1**2 - gamma2**2), limited below to avoid div by 0.
-    //   k = 0 for isotropic, conservative scattering; this lower limit on k
-    //   gives relative error with respect to conservative solution
-    //   of < 0.1% in Rdif down to tau = 10^-9
-    RealT k = std::sqrt(std::fmax((gamma1 - gamma2) *
-                                  (gamma1 + gamma2),
-                                  1.e-12));
+    //   k = 0 for isotropic, conservative scattering; in double precision the lower
+    //   limit k^2 >= 1e-12 gives relative error with respect to conservative solution
+    //   of < 0.1% in Rdif down to tau = 10^-9.
+    //   In single precision the limit is k >= 1e-3 / (1 + gamma1*tau): the brackets of
+    //   Eqs. 14 and 15 cancel while RT_term ~ 1 / (2k (1 + gamma1*tau)), so with k = 1e-6
+    //   the float rounding of the brackets became errors of a few percent per layer and
+    //   negative fluxes. Letting the limit fall with tau keeps thick, nearly conservative
+    //   layers accurate; the float error is then below 1e-4 for tau up to 1e4
+    //   (erf-model/ERF#5491)
+    RealT k;
+    if constexpr (sizeof(RealT) == sizeof(float)) {
+        k = std::fmax(std::sqrt(std::fmax((gamma1 - gamma2) * (gamma1 + gamma2), RealT(0.))),
+                      RealT(1.e-3) / (RealT(1.) + gamma1 * tau));
+    } else {
+        k = std::sqrt(std::fmax((gamma1 - gamma2) *
+                                (gamma1 + gamma2),
+                                RealT(1.e-12)));
+    }
     RealT exp_minusktau = std::exp(-tau*k);
 
     // Diffuse reflection and transmission
@@ -270,6 +282,16 @@ sw_two_stream (RealT mu0, RealT mu0_inv, RealT tau, RealT w0, RealT g,
     Tdir = -RT_term * ((1. + k_mu) * (alpha1 + k_gamma4) * Tnoscat -
                        (1. - k_mu) * (alpha1 - k_gamma4) * exp_minus2ktau * Tnoscat -
                         2.0 * (k_gamma4 + alpha1 * k_mu)  * exp_minusktau );
+
+    // Energy conservation: the direct beam reflected and transmitted after scattering
+    //   cannot be negative or exceed what the layer did not transmit unscattered
+    //   (as in rte-rrtmgp; Hogan and Ukkonen).
+    //   Comparisons rather than fmax/fmin: a comparison with NaN is false, so a NaN passes
+    //   through instead of being replaced by a bound and hidden
+    const RealT Rdir_max = RealT(1.) - Tnoscat;
+    Rdir = (Rdir < RealT(0.)) ? RealT(0.) : ((Rdir > Rdir_max) ? Rdir_max : Rdir);
+    const RealT Tdir_max = Rdir_max - Rdir;
+    Tdir = (Tdir < RealT(0.)) ? RealT(0.) : ((Tdir > Tdir_max) ? Tdir_max : Tdir);
 }
 
 /**

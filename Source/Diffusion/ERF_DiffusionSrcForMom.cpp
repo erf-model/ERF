@@ -1,6 +1,8 @@
 #include <AMReX.H>
 #include <ERF_Diffusion.H>
 #include <ERF_IndexDefines.H>
+#include <ERF_Constants.H>
+#include <ERF_GetRhoAlphaForFaces.H>
 
 using namespace amrex;
 
@@ -182,4 +184,113 @@ DiffusionSrcForMom (const Box& bxx, const Box& bxy , const Box& bxz,
                                 + (tau33(i  , j  , k  )         - tau33(i  , j  , k-1)        ) * dzinv );      // Contribution to z-mom eqn from diffusive flux in z-dir;
         });
     }
+}
+
+/**
+ * Add the nonlocal PBL momentum countergradient vertical flux divergence to
+ * rho_u_rhs and rho_v_rhs.  Because HGAMU_v and HGAMV_v do not depend on the
+ * unknown velocity, the full countergradient flux (factor 1) is applied here
+ * rather than split with ImplicitDiffForMomLU_{N,S,T}, and kept separate from
+ * tau13/tau23 (which ConstantDz reuses as tau31/tau32 in rho_w_rhs).
+ *
+ * Domain bottom and top faces carry no countergradient flux, and closed
+ * immersed wall faces (wall_face13/23 == 0) carry none either; nonzero
+ * wall_face values on the face above a partial wall cell are finite-difference
+ * derivative spacing factors and do not scale this non-derivative flux.
+ */
+void
+AddMomCountergradientSrc (const Box& bxx, const Box& bxy,
+                          const Box& domain,
+                          const int level,
+                          const Array4<      Real>& rho_u_rhs,
+                          const Array4<      Real>& rho_v_rhs,
+                          const Array4<const Real>& cell_data,
+                          const Array4<const Real>& mu_turb,
+                          const Array4<const Real>& detJ,
+                          const Gpu::DeviceVector<Real>& stretched_dz_d,
+                          const GpuArray<Real, AMREX_SPACEDIM>& dxInv,
+                          const SolverChoice& solverChoice,
+                          const bool l_stretched_dz,
+                          const bool l_variable_dz,
+                          const Array4<const Real>& wall_face13,
+                          const Array4<const Real>& wall_face23)
+{
+    BL_PROFILE_VAR("AddMomCountergradientSrc()",AddMomCountergradientSrc);
+
+    const TurbChoice& tc = solverChoice.turbChoice[level];
+    if (!tc.uses_momentum_countergradient() || !mu_turb) {
+        return;
+    }
+
+    const DiffChoice& dc = solverChoice.diffChoice;
+    const bool l_consA = (dc.molec_diff_type == MolecDiffType::ConstantAlpha);
+    const bool l_turb  = tc.use_kturb;
+    // Match getRhoAlphaForFaces convention: no factor of 2 on mu_eff
+    const Real mu_eff  = l_consA ? dc.dynamic_viscosity / dc.rho0_trans
+                                 : dc.dynamic_viscosity;
+
+    const int dom_klo = domain.smallEnd(2);
+    const int dom_khi = domain.bigEnd(2);
+    const Real dzinv  = dxInv[2];
+    const Real* dz_ptr = l_stretched_dz ? stretched_dz_d.data() : nullptr;
+
+    ParallelFor(bxx, bxy,
+    [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+    {
+        Real rhoAlpha_lo = zero, rhoAlpha_hi = zero;
+        getRhoAlphaForFaces(i, j, k, 1, 0, rhoAlpha_lo, rhoAlpha_hi,
+                            cell_data, mu_turb, mu_eff, l_consA, l_turb);
+        const Real gam_k = myhalf * (mu_turb(i, j, k, EddyDiff::HGAMU_v) +
+                                     mu_turb(i - 1, j, k, EddyDiff::HGAMU_v));
+        const bool open_lo = (k > dom_klo) &&
+            !(wall_face13 && wall_face13.contains(i, j, k) && wall_face13(i, j, k) == zero);
+        const bool open_hi = (k < dom_khi) &&
+            !(wall_face13 && wall_face13.contains(i, j, k + 1) && wall_face13(i, j, k + 1) == zero);
+        const Real flx_lo = open_lo
+            ? rhoAlpha_lo * myhalf * (gam_k + myhalf * (mu_turb(i, j, k - 1, EddyDiff::HGAMU_v) +
+                                                        mu_turb(i - 1, j, k - 1, EddyDiff::HGAMU_v)))
+            : zero;
+        const Real flx_hi = open_hi
+            ? rhoAlpha_hi * myhalf * (gam_k + myhalf * (mu_turb(i, j, k + 1, EddyDiff::HGAMU_v) +
+                                                        mu_turb(i - 1, j, k + 1, EddyDiff::HGAMU_v)))
+            : zero;
+        Real contrib = flx_hi - flx_lo;
+        if (l_variable_dz) {
+            contrib = contrib * dzinv / (myhalf * (detJ(i, j, k) + detJ(i - 1, j, k)));
+        } else if (l_stretched_dz) {
+            contrib /= dz_ptr[k];
+        } else {
+            contrib *= dzinv;
+        }
+        rho_u_rhs(i, j, k) -= contrib;
+    },
+    [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+    {
+        Real rhoAlpha_lo = zero, rhoAlpha_hi = zero;
+        getRhoAlphaForFaces(i, j, k, 0, 1, rhoAlpha_lo, rhoAlpha_hi,
+                            cell_data, mu_turb, mu_eff, l_consA, l_turb);
+        const Real gam_k = myhalf * (mu_turb(i, j, k, EddyDiff::HGAMV_v) +
+                                     mu_turb(i, j - 1, k, EddyDiff::HGAMV_v));
+        const bool open_lo = (k > dom_klo) &&
+            !(wall_face23 && wall_face23.contains(i, j, k) && wall_face23(i, j, k) == zero);
+        const bool open_hi = (k < dom_khi) &&
+            !(wall_face23 && wall_face23.contains(i, j, k + 1) && wall_face23(i, j, k + 1) == zero);
+        const Real flx_lo = open_lo
+            ? rhoAlpha_lo * myhalf * (gam_k + myhalf * (mu_turb(i, j, k - 1, EddyDiff::HGAMV_v) +
+                                                        mu_turb(i, j - 1, k - 1, EddyDiff::HGAMV_v)))
+            : zero;
+        const Real flx_hi = open_hi
+            ? rhoAlpha_hi * myhalf * (gam_k + myhalf * (mu_turb(i, j, k + 1, EddyDiff::HGAMV_v) +
+                                                        mu_turb(i, j - 1, k + 1, EddyDiff::HGAMV_v)))
+            : zero;
+        Real contrib = flx_hi - flx_lo;
+        if (l_variable_dz) {
+            contrib = contrib * dzinv / (myhalf * (detJ(i, j, k) + detJ(i, j - 1, k)));
+        } else if (l_stretched_dz) {
+            contrib /= dz_ptr[k];
+        } else {
+            contrib *= dzinv;
+        }
+        rho_v_rhs(i, j, k) -= contrib;
+    });
 }

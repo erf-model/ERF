@@ -88,4 +88,3 @@ erf.latitude = 15.0  # tropical latitude
 erf.use_coriolis = true
 erf.abl_driver_type = "GeostrophicWind"
 erf.abl_geo_wind = 5.0 0.0 0.0
-erf.vert_implicit_fac = 1.0 1.0 1.0

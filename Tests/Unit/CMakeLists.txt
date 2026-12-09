@@ -105,6 +105,8 @@ set(erf_exe_name erf_unit_tests)
 set(erf_parallel_exe_name erf_parallel_tests)
 
 add_executable(${erf_exe_name})
+# The RRTMGP AMReX kernels are header-only; erf_srclib adds their directory only with netCDF
+target_include_directories(${erf_exe_name} PRIVATE ${PROJECT_SOURCE_DIR}/Source/Radiation/RRTMGP)
 target_sources(${erf_exe_name}
   PRIVATE
     ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp
@@ -225,13 +227,16 @@ target_sources(${erf_exe_name}
     # second-order one-sided gradient the explicit strain uses, or the steady state of a
     # wall-bounded flow (PoiseuilleFlow) drifts at the wall cells.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitWallStencil.cpp
-    # Motivation: the implicit vertical momentum solves must carry the YSU countergradient flux
-    # through the lower face of the top row and both faces of a coarse/fine row, or the column
-    # loses momentum through the face below the top cell (erf-model/ERF#4822).
+    # Motivation: AddMomCountergradientSrc must apply the full YSU momentum countergradient flux
+    # (HGAMU_v and HGAMV_v) in explicit vertical diffusion across every vert_implicit_fac, through
+    # the lower face of the top row and both faces of a coarse/fine row while closing immersed wall
+    # faces, without losing momentum or polluting rho_w_rhs (erf-model/ERF#4822, #5586).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitMomCountergradient.cpp
     # Motivation: erf.pbl_type = YSU with erf.enable_ysu_countergradient must route HGAMT_v into
-    # the implicit vertical theta solve while keeping moisture downgradient (matching WRF YSU),
-    # whereas MRF with erf.enable_mrf_countergradient routes both HGAMT_v and HGAMQ_v.
+    # explicit vertical theta diffusion and reflux while keeping moisture downgradient (matching
+    # WRF YSU), MRF with erf.enable_mrf_countergradient must route both HGAMT_v and HGAMQ_v across
+    # all vert_implicit_fac values, and closed immersed wall faces must carry zero countergradient
+    # flux without scaling the face above a partial wall cell (erf-model/ERF#5512, #5586).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitScalarCountergradient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainPoisson.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainMLMG.cpp
@@ -336,6 +341,11 @@ target_sources(${erf_exe_name}
     # surface, cool to space from the top layer, use Exner temperature,
     # and reflect (1 - eps) of the downwelling LW at a gray surface.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamKernels.cpp
+    # Motivation: the RRTMGP SW layer kernel (AMReX backend) must stay accurate in
+    # float near conservative scattering, keep its direct-beam terms within physical
+    # bounds, and not hide a NaN (erf-model/ERF#5491). It is header-only and
+    # templated, so the float kernel is tested in every build, with or without netCDF.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestRRTMGPSWTwoStream.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamColumn.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamRoof.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamRadiationDriver.cpp
