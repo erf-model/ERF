@@ -359,6 +359,26 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         "ForceRestoreLand: the force-restore update needs a positive, finite dt_step");
     const RadChoice& rad_choice = *m_rad;
 
+    // Once, at the coarsest level (the longest step): new snow lowers the heat capacity of
+    // the surface, and with it the largest step the explicit balance takes without
+    // oscillating. An estimate, so a warning.
+    if (lev == 0 && !m_snow_step_warned && rad_choice.seb_snow_enable &&
+        rad_choice.seb_snow_ageing_enable) {
+        m_snow_step_warned = true;
+        const amrex::Real dt_limit = force_restore_snow_step_limit(ForceRestoreSnow::params(rad_choice));
+        if (dt_step > dt_limit) {
+            amrex::Print() << "WARNING: erf.radiation.seb_snow_ageing_enable: the level-0 step of "
+                           << dt_step << " s is above " << dt_limit << " s, the step above which "
+                           << "the explicit surface balance can oscillate under new snow (heat "
+                           << "capacity of the surface with "
+                           << rad_choice.seb_snow_thermal_swe_kg_m2 << " kg/m^2 of snow of density "
+                           << rad_choice.seb_snow_density_min_kg_m3 << " kg/m^3, and a change of "
+                           << "the surface heating of " << force_restore_snow_step_limit_lambda
+                           << " W/m^2/K). Check seb_t_sfc for a step-to-step oscillation, or use "
+                           << "a shorter step.\n";
+        }
+    }
+
     if (has_external_surface_temperature) {
         // The hydrology acts on the balance's own state, which an external provider
         // leaves unused: stop rather than silently drop the rain.

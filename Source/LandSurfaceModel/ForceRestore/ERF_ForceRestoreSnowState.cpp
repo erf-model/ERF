@@ -63,6 +63,9 @@ ForceRestoreSnow::define_level (int lev, const RadChoice& rc, const BoxArray& ba
         // The snow of the start has the density and the albedo of the input; a start
         // without snow has those of new snow.
         const bool snow_at_start = rc.seb_snow_initial_swe_kg_m2 > 0.0;
+        // What the snow of a checkpoint written without these fields takes on a restart.
+        m_restart_density = rc.seb_snow_initial_density_kg_m3;
+        m_restart_albedo = rc.seb_snow_albedo;
         m_age[lev] = std::make_unique<MultiFab>(ba2d, dm, NumAge, ng);
         m_age[lev]->setVal(snow_at_start ? rc.seb_snow_initial_density_kg_m3
                                          : rc.seb_snow_density_min_kg_m3, Density, 1, ng);
@@ -327,11 +330,16 @@ ForceRestoreSnow::read_checkpoint (int lev, const std::string& restart_chkfile,
     if (!m_age[lev]) { return; }
     if (!has_age) {
         // Written without erf.radiation.seb_snow_ageing_enable: the snow it holds takes the
-        // density and the albedo of the input.
+        // density and the albedo of the inputs, whatever seb_snow_initial_swe_kg_m2 is (a
+        // column without snow returns to the values of new snow at its first step).
+        m_age[lev]->setVal(m_restart_density, Density, 1, m_age[lev]->nGrowVect());
+        m_age[lev]->setVal(m_restart_albedo, Albedo, 1, m_age[lev]->nGrowVect());
+        m_age[lev]->setVal(0.0, FreshSnow, 1, m_age[lev]->nGrowVect());
         if (lev == 0) {
             amrex::Print() << "NOTE: the checkpoint has no force-restore snow density and albedo; "
-                           << "they start from erf.radiation.seb_snow_initial_density_kg_m3 and "
-                           << "erf.radiation.seb_snow_albedo.\n";
+                           << "its snow starts from erf.radiation.seb_snow_initial_density_kg_m3 = "
+                           << m_restart_density << " kg/m^3 and erf.radiation.seb_snow_albedo = "
+                           << m_restart_albedo << ".\n";
         }
         return;
     }

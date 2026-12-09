@@ -32,6 +32,8 @@
 #                     plotfile equals the ageing leg's (density and albedo are
 #                     checkpointed; no snow falls here, so the snowfall since the last
 #                     refresh is covered by the unit test);
+#   ageing_step_warning  two steps of the ageing leg with a restore timescale of 5 s: the
+#                     warning of the step is printed once (and not in the ageing leg);
 #   ageing_veg        the veg leg with the ageing and a vegetation fraction of 0.6: the same
 #                     closed forms with the vegetation fraction of the column;
 #   ageing_two_level  the ageing leg on the two levels of two_level: the density and the
@@ -233,6 +235,24 @@ run_in(ageing_restart checkpoint.log TRUE "${INPUT}" ${chk_step} erf.check_int=$
 run_in(ageing_restart restart.log FALSE "${INPUT}" ${STEPS} erf.restart=${chkfile}
        ${ageing} "erf.plot2d_vars_1=${ageing_vars}")
 same_last_plotfile(ageing ageing_restart "${WORKING_DIRECTORY}/ageing_restart/fcompare.log")
+
+# The warning of the step. The step of this deck is far below the estimate (65 s), so the
+# ageing leg must not print it; with a restore timescale of 5 s the estimate is below the
+# step (1 / (lambda / C + 2 pi / 5) < 0.8 s) and one step must print it once.
+set(step_warning "WARNING: erf.radiation.seb_snow_ageing_enable: the level-0 step of")
+file(READ "${WORKING_DIRECTORY}/ageing/simulation.log" ageing_log)
+string(FIND "${ageing_log}" "${step_warning}" warned)
+if(NOT warned EQUAL -1)
+    message(FATAL_ERROR "RunTwoStreamSEBSnow.cmake: the ageing leg printed the step warning at a step of ${DT} s")
+endif()
+run_in(ageing_step_warning simulation.log TRUE "${INPUT}" 2 ${ageing}
+       erf.radiation.seb_restore_timescale_s=5.0)
+file(READ "${WORKING_DIRECTORY}/ageing_step_warning/simulation.log" warning_log)
+string(REGEX MATCHALL "WARNING: erf.radiation.seb_snow_ageing_enable: the level-0 step of" warnings "${warning_log}")
+list(LENGTH warnings n_warnings)
+if(NOT n_warnings EQUAL 1)
+    message(FATAL_ERROR "RunTwoStreamSEBSnow.cmake: the step warning was printed ${n_warnings} times in ageing_step_warning/simulation.log; expected once")
+endif()
 # A canopy over 0.6 of the column, so that the vegetation fraction acts in Eq. 16.
 run_in(ageing_veg simulation.log TRUE "${veg_deck}" ${STEPS} ${ageing}
        "erf.plot2d_vars_1=${ageing_vars}"

@@ -273,7 +273,9 @@ TEST(ForceRestoreSnow, MeltHeatEqualsTheSurfaceCooling)
             Real w = w0, ts = t00 + excess;
             const auto f = force_restore_snow_step(w, ts, Real(0.0), Real(0.0), Real(10.0), prm);
             EXPECT_NEAR(prm.c_s * (t00 + excess - ts), l_f * f.melt,
-                        Real(1.0e-6) * prm.c_s * excess + Real(1.0e3) * tol);
+                        Real(1.0e-6) * prm.c_s * excess + Real(1.0e3) * tol
+                        // T_s near 273 K resolves 8 eps T_00: 3e-4 K in single precision.
+                        + prm.c_s * Real(8.0) * std::numeric_limits<Real>::epsilon() * t00);
             EXPECT_GE(ts, t00);
             // While snow remains the surface is at T_00, up to the heat of the round-off
             // of W_n, which stays in T_s.
@@ -1097,6 +1099,9 @@ ForceRestoreSnowParams ageing ()
     p.ageing = true;
     return p;
 }
+// What a surface temperature near T_00 resolves [K]: 5e-13 in double precision, 3e-4 in
+// single. A heat taken from a temperature difference carries this times the heat capacity.
+constexpr Real t_res = Real(8.0) * std::numeric_limits<Real>::epsilon() * t00;
 // Relative tolerance of a pinned number.
 Real rel (Real expected) { return std::abs(expected) * (sizeof(Real) == 8 ? Real(1.0e-11) : Real(2.0e-5)); }
 constexpr Real day = Real(86400.0);
@@ -1311,12 +1316,12 @@ TEST(ForceRestoreSnowAgeing, MeltIsEq24AndLeavesTheRestOfTheHeatInTheSurface)
     EXPECT_GT(t, t00);
     EXPECT_GT(w, Real(0.0));
     // The heat of the melt is the heat the surface lost.
-    EXPECT_NEAR(lat_ice * f.melt, c_t * (t00 + Real(2.0) - t), Real(1.0e-9) * lat_ice);
+    EXPECT_NEAR(lat_ice * f.melt, c_t * (t00 + Real(2.0) - t), Real(1.0e-9) * lat_ice + c_t * t_res);
     // The heat above T_00 splits as DRM95 writes it: p_nc / C_n to the melt and
     // (1 - p_nc) / C_g to the soil.
     const Real c_n = force_restore_snow_thermal_inertia(Real(200.0), day);
-    EXPECT_NEAR(c_t * (t - t00), Real(0.5) * p.c_s * Real(2.0), Real(1.0e-8) * p.c_s);
-    EXPECT_NEAR(lat_ice * f.melt, Real(0.5) * c_n * Real(2.0), Real(1.0e-9) * lat_ice);
+    EXPECT_NEAR(c_t * (t - t00), Real(0.5) * p.c_s * Real(2.0), Real(1.0e-8) * p.c_s + c_t * t_res);
+    EXPECT_NEAR(lat_ice * f.melt, Real(0.5) * c_n * Real(2.0), Real(1.0e-9) * lat_ice + c_n * t_res);
     // The albedo took the melting branch of Eq. 19.
     EXPECT_NEAR(a.alb, (Real(0.7) - Real(0.5)) * std::exp(Real(-0.24) / day) + Real(0.5), tol);
 }
@@ -1329,7 +1334,7 @@ TEST(ForceRestoreSnowAgeing, DeepSnowHoldsTheMeltingPointAsEq12)
     ForceRestoreSnowAge a; a.rho = Real(300.0); a.alb = Real(0.7);
     const Real c_n = force_restore_snow_thermal_inertia(Real(300.0), day);
     const auto f = force_restore_snow_step_ageing(w, t, a, Real(0.0), Real(0.0), Real(0.0), Real(1.0), p);
-    EXPECT_NEAR(f.melt, c_n * Real(2.0) / lat_ice, rel(Real(0.19)));
+    EXPECT_NEAR(f.melt, c_n * Real(2.0) / lat_ice, rel(Real(0.19)) + c_n * t_res / lat_ice);
     EXPECT_NEAR(t, t00, Real(274.0) * tol);
     EXPECT_GE(t, t00);
 }
@@ -1344,7 +1349,7 @@ TEST(ForceRestoreSnowAgeing, MeltHeatIsAtMostTheHeatOfTheSurfaceUnderACanopy)
     const Real c_t = force_restore_snow_surface_heat_capacity(w, a.rho, Real(0.95), p);
     ASSERT_LT(c_t, force_restore_snow_thermal_inertia(Real(300.0), day));
     const auto f = force_restore_snow_step_ageing(w, t, a, Real(0.0), Real(0.0), Real(0.95), Real(1.0), p);
-    EXPECT_NEAR(f.melt, c_t * Real(2.0) / lat_ice, rel(Real(0.12)));
+    EXPECT_NEAR(f.melt, c_t * Real(2.0) / lat_ice, rel(Real(0.12)) + c_t * t_res / lat_ice);
     EXPECT_NEAR(t, t00, Real(274.0) * tol);
     EXPECT_GE(t, t00);
 }
@@ -1407,7 +1412,7 @@ TEST(ForceRestoreSnowAgeing, SublimationTakesItsHeatFromTheSurfaceWithItsSnow)
     const auto f = force_restore_snow_step_ageing(w, t, a, Real(0.0), e, Real(0.0), dt, p);
     // E_n = p_ng E with p_ng = 35 / 45 (Eq. 7, not p_nc).
     EXPECT_NEAR(f.sublimation, Real(35.0) / Real(45.0) * e * dt, tol);
-    EXPECT_NEAR(f.sublimation_cooling, lat_ice * f.sublimation / c_t, Real(1.0e-9));
+    EXPECT_NEAR(f.sublimation_cooling, lat_ice * f.sublimation / c_t, Real(1.0e-9) + t_res);
     EXPECT_NEAR(t, Real(260.0) - lat_ice * f.sublimation / c_t, Real(260.0) * tol);
 }
 
@@ -1595,6 +1600,26 @@ TEST(ForceRestoreSnowAgeing, StateCarriesDensityAndAlbedoThroughStepAlbedoAndRes
         EXPECT_EQ(read.swe(0)->min(0), w);
         EXPECT_EQ(read.age(0)->min(ForceRestoreSnow::Density), Real(200.0));
         EXPECT_EQ(read.age(0)->max(ForceRestoreSnow::Albedo), Real(0.7));
+
+        // The same restart with no snow in the inputs of the start: the snow of the
+        // checkpoint still takes the density and the albedo of the inputs, not those of new
+        // snow, and the note names the values.
+        RadChoice rc0 = rc;
+        rc0.seb_snow_initial_swe_kg_m2 = Real(0.0);
+        ForceRestoreSnow read0;
+        read0.resize(1);
+        read0.define_level(0, rc0, ba2d, dm, IntVect(0));
+        EXPECT_EQ(read0.age(0)->max(ForceRestoreSnow::Albedo), Real(rc0.seb_snow_albedo_max));
+        testing::internal::CaptureStdout();
+        read0.read_checkpoint(0, chk, period);
+        const std::string report0 = testing::internal::GetCapturedStdout();
+        EXPECT_NE(report0.find("seb_snow_initial_density_kg_m3 = 200"), std::string::npos) << report0;
+        EXPECT_NE(report0.find("seb_snow_albedo = 0."), std::string::npos) << report0;
+        EXPECT_EQ(read0.swe(0)->min(0), w);
+        EXPECT_EQ(read0.age(0)->min(ForceRestoreSnow::Density), Real(200.0));
+        EXPECT_EQ(read0.age(0)->max(ForceRestoreSnow::Density), Real(200.0));
+        EXPECT_EQ(read0.age(0)->min(ForceRestoreSnow::Albedo), Real(0.7));
+        EXPECT_EQ(read0.age(0)->max(ForceRestoreSnow::Albedo), Real(0.7));
     }
     // A run without the input does not write the file, and reads a checkpoint that has it.
     {
@@ -1678,4 +1703,17 @@ TEST(ForceRestoreSnowAgeing, SublimationSnowfallAndClipsOfTheStep)
     w = Real(50.0); t = Real(260.0);
     force_restore_snow_step_ageing(w, t, a, Real(0.0), Real(1.0), Real(0.0), Real(100.0), q);
     EXPECT_EQ(t, q.t_min);
+}
+
+TEST(ForceRestoreSnowAgeing, StepLimitOfTheWarningIsTheNewSnowOne)
+{
+    // 1 / (lambda / C + 2 pi / tau) with lambda = 100 W/m^2/K, tau = 1 day and the smaller of
+    // C_s = 2e4 and 1 / C_n(100 kg/m^3) = 6509.64956687 J/m^2/K: 64.7898 s. With C_s alone
+    // it would be 197.1 s.
+    ForceRestoreSnowParams p = ageing();
+    p.c_s = Real(2.0e4);
+    EXPECT_NEAR(force_restore_snow_step_limit(p), Real(64.7898), Real(1.0e-3));
+    // A surface lighter than new snow sets the step itself.
+    p.c_s = Real(3.0e3);
+    EXPECT_NEAR(force_restore_snow_step_limit(p), Real(29.9347), Real(1.0e-3));
 }

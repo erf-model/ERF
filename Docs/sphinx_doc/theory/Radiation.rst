@@ -1811,6 +1811,10 @@ at :math:`T_{00}`, as before. With vegetation the same form is used, with the he
 at most :math:`C\,(T_s^* - T_{00})` so that the melt does not take the surface below
 :math:`T_{00}`.
 
+**New snow on warm ground.** :math:`p_{nc}` and :math:`C` are those of the start of the
+step. Snow that falls on a column without snow and above :math:`T_{00}` therefore does not
+melt in the step it lands in; it melts from the next step on.
+
 **The last snow.** For :math:`W_n < W_1` the melt of a step is a fraction of the pack
 (:math:`p_{nc} = W_n/W_1`), so Eq. 24 alone thins a pack without end. A melting pack that a
 step would leave with less than 10\ :sup:`-6` kg m\ :sup:`-2` melts whole in that step, with
@@ -1828,7 +1832,9 @@ The three fields are checkpointed with the snow (file ``TwoStream_SnowAge`` of e
 filled from the coarse level on a new level and averaged down, and the density and the albedo
 are 2D plotfile fields (``seb_snow_density``, ``seb_snow_albedo``; ``seb_albedo`` is the albedo
 of the column with its snow). A restart with the input from a checkpoint written without it
-gives the checkpoint's snow the density and the albedo of the inputs and prints a note. A
+gives the checkpoint's snow the density and the albedo of the inputs
+(``seb_snow_initial_density_kg_m3``, ``seb_snow_albedo``), whatever
+``seb_snow_initial_swe_kg_m2`` is, and prints a note with the two values. A
 column without snow, a building footprint and a water column hold the values of new snow
 (:math:`\rho_{min}`, :math:`\alpha_{max}`), also at the start of a run without snow.
 
@@ -1859,7 +1865,10 @@ Limits of this part:
   :math:`\Delta t > 1/(\lambda/C + 2\pi/\tau)` and grows for twice that. New snow on bare
   ground has about a third of the default :math:`C_s`: for :math:`\lambda = 100` the first
   limit is 65 s with 70 kg m\ :sup:`-2` of new snow against 197 s for
-  :math:`C_s = 2\times10^4`;
+  :math:`C_s = 2\times10^4`. A coarse run can have a longer step than that (about 70 s at
+  12 km). The first level-0 step prints a warning when it is above this estimate, taken
+  with :math:`\lambda = 100` W m\ :sup:`-2` K\ :sup:`-1` and the density of new snow; the
+  run goes on;
 - the density is averaged between levels as it is, not weighted by the snow mass;
 - the cover fractions keep the snow water equivalent as their measure. The snow depth
   :math:`W_n/\rho_n` is not used (in DRM95 it enters only the canopy masking);

@@ -6429,8 +6429,11 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | (Douville et al. 1995, Sec. 2.2: Eqs. 13-19, and Eq. 24    |                    |                  |
 |                                                    | without vegetation). seb_snow_albedo is then the snow      |                    |                  |
 |                                                    | albedo at the start. The surface can be above 273.16 K     |                    |                  |
-|                                                    | with snow on the ground. Needs seb_snow_enable (giving it  |                    |                  |
-|                                                    | without, even as false, stops at start-up); stops with     |                    |                  |
+|                                                    | with snow on the ground. New snow lowers the heat capacity |                    |                  |
+|                                                    | of the surface: the first step prints a warning when it is |                    |                  |
+|                                                    | above the estimated stable step of the balance (65 s for   |                    |                  |
+|                                                    | the defaults). Needs seb_snow_enable (giving it without,   |                    |                  |
+|                                                    | even as false, stops at start-up); stops with              |                    |                  |
 |                                                    | seb_soil_freezing_enable. false: constant snow albedo, no  |                    |                  |
 |                                                    | density, results unchanged                                 |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
@@ -6445,11 +6448,13 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | start-up                                                   |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_initial_density_kg_m3**   | Density [kg/m^3] of the snow of seb_snow_initial_swe_kg_m2 | Real in [minimum,  | density min      |
-|                                                    | at the start, in [seb_snow_density_min_kg_m3,              | maximum]; stops at |                  |
-|                                                    | seb_snow_density_max_kg_m3]. The default is                | start-up if not    |                  |
-|                                                    | seb_snow_density_min_kg_m3. Giving it without              |                    |                  |
-|                                                    | seb_snow_ageing_enable, or with seb_snow_initial_swe_kg_m2 |                    |                  |
-|                                                    | = 0, stops at start-up                                     |                    |                  |
+|                                                    | at the start, and of the snow of a restart from a          | maximum]; stops at |                  |
+|                                                    | checkpoint written without seb_snow_ageing_enable, in      | start-up if not    |                  |
+|                                                    | [seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3].  |                    |                  |
+|                                                    | The default is seb_snow_density_min_kg_m3. Giving it       |                    |                  |
+|                                                    | without seb_snow_ageing_enable, or with                    |                    |                  |
+|                                                    | seb_snow_initial_swe_kg_m2 = 0 in a run that is not a      |                    |                  |
+|                                                    | restart, stops at start-up                                 |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_albedo_min**              | Albedo the snow ages toward (Douville et al. 1995, Eqs.    | Real in [0, 1);    | 0.50             |
 |                                                    | 18-19: 0.50). Must be below seb_snow_albedo_max. Giving it | stops at start-up  |                  |

@@ -2333,11 +2333,16 @@ public:
                        std::to_string(seb_snow_density_max_kg_m3) + "]; got " +
                        std::to_string(seb_snow_initial_density_kg_m3));
       }
-      // The initial density is that of the snow of the start.
+      // The initial density is that of the snow of the start, or of the snow of a restart
+      // from a checkpoint written without the density.
+      std::string restart_erf, restart_amr;
+      pp.query("restart", restart_erf);
+      amrex::ParmParse("amr").query("restart", restart_amr);
+      const bool on_restart = !restart_erf.empty() || !restart_amr.empty();
       if (pp.contains("radiation.seb_snow_initial_density_kg_m3") &&
-          !(seb_snow_initial_swe_kg_m2 > 0.0)) {
+          !(seb_snow_initial_swe_kg_m2 > 0.0) && !on_restart) {
           amrex::Abort("erf.radiation.seb_snow_initial_density_kg_m3 is used only with "
-                       "erf.radiation.seb_snow_initial_swe_kg_m2 > 0: a run that starts without "
+                       "erf.radiation.seb_snow_initial_swe_kg_m2 > 0 or on a restart: a run that starts without "
                        "snow has no snow to give a density to");
       }
       if (!(seb_snow_albedo_min >= 0.0 && seb_snow_albedo_min < 1.0)) {

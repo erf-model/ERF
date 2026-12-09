@@ -158,6 +158,8 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_totals;       ///< Total components
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_soil_water;   ///< melt + sublimation of the last step
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_age;          ///< Age components (seb_snow_ageing_enable)
+    amrex::Real m_restart_density = amrex::Real(100.0);             ///< Density of the snow of a checkpoint without Age [kg/m^3]
+    amrex::Real m_restart_albedo = amrex::Real(0.70);               ///< Albedo of the snow of a checkpoint without Age [-]
 };
 
 #endif // ERF_FORCE_RESTORE_SNOW_STATE_H_

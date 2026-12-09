@@ -330,6 +330,29 @@ amrex::Real force_restore_snow_surface_heat_capacity (amrex::Real w_n, amrex::Re
     return prm.c_s + bare * p_nc * (force_restore_snow_thermal_inertia(rho_n, prm.tau) - prm.c_s);
 }
 
+/// The change of the net surface heating per kelvin of T_s [W/m^2/K] that
+/// force_restore_snow_step_limit() takes: the emitted longwave (about 5) and a strong
+/// turbulent exchange.
+constexpr amrex::Real force_restore_snow_step_limit_lambda = amrex::Real(100.0);
+
+/**
+ * @brief The step above which the explicit balance can oscillate under new snow [s].
+ *
+ * The balance advances T_s with the gain 1 - dt (lambda / C + 2 pi / tau), lambda the change
+ * of the net surface heating per kelvin of T_s. T_s oscillates for dt above
+ * 1 / (lambda / C + 2 pi / tau) and grows for twice that. This is that step for
+ * lambda = force_restore_snow_step_limit_lambda and the smaller of C_s and the heat capacity
+ * of new snow, 1 / C_n at rho_min: 65 s for the defaults (197 s for C_s = 2e4 alone). An
+ * estimate for a warning, not a bound the code enforces.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real force_restore_snow_step_limit (const ForceRestoreSnowParams& prm) noexcept
+{
+    const amrex::Real c = amrex::min(prm.c_s, force_restore_snow_thermal_inertia(prm.rho_min, prm.tau));
+    return amrex::Real(1.0) / (force_restore_snow_step_limit_lambda / c
+                               + amrex::Real(2.0) * amrex::Real(3.14159265358979323846) / prm.tau);
+}
+
 /**
  * @brief Snow density after @p dt of settling, DRM95 Eq. (13).
  *
