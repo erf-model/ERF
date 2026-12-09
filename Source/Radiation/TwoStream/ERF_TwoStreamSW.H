@@ -215,7 +215,7 @@ compute_sw_layer_two_stream (amrex::Real tau, amrex::Real omega, amrex::Real g,
   amrex::Real k;
   if constexpr (sizeof(amrex::Real) == sizeof(float)) {
     if (k_sq < 0.0) k_sq = 0.0;
-    k = amrex::max(std::sqrt(k_sq), amrex::Real(1.0e-3) / (amrex::Real(1.0) + gamma1 * tau));
+    k = std::fmax(std::sqrt(k_sq), amrex::Real(1.0e-3) / (amrex::Real(1.0) + gamma1 * tau));
   } else {
     if (k_sq < 1.0e-12) k_sq = 1.0e-12;
     k = std::sqrt(k_sq);

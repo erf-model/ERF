@@ -5366,9 +5366,12 @@ RRTMGP Radiation Model
 ----------------------
 
 ERF allows for radiative heating computations with RRTMGP, in one of two implementations
-chosen by ``erf.rrtmgp_backend``, which give the same answers bit for bit: ERF's AMReX port
-(``amrex``), which needs neither Kokkos nor the RRTMGP library, or the RRTMGP library's
-Kokkos classes (``kokkos``). In single precision (``PRECISION = FLOAT`` /
+chosen by ``erf.rrtmgp_backend``: ERF's AMReX port (``amrex``), which needs neither Kokkos
+nor the RRTMGP library, or the RRTMGP library's Kokkos classes (``kokkos``). The two give the
+same answers bit for bit except in the SW: ``amrex`` limits each layer's direct-beam
+reflectance and transmittance to be non-negative and to sum to at most the part of the beam
+the layer does not transmit unscattered, as the Fortran rte-rrtmgp does, and the Kokkos
+kernel does not. This changes the SW fluxes by about 1e-10 relative. In single precision (``PRECISION = FLOAT`` /
 ``ERF_PRECISION=SINGLE``) only ``amrex`` is allowed: the RRTMGP library's minor-gas
 scaling overflows there, so ``kokkos`` and ``both`` abort.
 
@@ -5431,7 +5434,10 @@ List of Parameters
 |                                       | keeps the Kokkos answer, checks that their lookup        |                    |                                    |
 |                                       | tables are the same and prints, after each radiation     |                    |                                    |
 |                                       | update, the largest relative difference of the SW and    |                    |                                    |
-|                                       | LW outputs. The two give the same answers bit for bit.   |                    |                                    |
+|                                       | LW outputs. The two agree bit for bit except for about   |                    |                                    |
+|                                       | 1e-10 relative in the SW: ``amrex`` limits each layer's  |                    |                                    |
+|                                       | direct-beam reflectance and transmittance (see above),   |                    |                                    |
+|                                       | and the Kokkos kernel does not.                          |                    |                                    |
 |                                       | Kokkos is initialized only for ``kokkos`` and ``both``.  |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rrtmgp_timing**                 | Print the time each radiation update spends in the SW    | Boolean            | false; ``both`` always prints them |

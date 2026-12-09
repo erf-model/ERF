@@ -105,6 +105,8 @@ set(erf_exe_name erf_unit_tests)
 set(erf_parallel_exe_name erf_parallel_tests)
 
 add_executable(${erf_exe_name})
+# The RRTMGP AMReX kernels are header-only; erf_srclib adds their directory only with netCDF
+target_include_directories(${erf_exe_name} PRIVATE ${PROJECT_SOURCE_DIR}/Source/Radiation/RRTMGP)
 target_sources(${erf_exe_name}
   PRIVATE
     ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp
@@ -336,6 +338,11 @@ target_sources(${erf_exe_name}
     # surface, cool to space from the top layer, use Exner temperature,
     # and reflect (1 - eps) of the downwelling LW at a gray surface.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamKernels.cpp
+    # Motivation: the RRTMGP SW layer kernel (AMReX backend) must stay accurate in
+    # float near conservative scattering, keep its direct-beam terms within physical
+    # bounds, and not hide a NaN (erf-model/ERF#5491). It is header-only and
+    # templated, so the float kernel is tested in every build, with or without netCDF.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestRRTMGPSWTwoStream.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamColumn.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamRoof.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamRadiationDriver.cpp
