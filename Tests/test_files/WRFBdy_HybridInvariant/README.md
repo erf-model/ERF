@@ -50,17 +50,21 @@ differ by up to 2.5e-4 and 1.4e-3.
 | Test | Input | Expected |
 | --- | --- | --- |
 | `WRFBdy_HybridInvariant` | the pair as made | all fields within tolerance (u, v to about 1e-7), with some boundary points outside the WRF column |
-| `WRFBdy_HybridInvariant_NoCF` | no C1F/C2F in wrfinput | u and v out of tolerance (about 3e-3 to 6e-3), and the density (about 3e-4), under the c1f = 1, c2f = 0 fallback |
+| `WRFBdy_HybridInvariant_NoCF` | no C1F/C2F in wrfinput | u and v out of tolerance (about 3e-3 to 6e-3), and the density (about 3e-4, 30 times its tolerance), under the c1f = 1, c2f = 0 fallback |
 | `WRFBdy_HybridInvariant_Sigma_NoCF` | sigma coordinate, no C1F/C2F | within tolerance: the fallback is exact for `hybrid_opt = 0` |
 | `WRFBdy_HybridInvariant_NoMapFac` | winds coupled without the map factors | u and v out of tolerance (about 5%) |
 | `WRFBdy_HybridInvariant_MPI` | the pair as made, four ranks | as the first |
 
 ## Tolerances
 
-u, v and qv: 1e-5 (they agree to the float precision of the files; both remaps interpolate
-qv itself, log-linearly). theta 1e-4, density 1e-4: the initial state is remapped as
-rho theta and rho, the boundary data as theta and rho, which differ at second order in the
-layer thickness, and each density is then rebalanced from its own theta and qv.
+u, v and qv: 1e-5. theta and the density: 1e-6, or 1e-4 when ERF is built in single
+precision (`check_invariant.py --single`, passed by CMake when `ERF_PRECISION` is `SINGLE`).
+
+All five agree to about the float precision of the files (u, v, qv and the density to about
+1e-7, theta to about 1e-8): both remaps interpolate theta and qv themselves (qv
+log-linearly), and each density is then rebalanced from them. When the initial state was
+remapped as rho theta instead, theta and the density differed by up to 3e-6 next to the
+hill, at second order in the layer thickness; the 1e-6 tolerance catches that.
 
 ## Data
 

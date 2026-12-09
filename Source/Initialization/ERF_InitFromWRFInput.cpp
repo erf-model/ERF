@@ -2048,6 +2048,19 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                         cons_arr(i,j,k,icons) = ( cons_hi - cons_lo ) * dz_rat + cons_lo;
                     }
 
+                    // The rebalance keeps theta and re-derives rho, so interpolate theta itself
+                    //    rather than rho*theta, as the wrfbdy remap and the end policy below do.
+                    //    The ratio of two linear fits differs from the linear fit of the ratio
+                    //    at second order in the layer thickness, which left the initial and
+                    //    boundary states a few 1e-6 apart in density after the rebalance.
+                    {
+                        const Real rho_lo = cons_tmp_arr(i,j,kstart,Rho_comp);
+                        const Real rho_hi = cons_tmp_arr(i,j,kend  ,Rho_comp);
+                        const Real th_lo  = cons_tmp_arr(i,j,kstart,RhoTheta_comp) / rho_lo;
+                        const Real th_hi  = cons_tmp_arr(i,j,kend  ,RhoTheta_comp) / rho_hi;
+                        cons_arr(i,j,k,RhoTheta_comp) = cons_arr(i,j,k,Rho_comp) * ((th_hi - th_lo) * dz_rat + th_lo);
+                    }
+
                     // Water vapor falls off roughly exponentially with height, and WRF's upper
                     //    levels can be kilometers apart, so a linear fit in rho*qv overstates
                     //    qv between them.  Interpolate the mixing ratio log-linearly instead

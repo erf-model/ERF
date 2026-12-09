@@ -6364,6 +6364,9 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       set(_exe "${_launch}${TEST_EXE} WRFBdy_HybridInvariant.i amrex.call_addr2line=0")
       set(_run "( ${_exe} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
       set(_check "${ERF_TEST_PYTHON} check_invariant.py ${_log} ${CHECK_OPTIONS}")
+      if(ERF_PRECISION STREQUAL "SINGLE")
+        set(_check "${_check} --single")
+      endif()
       add_test(${TEST_NAME} sh -c "${_make} && ${_run} && ${_check}")
       set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${_np}
           WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
