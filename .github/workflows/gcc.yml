@@ -199,6 +199,16 @@ jobs:
               --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build
 
+    # The SW two-stream layer kernels near conservative scattering, where single precision
+    # lost the most accuracy (#5491).
+    - name: Run SINGLE SW Two-Stream Kernel Tests
+      if: matrix.mesh_precision == 'SINGLE' && matrix.particles == 'ON' && matrix.particles_precision == 'SINGLE'
+      run: |
+        ctest -R '^(RRTMGPSWTwoStream\.|TwoStreamSWKernels\.Conservative)' -j 4 \
+              --output-on-failure \
+              --no-tests=error
+      working-directory: ${{runner.workspace}}/ERF/build
+
     # The SDM diagnostics restart check, in the leg that builds the ML-uphys diagnostics.
     - name: Run SINGLE SDM Diagnostics Test
       if: matrix.mesh_precision == 'SINGLE' && matrix.particles == 'ON' && matrix.particles_precision == 'SINGLE'
