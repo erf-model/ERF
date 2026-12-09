@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <AMReX_REAL.H>
 
@@ -28,6 +30,12 @@ namespace {
 
 constexpr amrex::Real kSigma = amrex::Real(5.670374419e-8);
 constexpr amrex::Real kRelTol = amrex::Real(1.0e-12);
+// 1e-12 and 1e-9 where a single-precision result is good only to a few ulp: in single precision
+//    they become a small multiple of the epsilon of amrex::Real (erf-model/ERF#5605); in double
+//    they are unchanged
+constexpr amrex::Real kRealEps = std::numeric_limits<amrex::Real>::epsilon();
+constexpr amrex::Real kTightTol = std::max(amrex::Real(1.0e-12), amrex::Real(64.0) * kRealEps);
+constexpr amrex::Real kLooseTol = std::max(amrex::Real(1.0e-9),  amrex::Real(64.0) * kRealEps);
 
 } // namespace
 
@@ -87,7 +95,7 @@ TEST(TwoStreamSWKernels, LayerWithoutScatteringOnlyAbsorbs)
     EXPECT_EQ(L.R_dir, 0.0);
     EXPECT_EQ(L.T_dir, 0.0);
     // Diffuse light crosses a pure absorber with the diffusivity factor 2.
-    EXPECT_NEAR(L.T_dif, std::exp(-2.0 * tau), 1.0e-9);
+    EXPECT_NEAR(L.T_dif, std::exp(-2.0 * tau), kLooseTol);
     EXPECT_NEAR(L.T_noscat, std::exp(-tau / mu0), kRelTol);
 
     // An empty layer is transparent to everything.
@@ -193,7 +201,7 @@ TEST(TwoStreamLWKernels, ThermalIntensityIsStefanBoltzmann)
 TEST(TwoStreamLWKernels, TransmittanceIsExpMinusTau)
 {
     EXPECT_EQ(compute_lw_transmit(0.0), 1.0);
-    EXPECT_NEAR(compute_lw_transmit(1.0), std::exp(-1.0), kRelTol);
+    EXPECT_NEAR(compute_lw_transmit(1.0), std::exp(-1.0), kTightTol);
     EXPECT_LT(compute_lw_transmit(50.0), 1.0e-20);
     // Negative (unphysical) optical depth is treated as transparent.
     EXPECT_EQ(compute_lw_transmit(-0.1), 1.0);
