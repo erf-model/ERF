@@ -691,7 +691,10 @@ endfunction(add_test_two_stream_seb_hydrology)
 # melting leg with a second level made half-way; the melting leg under a canopy
 # (seb_vegetation_type); and the melting leg with the snow roughness
 # (seb_snow_roughness), whose z0 must follow Douville et al. (1995) Eqs. 9-10, also after
-# a restart, on two levels, and back to the snow-free value on a restart without the input
+# a restart, on two levels, and back to the snow-free value on a restart without the input;
+# and the melting leg with the snow density, albedo and heat capacity
+# (seb_snow_ageing_enable, Douville et al. 1995 Eqs. 13-19 and 24), also after a restart,
+# under a partial canopy and on two levels
 # (Tests/RunTwoStreamSEBSnow.cmake,
 # Tests/test_files/TwoStream_SEBSnow/check_two_stream_seb_snow.py).
 function(add_test_two_stream_seb_snow TEST_NAME)
@@ -720,7 +723,7 @@ function(add_test_two_stream_seb_snow TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log;${CURRENT_TEST_BINARY_DIR}/ageing/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/ageing_veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_two_level/simulation.log")
 endfunction(add_test_two_stream_seb_snow)
 
 # The force-restore soil ice of the two-stream surface energy balance, on the
@@ -4532,6 +4535,113 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSnow.i
                  "surface_albedo_sw_diffuse cannot be given with"
                  "erf.radiation.surface_albedo_sw_diffuse=0.2")
+  # The snow density, albedo and heat capacity (erf.radiation.seb_snow_ageing_enable): given
+  # without the snow layer, each of its inputs given without it, with the soil ice, and each
+  # range check.
+  add_test_abort(TwoStream_SEBSnowAbortAgeingUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_snow_ageing_enable is used only with"
+                 "erf.radiation.seb_snow_ageing_enable=true")
+  foreach(ageing_input
+          "DensityMin seb_snow_density_min_kg_m3 120.0"
+          "DensityMax seb_snow_density_max_kg_m3 400.0"
+          "InitialDensity seb_snow_initial_density_kg_m3 200.0"
+          "AlbedoMin seb_snow_albedo_min 0.4"
+          "AlbedoMax seb_snow_albedo_max 0.9"
+          "AlbedoRefresh seb_snow_refresh_swe_kg_m2 5.0"
+          "ThermalSwe seb_snow_thermal_swe_kg_m2 50.0")
+    separate_arguments(ageing_input)
+    list(GET ageing_input 0 ageing_tag)
+    list(GET ageing_input 1 ageing_key)
+    list(GET ageing_input 2 ageing_value)
+    add_test_abort(TwoStream_SEBSnowAbortAgeing${ageing_tag}Unused
+                   ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                   TwoStream_SEBSnow.i
+                   "${ageing_key} is used only with erf.radiation.seb_snow_ageing_enable"
+                   "erf.radiation.${ageing_key}=${ageing_value}")
+    # The same input without the snow layer at all.
+    add_test_abort(TwoStream_SEBSnowAbortAgeing${ageing_tag}NoSnow
+                   ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                   TwoStream_SEBSurfaceLayerFluxes.i
+                   "${ageing_key} is used only with"
+                   "erf.radiation.${ageing_key}=${ageing_value}")
+  endforeach()
+  add_test_abort(TwoStream_SEBSnowAbortAgeingWithSoilFreezing
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_ageing_enable = true cannot be used with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_soil_freezing_enable=true erf.radiation.seb_deep_prognostic_enable=true")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingDensityMinRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_density_min_kg_m3 must be finite and > 0"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_density_min_kg_m3=0.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingDensityMaxBelowMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_density_max_kg_m3 must be above"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_density_max_kg_m3=100.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingDensityMaxAboveIce
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_density_max_kg_m3 must be above .* and at most 900"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_density_max_kg_m3=950.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialDensityRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_initial_density_kg_m3 must be in"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_initial_density_kg_m3=350.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialDensityBelowMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_initial_density_kg_m3 must be in"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_initial_density_kg_m3=90.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialDensityNoSnowAtStart
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_initial_density_kg_m3 is used only with erf.radiation.seb_snow_initial_swe_kg_m2 > 0"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_initial_density_kg_m3=200.0 erf.radiation.seb_snow_initial_swe_kg_m2=0.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoMinRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo_min must be in \\[0, 1\\)"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo_min=-0.1")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoMinAboveOne
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo_min must be in \\[0, 1\\)"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo_min=1.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoMaxBelowMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo_max must be in"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo_max=0.5 erf.radiation.seb_snow_albedo=0.5")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialAlbedoBelowMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo, the snow albedo at the start"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo=0.4")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoMaxRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo_max must be in"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo_max=1.1")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialAlbedoRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo, the snow albedo at the start"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo=0.9")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoRefreshRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_refresh_swe_kg_m2 must be finite and > 0"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_refresh_swe_kg_m2=0.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingThermalSweRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_thermal_swe_kg_m2 must be finite and > 0"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_thermal_swe_kg_m2=-1.0")
   # The snow roughness (erf.radiation.seb_snow_roughness): given without the snow layer, its
   # length given without it or out of range, and a surface layer whose land roughness the
   # snow cannot blend onto (a flux type without a roughness length, a roughness file).

@@ -393,6 +393,8 @@ public:
     /** @brief The snow water equivalent [kg/m^2] and the snow layer's running totals (ForceRestoreSnow::Total components) [kg/m^2]; nullptr without erf.radiation.seb_snow_enable. Read-only: for output. */
     [[nodiscard]] const amrex::MultiFab* snow_swe (int lev) { return active() ? m_snow.swe(lev) : nullptr; }
     [[nodiscard]] const amrex::MultiFab* snow_totals (int lev) { return active() ? m_snow.totals(lev) : nullptr; }
+    /** @brief The snow density [kg/m^3], the snow albedo [-] and the snowfall since the last albedo refresh [kg/m^2] (ForceRestoreSnow::Age components); nullptr without erf.radiation.seb_snow_ageing_enable. Read-only: for output. */
+    [[nodiscard]] const amrex::MultiFab* snow_age (int lev) { return active() ? m_snow.age(lev) : nullptr; }
 
     /** @brief The soil ice content [m^3/m^3] (ForceRestoreSoilIce::Layer components) and its running totals (ForceRestoreSoilIce::Total components) [kg/m^2]; nullptr without erf.radiation.seb_soil_freezing_enable. Read-only: for output. */
     [[nodiscard]] const amrex::MultiFab* soil_ice (int lev) { return active() ? m_soil_ice.ice(lev) : nullptr; }

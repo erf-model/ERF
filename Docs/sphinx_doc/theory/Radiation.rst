@@ -1645,10 +1645,11 @@ rain only; the water the snow returned is ``seb_snow_melt_total`` plus
 ``seb_snow_sublimation_total``, and the column water budget above holds with that water added
 to the rain.
 
-**Limits.** This is the simple ISBA routine, not the new scheme of DRM95 Sec. 2.2:
+**Limits.** Without ``seb_snow_ageing_enable`` (below) this is the simple ISBA routine, not
+the new scheme of DRM95 Sec. 2.2:
 
 - the snow has no density, depth, heat capacity or thermal conductivity of its own, and its
-  albedo does not age;
+  albedo does not age, unless ``seb_snow_ageing_enable`` is set;
 - the surface layer's moisture flux is computed as over soil, so the saturation over ice and
   the latent heat :math:`L_s` do not enter :math:`E` itself; only the surface heat sink
   :math:`L_f E_n` above is added;
@@ -1694,7 +1695,179 @@ The lower bound ``seb_prognostic_t_min_k`` of the balance must be at or below 27
 snow layer, or the run stops at start-up: a higher bound would hold a snow-covered surface
 above the melting point.
 
-Reference: Douville, H., J.-F. Royer and J.-F. Mahfouf, 1995, Climate Dynamics, 12, 21-35.
+**Snow density, albedo and heat capacity** (DRM95 Sec. 2.2), with
+``erf.radiation.seb_snow_ageing_enable`` (default off; it needs ``seb_snow_enable``). The
+constant albedo 0.70 is too dark for new snow and too bright for old snow, and a surface with
+the heat capacity of soil does not show the strong daily cycle of a surface of new snow. With
+this input the layer carries three more fields per column: the snow density
+:math:`\rho_n` [kg m\ :sup:`-3`], the snow albedo :math:`\alpha_n`, and the snowfall since the
+albedo was last refreshed. ``seb_snow_albedo`` is then the albedo of the snow at the start, and
+``seb_snow_initial_density_kg_m3`` its density.
+
+*Density* (DRM95 Eq. 13). A pack that is there at the end of a step settles,
+
+.. math::
+
+   \rho_n(t + \Delta t) = \left(\rho_n(t) - \rho_{\max}\right)
+       \exp\!\left(-\tau_f \frac{\Delta t}{\tau_1}\right) + \rho_{\max},
+
+with :math:`\rho_{\max}` = ``seb_snow_density_max_kg_m3`` (300), :math:`\tau_f = 0.24` and
+:math:`\tau_1 = 86400` s: an e-folding time of about 4 days. New snow has
+:math:`\rho_{\min}` = ``seb_snow_density_min_kg_m3`` (100). After a snowfall :math:`\Delta W`
+onto a pack :math:`W_n` the density is, in the paper's words, the weighted average of the
+previous density and that of new snow; the paper does not name the weights, and here they are
+the two masses:
+
+.. math::
+
+   \rho_n \leftarrow \frac{W_n\,\rho_n + \Delta W\,\rho_{\min}}{W_n + \Delta W}.
+
+*Albedo* (DRM95 Eqs. 18-19), with :math:`T_s` the surface temperature the step leaves:
+
+.. math::
+
+   \alpha_n(t + \Delta t) =
+   \begin{cases}
+     \max\!\left(\alpha_{\min},\; \alpha_n(t) - \tau_a \dfrac{\Delta t}{\tau_1}\right),
+        & T_s < T_{00}, \\[2ex]
+     \left(\alpha_n(t) - \alpha_{\min}\right)
+        \exp\!\left(-\tau_f \dfrac{\Delta t}{\tau_1}\right) + \alpha_{\min},
+        & T_s \ge T_{00},
+   \end{cases}
+
+with :math:`\tau_a = 0.008`, :math:`\alpha_{\min}` = ``seb_snow_albedo_min`` (0.50) and
+:math:`\alpha_{\max}` = ``seb_snow_albedo_max`` (0.85). Cold snow darkens slowly (0.008 per
+day); melting snow darkens fast. DRM95 Eq. 19 is printed with a positive exponent, which would
+make the albedo grow; the text calls it an exponential decrease, so the exponent is negative
+here, as in their Eq. 13. The albedo of the column is DRM95 Eq. 8 above with this
+:math:`\alpha_n`.
+
+*Refresh.* DRM95 Sec. 2.2.2: "A snowfall refreshes the albedo back to 0.85 when it exceeds the
+threshold value of 10 mm". The paper gives no period for the 10 mm, and a model step of a few
+seconds never holds that much. Here each column sums its snowfall since the last refresh; when
+the sum reaches ``seb_snow_refresh_swe_kg_m2`` (10 kg m\ :sup:`-2`) the albedo returns
+to :math:`\alpha_{\max}` and the sum to zero. The sum does not decay between snowfalls. A column
+that loses all its snow returns to :math:`\rho_{\min}`, :math:`\alpha_{\max}` and a zero sum,
+so the next snow on it is new snow.
+
+*Heat capacity* (DRM95 Sec. 2.2.1, Eqs. 14-17). The volumetric heat capacity and the thermal
+conductivity of the snow follow its density,
+
+.. math::
+
+   c_n = c_i\,\frac{\rho_n}{\rho_i},
+   \qquad
+   \lambda_n = \lambda_i \left(\frac{\rho_n}{\rho_w}\right)^{1.88},
+
+with :math:`\lambda_i = 2.22` W m\ :sup:`-1` K\ :sup:`-1` and :math:`\rho_w = 1000`
+kg m\ :sup:`-3`. DRM95 gives no value for the heat capacity :math:`c_i` and the density
+:math:`\rho_i` of ice; they are those of Boone et al. (2000, Table 1), 2106
+J kg\ :sup:`-1` K\ :sup:`-1` times 900 kg m\ :sup:`-3`, as in `Force-Restore Soil Ice`_. The
+snow thermal coefficient of DRM95 Eq. 15 is
+
+.. math::
+
+   C_n = 2 \left(\frac{\pi}{\lambda_n\,c_n\,\tau}\right)^{1/2},
+
+with :math:`\tau` = ``seb_restore_timescale_s`` (one day by default, the paper's
+:math:`\tau_1`). Its inverse is the heat capacity of the snow the daily wave reaches: 6.5 x
+10\ :sup:`3` J m\ :sup:`-2` K\ :sup:`-1` at 100 kg m\ :sup:`-3` and 3.2 x 10\ :sup:`4` at 300,
+against the default :math:`C_s` of 2 x 10\ :sup:`4`. DRM95 Eq. 16 forms the total coefficient
+from those of the soil, the snow and the canopy with the snow fraction of their Eq. 17,
+
+.. math::
+
+   \frac{1}{C_t} = \frac{(1 - veg)(1 - p_{nc})}{C_g} + \frac{(1 - veg)\,p_{nc}}{C_n}
+                   + \frac{veg}{C_v},
+   \qquad
+   p_{nc} = \min\!\left(1, \frac{W_n}{W_1}\right),
+
+with :math:`W_1` = ``seb_snow_thermal_swe_kg_m2`` (70 kg m\ :sup:`-2`). The balance holds one
+heat capacity :math:`C_s` for the soil and the canopy, so the heat capacity of the surface with
+snow is
+
+.. math::
+
+   C = C_s + (1 - veg)\,p_{nc}\left(\frac{1}{C_n} - C_s\right),
+
+with :math:`veg` the vegetation fraction of the column (zero without
+``seb_vegetation_type``). The balance, the heat of sublimation and the melt of a step all use
+this :math:`C`, formed from :math:`W_n` and :math:`\rho_n` at the start of the step. The
+``seb_ground_heat_flux`` output uses it too.
+
+*Melt* (DRM95 Eq. 24 without vegetation). Where snow lies and :math:`T_s^* > T_{00}`,
+
+.. math::
+
+   F_n\,\Delta t = \min\!\left(\frac{p_{nc}\,(T_s^* - T_{00})}{C_n\,L_f},\; W_n'\right),
+   \qquad
+   T_s = T_s^* - \frac{L_f\,F_n\,\Delta t}{C}.
+
+**What this does:** only the part :math:`p_{nc}/C_n` of the heat above the melting point melts
+snow; the rest, :math:`(1 - p_{nc})\,C_s` on bare ground, warms the surface. The surface can
+then be above :math:`T_{00}` with snow on the ground, which DRM95 Eq. 12 does not allow. Under
+70 kg m\ :sup:`-2` or more of snow on bare ground all the heat melts snow and the surface stays
+at :math:`T_{00}`, as before. With vegetation the same form is used, with the heat of the melt
+at most :math:`C\,(T_s^* - T_{00})` so that the melt does not take the surface below
+:math:`T_{00}`.
+
+**The last snow.** For :math:`W_n < W_1` the melt of a step is a fraction of the pack
+(:math:`p_{nc} = W_n/W_1`), so Eq. 24 alone thins a pack without end. A melting pack that a
+step would leave with less than 10\ :sup:`-6` kg m\ :sup:`-2` melts whole in that step, with
+its heat (at most 0.34 J m\ :sup:`-2`) taken from the surface where the surface holds it
+above :math:`T_{00}`. This is a choice of this code, not of the paper.
+
+**Time step.** DRM95 Eq. 24 gives the melt of one step from the temperature excess of that
+step, whatever the step length: each step melts with the fraction :math:`p_{nc}/(C_n C)` of
+the heat above :math:`T_{00}`. A run with a step of seconds applies that fraction many more
+times per hour than the paper's runs did, so a pack that keeps receiving heat holds the surface
+closer to :math:`T_{00}` than in the paper, and the melt per hour approaches that of Eq. 12.
+The scheme is used as published; this dependence on the step is part of it.
+
+The three fields are checkpointed with the snow (file ``TwoStream_SnowAge`` of each level), are
+filled from the coarse level on a new level and averaged down, and the density and the albedo
+are 2D plotfile fields (``seb_snow_density``, ``seb_snow_albedo``; ``seb_albedo`` is the albedo
+of the column with its snow). A restart with the input from a checkpoint written without it
+gives the checkpoint's snow the density and the albedo of the inputs and prints a note. A
+column without snow, a building footprint and a water column hold the values of new snow
+(:math:`\rho_{min}`, :math:`\alpha_{max}`), also at the start of a run without snow.
+
+A step that finds snow with a density or an albedo outside its two bounds, or a non-finite
+value, stops the run. This happens on a restart with narrower bounds than the checkpoint was
+written with. A value within rounding of a bound (the mean over fine columns can leave one
+there) is set on the bound. A restart with a smaller ``seb_snow_refresh_swe_kg_m2`` than the
+snowfall a column has counted refreshes that column's albedo at its next snowfall.
+
+**Single precision.** The density and the albedo of Eq. 19 are advanced as increments and keep
+their rate at any step. The decrease of Eq. 18 in one step is :math:`9.3\times10^{-8}\,\Delta t`
+against a resolution of :math:`6\times10^{-8}` of the albedo: in single precision a step below
+about 1 s ages the cold albedo at a wrong rate (29 % fast at 1 s) and a step below about 0.3 s
+does not age it. Double precision, the default, has no such limit.
+
+Limits of this part:
+
+- the masking of the snow by the canopy (DRM95 Eqs. 20-22) and the snow temperature under a
+  canopy (DRM95 Eq. 23) are not used. With ``seb_vegetation_type`` the albedo still treats
+  the snow as covering the canopy, and the melt uses the surface temperature. The heat
+  capacity uses the vegetation fraction without snow, where DRM95 Eq. 21 reduces it as snow
+  covers the canopy: a canopy over 0.9 of a column keeps 0.9 of :math:`C_s` under deep snow;
+- ``seb_soil_freezing_enable`` stops the run with this input: the soil ice takes its latent
+  heat with the heat capacity :math:`C_s` of the surface without snow;
+- a smaller heat capacity shortens the largest stable step of the explicit balance, and
+  there is no check of it. With :math:`\lambda` the decrease of the net surface heating per
+  kelvin of :math:`T_s` [W m\ :sup:`-2` K\ :sup:`-1`], :math:`T_s` oscillates for
+  :math:`\Delta t > 1/(\lambda/C + 2\pi/\tau)` and grows for twice that. New snow on bare
+  ground has about a third of the default :math:`C_s`: for :math:`\lambda = 100` the first
+  limit is 65 s with 70 kg m\ :sup:`-2` of new snow against 197 s for
+  :math:`C_s = 2\times10^4`;
+- the density is averaged between levels as it is, not weighted by the snow mass;
+- the cover fractions keep the snow water equivalent as their measure. The snow depth
+  :math:`W_n/\rho_n` is not used (in DRM95 it enters only the canopy masking);
+- the longwave emissivity is unchanged by snow.
+
+References: Douville, H., J.-F. Royer and J.-F. Mahfouf, 1995, Climate Dynamics, 12, 21-35.
+Boone, A., V. Masson, T. Meyers and J. Noilhan, 2000, J. Appl. Meteor., 39, 1544-1569 (the
+heat capacity and the density of ice).
 
 .. _sec:TwoStreamForceRestoreSoilIce:
 

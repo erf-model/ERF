@@ -24,6 +24,18 @@
 #                    equals the rough leg's (the roughness is formed again from the snow);
 #   rough_two_level  the rough leg on the two levels of two_level: the roughness length on
 #                    every cell of the finest data.
+#   ageing     the melt leg with erf.radiation.seb_snow_ageing_enable (Douville et al. 1995,
+#              Sec. 2.2): the density, the albedo, the melt, the absorbed shortwave and the
+#              ground heat flux follow their closed forms, and the surface is above 273.16 K
+#              with snow on the ground (the old against the new);
+#   ageing_restart    the ageing leg checkpointed half-way and restarted: its last 2D
+#                     plotfile equals the ageing leg's (density and albedo are
+#                     checkpointed; no snow falls here, so the snowfall since the last
+#                     refresh is covered by the unit test);
+#   ageing_veg        the veg leg with the ageing and a vegetation fraction of 0.6: the same
+#                     closed forms with the vegetation fraction of the column;
+#   ageing_two_level  the ageing leg on the two levels of two_level: the density and the
+#                     albedo on every cell of the finest data equal the ageing leg's.
 # -DX= defines X as empty, so test for a value, not for DEFINED
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ResolveExecutable.cmake")
@@ -68,6 +80,9 @@ set(FULL_MELT_SWE0 1.0)
 # The deck's erf.most.z0, and the snow roughness length the rough legs are given.
 set(Z0 0.1)
 set(Z0N 0.002)
+# The snow density the ageing legs start from, and W_1 of the snow fraction p_nc.
+set(RHO0 200.0)
+set(W_1 70.0)
 set(common
     erf.radiation.surface_albedo_sw=${ALBEDO_GROUND}
     erf.radiation.seb_moisture_layer_depth_m=${D_S}
@@ -207,6 +222,34 @@ run_in(rough_two_level simulation.log TRUE "${INPUT}" ${STEPS} ${rough}
        "erf.patch.in_box_lo=200.0 0.0" "erf.patch.in_box_hi=600.0 400.0"
        erf.patch.start_time=${chk_step}.5 erf.regrid_int=1 erf.dt_ref_ratio=1)
 
+# The melt leg with the density, the albedo and the heat capacity of the snow.
+set(ageing erf.radiation.seb_snow_ageing_enable=true
+           erf.radiation.seb_snow_initial_density_kg_m3=${RHO0}
+           erf.radiation.seb_snow_thermal_swe_kg_m2=${W_1})
+set(ageing_vars "seb_t_sfc seb_q_sfc seb_lh seb_sw_net seb_ground_heat_flux seb_t_deep seb_snow_swe seb_snowfall_total seb_snow_sublimation_total seb_snow_melt_total seb_snow_density seb_snow_albedo seb_albedo seb_veg_fraction")
+run_in(ageing simulation.log TRUE "${INPUT}" ${STEPS} ${ageing} "erf.plot2d_vars_1=${ageing_vars}")
+run_in(ageing_restart checkpoint.log TRUE "${INPUT}" ${chk_step} erf.check_int=${chk_step}
+       ${ageing} "erf.plot2d_vars_1=${ageing_vars}")
+run_in(ageing_restart restart.log FALSE "${INPUT}" ${STEPS} erf.restart=${chkfile}
+       ${ageing} "erf.plot2d_vars_1=${ageing_vars}")
+same_last_plotfile(ageing ageing_restart "${WORKING_DIRECTORY}/ageing_restart/fcompare.log")
+# A canopy over 0.6 of the column, so that the vegetation fraction acts in Eq. 16.
+run_in(ageing_veg simulation.log TRUE "${veg_deck}" ${STEPS} ${ageing}
+       "erf.plot2d_vars_1=${ageing_vars}"
+       erf.radiation.seb_vegetation_type=10 erf.radiation.seb_soil_type=3
+       erf.radiation.seb_vegetation_fraction=0.6
+       erf.radiation.seb_q_sfc_default=0.25 erf.radiation.seb_q_deep_default=0.25
+       erf.radiation.seb_leaf_area_index=2.0
+       erf.radiation.seb_surface_layer_uses_skin=true
+       erf.radiation.seb_surface_layer_uses_moisture=true)
+run_in(ageing_two_level simulation.log TRUE "${INPUT}" ${STEPS} ${ageing}
+       "erf.plot2d_vars_1=${ageing_vars}"
+       "geometry.prob_extent=800 400 800" "amr.n_cell=8 4 16"
+       amr.max_level=1 "amr.ref_ratio_vect=2 2 1" amr.n_error_buf=0 amr.blocking_factor=2
+       amr.refine_whole_domain_dir=2 erf.refinement_indicators=patch erf.patch.max_level=1
+       "erf.patch.in_box_lo=200.0 0.0" "erf.patch.in_box_hi=600.0 400.0"
+       erf.patch.start_time=${chk_step}.5 erf.regrid_int=1 erf.dt_ref_ratio=1)
+
 execute_process(
     COMMAND "${PYTHON_EXE}" "${CHECKER}" --fextract "${FEXTRACT}"
             --melt-dir "${WORKING_DIRECTORY}/melt" --bare-dir "${WORKING_DIRECTORY}/bare"
@@ -215,6 +258,10 @@ execute_process(
             --veg-dir "${WORKING_DIRECTORY}/veg" --rough-dir "${WORKING_DIRECTORY}/rough"
             --rough-two-level-dir "${WORKING_DIRECTORY}/rough_two_level"
             --rough-restart-off-dir "${WORKING_DIRECTORY}/rough_restart_off"
+            --ageing-dir "${WORKING_DIRECTORY}/ageing"
+            --ageing-veg-dir "${WORKING_DIRECTORY}/ageing_veg"
+            --ageing-two-level-dir "${WORKING_DIRECTORY}/ageing_two_level"
+            --rho0 ${RHO0} --w-1 ${W_1}
             --z0 ${Z0} --z0n ${Z0N}
             --steps ${STEPS} --dt ${DT} --swe0 ${SWE0} --full-melt-swe0 ${FULL_MELT_SWE0}
             --w-crn ${W_CRN} --albedo-snow ${ALBEDO_SNOW} --albedo-ground ${ALBEDO_GROUND}

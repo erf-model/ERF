@@ -28,6 +28,14 @@ ForceRestoreSnow::params (const RadChoice& rc)
     p.t_max  = rc.seb_prognostic_t_max_k;
     p.t_min  = rc.seb_prognostic_t_min_k;
     p.z0n    = rc.seb_snow_roughness_length_m;
+    p.ageing    = rc.seb_snow_ageing_enable;
+    p.rho_min   = rc.seb_snow_density_min_kg_m3;
+    p.rho_max   = rc.seb_snow_density_max_kg_m3;
+    p.alb_min   = rc.seb_snow_albedo_min;
+    p.alb_max   = rc.seb_snow_albedo_max;
+    p.w_refresh = rc.seb_snow_refresh_swe_kg_m2;
+    p.w_1       = rc.seb_snow_thermal_swe_kg_m2;
+    p.tau       = rc.seb_restore_timescale_s;
     return p;
 }
 
@@ -37,6 +45,7 @@ ForceRestoreSnow::resize (int nlevs_max)
     m_swe.resize(nlevs_max);
     m_totals.resize(nlevs_max);
     m_soil_water.resize(nlevs_max);
+    m_age.resize(nlevs_max);
 }
 
 void
@@ -50,6 +59,19 @@ ForceRestoreSnow::define_level (int lev, const RadChoice& rc, const BoxArray& ba
     m_swe[lev]->setVal(rc.seb_snow_initial_swe_kg_m2);
     m_totals[lev]->setVal(0.0);
     m_soil_water[lev]->setVal(0.0);
+    if (rc.seb_snow_ageing_enable) {
+        // The snow of the start has the density and the albedo of the input; a start
+        // without snow has those of new snow.
+        const bool snow_at_start = rc.seb_snow_initial_swe_kg_m2 > 0.0;
+        m_age[lev] = std::make_unique<MultiFab>(ba2d, dm, NumAge, ng);
+        m_age[lev]->setVal(snow_at_start ? rc.seb_snow_initial_density_kg_m3
+                                         : rc.seb_snow_density_min_kg_m3, Density, 1, ng);
+        m_age[lev]->setVal(snow_at_start ? rc.seb_snow_albedo : rc.seb_snow_albedo_max,
+                           Albedo, 1, ng);
+        m_age[lev]->setVal(0.0, FreshSnow, 1, ng);
+    } else {
+        m_age[lev].reset();
+    }
 }
 
 ForceRestoreSnow::StepSums
@@ -57,13 +79,20 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
                         Real dt, const ForceRestoreSnowParams& prm,
                         const ForceRestorePrecipInput& snowfall,
                         Real& t_s_sum_local, Real& t_s_max_local,
-                        const iMultiFab* land_mask)
+                        const iMultiFab* land_mask, const MultiFab* veg, int veg_comp)
 {
     StepSums sums;
     t_s_sum_local = Real(0.0);
     t_s_max_local = std::numeric_limits<Real>::lowest();
     if (!defined(lev)) { return sums; }
     seb_assert_land_mask_layout(land_mask, t_s, "ForceRestoreSnow::step");
+    const bool ageing = prm.ageing && m_age[lev] != nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(prm.ageing == (m_age[lev] != nullptr),
+        "ForceRestoreSnow::step: erf.radiation.seb_snow_ageing_enable does not match the level's fields");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(veg == nullptr ||
+        (veg->boxArray() == t_s.boxArray() && veg->DistributionMap() == t_s.DistributionMap() &&
+         veg_comp >= 0 && veg_comp < veg->nComp()),
+        "ForceRestoreSnow::step: the vegetation fraction is not on the layout of T_s");
 
     // The snowfall of the step: the rate times its scale (ERF_ForceRestorePrecipRate.H).
     const bool has_snowfall = snowfall.rate != nullptr;
@@ -93,6 +122,9 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
         const bool has_foot = footprint != nullptr;
         Array4<const Real> foot = has_foot ? footprint->const_array(mfi) : Array4<const Real>{};
         const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
+        Array4<Real> ag = ageing ? m_age[lev]->array(mfi) : Array4<Real>{};
+        const bool has_veg = ageing && veg != nullptr;
+        Array4<const Real> vg = has_veg ? veg->const_array(mfi) : Array4<const Real>{};
 
         reduce_op.eval(bx, reduce_data,
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
@@ -102,6 +134,11 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
                 // (the balance does not run there): the initial cover is taken off.
                 wn(i, j, k) = Real(0.0);
                 out(i, j, k) = Real(0.0);
+                if (ageing) {
+                    ag(i, j, k, Density) = prm.rho_min;
+                    ag(i, j, k, Albedo) = prm.alb_max;
+                    ag(i, j, k, FreshSnow) = Real(0.0);
+                }
                 return {Real(0.), Real(0.), Real(0.), Real(0.), Real(0.), Long(0), Real(0.),
                         std::numeric_limits<Real>::lowest(), Long(0)};
             }
@@ -111,7 +148,30 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
             const Real w_old = wn(i, j, k);
             const Real t_old = ts(i, j, k);
             Real w_c = w_old, t_c = t_old;
-            const ForceRestoreSnowFluxes f = force_restore_snow_step(w_c, t_c, p, e, dt, prm);
+            ForceRestoreSnowFluxes f;
+            bool bad_age = false;
+            if (ageing) {
+                ForceRestoreSnowAge a;
+                a.rho = ag(i, j, k, Density);
+                a.alb = ag(i, j, k, Albedo);
+                a.fresh = ag(i, j, k, FreshSnow);
+                // The snow of a column came in outside the bounds of the inputs by more than
+                // the rounding of a mean over fine columns (a restart with other bounds, or
+                // a non-finite value). A column without snow takes the values of new snow.
+                const Real tol = Real(100.0) * std::numeric_limits<Real>::epsilon();
+                bad_age = w_old > Real(0.0) &&
+                          (!(a.rho >= prm.rho_min * (Real(1.0) - tol) &&
+                             a.rho <= prm.rho_max * (Real(1.0) + tol)) ||
+                           !(a.alb >= prm.alb_min - tol && a.alb <= prm.alb_max + tol) ||
+                           !(a.fresh >= Real(0.0) && amrex::Math::isfinite(a.fresh)));
+                const Real v = has_veg ? vg(i, j, k, veg_comp) : Real(0.0);
+                f = force_restore_snow_step_ageing(w_c, t_c, a, p, e, v, dt, prm);
+                ag(i, j, k, Density) = a.rho;
+                ag(i, j, k, Albedo) = a.alb;
+                ag(i, j, k, FreshSnow) = a.fresh;
+            } else {
+                f = force_restore_snow_step(w_c, t_c, p, e, dt, prm);
+            }
             wn(i, j, k) = w_c;
             ts(i, j, k) = t_c;
             out(i, j, k) = f.melt + f.sublimation;
@@ -128,7 +188,7 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
             const bool bad = !amrex::Math::isfinite(t_old) || !amrex::Math::isfinite(w_old) ||
                              w_old < Real(0.0) ||
                              !amrex::Math::isfinite(t_c) || !amrex::Math::isfinite(w_c) ||
-                             w_c < Real(0.0);
+                             w_c < Real(0.0) || bad_age;
             return {f.snowfall, f.sublimation, f.melt, w_c, residual, Long(1), t_c,
                     amrex::Math::abs(t_c), bad ? Long(1) : Long(0)};
         });
@@ -167,6 +227,8 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
         const bool has_foot = footprint != nullptr;
         Array4<const Real> foot = has_foot ? footprint->const_array(mfi) : Array4<const Real>{};
         const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
+        const bool ageing = prm.ageing && m_age[lev] != nullptr;
+        Array4<const Real> ag = ageing ? m_age[lev]->const_array(mfi) : Array4<const Real>{};
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             // step() takes the snow off a footprint, but W_n there still holds the initial
@@ -175,7 +237,9 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
             if (has_foot && foot(i, j, k) > Real(0.5)) { return; }
             // Nor on a water column, the same columns step() leaves out.
             if (mask.water(i, j)) { return; }
-            a(i, j, k) = force_restore_snow_albedo(a(i, j, k), wn(i, j, k), prm);
+            a(i, j, k) = ageing
+                ? force_restore_snow_albedo(a(i, j, k), wn(i, j, k), ag(i, j, k, Albedo), prm)
+                : force_restore_snow_albedo(a(i, j, k), wn(i, j, k), prm);
         });
     }
 }
@@ -213,6 +277,10 @@ ForceRestoreSnow::write_checkpoint (int lev, const std::string& checkpointname) 
                  MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_SnowSWE"));
     VisMF::Write(*m_totals[lev],
                  MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_SnowTotals"));
+    if (m_age[lev]) {
+        VisMF::Write(*m_age[lev],
+                     MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_SnowAge"));
+    }
 }
 
 void
@@ -226,6 +294,15 @@ ForceRestoreSnow::read_checkpoint (int lev, const std::string& restart_chkfile,
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SnowTotals");
     const bool has_swe = erf_checkpoint::file_exists_on_io(swe_name + "_H");
     const bool has_totals = erf_checkpoint::file_exists_on_io(totals_name + "_H");
+    const std::string age_name =
+        MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SnowAge");
+    const bool has_age = erf_checkpoint::file_exists_on_io(age_name + "_H");
+    // The density and the albedo belong to the snow of the other two files.
+    if (has_age && !(has_swe && has_totals)) {
+        amrex::Abort("The checkpoint " + restart_chkfile + " holds the force-restore snow file " +
+                     age_name + " but not " + (has_swe ? totals_name : swe_name) +
+                     ": the checkpoint is incomplete");
+    }
     // A checkpoint written without the snow layer has no snow: it starts from the input.
     if (!has_swe && !has_totals) {
         // Once, not per level.
@@ -247,4 +324,17 @@ ForceRestoreSnow::read_checkpoint (int lev, const std::string& restart_chkfile,
                                              m_swe[lev]->nGrowVect(), true, period);
     erf_checkpoint::read_checkpoint_multifab(*m_totals[lev], totals_name, 0, 0, NumTotals,
                                              m_totals[lev]->nGrowVect(), true, period);
+    if (!m_age[lev]) { return; }
+    if (!has_age) {
+        // Written without erf.radiation.seb_snow_ageing_enable: the snow it holds takes the
+        // density and the albedo of the input.
+        if (lev == 0) {
+            amrex::Print() << "NOTE: the checkpoint has no force-restore snow density and albedo; "
+                           << "they start from erf.radiation.seb_snow_initial_density_kg_m3 and "
+                           << "erf.radiation.seb_snow_albedo.\n";
+        }
+        return;
+    }
+    erf_checkpoint::read_checkpoint_multifab(*m_age[lev], age_name, 0, 0, NumAge,
+                                             m_age[lev]->nGrowVect(), true, period);
 }

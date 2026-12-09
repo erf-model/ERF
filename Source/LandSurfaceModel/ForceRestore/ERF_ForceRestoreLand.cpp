@@ -415,11 +415,27 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         const bool melt_first = rad_choice.seb_snow_enable && m_snow.defined(lev);
         Array4<const amrex::Real> swe_arr;
         if (melt_first) { swe_arr = m_snow.swe(lev)->const_array(mfi); }
+        // With erf.radiation.seb_snow_ageing_enable the snow is part of the heat capacity
+        // of the surface (Douville et al. 1995, Eq. 16; ERF_ForceRestoreSnow.H), with the
+        // snow water equivalent, the density and the vegetation fraction of each column.
+        const bool snow_heat = melt_first && rad_choice.seb_snow_ageing_enable &&
+                               m_snow.age(lev) != nullptr;
+        Array4<const amrex::Real> age_arr;
+        if (snow_heat) { age_arr = m_snow.age(lev)->const_array(mfi); }
+        const bool snow_veg = snow_heat && rad_choice.seb_vegetation_type != 0 &&
+                              m_moisture[lev] != nullptr;
+        Array4<const amrex::Real> veg_arr;
+        if (snow_veg) {
+            AMREX_ALWAYS_ASSERT(m_moisture[lev]->boxArray() == m_snow.age(lev)->boxArray() &&
+                                m_moisture[lev]->DistributionMap() == m_snow.age(lev)->DistributionMap());
+            veg_arr = m_moisture[lev]->const_array(mfi);
+        }
+        const ForceRestoreSnowParams snow_prm = ForceRestoreSnow::params(rad_choice);
         // So does a water column (land mask 0): the update is a soil's.
         const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
 
         prog_reduce_ops.eval(xy_box, prog_reduce_data,
-                [=,  C_s=rad_choice.seb_surface_heat_capacity,
+                [=,  C_soil=rad_choice.seb_surface_heat_capacity,
                 tau=rad_choice.seb_restore_timescale_s,
                 d_s=rad_choice.seb_moisture_layer_depth_m,
                 tau_q=rad_choice.seb_moisture_restore_timescale_s,
@@ -445,6 +461,16 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 amrex::Real grdflx = grdflx_arr(i, j, 0);
                 amrex::Real t_deep_val = t_deep_arr(i, j, 0);
                 amrex::Real q_deep_val = q_deep_arr(i, j, 0);
+
+                // The heat capacity of the surface: the input, or with it the snow's.
+                amrex::Real C_s = C_soil;
+                if (snow_heat) {
+                    const amrex::Real veg = snow_veg
+                        ? veg_arr(i, j, 0, erf_surface_moisture::VegetationFraction)
+                        : amrex::Real(0.0);
+                    C_s = force_restore_snow_surface_heat_capacity(
+                        swe_arr(i, j, 0), age_arr(i, j, 0, ForceRestoreSnow::Density), veg, snow_prm);
+                }
 
                 // Compute SEB residual
                 amrex::Real seb_res = diagnose_seb_residual(sw_net, lw_net, hfx, lh, grdflx);
@@ -508,7 +534,10 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             lev, *m_t_sfc[lev], *m_lh_sfc[lev],
             footprint, dt_step,
             ForceRestoreSnow::params(rad_choice), m_precip.frozen(lev, dt_step),
-            t_s_sum_snow, t_s_max_snow, land_mask);
+            t_s_sum_snow, t_s_max_snow, land_mask,
+            (rad_choice.seb_vegetation_type != 0 && m_moisture[lev] != nullptr)
+                ? m_moisture[lev].get() : nullptr,
+            erf_surface_moisture::VegetationFraction);
         // The melt changed T_s: the step's T_s statistics are those after it.
         t_s_sum = t_s_sum_snow;
         t_s_max_val = t_s_max_snow;
@@ -516,7 +545,13 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         if (ss.bad_columns > 0) {
             amrex::Abort("ForceRestoreLand: non-finite surface temperature, or "
                          "non-finite or negative snow water equivalent, after the force-restore snow step at level " +
-                         std::to_string(lev) + ", step " + std::to_string(nstep));
+                         std::to_string(lev) + ", step " + std::to_string(nstep) +
+                         (rad_choice.seb_snow_ageing_enable
+                          ? "; or, with erf.radiation.seb_snow_ageing_enable, a snow density outside "
+                            "[seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3], a snow albedo "
+                            "outside [seb_snow_albedo_min, seb_snow_albedo_max] (a restart with other "
+                            "bounds than the checkpoint was written with), or a non-finite one"
+                          : ""));
         }
         if (rad_choice.verbosity >= 2 && ss.columns > 0) {
             const amrex::Real inv_n = amrex::Real(1.0) / static_cast<amrex::Real>(ss.columns);
@@ -992,6 +1027,7 @@ ForceRestoreLand::seb_prognostic_fields (int lev)
     if (m_snow.defined(lev)) {
         out.push_back(m_snow.swe(lev));
         out.push_back(m_snow.totals(lev));
+        if (m_snow.age(lev)) { out.push_back(m_snow.age(lev)); }
     }
     if (m_soil_ice.defined(lev)) {
         out.push_back(m_soil_ice.ice(lev));
