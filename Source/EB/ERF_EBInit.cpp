@@ -9,6 +9,7 @@
 #include "ERF.H"
 
 #include "AMReX_EB2_IF_Box.H"
+#include "AMReX_EB2_IF_AllRegular.H"
 #include "AMReX_EB2_IF_Sphere.H"
 #include "AMReX_EB2_IF_Plane.H"
 #include "AMReX_EB2_IF_Union.H"
@@ -16,7 +17,56 @@
 #include "ERF_EBIFTerrain.H"
 #include "ERF_EBIFBuildings.H"
 
+#include <AMReX_ParallelDescriptor.H>
+
+#include <limits>
+
 using namespace amrex;
+
+namespace {
+
+std::pair<int,int>
+building_table_range (const Vector<Real>& coordinates, Real lo, Real spacing,
+                      int available_lo, int available_hi)
+{
+    // A one-coordinate table is constant in this direction, so it spans whatever part
+    // of the level is available. Otherwise retain one zero-height node around the data.
+    if (coordinates.size() == 1) { return {available_lo, available_hi}; }
+    const int small = static_cast<int>(std::floor((coordinates.front()-lo)/spacing))-1;
+    const int big   = static_cast<int>(std::ceil ((coordinates.back ()-lo)/spacing))+1;
+    return {amrex::max(small,available_lo), amrex::min(big,available_hi)};
+}
+
+// Piecewise-constant prolongation of a WRF mass-grid surface field onto level lev.
+std::unique_ptr<MultiFab>
+prolong_surface_field (const MultiFab& coarse, int source_lev, int lev,
+                       const BoxArray& fine_ba, const DistributionMapping& fine_dm,
+                       const Vector<IntVect>& ratios)
+{
+    IntVect ratio(1);
+    for (int l = source_lev; l < lev; ++l) { ratio *= ratios[l]; }
+    BoxArray fine_2d(fine_ba);
+    for (int ib = 0; ib < fine_2d.size(); ++ib) {
+        fine_2d.set(ib, makeSlab(fine_2d[ib], 2, coarse.boxArray().minimalBox().smallEnd(2)));
+    }
+    auto fine = std::make_unique<MultiFab>(fine_2d, fine_dm, 1, 1);
+    BoxArray cba(fine_2d); cba.coarsen(IntVect(ratio[0], ratio[1], 1));
+    MultiFab ctmp(cba, fine_dm, 1, 1);
+    // The nodal average below can reach one mass cell beyond a fine valid box. Copy
+    // the coarse field's already-filled ghosts as well, including clamped physical
+    // boundary values, so prolonged fine ghosts never read uninitialized storage.
+    ctmp.ParallelCopy(coarse, 0, 0, 1, IntVect(1,1,0), IntVect(1,1,0));
+    for (MFIter mfi(*fine); mfi.isValid(); ++mfi) {
+        const auto f = fine->array(mfi);
+        const auto c = ctmp.const_array(mfi);
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            f(i,j,k) = c(amrex::coarsen(i,ratio[0]), amrex::coarsen(j,ratio[1]), k);
+        });
+    }
+    return fine;
+}
+
+} // namespace
 
 // Initialize embedded boundary geometries
 void
@@ -204,11 +254,54 @@ ERF::initializeEB ()
                 << (use_native_fc_factories() ? "native face-centered" : "cell-centered")
                 << "\n";
         if (geometry == "terrain") {
-            Box buildings_bx(surroundingNodes(geom[max_level].Domain())); buildings_bx.grow(3);
+            if (defer_wrfinput_building_eb()) {
+                Print() << "Building EB geometry: deferred until WRFInput z_phys is available\n";
+                return;
+            }
+            Box full_buildings_bx(surroundingNodes(geom[max_level].Domain()));
+            full_buildings_bx.grow(3);
+            Box buildings_bx = full_buildings_bx;
+            bool local_buildings_fab = false;
+
+            // In a real-data case a file-based building map may cover only the small refined
+            // part of the physical domain.  Keep just the grid nodes that bracket that footprint,
+            // plus one zero-height node on each side.  Previously every rank allocated the entire
+            // finest-domain slab; with a large refinement ratio that slab can be orders of
+            // magnitude larger than both the actual fine grids and the building table.  Preserve
+            // the full-domain surface used by idealized cases, including their periodic and
+            // inflow/outflow configurations.
+            ParmParse pp_erf("erf");
+            std::string buildings_file;
+            const bool real_data_init = (solverChoice.init_type == InitType::WRFInput ||
+                                         solverChoice.init_type == InitType::Metgrid);
+            if (real_data_init && !geom[max_level].isAnyPeriodic() &&
+                pp_erf.query("buildings_file_name", buildings_file)) {
+                const auto& table = erf_terrain_file::ReadHeightTable(
+                    buildings_file, false, geom[max_level].ProbLoArray(),
+                    geom[max_level].ProbHiArray(), /*require_domain_coverage=*/false);
+                const auto prob_lo = geom[max_level].ProbLoArray();
+                const auto dx = geom[max_level].CellSizeArray();
+
+                const auto xr = building_table_range(table.x, prob_lo[0], dx[0],
+                                                     full_buildings_bx.smallEnd(0),
+                                                     full_buildings_bx.bigEnd(0));
+                const auto yr = building_table_range(table.y, prob_lo[1], dx[1],
+                                                     full_buildings_bx.smallEnd(1),
+                                                     full_buildings_bx.bigEnd(1));
+                buildings_bx.setSmall(0, xr.first); buildings_bx.setBig(0, xr.second);
+                buildings_bx.setSmall(1, yr.first); buildings_bx.setBig(1, yr.second);
+                local_buildings_fab = true;
+
+                Print() << "Building height slab: " << buildings_bx.length(0) << " x "
+                        << buildings_bx.length(1) << " nodes from the local height-table footprint"
+                        << " (full finest-domain slab: " << full_buildings_bx.length(0) << " x "
+                        << full_buildings_bx.length(1) << ")\n";
+            }
             FArrayBox buildings_fab(makeSlab(buildings_bx,2,0),1);
             double dummy_time = 0.0;
             prob->init_buildings_surface(geom[max_level], buildings_fab, dummy_time);
-            TerrainIF implicit_fun(buildings_fab, geom[max_level], stretched_dz_d[max_level]);
+            TerrainIF implicit_fun(buildings_fab, geom[max_level], stretched_dz_d[max_level],
+                                   /*a_periodic_wrap=*/false, local_buildings_fab);
             auto gshop = EB2::makeShop(implicit_fun);
             EB2::Build(gshop, this->Geom(), ngrow_for_eb);
 #if USE_FC_FACTORY
@@ -230,5 +323,193 @@ ERF::initializeEB ()
         } else if (geometry == "sphere") {
             amrex::Abort("sphere geometry is not supported with ImmersedForcing for buildings");
         }
+    }
+
+    if (!EB2::IndexSpace::empty()) {
+        for (int lev = 0; lev <= max_level; ++lev) {
+            eb_index_space[lev] = &EB2::IndexSpace::top();
+        }
+    }
+}
+
+/**
+ * Build immersed-building EB geometry after a WRFInput level's mapped nodal heights exist.
+ * Physical AGL building heights are inverted through each z_phys column into computational z;
+ * the resulting compact two-dimensional roof is what EB2 evaluates.
+ */
+void
+ERF::build_wrfinput_building_eb (int lev)
+{
+    if (!defer_wrfinput_building_eb()) { return; }
+    AMREX_ALWAYS_ASSERT(z_phys_nd[lev] != nullptr);
+
+    // A previous life of this level (regrid) may own another mapped index space.
+    eb[lev]->clear_factories();
+    if (eb_index_space[lev] != nullptr) {
+        EB2::IndexSpace::erase(const_cast<EB2::IndexSpace*>(eb_index_space[lev]));
+        eb_index_space[lev] = nullptr;
+        mapped_building_roof[lev].reset();
+    }
+
+    constexpr int ngrow_for_eb = 4;
+    const bool active = solverChoice.use_building_immersed_forcing(geom[lev]);
+
+    ParmParse pp_erf("erf");
+    std::string text_file;
+    const bool use_text = pp_erf.query("buildings_file_name", text_file);
+
+    // WRF source at this level, or the closest coarser supplied WRF source for a fileless
+    // or variable-less finer level. Piecewise-constant prolongation keeps building edges sharp.
+    const MultiFab* wrf_height = nullptr;
+    int source_lev = lev;
+    std::unique_ptr<MultiFab> prolonged_height;
+    if (!use_text) {
+        for (int l = lev; l >= 0 && wrf_height == nullptr; --l) {
+            wrf_height = wrf_surface_fields.get(l, WRFSurfaceFields::Field::BuildingHeights);
+            if (wrf_height != nullptr) { source_lev = l; }
+        }
+        if (wrf_height != nullptr && source_lev < lev) {
+            prolonged_height = prolong_surface_field(*wrf_height, source_lev, lev,
+                                                      grids[lev], dmap[lev], refRatio());
+            wrf_height = prolonged_height.get();
+        }
+    }
+
+    if (!active || (!use_text && wrf_height == nullptr)) {
+        if (active) {
+            Abort("Immersed buildings are active at level " + std::to_string(lev) +
+                  ", but neither erf.buildings_file_name nor building_heights in this or a "
+                  "coarser eligible wrfinput file supplies their heights");
+        }
+        auto shop = EB2::makeShop(EB2::AllRegularIF());
+        EB2::Build(shop, geom[lev], 0, 0, ngrow_for_eb, false);
+#if USE_FC_FACTORY
+        if (use_native_fc_factories()) { EB2::BuildFC(); }
+#endif
+        eb_index_space[lev] = &EB2::IndexSpace::top();
+    } else {
+        Box roof_box = surroundingNodes(grids[lev].minimalBox());
+        roof_box.grow(1);
+        Box allowed = surroundingNodes(geom[lev].Domain()); allowed.grow(3);
+        roof_box &= allowed;
+        roof_box.makeSlab(2, geom[lev].Domain().smallEnd(2));
+
+        // Keep the explicit text source cropped to its own footprint, as on the early
+        // Metgrid/idealized-compatible path.  The WRF field instead spans this level's
+        // grids because any of its columns may contain a building.
+        if (use_text) {
+            const auto& table = erf_terrain_file::ReadHeightTable(
+                text_file, false, geom[lev].ProbLoArray(), geom[lev].ProbHiArray(),
+                /*require_domain_coverage=*/false);
+            const auto prob_lo = geom[lev].ProbLoArray();
+            const auto dx = geom[lev].CellSizeArray();
+            const auto xr = building_table_range(table.x, prob_lo[0], dx[0],
+                                                 roof_box.smallEnd(0), roof_box.bigEnd(0));
+            const auto yr = building_table_range(table.y, prob_lo[1], dx[1],
+                                                 roof_box.smallEnd(1), roof_box.bigEnd(1));
+            if (xr.first <= xr.second && yr.first <= yr.second) {
+                roof_box.setSmall(0, xr.first); roof_box.setBig(0, xr.second);
+                roof_box.setSmall(1, yr.first); roof_box.setBig(1, yr.second);
+            } else {
+                // This level does not touch the table. A single zero-height node plus
+                // TerrainIF's zero-outside behavior represents an all-regular level.
+                const IntVect p(grids[lev].minimalBox().smallEnd(0),
+                                grids[lev].minimalBox().smallEnd(1),
+                                geom[lev].Domain().smallEnd(2));
+                roof_box = Box(p, p);
+            }
+        }
+
+        // Text tables are evaluated directly at this level's nodes. WRF values remain on the
+        // mass grid and are averaged over the cells touching each node below.
+        std::unique_ptr<FArrayBox> text_height;
+        if (use_text) {
+            text_height = std::make_unique<FArrayBox>(roof_box, 1);
+            prob->init_buildings_surface(geom[lev], *text_height, 0.0);
+        }
+
+        mapped_building_roof[lev] =
+            std::make_unique<FArrayBox>(roof_box, 1, The_Managed_Arena());
+        const Real missing = -std::numeric_limits<Real>::max();
+        mapped_building_roof[lev]->setVal<RunOn::Device>(missing);
+        const auto roof = mapped_building_roof[lev]->array();
+        const auto text = use_text ? text_height->const_array() : Array4<const Real>{};
+        const Box hdom = wrf_height ? wrf_height->boxArray().minimalBox() : Box();
+        const int h_k = wrf_height ? hdom.smallEnd(2) : 0;
+        const int dom_klo = geom[lev].Domain().smallEnd(2);
+        const Real comp_lo = geom[lev].ProbLo(2);
+        const Real comp_dz = geom[lev].CellSize(2);
+
+        for (MFIter mfi(*z_phys_nd[lev]); mfi.isValid(); ++mfi) {
+            Box nbx = mfi.validbox() & surroundingNodes(grids[lev].minimalBox()) & roof_box;
+            if (nbx.isEmpty() || !mfi.validbox().contains(IntVect(nbx.smallEnd(0),
+                                                                  nbx.smallEnd(1),dom_klo))) {
+                continue;
+            }
+            nbx.makeSlab(2, dom_klo);
+            const auto z = z_phys_nd[lev]->const_array(mfi);
+            const auto h = wrf_height ? wrf_height->const_array(mfi) : Array4<const Real>{};
+            const Dim3 hlo = wrf_height ? lbound((*wrf_height)[mfi].box()) : Dim3{};
+            const Dim3 hhi = wrf_height ? ubound((*wrf_height)[mfi].box()) : Dim3{};
+            const int k_hi = mfi.validbox().bigEnd(2);
+
+            ParallelFor(nbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
+                Real bh = zero;
+                if (use_text) {
+                    bh = text(i,j,dom_klo);
+                } else {
+                    const int i0 = amrex::min(amrex::max(i-1,hlo.x),hhi.x);
+                    const int i1 = amrex::min(amrex::max(i,  hlo.x),hhi.x);
+                    const int j0 = amrex::min(amrex::max(j-1,hlo.y),hhi.y);
+                    const int j1 = amrex::min(amrex::max(j,  hlo.y),hhi.y);
+                    bh = Real(0.25) * (h(i0,j0,h_k) + h(i1,j0,h_k) +
+                                       h(i0,j1,h_k) + h(i1,j1,h_k));
+                }
+                if (!(bh > zero)) { roof(i,j,dom_klo) = comp_lo; return; }
+
+                const Real target = z(i,j,dom_klo) + bh;
+                Real zeta = comp_lo + (k_hi-dom_klo)*comp_dz;
+                for (int k = dom_klo; k < k_hi; ++k) {
+                    const Real z0 = z(i,j,k);
+                    const Real z1 = z(i,j,k+1);
+                    if (target <= z1) {
+                        const Real f = (z1 > z0) ? amrex::Clamp((target-z0)/(z1-z0),zero,one) : zero;
+                        zeta = comp_lo + (Real(k-dom_klo)+f)*comp_dz;
+                        break;
+                    }
+                }
+                roof(i,j,dom_klo) = zeta;
+            });
+        }
+        Gpu::streamSynchronize();
+        ParallelAllReduce::Max(mapped_building_roof[lev]->dataPtr(),
+                               mapped_building_roof[lev]->size(),
+                               ParallelContext::CommunicatorAll());
+        ParallelFor(roof_box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            if (roof(i,j,k) == missing) { roof(i,j,k) = comp_lo; }
+        });
+        Gpu::streamSynchronize();
+
+        TerrainIF mapped_if(*mapped_building_roof[lev], geom[lev], stretched_dz_d[lev],
+                            false, true, true);
+        auto shop = EB2::makeShop(mapped_if);
+        EB2::Build(shop, geom[lev], 0, 0, ngrow_for_eb, false);
+#if USE_FC_FACTORY
+        if (use_native_fc_factories()) { EB2::BuildFC(); }
+#endif
+        eb_index_space[lev] = &EB2::IndexSpace::top();
+        Print() << "Mapped WRFInput building roof at level " << lev << " from "
+                << (use_text ? "erf.buildings_file_name" :
+                    (source_lev == lev ? "this level's building_heights" :
+                     "level " + std::to_string(source_lev) + " building_heights"))
+                << " through z_phys on " << roof_box.length(0) << " x "
+                << roof_box.length(1) << " nodes\n";
+    }
+
+    const EB2::Level& eb_level = eb_index_space[lev]->getLevel(geom[lev]);
+    if (use_native_fc_factories()) {
+        eb[lev]->make_all_factories(lev, geom[lev], grids[lev], dmap[lev], eb_level);
+    } else {
+        eb[lev]->make_cc_factory(lev, geom[lev], grids[lev], dmap[lev], eb_level);
     }
 }

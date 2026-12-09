@@ -62,7 +62,11 @@ on its own page: :ref:`sec:BuildingsIFInputs`, :ref:`sec:IBSEBInputs` and
 |                                  | ``erf.buildings_type = ImmersedForcing``, in the format  |                    |                  |
 |                                  | of ``erf.terrain_file_name`` (see :ref:`inputs-terrain`);|                    |                  |
 |                                  | it may cover only part of the domain: the height is      |                    |                  |
-|                                  | zero outside the table                                   |                    |                  |
+|                                  | zero outside the table; non-periodic WRFInput and        |                    |                  |
+|                                  | Metgrid cases store only that local footprint during EB  |                    |                  |
+|                                  | construction; in a non-periodic WRFInput case it takes   |                    |                  |
+|                                  | precedence over the optional ``building_heights``        |                    |                  |
+|                                  | variable in the wrfinput files                            |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.buildings_fc_factories**   | use native face-centered EB factories for immersed       | Boolean            | false            |
 |                                  | buildings with ``StaticFittedMesh`` terrain; see         |                    |                  |

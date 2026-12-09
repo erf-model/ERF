@@ -594,3 +594,60 @@ TEST(TerrainFileChecks, PeriodicTerrainIFIsTheSameAcrossThePeriodicFaces)
     ParallelDescriptor::Barrier();
     if (ParallelDescriptor::IOProcessor()) { std::filesystem::remove(fname); }
 }
+
+// A local buildings slab uses global grid indices but does not allocate the rest of the domain.
+// TerrainIF must interpolate within that slab and return a zero-height surface elsewhere without
+// dereferencing beyond the cropped FArrayBox.
+TEST(TerrainFileChecks, CroppedTerrainIFIsZeroOutsideItsData)
+{
+    const Box domain(IntVect(0,0,0), IntVect(99,79,9));
+    const RealBox rb({Real(0.), Real(0.), Real(0.)},
+                     {Real(100.), Real(80.), Real(10.)});
+    const Geometry geom(domain, rb, CoordSys::cartesian, {0, 0, 0});
+    const Box local_nodes(IntVect(39,29,0), IntVect(51,41,0));
+    FArrayBox heights(local_nodes, 1);
+    heights.setVal<RunOn::Gpu>(Real(0.));
+    const Box building_nodes(IntVect(40,30,0), IntVect(50,40,0));
+    heights.setVal<RunOn::Gpu>(Real(4.), building_nodes, 0, 1);
+
+    Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
+    const TerrainIF local(heights, geom, dz, false, true);
+    Gpu::DeviceVector<Real> result(3);
+    Real* out = result.data();
+    ParallelFor(3, [=] AMREX_GPU_DEVICE (int n) {
+        if (n == 0) { out[n] = local(45.5, 35.5, 2.0); } // inside the building
+        if (n == 1) { out[n] = local(20.5, 35.5, 2.0); } // outside the cropped x extent
+        if (n == 2) { out[n] = local(45.5, 60.5, 2.0); } // outside the cropped y extent
+    });
+    Vector<Real> host(3);
+    Gpu::copy(Gpu::deviceToHost, result.begin(), result.end(), host.begin());
+    EXPECT_NEAR(host[0], Real(2.), tol);
+    EXPECT_NEAR(host[1], Real(-2.), tol);
+    EXPECT_NEAR(host[2], Real(-2.), tol);
+}
+
+// A roof that has already been inverted through z_phys is expressed in ERF's
+// computational coordinate. TerrainIF must compare it directly with the EB query z;
+// the unrelated physical layer thicknesses must not remap either value a second time.
+TEST(TerrainFileChecks, ComputationalHeightTerrainIFUsesQueryCoordinateDirectly)
+{
+    const Box domain(IntVect(0,0,0), IntVect(3,3,3));
+    const RealBox rb({Real(0.), Real(0.), Real(0.)},
+                     {Real(4.), Real(4.), Real(4.)});
+    const Geometry geom(domain, rb, CoordSys::cartesian, {0, 0, 0});
+    FArrayBox roof(makeSlab(surroundingNodes(domain), 2, 0), 1);
+    roof.setVal<RunOn::Gpu>(Real(1.75));
+
+    // If TerrainIF applied this stretch, z=1.5 would map to 6 and be outside.
+    Gpu::DeviceVector<Real> physical_dz(domain.length(2), Real(4.));
+    const TerrainIF mapped(roof, geom, physical_dz, false, false, true);
+    Gpu::DeviceVector<Real> result(2);
+    Real* out = result.data();
+    ParallelFor(2, [=] AMREX_GPU_DEVICE (int n) {
+        out[n] = mapped(Real(1.5), Real(1.5), n == 0 ? Real(1.5) : Real(2.0));
+    });
+    Vector<Real> host(2);
+    Gpu::copy(Gpu::deviceToHost, result.begin(), result.end(), host.begin());
+    EXPECT_NEAR(host[0], Real(0.25), tol);
+    EXPECT_NEAR(host[1], Real(-0.25), tol);
+}

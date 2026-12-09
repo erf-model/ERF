@@ -5963,12 +5963,36 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       resolve_test_exe("" "erf_exec" TEST_EXE)
       set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
       set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBSEBTerrain.i amrex.call_addr2line=0 > ${_log} 2>&1")
-      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000 && grep -q 'from erf.buildings_file_name' ${_log}")
       add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
       set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;ibseb;terrain;wrfinput"
         ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(TEST_NAME)
+
+      # The same physical mesh, with the text source removed from the inputs, exercises
+      # the optional building_heights variable and its AGL-to-z_phys roof mapping.
+      set(TEST_NAME WRFInput_IBBuildingsFromFile)
+      set(TEST_FILES_DIR WRFInput_IBSEBTerrain)
+      setup_test()
+      file(READ "${CURRENT_TEST_BINARY_DIR}/WRFInput_IBSEBTerrain.i" _ib_wrf_deck)
+      string(REPLACE "erf.buildings_file_name = \"building.txt\"\n" ""
+        _ib_wrf_deck "${_ib_wrf_deck}")
+      file(WRITE "${CURRENT_TEST_BINARY_DIR}/WRFInput_IBBuildingsFromFile.i" "${_ib_wrf_deck}")
+      file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSkinInit/make_wrfinput.py
+        DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBBuildingsFromFile.i amrex.call_addr2line=0 > ${_log} 2>&1")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000 && grep -q \"from this level's building_heights\" ${_log}")
+      add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;ibseb;terrain;wrfinput"
+        ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(_ib_wrf_deck)
       unset(TEST_NAME)
     endif()
 

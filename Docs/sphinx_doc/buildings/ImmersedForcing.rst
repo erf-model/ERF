@@ -73,6 +73,28 @@ Inputs that can be used with immersed forcing for buildings are as follows:
         erf.if_implicit_projection     = BOOL
         erf.immersed_forcing_substep   = BOOL
 
+For a non-periodic ``WRFInput`` case, the building heights can instead be supplied by
+a two-dimensional mass-grid variable named ``building_heights`` in a wrfinput file.  Its
+values are building height above the local ground in meters.  ERF adds that height to the
+level's completed ``z_phys`` surface and inverts the resulting roof through the same
+``z_phys`` column, so ``erf.terrain_z_levels`` is not needed merely to construct the
+building volume fraction.
+
+Only levels on which building forcing is active
+(:math:`\sqrt{\Delta x\Delta y}\leq 50` m) request the variable.  A level first uses its
+own ``building_heights`` when present; if its wrfinput file omits the variable, or if the
+level has no wrfinput file, it uses the closest coarser level that supplied it and
+prolongates the heights piecewise constantly.  Thus a four-level run may use
+``wrfinput_d01`` through ``wrfinput_d04``, or use ``wrfinput_d01`` through
+``wrfinput_d03`` and create level 4 by static or adaptive refinement.  Each level still
+maps the inherited physical heights through its own ``z_phys``.
+
+An explicit ``erf.buildings_file_name`` takes precedence over every wrfinput
+``building_heights`` variable and remains available for a fine level whose wrfinput file
+does not contain buildings.  The text-file heights are likewise interpreted as meters
+above the local ground on this WRFInput path.  Idealized cases retain their existing
+text-file/custom building initialization, including periodic and inflow/outflow cases.
+
 .. _sec:IFBuildingsImplicitProjection:
 
 With the anelastic or pseudo-incompressible solver the building faces are held by the projection as the terrain faces are

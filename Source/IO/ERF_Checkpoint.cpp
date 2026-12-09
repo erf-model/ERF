@@ -2658,7 +2658,7 @@ ERF::ReadCheckpointFile ()
         read_momentum_reflux_checkpoint(lev);
     }
 
-    // The wrfinput land and soil fields that no land model takes: data of the initial time,
+    // The wrfinput land, building and soil fields that no land model takes: data of the initial time,
     // restored onto this run's grids. Every restart restores what the checkpoint holds,
     // also one that does not use the fields (the balance off, or a land model): they then
     // reach the next checkpoint, and a later restart with the balance still finds them.
@@ -2683,6 +2683,18 @@ ERF::ReadCheckpointFile ()
                        "model, from a wrfinput file that gave none, or before these fields "
                        "were stored. None is restored, and the wrfinput file is not read again "
                        "on a restart.\n";
+        }
+    }
+
+    // Deferred WRFInput building geometry needs both pieces restored above: each level's
+    // actual z_phys and the optional building_heights fields.  Reconstruct the EB in coarse
+    // to fine order so a fileless level can inherit the closest coarser WRF source.
+    if (defer_wrfinput_building_eb()) {
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            build_wrfinput_building_eb(lev);
+            make_terrain_blanking(lev);
+            check_if_cf_mismatch(lev);
+            if (immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
         }
     }
 

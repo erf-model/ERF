@@ -81,7 +81,12 @@ ERF::make_eb_factories (int lev, const BoxArray& ba, const DistributionMapping& 
          solverChoice.terrain_type == TerrainType::ImmersedForcing ||
          solverChoice.buildings_type == BuildingsType::ImmersedForcing)
     {
-        const amrex::EB2::IndexSpace& ebis = amrex::EB2::IndexSpace::top();
+        // WRFInput building geometry is deferred until this level's z_phys has been built.
+        if (defer_wrfinput_building_eb()) { return; }
+        if (lev >= static_cast<int>(eb_index_space.size()) || eb_index_space[lev] == nullptr) {
+            amrex::Abort("The EB index space is unavailable before factory construction");
+        }
+        const amrex::EB2::IndexSpace& ebis = *eb_index_space[lev];
         const EB2::Level& eb_level = ebis.getLevel(geom[lev]);
         if (solverChoice.terrain_type == TerrainType::EB) {
             eb[lev]->make_all_factories(lev, geom[lev], ba, dm, eb_level,
@@ -398,7 +403,10 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
         // run forces the same cells
         if (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
             solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
-            make_terrain_blanking(lev);
+            // A WRFInput restart restores z_phys and building_heights later in
+            // ReadCheckpointFile.  That routine rebuilds the deferred EB and blanking
+            // once both inputs are available.
+            if (!defer_wrfinput_building_eb()) { make_terrain_blanking(lev); }
         }
     }
 
@@ -698,7 +706,12 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     t_new[lev] = time;
     t_old[lev] = time - bogus_large_value;
 
-    init_zphys(lev, time);
+    // A delayed WRFInput nest with its own file has not read that file yet. Its first
+    // z_phys is only provisional, so do not consume building_heights or make EB factories
+    // until the read below has supplied the final terrain and surface fields.
+    const bool wrf_buildings_wait_for_file =
+        defer_wrfinput_building_eb() && has_own_init_file(lev);
+    init_zphys(lev, time, !wrf_buildings_wait_for_file);
     update_terrain_arrays(lev);
 
 #ifdef ERF_USE_WINDFARM
@@ -1372,6 +1385,13 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
         }
     }
 
+    // Put the retained WRF surface fields on the new grids before rebuilding z_phys.
+    // Deferred immersed buildings consume building_heights inside remake_zphys, and the
+    // old field layout no longer matches z_phys after a regrid.
+    wrf_surface_fields.remake(lev, ba2d[lev], dm, geom[lev].periodicity(),
+                              (lev > 0) ? refRatio(lev-1) : IntVect(1),
+                              !has_own_init_file(lev), verbose);
+
     remake_zphys(lev, time, temp_zphys_nd);
     update_terrain_arrays(lev);
 
@@ -1671,12 +1691,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // those must not survive onto the new grids.
     for (auto& sst : sst_lev[lev]) { sst.reset(); }
     for (auto& tsk : tsk_lev[lev]) { tsk.reset(); }
-    // The wrfinput land and soil fields are data of the initial time that nothing rebuilds:
-    // they are carried onto the new grids, and the columns the old grids did not cover
-    // take the values of level lev-1, which regrid has already put on its new grids.
-    wrf_surface_fields.remake(lev, ba2d[lev], dm, geom[lev].periodicity(),
-                              (lev > 0) ? refRatio(lev-1) : IntVect(1),
-                              !has_own_init_file(lev), verbose);
+    // The wrfinput land, building and soil fields were moved to the new grids above,
+    // before remake_zphys consumed building_heights.  The surface-map options can now
+    // apply those retained values to the newly defined two-stream state.
     // define_level (inside init_stuff) wrote the one albedo and emissivity of the inputs on
     // the new grids; with erf.radiation.seb_albedo_from_file or seb_emissivity_from_file
     // the level holds the file's fields again from here.
@@ -2053,6 +2070,15 @@ ERF::ClearLevel (int lev)
     // builds them again for its new grids; until then nothing may read them.
     if (lev < static_cast<int>(eb.size()) && eb[lev]) {
         eb[lev]->clear_factories();
+    }
+    // Only the deferred WRF path owns one index space per level.  Every other EB path
+    // shares the hierarchy made by initializeEB(), so deleting one level must not erase it.
+    if (defer_wrfinput_building_eb() &&
+        lev < static_cast<int>(eb_index_space.size()) && eb_index_space[lev] != nullptr) {
+        amrex::EB2::IndexSpace::erase(
+            const_cast<amrex::EB2::IndexSpace*>(eb_index_space[lev]));
+        eb_index_space[lev] = nullptr;
+        mapped_building_roof[lev].reset();
     }
 
     // Drop the level from the surface model too, so its level count (used by its

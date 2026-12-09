@@ -4145,7 +4145,9 @@ from a checkpoint while re-initializing the rest of the state (see
 (``erf.nc_low_file_<lev>`` gives a finer level its own; see :ref:`sec:Initialization` and
 :ref:`subsec:wrflow-per-level`),
 ``erf.buildings_file_name`` supplies the building geometry
-used by the immersed-forcing path (see :ref:`sec:BuildingsInputs`), and
+used by the immersed-forcing path; a non-periodic WRFInput case can alternatively read
+the two-dimensional ``building_heights`` (meters above local ground) from its wrfinput
+files, with the text input taking precedence (see :ref:`sec:BuildingsImmersedForcing`), and
 ``erf.cloud_chamber_budget_interval`` controls the budget output of the cloud
 chamber case (see :ref:`CloudChamber`).
 
@@ -4547,7 +4549,9 @@ interfaces.
       checked. **erf.buildings_file_name** is exempt from this coverage check, so building
       files may cover only a local patch. Building height is zero outside the table's
       x and y coordinates; the terrain edge-extension behavior does not apply to buildings.
-      All other file checks still apply.
+      In a non-periodic WRFInput or Metgrid case, EB construction stores only the grid nodes
+      around this local footprint rather than a height slab over the full finest-level domain.
+      Idealized cases retain the full-domain building surface. All other file checks still apply.
 
     A table larger than the domain is accepted.  For each valid file ERF prints once the
     size and extent of the table, the order its heights are read in, where the lowest and

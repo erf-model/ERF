@@ -71,6 +71,7 @@ WRFSurfaceFields::catalog ()
         {Field::SEAICE, "SEAICE", Kind::Surface,     "1",      lo0,  hi1},
         {Field::SNOW,   "SNOW",   Kind::Surface,     "kg/m2",  lo0,  Real(1.0e6)},
         {Field::SNOWH,  "SNOWH",  Kind::Surface,     "m",      lo0,  Real(1.0e4)},
+        {Field::BuildingHeights, "building_heights", Kind::Surface, "m AGL", lo0, Real(1.0e4)},
         {Field::TSLB,   "TSLB",   Kind::SoilField,   "K",      lo0,  Real(1000.0)},
         {Field::SMOIS,  "SMOIS",  Kind::SoilField,   "m3/m3",  lo0,  hi1},
         {Field::ZS,     "ZS",     Kind::LayerColumn, "m",      lo0,  Real(1.0e4)},

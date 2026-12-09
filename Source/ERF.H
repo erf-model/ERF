@@ -1531,7 +1531,8 @@ public:
 
     void fill_terrain_surface  (int lev, amrex::MultiFab& z_phys, double elapsed_time);
     void build_zphys_nd        (int lev, const amrex::MultiFab* crse_znd, amrex::MultiFab& dst, double time);
-    void init_zphys            (int lev, double elapsed_time);
+    void init_zphys            (int lev, double elapsed_time,
+                                bool make_immersed_geometry = true);
     void remake_zphys          (int lev, amrex::Real time, std::unique_ptr<amrex::MultiFab>& temp_zphys_nd);
     void update_terrain_arrays (int lev);
     bool metrics_from_finest   (int lev);
@@ -1723,6 +1724,17 @@ private:
     // Initialize embedded boundary geometries
     void initializeEB ();
 
+    //! WRFInput immersed buildings are mapped through the completed z_phys before EB is built.
+    [[nodiscard]] bool defer_wrfinput_building_eb () const noexcept {
+        return solverChoice.init_type == InitType::WRFInput &&
+               solverChoice.terrain_type == TerrainType::StaticFittedMesh &&
+               solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+               !geom[0].isAnyPeriodic();
+    }
+
+    //! Build one WRFInput level's building EB from heights mapped through its actual z_phys.
+    void build_wrfinput_building_eb (int lev);
+
     // Compute a vector of new MultiFabs by copying from valid region and filling ghost cells
     //
     // NOTE: FillPatch takes in an empty MF, and returns cell-centered + velocities (not momenta)
@@ -1903,8 +1915,9 @@ private:
     // can use these directly.
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> lat_m, lon_m;
 
-    // The land and soil fields of the wrfinput file that no land model takes (LAI, VEGFRA,
-    // TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, TSLB, SMOIS, ZS, DZS), as read at the initial
+    // The land, building and soil fields of the wrfinput file that no land model takes (LAI,
+    // VEGFRA, TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, building_heights,
+    // TSLB, SMOIS, ZS, DZS), as read at the initial
     // time. Filled by init_from_wrfinput when the two-stream force-restore balance runs
     // without a land model (reads_wrf_surface_fields); empty otherwise at a start. Written
     // to the checkpoint and read back on every restart, whatever that run's inputs, so the
@@ -1919,6 +1932,15 @@ private:
         return (solverChoice.lsm_type == LandSurfaceType::None) &&
                (solverChoice.rad_type == RadiationType::TwoStream) &&
                solverChoice.radChoice.seb_prognostic_enable;
+    }
+
+    //! Read the optional WRF building-height field only when it can supply immersed buildings.
+    [[nodiscard]] bool reads_wrf_building_heights (int lev) const {
+        amrex::ParmParse pp("erf");
+        std::string text_file;
+        const bool explicit_text = pp.query("buildings_file_name", text_file);
+        return !explicit_text && defer_wrfinput_building_eb() &&
+               solverChoice.use_building_immersed_forcing(geom[lev]);
     }
 
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> sinPhi_m, cosPhi_m; // Coriolis factors on the grid
@@ -3181,6 +3203,13 @@ private:
 
     // array of EB objects
     amrex::Vector<std::unique_ptr<eb_>> eb;
+
+    // The EB2 index space used by each level. WRFInput buildings get a separate, deferred
+    // index space per level because their roof coordinate is obtained from that level's z_phys.
+    amrex::Vector<const amrex::EB2::IndexSpace*> eb_index_space;
+
+    // Own the compact mapped roof arrays referenced by the deferred EB2 geometry shops.
+    amrex::Vector<std::unique_ptr<amrex::FArrayBox>> mapped_building_roof;
 
     // Keep EB geometry construction, factories, and face-mask allocation in agreement.
     // Immersed buildings on a static fitted mesh default to cell-centered blanking.

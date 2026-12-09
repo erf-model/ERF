@@ -1113,7 +1113,7 @@ ERF::build_zphys_nd (int lev, const MultiFab* crse_znd, MultiFab& dst, double ti
 }
 
 void
-ERF::init_zphys (int lev, double elapsed_time)
+ERF::init_zphys (int lev, double elapsed_time, bool make_immersed_geometry)
 {
     // For EB, z_phys_nd was already initialized with the correct z_offset by init_default_zphys.
     // The terrain-fitting (BTF) done below is irrelevant for a flat EB mesh and would clobber
@@ -1183,8 +1183,13 @@ ERF::init_zphys (int lev, double elapsed_time)
         validate_flat_terrain(lev, *z_phys_nd[lev], zlevels_stag[lev]);
     }
 
-    if (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
-        solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+    if (make_immersed_geometry &&
+        (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
+         solverChoice.buildings_type == BuildingsType::ImmersedForcing)) {
+        // WRFInput building heights are physical AGL values.  The EB geometry therefore
+        // cannot be made in initializeEB(): invert the roof through this level's completed
+        // mapped mesh first, then make the blanking from that level-specific geometry.
+        if (defer_wrfinput_building_eb()) { build_wrfinput_building_eb(lev); }
         make_terrain_blanking(lev);
         check_if_cf_mismatch(lev);
         const bool forcing_active = immersed_forcing_active(lev);
@@ -1262,7 +1267,9 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
 
     if (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
         solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
-        // This assumes we have already remade the EBGeometry
+        // Regridding changes both the level grids and, for a fileless WRF level, the
+        // interpolated z_phys. Rebuild its mapped roof and EB factories before blanking.
+        if (defer_wrfinput_building_eb()) { build_wrfinput_building_eb(lev); }
         make_terrain_blanking(lev);
         if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
             immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }

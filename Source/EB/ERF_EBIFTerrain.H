@@ -31,10 +31,18 @@ public:
      * \param a_dz_stretched Device vector of stretched vertical cell sizes.
      * \param a_periodic_wrap In a periodic direction of a_geom, evaluate at the periodic image
      *        inside the domain, so that the surface is the same across the periodic faces.
+     * \param a_zero_outside_data Treat points beyond the horizontal extent of a_z_terrain as a
+     *        zero-height surface.  This permits a local building height map to be stored without
+     *        allocating a slab over the whole finest-level domain.
+     * \param a_height_is_computational The table values are computational z coordinates obtained
+     *        by inverting the completed mapped mesh, rather than physical heights to map through
+     *        a_dz_stretched.
      */
     TerrainIF (amrex::FArrayBox const& a_z_terrain, amrex::Geometry const& a_geom,
                amrex::Gpu::DeviceVector<amrex::Real>& a_dz_stretched,
-               bool a_periodic_wrap = false)
+               bool a_periodic_wrap = false,
+               bool a_zero_outside_data = false,
+               bool a_height_is_computational = false)
         : terr_arr(a_z_terrain.const_array()),
           dz_s(a_dz_stretched.data()),
           dx(a_geom.CellSize(0)),
@@ -49,7 +57,13 @@ public:
           j_hi(static_cast<int>(std::round((a_geom.ProbHi(1)-a_geom.ProbLo(1))/a_geom.CellSize(1)))),
           k_hi(static_cast<int>(std::round((a_geom.ProbHi(2)-a_geom.ProbLo(2))/a_geom.CellSize(2)))),
           per_x(a_periodic_wrap && a_geom.isPeriodic(0)),
-          per_y(a_periodic_wrap && a_geom.isPeriodic(1))
+          per_y(a_periodic_wrap && a_geom.isPeriodic(1)),
+          zero_outside_data(a_zero_outside_data),
+          height_is_computational(a_height_is_computational),
+          data_x_lo(prob_lo_x + a_z_terrain.box().smallEnd(0)*dx),
+          data_x_hi(prob_lo_x + a_z_terrain.box().bigEnd(0)*dx),
+          data_y_lo(prob_lo_y + a_z_terrain.box().smallEnd(1)*dy),
+          data_y_hi(prob_lo_y + a_z_terrain.box().bigEnd(1)*dy)
         {}
 
     /**
@@ -90,15 +104,24 @@ public:
         if (per_x) { x = wrap(x, prob_lo_x, prob_hi_x); }
         if (per_y) { y = wrap(y, prob_lo_y, prob_hi_y); }
 
-        // z_stretched
-        const int k1 = amrex::Clamp(static_cast<int>(std::floor((z-prob_lo_z) / dz)), 0, k_hi - 1);
-        const amrex::Real z1 = prob_lo_z + k1*dz;
-        const amrex::Real remainder_z = (z - z1)/dz;
-        amrex::Real z_stretched = prob_lo_z;
-        for (int kk = 0; kk < k1; ++kk) {
-            z_stretched += dz_s[kk];
+        amrex::Real z_mapped = z;
+        if (!height_is_computational) {
+            const int k1 = amrex::Clamp(static_cast<int>(std::floor((z-prob_lo_z) / dz)), 0, k_hi - 1);
+            const amrex::Real z1 = prob_lo_z + k1*dz;
+            const amrex::Real remainder_z = (z - z1)/dz;
+            z_mapped = prob_lo_z;
+            for (int kk = 0; kk < k1; ++kk) {
+                z_mapped += dz_s[kk];
+            }
+            z_mapped += remainder_z * dz_s[k1];
         }
-        z_stretched += remainder_z * dz_s[k1];
+
+        // A local building table carries a ring of zero-height nodes around its footprint.
+        // Beyond that ring the answer is also zero, without dereferencing the cropped array.
+        if (zero_outside_data &&
+            (x < data_x_lo || x > data_x_hi || y < data_y_lo || y > data_y_hi)) {
+            return -z_mapped;
+        }
 
         // Interpolation (nine subregions of x-y plane)
         if        (x <= prob_lo_x && y <= prob_lo_y) {
@@ -151,7 +174,7 @@ public:
             const amrex::Real w22 = (x-x1)*(y-y1)/denom;
             terr_z = w11*terr_arr(i1,j1,0) + w12*terr_arr(i1,j2,0) + w21*terr_arr(i2,j1,0) + w22*terr_arr(i2,j2,0);
         }
-        return -(z_stretched - terr_z);
+        return -(z_mapped - terr_z);
     }
 
     /**
@@ -182,6 +205,12 @@ protected:
     int k_hi;
     //! Whether x and y are evaluated at their periodic image inside the domain.
     bool per_x, per_y;
+    //! Whether the stored horizontal slab covers only a local building footprint.
+    bool zero_outside_data;
+    //! Whether terrain heights and the query z already use the computational coordinate.
+    bool height_is_computational;
+    //! Physical extent of the stored horizontal slab.
+    amrex::Real data_x_lo, data_x_hi, data_y_lo, data_y_hi;
     /**
      * \var TerrainIF::dy
      * \brief Uniform computational grid spacing in y.
