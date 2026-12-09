@@ -5921,6 +5921,27 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
                   RESULT_VARIABLE _wrf_nested_python_status
                   OUTPUT_QUIET ERROR_QUIET)
   if(_wrf_nested_python_status EQUAL 0)
+    # A generated WRFInput whose physical mesh rises 2 m per column, with a small immersed
+    # building and the two-stream ground shadow.  Under an overhead sun only the building
+    # footprint is shaded.  Starting rays at the level-wide minimum ground instead of each
+    # column's ground shades almost every uphill column.
+    set(TEST_NAME WRFInput_IBSEBTerrain)
+    set(TEST_FILES_DIR WRFInput_IBSEBTerrain)
+    setup_test()
+    file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSkinInit/make_wrfinput.py
+      DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+    file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+    set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBSEBTerrain.i amrex.call_addr2line=0 > ${_log} 2>&1")
+    set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000")
+    add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
+    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression;ibseb;terrain;wrfinput"
+      ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+    unset(TEST_NAME)
+
     set(TEST_NAME WRFInput_CroppedParent)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
