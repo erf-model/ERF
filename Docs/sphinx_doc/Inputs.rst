@@ -4205,17 +4205,19 @@ List of Parameters
 |                                   | false; a level whose grids do not reach the domain top   |                              |                    |
 |                                   | falls back to the geometric construction                 |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
-| **erf.rebalance_wrf_input**       | rebalance (hydrostatically re-integrate) the state read  | Boolean                      | true               |
-|                                   | from ``wrfinput`` and ``wrfbdy``.  Forced to true if     |                              |                    |
-|                                   | ``avg_grid_faces_to_nodes`` is false                     |                              |                    |
+| **erf.rebalance_wrf_input**       | Deprecated.  The state read from ``wrfinput`` and        | Boolean                      | true               |
+|                                   | ``wrfbdy`` is always rebalanced (hydrostatically         |                              |                    |
+|                                   | re-integrated).  Setting it to true prints a warning;    |                              |                    |
+|                                   | setting it to false aborts                               |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.check_wrfbdy_invariant**    | diagnostic: at the first ``wrfbdy`` time of a fresh      | Boolean                      | false              |
 |                                   | start, print for each side the largest difference        |                              |                    |
 |                                   | between the decoupled, interpolated boundary u, v,       |                              |                    |
 |                                   | theta, qv and density and the initial state built from   |                              |                    |
 |                                   | ``wrfinput``.  The two should agree when the files come  |                              |                    |
-|                                   | from the same real.exe run; the initial density matches  |                              |                    |
-|                                   | only without the rebalance                               |                              |                    |
+|                                   | from the same real.exe run.  Both densities are          |                              |                    |
+|                                   | rebalanced, each from its own interpolated theta and qv, |                              |                    |
+|                                   | so the density agrees less closely than the winds        |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.interp_atmos_from_coarse**  | For fine levels (lev > 0) with ``WRFInput``              | Boolean                      | false              |
 |                                   | initialization, interpolate atmospheric state (U, V, W,  |                              |                    |
@@ -5126,15 +5128,6 @@ List of Parameters
 | **erf.coupling_type**  | how data is exchanged between AMR levels.  Forced to     | OneWay, TwoWay     | TwoWay           |
 |                        | ``OneWay`` if some levels are FullyCompressible and      |                    |                  |
 |                        | others Anelastic or PseudoIncompressible                 |                    |                  |
-+------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.momentum_reflux**| with ``TwoWay``, reflux the pressure impulse on the      | true / false       | true             |
-|                        | coarse/fine faces normal to the x- and y-momenta (see    |                    |                  |
-|                        | :ref:`MeshRefinement`). Only for fully compressible      |                    |                  |
-|                        | levels on flat meshes (constant or stretched dz)         |                    |                  |
-|                        | without EB: left at its default it is                    |                    |                  |
-|                        | off there and where the map factors can differ from one; |                    |                  |
-|                        | set to ``true`` there, the run stops. Not used with      |                    |                  |
-|                        | ``OneWay`` or with one level                             |                    |                  |
 +------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Notes
@@ -7140,7 +7133,7 @@ Initialization, Terrain and Vertical Mesh
 * :ref:`Grid Stretching <inputs-grid-stretching>` -- ``erf.grid_stretching_ratio``,
   ``erf.initial_dz``, ``erf.terrain_z_levels``
 * :ref:`Initialization <inputs-initialization>` -- ``erf.avg_grid_faces_to_nodes``,
-  ``erf.init_type``, ``erf.nc_bdy_file``, ``erf.rebalance_wrf_input``,
+  ``erf.init_type``, ``erf.nc_bdy_file``,
   ``erf.sounding_type``, ``erf.use_real_bcs``, ``erf.wrfinput_zlevels_from_file``
 * :ref:`Terrain <inputs-terrain>` -- ``erf.flat_terrain``, ``erf.terrain_type``;
   ``erf.buildings_type`` is in :ref:`Buildings <sec:BuildingsInputs>`

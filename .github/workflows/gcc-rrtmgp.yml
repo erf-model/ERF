@@ -97,7 +97,7 @@ jobs:
     - name: Install CA certificates
       run: |
         sudo apt-get update
-        sudo apt-get install -y ca-certificates
+        sudo apt-get install -y ca-certificates python3-netcdf4 python3-numpy
         sudo update-ca-certificates
 
     - name: set up NetCDF
@@ -150,6 +150,7 @@ jobs:
           -DERF_ENABLE_TESTS:BOOL=ON \
           -DERF_ENABLE_ALL_WARNINGS:BOOL=ON \
           -DERF_ENABLE_FCOMPARE:BOOL=ON \
+          -DPython3_EXECUTABLE=/usr/bin/python3 \
           ${ERF_DIR};
 
     - name: Compile and Link
