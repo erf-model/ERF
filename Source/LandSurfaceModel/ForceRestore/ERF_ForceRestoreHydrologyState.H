@@ -95,6 +95,9 @@ public:
      *                  part of the Rain total. It needs prm.rain (the soil takes no water
      *                  otherwise), which the step asserts
      * @param land_mask the level's land mask (0 water), or nullptr: every column is land
+     * @param soil_ice  ice content of the surface layer (component 0) and of the layer
+     *                  below it (component 1) [m^3/m^3], or nullptr
+     *                  (ERF_ForceRestoreSoilIceState.H): it takes pore space from the water
      * @return the step's domain sums, reduced over ranks
      */
     StepSums step (int lev, const amrex::MultiFab& t_s, amrex::MultiFab& q_s,
@@ -103,7 +106,8 @@ public:
                    amrex::Real dt, const ForceRestoreHydrologyParams& prm,
                    const ForceRestorePrecipInput& rain,
                    const amrex::MultiFab* snow_water = nullptr,
-                   const amrex::iMultiFab* land_mask = nullptr);
+                   const amrex::iMultiFab* land_mask = nullptr,
+                   const amrex::MultiFab* soil_ice = nullptr);
 
     /** @brief The running totals (Total components) [kg/m^2], or nullptr. */
     [[nodiscard]] amrex::MultiFab* totals (int lev) noexcept {

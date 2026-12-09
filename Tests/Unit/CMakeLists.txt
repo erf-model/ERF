@@ -400,6 +400,12 @@ target_sources(${erf_exe_name}
     # the surface precipitation into rain and frozen parts without counting either twice,
     # and hand its melt water to the hydrology.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSnow.cpp
+    # Motivation: the force-restore soil ice must follow Boone et al. (2000) Sec. 3a: the
+    # freeze and melt rates of the two layers (Eqs. 9-10) with the canopy (Eq. 11), snow
+    # (Eq. 8) and depth (Eqs. 13-15) factors, the latent heat in T_s and T_deep (Eqs. 1-2),
+    # each layer's water moved between liquid and ice without loss (Eqs. 4-7), and the
+    # pores the ice leaves the hydrology (Eqs. 16-17a); no temperature may cross T_f.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSoilIce.cpp
     # Motivation: the seb_ground_heat_flux output must be the heat the force-restore surface
     # conducts into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's
     # ground heat flux term, and that term alone without the force-restore update.

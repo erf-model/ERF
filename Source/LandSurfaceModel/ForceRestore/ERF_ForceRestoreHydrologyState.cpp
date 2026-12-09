@@ -57,7 +57,8 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
                              Real dt, const ForceRestoreHydrologyParams& prm,
                              const ForceRestorePrecipInput& rain,
                              const MultiFab* snow_water,
-                             const iMultiFab* land_mask)
+                             const iMultiFab* land_mask,
+                             const MultiFab* soil_ice)
 {
     StepSums sums;
     if (!defined(lev)) { return sums; }
@@ -68,6 +69,12 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(snow_water == nullptr || prm.rain,
         "ForceRestoreHydrology::step: the snow layer's water (snow_water) needs "
         "erf.radiation.seb_precipitation_source, which lets the soil take water");
+
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        soil_ice == nullptr || (soil_ice->nComp() >= 2 &&
+                                soil_ice->boxArray() == q_s.boxArray() &&
+                                soil_ice->DistributionMap() == q_s.DistributionMap()),
+        "ForceRestoreHydrology::step: the soil ice is not two components on the layout of q_s");
 
     // The rain of the step: the rate times its scale (ERF_ForceRestorePrecipRate.H).
     const bool has_rain = prm.rain && rain.rate != nullptr;
@@ -93,6 +100,8 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
         Array4<const Real> foot = has_foot ? footprint->const_array(mfi) : Array4<const Real>{};
         const bool has_snow = snow_water != nullptr;
         Array4<const Real> sw = has_snow ? snow_water->const_array(mfi) : Array4<const Real>{};
+        const bool has_ice = soil_ice != nullptr;
+        Array4<const Real> ice = has_ice ? soil_ice->const_array(mfi) : Array4<const Real>{};
         // A water column is not soil: no rain, runoff or drainage is booked on it.
         const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
 
@@ -113,8 +122,12 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
             // soil) enters as rain does; the Rain total keeps the rain alone.
             const Real p_rain = p;
             if (has_snow) { p += sw(i, j, k) / dt; }
+            // The ice of each layer takes pore space from the water (B00 Eqs. 16-17).
+            const Real w_sf = has_ice ? ice(i, j, k, 0) : Real(0.0);
+            const Real w_pf = has_ice ? ice(i, j, k, 1) : Real(0.0);
             const ForceRestoreHydrologyFluxes f =
-                force_restore_hydrology_step(qs_c, qd_c, td_c, ts(i, j, k), p, e, dt, prm);
+                force_restore_hydrology_step(qs_c, qd_c, td_c, ts(i, j, k), p, e, dt, prm,
+                                             w_sf, w_pf);
             qs(i, j, k) = qs_c;
             if (prm.deep) { qd(i, j, k) = qd_c; td(i, j, k) = td_c; }
 

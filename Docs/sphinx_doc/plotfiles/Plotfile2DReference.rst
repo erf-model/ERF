@@ -281,6 +281,36 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``kg/m^2``
      - ``FillMinus999WhenUnavailable``
      - Snow melted on the two-stream force-restore surface since the start (the melt water goes to the soil as rain)
+   * - ``seb_soil_ice_sfc``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Ice content of the surface layer of the two-stream force-restore soil, as liquid water equivalent (erf.radiation.seb_soil_freezing_enable)
+   * - ``seb_soil_ice_deep``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Ice content of the layer below the surface layer of the two-stream force-restore soil, as liquid water equivalent (erf.radiation.seb_soil_freezing_enable)
+   * - ``seb_soil_freeze_sfc_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Water frozen in the surface layer of the two-stream force-restore soil since the start
+   * - ``seb_soil_melt_sfc_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Ice melted in the surface layer of the two-stream force-restore soil since the start
+   * - ``seb_soil_freeze_deep_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Water frozen in the layer below the surface layer of the two-stream force-restore soil since the start
+   * - ``seb_soil_melt_deep_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Ice melted in the layer below the surface layer of the two-stream force-restore soil since the start
    * - ``seb_soil_factor``
      - ``Radiation``
      - ``1``

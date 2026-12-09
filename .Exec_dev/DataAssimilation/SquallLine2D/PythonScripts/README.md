@@ -6,7 +6,7 @@
 
 1. Reads the forecast ensemble members (`DA_Cycle_0/member_XX/plotfiles/plt00000`).
 2. Builds the mean `xbar` and perturbations `X' = X - xbar`.
-3. Forms `Y' = H X'` explicitly (H selects theta on the ROI with a stride).
+3. Forms `Y' = H X'` explicitly (H selects theta on the ROI with a stride, both taken from the inputs file).
 4. Computes the update with dense matrices:
    - `A = Y'Y'^T/(N-1) + R`
    - `K = X'Y'^T/(N-1) A^-1`
@@ -22,11 +22,12 @@
 ## How to run
 
 ```
-python3 -I dense_reference_test.py [--case-dir DIR] [--out-dir DIR]
+python3 -I dense_reference_test.py --inputs-file FILE [--case-dir DIR] [--out-dir DIR]
 ```
 
 Options:
 
+- `--inputs-file` (required): ERF inputs file; the script reads `da.obs_roi_lo`, `da.obs_roi_hi` and `da.roi_stride_x/y/z` from it (stride defaults to 1)
 - `--case-dir`: case directory (default: parent of the script directory)
 - `--out-dir`: where outputs are written (default: script directory)
 - `--da-iter`: DA cycle index (default: 0)

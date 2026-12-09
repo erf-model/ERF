@@ -664,6 +664,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreHydrologyState.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestorePrecipRate.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSnowState.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSoilIceState.cpp
        ${SRC_DIR}/Refinement/ERF_Tagging.cpp
        ${SRC_DIR}/Refinement/ERF_RefineBox.cpp
        ${SRC_DIR}/Refinement/ERF_RefineHurricane.cpp
