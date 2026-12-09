@@ -518,6 +518,9 @@ target_sources(${erf_exe_name}
     # Motivation: WSM6 and WDM6 add the cloud-ice fallout to their total, so the
     # liquid/frozen split read by the flood, the snow layer and the plotfile counts it as frozen.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestSurfacePrecipCloudIce.cpp
+    # Motivation: enabling SHOC on a coarse level must only suppress microphysics
+    # condensation on SHOC levels, leaving finer LES levels free to condense.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestPerLevelShocCondensation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjThermo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjCell.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjMultiFab.cpp
@@ -779,9 +782,24 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
   add_dependencies(${erf_exe_name} erf_exec)
   add_executable(erf_sbm_checkpoint_corruptor
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_SBMCorrupter.cpp
-    ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/ERF_GTestRuntimeStubs.cpp)
-  build_erf_exe(erf_sbm_checkpoint_corruptor NO_ERF_MAIN)
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMBulkProjection.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMConstraintGroups.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMLayout.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMRemapping.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMRestart.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SpectralGrid.cpp
+    ${PROJECT_SOURCE_DIR}/Source/AuxiliaryState/ERF_AuxiliaryProjection.cpp)
+  if(ERF_ENABLE_CUDA)
+    setup_target_for_cuda_compilation(erf_sbm_checkpoint_corruptor)
+  endif()
+  target_include_directories(erf_sbm_checkpoint_corruptor PRIVATE
+    ${PROJECT_SOURCE_DIR}/Source
+    ${PROJECT_SOURCE_DIR}/Source/AuxiliaryState
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM)
+  target_compile_definitions(erf_sbm_checkpoint_corruptor PRIVATE
+    $<TARGET_PROPERTY:erf_srclib,INTERFACE_COMPILE_DEFINITIONS>)
+  target_link_libraries(erf_sbm_checkpoint_corruptor PRIVATE AMReX::amrex)
+  target_compile_features(erf_sbm_checkpoint_corruptor PRIVATE cxx_std_17)
 
   # The dust coupling's dust scalars and the fire coupling's smoke scalar add
   # components ahead of the moisture ones in the checkpoint (NSCALARS in
