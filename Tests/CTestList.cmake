@@ -723,6 +723,45 @@ function(add_test_two_stream_seb_snow TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_snow)
 
+# The force-restore soil ice of the two-stream surface energy balance, on the
+# TwoStream_SEBSoilIce deck: cold soil without and with the soil ice, where the surface and
+# deep water must freeze at the rates of Boone et al. (2000) Eqs. 9-10 with the latent heat
+# in T_s and T_deep and each layer's water kept; deep ice beyond the depth limit (Eq. 13);
+# the freezing leg restarted half-way, which must match it (fcompare), and on two levels;
+# warm soil, the same with and without the soil ice when there is no ice (fcompare), and
+# melting when there is; under snow (Eq. 8) and under a canopy (Eqs. 11 and 17); and with
+# drainage toward the field capacity of the pores the ice leaves (Eq. 17a)
+# (Tests/RunTwoStreamSEBSoilIce.cmake,
+# Tests/test_files/TwoStream_SEBSoilIce/check_two_stream_seb_soil_ice.py).
+function(add_test_two_stream_seb_soil_ice TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSoilIce")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSoilIce.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_SEB_SOIL_ICE_CHECKER}"
+        "-DSTEPS=10"
+        "-DDT=1.0"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilIce.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_soil_ice)
+
 # The land mask in the two-stream force-restore balance: the case's deck with erf.is_land = 1
 # and = 0. A water column must keep its skin and soil water, be left out of the means, and
 # give the sweep the surface layer's sea surface temperature as the longwave boundary
@@ -3409,6 +3448,7 @@ if(ERF_ENABLE_NETCDF)
   # static fixtures so CI does not require ncgen.
   add_test_r(BellForest                       ""  "erf_exec" "plt00001"
       FCOMPARE_RTOL "2.0e-9" FCOMPARE_ATOL "2.0e-9")
+  set_property(TEST BellForest APPEND PROPERTY LABELS "netcdf")
 endif()
 if(ERF_ENABLE_PARTICLES)
   # Production regression: protect the fixed SuperDroplets water-field
@@ -3428,6 +3468,7 @@ endif( )
 # registered only once someone adds the inputs.
 if(ERF_ENABLE_RRTMGP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_files/Radiation")
   add_test_r(Radiation                       ""  "erf_exec" "plt00010" RUNTIME_OPTIONS "erf.vert_implicit=false ")
+  set_property(TEST Radiation APPEND PROPERTY LABELS "radiation")
 endif()
 
 # Exercise the complete RRTMGP -> raw forcing -> terrain correction -> SLM
@@ -3522,6 +3563,7 @@ if(ERF_ENABLE_NETCDF)
   add_test_abort(RRTMGP_CloudFraction_NeedsSampling ${_rad_cf_dir} RRTMGP_SEBHeldDown.i
                  "erf.rad_cloud_fraction = shoc needs erf.rad_do_subcol_sampling = true"
                  "erf.pbl_type=NATIVE_SHOC erf.les_type=None erf.rad_cloud_fraction=shoc")
+  set_property(TEST RRTMGP_CloudFraction_NeedsShoc RRTMGP_CloudFraction_Unknown RRTMGP_CloudFraction_NeedsSampling APPEND PROPERTY LABELS "radiation;netcdf")
   unset(_rad_cf_dir)
 endif()
 
@@ -3621,6 +3663,82 @@ if(NOT WIN32)
   # 6th-order numerical diffusion is deactivated: a nonzero erf.num_diff_coeff stops (#5246)
   add_test_abort(IVA_NumDiff_Deactivated ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IVA_NumDiff
                  IVA_NumDiff.i "erf.num_diff_coeff must be 0" "")
+endif()
+
+# Static refinement boxes given by box-only refinement indicators (#5184), on RefineBoxes.i: two
+#   boxes at level 1 (box1, box2) and one at level 2 (box3, inside box2).
+#   - NetCDFTwoBoxesPerLevel: every box keeps its place in boxes_at_level (a later indicator at the
+#     same level used to drop the earlier one's box) and the NetCDF files are numbered across the
+#     levels, _d01 (level 0), _d02 and _d03 (level 1), _d04 (level 2), rather than the second box of
+#     level 1 and the box of level 2 both writing _d03.  With ncdump, each file's size is checked
+#     against its region.
+#   - NetCDFLevelWithoutBox: box3 alone registers no box at level 1, and level 2 still writes _d03.
+#   - NetCDFLoweredBoxInsideAnother: with amr.max_level = 1, box3 (max_level = 2) is refined to
+#     level 1, inside box2, and writes no file of its own.
+#   - RealSpaceAboveMaxLevel: box3 alone with amr.max_level = 1 is refined to level 1 (it used to stop
+#     the run as an unrecognized indicator).
+#   - IndexSpaceAboveMaxLevel: the same in index space stops the run, since its indices belong to a
+#     level the run does not have.
+#   - InvertedBox, BoxAboveDomain, InvertedIndexBox: a box that is not a box, or lies outside the
+#     domain, stops the run (it used to be stored as an invalid box and the run went on).
+#   - MovingBox: box1 moving in x has, after the run, the level-1 grids that box1 placed where it has
+#     moved to has from the start.
+if(NOT WIN32)
+  function(add_test_refine_boxes TEST_NAME RUNTIME_OPTIONS CHECK_COMMAND)
+    set(TEST_FILES_DIR RefineBoxes)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+    # @RUN@ in the check stands for the launcher and executable, for a second run
+    string(REPLACE "@RUN@" "${MPI_FCOMP_COMMANDS} ${TEST_EXE}" CHECK_COMMAND "${CHECK_COMMAND}")
+    add_test(NAME ${TEST_NAME} COMMAND sh -c
+        "rm -f plt00000_d*.nc && ( ${MPI_FCOMP_COMMANDS} ${TEST_EXE} RefineBoxes.i amrex.call_addr2line=0 ${RUNTIME_OPTIONS} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) ) && ${CHECK_COMMAND}")
+    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;refinement" ATTACHED_FILES_ON_FAIL "${_log}")
+  endfunction(add_test_refine_boxes)
+
+  if(ERF_ENABLE_NETCDF)
+    find_program(ERF_NCDUMP_EXE ncdump HINTS "${NETCDF_LIBDIR}/../bin" "${NETCDF_PREFIX}/bin")
+    set(_nc_files "ls plt00000_d*.nc && test -f plt00000_d01.nc && test -f plt00000_d02.nc && test -f plt00000_d03.nc && test -f plt00000_d04.nc && ! test -e plt00000_d05.nc")
+    if(ERF_NCDUMP_EXE)
+      # The size of each file: level 0 is 32 x 32 x 8; box1 is 16 x 16 and box2 32 x 32 cells of
+      #   level 1, box3 32 x 32 cells of level 2
+      set(_nc_sizes "")
+      foreach(_f_n 01:32 02:16 03:32 04:32)
+        string(REPLACE ":" ";" _f_n "${_f_n}")
+        list(GET _f_n 0 _f)
+        list(GET _f_n 1 _n)
+        string(APPEND _nc_sizes " && ${ERF_NCDUMP_EXE} -h plt00000_d${_f}.nc | grep -q 'nx = ${_n} ;' && ${ERF_NCDUMP_EXE} -h plt00000_d${_f}.nc | grep -q 'ny = ${_n} ;' && ${ERF_NCDUMP_EXE} -h plt00000_d${_f}.nc | grep -q 'nz = 8 ;'")
+      endforeach()
+      string(APPEND _nc_files "${_nc_sizes}")
+    endif()
+    add_test_refine_boxes(RefineBoxes_NetCDFTwoBoxesPerLevel "erf.plotfile_type_1=netcdf" "${_nc_files}")
+    add_test_refine_boxes(RefineBoxes_NetCDFLevelWithoutBox "erf.plotfile_type_1=netcdf erf.refinement_indicators=box3"
+        "ls plt00000_d*.nc && test -f plt00000_d01.nc && ! test -e plt00000_d02.nc && test -f plt00000_d03.nc && ! test -e plt00000_d04.nc")
+    add_test_refine_boxes(RefineBoxes_NetCDFLoweredBoxInsideAnother "erf.plotfile_type_1=netcdf amr.max_level=1"
+        "ls plt00000_d*.nc && test -f plt00000_d01.nc && test -f plt00000_d02.nc && test -f plt00000_d03.nc && ! test -e plt00000_d04.nc")
+    set_property(TEST RefineBoxes_NetCDFTwoBoxesPerLevel RefineBoxes_NetCDFLevelWithoutBox RefineBoxes_NetCDFLoweredBoxInsideAnother APPEND PROPERTY LABELS "netcdf")
+  endif()
+  add_test_refine_boxes(RefineBoxes_RealSpaceAboveMaxLevel "amr.max_level=1 erf.refinement_indicators=box3"
+      "test -d plt00000/Level_1 && ! test -e plt00000/Level_2")
+  add_test_abort(RefineBoxes_IndexSpaceAboveMaxLevel ${CMAKE_CURRENT_SOURCE_DIR}/test_files/RefineBoxes RefineBoxes.i
+      "gives its box in index space at max_level = 2, above amr.max_level = 1"
+      "amr.max_level=1 erf.refinement_indicators=bad erf.bad.max_level=2 erf.bad.in_box_lo_indices=16 16 erf.bad.in_box_hi_indices=31 31")
+  add_test_abort(RefineBoxes_InvertedBox ${CMAKE_CURRENT_SOURCE_DIR}/test_files/RefineBoxes RefineBoxes.i
+      "erf.box1: in_box_hi must exceed in_box_lo in every direction"
+      "erf.box1.in_box_lo=0.375 0.375 erf.box1.in_box_hi=0.125 0.125")
+  add_test_abort(RefineBoxes_BoxAboveDomain ${CMAKE_CURRENT_SOURCE_DIR}/test_files/RefineBoxes RefineBoxes.i
+      "erf.box1: in_box_hi must exceed in_box_lo in every direction, and the box must overlap the domain"
+      "erf.box1.in_box_lo=0.125 0.125 0.5 erf.box1.in_box_hi=0.375 0.375 0.75")
+  add_test_abort(RefineBoxes_InvertedIndexBox ${CMAKE_CURRENT_SOURCE_DIR}/test_files/RefineBoxes RefineBoxes.i
+      "erf.bad: in_box_hi_indices must be at least in_box_lo_indices"
+      "amr.max_level=1 erf.refinement_indicators=bad erf.bad.max_level=1 erf.bad.in_box_lo_indices=31 31 erf.bad.in_box_hi_indices=16 16")
+  # box1 moves 0.125 (4 level-0 cells) in x over the first 1e-4 s and then stops; level 1 is remade
+  #   every step, and its grids at step 2 must be those of box1 placed there from the start
+  add_test_refine_boxes(RefineBoxes_MovingBox
+      "amr.max_level=1 erf.refinement_indicators=box1 erf.regrid_int=1 max_step=2 erf.plot_int_1=2 erf.plot_file_1=moving erf.box1.move_start_time=0 erf.box1.move_stop_time=1.e-4 erf.box1.move_speed_x=1250 erf.box1.move_speed_y=0"
+      "@RUN@ RefineBoxes.i amrex.call_addr2line=0 amr.max_level=1 erf.refinement_indicators=box1 erf.regrid_int=1 max_step=2 erf.plot_int_1=2 erf.plot_file_1=static erf.box1.in_box_lo=0.25 0.125 erf.box1.in_box_hi=0.5 0.375 > static.log 2>&1 && grep '^((' moving00002/Level_1/Cell_H > moving.boxes && grep '^((' static00002/Level_1/Cell_H > static.boxes && cat moving.boxes && cmp moving.boxes static.boxes && grep -q '((16,8,0) (31,23,7) (0,0,0))' moving.boxes")
 endif()
 
 # A moist run's temperature planes need the qv planes to be converted back to theta: reading
@@ -4143,6 +4261,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
+    # The force-restore soil ice on its own deck: freezing, the depth limit, melting, no ice,
+    # under snow, under a canopy and with drainage, across a restart and on two levels.
+    add_test_two_stream_seb_soil_ice(TwoStream_SEBSoilIce)
     # The balance over water: the state is held and the sweep takes the sea surface
     # temperature. With the balance run on every column (the behavior before this test) the
     # water run's skin moves and the two runs' net longwave agree at step 1.
@@ -4268,6 +4389,84 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  "must be at or above erf.radiation.seb_soil_porosity"
                  "erf.radiation.seb_precipitation_source=microphysics erf.radiation.seb_soil_porosity=0.4 erf.radiation.seb_prognostic_q_max=0.3")
 
+  # Each start-up check of the force-restore soil ice stops the run with its own message:
+  # one step per check, with the inputs that reach it. The checks of an input given without
+  # the soil ice use the deck without it; the others the soil-ice deck.
+  add_test_abort(TwoStream_SEBSoilIceAbortSfcDefaultUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_soil_ice_sfc_default is used only with"
+                 "erf.radiation.seb_soil_ice_sfc_default=0.05")
+  add_test_abort(TwoStream_SEBSoilIceAbortDeepDefaultUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_soil_ice_deep_default is used only with"
+                 "erf.radiation.seb_soil_ice_deep_default=0.05")
+  add_test_abort(TwoStream_SEBSoilIceAbortNeedsDeepReservoir
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_freezing_enable needs erf.radiation.seb_deep_prognostic_enable"
+                 "erf.radiation.seb_deep_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBSoilIceAbortSoilTypeMap
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_freezing_enable = true cannot be used with erf.radiation.seb_soil_type_from_file"
+                 "erf.radiation.seb_soil_type_from_file=true erf.radiation.seb_soil_type=3 erf.radiation.seb_surface_layer_uses_moisture=true")
+  add_test_abort(TwoStream_SEBSoilIceAbortPorosity
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "must be above 0.01 with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_soil_porosity=0.01 erf.radiation.seb_q_sfc_default=0.005 erf.radiation.seb_q_deep_default=0.005")
+  add_test_abort(TwoStream_SEBSoilIceAbortTMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_prognostic_t_min_k .274.000000. must be at or below 273.16"
+                 "erf.radiation.seb_prognostic_t_min_k=274.0 erf.rad_t_sfc=280.0 erf.radiation.seb_t_deep_default=280.0")
+  add_test_abort(TwoStream_SEBSoilIceAbortTMax
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_prognostic_t_max_k .273.000000. must be at or above 273.16"
+                 "erf.radiation.seb_prognostic_t_max_k=273.0")
+  add_test_abort(TwoStream_SEBSoilIceAbortSfcDefaultNegative
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_ice_sfc_default must be in .0, 0.440000."
+                 "erf.radiation.seb_soil_ice_sfc_default=-0.01")
+  add_test_abort(TwoStream_SEBSoilIceAbortSfcDefaultRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_ice_sfc_default must be in .0, 0.440000."
+                 "erf.radiation.seb_soil_ice_sfc_default=0.445 erf.radiation.seb_q_sfc_default=0.0")
+  add_test_abort(TwoStream_SEBSoilIceAbortDeepDefaultNegative
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_ice_deep_default must be in .0, 0.440000."
+                 "erf.radiation.seb_soil_ice_deep_default=-0.01")
+  add_test_abort(TwoStream_SEBSoilIceAbortDeepDefaultRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_soil_ice_deep_default must be in .0, 0.440000."
+                 "erf.radiation.seb_soil_ice_deep_default=0.445 erf.radiation.seb_q_deep_default=0.0")
+  add_test_abort(TwoStream_SEBSoilIceAbortSfcPoresFull
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "plus seb_q_sfc_default .0.300000. must not exceed"
+                 "erf.radiation.seb_soil_ice_sfc_default=0.2")
+  add_test_abort(TwoStream_SEBSoilIceAbortDeepPoresFull
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "plus seb_q_deep_default .0.300000. must not exceed"
+                 "erf.radiation.seb_soil_ice_deep_default=0.2")
+  add_test_abort(TwoStream_SEBSoilIceAbortQMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_prognostic_q_min .0.050000. must be at or below 0.01"
+                 "erf.radiation.seb_prognostic_q_min=0.05")
+  add_test_abort(TwoStream_SEBSoilIceAbortQMax
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce
+                 TwoStream_SEBSoilIce.i
+                 "seb_prognostic_q_max .0.400000. must be at or above"
+                 "erf.radiation.seb_prognostic_q_max=0.40 erf.radiation.seb_precipitation_source=none")
   # Each start-up check of the force-restore snow layer stops the run with its own message:
   # one step per check, with the inputs that reach it. The checks of an input that is absent
   # from a deck (the first three, and the prognostic balance and the precipitation source
@@ -5722,7 +5921,7 @@ if(ERF_ENABLE_NETCDF AND NOT WIN32 AND ERF_TEST_PYTHON AND EXISTS "${_ew_wrf}")
     "${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/EarthWinds_Lambert.i > ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log 2>&1 && ${_ew_chk} ${_ew_out}/NW.dat --alpha 8.7845 --alpha-tol 0.01 --rtol 1e-6 && ${_ew_chk} ${_ew_out}/NE.dat --alpha -7.6411 --alpha-tol 0.01 --rtol 1e-6 && ${_ew_chk} ${_ew_out}/SW.dat --alpha 6.7324 --alpha-tol 0.01 --rtol 1e-6 && ${ERF_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/check_2d_earth_winds.py ${CURRENT_TEST_BINARY_DIR}/plt2d00001 ${CURRENT_TEST_BINARY_DIR}/plt00001 --k 10 --truelat1 30 --truelat2 60 --stand-lon -120")
   set_tests_properties(${TEST_NAME} PROPERTIES
       TIMEOUT 900 PROCESSORS ${NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
-      LABELS "regression;station" ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
+      LABELS "regression;station;netcdf" ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
   unset(TEST_NAME)
 elseif(ERF_ENABLE_NETCDF)
   message(STATUS "Skipping EarthWinds_Lambert: ${_ew_wrf} not found")
@@ -5840,6 +6039,14 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
     add_test_wrfinput_nest(WRFInput_Abort_NestOutsideParent
         "erf.crop.in_box_lo_indices=32 24 0"
         "The level-2 region of wrfinput_d03 does not fit inside the level-1 grids" "")
+    # Two box indicators for the one file of level 1 stop the run (#5184); a real-space box meant
+    #   for level 2, in a run that stops at level 1, is ignored there, since level 1 is the file's
+    add_test_wrfinput_nest(WRFInput_Abort_MoreBoxesThanFiles
+        "erf.refinement_indicators=crop crop2 erf.crop2.max_level=1 erf.crop2.in_box_lo_indices=24 24 0 erf.crop2.in_box_hi_indices=47 47 7"
+        "Number of boxes doesn't match number of input files at level 1" "")
+    add_test_wrfinput_nest(WRFInput_LoweredBoxIgnoredAtNest
+        "amr.max_level=1 erf.refinement_indicators=crop deep erf.deep.max_level=2 erf.deep.in_box_lo=30000 30000 0 erf.deep.in_box_hi=36000 36000 800"
+        "level 1 is read from nc_init_file_1 -- ignoring the box specified there" "")
 
     # Restart checkpoints from before the surface-temperature contract, holding SST and
     # TSK as potential temperature. The writing run's init type (job_info, or the explicit
@@ -6126,7 +6333,9 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
           WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
           LABELS "regression;wrfinput;wrfbdy" ATTACHED_FILES_ON_FAIL "${_log}")
     endfunction(add_test_wrfbdy_hybrid)
-    add_test_wrfbdy_hybrid(WRFBdy_HybridInvariant "" "")
+    # The first leg also requires boundary points outside the WRF column (#5562), where the
+    #   boundary remap must apply the initial state's end policy
+    add_test_wrfbdy_hybrid(WRFBdy_HybridInvariant "" "--outside")
     add_test_wrfbdy_hybrid(WRFBdy_HybridInvariant_NoCF "--no-cf"
         "--fail u --fail v --fail rho --log 'wrfinput has no C1F/C2F'")
     add_test_wrfbdy_hybrid(WRFBdy_HybridInvariant_Sigma_NoCF "--hybrid0 --no-cf"
@@ -6791,7 +7000,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND FCOMPARE_EXE AND NOT WIN32)
     add_test(NAME ${TEST_NAME} COMMAND sh -c "${_make}${_runs} && ${_cmp}")
     set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
-        LABELS "regression;metgrid"
+        LABELS "regression;metgrid;netcdf"
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bottom_up/run.log;${CURRENT_TEST_BINARY_DIR}/top_down/run.log;${CURRENT_TEST_BINARY_DIR}/bottom_up/run_nz8.log;${CURRENT_TEST_BINARY_DIR}/top_down/run_nz8.log")
     unset(TEST_FILES_DIR)
   else()

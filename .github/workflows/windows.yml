@@ -92,25 +92,14 @@ jobs:
         "$env:RUNNER_TEMP\ccache-4.10.2-windows-x86_64" | Out-File -FilePath $env:GITHUB_PATH -Append
         "CCACHE_DIR=$env:RUNNER_TEMP\ccache" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-    # GHCR trunk per configuration; the old Actions cache seeds the first restore.
+    # GHCR trunk per configuration.
     - name: Restore Cache
-      id: ghcr-cache
       uses: ./.github/actions/ccache-trunk
       with:
         mode: restore
         key: ${{ env.CCACHE_TRUNK_KEY }}
         path: ${{ runner.temp }}\ccache
         token: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Restore legacy Actions cache
-      if: steps.ghcr-cache.outputs.hit != 'true'
-      continue-on-error: true
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}\ccache
-        key: ccache-${{ github.workflow }}-${{ github.job }}-mpi-${{ matrix.mpi }}-${{ matrix.mesh_precision }}-${{ matrix.particles }}-git-${{ github.sha }}
-        restore-keys: |
-             ccache-${{ github.workflow }}-${{ github.job }}-mpi-${{ matrix.mpi }}-${{ matrix.mesh_precision }}-${{ matrix.particles }}-git-
 
     # SDK to build against, runtime so mpiexec exists and the tests can run under MPI.
     - name: Install MS-MPI
@@ -147,11 +136,12 @@ jobs:
             "-DERF_TEST_NRANKS:STRING=2"
           )
         }
-        $test_args = if ($env:MESH_PRECISION -eq "DOUBLE" -and $env:PARTICLES -eq "ON") {
-          @("-DERF_ENABLE_TESTS:BOOL=ON", "-DERF_ENABLE_FCOMPARE:BOOL=ON")
+        # @(...) prevents PowerShell from unrolling a 1-element array into a string.
+        $test_args = @(if ($env:MESH_PRECISION -eq "DOUBLE" -and $env:PARTICLES -eq "ON") {
+          "-DERF_ENABLE_TESTS:BOOL=ON", "-DERF_ENABLE_FCOMPARE:BOOL=ON"
         } else {
-          @("-DERF_ENABLE_UNIT_TESTS:BOOL=ON")
-        }
+          "-DERF_ENABLE_UNIT_TESTS:BOOL=ON"
+        })
         cmake -S . -B build -G Ninja `
           -DCMAKE_C_COMPILER=cl `
           -DCMAKE_CXX_COMPILER=cl `
@@ -304,3 +294,4 @@ jobs:
           build/INSTALL.txt
         if-no-files-found: error
         retention-days: 14
+        overwrite: true

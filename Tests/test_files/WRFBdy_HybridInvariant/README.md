@@ -22,10 +22,20 @@ the map factors of the boundary winds (ERF's velocities are the physical ones, s
 boundary has to undo WRF's `1/msfuy` and `1/msfvx`).
 
 `erf.check_wrfbdy_invariant = true` makes ERF print, at the first boundary time, the
-largest difference on each side, over the points whose ERF height lies inside the WRF
-column (outside it the two remaps fill differently):
+largest difference on each side, over every boundary point:
 
     wrfbdy invariant xlo u: max |bdy - init| = 2.76e-06 (rel 1.10e-07)
+
+That includes the points whose ERF height lies outside the WRF column, which both remaps
+fill with the same end policy (theta and rho extrapolated linearly from the two nearest
+WRF levels, qv, u and v held at the nearest one; issue #5562).  ERF prints how many there
+are at the first boundary time; in this case 203 of the 3360 boundary mass points:
+
+    wrfbdy: 203 of 3360 boundary cells (mass points, summed over the sides) lie outside the WRF column ...
+
+With the earlier fill of those points (the WRF value at the same index k),
+`WRFBdy_HybridInvariant` and `WRFBdy_HybridInvariant_MPI` fail: theta and the density
+differ by up to 2.5e-4 and 1.4e-3.
 
 ## Files
 
@@ -33,13 +43,13 @@ column (outside it the two remaps fill differently):
 | --- | --- |
 | `make_wrf_hybrid.py` | Writes `wrfinput_d01` and `wrfbdy_d01`: 16 x 12 x 20 cells, `hybrid_opt = 2` with `eta_c = 0.2`, a 1200 m hill next to the west boundary, a column-mass perturbation of up to 400 Pa, map factors from 1 to about 1.05, sheared physical winds, `USE_THETA_M = 1`, water vapor, and a geopotential integrated hydrostatically from `ALT`; three-cell boundary zone, two times. `--no-cf` leaves out C1F/C2F, `--hybrid0` uses the sigma coordinate, `--bdy-without-msf` couples the winds without the map factors |
 | `WRFBdy_HybridInvariant.i` | One level in four boxes, `max_step = 0`, `erf.real_width = 3`, `erf.avg_grid_faces_to_nodes = true` and no rebalance (so the initial density is `1/ALT`), Kessler moisture, the check on |
-| `check_invariant.py` | Reads the invariant lines of the log and compares them with the tolerances; `--fail FIELD` requires that field out of tolerance (a control), and the fields not named are then reported but not judged |
+| `check_invariant.py` | Reads the invariant lines of the log and compares them with the tolerances; `--fail FIELD` requires that field out of tolerance (a control), and the fields not named are then reported but not judged; `--outside` requires some boundary points outside the WRF column |
 
 ## Tests
 
 | Test | Input | Expected |
 | --- | --- | --- |
-| `WRFBdy_HybridInvariant` | the pair as made | all fields within tolerance (u, v to about 1e-7) |
+| `WRFBdy_HybridInvariant` | the pair as made | all fields within tolerance (u, v to about 1e-7), with some boundary points outside the WRF column |
 | `WRFBdy_HybridInvariant_NoCF` | no C1F/C2F in wrfinput | u, v and the density out of tolerance (about 3e-3 to 6e-3) under the c1f = 1, c2f = 0 fallback |
 | `WRFBdy_HybridInvariant_Sigma_NoCF` | sigma coordinate, no C1F/C2F | within tolerance: the fallback is exact for `hybrid_opt = 0` |
 | `WRFBdy_HybridInvariant_NoMapFac` | winds coupled without the map factors | u and v out of tolerance (about 5%) |
