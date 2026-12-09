@@ -502,9 +502,11 @@ public:
     // the stage pressure for the slow RHS, and the coarse (rho theta)'' for one acoustic substep.
     // Public because they launch device lambdas (CUDA requires it)
     void cf_fine_momentum_gradp (int lev, double t_stage, const amrex::MultiFab& cons,
-                                 const amrex::MultiFab& base, amrex::Vector<amrex::MultiFab>& gradp);
+                                 const amrex::MultiFab& base, amrex::Vector<amrex::MultiFab>& gradp,
+                                 bool last_stage, bool substeps, double t_step, double dt_step);
     void cf_fine_momentum_targets (int lev, double t_stage, double t_sub, double dtau,
-                                   bool extrap, amrex::Real beta_d);
+                                   bool extrap, amrex::Real beta_d, bool last_stage);
+    void cf_fine_momentum_record_applied (int crse_lev, const amrex::MultiFab& cons);
     void cf_fine_momentum_store (int crse_lev, const amrex::BoxArray& cba,
                                  const amrex::DistributionMapping& sdm, amrex::MultiFab& out,
                                  const amrex::MultiFab& cons);
@@ -2278,6 +2280,9 @@ private:
         amrex::Vector<double> cell_time;
         bool cell_complete = false;
         bool cell_substeps = false;  // whether the record is of acoustic substeps
+        // Without acoustic substeps, the p', (rho theta) and qv of the stage state of the coarse
+        // level's last RK stage, whose pressure that stage applies over the whole step
+        amrex::Array<amrex::MultiFab, 2> applied;
         amrex::Array<amrex::MultiFab, 2> cmp;
     };
     amrex::Vector<CFFluxHistory> m_cf_flux_hist;

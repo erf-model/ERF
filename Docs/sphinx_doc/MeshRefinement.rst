@@ -173,10 +173,29 @@ enter the gradient.  Inside each level the gradient is of the full pressure (wit
 function of height on both levels and does not vary horizontally across the interface, as in a base state
 made from a sounding or a hydrostatic profile; a base state that varies horizontally adds the jump of :math:`p_0` across the interface to the gradient there.  The map factor is
 applied at the face, over the distance :math:`h` in the computational coordinates, as in the interior; this has
-not been tested with map factors that differ from one. The coarse pressure outside the face is taken from the coarse level's own acoustic
-substeps of its last RK stage (without substeps, from the start and end of that stage), interpolated linearly
-in time to the fine stage and substep times. These faces are not set from the coarse level when the fine
-level is filled, and the coarse level's fluxes are not imposed on them.
+not been tested with map factors that differ from one. These faces are not set from the coarse level when the
+fine level is filled, and the coarse level's fluxes are not imposed on them.
+
+The pressure of the uncovered coarse cell :math:`I-1` pushes on two sides: on its coarse face away from the fine
+level, which the coarse level advances, and on the fine coarse-fine faces. The gradient being the adjoint of the
+divergence makes these forces cancel in space; they cancel in time, and the composite momentum is conserved,
+only if both sides apply the same impulse of that pressure over the coarse step. Only the last RK stage of a
+step enters its update, so on its last stage the fine level applies the coarse pressure as the coarse level
+applied it:
+
+* with acoustic substeps on both levels, the coarse level applies one forward-backward value in each of its
+  substeps (with its ``erf.beta_d`` extrapolation), and each fine substep takes the mean of that over its own
+  interval, without extrapolating it again;
+* on a coarse level without substeps, its last stage applies the pressure of its stage state over the whole
+  step, and the fine level takes that;
+* on a fine level without substeps under a coarse level with them, the fine level takes the mean over its step
+  of the pressure the coarse substeps applied.
+
+On its earlier stages the fine level interpolates the coarse pressure, which the coarse level records over the
+substeps of its last stage (without substeps, at the start and end of it), linearly in time. Interpolating it
+on the last stage too, with the fine level's own extrapolation, differs from the applied impulse by about a
+quarter of a coarse substep times the change of the pressure, and the composite momentum then follows the
+pressure at the interface.
 
 After each step of the coarse level the coarse level takes the momentum on these faces from the fine level by
 averaging down, so that the two levels agree on the one composite momentum there. The coarse level advanced

@@ -212,7 +212,7 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
         if (cf_fine_mom) {
             if (nrk > 0 || fast_step > 0) {
                 cf_fine_momentum_targets(level, cf_stage_time, old_substep_time, dtau,
-                                         fast_step > 0, solverChoice.beta_d);
+                                         fast_step > 0, solverChoice.beta_d, cf_stage);
                 CFFluxHistory& H = cf_flux_history(level);
                 const IntVect rr = refRatio(level-1);
                 for (int dir = 0; dir < 2; ++dir) {

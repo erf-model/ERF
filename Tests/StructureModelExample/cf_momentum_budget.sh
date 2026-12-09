@@ -5,6 +5,10 @@
 # x- and y- coarse/fine faces itself, with the composite pressure gradient (ERF_CFFineMomentum.cpp).
 #
 # usage: cf_momentum_budget.sh "<mpi launcher>" <erf_exec> <fvolumesum> <fcompare> <rel_tol>
+#                              ["<more inputs>" <steps>]
+#
+# The run goes to t = 4 s in <steps> steps of level 0 (16 by default, with the deck's dt), with
+# <more inputs> added (for instance another time integrator on each level and the dt it needs).
 #
 # Run from a directory that holds inputs_structure_example. For a patch whose coarse/fine faces
 # are normal to the force (x 4-11) and for a cube (x, y, z 4-11) it checks
@@ -14,16 +18,23 @@
 #      divergence and the fine faces apply the coarse pressure outside them as the coarse level
 #      applied it in its substeps (ERF::cf_fine_momentum_targets);
 #   2. that a restart from the mid-run checkpoint gives the same final plotfile, bit for bit.
+# With a level without acoustic substeps the fine faces apply, on their last RK stage, the coarse
+# pressure as that level applied it (ERF::cf_fine_momentum_gradp).
 set -e
 MPI=$1
 EXE=$2
 FVS=$3
 FCMP=$4
 TOL=$5
+MORE=${6:-}
+STEPS=${7:-16}
+HALF=$((STEPS / 2))
+PLT=$(printf "plt%05d" "$STEPS")
+CHK=$(printf "chk%05d" "$HALF")
 
-COMMON="erf.plot_int_1=16 structure.example.epsilon=25 amr.max_level=1 erf.dt_ref_ratio=2"
+COMMON="max_step=$STEPS erf.plot_int_1=$STEPS structure.example.epsilon=25 amr.max_level=1 erf.dt_ref_ratio=2"
 COMMON="$COMMON erf.coupling_type=TwoWay structure.example.level=1 erf.refinement_indicators=box1"
-COMMON="$COMMON erf.box1.max_level=1 amrex.call_addr2line=0"
+COMMON="$COMMON erf.box1.max_level=1 amrex.call_addr2line=0 $MORE"
 
 run () {  # the launcher is quoted for the shell (it may hold a path with spaces)
     eval "$MPI \"\$EXE\" $*"
@@ -35,16 +46,16 @@ one_case () {  # name, low and high corner of the patch in level-0 cells
     rm -rf "$name"
     mkdir -p "$name/rst"
     cd "$name"
-    run ../inputs_structure_example $COMMON $box erf.check_int=8 > run.log 2>&1
-    integral=$("$FVS" -v x_velocity plt00016 | awk '/integral of x_velocity/ { print $NF }')
+    run ../inputs_structure_example $COMMON $box erf.check_int=$HALF > run.log 2>&1
+    integral=$("$FVS" -v x_velocity "$PLT" | awk '/integral of x_velocity/ { print $NF }')
     awk -v n="$name" -v b="$integral" -v tol="$TOL" 'BEGIN {
         e = 200.0; d = b - e; if (d < 0) { d = -d }
         printf "%s: integral of x_velocity = %s, relative error = %.3e (tolerance %s)\n", n, b, (b - e) / e, tol
         exit !(d < tol * e) }'
     cd rst
-    run ../../inputs_structure_example $COMMON $box erf.check_int=-1 erf.restart=../chk00008 > ../restart.log 2>&1
+    run ../../inputs_structure_example $COMMON $box erf.check_int=-1 erf.restart=../$CHK > ../restart.log 2>&1
     cd ..
-    "$FCMP" -r 0 --abs_tol 0 plt00016 rst/plt00016
+    "$FCMP" -r 0 --abs_tol 0 "$PLT" "rst/$PLT"
     cd ..
 }
 

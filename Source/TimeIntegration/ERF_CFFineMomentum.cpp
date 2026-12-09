@@ -22,11 +22,16 @@
  * So the fine level advances these faces itself, in every RK stage, with this gradient, in both
  * of the parts the substeps split the pressure into: the stage pressure p' of the slow RHS
  * (cf_fine_momentum_gradp, in gradp) and the change of (rho theta) since the stage in the acoustic
- * substeps (cf_fine_momentum_targets, in CFFaceFluxes::cmp).  The coarse pressure is taken from
- * the coarse level's own acoustic substeps of its last RK stage, or from the start and end of
- * that stage without substeps (cf_fine_momentum_record), interpolated linearly between them in
- * time.  Each level's p' is taken from its own base state, so that where the level is refined in
- * z the coarse cell's hydrostatic pressure does not enter the gradient.
+ * substeps (cf_fine_momentum_targets, in CFFaceFluxes::cmp).  On its last RK stage, the one the
+ * update of a step is made with, the fine level applies the coarse pressure as the coarse level
+ * applied it on its own face beyond the cell outside, so that the two see the same impulse of it
+ * and the composite momentum is conserved: the mean of the coarse substeps' forward-backward
+ * value over each fine substep, or over the fine step without fine substeps, or the pressure of
+ * the stage state of a coarse level without substeps (cf_fine_momentum_record_applied).  On the
+ * earlier stages the coarse pressure, recorded over the substeps of the coarse level's last RK
+ * stage or at the start and end of that stage without substeps (cf_fine_momentum_record), is
+ * interpolated linearly in time.  Each level's p' is taken from its own base state, so that where
+ * the level is refined in z the coarse cell's hydrostatic pressure does not enter the gradient.
  *
  * After each step of the coarse level the coarse level takes the momentum on these faces from
  * the fine level by averaging down (AverageDownTo), so that the two levels agree on the one
@@ -197,34 +202,100 @@ ERF::cf_fine_momentum_record (int crse_lev, int fast_step, int n_sub, double t_b
 }
 
 /**
+ * Record, on the last RK stage of level crse_lev when it has no acoustic substeps, the coarse
+ * cells just outside the x- and y- coarse/fine faces of level crse_lev+1 in its stage state: that
+ * stage applies their pressure over the whole step, and the level above applies it as it is on its
+ * own last stage (cf_fine_momentum_gradp)
+ *
+ * @param crse_lev the coarse level
+ * @param cons     the coarse stage state
+ */
+void
+ERF::cf_fine_momentum_record_applied (int crse_lev, const MultiFab& cons)
+{
+    CFFluxHistory& H = cf_flux_history(crse_lev+1);
+    for (int dir = 0; dir < 2; ++dir) {
+        if (H.cba[dir].empty()) { continue; }
+        cf_fine_momentum_store(crse_lev, H.cba[dir], H.sdm[dir], H.applied[dir], cons);
+    }
+}
+
+/**
  * The gradient of the stage pressure p' on the x- and y- coarse/fine faces of level lev, from
  * the first fine cell to the coarse cell outside over (dx_c + dx_f)/2, in place of the one
  * make_gradp_pert formed there with the ghost cell.  Each level's p' is taken from its own base
  * state, so that, where the level is refined in z, the coarse cell's hydrostatic pressure does not
  * enter the gradient.
  *
- * @param lev     the fine level (> 0)
- * @param t_stage the time of the stage
- * @param cons    the fine stage state
- * @param base    the fine base state
- * @param gradp   the fine pressure gradient, its x and y components set on these faces
+ * The composite momentum is conserved only if the fine faces apply the coarse pressure outside
+ * them with the impulse the coarse level applied it with on its own face beyond (see
+ * cf_fine_momentum_targets).  Only the last RK stage enters the update of a step, so on the fine
+ * level's last stage the coarse pressure is
+ *   - with a coarse level without substeps, the p' of its last stage's stage state, which that
+ *     stage applies over the whole step (cf_fine_momentum_record_applied);
+ *   - with a coarse level with substeps and a fine level without, the mean over the fine step of
+ *     the pressure the coarse substeps applied, the p' of the forward-backward
+ *     (rho theta)(T_k) + beta_d ((rho theta)(T_k) - (rho theta)(T_k-1)) in its substep k;
+ *   - with both with substeps, the coarse p' at the time of the stage, and the substeps add the
+ *     rest (cf_fine_momentum_targets).
+ * On the earlier stages it is the coarse p' interpolated to the time of the stage.
+ *
+ * @param lev        the fine level (> 0)
+ * @param t_stage    the time of the stage
+ * @param cons       the fine stage state
+ * @param base       the fine base state
+ * @param gradp      the fine pressure gradient, its x and y components set on these faces
+ * @param last_stage whether this is the last RK stage of the fine step
+ * @param substeps   whether the fine level has acoustic substeps
+ * @param t_step     the time at the start of the fine step
+ * @param dt_step    the fine step
  */
 void
 ERF::cf_fine_momentum_gradp (int lev, double t_stage, const MultiFab& cons, const MultiFab& base,
-                             Vector<MultiFab>& gradp)
+                             Vector<MultiFab>& gradp, bool last_stage, bool substeps,
+                             double t_step, double dt_step)
 {
     CFFluxHistory& H = cf_flux_history(lev);
     if (!H.cell_complete) {
         Abort("cf_fine_momentum_gradp: the coarse level has not recorded its substeps");
     }
 
-    int m;
-    Real f;
-    bracket_time(H.cell_time, t_stage, m, f);
+    // The terms of the coarse p' outside the face: a record and its weight, and with ext the
+    // p' of the forward-backward (rho theta) of coarse substep m (with beta_d unless m is 0)
+    struct Term { int m; Real w; bool ext; };
+    Vector<Term> terms;
+    bool use_applied = false;
+    if (last_stage && !H.cell_substeps) {
+        use_applied = true;
+        for (int dir = 0; dir < 2; ++dir) {
+            if (!H.cba[dir].empty() && !H.applied[dir].ok()) {
+                Abort("cf_fine_momentum_gradp: the coarse level has not recorded the pressure of its last stage");
+            }
+        }
+    } else if (last_stage && !substeps) {
+        const int n_sub = static_cast<int>(H.cell_time.size()) - 1;
+        const double t0 = t_step;
+        const double t1 = t_step + dt_step;
+        const double tol = 1.e-6 * (H.cell_time[n_sub] - H.cell_time[0]);
+        if (t0 < H.cell_time[0] - tol || t1 > H.cell_time[n_sub] + tol) {
+            Abort("cf_fine_momentum_gradp: the step is not inside the coarse level's last stage");
+        }
+        for (int k = 0; k < n_sub; ++k) {
+            const double ov = amrex::min(t1, H.cell_time[k+1]) - amrex::max(t0, H.cell_time[k]);
+            if (ov > 0.0) { terms.push_back({k, static_cast<Real>(ov / dt_step), true}); }
+        }
+    } else {
+        int m;
+        Real f;
+        bracket_time(H.cell_time, t_stage, m, f);
+        terms.push_back({m,   one - f, false});
+        terms.push_back({m+1, f,       false});
+    }
 
     const IntVect rr = refRatio(lev-1);
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom[lev].InvCellSizeArray();
     const bool moist = (solverChoice.moisture_type != MoistureType::None);
+    const Real beta_d = solverChoice.beta_d;
 
     for (int dir = 0; dir < 2; ++dir) {
         if (H.cba[dir].empty()) { continue; }
@@ -235,23 +306,58 @@ ERF::cf_fine_momentum_gradp (int lev, double t_stage, const MultiFab& cons, cons
         for (MFIter mfi(H.cell[dir][0]); mfi.isValid(); ++mfi) {
             const int n    = H.slab_box[dir][mfi.index()];
             const int side = H.slab_side[dir][mfi.index()];
-            const Array4<const Real> c0 = H.cell[dir][m  ].const_array(mfi);
-            const Array4<const Real> c1 = H.cell[dir][m+1].const_array(mfi);
+            const Box& faces = H.slab_faces[dir][mfi.index()];
             const Array4<      Real> gp = gp_mf.array(n);
             const Array4<const Real> cs = cons.const_array(n);
             const Array4<const Real> b  = base.const_array(n);
             const Array4<const Real> mf = mf_mf.const_array(n);
 
-            ParallelFor(H.slab_faces[dir][mfi.index()], [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            // The coarse p' outside the face, summed into gp first
+            if (use_applied) {
+                const Array4<const Real> ap = H.applied[dir].const_array(mfi);
+                ParallelFor(faces, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                {
+                    IntVect ci(amrex::coarsen(i, rr[0]), amrex::coarsen(j, rr[1]), amrex::coarsen(k, rr[2]));
+                    if (side == 0) { ci[dir] -= 1; }
+                    gp(i,j,k) = ap(ci,0);
+                });
+            } else {
+                ParallelFor(faces, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                {
+                    gp(i,j,k) = zero;
+                });
+                for (const Term& t : terms) {
+                    const Array4<const Real> a = H.cell[dir][t.m].const_array(mfi);
+                    const Array4<const Real> l = H.cell[dir][(t.m > 0) ? t.m-1 : 0].const_array(mfi);
+                    const Real w = t.w;
+                    const bool ext = t.ext;
+                    const Real beta = (t.m > 0) ? beta_d : Real(0);
+                    ParallelFor(faces, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                    {
+                        IntVect ci(amrex::coarsen(i, rr[0]), amrex::coarsen(j, rr[1]), amrex::coarsen(k, rr[2]));
+                        if (side == 0) { ci[dir] -= 1; }
+                        Real pc = a(ci,0);
+                        if (ext) {
+                            // p' of the extrapolated (rho theta), from the base state of the record
+                            const Real qv  = a(ci,2);
+                            const Real p0  = getPgivenRTh(a(ci,1), qv) - a(ci,0);
+                            const Real rte = a(ci,1) + beta * (a(ci,1) - l(ci,1));
+                            pc = getPgivenRTh(rte, qv) - p0;
+                        }
+                        gp(i,j,k) += w * pc;
+                    });
+                }
+            }
+
+            ParallelFor(faces, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
-                // The coarse cell outside the face, and the fine cell inside it
-                IntVect ci(amrex::coarsen(i, rr[0]), amrex::coarsen(j, rr[1]), amrex::coarsen(k, rr[2]));
+                // The fine cell inside the face
                 IntVect fc(i, j, k);
-                if (side == 0) { ci[dir] -= 1; } else { fc[dir] -= 1; }
+                if (side != 0) { fc[dir] -= 1; }
 
                 const Real qv = (moist) ? cs(fc,RhoQ1_comp) / cs(fc,Rho_comp) : zero;
                 const Real pf = getPgivenRTh(cs(fc,RhoTheta_comp), qv) - b(fc,BaseState::p0_comp);
-                const Real pc = (one - f) * c0(ci,0) + f * c1(ci,0);
+                const Real pc = gp(i,j,k);
 
                 gp(i,j,k) = ((side == 0) ? (pf - pc) : (pc - pf)) * inv_h * mf(i,j,0);
             });
@@ -284,10 +390,11 @@ ERF::cf_fine_momentum_gradp (int lev, double t_stage, const MultiFab& cons, cons
  * stage whose p' cf_fine_momentum_gradp takes for the slow part, so that the two add up to the
  * pressure the coarse level applied, to the linearization of pi.
  *
- * Where the coarse level has no acoustic substeps its stage applies the stage pressure p' alone,
- * which the record of the start and the end of the stage does not hold: there the coarse
- * (rho theta) is interpolated to the fine substep times, and extrapolated as the fine substeps
- * extrapolate their own.
+ * Where the coarse level has no acoustic substeps, its last stage applies the pressure p' of its
+ * stage state over the whole step, which the slow part takes on the fine level's last stage
+ * (cf_fine_momentum_gradp): the (rho theta)'' outside the face is then zero.  On the earlier
+ * fine stages the coarse (rho theta) is interpolated to the fine substep times, and extrapolated
+ * as the fine substeps extrapolate their own (those stages do not enter the update of the step).
  *
  * @param lev     the fine level (> 0)
  * @param t_stage the time of the stage
@@ -295,13 +402,30 @@ ERF::cf_fine_momentum_gradp (int lev, double t_stage, const MultiFab& cons, cons
  * @param dtau    the substep
  * @param extrap  whether the substep extrapolates (not on the first substep of a stage)
  * @param beta_d  the extrapolation coefficient
+ * @param last_stage whether this is the last RK stage of the fine step, whose update the step ends with
  */
 void
-ERF::cf_fine_momentum_targets (int lev, double t_stage, double t_sub, double dtau, bool extrap, Real beta_d)
+ERF::cf_fine_momentum_targets (int lev, double t_stage, double t_sub, double dtau, bool extrap, Real beta_d,
+                               bool last_stage)
 {
     CFFluxHistory& H = cf_flux_history(lev);
     if (!H.cell_complete) {
         Abort("cf_fine_momentum_targets: the coarse level has not recorded its substeps");
+    }
+
+    // A coarse level without substeps: its applied pressure is all in the slow part
+    if (last_stage && !H.cell_substeps) {
+        for (int dir = 0; dir < 2; ++dir) {
+            if (H.cba[dir].empty()) { continue; }
+            for (MFIter mfi(H.cell[dir][0]); mfi.isValid(); ++mfi) {
+                const Array4<Real> cmp = H.cmp[dir].array(H.slab_box[dir][mfi.index()]);
+                ParallelFor(H.slab_faces[dir][mfi.index()], [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                {
+                    cmp(i,j,k,0) = zero;
+                });
+            }
+        }
+        return;
     }
 
     int ms;
