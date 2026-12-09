@@ -2914,16 +2914,12 @@ List of Parameters
 | **erf.pbl_ysu_use_consistent_coriolis**  | Ignore above param and use the value from ERF coriolis   | Boolean            | false            |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_countergradient**       | YSU only: apply nonlocal countergradient fluxes to       | Boolean            | true             |
-|                                          | heat and momentum (HGAMT, HGAMU, HGAMV) in the vertical  |                    |                  |
-|                                          | implicit solves and HGAMT, HGAMQ in VPERT for PBL height |                    |                  |
-|                                          | diagnosis (moisture diffusion carries no -HGAMQ/h term,  |                    |                  |
-|                                          | as in WRF module_bl_ysu.F); false gives strict local     |                    |                  |
-|                                          | mixing. Aborts without vertical implicit thermal and     |                    |                  |
-|                                          | momentum diffusion (including RK2 anelastic and EB). Set |                    |                  |
-|                                          | ``erf.vert_implicit_fac = 1 1 1`` on compressible levels |                    |                  |
-|                                          | for full countergradient flux in all 3 RK stages; on     |                    |                  |
-|                                          | MidPoint anelastic levels stage 2 has fac = 0, so only   |                    |                  |
-|                                          | the midpoint predictor receives the countergradient flux |                    |                  |
+|                                          | heat and momentum (HGAMT, HGAMU, HGAMV) in explicit      |                    |                  |
+|                                          | vertical diffusion and HGAMT, HGAMQ in VPERT for PBL     |                    |                  |
+|                                          | height diagnosis (moisture diffusion carries no          |                    |                  |
+|                                          | -HGAMQ/h term, as in WRF module_bl_ysu.F); false gives   |                    |                  |
+|                                          | strict local mixing (not supported with                  |                    |                  |
+|                                          | ``erf.terrain_type = EB``)                               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_entrainment**           | YSU only: add the entrainment diffusivity at the         | Boolean            | true             |
 |                                          | first cell above the PBL top (HND06 A9-A13)              |                    |                  |
@@ -2990,10 +2986,9 @@ List of Parameters
 | **erf.pbl_mrf_sf**                       | ratio of surface layer height to boundary layer height   | Real               | 0.1              |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_mrf_countergradient**       | Enable nonlocal countergradient heat and moisture fluxes | Boolean            | false            |
-|                                          | (HGAMT, HGAMQ) in MRF PBL scheme; requires vertical      |                    |                  |
-|                                          | implicit diffusion (set ``erf.vert_implicit_fac = 1 1 1``|                    |                  |
-|                                          | on compressible levels for all RK3 stages; MidPoint      |                    |                  |
-|                                          | anelastic levels apply it only in stage 1)               |                    |                  |
+|                                          | (HGAMT, HGAMQ) in explicit vertical diffusion for MRF    |                    |                  |
+|                                          | PBL scheme (not supported with                           |                    |                  |
+|                                          | ``erf.terrain_type = EB``)                               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_highres_bounds**           | Enable alternative high-resolution grid-dependent        | Boolean            | false            |
 |                                          | diffusivity bounds                                       |                    |                  |
@@ -6605,7 +6600,7 @@ solution.
      - Acceptable Values
      - Default
    * - **erf.mynnedmf.coupling**
-     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities) or ``tendency`` (its own column solve, mass flux included, updates the state; use it for cumulus-topped boundary layers). See :ref:`MYNNEDMF`.
+     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities; the mass flux transports nothing) or ``tendency`` (its own column solve, mass flux included, updates the state; use it for cumulus-topped boundary layers). ``tendency`` is how WRF applies the scheme: to reproduce WRF, set ``coupling = tendency`` and ``thermo = wrf``. See :ref:`MYNNEDMF`.
      - diffusivity, tendency
      - diffusivity
    * - **erf.mynnedmf.thermo**
@@ -6629,15 +6624,15 @@ solution.
      - -2 to 2
      - 2
    * - **erf.mynnedmf.edmf**
-     - Mass flux (``bl_mynn_edmf``): 0 off, 1 dynamic multi-plume
+     - Mass flux (``bl_mynn_edmf``): 0 off, 1 dynamic multi-plume. The plumes transport heat, moisture and momentum only with ``coupling = tendency``; with ``coupling = diffusivity`` they act only through the length scale
      - 0, 1
      - 1
    * - **erf.mynnedmf.edmf_mom**
-     - Mass-flux transport of momentum (``bl_mynn_edmf_mom``)
+     - Mass-flux transport of momentum (``bl_mynn_edmf_mom``); only with ``coupling = tendency``
      - 0, 1
      - 1
    * - **erf.mynnedmf.edmf_tke**
-     - Mass-flux transport of TKE (``bl_mynn_edmf_tke``)
+     - Mass-flux transport of TKE (``bl_mynn_edmf_tke``); only with ``coupling = tendency``
      - 0, 1
      - 0
    * - **erf.mynnedmf.mixscalars**
