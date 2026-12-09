@@ -871,9 +871,74 @@ public:
 
   /**
    * @brief Snow albedo alpha_n [-] (Douville et al. 1995, Eq. 8; their constant 0.70).
-   * Must be in [0, 1]; given without seb_snow_enable stops at start-up.
+   * Must be in [0, 1]; given without seb_snow_enable stops at start-up. With
+   * seb_snow_ageing_enable it is the albedo of the snow at the start of the run and must be
+   * in [seb_snow_albedo_min, seb_snow_albedo_max].
    */
   amrex::Real seb_snow_albedo = 0.70;
+
+  /**
+   * @brief With seb_snow_enable, the snow layer carries its density and its albedo, and the
+   * snow enters the heat capacity of the surface and the melt (Douville et al. 1995,
+   * Sec. 2.2, Eqs. 13-19 and Eq. 24 without vegetation; ERF_ForceRestoreSnow.H). The
+   * density rises from seb_snow_density_min_kg_m3 toward seb_snow_density_max_kg_m3, the
+   * albedo falls from seb_snow_albedo_max toward seb_snow_albedo_min and returns to
+   * seb_snow_albedo_max after seb_snow_refresh_swe_kg_m2 of snowfall, and the surface
+   * can be above 273.16 K with snow on the ground. Needs seb_snow_enable; not with
+   * seb_soil_freezing_enable, whose latent heat uses the heat capacity of the surface
+   * without snow. Default false: the snow has the constant albedo seb_snow_albedo, no
+   * density, and results are unchanged.
+   */
+  bool seb_snow_ageing_enable = false;
+
+  /**
+   * @brief Density of new snow rho_min [kg/m^3] (Douville et al. 1995, Eq. 13; their 100).
+   * Must be finite, > 0 and below seb_snow_density_max_kg_m3; given without
+   * seb_snow_ageing_enable stops at start-up.
+   */
+  amrex::Real seb_snow_density_min_kg_m3 = 100.0;
+
+  /**
+   * @brief Density of old snow rho_max [kg/m^3] (Douville et al. 1995, Eq. 13; their 300).
+   * Must be finite, above seb_snow_density_min_kg_m3 and at most 900, the density of ice;
+   * given without seb_snow_ageing_enable stops at start-up.
+   */
+  amrex::Real seb_snow_density_max_kg_m3 = 300.0;
+
+  /**
+   * @brief Density [kg/m^3] of the snow of seb_snow_initial_swe_kg_m2 at the start of the
+   * run. Must be in [seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3]; the default is
+   * seb_snow_density_min_kg_m3. Given without seb_snow_ageing_enable stops at start-up.
+   */
+  amrex::Real seb_snow_initial_density_kg_m3 = 100.0;
+
+  /**
+   * @brief Albedo of old snow alpha_min [-] (Douville et al. 1995, Eqs. 18-19; their 0.50).
+   * Must be in [0, seb_snow_albedo_max); given without seb_snow_ageing_enable stops at
+   * start-up.
+   */
+  amrex::Real seb_snow_albedo_min = 0.50;
+
+  /**
+   * @brief Albedo of new snow alpha_max [-] (Douville et al. 1995, Sec. 2.2.2; their 0.85).
+   * Must be in (seb_snow_albedo_min, 1]; given without seb_snow_ageing_enable stops at
+   * start-up.
+   */
+  amrex::Real seb_snow_albedo_max = 0.85;
+
+  /**
+   * @brief Snowfall [kg/m^2] since the last refresh that returns the snow albedo to
+   * seb_snow_albedo_max (Douville et al. 1995, Sec. 2.2.2; their 10 mm). Must be finite and
+   * > 0; given without seb_snow_ageing_enable stops at start-up.
+   */
+  amrex::Real seb_snow_refresh_swe_kg_m2 = 10.0;
+
+  /**
+   * @brief W_1 [kg/m^2] of the snow fraction p_nc = min(1, W_n / W_1) of the heat transfer
+   * coefficient and the melt (Douville et al. 1995, Eq. 17; their 70 mm). Must be finite
+   * and > 0; given without seb_snow_ageing_enable stops at start-up.
+   */
+  amrex::Real seb_snow_thermal_swe_kg_m2 = 70.0;
 
   /**
    * @brief Critical snow water equivalent W_crn [kg/m^2] of the snow cover fraction
@@ -1157,6 +1222,14 @@ public:
    * - erf.radiation.seb_snow_critical_swe_kg_m2 (real, optional, default 10, > 0; only with seb_snow_enable)
    * - erf.radiation.seb_snow_roughness (bool, optional, default false; only with seb_snow_enable)
    * - erf.radiation.seb_snow_roughness_length_m (real, optional, default 1e-3, > 0; only with seb_snow_roughness)
+   * - erf.radiation.seb_snow_ageing_enable (bool, optional, default false; only with seb_snow_enable; not with seb_soil_freezing_enable)
+   * - erf.radiation.seb_snow_density_min_kg_m3 (real, optional, default 100, > 0 and < seb_snow_density_max_kg_m3; only with seb_snow_ageing_enable)
+   * - erf.radiation.seb_snow_density_max_kg_m3 (real, optional, default 300, > seb_snow_density_min_kg_m3 and <= 900; only with seb_snow_ageing_enable)
+   * - erf.radiation.seb_snow_initial_density_kg_m3 (real, optional, default seb_snow_density_min_kg_m3, in [seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3]; only with seb_snow_ageing_enable)
+   * - erf.radiation.seb_snow_albedo_min (real, optional, default 0.50, in [0, seb_snow_albedo_max); only with seb_snow_ageing_enable)
+   * - erf.radiation.seb_snow_albedo_max (real, optional, default 0.85, in (seb_snow_albedo_min, 1]; only with seb_snow_ageing_enable)
+   * - erf.radiation.seb_snow_refresh_swe_kg_m2 (real, optional, default 10, > 0; only with seb_snow_ageing_enable)
+   * - erf.radiation.seb_snow_thermal_swe_kg_m2 (real, optional, default 70, > 0; only with seb_snow_ageing_enable)
    * - erf.radiation.seb_soil_freezing_enable (bool, optional, default false; needs seb_deep_prognostic_enable; not with seb_soil_type_from_file)
    * - erf.radiation.seb_soil_ice_sfc_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
    * - erf.radiation.seb_soil_ice_deep_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
@@ -1697,6 +1770,16 @@ public:
     pp.query("radiation.seb_snow_critical_swe_kg_m2", seb_snow_critical_swe_kg_m2);
     pp.query("radiation.seb_snow_roughness", seb_snow_roughness);
     pp.query("radiation.seb_snow_roughness_length_m", seb_snow_roughness_length_m);
+    pp.query("radiation.seb_snow_ageing_enable", seb_snow_ageing_enable);
+    pp.query("radiation.seb_snow_density_min_kg_m3", seb_snow_density_min_kg_m3);
+    pp.query("radiation.seb_snow_density_max_kg_m3", seb_snow_density_max_kg_m3);
+    // New snow unless given.
+    seb_snow_initial_density_kg_m3 = seb_snow_density_min_kg_m3;
+    pp.query("radiation.seb_snow_initial_density_kg_m3", seb_snow_initial_density_kg_m3);
+    pp.query("radiation.seb_snow_albedo_min", seb_snow_albedo_min);
+    pp.query("radiation.seb_snow_albedo_max", seb_snow_albedo_max);
+    pp.query("radiation.seb_snow_refresh_swe_kg_m2", seb_snow_refresh_swe_kg_m2);
+    pp.query("radiation.seb_snow_thermal_swe_kg_m2", seb_snow_thermal_swe_kg_m2);
     pp.query("radiation.seb_soil_freezing_enable", seb_soil_freezing_enable);
     // Checked here, before the hydrology's checks, so that the message names the two
     // inputs that were set. The soil ice caps the ice and forms its rates with the one
@@ -2136,7 +2219,11 @@ public:
       if (!seb_snow_enable) {
           for (const char* name : {"seb_snow_initial_swe_kg_m2", "seb_snow_albedo",
                                    "seb_snow_critical_swe_kg_m2", "seb_snow_roughness",
-                                   "seb_snow_roughness_length_m"}) {
+                                   "seb_snow_roughness_length_m", "seb_snow_ageing_enable",
+                                   "seb_snow_density_min_kg_m3", "seb_snow_density_max_kg_m3",
+                                   "seb_snow_initial_density_kg_m3", "seb_snow_albedo_min",
+                                   "seb_snow_albedo_max", "seb_snow_refresh_swe_kg_m2",
+                                   "seb_snow_thermal_swe_kg_m2"}) {
               if (pp.contains((std::string("radiation.") + name).c_str())) {
                   amrex::Abort(std::string("erf.radiation.") + name + " is used only with "
                                "erf.radiation.seb_snow_enable = true");
@@ -2195,6 +2282,95 @@ public:
       if (!(std::isfinite(seb_snow_critical_swe_kg_m2) && seb_snow_critical_swe_kg_m2 > 0.0)) {
           amrex::Abort("erf.radiation.seb_snow_critical_swe_kg_m2 must be finite and > 0; got " +
                        std::to_string(seb_snow_critical_swe_kg_m2));
+      }
+      check_seb_snow_ageing(pp);
+  }
+
+  /**
+   * @brief Checks of the inputs of erf.radiation.seb_snow_ageing_enable (Douville et al.
+   * 1995, Sec. 2.2): each stops the run naming the input, never clamps. Called by
+   * check_seb_snow with seb_snow_enable on.
+   */
+  void check_seb_snow_ageing (amrex::ParmParse& pp)
+  {
+      if (!seb_snow_ageing_enable) {
+          for (const char* name : {"seb_snow_density_min_kg_m3", "seb_snow_density_max_kg_m3",
+                                   "seb_snow_initial_density_kg_m3", "seb_snow_albedo_min",
+                                   "seb_snow_albedo_max", "seb_snow_refresh_swe_kg_m2",
+                                   "seb_snow_thermal_swe_kg_m2"}) {
+              if (pp.contains((std::string("radiation.") + name).c_str())) {
+                  amrex::Abort(std::string("erf.radiation.") + name + " is used only with "
+                               "erf.radiation.seb_snow_ageing_enable = true");
+              }
+          }
+          return;
+      }
+      // The soil ice takes its latent heat from the surface with the heat capacity
+      // seb_surface_heat_capacity; with the snow in the heat capacity the two would not
+      // hold the same heat for one surface temperature.
+      if (seb_soil_freezing_enable) {
+          amrex::Abort("erf.radiation.seb_snow_ageing_enable = true cannot be used with "
+                       "erf.radiation.seb_soil_freezing_enable = true: the soil ice uses the "
+                       "heat capacity of the surface without snow");
+      }
+      if (!(std::isfinite(seb_snow_density_min_kg_m3) && seb_snow_density_min_kg_m3 > 0.0)) {
+          amrex::Abort("erf.radiation.seb_snow_density_min_kg_m3 must be finite and > 0; got " +
+                       std::to_string(seb_snow_density_min_kg_m3));
+      }
+      // At most the density of ice (Boone et al. 2000, Table 1).
+      if (!(seb_snow_density_max_kg_m3 > seb_snow_density_min_kg_m3 &&
+            seb_snow_density_max_kg_m3 <= 900.0)) {
+          amrex::Abort("erf.radiation.seb_snow_density_max_kg_m3 must be above "
+                       "erf.radiation.seb_snow_density_min_kg_m3 (" +
+                       std::to_string(seb_snow_density_min_kg_m3) + ") and at most 900; got " +
+                       std::to_string(seb_snow_density_max_kg_m3));
+      }
+      if (!(seb_snow_initial_density_kg_m3 >= seb_snow_density_min_kg_m3 &&
+            seb_snow_initial_density_kg_m3 <= seb_snow_density_max_kg_m3)) {
+          amrex::Abort("erf.radiation.seb_snow_initial_density_kg_m3 must be in "
+                       "[seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3] = [" +
+                       std::to_string(seb_snow_density_min_kg_m3) + ", " +
+                       std::to_string(seb_snow_density_max_kg_m3) + "]; got " +
+                       std::to_string(seb_snow_initial_density_kg_m3));
+      }
+      // The initial density is that of the snow of the start, or of the snow of a restart
+      // from a checkpoint written without the density.
+      std::string restart_erf, restart_amr;
+      pp.query("restart", restart_erf);
+      amrex::ParmParse("amr").query("restart", restart_amr);
+      const bool on_restart = !restart_erf.empty() || !restart_amr.empty();
+      if (pp.contains("radiation.seb_snow_initial_density_kg_m3") &&
+          !(seb_snow_initial_swe_kg_m2 > 0.0) && !on_restart) {
+          amrex::Abort("erf.radiation.seb_snow_initial_density_kg_m3 is used only with "
+                       "erf.radiation.seb_snow_initial_swe_kg_m2 > 0 or on a restart: a run that starts without "
+                       "snow has no snow to give a density to");
+      }
+      if (!(seb_snow_albedo_min >= 0.0 && seb_snow_albedo_min < 1.0)) {
+          amrex::Abort("erf.radiation.seb_snow_albedo_min must be in [0, 1); got " +
+                       std::to_string(seb_snow_albedo_min));
+      }
+      if (!(seb_snow_albedo_max > seb_snow_albedo_min && seb_snow_albedo_max <= 1.0)) {
+          amrex::Abort("erf.radiation.seb_snow_albedo_max must be in "
+                       "(seb_snow_albedo_min, 1] with erf.radiation.seb_snow_albedo_min = " +
+                       std::to_string(seb_snow_albedo_min) + "; got " +
+                       std::to_string(seb_snow_albedo_max));
+      }
+      if (!(seb_snow_albedo >= seb_snow_albedo_min && seb_snow_albedo <= seb_snow_albedo_max)) {
+          amrex::Abort("erf.radiation.seb_snow_albedo, the snow albedo at the start with "
+                       "erf.radiation.seb_snow_ageing_enable = true, must be in "
+                       "[seb_snow_albedo_min, seb_snow_albedo_max] = [" +
+                       std::to_string(seb_snow_albedo_min) + ", " +
+                       std::to_string(seb_snow_albedo_max) + "]; got " +
+                       std::to_string(seb_snow_albedo));
+      }
+      if (!(std::isfinite(seb_snow_refresh_swe_kg_m2) &&
+            seb_snow_refresh_swe_kg_m2 > 0.0)) {
+          amrex::Abort("erf.radiation.seb_snow_refresh_swe_kg_m2 must be finite and > 0; got " +
+                       std::to_string(seb_snow_refresh_swe_kg_m2));
+      }
+      if (!(std::isfinite(seb_snow_thermal_swe_kg_m2) && seb_snow_thermal_swe_kg_m2 > 0.0)) {
+          amrex::Abort("erf.radiation.seb_snow_thermal_swe_kg_m2 must be finite and > 0; got " +
+                       std::to_string(seb_snow_thermal_swe_kg_m2));
       }
   }
 

@@ -6266,7 +6266,10 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_surface_heat_capacity**        | Effective surface heat capacity [J/(m²·K)]. With           | Real > 0; stops at | 2.0e4            |
 |                                                    | seb_soil_type and not given: sqrt(lambda c tau / pi) / 2   | start-up if not    |                  |
 |                                                    | of the soil's conductivity and heat capacity at            |                    |                  |
-|                                                    | seb_q_sfc_default over seb_restore_timescale_s (Deardorff) |                    |                  |
+|                                                    | seb_q_sfc_default over seb_restore_timescale_s             |                    |                  |
+|                                                    | (Deardorff). With seb_snow_ageing_enable the snow of a     |                    |                  |
+|                                                    | column enters its heat capacity (Douville et al. 1995, Eq. |                    |                  |
+|                                                    | 16)                                                        |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_restore_timescale_s**          | Force-restore timescale for surface temperature [s]. With  | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    | seb_deep_prognostic_enable also the relaxation time of     | start-up if not    |                  |
@@ -6381,8 +6384,10 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | above)                                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_albedo**                  | Snow albedo (Douville et al. 1995, Eq. 8: 0.70, constant). | Real in [0, 1];    | 0.70             |
-|                                                    | Giving it without seb_snow_enable stops at start-up        | stops at start-up  |                  |
-|                                                    |                                                            | if not             |                  |
+|                                                    | With seb_snow_ageing_enable it is the albedo of the snow   | stops at start-up  |                  |
+|                                                    | of seb_snow_initial_swe_kg_m2 at the start and must be in  | if not             |                  |
+|                                                    | [seb_snow_albedo_min, seb_snow_albedo_max]. Giving it      |                    |                  |
+|                                                    | without seb_snow_enable stops at start-up                  |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_critical_swe_kg_m2**      | Critical snow water equivalent W_crn [kg/m^2] of the snow  | Real > 0; stops at | 10.0             |
 |                                                    | cover fraction W_n / (W_n + W_crn) (Douville et al. 1995,  | start-up if not    |                  |
@@ -6412,6 +6417,58 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | Eq. 9: 0.001 m). Must be below the surface layer's         | zref; stops at     |                  |
 |                                                    | reference height erf.most.zref. Giving it without          | start-up if not    |                  |
 |                                                    | seb_snow_roughness stops at start-up                       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_ageing_enable**           | The snow layer carries its density and its albedo, and the | Boolean            | false            |
+|                                                    | snow enters the heat capacity of the surface and the melt  |                    |                  |
+|                                                    | (Douville et al. 1995, Sec. 2.2: Eqs. 13-19, and Eq. 24    |                    |                  |
+|                                                    | without vegetation). seb_snow_albedo is then the snow      |                    |                  |
+|                                                    | albedo at the start. The surface can be above 273.16 K     |                    |                  |
+|                                                    | with snow on the ground. New snow lowers the heat capacity |                    |                  |
+|                                                    | of the surface: the first step prints a warning when it is |                    |                  |
+|                                                    | above the estimated stable step of the balance (65 s for   |                    |                  |
+|                                                    | the defaults). Needs seb_snow_enable (giving it without,   |                    |                  |
+|                                                    | even as false, stops at start-up); stops with              |                    |                  |
+|                                                    | seb_soil_freezing_enable. false: constant snow albedo, no  |                    |                  |
+|                                                    | density, results unchanged                                 |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_density_min_kg_m3**       | Density of new snow [kg/m^3] (Douville et al. 1995, Eq.    | Real > 0 and < the | 100.0            |
+|                                                    | 13: 100). Must be below seb_snow_density_max_kg_m3. Giving | maximum; stops at  |                  |
+|                                                    | it without seb_snow_ageing_enable stops at start-up        | start-up if not    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_density_max_kg_m3**       | Density the snow settles toward [kg/m^3] (Douville et al.  | Real > the minimum | 300.0            |
+|                                                    | 1995, Eq. 13: 300). Must be above                          | and <= 900; stops  |                  |
+|                                                    | seb_snow_density_min_kg_m3 and at most 900, the density of | at start-up if not |                  |
+|                                                    | ice. Giving it without seb_snow_ageing_enable stops at     |                    |                  |
+|                                                    | start-up                                                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_initial_density_kg_m3**   | Density [kg/m^3] of the snow of seb_snow_initial_swe_kg_m2 | Real in [minimum,  | density min      |
+|                                                    | at the start, and of the snow of a restart from a          | maximum]; stops at |                  |
+|                                                    | checkpoint written without seb_snow_ageing_enable, in      | start-up if not    |                  |
+|                                                    | [seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3].  |                    |                  |
+|                                                    | The default is seb_snow_density_min_kg_m3. Giving it       |                    |                  |
+|                                                    | without seb_snow_ageing_enable, or with                    |                    |                  |
+|                                                    | seb_snow_initial_swe_kg_m2 = 0 in a run that is not a      |                    |                  |
+|                                                    | restart, stops at start-up                                 |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_albedo_min**              | Albedo the snow ages toward (Douville et al. 1995, Eqs.    | Real in [0, 1);    | 0.50             |
+|                                                    | 18-19: 0.50). Must be below seb_snow_albedo_max. Giving it | stops at start-up  |                  |
+|                                                    | without seb_snow_ageing_enable stops at start-up           | if not             |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_albedo_max**              | Albedo of new snow (Douville et al. 1995, Sec. 2.2.2:      | Real > the minimum | 0.85             |
+|                                                    | 0.85). Must be above seb_snow_albedo_min. With             | and <= 1; stops at |                  |
+|                                                    | seb_snow_ageing_enable, seb_snow_albedo must be in         | start-up if not    |                  |
+|                                                    | [seb_snow_albedo_min, seb_snow_albedo_max]. Giving it      |                    |                  |
+|                                                    | without seb_snow_ageing_enable stops at start-up           |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_refresh_swe_kg_m2**       | Snowfall [kg/m^2] since the last refresh that returns the  | Real > 0; stops at | 10.0             |
+|                                                    | snow albedo to seb_snow_albedo_max (Douville et al. 1995,  | start-up if not    |                  |
+|                                                    | Sec. 2.2.2: 10 mm). Giving it without                      |                    |                  |
+|                                                    | seb_snow_ageing_enable stops at start-up                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_thermal_swe_kg_m2**       | W_1 [kg/m^2] of the snow fraction min(1, W_n / W_1) of the | Real > 0; stops at | 70.0             |
+|                                                    | heat capacity of the surface and of the melt (Douville et  | start-up if not    |                  |
+|                                                    | al. 1995, Eq. 17: 70 mm). Giving it without                |                    |                  |
+|                                                    | seb_snow_ageing_enable stops at start-up                   |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
 |                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |
