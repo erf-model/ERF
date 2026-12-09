@@ -1974,11 +1974,15 @@ IBFaceSet::compute_ground_shadow (MultiFab& shadow, const MultiFab* latitude,
     // them can cross (build_ray_map()), so the walk from a ground center needs no
     // communication: the shadow field is on this level's boxes.
     const ibseb::RayMap rm = ray_map();
-    for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+    // Each ground column's walk writes that column only: the tiles partition the boxes.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(shadow, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const auto out = shadow.array(mfi);
         const auto lat = per_column_sun ? latitude->const_array(mfi) : Array4<const Real>{};
         const auto lon = per_column_sun ? longitude->const_array(mfi) : Array4<const Real>{};
-        ParallelFor(makeSlab(mfi.validbox(), 2, 0), [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
+        ParallelFor(makeSlab(mfi.tilebox(), 2, 0), [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
             Real column_sx = sx, column_sy = sy, column_sz = sz;
             if (per_column_sun) {
                 ibseb::orbital_sun_vector(lat(i, j, 0), lon(i, j, 0), decl, utc_hour_angle,

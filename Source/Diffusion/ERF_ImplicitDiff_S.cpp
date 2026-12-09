@@ -26,7 +26,7 @@ using namespace amrex;
  * @param[in   ] bc_ptr container with boundary conditions
  * @param[in   ] use_SurfLayer whether we have turned on subgrid diffusion
  * @param[in   ] implicit_fac if 1 then fully implicit; if 0 then fully explicit
- * @param[in   ] use_mrf_countergradient whether to include MRF countergradient correction
+ * @param[in   ] use_scalar_countergradient whether to include scalar countergradient correction
  */
 void
 ImplicitDiffForStateLU_S (const Box& bx,
@@ -43,7 +43,7 @@ ImplicitDiffForStateLU_S (const Box& bx,
                           const BCRec* bc_ptr,
                           const bool use_SurfLayer,
                           const Real implicit_fac,
-                          const bool use_mrf_countergradient)
+                          const bool use_scalar_countergradient)
 {
     BL_PROFILE_VAR("ImplicitDiffForState_S()",ImplicitDiffForState_S);
 
@@ -158,7 +158,7 @@ ImplicitDiffForStateLU_S (const Box& bx,
                 //       total surface flux is supplied by the surface layer model or the
                 //       Neumann BC, while gamma represents nonlocal transport interior to
                 //       the PBL.  Only the upper face contributes here.
-                if (use_mrf_countergradient && (n == RhoTheta_comp || n == RhoQ1_comp)) {
+                if (use_scalar_countergradient && (n == RhoTheta_comp || n == RhoQ1_comp)) {
                     const int gam_comp = (n == RhoTheta_comp) ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
                     const Real gam_hi = myhalf * (mu_turb(i, j, klo, gam_comp) + mu_turb(i, j, klo+1, gam_comp));
                     // rhoAlpha*gam is already a flux, so its divergence over cell klo
@@ -193,7 +193,7 @@ ImplicitDiffForStateLU_S (const Box& bx,
                 RHS_a(i,j,k)    = cell_data(i,j,k,n); // NOTE: this is rho*phi; solution is phi
 
                 // Add countergradient correction to RHS in interior
-                if (use_mrf_countergradient && (n == RhoTheta_comp || n == RhoQ1_comp)) {
+                if (use_scalar_countergradient && (n == RhoTheta_comp || n == RhoQ1_comp)) {
                     const int gam_comp = (n == RhoTheta_comp) ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
                     const Real gam_k   = mu_turb(i, j, k,   gam_comp);
                     const Real gam_km1 = mu_turb(i, j, k-1, gam_comp);
@@ -247,7 +247,7 @@ ImplicitDiffForStateLU_S (const Box& bx,
                 //       row khi-1 has already taken out of the cell below; without it here
                 //       that flux would leave the column.  The upper face carries it only at
                 //       a coarse/fine boundary -- the domain top is a lid for gamma.
-                if (use_mrf_countergradient && (n == RhoTheta_comp || n == RhoQ1_comp)) {
+                if (use_scalar_countergradient && (n == RhoTheta_comp || n == RhoQ1_comp)) {
                     const int gam_comp = (n == RhoTheta_comp) ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
                     const Real gam_lo = myhalf * (mu_turb(i, j, khi, gam_comp) + mu_turb(i, j, khi-1, gam_comp));
                     RHS_a(i,j,khi) += Fact * dz_inv * rhoAlpha_lo * gam_lo;
@@ -688,7 +688,7 @@ INSTANTIATE_IMPLICIT_DIFF_FOR_MOM_LU(1)
  * @param[in ] n            conserved component index
  * @param[in ] implicit_fac the vert_implicit_fac the solve used
  * @param[in ] cell_data    conserved state after the solve
- * @param[in ] use_mrf_countergradient whether the solve added the MRF countergradient flux
+ * @param[in ] use_scalar_countergradient whether the solve added the scalar countergradient flux
  * @param[out] zflux        face flux of component n, in component 0
  */
 void
@@ -703,7 +703,7 @@ ImplicitVerticalFluxForReflux_S (const Box& bx,
                                  const SolverChoice& solverChoice,
                                  const Array4<const Real>& mf_mx,
                                  const Array4<const Real>& mf_my,
-                                 const bool use_mrf_countergradient,
+                                 const bool use_scalar_countergradient,
                                  const Array4<      Real>& zflux)
 {
 #include "ERF_SetupVertDiff.H"
@@ -727,7 +727,7 @@ ImplicitVerticalFluxForReflux_S (const Box& bx,
         const Real phi_lo = cell_data(i,j,k-1,n) / cell_data(i,j,k-1,Rho_comp);
         Real G = -implicit_fac * rhoAlpha * dz_inv_face * (phi_hi - phi_lo);
         // The countergradient flux the solve adds through the face, fac rho*alpha gamma
-        if (use_mrf_countergradient) {
+        if (use_scalar_countergradient) {
             const int gam_comp = (n == RhoTheta_comp) ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
             G += implicit_fac * rhoAlpha * myhalf * (mu_turb(i,j,k,gam_comp) + mu_turb(i,j,k-1,gam_comp));
         }

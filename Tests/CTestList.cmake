@@ -2133,18 +2133,20 @@ add_test_field_bounds(PBL_RibHeight_YSU "plt2d00002" pblh 146.0 146.6)
 set(TEST_FILES_DIR PBL_RibHeight_YSU)
 add_test_field_bounds(PBL_RibHeight_YSU_Stretched "plt2d00002" pblh 146.0 146.6)
 # The same over a heated surface (0.2 K m/s), where the first guess feeds the corrector:
-# 230.5 m on both meshes; 233.6 m before the fix, and 229.0 m with only the corrector fixed
+# 230.2 m on both meshes with HGAMT active in the theta solve (230.5 m without it; 233.6 m
+# before erf-model/ERF#5167, and 229.0 m with only the corrector fixed)
 add_test_field_bounds(PBL_RibHeight_YSU_Heated "plt2d00002" pblh 230.0 231.0)
 add_test_field_bounds(PBL_RibHeight_YSU_Heated_Stretched "plt2d00002" pblh 230.0 231.0)
 unset(TEST_FILES_DIR)
 # YSU cloud PBLH extension with the entrainment term off (erf-model/ERF#5191). The PBL-top cell
 # (z = 496 m, dz = 32 m) is cloudy, so erf.enable_ysu_cloud_pblh raises the PBL-top index by one
 # and that cell takes the in-PBL diffusivity. Its top face is above the PBL height, so the
-# K profile term vanishes and Kmv = rho (0.1 + 0.001 dz) = 0.132 rho = 0.14497, against the
-# free-atmosphere floor 0.1 rho = 0.10983 without the extension. Before the fix the extension
+# K profile term vanishes and Kmv = rho (0.1 + 0.001 dz) = 0.132 rho = 0.14454, against the
+# free-atmosphere floor 0.1 rho = 0.10950 without the extension (0.14497 and 0.10983 before
+# HGAMT entered the theta solve). Before the fix the extension
 # was skipped whenever erf.enable_ysu_entrainment = false and the first test gave 0.10983.
 # The second test switches the extension off, and the third keeps it with the entrainment
-# term on (0.14500; the entrainment diffusivity goes to the cell above). The second and third
+# term on (0.14456; the entrainment diffusivity goes to the cell above). The second and third
 # gave the same values before the fix: they pin the behavior the fix must not change. The
 # bounds are 3.5 percent wide, since the value carries the density, and the two outcomes
 # differ by 32 percent.
@@ -2155,6 +2157,11 @@ add_test_column_bounds(PBL_CloudTop_YSU_NoExtension "plt00003" 480 "Kmv" "0.105"
 add_test_column_bounds(PBL_CloudTop_YSU_Entrainment "plt00003" 480 "Kmv" "0.140" "0.150" Z_MAX 512 N_CELLS 1
                        INPUT PBL_CloudTop_YSU.i OPTIONS "erf.enable_ysu_entrainment=true")
 unset(TEST_FILES_DIR)
+# Shin-Hong partitioning and Boutle diffusivity blending must not both be enabled on YSU
+add_test_abort(PBL_YSU_GrayZoneMutuallyExclusive ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_shinhong and erf.pbl_blend_length > 0 cannot both be enabled"
+               "erf.enable_ysu_shinhong=true erf.pbl_blend_length=750.0")
 # A negative cloud threshold would count clear air as cloud
 add_test_abort(PBL_YSU_NegativeCloudThreshold ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_CloudTop_YSU
                PBL_CloudTop_YSU.i
@@ -2178,6 +2185,24 @@ add_test_abort(PBL_YSU_PblhCalcNeedsPBLType ${CMAKE_CURRENT_SOURCE_DIR}/test_fil
                PBL_NoCrossing_YSU.i
                "erf.most.pblh_calc = YSU takes its PBL height from erf.pbl_type = YSU"
                "erf.pbl_type=MRF")
+# YSU nonlocal countergradient fluxes exist only in the vertical implicit solves: turning the
+# implicit solves off while erf.enable_ysu_countergradient is true must abort rather than drop them
+add_test_abort(PBL_YSU_CountergradientNeedsVertImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires vertical implicit diffusion"
+               "erf.vert_implicit_fac=0")
+add_test_abort(PBL_YSU_CountergradientNeedsThermalImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires erf.implicit_thermal_diffusion = true"
+               "erf.implicit_thermal_diffusion=false")
+add_test_abort(PBL_YSU_CountergradientNeedsMomImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires erf.implicit_momentum_diffusion = true"
+               "erf.implicit_momentum_diffusion=false")
+add_test_abort(PBL_YSU_CountergradientAnelasticRK2 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires vertical implicit diffusion"
+               "erf.anelastic=1 erf.timestepping_type=RK2 erf.use_fft=false")
 # k-eqn RANS canopy terms in a uniform, fully forested box: one step of the wind (drag with
 # density) and of k (wake production, short-circuit sink, length cap, implicit dissipation)
 # against the closed-form stage solution in the deck. The wall at the bottom (needed for the
