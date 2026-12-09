@@ -50,7 +50,7 @@ differ by up to 2.5e-4 and 1.4e-3.
 | Test | Input | Expected |
 | --- | --- | --- |
 | `WRFBdy_HybridInvariant` | the pair as made | all fields within tolerance (u, v to about 1e-7), with some boundary points outside the WRF column |
-| `WRFBdy_HybridInvariant_NoCF` | no C1F/C2F in wrfinput | u and v out of tolerance (about 3e-3 to 6e-3), and the density (about 3e-4, 30 times its tolerance), under the c1f = 1, c2f = 0 fallback |
+| `WRFBdy_HybridInvariant_NoCF` | no C1F/C2F in wrfinput | u and v out of tolerance (about 3e-3 to 6e-3), and the density (about 3e-4, 300 times its tolerance), under the c1f = 1, c2f = 0 fallback |
 | `WRFBdy_HybridInvariant_Sigma_NoCF` | sigma coordinate, no C1F/C2F | within tolerance: the fallback is exact for `hybrid_opt = 0` |
 | `WRFBdy_HybridInvariant_NoMapFac` | winds coupled without the map factors | u and v out of tolerance (about 5%) |
 | `WRFBdy_HybridInvariant_MPI` | the pair as made, four ranks | as the first |
