@@ -8118,16 +8118,18 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         # The composite momentum budget across coarse/fine faces, with the model on a level 1 of
         # ratio 2 under two-way coupling, where the fine level advances the momentum on its x- and
         # y- coarse/fine faces itself (ERF_CFFineMomentum.cpp): the composite integral of
-        # x_velocity at t = 4 s is F t / rho_0 = 200 m^4/s to 2e-3 relative (it is -1.3e-3 for a
-        # patch with faces normal to the force and -7.2e-4 for a cube; the coarse-owned faces
-        # without a momentum reflux gave +3e-3 and +1.1e-2), and a restart from the mid-run
-        # checkpoint reproduces the final plotfile exactly (cf_momentum_budget.sh)
+        # x_velocity at t = 4 s is F t / rho_0 = 200 m^4/s to 1e-6 relative, for a patch with
+        # faces normal to the force and for a cube (it is 1e-9).  That takes the fine faces to
+        # apply the pressure of the coarse cell outside them as the coarse level applied it in its
+        # substeps; interpolated to the fine substep times it is -1.3e-3 and -7.2e-4, and the
+        # coarse-owned faces without a momentum reflux gave +3e-3 and +1.1e-2.  A restart from the
+        # mid-run checkpoint reproduces the final plotfile exactly (cf_momentum_budget.sh)
         set(_smx_mb_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_CFMomentumBudget)
         file(MAKE_DIRECTORY ${_smx_mb_dir})
         file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/cf_momentum_budget.sh
              DESTINATION ${_smx_mb_dir})
         add_test(NAME Structures_ExampleModel_CFMomentumBudget
-                 COMMAND sh cf_momentum_budget.sh "${_smx_mpi}" "${_smx_exe}" "${_smx_fvs}" "${FCOMPARE_EXE}" 2.0e-3
+                 COMMAND sh cf_momentum_budget.sh "${_smx_mpi}" "${_smx_exe}" "${_smx_fvs}" "${FCOMPARE_EXE}" 1.0e-6
                  WORKING_DIRECTORY ${_smx_mb_dir})
         set_tests_properties(Structures_ExampleModel_CFMomentumBudget PROPERTIES
             LABELS "regression;structures" TIMEOUT 1200 PROCESSORS 2

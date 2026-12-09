@@ -422,7 +422,7 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
         // at the start of the stage when fast_step is 0, the only substep at which the record reads it
         if (cf_record_cells) {
             cf_fine_momentum_record(level, fast_step, n_sub, old_substep_time, new_substep_time,
-                                    Svec_to_use[IntVars::cons], S_data[IntVars::cons]);
+                                    Svec_to_use[IntVars::cons], S_data[IntVars::cons], true);
         }
 
         apply_bcs(S_data, new_substep_time, ng_cons, ng_vel, fast_only=true, vel_and_mom_synced=false);

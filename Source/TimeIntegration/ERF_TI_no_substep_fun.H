@@ -295,7 +295,7 @@
         // level advances those faces itself, with the pressure in them (ERF_CFFineMomentum.cpp)
         if (StageFluxWeight(solverChoice, level, nrk) > Real(0) && cf_fine_momentum_active(level+1)) {
             cf_fine_momentum_record(level, 0, 1, time_for_fp - slow_dt_d, time_for_fp,
-                                    S_old[IntVars::cons], S_sum[IntVars::cons]);
+                                    S_old[IntVars::cons], S_sum[IntVars::cons], false);
         }
 
         // Even if we update all the conserved variables we don't need

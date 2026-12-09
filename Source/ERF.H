@@ -2277,6 +2277,7 @@ private:
         amrex::Array<amrex::Vector<amrex::MultiFab>, 2> cell;
         amrex::Vector<double> cell_time;
         bool cell_complete = false;
+        bool cell_substeps = false;  // whether the record is of acoustic substeps
         amrex::Array<amrex::MultiFab, 2> cmp;
     };
     amrex::Vector<CFFluxHistory> m_cf_flux_hist;
@@ -2294,7 +2295,8 @@ public:
 private:
     void cf_fine_momentum_record (int crse_lev, int fast_step, int n_sub,
                                   double t_beg, double t_end,
-                                  const amrex::MultiFab& cons_old, const amrex::MultiFab& cons_new);
+                                  const amrex::MultiFab& cons_old, const amrex::MultiFab& cons_new,
+                                  bool substeps);
     void cf_flux_history_record (int crse_lev, int fast_step, int n_sub,
                                  amrex::Real t_beg, amrex::Real t_end,
                                  const amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>& rec,

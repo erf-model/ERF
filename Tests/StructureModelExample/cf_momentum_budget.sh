@@ -9,9 +9,10 @@
 # Run from a directory that holds inputs_structure_example. For a patch whose coarse/fine faces
 # are normal to the force (x 4-11) and for a cube (x, y, z 4-11) it checks
 #   1. that the composite integral of x_velocity at t = 4 s is F t / rho_0 = 200 m^4/s to rel_tol
-#      relative: the pressure part of the momentum flux through the coarse/fine faces is in
-#      balance (the gradient there is the adjoint of the composite divergence), while the
-#      advective momentum flux there is not refluxed;
+#      relative: the pressure of each cell pushes on its faces with equal and opposite impulses,
+#      also across the coarse/fine faces, where the gradient is the adjoint of the composite
+#      divergence and the fine faces apply the coarse pressure outside them as the coarse level
+#      applied it in its substeps (ERF::cf_fine_momentum_targets);
 #   2. that a restart from the mid-run checkpoint gives the same final plotfile, bit for bit.
 set -e
 MPI=$1
