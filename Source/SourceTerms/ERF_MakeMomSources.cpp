@@ -851,7 +851,7 @@ void make_mom_sources (int level,
         // *****************************************************************************
         // 9b. Add immersed source terms for buildings
         // *****************************************************************************
-        if (solverChoice.use_building_immersed_forcing(geom) &&
+        if (solverChoice.use_building_immersed_forcing(level, geom) &&
            ((is_slow_step && !use_ImmersedForcing_fast) || (!is_slow_step && use_ImmersedForcing_fast))) {
             const Real age = amrex::max(Real(0), time - static_cast<Real>(if_level_creation_time));
             const Real delay = solverChoice.if_momentum_ramp_delay;

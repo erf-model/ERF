@@ -354,7 +354,7 @@ ERF::build_wrfinput_building_eb (int lev)
     }
 
     constexpr int ngrow_for_eb = 4;
-    const bool active = solverChoice.use_building_immersed_forcing(geom[lev]);
+    const bool active = building_immersed_forcing_active(lev);
 
     ParmParse pp_erf("erf");
     std::string text_file;

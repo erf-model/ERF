@@ -34,7 +34,8 @@ different things in different problems.  They are indexed by problem in
    hold their own inputs are:
 
    - :ref:`sec:Buildings`: the building inputs ``erf.buildings_type``,
-     ``erf.buildings_file_name`` and ``erf.buildings_fc_factories``
+     ``erf.buildings_file_name``, ``erf.buildings_fc_factories`` and
+     ``erf.building_if_lev_active``
      (:ref:`sec:BuildingsInputs`), the surface energy balance of the walls and roofs
      ``erf.ibseb.*`` (:ref:`sec:IBSEBInputs`), and the STL building geometry
      ``erf.buildings_stl_*`` and ``erf.buildings_only`` (:ref:`sec:EBBuildingsSTLInputs`).
@@ -4352,7 +4353,8 @@ STL mesh of buildings, or from the union of the two; see
 :ref:`sec:EBBuildingsSTL`.
 
 Buildings are documented in :ref:`sec:Buildings`. Their inputs
-(``erf.buildings_type``, ``erf.buildings_file_name``, ``erf.buildings_fc_factories``)
+(``erf.buildings_type``, ``erf.buildings_file_name``, ``erf.buildings_fc_factories``,
+``erf.building_if_lev_active``)
 are listed in :ref:`sec:BuildingsInputs`, not in the table below.
 
 .. note:: The embedded boundary / cut cell representation is a work in progress and not ready for use!
@@ -4597,7 +4599,8 @@ Other initialization paths set velocities on fully immersed faces to 0.01 m/s
 after initialization where immersed forcing is active.
 
 The inputs and rules that apply to buildings only (the 50 m resolution cutoff, the
-``landmask = 2`` of building cells, ``erf.buildings_fc_factories``) are in
+``landmask = 2`` of building cells, ``erf.buildings_fc_factories``,
+``erf.building_if_lev_active``) are in
 :ref:`sec:BuildingsIFInputs`.
 
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+

@@ -74,3 +74,8 @@ on its own page: :ref:`sec:BuildingsIFInputs`, :ref:`sec:IBSEBInputs` and
 |                                  | set false for complex idealized building geometry;       |                    |                  |
 |                                  | :ref:`sec:BuildingsIFInputs`                             |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.building_if_lev_active**   | enable immersed-building blanking, forcing, landmask     | 0 or 1 per level  | 1 on every       |
+|                                  | changes and IBSEB on each AMR level; one value applies   |                    | level            |
+|                                  | to every level; input building heights are still read;   |                    |                  |
+|                                  | :ref:`sec:BuildingsIFInputs`                             |                    |                  |
++----------------------------------+----------------------------------------------------------+--------------------+------------------+

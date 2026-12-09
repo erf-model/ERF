@@ -60,6 +60,7 @@ Inputs that can be used with immersed forcing for buildings are as follows:
 
         erf.buildings_type             = STRING #ImmersedForcing or None
         erf.buildings_file_name        = STRING
+        erf.building_if_lev_active     = INT(S)
         erf.if_Cd_scalar               = FLOAT
         erf.if_Cd_momentum             = FLOAT
         erf.if_z0                      = FLOAT
@@ -80,14 +81,30 @@ level's completed ``z_phys`` surface and inverts the resulting roof through the 
 ``z_phys`` column, so ``erf.terrain_z_levels`` is not needed merely to construct the
 building volume fraction.
 
-Only levels on which building forcing is active
-(:math:`\sqrt{\Delta x\Delta y}\leq 50` m) request the variable.  A level first uses its
+Levels eligible for building forcing
+(:math:`\sqrt{\Delta x\Delta y}\leq 50` m) request the variable even when forcing has
+been disabled on that level with ``erf.building_if_lev_active``.  This permits an inactive
+coarse WRFInput level to supply building data to an active, fileless finer level.  A level first uses its
 own ``building_heights`` when present; if its wrfinput file omits the variable, or if the
 level has no wrfinput file, it uses the closest coarser level that supplied it and
 prolongates the heights piecewise constantly.  Thus a four-level run may use
 ``wrfinput_d01`` through ``wrfinput_d04``, or use ``wrfinput_d01`` through
 ``wrfinput_d03`` and create level 4 by static or adaptive refinement.  Each level still
 maps the inherited physical heights through its own ``z_phys``.
+
+``erf.building_if_lev_active`` accepts one 0/1 value per configured AMR level.  One value
+is applied to every level, and the default is 1 on every level.  A zero disables building
+blanking, momentum and scalar forcing, building landmask changes, and the immersed-boundary
+surface energy balance on that level.  It does not disable reading ``building_heights``.
+For example, in a four-level run
+
+::
+
+        erf.building_if_lev_active = 0 0 0 1
+
+enables immersed buildings only on level 3.  An enabled level must also satisfy the 50 m
+resolution cutoff.  This option affects immersed buildings only; it does not disable
+``erf.terrain_type = ImmersedForcing``.
 
 An explicit ``erf.buildings_file_name`` takes precedence over every wrfinput
 ``building_heights`` variable and remains available for a fine level whose wrfinput file

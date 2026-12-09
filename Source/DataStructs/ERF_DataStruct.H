@@ -1043,6 +1043,12 @@ struct SolverChoice {
         if (buildings_type_temp == "ImmersedForcing") {
             buildings_type = BuildingsType::ImmersedForcing;
         }
+        read_int_string(max_level, "building_if_lev_active", building_if_lev_active, 1);
+        for (int lev = 0; lev <= max_level; ++lev) {
+            if (building_if_lev_active[lev] != 0 && building_if_lev_active[lev] != 1) {
+                amrex::Error("building_if_lev_active should be 0 or 1");
+            }
+        }
         // Preserve the established defaults while allowing the same input to select either
         // factory path for building-only idealized cases. WRFInput uses StaticFittedMesh.
         buildings_fc_factories =
@@ -3002,6 +3008,11 @@ struct SolverChoice {
 
         if (buildings_type == BuildingsType::ImmersedForcing) {
             amrex::Print() << "Buildings Type: ImmersedForcing" << std::endl;
+            amrex::Print() << "   Active levels:";
+            for (int lev = 0; lev <= max_level; ++lev) {
+                amrex::Print() << " " << building_if_lev_active[lev];
+            }
+            amrex::Print() << std::endl;
         } else {
             amrex::Print() << "Buildings Type: None" << std::endl;
         }
@@ -3163,6 +3174,8 @@ struct SolverChoice {
 
     inline static
     bool buildings_fc_factories_set = false;
+
+    amrex::Vector<int> building_if_lev_active;
 
     inline static
     bool use_real_bcs = false;
@@ -3407,14 +3420,25 @@ struct SolverChoice {
                (compressibility_type[lev] != CompressibilityType::FullyCompressible);
     }
 
-    // Building forcing and its landmask use the same horizontal resolution cutoff, with dx in
-    // place of a dy over one cell, and the reverse.
-    [[nodiscard]] bool use_building_immersed_forcing (const amrex::Geometry& geom) const noexcept
+    // Whether this resolution is eligible to supply and represent immersed buildings. Building
+    // input is deliberately independent of the per-level forcing switch: an inactive WRFInput
+    // level can still supply building_heights to an active finer level.
+    [[nodiscard]] bool building_immersed_forcing_resolution (const amrex::Geometry& geom) const noexcept
     {
         const auto len = LengthScaleCellSize(geom);
         return buildings_type == BuildingsType::ImmersedForcing &&
                std::sqrt(len[0] * len[1]) <=
                    amrex::Real(50.0) * (one + amrex::Real(1.e-6));
+    }
+
+    // Building forcing, blanking, landmask changes and IBSEB use the same per-level decision.
+    [[nodiscard]] bool use_building_immersed_forcing (int lev,
+                                                       const amrex::Geometry& geom) const noexcept
+    {
+        const bool level_enabled = building_if_lev_active.empty() ||
+            (lev < static_cast<int>(building_if_lev_active.size()) &&
+             building_if_lev_active[lev] != 0);
+        return level_enabled && building_immersed_forcing_resolution(geom);
     }
 
     // Whether a level takes acoustic substeps.  Anelastic, pseudo-incompressible and
@@ -3770,6 +3794,8 @@ struct SolverChoice {
  * @brief Building representation.
  * @var SolverChoice::buildings_fc_factories
  * @brief Use native face-centered EB factories for immersed buildings with no terrain or a static fitted mesh.
+ * @var SolverChoice::building_if_lev_active
+ * @brief Per-level switches for immersed-building blanking, forcing and surface energy balance.
  * @var SolverChoice::use_real_bcs
  * @brief Whether real-data lateral boundary conditions are used.
  * @var SolverChoice::mesh_type

@@ -11,7 +11,7 @@
 int main (int argc, char** argv)
 {
     if (argc != 3) {
-        std::cerr << "usage: erf_immersed_cutoff_check plotfile active|coarse|active_native|coarse_native|coarse_ibseb|buffered\n";
+        std::cerr << "usage: erf_immersed_cutoff_check plotfile active|coarse|active_native|coarse_native|coarse_ibseb|disabled_ibseb|buffered\n";
         return 2;
     }
 
@@ -27,8 +27,10 @@ int main (int argc, char** argv)
     const auto u_max = xvel.max(0);
     bool passed = false;
     const bool active = mode == "active" || mode == "active_native";
-    const bool coarse = mode == "coarse" || mode == "coarse_native" || mode == "coarse_ibseb";
-    const bool native = mode == "active_native" || mode == "coarse_native" || mode == "coarse_ibseb";
+    const bool coarse = mode == "coarse" || mode == "coarse_native" ||
+                        mode == "coarse_ibseb" || mode == "disabled_ibseb";
+    const bool native = mode == "active_native" || mode == "coarse_native" ||
+                        mode == "coarse_ibseb" || mode == "disabled_ibseb";
     if (active) {
         passed = mask_min < 0.01 && mask_max > 0.99;
     } else if (coarse) {

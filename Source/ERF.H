@@ -1544,7 +1544,12 @@ public:
     [[nodiscard]] bool immersed_forcing_active (int lev) const noexcept
     {
         return solverChoice.terrain_type == TerrainType::ImmersedForcing ||
-               solverChoice.use_building_immersed_forcing(geom[lev]);
+               solverChoice.use_building_immersed_forcing(lev, geom[lev]);
+    }
+
+    [[nodiscard]] bool building_immersed_forcing_active (int lev) const noexcept
+    {
+        return solverChoice.use_building_immersed_forcing(lev, geom[lev]);
     }
 
     bool m_driver_has_atm2ocn_coupling = false;
@@ -1940,7 +1945,7 @@ private:
         std::string text_file;
         const bool explicit_text = pp.query("buildings_file_name", text_file);
         return !explicit_text && defer_wrfinput_building_eb() &&
-               solverChoice.use_building_immersed_forcing(geom[lev]);
+               solverChoice.building_immersed_forcing_resolution(geom[lev]);
     }
 
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> sinPhi_m, cosPhi_m; // Coriolis factors on the grid
