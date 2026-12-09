@@ -2157,6 +2157,11 @@ add_test_column_bounds(PBL_CloudTop_YSU_NoExtension "plt00003" 480 "Kmv" "0.105"
 add_test_column_bounds(PBL_CloudTop_YSU_Entrainment "plt00003" 480 "Kmv" "0.140" "0.150" Z_MAX 512 N_CELLS 1
                        INPUT PBL_CloudTop_YSU.i OPTIONS "erf.enable_ysu_entrainment=true")
 unset(TEST_FILES_DIR)
+# Shin-Hong partitioning and Boutle diffusivity blending must not both be enabled on YSU
+add_test_abort(PBL_YSU_GrayZoneMutuallyExclusive ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_shinhong and erf.pbl_blend_length > 0 cannot both be enabled"
+               "erf.enable_ysu_shinhong=true erf.pbl_blend_length=750.0")
 # A negative cloud threshold would count clear air as cloud
 add_test_abort(PBL_YSU_NegativeCloudThreshold ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_CloudTop_YSU
                PBL_CloudTop_YSU.i

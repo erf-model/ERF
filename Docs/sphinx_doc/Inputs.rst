@@ -2950,6 +2950,24 @@ List of Parameters
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.ysu_rad_tend_limiter_magnitude**   | Bound on that tendency [K/s]; must be positive           | Real               | 1.0              |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.enable_ysu_shinhong**              | YSU only: apply Shin and Hong (2015) scale-aware         | Boolean            | false            |
+|                                          | gray-zone partitioning (pthnl/pq/pu on nonlocal          |                    |                  |
+|                                          | transport and pthl/pq/pu on unstable/neutral local       |                    |                  |
+|                                          | PBL K-profiles; mutually exclusive with                  |                    |                  |
+|                                          | ``erf.pbl_blend_length > 0``)                            |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.enable_ysu_shinhong_entrainment**  | YSU only, with ``erf.enable_ysu_shinhong``: also scale   | Boolean            | true             |
+|                                          | PBL-top entrainment diffusivity for momentum, heat and   |                    |                  |
+|                                          | moisture by pu, pthnl and pq                             |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.pbl_blend_length**                 | MRF and YSU only: Boutle et al. (2014) gray-zone         | Real >= 0          | 0.0              |
+|                                          | blending length scale [m] for vertical scalar            |                    |                  |
+|                                          | diffusivity; 0 disables blending (mutually exclusive     |                    |                  |
+|                                          | with ``erf.enable_ysu_shinhong`` on YSU)                 |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.pbl_blend_c_max**                  | MRF and YSU only: power-law ceiling coefficient          | Real > 0           | 0.1              |
+|                                          | [m^(2/3)/s] for ``erf.pbl_blend_length > 0``             |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_coriolis_freq**            | Coriolis frq. used for MRF PBL Scheme                    | Real               | 1.0e-4           |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_Ribcr**                    | Over land critical Richardson number for MRF PBL Scheme  | Real               | 0.5              |

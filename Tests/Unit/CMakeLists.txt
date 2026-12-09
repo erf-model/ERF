@@ -196,6 +196,10 @@ target_sources(${erf_exe_name}
     # Motivation: erf.pbl_type = YSUNew, the former name of YSU, must still select YSU,
     # since the original YSU it replaced has been removed.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLTypeInputs.cpp
+    # Motivation: the YSU/MRF gray-zone scale-aware partition functions (Shin & Hong 2015 and
+    # Boutle et al. 2014) must approach 1 on mesoscale grids, 0 on LES grids, peak C_cs -> 2
+    # in the roll-vortex regime, preserve near-surface subgrid transport, and parse for YSU.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLScaleAwareBlending.cpp
     # Motivation: reusable scalar diffusion must honor explicit scalar, coefficient,
     # flux, and tendency components while preserving ERF's N/S/T mapped discretizations.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestScalarDiffusion.cpp
