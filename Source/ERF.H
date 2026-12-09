@@ -317,7 +317,6 @@ public:
 
     // Tag cells in a given box
     void read_box_for_refinement   (std::string& ref_prefix, int& lev_for_box, amrex::RealBox& real_box);
-    void update_box_for_refinement (std::string& ref_prefix, int& lev_for_box, amrex::RealBox& real_box, const double time);
     void refinement_box_offset     (const std::string& ref_prefix, const double time,
                                     amrex::Real& offset_x, amrex::Real& offset_y);
 

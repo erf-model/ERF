@@ -37,7 +37,7 @@ class Erf(CMakePackage, CudaPackage, ROCmPackage):
     # version-keyed patches apply. ERF 24.10 needs amrex::decompose() from 24.11.
     # ERF 26.11 pins five commits beyond AMReX 26.11, including the FillPatch
     # fix for multilevel ERF tests with Clang FPE trapping (AMReX #6163).
-    _amrex_develop = "7675fea26955dcc73a5f049adba7a14ba391c1dd"
+    _amrex_develop = "099ec1d08eea8a8c9da61fbbf4faa84760abf76d"
     _amrex_newer = {"24.10": "24.11"}
     _amrex_release_commits = {"26.11": "1d9bd90c35837dd54b20e5e8f94651ebfdcf5f96"}
     version("develop", branch="development")
@@ -536,7 +536,7 @@ class Erf(CMakePackage, CudaPackage, ROCmPackage):
         ("26.06", "41587582bf9b73786ce693660b0a56ff412d1eff"),
         ("26.09", "e03243d2c5eac19b1c6a02a2c3ca12f03f92cceb"),
         ("26.11", "fbaa38f0753a0f199dcebd508e2ef64a5dc74bfd"),
-        ("develop", "fbaa38f0753a0f199dcebd508e2ef64a5dc74bfd"),
+        ("develop", "3a0ba6383087dea826b0309d3ffbdf2160d2eeb6"),
     )
     for _versions, _commit in _noahmp_pins:
         resource(

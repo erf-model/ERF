@@ -316,21 +316,17 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
 
     for (auto& crit : ref_criteria)
     {
-        // Move the box if the inputs file asks for it
+        // Move the box if the inputs file asks for it, from where the inputs file put it
+        //    (base_box); boxes_at_level keeps the unmoved box
         if (crit.real_box.ok()) {
             std::string ref_prefix = pp_prefix + "." + crit.name;
-            if (crit.box_z != RefinementCriterion::BoxZ::Grid) {
-                Real offset_x, offset_y;
-                refinement_box_offset(ref_prefix, time, offset_x, offset_y);
-                crit.real_box = crit.base_box;
-                crit.real_box.setLo(0, crit.base_box.lo(0) + offset_x);
-                crit.real_box.setHi(0, crit.base_box.hi(0) + offset_x);
-                crit.real_box.setLo(1, crit.base_box.lo(1) + offset_y);
-                crit.real_box.setHi(1, crit.base_box.hi(1) + offset_y);
-            } else {
-                int lev_for_box;
-                update_box_for_refinement(ref_prefix, lev_for_box, crit.real_box, time);
-            }
+            Real offset_x, offset_y;
+            refinement_box_offset(ref_prefix, time, offset_x, offset_y);
+            crit.real_box = crit.base_box;
+            crit.real_box.setLo(0, crit.base_box.lo(0) + offset_x);
+            crit.real_box.setHi(0, crit.base_box.hi(0) + offset_x);
+            crit.real_box.setLo(1, crit.base_box.lo(1) + offset_y);
+            crit.real_box.setHi(1, crit.base_box.hi(1) + offset_y);
         }
 
         if (!crit.is_active(levc, time)) { continue; }
@@ -830,6 +826,14 @@ ERF::refinement_criteria_setup ()
         Vector<std::string> refinement_indicators;
         pp.queryarr("refinement_indicators",refinement_indicators,0,pp.countval("refinement_indicators"));
 
+        // How many of the boxes at each level were given in index space (in_box_lo_indices or
+        //    in_box_lo_indices_crse), for the check against the nc_init_file files below
+        Vector<int> index_boxes_at_level(max_level+1, 0);
+
+        // Whether each box in boxes_at_level[lev] (lev >= 1) is a real-space box whose max_level was
+        //    above amr.max_level, and so was placed at lev = amr.max_level by read_box_for_refinement
+        Vector<Vector<int>> clamped_at_level(max_level+1);
+
         // With hurricane_tracker listed, a velmag field tags through HurricaneTracker directly
         //    rather than through the conditions, combine mode and box below
         const bool has_hurricane_tracker =
@@ -1053,15 +1057,96 @@ ERF::refinement_criteria_setup ()
 
                 if (real_box.ok())
                 {
-                    crit.real_box = real_box;
-                    ref_criteria.push_back(crit);
+                    // read_box_for_refinement has just added this box to boxes_at_level[lev_for_box]
+                    int requested_level = lev_for_box;
+                    ppr.query("max_level", requested_level);
+                    const bool clamped = (ppr.countval("in_box_lo") > 0) && (requested_level > lev_for_box);
+
+                    if (clamped && num_files_at_level[lev_for_box] > 0) {
+                        // That level is the nest read from nc_init_file_<lev>, which only a box for
+                        //    that level may crop; a box meant for a finer level can neither refine it
+                        //    further nor take the place of one of its files
+                        boxes_at_level[lev_for_box].pop_back();
+                        num_boxes_at_level[lev_for_box] -= 1;
+                        amrex::Print() << "Refinement indicator " << ref_prefix << " specifies max_level = "
+                                       << requested_level << ", above amr.max_level = " << max_level
+                                       << ", and level " << lev_for_box << " is read from nc_init_file_"
+                                       << lev_for_box << " -- ignoring the box specified there" << std::endl;
+                    } else {
+                        crit.real_box = real_box;
+                        crit.base_box = real_box;
+                        ref_criteria.push_back(crit);
+
+                        clamped_at_level[lev_for_box].push_back(clamped ? 1 : 0);
+                        AMREX_ALWAYS_ASSERT(clamped_at_level[lev_for_box].size() ==
+                                            boxes_at_level[lev_for_box].size());
+
+                        const bool index_space = (ppr.countval("in_box_lo_indices")      > 0 ||
+                                                  ppr.countval("in_box_lo_indices_crse") > 0);
+                        if (index_space) {
+                            index_boxes_at_level[lev_for_box] += 1;
+                        }
+                    }
                 }
-                else if ( (lev_for_box > 0) && (refinement_indicators[i] != "storm_tracker") )
+                else
                 {
-                    Abort(std::string("Unrecognized refinement indicator for " + refinement_indicators[i]).c_str());
+                    // No box came back.  An indicator that gives one at level 0 or below has just been
+                    //    told (by read_box_for_refinement) that its box is ignored (an invalid box stops
+                    //    the run there); only one that gives no box, no field test and is not
+                    //    storm_tracker is unrecognized
+                    const bool gives_box = (ppr.countval("in_box_lo")              > 0 ||
+                                            ppr.countval("in_box_lo_indices")      > 0 ||
+                                            ppr.countval("in_box_lo_indices_crse") > 0);
+                    if (!gives_box && refinement_indicators[i] != "storm_tracker") {
+                        Abort(std::string("Unrecognized refinement indicator for " + refinement_indicators[i]).c_str());
+                    }
                 }
             }
         } // loop over criteria
+
+        // A box placed at amr.max_level because its own max_level is above it still tags, but it is
+        //    not a region of that level of its own where another box there contains it (it would only
+        //    write the same region again to a NetCDF plotfile).  Of two equal boxes the first is kept,
+        //    or the one not so placed.
+        for (int lev = 1; lev <= max_level; ++lev) {
+            const Vector<Box>& bxs = boxes_at_level[lev];
+            const Vector<int>& cl  = clamped_at_level[lev];
+            Vector<Box> kept;
+            for (int ib = 0; ib < static_cast<int>(bxs.size()); ++ib) {
+                bool drop = false;
+                if (cl[ib]) {
+                    for (int jb = 0; jb < static_cast<int>(bxs.size()) && !drop; ++jb) {
+                        if (jb != ib && bxs[jb].contains(bxs[ib]) &&
+                            (bxs[jb] != bxs[ib] || jb < ib || !cl[jb])) {
+                            drop = true;
+                        }
+                    }
+                }
+                if (!drop) { kept.push_back(bxs[ib]); }
+            }
+            boxes_at_level[lev] = kept;
+            num_boxes_at_level[lev] = static_cast<int>(kept.size());
+        }
+
+        // With WRFInput, box isub at a level belongs to nc_init_file_<lev> entry isub (ErrorEst), so
+        //    the box indicators at a level must be listed in the order of its files.  A file without
+        //    a box is refined over its whole region; boxes in index space must match the files one
+        //    for one.  Checked here, once all the indicators have given their boxes.
+        if (solverChoice.init_type == InitType::WRFInput) {
+            for (int lev = 1; lev <= max_level; ++lev) {
+                const int nfiles = num_files_at_level[lev];
+                const int nboxes = num_boxes_at_level[lev];
+                if (nfiles == 0 || nboxes == 0 || nboxes == nfiles) { continue; }
+                amrex::Print() << "Level " << lev << ": " << nboxes << " refinement box(es) for "
+                               << nfiles << " nc_init_file_" << lev << " file(s)" << std::endl;
+                if (nboxes > nfiles || index_boxes_at_level[lev] > 0) {
+                    amrex::Error("Number of boxes doesn't match number of input files at level " +
+                                 std::to_string(lev));
+                }
+                amrex::Print() << "Files " << nboxes << " to " << nfiles-1
+                               << " at this level are refined over the whole region they cover" << std::endl;
+            }
+        }
 
         // With WRFInput or Metgrid, a level read from nc_init_file_<lev> is the region of its nest,
         //    given by the file or by a box without a field test, and ErrorEst tags nothing else
