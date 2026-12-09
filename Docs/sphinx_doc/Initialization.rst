@@ -544,6 +544,14 @@ Note that all three components must be given.  Supplying only x and y is the doc
 way to ask for the full depth of the domain (see :ref:`subsec:full-depth-refinement`),
 which is the opposite of what is wanted here.
 
+When ``erf.nc_init_file_1`` (or the list for any refined level) names several files, the
+boxes of the indicators that refine that level are paired with the files in order: the first
+such indicator in ``erf.refinement_indicators`` crops the first file, the second crops the
+second, and so on.  List the indicators in the same order as the files.  A file left without a
+box (fewer boxes than files) is refined over the whole region it covers.  More boxes than files
+stops the run, as does any mismatch in number when the boxes are given in index space
+(``in_box_lo_indices`` or ``in_box_lo_indices_crse``).
+
 With three or more levels, a nest at level 2 or above is placed relative to the *whole*
 file of its parent level, as WRF places it, not relative to the part of that file ERF refines.
 Cropping level 1 with a refinement indicator therefore does not move level 2. This has

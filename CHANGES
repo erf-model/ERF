@@ -1,4 +1,14 @@
 #26.12
+    -- Two-stream force-restore soil: new erf.radiation.seb_soil_freezing_enable (default
+       false) lets the soil water freeze and melt, after Boone et al. (2000), Sec. 3a: an
+       ice content in the surface layer and one in the layer below, the latent heat of
+       fusion in T_s and T_deep, and the pore space the ice takes in the runoff, the
+       drainage and the soil-water factor. Initial ice from
+       erf.radiation.seb_soil_ice_sfc_default and seb_soil_ice_deep_default. Needs
+       erf.radiation.seb_deep_prognostic_enable. Six new 2D plotfile fields
+       (seb_soil_ice_sfc, seb_soil_ice_deep and four running totals). Runs without the
+       input do not change
+
     -- Two-stream force-restore snow layer (erf.radiation.seb_snow_enable): snow that
        sublimates now takes the latent heat of fusion from the surface as well,
        T_s -= L_f E_n dt / C_s before the melt, so the surface loses L_s = L_v + L_f per unit

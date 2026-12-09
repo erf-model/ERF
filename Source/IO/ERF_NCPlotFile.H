@@ -35,7 +35,7 @@ struct NCProvenance {
 };
 
 void
-writeNCPlotFile (int lev, int which_subdomain, const std::string& dir,
+writeNCPlotFile (int lev, int file_number, const std::string& dir,
                  const amrex::Vector<const amrex::MultiFab*> &plotMF,
                  const amrex::Vector<std::string> &plot_var_names,
                  const amrex::Vector<int>& level_steps,

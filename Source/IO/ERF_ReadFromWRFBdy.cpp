@@ -154,16 +154,15 @@ read_times_from_wrfbdy (const std::string& nc_bdy_file,
 }
 
 /**
- * Largest |b - s| and |s| over the points of bx that the mask owns and whose ERF height
- * lies inside the WRF source column, for the wrfbdy invariant check.  s is component comp
- * of the state, divided by the density (component Rho_comp of rho) when per_rho is set.
+ * Largest |b - s| and |s| over the points of bx that the mask owns, for the wrfbdy
+ * invariant check.  s is component comp of the state, divided by the density (component
+ * Rho_comp of rho) when per_rho is set.
  */
 static void
 wrfbdy_invariant_max (const Box& bx, const Array4<const int>& msk,
                       const Array4<const Real>& b, const Array4<const Real>& s, int comp,
                       const Array4<const Real>& rho, bool per_rho,
-                      const Array4<const Real>& z_src, const Array4<const Real>& z_dst,
-                      int klo, int khi, Real& max_diff, Real& max_ref)
+                      Real& max_diff, Real& max_ref)
 {
     ReduceOps<ReduceOpMax, ReduceOpMax> reduce_op;
     ReduceData<Real, Real> reduce_data(reduce_op);
@@ -171,8 +170,7 @@ wrfbdy_invariant_max (const Box& bx, const Array4<const int>& msk,
     reduce_op.eval(bx, reduce_data,
     [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
     {
-        // Outside the source column the two remaps have different end policies
-        if (!msk(i,j,k) || z_dst(i,j,k) < z_src(i,j,klo) || z_dst(i,j,k) >= z_src(i,j,khi)) {
+        if (!msk(i,j,k)) {
             return {zero, zero};
         }
         Real val = s(i,j,k,comp);
@@ -207,7 +205,8 @@ convert_wrfbdy_data (const int itime,
                      const char* check_side = nullptr,
                      const MultiFab* xvel = nullptr,
                      const MultiFab* yvel = nullptr,
-                     const MultiFab* cons = nullptr)
+                     const MultiFab* cons = nullptr,
+                     Real* n_outside = nullptr)
 {
     // Invariant check (erf.check_wrfbdy_invariant): at the first boundary time the wrfbdy
     // data are the wrfinput state coupled with the WRF mass, so once decoupled and
@@ -503,13 +502,59 @@ convert_wrfbdy_data (const int itime,
                     bdy_th_int(i,j,k) = ( bdy_th_tmp(i,j,kend) - bdy_th_tmp(i,j,kstart) ) * dz_rat + bdy_th_tmp(i,j,kstart);
                     bdy_qv_int(i,j,k) = ( bdy_qv_tmp(i,j,kend) - bdy_qv_tmp(i,j,kstart) ) * dz_rat + bdy_qv_tmp(i,j,kstart);
                     bdy_r_int(i,j,k)  = (  bdy_r_tmp(i,j,kend) -  bdy_r_tmp(i,j,kstart) ) * dz_rat +  bdy_r_tmp(i,j,kstart);
+                } else if (khi > klo) {
+                    //
+                    // The destination height lies outside the WRF column.  Apply the same end
+                    //    policy as the initial-state remap in ERF_InitFromWRFInput.cpp, so that
+                    //    the boundary data agree with the initial state in these cells: rho and
+                    //    theta are extrapolated linearly from the two nearest source levels
+                    //    (rho floored so it stays positive), and qv is held at the nearest one.
+                    //    The value at the same index k belongs to a different height entirely.
+                    //
+                    const bool below = (z_dst < bdy_c_z_src(i,j,klo));
+
+                    // Two nearest source levels, and which of them is nearest to z_dst
+                    const int ks = (below) ? klo     : khi - 1;
+                    const int ke = (below) ? klo + 1 : khi;
+                    const int kn = (below) ? ks      : ke;
+
+                    const Real dz_rat = (z_dst - bdy_c_z_src(i,j,ks)) /
+                                        (bdy_c_z_src(i,j,ke) - bdy_c_z_src(i,j,ks));
+
+                    const Real rho_s = bdy_r_tmp(i,j,ks);
+                    const Real rho_e = bdy_r_tmp(i,j,ke);
+                    Real rho_x = (rho_e - rho_s) * dz_rat + rho_s;
+                    rho_x = amrex::max(rho_x, Real(0.1) * amrex::min(rho_s, rho_e));
+
+                    bdy_r_int(i,j,k)  = rho_x;
+                    bdy_th_int(i,j,k) = ( bdy_th_tmp(i,j,ke) - bdy_th_tmp(i,j,ks) ) * dz_rat + bdy_th_tmp(i,j,ks);
+                    bdy_qv_int(i,j,k) = bdy_qv_tmp(i,j,kn);
                 } else {
-                    bdy_th_int(i,j,k) =  bdy_th_tmp(i,j,k);
-                    bdy_qv_int(i,j,k) = bdy_qv_tmp(i,j,k);
-                    bdy_r_int(i,j,k)  =  bdy_r_tmp(i,j,k);
+                    bdy_th_int(i,j,k) = bdy_th_tmp(i,j,klo);
+                    bdy_qv_int(i,j,k) = bdy_qv_tmp(i,j,klo);
+                    bdy_r_int(i,j,k)  =  bdy_r_tmp(i,j,klo);
                 }
             }
         });
+
+        // The cells this rank owns on this side, and those of them whose height lies outside
+        //    the WRF column (filled by the end policy above rather than interpolated)
+        if (n_outside) {
+            ReduceOps<ReduceOpSum, ReduceOpSum> count_op;
+            ReduceData<Real, Real> count_data(count_op);
+            using CountTuple = typename decltype(count_data)::Type;
+            count_op.eval(bx_th, count_data,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> CountTuple
+            {
+                if (!mask_c_arr(i,j,k)) { return {zero, zero}; }
+                const Real z_dst = bdy_c_z_dst(i,j,k);
+                const bool outside = (z_dst < bdy_c_z_src(i,j,klo) || z_dst >= bdy_c_z_src(i,j,khi));
+                return {one, (outside) ? one : zero};
+            });
+            CountTuple hv = count_data.value(count_op);
+            n_outside[0] += amrex::get<0>(hv);
+            n_outside[1] += amrex::get<1>(hv);
+        }
 
         ParallelFor(bx_u, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
@@ -537,7 +582,10 @@ convert_wrfbdy_data (const int itime,
                     Real dz_rat = (z_dst - z_lo_src) / (z_hi_src - z_lo_src);
                     bdy_u_int(i,j,k) = ( bdy_u_tmp(i,j,kend) -  bdy_u_tmp(i,j,kstart) ) * dz_rat +  bdy_u_tmp(i,j,kstart);
                 } else {
-                    bdy_u_int(i,j,k) =  bdy_u_tmp(i,j,k);
+                    // Outside the WRF column: hold the nearest source level, as the
+                    //    initial-state remap does for the winds
+                    bdy_u_int(i,j,k) = (z_dst < bdy_u_z_src(i,j,klo)) ? bdy_u_tmp(i,j,klo)
+                                                                      : bdy_u_tmp(i,j,khi);
                 }
             }
         });
@@ -568,7 +616,9 @@ convert_wrfbdy_data (const int itime,
                     Real dz_rat = (z_dst - z_lo_src) / (z_hi_src - z_lo_src);
                     bdy_v_int(i,j,k) = ( bdy_v_tmp(i,j,kend) -  bdy_v_tmp(i,j,kstart) ) * dz_rat +  bdy_v_tmp(i,j,kstart);
                 } else {
-                    bdy_v_int(i,j,k) =  bdy_v_tmp(i,j,k);
+                    // Outside the WRF column: hold the nearest source level, as u does above
+                    bdy_v_int(i,j,k) = (z_dst < bdy_v_z_src(i,j,klo)) ? bdy_v_tmp(i,j,klo)
+                                                                      : bdy_v_tmp(i,j,khi);
                 }
             }
         });
@@ -636,18 +686,13 @@ convert_wrfbdy_data (const int itime,
             const auto u_arr = xvel->const_array(mfi);
             const auto v_arr = yvel->const_array(mfi);
             const auto c_arr = cons->const_array(mfi);
-            wrfbdy_invariant_max(bx_u, mask_u_arr, bdy_u_int, u_arr, 0, c_arr, false,
-                                 bdy_u_z_src, bdy_u_z_dst, klo, khi, check_diff[0], check_ref[0]);
-            wrfbdy_invariant_max(bx_v, mask_v_arr, bdy_v_int, v_arr, 0, c_arr, false,
-                                 bdy_v_z_src, bdy_v_z_dst, klo, khi, check_diff[1], check_ref[1]);
-            wrfbdy_invariant_max(bx_th, mask_c_arr, bdy_th_int, c_arr, RhoTheta_comp, c_arr, true,
-                                 bdy_c_z_src, bdy_c_z_dst, klo, khi, check_diff[2], check_ref[2]);
+            wrfbdy_invariant_max(bx_u, mask_u_arr, bdy_u_int, u_arr, 0, c_arr, false, check_diff[0], check_ref[0]);
+            wrfbdy_invariant_max(bx_v, mask_v_arr, bdy_v_int, v_arr, 0, c_arr, false, check_diff[1], check_ref[1]);
+            wrfbdy_invariant_max(bx_th, mask_c_arr, bdy_th_int, c_arr, RhoTheta_comp, c_arr, true, check_diff[2], check_ref[2]);
             if (use_moist) {
-                wrfbdy_invariant_max(bx_qv, mask_c_arr, bdy_qv_int, c_arr, RhoQ1_comp, c_arr, true,
-                                     bdy_c_z_src, bdy_c_z_dst, klo, khi, check_diff[3], check_ref[3]);
+                wrfbdy_invariant_max(bx_qv, mask_c_arr, bdy_qv_int, c_arr, RhoQ1_comp, c_arr, true, check_diff[3], check_ref[3]);
             }
-            wrfbdy_invariant_max(bx_r, mask_c_arr, bdy_r_int, c_arr, Rho_comp, c_arr, false,
-                                 bdy_c_z_src, bdy_c_z_dst, klo, khi, check_diff[4], check_ref[4]);
+            wrfbdy_invariant_max(bx_r, mask_c_arr, bdy_r_int, c_arr, Rho_comp, c_arr, false, check_diff[4], check_ref[4]);
         }
 
     } // mfi
@@ -1151,6 +1196,12 @@ read_and_convert_from_wrfbdy (const int itime, const std::string& nc_bdy_file,
             pp.query("check_wrfbdy_invariant", check_invariant);
         }
 
+        // At the first boundary time, how many boundary cells lie outside the WRF column, as
+        //    the initial-state remap reports for the domain (cells in a corner where two sides
+        //    meet are counted on each)
+        Real n_outside[2] = {zero, zero};
+        Real* count_outside = (itime == 0) ? n_outside : nullptr;
+
         if (do_tendency) {
             convert_wrfbdy_data(itime-1, domain, bdy_data_xlo,
                                 wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
@@ -1184,28 +1235,40 @@ read_and_convert_from_wrfbdy (const int itime, const std::string& nc_bdy_file,
                             z_phys_cc, z_phys_nd,
                             mask_u.get(), mask_v.get(), mask_c.get(),
                             use_moist, use_theta_m_bdy, rebalance_wrf_state,
-                            check_invariant ? "xlo" : nullptr, &xvel, &yvel, &cons);
+                            check_invariant ? "xlo" : nullptr, &xvel, &yvel, &cons, count_outside);
         convert_wrfbdy_data(itime, domain, bdy_data_xhi,
                             wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
                             mapfac,
                             z_phys_cc, z_phys_nd,
                             mask_u.get(), mask_v.get(), mask_c.get(),
                             use_moist, use_theta_m_bdy, rebalance_wrf_state,
-                            check_invariant ? "xhi" : nullptr, &xvel, &yvel, &cons);
+                            check_invariant ? "xhi" : nullptr, &xvel, &yvel, &cons, count_outside);
         convert_wrfbdy_data(itime, domain, bdy_data_ylo,
                             wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
                             mapfac,
                             z_phys_cc, z_phys_nd,
                             mask_u.get(), mask_v.get(), mask_c.get(),
                             use_moist, use_theta_m_bdy, rebalance_wrf_state,
-                            check_invariant ? "ylo" : nullptr, &xvel, &yvel, &cons);
+                            check_invariant ? "ylo" : nullptr, &xvel, &yvel, &cons, count_outside);
         convert_wrfbdy_data(itime, domain, bdy_data_yhi,
                             wrf_MUB, wrf_C1H, wrf_C2H, wrf_C1F, wrf_C2F, wrf_RDNW, wrf_PHB,
                             mapfac,
                             z_phys_cc, z_phys_nd,
                             mask_u.get(), mask_v.get(), mask_c.get(),
                             use_moist, use_theta_m_bdy, rebalance_wrf_state,
-                            check_invariant ? "yhi" : nullptr, &xvel, &yvel, &cons);
+                            check_invariant ? "yhi" : nullptr, &xvel, &yvel, &cons, count_outside);
+
+        if (count_outside) {
+            ParallelDescriptor::ReduceRealSum(n_outside, 2);
+            Print() << "wrfbdy: " << n_outside[1] << " of " << n_outside[0] << " boundary cells (mass"
+                    << " points, summed over the sides) lie outside the WRF column and take the end"
+                    << " policy of the initial state: theta and rho extrapolated linearly, qv, u"
+                    << " and v held at the nearest level" << std::endl;
+            if (n_outside[1] > zero && !rebalance_wrf_state) {
+                Print() << "  (erf.rebalance_wrf_input = false, so their extrapolated density is"
+                        << " used as it is, as in the initial state)" << std::endl;
+            }
+        }
 
         if (is_anelastic) {
             if (do_tendency) {

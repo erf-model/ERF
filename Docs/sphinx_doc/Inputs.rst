@@ -2913,9 +2913,17 @@ List of Parameters
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_ysu_use_consistent_coriolis**  | Ignore above param and use the value from ERF coriolis   | Boolean            | false            |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.enable_ysu_countergradient**       | YSU only: apply the nonlocal countergradient             | Boolean            | true             |
-|                                          | corrections to heat, moisture and momentum (HGAMT,       |                    |                  |
-|                                          | HGAMQ, HGAMU, HGAMV); false gives strict HND06 mixing    |                    |                  |
+| **erf.enable_ysu_countergradient**       | YSU only: apply nonlocal countergradient fluxes to       | Boolean            | true             |
+|                                          | heat and momentum (HGAMT, HGAMU, HGAMV) in the vertical  |                    |                  |
+|                                          | implicit solves and HGAMT, HGAMQ in VPERT for PBL height |                    |                  |
+|                                          | diagnosis (moisture diffusion carries no -HGAMQ/h term,  |                    |                  |
+|                                          | as in WRF module_bl_ysu.F); false gives strict local     |                    |                  |
+|                                          | mixing. Aborts without vertical implicit thermal and     |                    |                  |
+|                                          | momentum diffusion (including RK2 anelastic and EB). Set |                    |                  |
+|                                          | ``erf.vert_implicit_fac = 1 1 1`` on compressible levels |                    |                  |
+|                                          | for full countergradient flux in all 3 RK stages; on     |                    |                  |
+|                                          | MidPoint anelastic levels stage 2 has fac = 0, so only   |                    |                  |
+|                                          | the midpoint predictor receives the countergradient flux |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_entrainment**           | YSU only: add the entrainment diffusivity at the         | Boolean            | true             |
 |                                          | first cell above the PBL top (HND06 A9-A13)              |                    |                  |
@@ -2942,6 +2950,24 @@ List of Parameters
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.ysu_rad_tend_limiter_magnitude**   | Bound on that tendency [K/s]; must be positive           | Real               | 1.0              |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.enable_ysu_shinhong**              | YSU only: apply Shin and Hong (2015) scale-aware         | Boolean            | false            |
+|                                          | gray-zone partitioning (pthnl/pq/pu on nonlocal          |                    |                  |
+|                                          | transport and pthl/pq/pu on unstable/neutral local       |                    |                  |
+|                                          | PBL K-profiles; mutually exclusive with                  |                    |                  |
+|                                          | ``erf.pbl_blend_length > 0``)                            |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.enable_ysu_shinhong_entrainment**  | YSU only, with ``erf.enable_ysu_shinhong``: also scale   | Boolean            | true             |
+|                                          | PBL-top entrainment diffusivity for momentum, heat and   |                    |                  |
+|                                          | moisture by pu, pthnl and pq                             |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.pbl_blend_length**                 | MRF and YSU only: Boutle et al. (2014) gray-zone         | Real >= 0          | 0.0              |
+|                                          | blending length scale [m] for vertical scalar            |                    |                  |
+|                                          | diffusivity; 0 disables blending (mutually exclusive     |                    |                  |
+|                                          | with ``erf.enable_ysu_shinhong`` on YSU)                 |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.pbl_blend_c_max**                  | MRF and YSU only: power-law ceiling coefficient          | Real > 0           | 0.1              |
+|                                          | [m^(2/3)/s] for ``erf.pbl_blend_length > 0``             |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_coriolis_freq**            | Coriolis frq. used for MRF PBL Scheme                    | Real               | 1.0e-4           |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_Ribcr**                    | Over land critical Richardson number for MRF PBL Scheme  | Real               | 0.5              |
@@ -2963,8 +2989,11 @@ List of Parameters
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_sf**                       | ratio of surface layer height to boundary layer height   | Real               | 0.1              |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.enable_mrf_countergradient**       | Enable countergradient correction terms in MRF PBL       | Boolean            | false            |
-|                                          | scheme                                                   |                    |                  |
+| **erf.enable_mrf_countergradient**       | Enable nonlocal countergradient heat and moisture fluxes | Boolean            | false            |
+|                                          | (HGAMT, HGAMQ) in MRF PBL scheme; requires vertical      |                    |                  |
+|                                          | implicit diffusion (set ``erf.vert_implicit_fac = 1 1 1``|                    |                  |
+|                                          | on compressible levels for all RK3 stages; MidPoint      |                    |                  |
+|                                          | anelastic levels apply it only in stage 1)               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_highres_bounds**           | Enable alternative high-resolution grid-dependent        | Boolean            | false            |
 |                                          | diffusivity bounds                                       |                    |                  |
@@ -4201,10 +4230,9 @@ List of Parameters
 |                                   | start, print for each side the largest difference        |                              |                    |
 |                                   | between the decoupled, interpolated boundary u, v,       |                              |                    |
 |                                   | theta, qv and density and the initial state built from   |                              |                    |
-|                                   | ``wrfinput`` (points whose height lies inside the WRF    |                              |                    |
-|                                   | column).  The two should agree when the files come from  |                              |                    |
-|                                   | the same real.exe run; the initial density matches only  |                              |                    |
-|                                   | without the rebalance                                    |                              |                    |
+|                                   | ``wrfinput``.  The two should agree when the files come  |                              |                    |
+|                                   | from the same real.exe run; the initial density matches  |                              |                    |
+|                                   | only without the rebalance                               |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.interp_atmos_from_coarse**  | For fine levels (lev > 0) with ``WRFInput``              | Boolean                      | false              |
 |                                   | initialization, interpolate atmospheric state (U, V, W,  |                              |                    |
@@ -6404,6 +6432,50 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | Eq. 9: 0.001 m). Must be below the surface layer's         | zref; stops at     |                  |
 |                                                    | reference height erf.most.zref. Giving it without          | start-up if not    |                  |
 |                                                    | seb_snow_roughness stops at start-up                       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
+|                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |
+|                                                    | surface layer (seb_moisture_layer_depth_m) and one in the  |                    |                  |
+|                                                    | layer below it, down to seb_deep_layer_depth_m. Water      |                    |                  |
+|                                                    | freezes where the layer is below 273.16 K and ice melts    |                    |                  |
+|                                                    | where it is above, over a time scale of 3300 s (their Eqs. |                    |                  |
+|                                                    | 9-10); the latent heat of fusion warms or cools T_s and    |                    |                  |
+|                                                    | T_deep (their Eqs. 1-2), neither past 273.16 K. Freezing   |                    |                  |
+|                                                    | leaves a liquid water content of 0.01. Snow slows the      |                    |                  |
+|                                                    | phase change by 1 - W_n / (W_n + W_crn), a canopy that of  |                    |                  |
+|                                                    | the surface layer by (1 - veg / 5)(1 - LAI / 30) (their    |                    |                  |
+|                                                    | Eqs. 8, 11), and the deep layer stops freezing once its    |                    |                  |
+|                                                    | ice is deeper than 4 C_s / c_g (their Eqs. 13-15): 0.034 m |                    |                  |
+|                                                    | at the default seb_surface_heat_capacity, so little deep   |                    |                  |
+|                                                    | ice forms there. The ice takes pore space: the hydrology   |                    |                  |
+|                                                    | bounds the water by the porosity less the ice and drains   |                    |                  |
+|                                                    | toward a field capacity scaled by the same ratio, and the  |                    |                  |
+|                                                    | soil-water factor uses a wilting point and field capacity  |                    |                  |
+|                                                    | scaled likewise (their Eqs. 16-17). Checkpointed. Needs    |                    |                  |
+|                                                    | seb_deep_prognostic_enable, a porosity above 0.01,         |                    |                  |
+|                                                    | seb_prognostic_t_min_k at or below and                     |                    |                  |
+|                                                    | seb_prognostic_t_max_k at or above 273.16,                 |                    |                  |
+|                                                    | seb_prognostic_q_min at or below 0.01 and                  |                    |                  |
+|                                                    | seb_prognostic_q_max at or above the porosity; stops       |                    |                  |
+|                                                    | otherwise. Stops with seb_soil_type_from_file: the ice uses|                    |                  |
+|                                                    | one porosity for the run, not each column's soil type's.   |                    |                  |
+|                                                    | Water columns hold no soil ice. Not included:              |                    |                  |
+|                                                    | sublimation of soil ice and the change of the soil thermal |                    |                  |
+|                                                    | coefficient with ice. false: no soil ice, results          |                    |                  |
+|                                                    | unchanged                                                  |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_ice_sfc_default**         | Ice content of the surface layer at the start [m^3/m^3 of  | Real in [0,        | 0.0              |
+|                                                    | liquid water equivalent], every land column and level; a   | porosity - 0.01];  |                  |
+|                                                    | restart takes it from the checkpoint. With                 | stops at start-up  |                  |
+|                                                    | seb_q_sfc_default it must not exceed the porosity. Giving  | if not             |                  |
+|                                                    | it without seb_soil_freezing_enable stops at start-up      |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_ice_deep_default**        | Ice content of the layer below the surface layer at the    | Real in [0,        | 0.0              |
+|                                                    | start [m^3/m^3 of liquid water equivalent], every land     | porosity - 0.01];  |                  |
+|                                                    | column and level; a restart takes it from the checkpoint.  | stops at start-up  |                  |
+|                                                    | With seb_q_deep_default it must not exceed the porosity.   | if not             |                  |
+|                                                    | Giving it without seb_soil_freezing_enable stops at start- |                    |                  |
+|                                                    | up                                                         |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **Diagnostics Control Parameters**                 |                                                            |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+

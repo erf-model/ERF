@@ -61,8 +61,12 @@ seb_type_counts (const iMultiFab* soil, const iMultiFab* vegetation, const iMult
                                    m->DistributionMap() == land_mask.DistributionMap()));
     }
 
-    for (MFIter mfi(land_mask); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // The threads share the counts: HostDevice::Atomic::Add is an OpenMP atomic on the host.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(land_mask, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         const auto mask = land_mask.const_array(mfi);
         const auto s = soil ? soil->const_array(mfi) : Array4<const int>{};
         const auto v = vegetation ? vegetation->const_array(mfi) : Array4<const int>{};
@@ -105,6 +109,9 @@ seb_above_porosity (const MultiFab& q, const iMultiFab& soil, const iMultiFab* l
     AMREX_ALWAYS_ASSERT(soil.boxArray() == q.boxArray() && soil.DistributionMap() == q.DistributionMap());
     AMREX_ALWAYS_ASSERT(!land_mask || (land_mask->boxArray() == q.boxArray() &&
                                        land_mask->DistributionMap() == q.DistributionMap()));
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     for (MFIter mfi(q, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         const auto q_arr = q.const_array(mfi);
@@ -141,6 +148,9 @@ seb_roughness_map (const iMultiFab& vegetation, const iMultiFab& land_mask, Real
     const SEBTypeTablesOnDevice device_tables;
     const SEBTypeTables* const tables = device_tables.data();
     const Real z0_soil = noahmp_soil_roughness;
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     for (MFIter mfi(z0, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.growntilebox(ng);
         const auto v = vegetation.const_array(mfi);

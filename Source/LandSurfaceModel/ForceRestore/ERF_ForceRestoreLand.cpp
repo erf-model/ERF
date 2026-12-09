@@ -70,6 +70,7 @@ ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
     m_precip.resize(nlevs_max);
     m_hydro.resize(nlevs_max);
     m_snow.resize(nlevs_max);
+    m_soil_ice.resize(nlevs_max);
 }
 
 void
@@ -124,6 +125,8 @@ ForceRestoreLand::define_level (int lev,
     m_hydro.define_level(lev, rad_choice, ba2d, dm, ng_sfc);
     // The snow water equivalent and its running totals (a no-op when it is off).
     m_snow.define_level(lev, rad_choice, ba2d, dm, ng_sfc);
+    // The soil ice and its running totals (a no-op when it is off).
+    m_soil_ice.define_level(lev, rad_choice, ba2d, dm, ng_sfc);
 
     // The downwelling radiation at the ground (surface_downwelling()): on a level that
     // sweeps, for a nest below it; on a nest, what the parent hands it. One ghost column:
@@ -254,9 +257,18 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
     if (!defined(lev)) { return out; }
     seb_assert_land_mask_layout(land_mask, *m_sw_flux_sfc[lev], "ForceRestoreLand::residual");
     assert_footprint_layout(footprint, *m_sw_flux_sfc[lev], "ForceRestoreLand::residual");
-    // Untiled: the work below is per surface column. The boxes are the state's, flattened.
-    for (MFIter mfi(*m_sw_flux_sfc[lev], false); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // GPU-safe reduction for SEB residuals: sum, abs(max) and column count
+    ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum> seb_reduce_ops;
+    ReduceData<amrex::Real, amrex::Real, amrex::Long> seb_reduce_data(seb_reduce_ops);
+    using SEBReduceTuple = typename decltype(seb_reduce_data)::Type;
+
+    // Tiled: the work below is per surface column, and the tiles partition the valid
+    // boxes. The boxes are the state's, flattened.
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(*m_sw_flux_sfc[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         const auto& lo = bx.loVect();
         const auto& hi = bx.hiVect();
         Box xy_box(IntVect(lo[0], lo[1], 0), IntVect(hi[0], hi[1], 0));
@@ -273,12 +285,6 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
         if (skip_footprints) { foot_arr = footprint->const_array(mfi); }
         // Nor is a water column (land mask 0).
         const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
-
-        // GPU-safe reduction for SEB residuals
-        ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum> seb_reduce_ops;
-        ReduceData<amrex::Real, amrex::Real, amrex::Long> seb_reduce_data(seb_reduce_ops);
-
-        using SEBReduceTuple = typename decltype(seb_reduce_data)::Type;
 
         seb_reduce_ops.eval(xy_box, seb_reduce_data,
             [=] AMREX_GPU_DEVICE (int i, int j, int /*k_unused*/) -> SEBReduceTuple {
@@ -299,16 +305,13 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
                 return {res, std::abs(res), amrex::Long(1)};
             }
         );
-
-        // Copy results from device to host
-        amrex::Gpu::synchronize();
-        auto seb_reduce_tuple = seb_reduce_data.value(seb_reduce_ops);
-
-        // Accumulate into global results
-        out.sum += amrex::get<0>(seb_reduce_tuple);
-        out.max = std::max(out.max, amrex::get<1>(seb_reduce_tuple));
-        out.columns += amrex::get<2>(seb_reduce_tuple);
     }
+
+    // Copy results from device to host
+    auto seb_reduce_tuple = seb_reduce_data.value(seb_reduce_ops);
+    out.sum = amrex::get<0>(seb_reduce_tuple);
+    out.max = std::max(out.max, amrex::get<1>(seb_reduce_tuple));
+    out.columns = amrex::get<2>(seb_reduce_tuple);
     ParallelDescriptor::ReduceRealSum(out.sum);
     ParallelDescriptor::ReduceRealMax(out.max);
     ParallelDescriptor::ReduceLongSum(out.columns);
@@ -371,17 +374,19 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         return stats;
     }
 
-    // Initialize diagnostics for T_s and q_s
-    amrex::Real t_s_sum = 0.0;
-    amrex::Real t_s_max_val = -std::numeric_limits<amrex::Real>::max();
-    amrex::Real q_s_sum = 0.0;
-    amrex::Real q_s_max_val = -std::numeric_limits<amrex::Real>::max();
-    amrex::Long n_prog_columns = 0;
+    // GPU-safe update for prognostic T_s and q_s with reductions
+    ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax, ReduceOpSum> prog_reduce_ops;
+    ReduceData<amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Long> prog_reduce_data(prog_reduce_ops);
+    using ProgReduceTuple = typename decltype(prog_reduce_data)::Type;
 
-    // Untiled: the force-restore update is applied in place, so visiting a column
-    // twice would advance it twice in one step. The boxes are the state's, flattened.
-    for (MFIter mfi(*m_t_sfc[lev], false); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // The force-restore update is applied in place, so each column must be visited
+    // once: the tiles partition the valid boxes (never grown ones), and the kernel
+    // reads no neighbor column. The boxes are the state's, flattened.
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(*m_t_sfc[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         const auto& lo = bx.loVect();
         const auto& hi = bx.hiVect();
         Box xy_box(IntVect(lo[0], lo[1], 0), IntVect(hi[0], hi[1], 0));
@@ -412,12 +417,6 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         if (melt_first) { swe_arr = m_snow.swe(lev)->const_array(mfi); }
         // So does a water column (land mask 0): the update is a soil's.
         const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
-
-        // GPU-safe update for prognostic T_s and q_s with reductions
-        ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax, ReduceOpSum> prog_reduce_ops;
-        ReduceData<amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Long> prog_reduce_data(prog_reduce_ops);
-
-        using ProgReduceTuple = typename decltype(prog_reduce_data)::Type;
 
         prog_reduce_ops.eval(xy_box, prog_reduce_data,
                 [=,  C_s=rad_choice.seb_surface_heat_capacity,
@@ -475,18 +474,15 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 // Return for reduction: sum T_s, max T_s, sum q_s, max q_s, one column
                 return {t_s_new, std::abs(t_s_new), q_s_new, std::abs(q_s_new), amrex::Long(1)};
             });
-
-        // Copy results from device to host
-        amrex::Gpu::synchronize();
-        auto prog_reduce_tuple = prog_reduce_data.value(prog_reduce_ops);
-
-        // Accumulate into global results
-        t_s_sum += amrex::get<0>(prog_reduce_tuple);
-        t_s_max_val = std::max(t_s_max_val, amrex::get<1>(prog_reduce_tuple));
-        q_s_sum += amrex::get<2>(prog_reduce_tuple);
-        q_s_max_val = std::max(q_s_max_val, amrex::get<3>(prog_reduce_tuple));
-        n_prog_columns += amrex::get<4>(prog_reduce_tuple);
     }
+
+    // Copy results from device to host: the diagnostics for T_s and q_s
+    auto prog_reduce_tuple = prog_reduce_data.value(prog_reduce_ops);
+    amrex::Real t_s_sum = amrex::get<0>(prog_reduce_tuple);
+    amrex::Real t_s_max_val = amrex::get<1>(prog_reduce_tuple);
+    amrex::Real q_s_sum = amrex::get<2>(prog_reduce_tuple);
+    amrex::Real q_s_max_val = amrex::get<3>(prog_reduce_tuple);
+    amrex::Long n_prog_columns = amrex::get<4>(prog_reduce_tuple);
 
     // The force-restore kernels return a zero tendency on any
     // non-finite input, so a NaN here means the state itself was
@@ -534,6 +530,50 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         }
     }
 
+    // The soil ice (ERF_ForceRestoreSoilIce.H), after the snow and before the hydrology:
+    // water freezes or ice melts at the temperatures the balance and the snow left, the
+    // latent heat changes T_s and T_deep, and the hydrology below sees the pore space the
+    // ice leaves.
+    const bool ice_on = rad_choice.seb_soil_freezing_enable && m_soil_ice.defined(lev);
+    if (ice_on) {
+        amrex::Real t_s_sum_ice = 0.0;
+        amrex::Real t_s_max_ice = -std::numeric_limits<amrex::Real>::max();
+        amrex::Real q_s_sum_ice = 0.0;
+        amrex::Real q_s_max_ice = -std::numeric_limits<amrex::Real>::max();
+        // The vegetation fraction of each column, as the surface layer last formed it
+        // (seb_surface_moisture); bare ground without it.
+        const bool vegetated = rad_choice.seb_vegetation_type != 0 && m_moisture[lev] != nullptr;
+        const ForceRestoreSoilIce::StepSums is = m_soil_ice.step(
+            lev, *m_t_sfc[lev], *m_t_deep[lev], *m_q_sfc[lev], *m_q_deep[lev],
+            snow_on ? m_snow.swe(lev) : nullptr,
+            vegetated ? m_moisture[lev].get() : nullptr, erf_surface_moisture::VegetationFraction,
+            footprint, dt_step, ForceRestoreSoilIce::params(rad_choice),
+            t_s_sum_ice, t_s_max_ice, q_s_sum_ice, q_s_max_ice, land_mask);
+        // The latent heat changed T_s and the phase change q_s: the step's T_s and q_s
+        // statistics are those after it (and before the hydrology, as without the ice).
+        t_s_sum = t_s_sum_ice;
+        t_s_max_val = t_s_max_ice;
+        q_s_sum = q_s_sum_ice;
+        q_s_max_val = q_s_max_ice;
+        if (is.bad_columns > 0) {
+            amrex::Abort("ForceRestoreLand: non-finite temperature or soil water, or "
+                         "non-finite or negative soil ice, at the force-restore soil ice step at level " +
+                         std::to_string(lev) + ", step " + std::to_string(nstep));
+        }
+        if (rad_choice.verbosity >= 2 && is.columns > 0) {
+            const amrex::Real inv_n = amrex::Real(1.0) / static_cast<amrex::Real>(is.columns);
+            amrex::Print() << "Force-restore soil ice at level " << lev << ", step " << nstep
+                           << " (column means, kg/m^2): surface freeze = " << is.sfc_freeze * inv_n
+                           << ", surface melt = " << is.sfc_melt * inv_n
+                           << ", deep freeze = " << is.deep_freeze * inv_n
+                           << ", deep melt = " << is.deep_melt * inv_n
+                           << ", surface ice = " << is.sfc_ice * inv_n
+                           << ", deep ice = " << is.deep_ice * inv_n
+                           << "; max layer water budget residual = " << is.max_water_residual
+                           << " kg/m^2, heat = " << is.max_heat_residual << " J/m^2\n";
+        }
+    }
+
     if (rad_choice.seb_hydrology_enabled()) {
         const ForceRestoreHydrology::StepSums hs = m_hydro.step(
             lev, *m_t_sfc[lev], *m_q_sfc[lev], *m_q_deep[lev], *m_t_deep[lev],
@@ -541,7 +581,7 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             dt_step, ForceRestoreHydrology::params(rad_choice),
             m_precip.rain(lev, dt_step),
             snow_on ? m_snow.soil_water(lev) : nullptr,
-            land_mask);
+            land_mask, ice_on ? m_soil_ice.ice(lev) : nullptr);
         if (m_q_sfc[lev]->contains_nan(0, 1, 0) || m_q_deep[lev]->contains_nan(0, 1, 0) ||
             m_t_deep[lev]->contains_nan(0, 1, 0)) {
             amrex::Abort("ForceRestoreLand: non-finite soil water or deep temperature "
@@ -639,6 +679,12 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
 
     const MultiFab& q_s = *m_q_sfc[lev];
     const MultiFab& t_s = *m_t_sfc[lev];
+    // The ice of the surface layer (erf.radiation.seb_soil_freezing_enable), or nullptr. It
+    // takes pore space from the liquid water: the porosity, field capacity and wilting
+    // point of the column fall in proportion (Boone et al. 2000, Eqs. 16-17).
+    const MultiFab* soil_ice = m_soil_ice.ice(lev);
+    // The porosity of a column without a soil category (set with the deep reservoir).
+    const Real porosity_input = m_rad->seb_soil_porosity;
     // The shortwave down at the surface, from the net the balance holds and the albedo.
     const MultiFab* sw_net = m_sw_flux_sfc[lev].get();
     const MultiFab* albedo = m_alb_sw[lev].get();
@@ -660,6 +706,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
         const auto soil_arr = soil_map ? maps.soil->const_array(mfi) : Array4<const int>{};
         const auto veg_arr = veg_map ? maps.vegetation->const_array(mfi) : Array4<const int>{};
         const auto mask_arr = use_mask ? maps.land_mask->const_array(mfi) : Array4<const int>{};
+        const auto ice_arr = soil_ice ? soil_ice->const_array(mfi) : Array4<const Real>{};
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             // The maps apply on land (land mask >= 1); a water column keeps the inputs'.
@@ -690,6 +737,17 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
                     c_rgl = vp.rgl;
                     c_t_opt = vp.t_opt;
                     c_hs = c_vegetated ? vp.hs : Real(0.0);
+                }
+            }
+
+            if (ice_arr) {
+                const Real w_sf = ice_arr(i, j, k, ForceRestoreSoilIce::Surface);
+                const Real w_sat = has_soil ? c_smc_max : porosity_input;
+                if (w_sf > Real(0.0) && w_sat > Real(0.0)) {
+                    const Real ratio = force_restore_soil_ice_porosity(w_sat, w_sf) / w_sat;
+                    c_wilt *= ratio;
+                    c_fc *= ratio;
+                    c_smc_max *= ratio;
                 }
             }
 
@@ -785,6 +843,7 @@ ForceRestoreLand::write_checkpoint (int lev, const std::string& checkpointname) 
     }
     m_hydro.write_checkpoint(lev, checkpointname);
     m_snow.write_checkpoint(lev, checkpointname);
+    m_soil_ice.write_checkpoint(lev, checkpointname);
 }
 
 void
@@ -915,6 +974,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     }
     m_hydro.read_checkpoint(lev, restart_chkfile, period);
     m_snow.read_checkpoint(lev, restart_chkfile, period);
+    m_soil_ice.read_checkpoint(lev, restart_chkfile, period);
 }
 
 Vector<MultiFab*>
@@ -932,6 +992,10 @@ ForceRestoreLand::seb_prognostic_fields (int lev)
     if (m_snow.defined(lev)) {
         out.push_back(m_snow.swe(lev));
         out.push_back(m_snow.totals(lev));
+    }
+    if (m_soil_ice.defined(lev)) {
+        out.push_back(m_soil_ice.ice(lev));
+        out.push_back(m_soil_ice.totals(lev));
     }
     return out;
 }
