@@ -118,6 +118,31 @@ TEST(TwoStreamSWKernels, ConservativeLayerNeitherAbsorbsNorCreatesEnergy)
     }
 }
 
+// A conservative layer at the limit k = 0, where the layer solution loses the most
+// precision (erf-model/ERF#5491): the floor on k must keep it accurate in single
+// precision too. The inputs are exact in float. With omega = 1 the diffuse terms
+// are closed form, R_dif = gamma1 tau / (1 + gamma1 tau) with gamma1 = (3 - 3g)/4;
+// R_dir and T_dir are from a long-double evaluation with k -> 0. In single
+// precision the floor k^2 >= 1e-12 used before gave errors of 3e-4 to 4e-3 here;
+// the floor k >= 1e-3/(1 + gamma1 tau) gives at most 5e-6.
+TEST(TwoStreamSWKernels, ConservativeLayerAtKZeroMatchesReference)
+{
+    struct Case { amrex::Real tau, R_dir, T_dir; };
+    const Case cases[] = { {0.125, 0.0499174616170, 0.1712817553116},
+                           {1.0,   0.2489120754545, 0.6157526413089},
+                           {16.0,  0.7812499999980, 0.2187500000004} };
+    const amrex::Real g = 0.75, mu0 = 0.5, gamma1 = 0.1875;
+    const amrex::Real tol = 5.0e-5;
+    for (const Case& c : cases) {
+        SCOPED_TRACE("tau=" + std::to_string(c.tau));
+        const TwoStreamLayerSW L = compute_sw_layer_two_stream(c.tau, 1.0, g, mu0);
+        EXPECT_NEAR(L.R_dif, gamma1 * c.tau / (1.0 + gamma1 * c.tau), tol);
+        EXPECT_NEAR(L.T_dif, 1.0 / (1.0 + gamma1 * c.tau), tol);
+        EXPECT_NEAR(L.R_dir, c.R_dir, tol);
+        EXPECT_NEAR(L.T_dir, c.T_dir, tol);
+    }
+}
+
 TEST(TwoStreamSWKernels, PartlyAbsorbingLayerStaysWithinPhysicalBounds)
 {
     for (amrex::Real omega : {0.3, 0.9, 0.9999}) {

@@ -2855,7 +2855,7 @@ ERF_GPU_TEST(ScalarDiffusionPolicy, AppendedVaporConservativeImplicitColumns)
             ImplicitDiffForStateLU_T(
                 column, column, 0, vapor, dt, gradient, state.array(),
                 znd.const_array(), detj.const_array(), inv, {},
-                mu.const_array(), solver, bcs.data(), false, fac, false,
+                mu.const_array(), solver, bcs.data(), false, fac,
                 mf.const_array(), mf.const_array(), false);
           }
           FArrayBox host(ghosts, NVAR_max, The_Pinned_Arena());

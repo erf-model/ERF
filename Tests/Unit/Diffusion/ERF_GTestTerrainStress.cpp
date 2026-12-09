@@ -943,13 +943,13 @@ TEST(TerrainStress, ImplicitSolveRemovesExactlyTheFluxItPutsBack)
         ImplicitDiffForMomLU_T<0>(col, c.domain, 0, double(300.0), col_kext.const_array(),
                                   cons.const_array(), mom.array(), c.s13i.const_array(), c.s13i.const_array(),
                                   c.z_nd.const_array(), c.detJ.const_array(), dxInv, c.mu_turb.const_array(),
-                                  solver, c.bcs.data(), false, Real(1.0), false,
+                                  solver, c.bcs.data(), false, Real(1.0),
                                   c.mf_ux.const_array(), c.mf_uy.const_array(), metric);
       } else {
         ImplicitDiffForMomLU_T<1>(col, c.domain, 0, double(300.0), col_kext.const_array(),
                                   cons.const_array(), mom.array(), c.s23i.const_array(), c.s23i.const_array(),
                                   c.z_nd.const_array(), c.detJ.const_array(), dxInv, c.mu_turb.const_array(),
-                                  solver, c.bcs.data(), false, Real(1.0), false,
+                                  solver, c.bcs.data(), false, Real(1.0),
                                   c.mf_vx.const_array(), c.mf_vy.const_array(), metric);
       }
       Gpu::streamSynchronize();

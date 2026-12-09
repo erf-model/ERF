@@ -130,7 +130,7 @@ struct ColumnCase
     ImplicitDiffForStateLU_T(col, domain, 0, RhoTheta_comp, double(DT), neumann, cons.array(),
                              z_nd.const_array(), detJ.const_array(), dxInv,
                              Array4<const Real>{}, mu.const_array(), solver, bcs.data(),
-                             false, Real(1.0), false,
+                             false, Real(1.0),
                              mf_m_x.const_array(), mf_m_y.const_array(), metric);
     Gpu::streamSynchronize();
   }
@@ -142,7 +142,7 @@ struct ColumnCase
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(),
                               z_nd.const_array(), detJ.const_array(), dxInv,
-                              mu.const_array(), solver, bcs.data(), false, Real(1.0), false,
+                              mu.const_array(), solver, bcs.data(), false, Real(1.0),
                               mf_u_x.const_array(), mf_u_y.const_array(), metric);
     Gpu::streamSynchronize();
   }
@@ -156,7 +156,7 @@ struct ColumnCase
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(),
                               z_nd.const_array(), detJ.const_array(), dxInv,
-                              mu.const_array(), solver, bcs.data(), false, Real(1.0), false,
+                              mu.const_array(), solver, bcs.data(), false, Real(1.0),
                               mf_u_x.const_array(), mf_u_y.const_array(), metric);
     Gpu::streamSynchronize();
   }

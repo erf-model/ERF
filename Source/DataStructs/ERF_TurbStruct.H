@@ -1106,7 +1106,7 @@ public:
 
   /**
    * @brief Query whether the selected PBL scheme adds nonlocal countergradient
-   *        heat fluxes (HGAMT_v) to the implicit vertical theta solve.
+   *        heat fluxes (HGAMT_v) to vertical theta diffusion.
    * @return True when MRF or YSU is selected with its countergradient switch enabled.
    */
   bool uses_theta_countergradient () const noexcept
@@ -1117,7 +1117,7 @@ public:
 
   /**
    * @brief Query whether the selected PBL scheme adds nonlocal countergradient
-   *        moisture fluxes (HGAMQ_v) to the implicit vertical water-vapor solve.
+   *        moisture fluxes (HGAMQ_v) to vertical water-vapor diffusion.
    * @return True when MRF is selected with enable_mrf_countergradient (WRF's YSU
    *         uses HGAMQ only in VPERT for PBL height diagnosis, not in qv diffusion).
    */
@@ -1128,7 +1128,7 @@ public:
 
   /**
    * @brief Query whether the selected PBL scheme adds nonlocal countergradient
-   *        momentum fluxes (HGAMU_v, HGAMV_v) to the implicit vertical momentum solves.
+   *        momentum fluxes (HGAMU_v, HGAMV_v) to vertical horizontal-momentum diffusion.
    * @return True when YSU is selected with enable_ysu_countergradient.
    */
   bool uses_momentum_countergradient () const noexcept

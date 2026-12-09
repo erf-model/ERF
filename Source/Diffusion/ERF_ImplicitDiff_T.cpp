@@ -69,7 +69,6 @@ TerrainMetricScalarCoeffs (int i, int j, int k, int dom_klo, int dom_khi,
  * @param[in   ] bc_ptr container with boundary conditions
  * @param[in   ] use_SurfLayer whether we have turned on subgrid diffusion
  * @param[in   ] implicit_fac if 1 then fully implicit; if 0 then fully explicit
- * @param[in   ] use_scalar_countergradient whether to include scalar countergradient correction
  * @param[in   ] mf_mx x map factor at cell centers
  * @param[in   ] mf_my y map factor at cell centers
  * @param[in   ] implicit_metric erf.implicit_terrain_metric: add the compact terrain-metric
@@ -92,7 +91,6 @@ ImplicitDiffForStateLU_T (const Box& bx,
                           const BCRec* bc_ptr,
                           const bool use_SurfLayer,
                           const Real implicit_fac,
-                          const bool use_scalar_countergradient,
                           const Array4<const Real>& mf_mx,
                           const Array4<const Real>& mf_my,
                           const bool implicit_metric)
@@ -221,21 +219,6 @@ ImplicitDiffForStateLU_T (const Box& bx,
                     RHS_a(i,j,klo) += -Fact * rhoAlpha_lo * bc_neumann_vals[2]; // NOTE: N_val = d_z(\phi)
                 }
 
-                // Add countergradient correction to RHS at bottom boundary.
-                // NOTE: The lower face at klo carries no countergradient flux -- the
-                //       total surface flux is supplied by the surface layer model or the
-                //       Neumann BC, while gamma represents nonlocal transport interior to
-                //       the PBL.  Only the upper face contributes here.
-                if (use_scalar_countergradient && (n == RhoTheta_comp || n == RhoQ1_comp)) {
-                    const int gam_comp = (n == RhoTheta_comp) ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
-                    const Real gam_hi = myhalf * (mu_turb(i, j, klo, gam_comp) + mu_turb(i, j, klo+1, gam_comp));
-                    RHS_a(i,j,klo) -= Fact * rhoAlpha_hi * gam_hi;
-                    if (!at_zlo) {
-                        const Real gam_lo = myhalf * (mu_turb(i, j, klo, gam_comp) + mu_turb(i, j, klo-1, gam_comp));
-                        RHS_a(i,j,klo) += Fact * rhoAlpha_lo * gam_lo;
-                    }
-                }
-
                 RHS_a(i,j,klo)    /= b_tmp;         // NOTE: this is now "rho"
                 coeffG_a(i,j,klo)  = c_tmp / b_tmp; // NOTE: this is now "gamma"
             }
@@ -263,24 +246,6 @@ ImplicitDiffForStateLU_T (const Box& bx,
                 inv_b2_tmp = one / (b_tmp - a_tmp * coeffG_a(i,j,k-1));
 
                 RHS_a(i,j,k)    = detJ(i,j,k) * cell_data(i,j,k,n); // NOTE: this is rho*phi; solution is phi
-
-                // Add countergradient correction to RHS in interior
-                if (use_scalar_countergradient && (n == RhoTheta_comp || n == RhoQ1_comp)) {
-                    const int gam_comp = (n == RhoTheta_comp) ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
-                    const Real gam_k   = mu_turb(i, j, k,   gam_comp);
-                    const Real gam_km1 = mu_turb(i, j, k-1, gam_comp);
-                    const Real gam_kp1 = mu_turb(i, j, k+1, gam_comp);
-                    const Real gam_hi  = myhalf * (gam_k + gam_kp1); // at k+½
-                    const Real gam_lo  = myhalf * (gam_k + gam_km1); // at k-½
-                    // Countergradient flux divergence (implicit contribution to RHS):
-                    //   -Fact * [ρα_{k+½}·γ_{k+½} - ρα_{k-½}·γ_{k-½}]
-                    // NOTE: no 1/met_h_zeta here.  met_h_zeta appears in a_tmp/c_tmp only
-                    //       because the diffusive flux contains an inner vertical
-                    //       derivative d(phi)/dz ~ dz_inv/h_zeta * delta_phi.  The
-                    //       countergradient piece contains no derivative, so it takes only
-                    //       the outer dz_inv already carried in Fact.
-                    RHS_a(i,j,k) -= Fact * (rhoAlpha_hi * gam_hi - rhoAlpha_lo * gam_lo);
-                }
 
                 RHS_a(i,j,k)    = (RHS_a(i,j,k) - a_tmp * RHS_a(i,j,k-1)) * inv_b2_tmp; // NOTE: This is now "rho"
                 coeffG_a(i,j,k) = c_tmp * inv_b2_tmp; // NOTE: this is now "gamma"
@@ -318,21 +283,6 @@ ImplicitDiffForStateLU_T (const Box& bx,
                     RHS_a(i,j,khi) -= c_tmp * (cell_data(i,j,khi+1,n) / cell_data(i,j,khi+1,Rho_comp));
                 } else if (neumann_on_zhi) {
                     RHS_a(i,j,khi) -= -Fact * rhoAlpha_hi * bc_neumann_vals[5]; // NOTE: N_val = d_z(\phi)
-                }
-
-                // Add countergradient correction to RHS at top boundary.
-                // NOTE: The lower face at khi always carries the countergradient flux, which
-                //       row khi-1 has already taken out of the cell below; without it here
-                //       that flux would leave the column.  The upper face carries it only at
-                //       a coarse/fine boundary -- the domain top is a lid for gamma.
-                if (use_scalar_countergradient && (n == RhoTheta_comp || n == RhoQ1_comp)) {
-                    const int gam_comp = (n == RhoTheta_comp) ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
-                    const Real gam_lo = myhalf * (mu_turb(i, j, khi, gam_comp) + mu_turb(i, j, khi-1, gam_comp));
-                    RHS_a(i,j,khi) += Fact * rhoAlpha_lo * gam_lo;
-                    if (!at_zhi) {
-                        const Real gam_hi = myhalf * (mu_turb(i, j, khi, gam_comp) + mu_turb(i, j, khi+1, gam_comp));
-                        RHS_a(i,j,khi) -= Fact * rhoAlpha_hi * gam_hi;
-                    }
                 }
 
                 // First solve
@@ -467,7 +417,6 @@ MomFaceCellHeight (int i, int j, int k, const Array4<const Real>& z_nd) noexcept
  * @param[in   ] bc_ptr container with boundary conditions
  * @param[in   ] use_SurfLayer whether we have turned on subgrid diffusion
  * @param[in   ] implicit_fac if 1 then fully implicit; if 0 then fully explicit
- * @param[in   ] use_ysu_mom_countergradient whether to include YSU momentum countergradient correction
  * @param[in   ] mf_x x map factor at the faces of this component (u: mf_ux, v: mf_vx)
  * @param[in   ] mf_y y map factor at the faces of this component (u: mf_uy, v: mf_vy)
  * @param[in   ] implicit_metric erf.implicit_terrain_metric: add the compact terrain-metric
@@ -492,7 +441,6 @@ ImplicitDiffForMomLU_T (const Box& bx,
                         const BCRec* bc_ptr,
                         const bool use_SurfLayer,
                         const Real implicit_fac,
-                        const bool use_ysu_mom_countergradient,
                         const Array4<const Real>& mf_x,
                         const Array4<const Real>& mf_y,
                         const bool implicit_metric)
@@ -681,29 +629,6 @@ ImplicitDiffForMomLU_T (const Box& bx,
                   RHS_a(i,j,klo) += Fact * (tau_corr(i,j,klo+1) - tau_corr(i,j,klo));
               }
 
-              // Add YSU momentum countergradient correction at bottom boundary.
-              // NOTE: As for the scalars, the lower face at the domain bottom carries no
-              //       countergradient flux -- the surface stress is supplied by the
-              //       surface layer model or the wall BC above.  At a coarse/fine boundary
-              //       the lower face is an interior face and carries it, as in the
-              //       interior rows (erf-model/ERF#4822).
-              // NOTE: The sign matches the scalar path: tau_i3 = -rho*K*(du_i/dz - gamma_i),
-              //       so the countergradient piece of the flux is +rho*K*gamma_i and its
-              //       divergence enters the RHS with a minus sign.
-              if (use_ysu_mom_countergradient) {
-                  const int hgam_comp = (stagdir == 0) ? EddyDiff::HGAMU_v : EddyDiff::HGAMV_v;
-                  // Average HGAM* to the staggered face
-                  const Real gam_klo = myhalf * (mu_turb(i,j,klo  ,hgam_comp) + mu_turb(i-ioff,j-joff,klo  ,hgam_comp));
-                  const Real gam_kp1 = myhalf * (mu_turb(i,j,klo+1,hgam_comp) + mu_turb(i-ioff,j-joff,klo+1,hgam_comp));
-                  const Real gam_hi  = myhalf * (gam_klo + gam_kp1);
-                  RHS_a(i,j,klo) -= Fact * rhoAlpha_hi * gam_hi;
-                  if (klo != dom_klo) {
-                      const Real gam_km1 = myhalf * (mu_turb(i,j,klo-1,hgam_comp) + mu_turb(i-ioff,j-joff,klo-1,hgam_comp));
-                      const Real gam_lo  = myhalf * (gam_klo + gam_km1);
-                      RHS_a(i,j,klo) += Fact * rhoAlpha_lo * gam_lo;
-                  }
-              }
-
               b_tmp      = detJface * rhoface - a_tmp - c_tmp;
               inv_b2_tmp = one;
 
@@ -736,18 +661,6 @@ ImplicitDiffForMomLU_T (const Box& bx,
 
               RHS_a(i,j,k)    = detJface * face_data(i,j,k); // NOTE: this is momenta; solution is velocity
               RHS_a(i,j,k)   += Fact * (tau_corr(i,j,k+1) - tau_corr(i,j,k));
-
-              // Add YSU momentum countergradient correction
-              if (use_ysu_mom_countergradient) {
-                  const int hgam_comp = (stagdir == 0) ? EddyDiff::HGAMU_v : EddyDiff::HGAMV_v;
-                  // Average HGAM* to the staggered face
-                  const Real gam_k   = myhalf * (mu_turb(i,j,k  ,hgam_comp) + mu_turb(i-ioff,j-joff,k  ,hgam_comp));
-                  const Real gam_km1 = myhalf * (mu_turb(i,j,k-1,hgam_comp) + mu_turb(i-ioff,j-joff,k-1,hgam_comp));
-                  const Real gam_kp1 = myhalf * (mu_turb(i,j,k+1,hgam_comp) + mu_turb(i-ioff,j-joff,k+1,hgam_comp));
-                  const Real gam_hi  = myhalf * (gam_k + gam_kp1); // at k+1/2
-                  const Real gam_lo  = myhalf * (gam_k + gam_km1); // at k-1/2
-                  RHS_a(i,j,k) -= Fact * (rhoAlpha_hi * gam_hi - rhoAlpha_lo * gam_lo);
-              }
 
               RHS_a(i,j,k)    = (RHS_a(i,j,k) - a_tmp * RHS_a(i,j,k-1)) * inv_b2_tmp; // NOTE: This is now "rho"
               coeffG_a(i,j,k) = c_tmp * inv_b2_tmp; // NOTE: this is now "gamma"
@@ -802,26 +715,6 @@ ImplicitDiffForMomLU_T (const Box& bx,
                   RHS_a(i,j,khi) -= c_tmp * wall_velocity;
               }
 
-              // Add YSU momentum countergradient correction at top boundary.
-              // NOTE: The lower face at khi is the interior face shared with row khi-1, which
-              //       has already taken this flux out of the cell below, so it always carries
-              //       it; without it here the flux left the column (erf-model/ERF#4822).  The
-              //       upper face carries it only at a coarse/fine boundary -- the domain top
-              //       is a lid for gamma, as for the scalars.
-              if (use_ysu_mom_countergradient) {
-                  const int hgam_comp = (stagdir == 0) ? EddyDiff::HGAMU_v : EddyDiff::HGAMV_v;
-                  // Average HGAM* to the staggered face
-                  const Real gam_khi = myhalf * (mu_turb(i,j,khi  ,hgam_comp) + mu_turb(i-ioff,j-joff,khi  ,hgam_comp));
-                  const Real gam_km1 = myhalf * (mu_turb(i,j,khi-1,hgam_comp) + mu_turb(i-ioff,j-joff,khi-1,hgam_comp));
-                  const Real gam_lo  = myhalf * (gam_khi + gam_km1);
-                  RHS_a(i,j,khi) += Fact * rhoAlpha_lo * gam_lo;
-                  if (khi != dom_khi) {
-                      const Real gam_kp1 = myhalf * (mu_turb(i,j,khi+1,hgam_comp) + mu_turb(i-ioff,j-joff,khi+1,hgam_comp));
-                      const Real gam_hi  = myhalf * (gam_khi + gam_kp1);
-                      RHS_a(i,j,khi) -= Fact * rhoAlpha_hi * gam_hi;
-                  }
-              }
-
               b_tmp      = detJface * rhoface - a_tmp - c_tmp;
               inv_b2_tmp = one / (b_tmp - a_tmp * coeffG_a(i,j,khi-1));
 
@@ -869,7 +762,6 @@ ImplicitDiffForMomLU_T (const Box& bx,
         const BCRec*, \
         const bool, \
         const Real, \
-        const bool, \
         const Array4<const Real>&, \
         const Array4<const Real>&, \
         const bool);
@@ -893,7 +785,6 @@ INSTANTIATE_IMPLICIT_DIFF_FOR_MOM_LU(1)
  * @param[in ] n            conserved component index
  * @param[in ] implicit_fac the vert_implicit_fac the solve used
  * @param[in ] cell_data    conserved state after the solve
- * @param[in ] use_scalar_countergradient whether the solve added the scalar countergradient flux
  * @param[out] zflux        face flux of component n, in component 0
  */
 void
@@ -910,7 +801,6 @@ ImplicitVerticalFluxForReflux_T (const Box& bx,
                                  const Array4<const Real>& mf_mx,
                                  const Array4<const Real>& mf_my,
                                  const bool implicit_metric,
-                                 const bool use_scalar_countergradient,
                                  const Array4<      Real>& zflux)
 {
 #include "ERF_SetupVertDiff.H"
@@ -944,12 +834,7 @@ ImplicitVerticalFluxForReflux_T (const Box& bx,
         const Real h_zeta = Compute_h_zeta_AtKface(i, j, k, cellSizeInv, z_nd);
         const Real phi_hi = cell_data(i,j,k  ,n) / cell_data(i,j,k  ,Rho_comp);
         const Real phi_lo = cell_data(i,j,k-1,n) / cell_data(i,j,k-1,Rho_comp);
-        Real G = -implicit_fac * coef * dz_inv / h_zeta * (phi_hi - phi_lo);
-        // The countergradient flux the solve adds through the face, fac rho*alpha gamma
-        if (use_scalar_countergradient) {
-            const int gam_comp = (n == RhoTheta_comp) ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
-            G += implicit_fac * rhoAlpha * myhalf * (mu_turb(i,j,k,gam_comp) + mu_turb(i,j,k-1,gam_comp));
-        }
+        const Real G = -implicit_fac * coef * dz_inv / h_zeta * (phi_hi - phi_lo);
         zflux(i,j,k) = G / (mf_mx(i,j,0) * mf_my(i,j,0));
     });
 }

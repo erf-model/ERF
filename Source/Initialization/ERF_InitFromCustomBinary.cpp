@@ -23,9 +23,9 @@ using namespace amrex;
  * Level 0 is read from the file.  The fields are interpolated to the cell centers and faces of
  * the mesh, at their physical heights, by FillFromCustomBinaryFile, the routine that also
  * interpolates the lateral-forcing data.  Each column is then put in discrete hydrostatic
- * balance from its lowest cell, holding theta and the moisture, as for a wrfinput file with
- * erf.rebalance_wrf_input.  The base state is that column with qv as its only water, balanced
- * the same way, so that it varies in the horizontal as the data do.
+ * balance from its lowest cell, holding theta and the moisture, as for a wrfinput file.  The
+ * base state is that column with qv as its only water, balanced the same way, so that it
+ * varies in the horizontal as the data do.
  *
  * The latitude and longitude of each column are kept in lat_m and lon_m, with the Coriolis
  * factors in sinPhi_m and cosPhi_m, as the wrfinput and met_em readers keep them, so that
