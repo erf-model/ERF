@@ -86,7 +86,7 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                                                  mapfac[lev],
                                                  z_phys_cc[lev], z_phys_nd[lev],
                                                  vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel], vars_new[lev][Vars::cons],
-                                                 r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy, solverChoice.rebalance_wrf_input, domain_bcs_type,
+                                                 r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy, domain_bcs_type,
                                                  real_width, bdy_time_interval, is_anelastic);
                 }
             } // use_erfbdy
