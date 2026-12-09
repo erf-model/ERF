@@ -91,7 +91,10 @@ TEST(PBLScaleAwareBlending, ShinHongLocalHeatMoistureAndMomentumPartitions)
 {
   const Real h = Real(1000.0);
 
-  // Closed-form WRF pthl, pq, pu values at d/h = 1.0 and 0.5
+  // Closed-form WRF v4.5 module_bl_shinhong.F (lines 2297-2399) pthl, pq, pu values at d/h = 1.0 and 0.5:
+  //   pu(d,h)   = (x^2 + 0.070 x^(2/3)) / (x^2 + 0.142 x^(2/3) + 0.071)
+  //   pq(d,h)   = 0.5 * (x^2 - 0.098) / (x^2 + 0.106) + 0.5
+  //   pthl(d,h) = 0.280 * (x^2 + 0.870 x^0.5 - 0.913) / (x^2 + 0.153 x^0.5 + 0.278) + 0.720
   const Real ref_thl_1p0 = Real(0.280) * (Real(0.957) / Real(1.431)) + Real(0.720);
   const Real ref_q_1p0   = Real(0.5)   * (Real(0.902) / Real(1.106)) + Real(0.5);
   const Real ref_u_1p0   = Real(1.070) / Real(1.213);
@@ -99,8 +102,16 @@ TEST(PBLScaleAwareBlending, ShinHongLocalHeatMoistureAndMomentumPartitions)
   EXPECT_NEAR(shinhong_p_q(Real(1000.0), h),   ref_q_1p0,   double(tol_rel()));
   EXPECT_NEAR(shinhong_p_u(Real(1000.0), h),   ref_u_1p0,   double(tol_rel()));
 
-  const Real ref_q_0p5 = Real(0.5) * (Real(0.152) / Real(0.356)) + Real(0.5);
-  EXPECT_NEAR(shinhong_p_q(Real(500.0), h), ref_q_0p5, double(tol_rel()));
+  const Real p05_05      = std::sqrt(Real(0.5));
+  const Real p05_23      = std::pow(Real(0.5), Real(2.0) / Real(3.0));
+  const Real ref_thl_0p5 = Real(0.280) * ((Real(0.25) + Real(0.870) * p05_05 - Real(0.913))
+                                        / (Real(0.25) + Real(0.153) * p05_05 + Real(0.278))) + Real(0.720);
+  const Real ref_q_0p5   = Real(0.5) * (Real(0.152) / Real(0.356)) + Real(0.5);
+  const Real ref_u_0p5   = (Real(0.25) + Real(0.070) * p05_23)
+                         / (Real(0.25) + Real(0.142) * p05_23 + Real(0.071));
+  EXPECT_NEAR(shinhong_p_thl(Real(500.0), h), ref_thl_0p5, double(tol_rel()));
+  EXPECT_NEAR(shinhong_p_q(Real(500.0), h),   ref_q_0p5,   double(tol_rel()));
+  EXPECT_NEAR(shinhong_p_u(Real(500.0), h),   ref_u_0p5,   double(tol_rel()));
   EXPECT_EQ(shinhong_p_u(Real(0.0), h), Real(0.0));
 
   // Surface-layer guard (z < 0.2 * h amplifies dx by 0.2 * h / z): near the ground

@@ -1183,6 +1183,9 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                 pthnl_arr(i, j, 0)    = p_thnl;
                 pqnl_arr(i, j, 0)     = p_qnl;
                 punl_arr(i, j, 0)     = p_unl;
+                // Scale nonlocal terms after VPERT / Pass 2 PBLH diagnosis (matching WRF
+                // module_bl_shinhong.F:918-925, 944-963, 1115-1128). Note pqnl_arr scales
+                // PBL-top moisture entrainment; YSU sets HGAMQ_v = 0 in erf-model/ERF#5512.
                 hgamt_arr(i, j, 0)   *= p_thnl;
                 hgamq_arr(i, j, 0)   *= p_qnl;
                 hgamu_arr(i, j, 0)   *= p_unl;
