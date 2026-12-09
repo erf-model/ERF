@@ -206,9 +206,20 @@ compute_sw_layer_two_stream (amrex::Real tau, amrex::Real omega, amrex::Real g,
   const amrex::Real alpha2 = gamma1 * gamma3 + gamma2 * gamma4;
 
   // k^2 = gamma1^2 - gamma2^2 >= 0; guard the conservative limit omega = 1.
+  //   In single precision the limit is k >= 1e-3 / (1 + gamma1 tau): the brackets of
+  //   R_dir and T_dir cancel while RT ~ 1 / (2k (1 + gamma1 tau)), so a smaller k turns
+  //   the float rounding of the brackets into errors of a few percent per layer. Letting
+  //   the limit fall with tau keeps thick, nearly conservative layers accurate
+  //   (erf-model/ERF#5491)
   amrex::Real k_sq = (gamma1 - gamma2) * (gamma1 + gamma2);
-  if (k_sq < 1.0e-12) k_sq = 1.0e-12;
-  const amrex::Real k = std::sqrt(k_sq);
+  amrex::Real k;
+  if constexpr (sizeof(amrex::Real) == sizeof(float)) {
+    if (k_sq < 0.0) k_sq = 0.0;
+    k = amrex::max(std::sqrt(k_sq), amrex::Real(1.0e-3) / (amrex::Real(1.0) + gamma1 * tau));
+  } else {
+    if (k_sq < 1.0e-12) k_sq = 1.0e-12;
+    k = std::sqrt(k_sq);
+  }
 
   const amrex::Real E  = std::exp(-k * tau);
   const amrex::Real E2 = E * E;
