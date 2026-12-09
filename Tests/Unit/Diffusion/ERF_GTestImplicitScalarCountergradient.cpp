@@ -18,10 +18,12 @@ using namespace amrex;
 // ComputeDiffusivityYSU populates EddyDiff::HGAMT_v (HGAMT / h) alongside HGAMU_v and HGAMV_v
 // whenever erf.enable_ysu_countergradient is enabled (matching WRF module_bl_ysu.F, where HGAMQ
 // enters only VPERT for the PBL height diagnosis and not the moisture diffusion equation).
-// Previously, ERF_ImplicitPre.H gated the theta countergradient flag only on MRF, leaving YSU's
-// nonlocal heat countergradient flux inactive.  TurbChoice::uses_theta_countergradient() enables
-// HGAMT_v for both MRF and YSU, while uses_moisture_countergradient() keeps HGAMQ_v MRF-only and
-// uses_momentum_countergradient() enables HGAMU_v/HGAMV_v for YSU.
+// ERF applies the full nonlocal countergradient flux (+rhoAlpha * gamma) in explicit vertical
+// diffusion (AddScalarCountergradientVerticalFlux) across every vert_implicit_fac, closing
+// immersed wall faces (wall_face33 == 0) without scaling partial-cell faces above them.
+// TurbChoice::uses_theta_countergradient() enables HGAMT_v for both MRF and YSU, while
+// uses_moisture_countergradient() keeps HGAMQ_v MRF-only and uses_momentum_countergradient()
+// enables HGAMU_v/HGAMV_v for YSU.
 
 namespace {
 
@@ -177,41 +179,21 @@ struct ScalarColumn
 
   void solve (int comp, int form, bool use_sfc_flux = false, Real implicit_fac = Real(1.0))
   {
-    const bool use_cg = (comp == RhoTheta_comp)
-                      ? solver.turbChoice[0].uses_theta_countergradient()
-                      : ((comp == RhoQ1_comp) && solver.turbChoice[0].uses_moisture_countergradient());
-    const Array4<const Real> flx = use_sfc_flux ? sfc_zflux.const_array() : Array4<const Real>{};
-    if (form == 0) {
-      ImplicitDiffForStateLU_N(cells, domain, 0, comp, double(DT), bc_neumann,
-                               cons.array(), dxInv, flx,
-                               mu_turb.const_array(), solver, bcs.data(),
-                               use_sfc_flux, implicit_fac, use_cg);
-    } else if (form == 1) {
-      std::vector<Real> dzh(NZ);
-      for (int k = 0; k < NZ; ++k) { dzh[k] = znd[k+1] - znd[k]; }
-      Gpu::DeviceVector<Real> dzd(NZ);
-      Gpu::copy(Gpu::hostToDevice, dzh.begin(), dzh.end(), dzd.begin());
-      ImplicitDiffForStateLU_S(cells, domain, 0, comp, double(DT), bc_neumann,
-                               cons.array(), dzd, flx,
-                               mu_turb.const_array(), solver, bcs.data(),
-                               use_sfc_flux, implicit_fac, use_cg);
-    } else {
-      ImplicitDiffForStateLU_T(cells, domain, 0, comp, double(DT), bc_neumann,
-                               cons.array(), z_nd.const_array(), detJ.const_array(),
-                               dxInv, flx, mu_turb.const_array(),
-                               solver, bcs.data(), use_sfc_flux, implicit_fac, use_cg,
-                               mf_mx.const_array(), mf_my.const_array(), false);
-    }
-    Gpu::streamSynchronize();
+    step_split(comp, form, implicit_fac, DT, nullptr,
+               Real(0.0), Real(0.0), Real(1.0), Real(1.0),
+               use_sfc_flux);
   }
 
-  // Full explicit (1 - implicit_fac) + implicit (implicit_fac) vertical diffusion step on one
-  // conserved scalar component, also accumulating the total vertical reflux register flux
-  // (AddScalarDiffusionRefluxFluxes_{N,S,T} + ImplicitVerticalFluxForReflux_{N,S,T}) when requested.
+  // Full explicit + implicit vertical diffusion step on one conserved scalar component:
+  // explicit downgradient (1 - implicit_fac) + full countergradient (factor 1) in
+  // DiffusionSrcForState_{N,S,T}, followed by implicit downgradient (implicit_fac) in
+  // ImplicitDiffForStateLU_{N,S,T}, and total vertical reflux register accumulation when requested.
   void step_split (int comp, int form, Real implicit_fac, Real dt_step,
                    std::vector<double>* reflux_fz_out = nullptr,
                    Real slope_x = Real(0.0), Real slope_y = Real(0.0),
-                   Real map_x = Real(1.0), Real map_y = Real(1.0))
+                   Real map_x = Real(1.0), Real map_y = Real(1.0),
+                   bool use_sfc_flux = false,
+                   const Array4<const Real>& wall_face33 = {})
   {
     const Box g = cons.box();
     mf_mx.setVal<RunOn::Device>(map_x);
@@ -334,7 +316,7 @@ struct ScalarColumn
         mf_my.const_array(), mf_uy.const_array(), mf_vy.const_array(),
         hx, hy, hz, q1x, q1y, q1z, q2z,
         mu_turb.const_array(), solver, 0, bcs_d.data(), false, empty_sl,
-        implicit_fac, &reflux_views);
+        implicit_fac, &reflux_views, wall_face33);
     } else if (form == 1) {
       DiffusionSrcForState_S(
         cells, domain, comp, 1, u.const_array(), v.const_array(),
@@ -369,26 +351,23 @@ struct ScalarColumn
       });
     }
 
-    const bool use_cg = (comp == RhoTheta_comp)
-                      ? solver.turbChoice[0].uses_theta_countergradient()
-                      : ((comp == RhoQ1_comp) && solver.turbChoice[0].uses_moisture_countergradient());
-
     if (implicit_fac > Real(0.0)) {
+      const Array4<const Real> flx = use_sfc_flux ? sfc_zflux.const_array() : Array4<const Real>{};
       if (form == 0) {
         ImplicitDiffForStateLU_N(cells, domain, 0, comp, double(dt_step), bc_neumann,
-                                 cons.array(), dxInv, Array4<const Real>{},
+                                 cons.array(), dxInv, flx,
                                  mu_turb.const_array(), solver, bcs.data(),
-                                 false, implicit_fac, use_cg);
+                                 use_sfc_flux, implicit_fac, wall_face33);
       } else if (form == 1) {
         ImplicitDiffForStateLU_S(cells, domain, 0, comp, double(dt_step), bc_neumann,
-                                 cons.array(), dzd, Array4<const Real>{},
+                                 cons.array(), dzd, flx,
                                  mu_turb.const_array(), solver, bcs.data(),
-                                 false, implicit_fac, use_cg);
+                                 use_sfc_flux, implicit_fac);
       } else {
         ImplicitDiffForStateLU_T(cells, domain, 0, comp, double(dt_step), bc_neumann,
                                  cons.array(), z_nd.const_array(), detJ.const_array(),
-                                 dxInv, Array4<const Real>{}, mu_turb.const_array(),
-                                 solver, bcs.data(), false, implicit_fac, use_cg,
+                                 dxInv, flx, mu_turb.const_array(),
+                                 solver, bcs.data(), use_sfc_flux, implicit_fac,
                                  mf_mx.const_array(), mf_my.const_array(), false);
       }
 
@@ -399,17 +378,17 @@ struct ScalarColumn
           ImplicitVerticalFluxForReflux_N(
             cells, domain, 0, comp, implicit_fac, cons.const_array(), dxInv,
             mu_turb.const_array(), solver, mf_mx.const_array(), mf_my.const_array(),
-            use_cg, imp_fz.array());
+            imp_fz.array());
         } else if (form == 1) {
           ImplicitVerticalFluxForReflux_S(
             cells, domain, 0, comp, implicit_fac, cons.const_array(), dzd,
             mu_turb.const_array(), solver, mf_mx.const_array(), mf_my.const_array(),
-            use_cg, imp_fz.array());
+            imp_fz.array());
         } else {
           ImplicitVerticalFluxForReflux_T(
             cells, domain, 0, comp, implicit_fac, cons.const_array(),
             z_nd.const_array(), dxInv, mu_turb.const_array(), solver,
-            mf_mx.const_array(), mf_my.const_array(), false, use_cg, imp_fz.array());
+            mf_mx.const_array(), mf_my.const_array(), false, imp_fz.array());
         }
         const auto rza = rflx_z.array();
         const auto iza = imp_fz.const_array();
@@ -740,5 +719,121 @@ TEST(ImplicitScalarCountergradient, RefluxVerticalFluxIncludesExplicitAndImplici
           << "MRF qv cell-reflux conservation fac " << fac << " form " << form_name(form) << " k " << k;
       }
     }
+  }
+}
+
+// Motivation: with the fraction-stress immersed wall law (erf.if_wall_form = fraction_stress /
+// erf.pbl_ib_aware), ib_wall_face33 is 0 on the closed bottom face of an immersed wall cell
+// (kwall) and g = dz / dz_eff on the face above a partial wall cell (kwall + 1).  A closed wall
+// face must carry zero countergradient flux so heat and moisture do not leak between solid and
+// fluid cells, while the partial-cell derivative factor g > 0 on kwall + 1 must not scale the
+// non-derivative countergradient flux +rhoAlpha * gamma_face.
+TEST(ImplicitScalarCountergradient, ImmersedWallFaceClosesCountergradientFluxWithoutScalingAboveFace)
+{
+  constexpr int kwall = 3;
+  const Real g_above = Real(1.75); // dz / dz_eff > 1 on the face above a partial wall cell
+  const Real mx = Real(1.1), my = Real(0.9);
+  const double mfsq = double(mx) * double(my);
+  const Real dt_s = Real(0.02);
+
+  auto make_wall_face = [&] (const Box& cells) {
+    FArrayBox wf(grow(surroundingNodes(cells, 2), 1), 1);
+    FArrayBox hwf(wf.box(), 1, The_Pinned_Arena());
+    hwf.setVal<RunOn::Host>(Real(1.0));
+    auto wa = hwf.array();
+    for (int j = wf.box().smallEnd(1); j <= wf.box().bigEnd(1); ++j) {
+      for (int i = wf.box().smallEnd(0); i <= wf.box().bigEnd(0); ++i) {
+        wa(i, j, kwall)     = Real(0.0);
+        wa(i, j, kwall + 1) = g_above;
+      }
+    }
+    Gpu::copy(Gpu::hostToDevice, hwf.dataPtr(0), hwf.dataPtr(0) + hwf.size(), wf.dataPtr(0));
+    Gpu::streamSynchronize();
+    return wf;
+  };
+
+  // 1) Uniform scalar state with fac = 0: downgradient flux is identically zero everywhere, so
+  //    reflux_fz directly isolates the explicit countergradient face flux on every z face.
+  {
+    ScalarColumn c_th(uniform_levels());
+    const FArrayBox wf = make_wall_face(c_th.cells);
+    const std::vector<double> th_uniform(NZ, 300.0);
+    c_th.set_scalar(RhoTheta_comp, th_uniform);
+    std::vector<double> fz_th;
+    c_th.step_split(RhoTheta_comp, 0, Real(0.0), dt_s, &fz_th,
+                    Real(0.0), Real(0.0), mx, my, false, wf.const_array());
+
+    EXPECT_NEAR(fz_th[0],     0.0, double(tol_for_scale(Real(1.0))));
+    EXPECT_NEAR(fz_th[kwall], 0.0, double(tol_for_scale(Real(1.0))));
+    EXPECT_NEAR(fz_th[NZ],    0.0, double(tol_for_scale(Real(1.0))));
+    for (int k = 1; k < NZ; ++k) {
+      if (k == kwall) { continue; }
+      const double expected = double(KH) * 0.5 * (gamma_theta_cell(k) + gamma_theta_cell(k - 1)) / mfsq;
+      EXPECT_NEAR(fz_th[k], expected, double(tol_for_scale(Real(1.0)))) << "theta face " << k;
+    }
+
+    ScalarColumn c_q(uniform_levels());
+    c_q.solver.turbChoice[0].pbl_type = PBLType::MRF;
+    c_q.solver.turbChoice[0].enable_mrf_countergradient = true;
+    const std::vector<double> qv_uniform(NZ, 0.010);
+    c_q.set_scalar(RhoQ1_comp, qv_uniform);
+    std::vector<double> fz_q;
+    c_q.step_split(RhoQ1_comp, 0, Real(0.0), dt_s, &fz_q,
+                   Real(0.0), Real(0.0), mx, my, false, wf.const_array());
+
+    EXPECT_NEAR(fz_q[0],     0.0, double(tol_for_scale(Real(1.0e-2))));
+    EXPECT_NEAR(fz_q[kwall], 0.0, double(tol_for_scale(Real(1.0e-2))));
+    EXPECT_NEAR(fz_q[NZ],    0.0, double(tol_for_scale(Real(1.0e-2))));
+    for (int k = 1; k < NZ; ++k) {
+      if (k == kwall) { continue; }
+      const double expected = double(KQ) * 0.5 * (gamma_q_cell(k) + gamma_q_cell(k - 1)) / mfsq;
+      EXPECT_NEAR(fz_q[k], expected, double(tol_for_scale(Real(1.0e-2)))) << "qv face " << k;
+    }
+  }
+
+  // 2) Non-uniform theta (YSU) and qv (MRF) across fac in {0, 0.6, 1}: solid (0 .. kwall-1) and
+  //    fluid (kwall .. NZ-1) sub-columns are completely decoupled across kwall and each conserves
+  //    its own column integral.
+  const auto th0 = initial_theta();
+  const auto qv0 = initial_qv();
+  for (Real fac : {Real(0.0), Real(0.6), Real(1.0)}) {
+    ScalarColumn c_th(uniform_levels());
+    const FArrayBox wf = make_wall_face(c_th.cells);
+    c_th.set_scalar(RhoTheta_comp, th0);
+    c_th.step_split(RhoTheta_comp, 0, fac, dt_s, nullptr,
+                    Real(0.0), Real(0.0), Real(1.0), Real(1.0), false, wf.const_array());
+    const auto th_new = c_th.scalar(RhoTheta_comp);
+    double solid0 = 0.0, solid1 = 0.0, fluid0 = 0.0, fluid1 = 0.0;
+    for (int k = 0; k < NZ; ++k) {
+      if (k < kwall) {
+        solid0 += c_th.dz(k) * double(RHO) * th0[k];
+        solid1 += c_th.dz(k) * double(RHO) * th_new[k];
+      } else {
+        fluid0 += c_th.dz(k) * double(RHO) * th0[k];
+        fluid1 += c_th.dz(k) * double(RHO) * th_new[k];
+      }
+    }
+    EXPECT_NEAR(solid1, solid0, double(tol_for_scale(Real(350.0)))) << "theta solid fac " << fac;
+    EXPECT_NEAR(fluid1, fluid0, double(tol_for_scale(Real(350.0)))) << "theta fluid fac " << fac;
+
+    ScalarColumn c_q(uniform_levels());
+    c_q.solver.turbChoice[0].pbl_type = PBLType::MRF;
+    c_q.solver.turbChoice[0].enable_mrf_countergradient = true;
+    c_q.set_scalar(RhoQ1_comp, qv0);
+    c_q.step_split(RhoQ1_comp, 0, fac, dt_s, nullptr,
+                   Real(0.0), Real(0.0), Real(1.0), Real(1.0), false, wf.const_array());
+    const auto qv_new = c_q.scalar(RhoQ1_comp);
+    double qsolid0 = 0.0, qsolid1 = 0.0, qfluid0 = 0.0, qfluid1 = 0.0;
+    for (int k = 0; k < NZ; ++k) {
+      if (k < kwall) {
+        qsolid0 += c_q.dz(k) * double(RHO) * qv0[k];
+        qsolid1 += c_q.dz(k) * double(RHO) * qv_new[k];
+      } else {
+        qfluid0 += c_q.dz(k) * double(RHO) * qv0[k];
+        qfluid1 += c_q.dz(k) * double(RHO) * qv_new[k];
+      }
+    }
+    EXPECT_NEAR(qsolid1, qsolid0, double(tol_for_scale(Real(0.02)))) << "qv solid fac " << fac;
+    EXPECT_NEAR(qfluid1, qfluid0, double(tol_for_scale(Real(0.02)))) << "qv fluid fac " << fac;
   }
 }

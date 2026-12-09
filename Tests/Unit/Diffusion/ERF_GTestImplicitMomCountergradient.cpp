@@ -16,14 +16,13 @@
 
 using namespace amrex;
 
-// The implicit vertical momentum solves add the YSU countergradient flux rho K gamma in
-// flux-difference form: row k takes -(F_{k+1/2} - F_{k-1/2}) with F = rho K gamma on each
-// interior face.  Row khi-1 therefore removes F_{khi-1/2} from the cell below the top row,
-// and row khi must put the same flux back through its lower face for the column to conserve
-// momentum.  The top row left it out, at the domain top and at a coarse/fine boundary, and the
-// bottom row left out its lower face at a coarse/fine boundary (erf-model/ERF#4822).  The
-// missing flux acted as a momentum source in the top cell whenever gamma reached the domain
-// top, which YSU produces when the bulk Richardson number never crosses Ribcr (kpbl = khi).
+// AddMomCountergradientSrc applies the full YSU momentum countergradient flux rho K gamma in
+// flux-difference form before the implicit vertical momentum solve: row k takes
+// -(F_{k+1/2} - F_{k-1/2}) with F = rho K gamma on each open interior face (dom_klo < k <= dom_khi,
+// closing immersed wall faces where wall_face13/23 == 0).  Row khi-1 removes F_{khi-1/2} from the
+// cell below the top row, and row khi puts the same flux back through its lower face for the
+// column to conserve momentum; coarse/fine sub-columns carry F through both interior end faces
+// (erf-model/ERF#4822, #5586).
 
 namespace {
 
@@ -148,6 +147,8 @@ struct Column
     solver.diffChoice.dynamic_viscosity = Real(0.0);
     solver.turbChoice.resize(1);
     solver.turbChoice[0].use_kturb = true;
+    solver.turbChoice[0].pbl_type = PBLType::YSU;
+    solver.turbChoice[0].enable_ysu_countergradient = true;
   }
 
   double zc (int k) const { return 0.5 * (double(znd[k]) + double(znd[k+1])); }
@@ -191,12 +192,33 @@ struct Column
     return m;
   }
 
+  void apply_explicit_cg (const Gpu::DeviceVector<Real>& dzd, bool l_stretched, bool l_variable)
+  {
+    FArrayBox ru_rhs(rho_u.box(), 1), rv_rhs(Box(IntVect(0), IntVect(0)), 1);
+    ru_rhs.setVal<RunOn::Device>(Real(0.0));
+    rv_rhs.setVal<RunOn::Device>(Real(0.0));
+    const Box empty_bxy(IntVect(1, 1, 1), IntVect(0, 0, 0));
+    AddMomCountergradientSrc(
+      col, empty_bxy, domain, 0,
+      ru_rhs.array(), rv_rhs.array(),
+      cons.const_array(), mu_turb.const_array(), detJ.const_array(),
+      dzd, dxInv, solver, l_stretched, l_variable);
+    const auto rua = rho_u.array();
+    const auto rur = ru_rhs.const_array();
+    const Real dt_r = DT;
+    ParallelFor(col, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+      rua(i,j,k) += dt_r * rur(i,j,k);
+    });
+  }
+
   void solve_N ()
   {
+    Gpu::DeviceVector<Real> empty_dz;
+    apply_explicit_cg(empty_dz, false, false);
     ImplicitDiffForMomLU_N<0>(col, domain, 0, double(DT), col_kext.const_array(),
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(), dxInv,
-                              mu_turb.const_array(), solver, bcs.data(), false, Real(1.0), true);
+                              mu_turb.const_array(), solver, bcs.data(), false, Real(1.0));
     Gpu::streamSynchronize();
   }
 
@@ -206,20 +228,23 @@ struct Column
     for (int k = 0; k < NZ; ++k) { dzh[k] = znd[k+1] - znd[k]; }
     Gpu::DeviceVector<Real> dzd(NZ);
     Gpu::copy(Gpu::hostToDevice, dzh.begin(), dzh.end(), dzd.begin());
+    apply_explicit_cg(dzd, true, false);
     ImplicitDiffForMomLU_S<0>(col, domain, 0, double(DT), col_kext.const_array(),
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(), dzd,
-                              mu_turb.const_array(), solver, bcs.data(), false, Real(1.0), true);
+                              mu_turb.const_array(), solver, bcs.data(), false, Real(1.0));
     Gpu::streamSynchronize();
   }
 
   void solve_T ()
   {
+    Gpu::DeviceVector<Real> empty_dz;
+    apply_explicit_cg(empty_dz, false, true);
     ImplicitDiffForMomLU_T<0>(col, domain, 0, double(DT), col_kext.const_array(),
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(),
                               z_nd.const_array(), detJ.const_array(), dxInv,
-                              mu_turb.const_array(), solver, bcs.data(), false, Real(1.0), true,
+                              mu_turb.const_array(), solver, bcs.data(), false, Real(1.0),
                               mf.const_array(), mf.const_array(), false);
     Gpu::streamSynchronize();
   }
@@ -571,7 +596,7 @@ run_mom_split_step (int form, int klo, int khi, Real implicit_fac, Real dt_step,
     bxx, bxy, domain, 0,
     ru_rhs.array(), rv_rhs.array(),
     cons.const_array(), mu_turb.const_array(), detJ.const_array(),
-    dzd, dxInv, solver, implicit_fac, l_stretched, l_variable);
+    dzd, dxInv, solver, l_stretched, l_variable);
 
   {
     const auto rua = rho_u.array();
@@ -583,38 +608,37 @@ run_mom_split_step (int form, int klo, int khi, Real implicit_fac, Real dt_step,
       [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept { rva(i,j,k) += dt_step * rvr(i,j,k); });
   }
 
-  const bool use_mom_cg = solver.turbChoice[0].uses_momentum_countergradient();
   if (implicit_fac > Real(0.0)) {
     if (form == 0) {
       ImplicitDiffForMomLU_N<0>(bxx, domain, 0, double(dt_step), col_kext.const_array(),
                                 cons.const_array(), rho_u.array(),
                                 tau13.const_array(), tau13.const_array(), dxInv,
-                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac, use_mom_cg);
+                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac);
       ImplicitDiffForMomLU_N<1>(bxy, domain, 0, double(dt_step), col_kext.const_array(),
                                 cons.const_array(), rho_v.array(),
                                 tau23.const_array(), tau23.const_array(), dxInv,
-                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac, use_mom_cg);
+                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac);
     } else if (form == 1) {
       ImplicitDiffForMomLU_S<0>(bxx, domain, 0, double(dt_step), col_kext.const_array(),
                                 cons.const_array(), rho_u.array(),
                                 tau13.const_array(), tau13.const_array(), dzd,
-                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac, use_mom_cg);
+                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac);
       ImplicitDiffForMomLU_S<1>(bxy, domain, 0, double(dt_step), col_kext.const_array(),
                                 cons.const_array(), rho_v.array(),
                                 tau23.const_array(), tau23.const_array(), dzd,
-                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac, use_mom_cg);
+                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac);
     } else {
       ImplicitDiffForMomLU_T<0>(bxx, domain, 0, double(dt_step), col_kext.const_array(),
                                 cons.const_array(), rho_u.array(),
                                 tau13.const_array(), tau13.const_array(),
                                 z_nd.const_array(), detJ.const_array(), dxInv,
-                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac, use_mom_cg,
+                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac,
                                 mf.const_array(), mf.const_array(), false);
       ImplicitDiffForMomLU_T<1>(bxy, domain, 0, double(dt_step), col_kext.const_array(),
                                 cons.const_array(), rho_v.array(),
                                 tau23.const_array(), tau23.const_array(),
                                 z_nd.const_array(), detJ.const_array(), dxInv,
-                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac, use_mom_cg,
+                                mu_turb.const_array(), solver, bcs.data(), false, implicit_fac,
                                 mf.const_array(), mf.const_array(), false);
     }
   }
@@ -709,4 +733,132 @@ TEST(ImplicitMomCountergradient, ExplicitAndSemiImplicitSplitMatchReferenceForUA
       }
     }
   }
+}
+
+// Motivation: closed immersed wall faces (wall_face13 == 0, wall_face23 == 0) must carry zero
+// YSU momentum countergradient flux so solid and fluid cells do not exchange momentum across the
+// wall face, while the partial-cell derivative spacing factor g = dz / dz_eff on kwall + 1 must
+// not scale the non-derivative countergradient flux there.
+TEST(ImplicitMomCountergradient, ImmersedWallFaceClosesMomentumCountergradientForUAndV)
+{
+  constexpr int kwall = 3;
+  const Real g_above = Real(1.65);
+
+  const Box cells(IntVect(0), IntVect(1, 1, NZ-1));
+  const Box domain = cells;
+  const Box g = grow(cells, 2);
+  const GpuArray<Real, AMREX_SPACEDIM> dxInv{Real(1.0), Real(1.0), Real(1.0)/DZ};
+  Gpu::DeviceVector<Real> empty_dz;
+
+  FArrayBox cons(g, 2);
+  cons.setVal<RunOn::Device>(RHO, cons.box(), Rho_comp, 1);
+  cons.setVal<RunOn::Device>(RHO * Real(300.0), cons.box(), RhoTheta_comp, 1);
+
+  FArrayBox detJ(g, 1);
+  detJ.setVal<RunOn::Device>(Real(1.0));
+
+  FArrayBox mu_turb(g, EddyDiff::NumDiffs);
+  mu_turb.setVal<RunOn::Device>(Real(0.0));
+  mu_turb.setVal<RunOn::Device>(KM, mu_turb.box(), EddyDiff::Mom_v, 1);
+  {
+    FArrayBox hu(g, 1, The_Pinned_Arena()), hv(g, 1, The_Pinned_Arena());
+    auto hua = hu.array(), hva = hv.array();
+    for (int k = g.smallEnd(2); k <= g.bigEnd(2); ++k) {
+      for (int j = g.smallEnd(1); j <= g.bigEnd(1); ++j) {
+        for (int i = g.smallEnd(0); i <= g.bigEnd(0); ++i) {
+          hua(i,j,k) = Real(gamma_cell(k));
+          hva(i,j,k) = Real(gamma_v_cell(k));
+        }
+      }
+    }
+    Gpu::copy(Gpu::hostToDevice, hu.dataPtr(0), hu.dataPtr(0) + hu.size(),
+              mu_turb.dataPtr(EddyDiff::HGAMU_v));
+    Gpu::copy(Gpu::hostToDevice, hv.dataPtr(0), hv.dataPtr(0) + hv.size(),
+              mu_turb.dataPtr(EddyDiff::HGAMV_v));
+  }
+
+  FArrayBox wf13(grow(convert(cells, IntVect(1,0,1)), 1), 1);
+  FArrayBox wf23(grow(convert(cells, IntVect(0,1,1)), 1), 1);
+  {
+    FArrayBox h13(wf13.box(), 1, The_Pinned_Arena()), h23(wf23.box(), 1, The_Pinned_Arena());
+    h13.setVal<RunOn::Host>(Real(1.0));
+    h23.setVal<RunOn::Host>(Real(1.0));
+    auto a13 = h13.array(), a23 = h23.array();
+    for (int j = wf13.box().smallEnd(1); j <= wf13.box().bigEnd(1); ++j) {
+      for (int i = wf13.box().smallEnd(0); i <= wf13.box().bigEnd(0); ++i) {
+        a13(i, j, kwall)     = Real(0.0);
+        a13(i, j, kwall + 1) = g_above;
+      }
+    }
+    for (int j = wf23.box().smallEnd(1); j <= wf23.box().bigEnd(1); ++j) {
+      for (int i = wf23.box().smallEnd(0); i <= wf23.box().bigEnd(0); ++i) {
+        a23(i, j, kwall)     = Real(0.0);
+        a23(i, j, kwall + 1) = g_above;
+      }
+    }
+    Gpu::copy(Gpu::hostToDevice, h13.dataPtr(0), h13.dataPtr(0) + h13.size(), wf13.dataPtr(0));
+    Gpu::copy(Gpu::hostToDevice, h23.dataPtr(0), h23.dataPtr(0) + h23.size(), wf23.dataPtr(0));
+  }
+
+  SolverChoice solver;
+  solver.diffChoice.molec_diff_type = MolecDiffType::None;
+  solver.diffChoice.dynamic_viscosity = Real(0.0);
+  solver.turbChoice.resize(1);
+  solver.turbChoice[0].use_kturb = true;
+  solver.turbChoice[0].pbl_type = PBLType::YSU;
+  solver.turbChoice[0].enable_ysu_countergradient = true;
+
+  const Box bxx(IntVect(1, 0, 0), IntVect(1, 0, NZ-1));
+  const Box bxy(IntVect(0, 1, 0), IntVect(0, 1, NZ-1));
+  FArrayBox ru_rhs(bxx, 1), rv_rhs(bxy, 1);
+  ru_rhs.setVal<RunOn::Device>(Real(0.0));
+  rv_rhs.setVal<RunOn::Device>(Real(0.0));
+
+  AddMomCountergradientSrc(
+    bxx, bxy, domain, 0,
+    ru_rhs.array(), rv_rhs.array(),
+    cons.const_array(), mu_turb.const_array(), detJ.const_array(),
+    empty_dz, dxInv, solver, false, false,
+    wf13.const_array(), wf23.const_array());
+  Gpu::streamSynchronize();
+
+  FArrayBox hru(bxx, 1, The_Pinned_Arena()), hrv(bxy, 1, The_Pinned_Arena());
+  Gpu::copy(Gpu::deviceToHost, ru_rhs.dataPtr(0), ru_rhs.dataPtr(0) + ru_rhs.size(), hru.dataPtr(0));
+  Gpu::copy(Gpu::deviceToHost, rv_rhs.dataPtr(0), rv_rhs.dataPtr(0) + rv_rhs.size(), hrv.dataPtr(0));
+  Gpu::streamSynchronize();
+
+  const auto rua = hru.const_array();
+  const auto rva = hrv.const_array();
+
+  // Check exact tendency in every row k (including kwall - 1 and kwall, and unscaled kwall + 1)
+  double sum_u_solid = 0.0, sum_u_fluid = 0.0;
+  double sum_v_solid = 0.0, sum_v_fluid = 0.0;
+  for (int k = 0; k < NZ; ++k) {
+    const double flx_u_lo = (k > 0 && k != kwall)
+                          ? double(KM) * 0.5 * (gamma_cell(k) + gamma_cell(k - 1)) : 0.0;
+    const double flx_u_hi = (k < NZ - 1 && k + 1 != kwall)
+                          ? double(KM) * 0.5 * (gamma_cell(k) + gamma_cell(k + 1)) : 0.0;
+    const double exp_ru = -(flx_u_hi - flx_u_lo) / double(DZ);
+
+    const double flx_v_lo = (k > 0 && k != kwall)
+                          ? double(KM) * 0.5 * (gamma_v_cell(k) + gamma_v_cell(k - 1)) : 0.0;
+    const double flx_v_hi = (k < NZ - 1 && k + 1 != kwall)
+                          ? double(KM) * 0.5 * (gamma_v_cell(k) + gamma_v_cell(k + 1)) : 0.0;
+    const double exp_rv = -(flx_v_hi - flx_v_lo) / double(DZ);
+
+    EXPECT_NEAR(double(rua(1, 0, k)), exp_ru, double(tol_for_scale(Real(2.0)))) << "ru_rhs k " << k;
+    EXPECT_NEAR(double(rva(0, 1, k)), exp_rv, double(tol_for_scale(Real(2.0)))) << "rv_rhs k " << k;
+
+    if (k < kwall) {
+      sum_u_solid += double(DZ) * double(rua(1, 0, k));
+      sum_v_solid += double(DZ) * double(rva(0, 1, k));
+    } else {
+      sum_u_fluid += double(DZ) * double(rua(1, 0, k));
+      sum_v_fluid += double(DZ) * double(rva(0, 1, k));
+    }
+  }
+  EXPECT_NEAR(sum_u_solid, 0.0, double(tol_for_scale(Real(2.0))));
+  EXPECT_NEAR(sum_u_fluid, 0.0, double(tol_for_scale(Real(2.0))));
+  EXPECT_NEAR(sum_v_solid, 0.0, double(tol_for_scale(Real(2.0))));
+  EXPECT_NEAR(sum_v_fluid, 0.0, double(tol_for_scale(Real(2.0))));
 }

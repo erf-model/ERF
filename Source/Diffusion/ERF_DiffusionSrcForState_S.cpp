@@ -146,10 +146,10 @@ DiffusionSrcForState_S (const Box& bx, const Box& domain,
         const bool use_cg =
             (native_policy.is_theta && turbChoice.uses_theta_countergradient()) ||
             (native_policy.is_q1 && turbChoice.uses_moisture_countergradient());
-        if (native_policy.scale_raw_vertical_flux && use_cg) {
+        if (use_cg) {
             const int eddy_cg_comp = native_policy.is_theta ? EddyDiff::HGAMT_v : EddyDiff::HGAMQ_v;
             AddScalarCountergradientVerticalFlux(
-                zbx, domain, field, flux_policy, eddy_cg_comp, explicit_fac);
+                zbx, domain, field, flux_policy, eddy_cg_comp);
         }
         ApplyScalarDiffusionFluxDivergence_S(
             bx, xflux, yflux, zflux, field.flux_comp, cell_rhs, field.rhs_comp,

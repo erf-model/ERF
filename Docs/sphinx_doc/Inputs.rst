@@ -2914,13 +2914,12 @@ List of Parameters
 | **erf.pbl_ysu_use_consistent_coriolis**  | Ignore above param and use the value from ERF coriolis   | Boolean            | false            |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_countergradient**       | YSU only: apply nonlocal countergradient fluxes to       | Boolean            | true             |
-|                                          | heat and momentum (HGAMT, HGAMU, HGAMV) in vertical      |                    |                  |
-|                                          | diffusion and HGAMT, HGAMQ in VPERT for PBL height       |                    |                  |
-|                                          | diagnosis (moisture diffusion carries no -HGAMQ/h term,  |                    |                  |
-|                                          | as in WRF module_bl_ysu.F); false gives strict local     |                    |                  |
-|                                          | mixing. Split between the explicit and implicit vertical |                    |                  |
-|                                          | updates by ``erf.vert_implicit_fac``; not supported with |                    |                  |
-|                                          | ``erf.terrain_type = EB``                                |                    |                  |
+|                                          | heat and momentum (HGAMT, HGAMU, HGAMV) in explicit      |                    |                  |
+|                                          | vertical diffusion and HGAMT, HGAMQ in VPERT for PBL     |                    |                  |
+|                                          | height diagnosis (moisture diffusion carries no          |                    |                  |
+|                                          | -HGAMQ/h term, as in WRF module_bl_ysu.F); false gives   |                    |                  |
+|                                          | strict local mixing (not supported with                  |                    |                  |
+|                                          | ``erf.terrain_type = EB``)                               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_entrainment**           | YSU only: add the entrainment diffusivity at the         | Boolean            | true             |
 |                                          | first cell above the PBL top (HND06 A9-A13)              |                    |                  |
@@ -2987,9 +2986,8 @@ List of Parameters
 | **erf.pbl_mrf_sf**                       | ratio of surface layer height to boundary layer height   | Real               | 0.1              |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_mrf_countergradient**       | Enable nonlocal countergradient heat and moisture fluxes | Boolean            | false            |
-|                                          | (HGAMT, HGAMQ) in MRF PBL scheme, split between the      |                    |                  |
-|                                          | explicit and implicit vertical updates by                |                    |                  |
-|                                          | ``erf.vert_implicit_fac`` (not supported with            |                    |                  |
+|                                          | (HGAMT, HGAMQ) in explicit vertical diffusion for MRF    |                    |                  |
+|                                          | PBL scheme (not supported with                           |                    |                  |
 |                                          | ``erf.terrain_type = EB``)                               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_highres_bounds**           | Enable alternative high-resolution grid-dependent        | Boolean            | false            |

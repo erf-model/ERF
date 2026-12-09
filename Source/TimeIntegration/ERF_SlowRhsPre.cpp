@@ -170,8 +170,6 @@ void erf_slow_rhs_pre (int level, int finest_level,
 
     const Real l_vert_implicit_fac = (solverChoice.implicit_thermal_diffusion) ?
                                      solverChoice.vert_implicit_fac[level][nrk] : zero;
-    const Real l_mom_vert_implicit_fac = (solverChoice.implicit_momentum_diffusion) ?
-                                         solverChoice.vert_implicit_fac[level][nrk] : zero;
 
     const bool l_use_moisture  = (solverChoice.moisture_type != MoistureType::None);
 
@@ -853,11 +851,15 @@ void erf_slow_rhs_pre (int level, int finest_level,
                     l_use_stretched_dz,
                     l_use_terrain_fitted_coords);
                 if (tc.uses_momentum_countergradient()) {
+                    const Array4<const Real> wall13 = (ib_wall_face13)
+                        ? ib_wall_face13->const_array(mfi) : Array4<const Real>{};
+                    const Array4<const Real> wall23 = (ib_wall_face23)
+                        ? ib_wall_face23->const_array(mfi) : Array4<const Real>{};
                     AddMomCountergradientSrc(tbx, tby, domain, level,
                         rho_u_rhs, rho_v_rhs, cell_data, mu_turb,
                         detJ_arr, stretched_dz_d, dxInv,
-                        solverChoice, l_mom_vert_implicit_fac,
-                        l_use_stretched_dz, l_use_terrain_fitted_coords);
+                        solverChoice, l_use_stretched_dz, l_use_terrain_fitted_coords,
+                        wall13, wall23);
                 }
             } else {
                 DiffusionSrcForMom_EB(mfi, domain, tbx, tby, tbz,

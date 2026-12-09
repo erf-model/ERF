@@ -1225,10 +1225,9 @@ unstable/neutral PBL (:math:`z \le h`) follow WRF's ``module_bl_ysu.F`` (Hong et
 Note that the moisture scale ``HGAMQ`` enters the virtual temperature excess :math:`\theta_T` (`VPERT`) used to
 diagnose :math:`h` (scaled by ``erf.enable_ysu_sat_limiter`` near saturation when enabled), whereas the vertical
 moisture diffusion equation carries no :math:`-\gamma_q` countergradient flux in YSU (matching WRF
-``module_bl_ysu.F``). On regular meshes (``ConstantDz``, ``StretchedDz``, and ``VariableDz``), ERF splits the
-countergradient fluxes :math:`\gamma_\theta, \gamma_u, \gamma_v` (and :math:`\gamma_\theta, \gamma_{q_v}` in MRF)
-between the explicit :math:`(1 - \text{vert\_implicit\_fac})` and implicit :math:`\text{vert\_implicit\_fac}` vertical
-diffusion updates, so every Runge-Kutta stage applies the full countergradient flux regardless of
+``module_bl_ysu.F``). On regular meshes (``ConstantDz``, ``StretchedDz``, and ``VariableDz``), ERF applies the
+countergradient fluxes :math:`\gamma_\theta, \gamma_u, \gamma_v` (and :math:`\gamma_\theta, \gamma_{q_v}` in MRF) in
+the explicit vertical diffusion update, so every Runge-Kutta stage includes the full countergradient flux regardless of
 ``erf.vert_implicit_fac``. Embedded-boundary terrain (``erf.terrain_type = EB``) does not carry nonlocal PBL
 countergradient fluxes and aborts if ``erf.enable_ysu_countergradient`` or ``erf.enable_mrf_countergradient`` is enabled.
 

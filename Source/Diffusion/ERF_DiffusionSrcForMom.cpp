@@ -187,11 +187,16 @@ DiffusionSrcForMom (const Box& bxx, const Box& bxy , const Box& bxz,
 }
 
 /**
- * Add the explicit (1 - vert_implicit_fac) share of the nonlocal PBL momentum
- * countergradient vertical flux divergence to rho_u_rhs and rho_v_rhs, matching
- * the staggered face averaging, rhoAlpha calculation, and domain bottom/top
- * exclusions of ImplicitDiffForMomLU_{N,S,T} without polluting tau13/tau23
- * (which ConstantDz reuses as tau31/tau32 in the vertical momentum equation).
+ * Add the nonlocal PBL momentum countergradient vertical flux divergence to
+ * rho_u_rhs and rho_v_rhs.  Because HGAMU_v and HGAMV_v do not depend on the
+ * unknown velocity, the full countergradient flux (factor 1) is applied here
+ * rather than split with ImplicitDiffForMomLU_{N,S,T}, and kept separate from
+ * tau13/tau23 (which ConstantDz reuses as tau31/tau32 in rho_w_rhs).
+ *
+ * Domain bottom and top faces carry no countergradient flux, and closed
+ * immersed wall faces (wall_face13/23 == 0) carry none either; nonzero
+ * wall_face values on the face above a partial wall cell are finite-difference
+ * derivative spacing factors and do not scale this non-derivative flux.
  */
 void
 AddMomCountergradientSrc (const Box& bxx, const Box& bxy,
@@ -205,22 +210,22 @@ AddMomCountergradientSrc (const Box& bxx, const Box& bxy,
                           const Gpu::DeviceVector<Real>& stretched_dz_d,
                           const GpuArray<Real, AMREX_SPACEDIM>& dxInv,
                           const SolverChoice& solverChoice,
-                          const Real implicit_fac,
                           const bool l_stretched_dz,
-                          const bool l_variable_dz)
+                          const bool l_variable_dz,
+                          const Array4<const Real>& wall_face13,
+                          const Array4<const Real>& wall_face23)
 {
     BL_PROFILE_VAR("AddMomCountergradientSrc()",AddMomCountergradientSrc);
 
-    const Real explicit_fac = one - implicit_fac;
     const TurbChoice& tc = solverChoice.turbChoice[level];
-    if (!tc.uses_momentum_countergradient() || explicit_fac == zero || !mu_turb) {
+    if (!tc.uses_momentum_countergradient() || !mu_turb) {
         return;
     }
 
     const DiffChoice& dc = solverChoice.diffChoice;
     const bool l_consA = (dc.molec_diff_type == MolecDiffType::ConstantAlpha);
     const bool l_turb  = tc.use_kturb;
-    // Match ImplicitDiffForMomLU_{N,S,T}: no factor of 2 on mu_eff
+    // Match getRhoAlphaForFaces convention: no factor of 2 on mu_eff
     const Real mu_eff  = l_consA ? dc.dynamic_viscosity / dc.rho0_trans
                                  : dc.dynamic_viscosity;
 
@@ -237,15 +242,19 @@ AddMomCountergradientSrc (const Box& bxx, const Box& bxy,
                             cell_data, mu_turb, mu_eff, l_consA, l_turb);
         const Real gam_k = myhalf * (mu_turb(i, j, k, EddyDiff::HGAMU_v) +
                                      mu_turb(i - 1, j, k, EddyDiff::HGAMU_v));
-        const Real flx_lo = (k > dom_klo)
+        const bool open_lo = (k > dom_klo) &&
+            !(wall_face13 && wall_face13.contains(i, j, k) && wall_face13(i, j, k) == zero);
+        const bool open_hi = (k < dom_khi) &&
+            !(wall_face13 && wall_face13.contains(i, j, k + 1) && wall_face13(i, j, k + 1) == zero);
+        const Real flx_lo = open_lo
             ? rhoAlpha_lo * myhalf * (gam_k + myhalf * (mu_turb(i, j, k - 1, EddyDiff::HGAMU_v) +
                                                         mu_turb(i - 1, j, k - 1, EddyDiff::HGAMU_v)))
             : zero;
-        const Real flx_hi = (k < dom_khi)
+        const Real flx_hi = open_hi
             ? rhoAlpha_hi * myhalf * (gam_k + myhalf * (mu_turb(i, j, k + 1, EddyDiff::HGAMU_v) +
                                                         mu_turb(i - 1, j, k + 1, EddyDiff::HGAMU_v)))
             : zero;
-        Real contrib = explicit_fac * (flx_hi - flx_lo);
+        Real contrib = flx_hi - flx_lo;
         if (l_variable_dz) {
             contrib = contrib * dzinv / (myhalf * (detJ(i, j, k) + detJ(i - 1, j, k)));
         } else if (l_stretched_dz) {
@@ -262,15 +271,19 @@ AddMomCountergradientSrc (const Box& bxx, const Box& bxy,
                             cell_data, mu_turb, mu_eff, l_consA, l_turb);
         const Real gam_k = myhalf * (mu_turb(i, j, k, EddyDiff::HGAMV_v) +
                                      mu_turb(i, j - 1, k, EddyDiff::HGAMV_v));
-        const Real flx_lo = (k > dom_klo)
+        const bool open_lo = (k > dom_klo) &&
+            !(wall_face23 && wall_face23.contains(i, j, k) && wall_face23(i, j, k) == zero);
+        const bool open_hi = (k < dom_khi) &&
+            !(wall_face23 && wall_face23.contains(i, j, k + 1) && wall_face23(i, j, k + 1) == zero);
+        const Real flx_lo = open_lo
             ? rhoAlpha_lo * myhalf * (gam_k + myhalf * (mu_turb(i, j, k - 1, EddyDiff::HGAMV_v) +
                                                         mu_turb(i, j - 1, k - 1, EddyDiff::HGAMV_v)))
             : zero;
-        const Real flx_hi = (k < dom_khi)
+        const Real flx_hi = open_hi
             ? rhoAlpha_hi * myhalf * (gam_k + myhalf * (mu_turb(i, j, k + 1, EddyDiff::HGAMV_v) +
                                                         mu_turb(i, j - 1, k + 1, EddyDiff::HGAMV_v)))
             : zero;
-        Real contrib = explicit_fac * (flx_hi - flx_lo);
+        Real contrib = flx_hi - flx_lo;
         if (l_variable_dz) {
             contrib = contrib * dzinv / (myhalf * (detJ(i, j, k) + detJ(i, j - 1, k)));
         } else if (l_stretched_dz) {

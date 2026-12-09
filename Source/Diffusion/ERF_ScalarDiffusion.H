@@ -1742,10 +1742,15 @@ ScaleScalarDiffusionVerticalFlux (
 }
 
 /**
- * Add the explicit (1 - vert_implicit_fac) share of the nonlocal PBL countergradient
- * flux +explicit_fac * rhoAlpha * gamma to raw F_z on interior z/zeta faces
- * (dom_klo < k <= dom_khi), matching the face averaging and domain bottom/top
- * exclusions of ImplicitDiffForStateLU_{N,S,T} and ImplicitVerticalFluxForReflux_{N,S,T}.
+ * Add the nonlocal PBL countergradient flux +rhoAlpha * gamma to raw F_z on interior
+ * z/zeta faces (dom_klo < k <= dom_khi).  Because gamma does not depend on the unknown
+ * scalar, the full flux (factor 1) is added here in the explicit vertical flux rather
+ * than split across the implicit vertical solve and reflux reconstruction.
+ *
+ * Domain bottom and top faces carry no countergradient flux (surface layer / BC below,
+ * lid above), and a closed immersed wall face (wall_face == 0) carries none either;
+ * nonzero wall_face values on the face above a partial wall cell are finite-difference
+ * derivative spacing factors (dz/dz_eff) and do not scale this non-derivative flux.
  */
 template <bool MultiplyMolecularByDensity, bool AddTurbulence>
 inline void
@@ -1755,7 +1760,7 @@ AddScalarCountergradientVerticalFlux_Impl (
   const ScalarDiffusionFieldViews& field,
   const ScalarDiffusionCoefficients& coefficients,
   const int eddy_cg_comp,
-  const amrex::Real explicit_fac)
+  const amrex::Array4<const amrex::Real>& wall_face)
 {
   using namespace amrex;
   const int dom_klo = domain.smallEnd(2);
@@ -1767,13 +1772,16 @@ AddScalarCountergradientVerticalFlux_Impl (
   const int flux_comp = field.flux_comp;
   ParallelFor(zbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
     if (k <= dom_klo || k > dom_khi) { return; }
+    if (wall_face && wall_face.contains(i, j, k) && wall_face(i, j, k) == Real(0.0)) {
+      return;
+    }
     const Real rhoAlpha = ScalarDiffusionFaceCoefficient<
       MultiplyMolecularByDensity, AddTurbulence>(
       density, rho_comp, mu_turb, coefficients, i, j, k, 0, 0, 1,
       coefficients.eddy_v_comp);
     const Real gam_face = Real(0.5) *
       (mu_turb(i, j, k, eddy_cg_comp) + mu_turb(i, j, k - 1, eddy_cg_comp));
-    zflux(i, j, k, flux_comp) += explicit_fac * rhoAlpha * gam_face;
+    zflux(i, j, k, flux_comp) += rhoAlpha * gam_face;
   });
 }
 
@@ -1785,24 +1793,24 @@ AddScalarCountergradientVerticalFlux (
   const ScalarDiffusionFieldViews& field,
   const ScalarDiffusionFluxPolicy& policy,
   const int eddy_cg_comp,
-  const amrex::Real explicit_fac)
+  const amrex::Array4<const amrex::Real>& wall_face = {})
 {
-  if (explicit_fac == amrex::Real(0.0) || !field.mu_turb) { return; }
+  if (!field.mu_turb) { return; }
   const auto mode = policy.coefficient_mode;
   if (mode.molecular_is_kinematic) {
     if (mode.add_turbulence) {
       AddScalarCountergradientVerticalFlux_Impl<true, true>(
-        zbx, domain, field, policy.coefficients, eddy_cg_comp, explicit_fac);
+        zbx, domain, field, policy.coefficients, eddy_cg_comp, wall_face);
     } else {
       AddScalarCountergradientVerticalFlux_Impl<true, false>(
-        zbx, domain, field, policy.coefficients, eddy_cg_comp, explicit_fac);
+        zbx, domain, field, policy.coefficients, eddy_cg_comp, wall_face);
     }
   } else if (mode.add_turbulence) {
     AddScalarCountergradientVerticalFlux_Impl<false, true>(
-      zbx, domain, field, policy.coefficients, eddy_cg_comp, explicit_fac);
+      zbx, domain, field, policy.coefficients, eddy_cg_comp, wall_face);
   } else {
     AddScalarCountergradientVerticalFlux_Impl<false, false>(
-      zbx, domain, field, policy.coefficients, eddy_cg_comp, explicit_fac);
+      zbx, domain, field, policy.coefficients, eddy_cg_comp, wall_face);
   }
 }
 
