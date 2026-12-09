@@ -159,6 +159,9 @@ The scheme couples to ERF in one of two ways, chosen with ``erf.mynnedmf.couplin
    vertical diffusion, its surface fluxes in the diffusion terms and its vertical implicit
    solve are then off, as for native SHOC.
 
+``tendency`` is how WRF applies the scheme.  To reproduce WRF, use it with
+``erf.mynnedmf.thermo = wrf``, which takes WRF's thermodynamic fits and constants.
+
 By default (``erf.mynnedmf.thermo = erf``) the scheme follows ERF's thermodynamics and
 surface layer: the saturation vapor pressure is ERF's (``erf.saturation_method``), used in
 WRF's blend between liquid and ice; the surface boundary condition of the TKE takes the
