@@ -89,9 +89,13 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
                Real, Real, Real, Real> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
 
-    // Untiled, on the valid boxes: the update is in place.
-    for (MFIter mfi(*m_ice[lev], false); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // The update is in place and pointwise in (i, j): the tiles partition the valid
+    // boxes, so each column is visited once.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(*m_ice[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         Array4<Real> ts  = t_s.array(mfi);
         Array4<Real> td  = t_deep.array(mfi);
         Array4<Real> qs  = q_s.array(mfi);

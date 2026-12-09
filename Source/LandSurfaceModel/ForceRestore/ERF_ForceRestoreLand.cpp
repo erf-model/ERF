@@ -257,9 +257,18 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
     if (!defined(lev)) { return out; }
     seb_assert_land_mask_layout(land_mask, *m_sw_flux_sfc[lev], "ForceRestoreLand::residual");
     assert_footprint_layout(footprint, *m_sw_flux_sfc[lev], "ForceRestoreLand::residual");
-    // Untiled: the work below is per surface column. The boxes are the state's, flattened.
-    for (MFIter mfi(*m_sw_flux_sfc[lev], false); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // GPU-safe reduction for SEB residuals: sum, abs(max) and column count
+    ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum> seb_reduce_ops;
+    ReduceData<amrex::Real, amrex::Real, amrex::Long> seb_reduce_data(seb_reduce_ops);
+    using SEBReduceTuple = typename decltype(seb_reduce_data)::Type;
+
+    // Tiled: the work below is per surface column, and the tiles partition the valid
+    // boxes. The boxes are the state's, flattened.
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(*m_sw_flux_sfc[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         const auto& lo = bx.loVect();
         const auto& hi = bx.hiVect();
         Box xy_box(IntVect(lo[0], lo[1], 0), IntVect(hi[0], hi[1], 0));
@@ -276,12 +285,6 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
         if (skip_footprints) { foot_arr = footprint->const_array(mfi); }
         // Nor is a water column (land mask 0).
         const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
-
-        // GPU-safe reduction for SEB residuals
-        ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum> seb_reduce_ops;
-        ReduceData<amrex::Real, amrex::Real, amrex::Long> seb_reduce_data(seb_reduce_ops);
-
-        using SEBReduceTuple = typename decltype(seb_reduce_data)::Type;
 
         seb_reduce_ops.eval(xy_box, seb_reduce_data,
             [=] AMREX_GPU_DEVICE (int i, int j, int /*k_unused*/) -> SEBReduceTuple {
@@ -302,16 +305,13 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
                 return {res, std::abs(res), amrex::Long(1)};
             }
         );
-
-        // Copy results from device to host
-        amrex::Gpu::synchronize();
-        auto seb_reduce_tuple = seb_reduce_data.value(seb_reduce_ops);
-
-        // Accumulate into global results
-        out.sum += amrex::get<0>(seb_reduce_tuple);
-        out.max = std::max(out.max, amrex::get<1>(seb_reduce_tuple));
-        out.columns += amrex::get<2>(seb_reduce_tuple);
     }
+
+    // Copy results from device to host
+    auto seb_reduce_tuple = seb_reduce_data.value(seb_reduce_ops);
+    out.sum = amrex::get<0>(seb_reduce_tuple);
+    out.max = std::max(out.max, amrex::get<1>(seb_reduce_tuple));
+    out.columns = amrex::get<2>(seb_reduce_tuple);
     ParallelDescriptor::ReduceRealSum(out.sum);
     ParallelDescriptor::ReduceRealMax(out.max);
     ParallelDescriptor::ReduceLongSum(out.columns);
@@ -374,17 +374,19 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         return stats;
     }
 
-    // Initialize diagnostics for T_s and q_s
-    amrex::Real t_s_sum = 0.0;
-    amrex::Real t_s_max_val = -std::numeric_limits<amrex::Real>::max();
-    amrex::Real q_s_sum = 0.0;
-    amrex::Real q_s_max_val = -std::numeric_limits<amrex::Real>::max();
-    amrex::Long n_prog_columns = 0;
+    // GPU-safe update for prognostic T_s and q_s with reductions
+    ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax, ReduceOpSum> prog_reduce_ops;
+    ReduceData<amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Long> prog_reduce_data(prog_reduce_ops);
+    using ProgReduceTuple = typename decltype(prog_reduce_data)::Type;
 
-    // Untiled: the force-restore update is applied in place, so visiting a column
-    // twice would advance it twice in one step. The boxes are the state's, flattened.
-    for (MFIter mfi(*m_t_sfc[lev], false); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // The force-restore update is applied in place, so each column must be visited
+    // once: the tiles partition the valid boxes (never grown ones), and the kernel
+    // reads no neighbor column. The boxes are the state's, flattened.
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(*m_t_sfc[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         const auto& lo = bx.loVect();
         const auto& hi = bx.hiVect();
         Box xy_box(IntVect(lo[0], lo[1], 0), IntVect(hi[0], hi[1], 0));
@@ -415,12 +417,6 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         if (melt_first) { swe_arr = m_snow.swe(lev)->const_array(mfi); }
         // So does a water column (land mask 0): the update is a soil's.
         const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
-
-        // GPU-safe update for prognostic T_s and q_s with reductions
-        ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax, ReduceOpSum> prog_reduce_ops;
-        ReduceData<amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Long> prog_reduce_data(prog_reduce_ops);
-
-        using ProgReduceTuple = typename decltype(prog_reduce_data)::Type;
 
         prog_reduce_ops.eval(xy_box, prog_reduce_data,
                 [=,  C_s=rad_choice.seb_surface_heat_capacity,
@@ -478,18 +474,15 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 // Return for reduction: sum T_s, max T_s, sum q_s, max q_s, one column
                 return {t_s_new, std::abs(t_s_new), q_s_new, std::abs(q_s_new), amrex::Long(1)};
             });
-
-        // Copy results from device to host
-        amrex::Gpu::synchronize();
-        auto prog_reduce_tuple = prog_reduce_data.value(prog_reduce_ops);
-
-        // Accumulate into global results
-        t_s_sum += amrex::get<0>(prog_reduce_tuple);
-        t_s_max_val = std::max(t_s_max_val, amrex::get<1>(prog_reduce_tuple));
-        q_s_sum += amrex::get<2>(prog_reduce_tuple);
-        q_s_max_val = std::max(q_s_max_val, amrex::get<3>(prog_reduce_tuple));
-        n_prog_columns += amrex::get<4>(prog_reduce_tuple);
     }
+
+    // Copy results from device to host: the diagnostics for T_s and q_s
+    auto prog_reduce_tuple = prog_reduce_data.value(prog_reduce_ops);
+    amrex::Real t_s_sum = amrex::get<0>(prog_reduce_tuple);
+    amrex::Real t_s_max_val = amrex::get<1>(prog_reduce_tuple);
+    amrex::Real q_s_sum = amrex::get<2>(prog_reduce_tuple);
+    amrex::Real q_s_max_val = amrex::get<3>(prog_reduce_tuple);
+    amrex::Long n_prog_columns = amrex::get<4>(prog_reduce_tuple);
 
     // The force-restore kernels return a zero tendency on any
     // non-finite input, so a NaN here means the state itself was

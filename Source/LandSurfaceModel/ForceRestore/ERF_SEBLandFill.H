@@ -38,6 +38,9 @@ seb_extend_halo (amrex::MultiFab& mf, const amrex::Geometry& geom)
     const bool clamp_y = !geom.isPeriodic(1);
     const auto dlo = amrex::lbound(geom.Domain());
     const auto dhi = amrex::ubound(geom.Domain());
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
     for (amrex::MFIter mfi(mf, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const amrex::Box& gbx = mfi.growntilebox();
         const amrex::Array4<Real>& a = mf.array(mfi);
@@ -114,6 +117,9 @@ seb_fill_from_coarse_over_land (amrex::MultiFab& fine, const amrex::MultiFab& cr
     const bool per_y = cgeom.isPeriodic(1);
     const auto dlo = amrex::lbound(cgeom.Domain());
     const auto dhi = amrex::ubound(cgeom.Domain());
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
     for (amrex::MFIter mfi(src, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const amrex::Box& bx = mfi.tilebox();
         const auto s = src.array(mfi);
@@ -168,6 +174,9 @@ seb_fill_from_coarse_over_land (amrex::MultiFab& fine, const amrex::MultiFab& cr
     amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
     amrex::ReduceData<amrex::Long> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
     for (amrex::MFIter mfi(fine, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const auto f = fine.array(mfi);
         const auto t = tmp.const_array(mfi);
