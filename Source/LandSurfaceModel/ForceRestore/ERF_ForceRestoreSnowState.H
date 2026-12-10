@@ -89,6 +89,10 @@ public:
      * @param land_mask the level's land mask (0 water), or nullptr: every column is land
      * @param veg       with seb_snow_ageing_enable, the vegetation fraction of each column
      *                  in component @p veg_comp, on the layout of T_s; nullptr: bare ground
+     * @param z0_comp   with seb_snow_canopy_masking, the component of @p veg that holds the
+     *                  roughness length of the vegetation [m] (DRM95 Eq. 20)
+     * @param t_deep    with seb_snow_canopy_masking, the deep temperature [K] on the layout
+     *                  of T_s (DRM95 Eq. 23)
      * @return the step's domain sums, reduced over ranks
      */
     StepSums step (int lev, amrex::MultiFab& t_s, const amrex::MultiFab& lh,
@@ -96,7 +100,8 @@ public:
                    const ForceRestoreSnowParams& prm, const ForceRestorePrecipInput& snowfall,
                    amrex::Real& t_s_sum_local, amrex::Real& t_s_max_local,
                    const amrex::iMultiFab* land_mask = nullptr,
-                   const amrex::MultiFab* veg = nullptr, int veg_comp = 0);
+                   const amrex::MultiFab* veg = nullptr, int veg_comp = 0,
+                   int z0_comp = -1, const amrex::MultiFab* t_deep = nullptr);
 
     /**
      * @brief Write the surface albedo with snow into @p alb_sw, which holds the snow-free
@@ -105,10 +110,15 @@ public:
      * (@p footprint > 0.5, or none with nullptr) keeps the snow-free albedo: no snow lies on
      * a building, whatever W_n holds there before the first step. The same holds for a
      * water column (@p land_mask 0): step() and this function leave out the same columns.
+     * With seb_snow_canopy_masking the albedo is that of DRM95 Eq. (22), with the
+     * vegetation fraction in component @p veg_comp of @p veg and the roughness length of
+     * the vegetation in component @p z0_comp (both needed then, on the layout of @p alb_sw).
      */
     void apply_albedo (int lev, amrex::MultiFab& alb_sw, const ForceRestoreSnowParams& prm,
                        const amrex::MultiFab* footprint = nullptr,
-                       const amrex::iMultiFab* land_mask = nullptr) const;
+                       const amrex::iMultiFab* land_mask = nullptr,
+                       const amrex::MultiFab* veg = nullptr, int veg_comp = 0,
+                       int z0_comp = -1) const;
 
     /**
      * @brief Write the roughness length with snow into @p z0, which holds the snow-free
