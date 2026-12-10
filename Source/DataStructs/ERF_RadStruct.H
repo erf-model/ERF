@@ -941,6 +941,21 @@ public:
   amrex::Real seb_snow_thermal_swe_kg_m2 = 70.0;
 
   /**
+   * @brief With seb_snow_ageing_enable, the canopy masks the snow and the snow under it melts
+   * at a temperature of its own (Douville et al. 1995, Eqs. 20-23; ERF_ForceRestoreSnow.H).
+   * The snow covers the canopy by p_nv = h_n / (h_n + 5 z_0), h_n the snow depth and z_0 the
+   * roughness length Z0MVT of the column's land-use category; the apparent vegetation
+   * fraction veg_0 (1 - p_nv) then enters the heat capacity of the surface (Eq. 16), the
+   * albedo (Eq. 22, one snow-free albedo for the ground and the canopy) and the snow
+   * temperature (1 - veg) T_s + veg T_deep at which the snow melts (Eqs. 23-24). Needs
+   * seb_snow_ageing_enable (the snow depth needs the density), seb_deep_prognostic_enable
+   * (T_deep evolves as the daily mean of Eq. 23) and seb_vegetation_type (no canopy
+   * otherwise); init_params() stops otherwise. Default false: the snow covers the
+   * canopy as it covers the ground and results are unchanged.
+   */
+  bool seb_snow_canopy_masking = false;
+
+  /**
    * @brief Critical snow water equivalent W_crn [kg/m^2] of the snow cover fraction
    * p_ng = W_n / (W_n + W_crn) (Douville et al. 1995, Eq. 7; their 10 mm). Must be finite
    * and > 0; given without seb_snow_enable stops at start-up.
@@ -1230,6 +1245,7 @@ public:
    * - erf.radiation.seb_snow_albedo_max (real, optional, default 0.85, in (seb_snow_albedo_min, 1]; only with seb_snow_ageing_enable)
    * - erf.radiation.seb_snow_refresh_swe_kg_m2 (real, optional, default 10, > 0; only with seb_snow_ageing_enable)
    * - erf.radiation.seb_snow_thermal_swe_kg_m2 (real, optional, default 70, > 0; only with seb_snow_ageing_enable)
+   * - erf.radiation.seb_snow_canopy_masking (bool, optional, default false; only with seb_snow_ageing_enable; true needs seb_deep_prognostic_enable and seb_vegetation_type)
    * - erf.radiation.seb_soil_freezing_enable (bool, optional, default false; needs seb_deep_prognostic_enable; not with seb_soil_type_from_file)
    * - erf.radiation.seb_soil_ice_sfc_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
    * - erf.radiation.seb_soil_ice_deep_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
@@ -1780,6 +1796,7 @@ public:
     pp.query("radiation.seb_snow_albedo_max", seb_snow_albedo_max);
     pp.query("radiation.seb_snow_refresh_swe_kg_m2", seb_snow_refresh_swe_kg_m2);
     pp.query("radiation.seb_snow_thermal_swe_kg_m2", seb_snow_thermal_swe_kg_m2);
+    pp.query("radiation.seb_snow_canopy_masking", seb_snow_canopy_masking);
     pp.query("radiation.seb_soil_freezing_enable", seb_soil_freezing_enable);
     // Checked here, before the hydrology's checks, so that the message names the two
     // inputs that were set. The soil ice caps the ice and forms its rates with the one
@@ -2223,7 +2240,7 @@ public:
                                    "seb_snow_density_min_kg_m3", "seb_snow_density_max_kg_m3",
                                    "seb_snow_initial_density_kg_m3", "seb_snow_albedo_min",
                                    "seb_snow_albedo_max", "seb_snow_refresh_swe_kg_m2",
-                                   "seb_snow_thermal_swe_kg_m2"}) {
+                                   "seb_snow_thermal_swe_kg_m2", "seb_snow_canopy_masking"}) {
               if (pp.contains((std::string("radiation.") + name).c_str())) {
                   amrex::Abort(std::string("erf.radiation.") + name + " is used only with "
                                "erf.radiation.seb_snow_enable = true");
@@ -2297,7 +2314,7 @@ public:
           for (const char* name : {"seb_snow_density_min_kg_m3", "seb_snow_density_max_kg_m3",
                                    "seb_snow_initial_density_kg_m3", "seb_snow_albedo_min",
                                    "seb_snow_albedo_max", "seb_snow_refresh_swe_kg_m2",
-                                   "seb_snow_thermal_swe_kg_m2"}) {
+                                   "seb_snow_thermal_swe_kg_m2", "seb_snow_canopy_masking"}) {
               if (pp.contains((std::string("radiation.") + name).c_str())) {
                   amrex::Abort(std::string("erf.radiation.") + name + " is used only with "
                                "erf.radiation.seb_snow_ageing_enable = true");
@@ -2371,6 +2388,22 @@ public:
       if (!(std::isfinite(seb_snow_thermal_swe_kg_m2) && seb_snow_thermal_swe_kg_m2 > 0.0)) {
           amrex::Abort("erf.radiation.seb_snow_thermal_swe_kg_m2 must be finite and > 0; got " +
                        std::to_string(seb_snow_thermal_swe_kg_m2));
+      }
+      // Eq. 23 takes the snow under the canopy to the deep temperature T_p, a daily mean in
+      // DRM95. Without the deep reservoir T_deep is seb_t_deep_default (300 K by default)
+      // every step, and the masked snow would melt faster under a canopy, not slower.
+      if (seb_snow_canopy_masking && !seb_deep_prognostic_enable) {
+          amrex::Abort("erf.radiation.seb_snow_canopy_masking = true needs "
+                       "erf.radiation.seb_deep_prognostic_enable = true: the snow under the "
+                       "canopy melts at the deep temperature (Douville et al. 1995, Eq. 23), "
+                       "which is held at seb_t_deep_default without the deep reservoir");
+      }
+      // Without a vegetation type there is no canopy to mask the snow: the input would be
+      // read and change nothing.
+      if (seb_snow_canopy_masking && seb_vegetation_type == 0) {
+          amrex::Abort("erf.radiation.seb_snow_canopy_masking = true needs "
+                       "erf.radiation.seb_vegetation_type: without it the surface has no "
+                       "canopy to mask the snow");
       }
   }
 

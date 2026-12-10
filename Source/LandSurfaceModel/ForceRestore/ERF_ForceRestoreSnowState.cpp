@@ -36,6 +36,7 @@ ForceRestoreSnow::params (const RadChoice& rc)
     p.w_refresh = rc.seb_snow_refresh_swe_kg_m2;
     p.w_1       = rc.seb_snow_thermal_swe_kg_m2;
     p.tau       = rc.seb_restore_timescale_s;
+    p.canopy_masking = rc.seb_snow_canopy_masking;
     return p;
 }
 
@@ -82,7 +83,8 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
                         Real dt, const ForceRestoreSnowParams& prm,
                         const ForceRestorePrecipInput& snowfall,
                         Real& t_s_sum_local, Real& t_s_max_local,
-                        const iMultiFab* land_mask, const MultiFab* veg, int veg_comp)
+                        const iMultiFab* land_mask, const MultiFab* veg, int veg_comp,
+                        int z0_comp, const MultiFab* t_deep)
 {
     StepSums sums;
     t_s_sum_local = Real(0.0);
@@ -96,6 +98,15 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
         (veg->boxArray() == t_s.boxArray() && veg->DistributionMap() == t_s.DistributionMap() &&
          veg_comp >= 0 && veg_comp < veg->nComp()),
         "ForceRestoreSnow::step: the vegetation fraction is not on the layout of T_s");
+    // DRM95 Eqs. 20-23 (seb_snow_canopy_masking) need the roughness length of the vegetation
+    // beside its fraction and the deep temperature. RadChoice requires a vegetation type with
+    // the input, so a missing field is a call that does not match the inputs.
+    const bool masking = ageing && prm.canopy_masking;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!masking ||
+        (veg != nullptr && z0_comp >= 0 && z0_comp < veg->nComp() && t_deep != nullptr &&
+         t_deep->boxArray() == t_s.boxArray() && t_deep->DistributionMap() == t_s.DistributionMap()),
+        "ForceRestoreSnow::step: erf.radiation.seb_snow_canopy_masking needs the vegetation "
+        "fraction, its roughness length and the deep temperature on the layout of T_s");
 
     // The snowfall of the step: the rate times its scale (ERF_ForceRestorePrecipRate.H).
     const bool has_snowfall = snowfall.rate != nullptr;
@@ -128,6 +139,7 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
         Array4<Real> ag = ageing ? m_age[lev]->array(mfi) : Array4<Real>{};
         const bool has_veg = ageing && veg != nullptr;
         Array4<const Real> vg = has_veg ? veg->const_array(mfi) : Array4<const Real>{};
+        Array4<const Real> td = masking ? t_deep->const_array(mfi) : Array4<const Real>{};
 
         reduce_op.eval(bx, reduce_data,
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
@@ -168,7 +180,9 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
                            !(a.alb >= prm.alb_min - tol && a.alb <= prm.alb_max + tol) ||
                            !(a.fresh >= Real(0.0) && amrex::Math::isfinite(a.fresh)));
                 const Real v = has_veg ? vg(i, j, k, veg_comp) : Real(0.0);
-                f = force_restore_snow_step_ageing(w_c, t_c, a, p, e, v, dt, prm);
+                const Real z0 = masking ? vg(i, j, k, z0_comp) : Real(0.0);
+                const Real t_p = masking ? td(i, j, k) : Real(0.0);
+                f = force_restore_snow_step_ageing(w_c, t_c, a, p, e, v, dt, prm, z0, t_p);
                 ag(i, j, k, Density) = a.rho;
                 ag(i, j, k, Albedo) = a.alb;
                 ag(i, j, k, FreshSnow) = a.fresh;
@@ -214,10 +228,19 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
 
 void
 ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSnowParams& prm,
-                                const MultiFab* footprint, const iMultiFab* land_mask) const
+                                const MultiFab* footprint, const iMultiFab* land_mask,
+                                const MultiFab* veg, int veg_comp, int z0_comp) const
 {
     if (!defined(lev)) { return; }
     seb_assert_land_mask_layout(land_mask, alb_sw, "ForceRestoreSnow::apply_albedo");
+    // DRM95 Eq. 22 (seb_snow_canopy_masking): the apparent vegetation fraction of each column.
+    const bool masking = prm.ageing && prm.canopy_masking && m_age[lev] != nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!masking ||
+        (veg != nullptr && veg->boxArray() == alb_sw.boxArray() &&
+         veg->DistributionMap() == alb_sw.DistributionMap() &&
+         veg_comp >= 0 && veg_comp < veg->nComp() && z0_comp >= 0 && z0_comp < veg->nComp()),
+        "ForceRestoreSnow::apply_albedo: erf.radiation.seb_snow_canopy_masking needs the "
+        "vegetation fraction and its roughness length on the layout of the albedo");
     // Valid cells only: step() does not refresh the ghost cells of W_n, and the sweep reads
     // the albedo on valid cells.
 #ifdef _OPENMP
@@ -232,6 +255,7 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
         const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
         const bool ageing = prm.ageing && m_age[lev] != nullptr;
         Array4<const Real> ag = ageing ? m_age[lev]->const_array(mfi) : Array4<const Real>{};
+        Array4<const Real> vg = masking ? veg->const_array(mfi) : Array4<const Real>{};
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             // step() takes the snow off a footprint, but W_n there still holds the initial
@@ -240,6 +264,14 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
             if (has_foot && foot(i, j, k) > Real(0.5)) { return; }
             // Nor on a water column, the same columns step() leaves out.
             if (mask.water(i, j)) { return; }
+            if (masking) {
+                // The state at the start of the step, as the balance and step() see it.
+                const Real v = force_restore_snow_vegetation(vg(i, j, k, veg_comp), wn(i, j, k),
+                                                             ag(i, j, k, Density), vg(i, j, k, z0_comp), prm);
+                a(i, j, k) = force_restore_snow_albedo_masked(a(i, j, k), wn(i, j, k),
+                                                              ag(i, j, k, Albedo), v, prm);
+                return;
+            }
             a(i, j, k) = ageing
                 ? force_restore_snow_albedo(a(i, j, k), wn(i, j, k), ag(i, j, k, Albedo), prm)
                 : force_restore_snow_albedo(a(i, j, k), wn(i, j, k), prm);
