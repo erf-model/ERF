@@ -582,6 +582,9 @@ if(ERF_ENABLE_NETCDF)
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestNCInterface.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestTerrainNetCDF.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestForestDragNetCDF.cpp
+    # Motivation: the Metgrid PSFC is the pressure at HGT_M, which with lim4 or average is
+    # not ERF's ground; an isothermal column must match PSFC exp(-g (z - HGT_M)/(R_d T)).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestMetgridPsfcAnchor.cpp
   )
   set(ERF_FOREST_TEST_FIXTURE_DIR
       "${CMAKE_CURRENT_BINARY_DIR}/forest_fixtures/BellForest")
