@@ -570,7 +570,9 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             (rad_choice.seb_vegetation_type != 0 && m_moisture[lev] != nullptr)
                 ? m_moisture[lev].get() : nullptr,
             erf_surface_moisture::VegetationFraction,
-            // With erf.radiation.seb_snow_canopy_masking: DRM95 Eqs. 20 and 23.
+            // With erf.radiation.seb_snow_canopy_masking: DRM95 Eqs. 20 and 23. T_p of Eq. 23
+            // is the deep temperature at the start of the step only because this snow step
+            // runs before m_hydro.step below, which relaxes m_t_deep toward T_s; keep the order.
             erf_surface_moisture::VegetationRoughness, m_t_deep[lev].get());
         // The melt changed T_s: the step's T_s statistics are those after it.
         t_s_sum = t_s_sum_snow;

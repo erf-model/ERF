@@ -127,8 +127,8 @@
  *   to T_00, as with DRM95 Eq. 12.
  *
  * With erf.radiation.seb_snow_canopy_masking as well (it needs seb_snow_ageing_enable,
- * seb_deep_prognostic_enable and seb_vegetation_type), the canopy masks the snow (DRM95 Sec. 2.2.2) and the snow under it
- * melts at a temperature of its own (DRM95 Sec. 2.2.3):
+ * seb_deep_prognostic_enable and seb_vegetation_type), the canopy masks the snow (DRM95
+ * Sec. 2.2.2) and the snow under it melts at a temperature of its own (DRM95 Sec. 2.2.3):
  *
  * - Snow on the canopy (DRM95 Eq. 20, from Pitman et al. 1991):
  *     p_nv = h_n / (h_n + 5 z_0),   h_n = W_n / rho_n,
