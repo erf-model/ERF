@@ -1715,10 +1715,15 @@ private:
     // Initialize embedded boundary geometries
     void initializeEB ();
 
-    //! Buildings over a static fitted mesh are mapped through completed, per-level z_phys.
+    //! Height-based buildings over a static fitted mesh are mapped through completed, per-level z_phys.
+    //! Explicit EB2 shapes (box, plane, sphere) remain in their supplied computational coordinates.
     [[nodiscard]] bool defer_fitted_building_eb () const noexcept {
+        std::string geometry = "terrain";
+        amrex::ParmParse pp_eb2("eb2");
+        pp_eb2.query("geometry", geometry);
         return solverChoice.terrain_type == TerrainType::StaticFittedMesh &&
-               solverChoice.buildings_type == BuildingsType::ImmersedForcing;
+               solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+               geometry == "terrain";
     }
 
     //! Build one level's building EB from heights mapped through its actual z_phys.

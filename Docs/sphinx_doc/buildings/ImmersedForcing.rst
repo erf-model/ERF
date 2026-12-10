@@ -74,12 +74,14 @@ Inputs that can be used with immersed forcing for buildings are as follows:
         erf.if_implicit_projection     = BOOL
         erf.immersed_forcing_substep   = BOOL
 
-With ``erf.terrain_type = StaticFittedMesh``, ERF waits until each level's physical
-``z_phys`` mesh has been completed before constructing its immersed buildings.  Building
-heights are interpreted above the local terrain surface and inverted through that actual
-mapped column.  This applies to idealized, Metgrid and WRFInput initialization, so
+With ``erf.terrain_type = StaticFittedMesh``, height-based immersed buildings
+(``eb2.geometry = terrain``, including a building text map or WRFInput
+``building_heights``) wait until each level's physical ``z_phys`` mesh has been completed.
+Their heights are interpreted above the local terrain surface and inverted through that actual
+mapped column. This applies to idealized, Metgrid and WRFInput initialization, so
 ``erf.terrain_z_levels`` is not required merely to construct the building volume fraction.
-Each level builds its representation from its own ``z_phys``.
+Each level builds its representation from its own ``z_phys``. Explicit ``eb2.geometry = box``
+buildings retain their supplied computational coordinates.
 
 For a non-periodic ``WRFInput`` case, the building heights can instead be supplied by
 a two-dimensional mass-grid variable named ``building_heights`` in a wrfinput file.  Its
