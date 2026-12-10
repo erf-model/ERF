@@ -262,9 +262,11 @@ keys are written in full.
        (option 2); optional dynamic vegetation.
      - SLM's defaults (``slm.landtype0 = 16``, ``slm.LAI0 = 0``) give bare soil.
    * - Snow and frozen soil
-     - Optional single snow bucket on bare ground (``seb_snow_enable``, default false),
+     - Optional single snow bucket (``seb_snow_enable``, default false),
        with optional snow density, albedo ageing and snow heat capacity
-       (``seb_snow_ageing_enable``, default false; Douville et al. 1995, Sec. 2.2).
+       (``seb_snow_ageing_enable``, default false; Douville et al. 1995, Sec. 2.2) and
+       masking of the snow by the canopy (``seb_snow_canopy_masking``, default false;
+       their Eqs. 20-23; needs ``seb_deep_prognostic_enable``).
        Optional soil ice in two reservoirs with its latent heat
        (``seb_soil_freezing_enable``, default false; Boone et al. 2000).
      - No snow. No latent heat of soil freezing; no water moves between a frozen layer and its

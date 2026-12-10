@@ -182,8 +182,15 @@ ForceRestoreLand::fill_forcing (int lev,
                          "it off with a land-surface model");
         }
         // No snow lies on a building footprint, or on water.
+        // With erf.radiation.seb_snow_canopy_masking, the canopy masks the snow (DRM95
+        // Eq. 22) with the vegetation fraction and roughness length the surface layer last
+        // formed (seb_surface_moisture, called before the radiation each step). The input
+        // needs seb_vegetation_type, so the field exists; apply_albedo asserts it, as step does.
+        const bool masking = rad_choice.seb_snow_canopy_masking;
         m_snow.apply_albedo(lev, *m_alb_sw[lev], ForceRestoreSnow::params(rad_choice),
-                            footprint, land_mask);
+                            footprint, land_mask, masking ? m_moisture[lev].get() : nullptr,
+                            erf_surface_moisture::VegetationFraction,
+                            erf_surface_moisture::VegetationRoughness);
     }
     fill_or_copy(m_emiss_lw[lev].get(), lsm, lev, "sfc_emis", rad_choice.surface_emissivity_lw);
     // With erf.radiation.seb_emissivity_from_file, the file's emissivity of each column.
@@ -485,11 +492,16 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 // The heat capacity of the surface: the input, or with it the snow's.
                 amrex::Real C_s = C_soil;
                 if (snow_heat) {
+                    const amrex::Real w_n = swe_arr(i, j, 0);
+                    const amrex::Real rho_n = age_arr(i, j, 0, ForceRestoreSnow::Density);
+                    // With erf.radiation.seb_snow_canopy_masking the apparent fraction of
+                    // DRM95 Eq. 21, as the snow step forms it from the same state.
                     const amrex::Real veg = snow_veg
-                        ? veg_arr(i, j, 0, erf_surface_moisture::VegetationFraction)
+                        ? force_restore_snow_vegetation(
+                              veg_arr(i, j, 0, erf_surface_moisture::VegetationFraction), w_n, rho_n,
+                              veg_arr(i, j, 0, erf_surface_moisture::VegetationRoughness), snow_prm)
                         : amrex::Real(0.0);
-                    C_s = force_restore_snow_surface_heat_capacity(
-                        swe_arr(i, j, 0), age_arr(i, j, 0, ForceRestoreSnow::Density), veg, snow_prm);
+                    C_s = force_restore_snow_surface_heat_capacity(w_n, rho_n, veg, snow_prm);
                 }
 
                 // Compute SEB residual
@@ -557,7 +569,11 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             t_s_sum_snow, t_s_max_snow, land_mask,
             (rad_choice.seb_vegetation_type != 0 && m_moisture[lev] != nullptr)
                 ? m_moisture[lev].get() : nullptr,
-            erf_surface_moisture::VegetationFraction);
+            erf_surface_moisture::VegetationFraction,
+            // With erf.radiation.seb_snow_canopy_masking: DRM95 Eqs. 20 and 23. T_p of Eq. 23
+            // is the deep temperature at the start of the step only because this snow step
+            // runs before m_hydro.step below, which relaxes m_t_deep toward T_s; keep the order.
+            erf_surface_moisture::VegetationRoughness, m_t_deep[lev].get());
         // The melt changed T_s: the step's T_s statistics are those after it.
         t_s_sum = t_s_sum_snow;
         t_s_max_val = t_s_max_snow;
@@ -706,6 +722,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
     const Real rgl = vegetated ? veg->rgl : Real(0.0);
     const Real t_opt = vegetated ? veg->t_opt : Real(0.0);
     const Real hs = vegetated ? veg->hs : Real(0.0);
+    const Real z0_veg = vegetated ? veg->z0 : Real(0.0);
     const Real smc_max = has_soil ? soil->smc_max : Real(0.0);
     const Real bb = has_soil ? soil->bb : Real(0.0);
     const Real psi_sat = has_soil ? soil->psi_sat : Real(0.0);
@@ -783,6 +800,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             // vegetation for a category without (13, 15, 16, 17, 20).
             bool c_vegetated = vegetated;
             Real c_rs_min = rs_min, c_rs_max = rs_max, c_rgl = rgl, c_t_opt = t_opt, c_hs = hs;
+            Real c_z0 = z0_veg;
             if (veg_map && land) {
                 const SEBVegetationColumnParams& vp = tables->veg_of(veg_arr(i, j, k));
                 if (vp.valid) {
@@ -792,6 +810,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
                     c_rgl = vp.rgl;
                     c_t_opt = vp.t_opt;
                     c_hs = c_vegetated ? vp.hs : Real(0.0);
+                    c_z0 = vp.z0;
                 }
             }
 
@@ -829,6 +848,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             out_arr(i, j, k, SoilResistance) = r_soil;
             out_arr(i, j, k, GroundRelativeHumidity) = rh_ground;
             out_arr(i, j, k, VaporDeficitParameter) = c_vegetated ? c_hs : Real(0.0);
+            out_arr(i, j, k, VegetationRoughness) = c_vegetated ? c_z0 : Real(0.0);
         });
     }
     return m_moisture[lev].get();
