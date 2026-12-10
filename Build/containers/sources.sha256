@@ -1,0 +1,7 @@
+# sha256 of each dependency tarball the container builds use. build_erf_container.sh downloads each from sources.urls and stops unless it matches.
+883f5bb3aeabf627cb8492ca02a03b191d09836bbe0f599d8508351179781d41  mpich-4.2.2.tar.gz
+466f68e3132a1dc02710cc2011fafced8336d98359fa2dae4dddcfd5719f12a9  openmpi-4.1.8.tar.bz2
+56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467  fftw-3.3.10.tar.gz
+e4defbac30f50d64e1556374aa49e574417c9e72c6b1de7a4ff88c4b1bea6e9b  hdf5-1.14.6.tar.gz
+990f46d49525d6ab5dc4249f8684c6deeaf54de6fec63a187e9fb382cc0ffdff  netcdf-c-4.9.3.tar.gz
+df26b99d9003c93a8bc287b58172bf1c279676f8c10d6dd0daf8bc7204877096  netcdf-fortran-4.6.2.tar.gz
