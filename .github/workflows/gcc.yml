@@ -210,13 +210,10 @@ jobs:
       working-directory: ${{runner.workspace}}/ERF/build
 
     # The radiation and force-restore unit tests, whose tolerances follow the precision (#5605).
-    # ForceRestoreSnow.MeltHeatEqualsTheSurfaceCooling is left out until #5588 makes its
-    # tolerance follow the precision too.
     - name: Run SINGLE Radiation Unit Tests
       if: matrix.mesh_precision == 'SINGLE' && matrix.particles == 'ON' && matrix.particles_precision == 'SINGLE'
       run: |
-        ctest -R '^(TwoStream|RadiationSimple\.|ForceRestore)' \
-              -E '^ForceRestoreSnow\.MeltHeatEqualsTheSurfaceCooling$' -j 4 \
+        ctest -R '^(TwoStream|RadiationSimple\.|ForceRestore)' -j 4 \
               --output-on-failure \
               --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build
