@@ -77,9 +77,10 @@ face_source_force (const std::array<amrex::MultiFab,AMREX_SPACEDIM>& src,
  *
  * src holds a source on the cells of grids[L] (one component, no ghost cells needed). On
  * return it holds the source on the cells of grids[lev], zero away from the region level L
- * covers. One level at a time, a coarse cell takes the mean of src J over the fine cells it
- * holds, divided by its own J (detJ as for restrict_face_sources; J = 1 where detJ[l] is
- * nullptr). The integral of the source over the cells, src J dx dy dz, is then kept exactly.
+ * covers. src J (detJ as for restrict_face_sources; J = 1 where detJ[l] is nullptr) goes down
+ * one level at a time, each coarse cell taking its mean over the fine cells it holds, and is
+ * divided by the J of level lev at the end. The integral of the source over the cells,
+ * src J dx dy dz, is then kept exactly.
  */
 void restrict_cell_source (amrex::MultiFab& src, int L, int lev,
                            const amrex::Vector<amrex::BoxArray>& grids,

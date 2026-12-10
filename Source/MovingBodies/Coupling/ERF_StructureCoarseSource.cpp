@@ -183,20 +183,22 @@ restrict_cell_source (MultiFab& src, int L, int lev,
                       const Vector<IntVect>& ref_ratio,
                       const Vector<const MultiFab*>& detJ)
 {
-    AMREX_ALWAYS_ASSERT(lev < L && src.nComp() == 1 && src.is_cell_centered());
+    AMREX_ALWAYS_ASSERT(lev >= 0 && lev < L && src.nComp() == 1 && src.is_cell_centered());
+    // The source times J, carried down the levels as restrict_face_sources does, and divided by
+    // the J of level lev at the end
+    MultiFab sj(grids[L], dmap[L], 1, 0);
+    MultiFab::Copy(sj, src, 0, 0, 1, 0);
+    if (detJ[L]) { MultiFab::Multiply(sj, *detJ[L], 0, 0, 1, 0); }
     for (int l = L; l > lev; --l) {
-        // The source times J on level l, on the grids of level l
-        MultiFab fine(grids[l], dmap[l], 1, 0);
-        MultiFab::Copy(fine, src, 0, 0, 1, 0);
-        if (detJ[l]) { MultiFab::Multiply(fine, *detJ[l], 0, 0, 1, 0); }
         // The mean over the r_x r_y r_z fine cells of a coarse cell, whose volume is r_x r_y r_z
-        // times the fine one: the coarse integral equals the fine one
+        // times the fine one: the coarse integral of the source times J equals the fine one
         MultiFab crse(grids[l-1], dmap[l-1], 1, 0);
         crse.setVal(Real(0.0));
-        amrex::average_down(fine, crse, 0, 1, ref_ratio[l-1]);
-        if (detJ[l-1]) { MultiFab::Divide(crse, *detJ[l-1], 0, 0, 1, 0); }
-        src = std::move(crse);
+        amrex::average_down(sj, crse, 0, 1, ref_ratio[l-1]);
+        sj = std::move(crse);
     }
+    if (detJ[lev]) { MultiFab::Divide(sj, *detJ[lev], 0, 0, 1, 0); }
+    src = std::move(sj);
 }
 
 Real

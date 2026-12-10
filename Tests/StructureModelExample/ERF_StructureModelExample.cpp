@@ -208,15 +208,18 @@ public:
     // uniform-dz mesh). Public: nvcc needs the enclosing function of a device lambda public.
     void spread_heat (const StructureStep& step, const BoxArray& ba, const DistributionMapping& dm)
     {
-        MultiFab hx(amrex::convert(ba, IntVect(1,0,0)), dm, 1, 0);
-        MultiFab hy(amrex::convert(ba, IntVect(0,1,0)), dm, 1, 0);
-        MultiFab hz(amrex::convert(ba, IntVect(0,0,1)), dm, 1, 0);
+        if (m_heat_cc.boxArray() != ba || m_heat_cc.DistributionMap() != dm) {
+            m_heat_cc.define(ba, dm, 1, 0);
+            m_heat_x.define(amrex::convert(ba, IntVect(1,0,0)), dm, 1, 0);
+            m_heat_y.define(amrex::convert(ba, IntVect(0,1,0)), dm, 1, 0);
+            m_heat_z.define(amrex::convert(ba, IntVect(0,0,1)), dm, 1, 0);
+        }
         const std::vector<Real> q{m_heat, Real(0.0), Real(0.0)};
-        erf_actuator::spread_forces(m_pos, q, m_eps, step.z_phys_nd, step.detJ_cc, step.geom, hx, hy, hz);
-        if (m_heat_cc.boxArray() != ba || m_heat_cc.DistributionMap() != dm) { m_heat_cc.define(ba, dm, 1, 0); }
+        erf_actuator::spread_forces(m_pos, q, m_eps, step.z_phys_nd, step.detJ_cc, step.geom,
+                                    m_heat_x, m_heat_y, m_heat_z);
         for (MFIter mfi(m_heat_cc, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             const Box& bx = mfi.tilebox();
-            const auto h = hx.const_array(mfi);
+            const auto h = m_heat_x.const_array(mfi);
             const auto c = m_heat_cc.array(mfi);
             ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
                 c(i, j, k) = Real(0.5) * (h(i, j, k) + h(i + 1, j, k));
@@ -285,6 +288,7 @@ private:
     bool m_has_heat = false;    // structure.example.heat is given
     Real m_heat = Real(0.0);    // structure.example.heat [kg K/s]
     MultiFab m_heat_cc;         // the heat source of the last advance() [kg K/(m^3 s)]
+    MultiFab m_heat_x, m_heat_y, m_heat_z;   // the heat spread as an x force, on the faces
 };
 
 ERF_REGISTER_STRUCTURE_MODEL(StructureModelExample, "example")

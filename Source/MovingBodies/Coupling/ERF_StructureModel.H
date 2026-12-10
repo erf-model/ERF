@@ -280,11 +280,15 @@ public:
      * @brief Add the structures' heat to the source of rho theta
      *
      * Cell-centered source of rho theta on level lev [kg K/(m^3 s)], added (not set) into
-     * component comp of src, held fixed over the step, like add_momentum_sources(). A heat
-     * release q [W/m^3] gives q / (c_p Pi), with Pi = (p/p_0)^(R_d/c_p) the Exner function of
-     * the cell (the model can compute it from StructureStep::cons). ERF calls it at the same
-     * times as add_momentum_sources(), with the same lev, and applies no mask to it. Called
-     * only when has_heat_sources() returns true.
+     * component comp of src, held fixed over the step, like add_momentum_sources(). For dry
+     * air, a heat release q [W/m^3] gives q / (c_p Pi), with c_p ERF's c_p and Pi = (p/p_0)^(R_d/c_p)
+     * the Exner function of the cell (the model can compute it from StructureStep::cons); with
+     * moisture the heat capacity of the vapour changes this by about 2 percent at 10 g/kg, and
+     * latent heat would need a source of vapour, which this call does not carry. ERF calls it
+     * at the same times as add_momentum_sources(), with the same lev, and applies no mask to it.
+     * Called only when has_heat_sources() returns true. A source that depends on the air (for
+     * example on the air temperature at the coolers) is explicit: set at advance() from the
+     * state at the start of the step, and on the coarser levels lagged by up to one of their steps.
      *
      * With erf.coupling_type = TwoWay, ERF restricts it onto every coarser level at the start
      * of each of that level's steps, into a zeroed one-component MultiFab (comp = 0) on the

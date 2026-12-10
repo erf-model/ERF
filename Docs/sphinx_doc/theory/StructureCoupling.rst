@@ -101,10 +101,15 @@ and its checkpoint data.
        ``add_heat_sources()`` at the same times as ``add_momentum_sources()``:
        the model adds a cell-centered source of :math:`\rho\theta`
        [kg K m\ :sup:`-3` s\ :sup:`-1`] to the given component, held fixed over
-       the step and with no mask. A heat release :math:`q` [W/m\ :sup:`3`]
-       gives :math:`q / (c_p \Pi)`, with :math:`\Pi = (p/p_0)^{R_d/c_p}` the
-       Exner function of the cell, which the model can compute from
-       ``StructureStep::cons``. The default ``has_heat_sources()`` is false, and
+       the step and with no mask. For dry air a heat release :math:`q`
+       [W/m\ :sup:`3`] gives :math:`q / (c_p \Pi)`, with :math:`\Pi =
+       (p/p_0)^{R_d/c_p}` the Exner function of the cell, which the model can
+       compute from ``StructureStep::cons``; with moisture the vapour's heat
+       capacity changes this by about 2 % at 10 g/kg, and latent heat would
+       need a source of vapour, which this call does not carry. A source that
+       depends on the air is explicit: set at ``advance()`` from the state at
+       the start of the step, and lagged by up to one step on the coarser
+       levels. The default ``has_heat_sources()`` is false, and
        ERF then never calls ``add_heat_sources()``: a model without heat runs as
        before.
    * - ``write_checkpoint()``
@@ -310,6 +315,12 @@ on a restart.
        low end above its high end (``inverted``). ERF reads the box only when
        a finer level exists
      - ``reach``, ``nan`` or ``inverted``; ``reach``
+   * - ``structure.example.heat``
+     - The integral of its source of :math:`\rho\theta` over the domain
+       [kg K/s], spread with the force's kernel (each cell takes the mean of
+       its two x faces); given, the model has a heat source
+       (``has_heat_sources()``), also when it is 0
+     - finite, either sign; not set (no heat source)
 
 Test
 ----
@@ -352,16 +363,36 @@ restarts from the mid-run checkpoint on three ranks instead of two: the final
 plotfiles must agree at zero tolerance on both levels. A second restart
 regrids level 1 into boxes of :math:`4^3` cells before the model's first step
 (``erf.regrid_int = 1``, ``amr.max_grid_size = 4``), the same region in other
-boxes: it must keep the source and agree to a relative :math:`10^{-12}`
-(dropping the source misses by :math:`7 \times 10^{-4}`).
+boxes: it must keep the source (dropping the source misses by
+:math:`7 \times 10^{-4}`).
 ``Structures_ExampleModel_CoarseSourceRestartTerrain`` repeats it over a
-ridge, to a relative :math:`10^{-12}`: on a fitted mesh the example's restart
-differs by round-off also with one level. Without the checkpointed source the
+ridge: on a fitted mesh the example's restart on three ranks differs from the
+run on two by round-off also with one level and without the heat (up to
+:math:`2.7 \times 10^{-11}` relative in the y-velocity with Apple clang).
+In double precision both run with the heat source
+(``structure.example.heat`` :math:`= 10^6` kg K/s), and the restarts that
+change the boxes are compared to a relative :math:`10^{-10}`: the heat
+expands the air near the point, and the pressure perturbation, the
+difference of two nearly equal numbers, magnifies round-off of the order of
+:math:`10^{-16}` (the kernel's normalization is summed over the ranks in an
+order that depends on the boxes) to about :math:`10^{-12}`. In single
+precision they run without the heat, to a relative :math:`10^{-5}`. Without the checkpointed source the
 velocities differ by :math:`10^{-4}` or more. Both run with ``erf.v = 1``, with
 which ERF prints the force of the restricted source and of the model's source
 (``structure coarse source:``); ``check_coarse_force.awk`` checks that they agree
 to a relative :math:`10^{-12}`, and that the model's force is the 50 N it
-applies, which also catches a Jacobian missing on both levels alike. The
+applies, which also catches a Jacobian missing on both levels alike. With
+the heat, ``check_coarse_heat.awk`` checks the same for the heat's integral
+(``structure coarse heat source:``), and on the uniform mesh that it is the
+:math:`10^6` kg K/s the model applies; the checkpoint must hold the heat
+(``cells``). On the uniform mesh a restart from that checkpoint with the heat
+removed must run, say that it has no heat, and differ at step 9 from the
+restart with it (by 0.11 relative in the level-0 velocity): so the coarser
+level does step with the restricted heat. ``Structures_ExampleModel_Heat``
+heats the air of the one-level box with :math:`10^6` kg K/s: the integral of
+:math:`\rho\theta`, which ERF prints with every digit (``erf.sum_interval``),
+must grow by :math:`10^6 \times 4` kg K to a relative :math:`10^{-9}`, and a
+restart from step 8 must agree at zero tolerance. The
 unit tests ``StructureRegistry.*`` check the registry and the selection by
 ``erf.structures.model`` and the plot-name checks. The unit tests
 ``StructureCoarseSource.*`` check that the restriction keeps the force on every
@@ -372,7 +403,12 @@ Jacobian the hill changes the force (by :math:`3.8 \times 10^{-5}`,
 :math:`1.6 \times 10^{-3}` and :math:`3.4 \times 10^{-3}` in x, y and z); that
 the face Jacobian is that of the one cell inside the domain on the ground and
 top faces and the mean of the two cells beside any other face; and
-that the printed force matches one computed from the hill.
+that the printed force matches one computed from the hill. For the heat,
+``StructureCoarseSource.CellSource*`` check that its integral is kept over the
+hill and on a uniform mesh, one and two levels down, with both ratios; that
+without the Jacobian the hill changes it (by :math:`1.0 \times 10^{-3}`); that coarse cells
+away from the finer level take no heat; and ``HeatDiagnostic`` that the
+printed integral matches one computed from the hill.
 
 The fire view is tested in erf-model/FLARE, where the example fire engine
 (``Tests/FireEngineExample``) is compiled in as well: four runs check it. Each runs the engine's deck with the example model
