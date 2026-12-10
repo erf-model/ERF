@@ -1839,7 +1839,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 if (min_dz <= zero) {
                     Error("The mesh built from the wrfinput terrain has a non-positive first "
                           "layer thickness; the WRF terrain is too rough to represent on the "
-                          "ERF nodal mesh.  Consider running with erf.terrain_reconstruction = Average.");
+                          "ERF nodal mesh.  Consider running with erf.terrain_reconstruction = average.");
                 }
             }
         }

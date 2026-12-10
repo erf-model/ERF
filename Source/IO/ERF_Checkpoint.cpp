@@ -900,6 +900,10 @@ ERF::WriteCheckpointFile () const
             // before this line simply ends after the per-level data.
             //
             ZLevelsFile << z_top << "\n";
+
+            // The method that built that terrain, so that a restart can say when a level it
+            // builds from a file later would be built differently
+            ZLevelsFile << amrex::getEnumNameString(solverChoice.terrain_reconstruction) << "\n";
 #endif
         }
     }
@@ -1601,6 +1605,23 @@ ERF::ReadCheckpointFile ()
 
 #ifdef ERF_USE_NETCDF
             isz >> z_top;
+
+            // Absent from a checkpoint written before it was stored
+            std::string chk_reconstruction;
+            if (isz >> chk_reconstruction) {
+                std::string const inputs_reconstruction =
+                    amrex::getEnumNameString(solverChoice.terrain_reconstruction);
+                bool const from_file = solverChoice.init_type == InitType::WRFInput ||
+                                       solverChoice.init_type == InitType::Metgrid;
+                if (from_file && amrex::toLower(chk_reconstruction) != amrex::toLower(inputs_reconstruction)) {
+                    Print() << "WARNING: the terrain in this checkpoint was built with "
+                               "erf.terrain_reconstruction = " << amrex::toLower(chk_reconstruction)
+                            << ", but the inputs ask for " << amrex::toLower(inputs_reconstruction)
+                            << ".  A level built from a file after this restart uses "
+                            << amrex::toLower(inputs_reconstruction)
+                            << ", so its terrain will not match the levels read from the checkpoint.\n";
+                }
+            }
 #endif
         } // zlevels file exists
 
@@ -1619,7 +1640,7 @@ ERF::ReadCheckpointFile ()
                 solverChoice.terrain_reconstruction == NodalTerrainReconstruction::Average) {
                 Print() << "WARNING: this checkpoint does not store z_top; falling back to the top "
                            "of the level-0 grid (" << z_top << " m), which with "
-                           "erf.terrain_reconstruction = Average is not the value the original run used.\n";
+                           "erf.terrain_reconstruction = average is not the value the original run used.\n";
             }
         }
 #endif

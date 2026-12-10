@@ -270,6 +270,19 @@ agree: the atmospheric state and the ``wrfbdy`` data are placed on ERF's mesh by
 extrapolating (and reporting) where an ERF cell lies below the lowest level of the file,
 and the Metgrid base state anchors ``PSFC`` at ``HGT_M`` rather than at ERF's ground.
 
+``lim4`` takes the file's heights to be cell averages.  That is what geogrid writes into
+``HGT_M`` when the terrain dataset is at least four times finer than the grid (its default
+``average_gcell(4.0)`` interpolation); on a finer grid geogrid interpolates the dataset to
+the cell centers, and the heights are point values.  The wrfinput surface heights are the
+same field, since real.exe sets the surface geopotential from ``HGT``.  For point values
+the matching weights are :math:`(-1, 9, 9, -1)/16`; with the cell-average weights a smooth
+summit of half-width five cells at a cell center comes out about 0.5% low.
+
+The cells beyond the domain edge are taken to be copies of the edge cells, so the nodes
+on the edge take the value of the edge cell, which is first order.  For the outer domain
+those nodes lie in the relaxation zone; for a nest built from its own file they add to
+the difference from the parent's terrain along the nest's edge.
+
 ``erf.avg_grid_faces_to_nodes = true`` is the older way to ask for ``average`` and is
 still accepted with a warning.
 

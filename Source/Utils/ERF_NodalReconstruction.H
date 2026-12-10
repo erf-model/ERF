@@ -20,7 +20,7 @@
 #include "AMReX_Print.H"
 #include "AMReX_REAL.H"
 
-#include "ERF_DataStruct.H"
+#include "ERF_TerrainReconstruction.H"
 #include "ERF_NumericalConstants.H"
 
 enum class VariationOperator
@@ -46,6 +46,13 @@ struct SolveInfo {
     amrex::Real interp_average_error = zero; //!< max |avg4(S_ref) - T|, for comparison
     amrex::Real min_value            = zero; //!< min over nodes of S
     amrex::Real max_value            = zero; //!< max over nodes of S
+
+    // lim4 only: where the limiter acted
+    int  n_nodes              = 0;     //!< nodes in the slice
+    int  n_clamped            = 0;     //!< nodes clamped to the range of their four cells
+    amrex::Real max_clamp      = zero; //!< max |S - s| over those, s the unlimited value
+    int  n_extrema            = 0;     //!< nodes kept as smooth extrema beyond that range
+    amrex::Real max_extremum   = zero; //!< max distance of those beyond the range
 };
 
 /**
@@ -1110,6 +1117,8 @@ lim4_nodal_slice (amrex::Box const& w_face_box,
     auto const R_arr = z_ref.const_array();
     auto const S_arr = S.array();
 
+    SolveInfo info;
+
     // Weights on cells i-2 .. i+1 of node i
     Real const w[4] = { -one/Real(12.0), Real(7.0)/Real(12.0),
                         Real(7.0)/Real(12.0), -one/Real(12.0) };
@@ -1132,7 +1141,8 @@ lim4_nodal_slice (amrex::Box const& w_face_box,
             Real const tmax = std::max(std::max(T_arr(im,jm,0), T_arr(ip,jm,0)),
                                        std::max(T_arr(im,jp,0), T_arr(ip,jp,0)));
 
-            S_arr(i,j,0) = std::min(std::max(s, tmin), tmax);
+            Real const clamped = std::min(std::max(s, tmin), tmax);
+            S_arr(i,j,0) = clamped;
 
             // The same reconstruction one direction at a time, keeping smooth extrema:
             // y-interface values in the six columns around the node, then x
@@ -1147,11 +1157,18 @@ lim4_nodal_slice (amrex::Box const& w_face_box,
                 q[a] = lim4_interface(col);
             }
             Real const e = lim4_interface(q);
-            if (e < tmin || e > tmax) { S_arr(i,j,0) = e; }
+            if (e < tmin || e > tmax) {
+                S_arr(i,j,0) = e;
+                ++info.n_extrema;
+                info.max_extremum = std::max(info.max_extremum, std::abs(e - clamped));
+            } else if (clamped != s) {
+                ++info.n_clamped;
+                info.max_clamp = std::max(info.max_clamp, std::abs(s - clamped));
+            }
         }
     }
+    info.n_nodes = static_cast<int>(nd_box.numPts());
 
-    SolveInfo info;
     info.converged      = true;
     info.iterations     = 0;
     info.refinements    = 0;
@@ -1288,7 +1305,12 @@ reconstruct_nodal_height_slice (amrex::Box const& w_face_slice_box,
                            << "\n    max |avg4(nodal) - " << src_name << "| = " << info.max_average_error
                            << " m (direct interpolation gives " << info.interp_average_error << " m)"
                            << "\n    max deviation from direct interpolation = " << info.deviation
-                           << " m" << std::endl;
+                           << " m"
+                           << "\n    " << info.n_clamped << " of " << info.n_nodes
+                           << " nodes clamped to the range of their four cells (largest change "
+                           << info.max_clamp << " m); " << info.n_extrema
+                           << " kept as smooth extrema beyond it (by up to " << info.max_extremum
+                           << " m)" << std::endl;
 
             if (!in_range(info)) { bad_reconstruction = 1; }
 

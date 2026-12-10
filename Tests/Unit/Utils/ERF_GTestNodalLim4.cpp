@@ -185,3 +185,17 @@ TEST(NodalLim4, NarrowInletStaysAtSeaLevel)
     }
     EXPECT_EQ(info.min_value, Real(0.));
 }
+
+// The cells beyond the domain edge are copies of the edge cells, so the nodes on the
+// edge take the value of the edge cell: first order, by design.  A ramp in x shows it.
+TEST(NodalLim4, EdgeNodesTakeTheEdgeCell)
+{
+    auto cells = [] (int i, int /*j*/) { return Real(100.) * Real(i+1); };
+    auto [S, info] = run_lim4(cells);
+    auto const S_arr = S.const_array();
+
+    for (int j = 0; j <= ny; ++j) {
+        EXPECT_EQ(S_arr(0 ,j,0), cells(0   ,j)) << "node 0," << j;
+        EXPECT_EQ(S_arr(nx,j,0), cells(nx-1,j)) << "node " << nx << "," << j;
+    }
+}

@@ -26,6 +26,7 @@
 #include "ERF_CanopyTurbStruct.H"
 #include "ERF_MOSTUtils.H"
 #include "ERF_SaturationUtils.H"
+#include "ERF_TerrainReconstruction.H"
 
 /**
  * Enum of possible plotfile types.
@@ -164,21 +165,6 @@ AMREX_ENUM(TerrainPoissonSolver,
  */
 AMREX_ENUM(TerrainType,
     None, StaticFittedMesh, MovingFittedMesh, EB, ImmersedForcing
-);
-
-/**
- * @brief How the nodal heights are built from the cell-centered (w-face) heights of a
- *        wrfinput or met_em file.
- *
- * Average sets each node to the mean of the cells around it; for wrfinput it does so at
- * every level and takes the file's vertical grid.  Exact and Lim4 reconstruct only the
- * surface and build ERF's own vertical grid above it.  Exact inverts the four-node
- * average, falling back to a regularized fit when that leaves the range of the data.
- * Lim4 is the fourth-order reconstruction from cell averages, clamped to the range of
- * the four cells around each node.
- */
-AMREX_ENUM(NodalTerrainReconstruction,
-    Average, Exact, Lim4
 );
 
 /**
@@ -1201,29 +1187,9 @@ struct SolverChoice {
         pp.queryAdd("use_lagged_delta_rt", use_lagged_delta_rt);
 
         // Average the input z-face heights onto the nodes, or reconstruct our own
-        pp.query_enum_case_insensitive("terrain_reconstruction",terrain_reconstruction);
-
-        // erf.avg_grid_faces_to_nodes = true is the older way to ask for Average
-        if (pp.contains("avg_grid_faces_to_nodes")) {
-            bool avg_grid_faces_to_nodes = false;
-            pp.query("avg_grid_faces_to_nodes", avg_grid_faces_to_nodes);
-            amrex::Print() << "WARNING: erf.avg_grid_faces_to_nodes is deprecated; use "
-                           << "erf.terrain_reconstruction = Average, Exact or Lim4" << std::endl;
-            bool const tr_set = pp.contains("terrain_reconstruction");
-            if (avg_grid_faces_to_nodes) {
-                if (tr_set && terrain_reconstruction != NodalTerrainReconstruction::Average) {
-                    amrex::Abort("erf.avg_grid_faces_to_nodes = true contradicts "
-                                 "erf.terrain_reconstruction; set only erf.terrain_reconstruction");
-                }
-                terrain_reconstruction = NodalTerrainReconstruction::Average;
-            } else if (terrain_reconstruction == NodalTerrainReconstruction::Average) {
-                amrex::Abort("erf.avg_grid_faces_to_nodes = false contradicts "
-                             "erf.terrain_reconstruction = Average; set only erf.terrain_reconstruction");
-            } else if (!tr_set) {
-                amrex::Print() << "WARNING: erf.avg_grid_faces_to_nodes = false now selects the "
-                               << "default, erf.terrain_reconstruction = Lim4; set it to Exact "
-                               << "for the previous behavior" << std::endl;
-            }
+        {
+            std::string const error = read_terrain_reconstruction(pp, terrain_reconstruction);
+            if (!error.empty()) { amrex::Abort(error); }
         }
 
         // Build the ERF vertical grid from the file's own mean layer-thickness profile,
@@ -1234,7 +1200,7 @@ struct SolverChoice {
         // rather than silently ignoring the setting.
         if (pp.contains("use_wrf_height_grid")) {
             amrex::Abort("erf.use_wrf_height_grid has been renamed. "
-                         "Set erf.terrain_reconstruction = Average instead; it "
+                         "Set erf.terrain_reconstruction = average instead; it "
                          "carries the same meaning (average the input z-face "
                          "heights onto the nodes rather than reconstructing them).");
         }

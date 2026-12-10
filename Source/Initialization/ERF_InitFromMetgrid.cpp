@@ -416,7 +416,7 @@ ERF::init_from_metgrid (int lev)
                                     "thickness; the terrain is too rough to represent on the "
                                     "ERF nodal mesh.");
                     if (solverChoice.terrain_reconstruction != NodalTerrainReconstruction::Average) {
-                        msg += "  Consider running with erf.terrain_reconstruction = Average.";
+                        msg += "  Consider running with erf.terrain_reconstruction = average.";
                     }
                     Error(msg);
                 }
@@ -898,6 +898,29 @@ init_terrain_from_metgrid (NodalTerrainReconstruction terrain_reconstruction,
                                           nc_hgt_arr(ii,jm,k_src) + nc_hgt_arr(im,jm,k_src) );
             });
         } // mfi
+
+        // ERF's ground, the four-node average of these nodes, is HGT_M smoothed over the
+        // 3 x 3 cells around each cell, while the column's surface pressure is anchored
+        // at HGT_M itself.  Report how far apart the two are, as the reconstruction does
+        // for the other methods.  HGT_M is global, so every rank gets the same answer.
+        ReduceOps<ReduceOpMax> reduce_op;
+        ReduceData<Real> reduce_data(reduce_op);
+        reduce_op.eval(hgt_box, reduce_data, [=] AMREX_GPU_DEVICE (int i, int j, int) -> GpuTuple<Real>
+        {
+            auto node = [=] (int n, int m) {
+                int const nn = std::max(std::min(n  ,ihi),ilo);
+                int const nm = std::max(std::min(n-1,ihi),ilo);
+                int const mm = std::max(std::min(m  ,jhi),jlo);
+                int const mo = std::max(std::min(m-1,jhi),jlo);
+                return fourth * ( nc_hgt_arr(nn,mm,k_src) + nc_hgt_arr(nm,mm,k_src) +
+                                  nc_hgt_arr(nn,mo,k_src) + nc_hgt_arr(nm,mo,k_src) );
+            };
+            Real const z_sfc = fourth * ( node(i,j) + node(i+1,j) + node(i,j+1) + node(i+1,j+1) );
+            return { std::abs(z_sfc - nc_hgt_arr(i,j,k_src)) };
+        });
+        Print() << "Nodal heights averaged from MetGrid heights: max |avg4(nodal) - HGT_M| = "
+                << amrex::get<0>(reduce_data.value(reduce_op))
+                << " m; the surface pressure is anchored at HGT_M" << std::endl;
     } else {
         // The reconstruction runs on the host, so stage the (already global)
         // metgrid heights into managed memory for it, mapping the source k index

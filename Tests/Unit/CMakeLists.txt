@@ -150,8 +150,12 @@ target_sources(${erf_exe_name}
     # refined region that does not reach the top was read outside its data.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
     # Motivation: exact de-averaging leaves a sawtooth over flat terrain next to rough
-    # terrain (erf-model/ERF#5531); lim4 must keep flat regions flat and add no extrema.
+    # terrain (erf-model/ERF#5531); lim4 must keep flat regions flat, add no extrema the
+    # data do not resolve, and keep the ones they do.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestNodalLim4.cpp
+    # Motivation: erf.avg_grid_faces_to_nodes, the older key for terrain_reconstruction =
+    # average, must map onto the new key and contradict it only where it should.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestTerrainReconstructionKeys.cpp
     # Motivation: PlaneAverage counted no box for the first plane of a box that sits on
     # another in z, so the profiles it feeds were wrong wherever the grids were split in z.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
