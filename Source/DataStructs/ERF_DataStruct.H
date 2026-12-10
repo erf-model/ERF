@@ -1217,13 +1217,18 @@ struct SolverChoice {
         // when creating a finer level from coarse at a later time?
         pp.queryAdd("interp_atmos_from_coarse", interp_atmos_from_coarse);
 
-        // Rebalance wrf state?
-        pp.queryAdd("rebalance_wrf_input", rebalance_wrf_input);
-
-        // Must rebalance if the nodal heights were reconstructed rather than averaged
-        if (!avg_grid_faces_to_nodes && !rebalance_wrf_input) {
-            amrex::Print() << "Must rebalance when not averaging the input height grid. Setting rebalance_wrf_input to true \n";
-            rebalance_wrf_input = true;
+        // The state read from wrfinput and wrfbdy is always rebalanced; the flag that
+        // turned this off has been removed
+        if (pp.contains("rebalance_wrf_input")) {
+            bool rebalance_wrf_input = true;
+            pp.query("rebalance_wrf_input", rebalance_wrf_input);
+            if (rebalance_wrf_input) {
+                amrex::Print() << "WARNING: erf.rebalance_wrf_input is deprecated and will be ignored; "
+                                  "the WRF state is always rebalanced.\n";
+            } else {
+                amrex::Abort("erf.rebalance_wrf_input = false is no longer supported; the WRF state "
+                             "is always rebalanced.  Remove erf.rebalance_wrf_input from the inputs.");
+            }
         }
 
         // These default to true but are used for unit testing
@@ -1702,6 +1707,20 @@ struct SolverChoice {
         if (if_building_edge_ncells < 0) {
             amrex::Abort("erf.if_building_edge_ncells must be nonnegative (0 disables the buffer)");
         }
+
+        // The reflux of the pressure impulse on the coarse/fine faces is gone: the fine level's
+        // coarse/fine faces are filled from the coarse level, and the momentum is not refluxed.
+        // Asking for the reflux stops the run; turning it off is what is done anyway
+        if (pp.contains("momentum_reflux")) {
+            bool momentum_reflux = false;
+            pp.query("momentum_reflux", momentum_reflux);
+            if (momentum_reflux) {
+                amrex::Abort("erf.momentum_reflux has been removed: the momentum on the coarse/fine faces "
+                             "of a fine level is filled from the coarse level and is not refluxed");
+            }
+            amrex::Warning("erf.momentum_reflux has been removed and is ignored");
+        }
+
         // Log-law share of the wall coarse face's flux among its fine sub-faces at the lateral
         // coarse/fine faces (erf-model/ERF#4920): the immersed surface or a surface-layer bottom
         // (checked in check_params); constant dz, not EB terrain. The roughness length defaults
@@ -2351,12 +2370,23 @@ struct SolverChoice {
         }
 
         // The EB diffusion path adds no buoyancy, shear or dissipation source for
-        // a prognostic TKE closure
+        // a prognostic TKE closure, and does not carry nonlocal PBL countergradient fluxes
         if (terrain_type == TerrainType::EB) {
             for (int lev = 0; lev <= max_level; lev++) {
                 if (turbChoice[lev].use_keqn) {
                     amrex::Error("erf.terrain_type = EB cannot be used with erf.les_type = Deardorff "
                                  "or erf.rans_type = kEqn: the EB diffusion path has no TKE sources");
+                }
+                const bool theta_cg = turbChoice[lev].uses_theta_countergradient();
+                const bool moist_cg = turbChoice[lev].uses_moisture_countergradient();
+                const bool mom_cg   = turbChoice[lev].uses_momentum_countergradient();
+                if (theta_cg || moist_cg || mom_cg) {
+                    const std::string cg_opt = (turbChoice[lev].pbl_type == PBLType::YSU)
+                                             ? "erf.enable_ysu_countergradient"
+                                             : "erf.enable_mrf_countergradient";
+                    amrex::Abort(cg_opt + " is not supported with erf.terrain_type = EB at level " +
+                                 std::to_string(lev) +
+                                 ": the EB diffusion path does not carry countergradient fluxes");
                 }
             }
         }
@@ -2834,69 +2864,6 @@ struct SolverChoice {
         for (int lev = 0; lev <= max_level; lev++) {
             turbChoice[lev].check_params(phys_bc_type);
         }
-
-        // Countergradient validation: ensure required implicit diffusion is enabled
-        bool cg_partial_compressible_warn = false;
-        bool cg_partial_anelastic_warn    = false;
-        for (int lev = 0; lev <= max_level; lev++) {
-            const bool theta_cg = turbChoice[lev].uses_theta_countergradient();
-            const bool moist_cg = turbChoice[lev].uses_moisture_countergradient();
-            const bool mom_cg   = turbChoice[lev].uses_momentum_countergradient();
-            if (theta_cg || moist_cg || mom_cg) {
-                const std::string cg_opt = (turbChoice[lev].pbl_type == PBLType::YSU)
-                                         ? "erf.enable_ysu_countergradient"
-                                         : "erf.enable_mrf_countergradient";
-                if (!(vert_implicit_fac[lev][0] > zero ||
-                      vert_implicit_fac[lev][1] > zero ||
-                      vert_implicit_fac[lev][2] > zero)) {
-                    amrex::Abort(cg_opt + " requires vertical implicit diffusion "
-                                 "(vert_implicit_fac > 0) at level " + std::to_string(lev) +
-                                 "; enable implicit vertical diffusion or set " + cg_opt + " = false");
-                }
-                if (theta_cg && !implicit_thermal_diffusion) {
-                    amrex::Abort(cg_opt + " requires erf.implicit_thermal_diffusion = true at level " +
-                                 std::to_string(lev));
-                }
-                if (moist_cg && (moisture_type != MoistureType::None) && !implicit_moisture_diffusion) {
-                    amrex::Abort(cg_opt + " with moisture requires erf.implicit_moisture_diffusion = true "
-                                 "at level " + std::to_string(lev));
-                }
-                if (mom_cg && !implicit_momentum_diffusion) {
-                    amrex::Abort(cg_opt + " requires erf.implicit_momentum_diffusion = true at level " +
-                                 std::to_string(lev));
-                }
-                if (compressibility_type[lev] == CompressibilityType::FullyCompressible) {
-                    for (int s = 0; s < 3; ++s) {
-                        if (vert_implicit_fac[lev][s] < one) {
-                            cg_partial_compressible_warn = true;
-                        }
-                    }
-                } else {
-                    for (int s = 0; s < 2; ++s) {
-                        if (vert_implicit_fac[lev][s] < one) {
-                            cg_partial_anelastic_warn = true;
-                        }
-                    }
-                }
-            }
-        }
-        if (cg_partial_compressible_warn) {
-            amrex::Print() << "WARNING: nonlocal PBL countergradient transport is active on a compressible level "
-                           << "where erf.vert_implicit_fac is below 1 in at least one Runge-Kutta stage "
-                           << "(the default is 1 1 0).  Because the countergradient flux is applied only "
-                           << "in the implicit vertical solve weighted by vert_implicit_fac, stages with "
-                           << "vert_implicit_fac < 1 apply a reduced or zero countergradient flux; set "
-                           << "erf.vert_implicit_fac = 1 1 1 to apply the full countergradient flux in "
-                           << "every stage." << std::endl;
-        }
-        if (cg_partial_anelastic_warn) {
-            amrex::Print() << "WARNING: nonlocal PBL countergradient transport is active on an anelastic or "
-                           << "pseudo-incompressible MidPoint level.  Because MidPoint forces "
-                           << "vert_implicit_fac to 0 in its second stage and the countergradient flux is "
-                           << "applied only in the implicit vertical solve, the countergradient flux enters "
-                           << "the first-stage midpoint predictor but is omitted from the final stage update."
-                           << std::endl;
-        }
     }
 
     /**
@@ -3334,9 +3301,6 @@ struct SolverChoice {
     // This defaults to true but can be set to false for moving terrain cases only
     bool        use_lagged_delta_rt   = true;
 
-    // Flag to rebalance states from wrfinput and wrfbdy
-    bool        rebalance_wrf_input   = true;
-
     // Constants
     amrex::Real gravity;
     amrex::Real c_p = Cp_d; // specific heat at constant pressure for dry air [J/(kg-K)]
@@ -3565,6 +3529,22 @@ struct SolverChoice {
     }
 
     /**
+     * @brief Query whether a SHOC-family PBL scheme is active on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if a SHOC-family PBL scheme is active on level @p lev.
+     */
+    bool uses_shoc_family (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return uses_shoc_family();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::uses_shoc_family(lev): level index out of range");
+        return turbChoice[lev].uses_shoc_family();
+    }
+
+    /**
      * @brief Test whether the host owns momentum diffusion.
      * @return True if ERF dycore does vertical diffusion of momentum.
      */
@@ -3592,6 +3572,22 @@ struct SolverChoice {
     bool pbl_suppresses_microphysics_condensation () const noexcept
     {
         return uses_shoc_family();
+    }
+
+    /**
+     * @brief Query whether the PBL scheme on a specific level suppresses microphysics condensation.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True when the PBL scheme on level @p lev owns condensation handling.
+     */
+    bool pbl_suppresses_microphysics_condensation (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return pbl_suppresses_microphysics_condensation();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::pbl_suppresses_microphysics_condensation(lev): level index out of range");
+        return turbChoice[lev].pbl_suppresses_microphysics_condensation();
     }
 
     /**
@@ -3970,8 +3966,6 @@ struct SolverChoice {
  * @brief Cap on psi_m in the immersed momentum wall law as a fraction of ln(z/z0) (1: none).
  * @var SolverChoice::use_lagged_delta_rt
  * @brief Whether to use lagged delta terms for moving terrain.
- * @var SolverChoice::rebalance_wrf_input
- * @brief Whether to rebalance states from wrfinput and wrfbdy data.
  * @var SolverChoice::gravity
  * @brief Effective gravitational acceleration.
  * @var SolverChoice::c_p

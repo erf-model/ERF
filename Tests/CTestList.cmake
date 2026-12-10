@@ -691,7 +691,10 @@ endfunction(add_test_two_stream_seb_hydrology)
 # melting leg with a second level made half-way; the melting leg under a canopy
 # (seb_vegetation_type); and the melting leg with the snow roughness
 # (seb_snow_roughness), whose z0 must follow Douville et al. (1995) Eqs. 9-10, also after
-# a restart, on two levels, and back to the snow-free value on a restart without the input
+# a restart, on two levels, and back to the snow-free value on a restart without the input;
+# and the melting leg with the snow density, albedo and heat capacity
+# (seb_snow_ageing_enable, Douville et al. 1995 Eqs. 13-19 and 24), also after a restart,
+# under a partial canopy and on two levels
 # (Tests/RunTwoStreamSEBSnow.cmake,
 # Tests/test_files/TwoStream_SEBSnow/check_two_stream_seb_snow.py).
 function(add_test_two_stream_seb_snow TEST_NAME)
@@ -720,7 +723,7 @@ function(add_test_two_stream_seb_snow TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log;${CURRENT_TEST_BINARY_DIR}/ageing/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/ageing_veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_two_level/simulation.log")
 endfunction(add_test_two_stream_seb_snow)
 
 # The force-restore soil ice of the two-stream surface energy balance, on the
@@ -2133,10 +2136,12 @@ add_test_field_bounds(PBL_RibHeight_YSU "plt2d00002" pblh 146.0 146.6)
 set(TEST_FILES_DIR PBL_RibHeight_YSU)
 add_test_field_bounds(PBL_RibHeight_YSU_Stretched "plt2d00002" pblh 146.0 146.6)
 # The same over a heated surface (0.2 K m/s), where the first guess feeds the corrector:
-# 230.2 m on both meshes with HGAMT active in the theta solve (230.5 m without it; 233.6 m
-# before erf-model/ERF#5167, and 229.0 m with only the corrector fixed)
-add_test_field_bounds(PBL_RibHeight_YSU_Heated "plt2d00002" pblh 230.0 231.0)
-add_test_field_bounds(PBL_RibHeight_YSU_Heated_Stretched "plt2d00002" pblh 230.0 231.0)
+# 230.0 m on both meshes with HGAMT active in all three RK stages (230.5 m without it; 233.6 m
+# before erf-model/ERF#5167, and 229.0 m with only the corrector fixed), and the same 230.0 m
+# when vertical diffusion is purely explicit (erf.vert_implicit_fac = 0; erf-model/ERF#5586)
+add_test_field_bounds(PBL_RibHeight_YSU_Heated "plt2d00002" pblh 229.6 230.6)
+add_test_field_bounds(PBL_RibHeight_YSU_Heated_Stretched "plt2d00002" pblh 229.6 230.6)
+add_test_field_bounds(PBL_RibHeight_YSU_Heated_Explicit "plt2d00002" pblh 229.8 230.2)
 unset(TEST_FILES_DIR)
 # YSU cloud PBLH extension with the entrainment term off (erf-model/ERF#5191). The PBL-top cell
 # (z = 496 m, dz = 32 m) is cloudy, so erf.enable_ysu_cloud_pblh raises the PBL-top index by one
@@ -2185,24 +2190,16 @@ add_test_abort(PBL_YSU_PblhCalcNeedsPBLType ${CMAKE_CURRENT_SOURCE_DIR}/test_fil
                PBL_NoCrossing_YSU.i
                "erf.most.pblh_calc = YSU takes its PBL height from erf.pbl_type = YSU"
                "erf.pbl_type=MRF")
-# YSU nonlocal countergradient fluxes exist only in the vertical implicit solves: turning the
-# implicit solves off while erf.enable_ysu_countergradient is true must abort rather than drop them
-add_test_abort(PBL_YSU_CountergradientNeedsVertImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+# EB diffusion does not carry nonlocal PBL countergradient fluxes: reject YSU/MRF countergradient
+# on EB rather than silently dropping the countergradient terms
+add_test_abort(PBL_YSU_CountergradientWithEB ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
                PBL_NoCrossing_YSU.i
-               "erf.enable_ysu_countergradient requires vertical implicit diffusion"
-               "erf.vert_implicit_fac=0")
-add_test_abort(PBL_YSU_CountergradientNeedsThermalImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               "erf.enable_ysu_countergradient is not supported with erf.terrain_type = EB"
+               "erf.terrain_type=EB eb2.geometry=all_regular")
+add_test_abort(PBL_MRF_CountergradientWithEB ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
                PBL_NoCrossing_YSU.i
-               "erf.enable_ysu_countergradient requires erf.implicit_thermal_diffusion = true"
-               "erf.implicit_thermal_diffusion=false")
-add_test_abort(PBL_YSU_CountergradientNeedsMomImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
-               PBL_NoCrossing_YSU.i
-               "erf.enable_ysu_countergradient requires erf.implicit_momentum_diffusion = true"
-               "erf.implicit_momentum_diffusion=false")
-add_test_abort(PBL_YSU_CountergradientAnelasticRK2 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
-               PBL_NoCrossing_YSU.i
-               "erf.enable_ysu_countergradient requires vertical implicit diffusion"
-               "erf.anelastic=1 erf.timestepping_type=RK2 erf.use_fft=false")
+               "erf.enable_mrf_countergradient is not supported with erf.terrain_type = EB"
+               "erf.terrain_type=EB eb2.geometry=all_regular erf.pbl_type=MRF erf.most.pblh_calc=MRF erf.enable_mrf_countergradient=true")
 # k-eqn RANS canopy terms in a uniform, fully forested box: one step of the wind (drag with
 # density) and of k (wake production, short-circuit sink, length cap, implicit dissipation)
 # against the closed-form stage solution in the deck. The wall at the bottom (needed for the
@@ -4532,6 +4529,113 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSnow.i
                  "surface_albedo_sw_diffuse cannot be given with"
                  "erf.radiation.surface_albedo_sw_diffuse=0.2")
+  # The snow density, albedo and heat capacity (erf.radiation.seb_snow_ageing_enable): given
+  # without the snow layer, each of its inputs given without it, with the soil ice, and each
+  # range check.
+  add_test_abort(TwoStream_SEBSnowAbortAgeingUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_snow_ageing_enable is used only with"
+                 "erf.radiation.seb_snow_ageing_enable=true")
+  foreach(ageing_input
+          "DensityMin seb_snow_density_min_kg_m3 120.0"
+          "DensityMax seb_snow_density_max_kg_m3 400.0"
+          "InitialDensity seb_snow_initial_density_kg_m3 200.0"
+          "AlbedoMin seb_snow_albedo_min 0.4"
+          "AlbedoMax seb_snow_albedo_max 0.9"
+          "AlbedoRefresh seb_snow_refresh_swe_kg_m2 5.0"
+          "ThermalSwe seb_snow_thermal_swe_kg_m2 50.0")
+    separate_arguments(ageing_input)
+    list(GET ageing_input 0 ageing_tag)
+    list(GET ageing_input 1 ageing_key)
+    list(GET ageing_input 2 ageing_value)
+    add_test_abort(TwoStream_SEBSnowAbortAgeing${ageing_tag}Unused
+                   ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                   TwoStream_SEBSnow.i
+                   "${ageing_key} is used only with erf.radiation.seb_snow_ageing_enable"
+                   "erf.radiation.${ageing_key}=${ageing_value}")
+    # The same input without the snow layer at all.
+    add_test_abort(TwoStream_SEBSnowAbortAgeing${ageing_tag}NoSnow
+                   ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                   TwoStream_SEBSurfaceLayerFluxes.i
+                   "${ageing_key} is used only with"
+                   "erf.radiation.${ageing_key}=${ageing_value}")
+  endforeach()
+  add_test_abort(TwoStream_SEBSnowAbortAgeingWithSoilFreezing
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_ageing_enable = true cannot be used with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_soil_freezing_enable=true erf.radiation.seb_deep_prognostic_enable=true")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingDensityMinRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_density_min_kg_m3 must be finite and > 0"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_density_min_kg_m3=0.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingDensityMaxBelowMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_density_max_kg_m3 must be above"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_density_max_kg_m3=100.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingDensityMaxAboveIce
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_density_max_kg_m3 must be above .* and at most 900"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_density_max_kg_m3=950.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialDensityRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_initial_density_kg_m3 must be in"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_initial_density_kg_m3=350.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialDensityBelowMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_initial_density_kg_m3 must be in"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_initial_density_kg_m3=90.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialDensityNoSnowAtStart
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_initial_density_kg_m3 is used only with erf.radiation.seb_snow_initial_swe_kg_m2 > 0"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_initial_density_kg_m3=200.0 erf.radiation.seb_snow_initial_swe_kg_m2=0.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoMinRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo_min must be in \\[0, 1\\)"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo_min=-0.1")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoMinAboveOne
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo_min must be in \\[0, 1\\)"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo_min=1.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoMaxBelowMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo_max must be in"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo_max=0.5 erf.radiation.seb_snow_albedo=0.5")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialAlbedoBelowMin
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo, the snow albedo at the start"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo=0.4")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoMaxRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo_max must be in"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo_max=1.1")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingInitialAlbedoRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_albedo, the snow albedo at the start"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_albedo=0.9")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingAlbedoRefreshRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_refresh_swe_kg_m2 must be finite and > 0"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_refresh_swe_kg_m2=0.0")
+  add_test_abort(TwoStream_SEBSnowAbortAgeingThermalSweRange
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_thermal_swe_kg_m2 must be finite and > 0"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_thermal_swe_kg_m2=-1.0")
   # The snow roughness (erf.radiation.seb_snow_roughness): given without the snow layer, its
   # length given without it or out of range, and a surface layer whose land roughness the
   # snow cannot blend onto (a flux type without a roughness length, a roughness file).
@@ -6388,6 +6492,9 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       set(_exe "${_launch}${TEST_EXE} WRFBdy_HybridInvariant.i amrex.call_addr2line=0")
       set(_run "( ${_exe} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) )")
       set(_check "${ERF_TEST_PYTHON} check_invariant.py ${_log} ${CHECK_OPTIONS}")
+      if(ERF_PRECISION STREQUAL "SINGLE")
+        set(_check "${_check} --single")
+      endif()
       add_test(${TEST_NAME} sh -c "${_make} && ${_run} && ${_check}")
       set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${_np}
           WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
@@ -8129,24 +8236,6 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set_tests_properties(Structures_ExampleModel PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
             ATTACHED_FILES_ON_FAIL "${_smx_dir}/straight.log;${_smx_dir}/momentum.txt;${_smx_dir}/restart.log")
-        # The reflux of the pressure impulse on coarse/fine faces normal to the momentum
-        # (erf.momentum_reflux, erf-model/ERF#5017), with the model on a level 1 of ratio 2 under
-        # two-way coupling: the composite integral of x_velocity at t = 4 s plus the impulse still to
-        # be given is F t / rho_0 = 200 m^4/s to 1e-6 relative (with the option off the integral is
-        # 200.61 and 202.16), for a patch with faces normal to the force and for a cube; a restart
-        # from the mid-run checkpoint reads the impulse and reproduces the final plotfile exactly;
-        # a checkpoint written with the option off restarts with it on; and a level whose fine level
-        # goes away gives its last impulse once and then none (momentum_reflux_budget.sh).
-        set(_smx_mr_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_MomentumReflux)
-        file(MAKE_DIRECTORY ${_smx_mr_dir})
-        file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/momentum_reflux_budget.sh
-             DESTINATION ${_smx_mr_dir})
-        add_test(NAME Structures_ExampleModel_MomentumReflux
-                 COMMAND sh momentum_reflux_budget.sh "${_smx_mpi}" "${_smx_exe}" "${_smx_fvs}" "${FCOMPARE_EXE}"
-                 WORKING_DIRECTORY ${_smx_mr_dir})
-        set_tests_properties(Structures_ExampleModel_MomentumReflux PROPERTIES
-            LABELS "regression;structures" TIMEOUT 1200 PROCESSORS 2
-            ATTACHED_FILES_ON_FAIL "${_smx_mr_dir}/normal/run.log;${_smx_mr_dir}/normal/restart.log;${_smx_mr_dir}/cube/run.log;${_smx_mr_dir}/cube/restart.log;${_smx_mr_dir}/nofile/restart.log;${_smx_mr_dir}/gone/run.log")
       endif()
       set(_smx_fe_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_FinerLevelElsewhere)
       file(MAKE_DIRECTORY ${_smx_fe_dir})

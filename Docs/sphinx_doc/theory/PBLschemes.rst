@@ -159,6 +159,9 @@ The scheme couples to ERF in one of two ways, chosen with ``erf.mynnedmf.couplin
    vertical diffusion, its surface fluxes in the diffusion terms and its vertical implicit
    solve are then off, as for native SHOC.
 
+``tendency`` is how WRF applies the scheme.  To reproduce WRF, use it with
+``erf.mynnedmf.thermo = wrf``, which takes WRF's thermodynamic fits and constants.
+
 By default (``erf.mynnedmf.thermo = erf``) the scheme follows ERF's thermodynamics and
 surface layer: the saturation vapor pressure is ERF's (``erf.saturation_method``), used in
 WRF's blend between liquid and ice; the surface boundary condition of the TKE takes the
@@ -1225,14 +1228,11 @@ unstable/neutral PBL (:math:`z \le h`) follow WRF's ``module_bl_ysu.F`` (Hong et
 Note that the moisture scale ``HGAMQ`` enters the virtual temperature excess :math:`\theta_T` (`VPERT`) used to
 diagnose :math:`h` (scaled by ``erf.enable_ysu_sat_limiter`` near saturation when enabled), whereas the vertical
 moisture diffusion equation carries no :math:`-\gamma_q` countergradient flux in YSU (matching WRF
-``module_bl_ysu.F``). Because ERF applies :math:`\gamma_\theta, \gamma_u, \gamma_v` only in the vertical implicit
-diffusion solves weighted by ``erf.vert_implicit_fac``, setups without implicit vertical thermal and momentum
-diffusion (such as ``erf.vert_implicit = false``, ``erf.vert_implicit_fac = 0``, ``erf.terrain_type = EB``, or
-anelastic/pseudo-incompressible ``RK2`` levels) abort unless ``erf.enable_ysu_countergradient = false``. On
-compressible levels, setting ``erf.vert_implicit_fac = 1 1 1`` is recommended so that all three Runge-Kutta stages
-include the full countergradient flux; on anelastic/pseudo-incompressible ``MidPoint`` levels, ERF forces
-``vert_implicit_fac = 0`` in the second stage, so the countergradient flux enters the first-stage midpoint
-predictor and is omitted from the final stage update (ERF prints a startup warning in both partial-stage cases).
+``module_bl_ysu.F``). On regular meshes (``ConstantDz``, ``StretchedDz``, and ``VariableDz``), ERF applies the
+countergradient fluxes :math:`\gamma_\theta, \gamma_u, \gamma_v` (and :math:`\gamma_\theta, \gamma_{q_v}` in MRF) in
+the explicit vertical diffusion update, so every Runge-Kutta stage includes the full countergradient flux regardless of
+``erf.vert_implicit_fac``. Embedded-boundary terrain (``erf.terrain_type = EB``) does not carry nonlocal PBL
+countergradient fluxes and aborts if ``erf.enable_ysu_countergradient`` or ``erf.enable_mrf_countergradient`` is enabled.
 
 .. _YSUReferences:
 

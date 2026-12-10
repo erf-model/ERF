@@ -633,6 +633,8 @@ ERF::FillPlot2DVars (int lev,
         // The snow layer (ERF_ForceRestoreSnow.H): -999 without erf.radiation.seb_snow_enable.
         const MultiFab* snow_swe = force_restore_land.snow_swe(lev);
         const MultiFab* snow_totals = force_restore_land.snow_totals(lev);
+        // Its density and albedo: -999 without erf.radiation.seb_snow_ageing_enable.
+        const MultiFab* snow_age = force_restore_land.snow_age(lev);
         // The soil ice (ERF_ForceRestoreSoilIce.H): -999 without
         // erf.radiation.seb_soil_freezing_enable.
         const MultiFab* soil_ice = force_restore_land.soil_ice(lev);
@@ -654,6 +656,8 @@ ERF::FillPlot2DVars (int lev,
             {"seb_snowfall_total", snow_totals, ForceRestoreSnow::Snowfall},
             {"seb_snow_sublimation_total", snow_totals, ForceRestoreSnow::Sublimation},
             {"seb_snow_melt_total", snow_totals, ForceRestoreSnow::Melt},
+            {"seb_snow_density", snow_age, ForceRestoreSnow::Density},
+            {"seb_snow_albedo", snow_age, ForceRestoreSnow::Albedo},
             {"seb_soil_ice_sfc", soil_ice, ForceRestoreSoilIce::Surface},
             {"seb_soil_ice_deep", soil_ice, ForceRestoreSoilIce::Deep},
             {"seb_soil_freeze_sfc_total", soil_ice_totals, ForceRestoreSoilIce::SurfaceFreeze},

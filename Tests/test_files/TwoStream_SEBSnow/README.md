@@ -7,7 +7,10 @@ Checks the force-restore snow layer of the two-stream surface energy balance
 against the closed forms of the scheme it implements: the snow routine of ISBA as described
 in Sec. 2.1 of Douville, Royer and Mahfouf (1995), on bare ground, with vegetation
 (`erf.radiation.seb_vegetation_type`) and with the snow roughness length
-(`erf.radiation.seb_snow_roughness`, their Eqs. 9-10).
+(`erf.radiation.seb_snow_roughness`, their Eqs. 9-10); and, with
+`erf.radiation.seb_snow_ageing_enable`, the snow density, the snow albedo, the snow in the
+heat capacity of the surface and the melt of their Sec. 2.2 (Eqs. 13-19, and Eq. 24 without
+vegetation).
 
 The column is the one of `TwoStream_SEBSurfaceLayerFluxes`: 4 x 4 x 16 cells, Kessler
 microphysics, a fixed sun, surface-layer fluxes, and a skin that starts at 299 K. A snowpack
@@ -59,6 +62,11 @@ mpiexec -n 1 ./erf_exec TwoStream_SEBSnow.i
 | `rough_restart` | the `rough` leg with a checkpoint at step 5, restart to step 10 | last 2D plotfile equal to the `rough` leg's (`fcompare`) |
 | `rough_restart_off` | the `rough` leg to step 5, then restarted without `seb_snow_roughness` | `z0` is the blend at step 4 and 0.1 in every plotfile from the restart on: the checkpoint holds `z0`, and the restart puts the snow-free value back |
 | `rough_two_level` | the `rough` leg with the second level of `two_level` | Eqs. 9-10 on the cells of the finest data along x; the last plotfile has level 1 |
+| `ageing` | `seb_snow_ageing_enable = true`, `seb_snow_initial_density_kg_m3 = 200`, `seb_snow_thermal_swe_kg_m2 = 70` | every step and cell, with the snow, the density and the snow albedo of the plotfile one step earlier: the budget and the sublimation as in `melt`; the density increment `(300 - rho_n)(1 - exp(-0.24 dt / 86400))` (Eq. 13); `seb_t_sfc` above 273.16 K with snow on the ground, where the `melt` leg is at 273.16 K; the albedo increment `(0.50 - alpha_n)(1 - exp(-0.24 dt / 86400))` (Eq. 19); the step's melt `(m / L_f)(T_s - T_00) / (1 - m / C)` with `m = min(p_nc / C_n, C)` (Eqs. 14-17 and 24); `seb_sw_net` and `seb_albedo` with the snow albedo of the column (Eq. 8); `seb_ground_heat_flux` = `C (2 pi / tau) (seb_t_sfc - seb_t_deep)` with the heat capacity `C` of the surface with its snow (Eq. 16) |
+| `ageing_restart` | the `ageing` leg with a checkpoint at step 5, restart to step 10 | last 2D plotfile equal to the `ageing` leg's (`fcompare`): the density and the albedo are checkpointed (no snow falls in this deck, so the snowfall since the last refresh is zero here; the unit test `StateCarriesDensityAndAlbedoThroughStepAlbedoAndRestart` restarts a non-zero value) |
+| `ageing_step_warning` | two steps of the `ageing` leg with `seb_restore_timescale_s = 5` | the warning that the step is above the estimated stable step of the balance under new snow is printed once; the `ageing` leg does not print it |
+| `ageing_veg` | the `veg` leg with the three inputs of `ageing` and `seb_vegetation_fraction = 0.6` | the checks of `ageing` with the vegetation fraction of the plotfile (`seb_veg_fraction`, which must be between 0 and 1) in `C`; the shortwave check is left to `seb_albedo` |
+| `ageing_two_level` | the `ageing` leg with the second level of `two_level` | the density, the albedo, the snow and `seb_t_sfc` on every cell of the finest data equal the `ageing` leg's; the density is above that of the start; the last plotfile has level 1 |
 | `two_level` | a second level over the middle half of x after step 5 | the melting point and the budget on every cell of the finest data; the snow and the melt total there equal the `melt` leg's; the last plotfile has level 1 |
 
 Equation numbers are those of Douville et al. (1995). `p_ng = W_n / (W_n + W_crn)` uses the
@@ -68,7 +76,13 @@ The start-up checks of the snow inputs have one abort test each
 (`TwoStream_SEBSnowAbort*` in `Tests/CTestList.cmake`).
 
 The checker prints the old-vs-new table of the roughness: `z0`, `u_star` and the melt total
-of the `melt` leg (roughness unchanged by snow) beside the `rough` leg's.
+of the `melt` leg (roughness unchanged by snow) beside the `rough` leg's. It prints a second
+table for the ageing: the surface temperature and the melt total of the `melt` leg beside the
+`ageing` leg's, with the snow density and the snow albedo.
+
+In the ageing checks `p_nc = min(1, W_n / W_1)`, `1 / C_n = sqrt(lambda_n c_n tau / pi) / 2`
+with `lambda_n = 2.22 (rho_n / 1000)^1.88` and `c_n = 2106 rho_n` (the specific heat of ice of
+Boone et al. 2000, Table 1), and `C = C_s + (1 - veg) p_nc (1 / C_n - C_s)`.
 
 The land-use map of `erf.most.roughness_type_land = vegetation_table` under the snow needs a
 NetCDF build and an initial file; the unit test
@@ -77,7 +91,10 @@ on a field with different roughness per column and with water columns.
 
 Frozen precipitation reaching the snow layer is covered by the unit tests
 (`ForceRestoreSnow*` in `Tests/Unit/Radiation/ERF_GTestForceRestoreSnow.cpp`); this deck's
-Kessler scheme makes none.
+Kessler scheme makes none. The same holds for the parts of the ageing that need snowfall or a
+surface below freezing: the density of a pack that takes new snow, the albedo refresh after
+10 kg/m^2 of snowfall, and the slow albedo decrease of Eq. 18 are covered by the unit tests
+`ForceRestoreSnowAgeing*`.
 
 ## CTest
 
@@ -89,3 +106,7 @@ Kessler scheme makes none.
 Douville, H., J.-F. Royer, and J.-F. Mahfouf, 1995: A new snow parameterization for the
 Meteo-France climate model. Part I: validation in stand-alone experiments. *Climate
 Dynamics*, 12, 21-35.
+
+Boone, A., V. Masson, T. Meyers, and J. Noilhan, 2000: The influence of the inclusion of soil
+freezing on simulations by a soil-vegetation-atmosphere transfer scheme. *Journal of Applied
+Meteorology*, 39, 1544-1569 (Table 1: the specific heat and the density of ice).

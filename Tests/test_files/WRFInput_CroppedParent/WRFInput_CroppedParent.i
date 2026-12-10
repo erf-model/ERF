@@ -33,7 +33,6 @@ erf.nc_low_file_2 = "wrflowinp_d03"
 erf.use_real_bcs = false
 erf.terrain_type = StaticFittedMesh
 erf.avg_grid_faces_to_nodes = true
-erf.rebalance_wrf_input = false
 erf.moisture_model = MoistNoCondensation
 erf.pbl_type = None
 erf.les_type = None

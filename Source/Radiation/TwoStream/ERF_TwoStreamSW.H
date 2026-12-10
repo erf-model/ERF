@@ -138,6 +138,46 @@ struct TwoStreamLayerSW
 };
 
 /**
+ * @brief Direct-beam reflectance and transmittance of a layer, Meador and Weaver
+ * (1980) Eqs. 14-15 before clipping, for the cosine mu0 of the solar zenith angle.
+ *
+ * @param[in] mu0 Cosine of the solar zenith angle; 1 - (k mu0)^2 must not be near zero.
+ * @param[in] T_mu Unscattered transmittance exp(-tau/mu0) for that mu0.
+ * @param[in] w0 Single-scattering albedo of the layer.
+ * @param[in] asym Asymmetry factor of the layer.
+ * @param[in] gamma1 Coefficient gamma1 of compute_sw_layer_two_stream.
+ * @param[in] gamma2 Coefficient gamma2 of compute_sw_layer_two_stream.
+ * @param[in] k Eigenvalue k of compute_sw_layer_two_stream.
+ * @param[in] E e^{-k tau}.
+ * @param[in] E2 e^{-2 k tau}.
+ * @param[in] RT 1/D, the reciprocal of the diffuse denominator.
+ * @param[out] R_dir Direct-beam reflectance.
+ * @param[out] T_dir Diffuse transmittance of the direct beam.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void
+compute_sw_layer_direct_beam (amrex::Real mu0, amrex::Real T_mu, amrex::Real w0, amrex::Real asym,
+                              amrex::Real gamma1, amrex::Real gamma2, amrex::Real k,
+                              amrex::Real E, amrex::Real E2, amrex::Real RT,
+                              amrex::Real& R_dir, amrex::Real& T_dir)
+{
+  const amrex::Real gamma3 = (2.0 - 3.0 * asym * mu0) / 4.0;
+  const amrex::Real gamma4 = 1.0 - gamma3;
+  const amrex::Real alpha1 = gamma1 * gamma4 + gamma2 * gamma3;
+  const amrex::Real alpha2 = gamma1 * gamma3 + gamma2 * gamma4;
+  const amrex::Real k_mu = k * mu0;
+  const amrex::Real RT2 = w0 * RT / (1.0 - k_mu * k_mu);
+  const amrex::Real k_g3 = k * gamma3;
+  const amrex::Real k_g4 = k * gamma4;
+  R_dir = RT2 * ((1.0 - k_mu) * (alpha2 + k_g3)
+                 - (1.0 + k_mu) * (alpha2 - k_g3) * E2
+                 - 2.0 * (k_g3 - alpha2 * k_mu) * E * T_mu);
+  T_dir = -RT2 * ((1.0 + k_mu) * (alpha1 + k_g4) * T_mu
+                  - (1.0 - k_mu) * (alpha1 - k_g4) * E2 * T_mu
+                  - 2.0 * (k_g4 + alpha1 * k_mu) * E);
+}
+
+/**
  * @brief Compute the two-stream layer solution for shortwave radiation.
  *
  * Gamma coefficients (practical improved flux method, Zdunkowski et al.
@@ -161,9 +201,9 @@ struct TwoStreamLayerSW
  *           [ (1 + k mu0)(alpha1 + k gamma4) T_noscat - (1 - k mu0)(alpha1 - k gamma4) e^{-2 k tau} T_noscat
  *             - 2 (k gamma4 + alpha1 k mu0) e^{-k tau} ]
  *
- * The removable singularity at k mu0 = 1 is avoided by nudging mu0 slightly,
- * and the results are clipped to the physical range (non-negative, and
- * R_dir + T_dir <= 1 - T_noscat).
+ * Near the removable singularity at k mu0 = 1, R_dir and T_dir are interpolated
+ * linearly in k mu0 across |1 - k mu0| < t (see below), and the results are clipped
+ * to the physical range (non-negative, and R_dir + T_dir <= 1 - T_noscat).
  *
  * @param[in] tau Optical depth of the layer [unitless].
  * @param[in] omega Single-scattering albedo of the layer, in [0, 1].
@@ -199,16 +239,22 @@ compute_sw_layer_two_stream (amrex::Real tau, amrex::Real omega, amrex::Real g,
 
   const amrex::Real gamma1 = (8.0 - w0 * (5.0 + 3.0 * asym)) / 4.0;
   const amrex::Real gamma2 = 3.0 * w0 * (1.0 - asym) / 4.0;
-  const amrex::Real gamma3 = (2.0 - 3.0 * asym * mu0) / 4.0;
-  const amrex::Real gamma4 = 1.0 - gamma3;
-
-  const amrex::Real alpha1 = gamma1 * gamma4 + gamma2 * gamma3;
-  const amrex::Real alpha2 = gamma1 * gamma3 + gamma2 * gamma4;
 
   // k^2 = gamma1^2 - gamma2^2 >= 0; guard the conservative limit omega = 1.
+  //   In single precision the limit is k >= 1e-3 / (1 + gamma1 tau): the brackets of
+  //   R_dir and T_dir cancel while RT ~ 1 / (2k (1 + gamma1 tau)), so a smaller k turns
+  //   the float rounding of the brackets into errors of a few percent per layer. Letting
+  //   the limit fall with tau keeps thick, nearly conservative layers accurate
+  //   (erf-model/ERF#5491)
   amrex::Real k_sq = (gamma1 - gamma2) * (gamma1 + gamma2);
-  if (k_sq < 1.0e-12) k_sq = 1.0e-12;
-  const amrex::Real k = std::sqrt(k_sq);
+  amrex::Real k;
+  if constexpr (sizeof(amrex::Real) == sizeof(float)) {
+    if (k_sq < 0.0) k_sq = 0.0;
+    k = std::fmax(std::sqrt(k_sq), amrex::Real(1.0e-3) / (amrex::Real(1.0) + gamma1 * tau));
+  } else {
+    if (k_sq < 1.0e-12) k_sq = 1.0e-12;
+    k = std::sqrt(k_sq);
+  }
 
   const amrex::Real E  = std::exp(-k * tau);
   const amrex::Real E2 = E * E;
@@ -229,24 +275,33 @@ compute_sw_layer_two_stream (amrex::Real tau, amrex::Real omega, amrex::Real g,
     return L;
   }
 
-  // Direct beam: nudge mu0 away from the removable singularity k mu0 = 1.
-  amrex::Real k_mu = k * mu0;
-  if (std::abs(1.0 - k_mu * k_mu) < 1.0e-4) {
-    k_mu = (k_mu < 1.0) ? (1.0 - 1.0e-2) : (1.0 + 1.0e-2);
-  }
   const amrex::Real T_noscat = std::exp(-tau / mu0);
   L.T_noscat = T_noscat;
 
-  const amrex::Real RT2 = w0 * RT / (1.0 - k_mu * k_mu);
-  const amrex::Real k_g3 = k * gamma3;
-  const amrex::Real k_g4 = k * gamma4;
-
-  amrex::Real R_dir = RT2 * ((1.0 - k_mu) * (alpha2 + k_g3)
-                             - (1.0 + k_mu) * (alpha2 - k_g3) * E2
-                             - 2.0 * (k_g3 - alpha2 * k_mu) * E * T_noscat);
-  amrex::Real T_dir = -RT2 * ((1.0 + k_mu) * (alpha1 + k_g4) * T_noscat
-                              - (1.0 - k_mu) * (alpha1 - k_g4) * E2 * T_noscat
-                              - 2.0 * (k_g4 + alpha1 * k_mu) * E);
+  // At k mu0 = 1 both the denominator 1 - (k mu0)^2 and the brackets vanish, so near it
+  //   the rounding of the brackets is amplified by 1 / |1 - k mu0|. Within
+  //   |1 - k mu0| < t, R_dir and T_dir are interpolated linearly in k mu0 between their
+  //   values at k mu0 = 1 - t and 1 + t (mu0 moved to (1 -/+ t) / k there). The
+  //   interpolation error grows as t^2 and the rounding error as eps / t, so
+  //   t = 2 eps^(1/3) balances them (erf-model/ERF#5601)
+  constexpr amrex::Real t_kmu = (sizeof(amrex::Real) == sizeof(float)) ? amrex::Real(9.84e-3)
+                                                                       : amrex::Real(1.21e-5);
+  amrex::Real R_dir, T_dir;
+  const amrex::Real k_mu = k * mu0;
+  if (std::abs(1.0 - k_mu) >= t_kmu) {
+    compute_sw_layer_direct_beam(mu0, T_noscat, w0, asym, gamma1, gamma2, k, E, E2, RT, R_dir, T_dir);
+  } else {
+    const amrex::Real mu_lo = (1.0 - t_kmu) / k;
+    const amrex::Real mu_hi = (1.0 + t_kmu) / k;
+    amrex::Real R_lo, T_lo, R_hi, T_hi;
+    compute_sw_layer_direct_beam(mu_lo, std::exp(-tau / mu_lo), w0, asym, gamma1, gamma2, k, E, E2, RT,
+                                 R_lo, T_lo);
+    compute_sw_layer_direct_beam(mu_hi, std::exp(-tau / mu_hi), w0, asym, gamma1, gamma2, k, E, E2, RT,
+                                 R_hi, T_hi);
+    const amrex::Real a = (k_mu - (1.0 - t_kmu)) / (2.0 * t_kmu);
+    R_dir = R_lo + a * (R_hi - R_lo);
+    T_dir = T_lo + a * (T_hi - T_lo);
+  }
 
   if (!amrex::Math::isfinite(R_dir) || R_dir < 0.0) R_dir = 0.0;
   if (!amrex::Math::isfinite(T_dir) || T_dir < 0.0) T_dir = 0.0;
