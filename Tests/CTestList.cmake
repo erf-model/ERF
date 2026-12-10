@@ -5967,6 +5967,79 @@ add_test_option_parity(StationSampling_AnswerParity_MOST ABL_MOST "plt00010"
     ON_OPTIONS  "erf.station_names=T erf.station_sampling_interval=1 erf.T.field=theta magvel vorticity_z pressure u_star t_star erf.T.x=500 erf.T.y=500 erf.T.height_agl=8.0 100.0"
     REQUIRE_ON_FILE "Output_Stations/T.dat")
 
+# Start times of the line, plane and station samplers (erf.line_sampling_start_time,
+# erf.plane_sampling_start_time, erf.station_sampling_start_time): a sampler writes nothing
+# before its start time, and from then on what a run without a start time writes at the same
+# steps (Tests/RunSamplerStartTime.cmake).  The deck is run without and with the start times
+# in START_OPTIONS.  LINE_STEPS_REF, PLANE_STEPS_REF and STATION_ROWS_REF are what the first
+# run must write, and LINE_STEPS, PLANE_STEPS and STATION_ROWS what the second must, the
+# station rows being those of the first run from STATION_START_TIME on.  PLTFILE must be
+# identical in both.
+function(add_test_sampler_start_time TEST_NAME TEST_FILES_DIR PLTFILE)
+    set(oneValueArgs "COMMON_OPTIONS" "START_OPTIONS" "LINE_NAME" "LINE_STEPS_REF" "LINE_STEPS"
+                     "PLANE_NAME" "PLANE_STEPS_REF" "PLANE_STEPS"
+                     "STATION_FILE" "STATION_START_TIME" "STATION_ROWS_REF" "STATION_ROWS")
+    cmake_parse_arguments(ADD_TEST_SST "" "${oneValueArgs}" "" ${ARGN})
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/${TEST_FILES_DIR}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPLTFILE=${PLTFILE}"
+        "-DRUN_TIMEOUT=600"
+        "-DCOMMON_OPTIONS=${ADD_TEST_SST_COMMON_OPTIONS}"
+        "-DSTART_OPTIONS=${ADD_TEST_SST_START_OPTIONS}"
+        "-DLINE_NAME=${ADD_TEST_SST_LINE_NAME}"
+        "-DLINE_STEPS_REF=${ADD_TEST_SST_LINE_STEPS_REF}"
+        "-DLINE_STEPS=${ADD_TEST_SST_LINE_STEPS}"
+        "-DPLANE_NAME=${ADD_TEST_SST_PLANE_NAME}"
+        "-DPLANE_STEPS_REF=${ADD_TEST_SST_PLANE_STEPS_REF}"
+        "-DPLANE_STEPS=${ADD_TEST_SST_PLANE_STEPS}"
+        "-DSTATION_FILE=${ADD_TEST_SST_STATION_FILE}"
+        "-DSTATION_START_TIME=${ADD_TEST_SST_STATION_START_TIME}"
+        "-DSTATION_ROWS_REF=${ADD_TEST_SST_STATION_ROWS_REF}"
+        "-DSTATION_ROWS=${ADD_TEST_SST_STATION_ROWS}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunSamplerStartTime.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1500
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;station"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/ref/simulation.log;${CURRENT_TEST_BINARY_DIR}/start/simulation.log;${CURRENT_TEST_BINARY_DIR}/parity.log")
+endfunction(add_test_sampler_start_time)
+
+# The deck of the station tests with a vertical line and a horizontal plane added, at a time
+# step of 0.125 s (the deck's own is lowered to its CFL limit, which is not a round number):
+# ten steps, and without start times the line is written every 2 steps, the plane every
+# 0.375 s (steps 3, 6 and 9) and the stations every step from the initial condition on.  Each
+# sampler has its own start time.  The line's, 0.5 s, is a time the line is written at (step
+# 4), and that sample stays.  The plane's, 0.625 s (step 5), is between two of its times: the
+# next sample is at step 6 as before, not at step 5 or 8.  The stations', 0.5625 s, is
+# between steps 4 and 5.
+add_test_sampler_start_time(SamplerStartTime StationSampling "plt00010"
+    COMMON_OPTIONS "erf.fixed_dt=0.125 erf.fixed_fast_dt=0.03125 erf.do_line_sampling=1 erf.line_sampling_interval=2 erf.sample_line_lo=128 2 0 erf.sample_line_hi=128 2 63 erf.sample_line_dir=2 erf.do_plane_sampling=1 erf.plane_sampling_per=0.375 erf.plane_sampling_max_level=0 erf.sample_plane_lo=-6400.0 0.0 550.0 erf.sample_plane_hi=6400.0 100.0 550.0 erf.sample_plane_dir=2"
+    START_OPTIONS "erf.line_sampling_start_time=0.5 erf.plane_sampling_start_time=0.625 erf.station_sampling_start_time=0.5625"
+    LINE_NAME "plt_line_00000" LINE_STEPS_REF "2 4 6 8 10" LINE_STEPS "4 6 8 10"
+    PLANE_NAME "plt_plane_00000" PLANE_STEPS_REF "3 6 9" PLANE_STEPS "6 9"
+    STATION_FILE "Output_Stations/Center.dat" STATION_START_TIME 0.5625 STATION_ROWS_REF 11 STATION_ROWS 6)
+
+# A restart from a checkpoint written before the start time of the stations (step 3, 0.375 s):
+# the run before it wrote no station file, and the restarted run must begin the series at the
+# start time, as the run in one piece does, without the row at the initial condition.
+add_test_restart_parity(StationSampling_StartTime_Restart StationSampling 3 10
+    COMMON_OPTIONS "erf.fixed_dt=0.125 erf.fixed_fast_dt=0.03125 erf.station_sampling_start_time=0.5625"
+    DATALOG "Output_Stations/Center.dat"
+    DATALOG_SIGDIGITS 10)
+
 # Earth-relative station winds (#4496): u_east, v_north, wind_speed and wind_dir are the
 # station's interpolated x_velocity and y_velocity rotated by the grid orientation. This
 # run has no latitude/longitude arrays, so the grid is taken as aligned with east
