@@ -156,7 +156,7 @@ void make_fast_coeffs (int /*level*/,
 
                 // Blend the two regimes
                 const Real beta_lo = b_tmp;
-                const Real beta_hi = amrex::min(sigma2, Real(1.0));
+                const Real beta_hi = amrex::min((Real(2.0)*sigma2 + Real(0.01))/Real(1.99), Real(1.0));
                 const Real alpha   = myhalf;   // start of ramp as a fraction of zcrit
                 const Real s       = amrex::Clamp((zval - alpha*zcrit) / ((one - alpha)*zcrit), Real(0.0), Real(1.0));
                 const Real w       = s*s*(three - two*s);
