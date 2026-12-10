@@ -7152,6 +7152,40 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND FCOMPARE_EXE AND NOT WIN32)
 endif()
 
 #=============================================================================
+# SLM's initial land state from met_em files is the one real.exe would make (issue #5514):
+# Tests/test_files/Metgrid_SLM_RealParity holds a 32 x 32 window of a GFS met_em pair, with a
+# coastline, a lake, soil categories real.exe changes and soil data on a different terrain,
+# and real.exe's (WRF v4.7.1) land fields over the same window (make_test_files.py). The deck
+# only initializes; check_metgrid_slm_real_parity.py compares SLM's soil and surface
+# temperatures, land use, soil type, LAI and soil moisture, and ERF's land mask, with
+# real.exe's, to its single precision.
+#=============================================================================
+if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND NOT WIN32)
+  execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                  RESULT_VARIABLE _metgrid_slm_python_status
+                  OUTPUT_QUIET ERROR_QUIET)
+  if(_metgrid_slm_python_status EQUAL 0)
+    set(TEST_NAME Metgrid_SLM_RealParity)
+    set(TEST_FILES_DIR Metgrid_SLM_RealParity)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+    set(_run "${MPI_COMMANDS} ${TEST_EXE} ${TEST_NAME}.i slm.parameter_file=${CMAKE_CURRENT_SOURCE_DIR}/test_files/SLM_AWAKEN/NoahmpTable.TBL amrex.call_addr2line=0")
+    set(_check "${ERF_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/check_metgrid_slm_real_parity.py plt_lsm_00000 plt2d00000 real_land_reference.nc")
+    # Remove the plotfiles of an earlier pass, so the check cannot pass on old files
+    add_test(NAME ${TEST_NAME} COMMAND sh -c
+        "rm -rf plt00000 plt2d00000 plt_lsm_00000 plt_lsm_2D_00000 && ( ${_run} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) ) && ${_check}")
+    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;metgrid;netcdf;slm"
+        ATTACHED_FILES_ON_FAIL "${_log}")
+    unset(TEST_FILES_DIR)
+  else()
+    message(STATUS "Skipping Metgrid_SLM_RealParity: Python netCDF4 and numpy are required")
+  endif()
+endif()
+
+#=============================================================================
 # A constant sea roughness (erf.most.roughness_type_sea = constant,
 # Tests/test_files/MOST_ConstantSeaRoughness): the deck runs all-water (erf.is_land = 0)
 # and again over land (erf.is_land = 1) with the same options. A water column keeps

@@ -396,7 +396,10 @@ land use and soil, and the same coastline as its ``LANDMASK``.
 Each rank reads only the columns of its own grids.  At most
 ``erf.metgrid_max_readers`` ranks (default 256) read the file at the same time.
 
-An example is ``Exec/RegTests/MetGrid/inputs_metgrid_slm``.
+An example is ``Exec/RegTests/MetGrid/inputs_metgrid_slm``.  The regression test
+``Metgrid_SLM_RealParity`` initializes SLM from a 32 x 32 window of a GFS ``met_em``
+pair (``Tests/test_files/Metgrid_SLM_RealParity``) and checks its initial state and
+ERF's land mask against the land fields ``real.exe`` wrote from the same files.
 
 Diagnostics and coupling
 ------------------------
