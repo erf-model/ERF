@@ -26,7 +26,6 @@ erf.nc_low_file = "wrflowinp_d01"
 erf.use_real_bcs = false
 erf.terrain_type = StaticFittedMesh
 erf.terrain_reconstruction = average
-erf.rebalance_wrf_input = false
 erf.moisture_model = MoistNoCondensation
 erf.pbl_type = None
 erf.les_type = None

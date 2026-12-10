@@ -195,7 +195,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``W/m^2``
      - ``FillMinus999WhenUnavailable``
-     - Heat the surface energy balance passed to the ground at its last update, positive into the ground: the heat the force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's ground heat flux term
+     - Heat the surface energy balance passed to the ground at its last update, positive into the ground: the heat the force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep) (with erf.radiation.seb_snow_ageing_enable, C_s is the heat capacity of the surface with its snow), added to the balance's ground heat flux term
    * - ``seb_sw_net``
      - ``Radiation``
      - ``W/m^2``
@@ -281,6 +281,16 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``kg/m^2``
      - ``FillMinus999WhenUnavailable``
      - Snow melted on the two-stream force-restore surface since the start (the melt water goes to the soil as rain)
+   * - ``seb_snow_density``
+     - ``Radiation``
+     - ``kg/m^3``
+     - ``FillMinus999WhenUnavailable``
+     - Density of the snow on the two-stream force-restore surface (erf.radiation.seb_snow_ageing_enable); that of new snow in a column without snow, on a building footprint and on water
+   * - ``seb_snow_albedo``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Albedo of the snow on the two-stream force-restore surface (erf.radiation.seb_snow_ageing_enable); that of new snow in a column without snow, on a building footprint and on water. The albedo of the column with its snow cover is seb_albedo
    * - ``seb_soil_ice_sfc``
      - ``Radiation``
      - ``1``
@@ -724,7 +734,8 @@ The selection contract and the value written after selection are separate:
        the force-restore update conducted from the surface layer into the deep soil, with
        the :math:`T_s` and :math:`T_{\text{deep}}` that update started from (those of the
        plotfile one step earlier), ``seb_surface_heat_capacity`` and
-       ``seb_restore_timescale_s``. :math:`G` is the ground heat flux term of the balance
+       ``seb_restore_timescale_s``. With ``erf.radiation.seb_snow_ageing_enable``,
+       :math:`C_s` is here the heat capacity of the surface with its snow. :math:`G` is the ground heat flux term of the balance
        (``seb_grdflx_default``, 0 by default, or a land-surface model's ``grdflx``). The
        second term is zero where no update ran: without
        ``erf.radiation.seb_prognostic_enable``, before a level's first update (the first

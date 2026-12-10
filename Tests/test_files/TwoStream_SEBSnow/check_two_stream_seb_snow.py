@@ -3,7 +3,8 @@
 
 The runs are the TwoStream_SEBSnow deck with the 2D plotfile written every step
 (Tests/RunTwoStreamSEBSnow.cmake). The closed forms are those of Douville, Royer and Mahfouf
-(1995, Climate Dynamics 12, 21-35; "DRM95"), Sec. 2.1. Every check is made per cell.
+(1995, Climate Dynamics 12, 21-35; "DRM95"), Sec. 2.1, and Sec. 2.2 for the ageing legs. Every
+check is made per cell.
 
 melt (a 50 kg/m^2 snowpack under a warm sky; it does not melt away), every step n >= 1:
 
@@ -60,6 +61,39 @@ level 1.
 
 rough_restart_off: the rough leg to half-way, then restarted without the snow roughness: z0
 is the blend before the restart and z_0 in every plotfile after it (a checkpoint holds z0).
+
+ageing (the melt leg with erf.radiation.seb_snow_ageing_enable, DRM95 Sec. 2.2, the snow
+starting at 200 kg/m^3), every step n >= 1, with W, rho and alpha_n the snow water
+equivalent, the snow density and the snow albedo of the plotfile one step earlier:
+
+10. checks 2 and 3 (the budget; the sublimation with the cover fraction p_ng of Eq. 7);
+11. the density follows DRM95 Eq. 13, rho(n) = (rho - 300) exp(-0.24 dt / 86400) + 300;
+12. the surface is above the melting point with snow on the ground, so the albedo follows
+    the melting branch, DRM95 Eq. 19 (a decrease):
+      alpha_n(n) = (alpha_n - 0.50) exp(-0.24 dt / 86400) + 0.50;
+13. the melt is DRM95 Eq. 24 without vegetation. With p_nc = min(1, W / W_1) (Eq. 17),
+    1 / C_n = sqrt(lambda_n c_n tau / pi) / 2 (Eqs. 14-15, c_n = 2106 rho) and the heat
+    capacity of the surface C = C_s + (1 - veg) p_nc (1 / C_n - C_s) (Eq. 16), the step
+    leaves T_s(n) - T_00 = (T_s* - T_00) (1 - m / C), m = min(p_nc / C_n, C), so
+      melt(n) - melt(n-1) = (m / L_f) (T_s(n) - T_00) / (1 - m / C);
+14. the absorbed shortwave is that of DRM95 Eq. 8 with alpha_n in place of the constant
+    snow albedo, and the seb_albedo output is that albedo with the snow of the same step;
+15. the ground heat flux output uses the heat capacity of the surface with its snow,
+      G(n) = C (2 pi / tau) (T_s(n-1) - T_deep(n-1)),
+    which differs from the value with C_s by more than the tolerance;
+16. the balance itself uses that heat capacity: in the first step, which starts from the
+    state of the melt leg and takes its fluxes, the heat given to the surface,
+      C (T* - T_s(0)) + dt G,
+    equals that of the melt leg with C_s, with T* the temperature before the snow took its
+    heat (from T_s(1), the melt and the sublimation of each leg).
+The old (melt leg) and the new surface temperature and melt are printed side by side.
+
+ageing_veg (the veg leg with the ageing and a canopy over 0.6 of the column): checks 10 to 15 with the vegetation fraction of
+the plotfile (seb_veg_fraction), which must be between 0 and 1.
+
+ageing_two_level (the ageing leg with a second level made half-way through): the density,
+the albedo, the snow and the surface temperature on every cell of the finest data at the
+last step equal the ageing leg's, and the last plotfile has level 1.
 """
 
 import argparse
@@ -75,6 +109,13 @@ RHO_W = 1000.0    # density of water [kg/m^3]
 T_00 = 273.16     # melting point of DRM95 Eq. (12) [K]
 BETA = 0.408      # empirical factor of DRM95 Eq. (10) [kg s^2/m^4]
 GRAV = 9.81       # acceleration of gravity [m/s^2] (CONST_GRAV, ERF_Constants.H)
+# DRM95 Sec. 2.2, and the specific heat of ice of Boone et al. (2000, Table 1).
+TAU_1 = 86400.0   # time unit of the ageing rates [s]
+TAU_F = 0.24      # exponential rate of DRM95 Eqs. (13) and (19)
+RHO_MAX = 300.0   # density of old snow [kg/m^3], DRM95 Eq. (13)
+ALPHA_MIN = 0.50  # albedo of old snow, DRM95 Eq. (19)
+C_ICE = 2106.0    # specific heat of ice [J/kg/K]
+LAMBDA_ICE = 2.22 # conductivity of ice [W/m/K], DRM95 Eq. (14)
 
 
 class CheckError(Exception):
@@ -357,6 +398,151 @@ def check_rough_restart_off(args):
           f"{args.steps - half + 1} plotfiles after a restart without the snow roughness")
 
 
+def snow_inertia(rho, tau):
+    """1 / C_n of DRM95 Eq. (15) [J/m^2/K], with Eq. (14) and c_n = c_i rho_n / rho_i."""
+    conductivity = LAMBDA_ICE * (rho / RHO_W) ** 1.88
+    return 0.5 * math.sqrt(conductivity * C_ICE * rho * tau / math.pi)
+
+
+def check_ageing(args, run_dir=None, label='ageing', vegetated=False):
+    """Checks 10 to 15 on the leg in RUN_DIR, and 16 without vegetation."""
+    run = Run(args, run_dir or args.ageing_dir, args.steps)
+    old = Run(args, args.veg_dir if vegetated else args.melt_dir, args.steps)
+    bare = Run(args, args.bare_dir, args.steps)
+    decay = math.exp(-TAU_F * args.dt / TAU_1)
+    scale = 2.0 * math.pi / args.tau
+    w0 = run.get(0, 'seb_snow_swe')
+    prev = {v: run.get(0, v) for v in ('seb_snow_swe', 'seb_snow_density', 'seb_snow_albedo',
+                                       'seb_t_sfc', 'seb_t_deep', 'seb_snow_melt_total',
+                                       'seb_snow_sublimation_total')}
+    for c in range(len(w0)):
+        close(w0[c], args.swe0, 1e-14, 0.0, f"{label}: seb_snow_swe at step 0, cell {c}")
+        close(prev['seb_snow_density'][c], args.rho0, 1e-14, 0.0,
+              f"{label}: seb_snow_density at step 0, cell {c}")
+        close(prev['seb_snow_albedo'][c], args.albedo_snow, 1e-14, 0.0,
+              f"{label}: seb_snow_albedo at step 0, cell {c}")
+    rows = []
+    g_span = 0.0
+    for n in range(1, args.steps + 1):
+        check_budget(run, n, w0, label)
+        now = {v: run.get(n, v) for v in prev}
+        lh, sw, g, alb = (run.get(n, v) for v in ('seb_lh', 'seb_sw_net', 'seb_ground_heat_flux',
+                                                  'seb_albedo'))
+        veg = run.get(n, 'seb_veg_fraction') if vegetated else [0.0] * len(w0)
+        sw_bare = bare.get(n, 'seb_sw_net')
+        ts_old = old.get(n, 'seb_t_sfc')
+        for c in range(len(w0)):
+            w, rho, alpha = (prev[v][c] for v in ('seb_snow_swe', 'seb_snow_density',
+                                                  'seb_snow_albedo'))
+            ts = now['seb_t_sfc'][c]
+            if not now['seb_snow_swe'][c] > 0.0:
+                raise CheckError(f"{label}: the snow melted away at step {n}, cell {c}")
+            if vegetated and not 0.0 < veg[c] < 1.0:
+                raise CheckError(f"{label}: vegetation fraction {veg[c]} at step {n}, cell {c}; "
+                                 "the leg needs a partial canopy")
+            # 10: the sublimation with p_ng.
+            p_ng = fraction(w, args.w_crn)
+            sub = now['seb_snow_sublimation_total'][c] - prev['seb_snow_sublimation_total'][c]
+            close(sub, args.dt * max(lh[c], 0.0) / L_V * p_ng, 1e-7, 1e-13,
+                  f"{label}: sublimation of step {n}, cell {c} (DRM95 Eq. 7)")
+            # 11: density. The increment is checked, not the value, which it barely moves.
+            close(now['seb_snow_density'][c] - rho, (RHO_MAX - rho) * (1.0 - decay), 1e-6, 0.0,
+                  f"{label}: density increment of step {n}, cell {c} (DRM95 Eq. 13)")
+            # 12: above the melting point with snow left, and the melting branch of the albedo.
+            if not ts > T_00 + 1.0e-4:
+                raise CheckError(f"{label}: T_s {ts} at step {n}, cell {c}, is not above the "
+                                 "melting point; the leg must show a surface that Eq. 12 "
+                                 "would hold at 273.16 K")
+            close(ts_old[c], T_00, 1e-13, 0.0,
+                  f"{label}: T_s of the leg without the ageing at step {n}, cell {c}")
+            close(now['seb_snow_albedo'][c] - alpha, (ALPHA_MIN - alpha) * (1.0 - decay), 1e-6,
+                  0.0, f"{label}: albedo increment of step {n}, cell {c} (DRM95 Eq. 19)")
+            # 13: the melt.
+            p_nc = min(1.0, w / args.w_1)
+            c_n = snow_inertia(rho, args.tau)
+            cap = args.c_s + (1.0 - veg[c]) * p_nc * (c_n - args.c_s)
+            m = min(p_nc * c_n, cap)
+            if not (0.05 < m / cap < 0.95 and abs(cap - args.c_s) > 1.0e-3 * args.c_s):
+                raise CheckError(f"{label}: step {n}, cell {c}: m / C = {m / cap}, C = {cap}; "
+                                 "the melt and heat capacity checks need both away from "
+                                 "their limits")
+            melt = now['seb_snow_melt_total'][c] - prev['seb_snow_melt_total'][c]
+            close(melt, m / L_F * (ts - T_00) / (1.0 - m / cap), 1e-8, 0.0,
+                  f"{label}: melt of step {n}, cell {c} (DRM95 Eqs. 14-17 and 24)")
+            # 14: the albedo of the column and the shortwave it absorbs.
+            alpha_t = args.albedo_ground + (alpha - args.albedo_ground) * p_ng
+            if not vegetated:
+                close(sw[c], sw_bare[c] * (1.0 - alpha_t) / (1.0 - args.albedo_ground), 1e-9, 0.0,
+                      f"{label}: absorbed shortwave at step {n}, cell {c} (DRM95 Eq. 8 with "
+                      "the snow albedo of the column)")
+            close(alb[c], alpha_t, 1e-12, 0.0, f"{label}: seb_albedo at step {n}, cell {c}")
+            # 15: the ground heat flux with the heat capacity of the surface with snow.
+            diff = prev['seb_t_sfc'][c] - prev['seb_t_deep'][c]
+            close(g[c], cap * scale * diff, 1e-9, 1e-9,
+                  f"{label}: ground heat flux at step {n}, cell {c} (DRM95 Eq. 16)")
+            g_span = max(g_span, abs((cap - args.c_s) * scale * diff))
+            # 16: the balance itself with that heat capacity. The first step of this leg and
+            # of the leg without the ageing start from one state and take the same fluxes, so
+            # the heat the balance gave the surface is the same: C (T* - T_s + dt G / C) of
+            # this leg equals C_s (T* - T_s + dt G / C_s) of the other, with T* the
+            # temperature before the snow took its heat (from the melt and the sublimation).
+            if n == 1 and not vegetated:
+                t_star = T_00 + (ts - T_00) / (1.0 - m / cap) + L_F * sub / cap
+                melt_old = old.get(1, 'seb_snow_melt_total')[c]
+                sub_old = old.get(1, 'seb_snow_sublimation_total')[c]
+                t_star_old = T_00 + L_F * (melt_old + sub_old) / args.c_s
+                t0 = prev['seb_t_sfc'][c]
+                heat = cap * (t_star - t0 + args.dt * scale * diff)
+                heat_old = args.c_s * (t_star_old - t0 + args.dt * scale * diff)
+                if not abs(heat_old) * abs(1.0 - args.c_s / cap) > 1.0e-3 * abs(heat_old) > 0.0:
+                    raise CheckError(f"{label}: heat {heat_old} J/m^2 and C / C_s = "
+                                     f"{cap / args.c_s} in step 1; check 16 could not tell the "
+                                     "balance with C from that with C_s")
+                close(heat, heat_old, 1e-6, 0.0,
+                      f"{label}: heat the balance gave the surface in step 1, cell {c} "
+                      "(the balance with the heat capacity of DRM95 Eq. 16)")
+        rows.append((n, ts_old[0], now['seb_t_sfc'][0], old.get(n, 'seb_snow_melt_total')[0],
+                     now['seb_snow_melt_total'][0], now['seb_snow_density'][0],
+                     now['seb_snow_albedo'][0]))
+        prev = now
+    if not g_span > 1.0e-3:
+        raise CheckError(f"{label}: the ground heat flux with C differs from that with C_s by "
+                         f"at most {g_span} W/m^2; check 15 could not tell them apart")
+    print(f"{label}: old (erf.radiation.seb_snow_ageing_enable = false) against new (true), cell 0")
+    print("  step   T_s old [K]   T_s new [K]   melt old [kg/m2]   melt new [kg/m2]   "
+          "rho_n [kg/m3]   alpha_n")
+    for n, a, b, c, d, e, f in rows:
+        print(f"  {n:4d}   {a:11.6f}   {b:11.6f}   {c:16.6f}   {d:16.6f}   {e:13.7f}   {f:.9f}")
+    print(f"PASS {label}: density, albedo, melt, shortwave and ground heat flux per cell over "
+          f"{args.steps} steps; T_s above {T_00} K with snow on the ground")
+
+
+def check_ageing_veg(args):
+    check_ageing(args, args.ageing_veg_dir, 'ageing_veg', vegetated=True)
+
+
+def check_ageing_two_level(args):
+    run = Run(args, args.ageing_two_level_dir, args.steps)
+    one = Run(args, args.ageing_dir, args.steps)
+    last = args.steps
+    if finest_level(run.files[last]) != 1:
+        raise CheckError(f"ageing_two_level: {run.files[last]} has no level 1")
+    w0 = run.get(0, 'seb_snow_swe')
+    check_budget(run, last, w0, 'ageing_two_level')
+    # The density and the albedo do not depend on the flow, which the second level changes
+    # at round-off and the melt follows; a level filled from the inputs instead of the
+    # coarse level would leave them 7e-6 and 4e-6 (relative) away.
+    for variable, rtol in (('seb_snow_density', 1e-10), ('seb_snow_albedo', 1e-10),
+                           ('seb_snow_swe', 1e-6), ('seb_t_sfc', 1e-6)):
+        values, ref = run.get(last, variable), one.get(last, variable)[0]
+        for c in range(len(values)):
+            close(values[c], ref, rtol, 0.0,
+                  f"ageing_two_level: {variable} at step {last}, cell {c}, against the ageing leg")
+    rho = run.get(last, 'seb_snow_density')
+    print(f"PASS ageing_two_level: density, albedo, snow and T_s on {len(rho)} cells of the "
+          "finest data equal the ageing leg's")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -369,6 +555,11 @@ def main():
     parser.add_argument('--rough-dir', required=True)
     parser.add_argument('--rough-two-level-dir', required=True)
     parser.add_argument('--rough-restart-off-dir', required=True)
+    parser.add_argument('--ageing-dir', required=True)
+    parser.add_argument('--ageing-veg-dir', required=True)
+    parser.add_argument('--ageing-two-level-dir', required=True)
+    parser.add_argument('--rho0', type=float, required=True, help='seb_snow_initial_density_kg_m3')
+    parser.add_argument('--w-1', type=float, required=True, help='seb_snow_thermal_swe_kg_m2')
     parser.add_argument('--z0', type=float, required=True, help='erf.most.z0')
     parser.add_argument('--z0n', type=float, required=True, help='seb_snow_roughness_length_m')
     parser.add_argument('--steps', type=int, required=True)
@@ -383,7 +574,8 @@ def main():
     parser.add_argument('--tau', type=float, required=True, help='seb_restore_timescale_s')
     args = parser.parse_args()
     checks = [check_melt, check_full_melt, check_ground_heat_flux, check_two_level, check_veg,
-              check_rough, check_rough_two_level, check_rough_restart_off]
+              check_rough, check_rough_two_level, check_rough_restart_off,
+              check_ageing, check_ageing_veg, check_ageing_two_level]
     failed = False
     for check in checks:
         try:

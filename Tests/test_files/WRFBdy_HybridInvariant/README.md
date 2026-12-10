@@ -42,7 +42,7 @@ differ by up to 2.5e-4 and 1.4e-3.
 | File | Role |
 | --- | --- |
 | `make_wrf_hybrid.py` | Writes `wrfinput_d01` and `wrfbdy_d01`: 16 x 12 x 20 cells, `hybrid_opt = 2` with `eta_c = 0.2`, a 1200 m hill next to the west boundary, a column-mass perturbation of up to 400 Pa, map factors from 1 to about 1.05, sheared physical winds, `USE_THETA_M = 1`, water vapor, and a geopotential integrated hydrostatically from `ALT`; three-cell boundary zone, two times. `--no-cf` leaves out C1F/C2F, `--hybrid0` uses the sigma coordinate, `--bdy-without-msf` couples the winds without the map factors |
-| `WRFBdy_HybridInvariant.i` | One level in four boxes, `max_step = 0`, `erf.real_width = 3`, `erf.terrain_reconstruction = average` and no rebalance (so the initial density is `1/ALT`), Kessler moisture, the check on |
+| `WRFBdy_HybridInvariant.i` | One level in four boxes, `max_step = 0`, `erf.real_width = 3`, `erf.terrain_reconstruction = average`, Kessler moisture, the check on |
 | `check_invariant.py` | Reads the invariant lines of the log and compares them with the tolerances; `--fail FIELD` requires that field out of tolerance (a control), and the fields not named are then reported but not judged; `--outside` requires some boundary points outside the WRF column |
 
 ## Tests
@@ -50,17 +50,21 @@ differ by up to 2.5e-4 and 1.4e-3.
 | Test | Input | Expected |
 | --- | --- | --- |
 | `WRFBdy_HybridInvariant` | the pair as made | all fields within tolerance (u, v to about 1e-7), with some boundary points outside the WRF column |
-| `WRFBdy_HybridInvariant_NoCF` | no C1F/C2F in wrfinput | u, v and the density out of tolerance (about 3e-3 to 6e-3) under the c1f = 1, c2f = 0 fallback |
+| `WRFBdy_HybridInvariant_NoCF` | no C1F/C2F in wrfinput | u and v out of tolerance (about 3e-3 to 6e-3), and the density (about 3e-4, 300 times its tolerance), under the c1f = 1, c2f = 0 fallback |
 | `WRFBdy_HybridInvariant_Sigma_NoCF` | sigma coordinate, no C1F/C2F | within tolerance: the fallback is exact for `hybrid_opt = 0` |
 | `WRFBdy_HybridInvariant_NoMapFac` | winds coupled without the map factors | u and v out of tolerance (about 5%) |
 | `WRFBdy_HybridInvariant_MPI` | the pair as made, four ranks | as the first |
 
 ## Tolerances
 
-u, v and qv: 1e-5 (they agree to the float precision of the files; both remaps interpolate
-qv itself, log-linearly). theta 1e-4, density 1e-4: the initial state is remapped as
-rho theta and rho, the boundary data as theta and rho, which differ at second order in the
-layer thickness.
+u, v and qv: 1e-5. theta and the density: 1e-6, or 1e-4 when ERF is built in single
+precision (`check_invariant.py --single`, passed by CMake when `ERF_PRECISION` is `SINGLE`).
+
+All five agree to about the float precision of the files (u, v, qv and the density to about
+1e-7, theta to about 1e-8): both remaps interpolate theta and qv themselves (qv
+log-linearly), and each density is then rebalanced from them. When the initial state was
+remapped as rho theta instead, theta and the density differed by up to 3e-6 next to the
+hill, at second order in the layer thickness; the 1e-6 tolerance catches that.
 
 ## Data
 

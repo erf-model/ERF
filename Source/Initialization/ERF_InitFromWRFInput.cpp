@@ -2049,6 +2049,19 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                         cons_arr(i,j,k,icons) = ( cons_hi - cons_lo ) * dz_rat + cons_lo;
                     }
 
+                    // The rebalance keeps theta and re-derives rho, so interpolate theta itself
+                    //    rather than rho*theta, as the wrfbdy remap and the end policy below do.
+                    //    The ratio of two linear fits differs from the linear fit of the ratio
+                    //    at second order in the layer thickness, which left the initial and
+                    //    boundary states a few 1e-6 apart in density after the rebalance.
+                    {
+                        const Real rho_lo = cons_tmp_arr(i,j,kstart,Rho_comp);
+                        const Real rho_hi = cons_tmp_arr(i,j,kend  ,Rho_comp);
+                        const Real th_lo  = cons_tmp_arr(i,j,kstart,RhoTheta_comp) / rho_lo;
+                        const Real th_hi  = cons_tmp_arr(i,j,kend  ,RhoTheta_comp) / rho_hi;
+                        cons_arr(i,j,k,RhoTheta_comp) = cons_arr(i,j,k,Rho_comp) * ((th_hi - th_lo) * dz_rat + th_lo);
+                    }
+
                     // Water vapor falls off roughly exponentially with height, and WRF's upper
                     //    levels can be kilometers apart, so a linear fit in rho*qv overstates
                     //    qv between them.  Interpolate the mixing ratio log-linearly instead
@@ -2086,8 +2099,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                     // Density is extrapolated linearly, which is accurate to a few tenths of a
                     //    percent over the ~250 m involved at the top of this grid, and is in any
                     //    case only a seed: rebalance_columns re-derives rho from theta and a
-                    //    marched pressure, which is what makes these cells hydrostatic.  That
-                    //    delegation is why erf.rebalance_wrf_input = false warns below.
+                    //    marched pressure, which is what makes these cells hydrostatic.
                     //
                     const bool below = (z_dst < z_first);
 
@@ -2302,26 +2314,14 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                            "expected; it means a grid is only one cell deep in z.\n";
             }
 
-            if (n_extrap > zero && !solverChoice.rebalance_wrf_input) {
-                Print() << " " << std::endl;
-                Print() << "WARNING: " << n_extrap << " cells lie outside the wrfinput column and "
-                           "have had their density extrapolated linearly, on the understanding "
-                           "that rebalance_columns would re-derive it from theta and a marched "
-                           "pressure.\n";
-                Print() << "         erf.rebalance_wrf_input is false, so that will not happen "
-                           "and those cells are left in whatever hydrostatic state the linear "
-                           "extrapolation produced.  Set erf.rebalance_wrf_input = true, or "
-                           "expect the initial state to be out of hydrostatic balance near the "
-                           "top and bottom of the column.\n";
-            }
             Print() << " " << std::endl;
         }
     }
 
     // **************************************************************************
-    // Rebalance the WRF state if needed
+    // Rebalance the WRF state
     // **************************************************************************
-    if (read_atmos_state && solverChoice.rebalance_wrf_input) {
+    if (read_atmos_state) {
         Print() << "The state read from WRF is being rebalanced!\n";
 
         MultiFab rho (lev_new[Vars::cons], make_alias, Rho_comp, 1);
@@ -2479,7 +2479,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                                              z_phys_cc[lev], z_phys_nd[lev],
                                              lev_new[Vars::xvel], lev_new[Vars::yvel], lev_new[Vars::cons],
                                              r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy,
-                                             solverChoice.rebalance_wrf_input, domain_bcs_type,
+                                             domain_bcs_type,
                                              real_width, bdy_time_interval, is_anelastic);
 
                 // Write this time to erfbdy.
@@ -2503,7 +2503,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                                                  z_phys_cc[lev], z_phys_nd[lev],
                                                  lev_new[Vars::xvel], lev_new[Vars::yvel], lev_new[Vars::cons],
                                                  r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy,
-                                                 solverChoice.rebalance_wrf_input, domain_bcs_type,
+                                                 domain_bcs_type,
                                                  real_width, bdy_time_interval, is_anelastic);
 
                     WriteERFBdyTimeSlice(erfbdy_file, itime,

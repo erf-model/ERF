@@ -149,8 +149,6 @@
             const bool l_implicit_metric = solverChoice.implicit_terrain_metric &&
                                            l_use_terrain_fitted_coords;
             const bool l_turb_post = solverChoice.turbChoice[level].use_kturb;
-            // As in ERF_ImplicitPost.H: the moisture solve adds the MRF countergradient flux for q1
-            const bool l_scalar_cg = solverChoice.turbChoice[level].uses_moisture_countergradient();
             const Real* l_dx = fine_geom.CellSize();
             const GpuArray<Real, AMREX_SPACEDIM> l_dxInv = fine_geom.InvCellSizeArray();
 
@@ -178,20 +176,19 @@
 
                 for (int m = 0; m < l_ncomp; ++m) {
                     const int c = implicit_post_comps[m];
-                    const bool use_cg = l_scalar_cg && (c == RhoQ1_comp);
                     const Array4<Real> fz_arr(fz.array(), m, 1);
                     if (l_stretched) {
                         ImplicitVerticalFluxForReflux_S(bx, fine_geom.Domain(), level, c, l_fac, cell_data,
                                                         stretched_dz_d[level], mu_turb, solverChoice,
-                                                        mf_mx, mf_my, use_cg, fz_arr);
+                                                        mf_mx, mf_my, fz_arr);
                     } else if (l_use_terrain_fitted_coords) {
                         ImplicitVerticalFluxForReflux_T(bx, fine_geom.Domain(), level, c, l_fac, cell_data,
                                                         z_phys_nd[level]->const_array(mfi), l_dxInv, mu_turb,
-                                                        solverChoice, mf_mx, mf_my, l_implicit_metric, use_cg,
+                                                        solverChoice, mf_mx, mf_my, l_implicit_metric,
                                                         fz_arr);
                     } else {
                         ImplicitVerticalFluxForReflux_N(bx, fine_geom.Domain(), level, c, l_fac, cell_data,
-                                                        l_dxInv, mu_turb, solverChoice, mf_mx, mf_my, use_cg,
+                                                        l_dxInv, mu_turb, solverChoice, mf_mx, mf_my,
                                                         fz_arr);
                     }
                 }

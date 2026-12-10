@@ -2914,16 +2914,12 @@ List of Parameters
 | **erf.pbl_ysu_use_consistent_coriolis**  | Ignore above param and use the value from ERF coriolis   | Boolean            | false            |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_countergradient**       | YSU only: apply nonlocal countergradient fluxes to       | Boolean            | true             |
-|                                          | heat and momentum (HGAMT, HGAMU, HGAMV) in the vertical  |                    |                  |
-|                                          | implicit solves and HGAMT, HGAMQ in VPERT for PBL height |                    |                  |
-|                                          | diagnosis (moisture diffusion carries no -HGAMQ/h term,  |                    |                  |
-|                                          | as in WRF module_bl_ysu.F); false gives strict local     |                    |                  |
-|                                          | mixing. Aborts without vertical implicit thermal and     |                    |                  |
-|                                          | momentum diffusion (including RK2 anelastic and EB). Set |                    |                  |
-|                                          | ``erf.vert_implicit_fac = 1 1 1`` on compressible levels |                    |                  |
-|                                          | for full countergradient flux in all 3 RK stages; on     |                    |                  |
-|                                          | MidPoint anelastic levels stage 2 has fac = 0, so only   |                    |                  |
-|                                          | the midpoint predictor receives the countergradient flux |                    |                  |
+|                                          | heat and momentum (HGAMT, HGAMU, HGAMV) in explicit      |                    |                  |
+|                                          | vertical diffusion and HGAMT, HGAMQ in VPERT for PBL     |                    |                  |
+|                                          | height diagnosis (moisture diffusion carries no          |                    |                  |
+|                                          | -HGAMQ/h term, as in WRF module_bl_ysu.F); false gives   |                    |                  |
+|                                          | strict local mixing (not supported with                  |                    |                  |
+|                                          | ``erf.terrain_type = EB``)                               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_entrainment**           | YSU only: add the entrainment diffusivity at the         | Boolean            | true             |
 |                                          | first cell above the PBL top (HND06 A9-A13)              |                    |                  |
@@ -2990,10 +2986,9 @@ List of Parameters
 | **erf.pbl_mrf_sf**                       | ratio of surface layer height to boundary layer height   | Real               | 0.1              |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_mrf_countergradient**       | Enable nonlocal countergradient heat and moisture fluxes | Boolean            | false            |
-|                                          | (HGAMT, HGAMQ) in MRF PBL scheme; requires vertical      |                    |                  |
-|                                          | implicit diffusion (set ``erf.vert_implicit_fac = 1 1 1``|                    |                  |
-|                                          | on compressible levels for all RK3 stages; MidPoint      |                    |                  |
-|                                          | anelastic levels apply it only in stage 1)               |                    |                  |
+|                                          | (HGAMT, HGAMQ) in explicit vertical diffusion for MRF    |                    |                  |
+|                                          | PBL scheme (not supported with                           |                    |                  |
+|                                          | ``erf.terrain_type = EB``)                               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_highres_bounds**           | Enable alternative high-resolution grid-dependent        | Boolean            | false            |
 |                                          | diffusivity bounds                                       |                    |                  |
@@ -4222,17 +4217,19 @@ List of Parameters
 |                                   | ``average``; a level whose grids do not reach the domain |                              |                    |
 |                                   | top falls back to the geometric construction             |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
-| **erf.rebalance_wrf_input**       | rebalance (hydrostatically re-integrate) the state read  | Boolean                      | true               |
-|                                   | from ``wrfinput`` and ``wrfbdy``.  Forced to true if     |                              |                    |
-|                                   | ``terrain_reconstruction`` is not ``average``            |                              |                    |
+| **erf.rebalance_wrf_input**       | Deprecated.  The state read from ``wrfinput`` and        | Boolean                      | true               |
+|                                   | ``wrfbdy`` is always rebalanced (hydrostatically         |                              |                    |
+|                                   | re-integrated).  Setting it to true prints a warning;    |                              |                    |
+|                                   | setting it to false aborts                               |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.check_wrfbdy_invariant**    | diagnostic: at the first ``wrfbdy`` time of a fresh      | Boolean                      | false              |
 |                                   | start, print for each side the largest difference        |                              |                    |
 |                                   | between the decoupled, interpolated boundary u, v,       |                              |                    |
 |                                   | theta, qv and density and the initial state built from   |                              |                    |
 |                                   | ``wrfinput``.  The two should agree when the files come  |                              |                    |
-|                                   | from the same real.exe run; the initial density matches  |                              |                    |
-|                                   | only without the rebalance                               |                              |                    |
+|                                   | from the same real.exe run.  Both densities are          |                              |                    |
+|                                   | rebalanced, each from its own interpolated theta and qv, |                              |                    |
+|                                   | so the density agrees less closely than the winds        |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.interp_atmos_from_coarse**  | For fine levels (lev > 0) with ``WRFInput``              | Boolean                      | false              |
 |                                   | initialization, interpolate atmospheric state (U, V, W,  |                              |                    |
@@ -5144,15 +5141,6 @@ List of Parameters
 |                        | ``OneWay`` if some levels are FullyCompressible and      |                    |                  |
 |                        | others Anelastic or PseudoIncompressible                 |                    |                  |
 +------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.momentum_reflux**| with ``TwoWay``, reflux the pressure impulse on the      | true / false       | true             |
-|                        | coarse/fine faces normal to the x- and y-momenta (see    |                    |                  |
-|                        | :ref:`MeshRefinement`). Only for fully compressible      |                    |                  |
-|                        | levels on flat meshes (constant or stretched dz)         |                    |                  |
-|                        | without EB: left at its default it is                    |                    |                  |
-|                        | off there and where the map factors can differ from one; |                    |                  |
-|                        | set to ``true`` there, the run stops. Not used with      |                    |                  |
-|                        | ``OneWay`` or with one level                             |                    |                  |
-+------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Notes
 -----
@@ -5387,9 +5375,12 @@ RRTMGP Radiation Model
 ----------------------
 
 ERF allows for radiative heating computations with RRTMGP, in one of two implementations
-chosen by ``erf.rrtmgp_backend``, which give the same answers bit for bit: ERF's AMReX port
-(``amrex``), which needs neither Kokkos nor the RRTMGP library, or the RRTMGP library's
-Kokkos classes (``kokkos``). In single precision (``PRECISION = FLOAT`` /
+chosen by ``erf.rrtmgp_backend``: ERF's AMReX port (``amrex``), which needs neither Kokkos
+nor the RRTMGP library, or the RRTMGP library's Kokkos classes (``kokkos``). The two give the
+same answers bit for bit except in the SW: ``amrex`` limits each layer's direct-beam
+reflectance and transmittance to be non-negative and to sum to at most the part of the beam
+the layer does not transmit unscattered, as the Fortran rte-rrtmgp does, and the Kokkos
+kernel does not. This changes the SW fluxes by about 1e-10 relative. In single precision (``PRECISION = FLOAT`` /
 ``ERF_PRECISION=SINGLE``) only ``amrex`` is allowed: the RRTMGP library's minor-gas
 scaling overflows there, so ``kokkos`` and ``both`` abort.
 
@@ -5452,7 +5443,10 @@ List of Parameters
 |                                       | keeps the Kokkos answer, checks that their lookup        |                    |                                    |
 |                                       | tables are the same and prints, after each radiation     |                    |                                    |
 |                                       | update, the largest relative difference of the SW and    |                    |                                    |
-|                                       | LW outputs. The two give the same answers bit for bit.   |                    |                                    |
+|                                       | LW outputs. The two agree bit for bit except for about   |                    |                                    |
+|                                       | 1e-10 relative in the SW: ``amrex`` limits each layer's  |                    |                                    |
+|                                       | direct-beam reflectance and transmittance (see above),   |                    |                                    |
+|                                       | and the Kokkos kernel does not.                          |                    |                                    |
 |                                       | Kokkos is initialized only for ``kokkos`` and ``both``.  |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rrtmgp_timing**                 | Print the time each radiation update spends in the SW    | Boolean            | false; ``both`` always prints them |
@@ -6286,7 +6280,10 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_surface_heat_capacity**        | Effective surface heat capacity [J/(m²·K)]. With           | Real > 0; stops at | 2.0e4            |
 |                                                    | seb_soil_type and not given: sqrt(lambda c tau / pi) / 2   | start-up if not    |                  |
 |                                                    | of the soil's conductivity and heat capacity at            |                    |                  |
-|                                                    | seb_q_sfc_default over seb_restore_timescale_s (Deardorff) |                    |                  |
+|                                                    | seb_q_sfc_default over seb_restore_timescale_s             |                    |                  |
+|                                                    | (Deardorff). With seb_snow_ageing_enable the snow of a     |                    |                  |
+|                                                    | column enters its heat capacity (Douville et al. 1995, Eq. |                    |                  |
+|                                                    | 16)                                                        |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_restore_timescale_s**          | Force-restore timescale for surface temperature [s]. With  | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    | seb_deep_prognostic_enable also the relaxation time of     | start-up if not    |                  |
@@ -6401,8 +6398,10 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | above)                                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_albedo**                  | Snow albedo (Douville et al. 1995, Eq. 8: 0.70, constant). | Real in [0, 1];    | 0.70             |
-|                                                    | Giving it without seb_snow_enable stops at start-up        | stops at start-up  |                  |
-|                                                    |                                                            | if not             |                  |
+|                                                    | With seb_snow_ageing_enable it is the albedo of the snow   | stops at start-up  |                  |
+|                                                    | of seb_snow_initial_swe_kg_m2 at the start and must be in  | if not             |                  |
+|                                                    | [seb_snow_albedo_min, seb_snow_albedo_max]. Giving it      |                    |                  |
+|                                                    | without seb_snow_enable stops at start-up                  |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_critical_swe_kg_m2**      | Critical snow water equivalent W_crn [kg/m^2] of the snow  | Real > 0; stops at | 10.0             |
 |                                                    | cover fraction W_n / (W_n + W_crn) (Douville et al. 1995,  | start-up if not    |                  |
@@ -6432,6 +6431,58 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | Eq. 9: 0.001 m). Must be below the surface layer's         | zref; stops at     |                  |
 |                                                    | reference height erf.most.zref. Giving it without          | start-up if not    |                  |
 |                                                    | seb_snow_roughness stops at start-up                       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_ageing_enable**           | The snow layer carries its density and its albedo, and the | Boolean            | false            |
+|                                                    | snow enters the heat capacity of the surface and the melt  |                    |                  |
+|                                                    | (Douville et al. 1995, Sec. 2.2: Eqs. 13-19, and Eq. 24    |                    |                  |
+|                                                    | without vegetation). seb_snow_albedo is then the snow      |                    |                  |
+|                                                    | albedo at the start. The surface can be above 273.16 K     |                    |                  |
+|                                                    | with snow on the ground. New snow lowers the heat capacity |                    |                  |
+|                                                    | of the surface: the first step prints a warning when it is |                    |                  |
+|                                                    | above the estimated stable step of the balance (65 s for   |                    |                  |
+|                                                    | the defaults). Needs seb_snow_enable (giving it without,   |                    |                  |
+|                                                    | even as false, stops at start-up); stops with              |                    |                  |
+|                                                    | seb_soil_freezing_enable. false: constant snow albedo, no  |                    |                  |
+|                                                    | density, results unchanged                                 |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_density_min_kg_m3**       | Density of new snow [kg/m^3] (Douville et al. 1995, Eq.    | Real > 0 and < the | 100.0            |
+|                                                    | 13: 100). Must be below seb_snow_density_max_kg_m3. Giving | maximum; stops at  |                  |
+|                                                    | it without seb_snow_ageing_enable stops at start-up        | start-up if not    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_density_max_kg_m3**       | Density the snow settles toward [kg/m^3] (Douville et al.  | Real > the minimum | 300.0            |
+|                                                    | 1995, Eq. 13: 300). Must be above                          | and <= 900; stops  |                  |
+|                                                    | seb_snow_density_min_kg_m3 and at most 900, the density of | at start-up if not |                  |
+|                                                    | ice. Giving it without seb_snow_ageing_enable stops at     |                    |                  |
+|                                                    | start-up                                                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_initial_density_kg_m3**   | Density [kg/m^3] of the snow of seb_snow_initial_swe_kg_m2 | Real in [minimum,  | density min      |
+|                                                    | at the start, and of the snow of a restart from a          | maximum]; stops at |                  |
+|                                                    | checkpoint written without seb_snow_ageing_enable, in      | start-up if not    |                  |
+|                                                    | [seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3].  |                    |                  |
+|                                                    | The default is seb_snow_density_min_kg_m3. Giving it       |                    |                  |
+|                                                    | without seb_snow_ageing_enable, or with                    |                    |                  |
+|                                                    | seb_snow_initial_swe_kg_m2 = 0 in a run that is not a      |                    |                  |
+|                                                    | restart, stops at start-up                                 |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_albedo_min**              | Albedo the snow ages toward (Douville et al. 1995, Eqs.    | Real in [0, 1);    | 0.50             |
+|                                                    | 18-19: 0.50). Must be below seb_snow_albedo_max. Giving it | stops at start-up  |                  |
+|                                                    | without seb_snow_ageing_enable stops at start-up           | if not             |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_albedo_max**              | Albedo of new snow (Douville et al. 1995, Sec. 2.2.2:      | Real > the minimum | 0.85             |
+|                                                    | 0.85). Must be above seb_snow_albedo_min. With             | and <= 1; stops at |                  |
+|                                                    | seb_snow_ageing_enable, seb_snow_albedo must be in         | start-up if not    |                  |
+|                                                    | [seb_snow_albedo_min, seb_snow_albedo_max]. Giving it      |                    |                  |
+|                                                    | without seb_snow_ageing_enable stops at start-up           |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_refresh_swe_kg_m2**       | Snowfall [kg/m^2] since the last refresh that returns the  | Real > 0; stops at | 10.0             |
+|                                                    | snow albedo to seb_snow_albedo_max (Douville et al. 1995,  | start-up if not    |                  |
+|                                                    | Sec. 2.2.2: 10 mm). Giving it without                      |                    |                  |
+|                                                    | seb_snow_ageing_enable stops at start-up                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_thermal_swe_kg_m2**       | W_1 [kg/m^2] of the snow fraction min(1, W_n / W_1) of the | Real > 0; stops at | 70.0             |
+|                                                    | heat capacity of the surface and of the melt (Douville et  | start-up if not    |                  |
+|                                                    | al. 1995, Eq. 17: 70 mm). Giving it without                |                    |                  |
+|                                                    | seb_snow_ageing_enable stops at start-up                   |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
 |                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |
@@ -6569,7 +6620,7 @@ solution.
      - Acceptable Values
      - Default
    * - **erf.mynnedmf.coupling**
-     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities) or ``tendency`` (its own column solve, mass flux included, updates the state; use it for cumulus-topped boundary layers). See :ref:`MYNNEDMF`.
+     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities; the mass flux transports nothing) or ``tendency`` (its own column solve, mass flux included, updates the state; use it for cumulus-topped boundary layers). ``tendency`` is how WRF applies the scheme: to reproduce WRF, set ``coupling = tendency`` and ``thermo = wrf``. See :ref:`MYNNEDMF`.
      - diffusivity, tendency
      - diffusivity
    * - **erf.mynnedmf.thermo**
@@ -6593,15 +6644,15 @@ solution.
      - -2 to 2
      - 2
    * - **erf.mynnedmf.edmf**
-     - Mass flux (``bl_mynn_edmf``): 0 off, 1 dynamic multi-plume
+     - Mass flux (``bl_mynn_edmf``): 0 off, 1 dynamic multi-plume. The plumes transport heat, moisture and momentum only with ``coupling = tendency``; with ``coupling = diffusivity`` they act only through the length scale
      - 0, 1
      - 1
    * - **erf.mynnedmf.edmf_mom**
-     - Mass-flux transport of momentum (``bl_mynn_edmf_mom``)
+     - Mass-flux transport of momentum (``bl_mynn_edmf_mom``); only with ``coupling = tendency``
      - 0, 1
      - 1
    * - **erf.mynnedmf.edmf_tke**
-     - Mass-flux transport of TKE (``bl_mynn_edmf_tke``)
+     - Mass-flux transport of TKE (``bl_mynn_edmf_tke``); only with ``coupling = tendency``
      - 0, 1
      - 0
    * - **erf.mynnedmf.mixscalars**
@@ -7157,7 +7208,7 @@ Initialization, Terrain and Vertical Mesh
 * :ref:`Grid Stretching <inputs-grid-stretching>` -- ``erf.grid_stretching_ratio``,
   ``erf.initial_dz``, ``erf.terrain_z_levels``
 * :ref:`Initialization <inputs-initialization>` -- ``erf.init_type``,
-  ``erf.terrain_reconstruction``, ``erf.nc_bdy_file``, ``erf.rebalance_wrf_input``,
+  ``erf.terrain_reconstruction``, ``erf.nc_bdy_file``,
   ``erf.sounding_type``, ``erf.use_real_bcs``, ``erf.wrfinput_zlevels_from_file``
 * :ref:`Terrain <inputs-terrain>` -- ``erf.flat_terrain``, ``erf.terrain_type``;
   ``erf.buildings_type`` is in :ref:`Buildings <sec:BuildingsInputs>`
