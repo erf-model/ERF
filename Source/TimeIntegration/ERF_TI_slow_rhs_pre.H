@@ -384,7 +384,8 @@
             MultiFab scratch_ymom(S_data[IntVars::ymom].boxArray(),
                                   S_data[IntVars::ymom].DistributionMap(), 1,
                                   S_data[IntVars::ymom].nGrowVect());
-            if (solverChoice.implicit_momentum_diffusion) {
+            const bool l_mom = solverChoice.do_implicit_momentum_diffusion(level);
+            if (l_mom) {
                 MultiFab::Copy(scratch_xmom, S_old[IntVars::xmom], 0, 0, 1,  S_data[IntVars::xmom].nGrowVect()); // scratch := S_old
                 MultiFab::Saxpy(scratch_xmom, stage_dt, S_rhs[IntVars::xmom], 0, 0, 1, 0);                   // scratch := S_old + stage_dt*Src
                 scratch_xmom.FillBoundary(geom[level].periodicity());
@@ -398,7 +399,6 @@
             // the coarse data at the time we are advancing to, since a column that ends there is
             // closed with the value on the other side
             if (level > 0) {
-                const bool l_mom = solverChoice.implicit_momentum_diffusion;
                 Vector<MultiFab*> scratch_mom = {l_mom ? &scratch_xmom : nullptr,
                                                  l_mom ? &scratch_ymom : nullptr,
                                                  nullptr};
@@ -419,7 +419,7 @@
             scratch.mult(one_d / stage_dt);                                 // scratch  := (S_new - S_old) / stage_dt
             MultiFab::Copy(S_rhs[IntVars::cons], scratch, 1, 1, 1, 0);        // slow_rhs := (S_new - S_old) / stage_dt (for rhotheta only)
 
-            if (solverChoice.implicit_momentum_diffusion) {
+            if (l_mom) {
                 MultiFab::Saxpy(scratch_xmom, -one_d, S_old[IntVars::xmom], 0, 0, 1, 0); // scratch  := (S_new - S_old)
                 scratch_xmom.mult(one_d / stage_dt);                                 // scratch  := (S_new - S_old) / stage_dt
                 MultiFab::Copy(S_rhs[IntVars::xmom], scratch_xmom, 0, 0, 1, 0);        // slow_rhs := (S_new - S_old) / stage_dt
