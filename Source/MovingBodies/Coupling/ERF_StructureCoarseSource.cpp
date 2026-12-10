@@ -1,11 +1,12 @@
 /**
  * @file ERF_StructureCoarseSource.cpp
- * @brief The restriction of a structure model's momentum source onto the coarser levels
+ * @brief The restriction of a structure model's momentum and heat sources onto the coarser levels
  */
 #include "ERF_StructureCoarseSource.H"
 
 #include <AMReX_GpuLaunch.H>
 #include <AMReX_MFIter.H>
+#include <AMReX_MultiFabUtil.H>
 
 using namespace amrex;
 
@@ -173,6 +174,37 @@ face_source_force (const std::array<MultiFab,AMREX_SPACEDIM>& src, const Geometr
         force[d] = f.sum_unique(0, false, geom.periodicity()) * dV;
     }
     return force;
+}
+
+void
+restrict_cell_source (MultiFab& src, int L, int lev,
+                      const Vector<BoxArray>& grids,
+                      const Vector<DistributionMapping>& dmap,
+                      const Vector<IntVect>& ref_ratio,
+                      const Vector<const MultiFab*>& detJ)
+{
+    AMREX_ALWAYS_ASSERT(lev < L && src.nComp() == 1 && src.is_cell_centered());
+    for (int l = L; l > lev; --l) {
+        // The source times J on level l, on the grids of level l
+        MultiFab fine(grids[l], dmap[l], 1, 0);
+        MultiFab::Copy(fine, src, 0, 0, 1, 0);
+        if (detJ[l]) { MultiFab::Multiply(fine, *detJ[l], 0, 0, 1, 0); }
+        // The mean over the r_x r_y r_z fine cells of a coarse cell, whose volume is r_x r_y r_z
+        // times the fine one: the coarse integral equals the fine one
+        MultiFab crse(grids[l-1], dmap[l-1], 1, 0);
+        crse.setVal(Real(0.0));
+        amrex::average_down(fine, crse, 0, 1, ref_ratio[l-1]);
+        if (detJ[l-1]) { MultiFab::Divide(crse, *detJ[l-1], 0, 0, 1, 0); }
+        src = std::move(crse);
+    }
+}
+
+Real
+cell_source_total (const MultiFab& src, const Geometry& geom, const MultiFab* detJ)
+{
+    const Real dV = AMREX_D_TERM(geom.CellSize(0), * geom.CellSize(1), * geom.CellSize(2));
+    const Real sum = detJ ? MultiFab::Dot(src, 0, *detJ, 0, 1, 0) : src.sum(0);
+    return sum * dV;
 }
 
 } // namespace erf_structure

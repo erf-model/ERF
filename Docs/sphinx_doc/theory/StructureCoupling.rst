@@ -37,8 +37,8 @@ and its checkpoint data.
        model, which reads its own inputs under its own prefix. A name that no
        compiled-in model has stops the run, listing the names that are.
    * - ``level()``
-     - The model names the AMR level it couples to; ERF calls ``advance()`` and
-       ``add_momentum_sources()`` on that level only. It must be the finest
+     - The model names the AMR level it couples to; ERF calls ``advance()``,
+       ``add_momentum_sources()`` and ``add_heat_sources()`` on that level only. It must be the finest
        level that covers the model's support. On a refined level the model's
        points and kernels must stay inside the level's boxes, also after a
        regrid. With ``erf.coupling_type = TwoWay``, coarser levels step with the
@@ -95,6 +95,18 @@ and its checkpoint data.
        on the air [N/m\ :sup:`3`] to the face-centered momentum sources. The source
        is held fixed over the step. ERF applies no mask to it: the model keeps
        its kernels clear of embedded boundaries, immersed terrain and buildings.
+   * - ``has_heat_sources()``, ``add_heat_sources()``
+     - For a model that heats the air (coolers that reject heat, for example).
+       When ``has_heat_sources()`` returns true, ERF calls
+       ``add_heat_sources()`` at the same times as ``add_momentum_sources()``:
+       the model adds a cell-centered source of :math:`\rho\theta`
+       [kg K m\ :sup:`-3` s\ :sup:`-1`] to the given component, held fixed over
+       the step and with no mask. A heat release :math:`q` [W/m\ :sup:`3`]
+       gives :math:`q / (c_p \Pi)`, with :math:`\Pi = (p/p_0)^{R_d/c_p}` the
+       Exner function of the cell, which the model can compute from
+       ``StructureStep::cons``. The default ``has_heat_sources()`` is false, and
+       ERF then never calls ``add_heat_sources()``: a model without heat runs as
+       before.
    * - ``write_checkpoint()``
      - Each time ERF writes a checkpoint, under ``<checkpoint>/<model name>``.
        A model that restores its state in ``initialize()`` returns true from
@@ -171,6 +183,19 @@ in other boxes, and drops it, with a message, when the region changes: the
 source would be missing where the level grew. A checkpoint without it (or
 written for another level) restarts with the coarser levels stepping without
 the source until the first ``advance()``.
+
+The heat source of a model with ``has_heat_sources()`` takes the same path,
+on the cells. One level at a time, a coarse cell takes the mean of
+:math:`s \, J` over the fine cells it holds, divided by its own :math:`J`
+(:math:`J = 1` on a uniform-dz mesh). The coarse cell's volume is
+:math:`r_x r_y r_z` times the fine one, so the integral of the source,
+:math:`\sum s \, J \, \Delta x \, \Delta y \, \Delta z`, is kept exactly.
+ERF writes it to the same checkpoint directory (``cells``) and restores it in
+the same way. A checkpoint without it (written for a model without heat, or by
+a version of ERF without the call) restarts with the coarser levels stepping
+without the heat until the model's first ``advance()``, and ERF says so.
+With ``erf.v = 1`` ERF prints the integral on the coarser level and on the
+model's level, which must agree.
 
 Reading the fire
 ----------------

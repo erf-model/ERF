@@ -8212,6 +8212,22 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set_tests_properties(Structures_ExampleModel PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
             ATTACHED_FILES_ON_FAIL "${_smx_dir}/straight.log;${_smx_dir}/momentum.txt;${_smx_dir}/restart.log")
+        # The model's heat (StructureModel::add_heat_sources): structure.example.heat = 1e6 kg K/s of
+        # rho theta. In the closed box (periodic sides, slip walls, no diffusion) the integral of rho
+        # theta, which ERF prints with every digit each step (erf.sum_interval = 1, erf.v = 1), grows
+        # by 1e6 times 4 s, to 1e-9 of that (the sum, 1.92e10, carries round-off of about 1e-6);
+        # without the call it does not grow at all. A restart from step 8 must reproduce the final
+        # plotfile at zero tolerance.
+        set(_smx_h_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_Heat)
+        file(MAKE_DIRECTORY ${_smx_h_dir})
+        file(COPY ${_smx_src}/inputs_structure_example DESTINATION ${_smx_h_dir})
+        set(_smx_h_opt "structure.example.heat=1.0e6 erf.sum_interval=1 erf.v=1 amrex.call_addr2line=0")
+        add_test(NAME Structures_ExampleModel_Heat
+                 COMMAND sh -c "rm -rf plt0* chk0* rst && ${_smx_mpi} ${_smx_exe} inputs_structure_example ${_smx_h_opt} > straight.log 2>&1 && awk -v heat=1.0e6 -v tol=1.0e-9 -f ${_smx_src_abs}/check_heat_increase.awk straight.log && mkdir rst && cd rst && ${_smx_mpi} ${_smx_exe} ../inputs_structure_example ${_smx_h_opt} erf.restart=../chk00008 erf.check_int=-1 > ../restart.log 2>&1 && cd .. && ${FCOMPARE_EXE} -r 0 --abs_tol 0 plt00016 rst/plt00016"
+                 WORKING_DIRECTORY ${_smx_h_dir})
+        set_tests_properties(Structures_ExampleModel_Heat PROPERTIES
+            LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
+            ATTACHED_FILES_ON_FAIL "${_smx_h_dir}/straight.log;${_smx_h_dir}/restart.log")
       endif()
       set(_smx_fe_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_FinerLevelElsewhere)
       file(MAKE_DIRECTORY ${_smx_fe_dir})
@@ -8316,6 +8332,11 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
       # level and before this check existed. A second restart regrids level 1 into 4^3-cell boxes before
       # the model's first step (erf.regrid_int = 1, amr.max_grid_size = 4): the same region, chunked
       # differently, so the checkpointed source must be kept (to 1e-12; dropping it misses by 7e-4).
+      # The model also heats the air (structure.example.heat = 1e6 kg K/s of rho theta), so the same
+      # runs check the heat source's restriction (check_coarse_heat.awk: the integral on level 0 equals
+      # the model's, and on the uniform mesh equals 1e6) and its checkpoint (chk/StructureCoarseSource/cells).
+      # On the uniform mesh a restart from that checkpoint with the heat file removed must run on
+      # with the coarser level stepping without the heat until the model's first step, and say so.
       set(_smx_cr_names Structures_ExampleModel_CoarseSourceRestart Structures_ExampleModel_CoarseSourceRestartTerrain)
       set(_smx_cr_args_0 "")
       set(_smx_cr_args_1 "erf.terrain_type=StaticFittedMesh prob.custom_terrain_type=ScharMountain prob.a=80.0 prob.hm=60.0 prob.lambda=1.0e9 erf.grid_stretching_ratio=1.08 erf.initial_dz=12.0")
@@ -8329,20 +8350,58 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set(_smx_cr_tol "1e-12")
         set(_smx_cr_rtol_0 "0")
       endif()
-      set(_smx_cr_rtol_1 "${_smx_cr_tol}")
-      set(_smx_cr_common "amr.max_level=1 structure.example.level=1 structure.example.epsilon=12.5 erf.refinement_indicators=box1 erf.box1.max_level=1 erf.box1.in_box_lo_indices=8 8 0 erf.box1.in_box_hi_indices=23 23 31 erf.v=1 amrex.call_addr2line=0")
+      # The heat (double precision only). It changes rho theta by a small fraction, and the pressure
+      # perturbation, a difference of two nearly equal numbers, magnifies round-off by about p/p'.
+      # A restart on 3 ranks instead of 2 then differs from the straight run by up to 1.2e-12
+      # relative on the terrain mesh, and the restart that regrids level 1 by 1.5e-12 on the uniform
+      # mesh (without the heat: 1e-16), so those comparisons use 1e-10 (the uniform restart on the
+      # same grids stays bitwise and keeps 0), still far below what a
+      # dropped source gives. Without the heat, the terrain restart on 3 ranks differs by up to
+      # 2.7e-11 relative in y_velocity on Apple clang (arm64). In single precision the magnified
+      # round-off would reach 1e-3, so these two tests run without the heat there.
+      if(ERF_PRECISION STREQUAL "SINGLE")
+        set(_smx_cr_heat_opt "")
+        set(_smx_cr_rtol_1 "${_smx_cr_tol}")
+        set(_smx_cr_rtol4_0 "${_smx_cr_tol}")
+      else()
+        set(_smx_cr_heat_opt "structure.example.heat=1.0e6")
+        set(_smx_cr_rtol_1 "1e-10")
+        set(_smx_cr_rtol4_0 "1e-10")
+      endif()
+      set(_smx_cr_rtol4_1 "${_smx_cr_rtol_1}")
+      # On the uniform mesh the heat on level 1 must also be the model's 1e6
+      set(_smx_cr_heat_0 "-v heat=1.0e6")
+      set(_smx_cr_heat_1 "")
+      set(_smx_cr_common "amr.max_level=1 structure.example.level=1 structure.example.epsilon=12.5 ${_smx_cr_heat_opt} erf.refinement_indicators=box1 erf.box1.max_level=1 erf.box1.in_box_lo_indices=8 8 0 erf.box1.in_box_hi_indices=23 23 31 erf.v=1 amrex.call_addr2line=0")
       set(_smx_mpi3 "${ERF_SH_MPI_LAUNCHER}${MPIEXEC_NUMPROC_FLAG} 3 ${MPIEXEC_PREFLAGS}")
       foreach(_smx_cr RANGE 0 1)
         list(GET _smx_cr_names ${_smx_cr} _smx_cr_name)
+        # The heat's checks, in double precision: the integrals on the two levels, the heat in the
+        # checkpoint, and (uniform mesh) the restart from a checkpoint without it
+        set(_smx_cr_hchk_straight "")
+        set(_smx_cr_hchk_restart "")
+        set(_smx_cr_hchk_restart4 "")
+        set(_smx_cr_hchk_file "")
+        set(_smx_cr_noheat "")
+        if(NOT ERF_PRECISION STREQUAL "SINGLE")
+          set(_smx_cr_hchk " && awk -v tol=${_smx_cr_tol} ${_smx_cr_heat_${_smx_cr}} -f ${_smx_src_abs}/check_coarse_heat.awk")
+          set(_smx_cr_hchk_straight "${_smx_cr_hchk} straight.log")
+          set(_smx_cr_hchk_restart "${_smx_cr_hchk} restart.log")
+          set(_smx_cr_hchk_restart4 "${_smx_cr_hchk} restart4.log")
+          set(_smx_cr_hchk_file " && test -f chk00008/StructureCoarseSource/cells_H")
+          if(_smx_cr EQUAL 0)
+            set(_smx_cr_noheat " && cp -R chk00008 chk_noheat && rm chk_noheat/StructureCoarseSource/cells_* && mkdir rstn && cd rstn && ${_smx_mpi} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} erf.restart=../chk_noheat max_step=9 erf.check_int=-1 erf.plot_int_1=-1 > ../noheat.log 2>&1 && cd .. && grep -q 'StructureCoarseSource holds no heat source; the coarser levels take their steps until the model.s first step without it' noheat.log")
+          endif()
+        endif()
         set(_smx_cr_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/${_smx_cr_name})
         file(MAKE_DIRECTORY ${_smx_cr_dir})
         file(COPY ${_smx_src}/inputs_structure_example DESTINATION ${_smx_cr_dir})
         add_test(NAME ${_smx_cr_name}
-                 COMMAND sh -c "rm -rf plt0* chk0* rst rst4 && ${_smx_mpi} ${_smx_exe} inputs_structure_example ${_smx_cr_common} ${_smx_cr_args_${_smx_cr}} > straight.log 2>&1 && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk straight.log && grep -q '^1$' chk00008/StructureCoarseSource/Level && mkdir rst && cd rst && ${_smx_mpi3} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args_${_smx_cr}} erf.restart=../chk00008 erf.check_int=-1 > ../restart.log 2>&1 && cd .. && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk restart.log && ${FCOMPARE_EXE} --abs_tol 0 --rel_tol ${_smx_cr_rtol_${_smx_cr}} plt00016 rst/plt00016 && mkdir rst4 && cd rst4 && ${_smx_mpi3} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args_${_smx_cr}} erf.restart=../chk00008 erf.check_int=-1 erf.regrid_int=1 amr.max_grid_size=4 > ../restart4.log 2>&1 && cd .. && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk restart4.log && ${FCOMPARE_EXE} --allow_diff_grids --abs_tol 0 --rel_tol ${_smx_cr_tol} plt00016 rst4/plt00016"
+                 COMMAND sh -c "rm -rf plt0* chk0* chk_noheat rst rst4 rstn && ${_smx_mpi} ${_smx_exe} inputs_structure_example ${_smx_cr_common} ${_smx_cr_args_${_smx_cr}} > straight.log 2>&1 && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk straight.log${_smx_cr_hchk_straight} && grep -q '^1$' chk00008/StructureCoarseSource/Level${_smx_cr_hchk_file} && mkdir rst && cd rst && ${_smx_mpi3} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args_${_smx_cr}} erf.restart=../chk00008 erf.check_int=-1 > ../restart.log 2>&1 && cd .. && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk restart.log${_smx_cr_hchk_restart} && ${FCOMPARE_EXE} --abs_tol 0 --rel_tol ${_smx_cr_rtol_${_smx_cr}} plt00016 rst/plt00016 && mkdir rst4 && cd rst4 && ${_smx_mpi3} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args_${_smx_cr}} erf.restart=../chk00008 erf.check_int=-1 erf.regrid_int=1 amr.max_grid_size=4 > ../restart4.log 2>&1 && cd .. && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk restart4.log${_smx_cr_hchk_restart4} && ${FCOMPARE_EXE} --allow_diff_grids --abs_tol 0 --rel_tol ${_smx_cr_rtol4_${_smx_cr}} plt00016 rst4/plt00016${_smx_cr_noheat}"
                  WORKING_DIRECTORY ${_smx_cr_dir})
         set_tests_properties(${_smx_cr_name} PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 3
-            ATTACHED_FILES_ON_FAIL "${_smx_cr_dir}/straight.log;${_smx_cr_dir}/restart.log;${_smx_cr_dir}/restart4.log")
+            ATTACHED_FILES_ON_FAIL "${_smx_cr_dir}/straight.log;${_smx_cr_dir}/restart.log;${_smx_cr_dir}/restart4.log;${_smx_cr_dir}/noheat.log")
       endforeach()
       add_test_abort(Structures_Abort_UnknownModel ${_smx_src} inputs_structure_example
                      "erf.structures.model = .no_such_model. is not one of the structure models compiled in .*\"example\""
