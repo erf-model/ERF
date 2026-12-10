@@ -4,8 +4,8 @@
 /**
  * \file ERF_MetgridLandUtils.H
  *
- * Interpolation in depth and in time used to build SLM's initial state from a met_em file
- * (ERF::init_lsm_from_metgrid).
+ * The land state built from a met_em file (ERF::build_land_state_from_metgrid), and the
+ * interpolation in depth and in time used to build it.
  */
 #include <AMReX_REAL.H>
 #include <AMReX_Vector.H>
@@ -19,6 +19,17 @@ namespace metgrid_land {
 constexpr int nsoil_noah = 4;
 constexpr amrex::Real dzs_noah[nsoil_noah] = {amrex::Real(0.1), amrex::Real(0.3),
                                               amrex::Real(0.6), amrex::Real(1.0)};
+
+/**
+ * The land fields real.exe would write to wrfinput, built from one level's met_em file over
+ * the columns of this rank's boxes (ERF::build_land_state_from_metgrid).  Each field is named
+ * as in wrfinput; a 2D field has k = 0, and a soil field k = 0 (the top layer) to
+ * nsoil_noah-1.  A rank with no boxes at the level has empty fields.
+ */
+struct LandState {
+    std::map<std::string, amrex::FArrayBox> fields;
+    std::string mminlu; // the land use categories (MMINLU); empty if the file does not say
+};
 
 /**
  * Linear interpolation in depth from the source layer midpoints to z, held constant

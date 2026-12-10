@@ -1,14 +1,14 @@
 /**
  * \file ERF_InitLandFromMetgrid.cpp
  *
- * Fill the SLM land surface model's initial state from a met_em file.
+ * Build the land surface model's initial state from a met_em file, and fill SLM's from it.
  *
- * SLM's real-data initialization was written against the fields real.exe puts in a
- * wrfinput file (TSLB, SMOIS, DZS, ZS, IVGTYP, ISLTYP, TSK, VEGFRA, SHDMIN, SHDMAX, LAI);
- * see SLM::wrfinput_map and SLM::init_wrfinput_vars.  A met_em file holds the raw
- * ingredients real.exe builds those from, so here we do the same derivation and hand SLM
- * the result in the same form, so that it takes exactly the path it takes for a wrfinput
- * run.
+ * The land surface models' real-data initialization was written against the fields real.exe
+ * puts in a wrfinput file (TSLB, SMOIS, DZS, ZS, IVGTYP, ISLTYP, TSK, VEGFRA, SHDMIN, SHDMAX,
+ * LAI); see SLM::wrfinput_map and SLM::init_wrfinput_vars.  A met_em file holds the raw
+ * ingredients real.exe builds those from, so build_land_state_from_metgrid does the same
+ * derivation, and init_lsm_from_metgrid hands SLM the result in the same form, so that it
+ * takes exactly the path it takes for a wrfinput run.
  */
 #include "ERF.H"
 #include "ERF_Constants.H"
@@ -35,7 +35,8 @@ using metgrid_land::nsoil_noah;
 using metgrid_land::dzs_noah;
 constexpr Real zs_noah [nsoil_noah] = {Real(0.05), Real(0.25), Real(0.7), Real(1.5)};
 
-// A land soil value that is missing or out of range is filled in (see init_lsm_from_metgrid),
+// A land soil value that is missing or out of range is filled in (see
+// build_land_state_from_metgrid),
 // unless there are more of them than this fraction of the land points
 constexpr Real max_bad_soil_fraction = Real(0.01);
 
@@ -79,7 +80,7 @@ find_metgrid_soil_layers (const std::string& fname)
         ncf.close();
         for (const auto& [key, bits] : found) {
             if (bits != 3) {
-                Abort("init_lsm_from_metgrid: " + fname + " has soil " +
+                Abort("build_land_state_from_metgrid: " + fname + " has soil " +
                       std::string((bits == 1) ? "temperature" : "moisture") + " for the layer " +
                       std::to_string(key.first) + "-" + std::to_string(key.second) +
                       " cm but not soil " + std::string((bits == 1) ? "moisture" : "temperature"));
@@ -135,7 +136,7 @@ metgrid_var_info (const std::string& fname, const Vector<std::string>& names)
                 info[4*i+2] = static_cast<int>(shape[2]);
                 info[4*i+3] = static_cast<int>(shape[3]);
             } else {
-                Abort("init_lsm_from_metgrid: " + names[i] + " in " + fname + " has " +
+                Abort("build_land_state_from_metgrid: " + names[i] + " in " + fname + " has " +
                       std::to_string(shape.size()) + " dimensions; expected 3 or 4");
             }
         }
@@ -217,8 +218,7 @@ read_metgrid_region (const std::string& fname, const std::string& name, const Me
 } // namespace
 
 /**
- * Fill the SLM inputs at this level from a met_em file, building the fields real.exe would
- * write to wrfinput:
+ * Build the land fields real.exe would write to wrfinput at this level from a met_em file:
  *
  *   TSK            SKINTEMP, replaced by SST over water where SST is given
  *   IVGTYP         LU_INDEX
@@ -236,38 +236,21 @@ read_metgrid_region (const std::string& fname, const std::string& name, const Me
  * TSK, or by the mean moisture of that layer over the valid land points; the run stops if
  * more than max_bad_soil_fraction of the land points need it.
  *
- * Each rank reads and builds only the columns of its own boxes.  SLM then makes its own
- * conversions from these fields in SLM::init_wrfinput_vars, as it does for a wrfinput run.
+ * Each rank reads and builds only the columns of its own boxes at the level.
  *
  * @param lev   Integer specifying the current level
  * @param fname Path to this level's met_em file for the initial time
  * @param date  The date of that file, as "YYYY-MM-DD_hh:mm:ss"
+ * @return      The fields over this rank's columns, and the file's land use categories
  */
-void
-ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string& date)
+metgrid_land::LandState
+ERF::build_land_state_from_metgrid (int lev, const std::string& fname, const std::string& date)
 {
-    AMREX_ALWAYS_ASSERT(solverChoice.lsm_type == LandSurfaceType::SLM);
-
-    Print() << "Initializing SLM at level " << lev << " from the land fields in " << fname << std::endl;
-
-    // SLM's layers must be the Noah layers we interpolate to
-    {
-        const int nsoil = lsm.Get_Lsm_Geom(lev).Domain().length(2);
-        const auto& soil_dz = lsm.get_model_lev<SLM>(lev)->get_soil_dz();
-        bool match = (nsoil == nsoil_noah) && (static_cast<int>(soil_dz.size()) == nsoil_noah);
-        for (int k = 0; match && k < nsoil_noah; ++k) {
-            match = std::fabs(soil_dz[k] - dzs_noah[k]) < Real(1.e-6);
-        }
-        if (!match) {
-            Abort("init_lsm_from_metgrid: SLM initialized from met_em files uses the 4 Noah "
-                  "soil layers that real.exe writes to wrfinput; set slm.nsoil = 4 and "
-                  "slm.soil_dz = 0.1 0.3 0.6 1.0");
-        }
-    }
+    metgrid_land::LandState state;
 
     const Vector<MetgridSoilLayer> layers = find_metgrid_soil_layers(fname);
     if (layers.empty()) {
-        Abort("init_lsm_from_metgrid: " + fname + " has no soil temperature or moisture "
+        Abort("build_land_state_from_metgrid: " + fname + " has no soil temperature or moisture "
               "layers (variables ST<top><bottom> and SM<top><bottom>, depths in cm)");
     }
     const int nlay = layers.size();
@@ -279,8 +262,8 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
     }
     Print() << std::endl;
 
-    // Category numbers for water from the file's global attributes, with the defaults for
-    // the MODIS land use and STATSGO soil categories that SLM's tables assume
+    // Category numbers for water from the file's global attributes, with the default for the
+    // STATSGO soil categories
     int isoilwater = 14;
     std::string mminlu;
     if (ParallelDescriptor::IOProcessor()) {
@@ -294,11 +277,8 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
         ncf.close();
     }
     ParallelDescriptor::Bcast(&isoilwater, 1, ParallelDescriptor::IOProcessorNumber());
-    if (ParallelDescriptor::IOProcessor() && !mminlu.empty() &&
-        mminlu.find("MODIS") == std::string::npos) {
-        Warning("init_lsm_from_metgrid: " + fname + " uses the land use categories " + mminlu +
-                "; SLM's vegetation tables assume the MODIS categories");
-    }
+    // Only the I/O rank reads it, which is the only rank that reports it
+    state.mminlu = mminlu;
 
     //
     // The met_em fields, with their shapes.  SST is optional; the others are required.
@@ -315,8 +295,8 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
     const Vector<MetgridVar> vars = metgrid_var_info(fname, names);
     for (int i = 0; i < i_sst; ++i) {
         if (!vars[i].found) {
-            Abort("init_lsm_from_metgrid: " + names[i] + " was not found in " + fname +
-                  "; it is required to initialize SLM from met_em files");
+            Abort("build_land_state_from_metgrid: " + names[i] + " was not found in " + fname +
+                  "; it is required to build the land state from met_em files");
         }
     }
     const bool have_sst = vars[i_sst].found;
@@ -324,7 +304,7 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
     const int nmonths = vars[i_green].nz;
     const int ncat    = vars[i_soilctop].nz;
     if (nmonths != 12 || vars[i_lai12m].nz != 12) {
-        Abort("init_lsm_from_metgrid: GREENFRAC and LAI12M in " + fname + " must have 12 months");
+        Abort("build_land_state_from_metgrid: GREENFRAC and LAI12M in " + fname + " must have 12 months");
     }
 
     // The file covers this level's domain, its (0,0) at the domain's low corner, as for the
@@ -333,7 +313,7 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
     const IntVect file_lo = domain.smallEnd();
     for (int i = 0; i < static_cast<int>(names.size()); ++i) {
         if (vars[i].found && (vars[i].nx < domain.length(0) || vars[i].ny < domain.length(1))) {
-            Abort("init_lsm_from_metgrid: " + names[i] + " in " + fname + " is " +
+            Abort("build_land_state_from_metgrid: " + names[i] + " in " + fname + " is " +
                   std::to_string(vars[i].nx) + " x " + std::to_string(vars[i].ny) +
                   ", smaller than level " + std::to_string(lev) + "'s " +
                   std::to_string(domain.length(0)) + " x " + std::to_string(domain.length(1)));
@@ -341,22 +321,12 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
     }
 
     //
-    // The columns this rank needs: those of its boxes of SLM's input fields (all on the
-    // same grids), and the bounding box of them, which is what it reads
+    // The columns this rank needs: those of its boxes at the level (the LSM fields are 2D
+    // slabs of the same grids), and the bounding box of them, which is what it reads
     //
-    const MultiFab* lsm_mf0 = nullptr;
-    for (const auto& [wrfname, lsmname] : lsm.Get_WRFInputNames()) {
-        int lsm_idx = lsm.Get_DataIdx(lev, lsmname);
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(lsm_idx != -1, "LSM variable mapping invalid!");
-        AMREX_ALWAYS_ASSERT(lsm_data[lev][lsm_idx]);
-        lsm_mf0 = lsm_data[lev][lsm_idx];
-        break;
-    }
-    AMREX_ALWAYS_ASSERT(lsm_mf0 != nullptr);
-
     Vector<Box> my_columns;
     Box region;
-    for (MFIter mfi(*lsm_mf0); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(grids[lev], dmap[lev]); mfi.isValid(); ++mfi) {
         Box b = mfi.validbox();
         b.setRange(2, 0, 1);
         b &= makeSlab(domain, 2, 0);
@@ -401,7 +371,7 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
 
     // A rank with no boxes here has empty fields, which it never reads
     const bool have_region = region.ok();
-    std::map<std::string, FArrayBox> wrf;
+    std::map<std::string, FArrayBox>& wrf = state.fields;
     for (const char* name : {"TSK", "IVGTYP", "ISLTYP", "VEGFRA", "SHDMIN", "SHDMAX", "LAI"}) {
         if (have_region) { wrf[name].resize(bx2d, 1, arena); } else { wrf[name]; }
     }
@@ -540,7 +510,7 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
     ParallelDescriptor::ReduceLongSum(sm_cnt.data(), nsoil_noah);
 
     if (n_bad > max_bad_soil_fraction * Real(n_land)) {
-        Abort("init_lsm_from_metgrid: " + std::to_string(n_bad) + " of the " +
+        Abort("build_land_state_from_metgrid: " + std::to_string(n_bad) + " of the " +
               std::to_string(n_land) + " land points in " + fname + " have a soil value that "
               "is missing or out of range (temperature outside 170-400 K or moisture outside "
               "0-1); at most " +
@@ -572,6 +542,49 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
             }
         }
         }
+    }
+
+    return state;
+}
+
+/**
+ * Fill the SLM inputs at this level from a met_em file, with the fields real.exe would write
+ * to wrfinput (build_land_state_from_metgrid).  SLM then makes its own conversions from these
+ * fields in SLM::init_wrfinput_vars, as it does for a wrfinput run.
+ *
+ * @param lev   Integer specifying the current level
+ * @param fname Path to this level's met_em file for the initial time
+ * @param date  The date of that file, as "YYYY-MM-DD_hh:mm:ss"
+ */
+void
+ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string& date)
+{
+    AMREX_ALWAYS_ASSERT(solverChoice.lsm_type == LandSurfaceType::SLM);
+
+    Print() << "Initializing SLM at level " << lev << " from the land fields in " << fname << std::endl;
+
+    // SLM's layers must be the Noah layers we interpolate to
+    {
+        const int nsoil = lsm.Get_Lsm_Geom(lev).Domain().length(2);
+        const auto& soil_dz = lsm.get_model_lev<SLM>(lev)->get_soil_dz();
+        bool match = (nsoil == nsoil_noah) && (static_cast<int>(soil_dz.size()) == nsoil_noah);
+        for (int k = 0; match && k < nsoil_noah; ++k) {
+            match = std::fabs(soil_dz[k] - dzs_noah[k]) < Real(1.e-6);
+        }
+        if (!match) {
+            Abort("init_lsm_from_metgrid: SLM initialized from met_em files uses the 4 Noah "
+                  "soil layers that real.exe writes to wrfinput; set slm.nsoil = 4 and "
+                  "slm.soil_dz = 0.1 0.3 0.6 1.0");
+        }
+    }
+
+    const metgrid_land::LandState state = build_land_state_from_metgrid(lev, fname, date);
+    const std::map<std::string, FArrayBox>& wrf = state.fields;
+
+    if (ParallelDescriptor::IOProcessor() && !state.mminlu.empty() &&
+        state.mminlu.find("MODIS") == std::string::npos) {
+        Warning("init_lsm_from_metgrid: " + fname + " uses the land use categories " + state.mminlu +
+                "; SLM's vegetation tables assume the MODIS categories");
     }
 
     //

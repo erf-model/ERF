@@ -90,6 +90,7 @@
 #include "ERF_TwoStreamRadiation.H"
 #include "ERF_ForceRestoreRRTMGP.H"
 #include "ERF_WRFSurfaceFields.H"
+#include "ERF_MetgridLandUtils.H"
 #include "ERF_Plotfile2DCloudOptics.H"
 #include "ERF_Plotfile2DCloudyPBL.H"
 
@@ -1421,6 +1422,10 @@ public:
     // responsible for calling rebuild_base_state_from_wrfinput afterwards.
     void init_from_wrfinput (int lev, amrex::MultiFab& mf_PSFC, bool read_atmos_state = true);
     void init_from_metgrid  (int lev);
+    // The land fields real.exe would write to wrfinput, built from a met_em file over this
+    // rank's columns at the level (see ERF_InitLandFromMetgrid.cpp)
+    metgrid_land::LandState build_land_state_from_metgrid (int lev, const std::string& fname,
+                                                           const std::string& date);
     // Fill SLM's inputs from the land fields of a met_em file (see ERF_InitLandFromMetgrid.cpp)
     void init_lsm_from_metgrid (int lev, const std::string& fname, const std::string& date);
     void init_from_ncfile   (int lev);
