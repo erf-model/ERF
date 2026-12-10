@@ -6491,6 +6491,21 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | al. 1995, Eq. 17: 70 mm). Giving it without                |                    |                  |
 |                                                    | seb_snow_ageing_enable stops at start-up                   |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_canopy_masking**          | The canopy masks the snow and the snow under it melts at a | Boolean            | false            |
+|                                                    | temperature of its own (Douville et al. 1995, Eqs. 20-23). |                    |                  |
+|                                                    | The snow covers the canopy by h / (h + 5 z0), h the snow   |                    |                  |
+|                                                    | depth and z0 the Z0MVT of the land-use category; the       |                    |                  |
+|                                                    | apparent vegetation fraction enters the heat capacity of   |                    |                  |
+|                                                    | the surface, the albedo (one snow-free albedo for ground   |                    |                  |
+|                                                    | and canopy) and the snow temperature (1 - veg) T_s + veg   |                    |                  |
+|                                                    | T_deep of the melt. The evaporation and the soil ice keep  |                    |                  |
+|                                                    | the snow-free vegetation fraction. true needs              |                    |                  |
+|                                                    | seb_snow_ageing_enable, seb_deep_prognostic_enable (T_deep |                    |                  |
+|                                                    | evolves) and seb_vegetation_type; giving it without        |                    |                  |
+|                                                    | seb_snow_enable or seb_snow_ageing_enable, even as false,  |                    |                  |
+|                                                    | stops at start-up. false: the snow covers the canopy as it |                    |                  |
+|                                                    | covers the ground, results unchanged                       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
 |                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |
 |                                                    | surface layer (seb_moisture_layer_depth_m) and one in the  |                    |                  |
