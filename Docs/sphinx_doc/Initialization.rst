@@ -244,9 +244,15 @@ nodes.  ``erf.terrain_reconstruction`` chooses how the nodal heights are built:
      z_{i+1/2,\,j+1/2} = \sum_{a=-1}^{2}\sum_{b=-1}^{2} w_a\, w_b\, h_{i+a,\,j+b},
      \qquad w = \left(-\tfrac{1}{12},\ \tfrac{7}{12},\ \tfrac{7}{12},\ -\tfrac{1}{12}\right),
 
-  clamped to the range of the four cells that touch it.  It reproduces smooth terrain to
-  fourth order, creates no new extrema, and keeps flat regions (the ocean, a plain) exactly
-  flat next to rough ones.
+  clamped to the range of the four cells that touch it.  The clamp is lifted at a smooth
+  extremum: a summit, ridge or valley floor on a node lies beyond every cell average around
+  it, so there the node is rebuilt one direction at a time with the extremum-preserving
+  limiter of Colella & Sekora (2008), extended to six cells as in McCorquodale & Colella
+  (2011), and taken when it leaves the clamp's range.  An extremum counts as smooth when the
+  second differences have one sign over the six cells in that direction and agree to within
+  a factor of 1.5; one narrower than about five cells is clamped.  It reproduces smooth
+  terrain to fourth order, creates no extrema the data do not resolve, and keeps flat
+  regions (the ocean, a plain, a narrow inlet) exactly flat next to rough ones.
 - ``exact`` chooses nodal heights whose four-node average reproduces the file to round-off.
   That inverse has a null space of alternating modes, so over terrain that is rough at the
   grid scale it can leave a sawtooth of hundreds of meters, also over flat ocean.  If the

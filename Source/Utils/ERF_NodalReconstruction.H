@@ -1013,6 +1013,51 @@ deaverage_nodal_slice (amrex::Box const& w_face_box,
 }
 
 /**
+ * The fourth-order value at the interface between cells a[2] and a[3], from the six
+ * cells a[0..5] around it, limited so that it is a new extremum only where the data
+ * resolve one.
+ *
+ * Inside the range of a[2] and a[3] the value is used as it is.  Outside that range it
+ * is kept only at a smooth extremum: the second differences of the six cells and the
+ * one implied by the value itself all have the same sign, and the four cell second
+ * differences agree to within a factor of 1.5.  It is then bounded by 1.25 times the
+ * smallest of them, as in Colella & Sekora (2008), extended to six cells as in
+ * McCorquodale & Colella (2011).  Otherwise it is clamped to the range of a[2] and a[3].
+ *
+ * The six-cell sign test is what keeps a two-cell ocean inlet at sea level: over
+ * four cells its averages look like a valley whose floor is below them.  The factor
+ * of 1.5 does the same when the inlet's walls themselves curve upward.  Extrema
+ * narrower than about five cells fail it and are clamped.
+ */
+inline amrex::Real
+lim4_interface (amrex::Real const* a) noexcept
+{
+    using amrex::Real;
+
+    Real const s  = ( Real(7.0) * (a[2] + a[3]) - (a[1] + a[4]) ) / Real(12.0);
+    Real const lo = std::min(a[2], a[3]);
+    Real const hi = std::max(a[2], a[3]);
+    if (s >= lo && s <= hi) { return s; }
+
+    // Outside [lo, hi] means s != (a[2] + a[3])/2, so d2s is not zero
+    Real const d2s = Real(3.0) * (a[2] - Real(2.0) * s + a[3]);
+    bool same_sign = true;
+    Real d2_min = std::numeric_limits<Real>::max();
+    Real d2_max = zero;
+    for (int k(1); k<=4; ++k) {
+        Real const d2 = a[k-1] - Real(2.0) * a[k] + a[k+1];
+        same_sign = same_sign && (d2 * d2s > zero);
+        d2_min = std::min(d2_min, std::abs(d2));
+        d2_max = std::max(d2_max, std::abs(d2));
+    }
+    if (same_sign && d2_max <= Real(1.5) * d2_min) {
+        Real const d2_lim = std::min(Real(1.25) * d2_min, std::abs(d2s));
+        return Real(0.5) * (a[2] + a[3]) - std::copysign(d2_lim, d2s) / Real(6.0);
+    }
+    return std::min(std::max(s, lo), hi);
+}
+
+/**
  * Reconstruct one horizontal slice of nodal heights by treating each w-face height
  * as the average of the terrain over its cell, rather than as the four-node average
  * that the nodes must reproduce.
@@ -1025,8 +1070,14 @@ deaverage_nodal_slice (amrex::Box const& w_face_box,
  * around it, and is then clamped to the range of the four cells that touch it.
  * The formula is exact when T holds the cell averages of a cubic in each direction.
  * The clamp removes the overshoot that its negative weights produce next to a sharp
- * change, so no node is a new extremum and a node surrounded by flat cells takes
- * their value exactly.  Cells beyond the domain edge are copies of the edge cells.
+ * change, and a node surrounded by flat cells takes their value exactly.  Cells
+ * beyond the domain edge are copies of the edge cells.
+ *
+ * A clamp on its own would also cut off a resolved summit, ridge or valley floor on
+ * a node, whose true height lies beyond every cell average around it.  So each node
+ * is also built one direction at a time with lim4_interface, which keeps a smooth
+ * extremum, and where that gives a value outside the range of the four cells the
+ * node takes it.  Everywhere else the node is the clamped value above.
  *
  * Because nothing is inverted there is no null space to excite, so the result has
  * no grid-scale sawtooth.  The price is that avg4(S) no longer reproduces T: on
@@ -1082,6 +1133,21 @@ lim4_nodal_slice (amrex::Box const& w_face_box,
                                        std::max(T_arr(im,jp,0), T_arr(ip,jp,0)));
 
             S_arr(i,j,0) = std::min(std::max(s, tmin), tmax);
+
+            // The same reconstruction one direction at a time, keeping smooth extrema:
+            // y-interface values in the six columns around the node, then x
+            Real q[6];
+            for (int a(0); a<6; ++a) {
+                int const ii = std::max(std::min(i-3+a,ihi),ilo);
+                Real col[6];
+                for (int b(0); b<6; ++b) {
+                    int const jj = std::max(std::min(j-3+b,jhi),jlo);
+                    col[b] = T_arr(ii,jj,0);
+                }
+                q[a] = lim4_interface(col);
+            }
+            Real const e = lim4_interface(q);
+            if (e < tmin || e > tmax) { S_arr(i,j,0) = e; }
         }
     }
 
@@ -1210,8 +1276,9 @@ reconstruct_nodal_height_slice (amrex::Box const& w_face_slice_box,
         amrex::FArrayBox z_ref = NR_solver.makeReference(z_w_face_slice);
 
         if (method == NodalTerrainReconstruction::Lim4) {
-            // Clamped to the range of the cells around each node, so it is always in
-            // range and needs no fallback.  See lim4_nodal_slice.
+            // Clamped to the range of the cells around each node except at smooth
+            // extrema, which go beyond it by a fraction of the local curvature, so it
+            // is always in range and needs no fallback.  See lim4_nodal_slice.
             std::pair<amrex::FArrayBox,SolveInfo> result = lim4_nodal_slice(w_face_slice_box,
                                                                            z_w_face_slice, z_ref);
             SolveInfo const& info = result.second;

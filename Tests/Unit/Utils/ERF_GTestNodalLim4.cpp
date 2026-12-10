@@ -13,8 +13,10 @@
 // sawtooth of hundreds of meters over flat ocean and plains when the terrain is rough at
 // the grid scale (erf-model/ERF#5531).  lim4_nodal_slice treats each w-face height as a
 // cell average instead: a fourth-order reconstruction clamped to the range of the four
-// cells around each node.  It must reproduce a smooth surface to fourth order, keep flat
-// regions exactly flat next to rough ones, create no new extrema, and keep a step monotone.
+// cells around each node, except at a smooth extremum.  It must reproduce a smooth surface
+// to fourth order, keep a resolved summit or valley floor, keep flat regions (a narrow
+// inlet among them) exactly flat next to rough ones, create no new extrema in rough data,
+// and keep a step monotone.
 
 using namespace amrex;
 
@@ -138,4 +140,48 @@ TEST(NodalLim4, StepIsMonotone)
         EXPECT_NEAR(S_arr(nx/2,j,0), H/Real(2.), tol);
     }
     EXPECT_NEAR(info.max_average_error, H/Real(4.), tol);
+}
+
+// A Gaussian hill (and valley) of half-width 5 cells with its summit on a node: every
+// cell average around the summit is below it, so a clamp alone takes the node down to
+// 974 m of 1000 m.  The node instead keeps its fourth-order value, to within 0.5 %.
+TEST(NodalLim4, SummitOnANodeIsKept)
+{
+    Real const H = Real(1000.), L = Real(5.);
+    int const ic = nx/2, jc = ny/2;
+    // Average of exp(-(x/L)^2) over the cell [a - c, a + 1 - c]
+    auto avg = [=] (int a, int c) {
+        Real const r = std::sqrt(Real(3.14159265358979323846)) / Real(2.) * L;
+        return r * (std::erf(Real(a+1-c)/L) - std::erf(Real(a-c)/L));
+    };
+    for (Real const sign : { Real(1.), Real(-1.) }) {
+        auto cells = [=] (int i, int j) { return sign * H * avg(i,ic) * avg(j,jc); };
+        auto [S, info] = run_lim4(cells);
+        auto const S_arr = S.const_array();
+
+        auto const [lo, hi] = cell_range(cells, ic, jc);
+        EXPECT_NEAR(S_arr(ic,jc,0), sign * H, Real(0.005) * H) << "sign " << sign;
+        if (sign > Real(0.)) {
+            EXPECT_GT(S_arr(ic,jc,0), hi);
+        } else {
+            EXPECT_LT(S_arr(ic,jc,0), lo);
+        }
+    }
+}
+
+// A two-cell ocean inlet whose walls rise 200, 500, 900, 1400 m.  Its averages look like
+// a smooth valley whose floor is below sea level, and without the curvature test in
+// lim4_interface the inlet's nodes would dip by 21 m.  They stay at 0.
+TEST(NodalLim4, NarrowInletStaysAtSeaLevel)
+{
+    Real const wall[nx] = { 1400, 1400, 1400, 1400, 900, 500, 200, 0,
+                               0,  200,  500,  900, 1400, 1400, 1400, 1400 };
+    auto cells = [&] (int i, int /*j*/) { return wall[i]; };
+    auto [S, info] = run_lim4(cells);
+    auto const S_arr = S.const_array();
+
+    for (int j = 0; j <= ny; ++j) {
+        EXPECT_EQ(S_arr(nx/2,j,0), Real(0.)) << "node " << nx/2 << "," << j;
+    }
+    EXPECT_EQ(info.min_value, Real(0.));
 }

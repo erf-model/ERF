@@ -4204,9 +4204,10 @@ List of Parameters
 |                                   | this can leave a grid-scale sawtooth (#5531).  ``lim4``: |                              |                    |
 |                                   | each height is taken as a cell average and each node is  |                              |                    |
 |                                   | the fourth-order reconstruction from the 4 x 4 cells     |                              |                    |
-|                                   | around it, clamped to the range of its four cells: no    |                              |                    |
-|                                   | sawtooth and no new extrema; the four-node average then  |                              |                    |
-|                                   | differs from the file by an amount that is printed       |                              |                    |
+|                                   | around it, clamped to the range of its four cells        |                              |                    |
+|                                   | except at a resolved summit, ridge or valley floor: no   |                              |                    |
+|                                   | sawtooth and no spurious extrema; the four-node average  |                              |                    |
+|                                   | then differs from the file by an amount that is printed  |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.wrfinput_zlevels_from_file**| build the vertical grid from the domain-mean layer       | Boolean                      | true               |
 |                                   | thickness profile of the ``wrfinput`` file, rescaled to  |                              |                    |
