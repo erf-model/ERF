@@ -733,7 +733,8 @@ endfunction(add_test_two_stream_seb_snow)
 # in T_s and T_deep and each layer's water kept; deep ice beyond the depth limit (Eq. 13);
 # the freezing leg restarted half-way, which must match it (fcompare), and on two levels;
 # warm soil, the same with and without the soil ice when there is no ice (fcompare), and
-# melting when there is; under snow (Eq. 8) and under a canopy (Eqs. 11 and 17); and with
+# melting when there is; under snow (Eq. 8), also with the snow in the heat capacity of the
+# surface (Eq. 1), and under a canopy (Eqs. 11 and 17); and with
 # drainage toward the field capacity of the pores the ice leaves (Eq. 17a)
 # (Tests/RunTwoStreamSEBSoilIce.cmake,
 # Tests/test_files/TwoStream_SEBSoilIce/check_two_stream_seb_soil_ice.py).
@@ -763,7 +764,7 @@ function(add_test_two_stream_seb_soil_ice TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_soil_ice)
 
 # The land mask in the two-stream force-restore balance: the case's deck with erf.is_land = 1
@@ -4585,11 +4586,6 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSnow.i
                  "seb_snow_canopy_masking = true needs erf.radiation.seb_vegetation_type"
                  "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_deep_prognostic_enable=true erf.radiation.seb_snow_canopy_masking=true")
-  add_test_abort(TwoStream_SEBSnowAbortAgeingWithSoilFreezing
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
-                 TwoStream_SEBSnow.i
-                 "seb_snow_ageing_enable = true cannot be used with erf.radiation.seb_soil_freezing_enable"
-                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_soil_freezing_enable=true erf.radiation.seb_deep_prognostic_enable=true")
   add_test_abort(TwoStream_SEBSnowAbortAgeingDensityMinRange
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
                  TwoStream_SEBSnow.i

@@ -52,11 +52,18 @@
  *   period (erf.radiation.seb_restore_timescale_s; one day in B00). 1 / C_I is
  *   seb_force_restore_heat_capacity(lambda_i, c_i rho_i, tau), 1.70e5 J/m^2/K for one day.
  * - Latent heat (B00 Eqs. 1-2): freezing warms and melting cools the layer,
- *     dT_s/dt = L_f F_sw / C_s,   dT_2/dt = L_f F_pw / C_s.
+ *     dT_s/dt = L_f F_sw / C_T,   dT_2/dt = L_f F_pw / C_s.
+ *   B00 Eq. (1) takes the latent heat of the surface layer with the total coefficient
+ *   C_T of the surface, and Eq. (2) that of the deep layer with the soil's C_G. C_T is the
+ *   heat capacity of the surface the balance uses in the same step: C_s, or with
+ *   erf.radiation.seb_snow_ageing_enable that of the surface with snow (Douville et al.
+ *   1995, Eq. 16; force_restore_snow_surface_heat_capacity in ERF_ForceRestoreSnow.H), formed
+ *   from the snow at the start of the step. C_T = C_s without snow.
  *
  * Time integration. B00 applies the phase change at the end of a step, forward in time.
  * With the first argument of each min, the latent heat relaxes the temperature toward T_f
- * at the rate r = (1 - p_ng) K_s eps / (tau_i C_I C_s), which is linear in the temperature
+ * at the rate r = (1 - p_ng) K_s eps / (tau_i C_I C), with C = C_T for the surface layer and
+ * C_s for the deep layer, which is linear in the temperature
  * while eps is held at its value at the start of the step. It is integrated exactly here,
  *     T_new - T_f = (T_old - T_f) exp(-r dt),
  * as the hydrology integrates its relaxation terms: the temperature cannot cross T_f
@@ -67,7 +74,7 @@
  *
  * Each layer conserves its water and heat to round-off:
  *     rho_w d_s (dq_s + dw_sf) = 0,   rho_w [d_2 dq_deep + (d_2 - d_s) dw_pf] = 0,
- *     C_s dT = L_f (mass frozen - mass melted).
+ *     C dT = L_f (mass frozen - mass melted).
  *
  * Not here: the sublimation of soil ice (B00 Eq. 20), and the changes to the coefficients
  * C_1, C_2, w_seq and C_G (B00 appendix B), which the balance does not use. The reduced
@@ -221,6 +228,8 @@ amrex::Real force_restore_soil_ice_max_depth (amrex::Real q_deep,
  * @param[in]     d_liq     depth w_liq is a mean over [m]: d_s, or d_2 for the deep layer
  * @param[in]     d_ice     depth of the layer that freezes [m]: d_s, or d_2 - d_s
  * @param[in]     k_s       canopy factor of B00 Eq. (11); 1 for the deep layer
+ * @param[in]     c_layer   heat capacity of the layer [J/m^2/K]: C_T of the surface for the
+ *                          surface layer (B00 Eq. 1), C_s for the deep layer (B00 Eq. 2)
  * @param[in]     snow_free 1 - p_ng of B00 Eq. (8)
  * @param[in]     may_freeze delta_pf of B00 Eq. (13); true for the surface layer
  * @param[in]     dt        the step [s]
@@ -230,6 +239,7 @@ amrex::Real force_restore_soil_ice_max_depth (amrex::Real q_deep,
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real force_restore_soil_ice_layer (amrex::Real& t, amrex::Real& w_liq, amrex::Real& w_ice,
                                           amrex::Real d_liq, amrex::Real d_ice, amrex::Real k_s,
+                                          amrex::Real c_layer,
                                           amrex::Real snow_free, bool may_freeze, amrex::Real dt,
                                           const ForceRestoreSoilIceParams& prm) noexcept
 {
@@ -238,7 +248,8 @@ amrex::Real force_restore_soil_ice_layer (amrex::Real& t, amrex::Real& w_liq, am
     const amrex::Real tau_i = amrex::Real(force_restore_soil_ice_tau);
     if (!amrex::Math::isfinite(t) || !amrex::Math::isfinite(w_liq) ||
         !amrex::Math::isfinite(w_ice) || !(dt > amrex::Real(0.0)) ||
-        !(snow_free > amrex::Real(0.0)) || !(prm.c_s > amrex::Real(0.0)) ||
+        !(snow_free > amrex::Real(0.0)) || !amrex::Math::isfinite(c_layer) ||
+        !(c_layer > amrex::Real(0.0)) ||
         !(prm.w_sat > w_min) || !(d_liq > amrex::Real(0.0)) || !(d_ice > amrex::Real(0.0))) {
         return amrex::Real(0.0);
     }
@@ -249,9 +260,9 @@ amrex::Real force_restore_soil_ice_layer (amrex::Real& t, amrex::Real& w_liq, am
 
     if (t < t_f && may_freeze) {
         const amrex::Real eps = force_restore_soil_ice_eps_freeze(w_liq, prm.w_sat);
-        const amrex::Real rate = snow_free * k_s * eps * prm.c_ice / (tau_i * prm.c_s);
+        const amrex::Real rate = snow_free * k_s * eps * prm.c_ice / (tau_i * c_layer);
         // First argument of the min of B00 Eqs. (9a), (10a), integrated exactly.
-        const amrex::Real by_heat = prm.c_s * (t_f - t) * (-std::expm1(-rate * dt)) / lat_ice;
+        const amrex::Real by_heat = c_layer * (t_f - t) * (-std::expm1(-rate * dt)) / lat_ice;
         // Second argument: the liquid water above w_min, in the layer that freezes.
         const amrex::Real by_water = mass_fraction * rhor * d_ice *
                                      amrex::max(amrex::Real(0.0), w_liq - w_min);
@@ -265,14 +276,14 @@ amrex::Real force_restore_soil_ice_layer (amrex::Real& t, amrex::Real& w_liq, am
         w_ice = w_new;
         w_liq -= moved / (rhor * d_liq);
         // The exact relaxation ends at or below T_f; the bound guards the round-off.
-        t = amrex::min(t_f, t + lat_ice * moved / prm.c_s);
+        t = amrex::min(t_f, t + lat_ice * moved / c_layer);
         return moved;
     }
     if (t > t_f && w_ice > amrex::Real(0.0)) {
         const amrex::Real eps = force_restore_soil_ice_eps_melt(w_ice, prm.w_sat);
-        const amrex::Real rate = snow_free * k_s * eps * prm.c_ice / (tau_i * prm.c_s);
+        const amrex::Real rate = snow_free * k_s * eps * prm.c_ice / (tau_i * c_layer);
         // First argument of the min of B00 Eqs. (9b), (10b), integrated exactly.
-        const amrex::Real by_heat = prm.c_s * (t - t_f) * (-std::expm1(-rate * dt)) / lat_ice;
+        const amrex::Real by_heat = c_layer * (t - t_f) * (-std::expm1(-rate * dt)) / lat_ice;
         // Second argument: the ice there is.
         const amrex::Real by_ice = mass_fraction * rhor * d_ice * w_ice;
         const amrex::Real asked = amrex::max(amrex::Real(0.0), amrex::min(by_heat, by_ice));
@@ -280,7 +291,7 @@ amrex::Real force_restore_soil_ice_layer (amrex::Real& t, amrex::Real& w_liq, am
         const amrex::Real moved = (w_ice - w_new) * rhor * d_ice;
         w_ice = w_new;
         w_liq += moved / (rhor * d_liq);
-        t = amrex::max(t_f, t - lat_ice * moved / prm.c_s);
+        t = amrex::max(t_f, t - lat_ice * moved / c_layer);
         return -moved;
     }
     return amrex::Real(0.0);
@@ -298,6 +309,9 @@ amrex::Real force_restore_soil_ice_layer (amrex::Real& t, amrex::Real& w_liq, am
  * @param[in,out] w_pf   deep layer ice content [m^3/m^3]
  * @param[in]     w_n    snow water equivalent [kg/m^2]; 0 without the snow layer
  * @param[in]     veg    vegetation fraction of the column [-]; 0 on bare ground
+ * @param[in]     c_t    heat capacity of the surface C_T [J/m^2/K] the balance used in this
+ *                       step (B00 Eq. 1): prm.c_s, or with the snow in it that of
+ *                       force_restore_snow_surface_heat_capacity()
  * @param[in]     dt     the step [s]
  * @param[in]     prm    parameters
  * @return the water frozen and the ice melted in each layer
@@ -306,7 +320,7 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 ForceRestoreSoilIceFluxes
 force_restore_soil_ice_step (amrex::Real& t_s, amrex::Real& t_deep, amrex::Real& q_s,
                              amrex::Real& q_deep, amrex::Real& w_sf, amrex::Real& w_pf,
-                             amrex::Real w_n, amrex::Real veg, amrex::Real dt,
+                             amrex::Real w_n, amrex::Real veg, amrex::Real c_t, amrex::Real dt,
                              const ForceRestoreSoilIceParams& prm) noexcept
 {
     ForceRestoreSoilIceFluxes out;
@@ -319,7 +333,7 @@ force_restore_soil_ice_step (amrex::Real& t_s, amrex::Real& t_deep, amrex::Real&
     const amrex::Real k_s = force_restore_soil_ice_canopy_factor(
         veg, (veg > amrex::Real(0.0)) ? prm.lai : amrex::Real(0.0));
     const amrex::Real m_s = force_restore_soil_ice_layer(t_s, q_s, w_sf, prm.d_s, prm.d_s, k_s,
-                                                         snow_free, true, dt, prm);
+                                                         c_t, snow_free, true, dt, prm);
     if (m_s > amrex::Real(0.0)) { out.sfc_freeze = m_s; } else { out.sfc_melt = -m_s; }
 
     // Deep layer: B00 Eqs. (10a-b), freezing while the ice is shallower than z_fmax (Eq. 13).
@@ -327,7 +341,7 @@ force_restore_soil_ice_step (amrex::Real& t_s, amrex::Real& t_deep, amrex::Real&
                             force_restore_soil_ice_max_depth(q_deep, prm);
     const amrex::Real m_p = force_restore_soil_ice_layer(t_deep, q_deep, w_pf, prm.d_2,
                                                          prm.d_2 - prm.d_s, amrex::Real(1.0),
-                                                         snow_free, may_freeze, dt, prm);
+                                                         prm.c_s, snow_free, may_freeze, dt, prm);
     if (m_p > amrex::Real(0.0)) { out.deep_freeze = m_p; } else { out.deep_melt = -m_p; }
     return out;
 }

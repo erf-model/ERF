@@ -884,10 +884,10 @@ public:
    * density rises from seb_snow_density_min_kg_m3 toward seb_snow_density_max_kg_m3, the
    * albedo falls from seb_snow_albedo_max toward seb_snow_albedo_min and returns to
    * seb_snow_albedo_max after seb_snow_refresh_swe_kg_m2 of snowfall, and the surface
-   * can be above 273.16 K with snow on the ground. Needs seb_snow_enable; not with
-   * seb_soil_freezing_enable, whose latent heat uses the heat capacity of the surface
-   * without snow. Default false: the snow has the constant albedo seb_snow_albedo, no
-   * density, and results are unchanged.
+   * can be above 273.16 K with snow on the ground. Needs seb_snow_enable. With
+   * seb_soil_freezing_enable the latent heat of the surface ice uses the same heat capacity
+   * of the surface with snow (Boone et al. 2000, Eq. 1). Default false: the snow has the
+   * constant albedo seb_snow_albedo, no density, and results are unchanged.
    */
   bool seb_snow_ageing_enable = false;
 
@@ -987,7 +987,9 @@ public:
    * content of the surface layer (seb_moisture_layer_depth_m deep) and of the layer below it
    * (down to seb_deep_layer_depth_m). Water freezes where T_s or T_deep is below 273.16 K
    * and the ice melts above it, at the rates of their Eqs. (8)-(13); the latent heat of
-   * fusion warms or cools the layer (their Eqs. 1-2); the ice takes pore space from the
+   * fusion warms or cools the layer (their Eqs. 1-2), the surface layer with the heat
+   * capacity the balance uses (with seb_snow_ageing_enable, that of the surface with snow),
+   * the layer below with seb_surface_heat_capacity; the ice takes pore space from the
    * liquid water, so runoff starts sooner and the field capacity and wilting point fall
    * (their Eqs. 16-17). Needs seb_deep_prognostic_enable (so a porosity), a porosity above
    * 0.01, and seb_prognostic_t_min_k <= 273.16 <= seb_prognostic_t_max_k; init_params()
@@ -1237,7 +1239,7 @@ public:
    * - erf.radiation.seb_snow_critical_swe_kg_m2 (real, optional, default 10, > 0; only with seb_snow_enable)
    * - erf.radiation.seb_snow_roughness (bool, optional, default false; only with seb_snow_enable)
    * - erf.radiation.seb_snow_roughness_length_m (real, optional, default 1e-3, > 0; only with seb_snow_roughness)
-   * - erf.radiation.seb_snow_ageing_enable (bool, optional, default false; only with seb_snow_enable; not with seb_soil_freezing_enable)
+   * - erf.radiation.seb_snow_ageing_enable (bool, optional, default false; only with seb_snow_enable)
    * - erf.radiation.seb_snow_density_min_kg_m3 (real, optional, default 100, > 0 and < seb_snow_density_max_kg_m3; only with seb_snow_ageing_enable)
    * - erf.radiation.seb_snow_density_max_kg_m3 (real, optional, default 300, > seb_snow_density_min_kg_m3 and <= 900; only with seb_snow_ageing_enable)
    * - erf.radiation.seb_snow_initial_density_kg_m3 (real, optional, default seb_snow_density_min_kg_m3, in [seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3]; only with seb_snow_ageing_enable)
@@ -2321,14 +2323,6 @@ public:
               }
           }
           return;
-      }
-      // The soil ice takes its latent heat from the surface with the heat capacity
-      // seb_surface_heat_capacity; with the snow in the heat capacity the two would not
-      // hold the same heat for one surface temperature.
-      if (seb_soil_freezing_enable) {
-          amrex::Abort("erf.radiation.seb_snow_ageing_enable = true cannot be used with "
-                       "erf.radiation.seb_soil_freezing_enable = true: the soil ice uses the "
-                       "heat capacity of the surface without snow");
       }
       if (!(std::isfinite(seb_snow_density_min_kg_m3) && seb_snow_density_min_kg_m3 > 0.0)) {
           amrex::Abort("erf.radiation.seb_snow_density_min_kg_m3 must be finite and > 0; got " +

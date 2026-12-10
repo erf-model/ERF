@@ -401,6 +401,19 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         return stats;
     }
 
+    // With the snow in the heat capacity of the surface and the soil ice, the heat capacity
+    // the balance uses in each column, for the latent heat of the surface ice (Boone et al.
+    // 2000, Eq. 1; ERF_ForceRestoreSoilIce.H). Formed here, from the snow at the start of
+    // the step, because the snow step below changes the snow.
+    std::unique_ptr<MultiFab> c_surface;
+    if (rad_choice.seb_snow_enable && rad_choice.seb_snow_ageing_enable &&
+        rad_choice.seb_soil_freezing_enable && m_snow.defined(lev) && m_snow.age(lev) != nullptr &&
+        m_soil_ice.defined(lev)) {
+        c_surface = std::make_unique<MultiFab>(m_t_sfc[lev]->boxArray(),
+                                               m_t_sfc[lev]->DistributionMap(), 1, 0);
+        c_surface->setVal(rad_choice.seb_surface_heat_capacity);
+    }
+
     // GPU-safe update for prognostic T_s and q_s with reductions
     ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax, ReduceOpSum> prog_reduce_ops;
     ReduceData<amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Long> prog_reduce_data(prog_reduce_ops);
@@ -458,6 +471,9 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             veg_arr = m_moisture[lev]->const_array(mfi);
         }
         const ForceRestoreSnowParams snow_prm = ForceRestoreSnow::params(rad_choice);
+        const bool keep_c = snow_heat && c_surface != nullptr;
+        Array4<amrex::Real> c_arr;
+        if (keep_c) { c_arr = c_surface->array(mfi); }
         // So does a water column (land mask 0): the update is a soil's.
         const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
 
@@ -502,6 +518,7 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                               veg_arr(i, j, 0, erf_surface_moisture::VegetationRoughness), snow_prm)
                         : amrex::Real(0.0);
                     C_s = force_restore_snow_surface_heat_capacity(w_n, rho_n, veg, snow_prm);
+                    if (keep_c) { c_arr(i, j, 0) = C_s; }
                 }
 
                 // Compute SEB residual
@@ -618,7 +635,7 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             lev, *m_t_sfc[lev], *m_t_deep[lev], *m_q_sfc[lev], *m_q_deep[lev],
             snow_on ? m_snow.swe(lev) : nullptr,
             vegetated ? m_moisture[lev].get() : nullptr, erf_surface_moisture::VegetationFraction,
-            footprint, dt_step, ForceRestoreSoilIce::params(rad_choice),
+            footprint, c_surface.get(), dt_step, ForceRestoreSoilIce::params(rad_choice),
             t_s_sum_ice, t_s_max_ice, q_s_sum_ice, q_s_max_ice, land_mask);
         // The latent heat changed T_s and the phase change q_s: the step's T_s and q_s
         // statistics are those after it (and before the hydrology, as without the ice).
