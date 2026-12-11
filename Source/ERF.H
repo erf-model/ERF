@@ -2928,6 +2928,9 @@ private:
     /// After a restart, until the model's first advance(): its source on its level when the checkpoint was written
     std::array<amrex::MultiFab,AMREX_SPACEDIM> m_structure_chk_src;
 
+    /// has_heat_sources() of the structure model at initialize_structure_model (checked to agree on every rank and never to change)
+    bool m_structure_has_heat = false;
+
     /// The structure model's heat source (rho theta) restricted onto a coarser level; undefined when unset
     amrex::Vector<amrex::MultiFab> m_structure_crse_heat;
 

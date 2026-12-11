@@ -270,7 +270,9 @@ public:
      * @brief The model puts heat into the air (add_heat_sources())
      *
      * ERF calls add_heat_sources() only when this returns true. The answer depends on the
-     * model's inputs only, is the same on every rank and does not change during the run.
+     * model's inputs only, is the same on every rank and does not change during the run: ERF
+     * stops the run, naming the model, when ranks disagree (at initialize()) or when the answer
+     * changes (after an advance()).
      * The default is false: ERF then never calls add_heat_sources() and holds no coarse
      * heat source, so a model without heat runs as it did before the call existed.
      */

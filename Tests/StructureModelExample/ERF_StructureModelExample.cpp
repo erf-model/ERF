@@ -64,6 +64,10 @@ public:
         pp.query("level", m_level);
         pp.query("test_support", m_test_support);
         m_has_heat = pp.query("heat", m_heat);
+        pp.query("test_heat", m_test_heat);
+        if (m_test_heat != "none" && m_test_heat != "rank0" && m_test_heat != "changes") {
+            Abort("structure.example.test_heat must be none, rank0 or changes, got " + m_test_heat);
+        }
         if (m_has_heat && !std::isfinite(m_heat)) {
             Abort("structure.example.heat must be finite, got " + std::to_string(m_heat));
         }
@@ -197,7 +201,14 @@ public:
         MultiFab::Add(ymom_src, m_src_y, 0, 0, 1, 0);
         MultiFab::Add(zmom_src, m_src_z, 0, 0, 1, 0);
     }
-    bool has_heat_sources () const override { return m_has_heat; }
+    bool has_heat_sources () const override
+    {
+        // For ERF's tests of its checks of this answer: true on the I/O rank only, or false
+        // after the first step
+        if (m_test_heat == "rank0") { return m_has_heat && ParallelDescriptor::IOProcessor(); }
+        if (m_test_heat == "changes") { return m_has_heat && m_steps == 0; }
+        return m_has_heat;
+    }
     void add_heat_sources (int /*lev*/, MultiFab& src, int comp) const override
     {
         MultiFab::Add(src, m_heat_cc, 0, comp, 1, 0);
@@ -286,6 +297,7 @@ private:
     std::vector<Real> m_wind{Real(0.0), Real(0.0), Real(0.0)};
     MultiFab m_src_x, m_src_y, m_src_z;
     bool m_has_heat = false;    // structure.example.heat is given
+    std::string m_test_heat = "none";   // what has_heat_sources() answers: the input, or for ERF's tests a wrong answer
     Real m_heat = Real(0.0);    // structure.example.heat [kg K/s]
     MultiFab m_heat_cc;         // the heat source of the last advance() [kg K/(m^3 s)]
     MultiFab m_heat_x, m_heat_y, m_heat_z;   // the heat spread as an x force, on the faces

@@ -34,6 +34,19 @@ ERF::initialize_structure_model ()
               + std::to_string(lev) + ", but this run has levels 0 to " + std::to_string(finest_level));
     }
 
+    // has_heat_sources() decides collective calls (the restriction and the checkpoint of the heat),
+    // so every rank must give the same answer; advance_structure_model checks that it never changes
+    m_structure_has_heat = m_structure_model->has_heat_sources();
+    {
+        bool all = m_structure_has_heat, any = m_structure_has_heat;
+        ParallelDescriptor::ReduceBoolAnd(all);
+        ParallelDescriptor::ReduceBoolOr(any);
+        if (all != any) {
+            Abort(std::string("structure model \"") + m_structure_model->name()
+                  + "\": has_heat_sources() differs between ranks; it must be the same on every rank");
+        }
+    }
+
     if (!restart_chkfile.empty() && !m_structure_model->supports_restart()) {
         Abort(std::string("structure model \"") + m_structure_model->name()
               + "\" does not support restart from a checkpoint (erf.restart = " + restart_chkfile + ")");
@@ -117,6 +130,10 @@ ERF::advance_structure_model (int lev, double time, double dt_lev,
                              fitted ? z_phys_nd[lev].get() : nullptr, fitted ? detJ_cc[lev].get() : nullptr,
                              structure_unit_map_factors(lev), fire ? &*fire : nullptr};
     m_structure_model->advance(step);
+    if (m_structure_model->has_heat_sources() != m_structure_has_heat) {
+        Abort(std::string("structure model \"") + m_structure_model->name()
+              + "\": has_heat_sources() changed during the run; it must not");
+    }
     m_structure_src_ba = grids[lev];
     m_structure_src_dm = dmap[lev];
     // The model's own source now takes over from the one read from the checkpoint
