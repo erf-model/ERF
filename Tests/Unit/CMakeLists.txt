@@ -149,6 +149,13 @@ target_sources(${erf_exe_name}
     # Motivation: the input sponge's per-height reduction read every k from every box, so a
     # refined region that does not reach the top was read outside its data.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
+    # Motivation: exact de-averaging leaves a sawtooth over flat terrain next to rough
+    # terrain (erf-model/ERF#5531); lim4 must keep flat regions flat, add no extrema the
+    # data do not resolve, and keep the ones they do.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestNodalLim4.cpp
+    # Motivation: erf.avg_grid_faces_to_nodes, the older key for terrain_reconstruction =
+    # average, must map onto the new key and contradict it only where it should.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestTerrainReconstructionKeys.cpp
     # Motivation: PlaneAverage counted no box for the first plane of a box that sits on
     # another in z, so the profiles it feeds were wrong wherever the grids were split in z.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
@@ -583,6 +590,9 @@ if(ERF_ENABLE_NETCDF)
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestNCInterface.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestTerrainNetCDF.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestForestDragNetCDF.cpp
+    # Motivation: the Metgrid PSFC is the pressure at HGT_M, which with lim4 or average is
+    # not ERF's ground; an isothermal column must match PSFC exp(-g (z - HGT_M)/(R_d T)).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestMetgridPsfcAnchor.cpp
   )
   set(ERF_FOREST_TEST_FIXTURE_DIR
       "${CMAKE_CURRENT_BINARY_DIR}/forest_fixtures/BellForest")
