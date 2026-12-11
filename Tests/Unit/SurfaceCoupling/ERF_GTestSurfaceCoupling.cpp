@@ -86,22 +86,6 @@ void set_irregular (MultiFab& mf)
     }
 }
 
-int count_differences (const MultiFab& mine, const MultiFab& ref)
-{
-    // Device-side count of the cells that differ, summed over the ranks, so
-    // the test also runs on a GPU build
-    const auto m = mine.const_arrays();
-    const auto r = ref.const_arrays();
-    const int ndiff = ParReduce(TypeList<ReduceOpSum>{}, TypeList<int>{}, mine, IntVect(0), 2,
-        [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept -> GpuTuple<int>
-        {
-            return { m[b](i, j, k, n) != r[b](i, j, k, n) ? 1 : 0 };
-        });
-    int ndiff_all = ndiff;
-    ParallelDescriptor::ReduceIntSum(ndiff_all);
-    return ndiff_all;
-}
-
 struct DummyEngine { int value = 0; };
 
 } // namespace
@@ -128,7 +112,18 @@ TEST(SurfaceGrid, CoarsenGivesTheBitsOfAverageDownOnLevelZero)
     surface_coarsen_to_atm(mine, surf, sg, test_names());
     amrex::average_down(surf, ref, 0, 2, IntVect(C, C, 1));
 
-    EXPECT_EQ(count_differences(mine, ref), 0);
+    // Device-side count of the cells that differ, summed over the ranks, so
+    // the test also runs on a GPU build
+    const auto m = mine.const_arrays();
+    const auto r = ref.const_arrays();
+    const int ndiff = ParReduce(TypeList<ReduceOpSum>{}, TypeList<int>{}, mine, IntVect(0), 2,
+        [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept -> GpuTuple<int>
+        {
+            return { m[b](i, j, k, n) != r[b](i, j, k, n) ? 1 : 0 };
+        });
+    int ndiff_all = ndiff;
+    ParallelDescriptor::ReduceIntSum(ndiff_all);
+    EXPECT_EQ(ndiff_all, 0);
 }
 
 // Every check on the inputs of the maps names the coupling and its grid

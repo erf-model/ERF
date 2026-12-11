@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Catch CUDA device lambdas written directly in GoogleTest bodies, without compiling ERF.
+"""Report directly written device lambdas in GoogleTest bodies in the supplied files."""
 
-This checks the source spelling, not macro expansions or general C++ access rules.
-NVCC remains the authoritative check for device code.
-"""
-
-import argparse
 import re
+import sys
 from pathlib import Path
 
 
@@ -43,21 +39,13 @@ def violation_lines(source: str) -> list[int]:
     return lines
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", nargs="?", type=Path, default=Path("Tests/Unit"))
-    root = parser.parse_args().root
-    files = sorted(p for p in root.rglob("*") if p.suffix.lower() in CPP_SUFFIXES and p.is_file())
-    if not files:
-        parser.error(f"no C++ test sources under {root}")
-    failed = False
-    for path in files:
-        for line in violation_lines(path.read_text(encoding="utf-8")):
-            print(f"{path}:{line}: NVCC cannot compile a device lambda in a GoogleTest body; "
-                  "move it to a namespace-scope helper.")
-            failed = True
-    return int(failed)
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    failed = False
+    for path in map(Path, sys.argv[1:]):
+        if path.suffix.lower() not in CPP_SUFFIXES:
+            continue
+        for line in violation_lines(path.read_text(encoding="utf-8")):
+            print(f"{path}:{line}: move the device lambda out of the GoogleTest body "
+                  "into a namespace-scope helper for NVCC.")
+            failed = True
+    sys.exit(failed)

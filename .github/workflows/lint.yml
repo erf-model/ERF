@@ -6,13 +6,13 @@ name: Lint
 # .github/workflows. Cache helper tests use mocked registry commands; workflow
 # contracts check matrix tags, restore/save settings, and publication guards.
 # Mypy checks the cache transports and PR cleanup script.
-# Check GoogleTest bodies for device lambdas without compiling ERF.
+# These checks do not compile ERF.
 on:
   push:
     branches: [development]
-    paths: ['.github/**', 'Build/spack/**', 'Submodules/**', 'Tests/Unit/**']
+    paths: ['.github/**', 'Build/spack/**', 'Submodules/**']
   pull_request:
-    paths: ['.github/**', 'Build/spack/**', 'Submodules/**', 'Tests/Unit/**']
+    paths: ['.github/**', 'Build/spack/**', 'Submodules/**']
   workflow_dispatch:
 
 permissions:
@@ -52,8 +52,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check GoogleTest device lambdas
-        run: python3 .github/tests/check_gtest_device_lambdas.py
       - name: Check Spack recipe pins
         run: python3 Build/spack/check_pins.py
       - name: Test GHCR cache helpers

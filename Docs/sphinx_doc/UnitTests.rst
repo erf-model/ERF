@@ -830,11 +830,6 @@ member function has the same restriction as the test body.
 The test body sets up state and asserts on host values. The helper owns the
 kernel.
 
-To check for device lambdas inside GoogleTest bodies without a CUDA build, run
-``python3 .github/tests/check_gtest_device_lambdas.py`` from the repository root.
-The check scans ``Tests/Unit`` and reports the file and line. It does not expand
-macros or replace the CUDA compiler.
-
 A device-path test should:
 
 1. allocate or initialize the smallest useful AMReX object;
