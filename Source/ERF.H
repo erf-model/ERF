@@ -493,6 +493,15 @@ public:
                                           const amrex::Vector<int>& cons_comps,
                                           const amrex::Vector<amrex::MultiFab*>& mom);
 
+    // Add the implicit part of the vertical diffusive fluxes that the implicit solves of a
+    // refluxed RK stage applied to the flux registers.  Public because it launches device
+    // lambdas (CUDA requires it)
+    void AddImplicitVerticalFluxesToRegisters (int level, int nrk, amrex::Real slow_dt,
+                                               const amrex::MultiFab& cons,
+                                               const amrex::Vector<int>& comps,
+                                               amrex::YAFluxRegister* fr_as_crse,
+                                               amrex::YAFluxRegister* fr_as_fine);
+
     // Average the coarse level's recorded coarse/fine face fluxes over one substep of level lev
     // (ERF_CFFluxHistory.cpp).  Public because it launches device lambdas (CUDA requires it)
     void cf_flux_history_targets (int lev, amrex::Real t_beg, amrex::Real t_end);
