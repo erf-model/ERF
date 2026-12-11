@@ -65,9 +65,11 @@ void make_buoyancy (int lev,
     {
         Box tbz = mfi.tilebox();
 
-        // We don't compute a source term for z-momentum on the bottom or top boundary
-        if (tbz.smallEnd(2) == klo) tbz.growLo(2,-1);
-        if (tbz.bigEnd(2)   == khi) tbz.growHi(2,-1);
+        // We don't compute a source term for z-momentum on non-periodic bottom or top boundaries
+        if (!geom.isPeriodic(2)) {
+            if (tbz.smallEnd(2) == klo) tbz.growLo(2,-1);
+            if (tbz.bigEnd(2)   == khi) tbz.growHi(2,-1);
+        }
 
         const Array4<const Real> & cell_data  = S_data[IntVars::cons].array(mfi);
         const Array4<const Real> & cell_prim  = S_prim.array(mfi);
