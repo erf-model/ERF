@@ -17,6 +17,7 @@
 #include "ERF_DataStruct.H"
 #include "ERF_NullMoist.H"
 #include "ERF_Morrison.H"
+#include "ERF_MorrisonEffectiveRadius.H"
 #ifdef ERF_USE_MORR_FORT
 #include <ERF_Morrison_Fortran_Interface.H>
 #endif
@@ -256,7 +257,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
         // Allow user to override constant droplet concentration from inputs file
         // Constant droplet concentration (if INUM = 1)
-        Real m_ndcnst = Real(250.0);  // Droplet number concentration (cm^-3)
+        Real m_ndcnst = MorrisonRadius::default_ndcnst;  // Droplet number concentration (cm^-3)
         pp.queryAdd("morrison_ndcnst", m_ndcnst);
 
         // Loop through the grids
@@ -532,8 +533,8 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           m_rhosu = Real(85000.0)/(Real(287.15)*Real(273.15));  // Standard air density at 850 mb (kg/m^3)
 
           // Densities for different hydrometeor species
-          m_rhow = Real(997.0);     // Density of liquid water (kg/m^3)
-          m_rhoi = Real(500.0);     // Bulk density of cloud ice (kg/m^3)
+          m_rhow = MorrisonRadius::rhow;     // Density of liquid water (kg/m^3)
+          m_rhoi = MorrisonRadius::rhoi;     // Bulk density of cloud ice (kg/m^3)
           m_rhosn = Real(100.0);    // Bulk density of snow (kg/m^3)
 
           // Set density for graupel or hail based on configuration
@@ -575,7 +576,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           m_aimm = Real(0.66);       // Parameter in Bigg immersion freezing
           m_bimm = Real(100.0);      // Parameter in Bigg immersion freezing
           m_ecr  = one;         // Collection efficiency between rain and snow/graupel
-          m_dcs  = Real(125.0E-6);    // Threshold size for cloud ice autoconversion (m)
+          m_dcs  = MorrisonRadius::dcs;    // Threshold size for cloud ice autoconversion (m)
           m_mi0  = Real(4.0)/three*m_pi*m_rhoi*amrex::Math::powi<3>(Real(10.0E-6));  // Initial mass of nucleated ice crystal (kg)
           m_mg0  = Real(1.6E-10);     // Mass of embryo graupel (kg)
 
@@ -586,7 +587,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           m_f2r = Real(0.308);       // Ventilation parameter for rain
 
           // Smallest allowed hydrometeor mixing ratio
-          m_qsmall = Real(1.0E-14);
+          m_qsmall = MorrisonRadius::qsmall;
 
           // Collection efficiencies
           m_eii = Real(0.1);         // Ice-ice collision efficiency
@@ -611,8 +612,8 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
           // Set lambda limits for size distributions
           // Maximum and minimum values for lambda parameter in size distributions
-          m_lammaxi = one/Real(1.0E-6);
-          m_lammini = one/(Real(2)*m_dcs + Real(100.0E-6));
+          m_lammaxi = MorrisonRadius::lammaxi;
+          m_lammini = MorrisonRadius::lammini;
           m_lammaxr = one/Real(20.0E-6);
           m_lamminr = one/Real(2800.0E-6);
           m_lammaxs = one/Real(10.0E-6);
@@ -3249,7 +3250,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 //            label_500:
               // CALCULATE EFFECTIVE RADIUS
               if (morr_arr(i,j,k,MORRInd::qi3d) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::effi) = three / morr_arr(i,j,k,MORRInd::lami) / Real(2) * Real(1.0e6);
+                morr_arr(i,j,k,MORRInd::effi) = MorrisonRadius::effective_radius_from_slope(morr_arr(i,j,k,MORRInd::lami));
               } else {
                 morr_arr(i,j,k,MORRInd::effi) = Real(25.0);
               }
@@ -3267,7 +3268,8 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
               }
 
               if (morr_arr(i,j,k,MORRInd::qc3d) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::effc) = gamma_function(morr_arr(i,j,k,MORRInd::pgam) + Real(4.0)) / gamma_function(morr_arr(i,j,k,MORRInd::pgam) + three) / morr_arr(i,j,k,MORRInd::lamc) / Real(2) * Real(1.0e6);
+                morr_arr(i,j,k,MORRInd::effc) = MorrisonRadius::cloud_effective_radius_from_slope(morr_arr(i,j,k,MORRInd::pgam),
+                                                                                                   morr_arr(i,j,k,MORRInd::lamc));
               } else {
                 morr_arr(i,j,k,MORRInd::effc) = Real(25.0);
               }

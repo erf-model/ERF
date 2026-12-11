@@ -297,6 +297,13 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
             MultiFab scratch_xmom(S_data[IntVars::xmom], make_alias, 0, 1);
             MultiFab scratch_ymom(S_data[IntVars::ymom], make_alias, 0, 1);
 #include "ERF_ImplicitPre.H"
+
+            // As in slow_rhs_fun_pre: in the stage whose fluxes are refluxed, add the implicit
+            // part of the vertical (rho theta) diffusion to the flux registers
+            if (solverChoice.do_implicit_thermal_diffusion(level)) {
+                AddImplicitVerticalFluxesToRegisters(level, nrk, stage_dt, scratch,
+                                                     {RhoTheta_comp}, fr_as_crse, fr_as_fine);
+            }
         }
 
         // Apply vertical velocity damping at the end of the timestep

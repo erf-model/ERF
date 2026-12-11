@@ -1,4 +1,21 @@
 #26.12
+    -- Terrain from wrfinput and met_em files: new erf.terrain_reconstruction = average,
+       exact or lim4 chooses how the nodal heights are built from the file's cell-centered
+       heights, and the default is now lim4, a fourth-order reconstruction from the cells
+       around each node, limited so that it adds no grid-scale sawtooth (#5531) and keeps
+       flat regions flat. exact is the previous default; set erf.terrain_reconstruction =
+       exact to get the previous answers. erf.avg_grid_faces_to_nodes = true still selects
+       average, with a warning. Metgrid runs now anchor the file's PSFC at HGT_M rather
+       than at ERF's ground, which changes runs with average or lim4 but not with exact.
+       A restart warns if the checkpoint's terrain was built with another method
+    -- Line, plane and station samplers: new erf.line_sampling_start_time,
+       erf.plane_sampling_start_time and erf.station_sampling_start_time (seconds of elapsed
+       time, default 0) give the time before which a sampler writes nothing, as
+       erf.bndry_output_start_time does for the boundary planes. The samples after the
+       start time are those of a run without it; a step that ends within a hundredth of a
+       step of the start time counts as ending at it, which now also holds for
+       erf.bndry_output_start_time. Runs without the inputs do not change
+
     -- Two-stream force-restore soil: new erf.radiation.seb_soil_freezing_enable (default
        false) lets the soil water freeze and melt, after Boone et al. (2000), Sec. 3a: an
        ice content in the surface layer and one in the layer below, the latent heat of

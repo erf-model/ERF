@@ -149,6 +149,13 @@ target_sources(${erf_exe_name}
     # Motivation: the input sponge's per-height reduction read every k from every box, so a
     # refined region that does not reach the top was read outside its data.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
+    # Motivation: exact de-averaging leaves a sawtooth over flat terrain next to rough
+    # terrain (erf-model/ERF#5531); lim4 must keep flat regions flat, add no extrema the
+    # data do not resolve, and keep the ones they do.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestNodalLim4.cpp
+    # Motivation: erf.avg_grid_faces_to_nodes, the older key for terrain_reconstruction =
+    # average, must map onto the new key and contradict it only where it should.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestTerrainReconstructionKeys.cpp
     # Motivation: PlaneAverage counted no box for the first plane of a box that sits on
     # another in z, so the profiles it feeds were wrong wherever the grids were split in z.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
@@ -201,6 +208,10 @@ target_sources(${erf_exe_name}
     # Motivation: erf.pbl_type = YSUNew, the former name of YSU, must still select YSU,
     # since the original YSU it replaced has been removed.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLTypeInputs.cpp
+    # Motivation: enabling SHOC or MYNN-EDMF tendency coupling on a coarse level must only
+    # disable vertical implicit diffusion on those levels, preserving it on finer LES levels
+    # (erf-model/ERF#5589).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPerLevelImplicitDiffusion.cpp
     # Motivation: the YSU/MRF gray-zone scale-aware partition functions (Shin & Hong 2015 and
     # Boutle et al. 2014) must approach 1 on mesoscale grids, 0 on LES grids, peak C_cs -> 2
     # in the roll-vortex regime, preserve near-surface subgrid transport, and parse for YSU.
@@ -462,6 +473,9 @@ target_sources(${erf_exe_name}
     # Motivation: a restart used to write its start-up boundary plane as step 0, replacing the
     # first plane and leaving a time.dat that erf.input_bndry_planes cannot read.
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestWriteBndryPlanes.cpp
+    # Motivation: the line, plane and station samplers could not start later than the run. A
+    # start time must remove the outputs before it and leave the later ones on their steps.
+    ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestIsItTimeForAction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestEpochTime.cpp
     # Motivation: SLM's initial soil state from a met_em file must interpolate the source
     # dataset's soil layers in depth to the Noah layers, and the monthly vegetation to the
@@ -543,6 +557,7 @@ target_sources(${erf_exe_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Kessler/ERF_GTestKesslerKernel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Kessler/ERF_GTestKesslerPhysicalProperties.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Morrison/ERF_GTestMorrisonPhysicalProperties.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Morrison/ERF_GTestMorrisonEffectiveRadius.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMFoundation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMRemapping.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LandSurfaceModel/SLM/ERF_GTestSLMInterface.cpp
@@ -575,6 +590,9 @@ if(ERF_ENABLE_NETCDF)
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestNCInterface.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestTerrainNetCDF.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestForestDragNetCDF.cpp
+    # Motivation: the Metgrid PSFC is the pressure at HGT_M, which with lim4 or average is
+    # not ERF's ground; an isothermal column must match PSFC exp(-g (z - HGT_M)/(R_d T)).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestMetgridPsfcAnchor.cpp
   )
   set(ERF_FOREST_TEST_FIXTURE_DIR
       "${CMAKE_CURRENT_BINARY_DIR}/forest_fixtures/BellForest")

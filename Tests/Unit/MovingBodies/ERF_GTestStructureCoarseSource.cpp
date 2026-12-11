@@ -9,6 +9,9 @@
 // (x), 1.6e-3 (y) and 3.4e-3 (z), so the check is sensitive to it. On a uniform-dz mesh (no
 // Jacobian) the force is kept too. scale_by_face_jacobian takes the one cell inside the
 // domain on a non-periodic domain face, so it never reads detJ below the ground.
+// erf_structure::restrict_cell_source (the heat source of a structure model, add_heat_sources)
+// keeps the integral of the source over the cells, the sum of the source times J dx dy dz, on
+// the same hierarchies; without the Jacobian it misses that integral on this hill (see the test).
 
 #include <AMReX_BoxArray.H>
 #include <AMReX_DistributionMapping.H>
@@ -153,6 +156,33 @@ struct Hierarchy {
         return Real(0.5) * (cell_jacobian(l, i - (dir == 0), j - (dir == 1), k - (dir == 2)) + cell_jacobian(l, i, j, k));
     }
 
+    // A cell-centered source on level l (no ghost cells)
+    amrex::MultiFab cell_source (int l) const
+    {
+        amrex::MultiFab s(grids[l], dmap[l], 1, 0);
+        for (amrex::MFIter mfi(s, false); mfi.isValid(); ++mfi) {
+            auto a = s.array(mfi);
+            amrex::LoopOnCpu(mfi.validbox(), [&](int i, int j, int k) { a(i,j,k) = source_value(3, i, j, k); });
+        }
+        return s;
+    }
+
+    // The integral of a cell-centered source over the cells of level l: the source times
+    // J dx dy dz, with J from the formula above (1 on a uniform mesh)
+    Real cell_total (const amrex::MultiFab& src, int l, bool terrain) const
+    {
+        Real sum = 0;
+        for (amrex::MFIter mfi(src, false); mfi.isValid(); ++mfi) {
+            const auto a = src.const_array(mfi);
+            amrex::LoopOnCpu(mfi.validbox(), [&](int i, int j, int k) {
+                sum += a(i,j,k) * (terrain ? cell_jacobian(l, i, j, k) : Real(1.0));
+            });
+        }
+        amrex::ParallelAllReduce::Sum(sum, amrex::ParallelContext::CommunicatorSub());
+        const Real dV = geom[l].CellSize(0) * geom[l].CellSize(1) * geom[l].CellSize(2);
+        return sum * dV;
+    }
+
     // The force along dir: the source times J_f dx dy dz over the faces of level l, each face
     // once; with inside_only, without the ground and top faces
     Real force (const amrex::MultiFab& src, int dir, int l, bool terrain, bool inside_only = false) const
@@ -192,6 +222,17 @@ std::array<Real,3> relative_force_error (const Hierarchy& h, int L, int lev, boo
         err[d] = std::abs(crse - fine[d]) / std::abs(fine[d]);
     }
     return err;
+}
+
+// Restrict level L's cell-centered source to level lev and compare its integral
+Real relative_heat_error (const Hierarchy& h, int L, int lev, bool use_jacobian)
+{
+    amrex::MultiFab src = h.cell_source(L);
+    const bool terrain = (h.detj[L] != nullptr);
+    const Real fine = h.cell_total(src, L, terrain);
+    erf_structure::restrict_cell_source(src, L, lev, h.grids, h.dmap, h.rr, h.detj_ptrs(use_jacobian));
+    EXPECT_EQ(src.boxArray(), h.grids[lev]);
+    return std::abs(h.cell_total(src, lev, terrain) - fine) / std::abs(fine);
 }
 
 } // namespace
@@ -306,6 +347,62 @@ TEST(StructureCoarseSource, ForceDiagnostic)
                 const Real want = h.force(src[d], d, l, terrain);
                 EXPECT_LT(std::abs(f[d] - want), tol * std::abs(want)) << "level " << l << " component " << d;
             }
+        }
+    }
+}
+
+TEST(StructureCoarseSource, CellSourceKeepsTheHeatOverAHill)
+{
+    // One and two levels down, with the anisotropic and the isotropic ratio, on a hill and on a
+    // uniform mesh; level 1 has a patch on each side of the periodic x boundary
+    for (bool terrain : {true, false}) {
+        for (const amrex::IntVect& rr2 : {amrex::IntVect(2, 2, 1), amrex::IntVect(2, 2, 2)}) {
+            const Hierarchy h(3, rr2, terrain);
+            for (int lev : {1, 0}) {
+                SCOPED_TRACE(std::string(terrain ? "hill" : "uniform") + ", ratio " + std::to_string(rr2[2])
+                             + " in z, down to level " + std::to_string(lev));
+                EXPECT_LT(relative_heat_error(h, 2, lev, terrain), tol);
+            }
+        }
+    }
+}
+
+TEST(StructureCoarseSource, CellSourceWithoutTheJacobianTheHillChangesTheHeat)
+{
+    // The check above is sensitive to the Jacobian: the mean of the fine source alone misses the
+    // integral on this hill by 1.0e-3 (one level down), above single precision's tolerance too
+    const Hierarchy h(2, amrex::IntVect(2, 2, 1), true);
+    EXPECT_GT(relative_heat_error(h, 1, 0, false), Real(5.0e-4));
+}
+
+TEST(StructureCoarseSource, CellSourceZeroAwayFromTheFineLevel)
+{
+    // Coarse cells the fine level does not cover take no source
+    const Hierarchy h(2, amrex::IntVect(2, 2, 1), true);
+    amrex::MultiFab src = h.cell_source(1);
+    erf_structure::restrict_cell_source(src, 1, 0, h.grids, h.dmap, h.rr, h.detj_ptrs(true));
+    const amrex::BoxArray covered = amrex::coarsen(h.grids[1], h.rr[0]);
+    for (amrex::MFIter mfi(src, false); mfi.isValid(); ++mfi) {
+        const auto a = src.const_array(mfi);
+        amrex::LoopOnCpu(mfi.validbox(), [&](int i, int j, int k) {
+            const bool in = covered.contains(amrex::IntVect(i, j, k));
+            if (in) { EXPECT_GT(a(i,j,k), Real(0.0)) << i << " " << j << " " << k; }
+            else    { EXPECT_EQ(a(i,j,k), Real(0.0)) << i << " " << j << " " << k; }
+        });
+    }
+}
+
+TEST(StructureCoarseSource, HeatDiagnostic)
+{
+    // cell_source_total (printed with erf.v > 0) against the integral computed here
+    for (bool terrain : {true, false}) {
+        SCOPED_TRACE(terrain ? "hill" : "uniform");
+        const Hierarchy h(2, amrex::IntVect(2, 2, 1), terrain);
+        for (int l = 0; l < 2; ++l) {
+            const amrex::MultiFab src = h.cell_source(l);
+            const Real got = erf_structure::cell_source_total(src, h.geom[l], h.detj[l].get());
+            const Real want = h.cell_total(src, l, terrain);
+            EXPECT_LT(std::abs(got - want), tol * std::abs(want)) << "level " << l;
         }
     }
 }
