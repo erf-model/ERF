@@ -6179,6 +6179,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         LABELS "regression;ibseb;terrain;wrfinput"
         ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
       unset(TEST_NAME)
+      unset(TEST_FILES_DIR)
     endif()
 
     set(TEST_NAME WRFInput_CroppedParent)
