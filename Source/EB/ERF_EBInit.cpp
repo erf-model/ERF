@@ -428,9 +428,9 @@ ERF::build_fitted_building_eb (int lev)
         roof_box &= allowed;
         roof_box.makeSlab(2, geom[lev].Domain().smallEnd(2));
 
-        // Keep the explicit text source cropped to its own footprint, as on the early
-        // Metgrid/idealized-compatible path.  The WRF field instead spans this level's
-        // grids because any of its columns may contain a building.
+        // Keep explicit text and WRF sources cropped to their building footprints.
+        // A problem initializer may prescribe a height anywhere on this level, so it
+        // retains the full level footprint below.
         if (use_text) {
             const auto& table = erf_terrain_file::ReadHeightTable(
                 text_file, false, geom[lev].ProbLoArray(), geom[lev].ProbHiArray(),
@@ -447,6 +447,47 @@ ERF::build_fitted_building_eb (int lev)
             } else {
                 // This level does not touch the table. A single zero-height node plus
                 // TerrainIF's zero-outside behavior represents an all-regular level.
+                const IntVect p(grids[lev].minimalBox().smallEnd(0),
+                                grids[lev].minimalBox().smallEnd(1),
+                                geom[lev].Domain().smallEnd(2));
+                roof_box = Box(p, p);
+            }
+        } else if (use_wrf_height) {
+            // The WRF field itself follows this level's distributed grids.  TerrainIF holds
+            // one compact slab, however, so retain only the footprint of its nonzero building
+            // cells (and one zero-height nodal ring around it), not the bounding box of every
+            // fine grid.  The latter can be enormous for scattered AMR patches and is otherwise
+            // replicated in managed memory on every rank below.
+            const int sentinel_lo = std::numeric_limits<int>::max();
+            const int sentinel_hi = std::numeric_limits<int>::lowest();
+            Gpu::DeviceScalar<int> d_ilo(sentinel_lo), d_ihi(sentinel_hi);
+            Gpu::DeviceScalar<int> d_jlo(sentinel_lo), d_jhi(sentinel_hi);
+            int* const ilo = d_ilo.dataPtr();
+            int* const ihi = d_ihi.dataPtr();
+            int* const jlo = d_jlo.dataPtr();
+            int* const jhi = d_jhi.dataPtr();
+            for (MFIter mfi(*wrf_height); mfi.isValid(); ++mfi) {
+                const auto h = wrf_height->const_array(mfi);
+                ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                    if (h(i,j,k) > zero) {
+                        Gpu::Atomic::Min(ilo, i); Gpu::Atomic::Max(ihi, i);
+                        Gpu::Atomic::Min(jlo, j); Gpu::Atomic::Max(jhi, j);
+                    }
+                });
+            }
+            Gpu::streamSynchronize();
+            int i_lo = d_ilo.dataValue(), i_hi = d_ihi.dataValue();
+            int j_lo = d_jlo.dataValue(), j_hi = d_jhi.dataValue();
+            ParallelDescriptor::ReduceIntMin(i_lo); ParallelDescriptor::ReduceIntMax(i_hi);
+            ParallelDescriptor::ReduceIntMin(j_lo); ParallelDescriptor::ReduceIntMax(j_hi);
+            if (i_lo <= i_hi && j_lo <= j_hi) {
+                roof_box.setSmall(0, amrex::max(roof_box.smallEnd(0), i_lo-1));
+                roof_box.setBig  (0, amrex::min(roof_box.bigEnd(0),   i_hi+2));
+                roof_box.setSmall(1, amrex::max(roof_box.smallEnd(1), j_lo-1));
+                roof_box.setBig  (1, amrex::min(roof_box.bigEnd(1),   j_hi+2));
+            } else {
+                // A valid all-zero WRF field describes no buildings.  One zero node is
+                // sufficient for TerrainIF's zero-outside-data representation.
                 const IntVect p(grids[lev].minimalBox().smallEnd(0),
                                 grids[lev].minimalBox().smallEnd(1),
                                 geom[lev].Domain().smallEnd(2));
