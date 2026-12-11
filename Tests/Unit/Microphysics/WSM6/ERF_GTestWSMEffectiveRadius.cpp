@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include <AMReX_Gpu.H>
+#include <AMReX_Math.H>
 #include <AMReX_REAL.H>
 
 #include <gtest/gtest.h>
@@ -36,16 +37,29 @@ double wrf_rei (double qi, double rho)
 
 double wrf_rel_wsm6 (double qc, double rho)
 {
-    const double pidnc = M_PI * 1000.0 / 6.0;
+    const double pidnc = amrex::Math::pi<double>() * 1000.0 / 6.0;
     const double lamdac = std::cbrt(pidnc * 3.e8 / (qc * rho));
     return std::max(2.51e-6, std::min(1.5 / lamdac, 50.e-6));
 }
 
 double wrf_rel_wdm6 (double qc, double nc, double rho)
 {
-    const double pidnc = M_PI * 1000.0 / 6.0;
+    const double pidnc = amrex::Math::pi<double>() * 1000.0 / 6.0;
     const double lamc = 2. * std::tgamma(5. / 3.) * std::cbrt(pidnc * nc / (qc * rho));
     return std::max(2.51e-6, std::min(1. / lamc, 50.e-6));
+}
+
+// The device lambda lives here, not in a TEST body: nvcc rejects extended lambdas
+// in the private TestBody member that the TEST macro generates
+void device_radii (amrex::Gpu::DeviceVector<Real>& out)
+{
+    Real* o = out.data();
+    amrex::ParallelFor(1, [=] AMREX_GPU_DEVICE (int)
+    {
+        o[0] = WSMRadius::ice_effective_radius(Real(1.0e-4), Real(0.4));
+        o[1] = WSMRadius::wsm6_cloud_effective_radius(Real(1.0e-3), Real(1.1));
+        o[2] = WSMRadius::wdm6_cloud_effective_radius(Real(1.0e-3), Real(1.0e8), Real(1.1));
+    });
 }
 
 } // namespace
@@ -93,13 +107,7 @@ TEST(WSMEffectiveRadius, BackgroundWithoutMassOrNumber)
 TEST(WSMEffectiveRadius, CallableOnDevice)
 {
     amrex::Gpu::DeviceVector<Real> out(3);
-    Real* o = out.data();
-    amrex::ParallelFor(1, [=] AMREX_GPU_DEVICE (int)
-    {
-        o[0] = WSMRadius::ice_effective_radius(Real(1.0e-4), Real(0.4));
-        o[1] = WSMRadius::wsm6_cloud_effective_radius(Real(1.0e-3), Real(1.1));
-        o[2] = WSMRadius::wdm6_cloud_effective_radius(Real(1.0e-3), Real(1.0e8), Real(1.1));
-    });
+    device_radii(out);
     amrex::Vector<Real> h(3);
     amrex::Gpu::copy(amrex::Gpu::deviceToHost, out.begin(), out.end(), h.begin());
     EXPECT_NEAR(h[0], WSMRadius::ice_effective_radius(Real(1.0e-4), Real(0.4)), rel_tol() * h[0]);
