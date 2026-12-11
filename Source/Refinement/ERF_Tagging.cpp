@@ -1164,5 +1164,33 @@ ERF::refinement_criteria_setup ()
                 }
             }
         }
+
+        // A NetCDF 3D plotfile writes one file per fixed region of each level (boxes_at_level).
+        //    Refinement that is not fixed -- an indicator that tests a field, storm_tracker, or a
+        //    box that moves -- makes grids those regions do not hold, and they would not be
+        //    written (erf-model/ERF#5576), so stop here rather than write incomplete output
+        {
+            std::string dynamic_indicators;
+            for (const auto& name : refinement_indicators) {
+                ParmParse ppr(pp_prefix + "." + name);
+                const bool tests_field = std::any_of(ref_criteria.begin(), ref_criteria.end(),
+                    [&] (const RefinementCriterion& c) { return c.name == name && !c.conditions.empty(); });
+                const bool moves = (ppr.countval("move_speed_x") > 0 || ppr.countval("move_speed_y") > 0);
+                if (tests_field || moves || name == "storm_tracker") {
+                    dynamic_indicators += " " + name;
+                }
+            }
+            const bool netcdf_1 = (plotfile3d_type_1 == PlotFileType::Netcdf) &&
+                                  (m_plot3d_int_1 > 0 || m_plot3d_per_1 > 0.0);
+            const bool netcdf_2 = (plotfile3d_type_2 == PlotFileType::Netcdf) &&
+                                  (m_plot3d_int_2 > 0 || m_plot3d_per_2 > 0.0);
+            if (!dynamic_indicators.empty() && (netcdf_1 || netcdf_2)) {
+                amrex::Abort("NetCDF 3D plotfiles (erf.plotfile_type" + std::string(netcdf_1 ? "_1" : "_2") +
+                             " = netcdf) write only the fixed refinement regions, so they cannot be used"
+                             " with refinement that changes during the run; refinement indicator(s)" +
+                             dynamic_indicators + " test a field, track storms or move.  Use native AMReX"
+                             " plotfiles, or refine only with fixed boxes or nest files");
+            }
+        }
     } // if max_level > 0
 }
