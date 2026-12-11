@@ -204,3 +204,89 @@ TEST(PerLevelImplicitDiffusion, InitParamsPreservesImplicitSolveOnNestedLesLevel
         EXPECT_EQ(sc.vert_implicit_fac[1][1], amrex::Real(1));
     }
 }
+
+// Motivation: the per-level gating must not depend on the PBL scheme being on the coarse
+// level; with LES on level 0 and SHOC on level 1, only level 1 drops the implicit solve.
+TEST(PerLevelImplicitDiffusion, InitParamsGatesShocOnFineLevelOnly)
+{
+    [[maybe_unused]] ScopedParmParseString zlo_bc("zlo", "type", "surface_layer");
+    [[maybe_unused]] ScopedParmParseString mom("erf.shoc", "momentum_transport", "state_update");
+    const SolverChoice sc = init_multilevel_solver_choice(
+        "per_lev_imp_les_shoc",
+        {"None", "NATIVE_SHOC"},
+        {"Deardorff", "None"});
+
+    EXPECT_TRUE(sc.do_implicit_thermal_diffusion(0));
+    EXPECT_TRUE(sc.do_implicit_moisture_diffusion(0));
+    EXPECT_TRUE(sc.do_implicit_ke_diffusion(0));
+    EXPECT_TRUE(sc.do_implicit_momentum_diffusion(0));
+    EXPECT_EQ(sc.vert_implicit_fac[0][0], amrex::Real(1));
+    EXPECT_EQ(sc.vert_implicit_fac[0][1], amrex::Real(1));
+
+    EXPECT_FALSE(sc.do_implicit_thermal_diffusion(1));
+    EXPECT_FALSE(sc.do_implicit_moisture_diffusion(1));
+    EXPECT_FALSE(sc.do_implicit_ke_diffusion(1));
+    EXPECT_FALSE(sc.do_implicit_momentum_diffusion(1));
+    EXPECT_EQ(sc.vert_implicit_fac[1][0], amrex::Real(0));
+    EXPECT_EQ(sc.vert_implicit_fac[1][1], amrex::Real(0));
+    EXPECT_EQ(sc.vert_implicit_fac[1][2], amrex::Real(0));
+}
+
+// Motivation: an explicit erf.implicit_*_diffusion = true is ignored only on the levels whose
+// PBL scheme owns those components; the other levels must still solve them implicitly.
+TEST(PerLevelImplicitDiffusion, UserSetFlagsSurviveOnLesLevel)
+{
+    [[maybe_unused]] ScopedParmParseString zlo_bc("zlo", "type", "surface_layer");
+    [[maybe_unused]] ScopedParmParseString mom("erf.shoc", "momentum_transport", "state_update");
+    const std::string prefix = "per_lev_imp_user_set";
+    [[maybe_unused]] ScopedParmParseString th(prefix.c_str(), "implicit_thermal_diffusion", "true");
+    [[maybe_unused]] ScopedParmParseString um(prefix.c_str(), "implicit_momentum_diffusion", "true");
+    const SolverChoice sc = init_multilevel_solver_choice(
+        prefix,
+        {"NATIVE_SHOC", "None"},
+        {"None", "Deardorff"});
+
+    EXPECT_TRUE(sc.implicit_thermal_diffusion);
+    EXPECT_TRUE(sc.implicit_momentum_diffusion);
+    EXPECT_FALSE(sc.do_implicit_thermal_diffusion(0));
+    EXPECT_FALSE(sc.do_implicit_momentum_diffusion(0));
+    EXPECT_TRUE(sc.do_implicit_thermal_diffusion(1));
+    EXPECT_TRUE(sc.do_implicit_momentum_diffusion(1));
+    EXPECT_EQ(sc.vert_implicit_fac[1][0], amrex::Real(1));
+}
+
+// Motivation: with turbChoice populated, the no-argument ownership queries mean "on every
+// level", so a mixed hierarchy in which any level's PBL scheme owns a component must report
+// that the host does not own it everywhere.
+TEST(PerLevelImplicitDiffusion, GlobalOwnershipQueriesRequireEveryLevel)
+{
+    SolverChoice sc{};
+    sc.use_native_shoc = true;
+    sc.use_pbl_column_mixing = true;
+    sc.shoc_momentum_transport = ShocMomentumTransport::None;
+    sc.turbChoice.resize(2);
+    sc.turbChoice[0].pbl_type = PBLType::NATIVE_SHOC;
+    sc.turbChoice[1].pbl_type = PBLType::MYNNEDMF;
+    sc.turbChoice[1].mynnedmf_tendencies = true;
+
+    // SHOC with momentum_transport = none leaves the momenta to the host on level 0, but
+    // MYNN-EDMF with tendency coupling owns them on level 1
+    EXPECT_TRUE(sc.host_owns_vertical_momentum_diffusion(0));
+    EXPECT_FALSE(sc.host_owns_vertical_momentum_diffusion(1));
+    EXPECT_FALSE(sc.host_owns_vertical_momentum_diffusion());
+    EXPECT_FALSE(sc.host_owns_vertical_scalar_diffusion());
+
+    // SHOC with momentum_transport = none on every level: the host owns the momenta everywhere
+    sc.turbChoice[1].pbl_type = PBLType::NATIVE_SHOC;
+    sc.turbChoice[1].mynnedmf_tendencies = false;
+    EXPECT_TRUE(sc.host_owns_vertical_momentum_diffusion());
+    EXPECT_FALSE(sc.host_owns_vertical_scalar_diffusion());
+
+    // LES on every level: the host owns everything
+    SolverChoice les{};
+    les.turbChoice.resize(2);
+    les.turbChoice[0].les_type = LESType::Deardorff;
+    les.turbChoice[1].les_type = LESType::Deardorff;
+    EXPECT_TRUE(les.host_owns_vertical_momentum_diffusion());
+    EXPECT_TRUE(les.host_owns_vertical_scalar_diffusion());
+}

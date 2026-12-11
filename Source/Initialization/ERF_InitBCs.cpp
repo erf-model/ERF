@@ -920,6 +920,9 @@ void ERF::init_bcs ()
     // Sanity check that implicit diffusion is consistent with the BC types.
     // Turn off implicit diffusion for a component if its BCs don't match
     // those allowed by the tridiagonal solver.
+    // This clears the global erf.implicit_*_diffusion flags, so it turns the component off on
+    // every level (SolverChoice::do_implicit_*_diffusion(lev)).  That is deliberate: the domain
+    // BCs are the same at every level, and any level may have grids touching zlo or zhi.
     const BCRec* bc_ptr = domain_bcs_type.data();
     Vector<int> cc_comp_map = {BCVars::RhoTheta_bc_comp, BCVars::RhoKE_bc_comp};
     Vector<std::string> cc_comp_name = {"Theta", "KE"};

@@ -407,13 +407,17 @@
 
 #include "ERF_ImplicitPre.H"
 
-            // NOTE: the implicit part of the vertical (rho theta) diffusion is not added to the flux
-            //       registers.  On anelastic and pseudo-incompressible levels no stage whose fluxes are
-            //       registered solves implicitly (RK2 turns the solve off; MidPoint solves in stage 0
-            //       but registers stage 1).  On compressible levels only the explicit (1 - fac) part is
-            //       registered in ERF_SlowRhsPre when vert_implicit_fac[2] > 0; PBL refinement boxes
-            //       must span the full vertical domain (ERF_RefineBox.cpp), so they have no interior
-            //       horizontal coarse/fine z-faces.
+            // In the stage whose fluxes are refluxed, add the implicit part of the vertical
+            // (rho theta) diffusion to the flux registers; ERF_SlowRhsPre added the explicit
+            // (1 - fac) part.  It is nonzero on the horizontal coarse/fine faces of a fine grid
+            // that does not span the column -- for example an LES level nested under a level
+            // whose PBL scheme does its own column solve.  On anelastic and pseudo-incompressible
+            // levels no refluxed stage solves implicitly (RK2 turns the solve off; MidPoint
+            // solves in stage 0 but registers stage 1), so this adds nothing there.
+            if (solverChoice.do_implicit_thermal_diffusion(level)) {
+                AddImplicitVerticalFluxesToRegisters(level, nrk, static_cast<Real>(slow_dt), scratch,
+                                                     {RhoTheta_comp}, fr_as_crse, fr_as_fine);
+            }
 
             MultiFab::Saxpy(scratch, -one_d, S_old[IntVars::cons], 1, 1, 1, 0); // scratch  := (S_new - S_old)           (for rhotheta only)
             scratch.mult(one_d / stage_dt);                                 // scratch  := (S_new - S_old) / stage_dt
