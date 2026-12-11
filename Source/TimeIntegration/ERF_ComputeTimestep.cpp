@@ -225,10 +225,10 @@ ERF::ComputeDiffusiveRates (int lev, Real& rate_mom, Real& rate_scal) const
     const auto& fac = solverChoice.vert_implicit_fac[lev];
     const int nstages = (solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible &&
                          solverChoice.timestepping_type[lev] == TimesteppingType::MidPoint) ? 2 : 3;
-    const Real e_uv = ExplicitVerticalFraction(nstages, fac, solverChoice.implicit_momentum_diffusion);
-    const Real e_th = ExplicitVerticalFraction(nstages, fac, solverChoice.implicit_thermal_diffusion);
-    const Real e_ke = ExplicitVerticalFraction(nstages, fac, solverChoice.implicit_ke_diffusion);
-    const Real e_q = ExplicitVerticalFraction(nstages, fac, solverChoice.implicit_moisture_diffusion);
+    const Real e_uv = ExplicitVerticalFraction(nstages, fac, solverChoice.do_implicit_momentum_diffusion(lev));
+    const Real e_th = ExplicitVerticalFraction(nstages, fac, solverChoice.do_implicit_thermal_diffusion(lev));
+    const Real e_ke = ExplicitVerticalFraction(nstages, fac, solverChoice.do_implicit_ke_diffusion(lev));
+    const Real e_q  = ExplicitVerticalFraction(nstages, fac, solverChoice.do_implicit_moisture_diffusion(lev));
     DiffusiveRateSettings set;
     set.variable_dz = variable_dz;
     set.has_q       = (solverChoice.moisture_type != MoistureType::None);

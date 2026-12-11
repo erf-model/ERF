@@ -2019,8 +2019,8 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
 
     if (output_bndry_planes)
     {
-      if (is_it_time_for_action(istep[0], time, dt_lev0, bndry_output_planes_interval, bndry_output_planes_per) &&
-          time >= bndry_output_planes_start_time)
+      if (is_it_time_for_action(istep[0], time, dt_lev0, bndry_output_planes_interval, bndry_output_planes_per,
+                                bndry_output_planes_start_time))
       {
          write_bndry_planes(istep[0], time+start_time);
       }
@@ -2045,18 +2045,22 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
       }
     }
 
-    // Write plane/line sampler data
-    if (line_sampler && is_it_time_for_action(nstep+1, time, dt_lev0, line_sampling_interval, line_sampling_per)) {
+    // Write plane/line sampler data, each from its own start time on (elapsed time, as for the
+    // boundary planes above)
+    if (line_sampler && is_it_time_for_action(nstep+1, time, dt_lev0, line_sampling_interval, line_sampling_per,
+                                              line_sampling_start_time)) {
         run_line_sampler(*line_sampler);
     }
-    if (plane_sampler && is_it_time_for_action(nstep+1, time, dt_lev0, plane_sampling_interval, plane_sampling_per)) {
+    if (plane_sampler && is_it_time_for_action(nstep+1, time, dt_lev0, plane_sampling_interval, plane_sampling_per,
+                                               plane_sampling_start_time)) {
         plane_sampler->get_sample_data(geom, vars_new, z_phys_cc, sampling_volfrac());
         plane_sampler->write_sample_data(t_new, istep, ref_ratio, geom);
     }
 
     // Write station time series
     if (station_sampler &&
-        is_it_time_for_action(nstep+1, time, dt_lev0, station_sampling_interval, station_sampling_per)) {
+        is_it_time_for_action(nstep+1, time, dt_lev0, station_sampling_interval, station_sampling_per,
+                              station_sampling_start_time)) {
         sample_stations(static_cast<Real>(time));
     }
 
@@ -4034,10 +4038,11 @@ ERF::InitData_post ()
             station_sampler = std::make_unique<StationSampler>(pp_prefix);
             station_sampler->setRestart(!restart_chkfile.empty());
             init_stations();
-            // Start the series at the initial condition, as WRF's tslist does.
+            // Start the series at the initial condition, as WRF's tslist does,
+            // unless erf.station_sampling_start_time starts it later.
             // A restart does not repeat it: the row at that time is already in
             // the file the earlier run wrote.
-            if (restart_chkfile.empty()) {
+            if (restart_chkfile.empty() && t_new[0] >= station_sampling_start_time) {
                 sample_stations(static_cast<Real>(t_new[0]));
             }
         }
@@ -5667,13 +5672,22 @@ ERF::ReadParameters ()
             amrex::Error("erf.output_1d_column is no longer supported; the 1D column output was removed");
         }
 
-        // Sampler output frequency
+        // Sampler output frequency, and the elapsed time [s] before which a sampler writes nothing
         pp.queryAdd("line_sampling_per", line_sampling_per);
         pp.queryAdd("line_sampling_interval", line_sampling_interval);
+        pp.queryAdd("line_sampling_start_time", line_sampling_start_time);
         pp.queryAdd("plane_sampling_per", plane_sampling_per);
         pp.queryAdd("plane_sampling_interval", plane_sampling_interval);
+        pp.queryAdd("plane_sampling_start_time", plane_sampling_start_time);
         pp.queryAdd("station_sampling_per", station_sampling_per);
         pp.queryAdd("station_sampling_interval", station_sampling_interval);
+        pp.queryAdd("station_sampling_start_time", station_sampling_start_time);
+        auto require_finite = [&] (const std::string& name, double t) {
+            if (!std::isfinite(t)) { amrex::Abort(pp_prefix + "." + name + " must be finite"); }
+        };
+        require_finite("line_sampling_start_time",    line_sampling_start_time);
+        require_finite("plane_sampling_start_time",   plane_sampling_start_time);
+        require_finite("station_sampling_start_time", station_sampling_start_time);
 
         // Specify information about outputting planes of data
         pp.queryAdd("output_bndry_planes", output_bndry_planes);

@@ -950,6 +950,21 @@ station. The deck lowers ``erf.station_buffer_steps`` to 2, well below its
 default of 100, so that a ten-step run exercises the flush path and, on the
 restart, the header check that fires with the first flush of the restarted run.
 
+``SamplerStartTime`` runs the same deck, with a vertical line and a horizontal
+plane added, without and with ``erf.line_sampling_start_time``,
+``erf.plane_sampling_start_time`` and ``erf.station_sampling_start_time``
+(``Tests/RunSamplerStartTime.cmake``). With them a sampler must write nothing
+before its start time, the station row at the initial condition included, and
+from then on what the run without them writes at the same steps: the line and
+plane plotfiles are compared at zero tolerance and the station rows as text, and
+so is the final plotfile, since a start time must not change the answer. The
+line is written every 2 steps and starts at a time it is written at; the plane is
+written at an interval in time and starts between two of its times, so that the
+test also pins that a start time does not shift the samples after it. Both tests
+set a time step of 0.125 s, so that the times are exact. ``StationSampling_StartTime_Restart``
+restarts from a checkpoint written before the stations' start time, when no
+station file exists yet, and requires the series of the run in one piece.
+
 Test Location: `Tests/test_files/StationSampling`_
 
 .. _`Tests/test_files/StationSampling`: https://github.com/erf-model/ERF/tree/development/Tests/test_files/StationSampling

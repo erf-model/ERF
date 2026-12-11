@@ -168,7 +168,7 @@ void erf_slow_rhs_pre (int level, int finest_level,
                                     (tc.pbl_type        !=       PBLType::None) );
     const bool l_use_turb       = tc.use_kturb;
 
-    const Real l_vert_implicit_fac = (solverChoice.implicit_thermal_diffusion) ?
+    const Real l_vert_implicit_fac = (solverChoice.do_implicit_thermal_diffusion(level)) ?
                                      solverChoice.vert_implicit_fac[level][nrk] : zero;
 
     const bool l_use_moisture  = (solverChoice.moisture_type != MoistureType::None);
