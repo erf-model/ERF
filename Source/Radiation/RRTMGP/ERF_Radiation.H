@@ -36,6 +36,7 @@
 #include <ERF_DataStruct.H>
 #include <ERF_EOS.H>
 #include <ERF_MorrisonEffectiveRadius.H>
+#include <ERF_WSMEffectiveRadius.H>
 
 #include <ERF_LandSurface.H>
 
@@ -313,9 +314,10 @@ private:
     bool m_ice   = false;
     int  m_qi_comp = -1;
 
-    // Morrison's droplet and ice numbers, which set the effective radii RRTMGP sees
-    // (MorrisonRadius); every other scheme gets fixed radii
-    bool m_morrison_radii = false;
+    // Whose effective radii RRTMGP sees: Morrison's (MorrisonRadius, from its droplet and
+    // ice numbers), WSM6's or WDM6's (WSMRadius, as WRF hands them to RRTMG), or fixed ones
+    enum struct EffectiveRadii { Fixed, Morrison, WSM6, WDM6 };
+    EffectiveRadii m_eff_radii = EffectiveRadii::Fixed;
     int  m_nc_comp = -1;
     int  m_ni_comp = -1;
     amrex::Real m_morrison_ndcnst = MorrisonRadius::default_ndcnst;
