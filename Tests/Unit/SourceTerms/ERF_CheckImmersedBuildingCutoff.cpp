@@ -63,6 +63,12 @@ int main (int argc, char** argv)
         // The building roof is well above the first 16-cell z tile.  A one-FAB search used
         // to truncate it there; a full-column search must retain solid cells above k = 20.
         int highest_solid = -1;
+        bool split_in_z = false;
+        const amrex::Box level_box = mask.boxArray().minimalBox();
+        for (int ibox = 0; ibox < mask.boxArray().size(); ++ibox) {
+            const amrex::Box& bx = mask.boxArray()[ibox];
+            split_in_z = split_in_z || bx.smallEnd(2) > level_box.smallEnd(2);
+        }
         for (amrex::MFIter mfi(mask); mfi.isValid(); ++mfi) {
             const auto arr = mask.const_array(mfi);
             const amrex::Box bx = mfi.validbox();
@@ -75,10 +81,10 @@ int main (int argc, char** argv)
             }
         }
         amrex::ParallelDescriptor::ReduceIntMax(highest_solid);
-        passed = highest_solid > 20;
+        passed = split_in_z && highest_solid > 20;
         if (!passed) {
             std::cerr << "Fitted immersed-building split-z check: highest solid k = "
-                      << highest_solid << "\n";
+                      << highest_solid << ", split in z = " << split_in_z << "\n";
         }
     }
     if (!passed) {

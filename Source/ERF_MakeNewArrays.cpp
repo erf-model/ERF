@@ -1304,6 +1304,11 @@ ERF::sync_immersed_landmask (int lev)
         capture_underlying_landmask(lev);
     }
     for (MFIter mfi(*lmask_lev[lev][0]); mfi.isValid(); ++mfi) {
+        // Surface arrays retain one projected FAB for every three-dimensional grid.
+        // When grids are stacked in z, only the projected FAB paired with the bottom
+        // grid owns this surface column; an upper grid's terrain_blanking FAB does not
+        // contain k=0.
+        if (grids[lev][mfi.index()].smallEnd(2) != geom[lev].Domain().smallEnd(2)) { continue; }
         const auto land = lmask_lev[lev][0]->array(mfi);
         const auto blank = terrain_blanking[lev]->const_array(mfi);
         if (building) {

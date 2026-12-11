@@ -294,6 +294,7 @@ ERF::initializeEB ()
             prob->init_buildings_surface(geom[max_level], buildings_fab, dummy_time);
             TerrainIF implicit_fun(buildings_fab, geom[max_level], stretched_dz_d[max_level],
                                    /*a_periodic_wrap=*/false,
+                                   /*a_zero_outside_data=*/false,
                                    /*a_height_is_computational=*/false,
                                    /*a_zero_height_is_regular=*/true);
             auto gshop = EB2::makeShop(implicit_fun);

@@ -15,7 +15,10 @@ endforeach()
 # check below distinguishes a full-column roof search from the former bottom-FAB truncation.
 execute_process(
   COMMAND "${ERF_EXECUTABLE}" "${INPUT_FILE}"
-    "max_step=0" "amr.max_grid_size_x=128" "amr.max_grid_size_y=128" "amr.max_grid_size_z=16"
+    "max_step=0" "amr.max_grid_size_x=64" "amr.max_grid_size_y=64" "amr.max_grid_size_z=16"
+    "amr.no_box_split_dir=-1"
+    "erf.timestepping_type=RK3_NoSubstepping"
+    "erf.vert_implicit_fac=0 0 0"
     "erf.plot_int_1=1" "erf.plot_file_1=plt" "erf.plot_vars_1=terrain_IB_mask x_velocity"
   WORKING_DIRECTORY "${run_dir}"
   RESULT_VARIABLE result OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
