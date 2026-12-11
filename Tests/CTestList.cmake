@@ -734,7 +734,7 @@ endfunction(add_test_two_stream_seb_snow)
 # the freezing leg restarted half-way, which must match it (fcompare), and on two levels;
 # warm soil, the same with and without the soil ice when there is no ice (fcompare), and
 # melting when there is; under snow (Eq. 8), also with the snow in the heat capacity of the
-# surface (Eq. 1), and under a canopy (Eqs. 11 and 17); and with
+# surface (Eq. 1) and restarted half-way, and under a canopy (Eqs. 11 and 17); and with
 # drainage toward the field capacity of the pores the ice leaves (Eq. 17a)
 # (Tests/RunTwoStreamSEBSoilIce.cmake,
 # Tests/test_files/TwoStream_SEBSoilIce/check_two_stream_seb_soil_ice.py).
@@ -764,7 +764,7 @@ function(add_test_two_stream_seb_soil_ice TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_soil_ice)
 
 # The land mask in the two-stream force-restore balance: the case's deck with erf.is_land = 1

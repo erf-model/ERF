@@ -8,6 +8,8 @@
 #                freezes, the deep layer does not;
 #   restart      the freeze leg checkpointed half-way and restarted: its last 2D plotfile
 #                equals the freeze leg's (the ice and its totals are checkpointed);
+#   snow_heat_restart   the snow_heat_freeze leg (below) checkpointed half-way and
+#                restarted: its last 2D plotfile equals the snow_heat_freeze leg's;
 #   two_level    the freeze leg on two levels, the second made over part of the domain
 #                half-way through: the budgets hold on every cell of the finest data;
 #   drain_off, drain   the cold soil with gravitational drainage, without the soil ice and
@@ -231,6 +233,16 @@ run_in(snow_heat_off simulation.log TRUE "${off_deck}" ${STEPS}
        "erf.plot2d_vars_1=${off_vars} ${snow_vars} seb_snow_density" ${snow_heat})
 run_in(snow_heat_freeze simulation.log TRUE "${INPUT}" ${STEPS}
        "erf.plot2d_vars_1=${off_vars} ${ice_vars} ${snow_vars} seb_snow_density" ${snow_heat})
+# The snow_heat_freeze leg checkpointed half-way and restarted: the heat capacity the soil
+# ice takes is formed each step from the checkpointed snow, so the restart must match.
+run_in(snow_heat_restart checkpoint.log TRUE "${INPUT}" ${chk_step}
+       "erf.plot2d_vars_1=${off_vars} ${ice_vars} ${snow_vars} seb_snow_density" ${snow_heat}
+       erf.check_int=${chk_step})
+run_in(snow_heat_restart restart.log FALSE "${INPUT}" ${STEPS}
+       "erf.plot2d_vars_1=${off_vars} ${ice_vars} ${snow_vars} seb_snow_density" ${snow_heat}
+       erf.restart=${chkfile})
+same_last_plotfile(snow_heat_freeze snow_heat_restart
+                   "${WORKING_DIRECTORY}/snow_heat_restart/fcompare.log")
 
 # The cold soil under a canopy: grassland (Noah-MP MODIS category 10) on a sandy loam, with
 # the inputs a vegetation type needs. The soil type sets the porosity.
