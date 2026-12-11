@@ -24,8 +24,9 @@ from. For each pair:
 
 1. step 1, surface layer (B00 Eqs. 9, 1, 4, 6): the frozen (melted) mass is the closed form
    m_s above from the off leg's T_s(1) and q_s(1), with d = d_s; then
-     T_s(1) = T_s_off(1) + L_f m_s / C_s,   q_s(1) = q_s_off(1) - m_s / (rho_w d_s),
+     T_s(1) = T_s_off(1) + L_f m_s / C_T,   q_s(1) = q_s_off(1) - m_s / (rho_w d_s),
      w_sf(1) = w_sf(0) + m_s / (rho_w d_s),
+   with C_T = C_s except in snow_heat_freeze (below), also in the rate of m_s;
    and T_s(1) is on the same side of T_f as T_s_off(1);
 2. every step n, deep layer (B00 Eqs. 10, 13-15, 7): the mass of the step is the closed form
    m_p from T_deep, q_deep and w_pf of the plotfile one step earlier, with d = d_2 - d_s,
@@ -49,6 +50,14 @@ snow_freeze (against snow_off): checks 1-4 with p_ng = W_n / (W_n + W_crn) of th
   the step's snow update (B00 Eq. 8 with the snow layer's cover fraction), between 0 and 1.
   The off leg's q_s(1) holds the water the hydrology took from the snow after the soil ice
   (its sublimation and melt), so check 1 starts from q_s_off(1) less that water.
+snow_heat_freeze (against snow_heat_off; seb_snow_ageing_enable): checks 1-4 as snow_freeze,
+  with the surface layer's rate and latent heat taken with the heat capacity of the surface
+  with snow (B00 Eq. 1; Douville et al. 1995, Eqs. 14-17, bare ground),
+    C_T = C_s + p_nc (1 / C_n - C_s),  p_nc = min(1, W_n / W_1),
+  1 / C_n = sqrt(lambda_n c_n tau / pi) / 2,  lambda_n = 2.22 (rho_n / rho_w)^1.88,
+  c_n = 2106 rho_n, from W_n and rho_n of the plotfile at step 0 (the balance forms it from
+  the snow at the start of the step); the deep layer keeps C_s (B00 Eq. 2). C_T must differ
+  from C_s by more than 1 %.
 veg_freeze (against veg_off): checks 1-4 with K_s = (1 - veg / 5) (1 - LAI / 30) below 1 in
   the surface layer (B00 Eq. 11) and the soil type's porosity.
 veg_ice0: the veg_freeze leg with surface ice at the start. The soil-water factor of the
@@ -160,20 +169,22 @@ def ice_inertia(tau):
     return 0.5 * math.sqrt(LAMBDA_I * C_I * RHO_I * tau / math.pi)
 
 
-def phase_change(args, t, w_liq, w_ice, d_ice, w_sat, k_s, snow_free, may_freeze):
-    """Mass frozen (> 0) or melted (< 0) in one layer over one step [kg/m^2]."""
+def phase_change(args, t, w_liq, w_ice, d_ice, w_sat, k_s, snow_free, may_freeze, c=None):
+    """Mass frozen (> 0) or melted (< 0) in one layer over one step [kg/m^2]; C is the
+    layer's heat capacity, C_T of the surface or C_s (the default) of the deep layer."""
+    c = args.c_s if c is None else c
     by_time = -math.expm1(-snow_free * args.dt / TAU_I)
     if t < T_F and may_freeze:
         eps = min(1.0, max(0.0, (w_liq - W_MIN) / w_sat))
-        rate = snow_free * k_s * eps * ice_inertia(args.tau) / (TAU_I * args.c_s)
-        by_heat = args.c_s * (T_F - t) * -math.expm1(-rate * args.dt) / L_F
+        rate = snow_free * k_s * eps * ice_inertia(args.tau) / (TAU_I * c)
+        by_heat = c * (T_F - t) * -math.expm1(-rate * args.dt) / L_F
         by_water = by_time * RHO_W * d_ice * max(0.0, w_liq - W_MIN)
         by_room = RHO_W * d_ice * max(0.0, w_sat - W_MIN - w_ice)
         return min(by_heat, by_water, by_room)
     if t > T_F and w_ice > 0.0:
         eps = min(1.0, max(0.0, w_ice / (w_sat - W_MIN)))
-        rate = snow_free * k_s * eps * ice_inertia(args.tau) / (TAU_I * args.c_s)
-        by_heat = args.c_s * (t - T_F) * -math.expm1(-rate * args.dt) / L_F
+        rate = snow_free * k_s * eps * ice_inertia(args.tau) / (TAU_I * c)
+        by_heat = c * (t - T_F) * -math.expm1(-rate * args.dt) / L_F
         by_ice = by_time * RHO_W * d_ice * w_ice
         return -min(by_heat, by_ice)
     return 0.0
@@ -184,6 +195,18 @@ def max_ice_depth(args, q_deep, w_sat):
     theta = min(max(q_deep, 0.0), w_sat)
     c_g = theta * C_WATER + (1.0 - w_sat) * C_SOIL + (w_sat - theta) * C_AIR
     return 4.0 * args.c_s / c_g
+
+
+def snow_heat_capacity(args, w_n, rho_n):
+    """C_T of the surface with snow on bare ground [J/m^2/K], Douville et al. (1995) Eqs. 14-17
+    with one C_s for the soil: C_s + p_nc (1 / C_n - C_s), p_nc = min(1, W_n / W_1)."""
+    if not w_n > 0.0:
+        return args.c_s
+    p_nc = min(1.0, w_n / args.w_1)
+    lam_n = LAMBDA_I * (rho_n / RHO_W) ** 1.88
+    c_n = C_I * rho_n
+    inv_c_n = 0.5 * math.sqrt(lam_n * c_n * args.tau / math.pi)
+    return args.c_s + p_nc * (inv_c_n - args.c_s)
 
 
 def snow_free_fraction(args, run, n, snow):
@@ -258,7 +281,7 @@ def check_deep_steps(args, run, label, w_sat, snow):
 
 
 def check_pair(args, off_name, on_name, w_sat, snow=False, canopy=False, surface='freeze',
-               deep='freeze'):
+               deep='freeze', snow_heat=False):
     off, on = Run(args, off_name), Run(args, on_name)
     label = on_name
     check_budgets(args, on, label)
@@ -283,6 +306,16 @@ def check_pair(args, off_name, on_name, w_sat, snow=False, canopy=False, surface
     t_d, q_d = on.get(1, 'seb_t_deep'), on.get(1, 'seb_q_deep')
     t_d_off, q_d_off = off.get(1, 'seb_t_deep'), off.get(1, 'seb_q_deep')
     decay = math.exp(-args.dt / args.tau)
+    # C_T of the surface layer: the balance's, from the snow at the start of step 1.
+    if snow_heat:
+        c_t = [snow_heat_capacity(args, w, r) for w, r in
+               zip(off.get(0, 'seb_snow_swe'), off.get(0, 'seb_snow_density'))]
+        for c, v in enumerate(c_t):
+            if not abs(v - args.c_s) > 0.01 * args.c_s:
+                raise CheckError(f"{label}: C_T {v} at cell {c} is within 1 % of C_s; the "
+                                 "check would not show which one the soil ice uses")
+    else:
+        c_t = [args.c_s] * len(on.xs)
     m_s_all = []
     for c in range(len(on.xs)):
         k_s = (1.0 - veg[c] / K_2) * (1.0 - (args.lai if canopy else 0.0) / K_3)
@@ -293,7 +326,7 @@ def check_pair(args, off_name, on_name, w_sat, snow=False, canopy=False, surface
             raise CheckError(f"{label}: snow-free fraction {snow_free[c]} at cell {c} is not "
                              "between 0 and 1; the check would not show it")
         m_s = phase_change(args, t_star[c], q_star[c], w_sf0[c], args.d_s, w_sat, k_s,
-                           snow_free[c], True)
+                           snow_free[c], True, c_t[c])
         if (surface == 'freeze' and not m_s > 0.0) or (surface == 'melt' and not m_s < 0.0):
             raise CheckError(f"{label}: the closed form gives no surface {surface} at cell {c} "
                              f"(T_s = {t_star[c]}, q_s = {q_star[c]}, w_sf = {w_sf0[c]})")
@@ -303,7 +336,7 @@ def check_pair(args, off_name, on_name, w_sat, snow=False, canopy=False, surface
               f"{label}: change of the surface ice in step 1, cell {c} (B00 Eq. 6)")
         close(q_s[c] - q_off[c], -m_s / (RHO_W * args.d_s), 1e-8, 1e-15,
               f"{label}: change of q_s in step 1, cell {c} (B00 Eq. 4)")
-        close(t_s[c] - t_star[c], L_F * m_s / args.c_s, 1e-8, 1e-11,
+        close(t_s[c] - t_star[c], L_F * m_s / c_t[c], 1e-8, 1e-11,
               f"{label}: latent heat in T_s at step 1, cell {c} (B00 Eq. 1)")
         if (t_star[c] - T_F) * (t_s[c] - T_F) < 0.0:
             raise CheckError(f"{label}: T_s crossed T_f in step 1, cell {c} "
@@ -318,6 +351,8 @@ def check_pair(args, off_name, on_name, w_sat, snow=False, canopy=False, surface
     extra = ''
     if snow:
         extra = f", snow-free fraction {min(snow_free):.4f}"
+    if snow_heat:
+        extra += f", C_T {c_t[0]:.6g} J/m^2/K"
     if canopy:
         extra = f", canopy factor {(1.0 - veg[0] / K_2) * (1.0 - args.lai / K_3):.4f}"
     print(f"PASS {label}: step 1 surface {m_s_all[0]:+.6e} kg/m^2 (T_s {t_star[0]:.4f} -> "
@@ -371,6 +406,13 @@ def check_snow(args):
         close(f, args.w_crn / (args.swe0 + args.w_crn), 1e-4, 0.0,
               f"snow_off: snow-free fraction at step 1, cell {c}")
     check_pair(args, 'snow_off', 'snow_freeze', args.w_sat, snow=True)
+
+
+def check_snow_heat(args):
+    off = Run(args, 'snow_heat_off')
+    for c, r in enumerate(off.get(0, 'seb_snow_density')):
+        close(r, args.rho_n0, 1e-14, 0.0, f"snow_heat_off: seb_snow_density at step 0, cell {c}")
+    check_pair(args, 'snow_heat_off', 'snow_heat_freeze', args.w_sat, snow=True, snow_heat=True)
 
 
 def check_veg(args):
@@ -476,6 +518,9 @@ def main():
     parser.add_argument('--melt-ice-deep', type=float, required=True)
     parser.add_argument('--swe0', type=float, required=True, help='initial SWE of the snow legs')
     parser.add_argument('--w-crn', type=float, required=True, help='seb_snow_critical_swe_kg_m2')
+    parser.add_argument('--rho-n0', type=float, required=True,
+                        help='snow density at the start of the snow_heat legs')
+    parser.add_argument('--w-1', type=float, required=True, help='seb_snow_thermal_swe_kg_m2')
     parser.add_argument('--lai', type=float, required=True, help='seb_leaf_area_index')
     parser.add_argument('--veg-w-sat', type=float, required=True, help="the soil type's porosity")
     parser.add_argument('--veg-w-fc', type=float, required=True)
@@ -485,8 +530,8 @@ def main():
     parser.add_argument('--w-fc', type=float, required=True, help='seb_soil_moisture_fc')
     parser.add_argument('--c3-m', type=float, required=True, help='seb_drainage_c3_m')
     args = parser.parse_args()
-    checks = [check_freeze, check_deep_limit, check_melt, check_snow, check_veg, check_veg_ice0,
-              check_drain, check_two_level]
+    checks = [check_freeze, check_deep_limit, check_melt, check_snow, check_snow_heat, check_veg,
+              check_veg_ice0, check_drain, check_two_level]
     failed = False
     for check in checks:
         try:

@@ -6476,9 +6476,10 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | of the surface: the first step prints a warning when it is |                    |                  |
 |                                                    | above the estimated stable step of the balance (65 s for   |                    |                  |
 |                                                    | the defaults). Needs seb_snow_enable (giving it without,   |                    |                  |
-|                                                    | even as false, stops at start-up); stops with              |                    |                  |
-|                                                    | seb_soil_freezing_enable. false: constant snow albedo, no  |                    |                  |
-|                                                    | density, results unchanged                                 |                    |                  |
+|                                                    | even as false, stops at start-up). With                    |                    |                  |
+|                                                    | seb_soil_freezing_enable the latent heat of the surface    |                    |                  |
+|                                                    | ice uses this heat capacity. false: constant snow albedo,  |                    |                  |
+|                                                    | no density, results unchanged                              |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_density_min_kg_m3**       | Density of new snow [kg/m^3] (Douville et al. 1995, Eq.    | Real > 0 and < the | 100.0            |
 |                                                    | 13: 100). Must be below seb_snow_density_max_kg_m3. Giving | maximum; stops at  |                  |
@@ -6562,8 +6563,10 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | one porosity for the run, not each column's soil type's.   |                    |                  |
 |                                                    | Water columns hold no soil ice. Not included:              |                    |                  |
 |                                                    | sublimation of soil ice and the change of the soil thermal |                    |                  |
-|                                                    | coefficient with ice. false: no soil ice, results          |                    |                  |
-|                                                    | unchanged                                                  |                    |                  |
+|                                                    | coefficient with ice. With seb_snow_ageing_enable the      |                    |                  |
+|                                                    | latent heat of the surface ice uses the heat capacity of   |                    |                  |
+|                                                    | the surface with snow (their Eq. 1). false: no soil ice,   |                    |                  |
+|                                                    | results unchanged                                          |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_ice_sfc_default**         | Ice content of the surface layer at the start [m^3/m^3 of  | Real in [0,        | 0.0              |
 |                                                    | liquid water equivalent], every land column and level; a   | porosity - 0.01];  |                  |
