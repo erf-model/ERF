@@ -4833,7 +4833,7 @@ The inputs and rules that apply to buildings only (the 50 m resolution cutoff, t
 |                                   | those faces whose fine solid fractions spread (max -     |                    |                  |
 |                                   | min) by at least this; 0 turns the check off             |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.if_building_edge_ncells**   | number of fine cells along each lateral edge of an       | Integer >= 0       | 10               |
+| **erf.if_building_edge_ncells**   | number of fine cells along each lateral edge of an       | Integer >= 0       | 0                |
 |                                   | immersed-building fine patch where building blanking     |                    |                  |
 |                                   | and its landmask designation are suppressed; applies     |                    |                  |
 |                                   | at coarse/fine and nonperiodic physical edges, not       |                    |                  |

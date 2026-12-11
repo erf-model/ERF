@@ -3329,7 +3329,7 @@ struct SolverChoice {
     amrex::Real if_small_volfrac         = amrex::Real(0.005);  // [-] eb2.small_volfrac
     std::string if_average_down          = "plain";  // or fluid_mass
     amrex::Real if_cf_mismatch_warning   = amrex::Real(0.75); // erf.if_cf_mismatch_warning: c/f surface mismatch threshold
-    int         if_building_edge_ncells = 10; // fine cells excluded at lateral immersed-building patch edges
+    int         if_building_edge_ncells = 0; // fine cells excluded at lateral immersed-building patch edges
     bool        cf_loglaw_fill           = false;    // erf.cf_loglaw_fill: log-law share of the wall coarse face's flux
     amrex::Real cf_loglaw_z0             = amrex::Real(-1.0); // erf.cf_loglaw_z0 [m]; < 0: resolved from if_z0 / most.z0
 
