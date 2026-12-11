@@ -147,15 +147,22 @@ Radiation::Radiation (const int& lev,
     m_qi_comp = sc.moisture_indices.qi;
     m_ice = (m_qi_comp >= 0);
 
-    // Morrison predicts the ice number and carries the droplet number, from which
-    // its own effective radii follow (issue #5560)
+    // The effective radii follow from the microphysics where it has a size distribution
+    // to give them (issue #5560): Morrison predicts the ice number and carries the droplet
+    // number; WSM6 and WDM6 diagnose the ice number from the ice mass, and WDM6 predicts
+    // the droplet number
     if (sc.moisture_type == MoistureType::Morrison ||
         sc.moisture_type == MoistureType::Morrison_NoIce) {
-        m_morrison_radii = true;
+        m_eff_radii = EffectiveRadii::Morrison;
         m_nc_comp = sc.moisture_indices.nc;
         m_ni_comp = sc.moisture_indices.ni;
         ParmParse pp_morr("erf");
         pp_morr.query("morrison_ndcnst", m_morrison_ndcnst);
+    } else if (sc.moisture_type == MoistureType::WSM6) {
+        m_eff_radii = EffectiveRadii::WSM6;
+    } else if (sc.moisture_type == MoistureType::WDM6) {
+        m_eff_radii = EffectiveRadii::WDM6;
+        m_nc_comp = sc.moisture_indices.nc;
     }
 
     // Check if we have a land surface model enabled
@@ -735,7 +742,7 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
     bool moist = m_moist;
     bool ice   = m_ice;
     const int qi_comp = m_qi_comp;
-    const bool morrison_radii = m_morrison_radii;
+    const EffectiveRadii eff_radii = m_eff_radii;
     const int nc_comp = m_nc_comp;
     const int ni_comp = m_ni_comp;
     const Real ndcnst = m_morrison_ndcnst;
@@ -848,17 +855,25 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
 
             // NOTE: These are in units of micron!
             //       Morrison's come from its size distributions, with its constant droplet
-            //       number standing in where the state has none yet; the other schemes get
-            //       fixed radii (the constants in P3's p3_main_impl.hpp)
+            //       number standing in where the state has none yet; WSM6's and WDM6's are
+            //       WRF's effectRad; the other schemes get fixed radii (the constants in
+            //       P3's p3_main_impl.hpp)
             Real rel = MorrisonRadius::default_rel;
             Real rei = MorrisonRadius::default_rei;
-            if (morrison_radii) {
+            if (eff_radii == EffectiveRadii::Morrison) {
                 Real nc = (nc_comp >= 0) ? std::max(cons_arr(i,j,k,nc_comp)/r, Real(0.)) : Real(0.);
                 if (nc <= Real(0.)) { nc = ndcnst * Real(1.0e6) / r; }
                 rel = MorrisonRadius::cloud_effective_radius(qc, nc, p_lay_tab(icol,ilay), t_lay_tab(icol,ilay));
                 if (ni_comp >= 0) {
                     rei = MorrisonRadius::ice_effective_radius(qi, std::max(cons_arr(i,j,k,ni_comp)/r, Real(0.)));
                 }
+            } else if (eff_radii == EffectiveRadii::WSM6) {
+                rel = WSMRadius::wsm6_cloud_effective_radius(qc, r);
+                rei = WSMRadius::ice_effective_radius(qi, r);
+            } else if (eff_radii == EffectiveRadii::WDM6) {
+                const Real nc = std::max(cons_arr(i,j,k,nc_comp)/r, Real(0.));
+                rel = WSMRadius::wdm6_cloud_effective_radius(qc, nc, r);
+                rei = WSMRadius::ice_effective_radius(qi, r);
             }
             eff_radius_qc_tab(icol,ilay) = (qc>Real(0.)) ? rel : Real(0.);
             eff_radius_qi_tab(icol,ilay) = (qi>Real(0.)) ? rei : Real(0.);
