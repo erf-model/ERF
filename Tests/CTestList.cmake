@@ -9614,6 +9614,46 @@ if(ERF_ENABLE_FFT)
         "erf.plot_file_1=plt_b erf.use_fft=false")
 endif()
 
+#=============================================================================
+# Forced triply periodic anelastic HIT custom-forcing regression test
+#=============================================================================
+function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
+    set(TEST_FILES_DIR "HITAnelasticForcing")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+
+    set(test_input "${CURRENT_TEST_BINARY_DIR}/HITAnelasticForcing.i")
+    set(test_simulation_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.simulation.log")
+    set(test_checker_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.checker.log")
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${test_input}"
+        "-DCOMMON_OPTIONS=${COMMON_OPTIONS}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DSIMULATION_LOG=${test_simulation_log}"
+        "-DCHECKER_LOG=${test_checker_log}"
+        "-DCHECKER=$<TARGET_FILE:erf_hit_anelastic_forcing_check>"
+        "-DPLOTFILE_INIT=${CURRENT_TEST_BINARY_DIR}/plt_forced00000"
+        "-DPLOTFILE_FORCED=${CURRENT_TEST_BINARY_DIR}/plt_forced00005"
+        "-DPLOTFILE_UNFORCED=${CURRENT_TEST_BINARY_DIR}/plt_unforced00005"
+        "-DDIV_TOL=${DIV_TOL}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunHITAnelasticForcing.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;anelastic"
+        ATTACHED_FILES_ON_FAIL "${test_simulation_log}.forced;${test_simulation_log}.unforced;${test_checker_log}")
+endfunction(add_test_hit_anelastic_forcing)
+
+add_test_hit_anelastic_forcing(AnelasticHIT_CustomForcing "${_tp_anelastic_mlmg_tol}" "${_tp_anelastic_poisson}")
+
 # Tiling and OpenMP threading invariance, bit for bit (ctest -L tiling)
 include("${CMAKE_CURRENT_LIST_DIR}/TilingInvariance.cmake")
 

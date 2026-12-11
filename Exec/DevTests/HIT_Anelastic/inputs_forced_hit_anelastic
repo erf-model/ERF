@@ -1,0 +1,77 @@
+# ------------------  INPUTS TO MAIN PROGRAM  -------------------
+# Forced stationary Homogeneous Isotropic Turbulence (HIT) in anelastic mode
+# on a triply periodic cube [0, 2*pi]^3 with solenoidal constant-power
+# large-scale momentum forcing and zero-mean correlated scalar forcing.
+
+max_step = 400
+stop_time = 20.0
+
+amrex.fpe_trap_invalid = 1
+
+# PROBLEM SIZE & GEOMETRY
+geometry.prob_lo     = 0.0 0.0 0.0
+geometry.prob_hi     = 6.2831853071795865 6.2831853071795865 6.2831853071795865
+amr.n_cell           = 96 96 96
+amr.max_grid_size    = 48
+amr.no_box_split_dir = -1
+
+geometry.is_periodic = 1 1 1
+
+# TIME STEP CONTROL
+erf.cfl                  = 0.5
+erf.compressibility_type = "Anelastic"
+erf.timestepping_type    = "RK2"
+erf.use_gravity          = false
+erf.use_fft              = true
+
+# DIAGNOSTICS & VERBOSITY
+erf.sum_interval = 20
+erf.v            = 1
+amr.v            = 1
+
+# REFINEMENT / REGRIDDING
+amr.max_level    = 0
+
+# CHECKPOINT & PLOTFILES
+erf.check_file   = chk
+erf.check_int    = -1
+erf.plot_file_1  = plt
+erf.plot_int_1   = 100
+erf.plot_vars_1  = density theta scalar x_velocity y_velocity z_velocity vorticity divU
+
+# ADVECTION & MOLECULAR DIFFUSION (DNS / ILES / LES)
+erf.dycore_horiz_adv_type  = "Centered_6th"
+erf.dycore_vert_adv_type   = "Centered_6th"
+erf.dryscal_horiz_adv_type = "Centered_6th"
+erf.dryscal_vert_adv_type  = "Centered_6th"
+erf.transport_scalar       = true
+
+erf.les_type          = "None"
+erf.pbl_type          = "None"
+erf.molec_diff_type   = "ConstantAlpha"
+erf.dynamic_viscosity = 0.008568   # mu = rho_0 * nu (nu = 0.0072 m^2/s at rho_0 ~ 1.1846 kg/m^3)
+erf.alpha_T           = 0.0072
+erf.alpha_C           = 0.0072
+erf.rho0_trans        = 1.184644
+
+# CUSTOM FORCING HOOKS
+erf.add_custom_momentum_forcing        = true
+erf.add_custom_scalar_forcing          = true
+erf.add_custom_rhotheta_forcing        = true
+erf.spatial_rhotheta_forcing           = true
+erf.custom_forcing_uses_primitive_vars = true
+
+# PROBLEM PARAMETERS
+erf.prob_name          = "hit_anelastic"
+erf.init_type          = "Uniform"
+prob.case_type         = "forced_hit"
+prob.p_amb             = 98000.0
+prob.T_amb             = 288.15
+prob.V_0               = 0.28
+prob.high_k_init_frac  = 0.35
+prob.theta_pert_amp    = 0.08
+prob.scalar_pert_amp   = 0.08
+prob.eps_target        = 3.2e-4
+prob.source_std_theta  = 0.015
+prob.source_std_scalar = 0.015
+prob.corr_target       = 0.50
