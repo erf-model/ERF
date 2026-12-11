@@ -183,14 +183,14 @@ void erf_make_tau_terms (int level, int nrk,
             tbxxz.grow(IntVect(1,1,0));
             tbxyz.grow(IntVect(1,1,0));
 
-            if (bxcc.smallEnd(2) != domain.smallEnd(2)) {
+            if (geom.isPeriodic(2) || bxcc.smallEnd(2) != domain.smallEnd(2)) {
                  bxcc.growLo(2,1);
                 tbxxy.growLo(2,1);
                 tbxxz.growLo(2,1);
                 tbxyz.growLo(2,1);
             }
 
-            if (bxcc.bigEnd(2) != domain.bigEnd(2)) {
+            if (geom.isPeriodic(2) || bxcc.bigEnd(2) != domain.bigEnd(2)) {
                  bxcc.growHi(2,1);
                 tbxxy.growHi(2,1);
                 tbxxz.growHi(2,1);
@@ -665,12 +665,12 @@ void erf_make_tau_terms (int level, int nrk,
                 tbxxy.grow(IntVect(-1,-1,0));
                 tbxxz.grow(IntVect(-1,-1,0));
                 tbxyz.grow(IntVect(-1,-1,0));
-                if (tbxxy.smallEnd(2) > domlo_z) {
+                if (geom.isPeriodic(2) || tbxxy.smallEnd(2) > domlo_z) {
                     tbxxy.growLo(2,-1);
                     tbxxz.growLo(2,-1);
                     tbxyz.growLo(2,-1);
                 }
-                if (tbxxy.bigEnd(2) < domhi_z) {
+                if (geom.isPeriodic(2) || tbxxy.bigEnd(2) < domhi_z) {
                     tbxxy.growHi(2,-1);
                     tbxxz.growHi(2,-1);
                     tbxyz.growHi(2,-1);

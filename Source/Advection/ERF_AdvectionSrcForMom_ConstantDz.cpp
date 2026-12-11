@@ -66,7 +66,7 @@ AdvectionSrcForMom_ConstantDz (const Box& bxx, const Box& bxy, const Box& bxz,
 {
     BL_PROFILE_VAR("AdvectionSrcForMom_ConstantDz", AdvectionSrcForMom_ConstantDz);
 
-    AMREX_ALWAYS_ASSERT(bxz.smallEnd(2) > 0);
+    AMREX_ALWAYS_ASSERT(bxz.smallEnd(2) > 0 || lo_z_face < 0);
 
     auto dxInv = cellSizeInv[0], dyInv = cellSizeInv[1], dzInv = cellSizeInv[2];
 
