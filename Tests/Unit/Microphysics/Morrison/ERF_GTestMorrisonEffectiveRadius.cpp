@@ -4,6 +4,7 @@
 #include <limits>
 
 #include <AMReX_Gpu.H>
+#include <AMReX_Math.H>
 #include <AMReX_REAL.H>
 
 #include <gtest/gtest.h>
@@ -29,11 +30,23 @@ Real cloud_radius_reference (Real qc, Real nc, Real p, Real t)
     const double dum  = double(p) / (287.15 * double(t));
     double pgam = 0.0005714 * (double(nc) / 1.0e6 * dum) + 0.2714;
     pgam = std::min(std::max(1.0 / (pgam * pgam) - 1.0, 2.0), 10.0);
-    const double cons26 = M_PI / 6.0 * 997.0;
+    const double cons26 = amrex::Math::pi<double>() / 6.0 * 997.0;
     double lamc = std::cbrt(cons26 * double(nc) * std::tgamma(pgam + 4.0)
                             / (double(qc) * std::tgamma(pgam + 1.0)));
     lamc = std::min(std::max(lamc, (pgam + 1.0) / 60.0e-6), (pgam + 1.0) / 1.0e-6);
     return Real(std::tgamma(pgam + 4.0) / std::tgamma(pgam + 3.0) / lamc / 2.0 * 1.0e6);
+}
+
+// The device lambda lives here, not in a TEST body: nvcc rejects extended lambdas
+// in the private TestBody member that the TEST macro generates
+void device_radii (amrex::Gpu::DeviceVector<Real>& out)
+{
+    Real* o = out.data();
+    amrex::ParallelFor(1, [=] AMREX_GPU_DEVICE (int)
+    {
+        o[0] = MorrisonRadius::ice_effective_radius(Real(1.0e-5), Real(1.0e5));
+        o[1] = MorrisonRadius::cloud_effective_radius(Real(5.0e-4), Real(2.5e8), Real(9.0e4), Real(285.0));
+    });
 }
 
 } // namespace
@@ -43,7 +56,7 @@ TEST(MorrisonEffectiveRadius, IceRadiusFollowsIceNumber)
     // Cirrus-like: qi = 1e-5 kg/kg, ni = 1e5 /kg
     const Real qi = Real(1.0e-5);
     const Real ni = Real(1.0e5);
-    const double lam = std::cbrt(500.0 * M_PI * double(ni) / double(qi));
+    const double lam = std::cbrt(500.0 * amrex::Math::pi<double>() * double(ni) / double(qi));
     const Real expected = Real(1.5e6 / lam);
     const Real rei = MorrisonRadius::ice_effective_radius(qi, ni);
     EXPECT_NEAR(rei, expected, rel_tol() * expected);
@@ -97,12 +110,7 @@ TEST(MorrisonEffectiveRadius, CloudRadiusMatchesGammaForm)
 TEST(MorrisonEffectiveRadius, CallableOnDevice)
 {
     amrex::Gpu::DeviceVector<Real> out(2);
-    Real* o = out.data();
-    amrex::ParallelFor(1, [=] AMREX_GPU_DEVICE (int)
-    {
-        o[0] = MorrisonRadius::ice_effective_radius(Real(1.0e-5), Real(1.0e5));
-        o[1] = MorrisonRadius::cloud_effective_radius(Real(5.0e-4), Real(2.5e8), Real(9.0e4), Real(285.0));
-    });
+    device_radii(out);
     amrex::Vector<Real> h(2);
     amrex::Gpu::copy(amrex::Gpu::deviceToHost, out.begin(), out.end(), h.begin());
     EXPECT_NEAR(h[0], MorrisonRadius::ice_effective_radius(Real(1.0e-5), Real(1.0e5)), rel_tol() * h[0]);
