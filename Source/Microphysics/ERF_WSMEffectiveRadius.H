@@ -92,7 +92,7 @@ Real wsm6_cloud_effective_radius (const Real qc, const Real rho) noexcept
  * this: lamc = 2 Gamma(5/3) (pi denr nc / (6 rho qc))^(1/3) and the radius is 1/lamc.
  *
  * @param qc  Cloud water mixing ratio (kg/kg)
- * @param nc  Droplet number, as WDM6 carries it (state component divided by rho)
+ * @param nc  Droplet number concentration (m^-3), the state component itself
  * @param rho Air density (kg/m^3)
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE

@@ -99,6 +99,16 @@ WDM6 (WRF Double-Moment 6-class) microphysics scheme for ERF. This implementatio
 - RhoQ8: nn (total aerosol/CCN number, #/m³)
 - RhoQ9: nr (rain drop number, #/m³)
 
+WDM6 uses its numbers as concentrations (#/m³): the droplet and rain slopes
+(`lamdac`, `lamdar`), the `ccn0` seed and the `nn` bounds all assume it. A
+concentration is the ρ-weighted form of a number mixing ratio
+(n [#/m³] = ρ · N [#/kg]), so RhoQ7-9 hold the concentrations directly, with
+no extra factor of ρ. Transport then conserves number like every other
+ρ-weighted species, and `RhoQ/ρ` (as written to plotfiles for `nc`, `nn`,
+`nr`) is a number mixing ratio in #/kg. WRF's Registry labels QNCLOUD, QNRAIN
+and QNCCN "# kg(-1)" but uses them as concentrations and advects them as
+mixing ratios; ERF does not reproduce that inconsistency (issue #5629).
+
 Note: `nn` is NOT ice number (`ni` in Morrison). WDM6 is double-moment for liquid only.
 
 ### Additional Parameters
@@ -109,9 +119,9 @@ Note: `nn` is NOT ice number (`ni` in Morrison). WDM6 is double-moment for liqui
   - Used for maritime vs continental CCN behavior
 
 ### Physical Bounds
-- `nc >= ncmin = 1e1 #/kg`
-- `nr >= nrmin = 1e-2 #/kg`
-- `nn >= 0 #/kg` (can deplete as CCN activate)
+- `nc >= ncmin = 1e1 #/m³`
+- `nr >= nrmin = 1e-2 #/m³`
+- `1e8 <= nn <= 2e10 #/m³` (100-20000 cm⁻³; can deplete as CCN activate)
 
 ## Testing
 
