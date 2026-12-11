@@ -43,6 +43,12 @@
 class Radiation : public IRadiation {
 public:
 
+    // Whose effective radii RRTMGP sees: Morrison's (MorrisonRadius, from its droplet and
+    // ice numbers), WSM6's or WDM6's (WSMRadius, as WRF hands them to RRTMG), or fixed ones.
+    // Public because a copy is captured in a device lambda, which nvcc forbids for a
+    // private type.
+    enum struct EffectiveRadii { Fixed, Morrison, WSM6, WDM6 };
+
     // Constructor
     Radiation (const int& lev,
                SolverChoice& sc);
@@ -314,9 +320,6 @@ private:
     bool m_ice   = false;
     int  m_qi_comp = -1;
 
-    // Whose effective radii RRTMGP sees: Morrison's (MorrisonRadius, from its droplet and
-    // ice numbers), WSM6's or WDM6's (WSMRadius, as WRF hands them to RRTMG), or fixed ones
-    enum struct EffectiveRadii { Fixed, Morrison, WSM6, WDM6 };
     EffectiveRadii m_eff_radii = EffectiveRadii::Fixed;
     int  m_nc_comp = -1;
     int  m_ni_comp = -1;
