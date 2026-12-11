@@ -288,6 +288,17 @@
             MultiFab::Add(ymom_src, m_structure_crse_src[level][1], 0, 0, 1, 0);
             MultiFab::Add(zmom_src, m_structure_crse_src[level][2], 0, 0, 1, 0);
         }
+        // The structures' heat (rho theta), on the model's level and restricted onto the coarser
+        // ones, the same way; cc_src was rebuilt by make_sources above at this stage
+        if (m_structure_model && m_structure_model->has_heat_sources()) {
+            if (level == m_structure_model->level(finest_level)) {
+                m_structure_model->add_heat_sources(level, cc_src, RhoTheta_comp);
+            } else if (level < m_structure_model->level(finest_level) &&
+                       level < static_cast<int>(m_structure_crse_heat.size()) &&
+                       m_structure_crse_heat[level].isDefined()) {
+                MultiFab::Add(cc_src, m_structure_crse_heat[level], 0, RhoTheta_comp, 1, 0);
+            }
+        }
 #endif
 
         // Nudging of the velocity towards observations at stations

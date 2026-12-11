@@ -101,8 +101,8 @@ compute_terrain_top_and_bottom (const MultiFab& mf_PH,
  * @param[out] z_phys MultiFab specifying the node-centered z coordinates.
  * @param[in] NC_PH_fab MultiFab storing WRF perturbation geopotential data.
  * @param[in] NC_PHB_fab MultiFab storing WRF base-state geopotential data.
- * @param[in] avg_grid_faces_to_nodes Whether to average the wrfinput heights onto the nodes
- *                                   rather than reconstructing nodal heights from them.
+ * @param[in] terrain_reconstruction Average the wrfinput heights onto the nodes, or
+ *                                  reconstruct the nodal surface from them (Exact or Lim4).
  */
 void
 init_terrain_from_wrfinput (int lev,
@@ -112,7 +112,7 @@ init_terrain_from_wrfinput (int lev,
                             MultiFab* z_phys_nd,
                             const MultiFab& NC_PH_fab,
                             const MultiFab& NC_PHB_fab,
-                            const bool& avg_grid_faces_to_nodes);
+                            NodalTerrainReconstruction terrain_reconstruction);
 
 /**
  * Interpolate a field read from a wrfinput file onto a vertical grid that is refined
@@ -1589,7 +1589,8 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
         FineTerrain fine_terrain = FineTerrain::None;
         MultiFab z_phys_interp;
 
-        if (lev > 0 && terrain_smoothing != 0 && !solverChoice.avg_grid_faces_to_nodes) {
+        if (lev > 0 && terrain_smoothing != 0 &&
+            solverChoice.terrain_reconstruction != NodalTerrainReconstruction::Average) {
             // Determine fine terrain mode
             fine_terrain = which_fine_terrain();
 
@@ -1597,7 +1598,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
             // the fine terrain detail onto the interpolated coarse mesh. Interpolate mode
             // would leave a mismatch between the fine terrain surface (from wrfinput_d0N) and
             // the interpolated coarse mesh above it, causing grid inconsistencies and NaNs.
-            // NOTE: This transform requirement does not apply when avg_grid_faces_to_nodes = true,
+            // NOTE: This transform requirement does not apply when terrain_reconstruction = Average,
             //       which uses a different terrain handling path.
             if (fine_terrain != FineTerrain::Transform) {
                 Abort("terrain_smoothing = " + std::to_string(terrain_smoothing) +
@@ -1625,9 +1626,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
         }
 
         init_terrain_from_wrfinput(lev, geom[lev], z_top, boxes_at_level[lev][0], z_phys_nd[lev].get(),
-                                   mf_PH, *mf_PHB, solverChoice.avg_grid_faces_to_nodes);
+                                   mf_PH, *mf_PHB, solverChoice.terrain_reconstruction);
         z_phys_nd[lev]->FillBoundary(geom[lev].periodicity());
-        if (!solverChoice.avg_grid_faces_to_nodes) {
+        if (solverChoice.terrain_reconstruction != NodalTerrainReconstruction::Average) {
 #ifdef AMREX_USE_FLOAT
             const Real tol = Real(1.e-4);
 #else
@@ -1838,7 +1839,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 if (min_dz <= zero) {
                     Error("The mesh built from the wrfinput terrain has a non-positive first "
                           "layer thickness; the WRF terrain is too rough to represent on the "
-                          "ERF nodal mesh.  Consider running with erf.avg_grid_faces_to_nodes = true.");
+                          "ERF nodal mesh.  Consider running with erf.terrain_reconstruction = average.");
                 }
             }
         }
@@ -3219,7 +3220,7 @@ refine_fab_in_z (const FArrayBox& crse_fab,
 /**
  * Helper function for initializing terrain coordinates from a WRF dataset.
  *
- * With avg_grid_faces_to_nodes every nodal height is averaged from the file.  Otherwise
+ * With terrain_reconstruction = Average every nodal height is averaged from the file.  Otherwise
  * only the surface is reconstructed, and the caller builds the rest of the column with
  * make_terrain_fitted_coords.
  *
@@ -3230,6 +3231,8 @@ refine_fab_in_z (const FArrayBox& crse_fab,
  * @param z_phys MultiFab specifying the node-centered z coordinates of the terrain
  * @param mf_PH MultiFab storing WRF perturbation geopotential data
  * @param mf_PHB MultiFab storing WRF base-state geopotential data
+ * @param terrain_reconstruction Average the file's heights onto the nodes, or reconstruct
+ *                               the surface from them (Exact or Lim4)
  */
 void
 init_terrain_from_wrfinput (int /*lev*/,
@@ -3239,11 +3242,11 @@ init_terrain_from_wrfinput (int /*lev*/,
                             MultiFab* z_phys_nd,
                             const MultiFab& mf_PH,
                             const MultiFab& mf_PHB,
-                            const bool& avg_grid_faces_to_nodes)
+                            NodalTerrainReconstruction terrain_reconstruction)
 {
     Print() << "Constructing nodal heights (z_phys_nd)" << std::endl;
 
-    if (avg_grid_faces_to_nodes) {
+    if (terrain_reconstruction == NodalTerrainReconstruction::Average) {
         for ( MFIter mfi(*z_phys_nd); mfi.isValid(); ++mfi )
         {
             Box gtbx = mfi.growntilebox();
@@ -3401,7 +3404,8 @@ init_terrain_from_wrfinput (int /*lev*/,
 
         // Solve for the nodal heights of the surface
         FArrayBox z_slice_erf = reconstruct_nodal_height_slice(z_face_dom_slice, geom,
-                                                               z_slice_wrf, klo, "WRF z-faces");
+                                                               z_slice_wrf, klo, "WRF z-faces",
+                                                               terrain_reconstruction);
 
         // Copy back to z_phys, filling the lateral ghost nodes
         fill_nodal_level_from_slice(*z_phys_nd, klo, z_slice_erf);
@@ -3447,7 +3451,7 @@ init_terrain_from_wrfinput (int /*lev*/,
                 Error("Non-finite nodal heights produced by the terrain reconstruction");
             }
         }
-    } // avg_grid_faces_to_nodes
+    } // terrain_reconstruction
 }
 
 /**

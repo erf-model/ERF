@@ -208,14 +208,19 @@ This may be controlled with the ``erf.beta_s`` parameter.
 
 Over steep terrain more off-centering may be needed.  With ``erf.use_variable_beta_s = true``,
 :math:`\beta_s` is instead defined on each :math:`w`-face from the slopes of the coordinate
-surface and the vertical acoustic Courant number there.  With
+surface and the vertical acoustic Courant number there.  Rather than using the smallest
+:math:`\beta_s` that is neutrally stable (amplification factor of exactly one), which leaves
+marginal modes undamped, :math:`\beta_s` is chosen so that the maximum amplification factor
+per substep is a target value :math:`\lambda = 0.98`: just enough off-centering to damp every
+mode, and no more, so that the dissipation added is the minimum consistent with stability.
+With
 
 .. math::
 
-   \sigma^2 = \max\left(h_\xi^2 + h_\eta^2, \, 0.021\right), \qquad
+   \sigma^2 = h_\xi^2 + h_\eta^2, \qquad
    b = \frac{\sigma^2}{2 + \sigma^2}, \qquad
    Z = \frac{2 c_s \delta \tau}{\Delta z}, \qquad
-   Z_{crit} = \frac{2 \sqrt{1 + \sigma^2}}{\sigma^2 \, (1 + b) / 2},
+   Z_{crit} = \frac{2 \sqrt{1 + \sigma^2}}{\max(\sigma^2, 10^{-4}) \, (1 + b) / 2},
 
 where :math:`c_s = \sqrt{\gamma p / \rho}` is the sound speed (evaluated with the dry
 :math:`\gamma`, also with moisture) and :math:`\Delta z` the vertical grid spacing at the face,
@@ -223,38 +228,57 @@ we take
 
 .. math::
 
-   \beta_s = b + w(s) \left[ \min\left(\sigma^2, 1\right) - b \right], \qquad
+   \beta_s = \beta_{lo} + w(s) \left( \beta_{hi} - \beta_{lo} \right), \qquad
    w(s) = s^2 (3 - 2 s), \qquad
    s = \min\left(\max\left(\frac{Z - \alpha Z_{crit}}{(1 - \alpha) Z_{crit}}, \, 0\right), \, 1\right),
 
-with :math:`\alpha = 0.5`.
+with :math:`\alpha = 0.5`, where :math:`\beta_{lo}` is the smaller root of
 
-The low-:math:`Z` value :math:`b` follows the low-dissipation branch of the maximum
-amplification factor, i.e. the stability limit of the weak, propagating instability at small
-:math:`Z`, and the high-:math:`Z` value :math:`\min(\sigma^2, 1)` the high-dissipation branch,
-which controls the strong, non-propagating instability at large :math:`Z`.  :math:`Z_{crit}` is
-where the low-dissipation branch ceases to apply; it is evaluated with :math:`\beta_2` taken from
-the low-:math:`Z` value :math:`b`.  Rather than switching between the two branches at
-:math:`Z_{crit}`, which would make :math:`\beta_s` jump by about a factor of two between faces,
-stages or substeps, the smoothstep weight :math:`w` blends them over
-:math:`Z \in [\alpha Z_{crit}, Z_{crit}]`: :math:`\beta_s = b` for :math:`Z \le \alpha Z_{crit}`
-and :math:`\beta_s = \min(\sigma^2, 1)` for :math:`Z \ge Z_{crit}`.
+.. math::
 
-Note that no upper cap is applied to :math:`\beta_s`: on faces with :math:`\sigma^2 \ge 1` and
-:math:`Z \ge Z_{crit}` (e.g. :math:`Z_{crit} \approx 4.2` for :math:`\sigma^2 = 1`), we get
-:math:`\beta_s = 1`, i.e. a fully implicit, first-order and strongly damping, vertical acoustic
-update on those faces.
+   \left(1 - \lambda^2\right) \beta^2 - 2 \left(1 + \lambda^2 + \sigma^2\right) \beta
+   + \left(1 - \lambda^2 + 2 \sigma^2\right) = 0
+
+(evaluated as :math:`\beta_{lo} = 2 c / (-b_q + \sqrt{b_q^2 - 4 a c})` for the quadratic
+:math:`a \beta^2 + b_q \beta + c`, which does not cancel and remains finite as
+:math:`1 - \lambda^2 \to 0`), and
+
+.. math::
+
+   \beta_{hi} = \min\left( \frac{2 \sigma^2 + 1 - \lambda}{1 + \lambda}, \, 1 \right).
+
+The low-:math:`Z` value :math:`\beta_{lo}` follows the low-dissipation branch of the maximum
+amplification factor, which controls the weak, propagating instability at small :math:`Z`, and
+the high-:math:`Z` value :math:`\beta_{hi}` the high-dissipation branch, which controls the
+strong, non-propagating instability at large :math:`Z`.  Each is the :math:`\beta_s` at which
+the amplification factor on its branch equals :math:`\lambda`; for :math:`\lambda = 1` they
+reduce to the neutral stability limits :math:`b` and :math:`\min(\sigma^2, 1)`.  Because the
+target is set through :math:`\lambda` rather than through the terrain slope, no floor on
+:math:`\sigma^2` is needed to obtain damping over flat terrain.  :math:`Z_{crit}` is where the
+low-dissipation branch ceases to apply; it is evaluated with :math:`\beta_2` taken from the
+neutral low-:math:`Z` value :math:`b`, and :math:`\sigma^2` is bounded below by
+:math:`10^{-4}` there only to avoid a division by zero.  Rather than switching between the two
+branches at :math:`Z_{crit}`, which would make :math:`\beta_s` jump between faces, stages or
+substeps, the smoothstep weight :math:`w` blends them over
+:math:`Z \in [\alpha Z_{crit}, Z_{crit}]`: :math:`\beta_s = \beta_{lo}` for
+:math:`Z \le \alpha Z_{crit}` and :math:`\beta_s = \beta_{hi}` for :math:`Z \ge Z_{crit}`.
+
+Note that the only upper cap on :math:`\beta_s` is the one in :math:`\beta_{hi}`: on faces with
+:math:`\sigma^2 \ge \lambda = 0.98` and :math:`Z \ge Z_{crit}` (e.g.
+:math:`Z_{crit} \approx 4.2` for :math:`\sigma^2 = 1`), we get :math:`\beta_s = 1`, i.e. a
+fully implicit, first-order and strongly damping, vertical acoustic update on those faces.
 
 The vertical flux on a face is then weighted by
 :math:`\beta_1` and :math:`\beta_2` of that face, and the :math:`W^{\prime \prime}` equation on a
 face by :math:`\beta_2` of that face, so that the entries of the tridiagonal system for the face
 :math:`k` carry :math:`\beta_2` of face :math:`k` times :math:`\beta_2` of face :math:`k-1`,
-:math:`k` or :math:`k+1`.  Without terrain, :math:`\sigma^2` takes its floor value, chosen so
-that the amplification factor of the flat-terrain eigenvalue is about 0.99 per substep; then
-:math:`Z_{crit} \approx 190` and :math:`\beta_s` lies between :math:`b \approx 0.010` and
-:math:`0.021`.  Over flat terrain, ``erf.use_variable_beta_s`` therefore gives less acoustic
-damping than the default constant :math:`\beta_s = 0.1`; only the local stability limit on each
-face is met.
+:math:`k` or :math:`k+1`.  Without terrain, :math:`\sigma^2 = 0`, so
+:math:`Z_{crit} = 4 \times 10^4` and in practice :math:`\beta_s = \beta_{lo} = \beta_{hi} =
+(1 - \lambda)/(1 + \lambda) \approx 0.0101`.  Since the amplification factor applies each
+substep, the damping of the least-damped mode over a large step is :math:`\lambda^{n_{sub}}`.
+Over flat terrain, ``erf.use_variable_beta_s`` therefore gives less acoustic damping than the
+default constant :math:`\beta_s = 0.1`; only the target amplification factor on each face is
+met.
 
 If ``erf.use_variable_beta_s`` is not given in the inputs, it is turned on automatically when
 the constant :math:`\beta_s` would be unstable.  On a terrain-fitted mesh with implicit
@@ -262,7 +286,7 @@ substepping, ERF compares ``erf.beta_s`` with the largest :math:`h_\xi^2 + h_\et
 :math:`w`-faces of each level whenever the level has a new set of grids (at initialization, on
 the first step after a restart, and right after a regrid, before the new grids take a step), and
 every coarse step on a moving terrain.  If ``erf.beta_s`` is below :math:`\min(\sigma^2, 1)`,
-the high-:math:`Z` stability limit, on any level, ``erf.use_variable_beta_s`` is set to true for
+the neutral (:math:`\lambda = 1`) high-:math:`Z` stability limit, on any level, ``erf.use_variable_beta_s`` is set to true for
 all levels for the rest of the run and a message is printed.  The switch is saved in the
 checkpoint, so a restarted run keeps it.  Setting ``erf.use_variable_beta_s = false`` explicitly
 keeps the constant ``erf.beta_s``.
