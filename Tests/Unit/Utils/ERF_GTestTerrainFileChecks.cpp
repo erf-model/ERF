@@ -644,7 +644,7 @@ TEST(TerrainFileChecks, CroppedTerrainIFIsZeroOutsideItsData)
     heights.setVal<RunOn::Gpu>(Real(4.), building_nodes, 0, 1);
 
     Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
-    const TerrainIF local(heights, geom, dz, false, true);
+    const TerrainIF local(heights, geom, dz, false, true, false, true);
     const Vector<Real> host = cropped_terrain_if_values(local);
     EXPECT_NEAR(host[0], Real(2.), tol);
     EXPECT_NEAR(host[1], Real(-2.0001), tol);
@@ -665,13 +665,35 @@ TEST(TerrainFileChecks, ZeroHeightBuildingMapBuildsAnAllRegularEBLevel)
     heights.setVal<RunOn::Gpu>(Real(0.));
     Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
 
-    const TerrainIF local(heights, geom, dz, false, true);
+    const TerrainIF local(heights, geom, dz, false, true, false, true);
     auto shop = EB2::makeShop(local);
     EB2::Build(shop, geom, 0, 0, 4, false);
     auto* index_space = &EB2::IndexSpace::top();
     const EB2::Level& level = index_space->getLevel(geom);
     EXPECT_TRUE(level.isAllRegular());
     EXPECT_TRUE(level.boxArray().empty());
+    EB2::IndexSpace::erase(index_space);
+}
+
+// A zero height is no building only for the building path. EB terrain at the lower domain
+// boundary must retain its wall rather than being moved below the domain.
+TEST(TerrainFileChecks, ZeroHeightTerrainAtDomainBottomRemainsAnEBWall)
+{
+    const Box domain(IntVect(0,0,0), IntVect(7,7,3));
+    const RealBox rb({Real(0.), Real(0.), Real(0.)},
+                     {Real(8.), Real(8.), Real(4.)});
+    const Geometry geom(domain, rb, CoordSys::cartesian, {0, 0, 0});
+    FArrayBox heights(makeSlab(surroundingNodes(domain), 2, 0), 1);
+    heights.setVal<RunOn::Gpu>(Real(0.));
+    Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
+
+    const TerrainIF terrain(heights, geom, dz);
+    auto shop = EB2::makeShop(terrain);
+    EB2::Build(shop, geom, 0, 0, 4, false);
+    auto* index_space = &EB2::IndexSpace::top();
+    const EB2::Level& level = index_space->getLevel(geom);
+    EXPECT_FALSE(level.isAllRegular());
+    EXPECT_FALSE(level.boxArray().empty());
     EB2::IndexSpace::erase(index_space);
 }
 

@@ -330,7 +330,9 @@ ERF::initializeEB ()
             double dummy_time = 0.0;
             prob->init_buildings_surface(geom[max_level], buildings_fab, dummy_time);
             TerrainIF implicit_fun(buildings_fab, geom[max_level], stretched_dz_d[max_level],
-                                   /*a_periodic_wrap=*/false, local_buildings_fab);
+                                   /*a_periodic_wrap=*/false, local_buildings_fab,
+                                   /*a_height_is_computational=*/false,
+                                   /*a_zero_height_is_regular=*/true);
             auto gshop = EB2::makeShop(implicit_fun);
             EB2::Build(gshop, this->Geom(), ngrow_for_eb);
 #if USE_FC_FACTORY
@@ -565,7 +567,7 @@ ERF::build_fitted_building_eb (int lev)
         Gpu::streamSynchronize();
 
         TerrainIF mapped_if(*mapped_building_roof[lev], geom[lev], stretched_dz_d[lev],
-                            geom[lev].isAnyPeriodic(), true, true);
+                            geom[lev].isAnyPeriodic(), true, true, true);
         auto shop = EB2::makeShop(mapped_if);
         EB2::Build(shop, geom[lev], 0, 0, ngrow_for_eb, false);
 #if USE_FC_FACTORY

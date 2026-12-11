@@ -38,12 +38,16 @@ public:
      * \param a_height_is_computational The table values are computational z coordinates obtained
      *        by inverting the completed mapped mesh, rather than physical heights to map through
      *        a_dz_stretched.
+     * \param a_zero_height_is_regular Interpret a zero table value as no building, represented
+     *        by a surface just below the domain. Terrain callers leave this false so terrain at
+     *        the domain bottom remains an EB wall.
      */
     TerrainIF (amrex::FArrayBox const& a_z_terrain, amrex::Geometry const& a_geom,
                amrex::Gpu::DeviceVector<amrex::Real>& a_dz_stretched,
                bool a_periodic_wrap = false,
                bool a_zero_outside_data = false,
-               bool a_height_is_computational = false)
+               bool a_height_is_computational = false,
+               bool a_zero_height_is_regular = false)
         : terr_arr(a_z_terrain.const_array()),
           dz_s(a_dz_stretched.data()),
           dx(a_geom.CellSize(0)),
@@ -61,6 +65,7 @@ public:
           per_y(a_periodic_wrap && a_geom.isPeriodic(1)),
           zero_outside_data(a_zero_outside_data),
           height_is_computational(a_height_is_computational),
+          zero_height_is_regular(a_zero_height_is_regular),
           regular_offset(amrex::Real(1.e-4)*std::min({dx,dy,dz})),
           data_x_lo(prob_lo_x + a_z_terrain.box().smallEnd(0)*dx),
           data_x_hi(prob_lo_x + a_z_terrain.box().bigEnd(0)*dx),
@@ -178,7 +183,9 @@ public:
             const amrex::Real w22 = (x-x1)*(y-y1)/denom;
             terr_z = w11*terr_arr(i1,j1,0) + w12*terr_arr(i1,j2,0) + w21*terr_arr(i2,j1,0) + w22*terr_arr(i2,j2,0);
         }
-        if (terr_z <= prob_lo_z) { terr_z = prob_lo_z-regular_offset; }
+        if (zero_height_is_regular && terr_z <= prob_lo_z) {
+            terr_z = prob_lo_z-regular_offset;
+        }
         return -(z_mapped - terr_z);
     }
 
@@ -214,6 +221,8 @@ protected:
     bool zero_outside_data;
     //! Whether terrain heights and the query z already use the computational coordinate.
     bool height_is_computational;
+    //! Whether a zero height denotes no building rather than terrain on the lower boundary.
+    bool zero_height_is_regular;
     //! Small distance below the domain used to represent the absence of a building.
     amrex::Real regular_offset;
     //! Physical extent of the stored horizontal slab.
