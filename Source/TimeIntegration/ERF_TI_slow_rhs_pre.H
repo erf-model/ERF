@@ -138,6 +138,10 @@
                      forest_drag, &S_old[IntVars::cons],
                      true, ib_wall_hfx[level].get(), ib_wall_ktarget[level].get(), ib_wall_qfx[level].get());
 
+        if (solverChoice.custom_scalar_forcing) {
+            prob->add_custom_scalar_sources(old_stage_time, S_data[IntVars::cons], cc_src, fine_geom);
+        }
+
 #ifdef ERF_USE_DUST
         // *****************************************************************************
         // The dust model's emission, settling and deposition, added AFTER
@@ -274,6 +278,12 @@
                          (solverChoice.custom_binary_lateral_forcing? &forecast_state_interp[level] : nullptr),
                          sounding_at_level(level), lsf_at_level(level), lsf_data[level],
                          get_eb(level), true);
+
+        if (solverChoice.custom_momentum_forcing) {
+            prob->add_custom_momentum_sources(old_stage_time, S_data[IntVars::cons],
+                                              xvel_new, yvel_new, zvel_new,
+                                              xmom_src, ymom_src, zmom_src, fine_geom);
+        }
 
 #ifdef ERF_USE_MOVING_BODIES
         // The structures' force on the air (erf.structures.model), fixed over the step

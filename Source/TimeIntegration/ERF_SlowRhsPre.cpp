@@ -1,4 +1,6 @@
 
+#include <limits>
+
 #include "AMReX_MultiFab.H"
 #include "AMReX_iMultiFab.H"
 #include "AMReX_ArrayLim.H"
@@ -431,7 +433,9 @@ void erf_slow_rhs_pre (int level, int finest_level,
         {
             avg_xmom[mfi].template setVal<RunOn::Device>(0,mfi.nodaltilebox(0));
             avg_ymom[mfi].template setVal<RunOn::Device>(0,mfi.nodaltilebox(1));
-            avg_zmom[mfi].template setVal<RunOn::Device>(0,ShrinkZmomBoxAtDomainEnds(mfi.nodaltilebox(2), domain));
+            Box zbx_avg = geom.isPeriodic(2) ? mfi.nodaltilebox(2)
+                                             : ShrinkZmomBoxAtDomainEnds(mfi.nodaltilebox(2), domain);
+            avg_zmom[mfi].template setVal<RunOn::Device>(0,zbx_avg);
         }
     }
 
@@ -463,8 +467,10 @@ void erf_slow_rhs_pre (int level, int finest_level,
             }
         }
 
-        // We don't compute a source term for z-momentum on the bottom or top domain boundary
-        tbz = ShrinkZmomBoxAtDomainEnds(tbz, domain);
+        // We don't compute a source term for z-momentum on non-periodic bottom or top domain boundaries
+        if (!geom.isPeriodic(2)) {
+            tbz = ShrinkZmomBoxAtDomainEnds(tbz, domain);
+        }
 
         const Array4<const Real> & cell_data  = S_data[IntVars::cons].array(mfi);
         const Array4<const Real> & cell_prim  = S_prim.array(mfi);
@@ -808,8 +814,8 @@ void erf_slow_rhs_pre (int level, int finest_level,
         // *****************************************************************************
         // Define updates in the RHS of {x, y, z}-momentum equations
         // *****************************************************************************
-        int lo_z_face = domain.smallEnd(2);
-        int hi_z_face = domain.bigEnd(2)+1;
+        int lo_z_face = geom.isPeriodic(2) ? (std::numeric_limits<int>::lowest() / 2) : domain.smallEnd(2);
+        int hi_z_face = geom.isPeriodic(2) ? (std::numeric_limits<int>::max() / 2)    : (domain.bigEnd(2) + 1);
 
         AdvectionSrcForMom(mfi, tbx, tby, tbz, tbx_grown, tby_grown, tbz_grown,
                            rho_u_rhs, rho_v_rhs, rho_w_rhs,

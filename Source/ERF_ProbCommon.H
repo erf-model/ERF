@@ -237,6 +237,25 @@ public:
         }
     }
 
+    virtual void
+    add_custom_scalar_sources (const double& /*time*/,
+                               const amrex::MultiFab& /*cons_state*/,
+                               amrex::MultiFab& /*cc_src*/,
+                               const amrex::Geometry& /*geom*/)
+    {}
+
+    virtual void
+    add_custom_momentum_sources (const double& /*time*/,
+                                 const amrex::MultiFab& /*cons_state*/,
+                                 const amrex::MultiFab& /*xvel*/,
+                                 const amrex::MultiFab& /*yvel*/,
+                                 const amrex::MultiFab& /*zvel*/,
+                                 amrex::MultiFab& /*xmom_src*/,
+                                 amrex::MultiFab& /*ymom_src*/,
+                                 amrex::MultiFab& /*zmom_src*/,
+                                 const amrex::Geometry& /*geom*/)
+    {}
+
     /**
      * Function to update the vertical velocity profile, used to add subsidence
      * source terms for x-mom, y-mom, rho*theta, rho*Q1, and rho*Q2.

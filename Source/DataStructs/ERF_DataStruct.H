@@ -1860,6 +1860,8 @@ struct SolverChoice {
 
         pp.queryAdd("add_custom_rhotheta_forcing", custom_rhotheta_forcing);
         pp.queryAdd("add_custom_moisture_forcing", custom_moisture_forcing);
+        pp.queryAdd("add_custom_scalar_forcing", custom_scalar_forcing);
+        pp.queryAdd("add_custom_momentum_forcing", custom_momentum_forcing);
         pp.queryAdd("add_custom_w_subsidence", custom_w_subsidence);
         pp.queryAdd("add_do_theta_advection", do_theta_advection);  // If true, apply custom subsidence to (rho*theta) when add_custom_w_subsidence is used
         pp.queryAdd("add_do_mom_advection", do_mom_advection);      // If true, apply custom subsidence to momentum when add_custom_w_subsidence is used
@@ -3314,6 +3316,8 @@ struct SolverChoice {
     // User-specified forcings in problem definition
     bool custom_rhotheta_forcing  = false;
     bool custom_moisture_forcing  = false;
+    bool custom_scalar_forcing    = false;
+    bool custom_momentum_forcing  = false;
     bool custom_w_subsidence      = false;
     bool do_theta_advection       = true;   // Apply custom vertical subsidence to (rho*theta) equation when using custom w subsidence
     bool do_mom_advection         = true;  // Apply custom vertical subsidence to momentum equations when using custom w subsidence

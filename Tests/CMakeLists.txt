@@ -184,6 +184,22 @@ if(ERF_ENABLE_TESTS)
     ${CMAKE_CURRENT_SOURCE_DIR}/StationSeriesCheck.cpp)
   target_compile_features(erf_station_series_check PRIVATE cxx_std_17)
 
+  # Motivation: triply periodic (1 1 1) anelastic runs must be translation-invariant
+  # across z = prob_lo[2] <-> prob_hi[2] and across z-split boxes, and agree between
+  # 3-D periodic FFT::Poisson and MLMG projections.
+  add_executable(erf_triply_periodic_anelastic_check
+    ${CMAKE_CURRENT_SOURCE_DIR}/TriplyPeriodicAnelasticCheck.cpp)
+  target_link_libraries(erf_triply_periodic_anelastic_check PRIVATE AMReX::amrex)
+  target_compile_features(erf_triply_periodic_anelastic_check PRIVATE cxx_std_17)
+
+  # Motivation: stage-level custom 3-D momentum and passive-scalar forcing in
+  # hit_anelastic must conserve mean density and scalar mass while actively
+  # injecting kinetic energy and scalar variance relative to an unforced control.
+  add_executable(erf_hit_anelastic_forcing_check
+    ${CMAKE_CURRENT_SOURCE_DIR}/HITAnelasticForcingCheck.cpp)
+  target_link_libraries(erf_hit_anelastic_forcing_check PRIVATE AMReX::amrex)
+  target_compile_features(erf_hit_anelastic_forcing_check PRIVATE cxx_std_17)
+
   if(ERF_ENABLE_CUDA)
     foreach(_erf_test_tool IN ITEMS
         erf_shoc_plotfile_check
@@ -198,7 +214,9 @@ if(ERF_ENABLE_TESTS)
         erf_cloud_chamber_wall_dt_guard_check
         erf_immersed_average_down_check
         erf_immersed_cf_heat_balance_check
-        erf_immersed_flat_equivalence_check)
+        erf_immersed_flat_equivalence_check
+        erf_triply_periodic_anelastic_check
+        erf_hit_anelastic_forcing_check)
       setup_target_for_cuda_compilation(${_erf_test_tool})
     endforeach()
   endif()

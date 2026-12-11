@@ -276,7 +276,7 @@ ERF::FillIntermediatePatch (int lev, double time_d,
                                     (solverChoice.terrain_type == TerrainType::EB);
         IntVect ngu = (!all_mom_ghosts) ? IntVect(1,1,1) : mfs_vel[Vars::xvel]->nGrowVect();
         IntVect ngv = (!all_mom_ghosts) ? IntVect(1,1,1) : mfs_vel[Vars::yvel]->nGrowVect();
-        IntVect ngw = (!all_mom_ghosts) ? IntVect(1,1,0) : mfs_vel[Vars::zvel]->nGrowVect();
+        IntVect ngw = (!all_mom_ghosts) ? IntVect(1,1,geom[lev].isPeriodic(2) ? 1 : 0) : mfs_vel[Vars::zvel]->nGrowVect();
 
         const MultiFab* c_vfrac = nullptr;
         if (solverChoice.terrain_type == TerrainType::EB) {

@@ -9537,6 +9537,123 @@ if(ERF_ENABLE_NETCDF AND NOT WIN32 AND ERF_TEST_PYTHON)
   endif()
 endif()
 
+#=============================================================================
+# Triply periodic (geometry.is_periodic = 1 1 1) anelastic regression tests
+#=============================================================================
+function(add_test_triply_periodic_anelastic TEST_NAME SHIFT_X SHIFT_Y SHIFT_Z TOL COMMON_OPTIONS OPTIONS_A OPTIONS_B)
+    set(TEST_FILES_DIR "TriplyPeriodicAnelastic")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+
+    set(test_input "${CURRENT_TEST_BINARY_DIR}/TriplyPeriodicAnelastic.i")
+    set(test_simulation_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.simulation.log")
+    set(test_checker_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.checker.log")
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${test_input}"
+        "-DCOMMON_OPTIONS=${COMMON_OPTIONS}"
+        "-DOPTIONS_A=${OPTIONS_A}"
+        "-DOPTIONS_B=${OPTIONS_B}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DSIMULATION_LOG=${test_simulation_log}"
+        "-DCHECKER_LOG=${test_checker_log}"
+        "-DCHECKER=$<TARGET_FILE:erf_triply_periodic_anelastic_check>"
+        "-DPLOTFILE_A=${CURRENT_TEST_BINARY_DIR}/plt_a00010"
+        "-DPLOTFILE_B=${CURRENT_TEST_BINARY_DIR}/plt_b00010"
+        "-DSHIFT_X=${SHIFT_X}"
+        "-DSHIFT_Y=${SHIFT_Y}"
+        "-DSHIFT_Z=${SHIFT_Z}"
+        "-DTOL=${TOL}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTriplyPeriodicAnelastic.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;anelastic"
+        ATTACHED_FILES_ON_FAIL "${test_simulation_log}.a;${test_simulation_log}.b;${test_checker_log}")
+endfunction(add_test_triply_periodic_anelastic)
+
+if(ERF_PRECISION STREQUAL "SINGLE")
+    set(_tp_anelastic_poisson "erf.poisson_reltol=1.0e-5 erf.poisson_abstol=1.0e-6")
+    set(_tp_anelastic_mlmg_tol "5.0e-4")
+    set(_tp_anelastic_fft_tol  "5.0e-5")
+else()
+    set(_tp_anelastic_poisson "erf.poisson_reltol=1.0e-11 erf.poisson_abstol=1.0e-13")
+    set(_tp_anelastic_mlmg_tol "1.0e-9")
+    set(_tp_anelastic_fft_tol  "1.0e-11")
+endif()
+
+# Shift geometry.prob_lo and prob_hi by (3, 5, 7) cells of dx = 2*pi/16 on an 8-box
+# (2x2x2) decomposition so vortex cores and shear layers cross both interior z-box seams
+# and the periodic z = prob_lo[2] <-> prob_hi[2] boundary.
+set(_tp_shifted_bounds "erf.plot_file_1=plt_b geometry.prob_lo=1.1780972450961725 1.9634954084936208 2.7488935718910691 geometry.prob_hi=7.4612825522757589 8.2466807156732073 9.0320788790706556")
+
+add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_MLMG
+    3 5 7 "${_tp_anelastic_mlmg_tol}"
+    "erf.use_fft=false ${_tp_anelastic_poisson}"
+    "erf.plot_file_1=plt_a"
+    "${_tp_shifted_bounds}")
+
+if(ERF_ENABLE_FFT)
+    add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_FFT
+        3 5 7 "${_tp_anelastic_fft_tol}"
+        "erf.use_fft=true"
+        "erf.plot_file_1=plt_a"
+        "${_tp_shifted_bounds}")
+
+    add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_FFT_MLMG_Parity
+        0 0 0 "${_tp_anelastic_mlmg_tol}"
+        "${_tp_anelastic_poisson}"
+        "erf.plot_file_1=plt_a erf.use_fft=true"
+        "erf.plot_file_1=plt_b erf.use_fft=false")
+endif()
+
+#=============================================================================
+# Forced triply periodic anelastic HIT custom-forcing regression test
+#=============================================================================
+function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
+    set(TEST_FILES_DIR "HITAnelasticForcing")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+
+    set(test_input "${CURRENT_TEST_BINARY_DIR}/HITAnelasticForcing.i")
+    set(test_simulation_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.simulation.log")
+    set(test_checker_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.checker.log")
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${test_input}"
+        "-DCOMMON_OPTIONS=${COMMON_OPTIONS}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DSIMULATION_LOG=${test_simulation_log}"
+        "-DCHECKER_LOG=${test_checker_log}"
+        "-DCHECKER=$<TARGET_FILE:erf_hit_anelastic_forcing_check>"
+        "-DPLOTFILE_INIT=${CURRENT_TEST_BINARY_DIR}/plt_forced00000"
+        "-DPLOTFILE_FORCED=${CURRENT_TEST_BINARY_DIR}/plt_forced00005"
+        "-DPLOTFILE_UNFORCED=${CURRENT_TEST_BINARY_DIR}/plt_unforced00005"
+        "-DDIV_TOL=${DIV_TOL}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunHITAnelasticForcing.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;anelastic"
+        ATTACHED_FILES_ON_FAIL "${test_simulation_log}.forced;${test_simulation_log}.unforced;${test_checker_log}")
+endfunction(add_test_hit_anelastic_forcing)
+
+add_test_hit_anelastic_forcing(AnelasticHIT_CustomForcing "${_tp_anelastic_mlmg_tol}" "${_tp_anelastic_poisson}")
+
 # Tiling and OpenMP threading invariance, bit for bit (ctest -L tiling)
 include("${CMAKE_CURRENT_LIST_DIR}/TilingInvariance.cmake")
 

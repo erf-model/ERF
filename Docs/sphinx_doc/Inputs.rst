@@ -3693,6 +3693,12 @@ function(s).
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_moisture_forcing**         | add the problem-specific moisture source term            | Boolean            | false            |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.add_custom_scalar_forcing**           | add problem-specific cell-centered conserved scalar      | Boolean            | false            |
+|                                             | source terms via ``add_custom_scalar_sources()``         |                    |                  |
++---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.add_custom_momentum_forcing**         | add problem-specific 3-D MAC face momentum source terms  | Boolean            | false            |
+|                                             | via ``add_custom_momentum_sources()``                    |                    |                  |
++---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_w_subsidence**             | Apply the user-defined vertical velocity profile for use | Boolean            | false            |
 |                                             | in calculating subsidence source terms                   |                    |                  |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
