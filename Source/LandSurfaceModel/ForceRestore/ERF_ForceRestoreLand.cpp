@@ -415,6 +415,20 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                                                m_t_sfc[lev]->DistributionMap(), 1, 0);
         c_surface->setVal(rad_choice.seb_surface_heat_capacity);
     }
+    // The snow water at the start of the step, for the snow-free fraction 1 - p_ng of the
+    // soil ice (Boone et al. 2000, Eq. 8; erf-model/ERF#5636). The snow step below changes
+    // the snow; the soil ice takes p_ng from the same snow as the balance's heat capacity
+    // and albedo, so a pack that melts out or a fall of new snow in the step acts from
+    // the next step on.
+    // The snow layer and the soil ice, both run below after the balance.
+    const bool snow_on = rad_choice.seb_snow_enable && m_snow.defined(lev);
+    const bool ice_on = rad_choice.seb_soil_freezing_enable && m_soil_ice.defined(lev);
+    std::unique_ptr<MultiFab> swe_start;
+    if (snow_on && ice_on) {
+        const MultiFab& swe = *m_snow.swe(lev);
+        swe_start = std::make_unique<MultiFab>(swe.boxArray(), swe.DistributionMap(), 1, 0);
+        MultiFab::Copy(*swe_start, swe, 0, 0, 1, 0);
+    }
 
     // GPU-safe update for prognostic T_s and q_s with reductions
     ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax, ReduceOpSum> prog_reduce_ops;
@@ -577,7 +591,6 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     // The snow layer (ERF_ForceRestoreSnow.H), between the balance and the
     // hydrology: it takes the frozen precipitation, lowers T_s where snow melts
     // and leaves the melt water for the hydrology step below.
-    const bool snow_on = rad_choice.seb_snow_enable && m_snow.defined(lev);
     if (snow_on) {
         amrex::Real t_s_sum_snow = 0.0;
         amrex::Real t_s_max_snow = -std::numeric_limits<amrex::Real>::max();
@@ -624,13 +637,15 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     // water freezes or ice melts at the temperatures the balance and the snow left, the
     // latent heat changes T_s and T_deep, and the hydrology below sees the pore space the
     // ice leaves.
-    const bool ice_on = rad_choice.seb_soil_freezing_enable && m_soil_ice.defined(lev);
     if (ice_on) {
         // The surface ice takes the balance's heat capacity: with the snow in it there must
         // be a field of it, and without, none (the soil ice then uses C_s, as the balance).
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE((c_surface != nullptr) == snow_in_heat,
             "ForceRestoreLand: the heat capacity of the surface for the soil ice does not "
             "match the balance's (snow in the heat capacity or not)");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE((swe_start != nullptr) == snow_on,
+            "ForceRestoreLand: the start-of-step snow for the soil ice does not match the "
+            "snow layer (on or off)");
         amrex::Real t_s_sum_ice = 0.0;
         amrex::Real t_s_max_ice = -std::numeric_limits<amrex::Real>::max();
         amrex::Real q_s_sum_ice = 0.0;
@@ -640,7 +655,7 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         const bool vegetated = rad_choice.seb_vegetation_type != 0 && m_moisture[lev] != nullptr;
         const ForceRestoreSoilIce::StepSums is = m_soil_ice.step(
             lev, *m_t_sfc[lev], *m_t_deep[lev], *m_q_sfc[lev], *m_q_deep[lev],
-            snow_on ? m_snow.swe(lev) : nullptr,
+            swe_start.get(),
             vegetated ? m_moisture[lev].get() : nullptr, erf_surface_moisture::VegetationFraction,
             footprint, c_surface.get(), dt_step, ForceRestoreSoilIce::params(rad_choice),
             t_s_sum_ice, t_s_max_ice, q_s_sum_ice, q_s_max_ice, land_mask);

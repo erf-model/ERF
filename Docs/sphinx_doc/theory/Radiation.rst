@@ -2047,7 +2047,11 @@ where
   :math:`K_3` = 30 is the insulation by the canopy (B00 Eq. 11), 1 on bare ground, with the
   column's vegetation fraction and ``seb_leaf_area_index``;
 - :math:`p_{ng} = W_n/(W_n + W_{crn})` is the snow cover fraction of the snow layer above
-  (zero without ``seb_snow_enable``);
+  (zero without ``seb_snow_enable``), from the snow at the start of the step, as the
+  balance's heat capacity and albedo; snow that falls or melts out in a step acts from the
+  next step on. This lag of one step is as large as that of the snow after the step, with
+  the other sign: a 5 kg m\ :sup:`-2` pack melting 20 mm a day moves the snow-free fraction
+  by 5 x 10\ :sup:`-4` in a 60 s step, 3 % in a 3600 s step;
 - :math:`\delta_{pf}` is 1 while the ice of the lower layer is shallower than the depth the
   daily temperature wave reaches and 0 beyond it (B00 Eqs. 13-15):
 
