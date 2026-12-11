@@ -1534,6 +1534,7 @@ public:
     void make_metrics_from_finest (int lev);
     void update_zsfc_nd        (int lev);
     void make_terrain_blanking (int lev);
+    void capture_underlying_landmask (int lev);
     void sync_immersed_landmask (int lev);
     void rebuild_fitted_building_fillpatch_index_space ();
 
@@ -2228,6 +2229,9 @@ private:
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>>  sst_lev;
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>>  tsk_lev;
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::iMultiFab>>> lmask_lev;
+    // Original 0/1 land-water classification, before immersed buildings temporarily
+    // replace it with 2.  This lets a moved building footprint restore water as water.
+    amrex::Vector<std::unique_ptr<amrex::iMultiFab>> underlying_lmask_lev;
 
     // Land grid types and urban fraction
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::iMultiFab>>> land_type_lev;

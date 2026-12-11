@@ -1240,6 +1240,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
 
     std::unique_ptr<MultiFab>  old_psfc      = std::move(mf_PSFC[lev]);
     std::unique_ptr<iMultiFab> old_lmask     = retain(    lmask_lev,lev);
+    std::unique_ptr<iMultiFab> old_underlying_lmask = std::move(underlying_lmask_lev[lev]);
     std::unique_ptr<iMultiFab> old_land_type = retain(land_type_lev,lev);
     std::unique_ptr<iMultiFab> old_soil_type = retain(soil_type_lev,lev);
     std::unique_ptr<MultiFab>  old_precip    = std::move(precip[lev]);
@@ -1339,9 +1340,11 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
                      { return (v[l].empty()) ? nullptr : v[l][0].get(); };
 
         Vector<iMultiFab*> new_land = {entry(    lmask_lev,lev),
+                                       underlying_lmask_lev[lev].get(),
                                        entry(land_type_lev,lev),
                                        entry(soil_type_lev,lev)};
-        Vector<iMultiFab*> old_land = {old_lmask.get(), old_land_type.get(), old_soil_type.get()};
+        Vector<iMultiFab*> old_land = {old_lmask.get(), old_underlying_lmask.get(),
+                                       old_land_type.get(), old_soil_type.get()};
         for (int i = 0; i < new_land.size(); i++) {
             if (!new_land[i] || !old_land[i]) { continue; }
             IntVect ngv = new_land[i]->nGrowVect(); ngv[2] = 0;
@@ -2031,6 +2034,7 @@ ERF::ClearLevel (int lev)
     // those must not survive onto the new grids.
     for (auto& sst : sst_lev[lev]) { sst.reset(); }
     for (auto& tsk : tsk_lev[lev]) { tsk.reset(); }
+    underlying_lmask_lev[lev].reset();
     wrf_surface_fields.clear(lev);
     if (lat_m[lev]) {
         lat_m[lev].reset();

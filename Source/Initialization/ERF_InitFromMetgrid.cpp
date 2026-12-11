@@ -558,6 +558,9 @@ ERF::init_from_metgrid (int lev)
                 });
             }
             lmask_lev[lev][itime]->FillBoundary(geom[lev].periodicity());
+            if (itime == 0 && solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+                capture_underlying_landmask(lev);
+            }
         }
 
         if (itime == 0) {

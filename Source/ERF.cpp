@@ -4473,10 +4473,12 @@ ERF::interp_land_masks_from_coarse (int lev)
                  { return (v[l].empty()) ? nullptr : v[l][0].get(); };
 
     Vector<iMultiFab*> fine = {entry(    lmask_lev,lev),
+                               underlying_lmask_lev[lev].get(),
                                entry(land_type_lev,lev),
                                entry(soil_type_lev,lev)};
 
     Vector<iMultiFab*> crse = {entry(    lmask_lev,lev-1),
+                               underlying_lmask_lev[lev-1].get(),
                                entry(land_type_lev,lev-1),
                                entry(soil_type_lev,lev-1)};
 
@@ -4488,7 +4490,8 @@ ERF::interp_land_masks_from_coarse (int lev)
     {
         if (!fine[n] || !crse[n]) { continue; }
 
-        // The land mask is the first of the three above
+        // The current land mask is the first of the four above.  The second
+        // is its underlying 0/1 version and must never retain building value 2.
         const bool is_lmask = (n == 0);
 
         IntVect ngc = crse[n]->nGrowVect(); ngc[2] = 0;

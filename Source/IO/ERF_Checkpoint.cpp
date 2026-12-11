@@ -751,6 +751,22 @@ ERF::WriteCheckpointFile () const
                                                                     "SOILTYPE_" + std::to_string(nt)));
                 }
             }
+
+            if (underlying_lmask_lev[lev]) {
+                MultiFab underlying_at_t(ba2d[lev], dmap[lev], 1, ng);
+                for (MFIter mfi(underlying_at_t); mfi.isValid(); ++mfi) {
+                    const Box& bx = mfi.growntilebox();
+                    Array4<int>  const& src_arr = underlying_lmask_lev[lev]->array(mfi);
+                    Array4<Real> const& dst_arr = underlying_at_t.array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                    {
+                        dst_arr(i,j,k) = Real(src_arr(i,j,k));
+                    });
+                }
+                VisMF::Write(underlying_at_t,
+                             MultiFabFileFullPrefix(lev, checkpointname, "Level_",
+                                                    "LMASK_UNDERLYING_0"));
+            }
         }
 
         if (urb_frac_lev[lev][0]) {
@@ -2484,11 +2500,39 @@ ERF::ReadCheckpointFile ()
             lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
         }
 
-        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
-            !immersed_forcing_active(lev)) {
+        std::string UnderlyingLMaskFileName = MultiFabFileFullPrefix(
+            lev, restart_chkfile, "Level_", "LMASK_UNDERLYING_0_H");
+        if (erf_checkpoint::file_exists_on_io(UnderlyingLMaskFileName))
+        {
+            amrex::Print() << "Reading underlying LMASK data" << std::endl;
+            ng = vars_new[lev][Vars::cons].nGrowVect(); ng[2]=0;
+            MultiFab underlying_at_t(ba2d[lev], dmap[lev], 1, ng);
+            read_checkpoint_mf(underlying_at_t,
+                               MultiFabFileFullPrefix(lev, restart_chkfile, "Level_",
+                                                      "LMASK_UNDERLYING_0"),
+                               lev, 0, 0, 1, ng, /*src_ghosts=*/true);
+            underlying_lmask_lev[lev] = std::make_unique<iMultiFab>(ba2d[lev], dmap[lev], 1, ng);
+            for (MFIter mfi(underlying_at_t); mfi.isValid(); ++mfi) {
+                const Box& bx = mfi.growntilebox();
+                Array4<int>  const& dst_arr = underlying_lmask_lev[lev]->array(mfi);
+                Array4<Real> const& src_arr = underlying_at_t.array(mfi);
+                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                {
+                    dst_arr(i,j,k) = int(src_arr(i,j,k));
+                });
+            }
+        } else if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+            // A checkpoint predating LMASK_UNDERLYING_0 cannot tell whether an old
+            // immersed footprint covered land or water.  Retain the historical
+            // land fallback before taking its baseline copy.
             erf_checkpoint_landmask::restore_coarse_building_landmask(*lmask_lev[lev][0]);
-        } else if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
-                   immersed_forcing_active(lev)) {
+            capture_underlying_landmask(lev);
+        } else if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+            capture_underlying_landmask(lev);
+        }
+
+        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+            immersed_forcing_active(lev)) {
             // The checkpoint may predate the buffer or have a different fine patch.
             sync_immersed_landmask(lev);
         }

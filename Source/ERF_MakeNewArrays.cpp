@@ -707,6 +707,9 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     lmask_lev[lev][0] = std::make_unique<iMultiFab>(ba2d[lev],dm,1,ngv);
     lmask_lev[lev][0]->setVal(solverChoice.is_land[lev]);
     lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
+    if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+        capture_underlying_landmask(lev);
+    }
 
     land_type_lev[lev].resize(1);
     land_type_lev[lev][0] = std::make_unique<iMultiFab>(ba2d[lev],dm,1,ngv);
@@ -1282,22 +1285,37 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
 }
 
 void
+ERF::capture_underlying_landmask (int lev)
+{
+    if (lmask_lev[lev].empty() || !lmask_lev[lev][0]) { return; }
+
+    const auto& mask = *lmask_lev[lev][0];
+    underlying_lmask_lev[lev] = std::make_unique<iMultiFab>(
+        mask.boxArray(), mask.DistributionMap(), 1, mask.nGrowVect());
+    iMultiFab::Copy(*underlying_lmask_lev[lev], mask, 0, 0, 1, mask.nGrowVect());
+}
+
+void
 ERF::sync_immersed_landmask (int lev)
 {
     if (lmask_lev[lev].empty() || !lmask_lev[lev][0]) { return; }
     const bool building = solverChoice.buildings_type == BuildingsType::ImmersedForcing;
+    if (building && !underlying_lmask_lev[lev]) {
+        capture_underlying_landmask(lev);
+    }
     for (MFIter mfi(*lmask_lev[lev][0]); mfi.isValid(); ++mfi) {
         const auto land = lmask_lev[lev][0]->array(mfi);
         const auto blank = terrain_blanking[lev]->const_array(mfi);
-        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            if (blank(i,j,0) > 0.0) {
-                land(i,j,k) = 2;
-            } else if (building && land(i,j,k) == 2) {
-                // Immersed building footprints are land. Checkpoints and regrids
-                // can retain a former building value after the buffer moves.
-                land(i,j,k) = 1;
-            }
-        });
+        if (building) {
+            const auto underlying = underlying_lmask_lev[lev]->const_array(mfi);
+            ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                land(i,j,k) = (blank(i,j,0) > 0.0) ? 2 : underlying(i,j,k);
+            });
+        } else {
+            ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                if (blank(i,j,0) > 0.0) { land(i,j,k) = 2; }
+            });
+        }
     }
     lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
 }

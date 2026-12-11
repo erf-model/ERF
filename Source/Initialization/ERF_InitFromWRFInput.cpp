@@ -1356,6 +1356,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                   });
               }
               (lmask_lev[lev])[0]->FillBoundary(geom[lev].periodicity());
+              if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+                  capture_underlying_landmask(lev);
+              }
           }
 
           // Initialize Landtype

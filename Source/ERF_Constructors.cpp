@@ -746,6 +746,7 @@ ERF::ERF_shared ()
     sst_lev.resize(nlevs_max);
     tsk_lev.resize(nlevs_max);
     lmask_lev.resize(nlevs_max);
+    underlying_lmask_lev.resize(nlevs_max);
 
     // Land and soil grid type and urban fractions
     land_type_lev.resize(nlevs_max);
