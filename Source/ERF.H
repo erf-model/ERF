@@ -918,9 +918,10 @@ public:
     volWgtColumnSum (int lev, const amrex::MultiFab& mf, int comp,
                      amrex::MultiFab& mf_2d, const amrex::MultiFab& dJ);
 
-    // Decide if it is time to take an action
+    // Decide if it is time to take an action; no action is taken before action_start_time
     static bool is_it_time_for_action (int nstep, double time, double dt,
-                                       int action_interval, double action_per);
+                                       int action_interval, double action_per,
+                                       double action_start_time = 0.0);
 
     // Make a new level using provided BoxArray and DistributionMapping and
     // fill with interpolated coarse level data.
@@ -2937,10 +2938,19 @@ private:
     /// After a restart, until the model's first advance(): its source on its level when the checkpoint was written
     std::array<amrex::MultiFab,AMREX_SPACEDIM> m_structure_chk_src;
 
-    /// Write the model's current source on its level under checkpointname/StructureCoarseSource (TwoWay, level() > 0)
+    /// has_heat_sources() of the structure model at initialize_structure_model (checked to agree on every rank and never to change)
+    bool m_structure_has_heat = false;
+
+    /// The structure model's heat source (rho theta) restricted onto a coarser level; undefined when unset
+    amrex::Vector<amrex::MultiFab> m_structure_crse_heat;
+
+    /// After a restart, until the model's first advance(): its heat source on its level when the checkpoint was written
+    amrex::MultiFab m_structure_chk_heat;
+
+    /// Write the model's current momentum source (and heat source, if it has one) on its level under checkpointname/StructureCoarseSource (TwoWay, level() > 0)
     void write_structure_coarse_source_checkpoint (const std::string& checkpointname) const;
 
-    /// Read what write_structure_coarse_source_checkpoint wrote, for the model on level L, into m_structure_chk_src
+    /// Read what write_structure_coarse_source_checkpoint wrote, for the model on level L, into m_structure_chk_src and m_structure_chk_heat
     void read_structure_coarse_source_checkpoint (int L);
 
     /// The node heights of the level above the model's, for the check of its support(): kept until that level's boxes change
@@ -3122,6 +3132,9 @@ private:
     int plane_sampling_interval = -1;
     amrex::Real line_sampling_per = -one;
     amrex::Real plane_sampling_per = -one;
+    // Elapsed time [s] before which the line and plane samplers write nothing
+    double line_sampling_start_time = 0.0;
+    double plane_sampling_start_time = 0.0;
     std::unique_ptr<LineSampler> line_sampler = nullptr;
     // erf.sample_line / erf.sample_line_real: full-depth columns on level 0, written to logs
     // at the cadence of the other logs (erf.sum_interval / erf.sum_per)
@@ -3133,6 +3146,8 @@ private:
     // Station time-series output
     int station_sampling_interval = -1;
     amrex::Real station_sampling_per = -one;
+    // Elapsed time [s] before which no station row is written
+    double station_sampling_start_time = 0.0;
     std::unique_ptr<StationSampler> station_sampler = nullptr;
     // The 3D and 2D plot variables the stations need, in the order the fill
     // routines produce their components

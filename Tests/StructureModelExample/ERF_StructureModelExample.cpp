@@ -7,7 +7,9 @@
  * momentum sources with the actuator core's Gaussian kernel of width
  * structure.example.epsilon [m]. It also samples the wind at the point with the
  * core's sampler and keeps the impulse it has given the air, which it writes to the
- * checkpoint and reads back on a restart. A run checks the plumbing: the
+ * checkpoint and reads back on a restart. With structure.example.heat [kg K/s] it also
+ * heats the air: a source of rho theta whose integral over the domain is that value,
+ * spread with the same kernel. A run checks the plumbing: the
  * out-of-tree build, the registry, the advance and momentum-source calls, the
  * ERF plotfile fields and the checkpoint. In a periodic box with no friction the
  * air's momentum grows by exactly force times time, which the CTest checks.
@@ -61,6 +63,14 @@ public:
         pp.get("epsilon", m_eps);
         pp.query("level", m_level);
         pp.query("test_support", m_test_support);
+        m_has_heat = pp.query("heat", m_heat);
+        pp.query("test_heat", m_test_heat);
+        if (m_test_heat != "none" && m_test_heat != "rank0" && m_test_heat != "changes") {
+            Abort("structure.example.test_heat must be none, rank0 or changes, got " + m_test_heat);
+        }
+        if (m_has_heat && !std::isfinite(m_heat)) {
+            Abort("structure.example.heat must be finite, got " + std::to_string(m_heat));
+        }
         if (m_test_support != "reach" && m_test_support != "nan" && m_test_support != "inverted") {
             Abort("structure.example.test_support must be reach, nan or inverted, got " + m_test_support);
         }
@@ -160,6 +170,7 @@ public:
         }
         erf_actuator::spread_forces(m_pos, m_force, m_eps, step.z_phys_nd, step.detJ_cc, step.geom,
                                     m_src_x, m_src_y, m_src_z);
+        if (m_has_heat) { spread_heat(step, ba, dm); }
         if (step.fire) { report_fire(step); }
         for (int d = 0; d < 3; ++d) { m_impulse[d] += static_cast<double>(m_force[d]) * step.dt; }
         ++m_steps;
@@ -189,6 +200,42 @@ public:
         MultiFab::Add(xmom_src, m_src_x, 0, 0, 1, 0);
         MultiFab::Add(ymom_src, m_src_y, 0, 0, 1, 0);
         MultiFab::Add(zmom_src, m_src_z, 0, 0, 1, 0);
+    }
+    bool has_heat_sources () const override
+    {
+        // For ERF's tests of its checks of this answer: true on the I/O rank only, or false
+        // after the first step
+        if (m_test_heat == "rank0") { return m_has_heat && ParallelDescriptor::IOProcessor(); }
+        if (m_test_heat == "changes") { return m_has_heat && m_steps == 0; }
+        return m_has_heat;
+    }
+    void add_heat_sources (int /*lev*/, MultiFab& src, int comp) const override
+    {
+        MultiFab::Add(src, m_heat_cc, 0, comp, 1, 0);
+    }
+    // The heat as a source of rho theta in the cells: structure.example.heat spread as an x
+    // force onto the x faces with the force kernel, then each cell takes the mean of its two x
+    // faces (in a periodic x, or with the kernel clear of the x sides, the total is kept on a
+    // uniform-dz mesh). Public: nvcc needs the enclosing function of a device lambda public.
+    void spread_heat (const StructureStep& step, const BoxArray& ba, const DistributionMapping& dm)
+    {
+        if (m_heat_cc.boxArray() != ba || m_heat_cc.DistributionMap() != dm) {
+            m_heat_cc.define(ba, dm, 1, 0);
+            m_heat_x.define(amrex::convert(ba, IntVect(1,0,0)), dm, 1, 0);
+            m_heat_y.define(amrex::convert(ba, IntVect(0,1,0)), dm, 1, 0);
+            m_heat_z.define(amrex::convert(ba, IntVect(0,0,1)), dm, 1, 0);
+        }
+        const std::vector<Real> q{m_heat, Real(0.0), Real(0.0)};
+        erf_actuator::spread_forces(m_pos, q, m_eps, step.z_phys_nd, step.detJ_cc, step.geom,
+                                    m_heat_x, m_heat_y, m_heat_z);
+        for (MFIter mfi(m_heat_cc, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            const Box& bx = mfi.tilebox();
+            const auto h = m_heat_x.const_array(mfi);
+            const auto c = m_heat_cc.array(mfi);
+            ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                c(i, j, k) = Real(0.5) * (h(i, j, k) + h(i + 1, j, k));
+            });
+        }
     }
 
     void finalize () override
@@ -249,6 +296,11 @@ private:
     double m_end_time = 0.0;    // end of the last step advanced, or the start time [s]
     std::vector<Real> m_wind{Real(0.0), Real(0.0), Real(0.0)};
     MultiFab m_src_x, m_src_y, m_src_z;
+    bool m_has_heat = false;    // structure.example.heat is given
+    std::string m_test_heat = "none";   // what has_heat_sources() answers: the input, or for ERF's tests a wrong answer
+    Real m_heat = Real(0.0);    // structure.example.heat [kg K/s]
+    MultiFab m_heat_cc;         // the heat source of the last advance() [kg K/(m^3 s)]
+    MultiFab m_heat_x, m_heat_y, m_heat_z;   // the heat spread as an x force, on the faces
 };
 
 ERF_REGISTER_STRUCTURE_MODEL(StructureModelExample, "example")

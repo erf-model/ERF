@@ -1900,6 +1900,14 @@ prefixes "plt_line" and "plt_plane", respectively. Names for sampled data may op
 be provided with ``sample_line_name`` and/or ``sample_plane_name`` -- if provided, each
 line and/or plane must be named.
 
+Sampling may start later than the run does. ``erf.line_sampling_start_time`` and
+``erf.plane_sampling_start_time`` (seconds, default 0) give the elapsed time before which the
+line and the plane samplers write nothing. The time is counted from the start of the run, as for
+``erf.bndry_output_start_time``: the run's own start time is not added, and a restart does not
+count it anew. The samples written after the start time are those a run without a start time
+writes at the same steps; the start time removes the earlier ones and does not shift the later
+ones. ``erf.station_sampling_start_time`` does the same for the station time series below.
+
 A line runs along one direction, ``sample_line_dir``: its two ends must agree in the other two
 directions, and its lo end may not be above its hi end; ERF aborts otherwise. Lines given by
 ``sample_line_lo_real`` and ``sample_line_hi_real`` are not supported with moving terrain
@@ -2063,6 +2071,9 @@ List of Parameters
 | **erf.line_sampling_per**,         | Output frequency (time)                                  | Real               | -1               |
 | **erf.plane_sampling_per**         |                                                          |                    |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.line_sampling_start_time**,  | Elapsed time before which nothing is written; the        | Real, seconds      | 0.0              |
+| **erf.plane_sampling_start_time**  | samples after it are those of a run without a start time |                    |                  |
++------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.do_line_sampling**           | Flag to do line sampling                                 | Boolean            | false            |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.do_plane_sampling**          | Flag to do plane sampling                                | Boolean            | false            |
@@ -2191,6 +2202,7 @@ Example of Usage
 
    erf.do_plane_sampling = true              # Do plane sampling
    erf.plane_sampling_interval = 10          # Write plt files every 10 steps
+   erf.plane_sampling_start_time = 3600.0    # ... from one hour into the run on
    erf.sample_plane_lo   =  48.0  48.0  32.0 # Lo points for one plane
    erf.sample_plane_hi   = 320.0 320.0  32.0 # Hi points for one plane
    erf.sample_plane_dir  = 2                 # One plane with z normal
@@ -2343,6 +2355,11 @@ The series starts at the initial condition, as WRF's tslist output does; a
 restart does not repeat that row, since the run that wrote the file before
 already has it.
 
+With ``erf.station_sampling_start_time`` (seconds of elapsed time, default 0)
+the series starts later: no row is written before that time, the row at the
+initial condition included, and the rows after it are those a run without a
+start time writes.
+
 Rows are buffered in memory and written out every ``erf.station_buffer_steps``
 output steps, whenever a 2D or 3D plotfile or a checkpoint is written, and at the
 end of the run.  A run that aborts loses only the rows sampled since the last of
@@ -2444,6 +2461,9 @@ List of Parameters
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.station_sampling_per**       | Output frequency (time); one of this and                 | Real, seconds      | None             |
 |                                    | ``station_sampling_interval`` is required                |                    |                  |
++------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.station_sampling_start_time**| Elapsed time before which no row is written, the row at  | Real, seconds      | 0.0              |
+|                                    | the initial condition included                           |                    |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.station_buffer_steps**       | Output steps buffered before the files are written       | Integer            | 100              |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -4082,9 +4102,11 @@ List of Parameters
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.use_variable_beta_s** | with implicit substepping, use a beta_s that varies      | Boolean            | unset            |
 |                             | on the w-faces with the terrain slope and the vertical   |                    |                  |
-|                             | acoustic Courant number, in place of ``erf.beta_s``      |                    |                  |
-|                             | (see :ref:`TimeAdvance`).  If not given, turned on       |                    |                  |
-|                             | automatically on a terrain-fitted mesh where             |                    |                  |
+|                             | acoustic Courant number, in place of ``erf.beta_s``;     |                    |                  |
+|                             | beta_s is set so the maximum acoustic amplification      |                    |                  |
+|                             | factor per substep is 0.98 (stable with minimum          |                    |                  |
+|                             | dissipation; see :ref:`TimeAdvance`).  If not given,     |                    |                  |
+|                             | turned on automatically on a terrain-fitted mesh where   |                    |                  |
 |                             | ``erf.beta_s`` is below min(h_xi^2 + h_eta^2, 1) on any  |                    |                  |
 |                             | w-face; an explicit false keeps ``erf.beta_s``           |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -4202,18 +4224,33 @@ List of Parameters
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.real_width**                | Lateral boundary total width if use_real_bcs is true     | Integer                      | 0                  |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
-| **erf.avg_grid_faces_to_nodes**   | average the ``wrfinput`` / ``met_em`` heights onto the   | Boolean                      | false              |
-|                                   | nodes rather than reconstructing nodal heights whose     |                              |                    |
-|                                   | four-node average reproduces them                        |                              |                    |
+| **erf.terrain_reconstruction**    | how the nodal heights are built from the ``wrfinput`` /  | average, exact, lim4         | lim4               |
+|                                   | ``met_em`` heights, which sit at cell centers in x, y.   |                              |                    |
+|                                   | ``average``: each node is the mean of the cells around   |                              |                    |
+|                                   | it; with ``wrfinput`` this is done at every level and    |                              |                    |
+|                                   | ERF takes the file's vertical grid (formerly             |                              |                    |
+|                                   | ``erf.avg_grid_faces_to_nodes = true``).  ``exact`` and  |                              |                    |
+|                                   | ``lim4`` reconstruct only the surface and ERF builds its |                              |                    |
+|                                   | own vertical grid above it.  ``exact``: the four-node    |                              |                    |
+|                                   | average of the nodes reproduces the file's heights to    |                              |                    |
+|                                   | round-off, falling back to a regularized fit if the      |                              |                    |
+|                                   | nodes leave the range of the file; over rough terrain    |                              |                    |
+|                                   | this can leave a grid-scale sawtooth (#5531).  ``lim4``: |                              |                    |
+|                                   | each height is taken as a cell average and each node is  |                              |                    |
+|                                   | the fourth-order reconstruction from the 4 x 4 cells     |                              |                    |
+|                                   | around it, clamped to the range of its four cells        |                              |                    |
+|                                   | except at a resolved summit, ridge or valley floor: no   |                              |                    |
+|                                   | sawtooth and no spurious extrema; the four-node average  |                              |                    |
+|                                   | then differs from the file by an amount that is printed  |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.wrfinput_zlevels_from_file**| build the vertical grid from the domain-mean layer       | Boolean                      | true               |
 |                                   | thickness profile of the ``wrfinput`` file, rescaled to  |                              |                    |
 |                                   | reach the domain top.  If false, build it instead by     |                              |                    |
 |                                   | solving for the geometric stretch factor that fills the  |                              |                    |
 |                                   | domain starting from the thickest first layer in the     |                              |                    |
-|                                   | file.  Used only when ``avg_grid_faces_to_nodes`` is     |                              |                    |
-|                                   | false; a level whose grids do not reach the domain top   |                              |                    |
-|                                   | falls back to the geometric construction                 |                              |                    |
+|                                   | file.  Used only when ``terrain_reconstruction`` is not  |                              |                    |
+|                                   | ``average``; a level whose grids do not reach the domain |                              |                    |
+|                                   | top falls back to the geometric construction             |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.rebalance_wrf_input**       | Deprecated.  The state read from ``wrfinput`` and        | Boolean                      | true               |
 |                                   | ``wrfbdy`` is always rebalanced (hydrostatically         |                              |                    |
@@ -7223,8 +7260,8 @@ Initialization, Terrain and Vertical Mesh
 
 * :ref:`Grid Stretching <inputs-grid-stretching>` -- ``erf.grid_stretching_ratio``,
   ``erf.initial_dz``, ``erf.terrain_z_levels``
-* :ref:`Initialization <inputs-initialization>` -- ``erf.avg_grid_faces_to_nodes``,
-  ``erf.init_type``, ``erf.nc_bdy_file``,
+* :ref:`Initialization <inputs-initialization>` -- ``erf.init_type``,
+  ``erf.terrain_reconstruction``, ``erf.nc_bdy_file``,
   ``erf.sounding_type``, ``erf.use_real_bcs``, ``erf.wrfinput_zlevels_from_file``
 * :ref:`Terrain <inputs-terrain>` -- ``erf.flat_terrain``, ``erf.terrain_type``;
   ``erf.buildings_type`` is in :ref:`Buildings <sec:BuildingsInputs>`
@@ -7358,6 +7395,11 @@ ignoring them.
 | **erf.anelastic**                              | deprecated; set ``erf.compressibility_type`` instead.  | 0, 1 (per-level)               | warns if present;      |
 |                                                | 1 maps to ``Anelastic`` and 0 to                       |                                | aborts if given along  |
 |                                                | ``FullyCompressible``                                  |                                | with the new key       |
++------------------------------------------------+--------------------------------------------------------+--------------------------------+------------------------+
+| **erf.avg_grid_faces_to_nodes**                | deprecated; set ``erf.terrain_reconstruction``         | true, false                    | warns if present;      |
+|                                                | instead.  ``true`` maps to ``average``; ``false``      |                                | aborts if it           |
+|                                                | leaves the default, ``lim4`` (set ``exact`` for the    |                                | contradicts the new    |
+|                                                | behavior ``false`` had before)                         |                                | key                    |
 +------------------------------------------------+--------------------------------------------------------+--------------------------------+------------------------+
 | **erf.substepping_type**                       | deprecated; set ``erf.timestepping_type`` instead.     | None, Implicit (per-level)     | warns if present;      |
 |                                                | At FullyCompressible levels ``Implicit`` maps to       |                                | aborts if given along  |

@@ -1,5 +1,6 @@
 #include "ERF_WDM6.H"
 #include "ERF_MicrophysicsConstants.H"
+#include "ERF_WSMIceNumber.H"
 #include "ERF_Constants.H"
 #include <AMReX_IArrayBox.H>
 #include <AMReX_Reduce.H>
@@ -128,13 +129,6 @@ Real wdm6_rslopec_exact (Real qc, Real den, Real nc, Real pidnc_arg) {
     // once cloud water exists. It was invisible until cloud water first formed,
     // because with qc <= qmin both legs take the rslopecmax branch instead.
     return Real(1.0) / wdm6_lamdac_exact(qc, den, nc, pidnc_arg);
-}
-
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real wdm6_xni_exact (Real qi, Real den, Real qmin_arg) {
-    Real temp = den * amrex::max(qi, qmin_arg);
-    temp = std::sqrt(std::sqrt(temp * temp * temp));
-    return amrex::min(amrex::max(Real(5.38e7) * temp, Real(1.e3)), Real(1.e6));
 }
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -1435,7 +1429,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     rslopec2_arr(i,j,k) = rslopec_arr(i,j,k) * rslopec_arr(i,j,k);
                     rslopec3_arr(i,j,k) = rslopec2_arr(i,j,k) * rslopec_arr(i,j,k);
                 }
-                xni_arr(i,j,k) = wdm6_xni_exact(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
+                xni_arr(i,j,k) = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
             });
 
 
@@ -2393,9 +2387,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     return;
                 }
 
-                Real temp = den_arr(i,j,k) * amrex::max(qi_val, Real(qmin));
-                temp = std::sqrt(std::sqrt(temp * temp * temp));
-                xni_arr(i,j,k) = amrex::min(amrex::max(Real(5.38e7) * temp, Real(1.e3)), Real(1.e6));
+                xni_arr(i,j,k) = wsm_ice_number(qi_val, den_arr(i,j,k), Real(qmin));
 
                 // Fortran :2021 eacrs = exp(0.07*(-supcol)); 0.07 is unsuffixed
                 // so it carries the float assumption. Verified by tracing psaci's
