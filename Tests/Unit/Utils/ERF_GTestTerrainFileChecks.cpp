@@ -547,6 +547,38 @@ terrain_if_pairs (const TerrainIF& tif, const Vector<Real>& x, Real shift, Real 
     return out;
 }
 
+// Values of a cropped terrain IF at one in-table point and two points outside its local slab.
+// Keep the device lambda at namespace scope: nvcc rejects one in a TEST body.
+Vector<Real>
+cropped_terrain_if_values (const TerrainIF& tif)
+{
+    Gpu::DeviceVector<Real> result(3);
+    Real* out = result.data();
+    ParallelFor(3, [=] AMREX_GPU_DEVICE (int n) {
+        if (n == 0) { out[n] = tif(45.5, 35.5, 2.0); }
+        if (n == 1) { out[n] = tif(20.5, 35.5, 2.0); }
+        if (n == 2) { out[n] = tif(45.5, 60.5, 2.0); }
+    });
+    Vector<Real> host(3);
+    Gpu::copy(Gpu::deviceToHost, result.begin(), result.end(), host.begin());
+    return host;
+}
+
+// Values of a computational-height terrain IF below and above its roof.  As above, the device
+// lambda must not live in a TEST body for CUDA compilation.
+Vector<Real>
+computational_height_terrain_if_values (const TerrainIF& tif)
+{
+    Gpu::DeviceVector<Real> result(2);
+    Real* out = result.data();
+    ParallelFor(2, [=] AMREX_GPU_DEVICE (int n) {
+        out[n] = tif(Real(1.5), Real(1.5), n == 0 ? Real(1.5) : Real(2.0));
+    });
+    Vector<Real> host(2);
+    Gpu::copy(Gpu::deviceToHost, result.begin(), result.end(), host.begin());
+    return host;
+}
+
 } // namespace
 
 // The immersed terrain is built from cells and faces that straddle the domain faces.  In a
@@ -613,15 +645,7 @@ TEST(TerrainFileChecks, CroppedTerrainIFIsZeroOutsideItsData)
 
     Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
     const TerrainIF local(heights, geom, dz, false, true);
-    Gpu::DeviceVector<Real> result(3);
-    Real* out = result.data();
-    ParallelFor(3, [=] AMREX_GPU_DEVICE (int n) {
-        if (n == 0) { out[n] = local(45.5, 35.5, 2.0); } // inside the building
-        if (n == 1) { out[n] = local(20.5, 35.5, 2.0); } // outside the cropped x extent
-        if (n == 2) { out[n] = local(45.5, 60.5, 2.0); } // outside the cropped y extent
-    });
-    Vector<Real> host(3);
-    Gpu::copy(Gpu::deviceToHost, result.begin(), result.end(), host.begin());
+    const Vector<Real> host = cropped_terrain_if_values(local);
     EXPECT_NEAR(host[0], Real(2.), tol);
     EXPECT_NEAR(host[1], Real(-2.0001), tol);
     EXPECT_NEAR(host[2], Real(-2.0001), tol);
@@ -666,13 +690,7 @@ TEST(TerrainFileChecks, ComputationalHeightTerrainIFUsesQueryCoordinateDirectly)
     // If TerrainIF applied this stretch, z=1.5 would map to 6 and be outside.
     Gpu::DeviceVector<Real> physical_dz(domain.length(2), Real(4.));
     const TerrainIF mapped(roof, geom, physical_dz, false, false, true);
-    Gpu::DeviceVector<Real> result(2);
-    Real* out = result.data();
-    ParallelFor(2, [=] AMREX_GPU_DEVICE (int n) {
-        out[n] = mapped(Real(1.5), Real(1.5), n == 0 ? Real(1.5) : Real(2.0));
-    });
-    Vector<Real> host(2);
-    Gpu::copy(Gpu::deviceToHost, result.begin(), result.end(), host.begin());
+    const Vector<Real> host = computational_height_terrain_if_values(mapped);
     EXPECT_NEAR(host[0], Real(0.25), tol);
     EXPECT_NEAR(host[1], Real(-0.25), tol);
 }
