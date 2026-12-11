@@ -124,22 +124,18 @@ void make_fast_coeffs (int /*level*/,
         ParallelFor(tbz, [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
             if (use_variable_beta_s) {
-                // Terrain slopes
+                // Terrain slope
                 const Real h_xi   = (has_z_nd) ? Compute_h_xi_AtKface (i, j, k, dxInv, z_nd) : zero;
                 const Real h_eta  = (has_z_nd) ? Compute_h_eta_AtKface(i, j, k, dxInv, z_nd) : zero;
-
-                // Limit the terrain slope so that the eigenvalue for
-                // the flat-terrain (sigma2 = 0) is \lambda ~= 0.99.
-                // Since the applification factor is applied each
-                // substep, the damping is \propto \lambda^{n_sub}.
-                const Real sigma2 = amrex::max(h_xi*h_xi + h_eta*h_eta, Real(0.021));
+                const Real sigma2 = h_xi*h_xi + h_eta*h_eta;
+                const Real sigma2_min = amrex::max(sigma2, Real(1.0e-4)); // Avoid divide by 0 with zcrit
 
                 // Small Z scaling regime
                 // NOTE: The stability limit for beta, in the small Z regime, is utilized
                 //       to compute beta_2 when evaluating z_crit
                 const Real b_tmp  = sigma2 / (two + sigma2);
                 const Real zcrit  = two * std::sqrt(one + sigma2)
-                                  / (sigma2 * myhalf * (one + b_tmp));
+                                  / (sigma2_min * myhalf * (one + b_tmp));
 
                 // Compute actual Z value
                 const Real r_kf   = myhalf * ( stage_cons(i, j, k  , Rho_comp     )
@@ -155,8 +151,14 @@ void make_fast_coeffs (int /*level*/,
                 const Real zval   = two * cs * static_cast<Real>(dtau) / dz_kf;
 
                 // Blend the two regimes
-                const Real beta_lo = b_tmp;
-                const Real beta_hi = amrex::min(sigma2, Real(1.0));
+                const Real lambda  = Real(0.98);
+                const Real a       = one - lambda*lambda;
+                const Real b       = -two * (one + lambda*lambda + sigma2);
+                const Real c       = one - lambda*lambda + two*sigma2;
+                // Smaller root of a*beta^2 + b*beta + c = 0, written so it doesn't cancel
+                // (and stays finite) as a = 1 - lambda^2 -> 0
+                const Real beta_lo = two*c / (-b + std::sqrt(b*b - four*a*c));
+                const Real beta_hi = amrex::min((two*sigma2 + one - lambda)/(one + lambda), Real(1.0));
                 const Real alpha   = myhalf;   // start of ramp as a fraction of zcrit
                 const Real s       = amrex::Clamp((zval - alpha*zcrit) / ((one - alpha)*zcrit), Real(0.0), Real(1.0));
                 const Real w       = s*s*(three - two*s);

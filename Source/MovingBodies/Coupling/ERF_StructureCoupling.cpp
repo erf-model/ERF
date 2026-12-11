@@ -2,7 +2,7 @@
  * @file ERF_StructureCoupling.cpp
  * @brief ERF's side of the structure coupling: the start-up and advance calls of the
  *        structure model, the check of its support against the finer level, and its
- *        source on the coarser levels with the checkpoint of that source
+ *        momentum and heat sources on the coarser levels with the checkpoint of those sources
  *
  * The other calls (momentum sources, checkpoint, plotfile) sit where ERF does that
  * work; see the call order in ERF_StructureModel.H.
@@ -12,6 +12,7 @@
 #include "ERF_ActuatorSampling.H"
 #include "ERF_StructureCoarseSource.H"
 
+#include <AMReX_Utility.H>
 #include <AMReX_VisMF.H>
 
 #include <cmath>
@@ -31,6 +32,19 @@ ERF::initialize_structure_model ()
     if (lev < 0 || lev > finest_level) {
         Abort(std::string("structure model \"") + m_structure_model->name() + "\" chose level "
               + std::to_string(lev) + ", but this run has levels 0 to " + std::to_string(finest_level));
+    }
+
+    // has_heat_sources() decides collective calls (the restriction and the checkpoint of the heat),
+    // so every rank must give the same answer; advance_structure_model checks that it never changes
+    m_structure_has_heat = m_structure_model->has_heat_sources();
+    {
+        bool all = m_structure_has_heat, any = m_structure_has_heat;
+        ParallelDescriptor::ReduceBoolAnd(all);
+        ParallelDescriptor::ReduceBoolOr(any);
+        if (all != any) {
+            Abort(std::string("structure model \"") + m_structure_model->name()
+                  + "\": has_heat_sources() differs between ranks; it must be the same on every rank");
+        }
     }
 
     if (!restart_chkfile.empty() && !m_structure_model->supports_restart()) {
@@ -116,10 +130,15 @@ ERF::advance_structure_model (int lev, double time, double dt_lev,
                              fitted ? z_phys_nd[lev].get() : nullptr, fitted ? detJ_cc[lev].get() : nullptr,
                              structure_unit_map_factors(lev), fire ? &*fire : nullptr};
     m_structure_model->advance(step);
+    if (m_structure_model->has_heat_sources() != m_structure_has_heat) {
+        Abort(std::string("structure model \"") + m_structure_model->name()
+              + "\": has_heat_sources() changed during the run; it must not");
+    }
     m_structure_src_ba = grids[lev];
     m_structure_src_dm = dmap[lev];
     // The model's own source now takes over from the one read from the checkpoint
     for (MultiFab& mf : m_structure_chk_src) { mf.clear(); }
+    m_structure_chk_heat.clear();
 
     // The force goes into level lev only. Where level lev+1 covers it, averaging down would
     // overwrite the forced cells with unforced fine data, so the run stops instead. Level
@@ -170,6 +189,9 @@ coarse_source_dir (const std::string& checkpointname)
 
 constexpr const char* coarse_source_face[3] = {"x_faces", "y_faces", "z_faces"};
 
+// The heat source (rho theta) in the same directory, when the model has one
+constexpr const char* coarse_source_heat = "cells";
+
 // The cell Jacobian the coarse-source restriction and its diagnostic weigh a face with:
 // detJ_cc on a stretched or terrain-following mesh, none (J = 1) on a uniform-dz mesh, where
 // detJ_cc may hold the EB volume fraction instead
@@ -194,7 +216,11 @@ ERF::make_structure_coarse_sources (int lev)
     if (static_cast<int>(m_structure_crse_src.size()) < finest_level + 1) {
         m_structure_crse_src.resize(finest_level + 1);
     }
+    if (static_cast<int>(m_structure_crse_heat.size()) < finest_level + 1) {
+        m_structure_crse_heat.resize(finest_level + 1);
+    }
     for (MultiFab& mf : m_structure_crse_src[lev]) { mf.clear(); }
+    m_structure_crse_heat[lev].clear();
 
     // With OneWay coupling the coarser levels never see the finer ones, and the force stays
     // on the model's level
@@ -213,6 +239,7 @@ ERF::make_structure_coarse_sources (int lev)
         !covers_same_region(m_structure_chk_src[0].boxArray(),
                             convert(grids[L], IntVect::TheDimensionVector(0)))) {
         for (MultiFab& mf : m_structure_chk_src) { mf.clear(); }
+        m_structure_chk_heat.clear();
         Print() << "Structure coupling: level " << L << " was regridded to another region before"
                 << " the model's first step after the restart; level " << lev
                 << " takes this step without the checkpointed source" << std::endl;
@@ -258,6 +285,28 @@ ERF::make_structure_coarse_sources (int lev)
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
         m_structure_crse_src[lev][d] = std::move(src[d]);
     }
+
+    // The heat source, the same way, keeping its integral over the cells. After a restart from
+    // a checkpoint that holds none (written before the model had heat, or by a version of ERF
+    // without it), level lev takes the steps until the model's first advance() without it
+    if (!m_structure_model->has_heat_sources()) { return; }
+    if (!from_model && !m_structure_chk_heat.isDefined()) { return; }
+    MultiFab heat(grids[L], dmap[L], 1, 0);
+    heat.setVal(Real(0.0));
+    if (from_model) {
+        m_structure_model->add_heat_sources(L, heat, 0);
+    } else {
+        heat.ParallelCopy(m_structure_chk_heat, 0, 0, 1);
+    }
+    Real heat_L = Real(0.0);
+    if (verbose > 0) { heat_L = erf_structure::cell_source_total(heat, geom[L], detJ[L]); }
+    erf_structure::restrict_cell_source(heat, L, lev, grids, dmap, rr, detJ);
+    if (verbose > 0) {
+        const Real heat_lev = erf_structure::cell_source_total(heat, geom[lev], detJ_lev);
+        Print() << std::setprecision(17) << "structure coarse heat source: level " << lev
+                << " total = " << heat_lev << " level " << L << " total = " << heat_L << "\n";
+    }
+    m_structure_crse_heat[lev] = std::move(heat);
 }
 
 void
@@ -273,15 +322,24 @@ ERF::write_structure_coarse_source_checkpoint (const std::string& checkpointname
     // checkpoint then holds none, as the coarser levels' next step takes none
     std::array<MultiFab,AMREX_SPACEDIM> src;
     const std::array<MultiFab,AMREX_SPACEDIM>* to_write = &m_structure_chk_src;
+    MultiFab heat;
+    const MultiFab* heat_to_write = m_structure_chk_heat.isDefined() ? &m_structure_chk_heat : nullptr;
+    const bool has_heat = m_structure_model->has_heat_sources();
     if (m_structure_src_ba == grids[L] && m_structure_src_dm == dmap[L]) {
         for (int d = 0; d < AMREX_SPACEDIM; ++d) {
             src[d].define(convert(grids[L], IntVect::TheDimensionVector(d)), dmap[L], 1, 0);
             src[d].setVal(Real(0.0));
         }
-        // add_momentum_sources() is const in StructureModel: asking for the source does not
-        // change the model, so writing a checkpoint leaves the run as it was
+        // add_momentum_sources() and add_heat_sources() are const in StructureModel: asking for
+        // the sources does not change the model, so writing a checkpoint leaves the run as it was
         m_structure_model->add_momentum_sources(L, src[0], src[1], src[2]);
         to_write = &src;
+        if (has_heat) {
+            heat.define(grids[L], dmap[L], 1, 0);
+            heat.setVal(Real(0.0));
+            m_structure_model->add_heat_sources(L, heat, 0);
+            heat_to_write = &heat;
+        }
     } else if (!m_structure_chk_src[0].isDefined() ||
                !covers_same_region(m_structure_chk_src[0].boxArray(),
                                    convert(grids[L], IntVect::TheDimensionVector(0)))) {
@@ -299,12 +357,16 @@ ERF::write_structure_coarse_source_checkpoint (const std::string& checkpointname
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
         VisMF::Write((*to_write)[d], dir + "/" + coarse_source_face[d]);
     }
+    if (has_heat && heat_to_write) {
+        VisMF::Write(*heat_to_write, dir + "/" + coarse_source_heat);
+    }
 }
 
 void
 ERF::read_structure_coarse_source_checkpoint (int L)
 {
     for (MultiFab& mf : m_structure_chk_src) { mf.clear(); }
+    m_structure_chk_heat.clear();
     if (solverChoice.coupling_type != CouplingType::TwoWay || L <= 0) { return; }
 
     // A checkpoint written before the model's first step, or by a version of ERF that did not
@@ -328,5 +390,18 @@ ERF::read_structure_coarse_source_checkpoint (int L)
     // onto the level's grids of the run
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
         VisMF::Read(m_structure_chk_src[d], dir + "/" + coarse_source_face[d]);
+    }
+
+    // The heat source, when the model has one and the checkpoint holds it
+    if (!m_structure_model->has_heat_sources()) { return; }
+    const std::string heat_file = dir + "/" + coarse_source_heat;
+    int have_heat = 0;
+    if (ParallelDescriptor::IOProcessor()) { have_heat = FileExists(heat_file + "_H") ? 1 : 0; }
+    ParallelDescriptor::Bcast(&have_heat, 1, ParallelDescriptor::IOProcessorNumber());
+    if (have_heat) {
+        VisMF::Read(m_structure_chk_heat, heat_file);
+    } else {
+        Print() << "Structure coupling: " << dir << " holds no heat source; the coarser levels take"
+                << " their steps until the model's first step without it" << std::endl;
     }
 }

@@ -4102,9 +4102,11 @@ List of Parameters
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.use_variable_beta_s** | with implicit substepping, use a beta_s that varies      | Boolean            | unset            |
 |                             | on the w-faces with the terrain slope and the vertical   |                    |                  |
-|                             | acoustic Courant number, in place of ``erf.beta_s``      |                    |                  |
-|                             | (see :ref:`TimeAdvance`).  If not given, turned on       |                    |                  |
-|                             | automatically on a terrain-fitted mesh where             |                    |                  |
+|                             | acoustic Courant number, in place of ``erf.beta_s``;     |                    |                  |
+|                             | beta_s is set so the maximum acoustic amplification      |                    |                  |
+|                             | factor per substep is 0.98 (stable with minimum          |                    |                  |
+|                             | dissipation; see :ref:`TimeAdvance`).  If not given,     |                    |                  |
+|                             | turned on automatically on a terrain-fitted mesh where   |                    |                  |
 |                             | ``erf.beta_s`` is below min(h_xi^2 + h_eta^2, 1) on any  |                    |                  |
 |                             | w-face; an explicit false keeps ``erf.beta_s``           |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -4222,18 +4224,33 @@ List of Parameters
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.real_width**                | Lateral boundary total width if use_real_bcs is true     | Integer                      | 0                  |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
-| **erf.avg_grid_faces_to_nodes**   | average the ``wrfinput`` / ``met_em`` heights onto the   | Boolean                      | false              |
-|                                   | nodes rather than reconstructing nodal heights whose     |                              |                    |
-|                                   | four-node average reproduces them                        |                              |                    |
+| **erf.terrain_reconstruction**    | how the nodal heights are built from the ``wrfinput`` /  | average, exact, lim4         | lim4               |
+|                                   | ``met_em`` heights, which sit at cell centers in x, y.   |                              |                    |
+|                                   | ``average``: each node is the mean of the cells around   |                              |                    |
+|                                   | it; with ``wrfinput`` this is done at every level and    |                              |                    |
+|                                   | ERF takes the file's vertical grid (formerly             |                              |                    |
+|                                   | ``erf.avg_grid_faces_to_nodes = true``).  ``exact`` and  |                              |                    |
+|                                   | ``lim4`` reconstruct only the surface and ERF builds its |                              |                    |
+|                                   | own vertical grid above it.  ``exact``: the four-node    |                              |                    |
+|                                   | average of the nodes reproduces the file's heights to    |                              |                    |
+|                                   | round-off, falling back to a regularized fit if the      |                              |                    |
+|                                   | nodes leave the range of the file; over rough terrain    |                              |                    |
+|                                   | this can leave a grid-scale sawtooth (#5531).  ``lim4``: |                              |                    |
+|                                   | each height is taken as a cell average and each node is  |                              |                    |
+|                                   | the fourth-order reconstruction from the 4 x 4 cells     |                              |                    |
+|                                   | around it, clamped to the range of its four cells        |                              |                    |
+|                                   | except at a resolved summit, ridge or valley floor: no   |                              |                    |
+|                                   | sawtooth and no spurious extrema; the four-node average  |                              |                    |
+|                                   | then differs from the file by an amount that is printed  |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.wrfinput_zlevels_from_file**| build the vertical grid from the domain-mean layer       | Boolean                      | true               |
 |                                   | thickness profile of the ``wrfinput`` file, rescaled to  |                              |                    |
 |                                   | reach the domain top.  If false, build it instead by     |                              |                    |
 |                                   | solving for the geometric stretch factor that fills the  |                              |                    |
 |                                   | domain starting from the thickest first layer in the     |                              |                    |
-|                                   | file.  Used only when ``avg_grid_faces_to_nodes`` is     |                              |                    |
-|                                   | false; a level whose grids do not reach the domain top   |                              |                    |
-|                                   | falls back to the geometric construction                 |                              |                    |
+|                                   | file.  Used only when ``terrain_reconstruction`` is not  |                              |                    |
+|                                   | ``average``; a level whose grids do not reach the domain |                              |                    |
+|                                   | top falls back to the geometric construction             |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.rebalance_wrf_input**       | Deprecated.  The state read from ``wrfinput`` and        | Boolean                      | true               |
 |                                   | ``wrfbdy`` is always rebalanced (hydrostatically         |                              |                    |
@@ -7240,8 +7257,8 @@ Initialization, Terrain and Vertical Mesh
 
 * :ref:`Grid Stretching <inputs-grid-stretching>` -- ``erf.grid_stretching_ratio``,
   ``erf.initial_dz``, ``erf.terrain_z_levels``
-* :ref:`Initialization <inputs-initialization>` -- ``erf.avg_grid_faces_to_nodes``,
-  ``erf.init_type``, ``erf.nc_bdy_file``,
+* :ref:`Initialization <inputs-initialization>` -- ``erf.init_type``,
+  ``erf.terrain_reconstruction``, ``erf.nc_bdy_file``,
   ``erf.sounding_type``, ``erf.use_real_bcs``, ``erf.wrfinput_zlevels_from_file``
 * :ref:`Terrain <inputs-terrain>` -- ``erf.flat_terrain``, ``erf.terrain_type``;
   ``erf.buildings_type`` is in :ref:`Buildings <sec:BuildingsInputs>`
@@ -7375,6 +7392,11 @@ ignoring them.
 | **erf.anelastic**                              | deprecated; set ``erf.compressibility_type`` instead.  | 0, 1 (per-level)               | warns if present;      |
 |                                                | 1 maps to ``Anelastic`` and 0 to                       |                                | aborts if given along  |
 |                                                | ``FullyCompressible``                                  |                                | with the new key       |
++------------------------------------------------+--------------------------------------------------------+--------------------------------+------------------------+
+| **erf.avg_grid_faces_to_nodes**                | deprecated; set ``erf.terrain_reconstruction``         | true, false                    | warns if present;      |
+|                                                | instead.  ``true`` maps to ``average``; ``false``      |                                | aborts if it           |
+|                                                | leaves the default, ``lim4`` (set ``exact`` for the    |                                | contradicts the new    |
+|                                                | behavior ``false`` had before)                         |                                | key                    |
 +------------------------------------------------+--------------------------------------------------------+--------------------------------+------------------------+
 | **erf.substepping_type**                       | deprecated; set ``erf.timestepping_type`` instead.     | None, Implicit (per-level)     | warns if present;      |
 |                                                | At FullyCompressible levels ``Implicit`` maps to       |                                | aborts if given along  |

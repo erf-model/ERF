@@ -892,7 +892,7 @@ ERF::WriteCheckpointFile () const
 #ifdef ERF_USE_NETCDF
             //
             // The height of the top of the domain that the wrfinput path derived from PH/PHB
-            // at level 0.  zlevels_stag does not carry it: with erf.avg_grid_faces_to_nodes
+            // at level 0.  zlevels_stag does not carry it: with erf.terrain_reconstruction = Average
             // the vertical grid is never rebuilt from z_top, so the two differ there.  A level
             // created from a wrfinput file AFTER a restart -- a nest whose start time has not
             // been reached yet when the checkpoint was written -- builds its terrain from this
@@ -900,6 +900,10 @@ ERF::WriteCheckpointFile () const
             // before this line simply ends after the per-level data.
             //
             ZLevelsFile << z_top << "\n";
+
+            // The method that built that terrain, so that a restart can say when a level it
+            // builds from a file later would be built differently
+            ZLevelsFile << amrex::getEnumNameString(solverChoice.terrain_reconstruction) << "\n";
 #endif
         }
     }
@@ -1601,6 +1605,23 @@ ERF::ReadCheckpointFile ()
 
 #ifdef ERF_USE_NETCDF
             isz >> z_top;
+
+            // Absent from a checkpoint written before it was stored
+            std::string chk_reconstruction;
+            if (isz >> chk_reconstruction) {
+                std::string const inputs_reconstruction =
+                    amrex::getEnumNameString(solverChoice.terrain_reconstruction);
+                bool const from_file = solverChoice.init_type == InitType::WRFInput ||
+                                       solverChoice.init_type == InitType::Metgrid;
+                if (from_file && amrex::toLower(chk_reconstruction) != amrex::toLower(inputs_reconstruction)) {
+                    Print() << "WARNING: the terrain in this checkpoint was built with "
+                               "erf.terrain_reconstruction = " << amrex::toLower(chk_reconstruction)
+                            << ", but the inputs ask for " << amrex::toLower(inputs_reconstruction)
+                            << ".  A level built from a file after this restart uses "
+                            << amrex::toLower(inputs_reconstruction)
+                            << ", so its terrain will not match the levels read from the checkpoint.\n";
+                }
+            }
 #endif
         } // zlevels file exists
 
@@ -1610,15 +1631,16 @@ ERF::ReadCheckpointFile ()
         // restart does not do, so without the value just read it would stay at zero and any
         // level created from a wrfinput file later in the run would build a degenerate
         // vertical grid.  Fall back to the top of the level-0 grid for a checkpoint written
-        // before z_top was stored; that is exactly z_top unless avg_grid_faces_to_nodes is
-        // set, in which case the vertical grid was never rebuilt from it and we cannot know.
+        // before z_top was stored; that is exactly z_top unless terrain_reconstruction is
+        // Average, in which case the vertical grid was never rebuilt from it and we cannot know.
         //
         if (z_top == zero && !zlevels_stag.empty() && !zlevels_stag[0].empty()) {
             z_top = zlevels_stag[0].back();
-            if (solverChoice.init_type == InitType::WRFInput && solverChoice.avg_grid_faces_to_nodes) {
+            if (solverChoice.init_type == InitType::WRFInput &&
+                solverChoice.terrain_reconstruction == NodalTerrainReconstruction::Average) {
                 Print() << "WARNING: this checkpoint does not store z_top; falling back to the top "
                            "of the level-0 grid (" << z_top << " m), which with "
-                           "erf.avg_grid_faces_to_nodes is not the value the original run used.\n";
+                           "erf.terrain_reconstruction = average is not the value the original run used.\n";
             }
         }
 #endif

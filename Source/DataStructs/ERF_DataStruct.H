@@ -26,6 +26,7 @@
 #include "ERF_CanopyTurbStruct.H"
 #include "ERF_MOSTUtils.H"
 #include "ERF_SaturationUtils.H"
+#include "ERF_TerrainReconstruction.H"
 
 /**
  * Enum of possible plotfile types.
@@ -1186,7 +1187,10 @@ struct SolverChoice {
         pp.queryAdd("use_lagged_delta_rt", use_lagged_delta_rt);
 
         // Average the input z-face heights onto the nodes, or reconstruct our own
-        pp.queryAdd("avg_grid_faces_to_nodes",avg_grid_faces_to_nodes);
+        {
+            std::string const error = read_terrain_reconstruction(pp, terrain_reconstruction);
+            if (!error.empty()) { amrex::Abort(error); }
+        }
 
         // Build the ERF vertical grid from the file's own mean layer-thickness profile,
         // or from a single geometric stretch anchored on the file's first layer?
@@ -1196,9 +1200,9 @@ struct SolverChoice {
         // rather than silently ignoring the setting.
         if (pp.contains("use_wrf_height_grid")) {
             amrex::Abort("erf.use_wrf_height_grid has been renamed. "
-                         "Set erf.avg_grid_faces_to_nodes instead; it carries "
-                         "the same meaning (average the input z-face heights "
-                         "onto the nodes rather than reconstructing them).");
+                         "Set erf.terrain_reconstruction = average instead; it "
+                         "carries the same meaning (average the input z-face "
+                         "heights onto the nodes rather than reconstructing them).");
         }
 
         // Interpolate atmospheric state from coarse level instead of reading from wrfinput
@@ -3814,11 +3818,11 @@ struct SolverChoice {
     // Which approach to nudging the moist variables in the boundary region?
     int bdy_moist_nudge_type = 1;
 
-    // Average the input z-face heights onto the nodes rather than reconstructing them?
-    bool avg_grid_faces_to_nodes {false};
+    // Average the input z-face heights onto the nodes, or reconstruct the surface (and how)?
+    NodalTerrainReconstruction terrain_reconstruction {NodalTerrainReconstruction::Lim4};
 
     // When the ERF mesh is reconstructed rather than taken from the file
-    // (avg_grid_faces_to_nodes = false), build zlevels_stag from the domain-mean
+    // (terrain_reconstruction != Average), build zlevels_stag from the domain-mean
     // layer-thickness profile of the wrfinput file.  Set false to recover the older
     // construction: a single geometric stretch whose first layer is the thickest first
     // layer in the file and whose ratio is solved for so the column reaches z_top.

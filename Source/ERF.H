@@ -2983,10 +2983,19 @@ private:
     /// After a restart, until the model's first advance(): its source on its level when the checkpoint was written
     std::array<amrex::MultiFab,AMREX_SPACEDIM> m_structure_chk_src;
 
-    /// Write the model's current source on its level under checkpointname/StructureCoarseSource (TwoWay, level() > 0)
+    /// has_heat_sources() of the structure model at initialize_structure_model (checked to agree on every rank and never to change)
+    bool m_structure_has_heat = false;
+
+    /// The structure model's heat source (rho theta) restricted onto a coarser level; undefined when unset
+    amrex::Vector<amrex::MultiFab> m_structure_crse_heat;
+
+    /// After a restart, until the model's first advance(): its heat source on its level when the checkpoint was written
+    amrex::MultiFab m_structure_chk_heat;
+
+    /// Write the model's current momentum source (and heat source, if it has one) on its level under checkpointname/StructureCoarseSource (TwoWay, level() > 0)
     void write_structure_coarse_source_checkpoint (const std::string& checkpointname) const;
 
-    /// Read what write_structure_coarse_source_checkpoint wrote, for the model on level L, into m_structure_chk_src
+    /// Read what write_structure_coarse_source_checkpoint wrote, for the model on level L, into m_structure_chk_src and m_structure_chk_heat
     void read_structure_coarse_source_checkpoint (int L);
 
     /// The node heights of the level above the model's, for the check of its support(): kept until that level's boxes change
