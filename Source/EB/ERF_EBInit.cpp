@@ -289,48 +289,11 @@ ERF::initializeEB ()
             }
             Box full_buildings_bx(surroundingNodes(geom[max_level].Domain()));
             full_buildings_bx.grow(3);
-            Box buildings_bx = full_buildings_bx;
-            bool local_buildings_fab = false;
-
-            // In a real-data case a file-based building map may cover only the small refined
-            // part of the physical domain.  Keep just the grid nodes that bracket that footprint,
-            // plus one zero-height node on each side.  Previously every rank allocated the entire
-            // finest-domain slab; with a large refinement ratio that slab can be orders of
-            // magnitude larger than both the actual fine grids and the building table.  Preserve
-            // the full-domain surface used by idealized cases, including their periodic and
-            // inflow/outflow configurations.
-            ParmParse pp_erf("erf");
-            std::string buildings_file;
-            const bool real_data_init = (solverChoice.init_type == InitType::WRFInput ||
-                                         solverChoice.init_type == InitType::Metgrid);
-            if (real_data_init && !geom[max_level].isAnyPeriodic() &&
-                pp_erf.query("buildings_file_name", buildings_file)) {
-                const auto& table = erf_terrain_file::ReadHeightTable(
-                    buildings_file, false, geom[max_level].ProbLoArray(),
-                    geom[max_level].ProbHiArray(), /*require_domain_coverage=*/false);
-                const auto prob_lo = geom[max_level].ProbLoArray();
-                const auto dx = geom[max_level].CellSizeArray();
-
-                const auto xr = building_table_range(table.x, prob_lo[0], dx[0],
-                                                     full_buildings_bx.smallEnd(0),
-                                                     full_buildings_bx.bigEnd(0));
-                const auto yr = building_table_range(table.y, prob_lo[1], dx[1],
-                                                     full_buildings_bx.smallEnd(1),
-                                                     full_buildings_bx.bigEnd(1));
-                buildings_bx.setSmall(0, xr.first); buildings_bx.setBig(0, xr.second);
-                buildings_bx.setSmall(1, yr.first); buildings_bx.setBig(1, yr.second);
-                local_buildings_fab = true;
-
-                Print() << "Building height slab: " << buildings_bx.length(0) << " x "
-                        << buildings_bx.length(1) << " nodes from the local height-table footprint"
-                        << " (full finest-domain slab: " << full_buildings_bx.length(0) << " x "
-                        << full_buildings_bx.length(1) << ")\n";
-            }
-            FArrayBox buildings_fab(makeSlab(buildings_bx,2,0),1);
+            FArrayBox buildings_fab(makeSlab(full_buildings_bx,2,0),1);
             double dummy_time = 0.0;
             prob->init_buildings_surface(geom[max_level], buildings_fab, dummy_time);
             TerrainIF implicit_fun(buildings_fab, geom[max_level], stretched_dz_d[max_level],
-                                   /*a_periodic_wrap=*/false, local_buildings_fab,
+                                   /*a_periodic_wrap=*/false,
                                    /*a_height_is_computational=*/false,
                                    /*a_zero_height_is_regular=*/true);
             auto gshop = EB2::makeShop(implicit_fun);
