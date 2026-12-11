@@ -3,7 +3,7 @@
 
 /**
  * @file ERF_StructureCoarseSource.H
- * @brief The restriction of a structure model's momentum source onto the coarser levels
+ * @brief The restriction of a structure model's momentum and heat sources onto the coarser levels
  *
  * ERF::make_structure_coarse_sources calls it at the start of each step of a level below the
  * model's level (erf.coupling_type = TwoWay). The restriction keeps the force the source
@@ -71,6 +71,30 @@ void scale_by_face_jacobian (amrex::MultiFab& mf, int dir, const amrex::MultiFab
 std::array<amrex::Real,AMREX_SPACEDIM>
 face_source_force (const std::array<amrex::MultiFab,AMREX_SPACEDIM>& src,
                    const amrex::Geometry& geom, const amrex::MultiFab* detJ);
+
+/**
+ * @brief Restrict a cell-centered source from level L down to level lev < L
+ *
+ * src holds a source on the cells of grids[L] (one component, no ghost cells needed). On
+ * return it holds the source on the cells of grids[lev], zero away from the region level L
+ * covers. src J (detJ as for restrict_face_sources; J = 1 where detJ[l] is nullptr) goes down
+ * one level at a time, each coarse cell taking its mean over the fine cells it holds, and is
+ * divided by the J of level lev at the end. The integral of the source over the cells,
+ * src J dx dy dz, is then kept exactly.
+ */
+void restrict_cell_source (amrex::MultiFab& src, int L, int lev,
+                           const amrex::Vector<amrex::BoxArray>& grids,
+                           const amrex::Vector<amrex::DistributionMapping>& dmap,
+                           const amrex::Vector<amrex::IntVect>& ref_ratio,
+                           const amrex::Vector<const amrex::MultiFab*>& detJ);
+
+/**
+ * @brief The integral of a cell-centered source over the valid cells, src J dx dy dz
+ *
+ * src lives on detJ's boxes when detJ is not nullptr (J = 1 otherwise). Reduces over the ranks.
+ */
+amrex::Real cell_source_total (const amrex::MultiFab& src, const amrex::Geometry& geom,
+                               const amrex::MultiFab* detJ);
 
 } // namespace erf_structure
 
