@@ -4770,6 +4770,14 @@ unset(_moist_cf_rtol)
 add_test_r(CouetteFlow_ImplicitCF_PostSubstep "" "erf_exec" "plt00050"
            FCOMPARE_RTOL "1.0e-8" FCOMPARE_ATOL "1.0e-7")
 
+# A level whose PBL scheme does its own column solve (native SHOC; MYNN-EDMF with tendency
+# coupling) under a Deardorff LES patch over the lower half of the column (erf-model/ERF#5589).
+# Only the fine level solves its vertical diffusion implicitly: its columns are closed at the
+# coarse/fine boundary with data from a level that solves nothing implicitly, and the implicit
+# vertical fluxes of (rho theta), KE and moisture are refluxed through the top of the patch.
+add_test_r(SHOC_LES_ImplicitCF               "" "erf_exec" "plt00020")
+add_test_r(MYNNEDMF_LES_ImplicitCF           "" "erf_exec" "plt00020")
+
 # Four levels (2 2 1 refinement), each refined level stopping below the domain top, two-way
 # coupling, uniform flow.  AmrMesh::MakeNewGrids builds the levels one at a time and then
 # regenerates them all from level 0 once the finest level exists; levels 1 and 2 grow by the

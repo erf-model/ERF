@@ -201,6 +201,10 @@ target_sources(${erf_exe_name}
     # Motivation: erf.pbl_type = YSUNew, the former name of YSU, must still select YSU,
     # since the original YSU it replaced has been removed.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLTypeInputs.cpp
+    # Motivation: enabling SHOC or MYNN-EDMF tendency coupling on a coarse level must only
+    # disable vertical implicit diffusion on those levels, preserving it on finer LES levels
+    # (erf-model/ERF#5589).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPerLevelImplicitDiffusion.cpp
     # Motivation: the YSU/MRF gray-zone scale-aware partition functions (Shin & Hong 2015 and
     # Boutle et al. 2014) must approach 1 on mesoscale grids, 0 on LES grids, peak C_cs -> 2
     # in the roll-vortex regime, preserve near-surface subgrid transport, and parse for YSU.
