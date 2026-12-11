@@ -84,6 +84,11 @@ It is assumed at this point that the physical domain of the simulation reading t
 domain specified by :cpp:`bndry_output_box_lo` and :cpp:`bndry_output_box_hi` when the files were written.  If not, ERF will
 abort with an error message.
 
+The files are read on level 0 and interpolated linearly along the face to the faces and cells of a refined level.
+A run that reads them may start with refined levels (:cpp:`amr.max_level > 0`): at a fresh start the first planes are
+read as soon as the boundary conditions of level 0 are set, before the refined levels are made, since making them
+fills the ghost cells of level 0 from the planes.
+
 We note that the boundary plane data will only be used on faces identified in the inputs file as inflow faces, i.e. if
 we specific inflow/outflow in the x-direction, and periodic in the y-direction, as below, then only the "xlo" boundary data
 from :cpp:`BndryFiles` will actually be used.
