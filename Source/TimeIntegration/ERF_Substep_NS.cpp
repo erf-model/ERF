@@ -249,6 +249,15 @@ void erf_substep_NS (int step, int nrk,
 
         const Array4<Real>& theta_extrap = extrap.array(mfi);
 
+        // On the x- and y- coarse/fine faces of a fine level, which advances them itself, the
+        // gradient from the first fine cell to the coarse cell outside (ERF_CFFineMomentum.cpp)
+        const bool has_cmp_x = (cf_fluxes.cmp[0] != nullptr);
+        const bool has_cmp_y = (cf_fluxes.cmp[1] != nullptr);
+        const Array4<const Real> cmp_x = (has_cmp_x) ? cf_fluxes.cmp[0]->const_array(mfi) : Array4<const Real>{};
+        const Array4<const Real> cmp_y = (has_cmp_y) ? cf_fluxes.cmp[1]->const_array(mfi) : Array4<const Real>{};
+        const Real cmp_dxi = dxi * cf_fluxes.cmp_fac[0];
+        const Real cmp_dyi = dyi * cf_fluxes.cmp_fac[1];
+
         // Map factors
         const Array4<const Real>& mf_ux = mapfac[MapFacType::u_x]->const_array(mfi);
         const Array4<const Real>& mf_uy = mapfac[MapFacType::u_y]->const_array(mfi);
@@ -301,6 +310,13 @@ void erf_substep_NS (int step, int nrk,
                 // Add (negative) gradient of (rho theta) multiplied by lagged "pi"
                 Real gpx = (l_real_bc && (level==0) && (i==ilo || i==ihi)) ? Real(0.) :
                   (theta_extrap(i,j,k) - theta_extrap(i-1,j,k))*dxi;
+                if (has_cmp_x) {
+                    if (cmp_x(i,j,k,1) > myhalf) {
+                        gpx = (theta_extrap(i,j,k) - cmp_x(i,j,k,0)) * cmp_dxi;
+                    } else if (cmp_x(i,j,k,1) < -myhalf) {
+                        gpx = (cmp_x(i,j,k,0) - theta_extrap(i-1,j,k)) * cmp_dxi;
+                    }
+                }
                 gpx *= mf_ux(i,j,0);
 
                 Real q = (l_use_moisture) ? myhalf * (qt_arr(i,j,k) + qt_arr(i-1,j,k)) : zero;
@@ -323,6 +339,13 @@ void erf_substep_NS (int step, int nrk,
                 // Add (negative) gradient of (rho theta) multiplied by lagged "pi"
                 Real gpy = (l_real_bc && (level==0) && (j==jlo || j==jhi)) ? Real(0.) :
                   (theta_extrap(i,j,k) - theta_extrap(i,j-1,k))*dyi;
+                if (has_cmp_y) {
+                    if (cmp_y(i,j,k,1) > myhalf) {
+                        gpy = (theta_extrap(i,j,k) - cmp_y(i,j,k,0)) * cmp_dyi;
+                    } else if (cmp_y(i,j,k,1) < -myhalf) {
+                        gpy = (cmp_y(i,j,k,0) - theta_extrap(i,j-1,k)) * cmp_dyi;
+                    }
+                }
                 gpy *= mf_vy(i,j,0);
 
                 Real q = (l_use_moisture) ? myhalf * (qt_arr(i,j,k) + qt_arr(i,j-1,k)) : zero;
@@ -342,8 +365,10 @@ void erf_substep_NS (int step, int nrk,
             });
         } // nrk > 0 and/or step > 0
 
-        // On the coarse/fine faces of a fine level, the coarse level's flux over this substep
-        // (CFFaceFluxes) in place of the level's own
+        // On the coarse/fine faces of a fine level under one-way coupling, the coarse level's flux
+        // over this substep (CFFaceFluxes) in place of the level's own.  Under two-way coupling the
+        // fine level advances its x- and y- coarse/fine faces above, with the composite gradient
+        // (CFFaceFluxes::cmp), and only its z-faces take the coarse fluxes (ERF_CFFluxHistory.cpp)
         for (int dir = 0; dir < 2; ++dir) {
             if (!cf_fluxes.tgt[dir]) { continue; }
             const Box& fbx = (dir == 0) ? tbx : tby;
@@ -712,8 +737,8 @@ void erf_substep_NS (int step, int nrk,
         // We only add to the flux registers in the final RK step
         if (l_reflux) {
             int strt_comp_reflux = 0;
-            // rho and (rho theta); only (rho theta) is refluxed (see ERF::post_timestep), since the
-            // coarse/fine faces of a fine level carry the coarse mass flux (CFFaceFluxes)
+            // rho and (rho theta); rho is refluxed only where the fine level advances its x- and y-
+            // coarse/fine faces itself (ERF_CFFineMomentum.cpp, ERF::synchronize_with_finer)
             int  num_comp_reflux = 2;
             if (level < finest_level) {
                 fr_as_crse->CrseAdd(mfi,

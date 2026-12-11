@@ -4956,6 +4956,16 @@ add_test_conservation(Conservation_ThetaAdvection_AnelasticRK2 ScalarDiffusion_R
 # ground under a uniform wind would conserve it either way
 add_test_conservation(Conservation_Mass_Hill ScalarDiffusion_Reflux "MASS"
     OPTIONS "erf.terrain_type=StaticFittedMesh prob.custom_terrain_type=WoA prob.dir=2 prob.hmax=0.25 prob.L=0.15 prob.U_0=10 prob.V_0=5")
+# On a flat mesh under two-way coupling the fine level advances the momentum on its x- and y-
+# coarse/fine faces itself, and rho and (rho theta) are refluxed (ERF_CFFineMomentum.cpp).  Three
+# levels, the third inside the second, with a uniform wind and a theta perturbation that sends
+# sound through every coarse/fine face: the composite (rho theta) is conserved to round-off, which
+# takes each pair of levels synchronized at the end of each step of its coarse level
+# (ERF::synchronize_with_finer).  Under one-way coupling it changes by 4e-8 relative.  (The
+# composite mass of this deck does not change measurably even under one-way coupling.)
+set(_cf_fine_mom_options "amr.max_level=2 'amr.ref_ratio_vect=2 2 2 2 2 2' 'erf.refinement_indicators=box1 box2' erf.box2.max_level=2 'erf.box2.in_box_lo=0.375 0.375 0.0' 'erf.box2.in_box_hi=0.625 0.625 0.25' erf.molec_diff_type=None prob.U_0=10 prob.V_0=5 prob.theta_pert_amp=10")
+add_test_conservation(Conservation_RHOTHETA_ThreeLevels_FineOwnedCF ScalarDiffusion_Reflux "RHO THETA"
+    OPTIONS "${_cf_fine_mom_options}")
 add_test_0(PoiseuilleFlow_x                  "" "erf_exec" "plt00010")
 add_test_0(PoiseuilleFlow_y                  "" "erf_exec" "plt00010")
 add_test_0(InitSoundingIdeal_stationary      "" "erf_exec" "plt00010")
@@ -8314,6 +8324,47 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set_tests_properties(Structures_ExampleModel PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
             ATTACHED_FILES_ON_FAIL "${_smx_dir}/straight.log;${_smx_dir}/momentum.txt;${_smx_dir}/restart.log")
+        # The composite momentum budget across coarse/fine faces, with the model on a level 1 of
+        # ratio 2 under two-way coupling, where the fine level advances the momentum on its x- and
+        # y- coarse/fine faces itself (ERF_CFFineMomentum.cpp): the composite integral of
+        # x_velocity at t = 4 s is F t / rho_0 = 200 m^4/s to 1e-6 relative, for a patch with
+        # faces normal to the force and for a cube (it is 1e-9).  That takes the fine faces to
+        # apply the pressure of the coarse cell outside them as the coarse level applied it in its
+        # substeps; interpolated to the fine substep times it is -1.3e-3 and -7.2e-4, and the
+        # coarse-owned faces without a momentum reflux gave +3e-3 and +1.1e-2.  A restart from the
+        # mid-run checkpoint reproduces the final plotfile exactly (cf_momentum_budget.sh)
+        set(_smx_mb_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_CFMomentumBudget)
+        file(MAKE_DIRECTORY ${_smx_mb_dir})
+        file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/cf_momentum_budget.sh
+             DESTINATION ${_smx_mb_dir})
+        add_test(NAME Structures_ExampleModel_CFMomentumBudget
+                 COMMAND sh cf_momentum_budget.sh "${_smx_mpi}" "${_smx_exe}" "${_smx_fvs}" "${FCOMPARE_EXE}" 1.0e-6
+                 WORKING_DIRECTORY ${_smx_mb_dir})
+        set_tests_properties(Structures_ExampleModel_CFMomentumBudget PROPERTIES
+            LABELS "regression;structures" TIMEOUT 1200 PROCESSORS 2
+            ATTACHED_FILES_ON_FAIL "${_smx_mb_dir}/normal/run.log;${_smx_mb_dir}/normal/restart.log;${_smx_mb_dir}/cube/run.log;${_smx_mb_dir}/cube/restart.log")
+        # The same budget with a level without acoustic substeps (dt = 0.025 s, 160 steps, for
+        # the acoustic CFL): on level 0, on level 1, and on both.  On its last RK stage the fine
+        # level applies the coarse pressure as the coarse level applied it -- the pressure of the
+        # stage state of a coarse level without substeps, the mean of the coarse substeps' over
+        # the step of a fine level without them (cf_fine_momentum_gradp).  The budget is 1e-9;
+        # interpolating the coarse pressure in time gave -5.1e-5, +1.3e-4 and -6.6e-4
+        foreach(_ts "NoSubstepping_ImplicitSubstep" "ImplicitSubstep_NoSubstepping" "NoSubstepping_NoSubstepping")
+          string(REPLACE "_" ";" _ts_l "${_ts}")
+          list(GET _ts_l 0 _ts0)
+          list(GET _ts_l 1 _ts1)
+          set(_smx_ts_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_CFMomentumBudget_${_ts})
+          file(MAKE_DIRECTORY ${_smx_ts_dir})
+          file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/cf_momentum_budget.sh
+               DESTINATION ${_smx_ts_dir})
+          add_test(NAME Structures_ExampleModel_CFMomentumBudget_${_ts}
+                   COMMAND sh cf_momentum_budget.sh "${_smx_mpi}" "${_smx_exe}" "${_smx_fvs}" "${FCOMPARE_EXE}" 1.0e-6
+                           "erf.fixed_dt=0.025 'erf.timestepping_type=RK3_${_ts0} RK3_${_ts1}'" 160
+                   WORKING_DIRECTORY ${_smx_ts_dir})
+          set_tests_properties(Structures_ExampleModel_CFMomentumBudget_${_ts} PROPERTIES
+              LABELS "regression;structures" TIMEOUT 1800 PROCESSORS 2
+              ATTACHED_FILES_ON_FAIL "${_smx_ts_dir}/normal/run.log;${_smx_ts_dir}/normal/restart.log;${_smx_ts_dir}/cube/run.log;${_smx_ts_dir}/cube/restart.log")
+        endforeach()
         # The model's heat (StructureModel::add_heat_sources): structure.example.heat = 1e6 kg K/s of
         # rho theta. In the closed box (periodic sides, slip walls, no diffusion) the integral of rho
         # theta, which ERF prints with every digit each step (erf.sum_interval = 1, erf.v = 1), grows

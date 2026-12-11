@@ -506,6 +506,20 @@ public:
     // (ERF_CFFluxHistory.cpp).  Public because it launches device lambdas (CUDA requires it)
     void cf_flux_history_targets (int lev, amrex::Real t_beg, amrex::Real t_end);
 
+    // The composite pressure gradient on the x- and y- coarse/fine faces of level lev, from the
+    // first fine cell to the coarse cell outside (ERF_CFFineMomentum.cpp):
+    // the stage pressure for the slow RHS, and the coarse (rho theta)'' for one acoustic substep.
+    // Public because they launch device lambdas (CUDA requires it)
+    void cf_fine_momentum_gradp (int lev, double t_stage, const amrex::MultiFab& cons,
+                                 const amrex::MultiFab& base, amrex::Vector<amrex::MultiFab>& gradp,
+                                 bool last_stage, bool substeps, double t_step, double dt_step);
+    void cf_fine_momentum_targets (int lev, double t_stage, double t_sub, double dtau,
+                                   bool extrap, amrex::Real beta_d, bool last_stage);
+    void cf_fine_momentum_record_applied (int crse_lev, const amrex::MultiFab& cons);
+    void cf_fine_momentum_store (int crse_lev, const amrex::BoxArray& cba,
+                                 const amrex::DistributionMapping& sdm, amrex::MultiFab& out,
+                                 const amrex::MultiFab& cons);
+
     void WriteMyEBSurface ();
 
     // Compute the divergence -- whether EB, no-terrain, flat terrain or general terrain
@@ -787,6 +801,10 @@ public:
 
     // Called after every level 0 timestep
     void post_timestep (int nstep, double time, double dt_lev);
+
+    // Two-way coupling: reflux level lev+1 onto level lev and average it down, once level lev+1
+    // has caught up with level lev (ERF.cpp)
+    void synchronize_with_finer (int lev);
 
     // Defined only in ERF_SBM_AMR_QUALIFICATION builds
     // (Microphysics/SBM/ERF_SBMAMRQualification.cpp); public because they
@@ -2261,12 +2279,39 @@ private:
         bool complete = false;
         amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> tgt;      // the fine faces' fluxes (CFFaceFluxes)
         amrex::MultiFab tgt_w;
+        // The fine-owned momentum (ERF_CFFineMomentum.cpp), x- and y-slabs only: the coarse cells
+        // just outside each slab, the side of its box the slab is on (0 low, 1 high), their p',
+        // (rho theta) and qv at the coarse substep times (or the start and end of the last RK
+        // stage without substeps), and the coarse (rho theta)'' the fine
+        // substeps see outside each face with the side of the level (CFFaceFluxes::cmp)
+        amrex::Array<amrex::BoxArray, 2> cba;
+        amrex::Array<amrex::Vector<int>, 2> slab_side;
+        amrex::Array<amrex::Vector<amrex::MultiFab>, 2> cell;
+        amrex::Vector<double> cell_time;
+        bool cell_complete = false;
+        bool cell_substeps = false;  // whether the record is of acoustic substeps
+        // Without acoustic substeps, the p', (rho theta) and qv of the stage state of the coarse
+        // level's last RK stage, whose pressure that stage applies over the whole step
+        amrex::Array<amrex::MultiFab, 2> applied;
+        amrex::Array<amrex::MultiFab, 2> cmp;
     };
     amrex::Vector<CFFluxHistory> m_cf_flux_hist;
 
     static bool cf_flux_history_enabled ();
     bool cf_flux_history_active (int crse_lev) const;
     CFFluxHistory& cf_flux_history (int lev);
+    bool cf_fine_momentum_active (int lev) const;
+public:
+    // The side of level lev on the x- and y- coarse/fine faces it owns, for the conversions
+    // between velocity and momentum of the state cons there (MomentumToVelocity,
+    // VelocityToMomentum); null where it owns none, or where cons is not on its grids
+    // (ERF_CFFineMomentum.cpp)
+    std::array<const amrex::MultiFab*,2> cf_fine_side (int lev, const amrex::MultiFab& cons);
+private:
+    void cf_fine_momentum_record (int crse_lev, int fast_step, int n_sub,
+                                  double t_beg, double t_end,
+                                  const amrex::MultiFab& cons_old, const amrex::MultiFab& cons_new,
+                                  bool substeps);
     void cf_flux_history_record (int crse_lev, int fast_step, int n_sub,
                                  amrex::Real t_beg, amrex::Real t_end,
                                  const amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>& rec,

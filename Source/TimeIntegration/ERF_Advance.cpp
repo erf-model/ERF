@@ -161,7 +161,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                        W_old, rW_old[lev].nGrowVect(),
                        S_old, rU_old[lev], rV_old[lev], rW_old[lev],
                        Geom(lev).Domain(),
-                       domain_bcs_type, c_vfrac);
+                       domain_bcs_type, c_vfrac, cf_fine_side(lev, S_old));
 
     // configure SurfaceLayer params if needed
     bool updated_prim = false;

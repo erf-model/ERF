@@ -26,6 +26,8 @@ using namespace amrex;
  * @param[in] u_vfrac u-face volume fraction (optional, only needed for EB)
  * @param[in] v_vfrac v-face volume fraction (optional, only needed for EB)
  * @param[in] w_vfrac w-face volume fraction (optional, only needed for EB)
+ * @param[in] cf_side on the x- and y- faces, the side of the level on the coarse/fine faces it
+ *                    owns (+1 high, -1 low, 0 elsewhere; ERF::cf_fine_side); optional
  */
 
 void VelocityToMomentum (const MultiFab& xvel_in,
@@ -38,9 +40,15 @@ void VelocityToMomentum (const MultiFab& xvel_in,
                          MultiFab& xmom, MultiFab& ymom, MultiFab& zmom,
                          const Box& domain,
                          const Vector<BCRec>& domain_bcs_type_h,
-                         const MultiFab* c_vfrac // optional
+                         const MultiFab* c_vfrac, // optional
+                         const std::array<const MultiFab*,2>& cf_side // optional
 ) {
     BL_PROFILE_VAR("VelocityToMomentum()",VelocityToMomentum);
+    for (int dir = 0; dir < 2; ++dir) {
+        AMREX_ALWAYS_ASSERT(!cf_side[dir] ||
+                            (cf_side[dir]->DistributionMap() == density.DistributionMap() &&
+                             cf_side[dir]->boxArray().CellEqual(density.boxArray())));
+    }
 
     const BCRec* bc_ptr_h = domain_bcs_type_h.data();
 
@@ -130,6 +138,27 @@ void VelocityToMomentum (const MultiFab& xvel_in,
                     momz(i,j,k) = velz(i,j,k) * rho;
                 } else {
                     momz(i,j,k) = zero;
+                }
+            });
+        }
+
+        // On the x- and y- coarse/fine faces a level owns (ERF_CFFineMomentum.cpp), the density
+        // of the fine cell alone, as in MomentumToVelocity: the ghost density, interpolated from
+        // the coarse level, changes when the coarse level is refluxed and averaged down, and the
+        // momentum the fine level advanced there would change with it
+        for (int dir = 0; dir < 2; ++dir) {
+            if (!cf_side[dir]) { continue; }
+            const Array4<const Real>& side = cf_side[dir]->const_array(mfi);
+            const Box fbx = ((dir == 0) ? tbx : tby) & Box(side);
+            const Array4<      Real>& mom  = (dir == 0) ? momx : momy;
+            const Array4<const Real>& vel  = (dir == 0) ? velx : vely;
+            const IntVect e = IntVect::TheDimensionVector(dir);
+            ParallelFor(fbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                const IntVect iv(i,j,k);
+                if (side(iv,1) > myhalf) {
+                    mom(iv) = vel(iv) * dens_arr(iv,Rho_comp);
+                } else if (side(iv,1) < -myhalf) {
+                    mom(iv) = vel(iv) * dens_arr(iv-e,Rho_comp);
                 }
             });
         }

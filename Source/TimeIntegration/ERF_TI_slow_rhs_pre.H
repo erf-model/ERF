@@ -35,6 +35,8 @@
 
         double slow_dt = new_stage_time - old_step_time;
 
+        cf_stage_time = old_stage_time;
+
         const GpuArray<Real, AMREX_SPACEDIM> dxInv = fine_geom.InvCellSizeArray();
 
         // *************************************************************************
@@ -248,6 +250,21 @@
                         base_to_use, qt, *zpc_to_use,
                         mapfac[level],
                         get_eb(level), gradp[level]);
+
+        // On the x- and y- coarse/fine faces of a level that advances them itself, the gradient
+        // from the first fine cell to the coarse cell outside (ERF_CFFineMomentum.cpp)
+        // A level without acoustic substeps applies the pressure of the stage state of its last
+        // stage over the whole step: the level above takes it as it is on its own last stage
+        const bool cf_last_stage = (StageFluxWeight(solverChoice, level, nrk) > Real(0));
+        const bool cf_substeps   = (solverChoice.timestepping_type[level] != TimesteppingType::RK3_NoSubstepping);
+        if (cf_last_stage && !cf_substeps && cf_fine_momentum_active(level+1)) {
+            cf_fine_momentum_record_applied(level, S_data[IntVars::cons]);
+        }
+        if (cf_fine_momentum_active(level)) {
+            cf_fine_momentum_gradp(level, old_stage_time, S_data[IntVars::cons],
+                                   base_to_use, gradp[level], cf_last_stage, cf_substeps,
+                                   old_step_time, slow_dt);
+        }
 
         // *****************************************************************************
         // Define the buoyancy forcing term in the z-direction

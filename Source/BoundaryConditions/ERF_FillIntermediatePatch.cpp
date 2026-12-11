@@ -179,7 +179,8 @@ ERF::FillIntermediatePatch (int lev, double time_d,
             MomentumToVelocity(*mfs_vel[Vars::xvel], *mfs_vel[Vars::yvel], *mfs_vel[Vars::zvel],
                                *mfs_vel[Vars::cons],
                                *mfs_mom[IntVars::xmom], *mfs_mom[IntVars::ymom], *mfs_mom[IntVars::zmom],
-                                Geom(lev).Domain(), domain_bcs_type, c_vfrac);
+                                Geom(lev).Domain(), domain_bcs_type, c_vfrac,
+                                cf_fine_side(lev, *mfs_vel[Vars::cons]));
 
             mapper = &face_cons_linear_interp;
 
@@ -289,7 +290,7 @@ ERF::FillIntermediatePatch (int lev, double time_d,
                            *mfs_vel[Vars::cons],
                            *mfs_mom[IntVars::xmom], *mfs_mom[IntVars::ymom], *mfs_mom[IntVars::zmom],
                            Geom(lev).Domain(),
-                           domain_bcs_type, c_vfrac);
+                           domain_bcs_type, c_vfrac, cf_fine_side(lev, *mfs_vel[Vars::cons]));
     }
 
     // NOTE: There are not FillBoundary calls here for the following reasons:

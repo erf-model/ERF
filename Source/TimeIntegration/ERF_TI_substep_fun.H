@@ -176,7 +176,10 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
         const bool cf_impose  = cf_stage && (level > 0) && cf_flux_history_active(level-1);
         if (cf_record) {
             const int mom[AMREX_SPACEDIM] = {AMREX_D_DECL(IntVars::xmom, IntVars::ymom, IntVars::zmom)};
-            for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+            // A fine level that advances its x- and y- coarse/fine faces itself takes only the
+            // z-fluxes (ERF_CFFineMomentum.cpp)
+            const int dir_lo = cf_fine_momentum_active(level+1) ? 2 : 0;
+            for (int dir = dir_lo; dir < AMREX_SPACEDIM; ++dir) {
                 cf_rec[dir].define(S_data[mom[dir]].boxArray(), S_data[mom[dir]].DistributionMap(), 1, 0);
                 cf_fluxes.rec[dir] = &cf_rec[dir];
             }
@@ -194,10 +197,29 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
             cf_flux_history_targets(level, static_cast<Real>(old_substep_time),
                                            static_cast<Real>(new_substep_time));
             CFFluxHistory& H = cf_flux_history(level);
-            for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+            // A level that advances its x- and y- coarse/fine faces itself takes only the z-fluxes
+            for (int dir = cf_fine_momentum_active(level) ? 2 : 0; dir < AMREX_SPACEDIM; ++dir) {
                 cf_fluxes.tgt[dir] = &H.tgt[dir];
             }
             cf_fluxes.tgt_w = &H.tgt_w;
+        }
+
+        // On a flat mesh (ERF_CFFineMomentum.cpp) a fine level advances the momentum on its x- and
+        // y- coarse/fine faces itself, in every stage, with the gradient from its first cell to the
+        // coarse cell outside; a coarse level records those coarse cells
+        const bool cf_fine_mom     = (level > 0) && cf_fine_momentum_active(level);
+        const bool cf_record_cells = cf_stage && cf_fine_momentum_active(level+1);
+        if (cf_fine_mom) {
+            if (nrk > 0 || fast_step > 0) {
+                cf_fine_momentum_targets(level, cf_stage_time, old_substep_time, dtau,
+                                         fast_step > 0, solverChoice.beta_d, cf_stage);
+                CFFluxHistory& H = cf_flux_history(level);
+                const IntVect rr = refRatio(level-1);
+                for (int dir = 0; dir < 2; ++dir) {
+                    cf_fluxes.cmp[dir]     = &H.cmp[dir];
+                    cf_fluxes.cmp_fac[dir] = Real(2) / Real(rr[dir] + 1);
+                }
+            }
         }
 
         // Lateral walls: faces through which no mass passes. The substeps keep the
@@ -400,6 +422,14 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                 if (!tile_msgs.empty()) { std::fputs(tile_msgs.c_str(), stdout); }
             }
 #endif
+        }
+
+        // The coarse cells outside the x- and y- coarse/fine faces of the level above, at the end
+        // of the substep (after the implicit solves of the last one); Svec_to_use holds the state
+        // at the start of the stage when fast_step is 0, the only substep at which the record reads it
+        if (cf_record_cells) {
+            cf_fine_momentum_record(level, fast_step, n_sub, old_substep_time, new_substep_time,
+                                    Svec_to_use[IntVars::cons], S_data[IntVars::cons], true);
         }
 
         apply_bcs(S_data, new_substep_time, ng_cons, ng_vel, fast_only=true, vel_and_mom_synced=false);

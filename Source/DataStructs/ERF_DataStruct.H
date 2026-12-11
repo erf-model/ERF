@@ -1690,15 +1690,17 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
-        // The reflux of the pressure impulse on the coarse/fine faces is gone: the fine level's
-        // coarse/fine faces are filled from the coarse level, and the momentum is not refluxed.
-        // Asking for the reflux stops the run; turning it off is what is done anyway
+        // The reflux of the pressure impulse on the x- and y- coarse/fine faces is gone: under
+        // two-way coupling the fine level advances the normal momentum there itself where it can
+        // (ERF_CFFineMomentum.cpp).  Asking for the reflux stops the run; turning it off is what
+        // is done anyway
         if (pp.contains("momentum_reflux")) {
             bool momentum_reflux = false;
             pp.query("momentum_reflux", momentum_reflux);
             if (momentum_reflux) {
-                amrex::Abort("erf.momentum_reflux has been removed: the momentum on the coarse/fine faces "
-                             "of a fine level is filled from the coarse level and is not refluxed");
+                amrex::Abort("erf.momentum_reflux has been removed: under two-way coupling, on fully "
+                             "compressible levels of a flat mesh the fine level advances the momentum "
+                             "on its x- and y- coarse/fine faces itself, and rho and (rho theta) are refluxed");
             }
             amrex::Warning("erf.momentum_reflux has been removed and is ignored");
         }
@@ -3411,6 +3413,29 @@ struct SolverChoice {
     {
         return level_substeps(lev) &&
                dampingChoice.rayleigh_damping_type == RayleighDampingType::FastExplicit;
+    }
+
+    // Whether the mesh is one on which a fine level advances the normal momentum on its x- and y-
+    // coarse/fine faces itself (ERF_CFFineMomentum.cpp): flat, of constant or stretched dz, without EB
+    [[nodiscard]] static bool cf_fine_momentum_mesh () noexcept
+    {
+        return mesh_type != MeshType::VariableDz &&
+               terrain_type != TerrainType::EB &&
+               terrain_type != TerrainType::MovingFittedMesh;
+    }
+
+    // Whether level lev (> 0) advances the normal momentum on its x- and y- coarse/fine faces
+    // itself, with the composite pressure gradient (ERF_CFFineMomentum.cpp): under two-way
+    // coupling, on such a mesh, with the level and the one under it fully compressible.  Under
+    // one-way coupling there is no composite solution, and the fine level takes the coarse
+    // fluxes on those faces (ERF_CFFluxHistory.cpp)
+    [[nodiscard]] bool cf_fine_momentum (int lev) const noexcept
+    {
+        return lev > 0 && lev < static_cast<int>(compressibility_type.size()) &&
+               coupling_type == CouplingType::TwoWay &&
+               cf_fine_momentum_mesh() &&
+               compressibility_type[lev  ] == CompressibilityType::FullyCompressible &&
+               compressibility_type[lev-1] == CompressibilityType::FullyCompressible;
     }
 
     // Whether the vertical pressure gradient on level lev, in the slow and the fast terms, uses

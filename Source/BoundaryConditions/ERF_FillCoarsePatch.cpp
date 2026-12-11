@@ -159,7 +159,7 @@ ERF::FillCoarsePatch (int lev, double time)
                          rV_new[lev],
                          rW_new[lev],
                        Geom(lev).Domain(),
-                       domain_bcs_type, c_vfrac);
+                       domain_bcs_type, c_vfrac, cf_fine_side(lev, vars_new[lev][Vars::cons]));
 
     // ***************************************************************************
     // Physical bc's at domain boundary
