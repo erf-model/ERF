@@ -510,6 +510,7 @@ SurfaceLayer::update_fluxes (const int& lev,
                              const std::unique_ptr<MultiFab>& walldist,
                              int max_iters)
 {
+    BL_PROFILE("SurfaceLayer::update_fluxes()");
     auto reset_failure = [this] () {
         auto* failure = m_surface_conversion_failure.dataPtr();
         ParallelFor(1, [=] AMREX_GPU_DEVICE (int) noexcept
@@ -3648,6 +3649,7 @@ SurfaceLayer::update_pblh (const int& lev,
                            MultiFab* z_phys_cc,
                            const MoistureComponentIndices& moisture_indices)
 {
+    BL_PROFILE("SurfaceLayer::update_pblh()");
     if (pblh_type == PBLHeightCalcType::MYNN25) {
         MYNNPBLH estimator;
         compute_pblh(lev, vars, z_phys_cc, estimator, moisture_indices);

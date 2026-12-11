@@ -1153,6 +1153,18 @@ Notes
      is zeroed for that midpoint stage; with **erf.timestepping_type = RK2** the implicit solve is
      turned off entirely.
 
+-  | The **erf.implicit_*_diffusion** flags apply to every level, but a level whose PBL scheme
+     does its own column solve drops the components that scheme owns, and only that level does.
+     With **erf.pbl_type = NATIVE_SHOC** it drops the thermal, moisture and KE components, and
+     also the momentum unless **erf.shoc.momentum_transport = none**.  With
+     **erf.pbl_type = MYNNEDMF** and **erf.mynnedmf.coupling = tendency** it drops all four
+     (**erf.shoc.momentum_transport** does not apply).  A level left with no component has its
+     **erf.vert_implicit_fac** zeroed.  Other levels keep the implicit solve, so, for example,
+     an LES level nested under a SHOC level still solves its vertical diffusion implicitly.
+     A component whose domain boundary conditions in z the tridiagonal solve does not support
+     is instead turned off on every level, since the boundary conditions are the same at every
+     level.
+
 -  | The implicit vertical diffusion solves invert one tridiagonal system per column, so a
      column of the domain must lie entirely within a single grid.  If the grids at any level
      are decomposed in the vertical -- for example because **amr.max_grid_size_z** is smaller
@@ -6469,6 +6481,21 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | heat capacity of the surface and of the melt (Douville et  | start-up if not    |                  |
 |                                                    | al. 1995, Eq. 17: 70 mm). Giving it without                |                    |                  |
 |                                                    | seb_snow_ageing_enable stops at start-up                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_canopy_masking**          | The canopy masks the snow and the snow under it melts at a | Boolean            | false            |
+|                                                    | temperature of its own (Douville et al. 1995, Eqs. 20-23). |                    |                  |
+|                                                    | The snow covers the canopy by h / (h + 5 z0), h the snow   |                    |                  |
+|                                                    | depth and z0 the Z0MVT of the land-use category; the       |                    |                  |
+|                                                    | apparent vegetation fraction enters the heat capacity of   |                    |                  |
+|                                                    | the surface, the albedo (one snow-free albedo for ground   |                    |                  |
+|                                                    | and canopy) and the snow temperature (1 - veg) T_s + veg   |                    |                  |
+|                                                    | T_deep of the melt. The evaporation and the soil ice keep  |                    |                  |
+|                                                    | the snow-free vegetation fraction. true needs              |                    |                  |
+|                                                    | seb_snow_ageing_enable, seb_deep_prognostic_enable (T_deep |                    |                  |
+|                                                    | evolves) and seb_vegetation_type; giving it without        |                    |                  |
+|                                                    | seb_snow_enable or seb_snow_ageing_enable, even as false,  |                    |                  |
+|                                                    | stops at start-up. false: the snow covers the canopy as it |                    |                  |
+|                                                    | covers the ground, results unchanged                       |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
 |                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |

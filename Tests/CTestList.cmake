@@ -694,7 +694,8 @@ endfunction(add_test_two_stream_seb_hydrology)
 # a restart, on two levels, and back to the snow-free value on a restart without the input;
 # and the melting leg with the snow density, albedo and heat capacity
 # (seb_snow_ageing_enable, Douville et al. 1995 Eqs. 13-19 and 24), also after a restart,
-# under a partial canopy and on two levels
+# under a partial canopy and on two levels; and that leg under the partial canopy with the
+# masking of the snow by the canopy (seb_snow_canopy_masking, Eqs. 20-23), also after a restart
 # (Tests/RunTwoStreamSEBSnow.cmake,
 # Tests/test_files/TwoStream_SEBSnow/check_two_stream_seb_snow.py).
 function(add_test_two_stream_seb_snow TEST_NAME)
@@ -723,7 +724,7 @@ function(add_test_two_stream_seb_snow TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log;${CURRENT_TEST_BINARY_DIR}/ageing/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/ageing_veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_two_level/simulation.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log;${CURRENT_TEST_BINARY_DIR}/ageing/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/ageing_veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/fcompare.log")
 endfunction(add_test_two_stream_seb_snow)
 
 # The force-restore soil ice of the two-stream surface energy balance, on the
@@ -4561,6 +4562,29 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                    "${ageing_key} is used only with"
                    "erf.radiation.${ageing_key}=${ageing_value}")
   endforeach()
+  # The masking of the snow by the canopy (erf.radiation.seb_snow_canopy_masking): given
+  # without the snow layer, without the ageing, without the deep reservoir, and without a
+  # vegetation type.
+  add_test_abort(TwoStream_SEBSnowAbortCanopyMaskingNoSnow
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_snow_canopy_masking is used only with erf.radiation.seb_snow_enable"
+                 "erf.radiation.seb_snow_canopy_masking=true")
+  add_test_abort(TwoStream_SEBSnowAbortCanopyMaskingNoAgeing
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_canopy_masking is used only with erf.radiation.seb_snow_ageing_enable"
+                 "erf.radiation.seb_snow_canopy_masking=false")
+  add_test_abort(TwoStream_SEBSnowAbortCanopyMaskingNoDeepReservoir
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_canopy_masking = true needs erf.radiation.seb_deep_prognostic_enable = true"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_snow_canopy_masking=true")
+  add_test_abort(TwoStream_SEBSnowAbortCanopyMaskingNoVegetation
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_canopy_masking = true needs erf.radiation.seb_vegetation_type"
+                 "erf.radiation.seb_snow_ageing_enable=true erf.radiation.seb_deep_prognostic_enable=true erf.radiation.seb_snow_canopy_masking=true")
   add_test_abort(TwoStream_SEBSnowAbortAgeingWithSoilFreezing
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
                  TwoStream_SEBSnow.i
@@ -4749,6 +4773,14 @@ unset(_moist_cf_rtol)
 # cells were not filled before those solves, and the momentum solve divided by a zero wall density
 add_test_r(CouetteFlow_ImplicitCF_PostSubstep "" "erf_exec" "plt00050"
            FCOMPARE_RTOL "1.0e-8" FCOMPARE_ATOL "1.0e-7")
+
+# A level whose PBL scheme does its own column solve (native SHOC; MYNN-EDMF with tendency
+# coupling) under a Deardorff LES patch over the lower half of the column (erf-model/ERF#5589).
+# Only the fine level solves its vertical diffusion implicitly: its columns are closed at the
+# coarse/fine boundary with data from a level that solves nothing implicitly, and the implicit
+# vertical fluxes of (rho theta), KE and moisture are refluxed through the top of the patch.
+add_test_r(SHOC_LES_ImplicitCF               "" "erf_exec" "plt00020")
+add_test_r(MYNNEDMF_LES_ImplicitCF           "" "erf_exec" "plt00020")
 
 # Four levels (2 2 1 refinement), each refined level stopping below the domain top, two-way
 # coupling, uniform flow.  AmrMesh::MakeNewGrids builds the levels one at a time and then

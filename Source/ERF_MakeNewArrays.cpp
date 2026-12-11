@@ -726,8 +726,8 @@ ERF::define_column_kextent (int lev, const BoxArray& ba, const DistributionMappi
 {
     if (grids_are_split_in_z(ba))
     {
-        bool implicit_var   = (solverChoice.implicit_thermal_diffusion ||
-                               solverChoice.implicit_momentum_diffusion);
+        bool implicit_var   = (solverChoice.do_implicit_thermal_diffusion(lev) ||
+                               solverChoice.do_implicit_momentum_diffusion(lev));
         bool implicit_stage = false;
         if (lev < solverChoice.vert_implicit_fac.size()) {
             for (int nrk(0); nrk < solverChoice.vert_implicit_fac[lev].size(); ++nrk) {
@@ -871,7 +871,7 @@ ERF::update_diffusive_arrays (int lev, const BoxArray& ba, const DistributionMap
             }
         }
 
-        if (l_implicit_diff && solverChoice.implicit_momentum_diffusion)
+        if (l_implicit_diff && solverChoice.do_implicit_momentum_diffusion(lev))
         {
             Tau_corr[lev][0] = std::make_unique<MultiFab>( ba13, dm, 1, IntVect(1,1,1) ); // Tau31
             Tau_corr[lev][1] = std::make_unique<MultiFab>( ba23, dm, 1, IntVect(1,1,1) ); // Tau32
