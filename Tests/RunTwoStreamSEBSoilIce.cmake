@@ -8,6 +8,8 @@
 #                freezes, the deep layer does not;
 #   restart      the freeze leg checkpointed half-way and restarted: its last 2D plotfile
 #                equals the freeze leg's (the ice and its totals are checkpointed);
+#   snow_heat_restart   the snow_heat_freeze leg (below) checkpointed half-way and
+#                restarted: its last 2D plotfile equals the snow_heat_freeze leg's;
 #   two_level    the freeze leg on two levels, the second made over part of the domain
 #                half-way through: the budgets hold on every cell of the finest data;
 #   drain_off, drain   the cold soil with gravitational drainage, without the soil ice and
@@ -21,6 +23,10 @@
 #                10b and cools T_s and T_deep;
 #   snow_off, snow_freeze   the cold_off and freeze legs under 5 kg/m^2 of snow: the rates
 #                carry the snow-free fraction (Eq. 8, with the snow layer's p_ng);
+#   snow_heat_off, snow_heat_freeze   the snow legs with erf.radiation.seb_snow_ageing_enable:
+#                the surface layer takes its latent heat, and its rate, with the heat
+#                capacity of the surface with snow (Eq. 1; Douville et al. 1995, Eq. 16),
+#                the deep layer with C_s (Eq. 2);
 #   veg_off, veg_freeze     the cold_off and freeze legs under vegetation: the surface
 #                rate carries the canopy factor (Eq. 11), the deep rate does not;
 #   veg_ice0     the veg_freeze leg with surface ice at the start: the soil-water factor of
@@ -75,6 +81,10 @@ set(W_FC 0.329)
 set(C3_M 1.0)
 set(SWE0 5.0)
 set(W_CRN 10.0)
+# The snow of the snow_heat legs: its density at the start and the snow water equivalent
+# W_1 of the thermal fraction p_nc (Douville et al. 1995, Eqs. 13 and 17).
+set(RHO_N0 100.0)
+set(W_1 70.0)
 set(LAI 2.0)
 set(VEG_W_SAT 0.434)
 set(VEG_W_FC 0.312)
@@ -214,6 +224,25 @@ run_in(snow_off simulation.log TRUE "${off_deck}" ${STEPS}
        "erf.plot2d_vars_1=${off_vars} ${snow_vars}" ${snow})
 run_in(snow_freeze simulation.log TRUE "${INPUT}" ${STEPS}
        "erf.plot2d_vars_1=${off_vars} ${ice_vars} ${snow_vars}" ${snow})
+# The same snow in the heat capacity of the surface.
+set(snow_heat ${snow} erf.radiation.seb_snow_ageing_enable=true
+              erf.radiation.seb_snow_initial_density_kg_m3=${RHO_N0}
+              erf.radiation.seb_snow_density_min_kg_m3=${RHO_N0}
+              erf.radiation.seb_snow_thermal_swe_kg_m2=${W_1})
+run_in(snow_heat_off simulation.log TRUE "${off_deck}" ${STEPS}
+       "erf.plot2d_vars_1=${off_vars} ${snow_vars} seb_snow_density" ${snow_heat})
+run_in(snow_heat_freeze simulation.log TRUE "${INPUT}" ${STEPS}
+       "erf.plot2d_vars_1=${off_vars} ${ice_vars} ${snow_vars} seb_snow_density" ${snow_heat})
+# The snow_heat_freeze leg checkpointed half-way and restarted: the heat capacity the soil
+# ice takes is formed each step from the checkpointed snow, so the restart must match.
+run_in(snow_heat_restart checkpoint.log TRUE "${INPUT}" ${chk_step}
+       "erf.plot2d_vars_1=${off_vars} ${ice_vars} ${snow_vars} seb_snow_density" ${snow_heat}
+       erf.check_int=${chk_step})
+run_in(snow_heat_restart restart.log FALSE "${INPUT}" ${STEPS}
+       "erf.plot2d_vars_1=${off_vars} ${ice_vars} ${snow_vars} seb_snow_density" ${snow_heat}
+       erf.restart=${chkfile})
+same_last_plotfile(snow_heat_freeze snow_heat_restart
+                   "${WORKING_DIRECTORY}/snow_heat_restart/fcompare.log")
 
 # The cold soil under a canopy: grassland (Noah-MP MODIS category 10) on a sandy loam, with
 # the inputs a vegetation type needs. The soil type sets the porosity.
@@ -235,7 +264,7 @@ execute_process(
             --steps ${STEPS} --dt ${DT} --w-sat ${W_SAT} --c-s ${C_S} --d-s ${D_S} --d-2 ${D_2}
             --tau ${TAU} --limit-ice-deep ${LIMIT_ICE_DEEP}
             --melt-ice-sfc ${MELT_ICE_SFC} --melt-ice-deep ${MELT_ICE_DEEP}
-            --swe0 ${SWE0} --w-crn ${W_CRN} --lai ${LAI}
+            --swe0 ${SWE0} --w-crn ${W_CRN} --rho-n0 ${RHO_N0} --w-1 ${W_1} --lai ${LAI}
             --veg-w-sat ${VEG_W_SAT} --veg-w-fc ${VEG_W_FC} --veg-w-wilt ${VEG_W_WILT}
             --veg-ice-sfc ${VEG_ICE_SFC}
             --drain-ice-deep ${DRAIN_ICE_DEEP} --w-fc ${W_FC} --c3-m ${C3_M}

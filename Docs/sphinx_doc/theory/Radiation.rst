@@ -1858,8 +1858,6 @@ Limits of this part:
   melt uses the surface temperature. The heat capacity uses the vegetation fraction without
   snow, where DRM95 Eq. 21 reduces it as snow covers the canopy: a canopy over 0.9 of a
   column keeps 0.9 of :math:`C_s` under deep snow;
-- ``seb_soil_freezing_enable`` stops the run with this input: the soil ice takes its latent
-  heat with the heat capacity :math:`C_s` of the surface without snow;
 - a smaller heat capacity shortens the largest stable step of the explicit balance, and
   there is no check of it. With :math:`\lambda` the decrease of the net surface heating per
   kelvin of :math:`T_s` [W m\ :sup:`-2` K\ :sup:`-1`], :math:`T_s` oscillates for
@@ -2072,7 +2070,7 @@ ice in each layer and puts its latent heat in that layer's temperature:
 
    \rho_w d_s \frac{dw_{sf}}{dt} = F_s, \qquad
    \rho_w d_s \frac{dq_s}{dt} = \dots - F_s, \qquad
-   C_s \frac{dT_s}{dt} = \dots + L_f F_s,
+   C_T \frac{dT_s}{dt} = \dots + L_f F_s,
 
 .. math::
 
@@ -2081,7 +2079,18 @@ ice in each layer and puts its latent heat in that layer's temperature:
    C_s \frac{dT_{\text{deep}}}{dt} = \dots + L_f F_p,
 
 where the dots stand for the terms of the balance and the hydrology above. The ice is
-bounded by :math:`0 \le w_{jf} \le w_{\text{sat}} - w_{\min}`.
+bounded by :math:`0 \le w_{jf} \le w_{\text{sat}} - w_{\min}`. :math:`C_T` is the heat
+capacity of the surface that the balance uses in the same step: :math:`C_s`, or with
+``seb_snow_ageing_enable`` the heat capacity :math:`C` of the surface with snow (DRM95
+Eq. 16, above), formed from the snow at the start of the step.
+
+**Why** :math:`C_T` **for the surface layer:** B00 Eq. (1) takes the latent heat of the
+surface ice with the total coefficient :math:`C_T^{*}` of the surface, the one the net
+radiation and the turbulent fluxes use, and Eq. (2) takes that of the lower layer with the
+soil's :math:`C_G^{*}`. With one :math:`C_T` the freezing and the balance hold the same heat
+for one surface temperature. Under 5 kg m\ :sup:`-2` of new snow (density 100 kg m\ :sup:`-3`)
+on bare ground, :math:`C_T` is 1.90 x 10\ :sup:`4` J m\ :sup:`-2` K\ :sup:`-1` for the
+default :math:`C_s` of 2 x 10\ :sup:`4`.
 
 **What this does:** freezing releases heat and holds a cooling soil near 273.16 K; melting
 takes heat and holds a warming soil there. For :math:`C_s` = 2 x 10\ :sup:`4`
@@ -2091,7 +2100,8 @@ which is 266 W m\ :sup:`-2` of latent heat.
 
 **Time integration.** While the first argument of a minimum applies, the layer's temperature
 relaxes toward :math:`T_f` at the rate
-:math:`r = (1 - p_{ng}) K_s\,\epsilon/(\tau_i C_I C_s)`, with :math:`\epsilon` held at its
+:math:`r = (1 - p_{ng}) K_s\,\epsilon/(\tau_i C_I C)`, with :math:`C = C_T` for the surface
+layer and :math:`C_s` for the lower layer and :math:`\epsilon` held at its
 value at the start of the step. The step integrates this exactly,
 
 .. math::
@@ -2154,7 +2164,7 @@ surface layer.
 
 .. math::
 
-   C_s\,\Delta T_s = L_f\,\rho_w d_s\,\Delta w_{sf}, \qquad
+   C_T\,\Delta T_s = L_f\,\rho_w d_s\,\Delta w_{sf}, \qquad
    C_s\,\Delta T_{\text{deep}} = L_f\,\rho_w (d_2 - d_s)\,\Delta w_{pf}.
 
 The column water budget of the hydrology above holds with
@@ -2179,8 +2189,8 @@ column residuals.
   0.034 m, which a 1 m column with a water content of 0.30 reaches at
   :math:`w_{pf}` = 0.011. A :math:`C_s` of 1.2 x 10\ :sup:`5` gives 0.2 m;
 - the coefficients of the force-restore equations do not change with ice (B00 appendix B:
-  :math:`C_G^{*}`, :math:`C_1^{*}`, :math:`C_2^{*}`, :math:`w_{seq}^{*}`). The balance uses
-  one input :math:`C_s` for the surface, so :math:`z_{f\max}` uses :math:`C_s` where B00
+  :math:`C_G^{*}`, :math:`C_1^{*}`, :math:`C_2^{*}`, :math:`w_{seq}^{*}`). The soil's heat
+  capacity is the one input :math:`C_s`, so :math:`z_{f\max}` uses :math:`C_s` where B00
   Eq. (14) has :math:`1/C_G^{*}`, and the latent heat of the lower layer changes
   :math:`T_{\text{deep}}` through :math:`C_s` as B00 Eq. (2) does through :math:`C_G`;
 - B00 Eq. (8) uses the snow fraction of the vegetation, :math:`p_{nc}`. The snow layer above

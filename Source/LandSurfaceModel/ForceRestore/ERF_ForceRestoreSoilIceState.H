@@ -81,6 +81,8 @@ public:
      * @param veg       vegetation fraction of each column, or nullptr for bare ground
      * @param veg_comp  component of @p veg
      * @param footprint building footprints, or nullptr
+     * @param c_surface heat capacity of the surface [J/m^2/K] the balance used in this step
+     *                  (with erf.radiation.seb_snow_ageing_enable), or nullptr: prm.c_s
      * @param dt        the step [s]
      * @param prm       params(rc)
      * @param[out] t_s_sum_local sum of T_s over this rank's open columns after the step
@@ -93,7 +95,8 @@ public:
     StepSums step (int lev, amrex::MultiFab& t_s, amrex::MultiFab& t_deep,
                    amrex::MultiFab& q_s, amrex::MultiFab& q_deep,
                    const amrex::MultiFab* swe, const amrex::MultiFab* veg, int veg_comp,
-                   const amrex::MultiFab* footprint, amrex::Real dt,
+                   const amrex::MultiFab* footprint, const amrex::MultiFab* c_surface,
+                   amrex::Real dt,
                    const ForceRestoreSoilIceParams& prm,
                    amrex::Real& t_s_sum_local, amrex::Real& t_s_max_local,
                    amrex::Real& q_s_sum_local, amrex::Real& q_s_max_local,

@@ -55,7 +55,8 @@ ForceRestoreSoilIce::define_level (int lev, const RadChoice& rc, const BoxArray&
 ForceRestoreSoilIce::StepSums
 ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q_s,
                            MultiFab& q_deep, const MultiFab* swe, const MultiFab* veg,
-                           int veg_comp, const MultiFab* footprint, Real dt,
+                           int veg_comp, const MultiFab* footprint,
+                           const MultiFab* c_surface, Real dt,
                            const ForceRestoreSoilIceParams& prm,
                            Real& t_s_sum_local, Real& t_s_max_local,
                            Real& q_s_sum_local, Real& q_s_max_local,
@@ -71,7 +72,8 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
     for (const MultiFab* mf : {static_cast<const MultiFab*>(&t_s),
                                static_cast<const MultiFab*>(&t_deep),
                                static_cast<const MultiFab*>(&q_s),
-                               static_cast<const MultiFab*>(&q_deep), swe, veg, footprint}) {
+                               static_cast<const MultiFab*>(&q_deep), swe, veg, footprint,
+                               c_surface}) {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
             mf == nullptr || (mf->boxArray() == m_ice[lev]->boxArray() &&
                               mf->DistributionMap() == m_ice[lev]->DistributionMap()),
@@ -108,6 +110,9 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
         Array4<const Real> vg = has_veg ? veg->const_array(mfi) : Array4<const Real>{};
         const bool has_foot = footprint != nullptr;
         Array4<const Real> foot = has_foot ? footprint->const_array(mfi) : Array4<const Real>{};
+        // The heat capacity of the surface the balance used (B00 Eq. 1), or C_s.
+        const bool has_c = c_surface != nullptr;
+        Array4<const Real> cs = has_c ? c_surface->const_array(mfi) : Array4<const Real>{};
         const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
 
         reduce_op.eval(bx, reduce_data,
@@ -133,8 +138,9 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
             Real w_sf_c = w_sf_old, w_pf_c = w_pf_old;
             const Real w_n = has_swe ? wn(i, j, k) : Real(0.0);
             const Real veg_c = has_veg ? vg(i, j, k, veg_comp) : Real(0.0);
+            const Real c_t = has_c ? cs(i, j, k) : prm.c_s;
             const ForceRestoreSoilIceFluxes f = force_restore_soil_ice_step(
-                t_s_c, t_d_c, q_s_c, q_d_c, w_sf_c, w_pf_c, w_n, veg_c, dt, prm);
+                t_s_c, t_d_c, q_s_c, q_d_c, w_sf_c, w_pf_c, w_n, veg_c, c_t, dt, prm);
             ts(i, j, k) = t_s_c;
             td(i, j, k) = t_d_c;
             qs(i, j, k) = q_s_c;
@@ -156,11 +162,12 @@ ForceRestoreSoilIce::step (int lev, MultiFab& t_s, MultiFab& t_deep, MultiFab& q
                 amrex::max(amrex::Math::abs(mass_p * (w_pf_c - w_pf_old) - net_p),
                            amrex::Math::abs(mass_2 * (q_d_c - q_d_old) + net_p)));
             const Real res_h = amrex::max(
-                amrex::Math::abs(prm.c_s * (t_s_c - t_s_old) - lat_ice * net_s),
+                amrex::Math::abs(c_t * (t_s_c - t_s_old) - lat_ice * net_s),
                 amrex::Math::abs(prm.c_s * (t_d_c - t_d_old) - lat_ice * net_p));
             const bool bad = !amrex::Math::isfinite(t_s_old) || !amrex::Math::isfinite(t_d_old) ||
                              !amrex::Math::isfinite(q_s_old) || !amrex::Math::isfinite(q_d_old) ||
                              !amrex::Math::isfinite(w_sf_old) || !amrex::Math::isfinite(w_pf_old) ||
+                             !amrex::Math::isfinite(c_t) || !(c_t > Real(0.0)) ||
                              w_sf_old < Real(0.0) || w_pf_old < Real(0.0) ||
                              !amrex::Math::isfinite(t_s_c) || !amrex::Math::isfinite(t_d_c) ||
                              !amrex::Math::isfinite(q_s_c) || !amrex::Math::isfinite(q_d_c) ||
