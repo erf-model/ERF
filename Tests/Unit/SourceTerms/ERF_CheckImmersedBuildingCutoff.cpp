@@ -12,13 +12,27 @@
 int main (int argc, char** argv)
 {
     if (argc != 3) {
-        std::cerr << "usage: erf_immersed_cutoff_check plotfile active|coarse|active_native|coarse_native|coarse_ibseb|disabled_ibseb|buffered|fitted_split_z\n";
+        std::cerr << "usage: erf_immersed_cutoff_check plotfile active|coarse|active_native|coarse_native|coarse_ibseb|disabled_ibseb|buffered|fitted_split_z|water_active|water_restored\n";
         return 2;
     }
 
     amrex::Initialize(argc, argv, false);
     const std::string mode(argv[2]);
     amrex::PlotFileData plotfile(argv[1]);
+    if (mode == "water_active" || mode == "water_restored") {
+        amrex::MultiFab landmask = plotfile.get(0, "landmask");
+        const auto land_min = landmask.min(0);
+        const auto land_max = landmask.max(0);
+        const bool passed = mode == "water_active"
+            ? (land_min == 0.0 && land_max == 2.0)
+            : (land_min == 0.0 && land_max == 0.0);
+        if (!passed) {
+            std::cerr << "Immersed building " << mode << " landmask=["
+                      << land_min << ", " << land_max << "]\n";
+        }
+        amrex::Finalize();
+        return passed ? 0 : 1;
+    }
     amrex::MultiFab mask = plotfile.get(mode == "buffered" ? 1 : 0, "terrain_IB_mask");
     amrex::MultiFab xvel = plotfile.get(0, "x_velocity");
 

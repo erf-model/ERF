@@ -2527,14 +2527,19 @@ ERF::ReadCheckpointFile ()
             // land fallback before taking its baseline copy.
             erf_checkpoint_landmask::restore_coarse_building_landmask(*lmask_lev[lev][0]);
             capture_underlying_landmask(lev);
-        } else if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
-            capture_underlying_landmask(lev);
         }
 
-        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
-            immersed_forcing_active(lev)) {
-            // The checkpoint may predate the buffer or have a different fine patch.
-            sync_immersed_landmask(lev);
+        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+            if (immersed_forcing_active(lev)) {
+                // The checkpoint may predate the buffer or have a different fine patch.
+                sync_immersed_landmask(lev);
+            } else if (underlying_lmask_lev[lev]) {
+                // The checkpoint may have been written while buildings were active on this
+                // level.  Disabling them restores the original land/water classification.
+                iMultiFab::Copy(*lmask_lev[lev][0], *underlying_lmask_lev[lev],
+                                0, 0, 1, lmask_lev[lev][0]->nGrowVect());
+                lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
+            }
         }
 
         // See if we wrote out SST data
