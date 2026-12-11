@@ -37,10 +37,11 @@ WDM6::Copy_Micro_to_State (MultiFab& cons)
             states(i,j,k,RhoQ5_comp) = rho(i,j,k) * amrex::max(Real(0), qs(i,j,k));
             states(i,j,k,RhoQ6_comp) = rho(i,j,k) * amrex::max(Real(0), qg(i,j,k));
 
-            // Number concentrations
-            states(i,j,k,RhoQ7_comp) = rho(i,j,k) * amrex::max(Real(0), nc(i,j,k));
-            states(i,j,k,RhoQ8_comp) = rho(i,j,k) * amrex::max(Real(0), nn(i,j,k));
-            states(i,j,k,RhoQ9_comp) = rho(i,j,k) * amrex::max(Real(0), nr(i,j,k));
+            // Number concentrations. WDM6 works in #/m^3, which is already the
+            // rho-weighted quantity rho * (#/kg), so it is stored without a rho factor.
+            states(i,j,k,RhoQ7_comp) = amrex::max(Real(0), nc(i,j,k));
+            states(i,j,k,RhoQ8_comp) = amrex::max(Real(0), nn(i,j,k));
+            states(i,j,k,RhoQ9_comp) = amrex::max(Real(0), nr(i,j,k));
         });
     }
 
