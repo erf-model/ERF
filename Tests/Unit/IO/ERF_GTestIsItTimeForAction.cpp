@@ -74,3 +74,14 @@ TEST(IsItTimeForAction, StartTimeDoesNotTurnAnActionOn)
     EXPECT_TRUE(action_steps(12, 0.5, -1, -1.0, 0.0).empty());
     EXPECT_TRUE(action_steps(12, 0.5, -1, -1.0, 2.0).empty());
 }
+
+TEST(IsItTimeForAction, StepEndingJustShortOfTheStartTimeByRoundOffIsTaken)
+{
+    // The time is the sum of the steps: ten steps of 0.1 end at 0.9999999999999999, not 1
+    double time = 0.0;
+    for (int step = 1; step <= 10; ++step) { time += 0.1; }
+    ASSERT_LT(time, 1.0);
+    EXPECT_TRUE(ERF::is_it_time_for_action(10, time, 0.1, 10, -1.0, 1.0));
+    // A start time a real fraction of a step later still waits for the next action
+    EXPECT_FALSE(ERF::is_it_time_for_action(10, time, 0.1, 10, -1.0, 1.05));
+}

@@ -5682,6 +5682,12 @@ ERF::ReadParameters ()
         pp.queryAdd("station_sampling_per", station_sampling_per);
         pp.queryAdd("station_sampling_interval", station_sampling_interval);
         pp.queryAdd("station_sampling_start_time", station_sampling_start_time);
+        auto require_finite = [&] (const std::string& name, double t) {
+            if (!std::isfinite(t)) { amrex::Abort(pp_prefix + "." + name + " must be finite"); }
+        };
+        require_finite("line_sampling_start_time",    line_sampling_start_time);
+        require_finite("plane_sampling_start_time",   plane_sampling_start_time);
+        require_finite("station_sampling_start_time", station_sampling_start_time);
 
         // Specify information about outputting planes of data
         pp.queryAdd("output_bndry_planes", output_bndry_planes);
