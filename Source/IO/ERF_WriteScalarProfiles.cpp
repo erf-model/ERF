@@ -839,15 +839,28 @@ ERF::run_line_sampler (LineSampler& sampler)
  * determine whether it is time to take an action specified at every interval
  * of timesteps.
  *
+ * No action is taken before action_start_time. The actions after it fall on the
+ * steps and times of a run without a start time: the start time removes the
+ * earlier ones and does not shift the later ones. The time is the sum of the
+ * steps, so a step that ends nominally at the start time may end just short of it
+ * (ten steps of 0.1 end at 0.9999999999999999); a step that ends within a hundredth
+ * of a step of the start time counts as ending at it.
+ *
  * @param nstep Timestep number
  * @param time Current time
  * @param dtlev Timestep for the current level
  * @param action_interval Interval in number of timesteps for taking action
  * @param action_per Interval in simulation time for taking action
+ * @param action_start_time Time, measured as time is, before which no action is taken
  */
 bool
-ERF::is_it_time_for_action (int nstep, double time, double dtlev, int action_interval, double action_per)
+ERF::is_it_time_for_action (int nstep, double time, double dtlev, int action_interval, double action_per,
+                            double action_start_time)
 {
+  if (time < action_start_time - 0.01 * amrex::max(dtlev, 0.0)) {
+    return false;
+  }
+
   bool int_test = (action_interval > 0 && nstep % action_interval == 0);
 
   bool per_test = false;

@@ -147,6 +147,17 @@ Radiation::Radiation (const int& lev,
     m_qi_comp = sc.moisture_indices.qi;
     m_ice = (m_qi_comp >= 0);
 
+    // Morrison predicts the ice number and carries the droplet number, from which
+    // its own effective radii follow (issue #5560)
+    if (sc.moisture_type == MoistureType::Morrison ||
+        sc.moisture_type == MoistureType::Morrison_NoIce) {
+        m_morrison_radii = true;
+        m_nc_comp = sc.moisture_indices.nc;
+        m_ni_comp = sc.moisture_indices.ni;
+        ParmParse pp_morr("erf");
+        pp_morr.query("morrison_ndcnst", m_morrison_ndcnst);
+    }
+
     // Check if we have a land surface model enabled
     if (sc.lsm_type != LandSurfaceType::None) { m_lsm = true; }
     // The force-restore ground hands RRTMGP its lower boundary as a land model would
@@ -724,6 +735,10 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
     bool moist = m_moist;
     bool ice   = m_ice;
     const int qi_comp = m_qi_comp;
+    const bool morrison_radii = m_morrison_radii;
+    const int nc_comp = m_nc_comp;
+    const int ni_comp = m_ni_comp;
+    const Real ndcnst = m_morrison_ndcnst;
     const bool has_lsm = m_lsm;
     const bool has_lat = m_lat;
     const bool has_lon = m_lon;
@@ -831,10 +846,22 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
             lwp_tab(icol,ilay) = Real(0.);
             iwp_tab(icol,ilay) = Real(0.);
 
-            // NOTE: These would be populated from P3 (we use the constants in p3_main_impl.hpp)
             // NOTE: These are in units of micron!
-            eff_radius_qc_tab(icol,ilay) = (qc>Real(0.)) ? Real(10.0) : Real(0.);
-            eff_radius_qi_tab(icol,ilay) = (qi>Real(0.)) ? Real(25.0) : Real(0.);
+            //       Morrison's come from its size distributions, with its constant droplet
+            //       number standing in where the state has none yet; the other schemes get
+            //       fixed radii (the constants in P3's p3_main_impl.hpp)
+            Real rel = MorrisonRadius::default_rel;
+            Real rei = MorrisonRadius::default_rei;
+            if (morrison_radii) {
+                Real nc = (nc_comp >= 0) ? std::max(cons_arr(i,j,k,nc_comp)/r, Real(0.)) : Real(0.);
+                if (nc <= Real(0.)) { nc = ndcnst * Real(1.0e6) / r; }
+                rel = MorrisonRadius::cloud_effective_radius(qc, nc, p_lay_tab(icol,ilay), t_lay_tab(icol,ilay));
+                if (ni_comp >= 0) {
+                    rei = MorrisonRadius::ice_effective_radius(qi, std::max(cons_arr(i,j,k,ni_comp)/r, Real(0.)));
+                }
+            }
+            eff_radius_qc_tab(icol,ilay) = (qc>Real(0.)) ? rel : Real(0.);
+            eff_radius_qi_tab(icol,ilay) = (qi>Real(0.)) ? rei : Real(0.);
 
             // Buffers on z-faces (nlay+1)
             p_lev_tab(icol,ilay) = getPgivenRTh(rt_avg, qv_avg);

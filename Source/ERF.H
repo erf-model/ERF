@@ -493,6 +493,15 @@ public:
                                           const amrex::Vector<int>& cons_comps,
                                           const amrex::Vector<amrex::MultiFab*>& mom);
 
+    // Add the implicit part of the vertical diffusive fluxes that the implicit solves of a
+    // refluxed RK stage applied to the flux registers.  Public because it launches device
+    // lambdas (CUDA requires it)
+    void AddImplicitVerticalFluxesToRegisters (int level, int nrk, amrex::Real slow_dt,
+                                               const amrex::MultiFab& cons,
+                                               const amrex::Vector<int>& comps,
+                                               amrex::YAFluxRegister* fr_as_crse,
+                                               amrex::YAFluxRegister* fr_as_fine);
+
     // Average the coarse level's recorded coarse/fine face fluxes over one substep of level lev
     // (ERF_CFFluxHistory.cpp).  Public because it launches device lambdas (CUDA requires it)
     void cf_flux_history_targets (int lev, amrex::Real t_beg, amrex::Real t_end);
@@ -927,9 +936,10 @@ public:
     volWgtColumnSum (int lev, const amrex::MultiFab& mf, int comp,
                      amrex::MultiFab& mf_2d, const amrex::MultiFab& dJ);
 
-    // Decide if it is time to take an action
+    // Decide if it is time to take an action; no action is taken before action_start_time
     static bool is_it_time_for_action (int nstep, double time, double dt,
-                                       int action_interval, double action_per);
+                                       int action_interval, double action_per,
+                                       double action_start_time = 0.0);
 
     // Make a new level using provided BoxArray and DistributionMapping and
     // fill with interpolated coarse level data.
@@ -3158,6 +3168,9 @@ private:
     int plane_sampling_interval = -1;
     amrex::Real line_sampling_per = -one;
     amrex::Real plane_sampling_per = -one;
+    // Elapsed time [s] before which the line and plane samplers write nothing
+    double line_sampling_start_time = 0.0;
+    double plane_sampling_start_time = 0.0;
     std::unique_ptr<LineSampler> line_sampler = nullptr;
     // erf.sample_line / erf.sample_line_real: full-depth columns on level 0, written to logs
     // at the cadence of the other logs (erf.sum_interval / erf.sum_per)
@@ -3169,6 +3182,8 @@ private:
     // Station time-series output
     int station_sampling_interval = -1;
     amrex::Real station_sampling_per = -one;
+    // Elapsed time [s] before which no station row is written
+    double station_sampling_start_time = 0.0;
     std::unique_ptr<StationSampler> station_sampler = nullptr;
     // The 3D and 2D plot variables the stations need, in the order the fill
     // routines produce their components

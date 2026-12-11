@@ -1153,6 +1153,18 @@ Notes
      is zeroed for that midpoint stage; with **erf.timestepping_type = RK2** the implicit solve is
      turned off entirely.
 
+-  | The **erf.implicit_*_diffusion** flags apply to every level, but a level whose PBL scheme
+     does its own column solve drops the components that scheme owns, and only that level does.
+     With **erf.pbl_type = NATIVE_SHOC** it drops the thermal, moisture and KE components, and
+     also the momentum unless **erf.shoc.momentum_transport = none**.  With
+     **erf.pbl_type = MYNNEDMF** and **erf.mynnedmf.coupling = tendency** it drops all four
+     (**erf.shoc.momentum_transport** does not apply).  A level left with no component has its
+     **erf.vert_implicit_fac** zeroed.  Other levels keep the implicit solve, so, for example,
+     an LES level nested under a SHOC level still solves its vertical diffusion implicitly.
+     A component whose domain boundary conditions in z the tridiagonal solve does not support
+     is instead turned off on every level, since the boundary conditions are the same at every
+     level.
+
 -  | The implicit vertical diffusion solves invert one tridiagonal system per column, so a
      column of the domain must lie entirely within a single grid.  If the grids at any level
      are decomposed in the vertical -- for example because **amr.max_grid_size_z** is smaller
@@ -1888,6 +1900,14 @@ prefixes "plt_line" and "plt_plane", respectively. Names for sampled data may op
 be provided with ``sample_line_name`` and/or ``sample_plane_name`` -- if provided, each
 line and/or plane must be named.
 
+Sampling may start later than the run does. ``erf.line_sampling_start_time`` and
+``erf.plane_sampling_start_time`` (seconds, default 0) give the elapsed time before which the
+line and the plane samplers write nothing. The time is counted from the start of the run, as for
+``erf.bndry_output_start_time``: the run's own start time is not added, and a restart does not
+count it anew. The samples written after the start time are those a run without a start time
+writes at the same steps; the start time removes the earlier ones and does not shift the later
+ones. ``erf.station_sampling_start_time`` does the same for the station time series below.
+
 A line runs along one direction, ``sample_line_dir``: its two ends must agree in the other two
 directions, and its lo end may not be above its hi end; ERF aborts otherwise. Lines given by
 ``sample_line_lo_real`` and ``sample_line_hi_real`` are not supported with moving terrain
@@ -2051,6 +2071,9 @@ List of Parameters
 | **erf.line_sampling_per**,         | Output frequency (time)                                  | Real               | -1               |
 | **erf.plane_sampling_per**         |                                                          |                    |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.line_sampling_start_time**,  | Elapsed time before which nothing is written; the        | Real, seconds      | 0.0              |
+| **erf.plane_sampling_start_time**  | samples after it are those of a run without a start time |                    |                  |
++------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.do_line_sampling**           | Flag to do line sampling                                 | Boolean            | false            |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.do_plane_sampling**          | Flag to do plane sampling                                | Boolean            | false            |
@@ -2179,6 +2202,7 @@ Example of Usage
 
    erf.do_plane_sampling = true              # Do plane sampling
    erf.plane_sampling_interval = 10          # Write plt files every 10 steps
+   erf.plane_sampling_start_time = 3600.0    # ... from one hour into the run on
    erf.sample_plane_lo   =  48.0  48.0  32.0 # Lo points for one plane
    erf.sample_plane_hi   = 320.0 320.0  32.0 # Hi points for one plane
    erf.sample_plane_dir  = 2                 # One plane with z normal
@@ -2331,6 +2355,11 @@ The series starts at the initial condition, as WRF's tslist output does; a
 restart does not repeat that row, since the run that wrote the file before
 already has it.
 
+With ``erf.station_sampling_start_time`` (seconds of elapsed time, default 0)
+the series starts later: no row is written before that time, the row at the
+initial condition included, and the rows after it are those a run without a
+start time writes.
+
 Rows are buffered in memory and written out every ``erf.station_buffer_steps``
 output steps, whenever a 2D or 3D plotfile or a checkpoint is written, and at the
 end of the run.  A run that aborts loses only the rows sampled since the last of
@@ -2432,6 +2461,9 @@ List of Parameters
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.station_sampling_per**       | Output frequency (time); one of this and                 | Real, seconds      | None             |
 |                                    | ``station_sampling_interval`` is required                |                    |                  |
++------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.station_sampling_start_time**| Elapsed time before which no row is written, the row at  | Real, seconds      | 0.0              |
+|                                    | the initial condition included                           |                    |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.station_buffer_steps**       | Output steps buffered before the files are written       | Integer            | 100              |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -6469,6 +6501,21 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | heat capacity of the surface and of the melt (Douville et  | start-up if not    |                  |
 |                                                    | al. 1995, Eq. 17: 70 mm). Giving it without                |                    |                  |
 |                                                    | seb_snow_ageing_enable stops at start-up                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_canopy_masking**          | The canopy masks the snow and the snow under it melts at a | Boolean            | false            |
+|                                                    | temperature of its own (Douville et al. 1995, Eqs. 20-23). |                    |                  |
+|                                                    | The snow covers the canopy by h / (h + 5 z0), h the snow   |                    |                  |
+|                                                    | depth and z0 the Z0MVT of the land-use category; the       |                    |                  |
+|                                                    | apparent vegetation fraction enters the heat capacity of   |                    |                  |
+|                                                    | the surface, the albedo (one snow-free albedo for ground   |                    |                  |
+|                                                    | and canopy) and the snow temperature (1 - veg) T_s + veg   |                    |                  |
+|                                                    | T_deep of the melt. The evaporation and the soil ice keep  |                    |                  |
+|                                                    | the snow-free vegetation fraction. true needs              |                    |                  |
+|                                                    | seb_snow_ageing_enable, seb_deep_prognostic_enable (T_deep |                    |                  |
+|                                                    | evolves) and seb_vegetation_type; giving it without        |                    |                  |
+|                                                    | seb_snow_enable or seb_snow_ageing_enable, even as false,  |                    |                  |
+|                                                    | stops at start-up. false: the snow covers the canopy as it |                    |                  |
+|                                                    | covers the ground, results unchanged                       |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
 |                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |

@@ -1,6 +1,7 @@
 #include "ERF_WSM6.H"
 #include "ERF_WSM6_Fortran_Interface.H"
 #include "ERF_MicrophysicsConstants.H"
+#include "ERF_WSMIceNumber.H"
 #include "ERF_Constants.H"
 #include <AMReX_Reduce.H>
 #include <algorithm>
@@ -1385,10 +1386,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   process: Ice crystal number concentration
             //   compare_vars: xni, qi, den
             ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                const Real tmp = den_arr(i,j,k)*amrex::max(qi_arr(i,j,k), Real(qmin));
-                xni_arr(i,j,k) = amrex::min(
-                    amrex::max(Real(5.38e7)*std::sqrt(std::sqrt(tmp*tmp*tmp)), Real(1.e3)),
-                    Real(1.e6));
+                xni_arr(i,j,k) = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
             });
 
             // G4: pack qrs_tmp, first slope_wsm6 [lines 610-618]
@@ -1684,13 +1682,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 if (qi_arr(i,j,k) <= Real(0.0)) {
                     work1c_arr(i,j,k) = Real(0.0);
                 } else {
-                    const Real tmp = den_arr(i,j,k) *
-                        amrex::max(qi_arr(i,j,k), Real(qmin));
-                    const Real xni = amrex::min(
-                        amrex::max(Real(5.38e7) *
-                                   std::sqrt(std::sqrt(tmp*tmp*tmp)),
-                                   Real(1.0e3)),
-                        Real(1.0e6));
+                    const Real xni = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
                     const Real xmi = den_arr(i,j,k) * qi_arr(i,j,k) / xni;
                     const Real diameter = amrex::max(
                         amrex::min(Real(dicon) * std::sqrt(xmi), Real(dimax)),
@@ -1960,12 +1952,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 const Real satdt = supsat / dtcld;
                 int ifsat = 0;
 
-                const Real tmp = den_arr(i,j,k)
-                               * amrex::max(qi_arr(i,j,k), Real(qmin));
-                const Real temp = std::sqrt(std::sqrt(tmp * tmp * tmp));
-                xni_arr(i,j,k) = amrex::min(
-                    amrex::max(Real(5.38e7) * temp, Real(1.0e3)),
-                    Real(1.0e6));
+                xni_arr(i,j,k) = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
 
                 const Real xni = xni_arr(i,j,k);
                 const Real eacrs = std::exp(Real(0.07) * (-supcol));

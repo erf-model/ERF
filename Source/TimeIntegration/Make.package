@@ -8,6 +8,7 @@ CEXE_sources += ERF_AdvanceUrban.cpp
 CEXE_sources += ERF_AdvanceRadiation.cpp
 CEXE_sources += ERF_MakeFastCoeffs.cpp
 CEXE_sources += ERF_MakeTauTerms.cpp
+CEXE_sources += ERF_ImplicitReflux.cpp
 CEXE_sources += ERF_SlowRhsPre.cpp
 CEXE_sources += ERF_SlowRhsPost.cpp
 CEXE_sources += ERF_Substep_NS.cpp
