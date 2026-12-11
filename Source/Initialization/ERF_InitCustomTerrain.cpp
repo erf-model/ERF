@@ -46,8 +46,6 @@ init_my_custom_terrain ( const Geometry& geom,
     int domlo_z = domain.smallEnd(2);
 
     // User function parameters
-    Real a    = myhalf;
-    Real num  = Real(8.) * a * a * a;
     Real xcen = myhalf * (ProbLoArr[0] + ProbHiArr[0]) / mf_m;
     Real ycen = myhalf * (ProbLoArr[1] + ProbHiArr[1]) / mf_m;
 
@@ -72,6 +70,10 @@ init_my_custom_terrain ( const Geometry& geom,
 
             // If hm is nonzero, then use alternate hill definition
             Real  hm       = zero;        pp_prob.queryAdd("hmax" , hm);
+
+            // Classic WoA hill (hm == 0): z = 8a^3 / (x^2 + 4a^2), peak height and half-width 2a
+            Real  a        = myhalf;      pp_prob.queryAdd("a"    , a);
+            Real  num      = Real(8.) * a * a * a;
 
             // This is a 2D hill with variation in only the x-direction
             if (dir == 0) {
