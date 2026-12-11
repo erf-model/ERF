@@ -127,6 +127,7 @@ void ERF::advance_microphysics (int lev,
                                 const int& iteration,
                                 const double& time )
 {
+    BL_PROFILE("ERF::advance_microphysics()");
     if (solverChoice.moisture_type != MoistureType::None) {
         if (lev > 0) {
             MultiFab& U_new = vars_new[lev][Vars::xvel];
@@ -159,8 +160,14 @@ void ERF::advance_microphysics (int lev,
             micro->Set_Sed_Inflow(lev, &sed_inflow);
         }
 
-        micro->Advance(lev, static_cast<Real>(dt_advance), iteration,
-                       static_cast<Real>(time), solverChoice, vars_new, z_phys_nd, phys_bc_type);
+        {
+            // The scheme alone, apart from the halo fills and copies around it, so a
+            // profile separates the microphysics work, which follows the clouds, from
+            // the communication.
+            BL_PROFILE("ERF::advance_microphysics()::scheme");
+            micro->Advance(lev, static_cast<Real>(dt_advance), iteration,
+                           static_cast<Real>(time), solverChoice, vars_new, z_phys_nd, phys_bc_type);
+        }
 
         if (has_inflow) { micro->Set_Sed_Inflow(lev, nullptr); }
 

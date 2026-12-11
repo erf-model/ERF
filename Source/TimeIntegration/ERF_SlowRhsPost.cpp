@@ -665,8 +665,8 @@ void erf_slow_rhs_post (int level, int finest_level,
                     {
                         // Allow for implicit moisture diffusion
                         Real l_vert_implicit_fac = zero;
-                        if ( (ivar == RhoKE_comp && solverChoice.implicit_ke_diffusion      ) ||
-                             (ivar == RhoQ1_comp && solverChoice.implicit_moisture_diffusion) ) {
+                        if ( (ivar == RhoKE_comp && solverChoice.do_implicit_ke_diffusion(level)      ) ||
+                             (ivar == RhoQ1_comp && solverChoice.do_implicit_moisture_diffusion(level)) ) {
                             l_vert_implicit_fac = solverChoice.vert_implicit_fac[level][nrk];
                         }
 

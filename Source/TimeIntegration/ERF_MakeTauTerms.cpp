@@ -71,7 +71,8 @@ void erf_make_tau_terms (int level, int nrk,
         z0_log_shear = sl_zlo->get_z0(level);
     }
 
-    const bool do_implicit = (solverChoice.vert_implicit_fac[level][nrk] > 0) && solverChoice.implicit_momentum_diffusion;
+    const bool do_implicit = (solverChoice.vert_implicit_fac[level][nrk] > 0) &&
+                             solverChoice.do_implicit_momentum_diffusion(level);
     // erf.implicit_terrain_metric: the implicit solve also takes the compact terrain-metric
     // term, so the explicit part it removes (Tau_corr) must hold it as well
     const bool l_implicit_metric = do_implicit && solverChoice.implicit_terrain_metric;
