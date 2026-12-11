@@ -818,6 +818,18 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3")
       LABELS "integration;immersed-forcing"
       RUN_SERIAL TRUE
       TIMEOUT 120)
+    add_test(NAME ImmersedBuildingFittedSplitZ
+      COMMAND ${CMAKE_COMMAND}
+        -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
+        -DCHECK_EXECUTABLE=$<TARGET_FILE:erf_immersed_cutoff_check>
+        -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Exec/RegTests/ImmersedForcingTest/inputs_if_terrain_plusBuilding
+        -DINPUT_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/ImmersedForcingTest
+        -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingFittedSplitZ.cmake)
+    set_tests_properties(ImmersedBuildingFittedSplitZ PROPERTIES
+      LABELS "integration;immersed-forcing"
+      RUN_SERIAL TRUE
+      TIMEOUT 120)
   endif()
 endif()
 

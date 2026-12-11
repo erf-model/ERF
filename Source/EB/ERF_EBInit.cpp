@@ -464,7 +464,15 @@ ERF::build_fitted_building_eb (int lev)
             std::make_unique<FArrayBox>(roof_box, 1, The_Managed_Arena());
         const Real missing = -std::numeric_limits<Real>::max();
         mapped_building_roof[lev]->setVal<RunOn::Device>(missing);
+        // The physical roof target is assembled from the bottom FAB, then every vertically
+        // split z_phys FAB gets a chance to locate it.  Keep it separate from the mapped roof:
+        // the latter is filled only by the FAB that brackets the target and is reduced below.
+        // Component 1 holds the highest available mapped node in the column, used when a
+        // building continues above a partial-depth refined level.
+        FArrayBox roof_target(roof_box, 2, The_Managed_Arena());
+        roof_target.setVal<RunOn::Device>(missing);
         const auto roof = mapped_building_roof[lev]->array();
+        const auto target_roof = roof_target.array();
         const auto problem_h = problem_height ? problem_height->const_array() : Array4<const Real>{};
         const Box hdom = wrf_height ? wrf_height->boxArray().minimalBox() : Box();
         const int h_k = wrf_height ? hdom.smallEnd(2) : 0;
@@ -472,6 +480,9 @@ ERF::build_fitted_building_eb (int lev)
         const Real comp_lo = geom[lev].ProbLo(2);
         const Real comp_dz = geom[lev].CellSize(2);
 
+        // Each building height is AGL, so form its physical target from the mapped ground
+        // height.  Only the FAB at the bottom of a column can do this; the resulting targets
+        // are shared among ranks before the full-column search below.
         for (MFIter mfi(*z_phys_nd[lev]); mfi.isValid(); ++mfi) {
             Box nbx = mfi.validbox() & surroundingNodes(grids[lev].minimalBox()) & roof_box;
             if (nbx.isEmpty() || !mfi.validbox().contains(IntVect(nbx.smallEnd(0),
@@ -483,7 +494,6 @@ ERF::build_fitted_building_eb (int lev)
             const auto h = wrf_height ? wrf_height->const_array(mfi) : Array4<const Real>{};
             const Dim3 hlo = wrf_height ? lbound((*wrf_height)[mfi].box()) : Dim3{};
             const Dim3 hhi = wrf_height ? ubound((*wrf_height)[mfi].box()) : Dim3{};
-            const int k_hi = mfi.validbox().bigEnd(2);
 
             ParallelFor(nbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
                 Real bh = zero;
@@ -497,28 +507,60 @@ ERF::build_fitted_building_eb (int lev)
                     bh = Real(0.25) * (h(i0,j0,h_k) + h(i1,j0,h_k) +
                                        h(i0,j1,h_k) + h(i1,j1,h_k));
                 }
-                if (!(bh > zero)) { roof(i,j,dom_klo) = comp_lo; return; }
-
-                const Real target = z(i,j,dom_klo) + bh;
-                Real zeta = comp_lo + (k_hi-dom_klo)*comp_dz;
-                for (int k = dom_klo; k < k_hi; ++k) {
-                    const Real z0 = z(i,j,k);
-                    const Real z1 = z(i,j,k+1);
-                    if (target <= z1) {
-                        const Real f = (z1 > z0) ? amrex::Clamp((target-z0)/(z1-z0),zero,one) : zero;
-                        zeta = comp_lo + (Real(k-dom_klo)+f)*comp_dz;
-                        break;
-                    }
-                }
-                roof(i,j,dom_klo) = zeta;
+                if (bh > zero) { target_roof(i,j,dom_klo,0) = z(i,j,dom_klo) + bh; }
             });
         }
         Gpu::streamSynchronize();
+        ParallelAllReduce::Max(roof_target.dataPtr(), roof_target.size(),
+                               ParallelContext::CommunicatorAll());
+
+        // A level may be a cuboid below the coarse domain top, but its grids may also be split
+        // into several FABs in z. Search every available vertical segment instead of clamping a
+        // roof to the top of the bottom FAB.
+        for (MFIter mfi(*z_phys_nd[lev]); mfi.isValid(); ++mfi) {
+            Box search_bx = roof_box;
+            search_bx.setSmall(2, mfi.validbox().smallEnd(2));
+            search_bx.setBig  (2, mfi.validbox().bigEnd(2));
+            Box nbx = mfi.validbox() & search_bx;
+            if (nbx.isEmpty()) { continue; }
+            const int k_lo = nbx.smallEnd(2);
+            const int k_hi = nbx.bigEnd(2);
+            if (k_lo >= k_hi) { continue; }
+            nbx.makeSlab(2, k_lo);
+            const auto z = z_phys_nd[lev]->const_array(mfi);
+            ParallelFor(nbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
+                const Real target = target_roof(i,j,dom_klo,0);
+                if (target == missing) { return; }
+                const Real column_top = comp_lo + Real(k_hi-dom_klo)*comp_dz;
+                target_roof(i,j,dom_klo,1) =
+                    amrex::max(target_roof(i,j,dom_klo,1), column_top);
+                for (int k = k_lo; k < k_hi; ++k) {
+                    const Real z0 = z(i,j,k);
+                    const Real z1 = z(i,j,k+1);
+                    if (target >= z0 && target <= z1) {
+                        const Real f = (z1 > z0) ?
+                            amrex::Clamp((target-z0)/(z1-z0),zero,one) : zero;
+                        roof(i,j,dom_klo) =
+                            comp_lo + (Real(k-dom_klo)+f)*comp_dz;
+                        break;
+                    }
+                }
+            });
+        }
+        Gpu::streamSynchronize();
+        ParallelAllReduce::Max(roof_target.dataPtr(), roof_target.size(),
+                               ParallelContext::CommunicatorAll());
         ParallelAllReduce::Max(mapped_building_roof[lev]->dataPtr(),
                                mapped_building_roof[lev]->size(),
                                ParallelContext::CommunicatorAll());
         ParallelFor(roof_box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            if (roof(i,j,k) == missing) { roof(i,j,k) = comp_lo; }
+            if (roof(i,j,k) == missing) {
+                // A partial-depth fine cuboid does not need to contain a building's actual
+                // roof.  Keep its available column solid to its highest node; a coarser level
+                // that reaches higher maps and represents the remaining part of the building.
+                roof(i,j,k) = target_roof(i,j,k,0) == missing ? comp_lo :
+                              target_roof(i,j,k,1);
+            }
         });
         Gpu::streamSynchronize();
 

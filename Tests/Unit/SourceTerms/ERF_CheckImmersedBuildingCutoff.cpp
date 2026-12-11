@@ -1,5 +1,6 @@
 #include <AMReX.H>
 #include <AMReX_MultiFab.H>
+#include <AMReX_ParallelDescriptor.H>
 #include <AMReX_PlotFileUtil.H>
 
 #include <algorithm>
@@ -11,7 +12,7 @@
 int main (int argc, char** argv)
 {
     if (argc != 3) {
-        std::cerr << "usage: erf_immersed_cutoff_check plotfile active|coarse|active_native|coarse_native|coarse_ibseb|disabled_ibseb|buffered\n";
+        std::cerr << "usage: erf_immersed_cutoff_check plotfile active|coarse|active_native|coarse_native|coarse_ibseb|disabled_ibseb|buffered|fitted_split_z\n";
         return 2;
     }
 
@@ -58,6 +59,27 @@ int main (int argc, char** argv)
             }
         }
         passed = passed && saw_interior;
+    } else if (mode == "fitted_split_z") {
+        // The building roof is well above the first 16-cell z tile.  A one-FAB search used
+        // to truncate it there; a full-column search must retain solid cells above k = 20.
+        int highest_solid = -1;
+        for (amrex::MFIter mfi(mask); mfi.isValid(); ++mfi) {
+            const auto arr = mask.const_array(mfi);
+            const amrex::Box bx = mfi.validbox();
+            for (int k = bx.smallEnd(2); k <= bx.bigEnd(2); ++k) {
+                for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+                    for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                        if (arr(i,j,k) > 0.5) { highest_solid = std::max(highest_solid, k); }
+                    }
+                }
+            }
+        }
+        amrex::ParallelDescriptor::ReduceIntMax(highest_solid);
+        passed = highest_solid > 20;
+        if (!passed) {
+            std::cerr << "Fitted immersed-building split-z check: highest solid k = "
+                      << highest_solid << "\n";
+        }
     }
     if (!passed) {
         std::cerr << "Immersed building cutoff (" << mode << "): mask=["
