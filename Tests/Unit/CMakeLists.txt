@@ -201,6 +201,10 @@ target_sources(${erf_exe_name}
     # Motivation: erf.pbl_type = YSUNew, the former name of YSU, must still select YSU,
     # since the original YSU it replaced has been removed.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLTypeInputs.cpp
+    # Motivation: enabling SHOC or MYNN-EDMF tendency coupling on a coarse level must only
+    # disable vertical implicit diffusion on those levels, preserving it on finer LES levels
+    # (erf-model/ERF#5589).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPerLevelImplicitDiffusion.cpp
     # Motivation: the YSU/MRF gray-zone scale-aware partition functions (Shin & Hong 2015 and
     # Boutle et al. 2014) must approach 1 on mesoscale grids, 0 on LES grids, peak C_cs -> 2
     # in the roll-vortex regime, preserve near-surface subgrid transport, and parse for YSU.
@@ -462,6 +466,9 @@ target_sources(${erf_exe_name}
     # Motivation: a restart used to write its start-up boundary plane as step 0, replacing the
     # first plane and leaving a time.dat that erf.input_bndry_planes cannot read.
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestWriteBndryPlanes.cpp
+    # Motivation: the line, plane and station samplers could not start later than the run. A
+    # start time must remove the outputs before it and leave the later ones on their steps.
+    ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestIsItTimeForAction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestEpochTime.cpp
     # Motivation: SLM's initial soil state from a met_em file must interpolate the source
     # dataset's soil layers in depth to the Noah layers, and the monthly vegetation to the
@@ -543,6 +550,7 @@ target_sources(${erf_exe_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Kessler/ERF_GTestKesslerKernel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Kessler/ERF_GTestKesslerPhysicalProperties.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Morrison/ERF_GTestMorrisonPhysicalProperties.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Morrison/ERF_GTestMorrisonEffectiveRadius.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMFoundation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMRemapping.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LandSurfaceModel/SLM/ERF_GTestSLMInterface.cpp

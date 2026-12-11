@@ -4774,6 +4774,14 @@ unset(_moist_cf_rtol)
 add_test_r(CouetteFlow_ImplicitCF_PostSubstep "" "erf_exec" "plt00050"
            FCOMPARE_RTOL "1.0e-8" FCOMPARE_ATOL "1.0e-7")
 
+# A level whose PBL scheme does its own column solve (native SHOC; MYNN-EDMF with tendency
+# coupling) under a Deardorff LES patch over the lower half of the column (erf-model/ERF#5589).
+# Only the fine level solves its vertical diffusion implicitly: its columns are closed at the
+# coarse/fine boundary with data from a level that solves nothing implicitly, and the implicit
+# vertical fluxes of (rho theta), KE and moisture are refluxed through the top of the patch.
+add_test_r(SHOC_LES_ImplicitCF               "" "erf_exec" "plt00020")
+add_test_r(MYNNEDMF_LES_ImplicitCF           "" "erf_exec" "plt00020")
+
 # Four levels (2 2 1 refinement), each refined level stopping below the domain top, two-way
 # coupling, uniform flow.  AmrMesh::MakeNewGrids builds the levels one at a time and then
 # regenerates them all from level 0 once the finest level exists; levels 1 and 2 grow by the
@@ -5991,6 +5999,79 @@ add_test_option_parity(StationSampling_AnswerParity_MOST ABL_MOST "plt00010"
     ON_OPTIONS  "erf.station_names=T erf.station_sampling_interval=1 erf.T.field=theta magvel vorticity_z pressure u_star t_star erf.T.x=500 erf.T.y=500 erf.T.height_agl=8.0 100.0"
     REQUIRE_ON_FILE "Output_Stations/T.dat")
 
+# Start times of the line, plane and station samplers (erf.line_sampling_start_time,
+# erf.plane_sampling_start_time, erf.station_sampling_start_time): a sampler writes nothing
+# before its start time, and from then on what a run without a start time writes at the same
+# steps (Tests/RunSamplerStartTime.cmake).  The deck is run without and with the start times
+# in START_OPTIONS.  LINE_STEPS_REF, PLANE_STEPS_REF and STATION_ROWS_REF are what the first
+# run must write, and LINE_STEPS, PLANE_STEPS and STATION_ROWS what the second must, the
+# station rows being those of the first run from STATION_START_TIME on.  PLTFILE must be
+# identical in both.
+function(add_test_sampler_start_time TEST_NAME TEST_FILES_DIR PLTFILE)
+    set(oneValueArgs "COMMON_OPTIONS" "START_OPTIONS" "LINE_NAME" "LINE_STEPS_REF" "LINE_STEPS"
+                     "PLANE_NAME" "PLANE_STEPS_REF" "PLANE_STEPS"
+                     "STATION_FILE" "STATION_START_TIME" "STATION_ROWS_REF" "STATION_ROWS")
+    cmake_parse_arguments(ADD_TEST_SST "" "${oneValueArgs}" "" ${ARGN})
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/${TEST_FILES_DIR}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPLTFILE=${PLTFILE}"
+        "-DRUN_TIMEOUT=600"
+        "-DCOMMON_OPTIONS=${ADD_TEST_SST_COMMON_OPTIONS}"
+        "-DSTART_OPTIONS=${ADD_TEST_SST_START_OPTIONS}"
+        "-DLINE_NAME=${ADD_TEST_SST_LINE_NAME}"
+        "-DLINE_STEPS_REF=${ADD_TEST_SST_LINE_STEPS_REF}"
+        "-DLINE_STEPS=${ADD_TEST_SST_LINE_STEPS}"
+        "-DPLANE_NAME=${ADD_TEST_SST_PLANE_NAME}"
+        "-DPLANE_STEPS_REF=${ADD_TEST_SST_PLANE_STEPS_REF}"
+        "-DPLANE_STEPS=${ADD_TEST_SST_PLANE_STEPS}"
+        "-DSTATION_FILE=${ADD_TEST_SST_STATION_FILE}"
+        "-DSTATION_START_TIME=${ADD_TEST_SST_STATION_START_TIME}"
+        "-DSTATION_ROWS_REF=${ADD_TEST_SST_STATION_ROWS_REF}"
+        "-DSTATION_ROWS=${ADD_TEST_SST_STATION_ROWS}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunSamplerStartTime.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1500
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;station"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/ref/simulation.log;${CURRENT_TEST_BINARY_DIR}/start/simulation.log;${CURRENT_TEST_BINARY_DIR}/parity.log")
+endfunction(add_test_sampler_start_time)
+
+# The deck of the station tests with a vertical line and a horizontal plane added, at a time
+# step of 0.125 s (the deck's own is lowered to its CFL limit, which is not a round number):
+# ten steps, and without start times the line is written every 2 steps, the plane every
+# 0.375 s (steps 3, 6 and 9) and the stations every step from the initial condition on.  Each
+# sampler has its own start time.  The line's, 0.5 s, is a time the line is written at (step
+# 4), and that sample stays.  The plane's, 0.625 s (step 5), is between two of its times: the
+# next sample is at step 6 as before, not at step 5 or 8.  The stations', 0.5625 s, is
+# between steps 4 and 5.
+add_test_sampler_start_time(SamplerStartTime StationSampling "plt00010"
+    COMMON_OPTIONS "erf.fixed_dt=0.125 erf.fixed_fast_dt=0.03125 erf.do_line_sampling=1 erf.line_sampling_interval=2 erf.sample_line_lo=128 2 0 erf.sample_line_hi=128 2 63 erf.sample_line_dir=2 erf.do_plane_sampling=1 erf.plane_sampling_per=0.375 erf.plane_sampling_max_level=0 erf.sample_plane_lo=-6400.0 0.0 550.0 erf.sample_plane_hi=6400.0 100.0 550.0 erf.sample_plane_dir=2"
+    START_OPTIONS "erf.line_sampling_start_time=0.5 erf.plane_sampling_start_time=0.625 erf.station_sampling_start_time=0.5625"
+    LINE_NAME "plt_line_00000" LINE_STEPS_REF "2 4 6 8 10" LINE_STEPS "4 6 8 10"
+    PLANE_NAME "plt_plane_00000" PLANE_STEPS_REF "3 6 9" PLANE_STEPS "6 9"
+    STATION_FILE "Output_Stations/Center.dat" STATION_START_TIME 0.5625 STATION_ROWS_REF 11 STATION_ROWS 6)
+
+# A restart from a checkpoint written before the start time of the stations (step 3, 0.375 s):
+# the run before it wrote no station file, and the restarted run must begin the series at the
+# start time, as the run in one piece does, without the row at the initial condition.
+add_test_restart_parity(StationSampling_StartTime_Restart StationSampling 3 10
+    COMMON_OPTIONS "erf.fixed_dt=0.125 erf.fixed_fast_dt=0.03125 erf.station_sampling_start_time=0.5625"
+    DATALOG "Output_Stations/Center.dat"
+    DATALOG_SIGDIGITS 10)
+
 # Earth-relative station winds (#4496): u_east, v_north, wind_speed and wind_dir are the
 # station's interpolated x_velocity and y_velocity rotated by the grid orientation. This
 # run has no latitude/longitude arrays, so the grid is taken as aligned with east
@@ -6098,6 +6179,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         LABELS "regression;ibseb;terrain;wrfinput"
         ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
       unset(TEST_NAME)
+      unset(TEST_FILES_DIR)
     endif()
 
     set(TEST_NAME WRFInput_CroppedParent)
@@ -8236,6 +8318,22 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set_tests_properties(Structures_ExampleModel PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
             ATTACHED_FILES_ON_FAIL "${_smx_dir}/straight.log;${_smx_dir}/momentum.txt;${_smx_dir}/restart.log")
+        # The model's heat (StructureModel::add_heat_sources): structure.example.heat = 1e6 kg K/s of
+        # rho theta. In the closed box (periodic sides, slip walls, no diffusion) the integral of rho
+        # theta, which ERF prints with every digit each step (erf.sum_interval = 1, erf.v = 1), grows
+        # by 1e6 times 4 s, to 1e-9 of that (the sum, 1.92e10, carries round-off of about 1e-6);
+        # without the call it does not grow at all. A restart from step 8 must reproduce the final
+        # plotfile at zero tolerance.
+        set(_smx_h_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_Heat)
+        file(MAKE_DIRECTORY ${_smx_h_dir})
+        file(COPY ${_smx_src}/inputs_structure_example DESTINATION ${_smx_h_dir})
+        set(_smx_h_opt "structure.example.heat=1.0e6 erf.sum_interval=1 erf.v=1 erf.plot_vars_1=density theta x_velocity y_velocity z_velocity structure_example_fx structure_example_fy structure_example_fz amrex.call_addr2line=0")
+        add_test(NAME Structures_ExampleModel_Heat
+                 COMMAND sh -c "rm -rf plt0* chk0* rst && ${_smx_mpi} ${_smx_exe} inputs_structure_example ${_smx_h_opt} > straight.log 2>&1 && awk -v heat=1.0e6 -v tol=1.0e-9 -f ${_smx_src_abs}/check_heat_increase.awk straight.log && mkdir rst && cd rst && ${_smx_mpi} ${_smx_exe} ../inputs_structure_example ${_smx_h_opt} erf.restart=../chk00008 erf.check_int=-1 > ../restart.log 2>&1 && cd .. && ${FCOMPARE_EXE} -r 0 --abs_tol 0 plt00016 rst/plt00016"
+                 WORKING_DIRECTORY ${_smx_h_dir})
+        set_tests_properties(Structures_ExampleModel_Heat PROPERTIES
+            LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
+            ATTACHED_FILES_ON_FAIL "${_smx_h_dir}/straight.log;${_smx_h_dir}/restart.log")
       endif()
       set(_smx_fe_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_FinerLevelElsewhere)
       file(MAKE_DIRECTORY ${_smx_fe_dir})
@@ -8340,9 +8438,19 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
       # level and before this check existed. A second restart regrids level 1 into 4^3-cell boxes before
       # the model's first step (erf.regrid_int = 1, amr.max_grid_size = 4): the same region, chunked
       # differently, so the checkpointed source must be kept (to 1e-12; dropping it misses by 7e-4).
+      # On Apple clang (arm64) the terrain restart on 3 ranks differs by up to 2.7e-11 relative (erf-model/ERF#5630).
+      #
+      # Structures_ExampleModel_CoarseSourceRestartHeat and ...HeatTerrain (double precision only) run the
+      # same cases with the model also heating the air (structure.example.heat = 1e6 kg K/s of rho theta,
+      # theta in the plotfiles). They check the heat's restriction (check_coarse_heat.awk: the integral on
+      # level 0 equals the model's, and on the uniform mesh equals 1e6) and its checkpoint
+      # (chk/StructureCoarseSource/cells). On the uniform mesh a restart from that checkpoint with the heat
+      # file removed must run, say that it has no heat, and differ at step 9 from the restart with it (by
+      # 0.11 relative in the level-0 velocity), so the coarser level does step with the restricted heat.
       set(_smx_cr_names Structures_ExampleModel_CoarseSourceRestart Structures_ExampleModel_CoarseSourceRestartTerrain)
+      set(_smx_cr_terrain "erf.terrain_type=StaticFittedMesh prob.custom_terrain_type=ScharMountain prob.a=80.0 prob.hm=60.0 prob.lambda=1.0e9 erf.grid_stretching_ratio=1.08 erf.initial_dz=12.0")
       set(_smx_cr_args_0 "")
-      set(_smx_cr_args_1 "erf.terrain_type=StaticFittedMesh prob.custom_terrain_type=ScharMountain prob.a=80.0 prob.hm=60.0 prob.lambda=1.0e9 erf.grid_stretching_ratio=1.08 erf.initial_dz=12.0")
+      set(_smx_cr_args_1 "${_smx_cr_terrain}")
       # In single precision the restart on 3 ranks differs from the straight run by round-off of
       # up to 6e-7 relative, and the two forces by 8e-8: these checks then use 1e-5, still a factor
       # of 10 below the 1e-4 to 1e-3 that a dropped source or a missing Jacobian gives.
@@ -8354,20 +8462,83 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set(_smx_cr_rtol_0 "0")
       endif()
       set(_smx_cr_rtol_1 "${_smx_cr_tol}")
+      set(_smx_cr_rtol4_0 "${_smx_cr_tol}")
+      set(_smx_cr_rtol4_1 "${_smx_cr_tol}")
+      set(_smx_cr_last 1)
+      # The heat tests. 1e6 kg K/s of rho theta in the kernel around the point, without gravity,
+      # expands the air there strongly over the 4 s. The kernel's normalization is summed over the
+      # ranks (Source/MovingBodies/Core/ERF_ActuatorSpreading.cpp) in an order that depends on the
+      # boxes, so a restart on 3 ranks instead of 2, or regridded into other boxes, starts from source
+      # values that differ by about 1e-16. Without the heat that stays 1e-16 in the velocities on the
+      # uniform mesh; with it the pressure perturbation, a difference of two nearly equal numbers,
+      # magnifies it to 1.2e-12 relative (terrain, 3 ranks) and 1.5e-12 (uniform, regridded), so those
+      # comparisons use 1e-10; the uniform restart on the same grids stays bitwise and keeps 0. A
+      # restart without the checkpointed heat misses by 3e-2 or more. In single precision the
+      # magnified round-off would reach 1e-3, so these tests run in double precision only.
+      if(NOT ERF_PRECISION STREQUAL "SINGLE")
+        list(APPEND _smx_cr_names Structures_ExampleModel_CoarseSourceRestartHeat Structures_ExampleModel_CoarseSourceRestartHeatTerrain)
+        set(_smx_cr_heat_opt "structure.example.heat=1.0e6 erf.plot_vars_1=density theta x_velocity y_velocity z_velocity structure_example_fx structure_example_fy structure_example_fz")
+        set(_smx_cr_args_2 "${_smx_cr_heat_opt}")
+        set(_smx_cr_args_3 "${_smx_cr_heat_opt} ${_smx_cr_terrain}")
+        set(_smx_cr_rtol_2 "0")
+        set(_smx_cr_rtol_3 "1e-10")
+        set(_smx_cr_rtol4_2 "1e-10")
+        set(_smx_cr_rtol4_3 "1e-10")
+        # On the uniform mesh the heat on level 1 must also be the model's 1e6
+        set(_smx_cr_heat_2 "-v heat=1.0e6")
+        set(_smx_cr_heat_3 "")
+        set(_smx_cr_last 3)
+      endif()
       set(_smx_cr_common "amr.max_level=1 structure.example.level=1 structure.example.epsilon=12.5 erf.refinement_indicators=box1 erf.box1.max_level=1 erf.box1.in_box_lo_indices=8 8 0 erf.box1.in_box_hi_indices=23 23 31 erf.v=1 amrex.call_addr2line=0")
       set(_smx_mpi3 "${ERF_SH_MPI_LAUNCHER}${MPIEXEC_NUMPROC_FLAG} 3 ${MPIEXEC_PREFLAGS}")
-      foreach(_smx_cr RANGE 0 1)
+      foreach(_smx_cr RANGE 0 ${_smx_cr_last})
         list(GET _smx_cr_names ${_smx_cr} _smx_cr_name)
+        set(_smx_cr_args "${_smx_cr_args_${_smx_cr}}")
+        # The heat's checks (heat tests only): the integrals on the two levels, the heat in the
+        # checkpoint, and (uniform mesh) the restart from a checkpoint without it
+        set(_smx_cr_hchk_straight "")
+        set(_smx_cr_hchk_restart "")
+        set(_smx_cr_hchk_restart4 "")
+        set(_smx_cr_hchk_file "")
+        set(_smx_cr_noheat "")
+        if(_smx_cr GREATER 1)
+          set(_smx_cr_hchk " && awk -v tol=${_smx_cr_tol} ${_smx_cr_heat_${_smx_cr}} -f ${_smx_src_abs}/check_coarse_heat.awk")
+          set(_smx_cr_hchk_straight "${_smx_cr_hchk} straight.log")
+          set(_smx_cr_hchk_restart "${_smx_cr_hchk} restart.log")
+          set(_smx_cr_hchk_restart4 "${_smx_cr_hchk} restart4.log")
+          set(_smx_cr_hchk_file " && test -f chk00008/StructureCoarseSource/cells_H")
+          if(_smx_cr EQUAL 2)
+            set(_smx_cr_noheat " && cp -R chk00008 chk_noheat && rm chk_noheat/StructureCoarseSource/cells_* && mkdir rstn rst9 && cd rstn && ${_smx_mpi} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args} erf.restart=../chk_noheat max_step=9 erf.check_int=-1 erf.plot_int_1=9 > ../noheat.log 2>&1 && cd ../rst9 && ${_smx_mpi} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args} erf.restart=../chk00008 max_step=9 erf.check_int=-1 erf.plot_int_1=9 > ../rst9.log 2>&1 && cd .. && grep -q 'StructureCoarseSource holds no heat source; the coarser levels take their steps until the model.s first step without it' noheat.log && test -f rstn/plt00009/Header && test -f rst9/plt00009/Header && ! ${FCOMPARE_EXE} --abs_tol 0 --rel_tol 1e-10 rst9/plt00009 rstn/plt00009 > heat_matters.txt 2>&1")
+          endif()
+        endif()
         set(_smx_cr_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/${_smx_cr_name})
         file(MAKE_DIRECTORY ${_smx_cr_dir})
         file(COPY ${_smx_src}/inputs_structure_example DESTINATION ${_smx_cr_dir})
         add_test(NAME ${_smx_cr_name}
-                 COMMAND sh -c "rm -rf plt0* chk0* rst rst4 && ${_smx_mpi} ${_smx_exe} inputs_structure_example ${_smx_cr_common} ${_smx_cr_args_${_smx_cr}} > straight.log 2>&1 && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk straight.log && grep -q '^1$' chk00008/StructureCoarseSource/Level && mkdir rst && cd rst && ${_smx_mpi3} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args_${_smx_cr}} erf.restart=../chk00008 erf.check_int=-1 > ../restart.log 2>&1 && cd .. && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk restart.log && ${FCOMPARE_EXE} --abs_tol 0 --rel_tol ${_smx_cr_rtol_${_smx_cr}} plt00016 rst/plt00016 && mkdir rst4 && cd rst4 && ${_smx_mpi3} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args_${_smx_cr}} erf.restart=../chk00008 erf.check_int=-1 erf.regrid_int=1 amr.max_grid_size=4 > ../restart4.log 2>&1 && cd .. && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk restart4.log && ${FCOMPARE_EXE} --allow_diff_grids --abs_tol 0 --rel_tol ${_smx_cr_tol} plt00016 rst4/plt00016"
+                 COMMAND sh -c "rm -rf plt0* chk0* chk_noheat rst rst4 rstn rst9 && ${_smx_mpi} ${_smx_exe} inputs_structure_example ${_smx_cr_common} ${_smx_cr_args} > straight.log 2>&1 && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk straight.log${_smx_cr_hchk_straight} && grep -q '^1$' chk00008/StructureCoarseSource/Level${_smx_cr_hchk_file} && mkdir rst && cd rst && ${_smx_mpi3} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args} erf.restart=../chk00008 erf.check_int=-1 > ../restart.log 2>&1 && cd .. && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk restart.log${_smx_cr_hchk_restart} && ${FCOMPARE_EXE} --abs_tol 0 --rel_tol ${_smx_cr_rtol_${_smx_cr}} plt00016 rst/plt00016 && mkdir rst4 && cd rst4 && ${_smx_mpi3} ${_smx_exe} ../inputs_structure_example ${_smx_cr_common} ${_smx_cr_args} erf.restart=../chk00008 erf.check_int=-1 erf.regrid_int=1 amr.max_grid_size=4 > ../restart4.log 2>&1 && cd .. && awk -v tol=${_smx_cr_tol} -v force=\"50 0 0\" -f ${_smx_src_abs}/check_coarse_force.awk restart4.log${_smx_cr_hchk_restart4} && ${FCOMPARE_EXE} --allow_diff_grids --abs_tol 0 --rel_tol ${_smx_cr_rtol4_${_smx_cr}} plt00016 rst4/plt00016${_smx_cr_noheat}"
                  WORKING_DIRECTORY ${_smx_cr_dir})
         set_tests_properties(${_smx_cr_name} PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 3
-            ATTACHED_FILES_ON_FAIL "${_smx_cr_dir}/straight.log;${_smx_cr_dir}/restart.log;${_smx_cr_dir}/restart4.log")
+            ATTACHED_FILES_ON_FAIL "${_smx_cr_dir}/straight.log;${_smx_cr_dir}/restart.log;${_smx_cr_dir}/restart4.log;${_smx_cr_dir}/noheat.log;${_smx_cr_dir}/heat_matters.txt")
       endforeach()
+      # has_heat_sources() must agree on every rank and never change (it decides collective calls)
+      # On two ranks (add_test_abort runs on one, where ranks cannot disagree)
+      set(_smx_hr_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_Abort_HeatDiffersByRank)
+      file(MAKE_DIRECTORY ${_smx_hr_dir})
+      file(COPY ${_smx_src}/inputs_structure_example DESTINATION ${_smx_hr_dir})
+      add_test(NAME Structures_Abort_HeatDiffersByRank
+               COMMAND sh -c "${_smx_mpi} ${_smx_exe} inputs_structure_example max_step=1 erf.plot_int_1=-1 erf.check_int=-1 amrex.call_addr2line=0 structure.example.heat=1.0e6 structure.example.test_heat=rank0 2>&1 | tee abort.log"
+               WORKING_DIRECTORY ${_smx_hr_dir})
+      set_tests_properties(Structures_Abort_HeatDiffersByRank PROPERTIES
+          LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
+          PASS_REGULAR_EXPRESSION "structure model .example.: has_heat_sources.. differs between ranks"
+          ATTACHED_FILES_ON_FAIL "${_smx_hr_dir}/abort.log")
+      add_test_abort(Structures_Abort_HeatChanges ${_smx_src} inputs_structure_example
+                     "structure model .example.: has_heat_sources.. changed during the run"
+                     "structure.example.heat=1.0e6 structure.example.test_heat=changes")
+      add_test_abort(Structures_Abort_ExampleTestHeat ${_smx_src} inputs_structure_example
+                     "structure.example.test_heat must be none, rank0 or changes, got wrong"
+                     "structure.example.test_heat=wrong")
       add_test_abort(Structures_Abort_UnknownModel ${_smx_src} inputs_structure_example
                      "erf.structures.model = .no_such_model. is not one of the structure models compiled in .*\"example\""
                      "erf.structures.model=no_such_model")
