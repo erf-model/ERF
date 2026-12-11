@@ -466,6 +466,9 @@ target_sources(${erf_exe_name}
     # Motivation: a restart used to write its start-up boundary plane as step 0, replacing the
     # first plane and leaving a time.dat that erf.input_bndry_planes cannot read.
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestWriteBndryPlanes.cpp
+    # Motivation: the line, plane and station samplers could not start later than the run. A
+    # start time must remove the outputs before it and leave the later ones on their steps.
+    ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestIsItTimeForAction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestEpochTime.cpp
     # Motivation: SLM's initial soil state from a met_em file must interpolate the source
     # dataset's soil layers in depth to the Noah layers, and the monthly vegetation to the
