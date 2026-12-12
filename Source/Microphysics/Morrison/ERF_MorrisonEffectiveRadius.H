@@ -79,7 +79,8 @@ Real ice_effective_radius (const Real qi, const Real ni) noexcept
 {
     if (qi < qsmall || ni <= Real(0.)) { return default_rei; }
     const Real cons12 = amrex::Math::pi<Real>() * rhoi;
-    const Real lami = amrex::Clamp(std::cbrt(cons12 * ni / qi), lammini, lammaxi);
+    // Copies: Clamp takes const references, which nvcc cannot bind to namespace-scope constants
+    const Real lami = amrex::Clamp(std::cbrt(cons12 * ni / qi), Real(lammini), Real(lammaxi));
     return effective_radius_from_slope(lami);
 }
 
