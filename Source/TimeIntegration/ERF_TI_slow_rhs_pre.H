@@ -138,6 +138,16 @@
                      forest_drag, &S_old[IntVars::cons],
                      true, ib_wall_hfx[level].get(), ib_wall_ktarget[level].get(), ib_wall_qfx[level].get());
 
+        // *****************************************************************************
+        // The last step's microphysical heating (erf.lagged_mp_heating), added AFTER
+        // make_sources, which resets cc_src at every RK stage. It is the same at every
+        // stage, so the step adds dt * mp_heating to (rho theta), spread over the acoustic
+        // substeps; Advance takes that back out before the microphysics runs again.
+        // *****************************************************************************
+        if (solverChoice.lagged_mp_heating) {
+            MultiFab::Add(cc_src, *mp_heating[level], 0, RhoTheta_comp, 1, 0);
+        }
+
 #ifdef ERF_USE_DUST
         // *****************************************************************************
         // The dust model's emission, settling and deposition, added AFTER

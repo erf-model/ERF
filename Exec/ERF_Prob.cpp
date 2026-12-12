@@ -393,6 +393,8 @@ Problem::update_rhotheta_sources (const double& time,
 #include "Prob/ERF_UpdateRhoThetaSources_SDMCongestus3DCold.H"
     } else if  (my_prob_name_ci == "sinusoidalmassflux") {
 #include "Prob/ERF_UpdateRhoThetaSources_SineMassFlux.H"
+    } else if  (my_prob_name_ci == "acoustic energy") {
+#include "Prob/ERF_UpdateRhoThetaSources_AcousticEnergy.H"
     }
 }
 

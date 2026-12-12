@@ -278,6 +278,12 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
         lagged_delta_rt[lev].setVal(zero);
     }
 
+    // The lagged microphysical heating starts at zero: the first step heats impulsively
+    if (solverChoice.lagged_mp_heating) {
+        mp_heating[lev] = std::make_unique<MultiFab>(ba, dm, 1, 0);
+        mp_heating[lev]->setVal(zero);
+    }
+
     // We use these for advecting the slow variables, whether anelastic, pseudo-incompressible or compressible
     avg_xmom[lev].define(convert(ba, IntVect(1,0,0)), dm, 1, 1);
     avg_ymom[lev].define(convert(ba, IntVect(0,1,0)), dm, 1, 1);

@@ -1028,6 +1028,13 @@ public:
                                const int& iteration,
                                const double& time);
 
+    // erf.lagged_mp_heating: take the last step's microphysical heating back out of the
+    // state after the dycore, and set it from this step's microphysics
+    void remove_lagged_mp_heating (int lev, amrex::MultiFab& cons, const double& dt_advance,
+                                   amrex::MultiFab& theta_m_before);
+    void set_lagged_mp_heating (int lev, const amrex::MultiFab& cons, const double& dt_advance,
+                                const amrex::MultiFab& theta_m_before);
+
     // Set the surface precipitation accumulators of level lev under its finer level's
     // ground-touching patches to the average of the finer level's (TwoWay coupling)
     void average_down_precip_accumulators (int lev);
@@ -2047,6 +2054,9 @@ private:
 
     // Used only for fast substepping
     amrex::Vector<amrex::MultiFab> lagged_delta_rt;
+    // The last step's microphysical heating as a (rho theta) tendency, added to the slow RHS
+    // of this step and removed before the microphysics (erf.lagged_mp_heating)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_heating;
     amrex::Vector<amrex::MultiFab> avg_xmom;
     amrex::Vector<amrex::MultiFab> avg_ymom;
     amrex::Vector<amrex::MultiFab> avg_zmom;

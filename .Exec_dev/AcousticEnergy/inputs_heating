@@ -1,0 +1,100 @@
+# ------------------  INPUTS TO MAIN PROGRAM  -------------------
+# Prescribed heating as an acoustic source (erf-model/ERF#5648).
+# A Gaussian theta tendency Q(x,z,t) is applied either
+#   - on every acoustic substep, through the slow (rho theta) RHS (default), or
+#   - once per step after the dycore, at fixed rho, as microphysics heats
+#     (erf.custom_rhotheta_forcing_after_step = true).
+# With heat_period > 0 the heating is zero-mean and periodic. Without gravity or
+# dissipation the linear acoustic energy obeys dE_a/dt = P_heat = int p' Q / theta_0 dV
+# (last column of acoustic_energy.log), so its average over a period is bounded.
+erf.prob_name = "Acoustic Energy"
+
+stop_time = 200.
+
+amrex.fpe_trap_invalid = 0
+
+fabarray.mfiter_tile_size = 1024 1024 1024
+
+
+# PROBLEM SIZE & GEOMETRY
+geometry.prob_lo     = -6400.    0.    0.
+geometry.prob_hi     =  6400.  400.  6400.
+amr.n_cell           =   128     4    128
+
+geometry.is_periodic = 1 1 0
+
+zlo.type = "SlipWall"
+zhi.type = "SlipWall"
+
+
+# TIME STEP CONTROL
+erf.fixed_dt_cfl_limit  = false
+#erf.use_variable_beta_s = true
+erf.beta_d              = 0.0   # no divergence damping
+erf.beta_s              = 0.1
+
+erf.fixed_mri_dt_ratio  = 4
+erf.fixed_dt            = 0.63  # CFL = 0.7 based upon \Delta \tau
+
+# Reference: no substepping at a small dt, where both paths converge
+#erf.timestepping_type = RK3_NoSubstepping
+#erf.fixed_dt = 0.01
+
+
+# DIAGNOSTICS & VERBOSITY
+erf.sum_interval   = 1
+erf.acoustic_energy_data_log = "acoustic_energy.log"
+erf.acoustic_energy_ref_vel  = 0. 0. 0.
+erf.v              = 1
+amr.v              = 1
+
+
+# REFINEMENT / REGRIDDING
+amr.max_level       = 0
+
+
+# CHECKPOINT FILES
+erf.check_file      = chk
+erf.check_int       = -1
+
+
+# PLOTFILES
+erf.plot_file_1     = plt
+erf.plot_int_1      = -1
+erf.plot_vars_1     = density x_velocity y_velocity z_velocity pressure theta temp pert_pres pert_dens
+
+
+# SOLVER CHOICE
+erf.use_gravity = false # no buoyancy: pure acoustics (+ entropy mode)
+erf.use_coriolis = false
+
+erf.molec_diff_type = "None"
+erf.les_type = "None"
+
+erf.dycore_horiz_adv_type    = Upwind_3rd
+erf.dycore_vert_adv_type     = Upwind_3rd
+erf.dryscal_horiz_adv_type   = Upwind_3rd
+erf.dryscal_vert_adv_type    = Upwind_3rd
+
+erf.init_type = "uniform"
+
+
+# HEATING SOURCE
+erf.add_custom_rhotheta_forcing        = true
+erf.spatial_rhotheta_forcing           = true
+erf.custom_forcing_uses_primitive_vars = true  # Q is a theta tendency [K/s]
+erf.custom_rhotheta_forcing_after_step = false # true: one update per step at fixed rho
+
+
+# PROBLEM PARAMETERS
+prob.T_0         = 280.0    # uniform background theta [K]
+prob.p_inf       = 1.0e5    # uniform background pressure [Pa]
+
+prob.heat_amp    = 0.1      # peak theta tendency [K/s]
+prob.heat_xc     = 0.0      # center x [m]
+prob.heat_zc     = 2000.0   # center z [m]
+prob.heat_radius = 500.0    # Gaussian radius [m]
+prob.heat_period = 10.0     # [s]; 0 = steady heating
+prob.heat_t_on   = 0.0      # [s]
+#prob.heat_t_off     = 100.0
+#prob.heat_ramp_time = 5.0  # sin^2 switch-on/off [s]; 0 = step
