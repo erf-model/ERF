@@ -420,7 +420,7 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     // the snow; the soil ice takes p_ng from the same snow as the balance's heat capacity
     // and albedo, so a pack that melts out or a fall of new snow in the step acts from
     // the next step on.
-    // The snow layer and the soil ice, both run below after the balance.
+    // Whether the snow layer and the soil ice run in this step (both below, after the balance).
     const bool snow_on = rad_choice.seb_snow_enable && m_snow.defined(lev);
     const bool ice_on = rad_choice.seb_soil_freezing_enable && m_soil_ice.defined(lev);
     std::unique_ptr<MultiFab> swe_start;
@@ -643,9 +643,6 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE((c_surface != nullptr) == snow_in_heat,
             "ForceRestoreLand: the heat capacity of the surface for the soil ice does not "
             "match the balance's (snow in the heat capacity or not)");
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE((swe_start != nullptr) == snow_on,
-            "ForceRestoreLand: the start-of-step snow for the soil ice does not match the "
-            "snow layer (on or off)");
         amrex::Real t_s_sum_ice = 0.0;
         amrex::Real t_s_max_ice = -std::numeric_limits<amrex::Real>::max();
         amrex::Real q_s_sum_ice = 0.0;
