@@ -375,6 +375,36 @@ void check_uniform_application (TurbulentPerturbation& pert, int lev, bool activ
     EXPECT_EQ(applied.norm0(), zero);
 }
 
+TEST(CPMAmplitude, EckertNumberInputScalesThermalPerturbations)
+{
+    const Box domain(IntVect(0), IntVect(5));
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+    const Vector<BoxArray> subdomains{ba};
+    const GpuArray<Real,3> dx{one, one, one};
+    const auto configure = [&](const std::string& prefix, bool specify_Ec, Real Ec) {
+        ParmParse pp(prefix);
+        pp.addarr("perturbation_box_dims", Vector<int>{3, 3, 3});
+        pp.addarr("perturbation_direction", Vector<int>{1, 0, 0, 0, 0, 0});
+        pp.add("perturbation_layers", 1);
+        pp.add("perturbation_offset", 0);
+        pp.add("perturbation_Ug", Real(10));
+        if (specify_Ec) { pp.add("perturbation_Ec", Ec); }
+        TurbulentPerturbation pert;
+        pert.init_tpi_type(0, PerturbationType::CPM, 0);
+        pert.init_tpi(0, subdomains, dx, ba, dm, 0, prefix, Vector<IntVect>{}, 0);
+        pert.calc_tpi_amp(0, 0, 1.);
+        return pert.perturbation_amplitude(0, 0);
+    };
+
+    const Real default_Ec_amplitude = configure("test_cpm_eckert_default", false, zero);
+    const Real half_Ec_amplitude = configure("test_cpm_eckert_half", true, Real(0.1));
+    EXPECT_NEAR(default_Ec_amplitude, Real(100) / (Real(0.2) * Real(1004)),
+                Real(64) * real_eps);
+    EXPECT_NEAR(half_Ec_amplitude, two * default_Ec_amplitude,
+                Real(64) * real_eps * half_Ec_amplitude);
+}
+
 TEST(UniformCPMRefresh, DelayedStartIdleStepsCalmRecoveryAndRegrid)
 {
     const Box domain(IntVect(0), IntVect(11));

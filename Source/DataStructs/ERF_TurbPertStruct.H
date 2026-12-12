@@ -157,6 +157,9 @@ struct TurbulentPerturbation {
         input_Ug = zero;
         pp.queryAdd("perturbation_Ug",input_Ug);
 
+        input_Ec = amrex::Real(0.2);
+        pp.queryAdd("perturbation_Ec", input_Ec);
+
         input_w_amp = zero;
         pp.queryAdd("perturbation_w_amp",input_w_amp);
 
@@ -224,6 +227,9 @@ struct TurbulentPerturbation {
             if (tpi_boxDim[i] < 3) { amrex::Abort("Please provide valid dimensions for perturbation boxes."); }
         }
         if (input_Ug   < zero) { amrex::Abort("Please provide a valid geostrophic wind speed (ie. Ug = amrex::Real(10.0) m/s)"); }
+        if (pt_type[lev] == 2 && (!(input_Ec > zero) || !std::isfinite(input_Ec))) {
+            amrex::Abort("perturbation_Ec must be finite and greater than zero for CPM");
+        }
         if (tpi_Tinf   < zero) { amrex::Abort("Please provide a valid ambient temperature value (ie. T_0 = T_infty)"); }
         if (tpi_Ti     < zero) { amrex::Abort("Please provide a valid temperature intensity value (ie. 0-one)"); }
 
@@ -877,9 +883,8 @@ struct TurbulentPerturbation {
         pb_amp[lev][boxIdx] = zero; // Safety step
         if (pt_type[lev] == 2) { // CPM
             constexpr amrex::Real cp = amrex::Real(1004); // specific heat of air [J/(kg K)]
-            constexpr amrex::Real Ec = amrex::Real(0.2); // Eckert number
             const amrex::Real Ug = auto_mode ? pb_Ug[lev][boxIdx] : input_Ug;
-            pb_amp[lev][boxIdx] = (Ug * Ug) / (Ec * cp);
+            pb_amp[lev][boxIdx] = (Ug * Ug) / (input_Ec * cp);
         } else if (pt_type[lev] == 3) {
             pb_amp[lev][boxIdx] = input_w_amp;
         } else { // box perturbation
@@ -1158,6 +1163,14 @@ struct TurbulentPerturbation {
     // Valid cells/faces only; regrids and automatic mask updates reset it.
     amrex::Vector<amrex::MultiFab>  pb_last;
 
+    /**
+     * @brief Return the current amplitude of one perturbation box.
+     */
+    amrex::Real perturbation_amplitude (int lev, int box_idx) const
+    {
+        return pb_amp[lev][box_idx];
+    }
+
   private:
 
     struct UniformClock {
@@ -1211,6 +1224,7 @@ struct TurbulentPerturbation {
 
     amrex::Vector<amrex::IntVect> ref_ratio;  // ref_ratio for multilevel run
     amrex::Real input_Ug;                     // input geostrophic wind speed to scale perturbations when using CPM
+    amrex::Real input_Ec;                     // Eckert number used to scale CPM thermal perturbations
     amrex::Real input_w_amp;                  // input vertical velocity amplitude for w
     int         perturbation_klo;             // upper bound in Nz for perturbations
     int         perturbation_khi;             // lower bound in Nz for perturbations
@@ -1274,6 +1288,8 @@ struct TurbulentPerturbation {
  * @brief Refinement ratios used by multilevel perturbation scaling.
  * @var TurbulentPerturbation::input_Ug
  * @brief Input geostrophic wind speed used to scale CPM perturbations.
+ * @var TurbulentPerturbation::input_Ec
+ * @brief Input Eckert number used to scale CPM thermal perturbations.
  * @var TurbulentPerturbation::input_w_amp
  * @brief Input vertical velocity perturbation amplitude.
  * @var TurbulentPerturbation::perturbation_klo

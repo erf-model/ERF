@@ -251,8 +251,11 @@ In manual mode, this value is prescribed by the user (``erf.perturbation_Ug``) a
 should represent the wind speed above the boundary layer and in the free
 atmosphere. Automatic mode instead samples the horizontal wind at 1.1 times the
 edge-mean PBL height on a coarser level, as described below. Previous research
-has shown the optimum Eckert number to be 0.2 to
-quickly develop turbulence (`Muñoz-Esparza and Kosović (2018) <https://journals.ametsoc.org/view/journals/mwre/146/6/mwr-d-18-0077.1.xml>`_).
+has shown an Eckert number of 0.2 to quickly develop turbulence
+(`Muñoz-Esparza and Kosović (2018) <https://journals.ametsoc.org/view/journals/mwre/146/6/mwr-d-18-0077.1.xml>`_).
+Set ``erf.perturbation_Ec`` to choose the Eckert number for thermal CPM; it
+defaults to 0.2 and must be finite and greater than zero. It does not apply to
+``CPM_W``.
 
 CPM and CPM_W use a shared refresh interval per level by default, as described
 under :ref:`sec:UniformCPMRefresh` below. With
@@ -279,6 +282,7 @@ Below is an example of the input tags necessary for a simulation with CPM:
           erf.perturbation_offset = 5
 
           erf.perturbation_Ug = 10.0
+          erf.perturbation_Ec = 0.2
 
           erf.perturbation_klo = 1
           erf.perturbation_khi = 40
