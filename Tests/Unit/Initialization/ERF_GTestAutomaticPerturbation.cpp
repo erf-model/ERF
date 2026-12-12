@@ -485,7 +485,7 @@ TEST(UniformCPMRefresh, LevelsKeepIndependentClocks)
     EXPECT_FALSE(pert.calc_tpi_uniform_update(1, 3603.));
 }
 
-TEST(UniformCPMRefresh, KModeUsesIndependentVerticalClocks)
+TEST(UniformCPMRefresh, KModeUsesOneClockPerPerturbationCellLayer)
 {
     const Box domain(IntVect(0), IntVect(11));
     const BoxArray ba(domain);
@@ -505,16 +505,20 @@ TEST(UniformCPMRefresh, KModeUsesIndependentVerticalClocks)
     const int nk = pert.uniform_k_count(0);
     ASSERT_EQ(nk, 12);
     Vector<Real> speeds(nk, one);
-    speeds[0] = two;
+    // A 3-cell-high perturbation layer uses the conservative wind from its
+    // top plane, so the first three computational planes share this clock.
+    speeds[2] = two;
     pert.set_uniform_k_advection(0, 0., speeds, 600.);
     EXPECT_EQ(pert.uniform_k_refresh_interval(0, 0), Real(1.5));
-    EXPECT_EQ(pert.uniform_k_refresh_interval(0, 1), Real(3));
+    EXPECT_EQ(pert.uniform_k_refresh_interval(0, 1), Real(1.5));
+    EXPECT_EQ(pert.uniform_k_refresh_interval(0, 2), Real(1.5));
+    EXPECT_EQ(pert.uniform_k_refresh_interval(0, 3), Real(3));
     EXPECT_TRUE(pert.calc_tpi_uniform_update(0, 0.));
     MultiFab previous(ba, dm, 1, 0);
     MultiFab::Copy(previous, pert.pb_cell[0], 0, 0, 1, 0);
     EXPECT_TRUE(pert.calc_tpi_uniform_update(0, 1.5));
     MultiFab::Subtract(previous, pert.pb_cell[0], 0, 0, 1, 0);
-    EXPECT_GT(previous.norm0(), zero); // The fast plane must draw a new value.
+    EXPECT_GT(previous.norm0(), zero); // The fast perturbation layer must draw new values.
     MultiFab applied(ba, dm, 1, 0);
     applied.setVal(zero);
     for (MFIter mfi(applied); mfi.isValid(); ++mfi) {
@@ -533,7 +537,7 @@ TEST(UniformCPMRefresh, KModeUsesIndependentVerticalClocks)
         for (int k = lo.z; k <= hi.z; ++k) {
             for (int j = lo.y; j <= hi.y; ++j) {
                 for (int i = lo.x; i <= hi.x; ++i) {
-                    if (i < 3 && k == 0) {
+                    if (i < 3 && k <= 2) {
                         EXPECT_NE(a(i,j,k), zero);
                     } else {
                         EXPECT_EQ(a(i,j,k), zero);

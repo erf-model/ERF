@@ -25,7 +25,7 @@ AMREX_ENUM(PerturbationType,
 );
 
 // CPM refreshes can either share one clock through the full perturbation
-// depth, or synchronize horizontally at each computational vertical index.
+// depth, or synchronize horizontally within each perturbation-cell layer.
 AMREX_ENUM(PerturbationRefreshVerticalMode, K, Level);
 
 // One lateral edge of a rectangular nest. Faces are xlo, ylo, xhi, yhi.
@@ -487,6 +487,20 @@ struct TurbulentPerturbation {
     int uniform_klo_index (int lev) const { return uniform_klo[lev]; }
     int uniform_khi_index (int lev) const { return uniform_khi[lev]; }
     int uniform_k_count (int lev) const { return uniform_khi[lev] - uniform_klo[lev] + 1; }
+    int uniform_k_layer_bottom (int lev, int k) const
+    {
+        const int layer = (k - uniform_klo[lev]) / tpi_boxDim[2];
+        return uniform_klo[lev] + layer * tpi_boxDim[2];
+    }
+    int uniform_k_layer_top (int lev, int k) const
+    {
+        return std::min(uniform_k_layer_bottom(lev, k) + tpi_boxDim[2] - 1,
+                        uniform_khi[lev]);
+    }
+    bool uniform_k_layer_sample (int lev, int k) const
+    {
+        return k == uniform_k_layer_top(lev, k);
+    }
     int active_klo_index (int lev) const { return active_klo[lev]; }
     int active_khi_index (int lev) const { return active_khi[lev]; }
     bool height_bounds_pending (int lev) const { return z_bounds_pending[lev] != 0; }
@@ -551,7 +565,8 @@ struct TurbulentPerturbation {
         AMREX_ALWAYS_ASSERT(uniform_k_refresh_enabled(lev));
         AMREX_ALWAYS_ASSERT(speeds.size() == uniform_k_count(lev));
         for (int n = 0; n < speeds.size(); ++n) {
-            const auto speed = speeds[n];
+            const int k = uniform_klo[lev] + n;
+            const auto speed = speeds[uniform_k_layer_top(lev, k) - uniform_klo[lev]];
             AMREX_ALWAYS_ASSERT(speed >= zero && std::isfinite(speed));
             auto& clock = uniform_k_clock[lev][n];
             clock.interval = speed > zero
@@ -578,20 +593,30 @@ struct TurbulentPerturbation {
         if (uniform_k_refresh_enabled(lev)) {
             bool any = false;
             const auto m_ixtype = pb_cell[lev].ixType();
+            for (auto& clock : uniform_k_clock[lev]) { clock.apply = false; }
             for (int n = 0; n < uniform_k_clock[lev].size(); ++n) {
-                auto& clock = uniform_k_clock[lev][n];
-                clock.apply = false;
                 const int k = uniform_klo[lev] + n;
-                if (height_bounds_active(lev) && (k < active_klo[lev] || k > active_khi[lev])) { continue; }
+                if (!uniform_k_layer_sample(lev, k)) { continue; }
+                const int layer_lo = std::max(uniform_k_layer_bottom(lev, k),
+                                              height_bounds_active(lev) ? active_klo[lev] : uniform_klo[lev]);
+                const int layer_hi = std::min(k, height_bounds_active(lev) ? active_khi[lev] : uniform_khi[lev]);
+                if (layer_lo > layer_hi) { continue; }
+                auto& clock = uniform_k_clock[lev][n];
                 if ((auto_mode && !auto_ready[lev]) || clock.interval <= 0.0 ||
                     time < clock.next_refresh || pb_ba[lev].empty()) { continue; }
                 clock.next_refresh = time + clock.interval;
-                clock.apply = true;
+                for (int kk = layer_lo; kk <= layer_hi; ++kk) {
+                    auto& layer_clock = uniform_k_clock[lev][kk-uniform_klo[lev]];
+                    layer_clock.next_refresh = clock.next_refresh;
+                    layer_clock.apply = true;
+                }
                 any = true;
                 for (int b = 0; b < pb_ba[lev].size(); ++b) {
                     calc_tpi_amp(lev, b, clock.interval / double(tpi_layers));
-                    pseudoRandomPert(b, lev, m_ixtype, k);
-                    ++pb_k_nupdate[lev][b][n];
+                    for (int kk = layer_lo; kk <= layer_hi; ++kk) {
+                        pseudoRandomPert(b, lev, m_ixtype, kk);
+                        ++pb_k_nupdate[lev][b][kk-uniform_klo[lev]];
+                    }
                 }
             }
             return any;

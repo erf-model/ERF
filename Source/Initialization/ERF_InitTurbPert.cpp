@@ -531,7 +531,11 @@ ERF::turbPert_update_automatic (int lev, double time)
                     ? fine_edge.smallEnd(fine_dir) : fine_edge.bigEnd(fine_dir));
                 for (int n = 0; n < nk; ++n) {
                     const int k = klo + n;
-                    if (turbPert.height_bounds_active(lev) && (k < active_klo || k > active_khi)) { continue; }
+                    if (!turbPert.uniform_k_layer_sample(lev, k)) { continue; }
+                    const int layer_lo = std::max(turbPert.uniform_k_layer_bottom(lev, k),
+                                                  turbPert.height_bounds_active(lev) ? active_klo : klo);
+                    const int layer_hi = std::min(k, turbPert.height_bounds_active(lev) ? active_khi : klo+nk-1);
+                    if (layer_lo > layer_hi) { continue; }
                     // vars_new velocities are scratch-filled before this routine;
                     // vars_old contains the receiving level's current wind.
                     const auto wind = sample_perturbation_plane(
@@ -542,8 +546,10 @@ ERF::turbPert_update_automatic (int lev, double time)
                               "coverage on " + std::string(names[f]) + " edge at k = " +
                               std::to_string(k));
                     }
-                    speeds[n] = std::max(speeds[n],
-                        std::max(std::abs(wind.u), std::abs(wind.v)));
+                    const Real speed = std::max(std::abs(wind.u), std::abs(wind.v));
+                    for (int kk = layer_lo; kk <= layer_hi; ++kk) {
+                        speeds[kk-klo] = std::max(speeds[kk-klo], speed);
+                    }
                 }
             }
             turbPert.set_uniform_k_advection(lev, time, speeds, solverChoice.perturbation_auto_period);
@@ -594,14 +600,21 @@ ERF::turbPert_update_uniform_wind (int lev, double time)
                 edge.setRange(dir, face < 2 ? edge.smallEnd(dir) : edge.bigEnd(dir));
                 for (int n = 0; n < nk; ++n) {
                     const int k = klo + n;
-                    if (turbPert.height_bounds_active(lev) && (k < active_klo || k > active_khi)) { continue; }
+                    if (!turbPert.uniform_k_layer_sample(lev, k)) { continue; }
+                    const int layer_lo = std::max(turbPert.uniform_k_layer_bottom(lev, k),
+                                                  turbPert.height_bounds_active(lev) ? active_klo : klo);
+                    const int layer_hi = std::min(k, turbPert.height_bounds_active(lev) ? active_khi : klo+nk-1);
+                    if (layer_lo > layer_hi) { continue; }
                     const auto wind = sample_perturbation_plane(edge, k, on_w_faces, geom[lev],
                         vars_old[lev][Vars::cons], vars_old[lev][Vars::xvel], vars_old[lev][Vars::yvel]);
                     if (!wind.complete) {
                         Abort("Uniform CPM k refresh: level " + std::to_string(lev) +
                               " cannot sample every edge column at k = " + std::to_string(k));
                     }
-                    speeds[n] = std::max(speeds[n], std::max(std::abs(wind.u), std::abs(wind.v)));
+                    const Real speed = std::max(std::abs(wind.u), std::abs(wind.v));
+                    for (int kk = layer_lo; kk <= layer_hi; ++kk) {
+                        speeds[kk-klo] = std::max(speeds[kk-klo], speed);
+                    }
                 }
             }
         }

@@ -302,7 +302,8 @@ Thus, a ``5`` to ``800`` m AGL request naturally reaches a fine level's top
 when that level ends below 800 m. Do not combine the ``z`` inputs with
 ``perturbation_klo`` or ``perturbation_khi``. On terrain-following meshes, the
 mapping uses the planar-average local AGL height of each plane; subsequent CPM
-refresh timing remains strictly per computational ``k`` index.
+refresh timing remains based on computational indices, with one clock per
+perturbation-cell layer.
 
 An example using CPM with a stable atmospheric boundary layer inflow setup is
 available in ``Exec/RegTests/TurbulentInflow/``.
@@ -336,9 +337,11 @@ Uniform refresh for CPM and CPM_W
 ---------------------------------
 
 ``erf.perturbation_uniform_refresh = true`` is the default for CPM and CPM_W.
-By default, all perturbation boxes at a computational vertical index draw new
-random values together, using one advective interval for that index. Separate
-vertical indices and levels have separate clocks. Set
+By default, all perturbation boxes in a horizontal perturbation-cell layer draw
+new random values together, using one advective interval for that layer. The
+layer height is ``perturbation_box_dims[2]`` computational cells; its timing
+wind is sampled at the layer's top index, which is conservative for vertically
+sheared inflow. Separate layers and levels have separate clocks. Set
 ``erf.perturbation_refresh_vertical_mode = level`` to use the previous
 one-clock-per-level formulation.
 The ``source`` and ``direct`` methods retain their per-box timing.
@@ -356,7 +359,7 @@ Set the flag to ``false`` to restore the previous CPM/CPM_W timing.
      - Synchronize CPM/CPM_W refreshes horizontally, without per-box timing jitter. The vertical clock layout is selected separately below.
    * - ``erf.perturbation_refresh_vertical_mode``
      - ``k``
-     - ``k`` or ``level``. ``k`` uses one horizontally shared clock at each computational vertical index. ``level`` uses the previous one-clock-per-level timing.
+     - ``k`` or ``level``. ``k`` uses one horizontally shared clock per perturbation-cell layer, sampled at that layer's top computational index. ``level`` uses the previous one-clock-per-level timing.
    * - ``erf.perturbation_refresh_height``
      - ``20.0``
      - Wind-sampling height in meters AGL for manual ``level`` mode; must be finite and greater than zero. It is unused in ``k`` mode.
@@ -364,15 +367,15 @@ Set the flag to ``false`` to restore the previous CPM/CPM_W timing.
      - ``600.0``
      - Seconds between timing-wind samples when ``perturbation_auto = false``; must be positive. This is not the perturbation refresh interval.
 
-In automatic ``k`` mode, the timing wind is sampled for each receiving-level
-cell-center plane (z-face plane for CPM_W), directly from the current wind on
-that receiving level. ``level`` mode
+In automatic ``k`` mode, the timing wind is sampled at the top receiving-level
+cell-center plane of each perturbation-cell layer (z-face plane for CPM_W),
+directly from the current wind on that receiving level. ``level`` mode
 retains its timing sample at **0.05 times each active edge's mean PBL height**,
 in meters AGL. These winds are resampled with the other automatic controls, using
 ``perturbation_auto_period`` (600 seconds by default).
 
 In idealized or other manual cases, ``k`` mode samples the receiving-level wind
-directly on every cell-center plane (z-face plane for CPM_W). ``level`` mode samples at
+directly at each perturbation-cell layer's top cell-center plane (z-face plane for CPM_W). ``level`` mode samples at
 ``perturbation_refresh_height``. This also works on level 0 and does not require
 a PBL diagnostic. Sampling uses a one-column strip along each configured lateral
 perturbation edge, inset by ``perturbation_offset``.
@@ -396,8 +399,8 @@ the sampling height or plane on edge :math:`e`. The ``level``-mode shared refres
 
 This retains the existing CPM box-size, layer-count and wind-angle scaling;
 the fastest sampled edge determines the interval for the whole level. In ``k``
-mode, the same expression is evaluated independently at every computational
-vertical index.
+mode, the same expression is evaluated independently for every horizontal
+perturbation-cell layer, using its top computational index.
 For example, 800 m boxes, three layers and :math:`S=5` m/s give 480 seconds.
 The first refresh occurs on the first advance, including for a delayed nest.
 Later refreshes occur on the first time step at or after the shared deadline,
