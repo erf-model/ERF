@@ -1,14 +1,14 @@
 /**
  * \file ERF_InitLandFromMetgrid.cpp
  *
- * Fill the SLM land surface model's initial state from a met_em file.
+ * Build the land surface model's initial state from a met_em file, and fill SLM's from it.
  *
- * SLM's real-data initialization was written against the fields real.exe puts in a
- * wrfinput file (TSLB, SMOIS, DZS, ZS, IVGTYP, ISLTYP, TSK, VEGFRA, SHDMIN, SHDMAX, LAI);
- * see SLM::wrfinput_map and SLM::init_wrfinput_vars.  A met_em file holds the raw
- * ingredients real.exe builds those from, so here we do the same derivation and hand SLM
- * the result in the same form, so that it takes exactly the path it takes for a wrfinput
- * run.
+ * The land surface models' real-data initialization was written against the fields real.exe
+ * puts in a wrfinput file (TSLB, SMOIS, DZS, ZS, IVGTYP, ISLTYP, TSK, VEGFRA, SHDMIN, SHDMAX,
+ * LAI, ...); see SLM::wrfinput_map and SLM::init_wrfinput_vars.  A met_em file holds the raw
+ * ingredients real.exe builds those from, so build_land_state_from_metgrid does exactly what
+ * real.exe does with them, and init_lsm_from_metgrid hands SLM the result in the same form,
+ * with real.exe's land mask, so that it takes exactly the path it takes for a wrfinput run.
  */
 #include "ERF.H"
 #include "ERF_Constants.H"
@@ -29,15 +29,10 @@ using namespace amrex;
 
 namespace {
 
-// The depths of the Noah soil layers real.exe writes to wrfinput (ZS); their thicknesses
-// (DZS) are metgrid_land::dzs_noah
+// The Noah soil layers real.exe writes to wrfinput
 using metgrid_land::nsoil_noah;
 using metgrid_land::dzs_noah;
-constexpr Real zs_noah [nsoil_noah] = {Real(0.05), Real(0.25), Real(0.7), Real(1.5)};
-
-// A land soil value that is missing or out of range is filled in (see init_lsm_from_metgrid),
-// unless there are more of them than this fraction of the land points
-constexpr Real max_bad_soil_fraction = Real(0.01);
+using metgrid_land::zs_noah;
 
 // One soil layer of a met_em file, e.g. ST010040 is the layer from 10 to 40 cm.
 struct MetgridSoilLayer {
@@ -79,7 +74,7 @@ find_metgrid_soil_layers (const std::string& fname)
         ncf.close();
         for (const auto& [key, bits] : found) {
             if (bits != 3) {
-                Abort("init_lsm_from_metgrid: " + fname + " has soil " +
+                Abort("build_land_state_from_metgrid: " + fname + " has soil " +
                       std::string((bits == 1) ? "temperature" : "moisture") + " for the layer " +
                       std::to_string(key.first) + "-" + std::to_string(key.second) +
                       " cm but not soil " + std::string((bits == 1) ? "moisture" : "temperature"));
@@ -135,7 +130,7 @@ metgrid_var_info (const std::string& fname, const Vector<std::string>& names)
                 info[4*i+2] = static_cast<int>(shape[2]);
                 info[4*i+3] = static_cast<int>(shape[3]);
             } else {
-                Abort("init_lsm_from_metgrid: " + names[i] + " in " + fname + " has " +
+                Abort("build_land_state_from_metgrid: " + names[i] + " in " + fname + " has " +
                       std::to_string(shape.size()) + " dimensions; expected 3 or 4");
             }
         }
@@ -217,27 +212,364 @@ read_metgrid_region (const std::string& fname, const std::string& name, const Me
 } // namespace
 
 /**
- * Fill the SLM inputs at this level from a met_em file, building the fields real.exe would
- * write to wrfinput:
+ * Build the land fields real.exe would write to wrfinput at this level from a met_em file,
+ * doing exactly what real.exe (WRF v4.7.1) does with sf_surface_physics = 4 (Noah-MP),
+ * num_soil_layers = 4 and the namelist defaults; see metgrid_land::real_land_column for the
+ * steps, and ERF issue #5514 for the specification.  The fields, named as in wrfinput:
  *
- *   TSK            SKINTEMP, replaced by SST over water where SST is given
- *   IVGTYP         LU_INDEX
- *   ISLTYP         the dominant category of SOILCTOP over land (soil water, ISOILWATER, is
- *                  excluded there), ISOILWATER over water
- *   TSLB, SMOIS    the ST* and SM* soil layers interpolated in depth to the Noah layers;
- *                  over water, TSK and 1
+ *   TSK, TMN, SST, SEAICE, LANDMASK, XLAND, LU_INDEX, IVGTYP, ISLTYP   from real_land_column
+ *   TSLB, SMOIS    the soil temperature and moisture of the Noah layers, also from it
  *   DZS, ZS        the thicknesses and depths of the Noah layers: 0.1, 0.3, 0.6 and 1.0 m
- *   VEGFRA         GREENFRAC interpolated to the date, in percent
+ *   VEGFRA         GREENFRAC interpolated to the date, in percent (0 on land ice)
  *   SHDMIN/SHDMAX  the smallest and largest monthly GREENFRAC, in percent
  *   LAI            LAI12M interpolated to the date
+ *   SNOW, SNOWH    from the file; either one is made from the other (5:1) if missing, and
+ *                  both are 0 if both are
+ *   SNOWC          1 where SNOW >= 10 kg/m2, else 0
+ *   CANWAT         0
+ *   HGT, XLAT, XLONG, and MAPFAC_MX and MAPFAC_MY where the file has them
  *
- * A land soil temperature or moisture that is missing or out of range (metgrid can leave
- * such points where its source data had none, typically along coastlines) is replaced by
- * TSK, or by the mean moisture of that layer over the valid land points; the run stops if
- * more than max_bad_soil_fraction of the land points need it.
+ * Where real.exe would stop, so does this.  Each rank reads and builds only the columns of
+ * its own boxes at the level.
  *
- * Each rank reads and builds only the columns of its own boxes.  SLM then makes its own
- * conversions from these fields in SLM::init_wrfinput_vars, as it does for a wrfinput run.
+ * @param lev   Integer specifying the current level
+ * @param fname Path to this level's met_em file for the initial time
+ * @param date  The date of that file, as "YYYY-MM-DD_hh:mm:ss"
+ * @return      The fields over this rank's columns, and the file's land use categories
+ */
+metgrid_land::LandState
+ERF::build_land_state_from_metgrid (int lev, const std::string& fname, const std::string& date)
+{
+    metgrid_land::LandState state;
+
+    const Vector<MetgridSoilLayer> layers = find_metgrid_soil_layers(fname);
+    if (layers.empty()) {
+        Abort("build_land_state_from_metgrid: " + fname + " has no soil temperature or moisture "
+              "layers (variables ST<top><bottom> and SM<top><bottom>, depths in cm)");
+    }
+    const int nlay = layers.size();
+
+    metgrid_land::RealLandSettings settings;
+    Print() << "  met_em soil layers (cm):";
+    for (int m = 0; m < nlay; ++m) {
+        // real.exe takes the midpoint of each layer in whole cm
+        settings.z_layers.push_back(Real((layers[m].top_cm + layers[m].bot_cm) / 2) / Real(100.));
+        Print() << " " << layers[m].top_cm << "-" << layers[m].bot_cm;
+    }
+    Print() << std::endl;
+
+    // The category numbers from the file's global attributes; ISLAKE is missing from data
+    // without a lake category
+    {
+        Vector<int> cats = {-1, -1, -1, -1};
+        const Vector<std::string> cat_names = {"ISWATER", "ISLAKE", "ISICE", "ISOILWATER"};
+        std::string mminlu;
+        if (ParallelDescriptor::IOProcessor()) {
+            auto ncf = ncutils::NCFile::open(fname, NC_NOWRITE);
+            for (int c = 0; c < 4; ++c) {
+                if (ncf.has_attr(cat_names[c])) {
+                    std::vector<int> attr;
+                    ncf.get_attr(cat_names[c], attr);
+                    cats[c] = attr[0];
+                } else if (c != 1) {
+                    Abort("build_land_state_from_metgrid: " + fname + " has no global attribute " +
+                          cat_names[c]);
+                }
+            }
+            if (ncf.has_attr("MMINLU")) { mminlu = ncf.get_attr("MMINLU"); }
+            ncf.close();
+        }
+        ParallelDescriptor::Bcast(cats.data(), 4, ParallelDescriptor::IOProcessorNumber());
+        settings.iswater    = cats[0];
+        settings.islake     = cats[1];
+        settings.isice      = cats[2];
+        settings.isoilwater = cats[3];
+        // Only the I/O rank reads it, which is the only rank that reports it
+        state.mminlu = mminlu;
+    }
+
+    //
+    // The met_em fields, with their shapes: the required ones, the soil layers, and the
+    // optional ones
+    //
+    enum { i_lmask = 0, i_skin, i_luindex, i_sctdom, i_soiltemp, i_hgt, i_xlat, i_xlong,
+           i_green, i_lai12m, i_first_layer };
+    Vector<std::string> names = {"LANDMASK", "SKINTEMP", "LU_INDEX", "SCT_DOM", "SOILTEMP",
+                                 "HGT_M", "XLAT_M", "XLONG_M", "GREENFRAC", "LAI12M"};
+    for (int m = 0; m < nlay; ++m) {
+        names.push_back(soil_layer_name("ST", layers[m]));
+        names.push_back(soil_layer_name("SM", layers[m]));
+    }
+    const int n_required = names.size();
+    const int i_sst = names.size();
+    for (const char* name : {"SST", "SEAICE", "SOILHGT", "TAVGSFC", "SNOW", "SNOWH",
+                             "MAPFAC_MX", "MAPFAC_MY", "TT", "LANDUSEF"}) {
+        names.push_back(name);
+    }
+    const int i_seaice = i_sst + 1, i_soilhgt = i_sst + 2, i_tavgsfc = i_sst + 3;
+    const int i_snow = i_sst + 4, i_snowh = i_sst + 5, i_msfx = i_sst + 6, i_msfy = i_sst + 7;
+    const int i_tt = i_sst + 8, i_landusef = i_sst + 9;
+
+    const Vector<MetgridVar> vars = metgrid_var_info(fname, names);
+    for (int i = 0; i < n_required; ++i) {
+        if (!vars[i].found) {
+            Abort("build_land_state_from_metgrid: " + names[i] + " was not found in " + fname +
+                  "; it is required to build the land state from met_em files");
+        }
+    }
+    if (vars[i_green].nz != 12 || vars[i_lai12m].nz != 12) {
+        Abort("build_land_state_from_metgrid: GREENFRAC and LAI12M in " + fname + " must have 12 months");
+    }
+    settings.have_sst     = vars[i_sst    ].found;
+    settings.have_soilhgt = vars[i_soilhgt].found;
+    settings.have_tavgsfc = vars[i_tavgsfc].found;
+    const bool have_seaice = vars[i_seaice].found;
+    const bool have_snow   = vars[i_snow  ].found;
+    const bool have_snowh  = vars[i_snowh ].found;
+    const bool have_msf    = vars[i_msfx].found && vars[i_msfy].found;
+
+    // The surface air temperature and the land use fractions are used only with TAVGSFC or
+    // data without a lake category
+    const bool need_t2 = settings.have_tavgsfc || settings.islake < 0;
+    const bool need_landusef_water = settings.islake < 0;
+    const bool need_landusef_lake  = settings.have_tavgsfc && settings.islake >= 0;
+    if (need_t2 && !vars[i_tt].found) {
+        Abort("build_land_state_from_metgrid: TT was not found in " + fname);
+    }
+    if ((need_landusef_water || need_landusef_lake) && !vars[i_landusef].found) {
+        Abort("build_land_state_from_metgrid: LANDUSEF was not found in " + fname);
+    }
+    const bool need_landusef = need_landusef_water || need_landusef_lake;
+    if (need_landusef_water && vars[i_landusef].nz < settings.iswater) {
+        Abort("build_land_state_from_metgrid: LANDUSEF in " + fname + " has no category ISWATER");
+    }
+    if (need_landusef_lake && vars[i_landusef].nz < settings.islake) {
+        Abort("build_land_state_from_metgrid: LANDUSEF in " + fname + " has no category ISLAKE");
+    }
+
+    // The file covers this level's domain, its (0,0) at the domain's low corner, as for the
+    // atmospheric fields in init_from_metgrid
+    const Box& domain = boxes_at_level[lev][0];
+    const IntVect file_lo = domain.smallEnd();
+    for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+        if (vars[i].found && (vars[i].nx < domain.length(0) || vars[i].ny < domain.length(1))) {
+            Abort("build_land_state_from_metgrid: " + names[i] + " in " + fname + " is " +
+                  std::to_string(vars[i].nx) + " x " + std::to_string(vars[i].ny) +
+                  ", smaller than level " + std::to_string(lev) + "'s " +
+                  std::to_string(domain.length(0)) + " x " + std::to_string(domain.length(1)));
+        }
+    }
+
+    //
+    // The columns this rank needs: those of its boxes at the level (the LSM fields are 2D
+    // slabs of the same grids), and the bounding box of them, which is what it reads
+    //
+    Vector<Box> my_columns;
+    Box region;
+    for (MFIter mfi(grids[lev], dmap[lev]); mfi.isValid(); ++mfi) {
+        Box b = mfi.validbox();
+        b.setRange(2, 0, 1);
+        b &= makeSlab(domain, 2, 0);
+        if (!b.ok()) { continue; }
+        my_columns.push_back(b);
+        region = region.ok() ? region.minBox(b) : b;
+    }
+
+    int max_readers = 256;
+    {
+        ParmParse pp("erf");
+        pp.query("metgrid_max_readers", max_readers);
+    }
+
+    Vector<FArrayBox> NC_fab(names.size());
+    for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+        bool read = vars[i].found;
+        if (i == i_tt)       { read = need_t2; }
+        if (i == i_landusef) { read = need_landusef; }
+        if (read) {
+            read_metgrid_region(fname, names[i], vars[i], file_lo, region, NC_fab[i], max_readers);
+        }
+    }
+
+    // read_from_metgrid gives every rank the date
+    int m0 = 0, m1 = 0, n0 = 0, n1 = 0;
+    metgrid_land::monthly_interp_weights(date, m0, m1, n0, n1);
+    Print() << "  monthly fields interpolated between months " << m0+1 << " and " << m1+1
+            << " with weights " << n0 << " and " << n1 << " days" << std::endl;
+
+    //
+    // Build the wrfinput fields on the host over this rank's region.  The soil fields have
+    // one component per layer, with k = 0 the top layer as in wrfinput.
+    //
+    Arena* arena = The_Arena();
+#ifdef AMREX_USE_GPU
+    // Make sure these live on the CPU, where they are filled, and on the GPU, where they
+    // are copied from
+    arena = The_Pinned_Arena();
+#endif
+    const Box bx2d = region;
+    Box bxsoil = bx2d; bxsoil.setRange(2, 0, nsoil_noah);
+
+    // A rank with no boxes here has empty fields, which it never reads
+    const bool have_region = region.ok();
+    std::map<std::string, FArrayBox>& wrf = state.fields;
+    Vector<std::string> names2d = {"TSK", "TMN", "SST", "SEAICE", "LANDMASK", "XLAND", "LU_INDEX",
+                                   "IVGTYP", "ISLTYP", "VEGFRA", "SHDMIN", "SHDMAX", "LAI",
+                                   "SNOW", "SNOWH", "SNOWC", "CANWAT", "HGT", "XLAT", "XLONG"};
+    if (have_msf) {
+        names2d.push_back("MAPFAC_MX");
+        names2d.push_back("MAPFAC_MY");
+    }
+    for (const auto& name : names2d) {
+        if (have_region) { wrf[name].resize(bx2d, 1, arena); wrf[name].setVal<RunOn::Host>(zero); }
+        else { wrf[name]; }
+    }
+    for (const char* name : {"TSLB", "SMOIS", "DZS", "ZS"}) {
+        if (have_region) { wrf[name].resize(bxsoil, 1, arena); wrf[name].setVal<RunOn::Host>(zero); }
+        else { wrf[name]; }
+    }
+
+    // The output fields, looked up once
+    std::map<std::string, Array4<Real>> o;
+    if (have_region) {
+        for (auto& [name, fab] : wrf) { o[name] = fab.array(); }
+    }
+    const auto tsk = o["TSK"], tmn = o["TMN"], sst = o["SST"], seaice = o["SEAICE"];
+    const auto landmask = o["LANDMASK"], xland = o["XLAND"], lu_index = o["LU_INDEX"];
+    const auto ivgtyp = o["IVGTYP"], isltyp = o["ISLTYP"], vegfra = o["VEGFRA"];
+    const auto shdmin = o["SHDMIN"], shdmax = o["SHDMAX"], lai = o["LAI"];
+    const auto snow_o = o["SNOW"], snowh_o = o["SNOWH"], snowc = o["SNOWC"], canwat = o["CANWAT"];
+    const auto hgt = o["HGT"], xlat = o["XLAT"], xlong = o["XLONG"];
+    const auto msfx = o["MAPFAC_MX"], msfy = o["MAPFAC_MY"];
+    const auto tslb = o["TSLB"], smois = o["SMOIS"], dzs = o["DZS"], zs = o["ZS"];
+
+    // The met_em fields that are read
+    Vector<Array4<const Real>> nc(names.size());
+    for (int n = 0; n < static_cast<int>(names.size()); ++n) {
+        if (NC_fab[n].isAllocated()) { nc[n] = NC_fab[n].const_array(); }
+    }
+    const auto green  = nc[i_green];
+    const auto lai12m = nc[i_lai12m];
+
+    metgrid_land::RealLandInput  in;
+    metgrid_land::RealLandOutput out;
+    in.st.resize(nlay);
+    in.sm.resize(nlay);
+
+    // What real.exe reports changing, over the columns this rank owns
+    enum { c_small_moisture = 0, c_fake_soil_temp, c_ice, c_forced_land, c_forced_water,
+           c_soil_cat, c_count };
+    Vector<Long> counts(c_count, 0);
+
+    for (const Box& b : my_columns) {
+        const auto lo = lbound(b);
+        const auto hi = ubound(b);
+        for (int j = lo.y; j <= hi.y; ++j) {
+        for (int i = lo.x; i <= hi.x; ++i) {
+            auto get = [&] (int n) { return nc[n](i,j,0); };
+
+            // The monthly fields
+            Real gmin = green(i,j,0), gmax = green(i,j,0);
+            for (int m = 1; m < 12; ++m) {
+                gmin = std::min(gmin, green(i,j,m));
+                gmax = std::max(gmax, green(i,j,m));
+            }
+            const Real nsum = Real(n0 + n1);
+            in.vegfra = (green(i,j,m1) * Real(n1) + green(i,j,m0) * Real(n0)) / nsum * Real(100.);
+            lai(i,j,0) = (lai12m(i,j,m1) * Real(n1) + lai12m(i,j,m0) * Real(n0)) / nsum;
+            shdmin(i,j,0) = gmin * Real(100.);
+            shdmax(i,j,0) = gmax * Real(100.);
+
+            // Snow
+            Real snow = zero, snowh = zero;
+            if (have_snow && have_snowh) { snow = get(i_snow); snowh = get(i_snowh); }
+            else if (have_snowh)         { snowh = get(i_snowh); snow = snowh * Real(1000.) / Real(5.); }
+            else if (have_snow)          { snow = get(i_snow); snowh = snow / Real(1000.) * Real(5.); }
+            snow_o(i,j,0) = snow;
+            snowh_o(i,j,0) = snowh;
+            snowc(i,j,0) = (snow >= Real(10.)) ? one : zero;
+
+            // The column through real.exe's processing
+            in.landmask = get(i_lmask);
+            in.lu_index = get(i_luindex);
+            in.sct_dom  = get(i_sctdom);
+            in.skintemp = get(i_skin);
+            in.soiltemp = get(i_soiltemp);
+            in.hgt      = get(i_hgt);
+            in.soilhgt  = settings.have_soilhgt ? get(i_soilhgt) : zero;
+            in.sst      = settings.have_sst     ? get(i_sst)     : zero;
+            in.seaice   = have_seaice           ? get(i_seaice)  : zero;
+            in.tavgsfc  = settings.have_tavgsfc ? get(i_tavgsfc) : zero;
+            in.t2       = need_t2 ? get(i_tt) : zero; // level 0 of TT is the surface
+            in.landusef_water = need_landusef_water ? nc[i_landusef](i,j,settings.iswater-1) : zero;
+            in.landusef_lake  = need_landusef_lake  ? nc[i_landusef](i,j,settings.islake -1) : zero;
+            for (int m = 0; m < nlay; ++m) {
+                in.st[m] = get(i_first_layer + 2*m);
+                in.sm[m] = get(i_first_layer + 2*m + 1);
+            }
+
+            const metgrid_land::RealLandError err = metgrid_land::real_land_column(settings, in, out);
+            if (err != metgrid_land::RealLandError::none) {
+                Abort("build_land_state_from_metgrid: at (i,j) = (" + std::to_string(i) + "," +
+                      std::to_string(j) + ") of level " + std::to_string(lev) + " in " + fname +
+                      ": " + metgrid_land::real_land_error_message(err) + ", where real.exe would stop");
+            }
+
+            tsk(i,j,0) = out.tsk;
+            tmn(i,j,0) = out.tmn;
+            sst(i,j,0) = out.sst;
+            seaice(i,j,0) = out.xice;
+            landmask(i,j,0) = out.landmask;
+            xland(i,j,0) = out.xland;
+            lu_index(i,j,0) = Real(out.ivgtyp);
+            ivgtyp(i,j,0) = Real(out.ivgtyp);
+            isltyp(i,j,0) = Real(out.isltyp);
+            vegfra(i,j,0) = out.vegfra;
+            canwat(i,j,0) = zero;
+            hgt(i,j,0) = get(i_hgt);
+            xlat(i,j,0) = get(i_xlat);
+            xlong(i,j,0) = get(i_xlong);
+            if (have_msf) {
+                msfx(i,j,0) = get(i_msfx);
+                msfy(i,j,0) = get(i_msfy);
+            }
+            for (int k = 0; k < nsoil_noah; ++k) {
+                tslb(i,j,k) = out.tslb[k];
+                smois(i,j,k) = out.smois[k];
+                dzs(i,j,k) = dzs_noah[k];
+                zs(i,j,k) = zs_noah[k];
+            }
+
+            counts[c_small_moisture] += out.small_moisture;
+            counts[c_fake_soil_temp] += out.fake_soil_temp;
+            counts[c_ice]            += out.became_ice;
+            counts[c_forced_land]    += out.forced_land;
+            counts[c_forced_water]   += out.forced_water;
+            counts[c_soil_cat]       += out.soil_cat_forced;
+            out = metgrid_land::RealLandOutput{};
+        }
+        }
+    }
+
+    ParallelDescriptor::ReduceLongSum(counts.data(), c_count);
+    const std::pair<int, const char*> reports[] = {
+        {c_soil_cat,       "soil categories changed to match LANDMASK (to category 8 over land, soil water over water)"},
+        {c_small_moisture, "land points with soil moisture below 0.005, set to 0.005"},
+        {c_fake_soil_temp, "land points with an unreasonable soil temperature, made from TSK and TMN"},
+        {c_ice,            "points made land ice (sea ice, or water below 100 K)"},
+        {c_forced_land,    "points set to land, their categories not matching LANDMASK"},
+        {c_forced_water,   "points set to water, their categories not matching LANDMASK"}};
+    for (const auto& [c, what] : reports) {
+        if (counts[c] > 0) { Print() << "  " << counts[c] << " " << what << std::endl; }
+    }
+
+    return state;
+}
+
+/**
+ * Fill the SLM inputs at this level from a met_em file, with the fields real.exe would write
+ * to wrfinput (build_land_state_from_metgrid).  SLM then makes its own conversions from these
+ * fields in SLM::init_wrfinput_vars, as it does for a wrfinput run.
  *
  * @param lev   Integer specifying the current level
  * @param fname Path to this level's met_em file for the initial time
@@ -265,313 +597,13 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
         }
     }
 
-    const Vector<MetgridSoilLayer> layers = find_metgrid_soil_layers(fname);
-    if (layers.empty()) {
-        Abort("init_lsm_from_metgrid: " + fname + " has no soil temperature or moisture "
-              "layers (variables ST<top><bottom> and SM<top><bottom>, depths in cm)");
-    }
-    const int nlay = layers.size();
-    Vector<Real> z_src(nlay);
-    Print() << "  met_em soil layers (cm):";
-    for (int m = 0; m < nlay; ++m) {
-        z_src[m] = Real(0.005) * Real(layers[m].top_cm + layers[m].bot_cm);
-        Print() << " " << layers[m].top_cm << "-" << layers[m].bot_cm;
-    }
-    Print() << std::endl;
+    const metgrid_land::LandState state = build_land_state_from_metgrid(lev, fname, date);
+    const std::map<std::string, FArrayBox>& wrf = state.fields;
 
-    // Category numbers for water from the file's global attributes, with the defaults for
-    // the MODIS land use and STATSGO soil categories that SLM's tables assume
-    int isoilwater = 14;
-    std::string mminlu;
-    if (ParallelDescriptor::IOProcessor()) {
-        auto ncf = ncutils::NCFile::open(fname, NC_NOWRITE);
-        if (ncf.has_attr("ISOILWATER")) {
-            std::vector<int> attr;
-            ncf.get_attr("ISOILWATER", attr);
-            isoilwater = attr[0];
-        }
-        if (ncf.has_attr("MMINLU")) { mminlu = ncf.get_attr("MMINLU"); }
-        ncf.close();
-    }
-    ParallelDescriptor::Bcast(&isoilwater, 1, ParallelDescriptor::IOProcessorNumber());
-    if (ParallelDescriptor::IOProcessor() && !mminlu.empty() &&
-        mminlu.find("MODIS") == std::string::npos) {
-        Warning("init_lsm_from_metgrid: " + fname + " uses the land use categories " + mminlu +
+    if (ParallelDescriptor::IOProcessor() && !state.mminlu.empty() &&
+        state.mminlu.find("MODIS") == std::string::npos) {
+        Warning("init_lsm_from_metgrid: " + fname + " uses the land use categories " + state.mminlu +
                 "; SLM's vegetation tables assume the MODIS categories");
-    }
-
-    //
-    // The met_em fields, with their shapes.  SST is optional; the others are required.
-    //
-    enum { i_lmask = 0, i_skin, i_luindex, i_soilctop, i_green, i_lai12m, i_first_layer };
-    Vector<std::string> names = {"LANDMASK", "SKINTEMP", "LU_INDEX", "SOILCTOP", "GREENFRAC", "LAI12M"};
-    for (int m = 0; m < nlay; ++m) {
-        names.push_back(soil_layer_name("ST", layers[m]));
-        names.push_back(soil_layer_name("SM", layers[m]));
-    }
-    const int i_sst = names.size();
-    names.push_back("SST");
-
-    const Vector<MetgridVar> vars = metgrid_var_info(fname, names);
-    for (int i = 0; i < i_sst; ++i) {
-        if (!vars[i].found) {
-            Abort("init_lsm_from_metgrid: " + names[i] + " was not found in " + fname +
-                  "; it is required to initialize SLM from met_em files");
-        }
-    }
-    const bool have_sst = vars[i_sst].found;
-
-    const int nmonths = vars[i_green].nz;
-    const int ncat    = vars[i_soilctop].nz;
-    if (nmonths != 12 || vars[i_lai12m].nz != 12) {
-        Abort("init_lsm_from_metgrid: GREENFRAC and LAI12M in " + fname + " must have 12 months");
-    }
-
-    // The file covers this level's domain, its (0,0) at the domain's low corner, as for the
-    // atmospheric fields in init_from_metgrid
-    const Box& domain = boxes_at_level[lev][0];
-    const IntVect file_lo = domain.smallEnd();
-    for (int i = 0; i < static_cast<int>(names.size()); ++i) {
-        if (vars[i].found && (vars[i].nx < domain.length(0) || vars[i].ny < domain.length(1))) {
-            Abort("init_lsm_from_metgrid: " + names[i] + " in " + fname + " is " +
-                  std::to_string(vars[i].nx) + " x " + std::to_string(vars[i].ny) +
-                  ", smaller than level " + std::to_string(lev) + "'s " +
-                  std::to_string(domain.length(0)) + " x " + std::to_string(domain.length(1)));
-        }
-    }
-
-    //
-    // The columns this rank needs: those of its boxes of SLM's input fields (all on the
-    // same grids), and the bounding box of them, which is what it reads
-    //
-    const MultiFab* lsm_mf0 = nullptr;
-    for (const auto& [wrfname, lsmname] : lsm.Get_WRFInputNames()) {
-        int lsm_idx = lsm.Get_DataIdx(lev, lsmname);
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(lsm_idx != -1, "LSM variable mapping invalid!");
-        AMREX_ALWAYS_ASSERT(lsm_data[lev][lsm_idx]);
-        lsm_mf0 = lsm_data[lev][lsm_idx];
-        break;
-    }
-    AMREX_ALWAYS_ASSERT(lsm_mf0 != nullptr);
-
-    Vector<Box> my_columns;
-    Box region;
-    for (MFIter mfi(*lsm_mf0); mfi.isValid(); ++mfi) {
-        Box b = mfi.validbox();
-        b.setRange(2, 0, 1);
-        b &= makeSlab(domain, 2, 0);
-        if (!b.ok()) { continue; }
-        my_columns.push_back(b);
-        region = region.ok() ? region.minBox(b) : b;
-    }
-
-    int max_readers = 256;
-    {
-        ParmParse pp("erf");
-        pp.query("metgrid_max_readers", max_readers);
-    }
-
-    Vector<FArrayBox> NC_fab(names.size());
-    for (int i = 0; i < static_cast<int>(names.size()); ++i) {
-        if (vars[i].found) {
-            read_metgrid_region(fname, names[i], vars[i], file_lo, region, NC_fab[i], max_readers);
-        }
-    }
-
-    // read_from_metgrid gives every rank the date
-    int m0 = 0, m1 = 0;
-    Real w1 = zero;
-    metgrid_land::monthly_interp_weights(date, m0, m1, w1);
-    Print() << "  monthly fields interpolated between months " << m0+1 << " and " << m1+1
-            << " with weight " << w1 << " on the later" << std::endl;
-
-    //
-    // Build the wrfinput fields on the host over this rank's region.  The soil fields have
-    // one component per layer, with k = 0 the top layer as in wrfinput.  A land soil value
-    // that is missing or out of range is marked with -1 here and filled in below.
-    //
-    Arena* arena = The_Arena();
-#ifdef AMREX_USE_GPU
-    // Make sure these live on the CPU, where they are filled, and on the GPU, where they
-    // are copied from
-    arena = The_Pinned_Arena();
-#endif
-    const Box bx2d = region;
-    Box bxsoil = bx2d; bxsoil.setRange(2, 0, nsoil_noah);
-
-    // A rank with no boxes here has empty fields, which it never reads
-    const bool have_region = region.ok();
-    std::map<std::string, FArrayBox> wrf;
-    for (const char* name : {"TSK", "IVGTYP", "ISLTYP", "VEGFRA", "SHDMIN", "SHDMAX", "LAI"}) {
-        if (have_region) { wrf[name].resize(bx2d, 1, arena); } else { wrf[name]; }
-    }
-    for (const char* name : {"TSLB", "SMOIS", "DZS", "ZS"}) {
-        if (have_region) { wrf[name].resize(bxsoil, 1, arena); } else { wrf[name]; }
-    }
-
-    const auto lmask    = have_region ? NC_fab[i_lmask   ].const_array() : Array4<const Real>{};
-    const auto skin     = have_region ? NC_fab[i_skin    ].const_array() : Array4<const Real>{};
-    const auto luindex  = have_region ? NC_fab[i_luindex ].const_array() : Array4<const Real>{};
-    const auto soilctop = have_region ? NC_fab[i_soilctop].const_array() : Array4<const Real>{};
-    const auto green    = have_region ? NC_fab[i_green   ].const_array() : Array4<const Real>{};
-    const auto lai12m   = have_region ? NC_fab[i_lai12m  ].const_array() : Array4<const Real>{};
-    const auto sst      = (have_region && have_sst) ? NC_fab[i_sst].const_array() : Array4<const Real>{};
-
-    auto tsk    = wrf["TSK"].array();
-    auto ivgtyp = wrf["IVGTYP"].array();
-    auto isltyp = wrf["ISLTYP"].array();
-    auto vegfra = wrf["VEGFRA"].array();
-    auto shdmin = wrf["SHDMIN"].array();
-    auto shdmax = wrf["SHDMAX"].array();
-    auto lai    = wrf["LAI"].array();
-    auto tslb   = wrf["TSLB"].array();
-    auto smois  = wrf["SMOIS"].array();
-    auto dzs    = wrf["DZS"].array();
-    auto zs     = wrf["ZS"].array();
-
-    constexpr Real bad = Real(-1.0);
-    auto is_land = [&] (int i, int j) { return lmask(i,j,0) > Real(0.5); };
-
-    // The dominant soil category of a land point in SOILCTOP, soil water excluded, or -1 if
-    // SOILCTOP gives it none
-    auto dominant_soil = [&] (int i, int j) -> int
-    {
-        int dominant = -1;
-        Real max_frac = zero;
-        for (int c = 0; c < ncat; ++c) {
-            if (c+1 == isoilwater) { continue; }
-            if (soilctop(i,j,c) > max_frac) {
-                max_frac = soilctop(i,j,c);
-                dominant = c+1;
-            }
-        }
-        return dominant;
-    };
-
-    Vector<Real> st(nlay), sm(nlay);
-    if (have_region) {
-        const auto lo = lbound(bx2d);
-        const auto hi = ubound(bx2d);
-        for (int j = lo.y; j <= hi.y; ++j) {
-        for (int i = lo.x; i <= hi.x; ++i) {
-            const bool land = is_land(i,j);
-
-            tsk(i,j,0) = skin(i,j,0);
-            if (!land && have_sst && sst(i,j,0) > Real(170.)) {
-                tsk(i,j,0) = sst(i,j,0);
-            }
-
-            ivgtyp(i,j,0) = std::round(luindex(i,j,0));
-
-            if (land) {
-                // No soil data at this land point: use clay loam, as real.exe does
-                const int dominant = dominant_soil(i,j);
-                isltyp(i,j,0) = (dominant < 0) ? 8 : dominant;
-            } else {
-                isltyp(i,j,0) = isoilwater;
-            }
-
-            Real gmin = green(i,j,0), gmax = green(i,j,0);
-            for (int m = 1; m < nmonths; ++m) {
-                gmin = std::min(gmin, green(i,j,m));
-                gmax = std::max(gmax, green(i,j,m));
-            }
-            vegfra(i,j,0) = Real(100.) * ((one - w1) * green(i,j,m0) + w1 * green(i,j,m1));
-            shdmin(i,j,0) = Real(100.) * gmin;
-            shdmax(i,j,0) = Real(100.) * gmax;
-            lai(i,j,0)    = (one - w1) * lai12m(i,j,m0) + w1 * lai12m(i,j,m1);
-
-            for (int m = 0; m < nlay; ++m) {
-                st[m] = NC_fab[i_first_layer + 2*m    ].const_array()(i,j,0);
-                sm[m] = NC_fab[i_first_layer + 2*m + 1].const_array()(i,j,0);
-            }
-            for (int k = 0; k < nsoil_noah; ++k) {
-                dzs(i,j,k) = dzs_noah[k];
-                zs (i,j,k) = zs_noah[k];
-                if (land) {
-                    const Real t = metgrid_land::interp_in_depth(z_src, st, zs_noah[k]);
-                    const Real w = metgrid_land::interp_in_depth(z_src, sm, zs_noah[k]);
-                    const bool t_ok = std::isfinite(t) && t >= Real(170.) && t <= Real(400.);
-                    const bool w_ok = std::isfinite(w) && w >= zero && w <= one;
-                    tslb (i,j,k) = t_ok ? t : bad;
-                    smois(i,j,k) = w_ok ? w : bad;
-                } else {
-                    tslb (i,j,k) = tsk(i,j,0);
-                    smois(i,j,k) = one;
-                }
-            }
-        }
-        }
-    }
-
-    //
-    // Count, over the columns this rank owns, the land points and those with a missing or
-    // out-of-range soil value, and sum the valid moisture of each layer
-    //
-    Long n_land = 0, n_bad = 0, n_no_soil_cat = 0;
-    Vector<Real> sm_sum(nsoil_noah, zero);
-    Vector<Long> sm_cnt(nsoil_noah, 0);
-    for (const Box& b : my_columns) {
-        const auto lo = lbound(b);
-        const auto hi = ubound(b);
-        for (int j = lo.y; j <= hi.y; ++j) {
-        for (int i = lo.x; i <= hi.x; ++i) {
-            if (!is_land(i,j)) { continue; }
-            ++n_land;
-            if (dominant_soil(i,j) < 0) { ++n_no_soil_cat; }
-            bool any_bad = false;
-            for (int k = 0; k < nsoil_noah; ++k) {
-                if (tslb(i,j,k) == bad || smois(i,j,k) == bad) { any_bad = true; }
-                if (smois(i,j,k) != bad) {
-                    sm_sum[k] += smois(i,j,k);
-                    ++sm_cnt[k];
-                }
-            }
-            if (any_bad) { ++n_bad; }
-        }
-        }
-    }
-    {
-        Long counts[3] = {n_land, n_bad, n_no_soil_cat};
-        ParallelDescriptor::ReduceLongSum(counts, 3);
-        n_land = counts[0]; n_bad = counts[1]; n_no_soil_cat = counts[2];
-    }
-    ParallelDescriptor::ReduceRealSum(sm_sum.data(), nsoil_noah);
-    ParallelDescriptor::ReduceLongSum(sm_cnt.data(), nsoil_noah);
-
-    if (n_bad > max_bad_soil_fraction * Real(n_land)) {
-        Abort("init_lsm_from_metgrid: " + std::to_string(n_bad) + " of the " +
-              std::to_string(n_land) + " land points in " + fname + " have a soil value that "
-              "is missing or out of range (temperature outside 170-400 K or moisture outside "
-              "0-1); at most " +
-              std::to_string(std::lround(max_bad_soil_fraction * Real(100.))) +
-              "% of them are filled in");
-    }
-    if (n_bad > 0) {
-        Print() << "  " << n_bad << " of the " << n_land << " land points have a soil value "
-                << "that is missing or out of range; using the skin temperature there for "
-                << "temperature, and the mean over the other land points for moisture" << std::endl;
-    }
-    if (n_no_soil_cat > 0) {
-        Print() << "  " << n_no_soil_cat << " land points have no soil category in SOILCTOP; "
-                << "using category 8 (clay loam) there" << std::endl;
-    }
-
-    if (n_bad > 0 && have_region) {
-        Vector<Real> sm_mean(nsoil_noah, zero);
-        for (int k = 0; k < nsoil_noah; ++k) {
-            if (sm_cnt[k] > 0) { sm_mean[k] = sm_sum[k] / Real(sm_cnt[k]); }
-        }
-        const auto lo = lbound(bx2d);
-        const auto hi = ubound(bx2d);
-        for (int j = lo.y; j <= hi.y; ++j) {
-        for (int i = lo.x; i <= hi.x; ++i) {
-            for (int k = 0; k < nsoil_noah; ++k) {
-                if (tslb (i,j,k) == bad) { tslb (i,j,k) = tsk(i,j,0); }
-                if (smois(i,j,k) == bad) { smois(i,j,k) = sm_mean[k]; }
-            }
-        }
-        }
     }
 
     //
@@ -604,6 +636,40 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
             });
         }
         lsm_data[lev][lsm_idx]->FillBoundary(geom[lev].periodicity());
+    }
+
+    //
+    // The land mask at the initial time is real.exe's, as for a wrfinput run, rather than the
+    // file's: real.exe makes lakes water, and can turn sea ice into land and resolve points
+    // where the categories disagree with LANDMASK.  Ghost cells outside the domain take the
+    // value of the nearest cell inside it, as init_from_metgrid fills them.
+    //
+    AMREX_ALWAYS_ASSERT(lmask_lev[lev][0]);
+    iMultiFab& lmask = *lmask_lev[lev][0];
+    const FArrayBox& landmask = wrf.at("LANDMASK");
+    for (MFIter mfi(lmask); mfi.isValid(); ++mfi) {
+        const Box bx = mfi.validbox();
+        AMREX_ALWAYS_ASSERT(landmask.box().contains(bx));
+        const Array4<      int >& dst_arr = lmask.array(mfi);
+        const Array4<const Real>& src_arr = landmask.const_array();
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+        {
+            dst_arr(i,j,0) = (src_arr(i,j,0) > Real(0.5)) ? 1 : 0;
+        });
+    }
+    lmask.FillBoundary(geom[lev].periodicity());
+    const Box& domain = geom[lev].Domain();
+    const int i_lo = domain.smallEnd(0), i_hi = domain.bigEnd(0);
+    const int j_lo = domain.smallEnd(1), j_hi = domain.bigEnd(1);
+    const bool per_x = geom[lev].isPeriodic(0), per_y = geom[lev].isPeriodic(1);
+    for (MFIter mfi(lmask); mfi.isValid(); ++mfi) {
+        const Array4<int>& arr = lmask.array(mfi);
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            const int li = per_x ? i : amrex::min(amrex::max(i, i_lo), i_hi);
+            const int lj = per_y ? j : amrex::min(amrex::max(j, j_lo), j_hi);
+            if (li != i || lj != j) { arr(i,j,k) = arr(li,lj,k); }
+        });
     }
     Gpu::streamSynchronize();
 }

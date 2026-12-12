@@ -322,60 +322,70 @@ Metgrid initialization
 ----------------------
 
 With ``erf.init_type = Metgrid``, ERF builds from each level's ``met_em`` file
-for the start time the same fields that WRF's ``real.exe`` writes to a wrfinput
-file, and hands them to SLM, which then initializes exactly as described above
-for WRFInput.  The fields are built as follows:
+for the start time the fields that WRF's ``real.exe`` writes to a wrfinput file,
+doing exactly what ``real.exe`` (WRF v4.7.1) does with them for Noah-MP
+(``sf_surface_physics = 4``, ``num_soil_layers = 4``, the other namelist
+settings at their defaults), and hands them to SLM, which then initializes
+exactly as described above for WRFInput.  Checked against ``real.exe`` on GFS
+``met_em`` files, every field agrees to single-precision rounding.  The steps,
+in ``real.exe``'s order (the full specification is in ERF issue
+`#5514 <https://github.com/erf-model/ERF/issues/5514>`__):
 
-+----------------------+----------------------------------------------------------+
-| WRF name             | Built from the met_em file                               |
-+======================+==========================================================+
-| **TSLB**, **SMOIS**  | the ``ST*`` and ``SM*`` soil layers (e.g. ``ST000010``   |
-|                      | for 0--10 cm), interpolated linearly in depth from the   |
-|                      | layer midpoints to the Noah layer midpoints and held     |
-|                      | constant beyond the shallowest and deepest; over water,  |
-|                      | ``TSK`` and 1                                            |
-+----------------------+----------------------------------------------------------+
-| **DZS**, **ZS**      | the Noah layers: thicknesses 0.1, 0.3, 0.6, 1.0 m        |
-+----------------------+----------------------------------------------------------+
-| **IVGTYP**           | ``LU_INDEX``                                             |
-+----------------------+----------------------------------------------------------+
-| **ISLTYP**           | over land, the dominant ``SOILCTOP`` category other than |
-|                      | soil water (clay loam, 8, where ``SOILCTOP`` is all      |
-|                      | zero); over water, ``ISOILWATER`` (14)                   |
-+----------------------+----------------------------------------------------------+
-| **TSK**              | ``SKINTEMP``, replaced over water by ``SST`` where the   |
-|                      | file has it                                              |
-+----------------------+----------------------------------------------------------+
-| **VEGFRA**, **LAI**  | the monthly ``GREENFRAC`` and ``LAI12M`` interpolated    |
-|                      | linearly in time to the start date, each monthly value   |
-|                      | applying on the 15th of its month                        |
-+----------------------+----------------------------------------------------------+
-| **SHDMIN**,          | the smallest and largest monthly ``GREENFRAC``           |
-| **SHDMAX**           |                                                          |
-+----------------------+----------------------------------------------------------+
+* **Lakes:** ``LU_INDEX`` equal to ``ISLAKE`` becomes ``ISWATER``; with
+  ``TAVGSFC`` in the file, lakes take it as ``TSK`` and ``SST``.
+* **TSK** is ``SKINTEMP``, replaced over water by ``SST`` where that is between
+  170 and 400 K.
+* **Elevation:** ``TMN`` is ``SOILTEMP`` reduced from sea level to ``HGT_M``
+  over land, at 6.5 K/km.  Where the file has ``SOILHGT``, ``TSK`` and the
+  soil temperatures are reduced from ``SOILHGT`` to ``HGT_M`` over land the
+  same way (unless ``SOILHGT`` is outside -1000 to 10000 m or differs from
+  ``HGT_M`` by more than 3000 m).
+* **TSLB**, **SMOIS**: the ``ST*`` and ``SM*`` soil layers (e.g. ``ST000010``
+  for 0--10 cm), each at its midpoint in whole cm, interpolated linearly in
+  depth to the Noah layer centres (0.05, 0.25, 0.7 and 1.5 m) with ``TSK`` at
+  the surface and ``TMN`` at 3 m, and the top and bottom moisture extended to
+  them.  Over water, ``SST`` (or ``TSK`` without it) and 1.
+* **ISLTYP** is ``SCT_DOM`` and **IVGTYP** is ``LU_INDEX``; soil water over
+  land becomes category 8, and any other soil category over water becomes soil
+  water.
+* **LANDMASK** and **XLAND** are made from ``IVGTYP``: water where it is
+  ``ISWATER``.  ``TMN`` over water is ``TSK``.
+* **Out of range values:** a ``TSK`` outside 170--400 K takes ``TMN`` (or
+  ``SST``); a ``TMN`` over land outside it takes ``TSK`` (or ``SST``).  A land
+  column whose top soil moisture is below 0.005 gets 0.005 throughout.  A land
+  column whose top soil temperature is outside 170--400 K is made from ``TSK``
+  and ``TMN`` with ``real.exe``'s formula (see issue
+  `#5613 <https://github.com/erf-model/ERF/issues/5613>`__).  Where
+  ``real.exe`` would stop, so does ERF.
+* **Sea ice:** ``SEAICE`` of 0.5 or more makes a point land ice (``ISICE``,
+  soil category 16, 3 m of ice from ``TSK`` down to 271.4 K, ``VEGFRA`` 0).
+* **Consistency:** a point whose land mask still disagrees with its categories
+  is made land (category 5, soil 8) if it has a soil temperature, or else water.
+* **VEGFRA**, **LAI**: the monthly ``GREENFRAC`` and ``LAI12M`` interpolated to
+  the start date in whole days, each monthly value applying on the 15th of its
+  month (the hour is ignored, as in ``real.exe``).  **SHDMIN**, **SHDMAX**:
+  the smallest and largest monthly ``GREENFRAC``.
+* **DZS**, **ZS**: the Noah layers, thicknesses 0.1, 0.3, 0.6 and 1.0 m.
 
-Land and water are distinguished by ``LANDMASK``.  The soil layers in a met_em
-file depend on the source dataset (GFS gives 0--10, 10--40, 40--100 and
-100--200 cm, for which the depth interpolation is an exact copy; ERA5 gives
-0--7, 7--28, 28--100 and 100--289 cm), so they are found from the variable
-names.  Soil temperature is not adjusted for the difference between the source
-model's terrain height (``SOILHGT``) and the met_em terrain (``HGT_M``), as
-``real.exe`` can do; in steep terrain the initial soil temperature may be off
-by the lapse rate times that difference.
+The fields Noah-MP needs beyond these (``TMN``, ``SNOW``, ``SNOWH``,
+``SNOWC``, ``SEAICE``, ``XLAND``, ``HGT``, ``XLAT``, ``XLONG``, and the map
+factors) are built the same way.  ERF's land mask at the start time is the
+``LANDMASK`` built here, as it is ``real.exe``'s in a WRFInput run.
+
+The soil layers in a met_em file depend on the source dataset (GFS gives
+0--10, 10--40, 40--100 and 100--200 cm; ERA5 gives 0--7, 7--28, 28--100 and
+100--289 cm), so they are found from the variable names.
 
 Requirements:
 
 * The Noah layers, ``slm.nsoil = 4`` and ``slm.soil_dz = 0.1 0.3 0.6 1.0``,
   which SLM takes when the two are left unset.
 * The met_em file must contain ``LANDMASK``, ``SKINTEMP``, ``LU_INDEX``,
-  ``SOILCTOP``, ``GREENFRAC``, ``LAI12M``, and matching ``ST*``/``SM*`` soil
-  layers; ``SST`` is optional.
-* A land soil temperature outside 170--400 K, or a moisture outside 0--1, is
-  taken to be missing (metgrid can leave such values where its source data had
-  none, typically along coastlines).  The temperature is replaced by ``TSK``
-  there, and the moisture by the mean of that layer over the other land points,
-  and the number of points filled is printed.  If more than 1% of the land
-  points need filling, the run stops.
+  ``SCT_DOM``, ``SOILTEMP``, ``HGT_M``, ``XLAT_M``, ``XLONG_M``, ``GREENFRAC``,
+  ``LAI12M``, matching ``ST*``/``SM*`` soil layers, and the global attributes
+  ``ISWATER``, ``ISICE`` and ``ISOILWATER``.  ``SST``, ``SEAICE``,
+  ``SOILHGT``, ``TAVGSFC``, ``SNOW``, ``SNOWH`` and ``ISLAKE`` are used when
+  present.
 * SLM's tables assume the MODIS land-use categories; a warning is printed if the
   file's ``MMINLU`` is not a MODIS dataset.
 
@@ -386,7 +396,10 @@ land use and soil, and the same coastline as its ``LANDMASK``.
 Each rank reads only the columns of its own grids.  At most
 ``erf.metgrid_max_readers`` ranks (default 256) read the file at the same time.
 
-An example is ``Exec/RegTests/MetGrid/inputs_metgrid_slm``.
+An example is ``Exec/RegTests/MetGrid/inputs_metgrid_slm``.  The regression test
+``Metgrid_SLM_RealParity`` initializes SLM from a 32 x 32 window of a GFS ``met_em``
+pair (``Tests/test_files/Metgrid_SLM_RealParity``) and checks its initial state and
+ERF's land mask against the land fields ``real.exe`` wrote from the same files.
 
 Diagnostics and coupling
 ------------------------
