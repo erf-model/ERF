@@ -4494,6 +4494,11 @@ List of Parameters
 | **prob.hmax**                    | peak height [m] of the ``WoA`` and ``Cos4Hill`` custom   | Real               | 0.0              |
 |                                  | terrain                                                  |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **prob.a**                       | for the ``WoA`` custom terrain with ``prob.hmax`` = 0,   | Real > 0           | 0.5 (``WoA``),   |
+|                                  | the hill is ``8a^3/(x^2+4a^2)`` with peak height and     |                    | 5000.0           |
+|                                  | half-width ``2a`` [m]; for ``ScharMountain``, the        |                    | (``Schar``)      |
+|                                  | half-width [m] of the envelope                           |                    |                  |
++----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **prob.z_offset**                | vertical offset [m] applied by the ``WoA``,              | Real               | 0.0              |
 |                                  | ``RaisedFlat``, ``Cos4Hill`` and ``TriangularRidge``     |                    |                  |
 |                                  | custom terrain                                           |                    |                  |
