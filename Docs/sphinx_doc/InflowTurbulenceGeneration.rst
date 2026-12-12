@@ -294,6 +294,16 @@ to prevent any unphysical interactions with the bottom boundary conditions. If t
 does not specify the perturbation extents, the perturbation region will extend the entire
 vertical column.
 
+As an alternative to exact computational bounds, set both
+``erf.perturbation_zlo`` and ``erf.perturbation_zhi`` in **meters AGL**. ERF
+maps each requested bound independently on every level to the nearest available
+computational plane, then clips the interval to that level's vertical extent.
+Thus, a ``5`` to ``800`` m AGL request naturally reaches a fine level's top
+when that level ends below 800 m. Do not combine the ``z`` inputs with
+``perturbation_klo`` or ``perturbation_khi``. On terrain-following meshes, the
+mapping uses the planar-average local AGL height of each plane; subsequent CPM
+refresh timing remains strictly per computational ``k`` index.
+
 An example using CPM with a stable atmospheric boundary layer inflow setup is
 available in ``Exec/RegTests/TurbulentInflow/``.
 
@@ -546,7 +556,9 @@ forcing; perturbations already advected into the solution continue to evolve.
 remain required. Layers must be positive, and the offset must leave space
 inside the nest. Dimensions and offsets are specified in cells at each level.
 ``perturbation_direction``, ``perturbation_Ug``, ``perturbation_klo`` and
-``perturbation_khi`` do not control the automatic regions. Thermal perturbations
+``perturbation_khi`` do not control the automatic regions. The optional
+``perturbation_zlo``/``perturbation_zhi`` bounds limit the active planes after
+the automatic region is determined. Thermal perturbations
 may include the lowest cell center; ``CPM_W`` excludes the ground face.
 
 The selected ancestor's height comes from its bottom ``surface_layer``

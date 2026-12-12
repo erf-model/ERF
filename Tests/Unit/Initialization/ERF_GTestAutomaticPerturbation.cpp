@@ -548,6 +548,31 @@ TEST(UniformCPMRefresh, KModeUsesIndependentVerticalClocks)
     check_uniform_application(pert, 0, true);
 }
 
+TEST(UniformCPMRefresh, PhysicalBoundsResolveAndClipPerLevel)
+{
+    const Box domain(IntVect(0), IntVect(11));
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+    ParmParse pp("test_physical_bounds");
+    pp.addarr("perturbation_box_dims", Vector<int>{3,3,3});
+    pp.addarr("perturbation_direction", Vector<int>{1,0,0,0,0,0});
+    pp.add("perturbation_layers", 1);
+    pp.add("perturbation_offset", 0);
+    pp.add("perturbation_Ug", Real(10));
+    pp.add("perturbation_zlo", Real(5));
+    pp.add("perturbation_zhi", Real(800));
+    TurbulentPerturbation pert;
+    pert.init_tpi_type(0, PerturbationType::CPM, 0);
+    pert.init_tpi(0, Vector<BoxArray>{ba}, GpuArray<Real,3>{one,one,one},
+                  ba, dm, 0, "test_physical_bounds", {}, 0);
+    ASSERT_TRUE(pert.height_bounds_pending(0));
+    Vector<Real> agl(12);
+    for (int k = 0; k < 12; ++k) { agl[k] = Real(k) + myhalf; }
+    pert.resolve_height_bounds(0, agl);
+    EXPECT_EQ(pert.active_klo_index(0), 4);
+    EXPECT_EQ(pert.active_khi_index(0), 11);
+}
+
 TEST(UniformCPMRefresh, PerBoxDiagnosticSurvivesIdleSteps)
 {
     const Box domain(IntVect(0), IntVect(11));

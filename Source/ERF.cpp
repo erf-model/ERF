@@ -5237,6 +5237,7 @@ ERF::init_only (int lev, double elapsed_time)
     // after initialization is complete (also for delayed nests and restarts).
     if (solverChoice.use_perturbation(lev) && !solverChoice.perturbation_auto &&
         !turbPert.uniform_refresh_enabled(lev)) {
+        turbPert_resolve_height_bounds(lev);
         turbPert_update(lev, zero);
         if (solverChoice.use_wvel_perturbation(lev)) {
             turbPert_amplitude_w(lev);

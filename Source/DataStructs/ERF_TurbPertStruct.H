@@ -186,6 +186,33 @@ struct TurbulentPerturbation {
         pp.queryAdd("perturbation_khi", perturbation_khi);
         const bool have_khi = (perturbation_khi >= 0);
 
+        // queryAdd plants defaults in ParmParse. Use a sentinel which cannot
+        // be confused with an invalid user height when init_tpi runs again on
+        // another AMR level.
+        const amrex::Real z_sentinel = -std::numeric_limits<amrex::Real>::max();
+        perturbation_zlo = z_sentinel;
+        pp.queryAdd("perturbation_zlo", perturbation_zlo);
+        perturbation_zhi = z_sentinel;
+        pp.queryAdd("perturbation_zhi", perturbation_zhi);
+        const bool have_zlo = perturbation_zlo != z_sentinel;
+        const bool have_zhi = perturbation_zhi != z_sentinel;
+        if (have_zlo != have_zhi) {
+            amrex::Abort("perturbation_zlo and perturbation_zhi must be specified together");
+        }
+        if ((have_klo || have_khi) && have_zlo) {
+            amrex::Abort("Specify either perturbation_klo/perturbation_khi or perturbation_zlo/perturbation_zhi, not both");
+        }
+        if (have_zlo) {
+            if (pt_type[lev] != 2 && pt_type[lev] != 3) {
+                amrex::Abort("perturbation_zlo and perturbation_zhi are supported only for CPM and CPM_W");
+            }
+            if (perturbation_zlo < zero || perturbation_zhi < zero ||
+                !(perturbation_zhi > perturbation_zlo) ||
+                !std::isfinite(perturbation_zlo) || !std::isfinite(perturbation_zhi)) {
+                amrex::Abort("perturbation_zlo and perturbation_zhi must be finite AGL heights with 0 <= zlo < zhi");
+            }
+        }
+
         // Check variables message
         if (tpi_offset < 0) { amrex::Abort("Please provide a valid inflow cell offset value for perturbation region (ie. 0-5)"); }
         if (tpi_layers < 0) { amrex::Abort("Please provide a valid perturbation layer value (ie. 3-5)"); }
@@ -331,6 +358,12 @@ struct TurbulentPerturbation {
             uniform_k_clock.resize(num_levels);
             uniform_klo.resize(num_levels);
             uniform_khi.resize(num_levels);
+            active_klo.resize(num_levels);
+            active_khi.resize(num_levels);
+            z_bounds_pending.resize(num_levels, 0);
+            z_bounds_active.resize(num_levels, 0);
+            zlo_request.resize(num_levels, -one);
+            zhi_request.resize(num_levels, -one);
         }
         uniform_clock[lev] = UniformClock{};
 
@@ -361,6 +394,14 @@ struct TurbulentPerturbation {
         }
         uniform_klo[lev] = pb_cell[lev].boxArray().minimalBox().smallEnd(2);
         uniform_khi[lev] = pb_cell[lev].boxArray().minimalBox().bigEnd(2);
+        active_klo[lev] = uniform_klo[lev];
+        // CPM_W stores nodal faces, but its perturbation boxes deliberately
+        // exclude their top converted face to avoid double counting.
+        active_khi[lev] = pt_type[lev] == 3 ? pb_ba[lev].minimalBox().bigEnd(2) : uniform_khi[lev];
+        z_bounds_pending[lev] = have_zlo;
+        z_bounds_active[lev] = 0;
+        zlo_request[lev] = perturbation_zlo;
+        zhi_request[lev] = perturbation_zhi;
         uniform_k_clock[lev].assign(uniform_khi[lev] - uniform_klo[lev] + 1, UniformClock{});
         pb_k_nupdate[lev].assign(pb_ba[lev].size(),
                                   amrex::Vector<int>(uniform_k_count(lev), 0));
@@ -446,6 +487,30 @@ struct TurbulentPerturbation {
     int uniform_klo_index (int lev) const { return uniform_klo[lev]; }
     int uniform_khi_index (int lev) const { return uniform_khi[lev]; }
     int uniform_k_count (int lev) const { return uniform_khi[lev] - uniform_klo[lev] + 1; }
+    int active_klo_index (int lev) const { return active_klo[lev]; }
+    int active_khi_index (int lev) const { return active_khi[lev]; }
+    bool height_bounds_pending (int lev) const { return z_bounds_pending[lev] != 0; }
+    bool height_bounds_active (int lev) const { return z_bounds_active[lev] != 0; }
+
+    void resolve_height_bounds (int lev, const amrex::Vector<amrex::Real>& heights)
+    {
+        if (!height_bounds_pending(lev)) { return; }
+        AMREX_ALWAYS_ASSERT(static_cast<int>(heights.size()) == uniform_k_count(lev));
+        auto nearest = [&] (amrex::Real target) {
+            int best = active_klo[lev];
+            amrex::Real distance = std::abs(heights[best-uniform_klo[lev]] - target);
+            for (int k = active_klo[lev] + 1; k <= active_khi[lev]; ++k) {
+                const amrex::Real candidate = std::abs(heights[k-uniform_klo[lev]] - target);
+                if (candidate < distance) { best = k; distance = candidate; }
+            }
+            return best;
+        };
+        active_klo[lev] = nearest(zlo_request[lev]);
+        active_khi[lev] = nearest(zhi_request[lev]);
+        if (active_klo[lev] > active_khi[lev]) { std::swap(active_klo[lev], active_khi[lev]); }
+        z_bounds_pending[lev] = 0;
+        z_bounds_active[lev] = 1;
+    }
 
     bool uniform_wind_update_due (int lev, double time) const
     {
@@ -516,12 +581,13 @@ struct TurbulentPerturbation {
             for (int n = 0; n < uniform_k_clock[lev].size(); ++n) {
                 auto& clock = uniform_k_clock[lev][n];
                 clock.apply = false;
+                const int k = uniform_klo[lev] + n;
+                if (height_bounds_active(lev) && (k < active_klo[lev] || k > active_khi[lev])) { continue; }
                 if ((auto_mode && !auto_ready[lev]) || clock.interval <= 0.0 ||
                     time < clock.next_refresh || pb_ba[lev].empty()) { continue; }
                 clock.next_refresh = time + clock.interval;
                 clock.apply = true;
                 any = true;
-                const int k = uniform_klo[lev] + n;
                 for (int b = 0; b < pb_ba[lev].size(); ++b) {
                     calc_tpi_amp(lev, b, clock.interval / double(tpi_layers));
                     pseudoRandomPert(b, lev, m_ixtype, k);
@@ -737,12 +803,23 @@ struct TurbulentPerturbation {
             amrex::Box ubx = pbx & vbx;
             if (ubx.ok()) {
                 const bool k_mode = uniform_k_refresh_enabled(lev);
-                const int klo = k_mode ? std::max(ubx.smallEnd(2), uniform_klo[lev]) : ubx.smallEnd(2);
-                const int khi = k_mode ? std::min(ubx.bigEnd(2), uniform_khi[lev]) : klo;
+                int klo = k_mode ? std::max(ubx.smallEnd(2), uniform_klo[lev])
+                                 : ubx.smallEnd(2);
+                int khi = k_mode ? std::min(ubx.bigEnd(2), uniform_khi[lev]) : klo;
+                if (height_bounds_active(lev)) {
+                    if (k_mode) {
+                        klo = std::max(klo, active_klo[lev]);
+                        khi = std::min(khi, active_khi[lev]);
+                    } else {
+                        klo = std::max(ubx.smallEnd(2), active_klo[lev]);
+                        khi = std::min(ubx.bigEnd(2), active_khi[lev]);
+                    }
+                }
+                if (klo > khi) { continue; }
                 for (int k = klo; k <= khi; ++k) {
                     if (uniform_k_refresh_enabled(lev) && !uniform_k_clock[lev][k-uniform_klo[lev]].apply) { continue; }
                     amrex::Box kb = ubx;
-                    if (uniform_k_refresh_enabled(lev)) { kb.setRange(2, k); }
+                    if (k_mode || height_bounds_active(lev)) { kb.setRange(2, k); }
                     if (comp == -1) { // vertical velocity perturbations
                         ParallelFor(kb, [=] AMREX_GPU_DEVICE (int i, int j, int kk) noexcept {
                             src_arr(i,j,kk) += scale * pert_cell(i,j,kk);
@@ -830,6 +907,10 @@ struct TurbulentPerturbation {
             if (ubx.ok() && only_k != std::numeric_limits<int>::min()) {
                 if (only_k < ubx.smallEnd(2) || only_k > ubx.bigEnd(2)) { continue; }
                 ubx.setRange(2, only_k);
+            }
+            if (ubx.ok() && height_bounds_active(lev)) {
+                ubx.setSmall(2, std::max(ubx.smallEnd(2), active_klo[lev]));
+                ubx.setBig(2, std::min(ubx.bigEnd(2), active_khi[lev]));
             }
             if (ubx.ok()) {
                 amrex::Real amp_copy = pb_amp[lev][boxIdx];
@@ -1068,6 +1149,12 @@ struct TurbulentPerturbation {
     amrex::Vector<amrex::Vector<UniformClock>> uniform_k_clock;
     amrex::Vector<int> uniform_klo;
     amrex::Vector<int> uniform_khi;
+    amrex::Vector<int> active_klo;
+    amrex::Vector<int> active_khi;
+    amrex::Vector<int> z_bounds_pending;
+    amrex::Vector<int> z_bounds_active;
+    amrex::Vector<amrex::Real> zlo_request;
+    amrex::Vector<amrex::Real> zhi_request;
 
     bool auto_mode{false};
     amrex::Vector<amrex::Vector<amrex::Real>> pb_Ug; // CPM amplitude scale; independent of refresh winds
@@ -1102,6 +1189,8 @@ struct TurbulentPerturbation {
     amrex::Real input_w_amp;                  // input vertical velocity amplitude for w
     int         perturbation_klo;             // upper bound in Nz for perturbations
     int         perturbation_khi;             // lower bound in Nz for perturbations
+    amrex::Real perturbation_zlo = -one;      // requested lower AGL bound [m]
+    amrex::Real perturbation_zhi = -one;      // requested upper AGL bound [m]
 
     // Perturbation data arrays
     amrex::Vector<amrex::Vector<double>> pb_interval;         // PB update time [s]

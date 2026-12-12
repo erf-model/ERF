@@ -91,6 +91,63 @@ sample_perturbation_plane (const Box& region, int plane_k, bool on_w_faces,
                                           state, xvel, yvel);
 }
 
+namespace {
+
+Vector<Real>
+planar_agl_heights (const MultiFab& state, const MultiFab& zcc, const MultiFab& znd,
+                    const Geometry& geom, int klo, int khi, bool on_w_faces)
+{
+    Vector<Real> sums(2*(khi-klo+1), zero);
+    const int ground_k = geom.Domain().smallEnd(2);
+    auto ground = perturbation_ground(&znd, state, geom);
+    for (MFIter mfi(state); mfi.isValid(); ++mfi) {
+        const auto cc = zcc.const_array(mfi);
+        const auto nd = znd.const_array(mfi);
+        const auto ga = ground->const_array(mfi);
+        for (int k = klo; k <= khi; ++k) {
+            const int cell_k = on_w_faces ? std::min(k, state.boxArray().minimalBox().bigEnd(2)) : k;
+            Box bx = mfi.validbox();
+            if (cell_k < bx.smallEnd(2) || cell_k > bx.bigEnd(2)) { continue; }
+            bx.setRange(2, cell_k);
+            ReduceOps<ReduceOpSum, ReduceOpSum> op;
+            ReduceData<Real, Real> data(op);
+            using Tuple = typename decltype(data)::Type;
+            op.eval(bx, data, [=] AMREX_GPU_DEVICE (int i, int j, int kk) noexcept -> Tuple {
+                const Real ground = fourth*(ga(i,j,ground_k) + ga(i+1,j,ground_k) +
+                                            ga(i,j+1,ground_k) + ga(i+1,j+1,ground_k));
+                const Real height = on_w_faces
+                    ? fourth*(nd(i,j,k) + nd(i+1,j,k) + nd(i,j+1,k) + nd(i+1,j+1,k)) - ground
+                    : cc(i,j,kk) - ground;
+                return {height, one};
+            });
+            const auto values = data.value(op);
+            sums[2*(k-klo)] += get<0>(values);
+            sums[2*(k-klo)+1] += get<1>(values);
+        }
+    }
+    ParallelAllReduce::Sum(sums.data(), static_cast<int>(sums.size()), ParallelContext::CommunicatorSub());
+    Vector<Real> heights(khi-klo+1);
+    for (int n = 0; n < heights.size(); ++n) {
+        if (sums[2*n+1] == zero) { Abort("CPM physical vertical bounds found an uncovered k plane"); }
+        heights[n] = sums[2*n] / sums[2*n+1];
+    }
+    return heights;
+}
+
+} // namespace
+
+void
+ERF::turbPert_resolve_height_bounds (int lev)
+{
+    if (!turbPert.height_bounds_pending(lev)) { return; }
+    const int klo = turbPert.uniform_klo_index(lev);
+    const int khi = turbPert.uniform_khi_index(lev);
+    const auto heights = planar_agl_heights(vars_old[lev][Vars::cons], *z_phys_cc[lev], *z_phys_nd[lev],
+                                            geom[lev], klo, khi,
+                                            solverChoice.use_wvel_perturbation(lev));
+    turbPert.resolve_height_bounds(lev, heights);
+}
+
 PerturbationWindSample
 sample_perturbation_wind (const Box& region, Real height_agl,
                          const Geometry& geometry, const MultiFab& state,
@@ -461,6 +518,8 @@ ERF::turbPert_update_automatic (int lev, double time)
         if (k_refresh) {
             const int klo = turbPert.uniform_klo_index(lev);
             const int nk = turbPert.uniform_k_count(lev);
+            const int active_klo = turbPert.active_klo_index(lev);
+            const int active_khi = turbPert.active_khi_index(lev);
             Vector<Real> speeds(nk, zero);
             const bool on_w_faces = solverChoice.use_wvel_perturbation(lev);
             for (int f = 0; f < faces.size(); ++f) {
@@ -472,6 +531,7 @@ ERF::turbPert_update_automatic (int lev, double time)
                     ? fine_edge.smallEnd(fine_dir) : fine_edge.bigEnd(fine_dir));
                 for (int n = 0; n < nk; ++n) {
                     const int k = klo + n;
+                    if (turbPert.height_bounds_active(lev) && (k < active_klo || k > active_khi)) { continue; }
                     // vars_new velocities are scratch-filled before this routine;
                     // vars_old contains the receiving level's current wind.
                     const auto wind = sample_perturbation_plane(
@@ -516,6 +576,8 @@ ERF::turbPert_update_uniform_wind (int lev, double time)
     if (turbPert.uniform_k_refresh_enabled(lev)) {
         const int klo = turbPert.uniform_klo_index(lev);
         const int nk = turbPert.uniform_k_count(lev);
+        const int active_klo = turbPert.active_klo_index(lev);
+        const int active_khi = turbPert.active_khi_index(lev);
         const int domain_klo = geom[lev].Domain().smallEnd(2);
         const bool on_w_faces = solverChoice.use_wvel_perturbation(lev);
         Vector<Real> speeds(nk, zero);
@@ -532,6 +594,7 @@ ERF::turbPert_update_uniform_wind (int lev, double time)
                 edge.setRange(dir, face < 2 ? edge.smallEnd(dir) : edge.bigEnd(dir));
                 for (int n = 0; n < nk; ++n) {
                     const int k = klo + n;
+                    if (turbPert.height_bounds_active(lev) && (k < active_klo || k > active_khi)) { continue; }
                     const auto wind = sample_perturbation_plane(edge, k, on_w_faces, geom[lev],
                         vars_old[lev][Vars::cons], vars_old[lev][Vars::xvel], vars_old[lev][Vars::yvel]);
                     if (!wind.complete) {
