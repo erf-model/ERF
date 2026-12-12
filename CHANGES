@@ -1,4 +1,12 @@
 #26.12
+    -- Boundary planes (erf.input_bndry_planes) with refined levels at a fresh start: the
+       first planes are now read as soon as the boundary conditions of level 0 are set, before
+       the first gridding. They were read after it, and a run that started from scratch with
+       amr.max_level > 0 stopped with a segmentation fault in
+       ReadBndryPlanes::interp_in_time, called from the fill that the tagging of level 0
+       makes. New test BndryPlanes_Ingest_RefinedLevel. Restarts and runs on one level read
+       the same planes as before and do not change
+
     -- Terrain from wrfinput and met_em files: new erf.terrain_reconstruction = average,
        exact or lim4 chooses how the nodal heights are built from the file's cell-centered
        heights, and the default is now lim4, a fourth-order reconstruction from the cells

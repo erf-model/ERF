@@ -2518,7 +2518,9 @@ ERF::InitData_post ()
     }
 #endif
 
-    if (input_bndry_planes) {
+    // A run that starts from scratch has read the planes already, before its first gridding
+    //    (MakeNewLevelFromScratch); a restart reads them here
+    if (input_bndry_planes && !m_r2d->files_read()) {
         // Read the "time.dat" file to know what data is available
         m_r2d->read_time_file();
 

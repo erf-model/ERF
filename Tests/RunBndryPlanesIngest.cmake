@@ -12,7 +12,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 # the largest u behind it is about 11 m/s.
 #
 # READ_VARS is the reader's erf.bndry_input_var_names and FIELD the plotfile
-# variable checked.
+# variable checked. READER_OPTIONS, optional, holds further inputs for the
+# reader, with | between them; REQUIRE_LEVEL_1, optional, makes a last plotfile
+# without a refined level a failure.
 
 foreach(_required MPIEXEC MPIEXEC_NUMPROC_FLAG NRANKS TEST_EXE FEXTREMA WRITER READER
                   WORKING_DIRECTORY READ_VARS FIELD MIN MAX)
@@ -25,6 +27,8 @@ if(NOT EXISTS "${FEXTREMA}")
                       "set the FEXTREMA_EXE cache entry to the amrex_fextrema built "
                       "alongside amrex_fcompare")
 endif()
+
+string(REPLACE "|" ";" _reader_options "${READER_OPTIONS}")
 
 erf_mpi_launcher_command(_mpi_run
     LAUNCHER "${MPIEXEC}"
@@ -57,7 +61,7 @@ endif()
 
 execute_process(
   COMMAND ${_mpi_run} "${TEST_EXE}" "${READER}" "erf.bndry_input_var_names=${READ_VARS}"
-          erf.plot_file_1=reader_plt amrex.call_addr2line=0
+          erf.plot_file_1=reader_plt ${_reader_options} amrex.call_addr2line=0
   WORKING_DIRECTORY "${WORKING_DIRECTORY}"
   OUTPUT_FILE "${WORKING_DIRECTORY}/reader.log"
   ERROR_FILE "${WORKING_DIRECTORY}/reader.log"
@@ -73,6 +77,9 @@ if(_nplt EQUAL 0)
   message(FATAL_ERROR "the plane reader wrote no plotfile; see ${WORKING_DIRECTORY}/reader.log")
 endif()
 list(GET _plts -1 _plt)
+if(REQUIRE_LEVEL_1 AND NOT EXISTS "${_plt}/Level_1")
+  message(FATAL_ERROR "${_plt} has no refined level; see ${WORKING_DIRECTORY}/reader.log")
+endif()
 
 execute_process(
   COMMAND ${_mpi_one} "${FEXTREMA}" -v "${FIELD}" "${_plt}"
