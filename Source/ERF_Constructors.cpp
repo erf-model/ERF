@@ -746,6 +746,7 @@ ERF::ERF_shared ()
     sst_lev.resize(nlevs_max);
     tsk_lev.resize(nlevs_max);
     lmask_lev.resize(nlevs_max);
+    underlying_lmask_lev.resize(nlevs_max);
 
     // Land and soil grid type and urban fractions
     land_type_lev.resize(nlevs_max);
@@ -878,6 +879,8 @@ ERF::ERF_shared ()
 
     // We will create each of these in MakeNewLevelFromScratch
     eb.resize(max_level+1);
+    eb_index_space.resize(max_level+1, nullptr);
+    mapped_building_roof.resize(max_level+1);
     for (int lev = 0; lev < max_level + 1; lev++){
         eb[lev] = std::make_unique<eb_>();
     }

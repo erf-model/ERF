@@ -81,7 +81,12 @@ ERF::make_eb_factories (int lev, const BoxArray& ba, const DistributionMapping& 
          solverChoice.terrain_type == TerrainType::ImmersedForcing ||
          solverChoice.buildings_type == BuildingsType::ImmersedForcing)
     {
-        const amrex::EB2::IndexSpace& ebis = amrex::EB2::IndexSpace::top();
+        // Fitted-terrain building geometry is deferred until this level's z_phys exists.
+        if (defer_fitted_building_eb()) { return; }
+        if (lev >= static_cast<int>(eb_index_space.size()) || eb_index_space[lev] == nullptr) {
+            amrex::Abort("The EB index space is unavailable before factory construction");
+        }
+        const amrex::EB2::IndexSpace& ebis = *eb_index_space[lev];
         const EB2::Level& eb_level = ebis.getLevel(geom[lev]);
         if (solverChoice.terrain_type == TerrainType::EB) {
             eb[lev]->make_all_factories(lev, geom[lev], ba, dm, eb_level,
@@ -105,6 +110,7 @@ ERF::make_eb_factories (int lev, const BoxArray& ba, const DistributionMapping& 
 void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
                                    const DistributionMapping& dm_in)
 {
+    if_level_creation_time[lev] = time;
     if (auxiliary_inert_tracer) {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(restart_chkfile.empty(),
             "M2 auxiliary inert tracer fixture does not support checkpoint/restart");
@@ -397,7 +403,9 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
         // run forces the same cells
         if (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
             solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
-            make_terrain_blanking(lev);
+            // A restart rebuilds fitted building EB after z_phys is available. WRFInput also
+            // restores building_heights before ReadCheckpointFile performs that rebuild.
+            if (!defer_fitted_building_eb()) { make_terrain_blanking(lev); }
         }
     }
 
@@ -609,6 +617,7 @@ void
 ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
                              const DistributionMapping& dm)
 {
+    if_level_creation_time[lev] = time;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!auxiliary_inert_tracer,
         "M2 auxiliary inert tracer fixture does not support coarse-to-fine initialization");
     //
@@ -696,7 +705,12 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     t_new[lev] = time;
     t_old[lev] = time - bogus_large_value;
 
-    init_zphys(lev, time);
+    // A delayed real-data nest with its own file has not read that file yet. Its first z_phys
+    // is only provisional, so do not make its fitted building EB until the read below has
+    // supplied the final terrain and, for WRFInput, building_heights.
+    const bool fitted_buildings_wait_for_file =
+        defer_fitted_building_eb() && has_own_init_file(lev);
+    init_zphys(lev, time, !fitted_buildings_wait_for_file);
     update_terrain_arrays(lev);
 
 #ifdef ERF_USE_WINDFARM
@@ -1226,6 +1240,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
 
     std::unique_ptr<MultiFab>  old_psfc      = std::move(mf_PSFC[lev]);
     std::unique_ptr<iMultiFab> old_lmask     = retain(    lmask_lev,lev);
+    std::unique_ptr<iMultiFab> old_underlying_lmask = std::move(underlying_lmask_lev[lev]);
     std::unique_ptr<iMultiFab> old_land_type = retain(land_type_lev,lev);
     std::unique_ptr<iMultiFab> old_soil_type = retain(soil_type_lev,lev);
     std::unique_ptr<MultiFab>  old_precip    = std::move(precip[lev]);
@@ -1325,9 +1340,11 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
                      { return (v[l].empty()) ? nullptr : v[l][0].get(); };
 
         Vector<iMultiFab*> new_land = {entry(    lmask_lev,lev),
+                                       underlying_lmask_lev[lev].get(),
                                        entry(land_type_lev,lev),
                                        entry(soil_type_lev,lev)};
-        Vector<iMultiFab*> old_land = {old_lmask.get(), old_land_type.get(), old_soil_type.get()};
+        Vector<iMultiFab*> old_land = {old_lmask.get(), old_underlying_lmask.get(),
+                                       old_land_type.get(), old_soil_type.get()};
         for (int i = 0; i < new_land.size(); i++) {
             if (!new_land[i] || !old_land[i]) { continue; }
             IntVect ngv = new_land[i]->nGrowVect(); ngv[2] = 0;
@@ -1369,6 +1386,13 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
             new_seb[i]->FillBoundary(geom[lev].periodicity());
         }
     }
+
+    // Put the retained WRF surface fields on the new grids before rebuilding z_phys.
+    // Deferred immersed buildings consume building_heights inside remake_zphys, and the
+    // old field layout no longer matches z_phys after a regrid.
+    wrf_surface_fields.remake(lev, ba2d[lev], dm, geom[lev].periodicity(),
+                              (lev > 0) ? refRatio(lev-1) : IntVect(1),
+                              !has_own_init_file(lev), verbose);
 
     remake_zphys(lev, time, temp_zphys_nd);
     update_terrain_arrays(lev);
@@ -1669,12 +1693,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // those must not survive onto the new grids.
     for (auto& sst : sst_lev[lev]) { sst.reset(); }
     for (auto& tsk : tsk_lev[lev]) { tsk.reset(); }
-    // The wrfinput land and soil fields are data of the initial time that nothing rebuilds:
-    // they are carried onto the new grids, and the columns the old grids did not cover
-    // take the values of level lev-1, which regrid has already put on its new grids.
-    wrf_surface_fields.remake(lev, ba2d[lev], dm, geom[lev].periodicity(),
-                              (lev > 0) ? refRatio(lev-1) : IntVect(1),
-                              !has_own_init_file(lev), verbose);
+    // The wrfinput land, building and soil fields were moved to the new grids above,
+    // before remake_zphys consumed building_heights.  The surface-map options can now
+    // apply those retained values to the newly defined two-stream state.
     // define_level (inside init_stuff) wrote the one albedo and emissivity of the inputs on
     // the new grids; with erf.radiation.seb_albedo_from_file or seb_emissivity_from_file
     // the level holds the file's fields again from here.
@@ -2013,6 +2034,7 @@ ERF::ClearLevel (int lev)
     // those must not survive onto the new grids.
     for (auto& sst : sst_lev[lev]) { sst.reset(); }
     for (auto& tsk : tsk_lev[lev]) { tsk.reset(); }
+    underlying_lmask_lev[lev].reset();
     wrf_surface_fields.clear(lev);
     if (lat_m[lev]) {
         lat_m[lev].reset();
@@ -2051,6 +2073,15 @@ ERF::ClearLevel (int lev)
     // builds them again for its new grids; until then nothing may read them.
     if (lev < static_cast<int>(eb.size()) && eb[lev]) {
         eb[lev]->clear_factories();
+    }
+    // Only deferred fitted-building geometry owns one index space per level. Every other EB
+    // path shares the hierarchy made by initializeEB(), so deleting one level must not erase it.
+    if (defer_fitted_building_eb() &&
+        lev < static_cast<int>(eb_index_space.size()) && eb_index_space[lev] != nullptr) {
+        amrex::EB2::IndexSpace::erase(
+            const_cast<amrex::EB2::IndexSpace*>(eb_index_space[lev]));
+        eb_index_space[lev] = nullptr;
+        mapped_building_roof[lev].reset();
     }
 
     // Drop the level from the surface model too, so its level count (used by its

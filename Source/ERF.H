@@ -1526,18 +1526,27 @@ public:
 
     void fill_terrain_surface  (int lev, amrex::MultiFab& z_phys, double elapsed_time);
     void build_zphys_nd        (int lev, const amrex::MultiFab* crse_znd, amrex::MultiFab& dst, double time);
-    void init_zphys            (int lev, double elapsed_time);
+    void init_zphys            (int lev, double elapsed_time,
+                                bool make_immersed_geometry = true);
     void remake_zphys          (int lev, amrex::Real time, std::unique_ptr<amrex::MultiFab>& temp_zphys_nd);
     void update_terrain_arrays (int lev);
     bool metrics_from_finest   (int lev);
     void make_metrics_from_finest (int lev);
     void update_zsfc_nd        (int lev);
     void make_terrain_blanking (int lev);
+    void capture_underlying_landmask (int lev);
+    void sync_immersed_landmask (int lev);
+    void rebuild_fitted_building_fillpatch_index_space ();
 
     [[nodiscard]] bool immersed_forcing_active (int lev) const noexcept
     {
         return solverChoice.terrain_type == TerrainType::ImmersedForcing ||
-               solverChoice.use_building_immersed_forcing(geom[lev]);
+               solverChoice.use_building_immersed_forcing(lev, geom[lev]);
+    }
+
+    [[nodiscard]] bool building_immersed_forcing_active (int lev) const noexcept
+    {
+        return solverChoice.use_building_immersed_forcing(lev, geom[lev]);
     }
 
     bool m_driver_has_atm2ocn_coupling = false;
@@ -1716,6 +1725,20 @@ private:
 
     // Initialize embedded boundary geometries
     void initializeEB ();
+
+    //! Height-based buildings over a static fitted mesh are mapped through completed, per-level z_phys.
+    //! Explicit EB2 shapes (box, plane, sphere) remain in their supplied computational coordinates.
+    [[nodiscard]] bool defer_fitted_building_eb () const noexcept {
+        std::string geometry = "terrain";
+        amrex::ParmParse pp_eb2("eb2");
+        pp_eb2.query("geometry", geometry);
+        return solverChoice.terrain_type == TerrainType::StaticFittedMesh &&
+               solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+               geometry == "terrain";
+    }
+
+    //! Build one level's building EB from heights mapped through its actual z_phys.
+    void build_fitted_building_eb (int lev);
 
     // Compute a vector of new MultiFabs by copying from valid region and filling ghost cells
     //
@@ -1897,8 +1920,9 @@ private:
     // can use these directly.
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> lat_m, lon_m;
 
-    // The land and soil fields of the wrfinput file that no land model takes (LAI, VEGFRA,
-    // TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, TSLB, SMOIS, ZS, DZS), as read at the initial
+    // The land, building and soil fields of the wrfinput file that no land model takes (LAI,
+    // VEGFRA, TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, building_heights,
+    // TSLB, SMOIS, ZS, DZS), as read at the initial
     // time. Filled by init_from_wrfinput when the two-stream force-restore balance runs
     // without a land model (reads_wrf_surface_fields); empty otherwise at a start. Written
     // to the checkpoint and read back on every restart, whatever that run's inputs, so the
@@ -1913,6 +1937,15 @@ private:
         return (solverChoice.lsm_type == LandSurfaceType::None) &&
                (solverChoice.rad_type == RadiationType::TwoStream) &&
                solverChoice.radChoice.seb_prognostic_enable;
+    }
+
+    //! Read the optional WRF building-height field only when it can supply immersed buildings.
+    [[nodiscard]] bool reads_wrf_building_heights (int lev) const {
+        amrex::ParmParse pp("erf");
+        std::string text_file;
+        const bool explicit_text = pp.query("buildings_file_name", text_file);
+        return !explicit_text && defer_fitted_building_eb() &&
+               solverChoice.building_immersed_forcing_resolution(geom[lev]);
     }
 
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> sinPhi_m, cosPhi_m; // Coriolis factors on the grid
@@ -1974,6 +2007,8 @@ private:
 
     amrex::Vector<int> istep;      // which step?
     int m_restart_step = -1;       // level-0 step of the checkpoint we restarted from (-1: none)
+    // Simulation time when each level was first created in its current lifetime.
+    amrex::Vector<double> if_level_creation_time;
     amrex::Vector<int> nsubsteps;  // how many substeps on each level?
 
     // One entry per level: set when that level has just been built by the
@@ -2194,6 +2229,9 @@ private:
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>>  sst_lev;
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>>  tsk_lev;
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::iMultiFab>>> lmask_lev;
+    // Original 0/1 land-water classification, before immersed buildings temporarily
+    // replace it with 2.  This lets a moved building footprint restore water as water.
+    amrex::Vector<std::unique_ptr<amrex::iMultiFab>> underlying_lmask_lev;
 
     // Land grid types and urban fraction
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::iMultiFab>>> land_type_lev;
@@ -3180,12 +3218,27 @@ private:
     // array of EB objects
     amrex::Vector<std::unique_ptr<eb_>> eb;
 
+    // The EB2 index space used by each level. Buildings on a static fitted mesh get a separate,
+    // deferred index space per level because their roof coordinate comes from that level's z_phys.
+    amrex::Vector<const amrex::EB2::IndexSpace*> eb_index_space;
+
+    // AMReX's default coarse/fine fill asks the top EB2 index space for both participating
+    // domains. Deferred fitted-mesh building geometry cannot be one hierarchy because every level
+    // maps the physical roof through a different z_phys, so keep a lightweight all-regular
+    // hierarchy on top for interpolation. The level factories retain their actual spaces above.
+    const amrex::EB2::IndexSpace* fitted_building_fillpatch_index_space = nullptr;
+
+    // Own the compact mapped roof arrays referenced by the deferred EB2 geometry shops.
+    amrex::Vector<std::unique_ptr<amrex::FArrayBox>> mapped_building_roof;
+
     // Keep EB geometry construction, factories, and face-mask allocation in agreement.
-    // Immersed buildings on a static fitted mesh default to cell-centered blanking.
+    // Immersed buildings on a static fitted mesh default to cell-centered blanking;
+    // building-only cases retain their native face-centered default. Both are selectable.
     [[nodiscard]] bool use_native_fc_factories () const noexcept {
         return USE_FC_FACTORY &&
             !(solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
-              solverChoice.terrain_type == TerrainType::StaticFittedMesh &&
+              (solverChoice.terrain_type == TerrainType::StaticFittedMesh ||
+               solverChoice.terrain_type == TerrainType::None) &&
               !solverChoice.buildings_fc_factories);
     }
 
