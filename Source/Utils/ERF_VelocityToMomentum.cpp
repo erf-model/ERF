@@ -58,9 +58,13 @@ void VelocityToMomentum (const MultiFab& xvel_in,
         tby = mfi.tilebox(IntVect(0,1,0),yvel_ngrow);
         tbz = mfi.tilebox(IntVect(0,0,1),zvel_ngrow);
 
-        // Don't actually try to fill w above or below the domain
-        if (tbz.smallEnd(2) < domain.smallEnd(2)) tbz.setSmall(2,domain.smallEnd(2));
-        if (tbz.bigEnd(2)   > domain.bigEnd(2)+1) tbz.setBig(2,domain.bigEnd(2)+1);
+        // Don't actually try to fill w above or below a non-periodic domain
+        if (bc_ptr_h[BCVars::zvel_bc].lo(2) != ERFBCType::int_dir && tbz.smallEnd(2) < domain.smallEnd(2)) {
+            tbz.setSmall(2,domain.smallEnd(2));
+        }
+        if (bc_ptr_h[BCVars::zvel_bc].hi(2) != ERFBCType::int_dir && tbz.bigEnd(2) > domain.bigEnd(2)+1) {
+            tbz.setBig(2,domain.bigEnd(2)+1);
+        }
 
         // Conserved/state variables on cell centers -- we use this for density
         const Array4<const Real>& dens_arr = density.array(mfi);
@@ -203,16 +207,18 @@ void VelocityToMomentum (const MultiFab& xvel_in,
             }
         }
 
-        // Extrapolate momenta at top of domain (in case they need to be used in OmegaFromW)
+        // Extrapolate momenta at non-periodic top of domain (in case they need to be used in OmegaFromW)
         if (bx.bigEnd(2) == domain.bigEnd(2))
         {
-            if (bc_ptr_h[BCVars::xvel_bc].hi(2) != ERFBCType::ext_dir) {
+            if (bc_ptr_h[BCVars::xvel_bc].hi(2) != ERFBCType::ext_dir &&
+                bc_ptr_h[BCVars::xvel_bc].hi(2) != ERFBCType::int_dir) {
                 ParallelFor(makeSlab(tbx,2,domain.bigEnd(2)+1), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     momx(i,j,k) = momx(i,j,k-1);
                 });
             }
 
-            if (bc_ptr_h[BCVars::yvel_bc].hi(2) != ERFBCType::ext_dir) {
+            if (bc_ptr_h[BCVars::yvel_bc].hi(2) != ERFBCType::ext_dir &&
+                bc_ptr_h[BCVars::yvel_bc].hi(2) != ERFBCType::int_dir) {
                 ParallelFor(makeSlab(tby,2,domain.bigEnd(2)+1), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     momy(i,j,k) = momy(i,j,k-1);
                 });

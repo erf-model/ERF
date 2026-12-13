@@ -3411,7 +3411,21 @@ add_test_restart_parity(ABL_BndryPlanes_Stale ABL_BndryPlanes_Restart 4 8
 #                  the boundary type of the component index left qv at 0.
 #                  With one scalar the two coincide and the test checks the plain
 #                  read.
+#   _RefinedLevel: the reader starts with a refined level on its inflow face. The
+#                  gridding that follows level 0 at a fresh start tags level 0,
+#                  which fills its ghost cells from the planes; they were read only
+#                  after that gridding, and the run stopped with a segmentation
+#                  fault in ReadBndryPlanes::interp_in_time.
+# Arguments after MAX are further inputs for the reader; with any, the reader's
+# last plotfile must hold a refined level.
 function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
+    set(_reader_options "${ARGN}")
+    set(_require_level_1 OFF)
+    if(_reader_options)
+        set(_require_level_1 ON)
+    endif()
+    # The reader's options go through the -D below as one string, with | between them
+    string(REPLACE ";" "|" _reader_options "${_reader_options}")
     set(TEST_FILES_DIR BndryPlanes_Ingest)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -3429,6 +3443,8 @@ function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
         "-DFIELD=${FIELD}"
         "-DMIN=${MIN}"
         "-DMAX=${MAX}"
+        "-DREADER_OPTIONS=${_reader_options}"
+        "-DREQUIRE_LEVEL_1=${_require_level_1}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesIngest.cmake)
     set_tests_properties(${TEST_NAME} PROPERTIES
         TIMEOUT 600
@@ -3438,6 +3454,9 @@ function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
 endfunction()
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_VelocityOnly "velocity" x_velocity 4.5 15.0)
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_Qv "temperature density velocity qv" qv 1.0e-4 6.0e-3)
+add_test_bndry_planes_ingest(BndryPlanes_Ingest_RefinedLevel "velocity" x_velocity 4.5 15.0
+    "amr.max_level=1" "amr.ref_ratio=2 2 2" "amr.n_error_buf=0" "erf.refinement_indicators=box1"
+    "erf.box1.max_level=1" "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
 # Planes ingested on the x faces of a y-periodic domain, from a writer whose planes vary
 # along y (Tests/RunBndryPlanesGold.cmake): the ghost cells beside the x faces at the y seam
 # take the plane at the periodic image, as the interior cells across the seam do. The reader's
@@ -6178,12 +6197,36 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       resolve_test_exe("" "erf_exec" TEST_EXE)
       set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
       set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBSEBTerrain.i amrex.call_addr2line=0 > ${_log} 2>&1")
-      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000 && grep -q 'from erf.buildings_file_name' ${_log}")
       add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
       set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;ibseb;terrain;wrfinput"
         ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(TEST_NAME)
+
+      # The same physical mesh, with the text source removed from the inputs, exercises
+      # the optional building_heights variable and its AGL-to-z_phys roof mapping.
+      set(TEST_NAME WRFInput_IBBuildingsFromFile)
+      set(TEST_FILES_DIR WRFInput_IBSEBTerrain)
+      setup_test()
+      file(READ "${CURRENT_TEST_BINARY_DIR}/WRFInput_IBSEBTerrain.i" _ib_wrf_deck)
+      string(REPLACE "erf.buildings_file_name = \"building.txt\"\n" ""
+        _ib_wrf_deck "${_ib_wrf_deck}")
+      file(WRITE "${CURRENT_TEST_BINARY_DIR}/WRFInput_IBBuildingsFromFile.i" "${_ib_wrf_deck}")
+      file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSkinInit/make_wrfinput.py
+        DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBBuildingsFromFile.i amrex.call_addr2line=0 > ${_log} 2>&1")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000 && grep -q \"from this level's building_heights\" ${_log}")
+      add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;ibseb;terrain;wrfinput"
+        ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(_ib_wrf_deck)
       unset(TEST_NAME)
       unset(TEST_FILES_DIR)
     endif()
@@ -9546,6 +9589,123 @@ if(ERF_ENABLE_NETCDF AND NOT WIN32 AND ERF_TEST_PYTHON)
     message(STATUS "Skipping LineSampling_LatLon: Python netCDF4 and numpy are required")
   endif()
 endif()
+
+#=============================================================================
+# Triply periodic (geometry.is_periodic = 1 1 1) anelastic regression tests
+#=============================================================================
+function(add_test_triply_periodic_anelastic TEST_NAME SHIFT_X SHIFT_Y SHIFT_Z TOL COMMON_OPTIONS OPTIONS_A OPTIONS_B)
+    set(TEST_FILES_DIR "TriplyPeriodicAnelastic")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+
+    set(test_input "${CURRENT_TEST_BINARY_DIR}/TriplyPeriodicAnelastic.i")
+    set(test_simulation_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.simulation.log")
+    set(test_checker_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.checker.log")
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${test_input}"
+        "-DCOMMON_OPTIONS=${COMMON_OPTIONS}"
+        "-DOPTIONS_A=${OPTIONS_A}"
+        "-DOPTIONS_B=${OPTIONS_B}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DSIMULATION_LOG=${test_simulation_log}"
+        "-DCHECKER_LOG=${test_checker_log}"
+        "-DCHECKER=$<TARGET_FILE:erf_triply_periodic_anelastic_check>"
+        "-DPLOTFILE_A=${CURRENT_TEST_BINARY_DIR}/plt_a00010"
+        "-DPLOTFILE_B=${CURRENT_TEST_BINARY_DIR}/plt_b00010"
+        "-DSHIFT_X=${SHIFT_X}"
+        "-DSHIFT_Y=${SHIFT_Y}"
+        "-DSHIFT_Z=${SHIFT_Z}"
+        "-DTOL=${TOL}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTriplyPeriodicAnelastic.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;anelastic"
+        ATTACHED_FILES_ON_FAIL "${test_simulation_log}.a;${test_simulation_log}.b;${test_checker_log}")
+endfunction(add_test_triply_periodic_anelastic)
+
+if(ERF_PRECISION STREQUAL "SINGLE")
+    set(_tp_anelastic_poisson "erf.poisson_reltol=1.0e-5 erf.poisson_abstol=1.0e-6")
+    set(_tp_anelastic_mlmg_tol "5.0e-4")
+    set(_tp_anelastic_fft_tol  "5.0e-5")
+else()
+    set(_tp_anelastic_poisson "erf.poisson_reltol=1.0e-11 erf.poisson_abstol=1.0e-13")
+    set(_tp_anelastic_mlmg_tol "1.0e-9")
+    set(_tp_anelastic_fft_tol  "1.0e-11")
+endif()
+
+# Shift geometry.prob_lo and prob_hi by (3, 5, 7) cells of dx = 2*pi/16 on an 8-box
+# (2x2x2) decomposition so vortex cores and shear layers cross both interior z-box seams
+# and the periodic z = prob_lo[2] <-> prob_hi[2] boundary.
+set(_tp_shifted_bounds "erf.plot_file_1=plt_b geometry.prob_lo=1.1780972450961725 1.9634954084936208 2.7488935718910691 geometry.prob_hi=7.4612825522757589 8.2466807156732073 9.0320788790706556")
+
+add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_MLMG
+    3 5 7 "${_tp_anelastic_mlmg_tol}"
+    "erf.use_fft=false ${_tp_anelastic_poisson}"
+    "erf.plot_file_1=plt_a"
+    "${_tp_shifted_bounds}")
+
+if(ERF_ENABLE_FFT)
+    add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_FFT
+        3 5 7 "${_tp_anelastic_fft_tol}"
+        "erf.use_fft=true"
+        "erf.plot_file_1=plt_a"
+        "${_tp_shifted_bounds}")
+
+    add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_FFT_MLMG_Parity
+        0 0 0 "${_tp_anelastic_mlmg_tol}"
+        "${_tp_anelastic_poisson}"
+        "erf.plot_file_1=plt_a erf.use_fft=true"
+        "erf.plot_file_1=plt_b erf.use_fft=false")
+endif()
+
+#=============================================================================
+# Forced triply periodic anelastic HIT custom-forcing regression test
+#=============================================================================
+function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
+    set(TEST_FILES_DIR "HITAnelasticForcing")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+
+    set(test_input "${CURRENT_TEST_BINARY_DIR}/HITAnelasticForcing.i")
+    set(test_simulation_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.simulation.log")
+    set(test_checker_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.checker.log")
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${test_input}"
+        "-DCOMMON_OPTIONS=${COMMON_OPTIONS}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DSIMULATION_LOG=${test_simulation_log}"
+        "-DCHECKER_LOG=${test_checker_log}"
+        "-DCHECKER=$<TARGET_FILE:erf_hit_anelastic_forcing_check>"
+        "-DPLOTFILE_INIT=${CURRENT_TEST_BINARY_DIR}/plt_forced00000"
+        "-DPLOTFILE_FORCED=${CURRENT_TEST_BINARY_DIR}/plt_forced00005"
+        "-DPLOTFILE_UNFORCED=${CURRENT_TEST_BINARY_DIR}/plt_unforced00005"
+        "-DDIV_TOL=${DIV_TOL}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunHITAnelasticForcing.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;anelastic"
+        ATTACHED_FILES_ON_FAIL "${test_simulation_log}.forced;${test_simulation_log}.unforced;${test_checker_log}")
+endfunction(add_test_hit_anelastic_forcing)
+
+add_test_hit_anelastic_forcing(AnelasticHIT_CustomForcing "${_tp_anelastic_mlmg_tol}" "${_tp_anelastic_poisson}")
 
 # Tiling and OpenMP threading invariance, bit for bit (ctest -L tiling)
 include("${CMAKE_CURRENT_LIST_DIR}/TilingInvariance.cmake")

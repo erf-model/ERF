@@ -46,6 +46,13 @@ and slip wall on the low and high :math:`y`-faces, and
 Note that no keyword is needed for a periodic boundary, here only the
 specification in ``geometry.is_periodic`` is needed.
 
+A domain may also be periodic in :math:`z` (``geometry.is_periodic = 1 1 1``), for example for
+homogeneous isotropic turbulence.  The vertical momentum, the stresses and the projection treat
+the bottom and top :math:`z`-faces as periodic only in an anelastic run
+(``erf.compressibility_type = Anelastic``) on a flat mesh (``erf.terrain_type = None``) without
+immersed buildings.  Any other run that is periodic in :math:`z` still treats the vertical
+momentum at the bottom and top faces as at a wall.
+
 Each of these types of physical boundary condition has a mapping to a mathematical boundary condition
 for each type; this is summarized in the table below.
 

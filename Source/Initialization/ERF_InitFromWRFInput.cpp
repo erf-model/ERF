@@ -581,9 +581,16 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
     // A level put together from several files takes each file's part; a field that the
     // files do not give on every column of the level is reported and not held.
     const bool read_surface_fields = reads_wrf_surface_fields();
+    const bool read_building_heights = reads_wrf_building_heights(lev);
+    const bool read_any_surface_fields = read_surface_fields || read_building_heights;
     wrf_surface_fields.clear(lev);
-    if (read_surface_fields) {
-        for (const auto& d : WRFSurfaceFields::catalog()) { NC_names.push_back(d.nc_name); }
+    if (read_any_surface_fields) {
+        for (const auto& d : WRFSurfaceFields::catalog()) {
+            const bool building = (d.id == WRFSurfaceFields::Field::BuildingHeights);
+            if ((building && read_building_heights) || (!building && read_surface_fields)) {
+                NC_names.push_back(d.nc_name);
+            }
+        }
     }
     int nvar = NC_names.size();
 
@@ -776,7 +783,15 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
             // With a land model these names are its required inputs; without one they
             // are the optional fields of wrf_surface_fields.
             const WRFSurfaceFields::Descriptor* sfc_desc =
-                read_surface_fields ? WRFSurfaceFields::find(var_name) : nullptr;
+                read_any_surface_fields ? WRFSurfaceFields::find(var_name) : nullptr;
+            if (sfc_desc != nullptr) {
+                const bool building =
+                    (sfc_desc->id == WRFSurfaceFields::Field::BuildingHeights);
+                if ((building && !read_building_heights) ||
+                    (!building && !read_surface_fields)) {
+                    sfc_desc = nullptr;
+                }
+            }
             const bool is_surface_field = (sfc_desc != nullptr);
             has_fallback_behavior = has_fallback_behavior || is_surface_field;
             if (!success && !has_fallback_behavior) {
@@ -1341,6 +1356,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                   });
               }
               (lmask_lev[lev])[0]->FillBoundary(geom[lev].periodicity());
+              if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+                  capture_underlying_landmask(lev);
+              }
           }
 
           // Initialize Landtype
@@ -1547,7 +1565,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
     } // idx
 
     // After the last file: reduce the checks over the ranks, report, fill the ghost cells
-    if (read_surface_fields) { wrf_surface_fields.finish_level(lev, geom[lev].periodicity()); }
+    if (read_any_surface_fields) { wrf_surface_fields.finish_level(lev, geom[lev].periodicity()); }
 
     // NOTE: wrfinput carries the physical velocities (WRF's coupled momenta are
     //       mu u / m_y, mu v / m_x and mu w / m_y), and ERF holds the physical velocities

@@ -12,6 +12,23 @@
         std::unique_ptr<amrex::MultiFab>& z_phys_cc,
         const amrex::Vector<amrex::Real>& zlevels_stag) override;
 
+    void add_custom_scalar_sources (
+        const double& time,
+        const amrex::MultiFab& cons_state,
+        amrex::MultiFab& cc_src,
+        const amrex::Geometry& geom) override;
+
+    void add_custom_momentum_sources (
+        const double& time,
+        const amrex::MultiFab& cons_state,
+        const amrex::MultiFab& xvel,
+        const amrex::MultiFab& yvel,
+        const amrex::MultiFab& zvel,
+        amrex::MultiFab& xmom_src,
+        amrex::MultiFab& ymom_src,
+        amrex::MultiFab& zmom_src,
+        const amrex::Geometry& geom) override;
+
     void update_w_subsidence (
         const double& /*time*/,
         amrex::Vector<amrex::Real>& wbar,
