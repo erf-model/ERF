@@ -81,7 +81,7 @@ def main(argv):
     for pair in a.pairs:
         plotfile, row = pair.rsplit(":", 1)
         row = int(row)
-        t, lpot, lkin, ltot = rows[row - 1 if row > 0 else row]
+        t, lpot, lkin, ltot = rows[row - 1 if row > 0 else row][:4]
         pot, kin = plotfile_energy(plotfile)
         for name, logged, ref in (("Ea_pot", lpot, pot), ("Ea_kin", lkin, kin)):
             rel = abs(logged - ref) / abs(ref) if ref != 0.0 else abs(logged)
