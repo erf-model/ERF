@@ -412,6 +412,9 @@ ERF::ERF_shared ()
     two_stream_rad.resize(nlevs_max);
     force_restore_land.resize(nlevs_max, solverChoice.radChoice);
     two_stream_rad.attach_land(&force_restore_land);
+    // The soil categories of a level, for the heat capacity from the soil
+    // (erf.radiation.seb_heat_capacity_from_soil_water with seb_soil_type_from_file).
+    force_restore_land.set_type_maps_source([this] (int l) { return seb_type_maps(l); });
     rrtmgp_land.resize(nlevs_max, force_restore_land, solverChoice.radChoice);
 
     // NOTE: size lsm before readparams (chooses the model at all levels)

@@ -679,6 +679,50 @@ function(add_test_two_stream_seb_hydrology TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/deep/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/two_level_subcycled/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_hydrology)
 
+# The surface heat capacity from the soil water (erf.radiation.seb_heat_capacity_from_soil_water,
+# seb_soil_surface_heat_capacity in ERF_SimplifiedSEB.H) on the TwoStream_SEBSoilHeatCapacity deck:
+# each column's capacity is 1 / C_G of Noilhan and Planton (1989) Eq. 9 with Noah-MP's soil
+# properties at its deep water, and the balance uses that of the deep water at the start of the
+# step; without the input, the one capacity of before; across a restart; on two levels; and with
+# the soil categories of a wrfinput file (only with NetCDF and Python's netCDF4)
+# (Tests/RunTwoStreamSEBSoilHeatCapacity.cmake,
+# Tests/test_files/TwoStream_SEBSoilHeatCapacity/check_two_stream_seb_soil_heat_capacity.py).
+function(add_test_two_stream_seb_soil_heat_capacity TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSoilHeatCapacity")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_map_dir "")
+    if(ERF_ENABLE_NETCDF)
+        execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                        RESULT_VARIABLE _netcdf4_status OUTPUT_QUIET ERROR_QUIET)
+        if(_netcdf4_status EQUAL 0)
+            set(_map_dir "${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBTypeMaps")
+        endif()
+    endif()
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSoilHeatCapacity.i"
+        "-DMAP_DIR=${_map_dir}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity/check_two_stream_seb_soil_heat_capacity.py"
+        "-DSTEPS=10"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilHeatCapacity.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/water/simulation.log;${CURRENT_TEST_BINARY_DIR}/fixed/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_soil_heat_capacity)
+
 # The force-restore snow layer (erf.radiation.seb_snow_enable, ERF_ForceRestoreSnow.H) on the
 # TwoStream_SEBSnow deck: without snow, where the answers must be those of the deck without
 # the snow layer (fcompare); a 50 kg/m^2 snowpack melting, which must hold the surface at
@@ -4311,6 +4355,8 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     # The same deck with the force-restore hydrology: rain in, runoff, the deep reservoir,
     # drainage and the deep temperature, across a restart and on two levels.
     add_test_two_stream_seb_hydrology(TwoStream_SEBHydrology)
+    # The surface heat capacity of each column from its soil and its deep water.
+    add_test_two_stream_seb_soil_heat_capacity(TwoStream_SEBSoilHeatCapacity)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
@@ -4338,6 +4384,40 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSurfaceLayerFluxes.i
                  "seb_hfx_default = 10 is not used"
                  "erf.radiation.seb_hfx_default=10")
+
+  # Each start-up check of erf.radiation.seb_heat_capacity_from_soil_water stops the
+  # run with its own message: one step of a deck that reaches it.
+  set(_shc erf.radiation.seb_heat_capacity_from_soil_water=true)
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_heat_capacity_from_soil_water = true needs erf.radiation.seb_prognostic_enable"
+                 "${_shc} erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortNeedsSoilType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_heat_capacity_from_soil_water = true needs erf.radiation.seb_soil_type"
+                 "${_shc}")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortNeedsDeep
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_heat_capacity_from_soil_water = true needs erf.radiation.seb_deep_prognostic_enable"
+                 "${_shc} erf.radiation.seb_soil_type=6")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortGiven
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity
+                 TwoStream_SEBSoilHeatCapacity.i
+                 "do not give erf.radiation.seb_surface_heat_capacity as well"
+                 "erf.radiation.seb_surface_heat_capacity=1.0e5")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortSnow
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity
+                 TwoStream_SEBSoilHeatCapacity.i
+                 "seb_heat_capacity_from_soil_water = true cannot be used with erf.radiation.seb_snow_enable"
+                 "erf.radiation.seb_snow_enable=true")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortSoilIce
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity
+                 TwoStream_SEBSoilHeatCapacity.i
+                 "seb_heat_capacity_from_soil_water = true cannot be used with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_soil_freezing_enable=true")
 
   # Each start-up check of the force-restore hydrology stops the run with its own message:
   # one step of the deck above per check, with the inputs that reach it.

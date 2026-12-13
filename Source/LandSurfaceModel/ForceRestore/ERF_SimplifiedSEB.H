@@ -410,4 +410,28 @@ amrex::Real seb_force_restore_heat_capacity (amrex::Real lambda, amrex::Real c, 
     return amrex::Real(0.5) * std::sqrt(lambda * c * tau / amrex::Real(3.14159265358979323846));
 }
 
+/**
+ * @brief Surface heat capacity [J/m^2/K] of the force-restore balance over a Noah-MP soil
+ * at the volumetric water content theta: seb_force_restore_heat_capacity of the soil's
+ * heat capacity (seb_soil_heat_capacity) and conductivity (seb_soil_thermal_conductivity)
+ * at theta, held in [0, theta_sat]. This is 1 / C_G of Noilhan and Planton (1989),
+ * Eq. (9), C_G = 2 sqrt(pi / (lambda c tau)), with Noah-MP's soil properties in place of
+ * McCumber and Pielke's (their Eq. 10 is a power-law fit of Eq. 9 with those).
+ *
+ * @param theta     volumetric liquid water content [m^3/m^3]
+ * @param theta_sat porosity (MAXSMC) [m^3/m^3]
+ * @param quartz    quartz fraction (QTZ) [1]
+ * @param c_soil    heat capacity of the soil solids (CSOIL_DATA) [J/m^3/K]
+ * @param tau       restore period [s]
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real seb_soil_surface_heat_capacity (amrex::Real theta, amrex::Real theta_sat,
+                                            amrex::Real quartz, amrex::Real c_soil,
+                                            amrex::Real tau)
+{
+    const amrex::Real w = amrex::min(theta_sat, amrex::max(amrex::Real(0.0), theta));
+    return seb_force_restore_heat_capacity(seb_soil_thermal_conductivity(w, theta_sat, quartz),
+                                           seb_soil_heat_capacity(w, theta_sat, c_soil), tau);
+}
+
 #endif // ERF_SIMPLIFIED_SEB_H_
