@@ -310,7 +310,7 @@ several heights above local ground in the second 2D output stream:
    erf.plot2d.level_set.agl10.coordinate = height_agl
    erf.plot2d.level_set.agl10.units = m
    erf.plot2d.level_set.agl10.values = 5.0 7.5 10.0 12.5
-   erf.plot2d.level_set.agl10.fields = terrain_IB_mask ibseb_nfaces ibseb_tskin ibseb_H scalar theta u_east v_north w wind_speed
+   erf.plot2d.level_set.agl10.fields = terrain_IB_mask ibseb_nfaces ibseb_tskin ibseb_H theta u_east v_north w wind_speed
 
 .. _sec:Plotfile2DSampledMetadata:
 
@@ -320,7 +320,8 @@ AMReX metadata and NetCDF limitations
 Sampled-level metadata records ``source_field`` and ``vertical_coordinate`` in
 the native AMReX ``2DMetadata.json`` sidecar. NetCDF 2D output uses the same
 sampled-level variable names, but it does not write sampled-level metadata
-attributes.
+attributes. The ``interpolation`` value is ``nearest`` for immersed diagnostics
+and otherwise records the configured level-set interpolation.
 
 The sampled-level record has this form:
 

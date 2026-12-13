@@ -2627,6 +2627,44 @@ TEST(Plotfile2DMetadata, FormatsSampledWindLevelMetadata)
     EXPECT_EQ(descriptors[3].sampled_level->vertical_coordinate.canonical_units, "Pa");
 }
 
+// Motivation: Immersed diagnostics are sampled from a cell, so their metadata
+// must not advertise the level set's interpolation rule.
+TEST(Plotfile2DMetadata, ImmersedDiagnosticsAdvertiseNearestSampling)
+{
+    SampledLevelDefinition agl;
+    agl.name = "immersed";
+    agl.coordinate = SampledCoordinate::HeightAGL;
+    agl.units = "m";
+    agl.values = {amrex::Real(10.0)};
+    agl.fields = {"terrain_IB_mask", "ibseb_nfaces", "ibseb_tskin", "ibseb_H", "theta"};
+    agl.interpolation = SampledInterpolation::Linear;
+
+    const auto descriptors =
+        build_sampled_level_output_descriptors_from_definitions(
+            amrex::Vector<SampledLevelDefinition>{agl},
+            amrex::Vector<std::string>{},
+            SolverChoice());
+
+    ASSERT_EQ(descriptors.size(), 5u);
+    ASSERT_TRUE(descriptors[0].sampled_level.has_value());
+    ASSERT_TRUE(descriptors[1].sampled_level.has_value());
+    ASSERT_TRUE(descriptors[2].sampled_level.has_value());
+    ASSERT_TRUE(descriptors[3].sampled_level.has_value());
+    ASSERT_TRUE(descriptors[4].sampled_level.has_value());
+    EXPECT_EQ(descriptors[0].sampled_level->vertical_coordinate.interpolation, "nearest");
+    EXPECT_EQ(descriptors[1].sampled_level->vertical_coordinate.interpolation, "nearest");
+    EXPECT_EQ(descriptors[2].sampled_level->vertical_coordinate.interpolation, "nearest");
+    EXPECT_EQ(descriptors[3].sampled_level->vertical_coordinate.interpolation, "nearest");
+    EXPECT_EQ(descriptors[4].sampled_level->vertical_coordinate.interpolation, "linear");
+
+    const std::string json = format_2d_metadata_json(descriptors);
+    EXPECT_TRUE(contains(json, "\"source_field\": \"terrain_IB_mask\""));
+    EXPECT_TRUE(contains(json, "\"source_field\": \"ibseb_nfaces\""));
+    EXPECT_TRUE(contains(json, "\"source_field\": \"ibseb_tskin\""));
+    EXPECT_TRUE(contains(json, "\"source_field\": \"ibseb_H\""));
+    EXPECT_TRUE(contains(json, "\"interpolation\": \"nearest\""));
+}
+
 // Motivation: Water-path diagnostics should disappear from the available list
 // when the active moisture model does not expose the corresponding conserved
 // species.
