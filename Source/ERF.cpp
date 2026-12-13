@@ -2291,6 +2291,17 @@ ERF::check_dirichlet_file_faces ()
 }
 
 void
+ERF::read_first_bndry_planes (Real time)
+{
+    // Read the "time.dat" file to know what data is available
+    m_r2d->read_time_file();
+
+    // We haven't populated dt yet, set to 0 to ensure assert doesn't crash
+    double dt_dummy = 0.0;
+    m_r2d->read_input_files(static_cast<double>(time)+start_time,dt_dummy,m_bc_extdir_vals);
+}
+
+void
 ERF::InitData_post ()
 {
     check_dirichlet_file_faces();
@@ -2518,13 +2529,10 @@ ERF::InitData_post ()
     }
 #endif
 
-    if (input_bndry_planes) {
-        // Read the "time.dat" file to know what data is available
-        m_r2d->read_time_file();
-
-        // We haven't populated dt yet, set to 0 to ensure assert doesn't crash
-        double dt_dummy = 0.0;
-        m_r2d->read_input_files(t_new[0]+start_time,dt_dummy,m_bc_extdir_vals);
+    // A run that starts from scratch has read the planes already, before its first gridding
+    //    (MakeNewLevelFromScratch); a restart reads them here
+    if (input_bndry_planes && !m_r2d->files_read()) {
+        read_first_bndry_planes(t_new[0]);
     }
 
     // The custom rhotheta, moisture and subsidence forcing of each level; a level made or
@@ -4473,10 +4481,12 @@ ERF::interp_land_masks_from_coarse (int lev)
                  { return (v[l].empty()) ? nullptr : v[l][0].get(); };
 
     Vector<iMultiFab*> fine = {entry(    lmask_lev,lev),
+                               underlying_lmask_lev[lev].get(),
                                entry(land_type_lev,lev),
                                entry(soil_type_lev,lev)};
 
     Vector<iMultiFab*> crse = {entry(    lmask_lev,lev-1),
+                               underlying_lmask_lev[lev-1].get(),
                                entry(land_type_lev,lev-1),
                                entry(soil_type_lev,lev-1)};
 
@@ -4488,7 +4498,8 @@ ERF::interp_land_masks_from_coarse (int lev)
     {
         if (!fine[n] || !crse[n]) { continue; }
 
-        // The land mask is the first of the three above
+        // The current land mask is the first of the four above.  The second
+        // is its underlying 0/1 version and must never retain building value 2.
         const bool is_lmask = (n == 0);
 
         IntVect ngc = crse[n]->nGrowVect(); ngc[2] = 0;
@@ -5341,6 +5352,7 @@ ERF::ReadParameters ()
 
         int nlevs_max = max_level + 1;
         istep.resize(nlevs_max, 0);
+        if_level_creation_time.resize(nlevs_max, 0.0);
         nsubsteps.resize(nlevs_max, 1);
         rad_interp_from_coarse_pending.resize(nlevs_max, 0);
         // This is the default

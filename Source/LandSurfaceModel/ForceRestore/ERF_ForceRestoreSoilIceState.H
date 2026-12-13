@@ -77,7 +77,7 @@ public:
      * @param t_deep    deep temperature [K], changed by the latent heat
      * @param q_s       surface layer liquid water content [m^3/m^3], updated
      * @param q_deep    column liquid water content [m^3/m^3], updated
-     * @param swe       snow water equivalent [kg/m^2] after the snow step, or nullptr
+     * @param swe       snow water equivalent [kg/m^2] at the start of the step (before the snow step), or nullptr
      * @param veg       vegetation fraction of each column, or nullptr for bare ground
      * @param veg_comp  component of @p veg
      * @param footprint building footprints, or nullptr

@@ -6,6 +6,7 @@
 #include "AMReX_REAL.H"
 #include "ERF_ProbCommon.H"
 #include "Prob/ERF_CloudChamber.H"
+#include "Prob/ERF_HITAnelastic.H"
 
 class Problem : public ProblemBase
 {
@@ -19,6 +20,7 @@ public:
 
 private:
     erf_cloud_chamber::Initialization m_cloud_chamber_config;
+    erf_hit_anelastic::Config m_hit_anelastic_config;
 };
 
 #endif
