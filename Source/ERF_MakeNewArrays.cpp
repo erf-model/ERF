@@ -898,7 +898,7 @@ ERF::update_diffusive_arrays (int lev, const BoxArray& ba, const DistributionMap
         Tau[lev][TauType::tau12] = std::make_unique<MultiFab>( ba12, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau12]->setVal(zero);
         Tau[lev][TauType::tau13] = std::make_unique<MultiFab>( ba13, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau13]->setVal(zero);
         Tau[lev][TauType::tau23] = std::make_unique<MultiFab>( ba23, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau23]->setVal(zero);
-        if (l_use_terrain || (l_Surf_X || l_Surf_Y)) {
+        if (l_use_terrain || SolverChoice::mesh_type == MeshType::StretchedDz || (l_Surf_X || l_Surf_Y)) {
             Tau[lev][TauType::tau21] = std::make_unique<MultiFab>( ba12, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau21]->setVal(zero);
             Tau[lev][TauType::tau31] = std::make_unique<MultiFab>( ba13, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau31]->setVal(zero);
             Tau[lev][TauType::tau32] = std::make_unique<MultiFab>( ba23, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau32]->setVal(zero);
@@ -1131,7 +1131,8 @@ ERF::init_zphys (int lev, double elapsed_time, bool make_immersed_geometry)
     {
         build_zphys_nd(lev, (lev > 0) ? z_phys_nd[lev-1].get() : nullptr, *z_phys_nd[lev], elapsed_time);
 
-        z_phys_nd[lev]->FillBoundary(geom[lev].periodicity());
+        Periodicity xy_per(IntVect(geom[lev].isPeriodic(0), geom[lev].isPeriodic(1), 0));
+        z_phys_nd[lev]->FillBoundary(xy_per);
 
         if (lev == 0) {
             Real zmax = z_phys_nd[0]->max(0,0,false);
