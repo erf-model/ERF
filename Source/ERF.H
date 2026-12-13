@@ -1684,6 +1684,10 @@ private:
     void init_bcs ();
     void init_phys_bcs (bool& read_prim_theta);
 
+    // Read the boundary planes' time file and the first planes, for the time (without
+    //    start_time) the run starts at; after init_bcs, which sets m_bc_extdir_vals
+    void read_first_bndry_planes (amrex::Real time);
+
     // The EB factories of a level on the grids (ba, dm), built before init_stuff needs them
     void make_eb_factories (int lev, const amrex::BoxArray& ba, const amrex::DistributionMapping& dm);
 

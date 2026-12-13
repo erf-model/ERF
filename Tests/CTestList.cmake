@@ -764,7 +764,7 @@ function(add_test_two_stream_seb_soil_ice TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_melt_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_soil_ice)
 
 # The land mask in the two-stream force-restore balance: the case's deck with erf.is_land = 1
@@ -3401,7 +3401,21 @@ add_test_restart_parity(ABL_BndryPlanes_Stale ABL_BndryPlanes_Restart 4 8
 #                  the boundary type of the component index left qv at 0.
 #                  With one scalar the two coincide and the test checks the plain
 #                  read.
+#   _RefinedLevel: the reader starts with a refined level on its inflow face. The
+#                  gridding that follows level 0 at a fresh start tags level 0,
+#                  which fills its ghost cells from the planes; they were read only
+#                  after that gridding, and the run stopped with a segmentation
+#                  fault in ReadBndryPlanes::interp_in_time.
+# Arguments after MAX are further inputs for the reader; with any, the reader's
+# last plotfile must hold a refined level.
 function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
+    set(_reader_options "${ARGN}")
+    set(_require_level_1 OFF)
+    if(_reader_options)
+        set(_require_level_1 ON)
+    endif()
+    # The reader's options go through the -D below as one string, with | between them
+    string(REPLACE ";" "|" _reader_options "${_reader_options}")
     set(TEST_FILES_DIR BndryPlanes_Ingest)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -3419,6 +3433,8 @@ function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
         "-DFIELD=${FIELD}"
         "-DMIN=${MIN}"
         "-DMAX=${MAX}"
+        "-DREADER_OPTIONS=${_reader_options}"
+        "-DREQUIRE_LEVEL_1=${_require_level_1}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesIngest.cmake)
     set_tests_properties(${TEST_NAME} PROPERTIES
         TIMEOUT 600
@@ -3428,6 +3444,9 @@ function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
 endfunction()
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_VelocityOnly "velocity" x_velocity 4.5 15.0)
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_Qv "temperature density velocity qv" qv 1.0e-4 6.0e-3)
+add_test_bndry_planes_ingest(BndryPlanes_Ingest_RefinedLevel "velocity" x_velocity 4.5 15.0
+    "amr.max_level=1" "amr.ref_ratio=2 2 2" "amr.n_error_buf=0" "erf.refinement_indicators=box1"
+    "erf.box1.max_level=1" "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
 # Planes ingested on the x faces of a y-periodic domain, from a writer whose planes vary
 # along y (Tests/RunBndryPlanesGold.cmake): the ghost cells beside the x faces at the y seam
 # take the plane at the periodic image, as the interior cells across the seam do. The reader's
