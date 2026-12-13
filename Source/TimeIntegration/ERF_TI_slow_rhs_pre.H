@@ -144,15 +144,12 @@
 
         // *****************************************************************************
         // The last step's microphysical heating (erf.lagged_mp_heating), added AFTER
-        // make_sources, which resets cc_src at every RK stage: c0 h^n + c1 h^{n-1}
-        // (erf.lagged_mp_heating_weights). It is the same at every stage, so the step
-        // adds dt times it to (rho theta), spread over the acoustic substeps; Advance takes
-        // that back out before the microphysics runs again.
+        // make_sources, which resets cc_src at every RK stage. It is the same at every
+        // stage, so the step adds dt * mp_heating to (rho theta), spread over the acoustic
+        // substeps; Advance takes that back out before the microphysics runs again.
         // *****************************************************************************
         if (solverChoice.lagged_mp_heating) {
-            const auto& c = solverChoice.lagged_mp_heating_weights;
-            MultiFab::Saxpy(cc_src, c[0], *mp_heating[level], 0, RhoTheta_comp, 1, 0);
-            MultiFab::Saxpy(cc_src, c[1], *mp_heating[level], 1, RhoTheta_comp, 1, 0);
+            MultiFab::Add(cc_src, *mp_heating[level], 0, RhoTheta_comp, 1, 0);
         }
 
 #ifdef ERF_USE_DUST

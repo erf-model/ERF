@@ -5271,14 +5271,11 @@ List of Parameters
 |                                   | the microphysics runs. The total heating is unchanged,   |                      |                  |
 |                                   | but the jump at fixed rho after the step shrinks to the  |                      |                  |
 |                                   | change in heating from one step to the next (WRF's       |                      |                  |
-|                                   | h_diabatic). Also lags                                   |                      |                  |
+|                                   | h_diabatic). In saturated air, heating after the step    |                      |                  |
+|                                   | damps sound waves; the lag keeps them much closer to a   |                      |                  |
+|                                   | small-time-step reference. Also lags                     |                      |                  |
 |                                   | erf.custom_rhotheta_forcing_after_step. Not with         |                      |                  |
 |                                   | erf.moisture_tight_coupling                              |                      |                  |
-+-----------------------------------+----------------------------------------------------------+----------------------+------------------+
-| **erf.lagged_mp_heating_weights** | With erf.lagged_mp_heating, the dycore applies           | Two Reals            | 1 0              |
-|                                   | c0 h^n + c1 h^{n-1} of the heating after the last two    |                      |                  |
-|                                   | steps. 1 0 is WRF's; 0.5 0.5 does not amplify a sign     |                      |                  |
-|                                   | flip every step                                          |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
 |                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |

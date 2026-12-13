@@ -340,7 +340,7 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
 
     // The lagged microphysical heating starts at zero: the first step heats impulsively
     if (solverChoice.lagged_mp_heating) {
-        mp_heating[lev] = std::make_unique<MultiFab>(ba, dm, 2, 0);
+        mp_heating[lev] = std::make_unique<MultiFab>(ba, dm, 1, 0);
         mp_heating[lev]->setVal(zero);
     }
 

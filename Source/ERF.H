@@ -2093,9 +2093,8 @@ private:
 
     // Used only for fast substepping
     amrex::Vector<amrex::MultiFab> lagged_delta_rt;
-    // The heating at fixed rho after the last two steps as (rho theta) tendencies, h^n and
-    // h^{n-1}; the dycore of this step applies c0 h^n + c1 h^{n-1}, and Advance takes it
-    // back out before the microphysics (erf.lagged_mp_heating, erf.lagged_mp_heating_weights)
+    // The last step's microphysical heating as a (rho theta) tendency, added to the slow RHS
+    // of this step and removed before the microphysics (erf.lagged_mp_heating)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_heating;
     amrex::Vector<amrex::MultiFab> avg_xmom;
     amrex::Vector<amrex::MultiFab> avg_ymom;

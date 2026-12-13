@@ -27,13 +27,13 @@
     auto ramp = [heat_ramp_time] (Real s) {
         if (s <= zero) { return zero; }
         if (s >= heat_ramp_time) { return one; }
-        const Real sn = std::sin(myhalf * Real(M_PI) * s / heat_ramp_time);
+        const Real sn = std::sin(myhalf * PI * s / heat_ramp_time);
         return sn * sn;
     };
     const Real t = static_cast<Real>(time);
     Real amp = heat_amp * (ramp(t - heat_t_on) - ramp(t - heat_t_off));
     if (heat_period > zero) {
-        amp *= std::sin(two * Real(M_PI) * (t - heat_t_on) / heat_period);
+        amp *= std::sin(two * PI * (t - heat_t_on) / heat_period);
     }
 
     const auto geomdata = geom.data();

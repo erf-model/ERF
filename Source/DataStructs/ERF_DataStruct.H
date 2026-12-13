@@ -977,12 +977,6 @@ struct SolverChoice {
         // and erf.custom_rhotheta_forcing_after_step) over this step's RK stages and acoustic
         // substeps, then take it back out before those updates run again (WRF's h_diabatic)
         pp.queryAdd("lagged_mp_heating",lagged_mp_heating);
-        // The dycore applies c0 h^n + c1 h^{n-1} of the heating of the last two steps:
-        // 1 0 is WRF's, 2 -1 extrapolates, 0.5 0.5 averages out a sign flip every step
-        if (pp.queryarr("lagged_mp_heating_weights", lagged_mp_heating_weights) &&
-            lagged_mp_heating_weights.size() != 2) {
-            amrex::Abort("erf.lagged_mp_heating_weights takes two numbers");
-        }
         if (lagged_mp_heating && moisture_tight_coupling) {
             amrex::Abort("erf.lagged_mp_heating needs the microphysics after the dycore: "
                          "it cannot be used with erf.moisture_tight_coupling = true");
@@ -3864,7 +3858,6 @@ struct SolverChoice {
 
     bool moisture_tight_coupling {false};
     bool lagged_mp_heating {false};
-    amrex::Vector<amrex::Real> lagged_mp_heating_weights {amrex::Real(1), amrex::Real(0)};
 
     std::string windfarm_loc_table, windfarm_spec_table, windfarm_spec_table_extra;
     std::string windfarm_blade_table, windfarm_airfoil_tables;
@@ -4221,8 +4214,6 @@ struct SolverChoice {
  * @var SolverChoice::lagged_mp_heating
  * @brief Whether the last step's microphysical heating is applied through the RK stages and
  *        acoustic substeps and removed again before the microphysics (WRF's h_diabatic).
- * @var SolverChoice::lagged_mp_heating_weights
- * @brief c0, c1: the dycore applies c0 h^n + c1 h^{n-1}, h^n the heating after the last step.
  * @var SolverChoice::windfarm_loc_table
  * @brief Wind-farm location table path.
  * @var SolverChoice::windfarm_spec_table

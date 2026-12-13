@@ -2408,7 +2408,7 @@ ERF::ReadCheckpointFile ()
         if (solverChoice.lagged_mp_heating) {
             if (!read_checkpoint_mf_if_present(*mp_heating[lev],
                     MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MPHeating"),
-                    lev, 0, 0, mp_heating[lev]->nComp(), IntVect(0))) {
+                    lev, 0, 0, 1, IntVect(0))) {
                 amrex::Print() << "Checkpoint has no lagged microphysical heating on level " << lev
                                << "; it starts from zero" << std::endl;
             }
