@@ -1638,7 +1638,9 @@ List of Parameters
 |                                     | state and c_0^2 = gamma p_0/rho_0. Columns are time,     |                    |                  |
 |                                     | Ea_pot, Ea_kin, Ea_tot, then P_heat, the integral of     |                    |                  |
 |                                     | p' Q / theta_0 for the custom theta source Q (0          |                    |                  |
-|                                     | without one), and p_mean, the volume mean of p',         |                    |                  |
+|                                     | without one), p_mean, the volume mean of p', and         |                    |                  |
+|                                     | dps_dt, the level-0 mean of |dp/dt| in the lowest cells  |                    |                  |
+|                                     | since the last row,                                      |                    |                  |
 |                                     | written every erf.sum_interval steps or                  |                    |                  |
 |                                     | erf.sum_period seconds                                   |                    |                  |
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -5245,6 +5247,11 @@ List of Parameters
 |                                   | h_diabatic). Also lags                                   |                      |                  |
 |                                   | erf.custom_rhotheta_forcing_after_step. Not with         |                      |                  |
 |                                   | erf.moisture_tight_coupling                              |                      |                  |
++-----------------------------------+----------------------------------------------------------+----------------------+------------------+
+| **erf.lagged_mp_heating_weights** | With erf.lagged_mp_heating, the dycore applies           | Two Reals            | 1 0              |
+|                                   | c0 h^n + c1 h^{n-1} of the heating after the last two    |                      |                  |
+|                                   | steps. 1 0 is WRF's; 0.5 0.5 does not amplify a sign     |                      |                  |
+|                                   | flip every step                                          |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
 |                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |

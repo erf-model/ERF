@@ -2054,8 +2054,9 @@ private:
 
     // Used only for fast substepping
     amrex::Vector<amrex::MultiFab> lagged_delta_rt;
-    // The last step's microphysical heating as a (rho theta) tendency, added to the slow RHS
-    // of this step and removed before the microphysics (erf.lagged_mp_heating)
+    // The heating at fixed rho after the last two steps as (rho theta) tendencies, h^n and
+    // h^{n-1}; the dycore of this step applies c0 h^n + c1 h^{n-1}, and Advance takes it
+    // back out before the microphysics (erf.lagged_mp_heating, erf.lagged_mp_heating_weights)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_heating;
     amrex::Vector<amrex::MultiFab> avg_xmom;
     amrex::Vector<amrex::MultiFab> avg_ymom;
@@ -3182,6 +3183,9 @@ private:
     std::unique_ptr<std::fstream> acoustic_datalog;
     std::string acoustic_datalogname;
     amrex::GpuArray<amrex::Real,AMREX_SPACEDIM> acoustic_ref_vel{{amrex::Real(0),amrex::Real(0),amrex::Real(0)}};
+    // Level-0 pressure in the lowest cells at the last acoustic log, for |dp_s/dt|
+    std::unique_ptr<amrex::MultiFab> acoustic_ps_prev;
+    double acoustic_ps_prev_time = 0.0;
 
     //! The filename of the ith datalog file.
     [[nodiscard]] std::string DataLogName (int i) const noexcept { return datalogname[i]; }

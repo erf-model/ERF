@@ -606,17 +606,20 @@ void
 fill_mp_heating (MultiFab& dst, const MultiFab* old_mf, const MultiFab* crse_mf,
                  const Geometry& crse_geom, const Geometry& fine_geom, const IntVect& ratio)
 {
+    const int ncomp = dst.nComp();
     dst.setVal(0.0);
     if (crse_mf != nullptr) {
-        Vector<BCRec> bcs(1); // unused by pc_interp, which needs no coarse ghost cells
-        for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
-            bcs[0].setLo(dir, BCType::foextrap);
-            bcs[0].setHi(dir, BCType::foextrap);
+        Vector<BCRec> bcs(ncomp); // unused by pc_interp, which needs no coarse ghost cells
+        for (int n = 0; n < ncomp; ++n) {
+            for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+                bcs[n].setLo(dir, BCType::foextrap);
+                bcs[n].setHi(dir, BCType::foextrap);
+            }
         }
-        InterpFromCoarseLevel(dst, IntVect(0), IntVect(0), *crse_mf, 0, 0, 1,
+        InterpFromCoarseLevel(dst, IntVect(0), IntVect(0), *crse_mf, 0, 0, ncomp,
                               crse_geom, fine_geom, ratio, &pc_interp, bcs, 0);
     }
-    if (old_mf != nullptr) { dst.ParallelCopy(*old_mf, 0, 0, 1); }
+    if (old_mf != nullptr) { dst.ParallelCopy(*old_mf, 0, 0, ncomp); }
 }
 } // namespace erf_detail_MakeNewLevel
 using namespace erf_detail_MakeNewLevel;

@@ -607,6 +607,9 @@ ERF::sum_energy_quantities (double time)
  * For a uniform base state, the energy without it is
  * Ea_tot - V p_mean^2 / (2 rho_0 c_0^2).
  *
+ * dps_dt is the mean over the columns of level 0 of |dp/dt| in the lowest cells, from the
+ * change since the last call (WRF's measure of acoustic noise); log every step for it.
+ *
  * @param time Current time
  */
 void
@@ -689,6 +692,43 @@ ERF::sum_acoustic_energy (double time)
         vol     += volWgtSumMF(lev, ea, 4, dJ, mfx, mfy, true, true);
     }
 
+    // The domain mean of |dp_s/dt| on level 0, WRF's measure of acoustic noise, from the
+    // pressure in the lowest cells and its value at the last call (0 on the first call, or
+    // after the grids change)
+    Real dps_dt = zero;
+    {
+        const int klo = geom[0].Domain().smallEnd(2);
+        MultiFab ps(grids[0], dmap[0], 1, 0);
+        ps.setVal(zero);
+        for (MFIter mfi(ps, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+        {
+            Box bx = mfi.tilebox();
+            if (bx.smallEnd(2) > klo) { continue; }
+            bx.setBig(2, klo);
+            const Array4<Real>&       ps_arr   = ps.array(mfi);
+            const Array4<const Real>& cons_arr = vars_new[0][Vars::cons].const_array(mfi);
+            ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                Real qv = (moist_idx.qv >= 0) ? cons_arr(i,j,k,moist_idx.qv)/cons_arr(i,j,k,Rho_comp) : zero;
+                ps_arr(i,j,k) = getPgivenRTh(cons_arr(i,j,k,RhoTheta_comp), qv);
+            });
+        }
+        if (acoustic_ps_prev && acoustic_ps_prev->boxArray() == grids[0] &&
+            acoustic_ps_prev->DistributionMap() == dmap[0] && time > acoustic_ps_prev_time)
+        {
+            MultiFab dps(grids[0], dmap[0], 1, 0);
+            MultiFab::Copy(dps, ps, 0, 0, 1, 0);
+            MultiFab::Subtract(dps, *acoustic_ps_prev, 0, 0, 1, 0);
+            dps.abs(0, 1);
+            const Box& dom = geom[0].Domain();
+            const Real ncol = Real(dom.length(0)) * Real(dom.length(1));
+            dps_dt = dps.sum(0) / (ncol * Real(time - acoustic_ps_prev_time));
+        }
+        acoustic_ps_prev = std::make_unique<MultiFab>(grids[0], dmap[0], 1, 0);
+        MultiFab::Copy(*acoustic_ps_prev, ps, 0, 0, 1, 0);
+        acoustic_ps_prev_time = time;
+    }
+
     const int nfoo = 5;
     Real foo[nfoo] = {ea_pot,ea_kin,ea_heat,pp_sum,vol};
 #ifdef AMREX_LAZY
@@ -712,6 +752,7 @@ ERF::sum_acoustic_energy (double time)
             data_log_acoustic << std::setw(datwidth) << "Ea_tot";
             data_log_acoustic << std::setw(datwidth) << "P_heat";
             data_log_acoustic << std::setw(datwidth) << "p_mean";
+            data_log_acoustic << std::setw(datwidth) << "dps_dt";
             data_log_acoustic << std::endl;
         }
         data_log_acoustic << std::setw(datwidth) << std::setprecision(timeprecision) << time;
@@ -720,6 +761,7 @@ ERF::sum_acoustic_energy (double time)
         data_log_acoustic << std::setw(datwidth) << std::setprecision(datprecision)  << ea_pot + ea_kin;
         data_log_acoustic << std::setw(datwidth) << std::setprecision(datprecision)  << ea_heat;
         data_log_acoustic << std::setw(datwidth) << std::setprecision(datprecision)  << pp_mean;
+        data_log_acoustic << std::setw(datwidth) << std::setprecision(datprecision)  << dps_dt;
         data_log_acoustic << std::endl;
 
       } // if IOProcessor

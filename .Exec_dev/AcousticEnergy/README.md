@@ -45,7 +45,7 @@ e_a = p'^2 / (2 rho_0 c_0^2) + rho_0 |u'|^2 / 2
 where p' = p - p_0 is measured from the hydrostatic base state,
 c_0^2 = gamma p_0 / rho_0, and u' = u - `erf.acoustic_energy_ref_vel` (default `0 0 0`).
 A row is written every `erf.sum_interval` steps or `erf.sum_period` seconds, with
-the columns `time Ea_pot Ea_kin Ea_tot P_heat p_mean` (see the heating test below for the last two).
+the columns `time Ea_pot Ea_kin Ea_tot P_heat p_mean dps_dt` (see the heating test below for P_heat and p_mean; dps_dt is the level-0 mean |dp/dt| in the lowest cells, WRF's noise measure).
 
 ## Scripts
 

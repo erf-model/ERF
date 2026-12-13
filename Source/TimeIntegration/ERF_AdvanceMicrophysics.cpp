@@ -244,18 +244,20 @@ ERF::average_down_precip_accumulators (int lev)
 }
 
 /**
- * With erf.lagged_mp_heating, take dt * mp_heating, which the dycore added to (rho theta)
- * over the step, back out of cons, and keep rho theta_m = rho theta (1 + R_v/R_d q_v) as
- * the microphysics will find it, for set_lagged_mp_heating.
+ * With erf.lagged_mp_heating, take dt * a, which the dycore added to (rho theta) over the
+ * step, back out of cons, and keep rho theta_m = rho theta (1 + R_v/R_d q_v) as the
+ * microphysics will find it, for set_lagged_mp_heating.
  *
- * Over one step (h^n = mp_heating from the step before),
+ * Over one step, with a = c0 h^n + c1 h^{n-1} (erf.lagged_mp_heating_weights; 1 0 is WRF's),
+ * h^n and h^{n-1} the heating of the last two steps,
  *
- *    theta*      = theta^n + dt F_dyn + dt h^n   (the dycore)
- *    theta**     = theta*  - dt h^n              (here)
- *    theta^{n+1} = theta** + dt h^{n+1}          (the microphysics)
+ *    theta*      = theta^n + dt F_dyn + dt a   (the dycore)
+ *    theta**     = theta*  - dt a              (here)
+ *    theta^{n+1} = theta** + dt h^{n+1}        (the microphysics)
  *
  * so the total heating is the microphysics' own, and the jump at fixed rho after the
- * dycore, theta^{n+1} - theta*, is dt (h^{n+1} - h^n) instead of dt h^{n+1}.
+ * dycore, theta^{n+1} - theta*, is dt (h^{n+1} - a) instead of dt h^{n+1}. With c0 + c1 = 1
+ * it vanishes for steady heating.
  *
  * @param[in   ] lev            level
  * @param[inout] cons           conserved state after the dycore
@@ -271,6 +273,8 @@ ERF::remove_lagged_mp_heating (int lev, MultiFab& cons, const double& dt_advance
     const int  qv_comp  = solverChoice.moisture_indices.qv;
     const bool has_qv   = (qv_comp >= 0);
     const Real RvOverRd = R_v / R_d;
+    const Real c0       = solverChoice.lagged_mp_heating_weights[0];
+    const Real c1       = solverChoice.lagged_mp_heating_weights[1];
 
     theta_m_before.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
 
@@ -285,7 +289,8 @@ ERF::remove_lagged_mp_heating (int lev, MultiFab& cons, const double& dt_advance
         const auto& thm_arr  = theta_m_before.array(mfi);
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
-            cons_arr(i,j,k,RhoTheta_comp) -= dt * h_arr(i,j,k);
+            const Real a = c0 * h_arr(i,j,k,0) + c1 * h_arr(i,j,k,1);
+            cons_arr(i,j,k,RhoTheta_comp) -= dt * a;
             const Real qv = (has_qv) ? cons_arr(i,j,k,qv_comp) / cons_arr(i,j,k,Rho_comp) : zero;
             thm_arr(i,j,k) = cons_arr(i,j,k,RhoTheta_comp) * (one + RvOverRd * qv);
         });
@@ -294,7 +299,7 @@ ERF::remove_lagged_mp_heating (int lev, MultiFab& cons, const double& dt_advance
 
 /**
  * With erf.lagged_mp_heating, set mp_heating to the heating the microphysics just applied,
- * for the dycore to spread over the next step (WRF's h_diabatic).
+ * for the dycore to spread over the next step (WRF's h_diabatic), keeping the one before.
  *
  * The pressure follows rho theta_m = rho theta (1 + R_v/R_d q_v), and the acoustic substeps
  * hold q_v at its value at the start of the stage. So the heating is the change in
@@ -333,7 +338,8 @@ ERF::set_lagged_mp_heating (int lev, const MultiFab& cons, const double& dt_adva
         {
             const Real qv  = (has_qv) ? cons_arr(i,j,k,qv_comp) / cons_arr(i,j,k,Rho_comp) : zero;
             const Real fac = one + RvOverRd * qv;
-            h_arr(i,j,k) = (cons_arr(i,j,k,RhoTheta_comp) * fac - thm_arr(i,j,k)) * inv_dt / fac;
+            h_arr(i,j,k,1) = h_arr(i,j,k,0);
+            h_arr(i,j,k,0) = (cons_arr(i,j,k,RhoTheta_comp) * fac - thm_arr(i,j,k)) * inv_dt / fac;
         });
     }
 }
