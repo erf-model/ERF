@@ -192,6 +192,14 @@ if(ERF_ENABLE_TESTS)
   target_link_libraries(erf_triply_periodic_anelastic_check PRIVATE AMReX::amrex)
   target_compile_features(erf_triply_periodic_anelastic_check PRIVATE cxx_std_17)
 
+  # Motivation: stage-level custom 3-D momentum and passive-scalar forcing in
+  # hit_anelastic must conserve mean density and scalar mass while actively
+  # injecting kinetic energy and scalar variance relative to an unforced control.
+  add_executable(erf_hit_anelastic_forcing_check
+    ${CMAKE_CURRENT_SOURCE_DIR}/HITAnelasticForcingCheck.cpp)
+  target_link_libraries(erf_hit_anelastic_forcing_check PRIVATE AMReX::amrex)
+  target_compile_features(erf_hit_anelastic_forcing_check PRIVATE cxx_std_17)
+
   if(ERF_ENABLE_CUDA)
     foreach(_erf_test_tool IN ITEMS
         erf_shoc_plotfile_check
@@ -207,7 +215,8 @@ if(ERF_ENABLE_TESTS)
         erf_immersed_average_down_check
         erf_immersed_cf_heat_balance_check
         erf_immersed_flat_equivalence_check
-        erf_triply_periodic_anelastic_check)
+        erf_triply_periodic_anelastic_check
+        erf_hit_anelastic_forcing_check)
       setup_target_for_cuda_compilation(${_erf_test_tool})
     endforeach()
   endif()
