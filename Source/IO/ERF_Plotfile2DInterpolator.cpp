@@ -6,6 +6,7 @@
 #include "ERF_EarthRelativeWind.H"
 
 #include <AMReX_Math.H>
+#include <algorithm>
 #include <cmath>
 #include <sstream>
 
@@ -219,6 +220,9 @@ fill_sampled_level_component (MultiFab& dst,
     for (MFIter mfi(dst, TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         const Box& bx = mfi.tilebox();
+        const Box source_box = cons.boxArray()[mfi.index()];
+        const int local_klo = std::max(klo, source_box.smallEnd(2));
+        const int local_khi = std::min(khi, source_box.bigEnd(2));
         const auto& dst_arr = dst.array(mfi);
         const auto& cons_arr = cons.const_array(mfi);
         const auto& immersed_arr = is_immersed_field ? immersed_source->const_array(mfi) : cons_arr;
@@ -236,7 +240,7 @@ fill_sampled_level_component (MultiFab& dst,
 
         ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
             if (coordinate == SampledCoordinate::ModelIndex) {
-                if (target_k < klo || target_k > khi) {
+                if (target_k < local_klo || target_k > local_khi) {
                     dst_arr(i, j, k, dst_comp) = missing_value;
                     return;
                 }
@@ -256,7 +260,7 @@ fill_sampled_level_component (MultiFab& dst,
                 return;
             }
 
-            const auto bracket = find_sampled_bracket(coordinate, target, klo, khi, i, j,
+            const auto bracket = find_sampled_bracket(coordinate, target, local_klo, local_khi, i, j,
                                                       cons_arr, z_phys_cc_arr, z_phys_nd_arr, z_sfc_nd_arr, p_hse_arr,
                                                       have_z_phys_cc, use_hse_pressure, moisture_indices);
             if (!bracket.found) {
