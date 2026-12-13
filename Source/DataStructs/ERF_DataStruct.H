@@ -299,6 +299,8 @@ struct MoistureComponentIndices {
 
     // ---------------------------------------------------------------------
     // Conserved-state components: number concentrations (rho-weighted)
+    // state(i,j,k,n*) is rho * (#/kg) = #/m^3; WDM6 uses this value directly
+    // as its concentration, Morrison divides by rho to get #/kg.
     // ---------------------------------------------------------------------
     int nc = absent;  //!< cloud liquid water number
     int ni = absent;  //!< cloud ice number
