@@ -1302,7 +1302,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     qr_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::qr) * fac;
                     qs_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::qs) * fac;
                     qg_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::qg) * fac;
-                    nr_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::nr) * fac;
+                    // nr is stored as is (m^-3), so its inflow is spread over dz alone
+                    nr_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::nr) * inflow_share
+                                     / delz_arr(i,j,khi);
                     for (int n = 0; n < WDM6Sed::NumComps; ++n) {
                         sed_arr(i,j,khi+1,n) += inflow_arr(i,j,khi+1,n) * inflow_share;
                     }
@@ -1530,10 +1532,12 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
                 // The face fluxes are what the cells above each face lose: add the
                 // top-down sums of rho*q*dz now, and subtract them after the substeps.
+                // nr is a concentration (m^-3), which is itself the state RhoQ9, so its
+                // sums are of nr*dz, without rho.
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::qr, i, j, klo, khi, Real(1.0),
                     [&](int kk) { return den_arr(i,j,kk) * qr_arr(i,j,kk) * delz_arr(i,j,kk); });
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::nr, i, j, klo, khi, Real(1.0),
-                    [&](int kk) { return den_arr(i,j,kk) * nr_arr(i,j,kk) * delz_arr(i,j,kk); });
+                    [&](int kk) { return nr_arr(i,j,kk) * delz_arr(i,j,kk); });
 
                 for (int n = 1; n <= mstepmax; ++n) {
                     if (n > col_mstep) {
@@ -1614,7 +1618,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::qr, i, j, klo, khi, Real(-1.0),
                     [&](int kk) { return den_arr(i,j,kk) * qr_arr(i,j,kk) * delz_arr(i,j,kk); });
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::nr, i, j, klo, khi, Real(-1.0),
-                    [&](int kk) { return den_arr(i,j,kk) * nr_arr(i,j,kk) * delz_arr(i,j,kk); });
+                    [&](int kk) { return nr_arr(i,j,kk) * delz_arr(i,j,kk); });
             });
 
             // ============================================================
