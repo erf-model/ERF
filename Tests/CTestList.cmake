@@ -2249,7 +2249,8 @@ add_test_box_parity(PBLH_FinePatch_BoxParity PBLH_FinePatch "plt00004"
 # (rho w) takes the coarse level's rate of change only on the coarse/fine z-faces, so a face
 # between two boxes of level 1 is advanced as it is inside a box (erf-model/ERF#5653).  Dry and
 # compressible without substeps, the two runs agree to the last bit; before the fix the split run
-# differed by 5e-4 in z_velocity after 5 steps.
+# differed by 1e-3 in z_velocity after 5 steps.  Level 1 exists from t = 0, on boxes that hold
+# part of the column.
 add_test_box_parity(FineLevelZSplitParity FineLevelZSplitParity "plt00005"
     REFERENCE_OPTIONS "amr.max_grid_size=1024"
     SPLIT_OPTIONS "amr.no_box_split_dir=-1 amr.max_grid_size_x=50 amr.max_grid_size_y=1024 amr.max_grid_size_z=1024 8")

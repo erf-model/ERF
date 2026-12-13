@@ -3,7 +3,8 @@
 # level 1 are of three kinds: inside a box, between two boxes of the level, and between the
 # level and the coarse level.  Only the last take the coarse level's rate of change of
 # (rho w); the others are advanced by the level, so the answer must not depend on whether
-# the grids of level 1 are split in z.  The level is made by a regrid after the first step.
+# the grids of level 1 are split in z.  The level exists from t = 0: the Bubble initializer
+# fills boxes that hold part of the column.
 
 max_step = 5
 
@@ -33,14 +34,11 @@ amr.max_level     = 1
 amr.ref_ratio     = 2
 amr.grid_eff      = 0.99
 amr.n_error_buf   = 0
-erf.regrid_int    = 1
 erf.refinement_indicators = box1 box2
 erf.box1.in_box_lo  =  8000.   0.  300.
 erf.box1.in_box_hi  = 12000. 400. 1100.
-erf.box1.start_time = 0.01
 erf.box2.in_box_lo  = 10000.   0. 1100.
 erf.box2.in_box_hi  = 12000. 400. 1500.
-erf.box2.start_time = 0.01
 
 # PLOTFILES
 erf.check_int   = -1
