@@ -312,13 +312,16 @@ thickness could not be exercised on Bubble. The moist base state is now integrat
 over the stretched levels, so a stretched Bubble run is possible; on a uniform mesh
 the result is bit-identical to the old `CellSize(2)` shortcut.
 
-**5. z-decomposition aborts on these test cases.** `AMREX_ALWAYS_ASSERT(bx.length()
-[2] == khi+1)` in `ERF_InitCustomPert_Bubble.H` — and identically in
-`ERF_InitCustomPert_SquallLine.H` and `ERF_InitCustomPert_SuperCell.H` — requires
-every box to span the whole column. AMReX's natural decomposition on the Bubble
-domain happens to cut in x only at every rank count, so this is easy to miss;
-forcing `amr.max_grid_size_z < nz` produces the intended z-split and then aborts in
-problem setup. Halo exchange across a z-cut is therefore untested for WDM6.
+**5. z-decomposition on these test cases.** `ERF_InitCustomPert_Bubble.H`,
+`ERF_InitCustomPert_SquallLine.H` and `ERF_InitCustomPert_SuperCell.H` used to assert
+`bx.length()[2] == khi+1`, so every box had to span the whole column and a z-split
+(`amr.max_grid_size_z < nz`) or a refined patch aloft aborted in problem setup. Their
+background profile covers the whole column and is read at each cell's own k, so they
+now only require the box to lie within the column (#5629). AMReX's natural
+decomposition on the Bubble domain happens to cut in x only at every rank count, so a
+z-split still has to be forced. CTest `WDM6_ColdBubble_SnowAccum_TwoLevel` starts with
+a refined patch aloft; halo exchange across a z-cut of level 0 is still untested for
+WDM6.
 
 **6. ERF's land mask and WRF's `xland` use different encodings.** ERF: `0=water,
 1=land, 2=building`. WRF `xland`: `1=land, 2=water`. The bridge passes `xland`

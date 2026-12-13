@@ -861,9 +861,8 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         // are addressed with the ParallelFor's own k, while the 3D accumulation
         // fields (rain_arr and friends, allocated on cons_in.boxArray()) are
         // addressed at klo. Collapsing the slab to 0 makes those two agree only
-        // when klo happens to be 0, which is every case ERF can currently run
-        // because ERF_InitCustomPert_Bubble.H asserts each box spans the whole
-        // column. Anchoring at klo makes the correspondence hold by
+        // when klo happens to be 0, which a box split in z or a refined patch
+        // aloft does not have. Anchoring at klo makes the correspondence hold by
         // construction, and is bit-identical wherever klo == 0.
         Box box2d(box);
         box2d.makeSlab(2, klo);
