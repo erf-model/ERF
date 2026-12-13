@@ -57,6 +57,11 @@ The default missing value is ``-999``. ERF does not extrapolate sampled-level
 diagnostics. If a target lies outside the column, ERF writes the level set's
 missing value.
 
+On a refined level that stops below the domain top, sampling uses the cells
+available in each grid and writes the missing value for targets above its top.
+Every grid must start at the domain bottom; grids split in the vertical
+direction are not supported for sampled-level output.
+
 Supported vertical coordinates
 ------------------------------
 
