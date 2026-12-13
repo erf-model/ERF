@@ -2235,6 +2235,14 @@ add_test_box_parity(PBLH_FinePatch_BoxParity PBLH_FinePatch "plt00004"
     COMMON_OPTIONS "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/PBLH_FinePatch_BoxParity/sounding_inversion"
     REFERENCE_OPTIONS "amr.max_grid_size=1024"
     SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 amr.max_grid_size_z=64")
+# An L-shaped level 1 aloft on its own grids and with those grids split in z (and level 0 in x):
+# (rho w) takes the coarse level's rate of change only on the coarse/fine z-faces, so a face
+# between two boxes of level 1 is advanced as it is inside a box (erf-model/ERF#5653).  Dry and
+# compressible without substeps, the two runs agree to the last bit; before the fix the split run
+# differed by 5e-4 in z_velocity after 5 steps.
+add_test_box_parity(FineLevelZSplitParity FineLevelZSplitParity "plt00005"
+    REFERENCE_OPTIONS "amr.max_grid_size=1024"
+    SPLIT_OPTIONS "amr.no_box_split_dir=-1 amr.max_grid_size_x=50 amr.max_grid_size_y=1024 amr.max_grid_size_z=1024 8")
 endif()
 endif()
 
