@@ -231,7 +231,8 @@ force_pattern_w (int i, int j, int k,
     return dpsi_y_dx - dpsi_x_dy;
 }
 
-// Orthogonal zero-mean unit-variance scalar modes matching hit_dns_spinup.py
+// Orthogonal zero-mean unit-variance scalar modes (the same modes as the pseudo-spectral
+// reference used to verify this setup)
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void
 scalar_modes_ab (amrex::Real x, amrex::Real y, amrex::Real z, amrex::Real k0,
@@ -257,6 +258,51 @@ scalar_modes_ab (amrex::Real x, amrex::Real y, amrex::Real z, amrex::Real k0,
     mode_b = raw_b * inv_std;
 }
 
+// The setup assumes a cubic, triply periodic, anelastic domain on a flat mesh: k0 is taken from
+// the x extent alone, the forcing patterns are periodic in all three directions, and only the
+// anelastic dycore treats z as periodic.  Each forcing also needs the inputs that turn its source
+// on; without them it would be ignored or (for a horizontally uniform source array) misapplied.
+inline void
+validate (const Config& cfg, const SolverChoice& sc, const amrex::GeometryData& geomdata)
+{
+    const amrex::Real Lx = geomdata.ProbHi(0) - geomdata.ProbLo(0);
+    const amrex::Real Ly = geomdata.ProbHi(1) - geomdata.ProbLo(1);
+    const amrex::Real Lz = geomdata.ProbHi(2) - geomdata.ProbLo(2);
+    const amrex::Real tol = amrex::Real(1.e-6) * Lx;
+    if (std::abs(Ly - Lx) > tol || std::abs(Lz - Lx) > tol) {
+        amrex::Abort("hit_anelastic: the domain must be a cube (equal x, y and z extents)");
+    }
+    if (!geomdata.isPeriodic(0) || !geomdata.isPeriodic(1) || !geomdata.isPeriodic(2)) {
+        amrex::Abort("hit_anelastic: the domain must be periodic in x, y and z (geometry.is_periodic = 1 1 1)");
+    }
+    if (sc.terrain_type != TerrainType::None) {
+        amrex::Abort("hit_anelastic: needs a flat mesh (erf.terrain_type = None)");
+    }
+    for (const auto& ct : sc.compressibility_type) {
+        if (ct != CompressibilityType::Anelastic) {
+            amrex::Abort("hit_anelastic: needs erf.compressibility_type = Anelastic on every level");
+        }
+    }
+    if (!cfg.is_forced_hit) { return; }
+
+    if (cfg.eps_target > zero && !sc.custom_momentum_forcing) {
+        amrex::Abort("hit_anelastic: forced_hit with prob.eps_target > 0 needs erf.add_custom_momentum_forcing = true");
+    }
+    if (cfg.source_std_scalar != zero && !sc.custom_scalar_forcing) {
+        amrex::Abort("hit_anelastic: prob.source_std_scalar needs erf.add_custom_scalar_forcing = true");
+    }
+    if (cfg.source_std_theta != zero &&
+        (!sc.custom_rhotheta_forcing || !sc.spatial_rhotheta_forcing || !sc.custom_forcing_prim_vars)) {
+        amrex::Abort("hit_anelastic: prob.source_std_theta needs erf.add_custom_rhotheta_forcing, "
+                     "erf.spatial_rhotheta_forcing and erf.custom_forcing_uses_primitive_vars all true");
+    }
+    if (cfg.source_std_qt != zero &&
+        (!sc.custom_moisture_forcing || !sc.spatial_moisture_forcing || !sc.custom_forcing_prim_vars)) {
+        amrex::Abort("hit_anelastic: prob.source_std_qt needs erf.add_custom_moisture_forcing, "
+                     "erf.spatial_moisture_forcing and erf.custom_forcing_uses_primitive_vars all true");
+    }
+}
+
 inline void
 init_custom_pert (const Config& cfg,
                   const amrex::Box& bx,
@@ -265,6 +311,8 @@ init_custom_pert (const Config& cfg,
                   const amrex::GeometryData& geomdata,
                   const SolverChoice& sc)
 {
+    validate(cfg, sc, geomdata);
+
     const amrex::Real Lx = geomdata.ProbHi(0) - geomdata.ProbLo(0);
     const amrex::Real k0 = amrex::Real(2.0) * PI / Lx;
     const bool has_moisture = (sc.moisture_type != MoistureType::None);
@@ -510,6 +558,12 @@ add_constant_power_momentum_forcing (const Config& cfg,
                                      const amrex::Geometry& geom)
 {
     if (!cfg.active || !cfg.is_forced_hit || cfg.eps_target <= zero) { return; }
+
+    // The mean power below divides by the number of cells in the level's domain, so the level's
+    // grids must cover all of it
+    if (cons_state.boxArray().numPts() != geom.Domain().numPts()) {
+        amrex::Abort("hit_anelastic: the constant-power forcing needs a level that covers the whole domain");
+    }
 
     const amrex::Real Lx = geom.ProbHi(0) - geom.ProbLo(0);
     const amrex::Real k0 = amrex::Real(2.0) * PI / Lx;
