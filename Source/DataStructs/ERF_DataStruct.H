@@ -3580,6 +3580,21 @@ struct SolverChoice {
     }
 
     /**
+     * @brief Whether the dycore treats z as periodic on a level, with no walls at the bottom
+     *        and top faces.  Only an anelastic run on a flat mesh without EB or immersed
+     *        buildings does; any other run that is periodic in z keeps its walls there.
+     * @param z_is_periodic Whether the level's geometry is periodic in z.
+     * @param lev The level.
+     */
+    bool dycore_periodic_z (bool z_is_periodic, int lev) const noexcept
+    {
+        return z_is_periodic &&
+               terrain_type == TerrainType::None &&
+               buildings_type == BuildingsType::None &&
+               compressibility_type[lev] == CompressibilityType::Anelastic;
+    }
+
+    /**
      * @brief Test whether the host owns momentum diffusion on every level.
      * @return True if ERF dycore does vertical diffusion of momentum on every level.
      */

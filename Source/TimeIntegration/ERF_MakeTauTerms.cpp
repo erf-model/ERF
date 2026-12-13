@@ -42,6 +42,7 @@ void erf_make_tau_terms (int level, int nrk,
 
     const bool    l_use_terrain_fitted_coords = (solverChoice.mesh_type != MeshType::ConstantDz);
     const bool    l_moving_terrain = (solverChoice.terrain_type == TerrainType::MovingFittedMesh);
+    const bool    periodic_z = solverChoice.dycore_periodic_z(geom.isPeriodic(2), level);
     if (l_moving_terrain) AMREX_ALWAYS_ASSERT (l_use_terrain_fitted_coords);
 
 
@@ -183,14 +184,14 @@ void erf_make_tau_terms (int level, int nrk,
             tbxxz.grow(IntVect(1,1,0));
             tbxyz.grow(IntVect(1,1,0));
 
-            if (bxcc.smallEnd(2) != domain.smallEnd(2)) {
+            if (periodic_z || bxcc.smallEnd(2) != domain.smallEnd(2)) {
                  bxcc.growLo(2,1);
                 tbxxy.growLo(2,1);
                 tbxxz.growLo(2,1);
                 tbxyz.growLo(2,1);
             }
 
-            if (bxcc.bigEnd(2) != domain.bigEnd(2)) {
+            if (periodic_z || bxcc.bigEnd(2) != domain.bigEnd(2)) {
                  bxcc.growHi(2,1);
                 tbxxy.growHi(2,1);
                 tbxxz.growHi(2,1);
@@ -665,12 +666,12 @@ void erf_make_tau_terms (int level, int nrk,
                 tbxxy.grow(IntVect(-1,-1,0));
                 tbxxz.grow(IntVect(-1,-1,0));
                 tbxyz.grow(IntVect(-1,-1,0));
-                if (tbxxy.smallEnd(2) > domlo_z) {
+                if (periodic_z || tbxxy.smallEnd(2) > domlo_z) {
                     tbxxy.growLo(2,-1);
                     tbxxz.growLo(2,-1);
                     tbxyz.growLo(2,-1);
                 }
-                if (tbxxy.bigEnd(2) < domhi_z) {
+                if (periodic_z || tbxxy.bigEnd(2) < domhi_z) {
                     tbxxy.growHi(2,-1);
                     tbxxz.growHi(2,-1);
                     tbxyz.growHi(2,-1);
