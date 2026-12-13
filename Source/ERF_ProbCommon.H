@@ -95,7 +95,8 @@ public:
     erf_init_dens_hse_moist (amrex::MultiFab& /*rho_hse*/,
                              std::unique_ptr<amrex::MultiFab>& /*z_phys_nd*/,
                              amrex::Geometry const& /*geom*/,
-                             const amrex::Vector<amrex::Real>& /*zlevels_stag*/)
+                             const amrex::Vector<amrex::Real>& /*zlevels_stag*/,
+                             amrex::Real /*gravity*/)
     {
 
     }

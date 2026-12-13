@@ -62,7 +62,8 @@ ERF::initHSE (int lev)
     {
         if (solverChoice.init_type == InitType::MoistBaseState)
         {
-            prob->erf_init_dens_hse_moist(dens, z_phys_nd_in, geom[lev], zlevels_stag[lev]);
+            prob->erf_init_dens_hse_moist(dens, z_phys_nd_in, geom[lev], zlevels_stag[lev],
+                                          solverChoice.gravity);
         }
         else if (solverChoice.init_type == InitType::ConstantDensity)
         {

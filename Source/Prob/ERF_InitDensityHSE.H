@@ -192,12 +192,15 @@ erf_init_dens_hse_dry (amrex::MultiFab& rho_hse,
  * @param[in] geom Geometry defining the domain.
  * @param[in] zlevels_stag Staggered vertical levels of this level; the heights on a mesh
  *                         other than ConstantDz, where CellSize(2) is not physical.
+ * @param[in] gravity The run's SolverChoice::gravity, which erf_enforce_hse also uses for the
+ *                    base-state pressure; with gravity off the column is uniform.
  */
 void
 erf_init_dens_hse_moist (amrex::MultiFab& rho_hse,
                          std::unique_ptr<amrex::MultiFab>& /*z_phys_nd*/,
                          amrex::Geometry const& geom,
-                         const amrex::Vector<amrex::Real>& zlevels_stag) override
+                         const amrex::Vector<amrex::Real>& zlevels_stag,
+                         amrex::Real gravity) override
 {
     const amrex::Real dz        = geom.CellSize()[2];
     const int khi        = geom.Domain().bigEnd()[2];
@@ -240,12 +243,12 @@ erf_init_dens_hse_moist (amrex::MultiFab& rho_hse,
     if (use_physical_z()) {
         HSEutils::init_isentropic_hse_no_terrain( h_t.data(), h_r.data(), h_p.data(),
                                                   h_q_v.data(), zlevels_stag.data(), khi, q_t, eq_pot_temp,
-                                                  sat_method, T_from_theta, z_tr_1, z_tr_2,
+                                                  sat_method, gravity, T_from_theta, z_tr_1, z_tr_2,
                                                   theta_0, theta_tr, T_tr);
     } else {
         HSEutils::init_isentropic_hse_no_terrain( h_t.data(), h_r.data(), h_p.data(),
                                                   h_q_v.data(), dz, geom.ProbLo(2), khi, q_t, eq_pot_temp, sat_method,
-                                                  T_from_theta, z_tr_1, z_tr_2,
+                                                  gravity, T_from_theta, z_tr_1, z_tr_2,
                                                   theta_0, theta_tr, T_tr);
     }
 
