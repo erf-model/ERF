@@ -1537,6 +1537,9 @@ public:
     void capture_underlying_landmask (int lev);
     void sync_immersed_landmask (int lev);
     void rebuild_fitted_building_fillpatch_index_space ();
+    //! Build one level's building EB from heights mapped through its actual z_phys.
+    //! Public because nvcc rejects device lambdas in private member functions.
+    void build_fitted_building_eb (int lev);
 
     [[nodiscard]] bool immersed_forcing_active (int lev) const noexcept
     {
@@ -1740,9 +1743,6 @@ private:
                solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
                geometry == "terrain";
     }
-
-    //! Build one level's building EB from heights mapped through its actual z_phys.
-    void build_fitted_building_eb (int lev);
 
     // Compute a vector of new MultiFabs by copying from valid region and filling ghost cells
     //

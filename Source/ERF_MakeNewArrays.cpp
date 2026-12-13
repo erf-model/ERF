@@ -95,7 +95,7 @@ buffer_immersed_building_edges (MultiFab& cell, MultiFab* xface, MultiFab* yface
     for (MFIter mfi(keep); mfi.isValid(); ++mfi) {
         const auto cov = covered.const_array(mfi);
         const auto dst = keep.array(mfi);
-        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
             int active = cov(i,j,0);
             for (int d = 1; d <= width && active; ++d) {
                 active = cov(i-d,j,0) && cov(i+d,j,0) &&
