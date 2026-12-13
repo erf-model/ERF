@@ -62,6 +62,9 @@ public:
 
     [[nodiscard]] double tinterp () const { return m_tinterp; }
 
+    /// Whether read_input_files has read the first planes, so that interp_in_time has data
+    [[nodiscard]] bool files_read () const { return (last_file_read >= 0); }
+
     [[nodiscard]] int ingested_velocity () const {return is_velocity_read;}
     [[nodiscard]] int ingested_theta ()    const {return (is_temperature_read || is_theta_read);}
     [[nodiscard]] int ingested_density ()  const {return is_density_read;}

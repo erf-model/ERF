@@ -199,7 +199,8 @@ void make_mom_sources (int level,
                        const LargeScaleForcingData& lsf_data,
                        std::unique_ptr<amrex::MultiFab>& lsf_tendencies,
                        const eb_& ebfact,
-                       bool is_slow_step);
+                       bool is_slow_step,
+                       double if_level_creation_time);
 
 void add_thin_body_sources (amrex::MultiFab& xmom_source,
                             amrex::MultiFab& ymom_source,
