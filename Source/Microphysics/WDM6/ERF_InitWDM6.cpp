@@ -79,12 +79,6 @@ WDM6::Init (const MultiFab& cons_in,
     m_sed.define(cons_in.boxArray(), cons_in.DistributionMap(),
                  {RhoQ3_comp, RhoQ4_comp, RhoQ5_comp, RhoQ6_comp, RhoQ9_comp});
 
-    // Initialize nn to ccn0 / rho (matches WRF itimestep==1 behavior)
-    // This must be done here so nn is available before the first microphysics call
-    // NOTE: Can't write to cons_in (it's const), so only initialize mic_fab_vars.
-    // Copy_Micro_to_State will write it back to state after the first microphysics call.
-    // IMPORTANT: Use growntilebox to include ghost zones, since Copy_State_to_Micro will
-    // skip reading nn and expect it to be initialized everywhere.
     // nn is NOT seeded here. The Fortran seeds it inside the per-step driver
     // wdm6 (:219), immediately before the kernel, not in wdm6init, so the
     // faithful ERF home is Copy_State_to_Micro, which is the per-step pack.
@@ -144,9 +138,11 @@ WDM6::Copy_State_to_Micro (const MultiFab& cons_in,
                 states, base_array, rho, theta, tabs, pres, qv, qc, qi, qr,
                 qs, qg, rdOcp, use_anelastic_reference_pressure, i, j, k);
 
-            // Number concentrations
-            nc(i,j,k) = amrex::max(Real(0.0), states(i,j,k,RhoQ7_comp) / states(i,j,k,Rho_comp));
-            nr(i,j,k) = amrex::max(Real(0.0), states(i,j,k,RhoQ9_comp) / states(i,j,k,Rho_comp));
+            // Number concentrations. The state holds rho * (#/kg) = #/m^3, which is
+            // what WDM6 uses (lamdac, lamdar and the ccn0 seed are all per m^3), so
+            // it is read without dividing by rho.
+            nc(i,j,k) = amrex::max(Real(0.0), states(i,j,k,RhoQ7_comp));
+            nr(i,j,k) = amrex::max(Real(0.0), states(i,j,k,RhoQ9_comp));
 
             // nn: seed the CCN reservoir where state carries nothing yet,
             // otherwise read it like every other state variable.
@@ -162,7 +158,7 @@ WDM6::Copy_State_to_Micro (const MultiFab& cons_in,
             // above zero (:602). Note the Fortran block is in fact unreachable
             // from ERF: the bridge enters wdm62D directly via mp_wdm6_run and
             // skips the wdm6 wrapper, so BOTH legs take their nn from here.
-            const Real nn_state = states(i,j,k,RhoQ8_comp) / states(i,j,k,Rho_comp);
+            const Real nn_state = states(i,j,k,RhoQ8_comp);
             nn(i,j,k) = (nn_state > Real(0.0)) ? nn_state : ccn0_local;
 
             // WDM6: DO NOT enforce nc/nr minimums here!

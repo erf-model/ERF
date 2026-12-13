@@ -82,6 +82,8 @@ void ERF::build_fft_solvers (int lev)
             Array<int,AMREX_SPACEDIM> is_per; is_per[0] = 0; is_per[1] = 0; is_per[2] = 0;
             if (geom[lev].isPeriodic(0) && sub_lo.x == dom_lo.x && sub_hi.x == dom_hi.x) { is_per[0] = 1;}
             if (geom[lev].isPeriodic(1) && sub_lo.y == dom_lo.y && sub_hi.y == dom_hi.y) { is_per[1] = 1;}
+            if (solverChoice.dycore_periodic_z(geom[lev].isPeriodic(2), lev) &&
+                sub_lo.z == dom_lo.z && sub_hi.z == dom_hi.z) { is_per[2] = 1;}
 
             int coord_sys = 0;
 
@@ -207,7 +209,10 @@ void ERF::solve_with_fft (int lev, int isub, const Box& subdomain,
     // ****************************************************************************
     auto dxInv = geom[lev].InvCellSizeArray();
     const Real dx_inv = dxInv[0]; const Real dy_inv = dxInv[1];
+    auto const dom_lo = lbound(geom[lev].Domain());
     auto const dom_hi = ubound(geom[lev].Domain());
+    const bool z_is_periodic = solverChoice.dycore_periodic_z(geom[lev].isPeriodic(2), lev)
+        && (sub_lo.z == dom_lo.z) && (sub_hi.z == dom_hi.z);
     auto const bc_type_zhi = domain_bc_type[Orientation(2,Orientation::high)];
     const bool top_is_dirichlet = (sub_hi.z == dom_hi.z)
         && (bc_type_zhi == "Outflow" || bc_type_zhi == "Open");
@@ -253,7 +258,7 @@ void ERF::solve_with_fft (int lev, int isub, const Box& subdomain,
             const Real dz_inv = dxInv[2];
             ParallelFor(zbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
-                if (k == sub_lo.z || (k == sub_hi.z+1 && !top_is_dirichlet)) {
+                if (!z_is_periodic && (k == sub_lo.z || (k == sub_hi.z+1 && !top_is_dirichlet))) {
                     fz_arr(i,j,k) = zero;
                 } else {
                     fz_arr(i,j,k) = -(p_arr(i,j,k) - p_arr(i,j,k-1)) * dz_inv;

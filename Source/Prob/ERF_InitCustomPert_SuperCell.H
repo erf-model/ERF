@@ -7,7 +7,9 @@
 
     const int khi = geomdata.Domain().bigEnd()[2];
 
-    AMREX_ALWAYS_ASSERT(bx.length()[2] == khi+1);
+    // The background profile below covers the whole column and is read at each cell's own k,
+    //    so a box may hold any part of the column (grids split in z, a refined patch aloft)
+    AMREX_ALWAYS_ASSERT(bx.smallEnd(2) >= 0 && bx.bigEnd(2) <= khi);
 
     ParmParse pp_prob("prob");
     Real q_t = amrex::Real(0.02);
