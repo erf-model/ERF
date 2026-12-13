@@ -277,7 +277,7 @@
                          d_sponge_ptrs_at_lev,
                          (solverChoice.custom_binary_lateral_forcing? &forecast_state_interp[level] : nullptr),
                          sounding_at_level(level), lsf_at_level(level), lsf_data[level],
-                         get_eb(level), true);
+                         get_eb(level), true, if_level_creation_time[level]);
 
         if (solverChoice.custom_momentum_forcing) {
             prob->add_custom_momentum_sources(old_stage_time, S_data[IntVars::cons],
