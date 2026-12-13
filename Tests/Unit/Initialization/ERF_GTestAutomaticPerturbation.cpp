@@ -569,6 +569,9 @@ TEST(UniformCPMRefresh, KModeUsesOneClockPerPerturbationCellLayer)
                 for (int i = lo.x; i <= hi.x; ++i) {
                     if (i < 3 && k <= 2) {
                         EXPECT_NE(a(i,j,k), zero);
+                        // One CPM perturbation box spans all three planes, so
+                        // its stochastic amplitude must be vertically constant.
+                        EXPECT_EQ(a(i,j,k), a(i,j,0));
                     } else {
                         EXPECT_EQ(a(i,j,k), zero);
                     }
@@ -580,6 +583,45 @@ TEST(UniformCPMRefresh, KModeUsesOneClockPerPerturbationCellLayer)
     check_uniform_application(pert, 0, false);
     EXPECT_TRUE(pert.calc_tpi_uniform_update(0, 3.));
     check_uniform_application(pert, 0, true);
+}
+
+TEST(UniformCPMRefresh, KModeKeepsCPMWBoxVerticalValuesUniform)
+{
+    const Box domain(IntVect(0), IntVect(11));
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+    const std::string prefix = "test_uniform_k_cpmw_values";
+    ParmParse pp(prefix);
+    pp.addarr("perturbation_box_dims", Vector<int>{3,3,3});
+    pp.addarr("perturbation_direction", Vector<int>{1,0,0,0,0,0});
+    pp.add("perturbation_layers", 1);
+    pp.add("perturbation_offset", 0);
+    pp.add("perturbation_w_amp", one);
+    TurbulentPerturbation pert;
+    pert.init_tpi_type(0, PerturbationType::CPM_W, 0);
+    pert.init_tpi(0, Vector<BoxArray>{ba}, GpuArray<Real,3>{one,one,one},
+                  ba, dm, 0, prefix, {}, 0);
+    Vector<Real> speeds(pert.uniform_k_count(0), one);
+    pert.set_uniform_k_advection(0, 0., speeds, 600.);
+    ASSERT_TRUE(pert.calc_tpi_uniform_update(0, 0.));
+
+    MultiFab host(pert.pb_cell[0].boxArray(), pert.pb_cell[0].DistributionMap(), 1, 0,
+                  MFInfo().SetArena(The_Pinned_Arena()));
+    MultiFab::Copy(host, pert.pb_cell[0], 0, 0, 1, 0);
+    Gpu::streamSynchronize();
+    for (MFIter mfi(host); mfi.isValid(); ++mfi) {
+        const auto a = host.const_array(mfi);
+        const auto lo = lbound(mfi.validbox());
+        const auto hi = ubound(mfi.validbox());
+        for (int k = lo.z; k <= std::min(hi.z, 2); ++k) {
+            for (int j = lo.y; j <= hi.y; ++j) {
+                for (int i = lo.x; i <= std::min(hi.x, 2); ++i) {
+                    EXPECT_NE(a(i,j,k), zero);
+                    EXPECT_EQ(a(i,j,k), a(i,j,0));
+                }
+            }
+        }
+    }
 }
 
 TEST(UniformCPMRefresh, PhysicalBoundsResolveAndClipPerLevel)

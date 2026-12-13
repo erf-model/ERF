@@ -619,8 +619,12 @@ struct TurbulentPerturbation {
                 any = true;
                 for (int b = 0; b < pb_ba[lev].size(); ++b) {
                     calc_tpi_amp(lev, b, clock.interval / double(tpi_layers));
+                    // A CPM perturbation box has one stochastic value through
+                    // its full vertical extent.  A k-resolved clock selects
+                    // when this layer refreshes, not a different value for
+                    // every computational plane in the layer.
+                    pseudoRandomPert(b, lev, m_ixtype, layer_lo, layer_hi, k);
                     for (int kk = layer_lo; kk <= layer_hi; ++kk) {
-                        pseudoRandomPert(b, lev, m_ixtype, kk);
                         ++pb_k_nupdate[lev][b][kk-uniform_klo[lev]];
                     }
                 }
@@ -923,20 +927,26 @@ struct TurbulentPerturbation {
      * @param boxIdx Perturbation-box index on the level.
      * @param lev AMR level index.
      * @param m_ixtype Index type used to align perturbation storage.
+     * @param layer_klo Inclusive lower bound of a k-refresh layer, or the
+     *                  sentinel for the whole perturbation box.
+     * @param layer_khi Inclusive upper bound of a k-refresh layer.
+     * @param layer_seed_k Top k index used to key the layer random value.
      */
     void pseudoRandomPert (const int& boxIdx,
                            const int& lev,
                            const amrex::IndexType& m_ixtype,
-                           const int only_k = std::numeric_limits<int>::min())
+                           const int layer_klo = std::numeric_limits<int>::min(),
+                           const int layer_khi = std::numeric_limits<int>::min(),
+                           const int layer_seed_k = std::numeric_limits<int>::min())
     {
         for (amrex::MFIter mfi(pb_cell[lev],TileNoZ()); mfi.isValid(); ++mfi) {
             amrex::Box vbx = mfi.tilebox();
             amrex::Box pbx = amrex::convert(pb_ba[lev][boxIdx], m_ixtype);
             if (pt_type[lev] == 3) { pbx.setBig(2, pbx.bigEnd(2) - 1); } // prevent double counting after converting to k-faces
             amrex::Box ubx = pbx & vbx;
-            if (ubx.ok() && only_k != std::numeric_limits<int>::min()) {
-                if (only_k < ubx.smallEnd(2) || only_k > ubx.bigEnd(2)) { continue; }
-                ubx.setRange(2, only_k);
+            if (ubx.ok() && layer_klo != std::numeric_limits<int>::min()) {
+                ubx.setSmall(2, std::max(ubx.smallEnd(2), layer_klo));
+                ubx.setBig(2, std::min(ubx.bigEnd(2), layer_khi));
             }
             if (ubx.ok() && height_bounds_active(lev)) {
                 ubx.setSmall(2, std::max(ubx.smallEnd(2), active_klo[lev]));
@@ -951,11 +961,11 @@ struct TurbulentPerturbation {
 
                 if (pt_type[lev] == 2  || pt_type[lev] == 3) { // CPM: one value per perturbation box
                     const auto last = pb_last[lev].array(mfi);
-                    const int refresh_count = only_k == std::numeric_limits<int>::min()
+                    const int refresh_count = layer_seed_k == std::numeric_limits<int>::min()
                         ? pb_nupdate[lev][boxIdx]
-                        : pb_k_nupdate[lev][boxIdx][only_k-uniform_klo[lev]];
+                        : pb_k_nupdate[lev][boxIdx][layer_seed_k-uniform_klo[lev]];
                     const amrex::Real rand_number_const = erf_hash_rng::hash_symmetric(
-                        boxIdx, refresh_count, only_k == std::numeric_limits<int>::min() ? 0 : only_k,
+                        boxIdx, refresh_count, layer_seed_k == std::numeric_limits<int>::min() ? 0 : layer_seed_k,
                         hash_comp_cpm, lev, tpi_seed);
                     ParallelFor(ubx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
                         pert_cell(i,j,k) = (use_mask && mask(i,j,k) == zero) ? zero : rand_number_const * amp_copy;
