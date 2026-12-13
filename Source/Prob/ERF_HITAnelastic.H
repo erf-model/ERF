@@ -260,8 +260,9 @@ scalar_modes_ab (amrex::Real x, amrex::Real y, amrex::Real z, amrex::Real k0,
 
 // The setup assumes a cubic, triply periodic, anelastic domain on a flat mesh: k0 is taken from
 // the x extent alone, the forcing patterns are periodic in all three directions, and only the
-// anelastic dycore treats z as periodic.  Each forcing also needs the inputs that turn its source
-// on; without them it would be ignored or (for a horizontally uniform source array) misapplied.
+// anelastic dycore treats z as periodic.  The erf.add_custom_*_forcing flags switch each forcing
+// on or off; a theta or qt source that is on also needs a three-dimensional source array and
+// primitive-variable units, or it would be applied as a single column or with the wrong units.
 inline void
 validate (const Config& cfg, const SolverChoice& sc, const amrex::GeometryData& geomdata)
 {
@@ -285,21 +286,15 @@ validate (const Config& cfg, const SolverChoice& sc, const amrex::GeometryData& 
     }
     if (!cfg.is_forced_hit) { return; }
 
-    if (cfg.eps_target > zero && !sc.custom_momentum_forcing) {
-        amrex::Abort("hit_anelastic: forced_hit with prob.eps_target > 0 needs erf.add_custom_momentum_forcing = true");
+    if (sc.custom_rhotheta_forcing && cfg.source_std_theta != zero &&
+        (!sc.spatial_rhotheta_forcing || !sc.custom_forcing_prim_vars)) {
+        amrex::Abort("hit_anelastic: a theta source (erf.add_custom_rhotheta_forcing with prob.source_std_theta) "
+                     "needs erf.spatial_rhotheta_forcing and erf.custom_forcing_uses_primitive_vars = true");
     }
-    if (cfg.source_std_scalar != zero && !sc.custom_scalar_forcing) {
-        amrex::Abort("hit_anelastic: prob.source_std_scalar needs erf.add_custom_scalar_forcing = true");
-    }
-    if (cfg.source_std_theta != zero &&
-        (!sc.custom_rhotheta_forcing || !sc.spatial_rhotheta_forcing || !sc.custom_forcing_prim_vars)) {
-        amrex::Abort("hit_anelastic: prob.source_std_theta needs erf.add_custom_rhotheta_forcing, "
-                     "erf.spatial_rhotheta_forcing and erf.custom_forcing_uses_primitive_vars all true");
-    }
-    if (cfg.source_std_qt != zero &&
-        (!sc.custom_moisture_forcing || !sc.spatial_moisture_forcing || !sc.custom_forcing_prim_vars)) {
-        amrex::Abort("hit_anelastic: prob.source_std_qt needs erf.add_custom_moisture_forcing, "
-                     "erf.spatial_moisture_forcing and erf.custom_forcing_uses_primitive_vars all true");
+    if (sc.custom_moisture_forcing && cfg.source_std_qt != zero &&
+        (!sc.spatial_moisture_forcing || !sc.custom_forcing_prim_vars)) {
+        amrex::Abort("hit_anelastic: a qt source (erf.add_custom_moisture_forcing with prob.source_std_qt) "
+                     "needs erf.spatial_moisture_forcing and erf.custom_forcing_uses_primitive_vars = true");
     }
 }
 

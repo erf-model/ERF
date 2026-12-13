@@ -27,15 +27,17 @@ The problem stops at initialization unless
 * ``erf.compressibility_type = Anelastic`` on every level and ``erf.terrain_type = None``, the
   only configuration in which ERF treats the bottom and top :math:`z`-faces as periodic (see
   :doc:`BoundaryConditions`);
-* each forcing in use is switched on:
+* a :math:`\theta` source in use (``erf.add_custom_rhotheta_forcing = true`` with
+  ``prob.source_std_theta`` nonzero) also has ``erf.spatial_rhotheta_forcing`` and
+  ``erf.custom_forcing_uses_primitive_vars`` true, and likewise a :math:`q_t` source
+  (``erf.add_custom_moisture_forcing``, ``prob.source_std_qt``) has
+  ``erf.spatial_moisture_forcing`` and ``erf.custom_forcing_uses_primitive_vars`` true.
+  Otherwise the source would be applied as a single column or with the wrong units.
 
-  * ``prob.eps_target > 0`` (the default) with ``prob.case_type = "forced_hit"`` needs
-    ``erf.add_custom_momentum_forcing = true``;
-  * ``prob.source_std_scalar`` nonzero needs ``erf.add_custom_scalar_forcing = true``;
-  * ``prob.source_std_theta`` nonzero needs ``erf.add_custom_rhotheta_forcing``,
-    ``erf.spatial_rhotheta_forcing`` and ``erf.custom_forcing_uses_primitive_vars`` all true;
-  * ``prob.source_std_qt`` nonzero needs ``erf.add_custom_moisture_forcing``,
-    ``erf.spatial_moisture_forcing`` and ``erf.custom_forcing_uses_primitive_vars`` all true.
+Each forcing is switched on by its ``erf`` flag: ``erf.add_custom_momentum_forcing`` for the
+momentum, ``erf.add_custom_scalar_forcing`` for the passive scalar,
+``erf.add_custom_rhotheta_forcing`` for :math:`\theta` and ``erf.add_custom_moisture_forcing``
+for :math:`q_t`.  With a flag off, the corresponding ``prob`` amplitude is ignored.
 
 The constant-power forcing averages over the whole level, so it also stops on a level whose grids
 do not cover the domain.
