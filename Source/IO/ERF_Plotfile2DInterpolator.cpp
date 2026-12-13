@@ -5,6 +5,7 @@
 #include "ERF_Plotfile2DFill.H"
 #include "ERF_EarthRelativeWind.H"
 
+#include <AMReX_Math.H>
 #include <cmath>
 #include <sstream>
 
@@ -280,14 +281,14 @@ fill_sampled_level_component (MultiFab& dst,
                                     cons_arr, z_phys_cc_arr, z_phys_nd_arr, z_sfc_nd_arr, p_hse_arr,
                                     have_z_phys_cc, use_hse_pressure, i, j, bracket.khi, moisture_indices);
             if (is_immersed_field) {
-                const Real field_lo = immersed_arr(i, j, bracket.klo);
-                if (bracket.klo == bracket.khi) {
-                    dst_arr(i, j, k, dst_comp) = field_lo;
-                    return;
-                }
-                const Real field_hi = immersed_arr(i, j, bracket.khi);
-                dst_arr(i, j, k, dst_comp) =
-                    linear_interpolate(field_lo, field_hi, coord_lo, coord_hi, target);
+                // These diagnostics describe individual cells, including
+                // discrete face counts. Do not blend a wall diagnostic with
+                // a neighboring free cell that has no active IBSEB state.
+                // A midpoint tie selects the lower model index.
+                const int nearest_k = (bracket.klo == bracket.khi ||
+                    amrex::Math::abs(target - coord_lo) <= amrex::Math::abs(target - coord_hi))
+                    ? bracket.klo : bracket.khi;
+                dst_arr(i, j, k, dst_comp) = immersed_arr(i, j, nearest_k);
             } else if (is_wind_field) {
                 const SampledEarthWind wind_lo = earth_wind_at_cell_center(
                     i, j, bracket.klo, xvel_arr, yvel_arr, zvel_arr, cos_alpha_arr, sin_alpha_arr,

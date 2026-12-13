@@ -1768,9 +1768,10 @@ TEST(Plotfile2DInterpolator, ModelIndexCopiesExactLevel)
     EXPECT_DOUBLE_EQ(dst.max(0), amrex::Real(520.0) / amrex::Real(2.0));
 }
 
-// Immersed diagnostics use the same vertical interpolation as other scalar
-// sampled fields, including at the AGL heights in the example input.
-TEST(Plotfile2DInterpolator, ImmersedDiagnosticsInterpolateBetweenCells)
+// Immersed diagnostics describe individual cells. Sampling uses the nearest
+// center, with a lower-cell tie, so wall diagnostics are never blended with a
+// neighboring free cell.
+TEST(Plotfile2DInterpolator, ImmersedDiagnosticsUseNearestCell)
 {
     const auto ba = make_test_boxarray();
     amrex::DistributionMapping dm(ba);
@@ -1819,15 +1820,12 @@ TEST(Plotfile2DInterpolator, ImmersedDiagnosticsInterpolateBetweenCells)
             amrex::Gpu::streamSynchronize();
         };
 
-        for (const auto& height_and_weight :
-             {std::pair<amrex::Real, amrex::Real>{5.0, 0.0},
-              {7.5, 0.25}, {10.0, 0.5}, {12.5, 0.75}}) {
-            sample("height_agl", height_and_weight.first);
-            const auto expected = field.at_k0 +
-                height_and_weight.second * (field.at_k1 - field.at_k0);
-            EXPECT_DOUBLE_EQ(dst.min(0), expected);
-            EXPECT_DOUBLE_EQ(dst.max(0), expected);
-        }
+        sample("height_agl", 12.5);
+        EXPECT_DOUBLE_EQ(dst.min(0), field.at_k1);
+        EXPECT_DOUBLE_EQ(dst.max(0), field.at_k1);
+        sample("height_agl", 10.0);
+        EXPECT_DOUBLE_EQ(dst.min(0), field.at_k0);
+        EXPECT_DOUBLE_EQ(dst.max(0), field.at_k0);
         sample("model_index", 2.0);
         EXPECT_DOUBLE_EQ(dst.min(0), field.at_k2);
         EXPECT_DOUBLE_EQ(dst.max(0), field.at_k2);
