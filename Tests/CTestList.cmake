@@ -2229,6 +2229,16 @@ add_test_field_bounds(PBLH_PatchAloft "plt2d00004" pblh 400.0 600.0)
 # Native WDM6 surface snow from the fallout through the bottom face, not the fall speed there:
 # ~0.009 mm after 100 s, where the fall speeds gave ~8,600 mm (erf-model/ERF#4364)
 add_test_field_bounds(WDM6_ColdBubble_SnowAccum "plt00200" snow_accum 0.0 1.0)
+# The same bubble on two levels, with a fine patch over it that stops short of the ground: a
+# smoke test of WDM6's rain-number (RhoQ9) sedimentation fluxes across coarse/fine faces
+# (#5629). The patch exists from t = 0, which the Bubble initializer used to refuse. The run
+# must finish with rain number present (max ~4.5e4 m^-3 at t = 72.8 s). The minimum is
+# -0.465 m^-3, in the coarse cell under the patch's bottom face, which the reflux leaves
+# negative (erf-model/ERF#5652); raise LO to 0 once that is fixed.
+set(TEST_FILES_DIR WDM6_ColdBubble_SnowAccum)
+add_test_field_bounds(WDM6_ColdBubble_SnowAccum_TwoLevel "plt00200" nr -1.0 1.0e6
+                      MAX_LO 1.0e4 INPUT WDM6_ColdBubble_SnowAccum_TwoLevel.i)
+unset(TEST_FILES_DIR)
 # The same patch on one box and on 8 x 8 columns: the coarse heights the patch takes, and the
 # length cap and eddy viscosity they set, must not depend on the decomposition
 add_test_box_parity(PBLH_FinePatch_BoxParity PBLH_FinePatch "plt00004"

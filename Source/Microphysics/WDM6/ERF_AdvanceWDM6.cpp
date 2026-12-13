@@ -861,9 +861,8 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         // are addressed with the ParallelFor's own k, while the 3D accumulation
         // fields (rain_arr and friends, allocated on cons_in.boxArray()) are
         // addressed at klo. Collapsing the slab to 0 makes those two agree only
-        // when klo happens to be 0, which is every case ERF can currently run
-        // because ERF_InitCustomPert_Bubble.H asserts each box spans the whole
-        // column. Anchoring at klo makes the correspondence hold by
+        // when klo happens to be 0, which a box split in z or a refined patch
+        // aloft does not have. Anchoring at klo makes the correspondence hold by
         // construction, and is bit-identical wherever klo == 0.
         Box box2d(box);
         box2d.makeSlab(2, klo);
@@ -1302,7 +1301,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     qr_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::qr) * fac;
                     qs_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::qs) * fac;
                     qg_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::qg) * fac;
-                    nr_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::nr) * fac;
+                    // nr is stored as is (m^-3), so its inflow is spread over dz alone
+                    nr_arr(i,j,khi) += inflow_arr(i,j,khi+1,WDM6Sed::nr) * inflow_share
+                                     / delz_arr(i,j,khi);
                     for (int n = 0; n < WDM6Sed::NumComps; ++n) {
                         sed_arr(i,j,khi+1,n) += inflow_arr(i,j,khi+1,n) * inflow_share;
                     }
@@ -1530,10 +1531,12 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
                 // The face fluxes are what the cells above each face lose: add the
                 // top-down sums of rho*q*dz now, and subtract them after the substeps.
+                // nr is a concentration (m^-3), which is itself the state RhoQ9, so its
+                // sums are of nr*dz, without rho.
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::qr, i, j, klo, khi, Real(1.0),
                     [&](int kk) { return den_arr(i,j,kk) * qr_arr(i,j,kk) * delz_arr(i,j,kk); });
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::nr, i, j, klo, khi, Real(1.0),
-                    [&](int kk) { return den_arr(i,j,kk) * nr_arr(i,j,kk) * delz_arr(i,j,kk); });
+                    [&](int kk) { return nr_arr(i,j,kk) * delz_arr(i,j,kk); });
 
                 for (int n = 1; n <= mstepmax; ++n) {
                     if (n > col_mstep) {
@@ -1614,7 +1617,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::qr, i, j, klo, khi, Real(-1.0),
                     [&](int kk) { return den_arr(i,j,kk) * qr_arr(i,j,kk) * delz_arr(i,j,kk); });
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::nr, i, j, klo, khi, Real(-1.0),
-                    [&](int kk) { return den_arr(i,j,kk) * nr_arr(i,j,kk) * delz_arr(i,j,kk); });
+                    [&](int kk) { return nr_arr(i,j,kk) * delz_arr(i,j,kk); });
             });
 
             // ============================================================
