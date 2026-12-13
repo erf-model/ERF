@@ -535,7 +535,7 @@ ERF::build_fitted_building_eb (int lev)
             if (k_lo >= k_hi) { continue; }
             nbx.makeSlab(2, k_lo);
             const auto z = z_phys_nd[lev]->const_array(mfi);
-            ParallelFor(nbx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
+            ParallelFor(nbx, [=,zero_d=zero,one_d=one] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
                 const Real target = target_roof(i,j,dom_klo,0);
                 if (target == missing) { return; }
                 const Real column_top = comp_lo + Real(k_hi-dom_klo)*comp_dz;
@@ -546,7 +546,7 @@ ERF::build_fitted_building_eb (int lev)
                     const Real z1 = z(i,j,k+1);
                     if (target >= z0 && target <= z1) {
                         const Real f = (z1 > z0) ?
-                            amrex::Clamp((target-z0)/(z1-z0),zero,one) : zero;
+                            amrex::Clamp((target-z0)/(z1-z0),zero_d,one_d) : zero_d;
                         roof(i,j,dom_klo) =
                             comp_lo + (Real(k-dom_klo)+f)*comp_dz;
                         break;
