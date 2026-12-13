@@ -401,6 +401,21 @@ void ERF::init_phys_bcs (bool& read_prim_theta)
     f("yhi", Orientation(Direction::y,Orientation::high));
     f("zlo", Orientation(Direction::z,Orientation::low));
     f("zhi", Orientation(Direction::z,Orientation::high));
+
+    // The acoustic substeps' implicit vertical solve holds w fixed at the bottom and top faces, so
+    // a fully compressible level that is periodic in z must be advanced without them
+    // (see SolverChoice::dycore_periodic_z)
+    if (geom[0].isPeriodic(2)) {
+        for (int lev = 0; lev <= max_level; ++lev) {
+            if (solverChoice.compressibility_type[lev] == CompressibilityType::FullyCompressible &&
+                solverChoice.timestepping_type[lev] != TimesteppingType::RK3_NoSubstepping) {
+                Abort("A fully compressible level that is periodic in z needs "
+                      "erf.timestepping_type = RK3_NoSubstepping; level " +
+                      std::to_string(lev) + " uses " +
+                      amrex::getEnumNameString(solverChoice.timestepping_type[lev]));
+            }
+        }
+    }
 }
 
 /**

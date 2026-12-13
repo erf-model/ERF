@@ -3581,17 +3581,24 @@ struct SolverChoice {
 
     /**
      * @brief Whether the dycore treats z as periodic on a level, with no walls at the bottom
-     *        and top faces.  Only an anelastic run on a flat mesh without EB or immersed
-     *        buildings does; any other run that is periodic in z keeps its walls there.
+     *        and top faces.  Only a level on a flat mesh with uniform dz, without EB or immersed
+     *        buildings, that is anelastic, or fully compressible without acoustic substeps, does;
+     *        any other run that is periodic in z keeps its walls there.  (The acoustic substeps' implicit
+     *        vertical solve cannot be periodic, and init_phys_bcs stops a fully compressible
+     *        run that is periodic in z and uses them.)
      * @param z_is_periodic Whether the level's geometry is periodic in z.
      * @param lev The level.
      */
     bool dycore_periodic_z (bool z_is_periodic, int lev) const noexcept
     {
+        const bool explicit_compressible =
+            compressibility_type[lev] == CompressibilityType::FullyCompressible &&
+            timestepping_type[lev] == TimesteppingType::RK3_NoSubstepping;
         return z_is_periodic &&
                terrain_type == TerrainType::None &&
+               mesh_type == MeshType::ConstantDz &&
                buildings_type == BuildingsType::None &&
-               compressibility_type[lev] == CompressibilityType::Anelastic;
+               (compressibility_type[lev] == CompressibilityType::Anelastic || explicit_compressible);
     }
 
     /**

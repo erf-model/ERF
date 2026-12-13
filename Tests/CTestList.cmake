@@ -9583,7 +9583,12 @@ endif()
 #=============================================================================
 # Triply periodic (geometry.is_periodic = 1 1 1) anelastic regression tests
 #=============================================================================
+# An optional ninth argument "compressible" skips the checker's divU check.
 function(add_test_triply_periodic_anelastic TEST_NAME SHIFT_X SHIFT_Y SHIFT_Z TOL COMMON_OPTIONS OPTIONS_A OPTIONS_B)
+    set(check_mode "")
+    if(ARGC GREATER 8)
+        set(check_mode "${ARGV8}")
+    endif()
     set(TEST_FILES_DIR "TriplyPeriodicAnelastic")
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -9612,6 +9617,7 @@ function(add_test_triply_periodic_anelastic TEST_NAME SHIFT_X SHIFT_Y SHIFT_Z TO
         "-DSHIFT_Y=${SHIFT_Y}"
         "-DSHIFT_Z=${SHIFT_Z}"
         "-DTOL=${TOL}"
+        "-DCHECK_MODE=${check_mode}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunTriplyPeriodicAnelastic.cmake)
     set_tests_properties(${TEST_NAME}
         PROPERTIES
@@ -9642,6 +9648,17 @@ add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_MLMG
     "erf.use_fft=false ${_tp_anelastic_poisson}"
     "erf.plot_file_1=plt_a"
     "${_tp_shifted_bounds}")
+
+# The same shift for a fully compressible run without acoustic substeps, which the dycore also
+# treats as periodic in z.  When w on the bottom and top faces was held at its initial value, the
+# shifted run put that lid through a different part of the vortex and the two runs differed.
+# dt = 5e-4 s keeps the explicit acoustic Courant number near 0.45.
+add_test_triply_periodic_anelastic(CompressibleTriplyPeriodic_ShiftInvariance
+    3 5 7 "${_tp_anelastic_fft_tol}"
+    "erf.compressibility_type=FullyCompressible erf.timestepping_type=RK3_NoSubstepping erf.fixed_dt=5.0e-4"
+    "erf.plot_file_1=plt_a"
+    "${_tp_shifted_bounds}"
+    compressible)
 
 if(ERF_ENABLE_FFT)
     add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_FFT
