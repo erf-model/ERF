@@ -137,7 +137,7 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                          d_sinesq_at_lev, d_sinesq_stag_at_lev, d_sponge_ptrs_at_lev,
                          (solverChoice.custom_binary_lateral_forcing? &forecast_state_interp[level] : nullptr),
                          sounding_at_level(level), lsf_at_level(level), lsf_data[level],
-                         get_eb(level), false);
+                         get_eb(level), false, if_level_creation_time[level]);
 
         // Moving terrain
         std::unique_ptr<MultiFab> z_t_pert;

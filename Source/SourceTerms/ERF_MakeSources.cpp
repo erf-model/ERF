@@ -522,7 +522,7 @@ void make_sources (int level,
         // *************************************************************************************
         // 10b. Add immersed source terms for buildings
         // *************************************************************************************
-        if (solverChoice.use_building_immersed_forcing(geom) &&
+        if (solverChoice.use_building_immersed_forcing(level, geom) &&
            ((is_slow_step && !use_ImmersedForcing_fast) || (!is_slow_step && use_ImmersedForcing_fast))) {
 
             const Array4<const Real>& u = xvel.array(mfi);

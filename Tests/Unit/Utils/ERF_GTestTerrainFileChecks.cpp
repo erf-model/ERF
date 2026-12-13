@@ -5,6 +5,7 @@
 #include <string>
 
 #include <AMReX_Geometry.H>
+#include <AMReX_EB2.H>
 #include <AMReX_Gpu.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_ParallelDescriptor.H>
@@ -546,6 +547,38 @@ terrain_if_pairs (const TerrainIF& tif, const Vector<Real>& x, Real shift, Real 
     return out;
 }
 
+// Values of a cropped terrain IF at one in-table point and two points outside its local slab.
+// Keep the device lambda at namespace scope: nvcc rejects one in a TEST body.
+Vector<Real>
+cropped_terrain_if_values (const TerrainIF& tif)
+{
+    Gpu::DeviceVector<Real> result(3);
+    Real* out = result.data();
+    ParallelFor(3, [=] AMREX_GPU_DEVICE (int n) {
+        if (n == 0) { out[n] = tif(45.5, 35.5, 2.0); }
+        if (n == 1) { out[n] = tif(20.5, 35.5, 2.0); }
+        if (n == 2) { out[n] = tif(45.5, 60.5, 2.0); }
+    });
+    Vector<Real> host(3);
+    Gpu::copy(Gpu::deviceToHost, result.begin(), result.end(), host.begin());
+    return host;
+}
+
+// Values of a computational-height terrain IF below and above its roof.  As above, the device
+// lambda must not live in a TEST body for CUDA compilation.
+Vector<Real>
+computational_height_terrain_if_values (const TerrainIF& tif)
+{
+    Gpu::DeviceVector<Real> result(2);
+    Real* out = result.data();
+    ParallelFor(2, [=] AMREX_GPU_DEVICE (int n) {
+        out[n] = tif(Real(1.5), Real(1.5), n == 0 ? Real(1.5) : Real(2.0));
+    });
+    Vector<Real> host(2);
+    Gpu::copy(Gpu::deviceToHost, result.begin(), result.end(), host.begin());
+    return host;
+}
+
 } // namespace
 
 // The immersed terrain is built from cells and faces that straddle the domain faces.  In a
@@ -593,4 +626,93 @@ TEST(TerrainFileChecks, PeriodicTerrainIFIsTheSameAcrossThePeriodicFaces)
 
     ParallelDescriptor::Barrier();
     if (ParallelDescriptor::IOProcessor()) { std::filesystem::remove(fname); }
+}
+
+// A local buildings slab uses global grid indices but does not allocate the rest of the domain.
+// TerrainIF must interpolate within that slab and return a zero-height surface elsewhere without
+// dereferencing beyond the cropped FArrayBox.
+TEST(TerrainFileChecks, CroppedTerrainIFIsZeroOutsideItsData)
+{
+    const Box domain(IntVect(0,0,0), IntVect(99,79,9));
+    const RealBox rb({Real(0.), Real(0.), Real(0.)},
+                     {Real(100.), Real(80.), Real(10.)});
+    const Geometry geom(domain, rb, CoordSys::cartesian, {0, 0, 0});
+    const Box local_nodes(IntVect(39,29,0), IntVect(51,41,0));
+    FArrayBox heights(local_nodes, 1);
+    heights.setVal<RunOn::Gpu>(Real(0.));
+    const Box building_nodes(IntVect(40,30,0), IntVect(50,40,0));
+    heights.setVal<RunOn::Gpu>(Real(4.), building_nodes, 0, 1);
+
+    Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
+    const TerrainIF local(heights, geom, dz, false, true, false, true);
+    const Vector<Real> host = cropped_terrain_if_values(local);
+    EXPECT_NEAR(host[0], Real(2.), tol);
+    EXPECT_NEAR(host[1], Real(-2.0001), tol);
+    EXPECT_NEAR(host[2], Real(-2.0001), tol);
+}
+
+// Zero is part of the body under EB2's sign convention. Therefore a zero-height roof on
+// the bottom domain face is not all regular: it makes every horizontal EB build box a cut
+// box. This is catastrophic when the full fine domain is much larger than its refinement
+// patch. No-building columns must instead place the implicit surface just below the domain.
+TEST(TerrainFileChecks, ZeroHeightBuildingMapBuildsAnAllRegularEBLevel)
+{
+    const Box domain(IntVect(0,0,0), IntVect(99,79,9));
+    const RealBox rb({Real(0.), Real(0.), Real(0.)},
+                     {Real(100.), Real(80.), Real(10.)});
+    const Geometry geom(domain, rb, CoordSys::cartesian, {0, 0, 0});
+    FArrayBox heights(Box(IntVect(39,29,0), IntVect(51,41,0)), 1);
+    heights.setVal<RunOn::Gpu>(Real(0.));
+    Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
+
+    const TerrainIF local(heights, geom, dz, false, true, false, true);
+    auto shop = EB2::makeShop(local);
+    EB2::Build(shop, geom, 0, 0, 4, false);
+    auto* index_space = &EB2::IndexSpace::top();
+    const EB2::Level& level = index_space->getLevel(geom);
+    EXPECT_TRUE(level.isAllRegular());
+    EXPECT_TRUE(level.boxArray().empty());
+    EB2::IndexSpace::erase(index_space);
+}
+
+// A zero height is no building only for the building path. EB terrain at the lower domain
+// boundary must retain its wall rather than being moved below the domain.
+TEST(TerrainFileChecks, ZeroHeightTerrainAtDomainBottomRemainsAnEBWall)
+{
+    const Box domain(IntVect(0,0,0), IntVect(7,7,3));
+    const RealBox rb({Real(0.), Real(0.), Real(0.)},
+                     {Real(8.), Real(8.), Real(4.)});
+    const Geometry geom(domain, rb, CoordSys::cartesian, {0, 0, 0});
+    FArrayBox heights(makeSlab(surroundingNodes(domain), 2, 0), 1);
+    heights.setVal<RunOn::Gpu>(Real(0.));
+    Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
+
+    const TerrainIF terrain(heights, geom, dz);
+    auto shop = EB2::makeShop(terrain);
+    EB2::Build(shop, geom, 0, 0, 4, false);
+    auto* index_space = &EB2::IndexSpace::top();
+    const EB2::Level& level = index_space->getLevel(geom);
+    EXPECT_FALSE(level.isAllRegular());
+    EXPECT_FALSE(level.boxArray().empty());
+    EB2::IndexSpace::erase(index_space);
+}
+
+// A roof that has already been inverted through z_phys is expressed in ERF's
+// computational coordinate. TerrainIF must compare it directly with the EB query z;
+// the unrelated physical layer thicknesses must not remap either value a second time.
+TEST(TerrainFileChecks, ComputationalHeightTerrainIFUsesQueryCoordinateDirectly)
+{
+    const Box domain(IntVect(0,0,0), IntVect(3,3,3));
+    const RealBox rb({Real(0.), Real(0.), Real(0.)},
+                     {Real(4.), Real(4.), Real(4.)});
+    const Geometry geom(domain, rb, CoordSys::cartesian, {0, 0, 0});
+    FArrayBox roof(makeSlab(surroundingNodes(domain), 2, 0), 1);
+    roof.setVal<RunOn::Gpu>(Real(1.75));
+
+    // If TerrainIF applied this stretch, z=1.5 would map to 6 and be outside.
+    Gpu::DeviceVector<Real> physical_dz(domain.length(2), Real(4.));
+    const TerrainIF mapped(roof, geom, physical_dz, false, false, true);
+    const Vector<Real> host = computational_height_terrain_if_values(mapped);
+    EXPECT_NEAR(host[0], Real(0.25), tol);
+    EXPECT_NEAR(host[1], Real(-0.25), tol);
 }

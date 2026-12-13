@@ -1044,7 +1044,19 @@ struct SolverChoice {
         if (buildings_type_temp == "ImmersedForcing") {
             buildings_type = BuildingsType::ImmersedForcing;
         }
-        pp.queryAdd("buildings_fc_factories", buildings_fc_factories);
+        read_int_string(max_level, "building_if_lev_active", building_if_lev_active, 1);
+        for (int lev = 0; lev <= max_level; ++lev) {
+            if (building_if_lev_active[lev] != 0 && building_if_lev_active[lev] != 1) {
+                amrex::Error("building_if_lev_active should be 0 or 1");
+            }
+        }
+        // Preserve the established defaults while allowing the same input to select either
+        // factory path for building-only idealized cases. WRFInput uses StaticFittedMesh.
+        buildings_fc_factories =
+            buildings_type == BuildingsType::ImmersedForcing &&
+            terrain_type == TerrainType::None;
+        buildings_fc_factories_set =
+            pp.queryAdd("buildings_fc_factories", buildings_fc_factories) != 0;
 
         //
         // Read the init_type here to make sure we correctly set the mesh and terrain types
@@ -1511,6 +1523,11 @@ struct SolverChoice {
 
         // immersed forcing parameters
         pp.queryAdd("if_Cd_momentum", if_Cd_momentum);
+        pp.queryAdd("if_momentum_ramp_delay", if_momentum_ramp_delay);
+        pp.queryAdd("if_momentum_ramp_duration", if_momentum_ramp_duration);
+        if (if_momentum_ramp_delay < zero || if_momentum_ramp_duration < zero) {
+            amrex::Abort("erf.if_momentum_ramp_delay and erf.if_momentum_ramp_duration must be nonnegative");
+        }
         pp.queryAdd("if_Cd_scalar", if_Cd_scalar);
         pp.queryAdd("if_implicit_drag", if_implicit_drag); // flag for implicit vs. explicit drag formulation
         pp.queryAdd("if_z0", if_z0);
@@ -1690,6 +1707,11 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
+        pp.queryAdd("if_building_edge_ncells", if_building_edge_ncells);
+        if (if_building_edge_ncells < 0) {
+            amrex::Abort("erf.if_building_edge_ncells must be nonnegative (0 disables the buffer)");
+        }
+
         // The reflux of the pressure impulse on the coarse/fine faces is gone: the fine level's
         // coarse/fine faces are filled from the coarse level, and the momentum is not refluxed.
         // Asking for the reflux stops the run; turning it off is what is done anyway
@@ -1775,6 +1797,10 @@ struct SolverChoice {
         // with rate the drag rate of the source term on that face, and the solid is not frozen
         // afterwards, so the projected field stays divergence free in the solid too
         pp.queryAdd("if_implicit_projection", if_implicit_projection);
+        if (if_implicit_projection && buildings_type == BuildingsType::ImmersedForcing &&
+            (if_momentum_ramp_delay > zero || if_momentum_ramp_duration > zero)) {
+            amrex::Abort("Building momentum ramp is not supported with erf.if_implicit_projection");
+        }
         if (if_implicit_projection) {
             const bool if_terrain   = (terrain_type   == TerrainType::ImmersedForcing);
             const bool if_buildings = (buildings_type == BuildingsType::ImmersedForcing);
@@ -2984,6 +3010,11 @@ struct SolverChoice {
 
         if (buildings_type == BuildingsType::ImmersedForcing) {
             amrex::Print() << "Buildings Type: ImmersedForcing" << std::endl;
+            amrex::Print() << "   Active levels:";
+            for (int lev = 0; lev <= max_level; ++lev) {
+                amrex::Print() << " " << building_if_lev_active[lev];
+            }
+            amrex::Print() << std::endl;
         } else {
             amrex::Print() << "Buildings Type: None" << std::endl;
         }
@@ -3144,6 +3175,11 @@ struct SolverChoice {
     bool buildings_fc_factories = false;
 
     inline static
+    bool buildings_fc_factories_set = false;
+
+    amrex::Vector<int> building_if_lev_active;
+
+    inline static
     bool use_real_bcs = false;
 
     inline static
@@ -3260,6 +3296,8 @@ struct SolverChoice {
 
     // immersed forcing parameters
     amrex::Real if_Cd_momentum        = amrex::Real(50.0);
+    amrex::Real if_momentum_ramp_delay = zero;
+    amrex::Real if_momentum_ramp_duration = zero;
     amrex::Real if_Cd_scalar          = amrex::Real(10.0);
     // Use a point-implicit (linearly-implicit) formulation of the immersed-forcing
     // drag. Defaults to false (explicit forward-Euler source).
@@ -3291,6 +3329,7 @@ struct SolverChoice {
     amrex::Real if_small_volfrac         = amrex::Real(0.005);  // [-] eb2.small_volfrac
     std::string if_average_down          = "plain";  // or fluid_mass
     amrex::Real if_cf_mismatch_warning   = amrex::Real(0.75); // erf.if_cf_mismatch_warning: c/f surface mismatch threshold
+    int         if_building_edge_ncells = 0; // fine cells excluded at lateral immersed-building patch edges
     bool        cf_loglaw_fill           = false;    // erf.cf_loglaw_fill: log-law share of the wall coarse face's flux
     amrex::Real cf_loglaw_z0             = amrex::Real(-1.0); // erf.cf_loglaw_z0 [m]; < 0: resolved from if_z0 / most.z0
 
@@ -3380,14 +3419,25 @@ struct SolverChoice {
                (compressibility_type[lev] != CompressibilityType::FullyCompressible);
     }
 
-    // Building forcing and its landmask use the same horizontal resolution cutoff, with dx in
-    // place of a dy over one cell, and the reverse.
-    [[nodiscard]] bool use_building_immersed_forcing (const amrex::Geometry& geom) const noexcept
+    // Whether this resolution is eligible to supply and represent immersed buildings. Building
+    // input is deliberately independent of the per-level forcing switch: an inactive WRFInput
+    // level can still supply building_heights to an active finer level.
+    [[nodiscard]] bool building_immersed_forcing_resolution (const amrex::Geometry& geom) const noexcept
     {
         const auto len = LengthScaleCellSize(geom);
         return buildings_type == BuildingsType::ImmersedForcing &&
                std::sqrt(len[0] * len[1]) <=
                    amrex::Real(50.0) * (one + amrex::Real(1.e-6));
+    }
+
+    // Building forcing, blanking, landmask changes and IBSEB use the same per-level decision.
+    [[nodiscard]] bool use_building_immersed_forcing (int lev,
+                                                       const amrex::Geometry& geom) const noexcept
+    {
+        const bool level_enabled = building_if_lev_active.empty() ||
+            (lev < static_cast<int>(building_if_lev_active.size()) &&
+             building_if_lev_active[lev] != 0);
+        return level_enabled && building_immersed_forcing_resolution(geom);
     }
 
     // Whether a level takes acoustic substeps.  Anelastic, pseudo-incompressible and
@@ -3856,7 +3906,9 @@ struct SolverChoice {
  * @var SolverChoice::buildings_type
  * @brief Building representation.
  * @var SolverChoice::buildings_fc_factories
- * @brief Use native face-centered EB factories for immersed buildings on a static fitted mesh.
+ * @brief Use native face-centered EB factories for immersed buildings with no terrain or a static fitted mesh.
+ * @var SolverChoice::building_if_lev_active
+ * @brief Per-level switches for immersed-building blanking, forcing and surface energy balance.
  * @var SolverChoice::use_real_bcs
  * @brief Whether real-data lateral boundary conditions are used.
  * @var SolverChoice::mesh_type
@@ -3981,6 +4033,9 @@ struct SolverChoice {
  * @brief Spread of the fine solid fractions under a coarse cell along a lateral coarse/fine face
  *        at or above which the start-up warning counts the cell (the levels describe the surface
  *        differently there); 0 turns the check off.
+ * @var SolverChoice::if_building_edge_ncells
+ * @brief Number of fine cells at immersed-building patch lateral edges where blanking is zero;
+ *        0 disables the buffer. Applies to coarse/fine and nonperiodic physical edges.
  * @var SolverChoice::cf_loglaw_fill
  * @brief Share the flux of the first coarse face above a wall among its fine sub-faces at the
  *        lateral coarse/fine faces by ln(1 + z/z0) at their heights above the wall, instead of the
