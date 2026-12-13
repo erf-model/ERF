@@ -178,6 +178,14 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
 
     if (lev == 0) init_bcs();
 
+    // At a fresh start the boundary planes are read here, as soon as init_bcs has set the
+    // values a plane variable that is not read falls back on: with a refined level the gridding
+    // that follows level 0 tags it (ErrorEst), which fills its ghost cells from the planes.
+    // A restart, which also comes through here, reads them in InitData_post as before
+    if (lev == 0 && input_bndry_planes && restart_chkfile.empty()) {
+        read_first_bndry_planes(time);
+    }
+
     // The EB factories of the new grids, which init_stuff defines the state with
     make_eb_factories(lev, ba, dm);
 
