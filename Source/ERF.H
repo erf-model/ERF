@@ -2661,6 +2661,8 @@ private:
                                                     "Rt", "cmu", "cmu_prime",
                                                     // k-eqn RANS: eddy viscosity over its realizability cap
                                                     "cap_ratio",
+                                                    // k-eqn RANS: N^2 and S of the long-tail stable mixing
+                                                    "lt_N2", "lt_shear",
                                                     // native SHOC diagnostics
                                                     "pblh", "shoc_cldfrac", "shoc_ql", "shoc_ql2", "shoc_cond",
                                                     "wqls_sec", "wthv_sec", "w_sec",

@@ -222,6 +222,10 @@ target_sources(${erf_exe_name}
     # Motivation: the k-eqn RANS closure (AL01) must keep its stability
     # functions finite and its length-scale limits exact for any Rt.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestRANSClosure.cpp
+    # Motivation: the long-tail stable mixing of the k-eqn closure (erf.rans_long_tail_length) must
+    # reproduce the published ECMWF functions (b = 5, d = 1), their mixing-length limits and tails,
+    # and vanish where it is off, in neutral or unstable air, without shear and at the wall.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestLongTailMixing.cpp
     # Motivation: erf.rans_shear_stencil = log_law must return the closed-form vertical shear of a
     # logarithmic profile in S_mn S_mn on uniform and stretched layers, keep the other strain
     # terms, and leave a cell without a positive lower wall distance as it is (erf-model/ERF#5261).
