@@ -3401,7 +3401,21 @@ add_test_restart_parity(ABL_BndryPlanes_Stale ABL_BndryPlanes_Restart 4 8
 #                  the boundary type of the component index left qv at 0.
 #                  With one scalar the two coincide and the test checks the plain
 #                  read.
+#   _RefinedLevel: the reader starts with a refined level on its inflow face. The
+#                  gridding that follows level 0 at a fresh start tags level 0,
+#                  which fills its ghost cells from the planes; they were read only
+#                  after that gridding, and the run stopped with a segmentation
+#                  fault in ReadBndryPlanes::interp_in_time.
+# Arguments after MAX are further inputs for the reader; with any, the reader's
+# last plotfile must hold a refined level.
 function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
+    set(_reader_options "${ARGN}")
+    set(_require_level_1 OFF)
+    if(_reader_options)
+        set(_require_level_1 ON)
+    endif()
+    # The reader's options go through the -D below as one string, with | between them
+    string(REPLACE ";" "|" _reader_options "${_reader_options}")
     set(TEST_FILES_DIR BndryPlanes_Ingest)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -3419,6 +3433,8 @@ function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
         "-DFIELD=${FIELD}"
         "-DMIN=${MIN}"
         "-DMAX=${MAX}"
+        "-DREADER_OPTIONS=${_reader_options}"
+        "-DREQUIRE_LEVEL_1=${_require_level_1}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesIngest.cmake)
     set_tests_properties(${TEST_NAME} PROPERTIES
         TIMEOUT 600
@@ -3428,6 +3444,9 @@ function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
 endfunction()
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_VelocityOnly "velocity" x_velocity 4.5 15.0)
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_Qv "temperature density velocity qv" qv 1.0e-4 6.0e-3)
+add_test_bndry_planes_ingest(BndryPlanes_Ingest_RefinedLevel "velocity" x_velocity 4.5 15.0
+    "amr.max_level=1" "amr.ref_ratio=2 2 2" "amr.n_error_buf=0" "erf.refinement_indicators=box1"
+    "erf.box1.max_level=1" "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
 # Planes ingested on the x faces of a y-periodic domain, from a writer whose planes vary
 # along y (Tests/RunBndryPlanesGold.cmake): the ghost cells beside the x faces at the y seam
 # take the plane at the periodic image, as the interior cells across the seam do. The reader's
@@ -6168,12 +6187,36 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       resolve_test_exe("" "erf_exec" TEST_EXE)
       set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
       set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBSEBTerrain.i amrex.call_addr2line=0 > ${_log} 2>&1")
-      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000 && grep -q 'from erf.buildings_file_name' ${_log}")
       add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
       set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;ibseb;terrain;wrfinput"
         ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(TEST_NAME)
+
+      # The same physical mesh, with the text source removed from the inputs, exercises
+      # the optional building_heights variable and its AGL-to-z_phys roof mapping.
+      set(TEST_NAME WRFInput_IBBuildingsFromFile)
+      set(TEST_FILES_DIR WRFInput_IBSEBTerrain)
+      setup_test()
+      file(READ "${CURRENT_TEST_BINARY_DIR}/WRFInput_IBSEBTerrain.i" _ib_wrf_deck)
+      string(REPLACE "erf.buildings_file_name = \"building.txt\"\n" ""
+        _ib_wrf_deck "${_ib_wrf_deck}")
+      file(WRITE "${CURRENT_TEST_BINARY_DIR}/WRFInput_IBBuildingsFromFile.i" "${_ib_wrf_deck}")
+      file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSkinInit/make_wrfinput.py
+        DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBBuildingsFromFile.i amrex.call_addr2line=0 > ${_log} 2>&1")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000 && grep -q \"from this level's building_heights\" ${_log}")
+      add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;ibseb;terrain;wrfinput"
+        ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(_ib_wrf_deck)
       unset(TEST_NAME)
       unset(TEST_FILES_DIR)
     endif()

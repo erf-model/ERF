@@ -34,7 +34,8 @@ different things in different problems.  They are indexed by problem in
    hold their own inputs are:
 
    - :ref:`sec:Buildings`: the building inputs ``erf.buildings_type``,
-     ``erf.buildings_file_name`` and ``erf.buildings_fc_factories``
+     ``erf.buildings_file_name``, ``erf.buildings_fc_factories`` and
+     ``erf.building_if_lev_active``
      (:ref:`sec:BuildingsInputs`), the surface energy balance of the walls and roofs
      ``erf.ibseb.*`` (:ref:`sec:IBSEBInputs`), and the STL building geometry
      ``erf.buildings_stl_*`` and ``erf.buildings_only`` (:ref:`sec:EBBuildingsSTLInputs`).
@@ -4174,7 +4175,9 @@ from a checkpoint while re-initializing the rest of the state (see
 (``erf.nc_low_file_<lev>`` gives a finer level its own; see :ref:`sec:Initialization` and
 :ref:`subsec:wrflow-per-level`),
 ``erf.buildings_file_name`` supplies the building geometry
-used by the immersed-forcing path (see :ref:`sec:BuildingsInputs`), and
+used by the immersed-forcing path; a non-periodic WRFInput case can alternatively read
+the two-dimensional ``building_heights`` (meters above local ground) from its wrfinput
+files, with the text input taking precedence (see :ref:`sec:BuildingsImmersedForcing`), and
 ``erf.cloud_chamber_budget_interval`` controls the budget output of the cloud
 chamber case (see :ref:`CloudChamber`).
 
@@ -4396,7 +4399,8 @@ STL mesh of buildings, or from the union of the two; see
 :ref:`sec:EBBuildingsSTL`.
 
 Buildings are documented in :ref:`sec:Buildings`. Their inputs
-(``erf.buildings_type``, ``erf.buildings_file_name``, ``erf.buildings_fc_factories``)
+(``erf.buildings_type``, ``erf.buildings_file_name``, ``erf.buildings_fc_factories``,
+``erf.building_if_lev_active``)
 are listed in :ref:`sec:BuildingsInputs`, not in the table below.
 
 .. note:: The embedded boundary / cut cell representation is a work in progress and not ready for use!
@@ -4598,7 +4602,9 @@ interfaces.
       checked. **erf.buildings_file_name** is exempt from this coverage check, so building
       files may cover only a local patch. Building height is zero outside the table's
       x and y coordinates; the terrain edge-extension behavior does not apply to buildings.
-      All other file checks still apply.
+      In a non-periodic WRFInput or Metgrid case, EB construction stores only the grid nodes
+      around this local footprint rather than a height slab over the full finest-level domain.
+      Idealized cases retain the full-domain building surface. All other file checks still apply.
 
     A table larger than the domain is accepted.  For each valid file ERF prints once the
     size and extent of the table, the order its heights are read in, where the lowest and
@@ -4644,7 +4650,8 @@ Other initialization paths set velocities on fully immersed faces to 0.01 m/s
 after initialization where immersed forcing is active.
 
 The inputs and rules that apply to buildings only (the 50 m resolution cutoff, the
-``landmask = 2`` of building cells, ``erf.buildings_fc_factories``) are in
+``landmask = 2`` of building cells, ``erf.buildings_fc_factories``,
+``erf.building_if_lev_active``) are in
 :ref:`sec:BuildingsIFInputs`.
 
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -4665,6 +4672,14 @@ The inputs and rules that apply to buildings only (the 50 m resolution cutoff, t
 |                                   |                                                          |                    | anelastic or     |
 |                                   |                                                          |                    | pseudo-          |
 |                                   |                                                          |                    | incompressible   |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.if_momentum_ramp_delay**    | seconds after level creation with zero building drag     | Real >= 0          | 0                |
+|                                   | momentum drag; regridding an existing level does not     |                    |                  |
+|                                   | reset this clock                                         |                    |                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.if_momentum_ramp_duration** | seconds to linearly raise building momentum drag         | Real >= 0          | 0                |
+|                                   | from zero to ``erf.if_Cd_momentum`` after the delay      |                    |                  |
+|                                   | (the clock is restored from native checkpoints)          |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.if_Cd_scalar**              | immersed forcing drag coefficient for scalars            | Real > 0           | 50.0 if          |
 |                                   |                                                          |                    | compressible,    |
@@ -4822,6 +4837,12 @@ The inputs and rules that apply to buildings only (the 50 m resolution cutoff, t
 |                                   | describe it differently: counts the coarse cells along   |                    |                  |
 |                                   | those faces whose fine solid fractions spread (max -     |                    |                  |
 |                                   | min) by at least this; 0 turns the check off             |                    |                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.if_building_edge_ncells**   | number of fine cells along each lateral edge of an       | Integer >= 0       | 0                |
+|                                   | immersed-building fine patch where building blanking     |                    |                  |
+|                                   | and its landmask designation are suppressed; applies     |                    |                  |
+|                                   | at coarse/fine and nonperiodic physical edges, not       |                    |                  |
+|                                   | internal grid-box edges; 0 disables it                   |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.if_damp_alpha**             | damping coefficient used in the immersed forcing wall    | Real               | 0.5              |
 |                                   | model                                                    |                    |                  |
