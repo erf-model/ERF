@@ -183,12 +183,7 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
     // that follows level 0 tags it (ErrorEst), which fills its ghost cells from the planes.
     // A restart, which also comes through here, reads them in InitData_post as before
     if (lev == 0 && input_bndry_planes && restart_chkfile.empty()) {
-        // Read the "time.dat" file to know what data is available
-        m_r2d->read_time_file();
-
-        // We haven't populated dt yet, set to 0 to ensure assert doesn't crash
-        double dt_dummy = 0.0;
-        m_r2d->read_input_files(static_cast<double>(time)+start_time,dt_dummy,m_bc_extdir_vals);
+        read_first_bndry_planes(time);
     }
 
     // The EB factories of the new grids, which init_stuff defines the state with

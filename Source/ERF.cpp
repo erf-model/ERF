@@ -2291,6 +2291,17 @@ ERF::check_dirichlet_file_faces ()
 }
 
 void
+ERF::read_first_bndry_planes (Real time)
+{
+    // Read the "time.dat" file to know what data is available
+    m_r2d->read_time_file();
+
+    // We haven't populated dt yet, set to 0 to ensure assert doesn't crash
+    double dt_dummy = 0.0;
+    m_r2d->read_input_files(static_cast<double>(time)+start_time,dt_dummy,m_bc_extdir_vals);
+}
+
+void
 ERF::InitData_post ()
 {
     check_dirichlet_file_faces();
@@ -2521,12 +2532,7 @@ ERF::InitData_post ()
     // A run that starts from scratch has read the planes already, before its first gridding
     //    (MakeNewLevelFromScratch); a restart reads them here
     if (input_bndry_planes && !m_r2d->files_read()) {
-        // Read the "time.dat" file to know what data is available
-        m_r2d->read_time_file();
-
-        // We haven't populated dt yet, set to 0 to ensure assert doesn't crash
-        double dt_dummy = 0.0;
-        m_r2d->read_input_files(t_new[0]+start_time,dt_dummy,m_bc_extdir_vals);
+        read_first_bndry_planes(t_new[0]);
     }
 
     // The custom rhotheta, moisture and subsidence forcing of each level; a level made or
