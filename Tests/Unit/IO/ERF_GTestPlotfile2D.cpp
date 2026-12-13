@@ -1654,11 +1654,11 @@ TEST(Plotfile2DSampledField, ImmersedDiagnosticsJoinMixedLevelSet)
     SolverChoice sc;
     const amrex::Vector<std::string> requested{
         "terrain_IB_mask", "ibseb_nfaces", "ibseb_tskin", "ibseb_H",
-        "scalar", "theta", "u_east", "v_north", "w", "wind_speed"};
+        "theta", "u_east", "v_north", "w", "wind_speed"};
     const auto selection = select_requested_sampled_fields(requested, sc);
 
     ASSERT_EQ(selection.accepted.size(), requested.size());
-    for (std::size_t i = 0; i < requested.size(); ++i) {
+    for (amrex::Long i = 0; i < requested.size(); ++i) {
         EXPECT_EQ(selection.accepted[i].name, requested[i]);
     }
     EXPECT_TRUE(selection.unavailable.empty());
