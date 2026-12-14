@@ -3632,17 +3632,33 @@ struct SolverChoice {
 
     /**
      * @brief Whether the dycore treats z as periodic on a level, with no walls at the bottom
-     *        and top faces.  Only an anelastic run on a flat mesh without EB or immersed
-     *        buildings does; any other run that is periodic in z keeps its walls there.
+     *        and top faces.  Only a level on a flat mesh with uniform dz, without EB or immersed
+     *        buildings, that is anelastic, or fully compressible without acoustic substeps, does;
+     *        any other run that is periodic in z keeps its walls there.  (The acoustic substeps' implicit
+     *        vertical solve cannot be periodic, and init_phys_bcs stops a fully compressible
+     *        run that is periodic in z and uses them.)
      * @param z_is_periodic Whether the level's geometry is periodic in z.
      * @param lev The level.
      */
     bool dycore_periodic_z (bool z_is_periodic, int lev) const noexcept
     {
-        return z_is_periodic &&
-               terrain_type == TerrainType::None &&
-               buildings_type == BuildingsType::None &&
-               compressibility_type[lev] == CompressibilityType::Anelastic;
+        // The geometric conditions come first: the per-level vectors are read only for a mesh
+        //    that can be periodic in z (a SolverChoice built in a unit test may leave them empty)
+        if (!z_is_periodic || !periodic_z_mesh()) { return false; }
+        if (compressibility_type[lev] == CompressibilityType::Anelastic) { return true; }
+        return compressibility_type[lev] == CompressibilityType::FullyCompressible &&
+               timestepping_type[lev] == TimesteppingType::RK3_NoSubstepping;
+    }
+
+    /**
+     * @brief Whether the mesh allows the dycore to treat z as periodic: flat, with uniform dz,
+     *        and without immersed buildings (see dycore_periodic_z).
+     */
+    bool periodic_z_mesh () const noexcept
+    {
+        return terrain_type == TerrainType::None &&
+               mesh_type == MeshType::ConstantDz &&
+               buildings_type == BuildingsType::None;
     }
 
     /**

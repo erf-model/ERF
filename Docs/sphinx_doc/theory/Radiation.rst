@@ -746,7 +746,9 @@ Limitations
   hydrology. Two inputs still use the defaults: with ``seb_soil_type`` and no
   ``seb_surface_heat_capacity`` given, the heat capacity is evaluated at
   ``seb_q_sfc_default``, not at the file's values, so set that default to a representative
-  water content of the land; and the start-up checks of ``seb_q_sfc_default`` and
+  water content of the land (with ``seb_heat_capacity_from_soil_water`` it follows each
+  column's :math:`q_{\text{deep}}` instead, see
+  :ref:`heat capacity from the soil water <sec:TwoStreamHeatCapacityFromSoilWater>`); and the start-up checks of ``seb_q_sfc_default`` and
   ``seb_q_deep_default`` against the porosity still apply. See
   :ref:`sec:TwoStreamForceRestoreSpinUp` for how long the file's values last in a run.
 
@@ -1185,6 +1187,102 @@ restore period's temperature wave reaches (Deardorff 1978),
 :math:`c` and Noah-MP's (Johansen) thermal conductivity :math:`\lambda` at ``seb_q_sfc_default``.
 ``Exec/CanonicalTests/Radiation/TwoStream_NoahMP_vs_ForceRestore`` compares the balance with
 Noah-MP on the same grid, atmosphere and land.
+
+.. _sec:TwoStreamHeatCapacityFromSoilWater:
+
+**Heat capacity from the soil water** (``seb_heat_capacity_from_soil_water``). The capacity
+above is formed once, at one water content, and holds for the whole run. With this input each
+land column forms it at every step from its soil and its own deep water
+:math:`w_2 = q_{\text{deep}}` at the start of the step (Noilhan and Planton 1989, Eq. 9):
+
+.. math::
+
+   C_s = \frac{1}{C_G}, \qquad
+   C_G = 2\sqrt{\frac{\pi}{\lambda(w_2)\, c(w_2)\, \tau}}, \qquad
+   0 \le w_2 \le w_{\text{sat}},
+
+where :math:`\tau` is ``seb_restore_timescale_s``, :math:`w_{\text{sat}}` the porosity
+(MAXSMC) of the column's soil and :math:`w_2` is held in :math:`[0, w_{\text{sat}}]`.
+The hydrology bounds :math:`q_{\text{deep}}` by the porosity of the run
+(``seb_soil_porosity`` or that of ``seb_soil_type``), so with ``seb_soil_type_from_file`` a
+column whose own porosity is lower takes the capacity at its saturation, and one whose
+porosity is higher cannot reach it. A land column whose category the tables cannot use takes
+that of ``seb_soil_type``, as for the moisture. The heat
+capacity and conductivity are Noah-MP's for unfrozen soil (SoilThermalPropertyMod), the same
+as for the value at start-up:
+
+.. math::
+
+   c(w) = w\, c_w + (1 - w_{\text{sat}})\, c_{\text{soil}} + (w_{\text{sat}} - w)\, c_a,
+   \qquad
+   \lambda(w) = K_e\, (\lambda_{\text{sat}} - \lambda_{\text{dry}}) + \lambda_{\text{dry}},
+
+with :math:`c_w = 4.188 \times 10^6` and :math:`c_{\text{soil}} = 2 \times 10^6`
+J m\ :sup:`-3` K\ :sup:`-1`, :math:`c_a = 1004.64` (Noah-MP's air constant, per unit
+volume), the Kersten number :math:`K_e = \log_{10}(w / w_{\text{sat}}) + 1` above a
+saturation of 0.1 and 0 below, and :math:`\lambda_{\text{sat}}`, :math:`\lambda_{\text{dry}}`
+Johansen's saturated and dry conductivities from the quartz fraction (QTZ) and the porosity.
+
+**Why.** A wet soil holds and conducts more heat than a dry one. For loam (category 6) over
+one day :math:`C_s` is :math:`9.0 \times 10^4` J m\ :sup:`-2` K\ :sup:`-1` at a quarter of
+the porosity and :math:`1.78 \times 10^5` at saturation, so a drying soil warms faster by day
+and cools faster by night than one held at the start-up value.
+
+**What it takes.** The porosity and quartz fraction of the column's soil category:
+``seb_soil_type``, or with ``seb_soil_type_from_file`` the category of each land column. The
+deep water is that of the deep reservoir, so the input needs ``seb_deep_prognostic_enable``;
+the hydrology step after the balance changes :math:`q_{\text{deep}}`, and the next step
+uses the new value. The 2D output ``seb_surface_heat_capacity`` gives the value of the next
+step (``seb_surface_heat_capacity`` everywhere without the input, and ``-999`` on water
+columns and building footprints, where the balance does not run): a field per column,
+where the input of the same name is one value for the run. The soil categories of the
+file reach the heat capacity only with the two-stream radiation, as for the moisture. The value is formed again
+from :math:`q_{\text{deep}}` after a restart or a regrid, so nothing is added to the
+checkpoint.
+
+**Eq. 9 or Eq. 10.** Noilhan and Planton fit a power law to Eq. 9 for the 11 USDA textures,
+:math:`C_G = C_{G\text{sat}} (w_{\text{sat}} / w_2)^{b / (2 \ln 10)}`, capped at the wilting
+point (their Eq. 10 and Table 2), with McCumber and Pielke's (1981) soil properties. ERF keeps
+Eq. 9 with Noah-MP's properties, which covers all 19 Noah-MP categories and gives the same
+value as the start-up rule at the same water content. The two differ most for dry,
+fine soils (Eq. 10 here with :math:`b` and :math:`C_{G\text{sat}}` of Table 2; the clay row
+at 0.25 lies below Noah-MP's wilting point, where Eq. 10 is capped and Eq. 9 is not):
+
+.. list-table:: :math:`C_s` [J m\ :sup:`-2` K\ :sup:`-1`], one day; Eq. 10 with the porosity and wilting point of Noah-MP
+   :header-rows: 1
+
+   * - soil, :math:`w_2 / w_{\text{sat}}`
+     - Eq. 9, Noah-MP (ERF)
+     - Eq. 10, Table 2
+   * - sand, 0.5
+     - :math:`1.74 \times 10^5`
+     - :math:`1.69 \times 10^5`
+   * - loam, 0.5
+     - :math:`1.27 \times 10^5`
+     - :math:`1.08 \times 10^5`
+   * - loam, 1
+     - :math:`1.78 \times 10^5`
+     - :math:`2.43 \times 10^5`
+   * - clay, 0.25
+     - :math:`8.30 \times 10^4`
+     - :math:`1.35 \times 10^4`
+   * - clay, 0.75
+     - :math:`1.44 \times 10^5`
+     - :math:`1.36 \times 10^5`
+
+**Limits.** The input stops at start-up with ``seb_surface_heat_capacity`` given (it would
+not be used), and with ``seb_snow_enable`` or ``seb_soil_freezing_enable``: the snow layer
+and the soil ice take one surface heat capacity for the run. The vegetation term of Noilhan
+and Planton's Eq. 8, :math:`C_T = 1 / \bigl((1 - \text{veg})/C_G + \text{veg}/C_V\bigr)`, is
+not added: as before, one capacity stands for the soil and the canopy. The update of
+:math:`T_s` is explicit; the capacity of a column that dries falls (loam: from
+:math:`1.48 \times 10^5` at 0.30 to :math:`4.05 \times 10^4` when dry), which shortens the
+longest stable step, but over every category and water content it stays above the default
+:math:`2 \times 10^4` of ``seb_surface_heat_capacity``. The update is also not strictly
+energy-conserving: the heat held by the surface layer, :math:`C_s T_s`, changes when
+:math:`C_s` changes between steps although no flux carries it. The change is small, since
+:math:`q_{\text{deep}}` moves slowly, and is inherent to a force-restore balance whose
+capacity varies.
 
 The ground heat flux :math:`G` and the deep-soil reservoir values are the scalar defaults unless
 the land-surface model exposes them by name (``grdflx`` for the ground heat flux).
@@ -2378,8 +2476,9 @@ that of ``seb_vegetation_type``.
 fast the ground dries; one category for the domain spreads one soil over sand and clay
 alike.
 
-**What stays one value.** The categories feed only the surface's moisture. The
-hydrology's porosity and field capacity, the soil's heat capacity, the surface layer's
+**What stays one value.** The categories feed the surface's moisture, and with
+``seb_heat_capacity_from_soil_water`` the soil's heat capacity. The
+hydrology's porosity and field capacity, the soil's heat capacity without that input, the surface layer's
 roughness, the vegetated fraction ``seb_vegetation_fraction`` and the leaf area index
 ``seb_leaf_area_index`` keep the values of ``seb_soil_type`` and ``seb_vegetation_type``,
 so each input needs the one category of its kind. A water column (land mask 0) keeps them

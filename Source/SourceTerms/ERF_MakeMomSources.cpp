@@ -82,6 +82,7 @@ void make_mom_sources (int level,
     Real time = static_cast<Real>(time_d);
 
     Box domain(geom.Domain());
+    const bool periodic_z = solverChoice.dycore_periodic_z(geom.isPeriodic(2), level);
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom.InvCellSizeArray();
 
     // Initialize sources to zero each time we may use them
@@ -381,7 +382,8 @@ void make_mom_sources (int level,
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
         Box tbz = mfi.nodaltilebox(2);
-        if (tbz.bigEnd(2) == domain.bigEnd(2)+1) tbz.growHi(2,-1);
+        // The top face is the bottom face's periodic image when the dycore treats z as periodic
+        if (!periodic_z && tbz.bigEnd(2) == domain.bigEnd(2)+1) tbz.growHi(2,-1);
 
         const Array4<const Real>& cell_data = S_data[IntVars::cons].array(mfi);
         const Array4<const Real>&     rho_u = S_data[IntVars::xmom].array(mfi);

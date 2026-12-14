@@ -586,6 +586,21 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     } // seb_ground_heat_flux
 
+    // The surface heat capacity the balance takes in its next step: with
+    // erf.radiation.seb_heat_capacity_from_soil_water each column's from its soil and
+    // its current deep water (ForceRestoreLand::fill_surface_heat_capacity). Building
+    // footprints and water columns, which the balance does not update, take -999.
+    if (containerHasElement(plot_var_names, "seb_surface_heat_capacity")) {
+        const MultiFab* footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                                  ? two_stream_rad.building_footprint(lev) : nullptr;
+        const iMultiFab* land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                                   ? lmask_lev[lev][0].get() : nullptr;
+        if (!force_restore_land.fill_surface_heat_capacity(lev, mf_dst, mf_comp, footprint, land_mask)) {
+            plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
+        }
+        mf_comp++;
+    } // seb_surface_heat_capacity
+
     // The net shortwave the balance used at its last update after the dycore: with
     // erf.ibseb.two_stream_buildings, zero under the buildings and without the direct
     // beam where they shade the ground; -999 before the level's first update (the
