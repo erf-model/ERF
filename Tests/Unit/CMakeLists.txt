@@ -849,6 +849,19 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3")
       LABELS "integration;immersed-forcing;restart"
       RUN_SERIAL TRUE
       TIMEOUT 120)
+    add_test(NAME ImmersedBuildingHeightRestart
+      COMMAND ${CMAKE_COMMAND}
+        -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
+        -DCHECK_EXECUTABLE=$<TARGET_FILE:erf_immersed_cutoff_check>
+        -DFCOMPARE_EXECUTABLE=${FCOMPARE_EXE}
+        -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/ImmersedForcing/inputs_building_fc_factories
+        -DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt
+        -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingHeightRestart.cmake)
+    set_tests_properties(ImmersedBuildingHeightRestart PROPERTIES
+      LABELS "integration;immersed-forcing;restart"
+      RUN_SERIAL TRUE
+      TIMEOUT 120)
   endif()
 endif()
 

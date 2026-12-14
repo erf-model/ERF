@@ -1546,6 +1546,8 @@ public:
     void capture_underlying_landmask (int lev);
     void sync_immersed_landmask (int lev);
     void rebuild_fitted_building_fillpatch_index_space ();
+    //! Build the AGL building-height field used by immersed-building radiation shadows.
+    void build_immersed_building_heights (int lev);
     //! Build one level's building EB from heights mapped through its actual z_phys.
     //! Public because nvcc rejects device lambdas in private member functions.
     void build_fitted_building_eb (int lev);
@@ -3253,6 +3255,10 @@ private:
 
     // Own the compact mapped roof arrays referenced by the deferred EB2 geometry shops.
     amrex::Vector<std::unique_ptr<amrex::FArrayBox>> mapped_building_roof;
+
+    // Resolved AGL height maps for height-based immersed buildings.  They use
+    // the 2-D mass-point layout and are also exposed as plotfile diagnostics.
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> immersed_building_heights;
 
     // Keep EB geometry construction, factories, and face-mask allocation in agreement.
     // Immersed buildings on a static fitted mesh default to cell-centered blanking;

@@ -12,13 +12,25 @@
 int main (int argc, char** argv)
 {
     if (argc != 3) {
-        std::cerr << "usage: erf_immersed_cutoff_check plotfile active|coarse|active_native|coarse_native|coarse_ibseb|disabled_ibseb|buffered|fitted_split_z|water_active|water_restored\n";
+        std::cerr << "usage: erf_immersed_cutoff_check plotfile active|coarse|active_native|coarse_native|coarse_ibseb|disabled_ibseb|buffered|fitted_split_z|water_active|water_restored|building_height\n";
         return 2;
     }
 
     amrex::Initialize(argc, argv, false);
     const std::string mode(argv[2]);
     amrex::PlotFileData plotfile(argv[1]);
+    if (mode == "building_height") {
+        amrex::MultiFab height = plotfile.get(0, "building_heights");
+        const auto height_min = height.min(0);
+        const auto height_max = height.max(0);
+        const bool passed = height_min == 0.0 && height_max == 40.0;
+        if (!passed) {
+            std::cerr << "Resolved building_heights=[" << height_min << ", "
+                      << height_max << "]\n";
+        }
+        amrex::Finalize();
+        return passed ? 0 : 1;
+    }
     if (mode == "water_active" || mode == "water_restored") {
         amrex::MultiFab landmask = plotfile.get(0, "landmask");
         const auto land_min = landmask.min(0);
