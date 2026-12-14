@@ -5650,16 +5650,19 @@ netCDF "No such file or directory" error.
 Topographic shading and slope radiation
 ---------------------------------------
 
-RRTMGP can account for terrain blocking direct sunlight and for the angle at
-which sunlight strikes a sloping surface. These corrections require
-``erf.radiation_model = RRTMGP`` and ``erf.terrain_type = StaticFittedMesh``.
+RRTMGP can account for terrain or height-map immersed buildings blocking direct
+sunlight, and for the angle at which sunlight strikes a sloping terrain surface.
+These corrections require ``erf.radiation_model = RRTMGP``. Terrain shading and
+slope radiation require ``erf.terrain_type = StaticFittedMesh``; building shading
+requires ``erf.buildings_type = ImmersedForcing`` with ``eb2.geometry = terrain``.
 They use the finalized terrain heights, map factors, and grid orientation,
 including for ``erf.init_type = WRFInput`` and ``Metgrid``. No additional WPS
 shading fields are required. TwoStream, Simple, and moving or immersed terrain
 are not supported by these options.
 
-Both corrections are disabled by default. Enable ``erf.topo_shading`` explicitly
-to cast terrain shadows, and ``erf.slope_rad`` to account for surface slope.
+All corrections are disabled by default. Enable ``erf.topo_shading`` to cast
+terrain shadows, ``erf.if_building_shading`` to cast immersed-building shadows,
+and ``erf.slope_rad`` to account for terrain slope.
 
 .. list-table:: Topographic radiation controls
    :header-rows: 1
@@ -5670,6 +5673,10 @@ to cast terrain shadows, and ``erf.slope_rad`` to account for surface slope.
      - Default
    * - ``erf.topo_shading``
      - Boolean; remove the direct beam where resolved terrain blocks the sun.
+     - ``false``
+   * - ``erf.if_building_shading``
+     - Boolean; remove the direct beam where resolved immersed building heights
+       block the sun. It is independent of terrain shading.
      - ``false``
    * - ``erf.slope_rad``
      - Boolean; project the horizontal direct-beam flux onto the terrain normal.
@@ -5684,13 +5691,16 @@ to cast terrain shadows, and ``erf.slope_rad`` to account for surface slope.
        enabled; requires a positive fixed zenith cosine in turn.
      - Unset; use the astronomical sun.
 
-The shading and slope switches are independent. For example, add the following
+The shading and slope switches are independent. If terrain and building shadows
+overlap, the direct beam is removed once. Building heights do not participate in
+the terrain-slope correction. For example, add the following
 to a configured RRTMGP case on static fitted terrain:
 
 .. code-block:: text
 
    erf.topo_shading = true
    erf.slope_rad = true
+   erf.if_building_shading = true
    erf.shadlen = 25000
    erf.rad_freq_in_steps = 1
    amr.no_box_split_dir = 2

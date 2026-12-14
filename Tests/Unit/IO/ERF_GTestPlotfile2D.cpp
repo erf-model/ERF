@@ -254,10 +254,10 @@ TEST(Plotfile2D, EmptyRequestsReturnEmptyLists)
 TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
 {
     const amrex::Vector<std::string> expected{
-        "z_surf", "landmask", "mapfac", "lat_m", "lon_m",
+        "z_surf", "building_heights", "landmask", "mapfac", "lat_m", "lon_m",
         "u_star", "w_star", "t_star", "q_star", "Olen", "pblh",
         "t_surf", "q_surf", "z0", "u_10m", "v_10m", "u_east_10m", "v_north_10m",
-        "OLR", "topographic_shadow", "terrain_direct_factor", "terrain_incidence",
+        "OLR", "topographic_shadow", "building_shadow", "terrain_direct_factor", "terrain_incidence",
         "unshaded_sw_flux_dn", "terrain_sw_flux_dn", "seb_t_sfc", "seb_q_sfc",
         "seb_hfx", "seb_lh", "seb_ground_heat_flux", "seb_sw_net", "ibseb_ground_shadow",
         "seb_lw_net", "ibseb_ground_wall_view",
@@ -465,6 +465,7 @@ TEST(Plotfile2DWaterPath, TopographicRadiationAvailabilityFollowsOptions)
     for (const auto& name : terrain_names) {
         EXPECT_FALSE(has_name(inactive, name)) << name;
     }
+    EXPECT_FALSE(has_name(inactive, "building_shadow"));
     const auto selection = select_requested_plot_variables(terrain_names, inactive);
     EXPECT_TRUE(selection.accepted.empty());
     EXPECT_EQ(selection.unavailable, terrain_names);
@@ -481,6 +482,11 @@ TEST(Plotfile2DWaterPath, TopographicRadiationAvailabilityFollowsOptions)
     for (const auto& name : terrain_names) {
         EXPECT_TRUE(has_name(shading_names, name)) << name;
     }
+
+    sc.topographicChoice.topo_shading = false;
+    sc.topographicChoice.if_building_shading = true;
+    const auto building_names = available_diagnostic_names(sc);
+    EXPECT_TRUE(has_name(building_names, "building_shadow"));
 }
 
 // Motivation: Warm-rain and no-ice schemes should expose only the accumulators

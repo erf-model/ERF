@@ -2138,10 +2138,22 @@ struct SolverChoice {
         }
         topographicChoice.read(pp_prefix, rrtmgpSolarChoice);
         if (topographicChoice.active()) {
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(terrain_type == TerrainType::StaticFittedMesh,
-                "Topographic radiation requires erf.terrain_type = StaticFittedMesh");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                (!topographicChoice.topo_shading && !topographicChoice.slope_rad) ||
+                terrain_type == TerrainType::StaticFittedMesh,
+                "Terrain shading and slope radiation require erf.terrain_type = StaticFittedMesh");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!topographicChoice.if_building_shading ||
+                buildings_type == BuildingsType::ImmersedForcing,
+                "erf.if_building_shading requires erf.buildings_type = ImmersedForcing");
+            if (topographicChoice.if_building_shading) {
+                amrex::ParmParse pp_eb2("eb2");
+                std::string geometry = "terrain";
+                pp_eb2.query("geometry", geometry);
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(geometry == "terrain",
+                    "erf.if_building_shading requires height-map buildings (eb2.geometry = terrain)");
+            }
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP,
-                "Topographic radiation currently requires erf.radiation_model = RRTMGP");
+                "Terrain and immersed-building shading currently require erf.radiation_model = RRTMGP");
         }
 
         // Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar

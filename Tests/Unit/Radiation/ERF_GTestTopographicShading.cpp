@@ -241,6 +241,34 @@ TEST(TopographicShading, NightAndZenithHaveNoTerrainShadow)
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Incidence),0);
 }
 
+TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
+{
+    TerrainCase c;
+    c.terrain(0);
+    MultiFab building(c.ba,c.dm,1,0);
+    for (MFIter mfi(building); mfi.isValid(); ++mfi) {
+        auto b = building.array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i,int,int) {
+            b(i,0,0) = i == 10 ? Real(10) : Real(0);
+        });
+    }
+    c.choice.topo_shading = false;
+    c.choice.slope_rad = false;
+    c.choice.if_building_shading = true;
+    c.topo.initialize_geometry(0,c.choice,c.z,c.map,c.map,nullptr,nullptr,&building);
+    const Real flux[] = {c.choice.fixed_mu,400,100,200,30,70,350};
+    for (int n = 0; n < T::NRad; ++n) { c.topo.raw(0)->setVal(flux[n],n,1); }
+    c.topo.set_sun(0,1.5,0);
+    c.topo.apply(0,c.choice,{});
+    check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
+        if (j == 0 && i < 10 && i > 0) {
+            EXPECT_EQ(a(i,j,0,T::BuildingShadow),1);
+            EXPECT_EQ(a(i,j,0,T::Shadow),0);
+        }
+        if (j != 0) { EXPECT_EQ(a(i,j,0,T::BuildingShadow),0); }
+    });
+}
+
 TEST(TopographicShading, FinePatchSeesAncestorRidgeAndUsesRawFlux)
 {
     TerrainCase c;

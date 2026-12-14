@@ -24,6 +24,7 @@ const amrex::Vector<DiagnosticDescriptor>& catalog_storage ()
 {
     static const amrex::Vector<DiagnosticDescriptor> catalog{
         {DiagnosticID::ZSurf,         "z_surf",       "Surface elevation",                               "m",         DiagnosticCategory::Geometry,       MissingPolicy::AlwaysAvailable},
+        {DiagnosticID::BuildingHeights, "building_heights", "Resolved immersed-building height above local ground", "m", DiagnosticCategory::Geometry, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::LandMask,       "landmask",     "Land-sea mask",                                   "1",         DiagnosticCategory::Geometry,       MissingPolicy::AlwaysAvailable},
         {DiagnosticID::MapFac,         "mapfac",       "Map factor at mass points",                       "1",         DiagnosticCategory::Geometry,       MissingPolicy::AlwaysAvailable},
         {DiagnosticID::LatM,           "lat_m",        "Latitude at unstaggered mass points",             "deg",       DiagnosticCategory::Geometry,       MissingPolicy::FillZeroWhenUnavailable},
@@ -43,6 +44,7 @@ const amrex::Vector<DiagnosticDescriptor>& catalog_storage ()
         {DiagnosticID::VNorth10m,      "v_north_10m",  "Northward wind 10 m above the local surface, from the surface-layer profile", "m/s", DiagnosticCategory::SurfaceLayer, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::OLR,            "OLR",          "Outgoing longwave radiation at the model top",    "W/m^2",     DiagnosticCategory::Radiation,       MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::TopographicShadow, "topographic_shadow", "Direct sunlight blocked by terrain or by a midpoint sun below the cutoff when averaged cosine exceeds it (1 blocked, 0 otherwise)", "1", DiagnosticCategory::Radiation, MissingPolicy::FillMinus999WhenUnavailable},
+        {DiagnosticID::BuildingShadow, "building_shadow", "Direct sunlight blocked by resolved immersed buildings (1 blocked, 0 otherwise)", "1", DiagnosticCategory::Radiation, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::TerrainDirectFactor, "terrain_direct_factor", "Terrain correction factor for direct shortwave", "1", DiagnosticCategory::Radiation, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::TerrainIncidence, "terrain_incidence", "Nonnegative cosine of sunlight incidence on terrain", "1", DiagnosticCategory::Radiation, MissingPolicy::FillMinus999WhenUnavailable},
         {DiagnosticID::UnshadedSwFluxDn, "unshaded_sw_flux_dn", "Surface downwelling shortwave before terrain correction", "W/m^2", DiagnosticCategory::Radiation, MissingPolicy::FillMinus999WhenUnavailable},

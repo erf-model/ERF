@@ -14,6 +14,7 @@ namespace plotfile2d
 enum class DiagnosticID
 {
     ZSurf,
+    BuildingHeights,
     LandMask,
     MapFac,
     LatM,
@@ -33,6 +34,7 @@ enum class DiagnosticID
     VNorth10m,
     OLR,
     TopographicShadow,
+    BuildingShadow,
     TerrainDirectFactor,
     TerrainIncidence,
     UnshadedSwFluxDn,

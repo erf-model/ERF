@@ -95,6 +95,61 @@ ERF::rebuild_fitted_building_fillpatch_index_space ()
     fitted_building_fillpatch_index_space = &EB2::IndexSpace::top();
 }
 
+void
+ERF::build_immersed_building_heights (int lev)
+{
+    if (lev >= static_cast<int>(immersed_building_heights.size())) {
+        immersed_building_heights.resize(lev+1);
+    }
+    auto& out = immersed_building_heights[lev];
+    out = std::make_unique<MultiFab>(ba2d[lev], dmap[lev], 1, 0);
+    out->setVal(zero);
+
+    ParmParse pp_eb2("eb2");
+    std::string geometry = "terrain";
+    pp_eb2.query("geometry", geometry);
+    if (!building_immersed_forcing_active(lev) || geometry != "terrain") { return; }
+
+    ParmParse pp_erf("erf");
+    std::string text_file;
+    const bool use_text = pp_erf.query("buildings_file_name", text_file);
+    const bool use_wrf_height = solverChoice.init_type == InitType::WRFInput && !use_text;
+    if (use_wrf_height) {
+        const MultiFab* wrf_height = nullptr;
+        int source_lev = lev;
+        for (int l = lev; l >= 0 && wrf_height == nullptr; --l) {
+            wrf_height = wrf_surface_fields.get(l, WRFSurfaceFields::Field::BuildingHeights);
+            if (wrf_height != nullptr) { source_lev = l; }
+        }
+        if (wrf_height == nullptr) { return; }
+        std::unique_ptr<MultiFab> prolonged;
+        if (source_lev < lev) {
+            prolonged = prolong_surface_field(*wrf_height, source_lev, lev,
+                                              grids[lev], dmap[lev], refRatio());
+            wrf_height = prolonged.get();
+        }
+        out->ParallelCopy(*wrf_height, 0, 0, 1);
+        return;
+    }
+
+    const int k0 = geom[lev].Domain().smallEnd(2);
+    Box nodes = surroundingNodes(geom[lev].Domain());
+    nodes.makeSlab(2, k0);
+    FArrayBox heights(nodes, 1, The_Managed_Arena());
+    heights.setVal<RunOn::Host>(zero);
+    prob->init_buildings_surface(geom[lev], heights, 0.0);
+    const auto h = heights.const_array();
+    for (MFIter mfi(*out); mfi.isValid(); ++mfi) {
+        const auto dst = out->array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            // TerrainIF linearly interpolates nodal heights, hence this is its
+            // height at the mass point and is the field ray tracing should use.
+            dst(i,j,k) = amrex::max(zero, Real(0.25) *
+                (h(i,j,k0) + h(i+1,j,k0) + h(i,j+1,k0) + h(i+1,j+1,k0)));
+        });
+    }
+}
+
 // Initialize embedded boundary geometries
 void
 ERF::initializeEB ()

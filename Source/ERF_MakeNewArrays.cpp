@@ -1193,6 +1193,7 @@ ERF::init_zphys (int lev, double elapsed_time, bool make_immersed_geometry)
         // therefore cannot be made in initializeEB(): invert the roof through this level's
         // completed mapped mesh first, then blank from that level-specific geometry.
         if (defer_fitted_building_eb()) { build_fitted_building_eb(lev); }
+        build_immersed_building_heights(lev);
         make_terrain_blanking(lev);
         check_if_cf_mismatch(lev);
         const bool forcing_active = immersed_forcing_active(lev);

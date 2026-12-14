@@ -151,6 +151,7 @@ bool is_topographic_radiation_field (DiagnosticID id) noexcept
     case DiagnosticID::TerrainIncidence:
     case DiagnosticID::UnshadedSwFluxDn:
     case DiagnosticID::TerrainSwFluxDn:
+    case DiagnosticID::BuildingShadow:
         return true;
     default:
         return false;
@@ -184,6 +185,10 @@ available_diagnostic_names (const SolverChoice& solver_choice,
     for (const auto& descriptor : diagnostic_catalog()) {
         if (is_topographic_radiation_field(descriptor.id) &&
             !solver_choice.topographicChoice.active()) {
+            continue;
+        }
+        if (descriptor.id == DiagnosticID::BuildingHeights &&
+            solver_choice.buildings_type != BuildingsType::ImmersedForcing) {
             continue;
         }
         if (is_land_surface_provider_field(descriptor.id) &&

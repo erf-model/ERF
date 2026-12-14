@@ -56,6 +56,11 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``m``
      - ``AlwaysAvailable``
      - Surface elevation
+   * - ``building_heights``
+     - ``Geometry``
+     - ``m``
+     - ``FillMinus999WhenUnavailable``
+     - Resolved immersed-building height above local ground
    * - ``landmask``
      - ``Geometry``
      - ``1``
@@ -151,6 +156,11 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``1``
      - ``FillMinus999WhenUnavailable``
      - Direct sunlight blocked by terrain or by a midpoint sun below the cutoff when averaged cosine exceeds it (1 blocked, 0 otherwise)
+   * - ``building_shadow``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Direct sunlight blocked by resolved immersed buildings (1 blocked, 0 otherwise)
    * - ``terrain_direct_factor``
      - ``Radiation``
      - ``1``
@@ -828,6 +838,12 @@ and 0 otherwise. It remains 0 when shading is disabled, even if slope
 correction is enabled. A slope facing away from the sun can have zero direct
 flux without a cast shadow, so the mask alone does not describe all slope
 effects.
+
+With height-map immersed buildings, ``building_heights`` is the resolved height
+above the local ground in meters and is available independently of radiation.
+Enabling ``erf.if_building_shading`` adds ``building_shadow``, which is 1 where
+an intervening building blocks direct sunlight. Terrain and building shadows are
+combined once before their direct shortwave correction reaches the land model.
 
 ``terrain_direct_factor`` multiplies the horizontal direct shortwave flux.
 It is 0 in a cast shadow and can exceed 1 on a sun-facing slope.

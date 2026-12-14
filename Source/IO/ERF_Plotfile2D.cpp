@@ -330,6 +330,14 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     }
 
+    if (containerHasElement(plot_var_names, "building_heights")) {
+        const MultiFab* heights = lev < static_cast<int>(immersed_building_heights.size()) ?
+                                  immersed_building_heights[lev].get() : nullptr;
+        plotfile2d::fill_component_from_klevel_or_value(
+            mf_dst, mf_comp, heights, 0, -999, 0);
+        mf_comp++;
+    }
+
     if (containerHasElement(plot_var_names, "landmask")) {
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
@@ -530,6 +538,11 @@ ERF::FillPlot2DVars (int lev,
                 topographic_radiation.diagnostics(lev), 0, -999, n);
             ++mf_comp;
         }
+    }
+    if (containerHasElement(plot_var_names, "building_shadow")) {
+        plotfile2d::fill_component_from_klevel_or_value(mf_dst, mf_comp,
+            topographic_radiation.diagnostics(lev), 0, -999, TopographicShading::BuildingShadow);
+        ++mf_comp;
     }
 
     // The force-restore surface energy balance carries its own prognostic

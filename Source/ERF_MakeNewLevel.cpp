@@ -2090,6 +2090,7 @@ ERF::ClearLevel (int lev)
             const_cast<amrex::EB2::IndexSpace*>(eb_index_space[lev]));
         eb_index_space[lev] = nullptr;
         mapped_building_roof[lev].reset();
+        immersed_building_heights[lev].reset();
     }
 
     // Drop the level from the surface model too, so its level count (used by its
