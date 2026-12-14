@@ -27,7 +27,7 @@ static void
 hse_terrain_columns (amrex::MultiFab& rho_hse,
                      const amrex::MultiFab& z_phys_cc,
                      amrex::Geometry const& geom,
-                     amrex::Real rho_sfc, amrex::Real Thetabar)
+                     amrex::Real rho_sfc, amrex::Real Thetabar, amrex::Real gravity)
 {
     const int domlo_z = geom.Domain().smallEnd(2);
     const int domhi_z = geom.Domain().bigEnd(2);
@@ -86,7 +86,7 @@ hse_terrain_columns (amrex::MultiFab& rho_hse,
 
                 amrex::Array1D<amrex::Real,0,NZMAX-1> r;
                 amrex::Array1D<amrex::Real,0,NZMAX-1> p;
-                HSEutils::init_isentropic_hse_terrain(i,j,rho_local_sfc,Thetabar,&(r(0)),&(p(0)),z_cc_arr,klo,khi);
+                HSEutils::init_isentropic_hse_terrain(i,j,rho_local_sfc,Thetabar,&(r(0)),&(p(0)),z_cc_arr,klo,khi,gravity);
 
                 for (int k = klo; k <= khi; k++) {
                    rho_arr(i,j,k) = r(k);
@@ -114,6 +114,8 @@ hse_terrain_columns (amrex::MultiFab& rho_hse,
  * @param[in] stretched_dz_h Vector of stretched grid spacings.
  * @param[in] is_constant_dz Whether the grid spacing is constant.
  * @param[in] is_stretched_dz Whether the grid spacing is stretched.
+ * @param[in] gravity The run's SolverChoice::gravity, which erf_enforce_hse also uses for the
+ *                    base-state pressure; with gravity off the column is uniform.
  */
 void
 erf_init_dens_hse_dry (amrex::MultiFab& rho_hse,
@@ -121,7 +123,8 @@ erf_init_dens_hse_dry (amrex::MultiFab& rho_hse,
                        std::unique_ptr<amrex::MultiFab>& z_phys_cc,
                        amrex::Geometry const& geom,
                        const amrex::Vector<amrex::Real>& stretched_dz_h,
-                       bool is_constant_dz, bool is_stretched_dz) override
+                       bool is_constant_dz, bool is_stretched_dz,
+                       amrex::Real gravity) override
 {
     const amrex::Real T_sfc    = amrex::Real(300.);
     const amrex::Real rho_sfc  = p_0 / (R_d*T_sfc);
@@ -131,9 +134,9 @@ erf_init_dens_hse_dry (amrex::MultiFab& rho_hse,
 
         // Column arrays sized from the height of the domain, so a tall column on any mesh fits
         if (geom.Domain().bigEnd(2) > 255) {
-            hse_terrain_columns<512>(rho_hse, *z_phys_cc, geom, rho_sfc, Thetabar);
+            hse_terrain_columns<512>(rho_hse, *z_phys_cc, geom, rho_sfc, Thetabar, gravity);
         } else {
-            hse_terrain_columns<256>(rho_hse, *z_phys_cc, geom, rho_sfc, Thetabar);
+            hse_terrain_columns<256>(rho_hse, *z_phys_cc, geom, rho_sfc, Thetabar, gravity);
         }
 
 
@@ -155,9 +158,9 @@ erf_init_dens_hse_dry (amrex::MultiFab& rho_hse,
 
         if (is_constant_dz) {
             const amrex::Real dz = geom.CellSize()[2];
-            HSEutils::init_isentropic_hse_constant_dz(rho_sfc,Thetabar,h_r.data(),h_p.data(),dz,geom.ProbLo(2),klo,khi);
+            HSEutils::init_isentropic_hse_constant_dz(rho_sfc,Thetabar,h_r.data(),h_p.data(),dz,geom.ProbLo(2),klo,khi,gravity);
         } else { // stretched_dz
-            HSEutils::init_isentropic_hse_stretched_dz(rho_sfc,Thetabar,h_r.data(),h_p.data(),stretched_dz_h.data(),geom.ProbLo(2),klo,khi);
+            HSEutils::init_isentropic_hse_stretched_dz(rho_sfc,Thetabar,h_r.data(),h_p.data(),stretched_dz_h.data(),geom.ProbLo(2),klo,khi,gravity);
         }
 
         amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, h_r.begin(), h_r.end(), d_r.begin());
