@@ -1,4 +1,17 @@
 #26.12
+    -- Anelastic runs with a refined level that touches an inflow face
+       (<face>.type = "Inflow"): the projection of the refined level now keeps the inflow
+       boundary value of the normal momentum on the fine faces of that domain face. The
+       coarse/fine fill it makes before the solve had replaced that value with the one
+       interpolated from the coarse level; the projection balanced the interpolated value and
+       the next fill put the boundary value back, which left the first fine cells beside the
+       face with a divergence. With an inflow that varies along the face (boundary planes
+       read with erf.input_bndry_planes) the divergence was 6e-3 1/s in the new tests
+       BndryPlanes_AnelasticFineLevelInflow_XFace and _YFace, and theta in those cells
+       drifted by tens of K in a 5 m over 10 m boundary-layer run. Such runs change; runs
+       whose refined levels do not touch an inflow face, runs with a uniform inflow, and
+       compressible runs do not
+
     -- Boundary planes (erf.input_bndry_planes) with refined levels at a fresh start: the
        first planes are now read as soon as the boundary conditions of level 0 are set, before
        the first gridding. They were read after it, and a run that started from scratch with
