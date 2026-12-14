@@ -637,6 +637,10 @@ List of Parameters
 |                                                  | case: ``density``, ``theta``, ``scalar``, ``qv``,        |                    |                      |
 |                                                  | ``qc``, ``qi``, ``qr``, ``qs``, ``qg``, ``qt``,          |                    |                      |
 |                                                  | ``vorticity``, ``helicity``, ``max_reflectivity``,       |                    |                      |
+|                                                  | ``lateral_convergence`` (-(du/dx + dv/dy) at constant    |                    |                      |
+|                                                  | height), ``cyclonic_vert_vorticity`` (vertical           |                    |                      |
+|                                                  | vorticity times dw/dz, the ``vort_stretching`` plot      |                    |                      |
+|                                                  | variable),                                               |                    |                      |
 |                                                  | ``velmag``, ``u``, ``v``, ``w``, ``omega`` (the          |                    |                      |
 |                                                  | contravariant vertical velocity; equal to ``w``          |                    |                      |
 |                                                  | without terrain-fitted coordinates; with moving          |                    |                      |
@@ -7391,7 +7395,8 @@ Custom and Nudging Forcing
    * :ref:`Diffusive Physics <inputs-diffusive-physics>` -- ``erf.num_diff_coeff``
 
 * :ref:`Forcing Terms <inputs-forcing-terms>` -- ``erf.add_custom_geostrophic_profile``,
-  ``erf.add_custom_moisture_forcing``, ``erf.add_custom_rhotheta_forcing``,
+  ``erf.add_custom_moisture_forcing``, ``erf.add_custom_momentum_forcing``,
+  ``erf.add_custom_rhotheta_forcing``, ``erf.add_custom_scalar_forcing``,
   ``erf.add_custom_w_subsidence``, ``erf.add_do_mom_advection``,
   ``erf.add_do_theta_advection``, ``erf.custom_forcing_uses_primitive_vars``,
   ``erf.large_scale_forcing``, ``erf.nudging_from_input_sounding``, ``erf.nudging_q``,

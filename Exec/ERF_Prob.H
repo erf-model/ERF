@@ -21,6 +21,7 @@ public:
 private:
     erf_cloud_chamber::Initialization m_cloud_chamber_config;
     erf_hit_anelastic::Config m_hit_anelastic_config;
+    erf_hit_anelastic::RuntimeState m_hit_anelastic_runtime;
 };
 
 #endif

@@ -192,7 +192,7 @@ plot3d_fixed_unconditional_diagnostic (const std::string& name)
     static constexpr const char* names[] = {
         "temp", "theta", "KE", "scalar", "soundspeed", "pert_t", "reflectivity",
         "max_reflectivity", "mucape", "vorticity_x", "vorticity_y", "vorticity_z",
-        "helicity", "local_helicity", "vort_stretching",
+        "helicity", "local_helicity", "vort_stretching", "lateral_convergence",
         "magvel", "divU", "pres_hse", "dens_hse",
         "theta_hse", "pi_hse", "qv_hse", "pressure", "pert_pres", "pert_dens", "buoyancy",
         "eq_pot_temp", "VPD", "dpdx", "dpdy", "dpdz", "pres_hse_x", "pres_hse_y",

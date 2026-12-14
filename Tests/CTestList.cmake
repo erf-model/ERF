@@ -3515,6 +3515,57 @@ add_test_bndry_planes_ingest(BndryPlanes_Ingest_Qv "temperature density velocity
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_RefinedLevel "velocity" x_velocity 4.5 15.0
     "amr.max_level=1" "amr.ref_ratio=2 2 2" "amr.n_error_buf=0" "erf.refinement_indicators=box1"
     "erf.box1.max_level=1" "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
+# Planes read on an inflow face that a refined level touches, in an anelastic run
+# (Tests/RunBndryPlanesFineLevelInflow.cmake): the writer's planes vary along the face, the
+# reader's density is uniform, and divU of the reader's last plotfile must lie within TOL of
+# zero on both levels. The coarse/fine fill of the fine level's momenta, which the projection
+# makes just before it solves, also set the fine faces on the inflow face (to the value
+# interpolated from the coarse level); the projection, for which that face is a Neumann face,
+# balanced that value, and the planes' value, put back by the next fill, left a divergence in
+# the first fine cells: 6.0e-3 1/s (_XFace) and 4.3e-3 1/s (_YFace) on development, against
+# 1.0e-4 and 9.9e-7 now, which is what the solver leaves in these set-ups without a refined
+# level on the face (the x faces of _XFace are an inflow and an outflow face, those of _YFace
+# are periodic). The reader makes its refined level at the first regrid after a restart.
+# The arguments after TOL are options for the reader, except those after WRITER_OPTIONS,
+# which go to the writer (_XHiFace turns the writer's flow to -x so that xhi is an inflow face).
+function(add_test_bndry_planes_fine_level_inflow TEST_NAME TOL)
+    cmake_parse_arguments(_arg "" "" "WRITER_OPTIONS" ${ARGN})
+    # The options go through the -D below as one string each, with | between them
+    string(REPLACE ";" "|" _reader_options "${_arg_UNPARSED_ARGUMENTS}")
+    string(REPLACE ";" "|" _writer_options "${_arg_WRITER_OPTIONS}")
+    set(TEST_FILES_DIR BndryPlanes_AnelasticFineLevelInflow)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DFEXTREMA=${FEXTREMA_EXE}"
+        "-DWRITER=${CURRENT_TEST_BINARY_DIR}/BndryPlanes_AnelasticFineLevelInflow_Writer.i"
+        "-DREADER=${CURRENT_TEST_BINARY_DIR}/BndryPlanes_AnelasticFineLevelInflow.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DREADER_OPTIONS=${_reader_options}"
+        "-DWRITER_OPTIONS=${_writer_options}"
+        "-DTOL=${TOL}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesFineLevelInflow.cmake)
+    set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        LABELS "regression"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/writer.log;${CURRENT_TEST_BINARY_DIR}/reader.log;${CURRENT_TEST_BINARY_DIR}/fextrema.log")
+endfunction()
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XFace 1.0e-3
+    "geometry.is_periodic=0 1 0" "xlo.type=Inflow" "xhi.type=Outflow"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_YFace 1.0e-5
+    "geometry.is_periodic=1 0 0" "ylo.type=Inflow" "yhi.type=Outflow" "prob.U_0=0.0" "prob.V_0=10.0"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=768. 512. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XHiFace 1.0e-3
+    "geometry.is_periodic=0 1 0" "xlo.type=Outflow" "xhi.type=Inflow" "prob.U_0=-10.0"
+    "erf.box1.in_box_lo=512. 256. 0." "erf.box1.in_box_hi=768. 768. 512."
+    WRITER_OPTIONS "prob.U_0=-10.0")
 # Planes ingested on the x faces of a y-periodic domain, from a writer whose planes vary
 # along y (Tests/RunBndryPlanesGold.cmake): the ghost cells beside the x faces at the y seam
 # take the plane at the periodic image, as the interior cells across the seam do. The reader's
@@ -5115,6 +5166,13 @@ add_test_conservation(Conservation_ThetaAdvection_AnelasticRK2 ScalarDiffusion_R
 # ground under a uniform wind would conserve it either way
 add_test_conservation(Conservation_Mass_Hill ScalarDiffusion_Reflux "MASS"
     OPTIONS "erf.terrain_type=StaticFittedMesh prob.custom_terrain_type=WoA prob.dir=2 prob.hmax=0.25 prob.L=0.15 prob.U_0=10 prob.V_0=5")
+
+# Vertically stretched mesh with periodic z (geometry.is_periodic = 1 1 1): scalar and theta
+# diffusive fluxes across the z = 0 <-> Lz seam must share the physical center-to-center spacing
+# (dz[0] + dz[nz-1]) / 2 so F_z(0) == F_z(nz) and the domain integrals of rho*scalar and rho*theta
+# are conserved to round-off under molecular + 3-D Smagorinsky diffusion.
+add_test_conservation(Conservation_ScalarDiffusion_StretchedPeriodicZ StretchedPeriodicZ_Conservation "RHO SCALAR")
+add_test_conservation(Conservation_ThetaDiffusion_StretchedPeriodicZ  StretchedPeriodicZ_Conservation "RHO THETA")
 add_test_0(PoiseuilleFlow_x                  "" "erf_exec" "plt00010")
 add_test_0(PoiseuilleFlow_y                  "" "erf_exec" "plt00010")
 add_test_0(InitSoundingIdeal_stationary      "" "erf_exec" "plt00010")
@@ -9866,9 +9924,15 @@ if(ERF_ENABLE_FFT)
 endif()
 
 #=============================================================================
-# Forced triply periodic anelastic HIT custom-forcing regression test
+# Forced triply periodic anelastic HIT custom-forcing regression tests
 #=============================================================================
 function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
+    set(oneValueArgs FINAL_STEP CHECK_MODE FORCED_OPTIONS UNFORCED_OPTIONS)
+    cmake_parse_arguments(HIT_TEST "" "${oneValueArgs}" "" ${ARGN})
+    if("${HIT_TEST_FINAL_STEP}" STREQUAL "")
+        set(HIT_TEST_FINAL_STEP "00005")
+    endif()
+
     set(TEST_FILES_DIR "HITAnelasticForcing")
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -9885,13 +9949,16 @@ function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
         "-DCONFIG=$<CONFIG>"
         "-DINPUT=${test_input}"
         "-DCOMMON_OPTIONS=${COMMON_OPTIONS}"
+        "-DFORCED_OPTIONS=${HIT_TEST_FORCED_OPTIONS}"
+        "-DUNFORCED_OPTIONS=${HIT_TEST_UNFORCED_OPTIONS}"
+        "-DCHECK_MODE=${HIT_TEST_CHECK_MODE}"
         "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
         "-DSIMULATION_LOG=${test_simulation_log}"
         "-DCHECKER_LOG=${test_checker_log}"
         "-DCHECKER=$<TARGET_FILE:erf_hit_anelastic_forcing_check>"
         "-DPLOTFILE_INIT=${CURRENT_TEST_BINARY_DIR}/plt_forced00000"
-        "-DPLOTFILE_FORCED=${CURRENT_TEST_BINARY_DIR}/plt_forced00005"
-        "-DPLOTFILE_UNFORCED=${CURRENT_TEST_BINARY_DIR}/plt_unforced00005"
+        "-DPLOTFILE_FORCED=${CURRENT_TEST_BINARY_DIR}/plt_forced${HIT_TEST_FINAL_STEP}"
+        "-DPLOTFILE_UNFORCED=${CURRENT_TEST_BINARY_DIR}/plt_unforced${HIT_TEST_FINAL_STEP}"
         "-DDIV_TOL=${DIV_TOL}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunHITAnelasticForcing.cmake)
     set_tests_properties(${TEST_NAME}
@@ -9903,7 +9970,37 @@ function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
         ATTACHED_FILES_ON_FAIL "${test_simulation_log}.forced;${test_simulation_log}.unforced;${test_checker_log}")
 endfunction(add_test_hit_anelastic_forcing)
 
-add_test_hit_anelastic_forcing(AnelasticHIT_CustomForcing "${_tp_anelastic_mlmg_tol}" "${_tp_anelastic_poisson}")
+add_test_hit_anelastic_forcing(AnelasticHIT_CustomForcing
+    "${_tp_anelastic_mlmg_tol}" "${_tp_anelastic_poisson}")
+
+add_test_hit_anelastic_forcing(AnelasticHIT_StartupGainCap
+    "${_tp_anelastic_mlmg_tol}"
+    "${_tp_anelastic_poisson} prob.V_0=0.0 max_step=1 erf.plot_int_1=1"
+    FINAL_STEP "00001"
+    CHECK_MODE "gain_cap"
+    FORCED_OPTIONS "prob.max_force_gain=0.01"
+    UNFORCED_OPTIONS "prob.max_force_gain=0.05")
+
+add_test_hit_anelastic_forcing(AnelasticHIT_AMR_NestedPatch
+    "${_tp_anelastic_mlmg_tol}"
+    "${_tp_anelastic_poisson} amr.max_level=1 amr.ref_ratio=2 amr.blocking_factor=4 amr.subcycling_mode=Auto erf.coupling_type=TwoWay erf.refinement_indicators=patch1 \"erf.patch1.in_box_lo=1.5707963267948966 1.5707963267948966 1.5707963267948966\" \"erf.patch1.in_box_hi=4.7123889803846897 4.7123889803846897 4.7123889803846897\""
+    CHECK_MODE "amr")
+
+if(ERF_ENABLE_MPI AND NOT WIN32)
+    set(_hit_forcing_dir "${CMAKE_CURRENT_SOURCE_DIR}/test_files/HITAnelasticForcing")
+    add_test_abort(AnelasticHIT_RejectLegacyRhothetaHook
+        "${_hit_forcing_dir}" HITAnelasticForcing.i
+        "erf.add_custom_rhotheta_forcing is not used by hit_anelastic"
+        "erf.add_custom_rhotheta_forcing=true")
+    add_test_abort(AnelasticHIT_RejectLegacyMoistureHook
+        "${_hit_forcing_dir}" HITAnelasticForcing.i
+        "erf.add_custom_moisture_forcing is not used by hit_anelastic"
+        "erf.add_custom_moisture_forcing=true")
+    add_test_abort(AnelasticHIT_RejectSeamAMRPatch
+        "${_hit_forcing_dir}" HITAnelasticForcing.i
+        "refined patches may not touch or straddle a periodic domain boundary"
+        "max_step=1 amr.max_level=1 amr.ref_ratio=2 amr.blocking_factor=4 erf.refinement_indicators=seam 'erf.seam.in_box_lo=1.5707963267948966 1.5707963267948966 0.0' 'erf.seam.in_box_hi=4.7123889803846897 4.7123889803846897 1.5707963267948966'")
+endif()
 
 # Tiling and OpenMP threading invariance, bit for bit (ctest -L tiling)
 include("${CMAKE_CURRENT_LIST_DIR}/TilingInvariance.cmake")
