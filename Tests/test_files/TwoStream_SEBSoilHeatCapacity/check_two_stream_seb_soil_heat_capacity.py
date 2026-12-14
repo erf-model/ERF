@@ -21,8 +21,8 @@ NoahmpTable.TBL) and its own copy of the formulas, and checks the plotfiles agai
   fixed  without the input: seb_surface_heat_capacity and C_used are the one capacity of
          the soil at seb_q_sfc_default at every step.
   map    with erf.radiation.seb_soil_type_from_file: a land column (LANDMASK 1) takes the
-         porosity and quartz of its ISLTYP, a water column (and an unusable category) those
-         of the input category; checked as in water at step 1, for at least 10 categories.
+         porosity and quartz of its ISLTYP (an unusable category those of the input
+         category), and a water column, which the balance does not update, holds -999; checked as in water at step 1, for at least 10 categories.
 """
 
 import argparse
@@ -191,7 +191,8 @@ def check_map(a, errors):
         if not usable(cat):
             cat = a.cat
         for n, vv in ((0, v), (1, s1[(i, j)])):
-            want = heat_capacity(vv["seb_q_deep"], cat, a.tau)
+            # The balance does not update a water column: the output holds -999 there.
+            want = heat_capacity(vv["seb_q_deep"], cat, a.tau) if land else -999.0
             if not close(vv["seb_surface_heat_capacity"], want, 1.0e-12):
                 errors.append(f"map step {n} column ({i}, {j}), soil {cat}: seb_surface_heat_capacity = "
                               f"{vv['seb_surface_heat_capacity']!r}, expected {want!r}")

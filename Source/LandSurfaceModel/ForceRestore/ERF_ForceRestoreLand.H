@@ -261,8 +261,14 @@ public:
      * @return false, with @p dst untouched, when the prognostic balance is off or the level
      *         has not been built. Where a land-surface model gives the surface temperature,
      *         step() does not run the balance, and the value is not used.
+     *
+     * When @p footprint (1 on a building footprint) or @p land_mask (0 on water) is given,
+     * the columns the balance does not update take -999 instead (the 2D output passes them;
+     * step() does not, and does not read those columns).
      */
-    [[nodiscard]] bool fill_surface_heat_capacity (int lev, amrex::MultiFab& dst, int dst_comp) const;
+    [[nodiscard]] bool fill_surface_heat_capacity (int lev, amrex::MultiFab& dst, int dst_comp,
+                                                   const amrex::MultiFab* footprint = nullptr,
+                                                   const amrex::iMultiFab* land_mask = nullptr) const;
 
     /**
      * @brief What level lev's surface hands the surface layer for its surface mixing ratio
@@ -544,6 +550,7 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_down_restart; // shortwave down of the checkpoint, until the first radiation call (read_checkpoint)
     std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;            // the category tables of seb_surface_moisture and of the heat capacity from the soil, in device memory
     std::function<SEBTypeMaps(int)> m_type_maps_source;             // the soil categories of a level (set_type_maps_source)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c_from_soil; // heat capacity of the step (seb_heat_capacity_from_soil_water)
 
     // The downwelling radiation at the ground (surface_downwelling(), SFC_DOWN_NCOMP
     // components, 2D: i,j), allocated with a prognostic balance on the radiation's fluxes:

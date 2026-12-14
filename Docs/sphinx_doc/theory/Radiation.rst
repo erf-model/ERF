@@ -1233,7 +1233,8 @@ and cools faster by night than one held at the start-up value.
 deep water is that of the deep reservoir, so the input needs ``seb_deep_prognostic_enable``;
 the hydrology step after the balance changes :math:`q_{\text{deep}}`, and the next step
 uses the new value. The 2D output ``seb_surface_heat_capacity`` gives the value of the next
-step (``seb_surface_heat_capacity`` everywhere without the input): a field per column,
+step (``seb_surface_heat_capacity`` everywhere without the input, and ``-999`` on water
+columns and building footprints, where the balance does not run): a field per column,
 where the input of the same name is one value for the run. The soil categories of the
 file reach the heat capacity only with the two-stream radiation, as for the moisture. The value is formed again
 from :math:`q_{\text{deep}}` after a restart or a regrid, so nothing is added to the
@@ -1277,7 +1278,11 @@ not added: as before, one capacity stands for the soil and the canopy. The updat
 :math:`T_s` is explicit; the capacity of a column that dries falls (loam: from
 :math:`1.48 \times 10^5` at 0.30 to :math:`4.05 \times 10^4` when dry), which shortens the
 longest stable step, but over every category and water content it stays above the default
-:math:`2 \times 10^4` of ``seb_surface_heat_capacity``.
+:math:`2 \times 10^4` of ``seb_surface_heat_capacity``. The update is also not strictly
+energy-conserving: the heat held by the surface layer, :math:`C_s T_s`, changes when
+:math:`C_s` changes between steps although no flux carries it. The change is small, since
+:math:`q_{\text{deep}}` moves slowly, and is inherent to a force-restore balance whose
+capacity varies.
 
 The ground heat flux :math:`G` and the deep-soil reservoir values are the scalar defaults unless
 the land-surface model exposes them by name (``grdflx`` for the ground heat flux).

@@ -200,7 +200,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``J/m^2/K``
      - ``FillMinus999WhenUnavailable``
-     - Surface heat capacity the two-stream force-restore balance takes in its next step, per column: with erf.radiation.seb_heat_capacity_from_soil_water that of each column's soil at its current deep water q_deep (also on water columns and under building footprints, where the balance does not run), otherwise the one value erf.radiation.seb_surface_heat_capacity (without the snow layer's heat capacity)
+     - Surface heat capacity the two-stream force-restore balance takes in its next step, per column: with erf.radiation.seb_heat_capacity_from_soil_water that of each column's soil at its current deep water q_deep, otherwise the one value erf.radiation.seb_surface_heat_capacity (without the snow layer's heat capacity); -999 on water columns and building footprints, where the balance does not run
    * - ``seb_sw_net``
      - ``Radiation``
      - ``W/m^2``
@@ -760,11 +760,11 @@ The selection contract and the value written after selection are separate:
        force-restore balance takes in its next step, per column. With
        ``erf.radiation.seb_heat_capacity_from_soil_water``, that of each column's soil at
        its current deep water :math:`q_{\text{deep}}` (see
-       :ref:`heat capacity from the soil water <sec:TwoStreamHeatCapacityFromSoilWater>`); the value is formed on water columns
-       of the land mask and under building footprints too, where the balance does not run
-       and does not use it. Otherwise the one value of the input
+       :ref:`heat capacity from the soil water <sec:TwoStreamHeatCapacityFromSoilWater>`).
+       Otherwise the one value of the input
        ``erf.radiation.seb_surface_heat_capacity`` (or its start-up value from
-       ``seb_soil_type``) everywhere. The snow layer's heat capacity is not included.
+       ``seb_soil_type``). Either way, ``-999`` on water columns of the land mask and
+       under building footprints, where the balance does not run. The snow layer's heat capacity is not included.
        ``-999`` without ``erf.radiation.seb_prognostic_enable``. Where a land-surface
        model owns the surface temperature the balance does not run and the value is not
        used.

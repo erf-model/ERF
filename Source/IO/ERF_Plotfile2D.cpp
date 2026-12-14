@@ -584,9 +584,14 @@ ERF::FillPlot2DVars (int lev,
 
     // The surface heat capacity the balance takes in its next step: with
     // erf.radiation.seb_heat_capacity_from_soil_water each column's from its soil and
-    // its current deep water (ForceRestoreLand::fill_surface_heat_capacity).
+    // its current deep water (ForceRestoreLand::fill_surface_heat_capacity). Building
+    // footprints and water columns, which the balance does not update, take -999.
     if (containerHasElement(plot_var_names, "seb_surface_heat_capacity")) {
-        if (!force_restore_land.fill_surface_heat_capacity(lev, mf_dst, mf_comp)) {
+        const MultiFab* footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                                  ? two_stream_rad.building_footprint(lev) : nullptr;
+        const iMultiFab* land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                                   ? lmask_lev[lev][0].get() : nullptr;
+        if (!force_restore_land.fill_surface_heat_capacity(lev, mf_dst, mf_comp, footprint, land_mask)) {
             plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
         }
         mf_comp++;

@@ -63,7 +63,7 @@ mpiexec -n 1 ./erf_exec TwoStream_SEBSoilHeatCapacity.i max_step=10
 | `fixed` | the input off, 3 steps | `seb_surface_heat_capacity` and the capacity each step used are C_s(`seb_q_sfc_default` = 0.30) at every step: the start-up rule of before |
 | `restart` | checkpoint at step 5, restart to step 10 | last 2D plotfile equal to the `water` leg's (`fcompare`) |
 | `two_level` | a level 1 over the middle half of x, made after step 5, regridded every step, no subcycling | the `water` checks on level 0, and on level 1 for every column and every step the level held the column at its start |
-| `map` | the `WRFInput_SEBTypeMaps` deck with `seb_soil_type_from_file`, the input, the deep reservoir and `seb_t_deep_default = 301` (1 K above the skin), 1 step | each land column (LANDMASK 1) takes the porosity and quartz of its ISLTYP, a water column those of `seb_soil_type`; the `water` checks at steps 0 and 1 over at least 10 soil categories. Run only with NetCDF and Python's netCDF4 |
+| `map` | the `WRFInput_SEBTypeMaps` deck with `seb_soil_type_from_file`, the input, the deep reservoir and `seb_t_deep_default = 301` (1 K above the skin), 1 step | each land column (LANDMASK 1) takes the porosity and quartz of its ISLTYP, and a water column, which the balance does not update, holds -999; the `water` checks at steps 0 and 1 on land over at least 10 soil categories. Run only with NetCDF and Python's netCDF4 |
 
 At 0.43 the loam's C_s is 1.76e5 J/m^2/K; at 0.30, the start-up value of before, 1.48e5.
 
