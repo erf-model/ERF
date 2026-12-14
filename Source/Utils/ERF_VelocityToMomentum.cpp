@@ -153,7 +153,7 @@ void VelocityToMomentum (const MultiFab& xvel_in,
         for (int dir = 0; dir < 2; ++dir) {
             if (!cf_side[dir]) { continue; }
             const Array4<const Real>& side = cf_side[dir]->const_array(mfi);
-            const Box fbx = ((dir == 0) ? tbx : tby) & Box(side);
+            const Box fbx = ((dir == 0) ? tbx : tby) & cf_side[dir]->fabbox(mfi.index());
             const Array4<      Real>& mom  = (dir == 0) ? momx : momy;
             const Array4<const Real>& vel  = (dir == 0) ? velx : vely;
             const IntVect e = IntVect::TheDimensionVector(dir);

@@ -354,6 +354,9 @@ ERF::AverageDownTo (int crse_lev, int scomp, int ncomp, bool do_full_state_and_m
     // Note that vars_new holds velocities not momenta, but we want to do conservative
     //    averaging so we first convert to momentum, then average down, then convert
     //    back to velocities -- only on the valid region
+    // On the x- and y- coarse/fine faces a level owns (ERF_CFFineMomentum.cpp) the conversions
+    //    use the fine cell's density alone (cf_fine_side), so the coarse faces receive the
+    //    average of the momentum the fine level advanced, not one rebuilt with the ghost density
     // ******************************************************************************************
     for (int lev = crse_lev; lev <= crse_lev+1; lev++)
     {
@@ -374,7 +377,7 @@ ERF::AverageDownTo (int crse_lev, int scomp, int ncomp, bool do_full_state_and_m
                             rW_new[lev],
                         Geom(lev).Domain(),
                         domain_bcs_type,
-                        c_vfrac);
+                        c_vfrac, cf_fine_side(lev, vars_new[lev][Vars::cons]));
     }
 
     // The momenta of immersed forcing keep the plain face average with either cell average: it
@@ -436,7 +439,7 @@ ERF::AverageDownTo (int crse_lev, int scomp, int ncomp, bool do_full_state_and_m
                             rW_new[lev],
                         Geom(lev).Domain(),
                         domain_bcs_type,
-                        c_vfrac);
+                        c_vfrac, cf_fine_side(lev, vars_new[lev][Vars::cons]));
     }
 }
 

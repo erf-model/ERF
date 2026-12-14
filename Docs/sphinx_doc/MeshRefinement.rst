@@ -186,7 +186,10 @@ function of height on both levels and does not vary horizontally across the inte
 made from a sounding or a hydrostatic profile; a base state that varies horizontally adds the jump of :math:`p_0` across the interface to the gradient there.  The map factor is
 applied at the face, over the distance :math:`h` in the computational coordinates, as in the interior; this has
 not been tested with map factors that differ from one. These faces are not set from the coarse level when the
-fine level is filled, and the coarse level's fluxes are not imposed on them.
+fine level is filled, and the coarse level's fluxes are not imposed on them.  Nor are the fine x- and y- faces
+that lie on a physical (non-periodic) domain face, which are not coarse-fine faces (see above): on these levels
+the fine level keeps the value its own boundary conditions and update give there, also on an outflow face,
+where the fill used to set it from the interpolated coarse momentum.
 
 The pressure of the uncovered coarse cell :math:`I-1` pushes on two sides: on its coarse face away from the fine
 level, which the coarse level advances, and on the fine coarse-fine faces. The gradient being the adjoint of the

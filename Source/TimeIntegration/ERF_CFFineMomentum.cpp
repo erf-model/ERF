@@ -244,7 +244,7 @@ ERF::cf_fine_momentum_record_applied (int crse_lev, const MultiFab& cons)
  * @param t_stage    the time of the stage
  * @param cons       the fine stage state
  * @param base       the fine base state
- * @param gradp      the fine pressure gradient, its x and y components set on these faces
+ * @param gradpv     the fine pressure gradient, its x and y components set on these faces
  * @param last_stage whether this is the last RK stage of the fine step
  * @param substeps   whether the fine level has acoustic substeps
  * @param t_step     the time at the start of the fine step
