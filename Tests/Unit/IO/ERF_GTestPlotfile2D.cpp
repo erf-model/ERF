@@ -1835,6 +1835,48 @@ TEST(Plotfile2DInterpolator, ImmersedDiagnosticsUseNearestCell)
     }
 }
 
+// Without IBSEB the caller passes no IBSEB sources. Those fields must take the
+// missing value rather than zero, while the terrain mask is still sampled.
+TEST(Plotfile2DInterpolator, ImmersedDiagnosticsWithoutSourceAreMissing)
+{
+    const auto ba = make_test_boxarray();
+    amrex::DistributionMapping dm(ba);
+    amrex::MultiFab cons(ba, dm, RhoQ6_comp + 1, 0);
+    amrex::MultiFab z_phys_nd(make_test_nodal_boxarray(), dm, 1, 0);
+    amrex::MultiFab terrain_mask(ba, dm, 1, 0);
+    amrex::MultiFab dst(make_test_slab_boxarray(), dm, 1, 0);
+
+    cons.setVal(0.0);
+    cons.setVal(1.0, Rho_comp, 1);
+    terrain_mask.setVal(0.5);
+    for (int k = 0; k <= 3; ++k) {
+        set_component_value_at_k(z_phys_nd, 0, k, amrex::Real(10.0 * k));
+    }
+
+    SampledImmersedSources sources;
+    sources.terrain_ib_mask = &terrain_mask;
+    Plotfile2DOutputDescriptor descriptor;
+    descriptor.category = DiagnosticCategory::SampledLevel;
+    descriptor.missing_value = amrex::Real(-999.0);
+    descriptor.sampled_level = SampledLevelMetadata{
+        "agl", "terrain_IB_mask",
+        SampledVerticalCoordinateMetadata{
+            "height_agl", amrex::Real(12.5), "m", amrex::Real(12.5), "m", "nearest"
+        }
+    };
+
+    for (const char* name : {"terrain_IB_mask", "ibseb_nfaces", "ibseb_tskin", "ibseb_H"}) {
+        descriptor.sampled_level->source_field = name;
+        fill_sampled_level_component(dst, 0, descriptor, cons, nullptr, z_phys_nd, z_phys_nd, false,
+                                     MoistureComponentIndices(), 0, 2, {}, nullptr, sources);
+        amrex::Gpu::streamSynchronize();
+        const amrex::Real expected = (std::string(name) == "terrain_IB_mask")
+            ? amrex::Real(0.5) : descriptor.missing_value;
+        EXPECT_DOUBLE_EQ(dst.min(0), expected) << name;
+        EXPECT_DOUBLE_EQ(dst.max(0), expected) << name;
+    }
+}
+
 // A bottom-anchored fine grid can stop below the full domain top. Sampling
 // must use its valid cells and mark targets above that grid as unavailable.
 TEST(Plotfile2DInterpolator, PartialHeightGridUsesLocalTop)

@@ -161,15 +161,15 @@ Supported fields
    * - ``ibseb_nfaces``
      - Number of IBSEB wall faces touching the nearest fluid cell.
      - ``1``
-     - Zero when IBSEB is disabled.
+     - Available when IBSEB is enabled; otherwise the level-set missing value is written.
    * - ``ibseb_tskin``
      - Mean IBSEB wall skin temperature at the nearest fluid cell.
      - ``K``
-     - Zero when IBSEB is disabled.
+     - Available when IBSEB is enabled; otherwise the level-set missing value is written.
    * - ``ibseb_H``
      - Mean IBSEB wall sensible heat flux at the nearest fluid cell.
      - ``W m^-2``
-     - Zero when IBSEB is disabled.
+     - Available when IBSEB is enabled; otherwise the level-set missing value is written.
    * - ``u_east``
      - Eastward wind.
      - ``m/s``
@@ -297,7 +297,13 @@ cell center; a target exactly halfway between centers uses the lower model
 index. This preserves each cell's mask, face count, and wall diagnostic instead
 of blending it with a neighboring free cell. Targets outside the sampled column
 use the level set's ``missing_value``. When IBSEB is disabled, its three sampled
-diagnostics are zero, as in 3D plotfiles.
+diagnostics are also the missing value, so a run without IBSEB is not read as
+zero faces or zero flux. (3D plotfiles write zero in that case.)
+
+For pressure targets, "nearer" is measured in pressure, not height. Because
+pressure falls off roughly exponentially with height, the cell chosen near a
+midpoint can differ from the one a height target at the same location would
+select.
 
 For example, to sample these fields together with state and wind fields at
 several heights above local ground in the second 2D output stream:
