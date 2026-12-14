@@ -340,6 +340,47 @@ An iterative procedure is needed to compute the source terms, and is as follows:
 .. _`details of the blade geometry`: https://github.com/NREL/openfast-turbine-models/blob/main/IEA-scaled/NREL-2.8-127/20_monolithic_opt2/OpenFAST/NREL-2p8-127_AeroDyn15_blade.dat
 .. _`sectional coefficients of the airfoil cross sections` : https://github.com/NREL/openfast-turbine-models/tree/main/IEA-scaled/NREL-2.8-127/20_monolithic_opt2/OpenFAST/Airfoils
 
+.. _sec:WindFarmPower:
+
+Power output of the wind farm
+------------------------------------------------------------
+
+For the actuator disk models, the power output of the wind farm is computed at every time step from the
+power curve of the wind turbine, i.e. the table of wind speed vs. power production given in
+``erf.windfarm_spec_table`` (see :ref:`Inputs<sec:WindFarmInputs>`). The steps are as follows.
+
+1. For each turbine :math:`i`, compute the average freestream velocity :math:`\overline{U}_i` over the
+   :math:`N_i` mesh cells marked by its freestream velocity sampling disk, which is at a distance of :math:`d`
+   upstream of the turbine actuator disk (see Fig. :numref:`fig:ActuatorDisk_Sampling`)
+
+   .. math::
+
+      \overline{U}_i = \frac{1}{N_i}\sum_{n=1}^{N_i}\sqrt{u_n^2 + v_n^2},
+
+   where :math:`u_n` and :math:`v_n` are the horizontal components of velocity in the cell :math:`n`.
+
+2. Compute the power output of the turbine, :math:`P_i`, by linear interpolation of the power curve at the
+   average freestream velocity. If :math:`U_m \le \overline{U}_i \le U_{m+1}`, where :math:`U_m` and :math:`P_m`
+   are the wind speed and power in the :math:`m^\text{th}` entry of the table, then
+
+   .. math::
+
+      P_i = P_m + \left(P_{m+1}-P_m\right)\frac{\overline{U}_i - U_m}{U_{m+1}-U_m}.
+
+   If the average freestream velocity is outside the range of wind speeds in the table, the power is
+   linearly extrapolated using the two nearest entries of the table. Hence, the table should cover the
+   range of wind speeds expected in the simulation.
+
+3. Sum the power output of all the :math:`N_t` turbines to get the total power output of the wind farm
+
+   .. math::
+
+      P_\text{total} = \sum_{i=1}^{N_t} P_i.
+
+The time and the total power output (in kW, the units of the power curve) are written at every time step to the file
+``power_output_SimpleAD.txt`` for the simplified actuator disk model and ``power_output_GeneralAD.txt`` for the
+generalized actuator disk model.
+
 .. _sec:WindFarmInputs:
 
 Inputs for wind farm parametrization models
@@ -349,7 +390,7 @@ The following are the inputs required for wind farm simulations.
 
 .. code-block:: cpp
 
-    // The parametrization model - Fitch, EWP, SimpleActuatorDisk, GeneralAD
+    // The parametrization model - Fitch, EWP, SimpleAD, GeneralAD
     erf.windfarm_type = "Fitch"
 
     // How are the turbine locations specified? - using latitude-longitude
