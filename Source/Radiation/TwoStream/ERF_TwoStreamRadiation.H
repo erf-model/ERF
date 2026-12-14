@@ -429,6 +429,12 @@ public:
     }
 
 
+    /** @brief The building footprints of @p lev (2D: 1 where the bottom cell is solid) when it has a building cover (see set_building_cover()), or nullptr. Read-only: for output. */
+    [[nodiscard]] const amrex::MultiFab* building_footprint (int lev) const noexcept {
+        return has_building_cover(lev) && lev < static_cast<int>(m_footprint.size())
+             ? m_footprint[lev].get() : nullptr;
+    }
+
     /** @brief The ground's shadow last given for @p lev (see ground_shadow_for_step()), or nullptr before one is given or when the level takes none. Read-only: for output. */
     [[nodiscard]] const amrex::MultiFab* ground_shadow (int lev) const noexcept {
         return (lev >= 0 && lev < static_cast<int>(m_ground_shadow.size()) && m_shadow_step[lev] >= 0)

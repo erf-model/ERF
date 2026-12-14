@@ -222,6 +222,10 @@ target_sources(${erf_exe_name}
     # Motivation: the k-eqn RANS closure (AL01) must keep its stability
     # functions finite and its length-scale limits exact for any Rt.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestRANSClosure.cpp
+    # Motivation: the long-tail stable mixing of the k-eqn closure (erf.rans_long_tail_length) must
+    # reproduce the published ECMWF functions (b = 5, d = 1), their mixing-length limits and tails,
+    # and vanish where it is off, in neutral or unstable air, without shear and at the wall.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestLongTailMixing.cpp
     # Motivation: erf.rans_shear_stencil = log_law must return the closed-form vertical shear of a
     # logarithmic profile in S_mn S_mn on uniform and stretched layers, keep the other strain
     # terms, and leave a cell without a positive lower wall distance as it is (erf-model/ERF#5261).
@@ -267,6 +271,10 @@ target_sources(${erf_exe_name}
     # Motivation: on an x-z slice or a single column the cell size in the one-cell direction is
     # arbitrary, so it must not set the anelastic or diffusive time step.
     ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestOneCellDirections.cpp
+    # Motivation: on a refined level, (rho w) takes the coarse level's rate of change only on the
+    # coarse/fine parts of a box's bottom and top faces, never on a face it shares with another
+    # box of the level (grids split in z, an L-shaped level; erf-model/ERF#5653).
+    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestCoarseFineZFaces.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Diagnostics/ERF_GTestSurfaceFluxDiagnostics.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Diagnostics/ERF_GTestSeaLevelPressure.cpp
     # Motivation: a Noah-MP 2 m tile with zero weight must not reject the bundle, and a

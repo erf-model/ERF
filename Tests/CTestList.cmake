@@ -679,6 +679,50 @@ function(add_test_two_stream_seb_hydrology TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/deep/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/two_level_subcycled/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_hydrology)
 
+# The surface heat capacity from the soil water (erf.radiation.seb_heat_capacity_from_soil_water,
+# seb_soil_surface_heat_capacity in ERF_SimplifiedSEB.H) on the TwoStream_SEBSoilHeatCapacity deck:
+# each column's capacity is 1 / C_G of Noilhan and Planton (1989) Eq. 9 with Noah-MP's soil
+# properties at its deep water, and the balance uses that of the deep water at the start of the
+# step; without the input, the one capacity of before; across a restart; on two levels; and with
+# the soil categories of a wrfinput file (only with NetCDF and Python's netCDF4)
+# (Tests/RunTwoStreamSEBSoilHeatCapacity.cmake,
+# Tests/test_files/TwoStream_SEBSoilHeatCapacity/check_two_stream_seb_soil_heat_capacity.py).
+function(add_test_two_stream_seb_soil_heat_capacity TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSoilHeatCapacity")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_map_dir "")
+    if(ERF_ENABLE_NETCDF)
+        execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                        RESULT_VARIABLE _netcdf4_status OUTPUT_QUIET ERROR_QUIET)
+        if(_netcdf4_status EQUAL 0)
+            set(_map_dir "${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBTypeMaps")
+        endif()
+    endif()
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSoilHeatCapacity.i"
+        "-DMAP_DIR=${_map_dir}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity/check_two_stream_seb_soil_heat_capacity.py"
+        "-DSTEPS=10"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilHeatCapacity.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/water/simulation.log;${CURRENT_TEST_BINARY_DIR}/fixed/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_soil_heat_capacity)
+
 # The force-restore snow layer (erf.radiation.seb_snow_enable, ERF_ForceRestoreSnow.H) on the
 # TwoStream_SEBSnow deck: without snow, where the answers must be those of the deck without
 # the snow layer (fcompare); a 50 kg/m^2 snowpack melting, which must hold the surface at
@@ -2245,6 +2289,15 @@ add_test_box_parity(PBLH_FinePatch_BoxParity PBLH_FinePatch "plt00004"
     COMMON_OPTIONS "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/PBLH_FinePatch_BoxParity/sounding_inversion"
     REFERENCE_OPTIONS "amr.max_grid_size=1024"
     SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 amr.max_grid_size_z=64")
+# An L-shaped level 1 aloft on its own grids and with those grids split in z (and level 0 in x):
+# (rho w) takes the coarse level's rate of change only on the coarse/fine z-faces, so a face
+# between two boxes of level 1 is advanced as it is inside a box (erf-model/ERF#5653).  Dry and
+# compressible without substeps, the two runs agree to the last bit; before the fix the split run
+# differed by 1e-3 in z_velocity after 5 steps.  Level 1 exists from t = 0, on boxes that hold
+# part of the column.
+add_test_box_parity(FineLevelZSplitParity FineLevelZSplitParity "plt00005"
+    REFERENCE_OPTIONS "amr.max_grid_size=1024"
+    SPLIT_OPTIONS "amr.no_box_split_dir=-1 amr.max_grid_size_x=50 amr.max_grid_size_y=1024 amr.max_grid_size_z=1024 8")
 endif()
 endif()
 
@@ -3341,6 +3394,11 @@ endif()
 if(ERF_ENABLE_MPI AND NOT WIN32)
 add_test_restart_parity(MoistBubble_Kessler_Restart MoistBubble_Kessler_Restart 4 8
     FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
+# The same with erf.lagged_mp_heating: the last step's microphysical heating, which the next
+# step's dycore applies, must come back from the checkpoint, or the restart differs.
+add_test_restart_parity(MoistBubble_Kessler_LaggedHeating_Restart MoistBubble_Kessler_Restart 4 8
+    COMMON_OPTIONS "erf.lagged_mp_heating=true"
+    FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
 add_test_restart_parity(CloudChamber_WDM6_Restart CloudChamber_WDM6_Restart 2 4
     FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
 if(ERF_PRECISION STREQUAL "DOUBLE")
@@ -3900,6 +3958,21 @@ if(NOT WIN32)
   add_test_abort(RANS_RtMinBelowCmuNumeratorZero ${_canopy_dir} ForestCanopyRANS_Uniform.i
                  "erf.Rt_min must be > -erf.Cmu0/0.108"
                  "erf.Cmu0=0.3")
+  # Input checks of the long-tail stable mixing (erf.rans_long_tail_length)
+  add_test_abort(RANSLongTail_Range ${_canopy_dir} ForestCanopyRANS_Uniform.i
+                 "erf.rans_long_tail_length must be finite and >= 0"
+                 "erf.rans_long_tail_length=-1")
+  add_test_abort(RANSLongTail_NeedsKEqn ${_canopy_dir} ForestCanopyRANS_Uniform.i
+                 "erf.rans_long_tail_length needs erf.rans_type = kEqn"
+                 "erf.rans_type=None erf.les_type=Smagorinsky erf.Cs=0.1 erf.forest_canopy_tke=false 'erf.rans_long_tail_length=30 50'")
+  add_test_abort(RANSLongTail_NeedsNoPBL ${PROJECT_SOURCE_DIR}/Exec/CanonicalTests/Canonical_RANS/Neutral_ABL_Flat
+                 inputs_neutral
+                 "erf.rans_long_tail_length needs erf.pbl_type = None"
+                 "erf.use_fft=false erf.pbl_type=YSU erf.rans_long_tail_length=30")
+  add_test_abort(RANSLongTail_NeedsConsistentDiffusivities ${PROJECT_SOURCE_DIR}/Exec/CanonicalTests/Canonical_RANS/Neutral_ABL_Flat
+                 inputs_neutral
+                 "erf.rans_long_tail_length needs erf.rans_consistent_diffusivities = true"
+                 "erf.use_fft=false erf.rans_consistent_diffusivities=false erf.rans_long_tail_length=30")
   add_test_abort(RANSRealizability_Range ${_canopy_dir} ForestCanopyRANS_Uniform.i
                  "erf.rans_realizability must be 0 .off. or in"
                  "erf.rans_realizability=20")
@@ -3966,6 +4039,11 @@ if(NOT WIN32)
                       "erf.rans_realizability reset to 0 on level 0")
   add_test_rans_reset(RANSRealizability_EqualListResetOnLESLevel "'erf.rans_realizability=0.309 0.309'"
                       "erf.rans_realizability reset to 0 on level 0")
+  # the same for the long-tail stable mixing
+  add_test_rans_reset(RANSLongTail_SingleValueResetOnLESLevel "erf.rans_long_tail_length=30"
+                      "erf.rans_long_tail_length reset to 0 on level 0")
+  add_test_rans_reset(RANSLongTail_EqualListResetOnLESLevel "'erf.rans_long_tail_length=30 30'"
+                      "erf.rans_long_tail_length reset to 0 on level 0")
   # the same for the shear stencil of the closure: one value, reset where there is no closure
   add_test_rans_reset(RANSShearStencil_SingleValueResetOnLESLevel "erf.rans_shear_stencil=log_law"
                       "erf.rans_shear_stencil reset to central on level 0")
@@ -4105,6 +4183,22 @@ if(NOT WIN32)
                  MassSource.i
                  "erf.mass_source needs erf.compressibility_type = FullyCompressible"
                  "erf.compressibility_type=Anelastic")
+endif()
+
+# A domain that is periodic in z cannot hold a hydrostatic base state, so gravity stops the run at
+# start-up; and a fully compressible run that the dycore would treat as periodic in z cannot use
+# the acoustic substeps, whose implicit vertical solve holds w fixed at the bottom and top faces
+if(NOT WIN32)
+  add_test_abort(PeriodicZ_GravityAbort
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TriplyPeriodicAnelastic
+                 TriplyPeriodicAnelastic.i
+                 "A domain that is periodic in z needs erf.use_gravity = false"
+                 "erf.use_gravity=true")
+  add_test_abort(PeriodicZ_CompressibleSubstepAbort
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TriplyPeriodicAnelastic
+                 TriplyPeriodicAnelastic.i
+                 "A fully compressible level that is periodic in z needs erf.timestepping_type = RK3_NoSubstepping"
+                 "erf.compressibility_type=FullyCompressible erf.timestepping_type=RK3_ImplicitSubstep amr.no_box_split_dir=2")
 endif()
 
 # The projection on a stretched mesh that is periodic in z has no solver: it stops with the same
@@ -4311,6 +4405,8 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     # The same deck with the force-restore hydrology: rain in, runoff, the deep reservoir,
     # drainage and the deep temperature, across a restart and on two levels.
     add_test_two_stream_seb_hydrology(TwoStream_SEBHydrology)
+    # The surface heat capacity of each column from its soil and its deep water.
+    add_test_two_stream_seb_soil_heat_capacity(TwoStream_SEBSoilHeatCapacity)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
@@ -4338,6 +4434,40 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSurfaceLayerFluxes.i
                  "seb_hfx_default = 10 is not used"
                  "erf.radiation.seb_hfx_default=10")
+
+  # Each start-up check of erf.radiation.seb_heat_capacity_from_soil_water stops the
+  # run with its own message: one step of a deck that reaches it.
+  set(_shc erf.radiation.seb_heat_capacity_from_soil_water=true)
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_heat_capacity_from_soil_water = true needs erf.radiation.seb_prognostic_enable"
+                 "${_shc} erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortNeedsSoilType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_heat_capacity_from_soil_water = true needs erf.radiation.seb_soil_type"
+                 "${_shc}")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortNeedsDeep
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_heat_capacity_from_soil_water = true needs erf.radiation.seb_deep_prognostic_enable"
+                 "${_shc} erf.radiation.seb_soil_type=6")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortGiven
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity
+                 TwoStream_SEBSoilHeatCapacity.i
+                 "do not give erf.radiation.seb_surface_heat_capacity as well"
+                 "erf.radiation.seb_surface_heat_capacity=1.0e5")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortSnow
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity
+                 TwoStream_SEBSoilHeatCapacity.i
+                 "seb_heat_capacity_from_soil_water = true cannot be used with erf.radiation.seb_snow_enable"
+                 "erf.radiation.seb_snow_enable=true")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortSoilIce
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity
+                 TwoStream_SEBSoilHeatCapacity.i
+                 "seb_heat_capacity_from_soil_water = true cannot be used with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_soil_freezing_enable=true")
 
   # Each start-up check of the force-restore hydrology stops the run with its own message:
   # one step of the deck above per check, with the inputs that reach it.
@@ -5438,6 +5568,23 @@ add_test_abort(RANS_InflowProfile_DirichletFileOverTerrain
                "xlo.dirichlet_file cannot be used where the terrain moves the face's levels"
                "xlo.dirichlet_file=inflow_levels_flat.txt erf.terrain_file_name=terrain_incline.txt")
 
+# Long-tail stable mixing of the closure (erf.rans_long_tail_length): the stable flat run
+# from a sounding with shear in the stratified layer, without (A) and with lambda = 30 m (B); Kmv and Khv are pinned to rho max(cmu sqrt(k) l, K_m)
+# and rho max(cmu' sqrt(k) l, K_h) cell by cell, K_m and K_h from the published ECMWF form with
+# the stored N^2 and S, which are compared with the plotted profiles; the mixing must be
+# active in B. The command runs through sh.
+if(NOT WIN32)
+    # Kmv and Khv are pinned to round-off: 1e-9 relative in double, 1e-5 in single precision
+    if(ERF_PRECISION STREQUAL "SINGLE")
+        set(_long_tail_rtol 1.0e-5)
+    else()
+        set(_long_tail_rtol 1.0e-9)
+    endif()
+    add_test_rans_pair(RANS_Stable_ABL_Flat_LongTail Stable_ABL_Flat inputs_stable 40 check_long_tail.py
+        RUNTIME_OPTIONS "erf.use_fft=false erf.input_sounding_file=input_sounding_shear erf.plot_vars_1=density x_velocity y_velocity theta Kmv Khv Lturb diss cmu cmu_prime walldist lt_N2 lt_shear"
+        OPTIONS_A "erf.rans_long_tail_length=0" OPTIONS_B "erf.rans_long_tail_length=30"
+        CHECK_OPTIONS "--lambda 30 --rtol ${_long_tail_rtol}")
+endif()
 if(ERF_ENABLE_FFT)
     # terrain-fitted mesh (FFT-preconditioned projection): wall distance against
     # the exact ridge distance, and the same deck flattened (prob.hmax = 1e-6)
@@ -9600,7 +9747,12 @@ endif()
 #=============================================================================
 # Triply periodic (geometry.is_periodic = 1 1 1) anelastic regression tests
 #=============================================================================
+# An optional ninth argument "compressible" skips the checker's divU check.
 function(add_test_triply_periodic_anelastic TEST_NAME SHIFT_X SHIFT_Y SHIFT_Z TOL COMMON_OPTIONS OPTIONS_A OPTIONS_B)
+    set(check_mode "")
+    if(ARGC GREATER 8)
+        set(check_mode "${ARGV8}")
+    endif()
     set(TEST_FILES_DIR "TriplyPeriodicAnelastic")
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -9629,6 +9781,7 @@ function(add_test_triply_periodic_anelastic TEST_NAME SHIFT_X SHIFT_Y SHIFT_Z TO
         "-DSHIFT_Y=${SHIFT_Y}"
         "-DSHIFT_Z=${SHIFT_Z}"
         "-DTOL=${TOL}"
+        "-DCHECK_MODE=${check_mode}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunTriplyPeriodicAnelastic.cmake)
     set_tests_properties(${TEST_NAME}
         PROPERTIES
@@ -9659,6 +9812,17 @@ add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_MLMG
     "erf.use_fft=false ${_tp_anelastic_poisson}"
     "erf.plot_file_1=plt_a"
     "${_tp_shifted_bounds}")
+
+# The same shift for a fully compressible run without acoustic substeps, which the dycore also
+# treats as periodic in z.  When w on the bottom and top faces was held at its initial value, the
+# shifted run put that lid through a different part of the vortex and the two runs differed.
+# dt = 5e-4 s keeps the explicit acoustic Courant number near 0.45.
+add_test_triply_periodic_anelastic(CompressibleTriplyPeriodic_ShiftInvariance
+    3 5 7 "${_tp_anelastic_fft_tol}"
+    "erf.compressibility_type=FullyCompressible erf.timestepping_type=RK3_NoSubstepping erf.fixed_dt=5.0e-4"
+    "erf.plot_file_1=plt_a"
+    "${_tp_shifted_bounds}"
+    compressible)
 
 if(ERF_ENABLE_FFT)
     add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_FFT
