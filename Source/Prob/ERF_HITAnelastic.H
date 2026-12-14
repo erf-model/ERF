@@ -399,16 +399,11 @@ validate_amr_level_boxes (const Config& cfg,
     const amrex::Box& dom = geom.Domain();
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
         if (!geom.isPeriodic(d)) { continue; }
-        bool touches_periodic_bdy = false;
+        // Only a box that reaches the periodic boundary in d must belong to a full span of d;
+        //    an interior patch elsewhere on the level is fine
         for (int ib = 0; ib < static_cast<int>(ba.size()); ++ib) {
-            if (ba[ib].smallEnd(d) == dom.smallEnd(d) ||
-                ba[ib].bigEnd(d)   == dom.bigEnd(d)) {
-                touches_periodic_bdy = true;
-                break;
-            }
-        }
-        if (!touches_periodic_bdy) { continue; }
-        for (int ib = 0; ib < static_cast<int>(ba.size()); ++ib) {
+            if (ba[ib].smallEnd(d) != dom.smallEnd(d) &&
+                ba[ib].bigEnd(d)   != dom.bigEnd(d)) { continue; }
             amrex::Box full_span(ba[ib]);
             full_span.setSmall(d, dom.smallEnd(d));
             full_span.setBig(d, dom.bigEnd(d));
