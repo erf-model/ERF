@@ -2289,6 +2289,15 @@ add_test_box_parity(PBLH_FinePatch_BoxParity PBLH_FinePatch "plt00004"
     COMMON_OPTIONS "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/PBLH_FinePatch_BoxParity/sounding_inversion"
     REFERENCE_OPTIONS "amr.max_grid_size=1024"
     SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 amr.max_grid_size_z=64")
+# An L-shaped level 1 aloft on its own grids and with those grids split in z (and level 0 in x):
+# (rho w) takes the coarse level's rate of change only on the coarse/fine z-faces, so a face
+# between two boxes of level 1 is advanced as it is inside a box (erf-model/ERF#5653).  Dry and
+# compressible without substeps, the two runs agree to the last bit; before the fix the split run
+# differed by 1e-3 in z_velocity after 5 steps.  Level 1 exists from t = 0, on boxes that hold
+# part of the column.
+add_test_box_parity(FineLevelZSplitParity FineLevelZSplitParity "plt00005"
+    REFERENCE_OPTIONS "amr.max_grid_size=1024"
+    SPLIT_OPTIONS "amr.no_box_split_dir=-1 amr.max_grid_size_x=50 amr.max_grid_size_y=1024 amr.max_grid_size_z=1024 8")
 endif()
 endif()
 
@@ -3944,6 +3953,21 @@ if(NOT WIN32)
   add_test_abort(RANS_RtMinBelowCmuNumeratorZero ${_canopy_dir} ForestCanopyRANS_Uniform.i
                  "erf.Rt_min must be > -erf.Cmu0/0.108"
                  "erf.Cmu0=0.3")
+  # Input checks of the long-tail stable mixing (erf.rans_long_tail_length)
+  add_test_abort(RANSLongTail_Range ${_canopy_dir} ForestCanopyRANS_Uniform.i
+                 "erf.rans_long_tail_length must be finite and >= 0"
+                 "erf.rans_long_tail_length=-1")
+  add_test_abort(RANSLongTail_NeedsKEqn ${_canopy_dir} ForestCanopyRANS_Uniform.i
+                 "erf.rans_long_tail_length needs erf.rans_type = kEqn"
+                 "erf.rans_type=None erf.les_type=Smagorinsky erf.Cs=0.1 erf.forest_canopy_tke=false 'erf.rans_long_tail_length=30 50'")
+  add_test_abort(RANSLongTail_NeedsNoPBL ${PROJECT_SOURCE_DIR}/Exec/CanonicalTests/Canonical_RANS/Neutral_ABL_Flat
+                 inputs_neutral
+                 "erf.rans_long_tail_length needs erf.pbl_type = None"
+                 "erf.use_fft=false erf.pbl_type=YSU erf.rans_long_tail_length=30")
+  add_test_abort(RANSLongTail_NeedsConsistentDiffusivities ${PROJECT_SOURCE_DIR}/Exec/CanonicalTests/Canonical_RANS/Neutral_ABL_Flat
+                 inputs_neutral
+                 "erf.rans_long_tail_length needs erf.rans_consistent_diffusivities = true"
+                 "erf.use_fft=false erf.rans_consistent_diffusivities=false erf.rans_long_tail_length=30")
   add_test_abort(RANSRealizability_Range ${_canopy_dir} ForestCanopyRANS_Uniform.i
                  "erf.rans_realizability must be 0 .off. or in"
                  "erf.rans_realizability=20")
@@ -4010,6 +4034,11 @@ if(NOT WIN32)
                       "erf.rans_realizability reset to 0 on level 0")
   add_test_rans_reset(RANSRealizability_EqualListResetOnLESLevel "'erf.rans_realizability=0.309 0.309'"
                       "erf.rans_realizability reset to 0 on level 0")
+  # the same for the long-tail stable mixing
+  add_test_rans_reset(RANSLongTail_SingleValueResetOnLESLevel "erf.rans_long_tail_length=30"
+                      "erf.rans_long_tail_length reset to 0 on level 0")
+  add_test_rans_reset(RANSLongTail_EqualListResetOnLESLevel "'erf.rans_long_tail_length=30 30'"
+                      "erf.rans_long_tail_length reset to 0 on level 0")
   # the same for the shear stencil of the closure: one value, reset where there is no closure
   add_test_rans_reset(RANSShearStencil_SingleValueResetOnLESLevel "erf.rans_shear_stencil=log_law"
                       "erf.rans_shear_stencil reset to central on level 0")
@@ -5511,6 +5540,23 @@ add_test_abort(RANS_InflowProfile_DirichletFileOverTerrain
                "xlo.dirichlet_file cannot be used where the terrain moves the face's levels"
                "xlo.dirichlet_file=inflow_levels_flat.txt erf.terrain_file_name=terrain_incline.txt")
 
+# Long-tail stable mixing of the closure (erf.rans_long_tail_length): the stable flat run
+# from a sounding with shear in the stratified layer, without (A) and with lambda = 30 m (B); Kmv and Khv are pinned to rho max(cmu sqrt(k) l, K_m)
+# and rho max(cmu' sqrt(k) l, K_h) cell by cell, K_m and K_h from the published ECMWF form with
+# the stored N^2 and S, which are compared with the plotted profiles; the mixing must be
+# active in B. The command runs through sh.
+if(NOT WIN32)
+    # Kmv and Khv are pinned to round-off: 1e-9 relative in double, 1e-5 in single precision
+    if(ERF_PRECISION STREQUAL "SINGLE")
+        set(_long_tail_rtol 1.0e-5)
+    else()
+        set(_long_tail_rtol 1.0e-9)
+    endif()
+    add_test_rans_pair(RANS_Stable_ABL_Flat_LongTail Stable_ABL_Flat inputs_stable 40 check_long_tail.py
+        RUNTIME_OPTIONS "erf.use_fft=false erf.input_sounding_file=input_sounding_shear erf.plot_vars_1=density x_velocity y_velocity theta Kmv Khv Lturb diss cmu cmu_prime walldist lt_N2 lt_shear"
+        OPTIONS_A "erf.rans_long_tail_length=0" OPTIONS_B "erf.rans_long_tail_length=30"
+        CHECK_OPTIONS "--lambda 30 --rtol ${_long_tail_rtol}")
+endif()
 if(ERF_ENABLE_FFT)
     # terrain-fitted mesh (FFT-preconditioned projection): wall distance against
     # the exact ridge distance, and the same deck flattened (prob.hmax = 1e-6)
