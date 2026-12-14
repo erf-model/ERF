@@ -1729,7 +1729,7 @@ struct SolverChoice {
         if (if_building_edge_ncells < 0) {
             amrex::Abort("erf.if_building_edge_ncells must be nonnegative (0 disables the buffer)");
         }
-      
+
         // The reflux of the pressure impulse on the x- and y- coarse/fine faces is gone: under
         // two-way coupling the fine level advances the normal momentum there itself where it can
         // (ERF_CFFineMomentum.cpp).  Asking for the reflux stops the run; turning it off is what

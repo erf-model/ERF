@@ -502,6 +502,10 @@ public:
                                                amrex::YAFluxRegister* fr_as_crse,
                                                amrex::YAFluxRegister* fr_as_fine);
 
+    // The history of level lev's coarse/fine face fluxes, its layout made again when the level's
+    // grids or distribution have changed
+    CFFluxHistory& cf_flux_history (int lev);
+
     // Average the coarse level's recorded coarse/fine face fluxes over one substep of level lev
     // (ERF_CFFluxHistory.cpp).  Public because it launches device lambdas (CUDA requires it)
     void cf_flux_history_targets (int lev, amrex::Real t_beg, amrex::Real t_end);
@@ -2352,7 +2356,6 @@ private:
 
     static bool cf_flux_history_enabled ();
     bool cf_flux_history_active (int crse_lev) const;
-    CFFluxHistory& cf_flux_history (int lev);
     bool cf_fine_momentum_active (int lev) const;
 public:
     // The side of level lev on the x- and y- coarse/fine faces it owns, for the conversions
