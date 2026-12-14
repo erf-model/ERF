@@ -973,6 +973,15 @@ struct SolverChoice {
             pp.queryAdd("moisture_tight_coupling",moisture_tight_coupling);
         }
 
+        // Spread the last step's heating at fixed rho after the dycore (the microphysics,
+        // and erf.custom_rhotheta_forcing_after_step) over this step's RK stages and acoustic
+        // substeps, then take it back out before those updates run again (WRF's h_diabatic)
+        pp.queryAdd("lagged_mp_heating",lagged_mp_heating);
+        if (lagged_mp_heating && moisture_tight_coupling) {
+            amrex::Abort("erf.lagged_mp_heating needs the microphysics after the dycore: "
+                         "it cannot be used with erf.moisture_tight_coupling = true");
+        }
+
         // Which expression (1,2/3 or 4) to use for buoyancy
         int default_buoyancy_type = buoyancy_type[0];
         read_int_string(max_level, "buoyancy_type", buoyancy_type, default_buoyancy_type);
@@ -1135,6 +1144,12 @@ struct SolverChoice {
         // fluxes through coarse/fine faces from the coarse level (cf_flux_history_active)
         if (terrain_type == TerrainType::MovingFittedMesh && max_level > 0) {
             amrex::Error("erf.terrain_type = MovingFittedMesh requires amr.max_level = 0");
+        }
+
+        // On a moving mesh the dycore adds dt (detJ_stage/detJ_new) mp_heating to (rho theta),
+        // not the dt mp_heating that remove_lagged_mp_heating takes back out
+        if (lagged_mp_heating && terrain_type == TerrainType::MovingFittedMesh) {
+            amrex::Abort("erf.lagged_mp_heating cannot be used with erf.terrain_type = MovingFittedMesh");
         }
 
         // Immersed-forcing buildings need the terrain blanking that init_zphys builds, and
@@ -1887,6 +1902,9 @@ struct SolverChoice {
         }
 
         pp.queryAdd("add_custom_rhotheta_forcing", custom_rhotheta_forcing);
+        // If true, the custom (rho theta) forcing is applied once after the dycore, at fixed rho,
+        // the way microphysics updates theta, instead of on every acoustic substep
+        pp.queryAdd("custom_rhotheta_forcing_after_step", custom_rhotheta_forcing_after_step);
         pp.queryAdd("add_custom_moisture_forcing", custom_moisture_forcing);
         pp.queryAdd("add_custom_scalar_forcing", custom_scalar_forcing);
         pp.queryAdd("add_custom_momentum_forcing", custom_momentum_forcing);
@@ -3356,6 +3374,7 @@ struct SolverChoice {
 
     // User-specified forcings in problem definition
     bool custom_rhotheta_forcing  = false;
+    bool custom_rhotheta_forcing_after_step = false; // Apply it after the dycore at fixed rho, not each substep
     bool custom_moisture_forcing  = false;
     bool custom_scalar_forcing    = false;
     bool custom_momentum_forcing  = false;
@@ -3844,6 +3863,7 @@ struct SolverChoice {
     MoistureComponentIndices moisture_indices;
 
     bool moisture_tight_coupling {false};
+    bool lagged_mp_heating {false};
 
     std::string windfarm_loc_table, windfarm_spec_table, windfarm_spec_table_extra;
     std::string windfarm_blade_table, windfarm_airfoil_tables;
@@ -4122,6 +4142,8 @@ struct SolverChoice {
  * @brief Sine of the latitude used for Coriolis forcing.
  * @var SolverChoice::custom_rhotheta_forcing
  * @brief Whether custom rho-theta forcing is enabled.
+ * @var SolverChoice::custom_rhotheta_forcing_after_step
+ * @brief Whether the custom rho-theta forcing is applied once after the dycore, at fixed rho.
  * @var SolverChoice::custom_moisture_forcing
  * @brief Whether custom moisture forcing is enabled.
  * @var SolverChoice::custom_w_subsidence
@@ -4195,6 +4217,9 @@ struct SolverChoice {
  *        components for the species and qmoist slots for the moist diagnostics.
  * @var SolverChoice::moisture_tight_coupling
  * @brief Whether moisture updates use tight coupling.
+ * @var SolverChoice::lagged_mp_heating
+ * @brief Whether the last step's microphysical heating is applied through the RK stages and
+ *        acoustic substeps and removed again before the microphysics (WRF's h_diabatic).
  * @var SolverChoice::windfarm_loc_table
  * @brief Wind-farm location table path.
  * @var SolverChoice::windfarm_spec_table
