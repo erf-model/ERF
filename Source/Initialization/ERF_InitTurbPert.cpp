@@ -26,9 +26,9 @@ sample_cell_plane_wind (const Box& region, int k, const MultiFab& state,
         ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpSum> op;
         ReduceData<Real, Real, Real> data(op);
         using Tuple = typename decltype(data)::Type;
-        op.eval(bx, data, [=] AMREX_GPU_DEVICE (int i, int j, int kk) noexcept -> Tuple {
+        op.eval(bx, data, [=,one_d=one] AMREX_GPU_DEVICE (int i, int j, int kk) noexcept -> Tuple {
             return {myhalf*(ua(i,j,kk) + ua(i+1,j,kk)),
-                    myhalf*(va(i,j,kk) + va(i,j+1,kk)), one};
+                    myhalf*(va(i,j,kk) + va(i,j+1,kk)), one_d};
         });
         const auto values = data.value(op);
         sums[0] += get<0>(values);
@@ -112,13 +112,13 @@ planar_agl_heights (const MultiFab& state, const MultiFab& zcc, const MultiFab& 
             ReduceOps<ReduceOpSum, ReduceOpSum> op;
             ReduceData<Real, Real> data(op);
             using Tuple = typename decltype(data)::Type;
-            op.eval(bx, data, [=] AMREX_GPU_DEVICE (int i, int j, int kk) noexcept -> Tuple {
+            op.eval(bx, data, [=,one_d=one] AMREX_GPU_DEVICE (int i, int j, int kk) noexcept -> Tuple {
                 const Real ground = fourth*(ga(i,j,ground_k) + ga(i+1,j,ground_k) +
                                             ga(i,j+1,ground_k) + ga(i+1,j+1,ground_k));
                 const Real height = on_w_faces
                     ? fourth*(nd(i,j,k) + nd(i+1,j,k) + nd(i,j+1,k) + nd(i+1,j+1,k)) - ground
                     : cc(i,j,kk) - ground;
-                return {height, one};
+                return {height, one_d};
             });
             const auto values = data.value(op);
             sums[2*(k-klo)] += get<0>(values);
@@ -518,8 +518,6 @@ ERF::turbPert_update_automatic (int lev, double time)
         if (k_refresh) {
             const int klo = turbPert.uniform_klo_index(lev);
             const int nk = turbPert.uniform_k_count(lev);
-            const int active_klo = turbPert.active_klo_index(lev);
-            const int active_khi = turbPert.active_khi_index(lev);
             Vector<Real> speeds(nk, zero);
             const bool on_w_faces = solverChoice.use_wvel_perturbation(lev);
             for (int f = 0; f < faces.size(); ++f) {
@@ -531,11 +529,8 @@ ERF::turbPert_update_automatic (int lev, double time)
                     ? fine_edge.smallEnd(fine_dir) : fine_edge.bigEnd(fine_dir));
                 for (int n = 0; n < nk; ++n) {
                     const int k = klo + n;
-                    if (!turbPert.uniform_k_layer_sample(lev, k)) { continue; }
-                    const int layer_lo = std::max(turbPert.uniform_k_layer_bottom(lev, k),
-                                                  turbPert.height_bounds_active(lev) ? active_klo : klo);
-                    const int layer_hi = std::min(k, turbPert.height_bounds_active(lev) ? active_khi : klo+nk-1);
-                    if (layer_lo > layer_hi) { continue; }
+                    int layer_lo, layer_hi;
+                    if (!turbPert.uniform_k_active_layer(lev, k, layer_lo, layer_hi)) { continue; }
                     // vars_new velocities are scratch-filled before this routine;
                     // vars_old contains the receiving level's current wind.
                     const auto wind = sample_perturbation_plane(
@@ -547,9 +542,9 @@ ERF::turbPert_update_automatic (int lev, double time)
                               std::to_string(k));
                     }
                     const Real speed = std::max(std::abs(wind.u), std::abs(wind.v));
-                    for (int kk = layer_lo; kk <= layer_hi; ++kk) {
-                        speeds[kk-klo] = std::max(speeds[kk-klo], speed);
-                    }
+                    // Keyed on the layer top, where set_uniform_k_advection reads it,
+                    // even when the height bounds clip that plane out of the layer.
+                    speeds[n] = std::max(speeds[n], speed);
                 }
             }
             turbPert.set_uniform_k_advection(lev, time, speeds, solverChoice.perturbation_auto_period);
@@ -582,8 +577,6 @@ ERF::turbPert_update_uniform_wind (int lev, double time)
     if (turbPert.uniform_k_refresh_enabled(lev)) {
         const int klo = turbPert.uniform_klo_index(lev);
         const int nk = turbPert.uniform_k_count(lev);
-        const int active_klo = turbPert.active_klo_index(lev);
-        const int active_khi = turbPert.active_khi_index(lev);
         const int domain_klo = geom[lev].Domain().smallEnd(2);
         const bool on_w_faces = solverChoice.use_wvel_perturbation(lev);
         Vector<Real> speeds(nk, zero);
@@ -600,11 +593,8 @@ ERF::turbPert_update_uniform_wind (int lev, double time)
                 edge.setRange(dir, face < 2 ? edge.smallEnd(dir) : edge.bigEnd(dir));
                 for (int n = 0; n < nk; ++n) {
                     const int k = klo + n;
-                    if (!turbPert.uniform_k_layer_sample(lev, k)) { continue; }
-                    const int layer_lo = std::max(turbPert.uniform_k_layer_bottom(lev, k),
-                                                  turbPert.height_bounds_active(lev) ? active_klo : klo);
-                    const int layer_hi = std::min(k, turbPert.height_bounds_active(lev) ? active_khi : klo+nk-1);
-                    if (layer_lo > layer_hi) { continue; }
+                    int layer_lo, layer_hi;
+                    if (!turbPert.uniform_k_active_layer(lev, k, layer_lo, layer_hi)) { continue; }
                     const auto wind = sample_perturbation_plane(edge, k, on_w_faces, geom[lev],
                         vars_old[lev][Vars::cons], vars_old[lev][Vars::xvel], vars_old[lev][Vars::yvel]);
                     if (!wind.complete) {
@@ -612,9 +602,9 @@ ERF::turbPert_update_uniform_wind (int lev, double time)
                               " cannot sample every edge column at k = " + std::to_string(k));
                     }
                     const Real speed = std::max(std::abs(wind.u), std::abs(wind.v));
-                    for (int kk = layer_lo; kk <= layer_hi; ++kk) {
-                        speeds[kk-klo] = std::max(speeds[kk-klo], speed);
-                    }
+                    // Keyed on the layer top, where set_uniform_k_advection reads it,
+                    // even when the height bounds clip that plane out of the layer.
+                    speeds[n] = std::max(speeds[n], speed);
                 }
             }
         }

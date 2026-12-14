@@ -507,6 +507,17 @@ struct TurbulentPerturbation {
     {
         return k == uniform_k_layer_top(lev, k);
     }
+    // For the layer whose top index is k, return the planes it perturbs after
+    // clipping to any active height bounds. The layer's timing speed, clock and
+    // refresh count stay keyed on k even when the bounds clip its top plane.
+    bool uniform_k_active_layer (int lev, int k, int& layer_lo, int& layer_hi) const
+    {
+        if (!uniform_k_layer_sample(lev, k)) { return false; }
+        layer_lo = std::max(uniform_k_layer_bottom(lev, k),
+                            height_bounds_active(lev) ? active_klo[lev] : uniform_klo[lev]);
+        layer_hi = std::min(k, height_bounds_active(lev) ? active_khi[lev] : uniform_khi[lev]);
+        return layer_lo <= layer_hi;
+    }
     int active_klo_index (int lev) const { return active_klo[lev]; }
     int active_khi_index (int lev) const { return active_khi[lev]; }
     bool height_bounds_pending (int lev) const { return z_bounds_pending[lev] != 0; }
@@ -602,11 +613,8 @@ struct TurbulentPerturbation {
             for (auto& clock : uniform_k_clock[lev]) { clock.apply = false; }
             for (int n = 0; n < uniform_k_clock[lev].size(); ++n) {
                 const int k = uniform_klo[lev] + n;
-                if (!uniform_k_layer_sample(lev, k)) { continue; }
-                const int layer_lo = std::max(uniform_k_layer_bottom(lev, k),
-                                              height_bounds_active(lev) ? active_klo[lev] : uniform_klo[lev]);
-                const int layer_hi = std::min(k, height_bounds_active(lev) ? active_khi[lev] : uniform_khi[lev]);
-                if (layer_lo > layer_hi) { continue; }
+                int layer_lo, layer_hi;
+                if (!uniform_k_active_layer(lev, k, layer_lo, layer_hi)) { continue; }
                 auto& clock = uniform_k_clock[lev][n];
                 if ((auto_mode && !auto_ready[lev]) || clock.interval <= 0.0 ||
                     time < clock.next_refresh || pb_ba[lev].empty()) { continue; }
@@ -624,9 +632,7 @@ struct TurbulentPerturbation {
                     // when this layer refreshes, not a different value for
                     // every computational plane in the layer.
                     pseudoRandomPert(b, lev, m_ixtype, layer_lo, layer_hi, k);
-                    for (int kk = layer_lo; kk <= layer_hi; ++kk) {
-                        ++pb_k_nupdate[lev][b][kk-uniform_klo[lev]];
-                    }
+                    ++pb_k_nupdate[lev][b][n];
                 }
             }
             return any;
@@ -838,23 +844,28 @@ struct TurbulentPerturbation {
             amrex::Box ubx = pbx & vbx;
             if (ubx.ok()) {
                 const bool k_mode = uniform_k_refresh_enabled(lev);
-                int klo = k_mode ? std::max(ubx.smallEnd(2), uniform_klo[lev])
-                                 : ubx.smallEnd(2);
-                int khi = k_mode ? std::min(ubx.bigEnd(2), uniform_khi[lev]) : klo;
-                if (height_bounds_active(lev)) {
-                    if (k_mode) {
-                        klo = std::max(klo, active_klo[lev]);
-                        khi = std::min(khi, active_khi[lev]);
-                    } else {
-                        klo = std::max(ubx.smallEnd(2), active_klo[lev]);
-                        khi = std::min(ubx.bigEnd(2), active_khi[lev]);
-                    }
+                int klo = ubx.smallEnd(2);
+                int khi = ubx.bigEnd(2);
+                if (k_mode) {
+                    klo = std::max(klo, uniform_klo[lev]);
+                    khi = std::min(khi, uniform_khi[lev]);
                 }
-                if (klo > khi) { continue; }
+                if (height_bounds_active(lev)) {
+                    klo = std::max(klo, active_klo[lev]);
+                    khi = std::min(khi, active_khi[lev]);
+                }
+                auto applies = [&] (int k) {
+                    return !k_mode || uniform_k_clock[lev][k-uniform_klo[lev]].apply;
+                };
+                // The planes refreshed this step form contiguous runs, so launch
+                // one kernel per run rather than one per plane.
                 for (int k = klo; k <= khi; ++k) {
-                    if (uniform_k_refresh_enabled(lev) && !uniform_k_clock[lev][k-uniform_klo[lev]].apply) { continue; }
+                    if (!applies(k)) { continue; }
+                    int k_end = k;
+                    while (k_end < khi && applies(k_end+1)) { ++k_end; }
                     amrex::Box kb = ubx;
-                    if (k_mode || height_bounds_active(lev)) { kb.setRange(2, k); }
+                    kb.setRange(2, k, k_end-k+1);
+                    k = k_end;
                     if (comp == -1) { // vertical velocity perturbations
                         ParallelFor(kb, [=] AMREX_GPU_DEVICE (int i, int j, int kk) noexcept {
                             src_arr(i,j,kk) += scale * pert_cell(i,j,kk);
