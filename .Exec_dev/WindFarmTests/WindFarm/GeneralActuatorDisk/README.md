@@ -54,7 +54,7 @@ Figures below shows the velocity magnitude for all the wind turbines at the hub 
   <img width="430" alt="Zoomed-in view of the velocity magnitude at the hub height" src="https://github.com/user-attachments/assets/af3b9255-c9ba-4027-a827-8428599ff993">
 </p>
 
-<img width="324" alt="Power output of the entire wind farm as a function of time" src="https://github.com/user-attachments/assets/0bfcc733-e13e-4548-97c3-38f3875b4bd4">
+<img width="500" alt="Power output of the entire wind farm as a function of time" src="https://github.com/user-attachments/assets/0bfcc733-e13e-4548-97c3-38f3875b4bd4">
 
 ## Details
 
