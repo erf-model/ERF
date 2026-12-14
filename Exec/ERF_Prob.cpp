@@ -406,8 +406,6 @@ Problem::update_rhotheta_sources (const double& time,
 #include "Prob/ERF_UpdateRhoThetaSources_SDMCongestus3DCold.H"
     } else if  (my_prob_name_ci == "sinusoidalmassflux") {
 #include "Prob/ERF_UpdateRhoThetaSources_SineMassFlux.H"
-    } else if (my_prob_name_ci == "hit_anelastic") {
-        erf_hit_anelastic::update_theta_source(m_hit_anelastic_config, src, geom);
     } else if  (my_prob_name_ci == "acoustic energy") {
 #include "Prob/ERF_UpdateRhoThetaSources_AcousticEnergy.H"
     }
@@ -459,24 +457,25 @@ Problem::update_rhoqt_sources (const double& time,
 #include "Prob/ERF_UpdateRhoQtSources_SDMCongestus3DCold.H"
     } else if  (my_prob_name_ci == "sinusoidalmassflux") {
 #include "Prob/ERF_UpdateRhoQtSources_SineMassFlux.H"
-    } else if (my_prob_name_ci == "hit_anelastic") {
-        erf_hit_anelastic::update_qt_source(m_hit_anelastic_config, qsrc, geom);
     }
 }
 
 void
-Problem::add_custom_scalar_sources (const double& /*time*/,
+Problem::add_custom_scalar_sources (int level,
+                                    const double& /*time*/,
                                     const amrex::MultiFab& cons_state,
                                     amrex::MultiFab& cc_src,
                                     const Geometry& geom)
 {
     if (m_hit_anelastic_config.active) {
-        erf_hit_anelastic::add_passive_scalar_source(m_hit_anelastic_config, cons_state, cc_src, geom);
+        erf_hit_anelastic::add_scalar_sources(
+            m_hit_anelastic_config, level, cons_state, cc_src, geom);
     }
 }
 
 void
-Problem::add_custom_momentum_sources (const double& /*time*/,
+Problem::add_custom_momentum_sources (int level,
+                                      const double& time,
                                       const amrex::MultiFab& cons_state,
                                       const amrex::MultiFab& xvel,
                                       const amrex::MultiFab& yvel,
@@ -488,8 +487,8 @@ Problem::add_custom_momentum_sources (const double& /*time*/,
 {
     if (m_hit_anelastic_config.active) {
         erf_hit_anelastic::add_constant_power_momentum_forcing(
-            m_hit_anelastic_config, cons_state, xvel, yvel, zvel,
-            xmom_src, ymom_src, zmom_src, geom);
+            m_hit_anelastic_config, m_hit_anelastic_runtime, level, time,
+            cons_state, xvel, yvel, zvel, xmom_src, ymom_src, zmom_src, geom);
     }
 }
 

@@ -7395,7 +7395,8 @@ Custom and Nudging Forcing
    * :ref:`Diffusive Physics <inputs-diffusive-physics>` -- ``erf.num_diff_coeff``
 
 * :ref:`Forcing Terms <inputs-forcing-terms>` -- ``erf.add_custom_geostrophic_profile``,
-  ``erf.add_custom_moisture_forcing``, ``erf.add_custom_rhotheta_forcing``,
+  ``erf.add_custom_moisture_forcing``, ``erf.add_custom_momentum_forcing``,
+  ``erf.add_custom_rhotheta_forcing``, ``erf.add_custom_scalar_forcing``,
   ``erf.add_custom_w_subsidence``, ``erf.add_do_mom_advection``,
   ``erf.add_do_theta_advection``, ``erf.custom_forcing_uses_primitive_vars``,
   ``erf.large_scale_forcing``, ``erf.nudging_from_input_sounding``, ``erf.nudging_q``,

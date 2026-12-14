@@ -43,6 +43,7 @@ struct FieldStats
     Real var_theta = Real(0.0);
     Real var_scalar = Real(0.0);
     Real max_divu = Real(0.0);
+    Real max_divu_fine = Real(0.0);
 };
 
 bool compute_stats (PlotFileData& plt, FieldStats& out)
@@ -58,6 +59,21 @@ bool compute_stats (PlotFileData& plt, FieldStats& out)
         }
     }
 
+    for (int lev = 0; lev <= plt.finestLevel(); ++lev) {
+        for (const auto& name : required) {
+            MultiFab mf = plt.get(lev, name);
+            if (!mf.is_finite()) {
+                std::cerr << "HITAnelasticForcingCheck: non-finite " << name
+                          << " at level " << lev << "\n";
+                return false;
+            }
+        }
+        if (lev > 0) {
+            MultiFab divu_lev = plt.get(lev, "divU");
+            out.max_divu_fine = std::max(out.max_divu_fine, divu_lev.norm0(0, 0, false));
+        }
+    }
+
     MultiFab rho  = plt.get(0, "density");
     MultiFab th   = plt.get(0, "theta");
     MultiFab sc   = plt.get(0, "scalar");
@@ -65,12 +81,6 @@ bool compute_stats (PlotFileData& plt, FieldStats& out)
     MultiFab v    = plt.get(0, "y_velocity");
     MultiFab w    = plt.get(0, "z_velocity");
     MultiFab divu = plt.get(0, "divU");
-
-    if (!rho.is_finite() || !th.is_finite() || !sc.is_finite() ||
-        !u.is_finite() || !v.is_finite() || !w.is_finite() || !divu.is_finite()) {
-        std::cerr << "HITAnelasticForcingCheck: non-finite field in plotfile\n";
-        return false;
-    }
 
     const Box domain = plt.probDomain(0);
     const Real npts  = static_cast<Real>(domain.d_numPts());
@@ -123,10 +133,11 @@ int fail (const std::string& message)
 
 int main (int argc, char** argv)
 {
-    if (argc != 5) {
-        std::cerr << "usage: checker plt_init plt_forced plt_unforced div_tol\n";
+    if (argc != 5 && argc != 6) {
+        std::cerr << "usage: checker plt_init plt_forced plt_unforced div_tol [mode]\n";
         return 2;
     }
+    const std::string mode = (argc == 6) ? std::string(argv[5]) : std::string("");
 
     amrex::Initialize(argc, argv, false);
     int exit_code = 0;
@@ -143,18 +154,24 @@ int main (int argc, char** argv)
             exit_code = 1;
         } else {
             const Real rho_tol = scaled_tolerance(st_init.mean_rho, Real(128.0));
-            const Real th_tol  = scaled_tolerance(st_init.mean_theta, Real(512.0));
-            const Real sc_tol  = scaled_tolerance(Real(1.0), Real(512.0));
+            const Real th_tol  = (mode == "amr")
+                               ? Real(1.0e-3)
+                               : scaled_tolerance(st_init.mean_theta, Real(512.0));
+            const Real sc_tol  = (mode == "amr")
+                               ? Real(1.0e-3)
+                               : scaled_tolerance(Real(1.0), Real(512.0));
             const Real eff_div_tol = std::max(div_tol, scaled_tolerance(Real(1.0), Real(512.0)));
 
-            std::cout << "tke_init=" << st_init.tke
+            std::cout << "mode=" << (mode.empty() ? "single" : mode)
+                      << " tke_init=" << st_init.tke
                       << " tke_forced=" << st_forced.tke
                       << " tke_unforced=" << st_unforced.tke
                       << " var_theta_forced=" << st_forced.var_theta
                       << " var_theta_unforced=" << st_unforced.var_theta
                       << " var_scalar_forced=" << st_forced.var_scalar
                       << " var_scalar_unforced=" << st_unforced.var_scalar
-                      << " max_divu_forced=" << st_forced.max_divu << "\n";
+                      << " max_divu_forced=" << st_forced.max_divu
+                      << " max_divu_fine=" << st_forced.max_divu_fine << "\n";
 
             if (std::abs(st_forced.mean_rho - st_init.mean_rho) > rho_tol) {
                 exit_code = fail("mean density drifted under custom forcing");
@@ -164,12 +181,38 @@ int main (int argc, char** argv)
                 exit_code = fail("mean passive scalar drifted under zero-mean custom forcing");
             } else if (st_forced.max_divu > eff_div_tol || st_unforced.max_divu > eff_div_tol) {
                 exit_code = fail("anelastic divergence exceeded tolerance");
-            } else if (!(st_forced.tke > st_unforced.tke * Real(1.05))) {
-                exit_code = fail("custom momentum forcing did not increase TKE above unforced control");
-            } else if (!(st_forced.var_scalar > st_unforced.var_scalar * Real(1.05))) {
-                exit_code = fail("custom scalar forcing did not increase scalar variance above unforced control");
-            } else if (!(st_forced.var_theta > st_unforced.var_theta * Real(1.05))) {
-                exit_code = fail("custom rhotheta forcing did not increase theta variance above unforced control");
+            } else if (mode == "gain_cap") {
+                if (st_init.tke > scaled_tolerance(Real(1.0), Real(16.0))) {
+                    exit_code = fail("gain_cap mode expected zero initial TKE (prob.V_0 = 0)");
+                } else if (!(st_forced.tke > Real(0.0) && st_unforced.tke > Real(0.0))) {
+                    exit_code = fail("startup fallback did not inject positive TKE from rest");
+                } else {
+                    // Capped run uses max_force_gain = 0.01 vs uncapped 0.05 -> TKE ratio = (0.01/0.05)^2 = 0.04
+                    const Real ratio = st_forced.tke / st_unforced.tke;
+                    if (std::abs(ratio - Real(0.04)) > Real(0.005)) {
+                        exit_code = fail("startup fallback gain did not respect prob.max_force_gain cap");
+                    }
+                }
+            } else {
+                if (mode == "amr") {
+                    if (plt_forced.finestLevel() < 1 || plt_unforced.finestLevel() < 1) {
+                        exit_code = fail("AMR mode expected finestLevel >= 1");
+                    } else if (st_forced.max_divu_fine > eff_div_tol ||
+                               st_unforced.max_divu_fine > eff_div_tol) {
+                        exit_code = fail("refined-level anelastic divergence exceeded tolerance");
+                    } else if (st_forced.tke > st_init.tke * Real(4.0)) {
+                        exit_code = fail("AMR forcing over-injected TKE on partial refined level");
+                    }
+                }
+                if (exit_code == 0) {
+                    if (!(st_forced.tke > st_unforced.tke * Real(1.05))) {
+                        exit_code = fail("custom momentum forcing did not increase TKE above unforced control");
+                    } else if (!(st_forced.var_scalar > st_unforced.var_scalar * Real(1.05))) {
+                        exit_code = fail("custom scalar forcing did not increase scalar variance above unforced control");
+                    } else if (!(st_forced.var_theta > st_unforced.var_theta * Real(1.05))) {
+                        exit_code = fail("custom scalar forcing did not increase theta variance above unforced control");
+                    }
+                }
             }
         }
     }

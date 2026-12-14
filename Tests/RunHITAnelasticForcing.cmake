@@ -32,9 +32,11 @@ erf_mpi_launcher_command(mpi_launch_one
 file(REMOVE_RECURSE "${PLOTFILE_INIT}" "${PLOTFILE_FORCED}" "${PLOTFILE_UNFORCED}")
 
 separate_arguments(common_options UNIX_COMMAND "${COMMON_OPTIONS}")
+separate_arguments(forced_options UNIX_COMMAND "${FORCED_OPTIONS}")
+separate_arguments(unforced_options UNIX_COMMAND "${UNFORCED_OPTIONS}")
 
 execute_process(
-    COMMAND ${mpi_launch} ${TEST_EXE} ${INPUT} ${common_options}
+    COMMAND ${mpi_launch} ${TEST_EXE} ${INPUT} ${common_options} ${forced_options}
     WORKING_DIRECTORY "${WORKING_DIRECTORY}"
     OUTPUT_FILE "${SIMULATION_LOG}.forced"
     ERROR_FILE "${SIMULATION_LOG}.forced"
@@ -43,12 +45,18 @@ if(NOT forced_result EQUAL 0)
     message(FATAL_ERROR "forced HIT anelastic simulation failed: ${forced_result} (see ${SIMULATION_LOG}.forced)")
 endif()
 
+if("${CHECK_MODE}" STREQUAL "gain_cap")
+    set(_leg2_cmd ${mpi_launch} ${TEST_EXE} ${INPUT} ${common_options}
+                  erf.plot_file_1=plt_unforced ${unforced_options})
+else()
+    set(_leg2_cmd ${mpi_launch} ${TEST_EXE} ${INPUT} ${common_options} ${unforced_options}
+                  erf.plot_file_1=plt_unforced
+                  erf.add_custom_momentum_forcing=false
+                  erf.add_custom_scalar_forcing=false)
+endif()
+
 execute_process(
-    COMMAND ${mpi_launch} ${TEST_EXE} ${INPUT} ${common_options}
-            erf.plot_file_1=plt_unforced
-            erf.add_custom_momentum_forcing=false
-            erf.add_custom_scalar_forcing=false
-            erf.add_custom_rhotheta_forcing=false
+    COMMAND ${_leg2_cmd}
     WORKING_DIRECTORY "${WORKING_DIRECTORY}"
     OUTPUT_FILE "${SIMULATION_LOG}.unforced"
     ERROR_FILE "${SIMULATION_LOG}.unforced"
@@ -57,9 +65,13 @@ if(NOT unforced_result EQUAL 0)
     message(FATAL_ERROR "unforced HIT anelastic control failed: ${unforced_result} (see ${SIMULATION_LOG}.unforced)")
 endif()
 
+set(_checker_args ${PLOTFILE_INIT} ${PLOTFILE_FORCED} ${PLOTFILE_UNFORCED} ${DIV_TOL})
+if(NOT "${CHECK_MODE}" STREQUAL "")
+    list(APPEND _checker_args "${CHECK_MODE}")
+endif()
+
 execute_process(
-    COMMAND ${mpi_launch_one}
-            ${CHECKER} ${PLOTFILE_INIT} ${PLOTFILE_FORCED} ${PLOTFILE_UNFORCED} ${DIV_TOL}
+    COMMAND ${mpi_launch_one} ${CHECKER} ${_checker_args}
     WORKING_DIRECTORY "${WORKING_DIRECTORY}"
     OUTPUT_FILE "${CHECKER_LOG}"
     ERROR_FILE "${CHECKER_LOG}"

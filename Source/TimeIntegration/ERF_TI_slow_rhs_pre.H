@@ -141,7 +141,7 @@
                      true, ib_wall_hfx[level].get(), ib_wall_ktarget[level].get(), ib_wall_qfx[level].get());
 
         if (solverChoice.custom_scalar_forcing) {
-            prob->add_custom_scalar_sources(old_stage_time, S_data[IntVars::cons], cc_src, fine_geom);
+            prob->add_custom_scalar_sources(level, old_stage_time, S_data[IntVars::cons], cc_src, fine_geom);
         }
 
         // *****************************************************************************
@@ -307,7 +307,7 @@
                          get_eb(level), true, if_level_creation_time[level]);
 
         if (solverChoice.custom_momentum_forcing) {
-            prob->add_custom_momentum_sources(old_stage_time, S_data[IntVars::cons],
+            prob->add_custom_momentum_sources(level, old_stage_time, S_data[IntVars::cons],
                                               xvel_new, yvel_new, zvel_new,
                                               xmom_src, ymom_src, zmom_src, fine_geom);
         }
