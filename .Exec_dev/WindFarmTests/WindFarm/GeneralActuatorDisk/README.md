@@ -47,15 +47,15 @@ The run writes the following outputs:
   VTK files for the actuator disks and the upstream velocity sampling disks.
 - `power_output_GeneralAD.txt`: the total power output of the wind farm (in kW) vs time.
 
-Fig. 1 shows the velocity magnitude for all the wind turbines at the hub height of 89 m.
+Fig. 1 shows the velocity magnitude for all the wind turbines at the hub height of 89 m (left),
+and a zoomed-in view of the same (right).
 
-<img width="215" alt="Velocity magnitude at the hub height for all the wind turbines" src="https://github.com/user-attachments/assets/40ee81c7-62c9-4df7-9f3e-f94f8b0a75c4">
+<p>
+  <img width="215" alt="Velocity magnitude at the hub height for all the wind turbines" src="https://github.com/user-attachments/assets/40ee81c7-62c9-4df7-9f3e-f94f8b0a75c4">
+  <img width="215" alt="Zoomed-in view of the velocity magnitude at the hub height" src="https://github.com/user-attachments/assets/af3b9255-c9ba-4027-a827-8428599ff993">
+</p>
 
-Fig. 2 shows a zoomed-in view of the velocity magnitude at the hub height.
-
-<img width="215" alt="Zoomed-in view of the velocity magnitude at the hub height" src="https://github.com/user-attachments/assets/af3b9255-c9ba-4027-a827-8428599ff993">
-
-Fig. 3 shows the power output of the entire wind farm as a function of time.
+Fig. 2 shows the power output of the entire wind farm as a function of time.
 
 <img width="167" alt="Power output of the entire wind farm as a function of time" src="https://github.com/user-attachments/assets/0bfcc733-e13e-4548-97c3-38f3875b4bd4">
 
