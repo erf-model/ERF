@@ -741,13 +741,15 @@ The selection contract and the value written after selection are separate:
      - Value: radiation output; ``-999`` when the radiation source is absent.
    * - ``topographic_shadow``, ``terrain_direct_factor``, ``surface_direct_factor``, ``terrain_incidence``, ``unshaded_sw_flux_dn``, ``terrain_sw_flux_dn``, ``surface_sw_flux_dn``
      - Selectable: when a terrain, slope, or building correction is enabled.
-     - Value: diagnostics of the RRTMGP surface-radiation correction, held between radiation
-       updates. ``-999`` before the first radiation update. See
+     - Value: diagnostics of the RRTMGP or TwoStream surface-radiation correction. RRTMGP
+       holds them between radiation updates; TwoStream updates forcing every sweep and its
+       ray-traced masks at ``erf.shading_update_interval``. ``-999`` before the first
+       radiation update. See
        :ref:`sec:Plotfile2DTopographicRadiation`.
    * - ``building_shadow``, ``building_direct_factor``, ``building_sw_flux_dn``
      - Selectable: with ``erf.if_building_shading = true``.
-     - Value: building-only diagnostics of the RRTMGP surface-radiation correction,
-       held between radiation updates. ``-999`` before the first radiation update.
+     - Value: building-only diagnostics of the RRTMGP or TwoStream surface-radiation
+       correction. ``-999`` before the first radiation update.
    * - ``seb_t_sfc``, ``seb_q_sfc``
      - Selectable: fixed request names.
      - Value: the two-stream simplified surface energy balance's own prognostic surface
@@ -873,9 +875,9 @@ The selection contract and the value written after selection are separate:
 Topographic shading diagnostics
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-With RRTMGP, the enabled terrain, slope, and immersed-building options produce
-separate and combined diagnostics of the surface shortwave correction. All
-options default to false; see :ref:`inputs-topographic-radiation` for
+With RRTMGP or TwoStream, the enabled terrain, slope, and immersed-building
+options produce separate and combined diagnostics of the surface shortwave
+correction. All options default to false; see :ref:`inputs-topographic-radiation` for
 configuration and :ref:`sec:TopographicRadiation` for the equations.
 
 ``topographic_shadow`` is 1 where intervening terrain blocks direct sunlight
@@ -900,12 +902,12 @@ shadow and 1 otherwise. ``surface_direct_factor`` is their product and is the
 factor delivered to the land model, so either kind of cast shadow removes the
 direct beam once.
 ``terrain_incidence`` is the nonnegative cosine of the angle between the sun
-direction and the terrain normal. If RRTMGP's interval-averaged zenith cosine
-is at or below ``1.e-4``, the mask is 0 and the direct factor is 1. If the
-midpoint sun is at or below the same cutoff while the averaged cosine is above
-it, incidence is 0 and the direct factor is 0; the mask is 1 when shading is
-enabled and 0 when only slope correction is enabled. Thus mask 0 alone does
-not imply daytime illumination.
+direction and the terrain normal. If the radiation solver's zenith cosine is
+at or below ``1.e-4``, the mask is 0 and the direct factor is 1. If the ray
+sun is at or below the same cutoff while that cosine is above it, incidence is
+0 and the direct factor is 0; the mask is 1 when shading is enabled and 0 when
+only slope correction is enabled. Thus mask 0 alone does not imply daytime
+illumination.
 
 ``unshaded_sw_flux_dn`` is the total downwelling shortwave before correction.
 ``terrain_sw_flux_dn`` and ``building_sw_flux_dn`` apply only their respective
@@ -914,13 +916,14 @@ the land model. All retain the unchanged diffuse component, so a corrected
 shortwave flux need not vanish in shadow. Where Noah-MP receives this forcing,
 its ``sw_flux_dn`` corresponds to ``surface_sw_flux_dn``.
 
-These fields update with radiation at ``erf.rad_freq_in_steps`` and remain
-fixed between radiation updates. More frequent plotfiles do not cause more
-frequent shadow calculations. Before the first radiation update, the radiation
-diagnostics use the missing value ``-999``. The terrain and final-surface
-diagnostics are selectable when a terrain, slope, or building correction is
-enabled; the building-only diagnostics are selectable only with
-``erf.if_building_shading``.
+With RRTMGP, these fields update at ``erf.rad_freq_in_steps`` and remain fixed
+between radiation updates. With TwoStream, forcing and slope diagnostics update
+every sweep, while shadow masks update at ``erf.shading_update_interval``.
+More frequent plotfiles do not cause more frequent shadow calculations. Before
+the first radiation update, diagnostics use the missing value ``-999``. The
+terrain and final-surface diagnostics are selectable when a terrain, slope, or
+building correction is enabled; the building-only diagnostics are selectable
+only with ``erf.if_building_shading``.
 
 To visualize the mask and its effect, add these outputs to a case with terrain
 correction enabled:

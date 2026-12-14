@@ -5693,20 +5693,18 @@ netCDF "No such file or directory" error.
 Topographic shading and slope radiation
 ---------------------------------------
 
-RRTMGP can account for terrain or height-map immersed buildings blocking direct
-sunlight, and for the angle at which sunlight strikes a sloping terrain surface.
-These corrections require ``erf.radiation_model = RRTMGP``. Terrain shading and
-slope radiation require ``erf.terrain_type = StaticFittedMesh``; building shading
-requires ``erf.buildings_type = ImmersedForcing`` with ``eb2.geometry = terrain``.
+RRTMGP and TwoStream can account for terrain or height-map immersed buildings
+blocking direct sunlight, and for the angle at which sunlight strikes a sloping
+terrain surface. Terrain shading and slope radiation require
+``erf.terrain_type = StaticFittedMesh``; building shading requires
+``erf.buildings_type = ImmersedForcing`` with ``eb2.geometry = terrain``.
 They use the finalized terrain heights, map factors, and grid orientation,
 including for ``erf.init_type = WRFInput`` and ``Metgrid``. No additional WPS
-shading fields are required. TwoStream, Simple, and moving or immersed terrain
+shading fields are required. Simple radiation and moving or immersed terrain
 are not supported by these options.
 
 TwoStream retains its existing force-restore/IBSEB ground-shadow treatment,
-but does not yet apply the RRTMGP-style terrain or building correction to the
-shortwave forcing delivered to SLM or Noah-MP. Extending that LSM-forcing path
-to TwoStream is future work.
+which is separate from this correction of forcing delivered to SLM or Noah-MP.
 
 All corrections are disabled by default. Enable ``erf.topo_shading`` to cast
 terrain shadows, ``erf.if_building_shading`` to cast immersed-building shadows,
@@ -5733,6 +5731,11 @@ and ``erf.slope_rad`` to account for terrain slope.
      - Maximum horizontal terrain-search distance toward the sun, in meters;
        must be positive and finite.
      - ``25000`` (25 km)
+   * - ``erf.shading_update_interval``
+     - For TwoStream only, physical time in seconds between ray-traced shadow-mask
+       updates. A value of zero updates on every TwoStream sweep. The slope and
+       direct-flux corrections still use the current sweep every step.
+     - ``60`` s
    * - ``erf.fixed_solar_azimuth_angle``
      - Degrees clockwise from geographic north in ``[0, 360)``. Required with
        a positive ``erf.fixed_solar_zenith_angle`` when either correction is
@@ -5742,7 +5745,7 @@ and ``erf.slope_rad`` to account for terrain slope.
 The shading and slope switches are independent. If terrain and building shadows
 overlap, the direct beam is removed once. Building heights do not participate in
 the terrain-slope correction. For example, add the following
-to a configured RRTMGP case on static fitted terrain:
+to a configured RRTMGP or TwoStream case on static fitted terrain:
 
 .. code-block:: text
 
@@ -5761,14 +5764,18 @@ size and work.
 Horizontal column boxes must be disjoint; ``amr.no_box_split_dir = 2`` is the
 ERF default and satisfies this requirement.
 
-**Update timing.** The shadow mask and slope correction update with RRTMGP,
+**Update timing.** With RRTMGP, the shadow mask and slope correction update
 at ``erf.rad_freq_in_steps`` (default ``1``). Both are held between radiation
-updates; there is no separate shadow-update interval. For the astronomical
-sun, the ray direction and slope incidence use the midpoint of the upcoming
-radiation interval. Use a shorter interval to resolve moving shadows. Raw
-surface forcing is not checkpointed. After a restart or a level regrid, a
-full-column level with missing raw forcing runs RRTMGP on its next step even
-if that step is outside the regular radiation schedule. For
+updates; there is no separate shadow-update interval. With TwoStream, the
+ray-traced terrain and building masks update every
+``erf.shading_update_interval`` seconds (default 60 s; zero means every
+sweep), while slope incidence and the corrected surface forcing update every
+sweep. For the astronomical sun, RRTMGP ray direction and slope incidence use
+the midpoint of the upcoming radiation interval. Use a shorter interval to
+resolve moving shadows. Raw surface forcing is not checkpointed. After a
+restart or a level regrid, a full-column level with missing raw forcing runs
+RRTMGP on its next step even if that step is outside the regular radiation
+schedule. For
 ``erf.rad_freq_in_steps > 1``, this can make a restarted run differ bitwise
 from an uninterrupted run and can add RRTMGP calls after regridding. The
 forced call still averages the zenith cosine over the full radiation interval,

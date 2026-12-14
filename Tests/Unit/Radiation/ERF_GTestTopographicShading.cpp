@@ -143,6 +143,70 @@ TEST(TopographicShading, FlatGroundAndRepeatedApplicationPreserveForcing)
     EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1);
 }
 
+TEST(TopographicShading, TwoStreamAdapterPartitionsDirectAndDiffuseForcing)
+{
+    TerrainCase c;
+    c.choice.topo_shading = false;
+    c.choice.slope_rad = false;
+    c.terrain(0); c.initialize();
+    MultiFab sw(c.ba,c.dm,1,0), direct(c.ba,c.dm,1,0), lw(c.ba,c.dm,1,0), mu(c.ba,c.dm,1,0);
+    sw.setVal(400); direct.setVal(300); lw.setVal(350); mu.setVal(c.choice.fixed_mu);
+    c.topo.set_raw_from_two_stream(0,sw,direct,lw,mu,Real(0.25));
+    EXPECT_EQ(c.topo.raw(0)->min(T::Shortwave),400);
+    EXPECT_EQ(c.topo.raw(0)->min(T::DirectVis),75);
+    EXPECT_EQ(c.topo.raw(0)->min(T::DirectNir),225);
+    EXPECT_EQ(c.topo.raw(0)->min(T::DiffuseVis),25);
+    EXPECT_EQ(c.topo.raw(0)->min(T::DiffuseNir),75);
+    EXPECT_EQ(c.topo.raw(0)->min(T::Longwave),350);
+
+    MultiFab out(c.ba,c.dm,T::NRad,0);
+    Vector<std::unique_ptr<MultiFab>> aliases;
+    Vector<MultiFab*> fields;
+    for (int n=0; n<T::NRad; ++n) {
+        aliases.push_back(std::make_unique<MultiFab>(out,make_alias,n,1));
+        fields.push_back(aliases.back().get());
+    }
+    c.topo.apply(0,c.choice,fields);
+    EXPECT_NEAR(out.min(T::Shortwave),400,tol);
+    EXPECT_NEAR(out.max(T::DirectVis),75,tol);
+    EXPECT_NEAR(out.max(T::DirectNir),225,tol);
+    EXPECT_NEAR(out.min(T::DiffuseVis),25,tol);
+    EXPECT_NEAR(out.min(T::DiffuseNir),75,tol);
+    EXPECT_NEAR(out.min(T::Longwave),350,tol);
+}
+
+TEST(TopographicShading, ShadowMaskCadenceUsesPhysicalTime)
+{
+    TerrainCase c;
+    c.terrain(0); c.initialize();
+    EXPECT_TRUE(c.topo.shadows_need_update(0,0,60));
+    c.topo.mark_shadows_updated(0,0);
+    EXPECT_FALSE(c.topo.shadows_need_update(0,59.999,60));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,60,60));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,1,0));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,-1,60));
+}
+
+TEST(TopographicShading, HeldShadowMaskAvoidsRayTraceUntilRefresh)
+{
+    TerrainCase c;
+    c.choice.slope_rad = false;
+    c.terrain(1); c.initialize();
+    c.topo.apply(0,c.choice,{},true);
+    c.topo.mark_shadows_updated(0,0);
+    // The ridge to the east shadows i=5.  Reverse the sun without refreshing:
+    // the cached mask remains in force.  A refresh traces the new direction.
+    c.choice.fixed_azimuth = 270;
+    c.topo.apply(0,c.choice,{},false);
+    check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
+        if (i == 5) { EXPECT_EQ(a(i,j,0,T::Shadow),1); }
+    });
+    c.topo.apply(0,c.choice,{},true);
+    check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
+        if (i == 5) { EXPECT_EQ(a(i,j,0,T::Shadow),0); }
+    });
+}
+
 TEST(TopographicShading, RidgeShadowsAcrossBoxesAndPreservesDiffuse)
 {
     TerrainCase c;

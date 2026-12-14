@@ -12,7 +12,7 @@ Radiation
 
 Radiative transfer in ERF includes both a full k-distribution model (RRTMGP) for detailed studies
 and a simplified two-stream model for idealized and intermediate-complexity atmospheric simulations.
-This section describes RRTMGP's surface terrain correction, the temperatures ERF gives RRTMGP,
+This section describes the surface terrain correction shared by RRTMGP and TwoStream, the temperatures ERF gives RRTMGP,
 and the two-stream radiation model's physics. The two-stream model employs Beer-Lambert direct-beam
 attenuation for shortwave radiation, a Meador-Weaver two-stream diffuse field combined by the adding method
 with the surface albedo, gray-gas longwave two-stream, and an optional Simplified Surface Energy Balance (SEB) module.
@@ -22,13 +22,15 @@ with the surface albedo, gray-gas longwave two-stream, and an optional Simplifie
 Topographic correction of surface radiation
 -------------------------------------------
 
-With RRTMGP on a static terrain-following mesh, ``erf.topo_shading`` removes
-direct sunlight obstructed by resolved terrain, and ``erf.slope_rad`` adjusts
-the direct beam for surface slope. Both options default to false; runtime
-controls are listed in :ref:`inputs-topographic-radiation`. The correction
-follows the surface-only approach used by WRF: it changes the land model's
-shortwave forcing while retaining the column solver's atmospheric fluxes and
-heating. It is not a three-dimensional atmospheric radiative-transfer solve.
+With RRTMGP or TwoStream on a static terrain-following mesh,
+``erf.topo_shading`` removes direct sunlight obstructed by resolved terrain,
+``erf.if_building_shading`` does the same for height-map immersed buildings,
+and ``erf.slope_rad`` adjusts the direct beam for surface slope. All options
+default to false; runtime controls are listed in
+:ref:`inputs-topographic-radiation`. The correction follows the surface-only
+approach used by WRF: it changes the land model's shortwave forcing while
+retaining the column solver's atmospheric fluxes and heating. It is not a
+three-dimensional atmospheric radiative-transfer solve.
 
 Let :math:`h(x,y)` be the terrain elevation, :math:`\boldsymbol{s}` the unit
 vector toward the sun at the radiation interval's midpoint in grid coordinates,
@@ -93,13 +95,16 @@ its own land setup file inherits level-0 land state.
 Update timing
 ^^^^^^^^^^^^^
 
-The mask and slope factor update when RRTMGP computes radiation, every
-``erf.rad_freq_in_steps`` ERF steps, and remain fixed between updates.
+With RRTMGP, the mask and slope factor update when it computes radiation,
+every ``erf.rad_freq_in_steps`` ERF steps, and remain fixed between updates.
 RRTMGP averages its zenith cosine over the upcoming radiation interval; the
 terrain correction uses the sun direction at that interval's midpoint, keeping
-the column solver's zenith cosine as the land-model input. This approximates
-shadow motion over the interval, so resolving a moving shadow requires a
-sufficiently short radiation interval. Raw surface forcing is not checkpointed:
+the column solver's zenith cosine as the land-model input. With TwoStream, the
+ray-traced terrain and building masks update every
+``erf.shading_update_interval`` seconds (60 s by default, or every sweep for
+zero), while the slope factor and corrected forcing update every sweep. This
+approximates shadow motion over the interval, so resolving a moving shadow
+requires a sufficiently short interval. Raw surface forcing is not checkpointed:
 after restart or a level regrid, a full-column level without it forces an
 RRTMGP update on its next step, even if that step is off schedule. With
 ``erf.rad_freq_in_steps > 1``, restarts may therefore lose bitwise equivalence

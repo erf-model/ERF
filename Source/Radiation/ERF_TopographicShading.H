@@ -44,20 +44,30 @@ public:
                               const amrex::MultiFab* building_height = nullptr);
     amrex::Vector<amrex::MultiFab*> raw_fields (int lev);
     amrex::MultiFab* raw (int lev);
+    void set_raw_from_two_stream (int lev, const amrex::MultiFab& shortwave,
+                                  const amrex::MultiFab& direct_shortwave,
+                                  const amrex::MultiFab& longwave,
+                                  const amrex::MultiFab& cos_zenith,
+                                  amrex::Real visible_fraction);
     const amrex::MultiFab* diagnostics (int lev) const;
     void set_sun (int lev, double calday, double declin);
     void interpolate_from_coarse (int lev);
+    bool shadows_need_update (int lev, double time, amrex::Real interval) const;
+    void mark_shadows_updated (int lev, double time);
     void apply (int lev, const TopographicShadingChoice& choice,
-                const amrex::Vector<amrex::MultiFab*>& destinations);
+                const amrex::Vector<amrex::MultiFab*>& destinations,
+                bool update_shadows = true);
 
 private:
     struct Level {
         amrex::Geometry geom;
-        amrex::MultiFab ground, patch, raw, diagnostic;
+        amrex::MultiFab ground, patch, raw, shadow, diagnostic;
         amrex::Vector<std::unique_ptr<amrex::MultiFab>> aliases;
         bool geometry_ready = false;
         bool forcing_ready = false;
+        bool shadows_ready = false;
         double calday = 0, declin = 0;
+        double shadow_update_time = 0;
     };
     amrex::Vector<std::unique_ptr<Level>> m_levels;
 };
