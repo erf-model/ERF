@@ -548,6 +548,7 @@ ERF::BuildPlot3DScratch (const Vector<std::string>& plot_var_names, Plot3DScratc
         containerHasElement(plot_var_names, "helicity"      ) ||
         containerHasElement(plot_var_names, "local_helicity") ||
         containerHasElement(plot_var_names, "vort_stretching") ||
+        containerHasElement(plot_var_names, "lateral_convergence") ||
         containerHasElement(plot_var_names, "vorticity_x"   ) ||
         containerHasElement(plot_var_names, "vorticity_y"   ) ||
         containerHasElement(plot_var_names, "vorticity_z"   ) ) {
@@ -651,10 +652,14 @@ ERF::BuildPlot3DScratch (const Vector<std::string>& plot_var_names, Plot3DScratc
         }
     }
 
-    // We need ghost cells if computing vorticity
+    // We need ghost cells if computing anything from the velocity gradients
     if ( containerHasElement(plot_var_names, "vorticity_x")||
          containerHasElement(plot_var_names, "vorticity_y") ||
-         containerHasElement(plot_var_names, "vorticity_z") )
+         containerHasElement(plot_var_names, "vorticity_z") ||
+         containerHasElement(plot_var_names, "helicity") ||
+         containerHasElement(plot_var_names, "local_helicity") ||
+         containerHasElement(plot_var_names, "vort_stretching") ||
+         containerHasElement(plot_var_names, "lateral_convergence") )
     {
         amrex::Interpolater* mapper = &cell_cons_interp;
         FillBdyCCVels(mf_cc_vel[0],geom[0]);
@@ -981,6 +986,7 @@ ERF::FillPlot3DVars (int lev,
     calculate_derived_vort("helicity",       mf_cc_vel[lev], derived::erf_derhelicity);
     calculate_derived_vort("local_helicity", mf_cc_vel[lev], derived::erf_derlocalhelicity);
     calculate_derived_vort("vort_stretching", mf_cc_vel[lev], derived::erf_dervortstretching);
+    calculate_derived_vort("lateral_convergence", mf_cc_vel[lev], derived::erf_derlatconv);
     calculate_derived("magvel",         mf_cc_vel[lev], derived::erf_dermagvel);
 
     if (containerHasElement(plot_var_names, "divU"))
