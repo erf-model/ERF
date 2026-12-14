@@ -26,6 +26,10 @@ const amrex::Vector<SampledFieldDescriptor>& field_catalog_storage ()
         {SampledFieldID::Qr,        "qr",        "Rain mixing ratio sampled at the target level",         "kg/kg"},
         {SampledFieldID::Qs,        "qs",        "Snow mixing ratio sampled at the target level",         "kg/kg"},
         {SampledFieldID::Qg,        "qg",        "Graupel mixing ratio sampled at the target level",      "kg/kg"},
+        {SampledFieldID::TerrainIBMask, "terrain_IB_mask", "Immersed solid fraction at the nearest cell center", "1"},
+        {SampledFieldID::IbsebNFaces,   "ibseb_nfaces", "IBSEB wall face count at the nearest cell center", "1"},
+        {SampledFieldID::IbsebTSkin,    "ibseb_tskin", "Mean IBSEB wall skin temperature at the nearest cell center", "K"},
+        {SampledFieldID::IbsebH,        "ibseb_H", "Mean IBSEB wall sensible heat flux at the nearest cell center", "W/m^2"},
         {SampledFieldID::UEast,     "u_east",    "Eastward wind sampled at the target level",             "m/s"},
         {SampledFieldID::VNorth,    "v_north",   "Northward wind sampled at the target level",            "m/s"},
         {SampledFieldID::W,         "w",         "Vertical wind sampled at the target level",             "m/s"},
@@ -59,6 +63,11 @@ bool field_is_available (SampledFieldID field_id, const SolverChoice& solver_cho
         return mi.qs >= 0;
     case SampledFieldID::Qg:
         return mi.qg >= 0;
+    case SampledFieldID::TerrainIBMask:
+    case SampledFieldID::IbsebNFaces:
+    case SampledFieldID::IbsebTSkin:
+    case SampledFieldID::IbsebH:
+        return true;
     case SampledFieldID::UEast:
     case SampledFieldID::VNorth:
     case SampledFieldID::W:

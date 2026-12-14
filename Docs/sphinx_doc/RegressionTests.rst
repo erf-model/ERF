@@ -638,6 +638,15 @@ above the bottom wall. ``RANS_Neutral_Hill_2D_Realizability`` runs the
 ridge twice, without and with the realizability cap of the closure
 (``erf.rans_realizability``), and pins the capped viscosity and diffusivity
 to their closed form cell by cell (``check_realizability.py``).
+``RANS_Stable_ABL_Flat_LongTail`` runs the stable flat case from
+``input_sounding_shear`` (a shear of 0.02 1/s above 100 m) twice, without
+and with the long-tail stable mixing of the closure
+(``erf.rans_long_tail_length = 30``), pins the viscosity and diffusivity to
+:math:`\rho \max(c_\mu k^{1/2} l, K_m)` and
+:math:`\rho \max(c_\mu' k^{1/2} l, K_h)` cell by cell with :math:`K_m` and
+:math:`K_h` written out from the published form, compares the stored
+:math:`N^2` and :math:`S` with the plotted profiles, and requires the mixing
+to be active (``check_long_tail.py``).
 ``RANS_Neutral_ABL_Flat_LogShear`` runs the neutral flat case for one step from a
 logarithmic wind profile with ``erf.rans_shear_stencil = central`` and with
 ``log_law``, and pins the shear of the closure to each stencil, to

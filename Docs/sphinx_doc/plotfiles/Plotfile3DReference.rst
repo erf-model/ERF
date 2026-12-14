@@ -390,6 +390,17 @@ The default subvolume inventory is documented on :ref:`sec:Plotfiles`.
 |                             | is active, 0     |
 |                             | when off [-]     |
 +-----------------------------+------------------+
+| **lt_N2**                   | N^2 of the       |
+|                             | long-tail stable |
+|                             | mixing; 0 when   |
+|                             | off [1/s^2]      |
++-----------------------------+------------------+
+| **lt_shear**                | Strain magnitude |
+|                             | S of the         |
+|                             | long-tail stable |
+|                             | mixing; 0 when   |
+|                             | off [1/s]        |
++-----------------------------+------------------+
 | **walldist**                | Wall distance    |
 |                             | for RANS models  |
 |                             | only [m]         |
@@ -1017,6 +1028,11 @@ every AMR level in the plotfile:
   and ``cap_ratio`` is the uncapped eddy viscosity over its realizability cap
   :math:`C_r k / S` (``erf.rans_realizability``; above 1 the cap is active, 0
   when the cap is off); all four are dimensionless.
+* ``lt_N2`` and ``lt_shear`` also require ``use_kturb = true`` at every AMR level.
+  They are the squared buoyancy frequency and the strain magnitude
+  :math:`S = \sqrt{2 S_{ij} S_{ij}}` that the long-tail stable mixing
+  (``erf.rans_long_tail_length``) uses, as the k-eqn closure sees them; both are
+  0 when the mixing is off.
 * ``diss`` requires molecular diffusion or ``use_kturb`` at every level.
 * ``walldist`` requires a non-``None`` RANS choice at every level.
 
@@ -1056,6 +1072,20 @@ corresponding ``<plot_file_2>U<step>``, ``V<step>``, and ``W<step>`` prefixes.
 These face-velocity filenames always use level-0 step numbering, including when
 ``erf.use_real_time_in_pltname = true``. The face outputs are native AMReX
 artifacts; the NetCDF writer does not enter this face-output path.
+
+CPM perturbation output
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``pert_t`` is an optional cell-centered 3-D plot variable for ``CPM``. It is
+the stored thermal increment most recently applied by the cell perturbation
+method, and is zero before the first refresh and outside the perturbation
+region. It is zero for other perturbation methods.
+
+For ``CPM_W``, set both ``erf.plot_face_vels = true`` and
+``erf.plot_face_perturbations = true`` to add ``pert_w_stag`` to the native
+z-face plotfile. It is the exact vertical-velocity increment on the staggered
+faces, with zero on inactive faces. This face output is not available in the
+NetCDF plotfile path.
 
 Supplemental fixed derived fields
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

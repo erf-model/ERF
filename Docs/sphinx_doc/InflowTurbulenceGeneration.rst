@@ -251,8 +251,11 @@ In manual mode, this value is prescribed by the user (``erf.perturbation_Ug``) a
 should represent the wind speed above the boundary layer and in the free
 atmosphere. Automatic mode instead samples the horizontal wind at 1.1 times the
 edge-mean PBL height on a coarser level, as described below. Previous research
-has shown the optimum Eckert number to be 0.2 to
-quickly develop turbulence (`Muñoz-Esparza and Kosović (2018) <https://journals.ametsoc.org/view/journals/mwre/146/6/mwr-d-18-0077.1.xml>`_).
+has shown an Eckert number of 0.2 to quickly develop turbulence
+(`Muñoz-Esparza and Kosović (2018) <https://journals.ametsoc.org/view/journals/mwre/146/6/mwr-d-18-0077.1.xml>`_).
+Set ``erf.perturbation_Ec`` to choose the Eckert number for thermal CPM; it
+defaults to 0.2 and must be finite and greater than zero. It does not apply to
+``CPM_W``.
 
 CPM and CPM_W use a shared refresh interval per level by default, as described
 under :ref:`sec:UniformCPMRefresh` below. With
@@ -279,6 +282,7 @@ Below is an example of the input tags necessary for a simulation with CPM:
           erf.perturbation_offset = 5
 
           erf.perturbation_Ug = 10.0
+          erf.perturbation_Ec = 0.2
 
           erf.perturbation_klo = 1
           erf.perturbation_khi = 40
@@ -293,6 +297,17 @@ high the perturbations extend. Best practice is to specify ``erf.perturbation_kl
 to prevent any unphysical interactions with the bottom boundary conditions. If the user
 does not specify the perturbation extents, the perturbation region will extend the entire
 vertical column.
+
+As an alternative to exact computational bounds, set both
+``erf.perturbation_zlo`` and ``erf.perturbation_zhi`` in **meters AGL**. ERF
+maps each requested bound independently on every level to the nearest available
+computational plane, then clips the interval to that level's vertical extent.
+Thus, a ``5`` to ``800`` m AGL request naturally reaches a fine level's top
+when that level ends below 800 m. Do not combine the ``z`` inputs with
+``perturbation_klo`` or ``perturbation_khi``. On terrain-following meshes, the
+mapping uses the planar-average local AGL height of each plane; subsequent CPM
+refresh timing remains based on computational indices, with one clock per
+perturbation-cell layer.
 
 An example using CPM with a stable atmospheric boundary layer inflow setup is
 available in ``Exec/RegTests/TurbulentInflow/``.
@@ -326,8 +341,13 @@ Uniform refresh for CPM and CPM_W
 ---------------------------------
 
 ``erf.perturbation_uniform_refresh = true`` is the default for CPM and CPM_W.
-All perturbation boxes on a level draw new random values together, using one
-advective interval for that level. Separate levels have separate clocks.
+By default, all perturbation boxes in a horizontal perturbation-cell layer draw
+new random values together, using one advective interval for that layer. The
+layer height is ``perturbation_box_dims[2]`` computational cells; its timing
+wind is sampled at the layer's top index, which is conservative for vertically
+sheared inflow. Separate layers and levels have separate clocks. Set
+``erf.perturbation_refresh_vertical_mode = level`` to use the previous
+one-clock-per-level formulation.
 The ``source`` and ``direct`` methods retain their per-box timing.
 Set the flag to ``false`` to restore the previous CPM/CPM_W timing.
 
@@ -340,31 +360,39 @@ Set the flag to ``false`` to restore the previous CPM/CPM_W timing.
      - Meaning
    * - ``erf.perturbation_uniform_refresh``
      - ``true``
-     - Use one refresh clock per CPM/CPM_W level, without per-box timing jitter.
+     - Synchronize CPM/CPM_W refreshes horizontally, without per-box timing jitter. The vertical clock layout is selected separately below.
+   * - ``erf.perturbation_refresh_vertical_mode``
+     - ``k``
+     - ``k`` or ``level``. ``k`` uses one horizontally shared clock per perturbation-cell layer, sampled at that layer's top computational index. ``level`` uses the previous one-clock-per-level timing.
    * - ``erf.perturbation_refresh_height``
      - ``20.0``
-     - Wind-sampling height in meters AGL when ``perturbation_auto = false``; must be positive.
+     - Wind-sampling height in meters AGL for manual ``level`` mode; must be finite and greater than zero. It is unused in ``k`` mode.
    * - ``erf.perturbation_refresh_wind_period``
      - ``600.0``
      - Seconds between timing-wind samples when ``perturbation_auto = false``; must be positive. This is not the perturbation refresh interval.
 
-In automatic mode, the timing wind is sampled at **0.05 times each active
-edge's mean PBL height**, in meters AGL. ERF chooses the finest coarser level
-covering that height along the entire edge, starting with the immediate parent.
-These winds are resampled with the other automatic controls, using
+In automatic ``k`` mode, the timing wind is sampled at the top receiving-level
+cell-center plane of each perturbation-cell layer (z-face plane for CPM_W),
+directly from the current wind on that receiving level. ``level`` mode
+retains its timing sample at **0.05 times each active edge's mean PBL height**,
+in meters AGL. These winds are resampled with the other automatic controls, using
 ``perturbation_auto_period`` (600 seconds by default).
 
-In idealized or other manual cases, the timing wind comes from the receiving
-level at ``perturbation_refresh_height``. This also works on level 0 and does
-not require a PBL diagnostic. Sampling uses a one-column strip along each
-configured lateral perturbation edge, inset by ``perturbation_offset``.
-The nest must reach the ground and contain the sampling height along those
-edges. The height is independent of ``perturbation_klo`` and
-``perturbation_khi``. Wind interpolation and averaging use the same method as
-the automatic wind sampler.
+In idealized or other manual cases, ``k`` mode samples the receiving-level wind
+directly at each perturbation-cell layer's top cell-center plane (z-face plane for CPM_W). ``level`` mode samples at
+``perturbation_refresh_height``. This also works on level 0 and does not require
+a PBL diagnostic. Sampling uses a one-column strip along each configured lateral
+perturbation edge, inset by ``perturbation_offset``.
+The nest must reach the ground. The timing planes are independent of
+``perturbation_klo`` and ``perturbation_khi``.
+
+The ``k`` value is a computational index, not a requested physical height. The
+plane sampling therefore follows constant, stretched, and terrain-following
+meshes directly. A terrain-following plane can span different AGL heights along
+an edge; this is intentional.
 
 Let :math:`\bar u_e,\bar v_e` be the horizontally averaged wind components at
-the sampling height on edge :math:`e`. The shared refresh interval is
+the sampling height or plane on edge :math:`e`. The ``level``-mode shared refresh interval is
 
 .. math::
 
@@ -374,7 +402,9 @@ the sampling height on edge :math:`e`. The shared refresh interval is
      \frac{\min(N_x\Delta x,N_y\Delta y)\,\mathrm{num\_layers}}{S}.
 
 This retains the existing CPM box-size, layer-count and wind-angle scaling;
-the fastest sampled edge determines the interval for the whole level.
+the fastest sampled edge determines the interval for the whole level. In ``k``
+mode, the same expression is evaluated independently for every horizontal
+perturbation-cell layer, using its top computational index.
 For example, 800 m boxes, three layers and :math:`S=5` m/s give 480 seconds.
 The first refresh occurs on the first advance, including for a delayed nest.
 Later refreshes occur on the first time step at or after the shared deadline,
@@ -392,6 +422,7 @@ The near-surface timing wind does not change either amplitude formula.
 For an idealized case, the defaults can be written explicitly as::
 
           erf.perturbation_uniform_refresh = true
+          erf.perturbation_refresh_vertical_mode = k
           erf.perturbation_refresh_height = 20.0
           erf.perturbation_refresh_wind_period = 600.0
 
@@ -532,7 +563,9 @@ forcing; perturbations already advected into the solution continue to evolve.
 remain required. Layers must be positive, and the offset must leave space
 inside the nest. Dimensions and offsets are specified in cells at each level.
 ``perturbation_direction``, ``perturbation_Ug``, ``perturbation_klo`` and
-``perturbation_khi`` do not control the automatic regions. Thermal perturbations
+``perturbation_khi`` do not control the automatic regions. The optional
+``perturbation_zlo``/``perturbation_zhi`` bounds limit the active planes after
+the automatic region is determined. Thermal perturbations
 may include the lowest cell center; ``CPM_W`` excludes the ground face.
 
 The selected ancestor's height comes from its bottom ``surface_layer``

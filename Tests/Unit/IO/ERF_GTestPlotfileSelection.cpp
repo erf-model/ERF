@@ -521,6 +521,14 @@ TEST(Plotfile3DSelection, OptionalStorageGroupsAreExplicit)
     EXPECT_TRUE(erf_plotfile::plot3d_fixed_variable_available("walldist", caps));
 }
 
+// Motivation: pert_t is a CPM diagnostic stored by the perturbation subsystem,
+// not optional plot scratch storage, so it must survive plot-variable selection.
+TEST(Plotfile3DSelection, CPMPerturbationDiagnosticIsSelectable)
+{
+    const auto caps = make_capabilities(MoistureType::None);
+    EXPECT_TRUE(erf_plotfile::plot3d_fixed_variable_available("pert_t", caps));
+}
+
 // Motivation: qsrc_sw / qsrc_lw storage exists for every erf.radiation_model
 // other than None. The predicate ERF::setPlotVariables evaluates is
 // erf_plotfile::radiation_heating_storage_available, so drive that with the
