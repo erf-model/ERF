@@ -50,7 +50,7 @@ The run writes the following outputs:
 Figures below shows the velocity magnitude for all the wind turbines at the hub height of 89 m (left), and a zoomed-in view of the same (right), and the power output for the windfarm as a function of time.
 
 <p>
-  <img width="430" alt="Velocity magnitude at the hub height for all the wind turbines" src="https://github.com/user-attachments/assets/40ee81c7-62c9-4df7-9f3e-f94f8b0a75c4">
+  <img width="500" alt="Velocity magnitude at the hub height for all the wind turbines" src="https://github.com/user-attachments/assets/40ee81c7-62c9-4df7-9f3e-f94f8b0a75c4">
   <img width="430" alt="Zoomed-in view of the velocity magnitude at the hub height" src="https://github.com/user-attachments/assets/af3b9255-c9ba-4027-a827-8428599ff993">
 </p>
 
