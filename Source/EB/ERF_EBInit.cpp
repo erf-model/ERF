@@ -164,20 +164,20 @@ ERF::build_immersed_building_heights (int lev)
     }
 
     const int k0 = geom[lev].Domain().smallEnd(2);
-    // Initializers accept the requested FAB extent.  Retain one small nodal
-    // FAB per local output box instead of allocating a full-domain FAB on
-    // every rank solely to form this diagnostic.
-    Vector<std::unique_ptr<FArrayBox>> local_heights;
-    local_heights.reserve(out->local_size());
+    BoxArray node_ba = ba2d[lev];
+    node_ba.convert(IntVect(1,1,0));
+    MultiFab nodal_heights(node_ba, dmap[lev], 1, 0);
+    nodal_heights.setVal(zero);
+    for (MFIter mfi(nodal_heights); mfi.isValid(); ++mfi) {
+        // Each rank initializes only its nodal boxes. OverrideSync below owns
+        // shared and periodic seam nodes consistently across the hierarchy.
+        prob->init_buildings_surface(geom[lev], nodal_heights[mfi], 0.0,
+                                     /*synchronize_periodic_nodes=*/false);
+    }
+    nodal_heights.OverrideSync(geom[lev].periodicity());
     const Real zero_local = zero;
     for (MFIter mfi(*out); mfi.isValid(); ++mfi) {
-        Box nodes = surroundingNodes(mfi.validbox());
-        nodes.makeSlab(2, k0);
-        local_heights.push_back(std::make_unique<FArrayBox>(nodes, 1, The_Managed_Arena()));
-        auto& heights = *local_heights.back();
-        heights.setVal<RunOn::Host>(zero);
-        prob->init_buildings_surface(geom[lev], heights, 0.0);
-        const auto h = heights.const_array();
+        const auto h = nodal_heights.const_array(mfi);
         const auto dst = out->array(mfi);
         ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             // TerrainIF linearly interpolates nodal heights, hence this is its

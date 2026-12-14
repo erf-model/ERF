@@ -346,7 +346,8 @@ public:
     void
     init_buildings_surface (const amrex::Geometry& geom,
                           amrex::FArrayBox& buildings_fab,
-                          const double& time)
+                          const double& time,
+                          bool synchronize_periodic_nodes = true)
     {
         // Check if a valid text file exists for the buildings
         std::string fname;
@@ -362,7 +363,9 @@ public:
             init_my_custom_terrain(geom, buildings_fab, time);
         }
 
-        make_terrain_surface_periodic(geom, buildings_fab);
+        if (synchronize_periodic_nodes) {
+            make_terrain_surface_periodic(geom, buildings_fab);
+        }
     }
 
 

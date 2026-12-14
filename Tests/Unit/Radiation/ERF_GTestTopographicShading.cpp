@@ -279,6 +279,50 @@ TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
     });
 }
 
+TEST(TopographicShading, ZeroBuildingHeightsPreserveRawForcing)
+{
+    TerrainCase c;
+    c.terrain(0);
+    MultiFab building(c.ba,c.dm,1,0);
+    building.setVal(0);
+    c.choice.topo_shading = false;
+    c.choice.slope_rad = false;
+    c.choice.if_building_shading = true;
+    c.topo.initialize_geometry(0,c.choice,c.z,c.map,c.map,nullptr,nullptr,&building);
+    const Real flux[] = {c.choice.fixed_mu,400,100,200,30,70,350};
+    for (int n = 0; n < T::NRad; ++n) { c.topo.raw(0)->setVal(flux[n],n,1); }
+    c.topo.set_sun(0,1.5,0);
+    c.topo.apply(0,c.choice,{});
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::BuildingShadow),0);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::DirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainSW),400);
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::TerrainSW),400);
+}
+
+TEST(TopographicShading, OverlappingTerrainAndBuildingShadowsRemoveDirectBeamOnce)
+{
+    TerrainCase c;
+    c.terrain(1);
+    MultiFab building(c.ba,c.dm,1,0);
+    fill_building_wall(building, 10, Real(10));
+    c.choice.topo_shading = true;
+    c.choice.slope_rad = false;
+    c.choice.if_building_shading = true;
+    c.topo.initialize_geometry(0,c.choice,c.z,c.map,c.map,nullptr,nullptr,&building);
+    const Real flux[] = {c.choice.fixed_mu,400,100,200,30,70,350};
+    for (int n = 0; n < T::NRad; ++n) { c.topo.raw(0)->setVal(flux[n],n,1); }
+    c.topo.set_sun(0,1.5,0);
+    c.topo.apply(0,c.choice,{});
+    check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
+        if (i >= 5 && i <= 8) {
+            EXPECT_EQ(a(i,j,0,T::Shadow),1);
+            EXPECT_EQ(a(i,j,0,T::BuildingShadow),1);
+            EXPECT_EQ(a(i,j,0,T::DirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::TerrainSW),100);
+        }
+    });
+}
+
 TEST(TopographicShading, FinePatchSeesAncestorRidgeAndUsesRawFlux)
 {
     TerrainCase c;
