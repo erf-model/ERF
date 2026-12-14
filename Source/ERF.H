@@ -502,6 +502,40 @@ public:
                                                amrex::YAFluxRegister* fr_as_crse,
                                                amrex::YAFluxRegister* fr_as_fine);
 
+    // The coarse level's fluxes through the coarse/fine faces of level lev over each acoustic
+    // substep of its last RK stage (ERF_CFFluxHistory.cpp).  The fast step of level lev takes
+    // their average over each of its own substeps, so that what crosses its boundary adds up to
+    // what the coarse level moved across it.
+    struct CFFluxHistory {
+        amrex::BoxArray fba;                                    // the grids it was made for
+        amrex::DistributionMapping fdm;
+        amrex::Array<amrex::BoxArray, AMREX_SPACEDIM> sba;      // coarse face slabs, per direction
+        amrex::Array<amrex::DistributionMapping, AMREX_SPACEDIM> sdm;
+        amrex::Array<amrex::Vector<int>, AMREX_SPACEDIM> slab_box;           // box of level lev of each slab
+        amrex::Array<amrex::Vector<amrex::Box>, AMREX_SPACEDIM> slab_faces;  // its coarse/fine faces (fine index)
+        amrex::Array<amrex::Vector<amrex::MultiFab>, AMREX_SPACEDIM> flux;   // per coarse substep
+        amrex::Vector<amrex::MultiFab> rho_w;                   // (rho w), Omega with terrain, at the substep times
+        amrex::Vector<amrex::Real> time;                        // the coarse substep times
+        bool complete = false;
+        amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> tgt;      // the fine faces' fluxes (CFFaceFluxes)
+        amrex::MultiFab tgt_w;
+        // The fine-owned momentum (ERF_CFFineMomentum.cpp), x- and y-slabs only: the coarse cells
+        // just outside each slab, the side of its box the slab is on (0 low, 1 high), their p',
+        // (rho theta) and qv at the coarse substep times (or the start and end of the last RK
+        // stage without substeps), and the coarse (rho theta)'' the fine
+        // substeps see outside each face with the side of the level (CFFaceFluxes::cmp)
+        amrex::Array<amrex::BoxArray, 2> cba;
+        amrex::Array<amrex::Vector<int>, 2> slab_side;
+        amrex::Array<amrex::Vector<amrex::MultiFab>, 2> cell;
+        amrex::Vector<double> cell_time;
+        bool cell_complete = false;
+        bool cell_substeps = false;  // whether the record is of acoustic substeps
+        // Without acoustic substeps, the p', (rho theta) and qv of the stage state of the coarse
+        // level's last RK stage, whose pressure that stage applies over the whole step
+        amrex::Array<amrex::MultiFab, 2> applied;
+        amrex::Array<amrex::MultiFab, 2> cmp;
+    };
+
     // The history of level lev's coarse/fine face fluxes, its layout made again when the level's
     // grids or distribution have changed
     CFFluxHistory& cf_flux_history (int lev);
@@ -2319,39 +2353,6 @@ private:
     const CFZFaceLayout& cf_zface_layout (int lev);
     std::map<int, CFZFaceLayout> m_cf_zface_cache;
 
-    // The coarse level's fluxes through the coarse/fine faces of level lev over each acoustic
-    // substep of its last RK stage (ERF_CFFluxHistory.cpp).  The fast step of level lev takes
-    // their average over each of its own substeps, so that what crosses its boundary adds up to
-    // what the coarse level moved across it.
-    struct CFFluxHistory {
-        amrex::BoxArray fba;                                    // the grids it was made for
-        amrex::DistributionMapping fdm;
-        amrex::Array<amrex::BoxArray, AMREX_SPACEDIM> sba;      // coarse face slabs, per direction
-        amrex::Array<amrex::DistributionMapping, AMREX_SPACEDIM> sdm;
-        amrex::Array<amrex::Vector<int>, AMREX_SPACEDIM> slab_box;           // box of level lev of each slab
-        amrex::Array<amrex::Vector<amrex::Box>, AMREX_SPACEDIM> slab_faces;  // its coarse/fine faces (fine index)
-        amrex::Array<amrex::Vector<amrex::MultiFab>, AMREX_SPACEDIM> flux;   // per coarse substep
-        amrex::Vector<amrex::MultiFab> rho_w;                   // (rho w), Omega with terrain, at the substep times
-        amrex::Vector<amrex::Real> time;                        // the coarse substep times
-        bool complete = false;
-        amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> tgt;      // the fine faces' fluxes (CFFaceFluxes)
-        amrex::MultiFab tgt_w;
-        // The fine-owned momentum (ERF_CFFineMomentum.cpp), x- and y-slabs only: the coarse cells
-        // just outside each slab, the side of its box the slab is on (0 low, 1 high), their p',
-        // (rho theta) and qv at the coarse substep times (or the start and end of the last RK
-        // stage without substeps), and the coarse (rho theta)'' the fine
-        // substeps see outside each face with the side of the level (CFFaceFluxes::cmp)
-        amrex::Array<amrex::BoxArray, 2> cba;
-        amrex::Array<amrex::Vector<int>, 2> slab_side;
-        amrex::Array<amrex::Vector<amrex::MultiFab>, 2> cell;
-        amrex::Vector<double> cell_time;
-        bool cell_complete = false;
-        bool cell_substeps = false;  // whether the record is of acoustic substeps
-        // Without acoustic substeps, the p', (rho theta) and qv of the stage state of the coarse
-        // level's last RK stage, whose pressure that stage applies over the whole step
-        amrex::Array<amrex::MultiFab, 2> applied;
-        amrex::Array<amrex::MultiFab, 2> cmp;
-    };
     amrex::Vector<CFFluxHistory> m_cf_flux_hist;
 
     static bool cf_flux_history_enabled ();
