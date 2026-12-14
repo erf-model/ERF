@@ -3515,6 +3515,57 @@ add_test_bndry_planes_ingest(BndryPlanes_Ingest_Qv "temperature density velocity
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_RefinedLevel "velocity" x_velocity 4.5 15.0
     "amr.max_level=1" "amr.ref_ratio=2 2 2" "amr.n_error_buf=0" "erf.refinement_indicators=box1"
     "erf.box1.max_level=1" "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
+# Planes read on an inflow face that a refined level touches, in an anelastic run
+# (Tests/RunBndryPlanesFineLevelInflow.cmake): the writer's planes vary along the face, the
+# reader's density is uniform, and divU of the reader's last plotfile must lie within TOL of
+# zero on both levels. The coarse/fine fill of the fine level's momenta, which the projection
+# makes just before it solves, also set the fine faces on the inflow face (to the value
+# interpolated from the coarse level); the projection, for which that face is a Neumann face,
+# balanced that value, and the planes' value, put back by the next fill, left a divergence in
+# the first fine cells: 6.0e-3 1/s (_XFace) and 4.3e-3 1/s (_YFace) on development, against
+# 1.0e-4 and 9.9e-7 now, which is what the solver leaves in these set-ups without a refined
+# level on the face (the x faces of _XFace are an inflow and an outflow face, those of _YFace
+# are periodic). The reader makes its refined level at the first regrid after a restart.
+# The arguments after TOL are options for the reader, except those after WRITER_OPTIONS,
+# which go to the writer (_XHiFace turns the writer's flow to -x so that xhi is an inflow face).
+function(add_test_bndry_planes_fine_level_inflow TEST_NAME TOL)
+    cmake_parse_arguments(_arg "" "" "WRITER_OPTIONS" ${ARGN})
+    # The options go through the -D below as one string each, with | between them
+    string(REPLACE ";" "|" _reader_options "${_arg_UNPARSED_ARGUMENTS}")
+    string(REPLACE ";" "|" _writer_options "${_arg_WRITER_OPTIONS}")
+    set(TEST_FILES_DIR BndryPlanes_AnelasticFineLevelInflow)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DFEXTREMA=${FEXTREMA_EXE}"
+        "-DWRITER=${CURRENT_TEST_BINARY_DIR}/BndryPlanes_AnelasticFineLevelInflow_Writer.i"
+        "-DREADER=${CURRENT_TEST_BINARY_DIR}/BndryPlanes_AnelasticFineLevelInflow.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DREADER_OPTIONS=${_reader_options}"
+        "-DWRITER_OPTIONS=${_writer_options}"
+        "-DTOL=${TOL}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesFineLevelInflow.cmake)
+    set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        LABELS "regression"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/writer.log;${CURRENT_TEST_BINARY_DIR}/reader.log;${CURRENT_TEST_BINARY_DIR}/fextrema.log")
+endfunction()
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XFace 1.0e-3
+    "geometry.is_periodic=0 1 0" "xlo.type=Inflow" "xhi.type=Outflow"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_YFace 1.0e-5
+    "geometry.is_periodic=1 0 0" "ylo.type=Inflow" "yhi.type=Outflow" "prob.U_0=0.0" "prob.V_0=10.0"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=768. 512. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XHiFace 1.0e-3
+    "geometry.is_periodic=0 1 0" "xlo.type=Outflow" "xhi.type=Inflow" "prob.U_0=-10.0"
+    "erf.box1.in_box_lo=512. 256. 0." "erf.box1.in_box_hi=768. 768. 512."
+    WRITER_OPTIONS "prob.U_0=-10.0")
 # Planes ingested on the x faces of a y-periodic domain, from a writer whose planes vary
 # along y (Tests/RunBndryPlanesGold.cmake): the ghost cells beside the x faces at the y seam
 # take the plane at the periodic image, as the interior cells across the seam do. The reader's
