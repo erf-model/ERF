@@ -51,12 +51,16 @@ homogeneous isotropic turbulence.  The vertical momentum, the stresses, the pres
 the projection treat the bottom and top :math:`z`-faces as periodic on a flat mesh with uniform
 :math:`\Delta z` (``erf.terrain_type = None``, no grid stretching) without immersed buildings,
 in an anelastic run (``erf.compressibility_type = Anelastic``) or a fully compressible one
-advanced without acoustic substeps (``erf.timestepping_type = RK3_NoSubstepping``).  A fully
-compressible run that is periodic in :math:`z` must use ``RK3_NoSubstepping``: the acoustic
-substeps' implicit vertical solve cannot be periodic, and the run stops at startup otherwise.
-Any other run that is periodic in :math:`z` (with terrain, a stretched mesh, or
-pseudo-incompressible) still holds the vertical velocity on the bottom and top faces at its
-initial value, as at a wall.
+advanced without acoustic substeps (``erf.timestepping_type = RK3_NoSubstepping``).  On such a
+mesh a fully compressible run that is periodic in :math:`z` must use ``RK3_NoSubstepping``: the
+acoustic substeps' implicit vertical solve cannot be periodic, and the run stops at startup
+otherwise.  Any other run that is periodic in :math:`z` (with terrain, a stretched mesh,
+immersed buildings, or pseudo-incompressible) still holds the vertical velocity on the bottom and
+top faces at its initial value, as at a wall.
+
+A domain that is periodic in :math:`z` must not use gravity (``erf.use_gravity = false``): the
+hydrostatic base state falls with height and cannot be periodic, so the run stops at startup
+otherwise.
 
 Each of these types of physical boundary condition has a mapping to a mathematical boundary condition
 for each type; this is summarized in the table below.

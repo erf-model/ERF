@@ -4107,6 +4107,22 @@ if(NOT WIN32)
                  "erf.compressibility_type=Anelastic")
 endif()
 
+# A domain that is periodic in z cannot hold a hydrostatic base state, so gravity stops the run at
+# start-up; and a fully compressible run that the dycore would treat as periodic in z cannot use
+# the acoustic substeps, whose implicit vertical solve holds w fixed at the bottom and top faces
+if(NOT WIN32)
+  add_test_abort(PeriodicZ_GravityAbort
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TriplyPeriodicAnelastic
+                 TriplyPeriodicAnelastic.i
+                 "A domain that is periodic in z needs erf.use_gravity = false"
+                 "erf.use_gravity=true")
+  add_test_abort(PeriodicZ_CompressibleSubstepAbort
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TriplyPeriodicAnelastic
+                 TriplyPeriodicAnelastic.i
+                 "A fully compressible level that is periodic in z needs erf.timestepping_type = RK3_NoSubstepping"
+                 "erf.compressibility_type=FullyCompressible erf.timestepping_type=RK3_ImplicitSubstep")
+endif()
+
 # The projection on a stretched mesh that is periodic in z has no solver: it stops with the same
 # message with and without FFT, rather than the AMReX assertion of the hybrid FFT solver or a
 # request to rebuild with FFT (erf-model/ERF#4281)

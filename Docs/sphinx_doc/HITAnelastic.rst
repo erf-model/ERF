@@ -24,9 +24,11 @@ The problem stops at initialization unless
 * the domain is a cube (equal :math:`x`, :math:`y` and :math:`z` extents) and periodic in all three
   directions (``geometry.is_periodic = 1 1 1``): the patterns below use the single wavenumber
   :math:`k_0 = 2\pi/L`;
-* ``erf.compressibility_type = Anelastic`` on every level and ``erf.terrain_type = None``, so
-  that ERF treats the bottom and top :math:`z`-faces as periodic (see
-  :doc:`BoundaryConditions`);
+* ``erf.compressibility_type = Anelastic`` on every level, ``erf.terrain_type = None`` and a
+  uniform :math:`\Delta z` (no grid stretching), so that ERF treats the bottom and top
+  :math:`z`-faces as periodic (see :doc:`BoundaryConditions`);
+* ``erf.use_gravity = false``: a domain that is periodic in :math:`z` cannot hold a hydrostatic
+  base state;
 * a :math:`\theta` source in use (``erf.add_custom_rhotheta_forcing = true`` with
   ``prob.source_std_theta`` nonzero) also has ``erf.spatial_rhotheta_forcing`` and
   ``erf.custom_forcing_uses_primitive_vars`` true, and likewise a :math:`q_t` source

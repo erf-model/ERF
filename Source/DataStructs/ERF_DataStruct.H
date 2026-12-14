@@ -3597,14 +3597,23 @@ struct SolverChoice {
      */
     bool dycore_periodic_z (bool z_is_periodic, int lev) const noexcept
     {
-        const bool explicit_compressible =
-            compressibility_type[lev] == CompressibilityType::FullyCompressible &&
-            timestepping_type[lev] == TimesteppingType::RK3_NoSubstepping;
-        return z_is_periodic &&
-               terrain_type == TerrainType::None &&
+        // The geometric conditions come first: the per-level vectors are read only for a mesh
+        //    that can be periodic in z (a SolverChoice built in a unit test may leave them empty)
+        if (!z_is_periodic || !periodic_z_mesh()) { return false; }
+        if (compressibility_type[lev] == CompressibilityType::Anelastic) { return true; }
+        return compressibility_type[lev] == CompressibilityType::FullyCompressible &&
+               timestepping_type[lev] == TimesteppingType::RK3_NoSubstepping;
+    }
+
+    /**
+     * @brief Whether the mesh allows the dycore to treat z as periodic: flat, with uniform dz,
+     *        and without immersed buildings (see dycore_periodic_z).
+     */
+    bool periodic_z_mesh () const noexcept
+    {
+        return terrain_type == TerrainType::None &&
                mesh_type == MeshType::ConstantDz &&
-               buildings_type == BuildingsType::None &&
-               (compressibility_type[lev] == CompressibilityType::Anelastic || explicit_compressible);
+               buildings_type == BuildingsType::None;
     }
 
     /**
