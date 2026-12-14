@@ -357,10 +357,11 @@ scalar_modes_ab (amrex::Real x, amrex::Real y, amrex::Real z, amrex::Real k0,
     mode_b = raw_b * inv_std;
 }
 
-// The setup assumes a cubic, triply periodic domain on a flat mesh where every level's dycore
-// treats z as periodic (SolverChoice::dycore_periodic_z): k0 is taken from the x extent alone and
-// the forcing patterns are periodic in all three directions.  Scalar, theta and qt tendencies are
-// applied together as conserved 3-D cell-centered sources through erf.add_custom_scalar_forcing.
+// The setup assumes a cubic, triply periodic domain on a flat mesh with uniform dz and without
+// gravity, where every level's dycore treats z as periodic (SolverChoice::dycore_periodic_z): k0
+// is taken from the x extent alone and the forcing patterns are periodic in all three directions.
+// Scalar, theta and qt tendencies are applied together as conserved 3-D cell-centered sources
+// through erf.add_custom_scalar_forcing.
 inline void
 validate (const Config& /*cfg*/, const SolverChoice& sc, const amrex::GeometryData& geomdata)
 {
@@ -374,9 +375,12 @@ validate (const Config& /*cfg*/, const SolverChoice& sc, const amrex::GeometryDa
     if (!geomdata.isPeriodic(0) || !geomdata.isPeriodic(1) || !geomdata.isPeriodic(2)) {
         amrex::Abort("hit_anelastic: the domain must be periodic in x, y and z (geometry.is_periodic = 1 1 1)");
     }
+    // A stretched mesh sets terrain_type = StaticFittedMesh, so this also excludes it; gravity,
+    //    which a domain periodic in z cannot have, is stopped earlier by ERF::init_phys_bcs
     if (sc.terrain_type != TerrainType::None) {
-        amrex::Abort("hit_anelastic: needs a flat mesh (erf.terrain_type = None)");
+        amrex::Abort("hit_anelastic: needs a flat mesh with uniform dz (erf.terrain_type = None)");
     }
+
     for (int lev = 0; lev < static_cast<int>(sc.compressibility_type.size()); ++lev) {
         if (!sc.dycore_periodic_z(geomdata.isPeriodic(2), lev)) {
             amrex::Abort("hit_anelastic: every level needs a z-periodic dycore configuration "
@@ -431,7 +435,7 @@ init_custom_pert (const Config& cfg,
     const amrex::Real k0 = amrex::Real(2.0) * PI / Lx;
     const bool has_moisture = (sc.moisture_type != MoistureType::None);
 
-    amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+    amrex::ParallelFor(bx, [=,zero_d=zero,one_d=one] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
     {
         const amrex::Real* prob_lo = geomdata.ProbLo();
         const amrex::Real* dx = geomdata.CellSize();
@@ -456,13 +460,13 @@ init_custom_pert (const Config& cfg,
             amrex::Real mode_a = zero, mode_b = zero;
             scalar_modes_ab(x, y, z, k0, mode_a, mode_b);
             const amrex::Real rc = cfg.corr_target;
-            const amrex::Real orth = std::sqrt(amrex::max(zero, one - rc * rc));
+            const amrex::Real orth = std::sqrt(amrex::max(zero_d, one_d - rc * rc));
             const amrex::Real mode_q = rc * mode_a + orth * mode_b;
 
             state_pert(i, j, k, RhoTheta_comp)  = rho0 * (cfg.theta_pert_amp * mode_a);
             state_pert(i, j, k, RhoScalar_comp) = rho0 * (cfg.scalar_pert_amp * mode_q);
             if (has_moisture) {
-                const amrex::Real qv_loc = amrex::max(zero, cfg.qv_mean + cfg.qt_pert_amp * mode_q);
+                const amrex::Real qv_loc = amrex::max(zero_d, cfg.qv_mean + cfg.qt_pert_amp * mode_q);
                 state_pert(i, j, k, RhoQ1_comp) = rho0 * qv_loc;
                 state_pert(i, j, k, RhoQ2_comp) = rho0 * cfg.qc_mean;
             }

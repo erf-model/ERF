@@ -59,7 +59,8 @@ public:
                            std::unique_ptr<amrex::MultiFab>& /*z_phys_cc*/,
                            amrex::Geometry const& /*geom*/,
                            const amrex::Vector<amrex::Real>& /*stretched_dz_h*/,
-                           bool /*is_constant_dz*/, bool /*is_stretched_dz*/)
+                           bool /*is_constant_dz*/, bool /*is_stretched_dz*/,
+                           amrex::Real /*gravity*/)
     {
         amrex::Print() << "Hydrostatically balanced density was NOT set"
             << " -- an appropriate init_type should probably have been specified"
@@ -95,7 +96,8 @@ public:
     erf_init_dens_hse_moist (amrex::MultiFab& /*rho_hse*/,
                              std::unique_ptr<amrex::MultiFab>& /*z_phys_nd*/,
                              amrex::Geometry const& /*geom*/,
-                             const amrex::Vector<amrex::Real>& /*zlevels_stag*/)
+                             const amrex::Vector<amrex::Real>& /*zlevels_stag*/,
+                             amrex::Real /*gravity*/)
     {
 
     }

@@ -24,9 +24,12 @@ The problem stops at initialization unless
 * the domain is a cube (equal :math:`x`, :math:`y` and :math:`z` extents) and periodic in all three
   directions (``geometry.is_periodic = 1 1 1``): the patterns below use the single wavenumber
   :math:`k_0 = 2\pi/L`;
-* ``erf.terrain_type = None`` and a :math:`z`-periodic dycore configuration on every level
-  (``SolverChoice::dycore_periodic_z``, e.g., ``erf.compressibility_type = Anelastic`` on a flat
-  mesh; see :doc:`BoundaryConditions`);
+* ``erf.terrain_type = None``, a uniform :math:`\Delta z` (no grid stretching) and a
+  :math:`z`-periodic dycore configuration on every level (``SolverChoice::dycore_periodic_z``:
+  ``erf.compressibility_type = Anelastic``, or ``FullyCompressible`` with
+  ``erf.timestepping_type = RK3_NoSubstepping``; see :doc:`BoundaryConditions`);
+* ``erf.use_gravity = false``: a domain that is periodic in :math:`z` cannot hold a hydrostatic
+  base state;
 * ``erf.add_custom_rhotheta_forcing`` and ``erf.add_custom_moisture_forcing`` are false: all
   three-dimensional scalar tendencies (:math:`\theta`, passive ``scalar`` and :math:`q_t`) are
   injected conservatively as :math:`\rho S_\phi` through ``erf.add_custom_scalar_forcing = true``,
