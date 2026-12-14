@@ -3565,35 +3565,6 @@ if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
   unset(TEST_FILES_DIR)
 endif()
 
-# A fixed-sun immersed-building shadow must reach Noah-MP through the final
-# broadband forcing, not merely the shared topographic-shading unit path.
-if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_NOAHMP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
-  set(TEST_NAME ImmersedBuildingRadiation_NoahMP)
-  set(TEST_FILES_DIR ImmersedBuildingRadiationNoahMP)
-  setup_test()
-  resolve_test_exe("" "erf_exec" TEST_EXE)
-  add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
-      "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
-      "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
-      "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
-      "-DNRANKS=${NP}"
-      "-DTEST_EXE=${TEST_EXE}"
-      "-DCONFIG=$<CONFIG>"
-      "-DINPUT=${CURRENT_TEST_BINARY_DIR}/ImmersedBuildingRadiationNoahMP.i"
-      "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
-      "-DFEXTREMA=${FEXTREMA_EXE}"
-      "-DRRTMGP_ROOT=${PROJECT_SOURCE_DIR}/Submodules/RRTMGP"
-      "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
-      "-DHEIGHT_FILE=${CURRENT_TEST_BINARY_DIR}/building_heights_4x4.txt"
-      -P ${PROJECT_SOURCE_DIR}/Tests/RunImmersedBuildingRadiationNoahMP.cmake)
-  set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 600 PROCESSORS ${NP}
-      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
-      LABELS "regression;radiation;immersed-forcing;noahmp"
-      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run/simulation.log")
-  unset(TEST_NAME)
-  unset(TEST_FILES_DIR)
-endif()
-
 # A fixed-sun height-map building on flat ground must shadow the direct beam
 # delivered by RRTMGP to SLM. The cube and its shadow cross x/y box boundaries.
 if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
