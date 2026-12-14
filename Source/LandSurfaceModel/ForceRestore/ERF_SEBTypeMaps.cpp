@@ -20,6 +20,7 @@ make_seb_type_tables ()
         s.smc_max = p->smc_max;
         s.bb = p->bb;
         s.psi_sat = p->psi_sat;
+        s.quartz = p->quartz;
         // The rule of erf.radiation.seb_soil_type: water (14) has no field capacity above
         // its wilting point, so the soil-water factor has no range.
         s.usable = (p->smc_ref > p->smc_wilt) ? 1 : 0;

@@ -225,7 +225,12 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``W/m^2``
      - ``FillMinus999WhenUnavailable``
-     - Heat the surface energy balance passed to the ground at its last update, positive into the ground: the heat the force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep) (with erf.radiation.seb_snow_ageing_enable, C_s is the heat capacity of the surface with its snow), added to the balance's ground heat flux term
+     - Heat the surface energy balance passed to the ground at its last update, positive into the ground: the heat the force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep) (with erf.radiation.seb_heat_capacity_from_soil_water, C_s is the column's from its soil water, seb_surface_heat_capacity of the plotfile one step earlier; with erf.radiation.seb_snow_ageing_enable, the heat capacity of the surface with its snow), added to the balance's ground heat flux term
+   * - ``seb_surface_heat_capacity``
+     - ``Radiation``
+     - ``J/m^2/K``
+     - ``FillMinus999WhenUnavailable``
+     - Surface heat capacity the two-stream force-restore balance takes in its next step, per column: with erf.radiation.seb_heat_capacity_from_soil_water that of each column's soil at its current deep water q_deep, otherwise the one value erf.radiation.seb_surface_heat_capacity (without the snow layer's heat capacity); -999 on water columns and building footprints, where the balance does not run
    * - ``seb_sw_net``
      - ``Radiation``
      - ``W/m^2``
@@ -768,7 +773,9 @@ The selection contract and the value written after selection are separate:
        the force-restore update conducted from the surface layer into the deep soil, with
        the :math:`T_s` and :math:`T_{\text{deep}}` that update started from (those of the
        plotfile one step earlier), ``seb_surface_heat_capacity`` and
-       ``seb_restore_timescale_s``. With ``erf.radiation.seb_snow_ageing_enable``,
+       ``seb_restore_timescale_s``. With ``erf.radiation.seb_heat_capacity_from_soil_water``,
+       :math:`C_s` is the column's, the ``seb_surface_heat_capacity`` field of the plotfile
+       one step earlier. With ``erf.radiation.seb_snow_ageing_enable``,
        :math:`C_s` is here the heat capacity of the surface with its snow. :math:`G` is the ground heat flux term of the balance
        (``seb_grdflx_default``, 0 by default, or a land-surface model's ``grdflx``). The
        second term is zero where no update ran: without
@@ -781,6 +788,20 @@ The selection contract and the value written after selection are separate:
        heat of the melt and of the sublimation). The Bowen ratio is ``seb_hfx`` over
        ``seb_lh``. ``-999`` unless the surface energy balance is on
        (``erf.radiation.seb_enable = true``).
+   * - ``seb_surface_heat_capacity``
+     - Selectable: fixed request name.
+     - Value: the surface heat capacity :math:`C_s` [J m\ :sup:`-2` K\ :sup:`-1`] the
+       force-restore balance takes in its next step, per column. With
+       ``erf.radiation.seb_heat_capacity_from_soil_water``, that of each column's soil at
+       its current deep water :math:`q_{\text{deep}}` (see
+       :ref:`heat capacity from the soil water <sec:TwoStreamHeatCapacityFromSoilWater>`).
+       Otherwise the one value of the input
+       ``erf.radiation.seb_surface_heat_capacity`` (or its start-up value from
+       ``seb_soil_type``). Either way, ``-999`` on water columns of the land mask and
+       under building footprints, where the balance does not run. The snow layer's heat capacity is not included.
+       ``-999`` without ``erf.radiation.seb_prognostic_enable``. Where a land-surface
+       model owns the surface temperature the balance does not run and the value is not
+       used.
    * - ``sens_flux``, ``laten_flux``
      - Selectable: fixed request names.
      - Value: legacy conservative surface flux outputs.

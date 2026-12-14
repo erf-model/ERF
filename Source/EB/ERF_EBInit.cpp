@@ -385,11 +385,15 @@ ERF::initializeEB ()
             FArrayBox buildings_fab(makeSlab(full_buildings_bx,2,0),1);
             double dummy_time = 0.0;
             prob->init_buildings_surface(geom[max_level], buildings_fab, dummy_time);
+            // This slab covers the whole domain, so zero heights stay on the bottom face.
+            // Moving exact zeros below the domain is asymmetric here: the table is sampled
+            // 1e-3 m past each node, which leaves a small positive height on the nodes
+            // just past a building's low sides but exactly zero past its high sides.
             TerrainIF implicit_fun(buildings_fab, geom[max_level], stretched_dz_d[max_level],
                                    /*a_periodic_wrap=*/false,
                                    /*a_zero_outside_data=*/false,
                                    /*a_height_is_computational=*/false,
-                                   /*a_zero_height_is_regular=*/true);
+                                   /*a_zero_height_is_regular=*/false);
             auto gshop = EB2::makeShop(implicit_fun);
             EB2::Build(gshop, this->Geom(), ngrow_for_eb);
 #if USE_FC_FACTORY

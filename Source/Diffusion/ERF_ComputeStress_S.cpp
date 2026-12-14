@@ -51,8 +51,10 @@ ComputeStressConsVisc_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Real mu_eff,
     // optimized with if statements below instead of creating a new FAB,
     // but this is implementation is cleaner.
     FArrayBox temp;
-    Box gbx = bxcc; // Note: bxcc have been grown in x/y only.
-    gbx.grow(IntVect(0,0,1));
+    Box gbx = bxcc;
+    const int zmin = amrex::min(bxcc.smallEnd(2), tbxxy.smallEnd(2), tbxxz.smallEnd(2) - 1, tbxyz.smallEnd(2) - 1);
+    const int zmax = amrex::max(bxcc.bigEnd(2),   tbxxy.bigEnd(2),   tbxxz.bigEnd(2),       tbxyz.bigEnd(2));
+    gbx.setRange(2, zmin, zmax - zmin + 1);
     temp.resize(gbx,1, The_Async_Arena());
     Array4<Real> rhoAlpha = temp.array();
 
@@ -181,8 +183,10 @@ ComputeStressVarVisc_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Real mu_eff,
     // optimized with if statements below instead of creating a new FAB,
     // but this is implementation is cleaner.
     FArrayBox temp;
-    Box gbx = bxcc; // Note: bxcc have been grown in x/y only.
-    gbx.grow(IntVect(0,0,1));
+    Box gbx = bxcc;
+    const int zmin = amrex::min(bxcc.smallEnd(2), tbxxy.smallEnd(2), tbxxz.smallEnd(2) - 1, tbxyz.smallEnd(2) - 1);
+    const int zmax = amrex::max(bxcc.bigEnd(2),   tbxxy.bigEnd(2),   tbxxz.bigEnd(2),       tbxyz.bigEnd(2));
+    gbx.setRange(2, zmin, zmax - zmin + 1);
     temp.resize(gbx,1, The_Async_Arena());
     Array4<Real> rhoAlpha = temp.array();
 

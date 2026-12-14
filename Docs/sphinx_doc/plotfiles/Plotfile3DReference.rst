@@ -195,6 +195,11 @@ The default subvolume inventory is documented on :ref:`sec:Plotfiles`.
 |                             | vorticity        |
 |                             | [1/s^2]          |
 +-----------------------------+------------------+
+| **lateral_convergence**     | horizontal       |
+|                             | convergence      |
+|                             | -(du/dx + dv/dy) |
+|                             | [1/s]            |
++-----------------------------+------------------+
 | **magvel**                  | magnitude of     |
 |                             | velocity [m/s]   |
 |                             |                  |
@@ -765,6 +770,17 @@ term of :math:`D\zeta/Dt` and not the full tendency; in particular the tilting
 term :math:`\omega_x \, \partial w / \partial x + \omega_y \, \partial w /
 \partial y`, which converts horizontal vorticity into vertical vorticity, is not
 included and is not output separately.
+
+``lateral_convergence`` is the negative of the horizontal divergence,
+
+.. math::
+
+   C = -\left( \frac{\partial u}{\partial x} + \frac{\partial v}{\partial y} \right),
+
+with units of :math:`\mathrm{s}^{-1}`. It is positive where air converges
+horizontally (for example in the inflow beneath an updraft) and negative where it
+diverges. The horizontal derivatives are taken at constant height and include the
+map factors, as for ``vorticity_z``.
 
 All of these fields are computed cell-by-cell from the cell-centered velocity
 using centered differences. The vertical derivative in ``vort_stretching`` and

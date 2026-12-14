@@ -10,7 +10,13 @@ prob.U_0   = 10.0
 prob.V_0   = 0.0
 
 geometry.prob_extent = 1000. 1000. 1000.
-geometry.is_periodic = 1 1 1
+geometry.is_periodic = 1 1 0
+
+# Slip walls rather than periodic z: a fully compressible run that is periodic in z
+# must use RK3_NoSubstepping, and this uniform wind needs neither
+zlo.type = "SlipWall"
+zhi.type = "SlipWall"
+
 amr.n_cell           = 16 16 16
 amr.max_level        = 1
 amr.ref_ratio        = 2

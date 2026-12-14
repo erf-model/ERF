@@ -1,6 +1,7 @@
 #ifndef ERF_FORCE_RESTORE_LAND_H_
 #define ERF_FORCE_RESTORE_LAND_H_
 
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -235,6 +236,39 @@ public:
      *         been built.
      */
     bool fill_ground_heat_flux (int lev, amrex::MultiFab& dst, int dst_comp) const;
+
+    /**
+     * @brief Where step() and fill_surface_heat_capacity() ask for the soil categories of a
+     * level (ERF::seb_type_maps), with erf.radiation.seb_heat_capacity_from_soil_water
+     * and erf.radiation.seb_soil_type_from_file. Asked at each call, since ERF carries the
+     * categories through a regrid. Unset, every column takes the one category.
+     */
+    void set_type_maps_source (std::function<SEBTypeMaps(int)> source) {
+        m_type_maps_source = std::move(source);
+    }
+
+    /**
+     * @brief Write into component @p dst_comp of @p dst (on the level's 2D grids) the
+     * surface heat capacity [J/m^2/K] the balance takes in its next step: with
+     * erf.radiation.seb_heat_capacity_from_soil_water that of each column's soil at
+     * its current deep water q_deep (seb_soil_surface_heat_capacity in ERF_SimplifiedSEB.H;
+     * a water column, which the balance does not update, takes that of the one soil
+     * category; a building footprint, which it does not update either, that of its
+     * column's category), and otherwise erf.radiation.seb_surface_heat_capacity everywhere. Without
+     * the snow layer, which seb_heat_capacity_from_soil_water excludes, this is the
+     * heat capacity of the balance.
+     *
+     * @return false, with @p dst untouched, when the prognostic balance is off or the level
+     *         has not been built. Where a land-surface model gives the surface temperature,
+     *         step() does not run the balance, and the value is not used.
+     *
+     * When @p footprint (1 on a building footprint) or @p land_mask (0 on water) is given,
+     * the columns the balance does not update take -999 instead (the 2D output passes them;
+     * step() does not, and does not read those columns).
+     */
+    [[nodiscard]] bool fill_surface_heat_capacity (int lev, amrex::MultiFab& dst, int dst_comp,
+                                                   const amrex::MultiFab* footprint = nullptr,
+                                                   const amrex::iMultiFab* land_mask = nullptr) const;
 
     /**
      * @brief What level lev's surface hands the surface layer for its surface mixing ratio
@@ -514,7 +548,9 @@ private:
     ForceRestoreSoilIce m_soil_ice;                                 // frozen soil water (ERF_ForceRestoreSoilIceState.H)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_moisture;    // seb_surface_moisture (seb_surface_layer_uses_moisture)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_down_restart; // shortwave down of the checkpoint, until the first radiation call (read_checkpoint)
-    std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;            // the category tables of seb_surface_moisture, in device memory
+    std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;            // the category tables of seb_surface_moisture and of the heat capacity from the soil, in device memory
+    std::function<SEBTypeMaps(int)> m_type_maps_source;             // the soil categories of a level (set_type_maps_source)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c_from_soil; // heat capacity of the step (seb_heat_capacity_from_soil_water)
 
     // The downwelling radiation at the ground (surface_downwelling(), SFC_DOWN_NCOMP
     // components, 2D: i,j), allocated with a prognostic balance on the radiation's fluxes:
