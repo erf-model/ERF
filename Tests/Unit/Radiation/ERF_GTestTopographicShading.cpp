@@ -140,7 +140,7 @@ TEST(TopographicShading, FlatGroundAndRepeatedApplicationPreserveForcing)
     MultiFab::Subtract(out,*c.topo.raw(0),0,0,T::NRad,0);
     for (int n=0;n<T::NRad;++n) { EXPECT_NEAR(out.norm0(n),0,tol); }
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),0);
-    EXPECT_EQ(c.topo.diagnostics(0)->min(T::DirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1);
 }
 
 TEST(TopographicShading, RidgeShadowsAcrossBoxesAndPreservesDiffuse)
@@ -189,8 +189,8 @@ TEST(TopographicShading, SlopeUsesRadiationIntervalCosine)
     c.topo.apply(0,c.choice,{});
     const Real midpoint_factor = Real(0.75)/std::sqrt(Real(1.0625));
     const Real expected = midpoint_factor*c.choice.fixed_mu/averaged_mu0;
-    EXPECT_NEAR(c.topo.diagnostics(0)->min(T::DirectFactor),expected,tol);
-    EXPECT_NEAR(c.topo.diagnostics(0)->max(T::DirectFactor),expected,tol);
+    EXPECT_NEAR(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),expected,tol);
+    EXPECT_NEAR(c.topo.diagnostics(0)->max(T::TerrainDirectFactor),expected,tol);
     EXPECT_NEAR(c.topo.diagnostics(0)->min(T::TerrainSW),100+300*expected,tol);
 }
 
@@ -204,18 +204,18 @@ TEST(TopographicShading, MidpointNightWithAveragedSunRemovesDirectBeam)
     c.topo.apply(0,c.choice,{});
     EXPECT_EQ(c.topo.diagnostics(0)->min(T::Shadow),1);
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Incidence),0);
-    EXPECT_EQ(c.topo.diagnostics(0)->max(T::DirectFactor),0);
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::TerrainDirectFactor),0);
     EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainSW),100);
 
     c.choice.topo_shading = false;
     c.topo.apply(0,c.choice,{});
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),0);
-    EXPECT_EQ(c.topo.diagnostics(0)->max(T::DirectFactor),0);
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::TerrainDirectFactor),0);
 
     c.topo.raw(0)->setVal(Real(0),T::CosZen,1);
     c.topo.apply(0,c.choice,{});
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),0);
-    EXPECT_EQ(c.topo.diagnostics(0)->min(T::DirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1);
 }
 
 TEST(TopographicShading, SearchDistanceAndPeriodicBoundary)
@@ -273,12 +273,20 @@ TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
         if (i < 10 && i > 0) {
             EXPECT_EQ(a(i,j,0,T::BuildingShadow),1);
             EXPECT_EQ(a(i,j,0,T::Shadow),0);
-            EXPECT_EQ(a(i,j,0,T::DirectFactor),0);
-            EXPECT_EQ(a(i,j,0,T::TerrainSW),100);
+            EXPECT_EQ(a(i,j,0,T::TerrainDirectFactor),1);
+            EXPECT_EQ(a(i,j,0,T::BuildingDirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::SurfaceDirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::TerrainSW),400);
+            EXPECT_EQ(a(i,j,0,T::BuildingSW),100);
+            EXPECT_EQ(a(i,j,0,T::SurfaceSW),100);
         } else if (i > 10) {
             EXPECT_EQ(a(i,j,0,T::BuildingShadow),0);
-            EXPECT_EQ(a(i,j,0,T::DirectFactor),1);
+            EXPECT_EQ(a(i,j,0,T::TerrainDirectFactor),1);
+            EXPECT_EQ(a(i,j,0,T::BuildingDirectFactor),1);
+            EXPECT_EQ(a(i,j,0,T::SurfaceDirectFactor),1);
             EXPECT_EQ(a(i,j,0,T::TerrainSW),400);
+            EXPECT_EQ(a(i,j,0,T::BuildingSW),400);
+            EXPECT_EQ(a(i,j,0,T::SurfaceSW),400);
         }
     });
     check_cells(broadband, [] (const auto& a, int i, int j) {
@@ -305,7 +313,9 @@ TEST(TopographicShading, ZeroBuildingHeightsPreserveRawForcing)
     c.topo.set_sun(0,1.5,0);
     c.topo.apply(0,c.choice,{});
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::BuildingShadow),0);
-    EXPECT_EQ(c.topo.diagnostics(0)->min(T::DirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::BuildingDirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::SurfaceDirectFactor),1);
     EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainSW),400);
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::TerrainSW),400);
 }
@@ -328,8 +338,12 @@ TEST(TopographicShading, OverlappingTerrainAndBuildingShadowsRemoveDirectBeamOnc
         if (i >= 5 && i <= 8) {
             EXPECT_EQ(a(i,j,0,T::Shadow),1);
             EXPECT_EQ(a(i,j,0,T::BuildingShadow),1);
-            EXPECT_EQ(a(i,j,0,T::DirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::TerrainDirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::BuildingDirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::SurfaceDirectFactor),0);
             EXPECT_EQ(a(i,j,0,T::TerrainSW),100);
+            EXPECT_EQ(a(i,j,0,T::BuildingSW),100);
+            EXPECT_EQ(a(i,j,0,T::SurfaceSW),100);
         }
     });
 }
@@ -370,7 +384,7 @@ TEST(TopographicShading, GeographicSunRotatesOntoProjectedGrid)
     c.topo.initialize_geometry(0,c.choice,c.z,c.map,c.map,&lat,&lon);
     c.topo.apply(0,c.choice,{});
     // grid x is north: east sunlight is parallel to this ridge/slope.
-    EXPECT_NEAR(c.topo.diagnostics(0)->min(T::DirectFactor),1/std::sqrt(Real(1.0625)),tol);
+    EXPECT_NEAR(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1/std::sqrt(Real(1.0625)),tol);
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),0);
 }
 

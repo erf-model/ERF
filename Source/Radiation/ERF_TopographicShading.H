@@ -16,7 +16,19 @@ class TopographicShading
 public:
     // Same order as SurfaceModel's canonical radiation outputs.
     enum RadiationField { CosZen, Shortwave, DirectVis, DirectNir, DiffuseVis, DiffuseNir, Longwave, NRad };
-    enum Diagnostic { Shadow, DirectFactor, Incidence, UnshadedSW, TerrainSW, BuildingShadow, NDiag };
+    enum Diagnostic {
+        Shadow,
+        TerrainDirectFactor,
+        BuildingDirectFactor,
+        SurfaceDirectFactor,
+        Incidence,
+        UnshadedSW,
+        TerrainSW,
+        BuildingSW,
+        SurfaceSW,
+        BuildingShadow,
+        NDiag
+    };
     // Keep the AGL building height separate from terrain so vertical walls do
     // not enter the terrain-slope correction.
     enum GeometryField { Height, BuildingHeight, MapX, MapY, Latitude, Longitude, CosAlpha, SinAlpha, NGeom };

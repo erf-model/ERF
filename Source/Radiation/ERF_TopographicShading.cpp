@@ -276,24 +276,36 @@ void TopographicShading::apply (int lev, const TopographicShadingChoice& choice,
             const bool building_shadow = has_direct_sun && choice.if_building_shading &&
                 (!midpoint_daytime || erf_topography::shadowed_by_buildings(
                     i,j,terrain,buildings,BuildingHeight,ilo,ihi,jlo,jhi,px,py,dxp,dyp,s,choice.shadlen));
-            const bool shadow = topo_shadow || building_shadow;
-            const Real factor = shadow ? Real(0) :
+            // Keep the terrain/slope and building corrections independently
+            // diagnosable.  Their product is the only factor handed to the
+            // land model, so overlap removes the direct beam exactly once.
+            const Real terrain_factor = topo_shadow ? Real(0) :
                 ((has_direct_sun && choice.slope_rad) ? inc/mu0 : Real(1));
+            const Real building_factor = building_shadow ? Real(0) : Real(1);
+            const Real surface_factor = terrain_factor*building_factor;
             const Real direct = r(i,j,k,DirectVis) + r(i,j,k,DirectNir);
             const Real diffuse = r(i,j,k,DiffuseVis) + r(i,j,k,DiffuseNir);
             // Preserve the exact raw broadband flux when no adjustment is needed.
-            const Real sw = factor == Real(1) ? r(i,j,k,Shortwave) :
-                erf_topography::corrected_shortwave(direct,diffuse,factor);
+            const Real terrain_sw = terrain_factor == Real(1) ? r(i,j,k,Shortwave) :
+                erf_topography::corrected_shortwave(direct,diffuse,terrain_factor);
+            const Real building_sw = building_factor == Real(1) ? r(i,j,k,Shortwave) :
+                erf_topography::corrected_shortwave(direct,diffuse,building_factor);
+            const Real surface_sw = surface_factor == Real(1) ? r(i,j,k,Shortwave) :
+                erf_topography::corrected_shortwave(direct,diffuse,surface_factor);
             diag(i,j,k,Shadow) = topo_shadow ? Real(1) : Real(0);
-            diag(i,j,k,DirectFactor) = factor;
+            diag(i,j,k,TerrainDirectFactor) = terrain_factor;
+            diag(i,j,k,BuildingDirectFactor) = building_factor;
+            diag(i,j,k,SurfaceDirectFactor) = surface_factor;
             diag(i,j,k,Incidence) = inc;
             diag(i,j,k,UnshadedSW) = r(i,j,k,Shortwave);
-            diag(i,j,k,TerrainSW) = sw;
+            diag(i,j,k,TerrainSW) = terrain_sw;
+            diag(i,j,k,BuildingSW) = building_sw;
+            diag(i,j,k,SurfaceSW) = surface_sw;
             diag(i,j,k,BuildingShadow) = building_shadow ? Real(1) : Real(0);
             for (int n = 0; n < NRad; ++n) {
                 if (out[n]) {
-                    out[n](i,j,0) = n == Shortwave ? sw :
-                        ((n == DirectVis || n == DirectNir) ? factor*r(i,j,k,n) : r(i,j,k,n));
+                    out[n](i,j,0) = n == Shortwave ? surface_sw :
+                        ((n == DirectVis || n == DirectNir) ? surface_factor*r(i,j,k,n) : r(i,j,k,n));
                 }
             }
         });

@@ -148,9 +148,13 @@ bool is_topographic_radiation_field (DiagnosticID id) noexcept
     switch (id) {
     case DiagnosticID::TopographicShadow:
     case DiagnosticID::TerrainDirectFactor:
+    case DiagnosticID::BuildingDirectFactor:
+    case DiagnosticID::SurfaceDirectFactor:
     case DiagnosticID::TerrainIncidence:
     case DiagnosticID::UnshadedSwFluxDn:
     case DiagnosticID::TerrainSwFluxDn:
+    case DiagnosticID::BuildingSwFluxDn:
+    case DiagnosticID::SurfaceSwFluxDn:
         return true;
     default:
         return false;
@@ -186,7 +190,9 @@ available_diagnostic_names (const SolverChoice& solver_choice,
             !solver_choice.topographicChoice.active()) {
             continue;
         }
-        if (descriptor.id == DiagnosticID::BuildingShadow &&
+        if ((descriptor.id == DiagnosticID::BuildingShadow ||
+             descriptor.id == DiagnosticID::BuildingDirectFactor ||
+             descriptor.id == DiagnosticID::BuildingSwFluxDn) &&
             !solver_choice.topographicChoice.if_building_shading) {
             continue;
         }

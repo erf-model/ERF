@@ -537,10 +537,14 @@ ERF::FillPlot2DVars (int lev,
     const Vector<std::pair<std::string, int>> topo_fields = {
         {"topographic_shadow", TopographicShading::Shadow},
         {"building_shadow", TopographicShading::BuildingShadow},
-        {"terrain_direct_factor", TopographicShading::DirectFactor},
+        {"terrain_direct_factor", TopographicShading::TerrainDirectFactor},
+        {"building_direct_factor", TopographicShading::BuildingDirectFactor},
+        {"surface_direct_factor", TopographicShading::SurfaceDirectFactor},
         {"terrain_incidence", TopographicShading::Incidence},
         {"unshaded_sw_flux_dn", TopographicShading::UnshadedSW},
-        {"terrain_sw_flux_dn", TopographicShading::TerrainSW}};
+        {"terrain_sw_flux_dn", TopographicShading::TerrainSW},
+        {"building_sw_flux_dn", TopographicShading::BuildingSW},
+        {"surface_sw_flux_dn", TopographicShading::SurfaceSW}};
     for (const auto& [name, component] : topo_fields) {
         if (containerHasElement(plot_var_names, name)) {
             plotfile2d::fill_component_from_klevel_or_value(mf_dst, mf_comp,

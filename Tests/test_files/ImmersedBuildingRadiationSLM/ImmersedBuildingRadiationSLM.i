@@ -87,4 +87,4 @@ erf.plot_vars_1 = density theta qv qsrc_sw qsrc_lw
 erf.plot_lsm = true
 erf.plot2d_file_2 = building
 erf.plot2d_int_2 = 1
-erf.plot2d_vars_2 = building_heights building_shadow terrain_direct_factor unshaded_sw_flux_dn terrain_sw_flux_dn
+erf.plot2d_vars_2 = building_heights building_shadow terrain_direct_factor building_direct_factor surface_direct_factor unshaded_sw_flux_dn terrain_sw_flux_dn building_sw_flux_dn surface_sw_flux_dn
