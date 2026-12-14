@@ -1637,8 +1637,13 @@ List of Parameters
 |                                     | the linear acoustic energy, p'^2/(2 rho_0 c_0^2) and     |                    |                  |
 |                                     | rho_0 u'.u'/2, with p' = p - p_0 measured from the base  |                    |                  |
 |                                     | state and c_0^2 = gamma p_0/rho_0. Columns are time,     |                    |                  |
-|                                     | Ea_pot, Ea_kin and Ea_tot, written every                 |                    |                  |
-|                                     | erf.sum_interval steps or erf.sum_period seconds         |                    |                  |
+|                                     | Ea_pot, Ea_kin, Ea_tot, then P_heat, the integral of     |                    |                  |
+|                                     | p' Q / theta_0 for the custom theta source Q (0          |                    |                  |
+|                                     | without one), p_mean, the volume mean of p', and         |                    |                  |
+|                                     | dps_dt, the level-0 mean of the absolute value of        |                    |                  |
+|                                     | dp/dt in the lowest cells since the last row,            |                    |                  |
+|                                     | written every erf.sum_interval steps or                  |                    |                  |
+|                                     | erf.sum_period seconds                                   |                    |                  |
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.acoustic_energy_ref_vel**     | Background velocity [m/s] subtracted from u to give u'   | Three Reals        | 0 0 0            |
 |                                     | in the acoustic energy                                   |                    |                  |
@@ -3706,6 +3711,10 @@ function(s).
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_rhotheta_forcing**         | add the problem-specific (rho*theta) source term         | Boolean            | false            |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_rhotheta_forcing_after_step**  | apply the custom (rho*theta) source once after the       | Boolean            | false            |
+|                                             | dycore, at fixed rho, the way microphysics heats,        |                    |                  |
+|                                             | instead of on every acoustic substep                     |                    |                  |
++---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_moisture_forcing**         | add the problem-specific moisture source term            | Boolean            | false            |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_scalar_forcing**           | add problem-specific cell-centered conserved scalar      | Boolean            | false            |
@@ -5273,6 +5282,19 @@ List of Parameters
 |                                   | the dycore; otherwise, update after the dycore has been  |                      |                  |
 |                                   | advanced at each timestep                                |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
+| **erf.lagged_mp_heating**         | If true, add the previous step's microphysical heating   | Boolean              | false            |
+|                                   | to the slow (rho theta) RHS, so the RK stages and        |                      |                  |
+|                                   | acoustic substeps see it, and take it back out before    |                      |                  |
+|                                   | the microphysics runs. The total heating is unchanged,   |                      |                  |
+|                                   | but the jump at fixed rho after the step shrinks to the  |                      |                  |
+|                                   | change in heating from one step to the next (WRF's       |                      |                  |
+|                                   | h_diabatic). In saturated air, heating after the step    |                      |                  |
+|                                   | damps sound waves; the lag keeps them much closer to a   |                      |                  |
+|                                   | small-time-step reference. Also lags                     |                      |                  |
+|                                   | erf.custom_rhotheta_forcing_after_step. Not with         |                      |                  |
+|                                   | erf.moisture_tight_coupling or with                      |                      |                  |
+|                                   | erf.terrain_type = MovingFittedMesh                      |                      |                  |
++-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
 |                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |
 |                                   | diagnostic routines; colder than its fit range each      | Huang                |                  |
@@ -6261,11 +6283,13 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | capacity (WLTSMC, REFSMC; giving either of those as well   |                    |                  |
 |                                                    | stops at start-up), seb_surface_heat_capacity from the     |                    |                  |
 |                                                    | soil's heat capacity and conductivity at seb_q_sfc_default |                    |                  |
-|                                                    | unless that is given, with seb_surface_layer_uses_moisture |                    |                  |
-|                                                    | the bare-soil resistance and pore-air humidity (vegetation |                    |                  |
-|                                                    | or not), with seb_surface_layer_uses_skin the surface      |                    |                  |
-|                                                    | layer's land roughness, f_veg Z0MVT + (1 - f_veg) Z0SOIL,  |                    |                  |
-|                                                    | unless erf.most.z0 is given, and with the hydrology        |                    |                  |
+|                                                    | unless that is given (with                                 |                    |                  |
+|                                                    | seb_heat_capacity_from_soil_water: per column from q_deep  |                    |                  |
+|                                                    | at every step), with seb_surface_layer_uses_moisture the   |                    |                  |
+|                                                    | bare-soil resistance and pore-air humidity (vegetation or  |                    |                  |
+|                                                    | not), with seb_surface_layer_uses_skin the surface layer's |                    |                  |
+|                                                    | land roughness, f_veg Z0MVT + (1 - f_veg) Z0SOIL, unless   |                    |                  |
+|                                                    | erf.most.z0 is given, and with the hydrology               |                    |                  |
 |                                                    | seb_soil_porosity (MAXSMC). Not 14 (water)                 |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type**              | Noah-MP land-use category (modified IGBP MODIS;            | Integer 1-20 but   | 0                |
@@ -6285,10 +6309,10 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | bare-soil resistance, pore-air humidity and soil-water     |                    |                  |
 |                                                    | factor. Needs seb_surface_layer_uses_moisture,             |                    |                  |
 |                                                    | seb_soil_type (kept for water columns, the hydrology, the  |                    |                  |
-|                                                    | heat capacity and the roughness), erf.init_type =          |                    |                  |
-|                                                    | WRFInput and no land-surface, urban or surface model. A    |                    |                  |
-|                                                    | land column of category 14 (water) or outside 1-19 stops   |                    |                  |
-|                                                    | at start-up                                                |                    |                  |
+|                                                    | heat capacity unless seb_heat_capacity_from_soil_water,    |                    |                  |
+|                                                    | and the roughness), erf.init_type = WRFInput and no land-  |                    |                  |
+|                                                    | surface, urban or surface model. A land column of category |                    |                  |
+|                                                    | 14 (water) or outside 1-19 stops at start-up               |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type_from_file**    | Each land column takes the land-use category of the        | Boolean            | false            |
 |                                                    | wrfinput file's IVGTYP in place of seb_vegetation_type for |                    |                  |
@@ -6339,7 +6363,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_moisture_layer_depth_m. With                           |                    |                  |
 |                                                    | seb_init_soil_moisture_from_file the value of the water    |                    |                  |
 |                                                    | columns, and still the water content at which              |                    |                  |
-|                                                    | seb_soil_type evaluates seb_surface_heat_capacity          |                    |                  |
+|                                                    | seb_soil_type evaluates seb_surface_heat_capacity (not     |                    |                  |
+|                                                    | with seb_heat_capacity_from_soil_water, which uses q_deep) |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_t_deep_default**               | SEB deep soil temperature [K]: fixed, or with              | Real               | 300.0            |
 |                                                    | seb_deep_prognostic_enable its initial value. With         |                    |                  |
@@ -6367,7 +6392,21 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_q_sfc_default over seb_restore_timescale_s             |                    |                  |
 |                                                    | (Deardorff). With seb_snow_ageing_enable the snow of a     |                    |                  |
 |                                                    | column enters its heat capacity (Douville et al. 1995, Eq. |                    |                  |
-|                                                    | 16)                                                        |                    |                  |
+|                                                    | 16). Not used, and giving it stops at start-up, with       |                    |                  |
+|                                                    | seb_heat_capacity_from_soil_water                          |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_heat_capacity_from_soil_water**| Form the surface heat capacity of each land column at      | Boolean; stops at  | false            |
+|                                                    | every step from its soil and its deep water q_deep at the  | start-up without   |                  |
+|                                                    | start of the step: sqrt(lambda c tau / pi) / 2, 1 / C_G of | the inputs it      |                  |
+|                                                    | Noilhan and Planton (1989) Eq. 9, with Noah-MP's           | needs or with one  |                  |
+|                                                    | conductivity and heat capacity of the column's soil        | it excludes        |                  |
+|                                                    | category (seb_soil_type, or with seb_soil_type_from_file   |                    |                  |
+|                                                    | that of each land column), q_deep held between 0 and that  |                    |                  |
+|                                                    | category's porosity. Needs seb_prognostic_enable,          |                    |                  |
+|                                                    | seb_soil_type and seb_deep_prognostic_enable; not with     |                    |                  |
+|                                                    | seb_surface_heat_capacity, seb_snow_enable or              |                    |                  |
+|                                                    | seb_soil_freezing_enable. The 2D output                    |                    |                  |
+|                                                    | seb_surface_heat_capacity gives the value of the next step |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_restore_timescale_s**          | Force-restore timescale for surface temperature [s]. With  | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    | seb_deep_prognostic_enable also the relaxation time of     | start-up if not    |                  |

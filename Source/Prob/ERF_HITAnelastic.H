@@ -258,7 +258,8 @@ scalar_modes_ab (amrex::Real x, amrex::Real y, amrex::Real z, amrex::Real k0,
     mode_b = raw_b * inv_std;
 }
 
-// The setup assumes a cubic, triply periodic, anelastic domain on a flat mesh: k0 is taken from
+// The setup assumes a cubic, triply periodic, anelastic domain on a flat mesh with uniform dz
+// and without gravity: k0 is taken from
 // the x extent alone, the forcing patterns are periodic in all three directions, and only the
 // anelastic dycore treats z as periodic.  The erf.add_custom_*_forcing flags switch each forcing
 // on or off; a theta or qt source that is on also needs a three-dimensional source array and
@@ -276,9 +277,12 @@ validate (const Config& cfg, const SolverChoice& sc, const amrex::GeometryData& 
     if (!geomdata.isPeriodic(0) || !geomdata.isPeriodic(1) || !geomdata.isPeriodic(2)) {
         amrex::Abort("hit_anelastic: the domain must be periodic in x, y and z (geometry.is_periodic = 1 1 1)");
     }
+    // A stretched mesh sets terrain_type = StaticFittedMesh, so this also excludes it; gravity,
+    //    which a domain periodic in z cannot have, is stopped earlier by ERF::init_phys_bcs
     if (sc.terrain_type != TerrainType::None) {
-        amrex::Abort("hit_anelastic: needs a flat mesh (erf.terrain_type = None)");
+        amrex::Abort("hit_anelastic: needs a flat mesh with uniform dz (erf.terrain_type = None)");
     }
+
     for (const auto& ct : sc.compressibility_type) {
         if (ct != CompressibilityType::Anelastic) {
             amrex::Abort("hit_anelastic: needs erf.compressibility_type = Anelastic on every level");
