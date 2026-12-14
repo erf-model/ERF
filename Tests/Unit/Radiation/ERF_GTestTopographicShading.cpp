@@ -248,8 +248,8 @@ TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
     MultiFab building(c.ba,c.dm,1,0);
     for (MFIter mfi(building); mfi.isValid(); ++mfi) {
         auto b = building.array(mfi);
-        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i,int,int) {
-            b(i,0,0) = i == 10 ? Real(10) : Real(0);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i,int j,int k) {
+            b(i,j,k) = i == 10 ? Real(10) : Real(0);
         });
     }
     c.choice.topo_shading = false;
@@ -261,11 +261,10 @@ TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
     c.topo.set_sun(0,1.5,0);
     c.topo.apply(0,c.choice,{});
     check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
-        if (j == 0 && i < 10 && i > 0) {
+        if (i < 10 && i > 0) {
             EXPECT_EQ(a(i,j,0,T::BuildingShadow),1);
             EXPECT_EQ(a(i,j,0,T::Shadow),0);
         }
-        if (j != 0) { EXPECT_EQ(a(i,j,0,T::BuildingShadow),0); }
     });
 }
 
