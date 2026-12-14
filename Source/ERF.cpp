@@ -5248,6 +5248,7 @@ ERF::init_only (int lev, double elapsed_time)
     // after initialization is complete (also for delayed nests and restarts).
     if (solverChoice.use_perturbation(lev) && !solverChoice.perturbation_auto &&
         !turbPert.uniform_refresh_enabled(lev)) {
+        turbPert_resolve_height_bounds(lev);
         turbPert_update(lev, zero);
         if (solverChoice.use_wvel_perturbation(lev)) {
             turbPert_amplitude_w(lev);
@@ -5656,7 +5657,11 @@ ERF::ReadParameters ()
         //       is called alongside setPlotVariables in the ERF constructor.
 
         pp.queryAdd("plot_face_vels",m_plot_face_vels);
+        pp.queryAdd("plot_face_perturbations",m_plot_face_perturbations);
         pp.queryAdd("plot_face_terrain_blanking",m_plot_face_terrain_blanking);
+        if (m_plot_face_perturbations && !m_plot_face_vels) {
+            Abort("erf.plot_face_perturbations requires erf.plot_face_vels = true");
+        }
 
         if ( (m_plot3d_int_1 > 0 && m_plot3d_per_1 > 0) ||
              (m_plot3d_int_2 > 0 && m_plot3d_per_2 > zero) ) {

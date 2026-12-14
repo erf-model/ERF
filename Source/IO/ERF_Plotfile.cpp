@@ -932,6 +932,17 @@ ERF::FillPlot3DVars (int lev,
     calculate_derived("KE",          vars_new[lev][Vars::cons], derived::erf_derKE);
     calculate_derived("scalar",      vars_new[lev][Vars::cons], derived::erf_derscalar);
     calculate_derived("soundspeed",  vars_new[lev][Vars::cons], derived::erf_dersoundspeed);
+    if (containerHasElement(plot_var_names, "pert_t")) {
+        // CPM stores its thermal increment cell-centered.  Keep the diagnostic
+        // available at every plot time: it is zero before the first refresh and
+        // outside the perturbation region, and otherwise holds the most recent
+        // increment applied at each cell.
+        mf_dst.setVal(zero, mf_comp, 1, 0);
+        if (solverChoice.pert_type[lev] == PerturbationType::CPM) {
+            MultiFab::Copy(mf_dst, turbPert.pb_last[lev], 0, mf_comp, 1, 0);
+        }
+        ++mf_comp;
+    }
 
     if (containerHasElement(plot_var_names, "reflectivity"))
     {
@@ -2366,10 +2377,16 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
             BoxArray grid_stag_w(grids[lev]); grid_stag_w.surroundingNodes(2);
             mf_u[lev].define(grid_stag_u, dmap[lev], 1, 0);
             mf_v[lev].define(grid_stag_v, dmap[lev], 1, 0);
-            mf_w[lev].define(grid_stag_w, dmap[lev], 1, 0);
+            mf_w[lev].define(grid_stag_w, dmap[lev], m_plot_face_perturbations ? 2 : 1, 0);
             MultiFab::Copy(mf_u[lev],vars_new[lev][Vars::xvel],0,0,1,0);
             MultiFab::Copy(mf_v[lev],vars_new[lev][Vars::yvel],0,0,1,0);
             MultiFab::Copy(mf_w[lev],vars_new[lev][Vars::zvel],0,0,1,0);
+            if (m_plot_face_perturbations) {
+                mf_w[lev].setVal(zero, 1, 1, 0);
+                if (solverChoice.use_wvel_perturbation(lev)) {
+                    MultiFab::Copy(mf_w[lev], turbPert.pb_last[lev], 0, 1, 1, 0);
+                }
+            }
         }
     }
 
@@ -2404,6 +2421,8 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
     std::string plotfilenameU;
     std::string plotfilenameV;
     std::string plotfilenameW;
+    Vector<std::string> w_plot_names = {"z_velocity_stag"};
+    if (m_plot_face_perturbations) { w_plot_names.push_back("pert_w_stag"); }
 
     if (which == 1) {
        if (use_real_time_in_pltname) {
@@ -2479,7 +2498,7 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
                                         Geom(), tnew, istep, refRatio());
                 WriteMultiLevelPlotfile(plotfilenameW, finest_level+1,
                                         GetVecOfConstPtrs(mf_w),
-                                        {"z_velocity_stag"},
+                                        w_plot_names,
                                         Geom(), tnew, istep, refRatio());
             }
 
@@ -2554,7 +2573,7 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
                                         geom, tnew, istep, ref_ratio);
                 WriteMultiLevelPlotfile(plotfilenameW, finest_level+1,
                                         GetVecOfConstPtrs(mf_w),
-                                        {"z_velocity_stag"},
+                                        w_plot_names,
                                         geom, tnew, istep, ref_ratio);
             }
 

@@ -1057,6 +1057,20 @@ These face-velocity filenames always use level-0 step numbering, including when
 ``erf.use_real_time_in_pltname = true``. The face outputs are native AMReX
 artifacts; the NetCDF writer does not enter this face-output path.
 
+CPM perturbation output
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``pert_t`` is an optional cell-centered 3-D plot variable for ``CPM``. It is
+the stored thermal increment most recently applied by the cell perturbation
+method, and is zero before the first refresh and outside the perturbation
+region. It is zero for other perturbation methods.
+
+For ``CPM_W``, set both ``erf.plot_face_vels = true`` and
+``erf.plot_face_perturbations = true`` to add ``pert_w_stag`` to the native
+z-face plotfile. It is the exact vertical-velocity increment on the staggered
+faces, with zero on inactive faces. This face output is not available in the
+NetCDF plotfile path.
+
 Supplemental fixed derived fields
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

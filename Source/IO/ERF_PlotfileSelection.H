@@ -190,7 +190,7 @@ inline bool
 plot3d_fixed_unconditional_diagnostic (const std::string& name)
 {
     static constexpr const char* names[] = {
-        "temp", "theta", "KE", "scalar", "soundspeed", "reflectivity",
+        "temp", "theta", "KE", "scalar", "soundspeed", "pert_t", "reflectivity",
         "max_reflectivity", "mucape", "vorticity_x", "vorticity_y", "vorticity_z",
         "helicity", "local_helicity", "vort_stretching",
         "magvel", "divU", "pres_hse", "dens_hse",
