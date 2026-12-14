@@ -245,7 +245,11 @@ ERF::FillPlot2DVars (int lev,
     //    does (see the end of this routine).  A level whose grids all span the domain in z
     //    reads the fields themselves, as before.
     bool spans_z = true;
+    bool starts_at_ground = true;
     for (int ib = 0; ib < static_cast<int>(grids[lev].size()); ++ib) {
+        if (grids[lev][ib].smallEnd(2) != klo) {
+            starts_at_ground = false;
+        }
         if (grids[lev][ib].smallEnd(2) != klo || grids[lev][ib].bigEnd(2) != khi) {
             spans_z = false;
         }
@@ -955,16 +959,45 @@ ERF::FillPlot2DVars (int lev,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_sampled || have_latlon || lat_m.empty() || lat_m[0] == nullptr,
         "2D plotfile: level 0 has latitude/longitude arrays but this level does not, so its "
         "sampled u_east, v_north and wind_dir could not be rotated to earth-relative");
-    // The sampled-level fields search the whole column above each point within one box
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_sampled || spans_z,
-        "2D plotfile: the sampled-level fields need every grid at level " + std::to_string(lev) +
-        " to run from the bottom to the top of the domain.  Choose grids that are not decomposed "
-        "in z (amr.max_grid_size_z) and refined regions that span the domain in z.");
+    // The sampled-level fields search each grid's own column. Stacked grids in z
+    // cannot be assembled into one sampled column by the 2D surface-plane copy.
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_sampled || starts_at_ground,
+        "2D plotfile: sampled-level fields need every grid at level " + std::to_string(lev) +
+        " to start at the bottom of the domain. Choose grids that are not decomposed "
+        "in z (amr.max_grid_size_z) and refined regions that start at the bottom.");
     MultiFab cos_alpha, sin_alpha;
     if (have_latlon && any_sampled) {
         cos_alpha.define(ba2d[lev], dmap[lev], 1, 0);
         sin_alpha.define(ba2d[lev], dmap[lev], 1, 0);
         fill_grid_rotation(cos_alpha, sin_alpha, *lat_m[lev], *lon_m[lev], geom[lev]);
+    }
+    plotfile2d::SampledImmersedSources immersed_sources;
+    immersed_sources.terrain_ib_mask = terrain_blanking[lev].get();
+    bool want_ibseb_faces = false;
+    bool want_ibseb_H = false;
+    for (int out_idx = static_output_count; out_idx < static_cast<int>(output_descriptors.size()); ++out_idx) {
+        const auto& sampled = output_descriptors[out_idx].sampled_level;
+        if (!sampled) { continue; }
+        want_ibseb_faces |= sampled->source_field == "ibseb_nfaces" ||
+                            sampled->source_field == "ibseb_tskin";
+        want_ibseb_H |= sampled->source_field == "ibseb_H";
+    }
+    // Without IBSEB the sources stay null and the sampled fields take the
+    //    missing value, so a disabled run is not read as zero faces or flux
+    MultiFab sampled_nfaces, sampled_tskin, sampled_H;
+    const bool have_ibseb = ibseb_params.enable &&
+        lev < static_cast<int>(m_ibseb.size()) && m_ibseb[lev] != nullptr;
+    if (have_ibseb && want_ibseb_faces) {
+        sampled_nfaces.define(grids[lev], dmap[lev], 1, 0);
+        sampled_tskin.define(grids[lev], dmap[lev], 1, 0);
+        m_ibseb[lev]->scatter_diagnostics(sampled_nfaces, sampled_tskin);
+        immersed_sources.ibseb_nfaces = &sampled_nfaces;
+        immersed_sources.ibseb_tskin = &sampled_tskin;
+    }
+    if (have_ibseb && want_ibseb_H) {
+        sampled_H.define(grids[lev], dmap[lev], 1, 0);
+        m_ibseb[lev]->scatter_field(m_ibseb[lev]->d_H, sampled_H);
+        immersed_sources.ibseb_H = &sampled_H;
     }
     for (int out_idx = static_output_count; out_idx < static_cast<int>(output_descriptors.size()); ++out_idx) {
         const auto& descriptor = output_descriptors[out_idx];
@@ -989,7 +1022,8 @@ ERF::FillPlot2DVars (int lev,
             solverChoice.moisture_indices,
             klo, khi,
             wind_sources,
-            p_hse_ptr);
+            p_hse_ptr,
+            immersed_sources);
         mf_comp++;
     }
 

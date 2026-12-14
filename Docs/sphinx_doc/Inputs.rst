@@ -4860,6 +4860,9 @@ Surface energy balance on immersed-boundary faces
 The inputs ``erf.ibseb.*`` of the surface energy balance on the walls and roofs of
 resolved buildings, and the ``ibseb_*`` plotfile variables, are listed in
 :ref:`sec:IBSEBInputs`, with the other building pages under :ref:`sec:Buildings`.
+``terrain_IB_mask``, ``ibseb_nfaces``, ``ibseb_tskin``, and ``ibseb_H`` are
+also available in sampled 2D plotfile level sets; see
+:ref:`sec:Plotfile2DSampledLevels`.
 
 .. _sec:SurfaceLayerInputs:
 
