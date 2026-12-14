@@ -2839,6 +2839,16 @@ ERF::ReadCheckpointFile ()
         }
     }
 
+    // A checkpoint written before erf.beta_s was raised to the stability limit may instead record
+    // that erf.use_variable_beta_s was turned on during the run.  That switch is no longer
+    // restored, so say so: the restarted run raises the constant erf.beta_s instead
+    if (solverChoice.auto_raise_beta_s &&
+        erf_checkpoint::file_exists_on_io(restart_chkfile + "/variable_beta_s")) {
+        Print() << "WARNING: the checkpoint turned on erf.use_variable_beta_s during the run; this is "
+                << "no longer restored, and erf.beta_s is raised to the stability limit of the terrain "
+                << "instead. Set erf.use_variable_beta_s = true to keep the variable beta_s" << std::endl;
+    }
+
     // Restore the LSM scalar step counter (e.g. NoahMP itimestep) so the
     // substepping schedule survives restart. lsm.Init() during
     // MakeNewLevelFromScratch has already reset itimestep to 0 (NoahmpIOVarInit);
