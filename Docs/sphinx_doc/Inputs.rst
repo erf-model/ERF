@@ -220,10 +220,10 @@ One further family is documented on its own page rather than here:
   ``erf.perturbation_direction``, ``erf.perturbation_layers``,
   ``erf.perturbation_offset``, ``erf.perturbation_nondimensional``,
   ``erf.perturbation_T_infinity``, ``erf.perturbation_T_intensity``,
-  ``erf.perturbation_Ug``, ``erf.perturbation_w_amp``, ``erf.perturbation_klo``,
+  ``erf.perturbation_Ug``, ``erf.perturbation_Ec``, ``erf.perturbation_w_amp``, ``erf.perturbation_klo``,
   ``erf.perturbation_khi``, ``erf.perturbation_auto``,
   ``erf.perturbation_auto_period``, ``erf.perturbation_auto_pbl_fraction``,
-  ``erf.perturbation_uniform_refresh``, ``erf.perturbation_refresh_height`` and
+  ``erf.perturbation_uniform_refresh``, ``erf.perturbation_refresh_vertical_mode``, ``erf.perturbation_refresh_height`` and
   ``erf.perturbation_refresh_wind_period`` -- are described in
   :ref:`sec:InflowTurbulenceGeneration`.
 
@@ -1637,8 +1637,13 @@ List of Parameters
 |                                     | the linear acoustic energy, p'^2/(2 rho_0 c_0^2) and     |                    |                  |
 |                                     | rho_0 u'.u'/2, with p' = p - p_0 measured from the base  |                    |                  |
 |                                     | state and c_0^2 = gamma p_0/rho_0. Columns are time,     |                    |                  |
-|                                     | Ea_pot, Ea_kin and Ea_tot, written every                 |                    |                  |
-|                                     | erf.sum_interval steps or erf.sum_period seconds         |                    |                  |
+|                                     | Ea_pot, Ea_kin, Ea_tot, then P_heat, the integral of     |                    |                  |
+|                                     | p' Q / theta_0 for the custom theta source Q (0          |                    |                  |
+|                                     | without one), p_mean, the volume mean of p', and         |                    |                  |
+|                                     | dps_dt, the level-0 mean of the absolute value of        |                    |                  |
+|                                     | dp/dt in the lowest cells since the last row,            |                    |                  |
+|                                     | written every erf.sum_interval steps or                  |                    |                  |
+|                                     | erf.sum_period seconds                                   |                    |                  |
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.acoustic_energy_ref_vel**     | Background velocity [m/s] subtracted from u to give u'   | Three Reals        | 0 0 0            |
 |                                     | in the acoustic energy                                   |                    |                  |
@@ -2729,6 +2734,20 @@ List of Parameters
 |                                        | that switches it on at such a level stops the run        |                    |                  |
 |                                        | (per-level)                                              |                    |                  |
 +----------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.rans_long_tail_length**          | k-equation RANS: long-tail stable mixing, the asymptotic | 0, or Real > 0     | 0 (off)          |
+|                                        | mixing length lambda [m]. In stable cells nu_t and nu_t' | (finite)           |                  |
+|                                        | are raised to at least K_m = l^2 S f_m(Ri) and K_h = l^2 |                    |                  |
+|                                        | S f_h(Ri) of the ECMWF long-tail functions (Beljaars and |                    |                  |
+|                                        | Viterbo 1998), 1/l = 1/(kappa z) + 1/lambda, Ri =        |                    |                  |
+|                                        | N^2/S^2, f_m = 1/(1 + 10 Ri/sqrt(1 + Ri)), f_h = 1/(1 +  |                    |                  |
+|                                        | 10 Ri sqrt(1 + Ri)), z the wall distance; unlike the     |                    |                  |
+|                                        | closure they do not vanish where k does. Needs           |                    |                  |
+|                                        | erf.rans_type = kEqn, erf.pbl_type = None and            |                    |                  |
+|                                        | erf.rans_consistent_diffusivities = true; one value      |                    |                  |
+|                                        | for the hierarchy is reset to 0 on levels without the    |                    |                  |
+|                                        | k-eqn closure, a list with different entries that        |                    |                  |
+|                                        | switches it on at such a level stops the run (per-level) |                    |                  |
++----------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.rans_shear_stencil**             | k-equation RANS: vertical gradients of u and v in the    | ``central`` or     | ``central``      |
 |                                        | strain invariant of the shear production of k and of the | ``log_law``        |                  |
 |                                        | realizability cap. ``central`` (default) averages the    |                    |                  |
@@ -3691,6 +3710,10 @@ function(s).
 |                                             | variables instead of conserved quantities (rho*prim_var) |                    |                  |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_rhotheta_forcing**         | add the problem-specific (rho*theta) source term         | Boolean            | false            |
++---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_rhotheta_forcing_after_step**  | apply the custom (rho*theta) source once after the       | Boolean            | false            |
+|                                             | dycore, at fixed rho, the way microphysics heats,        |                    |                  |
+|                                             | instead of on every acoustic substep                     |                    |                  |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_moisture_forcing**         | add the problem-specific moisture source term            | Boolean            | false            |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -4860,6 +4883,9 @@ Surface energy balance on immersed-boundary faces
 The inputs ``erf.ibseb.*`` of the surface energy balance on the walls and roofs of
 resolved buildings, and the ``ibseb_*`` plotfile variables, are listed in
 :ref:`sec:IBSEBInputs`, with the other building pages under :ref:`sec:Buildings`.
+``terrain_IB_mask``, ``ibseb_nfaces``, ``ibseb_tskin``, and ``ibseb_H`` are
+also available in sampled 2D plotfile level sets; see
+:ref:`sec:Plotfile2DSampledLevels`.
 
 .. _sec:SurfaceLayerInputs:
 
@@ -5255,6 +5281,19 @@ List of Parameters
 | **erf.moisture_tight_coupling**   | If true, advance microphysics after every slow step in   | Boolean              | false            |
 |                                   | the dycore; otherwise, update after the dycore has been  |                      |                  |
 |                                   | advanced at each timestep                                |                      |                  |
++-----------------------------------+----------------------------------------------------------+----------------------+------------------+
+| **erf.lagged_mp_heating**         | If true, add the previous step's microphysical heating   | Boolean              | false            |
+|                                   | to the slow (rho theta) RHS, so the RK stages and        |                      |                  |
+|                                   | acoustic substeps see it, and take it back out before    |                      |                  |
+|                                   | the microphysics runs. The total heating is unchanged,   |                      |                  |
+|                                   | but the jump at fixed rho after the step shrinks to the  |                      |                  |
+|                                   | change in heating from one step to the next (WRF's       |                      |                  |
+|                                   | h_diabatic). In saturated air, heating after the step    |                      |                  |
+|                                   | damps sound waves; the lag keeps them much closer to a   |                      |                  |
+|                                   | small-time-step reference. Also lags                     |                      |                  |
+|                                   | erf.custom_rhotheta_forcing_after_step. Not with         |                      |                  |
+|                                   | erf.moisture_tight_coupling or with                      |                      |                  |
+|                                   | erf.terrain_type = MovingFittedMesh                      |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
 |                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |

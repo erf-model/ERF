@@ -94,6 +94,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     bool apply_perturbations = true;
     if (solverChoice.use_perturbation(lev))
     {
+        turbPert_resolve_height_bounds(lev);
         if (solverChoice.perturbation_auto) {
             turbPert_update_automatic(lev, time);
         }
@@ -433,6 +434,40 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     }
 
     // **************************************************************************************
+    // With erf.lagged_mp_heating the dycore has added dt * mp_heating, the heating at fixed
+    //    rho after the last step, to (rho theta): take it back out, so that the heating over
+    //    this step is what the updates below give, and keep the state they start from.
+    // **************************************************************************************
+    MultiFab theta_m_before;
+    if (solverChoice.lagged_mp_heating) {
+        remove_lagged_mp_heating(lev, S_new, dt_lev, theta_m_before);
+    }
+
+    // **************************************************************************************
+    // Apply the custom (rho theta) forcing in one update at fixed rho, after the dycore,
+    //    the way microphysics updates theta (erf.custom_rhotheta_forcing_after_step).
+    //    The source was set at the old time inside advance_dycore.
+    // **************************************************************************************
+    if (solverChoice.custom_rhotheta_forcing && solverChoice.custom_rhotheta_forcing_after_step)
+    {
+        const bool spatial   = solverChoice.spatial_rhotheta_forcing;
+        const bool prim_vars = solverChoice.custom_forcing_prim_vars;
+        const Real dt_r      = dt_lev;
+        for (MFIter mfi(S_new, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+        {
+            const Box& bx = mfi.tilebox();
+            const Array4<Real>&       cons_arr = S_new.array(mfi);
+            const Array4<const Real>& src_arr  = rhotheta_src[lev]->const_array(mfi);
+            ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                Real src = (spatial) ? src_arr(i,j,k) : src_arr(0,0,k);
+                if (prim_vars) { src *= cons_arr(i,j,k,Rho_comp); }
+                cons_arr(i,j,k,RhoTheta_comp) += dt_r * src;
+            });
+        }
+    }
+
+    // **************************************************************************************
     // Update the microphysics (moisture)
     // **************************************************************************************
     if (!solverChoice.moisture_tight_coupling)
@@ -460,6 +495,11 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
             amrex::Print() << "Testing new state for NaNs after advance_microphysics" << std::endl;
             check_state_for_nans(S_new);
         }
+    }
+
+    // The heating at fixed rho of this step, which the dycore will spread over the next one
+    if (solverChoice.lagged_mp_heating) {
+        set_lagged_mp_heating(lev, S_new, dt_lev, theta_m_before);
     }
 
     // **************************************************************************************
