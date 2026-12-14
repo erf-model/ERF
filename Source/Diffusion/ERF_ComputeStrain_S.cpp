@@ -4,6 +4,21 @@
 
 using namespace amrex;
 
+namespace {
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+Real stretched_face_dz_inv (const Real* dz_ptr, int nz_dz, int k, bool z_periodic) noexcept
+{
+    if (z_periodic) {
+        const int k_hi = (k % nz_dz + nz_dz) % nz_dz;
+        const int k_lo = ((k - 1) % nz_dz + nz_dz) % nz_dz;
+        return two / (dz_ptr[k_hi] + dz_ptr[k_lo]);
+    }
+    return (k <= 0)     ? one / dz_ptr[0]
+         : (k >= nz_dz) ? one / dz_ptr[nz_dz - 1]
+                        : two / (dz_ptr[k] + dz_ptr[k - 1]);
+}
+} // namespace
+
 /**
  * Function for computing the strain rates on a stretched grid.
  *
@@ -73,6 +88,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
     // the top plane of the domain -- guard the high end just as we do the low
     // end, assuming the ghost cell has the same dz as the adjacent interior cell.
     const int nz_dz = static_cast<int>(stretched_dz_d.size());
+    const bool z_periodic = (bc_ptr[BCVars::xvel_bc].lo(2) == ERFBCType::int_dir);
 
     // Dirichlet on left or right plane
     bool xl_v_dir = ( (bc_ptr[BCVars::yvel_bc].lo(0) == ERFBCType::ext_dir)          ||
@@ -288,9 +304,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
         ParallelFor(planexz,[=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             Real mfx = mf_ux(i,j,0);
 
-            Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                        : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                       : two / (dz_ptr[k] + dz_ptr[k-1]);
+            Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
             Real du_dz = (u(i, j, k) - u(i  , j, k-1))*dz_inv;
             tau13(i,j,k) = myhalf * ( du_dz
@@ -307,9 +321,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
         ParallelFor(planeyz,[=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             Real mfy = mf_vy(i,j,0);
 
-            Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                        : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                       : two / (dz_ptr[k] + dz_ptr[k-1]);
+            Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
             Real dv_dz = (v(i, j, k) - v(i, j  , k-1))*dz_inv;
             tau23(i,j,k) = myhalf * ( dv_dz
@@ -330,9 +342,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
         ParallelFor(planexz,[=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             Real mfx = mf_ux(i,j,0);
 
-            Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                        : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                       : two / (dz_ptr[k] + dz_ptr[k-1]);
+            Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
             Real du_dz = (u(i, j, k) - u(i  , j, k-1))*dz_inv;
             tau13(i,j,k) = myhalf * ( du_dz
@@ -349,9 +359,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
         ParallelFor(planeyz,[=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             Real mfy = mf_vy(i,j,0);
 
-            Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                        : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                       : two / (dz_ptr[k] + dz_ptr[k-1]);
+            Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
             Real dv_dz = (v(i, j, k) - v(i, j  , k-1))*dz_inv;
             tau23(i,j,k) = myhalf * ( dv_dz
@@ -370,7 +378,8 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
         Real mfx = mf_mx(i,j,0);
         Real mfy = mf_my(i,j,0);
 
-        Real dz_inv = one / dz_ptr[k];
+        const int kw = z_periodic ? ((k % nz_dz + nz_dz) % nz_dz) : k;
+        Real dz_inv = one / dz_ptr[kw];
 
         tau11(i,j,k) = (u(i+1, j, k) - u(i, j, k))*dxInv[0] * mfx;
         tau22(i,j,k) = (v(i, j+1, k) - v(i, j, k))*dxInv[1] * mfy;
@@ -390,9 +399,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
     [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
         Real mfx = mf_ux(i,j,0);
 
-        Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                    : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                   : two / (dz_ptr[k] + dz_ptr[k-1]);
+        Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
         Real du_dz = (u(i, j, k) - u(i  , j, k-1))*dz_inv;
         tau13(i,j,k) = myhalf * ( du_dz
@@ -404,9 +411,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
     [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
         Real mfy = mf_vy(i,j,0);
 
-        Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                    : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                   : two / (dz_ptr[k] + dz_ptr[k-1]);
+        Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
         Real dv_dz = (v(i, j, k) - v(i, j  , k-1))*dz_inv;
         tau23(i,j,k) = myhalf * ( dv_dz
@@ -466,9 +471,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
         ParallelFor(planeyz,[=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             Real mfy = mf_vy(i,j,0);
 
-            Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                        : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                       : two / (dz_ptr[k] + dz_ptr[k-1]);
+            Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
             Real dv_dz = (v(i, j, k) - v(i, j, k-1))*dz_inv;
             if (!need_to_test || v(i,dom_lo.y,k) >= zero) {
@@ -491,9 +494,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
         ParallelFor(planeyz,[=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             Real mfy = mf_vy(i,j,0);
 
-            Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                        : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                       : two / (dz_ptr[k] + dz_ptr[k-1]);
+            Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
             Real dv_dz = (v(i, j, k) - v(i, j, k-1))*dz_inv;
             if (!need_to_test || v(i,dom_hi.y+1,k) <= zero) {
@@ -557,9 +558,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
         ParallelFor(planexz,[=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             Real mfx = mf_ux(i,j,0);
 
-            Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                        : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                       : two / (dz_ptr[k] + dz_ptr[k-1]);
+            Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
             Real du_dz = (u(i, j, k) - u(i, j, k-1))*dz_inv;
             if (!need_to_test || u(dom_lo.x,j,k) >= zero) {
@@ -583,9 +582,7 @@ ComputeStrain_S (Box bxcc, Box tbxxy, Box tbxxz, Box tbxyz, Box domain,
         ParallelFor(planexz,[=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             Real mfx = mf_ux(i,j,0);
 
-            Real dz_inv = (k == 0)     ? one / dz_ptr[0]
-                        : (k >= nz_dz) ? one / dz_ptr[nz_dz-1]
-                                       : two / (dz_ptr[k] + dz_ptr[k-1]);
+            Real dz_inv = stretched_face_dz_inv(dz_ptr, nz_dz, k, z_periodic);
 
             Real du_dz = (u(i, j, k) - u(i, j, k-1))*dz_inv;
             if (!need_to_test || u(dom_hi.x+1,j,k) <= zero) {
