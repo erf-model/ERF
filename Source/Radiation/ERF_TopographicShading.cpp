@@ -53,6 +53,11 @@ void TopographicShadingChoice::read (const std::string& prefix, Real solar_fixed
     latitude = solar_latitude;
     longitude = solar_longitude;
     radiation_interval = solar_radiation_interval;
+    // TwoStream shares the public solar inputs with RRTMGP.  Read the fixed
+    // cosine directly as well: SolverChoice parses its radiation model before
+    // command-line overrides are finalized, while this correction must use
+    // the same fixed sun selected by the eventual TwoStream sweep.
+    pp.query("fixed_solar_zenith_angle", fixed_mu);
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(shadlen) && shadlen > 0,
         "erf.shadlen must be a positive finite horizontal distance in meters");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(shading_update_interval) &&
