@@ -688,6 +688,7 @@ ERF::ERF_shared ()
 
     // Used in the fast substepping only
     lagged_delta_rt.resize(nlevs_max);
+    mp_heating.resize(nlevs_max);
     avg_xmom.resize(nlevs_max);
     avg_ymom.resize(nlevs_max);
     avg_zmom.resize(nlevs_max);

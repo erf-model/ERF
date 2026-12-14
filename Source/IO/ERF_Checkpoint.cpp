@@ -591,6 +591,11 @@ ERF::WriteCheckpointFile () const
             VisMF::Write(mf_rad, amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "Qrad"));
         }
 
+        // The lagged microphysical heating (erf.lagged_mp_heating)
+        if (solverChoice.lagged_mp_heating && mp_heating[lev]) {
+            VisMF::Write(*mp_heating[lev], amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "MPHeating"));
+        }
+
         // SHOC's carried state: its turbulence and buoyancy flux from its last call, and the
         // cloud fraction radiation reads before its next one
         if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_carried_state()) {
@@ -2396,6 +2401,17 @@ ERF::ReadCheckpointFile ()
             read_checkpoint_mf(*qheating_rates[lev],
                                MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "Qrad"),
                                lev, 0, 0, nrad, IntVect(0));
+        }
+
+        // The lagged microphysical heating. Without it (a checkpoint from a run without
+        // erf.lagged_mp_heating) it stays zero, and the first step heats impulsively.
+        if (solverChoice.lagged_mp_heating) {
+            if (!read_checkpoint_mf_if_present(*mp_heating[lev],
+                    MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MPHeating"),
+                    lev, 0, 0, 1, IntVect(0))) {
+                amrex::Print() << "Checkpoint has no lagged microphysical heating on level " << lev
+                               << "; it starts from zero" << std::endl;
+            }
         }
 
         // SHOC's carried state. Without it (a checkpoint from before it was written, or from a
