@@ -571,6 +571,36 @@ public:
         amrex::Error("erf.rans_realizability needs erf.pbl_type = None: a PBL scheme overwrites the vertical "
                      "diffusivities the cap acts on (level " + std::to_string(lev) + ")");
     }
+    // Long-tail stable mixing (ERF_LongTailMixing.H), the asymptotic length in m; 0 = off.
+    // One value for the hierarchy is reset on the levels without the k-eqn closure, as
+    // erf.rans_realizability is; a per-level list must not name a level without it.
+    query_one_or_per_level(pp, "rans_long_tail_length", rans_long_tail_length, lev, max_level);
+    if (!(rans_long_tail_length >= zero) || !std::isfinite(rans_long_tail_length)) {
+        amrex::Error("erf.rans_long_tail_length must be finite and >= 0 (m; 0 = off)");
+    }
+    if (rans_long_tail_length != zero && rans_type != RANSType::kEqn) {
+        amrex::Vector<amrex::Real> all_levels;
+        pp.getarr("rans_long_tail_length", all_levels);
+        bool uniform = true;
+        for (auto v : all_levels) { uniform = uniform && (v == all_levels[0]); }
+        if (uniform) {
+            amrex::Print() << "erf.rans_long_tail_length reset to 0 on level " << lev
+                           << " (no k-eqn closure there)" << std::endl;
+            rans_long_tail_length = zero;
+        } else {
+            amrex::Error("erf.rans_long_tail_length needs erf.rans_type = kEqn (it raises the k-eqn eddy "
+                         "viscosity; level " + std::to_string(lev) + ")");
+        }
+    }
+    if ((rans_long_tail_length != zero) && (pbl_type != PBLType::None)) {
+        amrex::Error("erf.rans_long_tail_length needs erf.pbl_type = None: a PBL scheme overwrites the vertical "
+                     "diffusivities it raises (level " + std::to_string(lev) + ")");
+    }
+    if ((rans_long_tail_length != zero) && !rans_consistent_diffusivities) {
+        amrex::Error("erf.rans_long_tail_length needs erf.rans_consistent_diffusivities = true: otherwise the "
+                     "scalar and moisture diffusivities follow nu_t / Sc_t and not the raised heat "
+                     "diffusivity (level " + std::to_string(lev) + ")");
+    }
     if (rans_lscale_from_pblh && !(rans_lscale_min > 0)) {
         amrex::Error("erf.rans_lscale_min must be > 0 with erf.rans_lscale_from_pblh");
     }
@@ -794,6 +824,7 @@ public:
         amrex::Print() << "Rt_min                      : " << Rt_min << std::endl;
         amrex::Print() << "max_geom_lscale             : " << l_g_max << std::endl;
         amrex::Print() << "rans_realizability          : " << rans_realizability << std::endl;
+        amrex::Print() << "rans_long_tail_length       : " << rans_long_tail_length << std::endl;
         amrex::Print() << "rans_shear_stencil          : " << amrex::getEnumNameString(rans_shear_stencil) << std::endl;
         amrex::Print() << "rans_moist_buoyancy         : " << rans_moist_buoyancy << std::endl;
         amrex::Print() << "dirichlet_k                 : " << dirichlet_k << std::endl;
@@ -1025,6 +1056,12 @@ public:
   // viscosity in the shear layer that leaves a crest (AL01 Eqs. 11 and 19;
   // the SST limiter form).
   amrex::Real rans_realizability = zero;
+
+  // k-eqn RANS: long-tail stable mixing (ERF_LongTailMixing.H), the asymptotic mixing length
+  // lambda in m, 0 = off. In stable cells nu_t and nu_t' are raised to at least the K_m and K_h
+  // of the ECMWF long-tail stability functions (Beljaars and Viterbo 1998), which, unlike the
+  // k-l closure, do not vanish where k does.
+  amrex::Real rans_long_tail_length = zero;
 
   // k-eqn RANS: vertical gradients of u and v in S_mn S_mn (shear production of k and the S of
   // the realizability cap): central keeps the average of the face strains, log_law uses the

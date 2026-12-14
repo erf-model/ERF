@@ -1653,6 +1653,28 @@ TEST(Plotfile2DSampledField, WindFieldsAreCatalogedAndAlwaysAvailable)
     }
 }
 
+// A level set may mix immersed-boundary diagnostics with ordinary sampled
+// state and wind fields, using the same names as the 3D plotfile.
+TEST(Plotfile2DSampledField, ImmersedDiagnosticsJoinMixedLevelSet)
+{
+    SolverChoice sc;
+    const amrex::Vector<std::string> requested{
+        "terrain_IB_mask", "ibseb_nfaces", "ibseb_tskin", "ibseb_H",
+        "theta", "u_east", "v_north", "w", "wind_speed"};
+    const auto selection = select_requested_sampled_fields(requested, sc);
+
+    ASSERT_EQ(selection.accepted.size(), requested.size());
+    for (amrex::Long i = 0; i < requested.size(); ++i) {
+        EXPECT_EQ(selection.accepted[i].name, requested[i]);
+    }
+    EXPECT_TRUE(selection.unavailable.empty());
+    for (const char* name : {"terrain_IB_mask", "ibseb_nfaces", "ibseb_tskin", "ibseb_H"}) {
+        const auto* descriptor = find_sampled_field(name);
+        ASSERT_NE(descriptor, nullptr);
+        EXPECT_STRNE(descriptor->long_name, "");
+    }
+}
+
 // Motivation: Scheme-aware availability should follow the active moisture
 // indices rather than a hard-coded microphysics switch.
 TEST(Plotfile2DSampledField, KesslerAvailabilityMatchesMoistureIndices)
@@ -1750,6 +1772,166 @@ TEST(Plotfile2DInterpolator, ModelIndexCopiesExactLevel)
 
     EXPECT_DOUBLE_EQ(dst.min(0), amrex::Real(520.0) / amrex::Real(2.0));
     EXPECT_DOUBLE_EQ(dst.max(0), amrex::Real(520.0) / amrex::Real(2.0));
+}
+
+// Immersed diagnostics describe individual cells. Sampling uses the nearest
+// center, with a lower-cell tie, so wall diagnostics are never blended with a
+// neighboring free cell.
+TEST(Plotfile2DInterpolator, ImmersedDiagnosticsUseNearestCell)
+{
+    const auto ba = make_test_boxarray();
+    amrex::DistributionMapping dm(ba);
+    amrex::MultiFab cons(ba, dm, RhoQ6_comp + 1, 0);
+    amrex::MultiFab z_phys_nd(make_test_nodal_boxarray(), dm, 1, 0);
+    amrex::MultiFab terrain_mask(ba, dm, 1, 0);
+    amrex::MultiFab nfaces(ba, dm, 1, 0);
+    amrex::MultiFab tskin(ba, dm, 1, 0);
+    amrex::MultiFab heat_flux(ba, dm, 1, 0);
+    amrex::MultiFab dst(make_test_slab_boxarray(), dm, 1, 0);
+
+    cons.setVal(0.0);
+    cons.setVal(1.0, Rho_comp, 1);
+    for (int k = 0; k <= 3; ++k) {
+        set_component_value_at_k(z_phys_nd, 0, k, amrex::Real(10.0 * k));
+    }
+    for (int k = 0; k <= 2; ++k) {
+        set_component_value_at_k(terrain_mask, 0, k, amrex::Real(k));
+        set_component_value_at_k(nfaces, 0, k, amrex::Real(2 * k));
+        set_component_value_at_k(tskin, 0, k, amrex::Real(280 + 10 * k));
+        set_component_value_at_k(heat_flux, 0, k, amrex::Real(20 * k));
+    }
+
+    const SampledImmersedSources sources{&terrain_mask, &nfaces, &tskin, &heat_flux};
+    Plotfile2DOutputDescriptor descriptor;
+    descriptor.category = DiagnosticCategory::SampledLevel;
+    descriptor.missing_value = amrex::Real(-999.0);
+    descriptor.sampled_level = SampledLevelMetadata{
+        "agl", "terrain_IB_mask",
+        SampledVerticalCoordinateMetadata{
+            "height_agl", amrex::Real(12.5), "m", amrex::Real(12.5), "m", "linear"
+        }
+    };
+
+    struct Case { const char* name; amrex::Real at_k0; amrex::Real at_k1; amrex::Real at_k2; };
+    for (const auto& field : {Case{"terrain_IB_mask", 0.0, 1.0, 2.0},
+                              Case{"ibseb_nfaces", 0.0, 2.0, 4.0},
+                              Case{"ibseb_tskin", 280.0, 290.0, 300.0},
+                              Case{"ibseb_H", 0.0, 20.0, 40.0}}) {
+        descriptor.sampled_level->source_field = field.name;
+        auto sample = [&](const char* coordinate, amrex::Real target) {
+            descriptor.sampled_level->vertical_coordinate.type = coordinate;
+            descriptor.sampled_level->vertical_coordinate.canonical_value = target;
+            fill_sampled_level_component(dst, 0, descriptor, cons, nullptr, z_phys_nd, z_phys_nd, false,
+                                         MoistureComponentIndices(), 0, 2, {}, nullptr, sources);
+            amrex::Gpu::streamSynchronize();
+        };
+
+        sample("height_agl", 12.5);
+        EXPECT_DOUBLE_EQ(dst.min(0), field.at_k1);
+        EXPECT_DOUBLE_EQ(dst.max(0), field.at_k1);
+        sample("height_agl", 10.0);
+        EXPECT_DOUBLE_EQ(dst.min(0), field.at_k0);
+        EXPECT_DOUBLE_EQ(dst.max(0), field.at_k0);
+        sample("model_index", 2.0);
+        EXPECT_DOUBLE_EQ(dst.min(0), field.at_k2);
+        EXPECT_DOUBLE_EQ(dst.max(0), field.at_k2);
+        sample("height_agl", 35.0);
+        EXPECT_DOUBLE_EQ(dst.min(0), descriptor.missing_value);
+        EXPECT_DOUBLE_EQ(dst.max(0), descriptor.missing_value);
+    }
+}
+
+// Without IBSEB the caller passes no IBSEB sources. Those fields must take the
+// missing value rather than zero, while the terrain mask is still sampled.
+TEST(Plotfile2DInterpolator, ImmersedDiagnosticsWithoutSourceAreMissing)
+{
+    const auto ba = make_test_boxarray();
+    amrex::DistributionMapping dm(ba);
+    amrex::MultiFab cons(ba, dm, RhoQ6_comp + 1, 0);
+    amrex::MultiFab z_phys_nd(make_test_nodal_boxarray(), dm, 1, 0);
+    amrex::MultiFab terrain_mask(ba, dm, 1, 0);
+    amrex::MultiFab dst(make_test_slab_boxarray(), dm, 1, 0);
+
+    cons.setVal(0.0);
+    cons.setVal(1.0, Rho_comp, 1);
+    terrain_mask.setVal(0.5);
+    for (int k = 0; k <= 3; ++k) {
+        set_component_value_at_k(z_phys_nd, 0, k, amrex::Real(10.0 * k));
+    }
+
+    SampledImmersedSources sources;
+    sources.terrain_ib_mask = &terrain_mask;
+    Plotfile2DOutputDescriptor descriptor;
+    descriptor.category = DiagnosticCategory::SampledLevel;
+    descriptor.missing_value = amrex::Real(-999.0);
+    descriptor.sampled_level = SampledLevelMetadata{
+        "agl", "terrain_IB_mask",
+        SampledVerticalCoordinateMetadata{
+            "height_agl", amrex::Real(12.5), "m", amrex::Real(12.5), "m", "nearest"
+        }
+    };
+
+    for (const char* name : {"terrain_IB_mask", "ibseb_nfaces", "ibseb_tskin", "ibseb_H"}) {
+        descriptor.sampled_level->source_field = name;
+        fill_sampled_level_component(dst, 0, descriptor, cons, nullptr, z_phys_nd, z_phys_nd, false,
+                                     MoistureComponentIndices(), 0, 2, {}, nullptr, sources);
+        amrex::Gpu::streamSynchronize();
+        const amrex::Real expected = (std::string(name) == "terrain_IB_mask")
+            ? amrex::Real(0.5) : descriptor.missing_value;
+        EXPECT_DOUBLE_EQ(dst.min(0), expected) << name;
+        EXPECT_DOUBLE_EQ(dst.max(0), expected) << name;
+    }
+}
+
+// A bottom-anchored fine grid can stop below the full domain top. Sampling
+// must use its valid cells and mark targets above that grid as unavailable.
+TEST(Plotfile2DInterpolator, PartialHeightGridUsesLocalTop)
+{
+    const auto ba = make_test_boxarray(); // k = 0..2; the full domain has k = 0..4
+    amrex::DistributionMapping dm(ba);
+    amrex::MultiFab cons(ba, dm, RhoQ6_comp + 1, 0);
+    amrex::MultiFab z_phys_cc(ba, dm, 1, 0);
+    amrex::MultiFab z_phys_nd(make_test_nodal_boxarray(), dm, 1, 0);
+    amrex::MultiFab dst(make_test_slab_boxarray(), dm, 1, 0);
+
+    cons.setVal(0.0);
+    z_phys_cc.setVal(0.0);
+    z_phys_nd.setVal(0.0);
+    for (int k = 0; k <= 2; ++k) {
+        set_component_value_at_k(cons, Rho_comp, k, amrex::Real(10.0 * (k + 1)));
+        set_component_value_at_k(z_phys_cc, 0, k, amrex::Real(1000.0 * k));
+    }
+
+    Plotfile2DOutputDescriptor descriptor;
+    descriptor.category = DiagnosticCategory::SampledLevel;
+    descriptor.missing_value = amrex::Real(-999.0);
+    descriptor.sampled_level = SampledLevelMetadata{
+        "partial", "rho",
+        SampledVerticalCoordinateMetadata{
+            "height_msl", amrex::Real(1500.0), "m", amrex::Real(1500.0), "m", "linear"
+        }
+    };
+
+    auto sample = [&] {
+        plotfile2d::fill_sampled_level_component(dst, 0, descriptor,
+                                                 cons, &z_phys_cc, z_phys_nd, z_phys_nd, true,
+                                                 MoistureComponentIndices(), 0, 4);
+        amrex::Gpu::streamSynchronize();
+    };
+    sample();
+    EXPECT_DOUBLE_EQ(dst.min(0), amrex::Real(25.0));
+    EXPECT_DOUBLE_EQ(dst.max(0), amrex::Real(25.0));
+
+    descriptor.sampled_level->vertical_coordinate.canonical_value = amrex::Real(3000.0);
+    sample();
+    EXPECT_DOUBLE_EQ(dst.min(0), descriptor.missing_value);
+    EXPECT_DOUBLE_EQ(dst.max(0), descriptor.missing_value);
+
+    descriptor.sampled_level->vertical_coordinate.type = "model_index";
+    descriptor.sampled_level->vertical_coordinate.canonical_value = amrex::Real(4.0);
+    sample();
+    EXPECT_DOUBLE_EQ(dst.min(0), descriptor.missing_value);
+    EXPECT_DOUBLE_EQ(dst.max(0), descriptor.missing_value);
 }
 
 // Motivation: Height-msl sampling should interpolate a simple synthetic
@@ -2491,6 +2673,44 @@ TEST(Plotfile2DMetadata, FormatsSampledWindLevelMetadata)
     EXPECT_EQ(descriptors[3].sampled_level->source_field, "wind_dir");
     EXPECT_EQ(descriptors[3].sampled_level->vertical_coordinate.canonical_value, amrex::Real(85000.0));
     EXPECT_EQ(descriptors[3].sampled_level->vertical_coordinate.canonical_units, "Pa");
+}
+
+// Motivation: Immersed diagnostics are sampled from a cell, so their metadata
+// must not advertise the level set's interpolation rule.
+TEST(Plotfile2DMetadata, ImmersedDiagnosticsAdvertiseNearestSampling)
+{
+    SampledLevelDefinition agl;
+    agl.name = "immersed";
+    agl.coordinate = SampledCoordinate::HeightAGL;
+    agl.units = "m";
+    agl.values = {amrex::Real(10.0)};
+    agl.fields = {"terrain_IB_mask", "ibseb_nfaces", "ibseb_tskin", "ibseb_H", "theta"};
+    agl.interpolation = SampledInterpolation::Linear;
+
+    const auto descriptors =
+        build_sampled_level_output_descriptors_from_definitions(
+            amrex::Vector<SampledLevelDefinition>{agl},
+            amrex::Vector<std::string>{},
+            SolverChoice());
+
+    ASSERT_EQ(descriptors.size(), 5u);
+    ASSERT_TRUE(descriptors[0].sampled_level.has_value());
+    ASSERT_TRUE(descriptors[1].sampled_level.has_value());
+    ASSERT_TRUE(descriptors[2].sampled_level.has_value());
+    ASSERT_TRUE(descriptors[3].sampled_level.has_value());
+    ASSERT_TRUE(descriptors[4].sampled_level.has_value());
+    EXPECT_EQ(descriptors[0].sampled_level->vertical_coordinate.interpolation, "nearest");
+    EXPECT_EQ(descriptors[1].sampled_level->vertical_coordinate.interpolation, "nearest");
+    EXPECT_EQ(descriptors[2].sampled_level->vertical_coordinate.interpolation, "nearest");
+    EXPECT_EQ(descriptors[3].sampled_level->vertical_coordinate.interpolation, "nearest");
+    EXPECT_EQ(descriptors[4].sampled_level->vertical_coordinate.interpolation, "linear");
+
+    const std::string json = format_2d_metadata_json(descriptors);
+    EXPECT_TRUE(contains(json, "\"source_field\": \"terrain_IB_mask\""));
+    EXPECT_TRUE(contains(json, "\"source_field\": \"ibseb_nfaces\""));
+    EXPECT_TRUE(contains(json, "\"source_field\": \"ibseb_tskin\""));
+    EXPECT_TRUE(contains(json, "\"source_field\": \"ibseb_H\""));
+    EXPECT_TRUE(contains(json, "\"interpolation\": \"nearest\""));
 }
 
 // Motivation: Water-path diagnostics should disappear from the available list
