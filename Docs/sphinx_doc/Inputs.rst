@@ -220,10 +220,10 @@ One further family is documented on its own page rather than here:
   ``erf.perturbation_direction``, ``erf.perturbation_layers``,
   ``erf.perturbation_offset``, ``erf.perturbation_nondimensional``,
   ``erf.perturbation_T_infinity``, ``erf.perturbation_T_intensity``,
-  ``erf.perturbation_Ug``, ``erf.perturbation_w_amp``, ``erf.perturbation_klo``,
+  ``erf.perturbation_Ug``, ``erf.perturbation_Ec``, ``erf.perturbation_w_amp``, ``erf.perturbation_klo``,
   ``erf.perturbation_khi``, ``erf.perturbation_auto``,
   ``erf.perturbation_auto_period``, ``erf.perturbation_auto_pbl_fraction``,
-  ``erf.perturbation_uniform_refresh``, ``erf.perturbation_refresh_height`` and
+  ``erf.perturbation_uniform_refresh``, ``erf.perturbation_refresh_vertical_mode``, ``erf.perturbation_refresh_height`` and
   ``erf.perturbation_refresh_wind_period`` -- are described in
   :ref:`sec:InflowTurbulenceGeneration`.
 
@@ -2734,6 +2734,20 @@ List of Parameters
 |                                        | that switches it on at such a level stops the run        |                    |                  |
 |                                        | (per-level)                                              |                    |                  |
 +----------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.rans_long_tail_length**          | k-equation RANS: long-tail stable mixing, the asymptotic | 0, or Real > 0     | 0 (off)          |
+|                                        | mixing length lambda [m]. In stable cells nu_t and nu_t' | (finite)           |                  |
+|                                        | are raised to at least K_m = l^2 S f_m(Ri) and K_h = l^2 |                    |                  |
+|                                        | S f_h(Ri) of the ECMWF long-tail functions (Beljaars and |                    |                  |
+|                                        | Viterbo 1998), 1/l = 1/(kappa z) + 1/lambda, Ri =        |                    |                  |
+|                                        | N^2/S^2, f_m = 1/(1 + 10 Ri/sqrt(1 + Ri)), f_h = 1/(1 +  |                    |                  |
+|                                        | 10 Ri sqrt(1 + Ri)), z the wall distance; unlike the     |                    |                  |
+|                                        | closure they do not vanish where k does. Needs           |                    |                  |
+|                                        | erf.rans_type = kEqn, erf.pbl_type = None and            |                    |                  |
+|                                        | erf.rans_consistent_diffusivities = true; one value      |                    |                  |
+|                                        | for the hierarchy is reset to 0 on levels without the    |                    |                  |
+|                                        | k-eqn closure, a list with different entries that        |                    |                  |
+|                                        | switches it on at such a level stops the run (per-level) |                    |                  |
++----------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.rans_shear_stencil**             | k-equation RANS: vertical gradients of u and v in the    | ``central`` or     | ``central``      |
 |                                        | strain invariant of the shear production of k and of the | ``log_law``        |                  |
 |                                        | realizability cap. ``central`` (default) averages the    |                    |                  |
@@ -4869,6 +4883,9 @@ Surface energy balance on immersed-boundary faces
 The inputs ``erf.ibseb.*`` of the surface energy balance on the walls and roofs of
 resolved buildings, and the ``ibseb_*`` plotfile variables, are listed in
 :ref:`sec:IBSEBInputs`, with the other building pages under :ref:`sec:Buildings`.
+``terrain_IB_mask``, ``ibseb_nfaces``, ``ibseb_tskin``, and ``ibseb_H`` are
+also available in sampled 2D plotfile level sets; see
+:ref:`sec:Plotfile2DSampledLevels`.
 
 .. _sec:SurfaceLayerInputs:
 

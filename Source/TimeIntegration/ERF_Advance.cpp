@@ -94,6 +94,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     bool apply_perturbations = true;
     if (solverChoice.use_perturbation(lev))
     {
+        turbPert_resolve_height_bounds(lev);
         if (solverChoice.perturbation_auto) {
             turbPert_update_automatic(lev, time);
         }

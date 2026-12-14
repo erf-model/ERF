@@ -455,6 +455,8 @@ build_sampled_level_output_descriptors_from_definitions (
             }
 
             for (const auto& field : field_selection.accepted) {
+                const std::string field_interpolation =
+                    sampled_field_is_immersed_diagnostic(field.id) ? "nearest" : interpolation_name;
                 Plotfile2DOutputDescriptor descriptor;
                 descriptor.name = sampled_output_name(field.name, level_set.coordinate, value, coordinate_units);
                 descriptor.long_name = std::string(field.long_name) + " sampled on " +
@@ -472,7 +474,7 @@ build_sampled_level_output_descriptors_from_definitions (
                         coordinate_units,
                         canonical_value,
                         canonical_units,
-                        interpolation_name
+                        field_interpolation
                     }
                 };
 
