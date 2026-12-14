@@ -72,7 +72,8 @@ void compute_gradp_z (const amrex::MultiFab& p,
                       const eb_& ebfact,
                       amrex::Vector<amrex::MultiFab>& gradp,
                       const SolverChoice& solverChoice,
-                      bool use_zcc);
+                      bool use_zcc,
+                      bool periodic_z = false);
 
 void compute_gradp_hse (const amrex::MultiFab& p,
                         const amrex::MultiFab& rhopert,

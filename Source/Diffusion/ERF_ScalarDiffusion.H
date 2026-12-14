@@ -310,7 +310,8 @@ StretchedScalarGradient (
   const int klo,
   const int khi,
   const bool ext_dir_lo,
-  const bool ext_dir_hi) noexcept
+  const bool ext_dir_hi,
+  const bool periodic_z = false) noexcept
 {
   if (ext_dir_lo) {
     const auto w = StretchedDiffusionDirichletWeights(dz[k], dz[k + 1]);
@@ -327,9 +328,12 @@ StretchedScalarGradient (
              w.c2 * scalar(i, j, k - 1, scalar_comp) +
              w.c3 * scalar(i, j, k - 2, scalar_comp)));
   }
-  const amrex::Real inv = (k == klo) ? amrex::Real(1.0) / dz[k]
+  const amrex::Real inv = (k == klo)
+                            ? (periodic_z ? amrex::Real(2.0) / (dz[klo] + dz[khi])
+                                          : amrex::Real(1.0) / dz[k])
                           : (k == khi + 1)
-                            ? amrex::Real(1.0) / dz[k - 1]
+                            ? (periodic_z ? amrex::Real(2.0) / (dz[klo] + dz[khi])
+                                          : amrex::Real(1.0) / dz[k - 1])
                             : amrex::Real(2.0) / (dz[k] + dz[k - 1]);
   return inv *
          (scalar(i, j, k, scalar_comp) - scalar(i, j, k - 1, scalar_comp));
@@ -1055,8 +1059,9 @@ BuildScalarDiffusionFluxes_S_Impl (
     const bool on_surface =
       (surface.zlo && k == dom_lo.z) ||
       (surface.zhi && k == dom_hi.z + 1);
+    const bool periodic_z = (bc_ptr[bc_comp].lo(2) == ERFBCType::int_dir);
     const Real grad = StretchedScalarGradient(
-      scalar, scalar_comp, i, j, k, dz, klo, khi, ext_lo, ext_hi);
+      scalar, scalar_comp, i, j, k, dz, klo, khi, ext_lo, ext_hi, periodic_z);
     if (on_surface && prescribed.use_z_on_side) {
       zflux(i, j, k, flux_comp) = prescribed.z(i, j, k, prescribed.z_comp);
     } else if (on_surface) {

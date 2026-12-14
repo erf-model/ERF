@@ -1,3 +1,5 @@
+#include <limits>
+
 #include <AMReX_MultiFab.H>
 #include <AMReX_ArrayLim.H>
 #include "AMReX_BCRec.H"
@@ -170,7 +172,12 @@ void make_gradp_pert (int level,
     const bool l_eb_terrain    = (solverChoice.terrain_type == TerrainType::EB);
 
     const bool l_use_pert_pres = (solverChoice.use_pert_pres_gradient);
-    const int  domain_klo      = geom.Domain().smallEnd(2);
+
+    // With z periodic in the dycore, the pressure is also needed in the periodic ghost cells below
+    //    the domain, for its gradient on the bottom face
+    const bool periodic_z      = solverChoice.dycore_periodic_z(geom.isPeriodic(2), level);
+    const int  domain_klo      = periodic_z ? std::numeric_limits<int>::lowest()
+                                            : geom.Domain().smallEnd(2);
     //
     // Note that we only recompute gradp if compressible;
     //      if anelastic or pseudo-incompressible then we have computed gradp in the projection
@@ -258,7 +265,7 @@ void make_gradp_pert (int level,
         }
 
         compute_gradp_z(p,geom,z_phys_cc,ebfact,gradp,solverChoice,
-                        solverChoice.zcc_vertical_metric(level));
+                        solverChoice.zcc_vertical_metric(level), periodic_z);
 
     } // FullyCompressible
 }
@@ -595,6 +602,8 @@ compute_gradp_xy (const MultiFab& p,
  * @param[in] solverChoice Solver options.
  * @param[in] use_zcc Use the distance between the cell centers (z_phys_cc) rather than dz:
  *                    SolverChoice::zcc_vertical_metric of the level
+ * @param[in] periodic_z Also compute gpz on the bottom and top faces, from p in the periodic
+ *                       ghost cells (SolverChoice::dycore_periodic_z of the level)
  */
 void
 compute_gradp_z (const MultiFab& p,
@@ -603,7 +612,8 @@ compute_gradp_z (const MultiFab& p,
                  const eb_& ebfact,
                  Vector<MultiFab>& gradp,
                  const SolverChoice& solverChoice,
-                 bool use_zcc)
+                 bool use_zcc,
+                 bool periodic_z)
 {
     const bool l_use_terrain_fitted_coords = use_zcc;
 
@@ -623,11 +633,11 @@ compute_gradp_z (const MultiFab& p,
     {
         Box tbz = mfi.nodaltilebox(2);
 
-        // We don't compute gpz on the bottom or top domain boundary
-        if (tbz.smallEnd(2) == domain_klo) {
+        // We don't compute gpz on the bottom or top domain boundary unless z is periodic there
+        if (!periodic_z && tbz.smallEnd(2) == domain_klo) {
             tbz.growLo(2,-1);
         }
-        if (tbz.bigEnd(2) == domain_khi+1) {
+        if (!periodic_z && tbz.bigEnd(2) == domain_khi+1) {
             tbz.growHi(2,-1);
         }
 

@@ -212,6 +212,57 @@ TEST(SEBSoilMoisture, ForceRestoreHeatCapacityFromNoahMPSoil)
                   Real(86400.0)), c_s);
 }
 
+TEST(SEBSoilMoisture, SurfaceHeatCapacityFromSoilWaterIsNoilhanPlantonEq9)
+{
+    // erf.radiation.seb_heat_capacity_from_soil_water: 1 / C_G of Noilhan and Planton
+    // (1989), Eq. (9), C_G = 2 sqrt(pi / (lambda c tau)), with Noah-MP's unfrozen heat
+    // capacity and conductivity (SoilThermalPropertyMod) and the soil rows of
+    // NoahmpTable.TBL, over one day. The values were computed by a separate Python script
+    // that reads NoahmpTable.TBL itself, not from the functions tested here.
+    const Real tau = Real(86400.0);
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-12) : Real(2.0e-5);
+    const auto c_s = [tau] (int cat, Real theta) {
+        const NoahMPSoilParams* s = noahmp_soil_params(cat);
+        return seb_soil_surface_heat_capacity(theta, s->smc_max, s->quartz,
+                                              noahmp_soil_heat_capacity, tau);
+    };
+    struct Case { int cat; Real theta; double expected; };
+    const Case cases[] = {
+        {6,  Real(0.30), 147873.70801074686},  // loam
+        {1,  Real(0.10), 136396.3709675852},   // sand
+        {12, Real(0.40), 153571.36336293488},  // clay
+        {6,  Real(0.05), 51425.968751710934},  // loam below a saturation of 0.1: Kersten 0
+        {6,  Real(0.0),  40514.83595640923},   // dry loam
+    };
+    for (const Case& k : cases) {
+        EXPECT_NEAR(c_s(k.cat, k.theta), Real(k.expected), rel * Real(k.expected))
+            << "category " << k.cat << " at " << k.theta;
+    }
+    // The water content is held in [0, porosity]: below 0 the dry soil, above the
+    // porosity the saturated soil (loam, MAXSMC 0.439).
+    EXPECT_EQ(c_s(6, Real(-0.1)), c_s(6, Real(0.0)));
+    EXPECT_EQ(c_s(6, Real(0.5)), c_s(6, Real(0.439)));
+    EXPECT_NEAR(c_s(6, Real(0.5)), Real(178188.20687981186), rel * Real(178188.20687981186));
+    // The same as the heat capacity the start-up derives from one water content
+    // (RadChoice::init_params with seb_soil_type), at that water content.
+    const NoahMPSoilParams* loam = noahmp_soil_params(6);
+    EXPECT_EQ(c_s(6, Real(0.3)),
+              seb_force_restore_heat_capacity(
+                  seb_soil_thermal_conductivity(Real(0.3), loam->smc_max, loam->quartz),
+                  seb_soil_heat_capacity(Real(0.3), loam->smc_max, noahmp_soil_heat_capacity), tau));
+    // A wetter soil holds more heat and conducts better, in every usable category.
+    for (int cat = 1; cat <= noahmp_num_soil_categories; ++cat) {
+        if (cat == 14) { continue; }  // water
+        const Real sat = noahmp_soil_params(cat)->smc_max;
+        Real prev = c_s(cat, Real(0.0));
+        for (int n = 1; n <= 10; ++n) {
+            const Real next = c_s(cat, sat * Real(n) / Real(10));
+            EXPECT_GT(next, prev) << "category " << cat << " at " << n << "/10 of the porosity";
+            prev = next;
+        }
+    }
+}
+
 TEST(SEBSoilMoisture, AerodynamicResistanceIsTheSurfaceLayersLimitedCmPsih)
 {
     using namespace erf_surface_moisture;
