@@ -313,19 +313,17 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
         // a coarse/fine value: the projection keeps it (homogeneous Neumann for phi) and every
         // other fill puts the boundary value back, so the momentum the projection balances must be
         // that value too.  Keep it across the fill.
-        const bool xlo_in = (domain_bc_type[0] == "Inflow");
-        const bool xhi_in = (domain_bc_type[3] == "Inflow");
-        const bool ylo_in = (domain_bc_type[1] == "Inflow");
-        const bool yhi_in = (domain_bc_type[4] == "Inflow");
+        // (x faces: dir 0, y faces: dir 1; domain_bc_type holds the low faces in 0-2, the high ones in 3-5)
         const Box& domain = Geom(lev).Domain();
-        MultiFab xmom_bc, ymom_bc;
-        if (xlo_in || xhi_in) {
-            xmom_bc.define(mom_mf[IntVars::xmom].boxArray(), mom_mf[IntVars::xmom].DistributionMap(), 1, 0);
-            MultiFab::Copy(xmom_bc, mom_mf[IntVars::xmom], 0, 0, 1, 0);
-        }
-        if (ylo_in || yhi_in) {
-            ymom_bc.define(mom_mf[IntVars::ymom].boxArray(), mom_mf[IntVars::ymom].DistributionMap(), 1, 0);
-            MultiFab::Copy(ymom_bc, mom_mf[IntVars::ymom], 0, 0, 1, 0);
+        Array<MultiFab,2> mom_bc;
+        Array<bool,2> has_inflow;
+        for (int dir = 0; dir < 2; ++dir) {
+            has_inflow[dir] = (domain_bc_type[dir] == "Inflow" || domain_bc_type[dir+3] == "Inflow");
+            if (has_inflow[dir]) {
+                const MultiFab& mom = mom_mf[IntVars::xmom+dir];
+                mom_bc[dir].define(mom.boxArray(), mom.DistributionMap(), 1, 0);
+                MultiFab::Copy(mom_bc[dir], mom, 0, 0, 1, 0);
+            }
         }
 
         set_cf_fill_options(lev, true);
@@ -333,37 +331,21 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
         FillSetZMomentumCF(lev, l_time, mom_mf[IntVars::zmom]);
         set_cf_fill_options(lev, false);
 
-        if (xlo_in || xhi_in) {
-            for (MFIter mfi(mom_mf[IntVars::xmom]); mfi.isValid(); ++mfi) {
+        for (int dir = 0; dir < 2; ++dir) {
+            if (!has_inflow[dir]) { continue; }
+            for (MFIter mfi(mom_mf[IntVars::xmom+dir]); mfi.isValid(); ++mfi) {
                 const Box& vbx = mfi.validbox();
-                const Array4<Real>& mom_arr = mom_mf[IntVars::xmom].array(mfi);
-                const Array4<const Real>& bc_arr = xmom_bc.const_array(mfi);
-                if (xlo_in && vbx.smallEnd(0) == domain.smallEnd(0)) {
-                    ParallelFor(makeSlab(vbx,0,domain.smallEnd(0)), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-                        mom_arr(i,j,k) = bc_arr(i,j,k);
-                    });
-                }
-                if (xhi_in && vbx.bigEnd(0) == domain.bigEnd(0)+1) {
-                    ParallelFor(makeSlab(vbx,0,domain.bigEnd(0)+1), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-                        mom_arr(i,j,k) = bc_arr(i,j,k);
-                    });
-                }
-            }
-        }
-        if (ylo_in || yhi_in) {
-            for (MFIter mfi(mom_mf[IntVars::ymom]); mfi.isValid(); ++mfi) {
-                const Box& vbx = mfi.validbox();
-                const Array4<Real>& mom_arr = mom_mf[IntVars::ymom].array(mfi);
-                const Array4<const Real>& bc_arr = ymom_bc.const_array(mfi);
-                if (ylo_in && vbx.smallEnd(1) == domain.smallEnd(1)) {
-                    ParallelFor(makeSlab(vbx,1,domain.smallEnd(1)), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-                        mom_arr(i,j,k) = bc_arr(i,j,k);
-                    });
-                }
-                if (yhi_in && vbx.bigEnd(1) == domain.bigEnd(1)+1) {
-                    ParallelFor(makeSlab(vbx,1,domain.bigEnd(1)+1), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-                        mom_arr(i,j,k) = bc_arr(i,j,k);
-                    });
+                const Array4<Real>& mom_arr = mom_mf[IntVars::xmom+dir].array(mfi);
+                const Array4<const Real>& bc_arr = mom_bc[dir].const_array(mfi);
+                for (int side = 0; side < 2; ++side) {
+                    // The index of the domain face and of the box's own face on that side
+                    const int dom_face = (side == 0) ? domain.smallEnd(dir) : domain.bigEnd(dir)+1;
+                    const int box_face = (side == 0) ? vbx.smallEnd(dir) : vbx.bigEnd(dir);
+                    if (domain_bc_type[dir+3*side] == "Inflow" && box_face == dom_face) {
+                        ParallelFor(makeSlab(vbx,dir,dom_face), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                            mom_arr(i,j,k) = bc_arr(i,j,k);
+                        });
+                    }
                 }
             }
         }
