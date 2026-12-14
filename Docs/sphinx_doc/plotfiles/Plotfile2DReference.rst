@@ -845,8 +845,9 @@ Enabling ``erf.if_building_shading`` adds ``building_shadow``, which is 1 where
 an intervening building blocks direct sunlight. Terrain and building shadows are
 combined once before their direct shortwave correction reaches the land model.
 
-``terrain_direct_factor`` multiplies the horizontal direct shortwave flux.
-It is 0 in a cast shadow and can exceed 1 on a sun-facing slope.
+``terrain_direct_factor`` multiplies the horizontal direct shortwave flux after
+the enabled terrain and building shadow masks are combined. It is 0 in either
+kind of cast shadow and can exceed 1 on a sun-facing slope.
 ``terrain_incidence`` is the nonnegative cosine of the angle between the sun
 direction and the terrain normal. If RRTMGP's interval-averaged zenith cosine
 is at or below ``1.e-4``, the mask is 0 and the direct factor is 1. If the
@@ -863,9 +864,10 @@ corrected flux.
 
 These fields update with radiation at ``erf.rad_freq_in_steps`` and remain
 fixed between radiation updates. More frequent plotfiles do not cause more
-frequent shadow calculations. Before the first radiation update, all five
-diagnostics use the missing value ``-999``. They are selectable only when
-``erf.topo_shading`` or ``erf.slope_rad`` is enabled.
+frequent shadow calculations. Before the first radiation update, the radiation
+diagnostics use the missing value ``-999``. The terrain correction diagnostics
+are selectable when a terrain, slope, or building correction is enabled;
+``building_shadow`` is selectable only with ``erf.if_building_shading``.
 
 To visualize the mask and its effect, add these outputs to a case with terrain
 correction enabled:

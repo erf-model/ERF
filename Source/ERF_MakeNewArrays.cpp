@@ -1274,6 +1274,7 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
         // Regridding changes both the level grids and, for a fileless real-data level, the
         // interpolated z_phys. Rebuild its mapped roof and EB factories before blanking.
         if (defer_fitted_building_eb()) { build_fitted_building_eb(lev); }
+        build_immersed_building_heights(lev);
         make_terrain_blanking(lev);
         if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
             immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }

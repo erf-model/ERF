@@ -163,7 +163,8 @@ void TopographicShading::initialize_geometry (int lev, const TopographicShadingC
         }
         if (!patch.ok()) { continue; }
         for (int d = 0; d < 2; ++d) {
-            const Real cells = choice.topo_shading ? choice.shadlen*max_map[d]/dx[d] : 0;
+            const Real cells = (choice.topo_shading || choice.if_building_shading)
+                ? choice.shadlen*max_map[d]/dx[d] : 0;
             const int ng = int(std::min(Real(dom.length(d)), std::ceil(cells))) + 2;
             patch.grow(d, ng);
             // Wrapped coordinates must be addressable in this one patch.

@@ -2753,6 +2753,7 @@ ERF::ReadCheckpointFile ()
     if (defer_fitted_building_eb()) {
         for (int lev = 0; lev <= finest_level; ++lev) {
             build_fitted_building_eb(lev);
+            build_immersed_building_heights(lev);
             make_terrain_blanking(lev);
             check_if_cf_mismatch(lev);
             if (immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }

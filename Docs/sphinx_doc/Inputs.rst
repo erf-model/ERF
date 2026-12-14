@@ -5722,10 +5722,11 @@ to a configured RRTMGP case on static fitted terrain:
    erf.rad_freq_in_steps = 1
    amr.no_box_split_dir = 2
 
-The search includes terrain on other MPI ranks and periodic images within
-``erf.shadlen``. It stops at a nonperiodic domain boundary. Terrain farther
-away than the search distance cannot cast a shadow on the target cell.
-Increasing the distance increases the terrain cache size and search work.
+The search includes terrain and resolved building heights on other MPI ranks
+and periodic images within ``erf.shadlen``. It stops at a nonperiodic domain
+boundary. An occluder farther away than the search distance cannot cast a
+shadow on the target cell. Increasing the distance increases the search-cache
+size and work.
 Horizontal column boxes must be disjoint; ``amr.no_box_split_dir = 2`` is the
 ERF default and satisfies this requirement.
 

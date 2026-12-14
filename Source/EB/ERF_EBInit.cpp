@@ -66,6 +66,18 @@ prolong_surface_field (const MultiFab& coarse, int source_lev, int lev,
     return fine;
 }
 
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+Real
+wrf_building_node_height (const Array4<const Real>& h, const Dim3& hlo, const Dim3& hhi,
+                          int hk, int i, int j) noexcept
+{
+    const int i0 = amrex::min(amrex::max(i-1,hlo.x),hhi.x);
+    const int i1 = amrex::min(amrex::max(i,  hlo.x),hhi.x);
+    const int j0 = amrex::min(amrex::max(j-1,hlo.y),hhi.y);
+    const int j1 = amrex::min(amrex::max(j,  hlo.y),hhi.y);
+    return Real(0.25) * (h(i0,j0,hk) + h(i1,j0,hk) + h(i0,j1,hk) + h(i1,j1,hk));
+}
+
 } // namespace
 
 /**
@@ -128,23 +140,49 @@ ERF::build_immersed_building_heights (int lev)
                                               grids[lev], dmap[lev], refRatio());
             wrf_height = prolonged.get();
         }
-        out->ParallelCopy(*wrf_height, 0, 0, 1);
+        // WRF heights are cell-centered.  The fitted TerrainIF first averages
+        // the four touching mass points to every roof node and then linearly
+        // interpolates those nodes.  Store that same resolved AGL height at
+        // the mass point used by the radiation ray, rather than the raw WRF
+        // field, so the diagnostic and shadow geometry agree with the EB.
+        for (MFIter mfi(*out); mfi.isValid(); ++mfi) {
+            const auto dst = out->array(mfi);
+            const auto h = wrf_height->const_array(mfi);
+            const Dim3 hlo = lbound((*wrf_height)[mfi].box());
+            const Dim3 hhi = ubound((*wrf_height)[mfi].box());
+            const int hk = (*wrf_height)[mfi].box().smallEnd(2);
+            const Real zero_local = zero;
+            ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                dst(i,j,k) = amrex::max(zero_local, Real(0.25) *
+                    (wrf_building_node_height(h,hlo,hhi,hk,i,j) +
+                     wrf_building_node_height(h,hlo,hhi,hk,i+1,j) +
+                     wrf_building_node_height(h,hlo,hhi,hk,i,j+1) +
+                     wrf_building_node_height(h,hlo,hhi,hk,i+1,j+1)));
+            });
+        }
         return;
     }
 
     const int k0 = geom[lev].Domain().smallEnd(2);
-    Box nodes = surroundingNodes(geom[lev].Domain());
-    nodes.makeSlab(2, k0);
-    FArrayBox heights(nodes, 1, The_Managed_Arena());
-    heights.setVal<RunOn::Host>(zero);
-    prob->init_buildings_surface(geom[lev], heights, 0.0);
-    const auto h = heights.const_array();
+    // Initializers accept the requested FAB extent.  Retain one small nodal
+    // FAB per local output box instead of allocating a full-domain FAB on
+    // every rank solely to form this diagnostic.
+    Vector<std::unique_ptr<FArrayBox>> local_heights;
+    local_heights.reserve(out->local_size());
+    const Real zero_local = zero;
     for (MFIter mfi(*out); mfi.isValid(); ++mfi) {
+        Box nodes = surroundingNodes(mfi.validbox());
+        nodes.makeSlab(2, k0);
+        local_heights.push_back(std::make_unique<FArrayBox>(nodes, 1, The_Managed_Arena()));
+        auto& heights = *local_heights.back();
+        heights.setVal<RunOn::Host>(zero);
+        prob->init_buildings_surface(geom[lev], heights, 0.0);
+        const auto h = heights.const_array();
         const auto dst = out->array(mfi);
         ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             // TerrainIF linearly interpolates nodal heights, hence this is its
             // height at the mass point and is the field ray tracing should use.
-            dst(i,j,k) = amrex::max(zero, Real(0.25) *
+            dst(i,j,k) = amrex::max(zero_local, Real(0.25) *
                 (h(i,j,k0) + h(i+1,j,k0) + h(i,j+1,k0) + h(i+1,j+1,k0)));
         });
     }

@@ -89,6 +89,16 @@ void fill_lat_lon (MultiFab& lat, MultiFab& lon)
     }
 }
 
+void fill_building_wall (MultiFab& building, int wall_i, Real height)
+{
+    for (MFIter mfi(building); mfi.isValid(); ++mfi) {
+        auto b = building.array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            b(i,j,k) = i == wall_i ? height : Real(0);
+        });
+    }
+}
+
 void copy_surface_plane (MultiFab& surface, const MultiFab& soil)
 {
     for (MFIter mfi(surface); mfi.isValid(); ++mfi) {
@@ -246,12 +256,7 @@ TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
     TerrainCase c;
     c.terrain(0);
     MultiFab building(c.ba,c.dm,1,0);
-    for (MFIter mfi(building); mfi.isValid(); ++mfi) {
-        auto b = building.array(mfi);
-        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i,int j,int k) {
-            b(i,j,k) = i == 10 ? Real(10) : Real(0);
-        });
-    }
+    fill_building_wall(building, 10, Real(10));
     c.choice.topo_shading = false;
     c.choice.slope_rad = false;
     c.choice.if_building_shading = true;
@@ -264,6 +269,12 @@ TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
         if (i < 10 && i > 0) {
             EXPECT_EQ(a(i,j,0,T::BuildingShadow),1);
             EXPECT_EQ(a(i,j,0,T::Shadow),0);
+            EXPECT_EQ(a(i,j,0,T::DirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::TerrainSW),100);
+        } else if (i > 10) {
+            EXPECT_EQ(a(i,j,0,T::BuildingShadow),0);
+            EXPECT_EQ(a(i,j,0,T::DirectFactor),1);
+            EXPECT_EQ(a(i,j,0,T::TerrainSW),400);
         }
     });
 }
