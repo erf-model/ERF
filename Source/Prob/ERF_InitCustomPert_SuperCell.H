@@ -7,7 +7,9 @@
 
     const int khi = geomdata.Domain().bigEnd()[2];
 
-    AMREX_ALWAYS_ASSERT(bx.length()[2] == khi+1);
+    // The background profile below covers the whole column and is read at each cell's own k,
+    //    so a box may hold any part of the column (grids split in z, a refined patch aloft)
+    AMREX_ALWAYS_ASSERT(bx.smallEnd(2) >= 0 && bx.bigEnd(2) <= khi);
 
     ParmParse pp_prob("prob");
     Real q_t = amrex::Real(0.02);
@@ -59,11 +61,11 @@
 
     if (use_z_phys) {
         HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(),h_p.data(),h_q_v.data(),m_zlevels_stag[lev].data(),khi,
-                                                 q_t,eq_pot_temp,sat_method,true,height,z_tr,
+                                                 q_t,eq_pot_temp,sat_method,sc.gravity,true,height,z_tr,
                                                  theta_0, theta_tr, T_tr);
     } else {
         HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(),h_p.data(),h_q_v.data(),dz,geomdata.ProbLo(2),khi,
-                                                 q_t,eq_pot_temp,sat_method,true,height,z_tr,
+                                                 q_t,eq_pot_temp,sat_method,sc.gravity,true,height,z_tr,
                                                  theta_0, theta_tr, T_tr);
     }
 

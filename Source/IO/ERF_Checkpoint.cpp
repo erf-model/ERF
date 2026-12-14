@@ -591,6 +591,11 @@ ERF::WriteCheckpointFile () const
             VisMF::Write(mf_rad, amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "Qrad"));
         }
 
+        // The lagged microphysical heating (erf.lagged_mp_heating)
+        if (solverChoice.lagged_mp_heating && mp_heating[lev]) {
+            VisMF::Write(*mp_heating[lev], amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "MPHeating"));
+        }
+
         // SHOC's carried state: its turbulence and buoyancy flux from its last call, and the
         // cloud fraction radiation reads before its next one
         if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_carried_state()) {
@@ -751,6 +756,22 @@ ERF::WriteCheckpointFile () const
                                                                     "SOILTYPE_" + std::to_string(nt)));
                 }
             }
+
+            if (underlying_lmask_lev[lev]) {
+                MultiFab underlying_at_t(ba2d[lev], dmap[lev], 1, ng);
+                for (MFIter mfi(underlying_at_t); mfi.isValid(); ++mfi) {
+                    const Box& bx = mfi.growntilebox();
+                    Array4<int>  const& src_arr = underlying_lmask_lev[lev]->array(mfi);
+                    Array4<Real> const& dst_arr = underlying_at_t.array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                    {
+                        dst_arr(i,j,k) = Real(src_arr(i,j,k));
+                    });
+                }
+                VisMF::Write(underlying_at_t,
+                             MultiFabFileFullPrefix(lev, checkpointname, "Level_",
+                                                    "LMASK_UNDERLYING_0"));
+            }
         }
 
         if (urb_frac_lev[lev][0]) {
@@ -863,6 +884,17 @@ ERF::WriteCheckpointFile () const
 
     if (m_SurfaceModel) {
         m_SurfaceModel->WriteCheckpoint(checkpointname);
+    }
+
+    if (solverChoice.if_momentum_ramp_delay > zero || solverChoice.if_momentum_ramp_duration > zero) {
+        if (ParallelDescriptor::IOProcessor()) {
+            const std::string filename = checkpointname + "/IFMomentumLevelCreationTime";
+            std::ofstream output(filename);
+            if (!output.good()) { FileOpenFailed(filename); }
+            output.precision(17);
+            output << if_level_creation_time.size() << '\n';
+            for (double creation_time : if_level_creation_time) { output << creation_time << '\n'; }
+        }
     }
 
     // Write zlevels to its own directory and read it as well, similar to bdy data
@@ -1765,6 +1797,32 @@ ERF::ReadCheckpointFile ()
         }
     }
 
+    if (solverChoice.if_momentum_ramp_delay > zero || solverChoice.if_momentum_ramp_duration > zero) {
+        const std::string filename = restart_chkfile + "/IFMomentumLevelCreationTime";
+        if (FileExists(filename)) {
+            Vector<char> chars;
+            ParallelDescriptor::ReadAndBcastFile(filename, chars);
+            std::istringstream input(std::string(chars.dataPtr()));
+            int count = 0;
+            input >> count;
+            if (count != static_cast<int>(if_level_creation_time.size())) {
+                Abort("Invalid level count in " + filename);
+            }
+            for (double& creation_time : if_level_creation_time) {
+                if (!(input >> creation_time)) { Abort("Invalid creation time in " + filename); }
+            }
+        } else {
+            // Older checkpoints have no ramp state. Their existing levels have already
+            // been running without this ramp; keep their drag fully active.
+            for (int lev = 0; lev <= finest_level; ++lev) {
+                if_level_creation_time[lev] = t_new[lev] -
+                    solverChoice.if_momentum_ramp_delay - solverChoice.if_momentum_ramp_duration;
+            }
+            Print() << "NOTE: restart checkpoint has no immersed momentum ramp state; "
+                       "existing levels retain full building drag.\n";
+        }
+    }
+
     // read in array of t_avg_cnt
     //
     // NOTE: this must come after the loop above, because MakeNewLevelFromScratch ->
@@ -2345,6 +2403,17 @@ ERF::ReadCheckpointFile ()
                                lev, 0, 0, nrad, IntVect(0));
         }
 
+        // The lagged microphysical heating. Without it (a checkpoint from a run without
+        // erf.lagged_mp_heating) it stays zero, and the first step heats impulsively.
+        if (solverChoice.lagged_mp_heating) {
+            if (!read_checkpoint_mf_if_present(*mp_heating[lev],
+                    MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MPHeating"),
+                    lev, 0, 0, 1, IntVect(0))) {
+                amrex::Print() << "Checkpoint has no lagged microphysical heating on level " << lev
+                               << "; it starts from zero" << std::endl;
+            }
+        }
+
         // SHOC's carried state. Without it (a checkpoint from before it was written, or from a
         // run without SHOC on this level) SHOC starts afresh, as on a new level.
         if (native_shoc_driver[lev]) {
@@ -2447,9 +2516,46 @@ ERF::ReadCheckpointFile ()
             lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
         }
 
-        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
-            !immersed_forcing_active(lev)) {
+        std::string UnderlyingLMaskFileName = MultiFabFileFullPrefix(
+            lev, restart_chkfile, "Level_", "LMASK_UNDERLYING_0_H");
+        if (erf_checkpoint::file_exists_on_io(UnderlyingLMaskFileName))
+        {
+            amrex::Print() << "Reading underlying LMASK data" << std::endl;
+            ng = vars_new[lev][Vars::cons].nGrowVect(); ng[2]=0;
+            MultiFab underlying_at_t(ba2d[lev], dmap[lev], 1, ng);
+            read_checkpoint_mf(underlying_at_t,
+                               MultiFabFileFullPrefix(lev, restart_chkfile, "Level_",
+                                                      "LMASK_UNDERLYING_0"),
+                               lev, 0, 0, 1, ng, /*src_ghosts=*/true);
+            underlying_lmask_lev[lev] = std::make_unique<iMultiFab>(ba2d[lev], dmap[lev], 1, ng);
+            for (MFIter mfi(underlying_at_t); mfi.isValid(); ++mfi) {
+                const Box& bx = mfi.growntilebox();
+                Array4<int>  const& dst_arr = underlying_lmask_lev[lev]->array(mfi);
+                Array4<Real> const& src_arr = underlying_at_t.array(mfi);
+                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                {
+                    dst_arr(i,j,k) = int(src_arr(i,j,k));
+                });
+            }
+        } else if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+            // A checkpoint predating LMASK_UNDERLYING_0 cannot tell whether an old
+            // immersed footprint covered land or water.  Retain the historical
+            // land fallback before taking its baseline copy.
             erf_checkpoint_landmask::restore_coarse_building_landmask(*lmask_lev[lev][0]);
+            capture_underlying_landmask(lev);
+        }
+
+        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+            if (immersed_forcing_active(lev)) {
+                // The checkpoint may predate the buffer or have a different fine patch.
+                sync_immersed_landmask(lev);
+            } else if (underlying_lmask_lev[lev]) {
+                // The checkpoint may have been written while buildings were active on this
+                // level.  Disabling them restores the original land/water classification.
+                iMultiFab::Copy(*lmask_lev[lev][0], *underlying_lmask_lev[lev],
+                                0, 0, 1, lmask_lev[lev][0]->nGrowVect());
+                lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
+            }
         }
 
         // See if we wrote out SST data
@@ -2629,7 +2735,7 @@ ERF::ReadCheckpointFile ()
 #endif
     } // for lev
 
-    // The wrfinput land and soil fields that no land model takes: data of the initial time,
+    // The wrfinput land, building and soil fields that no land model takes: data of the initial time,
     // restored onto this run's grids. Every restart restores what the checkpoint holds,
     // also one that does not use the fields (the balance off, or a land model): they then
     // reach the next checkpoint, and a later restart with the balance still finds them.
@@ -2654,6 +2760,18 @@ ERF::ReadCheckpointFile ()
                        "model, from a wrfinput file that gave none, or before these fields "
                        "were stored. None is restored, and the wrfinput file is not read again "
                        "on a restart.\n";
+        }
+    }
+
+    // Deferred fitted building geometry needs each level's actual z_phys restored above;
+    // WRFInput may also need its optional building_heights fields. Reconstruct coarse to fine
+    // so a fileless level can inherit the closest coarser WRF source.
+    if (defer_fitted_building_eb()) {
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            build_fitted_building_eb(lev);
+            make_terrain_blanking(lev);
+            check_if_cf_mismatch(lev);
+            if (immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
         }
     }
 

@@ -575,6 +575,10 @@ bool check_wdm6_activity (PlotFileData& initial, PlotFileData& checkpoint,
     MultiFab qc_final = checkpoint.get(0, "qc");
     MultiFab nc_final = checkpoint.get(0, "nc");
     MultiFab nn_final = checkpoint.get(0, "nn");
+    // Plotfile nn is RhoQ8/rho in #/kg; WDM6 seeds and bounds nn as a
+    // concentration (m^-3), so compare rho * nn against ccn0.
+    MultiFab rho_final = checkpoint.get(0, "density");
+    MultiFab::Multiply(nn_final, rho_final, 0, 0, 1, 0);
     const Real cloud_mass = integral(checkpoint, "qc");
     const Real cloud_drop_number_max = nc_final.max(0, 0, false);
     const Real ccn0 = Real(1000.0e6);
