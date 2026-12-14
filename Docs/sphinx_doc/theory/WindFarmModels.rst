@@ -349,7 +349,7 @@ The following are the inputs required for wind farm simulations.
 
 .. code-block:: cpp
 
-    // The parametrization model - Fitch, EWP, SimpleActuatorDisk
+    // The parametrization model - Fitch, EWP, SimpleActuatorDisk, GeneralAD
     erf.windfarm_type = "Fitch"
 
     // How are the turbine locations specified? - using latitude-longitude
