@@ -434,4 +434,190 @@ amrex::Real seb_soil_surface_heat_capacity (amrex::Real theta, amrex::Real theta
                                            seb_soil_heat_capacity(w, theta_sat, c_soil), tau);
 }
 
+/** @brief Depth d_1 [m] Noilhan and Planton (1989) normalise C1 with (their Eq. 11). */
+inline constexpr amrex::Real seb_np89_c1_depth = amrex::Real(0.1);
+
+/**
+ * @brief C1sat of Noilhan and Planton (1989), Table 2, for Noah-MP soil category
+ * @p category (STAS, 1-19): the calibrated value of the paper's USDA texture of the same
+ * name, for d_1 = 0.1 m. Categories without a texture in Table 2 (5 silt, 13 organic
+ * material, 14 water, 15 bedrock, 16 land ice, 17 playa, 18 lava, 19 white sand) and
+ * categories outside 1-19 give 0.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real seb_np89_c1_sat (int category) noexcept
+{
+    switch (category) {
+    case 1:  return amrex::Real(0.082); // sand
+    case 2:  return amrex::Real(0.098); // loamy sand
+    case 3:  return amrex::Real(0.132); // sandy loam
+    case 4:  return amrex::Real(0.153); // silt loam
+    case 6:  return amrex::Real(0.191); // loam
+    case 7:  return amrex::Real(0.213); // sandy clay loam
+    case 8:  return amrex::Real(0.385); // silty clay loam
+    case 9:  return amrex::Real(0.227); // clay loam
+    case 10: return amrex::Real(0.421); // sandy clay
+    case 11: return amrex::Real(0.375); // silty clay
+    case 12: return amrex::Real(0.342); // clay
+    default: return amrex::Real(0.0);
+    }
+}
+
+/**
+ * @brief The coefficient C1 of the surface soil-water equation (Noilhan and Planton 1989,
+ * Eq. 19), dq_s/dt = C1 (P - E) / (rho_w d_s) - (q_s - q_deep) / tau_q:
+ *
+ *   C1 = C1sat (d_s / d_1) (w_sat / w)^(b/2 + 1),  w = min(w_sat, max(w_wilt, q_s)),
+ *
+ * with C1sat from Table 2 (seb_np89_c1_sat) for d_1 = 0.1 m, scaled to the layer depth
+ * d_s so that C1 / d_s, which the equation uses, is the paper's C1 / d_1 (Eq. 19 gives
+ * C1 = 2 d_1 / d). Below the wilting point C1 keeps its value there, as the paper limits
+ * it; above saturation, its value at saturation.
+ *
+ * @param q_s    volumetric water of the surface layer [m^3/m^3]
+ * @param w_sat  porosity (MAXSMC) [m^3/m^3]
+ * @param w_wilt wilting point (WLTSMC) [m^3/m^3]
+ * @param b      Clapp-Hornberger exponent (BB) [1]
+ * @param c1_sat C1sat of Table 2 [1]; 0 for a soil without one
+ * @param d_s    depth of the surface layer (seb_moisture_layer_depth_m) [m]
+ * @return C1 [1]; 1 (the balance without this option) when c1_sat, w_sat, w_wilt or d_s
+ *         is not positive, w_wilt is not below w_sat, or an input is not finite
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real seb_surface_moisture_c1 (amrex::Real q_s, amrex::Real w_sat, amrex::Real w_wilt,
+                                     amrex::Real b, amrex::Real c1_sat, amrex::Real d_s) noexcept
+{
+    if (!amrex::Math::isfinite(q_s) || !amrex::Math::isfinite(w_sat) ||
+        !amrex::Math::isfinite(w_wilt) || !amrex::Math::isfinite(b) ||
+        !amrex::Math::isfinite(c1_sat) || !amrex::Math::isfinite(d_s) ||
+        !(c1_sat > amrex::Real(0.0)) || !(w_wilt > amrex::Real(0.0)) ||
+        !(w_sat > w_wilt) || !(d_s > amrex::Real(0.0)) || b < amrex::Real(0.0)) {
+        return amrex::Real(1.0);
+    }
+    const amrex::Real w = amrex::min(w_sat, amrex::max(w_wilt, q_s));
+    return c1_sat * (d_s / seb_np89_c1_depth) *
+           std::pow(w_sat / w, amrex::Real(0.5) * b + amrex::Real(1.0));
+}
+
+/**
+ * @brief The C1 term of the surface soil-water equation, integrated exactly over a step.
+ *
+ * With C1(q) of seb_surface_moisture_c1 the term dq/dt = C1(q) F / (rho_w d_s), for a water
+ * flux F [kg/m^2/s] held over the step, is separable: with the water potential
+ *
+ *   Phi(q) = integral of dq / C1(q),
+ *
+ * it reads dPhi/dt = F / (rho_w d_s), so a step moves Phi by x = F dt / (rho_w d_s), the
+ * change of q the step would make with C1 = 1. Phi is piecewise closed-form, with
+ * K = C1sat (d_s / d_1) and n = b/2 + 1:
+ *
+ *   q <= w_wilt:          Phi = (q - w_wilt) / C1(w_wilt)
+ *   w_wilt <= q <= w_sat: Phi = (q^(n+1) - w_wilt^(n+1)) / ((n+1) K w_sat^n)
+ *   q >= w_sat:           Phi = Phi(w_sat) + (q - w_sat) / K
+ *
+ * and monotone, so advance() inverts it. Taking C1 at the start of the step instead
+ * overshoots on a dry soil, whose C1 is large: one step of light rain would fill the layer
+ * of a dry clay. The exact C1 term does not depend on how the water is cut into steps
+ * (the rest of the balance's update is first order in dt).
+ * Default-constructed (k = 0) the term is C1 = 1.
+ */
+struct SEBMoistureC1
+{
+    amrex::Real k = amrex::Real(0.0);      //!< C1sat (d_s / d_1): C1 at saturation [1]
+    amrex::Real n = amrex::Real(1.0);      //!< b/2 + 1 [1]
+    amrex::Real w_wilt = amrex::Real(0.0); //!< wilting point [m^3/m^3]
+    amrex::Real w_sat = amrex::Real(1.0);  //!< porosity [m^3/m^3]
+
+    /** The term for one soil, as seb_surface_moisture_c1 forms C1; C1 = 1 where that
+     *  function returns 1 for want of usable parameters. */
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    static SEBMoistureC1 of_soil (amrex::Real w_sat_in, amrex::Real w_wilt_in, amrex::Real b,
+                                  amrex::Real c1_sat, amrex::Real d_s) noexcept
+    {
+        SEBMoistureC1 c;
+        if (!amrex::Math::isfinite(w_sat_in) || !amrex::Math::isfinite(w_wilt_in) ||
+            !amrex::Math::isfinite(b) || !amrex::Math::isfinite(c1_sat) ||
+            !amrex::Math::isfinite(d_s) || !(c1_sat > amrex::Real(0.0)) ||
+            !(w_wilt_in > amrex::Real(0.0)) || !(w_sat_in > w_wilt_in) ||
+            !(d_s > amrex::Real(0.0)) || b < amrex::Real(0.0)) {
+            return c;
+        }
+        c.k = c1_sat * (d_s / seb_np89_c1_depth);
+        c.n = amrex::Real(0.5) * b + amrex::Real(1.0);
+        c.w_wilt = w_wilt_in;
+        c.w_sat = w_sat_in;
+        return c;
+    }
+
+    /** Whether the term carries a C1 other than 1. */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool active () const noexcept { return k > amrex::Real(0.0); }
+
+    /** C1 at water content q (seb_surface_moisture_c1). */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real at (amrex::Real q) const noexcept
+    {
+        if (!active()) { return amrex::Real(1.0); }
+        const amrex::Real w = amrex::min(w_sat, amrex::max(w_wilt, q));
+        return k * std::pow(w_sat / w, n);
+    }
+
+    /** Phi(q); q itself without the term. */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real phi (amrex::Real q) const noexcept
+    {
+        if (!active()) { return q; }
+        if (q <= w_wilt) { return (q - w_wilt) / at(w_wilt); }
+        const amrex::Real scale = (n + amrex::Real(1.0)) * k * std::pow(w_sat, n);
+        const amrex::Real n1 = n + amrex::Real(1.0);
+        if (q <= w_sat) { return (std::pow(q, n1) - std::pow(w_wilt, n1)) / scale; }
+        return (std::pow(w_sat, n1) - std::pow(w_wilt, n1)) / scale + (q - w_sat) / k;
+    }
+
+    /** The q whose Phi is f (the inverse of phi). */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real q_of_phi (amrex::Real f) const noexcept
+    {
+        if (!active()) { return f; }
+        if (f <= amrex::Real(0.0)) { return w_wilt + f * at(w_wilt); }
+        const amrex::Real n1 = n + amrex::Real(1.0);
+        const amrex::Real scale = n1 * k * std::pow(w_sat, n);
+        const amrex::Real f_sat = (std::pow(w_sat, n1) - std::pow(w_wilt, n1)) / scale;
+        if (f >= f_sat) { return w_sat + (f - f_sat) * k; }
+        const amrex::Real q = std::pow(std::pow(w_wilt, n1) + f * scale, amrex::Real(1.0) / n1);
+        return amrex::min(w_sat, amrex::max(w_wilt, q));
+    }
+
+    /**
+     * The water content after a step that, with C1 = 1, would change q by x (x = F dt /
+     * (rho_w d_s)): q itself plus x without the term, q_of_phi(phi(q) + x) with it.
+     */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real advance (amrex::Real q, amrex::Real x) const noexcept
+    {
+        if (!active()) { return q + x; }
+        // No water (x = 0) leaves q bit for bit, as with C1 = 1.
+        if (!amrex::Math::isfinite(q) || !amrex::Math::isfinite(x) || x == amrex::Real(0.0)) {
+            return q;
+        }
+        return q_of_phi(phi(q) + x);
+    }
+
+    /** Components of a per-column field of the term (ForceRestoreLand's C1 parameters). */
+    enum Component : int { K = 0, N, WWilt, WSat, NumComponents };
+
+    /** The term of column (i, j, k) of such a field; C1 = 1 where its k is not positive. */
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    static SEBMoistureC1 of_field (const amrex::Array4<const amrex::Real>& a,
+                                   int i, int j, int kk) noexcept
+    {
+        SEBMoistureC1 c;
+        c.k = a(i, j, kk, K);
+        c.n = a(i, j, kk, N);
+        c.w_wilt = a(i, j, kk, WWilt);
+        c.w_sat = a(i, j, kk, WSat);
+        return c;
+    }
+};
+
 #endif // ERF_SIMPLIFIED_SEB_H_

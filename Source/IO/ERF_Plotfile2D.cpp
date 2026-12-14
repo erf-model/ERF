@@ -618,6 +618,28 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     } // seb_surface_heat_capacity
 
+    // C1 of the surface soil water the balance takes in its next step
+    // (ForceRestoreLand::fill_moisture_c1), the bare-soil share of the latent heat C1 takes
+    // (fill_ground_evaporation_share), and the leaf area index it takes
+    // (ForceRestoreLand::fill_leaf_area_index); -999 where the balance does not run.
+    for (const char* name : {"seb_moisture_c1", "seb_ground_evaporation_share", "seb_leaf_area_index"}) {
+        if (!containerHasElement(plot_var_names, name)) { continue; }
+        const MultiFab* footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                                  ? two_stream_rad.building_footprint(lev) : nullptr;
+        const iMultiFab* land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                                   ? lmask_lev[lev][0].get() : nullptr;
+        const std::string n(name);
+        const bool filled = (n == "seb_moisture_c1")
+            ? force_restore_land.fill_moisture_c1(lev, mf_dst, mf_comp, footprint, land_mask)
+            : (n == "seb_ground_evaporation_share")
+            ? force_restore_land.fill_ground_evaporation_share(lev, mf_dst, mf_comp, footprint, land_mask)
+            : force_restore_land.fill_leaf_area_index(lev, mf_dst, mf_comp, footprint, land_mask);
+        if (!filled) {
+            plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
+        }
+        mf_comp++;
+    } // seb_moisture_c1, seb_ground_evaporation_share, seb_leaf_area_index
+
     // The net shortwave the balance used at its last update after the dycore: with
     // erf.ibseb.two_stream_buildings, zero under the buildings and without the direct
     // beam where they shade the ground; -999 before the level's first update (the

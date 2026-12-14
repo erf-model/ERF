@@ -1112,7 +1112,8 @@ big-leaf Jarvis canopy resistance (Chen et al. 1996) on the parameters and floor
 canopy-resistance option 2, with the category's leaf area index (``seb_leaf_area_index``; by
 default the table's monthly values interpolated to ``start_datetime`` as Noah-MP does, with the
 day of the year counted from 0 at 00:00 on 1 January and shifted half a year when
-``erf.rad_cons_lat`` < 0):
+``erf.rad_cons_lat`` < 0; with ``seb_leaf_area_index_follows_date``, see
+:ref:`below <sec:TwoStreamLeafAreaDate>`, at the model date of each step):
 
 .. math::
 
@@ -1157,6 +1158,31 @@ days, though, the canopy shuts down as the top layer dries, even over a wet root
 NOTE at start-up when it is below the wilting point. With
 ``seb_init_soil_moisture_from_file`` a land column restores toward its own
 :math:`q_{\text{deep}}` from the file and the NOTE is not printed.
+
+.. _sec:TwoStreamLeafAreaDate:
+
+**Leaf area index at the model date** (``seb_leaf_area_index_follows_date``). By default the
+leaf area index is the table value at ``start_datetime`` and holds for the run. With this input
+each level takes, at the start of each of its steps, the table value at ``start_datetime``
+plus the level's time, interpolated as Noah-MP does (PhenologyMainMod): with the day of the
+year :math:`d` (from 0 at 00:00 on 1 January, in whole seconds) of a year of :math:`n` days,
+
+.. math::
+
+   T = \frac{12\, d}{n}, \quad m_1 = \lfloor T + 0.5 \rfloor, \quad
+   w_1 = m_1 + 0.5 - T, \quad
+   \text{LAI} = w_1\, \text{LAI}_{m_1} + (1 - w_1)\, \text{LAI}_{m_1 + 1},
+
+with month 0 read as December and month 13 as January, and :math:`d` moved by half a year
+when ``erf.rad_cons_lat`` < 0. At the start time it is the start-date value, bit for bit. One
+value holds for all columns of a level (``seb_vegetation_type_from_file`` changes the canopy
+parameters per column, not the leaf area index). For grassland (category 10) it rises from
+0.65 on 1 April to 2.9 by mid-June, about 0.003 a day in early April. The 2D output
+``seb_leaf_area_index`` gives the value of the next step. The value is formed again from the
+model date after a restart or a regrid, so nothing is added to the checkpoint; a restart with
+a different ``start_datetime`` takes the value of the new date. The input needs
+``seb_vegetation_type`` and ``start_datetime``, and stops at start-up with
+``seb_leaf_area_index`` given.
 
 With the skin coupling and a soil type, the surface layer's land roughness length, unless
 ``erf.most.z0`` is given, comes from Noah-MP's tables: :math:`f_\text{veg}\, z_{0,\text{veg}} + (1 - f_\text{veg})\, z_{0,\text{soil}}`
@@ -1283,6 +1309,153 @@ energy-conserving: the heat held by the surface layer, :math:`C_s T_s`, changes 
 :math:`C_s` changes between steps although no flux carries it. The change is small, since
 :math:`q_{\text{deep}}` moves slowly, and is inherent to a force-restore balance whose
 capacity varies.
+
+.. _sec:TwoStreamMoistureC1:
+
+**C1 from the soil and its water** (``seb_moisture_c1_from_soil``). The surface soil water of
+Noilhan and Planton (1989, Eq. 11) takes the rain :math:`P` and the evaporation from the bare
+soil :math:`E_g` times a coefficient :math:`C_1`; the transpiration :math:`E_{tr}` of the
+canopy draws on the root zone (their Eq. 12), which ERF's balance takes from :math:`q_s`
+with :math:`C_1 = 1`:
+
+.. math::
+
+   \frac{dq_s}{dt} = \frac{C_1 (P - E_g) - E_{tr}}{\rho_w d_s}
+                   - \frac{q_s - q_{\text{deep}}}{\tau_q}.
+
+Without this input :math:`C_1 = 1` and :math:`E_g + E_{tr} = E`, the whole latent heat flux
+divided by :math:`L_v`. With it each land column takes :math:`C_1` of its soil and its surface
+water (their Eq. 19 and Table 2):
+
+.. math::
+
+   C_1 = C_{1\text{sat}} \, \frac{d_s}{0.1\ \text{m}}
+         \left(\frac{w_{\text{sat}}}{w}\right)^{b/2 + 1}, \qquad
+   w = \min\bigl(w_{\text{sat}}, \max(w_{\text{wilt}}, q_s)\bigr),
+
+where :math:`C_{1\text{sat}}` is the Table 2 value of the column's soil texture,
+:math:`w_{\text{sat}}`, :math:`w_{\text{wilt}}` and :math:`b` are Noah-MP's porosity
+(MAXSMC), wilting point (WLTSMC) and Clapp-Hornberger exponent (BB) of the column's
+category, and :math:`d_s` is ``seb_moisture_layer_depth_m``. Eq. 19 is
+:math:`C_1 = 2 d_1 / d`, with :math:`d_1 = 0.1` m the depth of the surface layer of the
+paper and :math:`d` the depth the daily moisture wave reaches. The factor
+:math:`d_s / 0.1` m keeps :math:`C_1 / d_s = 2/d` when :math:`d_s` differs from
+:math:`d_1`. The Noah-MP categories map to the USDA textures of Table 2 as follows:
+
+.. list-table:: :math:`C_{1\text{sat}}` of Noilhan and Planton (1989), Table 2
+   :header-rows: 1
+
+   * - Noah-MP category
+     - texture
+     - :math:`C_{1\text{sat}}`
+   * - 1, 2, 3, 4
+     - sand, loamy sand, sandy loam, silt loam
+     - 0.082, 0.098, 0.132, 0.153
+   * - 6, 7, 8, 9
+     - loam, sandy clay loam, silty clay loam, clay loam
+     - 0.191, 0.213, 0.385, 0.227
+   * - 10, 11, 12
+     - sandy clay, silty clay, clay
+     - 0.421, 0.375, 0.342
+
+Categories 5 (silt), 13 (organic), 15 (bedrock), 16 (other), 17 (playa), 18 (lava) and 19
+(white sand) have no texture in Table 2; 14 is water. The input stops at start-up when
+``seb_soil_type`` is one of them. With ``seb_soil_type_from_file`` a land column of such a
+category keeps :math:`C_1 = 1`, and the log gives the number of these columns on each
+level; a land column whose category the tables cannot use takes that of
+``seb_soil_type``, as for the moisture.
+
+The factor :math:`d_s / 0.1` m cancels against the :math:`1/d_s` of the equation, so the
+:math:`C_1` term changes :math:`q_s` by the same amount for any ``seb_moisture_layer_depth_m``;
+:math:`d_s` still sets the change the transpiration makes. Table 2 also lists its
+own :math:`b`, :math:`w_{\text{sat}}` and :math:`w_{\text{wilt}}` for each texture; ERF
+pairs :math:`C_{1\text{sat}}` with Noah-MP's values of the category, as the rest of the
+balance uses them, so away from saturation :math:`C_1` differs from that of Table 2's own
+parameters.
+
+**Why.** :math:`C_1` is the ratio of the depth the surface layer represents to the depth the
+water of the surface reaches in a day. A wet soil carries water down quickly, so the
+evaporation and the rain change the surface layer little (:math:`C_1 < 1`); a dry soil
+keeps them near the surface (:math:`C_1 \gg 1`). For loam :math:`C_1` is 0.19 at
+saturation, 1.47 at :math:`q_s = 0.25`, 3.30 at 0.20 and 184 at the wilting point 0.066.
+
+**The update over a step.** :math:`C_1` changes by orders of magnitude across the range of
+:math:`q_s`, so taking it at the start of the step would make the result depend on
+:math:`\Delta t`: a heavy shower on a dry column would fill the layer in one long step but not
+in many short ones. ERF integrates the :math:`C_1` term over the step instead. With
+:math:`F` the flux of the step (:math:`P`, or :math:`-E_g`) held constant,
+:math:`d\Phi/dt = F / (\rho_w d_s)` for
+
+.. math::
+
+   \Phi(q) = \int \frac{dq}{C_1(q)}
+           = \frac{q^{\,n+1} - w_{\text{wilt}}^{\,n+1}}{(n+1)\, K\, w_{\text{sat}}^{\,n}},
+   \qquad w_{\text{wilt}} \le q \le w_{\text{sat}},
+
+with :math:`K = C_{1\text{sat}}\, d_s / 0.1` m and :math:`n = b/2 + 1`, continued linearly with
+:math:`C_1(w_{\text{wilt}})` below the wilting point and with :math:`K` above saturation.
+:math:`\Phi` is monotone, so :math:`q_s` after the step is
+:math:`\Phi^{-1}\bigl(\Phi(q_s) + F \Delta t / (\rho_w d_s)\bigr)`, the exact solution of the
+:math:`C_1` term for that flux, whatever the step. The rest of the update (the transpiration
+and the restore term, taken at the start of the step) is first order in :math:`\Delta t`, as
+without the input. The rain that fits is
+:math:`\rho_w d_s \bigl(\Phi(w_{\text{sat}}) - \Phi(q_s)\bigr)`; the rest of the step's rain
+runs off. The evaporation from the bare soil goes first, then the transpiration and the
+restore term are added with the rates at the start of the step, as without the input, then
+the hydrology adds the rain.
+
+**The bare-soil part of the latent heat.** With ``seb_surface_layer_uses_moisture`` and a
+vegetation type the surface layer forms the surface mixing ratio from two sources, the canopy
+and the bare soil (see above). It writes the bare-soil share of that flux,
+
+.. math::
+
+   s = \frac{g}{g + c}, \quad
+   g = \frac{(1 - f_{\text{veg}})(h_g q_{\text{sat}} - q_a)}{r_a + r_{\text{soil}}}, \quad
+   c = \frac{f_{\text{veg}}(q_{\text{sat}} - q_a)}{r_a + r_c},
+
+and the balance takes :math:`E_g = s E` and :math:`E_{tr} = (1 - s) E`. Without a canopy
+:math:`s = 1`. :math:`s` is negative when the soil takes up vapor while the canopy
+transpires, and above 1 when the soil takes up more than the net dew. :math:`s E` stays
+bounded as the total :math:`E` goes to zero, but the ratio does not where the two parts cancel,
+so ERF takes :math:`s = g (g + c) / \bigl((g + c)^2 + \epsilon^2\bigr)` with
+:math:`\epsilon = 10^{-3}(|g| + |c|)`: it differs from :math:`g/(g + c)` by a relative
+:math:`10^{-6}` away from the cancellation and passes continuously through 0 there. The 2D
+output ``seb_ground_evaporation_share`` gives :math:`s`.
+
+**What it changes.** The evaporation from the bare soil (the moisture update of the balance)
+and, with ``seb_precipitation_source``, the rain and the snow layer's water (its melt, and
+the sublimation the balance took from the soil; the hydrology) enter the surface layer through
+:math:`C_1`. The rain that runs off is taken from the column, at most the step's rain, so
+the water of the column still balances: the deep reservoir takes the rest as before. The
+runoff starts at the hydrology's porosity (``seb_soil_porosity``), while :math:`C_1` stops
+falling at the column's :math:`w_{\text{sat}}`; above it :math:`C_1 = K`. The restore term,
+the transpiration, the deep layer and the drainage do not change. The 2D output
+``seb_moisture_c1`` gives :math:`C_1` at the current :math:`q_s` (1 without the input).
+:math:`C_1` is formed again from the soil after a restart or a regrid. The surface layer
+writes :math:`s` again before each step; the checkpoint carries it (``TwoStream_GroundShare``)
+so that the 2D output written at a restart shows the value of the run, and a level made by a
+regrid starts from 1 until its first step.
+
+**Limits.** Noilhan and Planton also give :math:`C_2` and :math:`w_{\text{geq}}` of the
+restore term from the texture (their Eqs. 20-21 and Table 2); ERF keeps its restore term.
+Their appendix gives :math:`C_{1\text{sat}}` from the soil's hydraulic properties as well;
+with Noah-MP's properties that formula gives 0.6 to 5.4 times the Table 2 values, so ERF
+takes Table 2. The input stops at start-up with ``seb_soil_freezing_enable``: Eq. 19 covers
+liquid soil water only. The flux of the step (the latent heat from the surface layer, the
+rain rate) is held over the step, so the update is exact for :math:`C_1` but not for the
+coupling: a dry column, where :math:`C_1` is large, dries faster than a wet one, as in the
+equation itself, and the soil resistance of ``seb_surface_layer_uses_moisture`` shuts the
+evaporation off only at the next step. :math:`C_1` stops rising at :math:`w_{\text{wilt}}`
+and :math:`q_s` is clamped at ``seb_prognostic_q_min``, but a step can take :math:`q_s` below
+:math:`w_{\text{wilt}}`: with 200 W m\ :sup:`-2` of bare-soil latent heat and
+:math:`\Delta t` = 60 s, by 0.009 per step for loam, 0.064 for clay and 0.151 for sandy clay
+at the wilting point. Small amounts of water change a dry surface layer by a lot, as in
+NP89: 1 mm of rain lifts loam at the wilting point from 0.066 to 0.189 (0.076 with
+:math:`C_1 = 1`), and 8 h of 20 W m\ :sup:`-2` of dew lifts it to 0.138. :math:`q_s` under
+:math:`C_1` is therefore not a water budget of the surface layer; the column's water,
+:math:`q_{\text{deep}}`, is. The transpiration comes from :math:`q_s`, not from a root zone,
+as without the input.
 
 The ground heat flux :math:`G` and the deep-soil reservoir values are the scalar defaults unless
 the land-surface model exposes them by name (``grdflx`` for the ground heat flux).
@@ -1492,11 +1665,19 @@ NP89 Eq. (11), with :math:`d_1 = d_s`:
 
    q_s \leftarrow q_s + \frac{P \, \Delta t}{\rho_w d_s}.
 
-NP89 Eq. (11) multiplies :math:`P - E` by one coefficient :math:`C_1`. The balance removes
+NP89 Eq. (11) multiplies :math:`P - E_g` by one coefficient :math:`C_1`. The balance removes
 :math:`E` with :math:`C_1 = 1`, so rain uses :math:`C_1 = 1` too. NP89 (Eq. 19, Table 2) gives
-:math:`C_1` = 0.08 to 0.34 at saturation, rising as the soil dries; Deardorff (1978, Eq. 13) gives
-0.5 to 14. With :math:`C_1 = 1` the surface layer fills faster near saturation than with NP89's
-value, so heavy rain runs off sooner.
+:math:`C_1` = 0.082 to 0.421 at saturation, rising as the soil dries; Deardorff (1978, Eq. 13)
+gives 0.5 to 14. With :math:`C_1 = 1` the surface layer fills faster near saturation than with
+NP89's value, so heavy rain runs off sooner. With ``seb_moisture_c1_from_soil`` the rain and
+the evaporation from the bare soil take NP89's :math:`C_1` of each column, integrated over the
+step (see :ref:`C1 from the soil and its water <sec:TwoStreamMoistureC1>`):
+
+.. math::
+
+   q_s \leftarrow \Phi^{-1}\!\left(\Phi(q_s) + \frac{P \, \Delta t}{\rho_w d_s}\right),
+
+and the rain beyond :math:`\rho_w d_s (\Phi(w_{\text{sat}}) - \Phi(q_s))` runs off.
 
 Water above the porosity :math:`w_{\text{sat}}` (``seb_soil_porosity``) runs off (NP89 Sec. 4a).
 The surface layer's runoff is at most the step's rain: water above :math:`w_{\text{sat}}` that

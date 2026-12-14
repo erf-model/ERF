@@ -6355,7 +6355,16 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | to start_datetime as Noah-MP does (shifted half a year     |                    |                  |
 |                                                    | when erf.rad_cons_lat < 0); without start_datetime it must |                    |                  |
 |                                                    | be given. Used only with seb_vegetation_type; giving it    |                    |                  |
-|                                                    | otherwise stops at start-up                                |                    |                  |
+|                                                    | otherwise, or with seb_leaf_area_index_follows_date,       |                    |                  |
+|                                                    | stops at start-up                                          |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_leaf_area_index_follows_date** | Take the leaf area index at every step of each level from  | Boolean; stops at  | false            |
+|                                                    | the category's monthly table values at start_datetime plus | start-up without   |                  |
+|                                                    | the level's time at the start of the step, interpolated    | the inputs it      |                  |
+|                                                    | as for the default above, in place of the start-date       | needs              |                  |
+|                                                    | value. Needs seb_vegetation_type and start_datetime; not   |                    |                  |
+|                                                    | with seb_leaf_area_index. The 2D output                    |                    |                  |
+|                                                    | seb_leaf_area_index gives the value of the next step       |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_diagnostic_enable**            | Enable diagnostic SEB residual computation                 | Boolean            | false            |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
@@ -6427,6 +6436,27 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_surface_heat_capacity, seb_snow_enable or              |                    |                  |
 |                                                    | seb_soil_freezing_enable. The 2D output                    |                    |                  |
 |                                                    | seb_surface_heat_capacity gives the value of the next step |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_moisture_c1_from_soil**        | Form C1 of the surface soil water of each land column from | Boolean; stops at  | false            |
+|                                                    | its soil: Noilhan and Planton (1989) Eq. 19, C1 = C1sat    | start-up without   |                  |
+|                                                    | (d_s / 0.1 m) (w_sat / w)^(b/2 + 1), w = q_s held in       | the inputs it      |                  |
+|                                                    | [w_wilt, w_sat], with C1sat of their Table 2 for the       | needs or with one  |                  |
+|                                                    | texture of the column's soil category (seb_soil_type, or   | it excludes        |                  |
+|                                                    | with seb_soil_type_from_file that of each land column) and |                    |                  |
+|                                                    | Noah-MP's porosity, wilting point and b. The evaporation   |                    |                  |
+|                                                    | from the bare soil (the surface layer's bare-soil share of |                    |                  |
+|                                                    | the latent heat with seb_surface_layer_uses_moisture, all  |                    |                  |
+|                                                    | of it otherwise) and the rain and snow water of the        |                    |                  |
+|                                                    | force-restore hydrology enter the surface layer through    |                    |                  |
+|                                                    | C1, integrated over each step; the transpiration keeps     |                    |                  |
+|                                                    | C1 = 1, and C1 = 1 without the input. A land column of a   |                    |                  |
+|                                                    | map category without a Table 2 texture (5, 13, 15-19)      |                    |                  |
+|                                                    | keeps C1 = 1 and the log counts them. Needs                |                    |                  |
+|                                                    | seb_prognostic_enable and a seb_soil_type with a Table 2   |                    |                  |
+|                                                    | texture (1-4, 6-12); not with seb_soil_freezing_enable or  |                    |                  |
+|                                                    | a land-surface model. The 2D outputs seb_moisture_c1 and   |                    |                  |
+|                                                    | seb_ground_evaporation_share give C1 at q_s and the        |                    |                  |
+|                                                    | bare-soil share                                            |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_restore_timescale_s**          | Force-restore timescale for surface temperature [s]. With  | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    | seb_deep_prognostic_enable also the relaxation time of     | start-up if not    |                  |
