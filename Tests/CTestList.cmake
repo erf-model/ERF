@@ -9668,9 +9668,15 @@ if(ERF_ENABLE_FFT)
 endif()
 
 #=============================================================================
-# Forced triply periodic anelastic HIT custom-forcing regression test
+# Forced triply periodic anelastic HIT custom-forcing regression tests
 #=============================================================================
 function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
+    set(oneValueArgs FINAL_STEP CHECK_MODE FORCED_OPTIONS UNFORCED_OPTIONS)
+    cmake_parse_arguments(HIT_TEST "" "${oneValueArgs}" "" ${ARGN})
+    if("${HIT_TEST_FINAL_STEP}" STREQUAL "")
+        set(HIT_TEST_FINAL_STEP "00005")
+    endif()
+
     set(TEST_FILES_DIR "HITAnelasticForcing")
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -9687,13 +9693,16 @@ function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
         "-DCONFIG=$<CONFIG>"
         "-DINPUT=${test_input}"
         "-DCOMMON_OPTIONS=${COMMON_OPTIONS}"
+        "-DFORCED_OPTIONS=${HIT_TEST_FORCED_OPTIONS}"
+        "-DUNFORCED_OPTIONS=${HIT_TEST_UNFORCED_OPTIONS}"
+        "-DCHECK_MODE=${HIT_TEST_CHECK_MODE}"
         "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
         "-DSIMULATION_LOG=${test_simulation_log}"
         "-DCHECKER_LOG=${test_checker_log}"
         "-DCHECKER=$<TARGET_FILE:erf_hit_anelastic_forcing_check>"
         "-DPLOTFILE_INIT=${CURRENT_TEST_BINARY_DIR}/plt_forced00000"
-        "-DPLOTFILE_FORCED=${CURRENT_TEST_BINARY_DIR}/plt_forced00005"
-        "-DPLOTFILE_UNFORCED=${CURRENT_TEST_BINARY_DIR}/plt_unforced00005"
+        "-DPLOTFILE_FORCED=${CURRENT_TEST_BINARY_DIR}/plt_forced${HIT_TEST_FINAL_STEP}"
+        "-DPLOTFILE_UNFORCED=${CURRENT_TEST_BINARY_DIR}/plt_unforced${HIT_TEST_FINAL_STEP}"
         "-DDIV_TOL=${DIV_TOL}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunHITAnelasticForcing.cmake)
     set_tests_properties(${TEST_NAME}
@@ -9705,7 +9714,37 @@ function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
         ATTACHED_FILES_ON_FAIL "${test_simulation_log}.forced;${test_simulation_log}.unforced;${test_checker_log}")
 endfunction(add_test_hit_anelastic_forcing)
 
-add_test_hit_anelastic_forcing(AnelasticHIT_CustomForcing "${_tp_anelastic_mlmg_tol}" "${_tp_anelastic_poisson}")
+add_test_hit_anelastic_forcing(AnelasticHIT_CustomForcing
+    "${_tp_anelastic_mlmg_tol}" "${_tp_anelastic_poisson}")
+
+add_test_hit_anelastic_forcing(AnelasticHIT_StartupGainCap
+    "${_tp_anelastic_mlmg_tol}"
+    "${_tp_anelastic_poisson} prob.V_0=0.0 max_step=1 erf.plot_int_1=1"
+    FINAL_STEP "00001"
+    CHECK_MODE "gain_cap"
+    FORCED_OPTIONS "prob.max_force_gain=0.01"
+    UNFORCED_OPTIONS "prob.max_force_gain=0.05")
+
+add_test_hit_anelastic_forcing(AnelasticHIT_AMR_NestedPatch
+    "${_tp_anelastic_mlmg_tol}"
+    "${_tp_anelastic_poisson} amr.max_level=1 amr.ref_ratio=2 amr.blocking_factor=4 amr.subcycling_mode=Auto erf.coupling_type=TwoWay erf.refinement_indicators=patch1 \"erf.patch1.in_box_lo=1.5707963267948966 1.5707963267948966 1.5707963267948966\" \"erf.patch1.in_box_hi=4.7123889803846897 4.7123889803846897 4.7123889803846897\""
+    CHECK_MODE "amr")
+
+if(ERF_ENABLE_MPI AND NOT WIN32)
+    set(_hit_forcing_dir "${CMAKE_CURRENT_SOURCE_DIR}/test_files/HITAnelasticForcing")
+    add_test_abort(AnelasticHIT_RejectLegacyRhothetaHook
+        "${_hit_forcing_dir}" HITAnelasticForcing.i
+        "erf.add_custom_rhotheta_forcing is not used by hit_anelastic"
+        "erf.add_custom_rhotheta_forcing=true")
+    add_test_abort(AnelasticHIT_RejectLegacyMoistureHook
+        "${_hit_forcing_dir}" HITAnelasticForcing.i
+        "erf.add_custom_moisture_forcing is not used by hit_anelastic"
+        "erf.add_custom_moisture_forcing=true")
+    add_test_abort(AnelasticHIT_RejectSeamAMRPatch
+        "${_hit_forcing_dir}" HITAnelasticForcing.i
+        "refined patches may not touch or straddle a periodic domain boundary"
+        "max_step=1 amr.max_level=1 amr.ref_ratio=2 amr.blocking_factor=4 erf.refinement_indicators=seam 'erf.seam.in_box_lo=1.5707963267948966 1.5707963267948966 0.0' 'erf.seam.in_box_hi=4.7123889803846897 4.7123889803846897 1.5707963267948966'")
+endif()
 
 # Tiling and OpenMP threading invariance, bit for bit (ctest -L tiling)
 include("${CMAKE_CURRENT_LIST_DIR}/TilingInvariance.cmake")

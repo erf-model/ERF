@@ -238,14 +238,16 @@ public:
     }
 
     virtual void
-    add_custom_scalar_sources (const double& /*time*/,
+    add_custom_scalar_sources (int /*level*/,
+                               const double& /*time*/,
                                const amrex::MultiFab& /*cons_state*/,
                                amrex::MultiFab& /*cc_src*/,
                                const amrex::Geometry& /*geom*/)
     {}
 
     virtual void
-    add_custom_momentum_sources (const double& /*time*/,
+    add_custom_momentum_sources (int /*level*/,
+                                 const double& /*time*/,
                                  const amrex::MultiFab& /*cons_state*/,
                                  const amrex::MultiFab& /*xvel*/,
                                  const amrex::MultiFab& /*yvel*/,
