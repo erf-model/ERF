@@ -66,6 +66,18 @@ prolong_surface_field (const MultiFab& coarse, int source_lev, int lev,
     return fine;
 }
 
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+Real
+wrf_building_node_height (const Array4<const Real>& h, const Dim3& hlo, const Dim3& hhi,
+                          int hk, int i, int j) noexcept
+{
+    const int i0 = amrex::min(amrex::max(i-1,hlo.x),hhi.x);
+    const int i1 = amrex::min(amrex::max(i,  hlo.x),hhi.x);
+    const int j0 = amrex::min(amrex::max(j-1,hlo.y),hhi.y);
+    const int j1 = amrex::min(amrex::max(j,  hlo.y),hhi.y);
+    return Real(0.25) * (h(i0,j0,hk) + h(i1,j0,hk) + h(i0,j1,hk) + h(i1,j1,hk));
+}
+
 } // namespace
 
 /**
@@ -93,6 +105,87 @@ ERF::rebuild_fitted_building_fillpatch_index_space ()
     auto shop = EB2::makeShop(EB2::AllRegularIF());
     EB2::Build(shop, this->Geom(), 0);
     fitted_building_fillpatch_index_space = &EB2::IndexSpace::top();
+}
+
+void
+ERF::build_immersed_building_heights (int lev)
+{
+    if (lev >= static_cast<int>(immersed_building_heights.size())) {
+        immersed_building_heights.resize(lev+1);
+    }
+    auto& out = immersed_building_heights[lev];
+    out = std::make_unique<MultiFab>(ba2d[lev], dmap[lev], 1, 0);
+    out->setVal(zero);
+
+    ParmParse pp_eb2("eb2");
+    std::string geometry = "terrain";
+    pp_eb2.query("geometry", geometry);
+    if (!building_immersed_forcing_active(lev) || geometry != "terrain") { return; }
+
+    ParmParse pp_erf("erf");
+    std::string text_file;
+    const bool use_text = pp_erf.query("buildings_file_name", text_file);
+    const bool use_wrf_height = solverChoice.init_type == InitType::WRFInput && !use_text;
+    if (use_wrf_height) {
+        const MultiFab* wrf_height = nullptr;
+        int source_lev = lev;
+        for (int l = lev; l >= 0 && wrf_height == nullptr; --l) {
+            wrf_height = wrf_surface_fields.get(l, WRFSurfaceFields::Field::BuildingHeights);
+            if (wrf_height != nullptr) { source_lev = l; }
+        }
+        if (wrf_height == nullptr) { return; }
+        std::unique_ptr<MultiFab> prolonged;
+        if (source_lev < lev) {
+            prolonged = prolong_surface_field(*wrf_height, source_lev, lev,
+                                              grids[lev], dmap[lev], refRatio());
+            wrf_height = prolonged.get();
+        }
+        // WRF heights are cell-centered.  The fitted TerrainIF first averages
+        // the four touching mass points to every roof node and then linearly
+        // interpolates those nodes.  Store that same resolved AGL height at
+        // the mass point used by the radiation ray, rather than the raw WRF
+        // field, so the diagnostic and shadow geometry agree with the EB.
+        for (MFIter mfi(*out); mfi.isValid(); ++mfi) {
+            const auto dst = out->array(mfi);
+            const auto h = wrf_height->const_array(mfi);
+            const Dim3 hlo = lbound((*wrf_height)[mfi].box());
+            const Dim3 hhi = ubound((*wrf_height)[mfi].box());
+            const int hk = (*wrf_height)[mfi].box().smallEnd(2);
+            const Real zero_local = zero;
+            ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                dst(i,j,k) = amrex::max(zero_local, Real(0.25) *
+                    (wrf_building_node_height(h,hlo,hhi,hk,i,j) +
+                     wrf_building_node_height(h,hlo,hhi,hk,i+1,j) +
+                     wrf_building_node_height(h,hlo,hhi,hk,i,j+1) +
+                     wrf_building_node_height(h,hlo,hhi,hk,i+1,j+1)));
+            });
+        }
+        return;
+    }
+
+    const int k0 = geom[lev].Domain().smallEnd(2);
+    BoxArray node_ba = ba2d[lev];
+    node_ba.convert(IntVect(1,1,0));
+    MultiFab nodal_heights(node_ba, dmap[lev], 1, 0);
+    nodal_heights.setVal(zero);
+    for (MFIter mfi(nodal_heights); mfi.isValid(); ++mfi) {
+        // Each rank initializes only its nodal boxes. OverrideSync below owns
+        // shared and periodic seam nodes consistently across the hierarchy.
+        prob->init_buildings_surface(geom[lev], nodal_heights[mfi], 0.0,
+                                     /*synchronize_periodic_nodes=*/false);
+    }
+    nodal_heights.OverrideSync(geom[lev].periodicity());
+    const Real zero_local = zero;
+    for (MFIter mfi(*out); mfi.isValid(); ++mfi) {
+        const auto h = nodal_heights.const_array(mfi);
+        const auto dst = out->array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            // TerrainIF linearly interpolates nodal heights, hence this is its
+            // height at the mass point and is the field ray tracing should use.
+            dst(i,j,k) = amrex::max(zero_local, Real(0.25) *
+                (h(i,j,k0) + h(i+1,j,k0) + h(i,j+1,k0) + h(i+1,j+1,k0)));
+        });
+    }
 }
 
 // Initialize embedded boundary geometries

@@ -885,6 +885,7 @@ ERF::ERF_shared ()
     eb.resize(max_level+1);
     eb_index_space.resize(max_level+1, nullptr);
     mapped_building_roof.resize(max_level+1);
+    immersed_building_heights.resize(max_level+1);
     for (int lev = 0; lev < max_level + 1; lev++){
         eb[lev] = std::make_unique<eb_>();
     }

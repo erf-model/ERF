@@ -73,7 +73,9 @@ void ERF::advance_radiation (int lev,
                 const MultiFab* lon = nullptr;
 #endif
                 topographic_radiation.initialize_geometry(l, topo_choice, *z_phys_nd[l],
-                    *mapfac[l][MapFacType::m_x], *mapfac[l][MapFacType::m_y], lat, lon);
+                    *mapfac[l][MapFacType::m_x], *mapfac[l][MapFacType::m_y], lat, lon,
+                    l < static_cast<int>(immersed_building_heights.size()) ?
+                        immersed_building_heights[l].get() : nullptr);
             }
         }
     }
