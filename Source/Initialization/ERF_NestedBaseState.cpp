@@ -179,7 +179,8 @@ ERF::build_nested_base_state (int lev, MultiFab& bs)
         MultiFab qv(bs_f, make_alias, BaseState::qv0_comp, 1);
         prob->erf_init_dens_hse_dry(r, znd, zcc_f, geom[max_level], stretched_dz_h[max_level],
                                     SolverChoice::mesh_type == MeshType::ConstantDz,
-                                    SolverChoice::mesh_type == MeshType::StretchedDz);
+                                    SolverChoice::mesh_type == MeshType::StretchedDz,
+                                    solverChoice.gravity);
         erf_enforce_hse(max_level, r, pr, pi, th, qv, zcc_f);
     }
 

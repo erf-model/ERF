@@ -3394,6 +3394,11 @@ endif()
 if(ERF_ENABLE_MPI AND NOT WIN32)
 add_test_restart_parity(MoistBubble_Kessler_Restart MoistBubble_Kessler_Restart 4 8
     FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
+# The same with erf.lagged_mp_heating: the last step's microphysical heating, which the next
+# step's dycore applies, must come back from the checkpoint, or the restart differs.
+add_test_restart_parity(MoistBubble_Kessler_LaggedHeating_Restart MoistBubble_Kessler_Restart 4 8
+    COMMON_OPTIONS "erf.lagged_mp_heating=true"
+    FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
 add_test_restart_parity(CloudChamber_WDM6_Restart CloudChamber_WDM6_Restart 2 4
     FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
 if(ERF_PRECISION STREQUAL "DOUBLE")

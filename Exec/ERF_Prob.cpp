@@ -408,6 +408,8 @@ Problem::update_rhotheta_sources (const double& time,
 #include "Prob/ERF_UpdateRhoThetaSources_SineMassFlux.H"
     } else if (my_prob_name_ci == "hit_anelastic") {
         erf_hit_anelastic::update_theta_source(m_hit_anelastic_config, src, geom);
+    } else if  (my_prob_name_ci == "acoustic energy") {
+#include "Prob/ERF_UpdateRhoThetaSources_AcousticEnergy.H"
     }
 }
 
