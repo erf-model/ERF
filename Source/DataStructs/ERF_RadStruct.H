@@ -617,8 +617,9 @@ public:
    * takes that category's wilting point, field capacity, porosity, Clapp-Hornberger b and
    * saturated matric potential (ERF_SEBTypeMaps.H) in its soil-water factor, its bare-soil
    * resistance and its pore air's relative humidity. A water column keeps seb_soil_type's.
-   * The hydrology's porosity and field capacity, the soil's heat capacity and the roughness
-   * length keep seb_soil_type's too. A level without a file of its own takes the categories
+   * The hydrology's porosity and field capacity, the soil's heat capacity (unless
+   * seb_heat_capacity_from_soil_water, which takes the porosity and quartz fraction of each
+   * land column's category) and the roughness length keep seb_soil_type's too. A level without a file of its own takes the categories
    * of the level below, and a restart takes them from the checkpoint. Requires
    * seb_surface_layer_uses_moisture, seb_soil_type, erf.init_type = WRFInput and no
    * land-surface or urban model; a land column whose category is not 1-19, or is 14 (water),
@@ -732,8 +733,23 @@ public:
    * soil's heat capacity and conductivity at seb_q_sfc_default, over
    * seb_restore_timescale_s) unless it is given explicitly.
    * Only used when seb_prognostic_enable=true. Must be > 0: init_params() stops otherwise.
+   * With seb_heat_capacity_from_soil_water it is not used, and giving it stops at
+   * start-up.
    */
   amrex::Real seb_surface_heat_capacity = 2.0e4;
+
+  /**
+   * @brief Form the surface heat capacity of each land column at every step from its soil
+   * and its deep water q_deep at the start of the step, in place of the one value
+   * seb_surface_heat_capacity: seb_soil_surface_heat_capacity (ERF_SimplifiedSEB.H), the
+   * 1 / C_G of Noilhan and Planton (1989), Eq. (9), with Noah-MP's heat capacity and
+   * conductivity of the column's soil category (seb_soil_type, or with
+   * seb_soil_type_from_file the category of each land column). Needs seb_prognostic_enable,
+   * seb_soil_type and seb_deep_prognostic_enable (so q_deep evolves); not with
+   * seb_surface_heat_capacity given, seb_snow_enable or seb_soil_freezing_enable, which
+   * take one heat capacity for the run. Default false: the one value.
+   */
+  bool seb_heat_capacity_from_soil_water = false;
 
   /**
    * @brief Force-restore timescale for surface temperature [s].
@@ -1220,6 +1236,7 @@ public:
    * - erf.radiation.seb_diagnostic_enable (bool, optional, default false)
    * - erf.radiation.seb_prognostic_enable (bool, optional, default false)
    * - erf.radiation.seb_surface_heat_capacity (real, optional, default 2.0e4, > 0, stops at start-up otherwise)
+   * - erf.radiation.seb_heat_capacity_from_soil_water (bool, optional, default false; needs seb_prognostic_enable, seb_soil_type and seb_deep_prognostic_enable; not with seb_surface_heat_capacity, seb_snow_enable or seb_soil_freezing_enable)
    * - erf.radiation.seb_restore_timescale_s (real, optional, default 86400.0, > 0, stops at start-up otherwise)
    * - erf.radiation.seb_moisture_layer_depth_m (real, optional, default 0.1, > 0, stops at start-up otherwise)
    * - erf.radiation.seb_moisture_restore_timescale_s (real, optional, default 86400.0, > 0, stops at start-up otherwise)
@@ -1647,8 +1664,8 @@ public:
         amrex::Abort(std::string("erf.radiation.seb_") +
                      (seb_soil_type_from_file ? "soil" : "vegetation") +
                      "_type_from_file = true needs "
-                     "erf.radiation.seb_surface_layer_uses_moisture = true: only the "
-                     "surface's moisture uses the categories of the file");
+                     "erf.radiation.seb_surface_layer_uses_moisture = true: the surface's "
+                     "moisture is what the categories of the file are for");
     }
     pp.query("radiation.seb_soil_moisture_wilt", seb_soil_moisture_wilt);
     pp.query("radiation.seb_soil_moisture_fc", seb_soil_moisture_fc);
@@ -1726,15 +1743,17 @@ public:
             }
         }
     }
-    // The categories from the file feed only the surface's moisture, and each refines the
+    // The categories from the file feed the surface's moisture (and with
+    // seb_heat_capacity_from_soil_water the heat capacity), and each refines the
     // one category of its kind, which still sets what the maps do not (the hydrology,
-    // the heat capacity, the roughness, the vegetated fraction and leaf area index, and
+    // the heat capacity otherwise, the roughness, the vegetated fraction and leaf area index, and
     // the values of the water columns).
     if (seb_soil_type_from_file && seb_soil_type == 0) {
         amrex::Abort("erf.radiation.seb_soil_type_from_file = true needs "
                      "erf.radiation.seb_soil_type: it sets the soil of the water columns, "
-                     "the hydrology, the heat capacity and the roughness, which the file's "
-                     "categories do not");
+                     "the hydrology and the roughness, which the file's categories do not, "
+                     "and the heat capacity unless "
+                     "erf.radiation.seb_heat_capacity_from_soil_water");
     }
     if (seb_vegetation_type_from_file && seb_vegetation_type == 0) {
         amrex::Abort("erf.radiation.seb_vegetation_type_from_file = true needs "
@@ -1760,6 +1779,7 @@ public:
     // SEB prognostic mode parameters
     pp.query("radiation.seb_prognostic_enable", seb_prognostic_enable);
     pp.query("radiation.seb_surface_heat_capacity", seb_surface_heat_capacity);
+    pp.query("radiation.seb_heat_capacity_from_soil_water", seb_heat_capacity_from_soil_water);
     pp.query("radiation.seb_restore_timescale_s", seb_restore_timescale_s);
     pp.query("radiation.seb_moisture_layer_depth_m", seb_moisture_layer_depth_m);
     pp.query("radiation.seb_moisture_restore_timescale_s", seb_moisture_restore_timescale_s);
@@ -2024,8 +2044,55 @@ public:
             "erf.radiation.seb_*: the land roughness from Noah-MP's tables is not positive");
     }
 
-    // A value given explicitly stands.
-    if (seb_prognostic_enable && seb_soil_type != 0) {
+    // The heat capacity of each column from its soil and its deep water: what it needs,
+    // and the inputs that take one heat capacity for the run.
+    if (seb_heat_capacity_from_soil_water) {
+        const std::string key = "erf.radiation.seb_heat_capacity_from_soil_water = true";
+        if (!seb_prognostic_enable) {
+            amrex::Abort(key + " needs erf.radiation.seb_prognostic_enable = true");
+        }
+        if (seb_soil_type == 0) {
+            amrex::Abort(key + " needs erf.radiation.seb_soil_type (the soil's heat capacity and "
+                         "conductivity come from its Noah-MP category)");
+        }
+        if (!seb_deep_prognostic_enable) {
+            amrex::Abort(key + " needs erf.radiation.seb_deep_prognostic_enable = true (the heat "
+                         "capacity follows the deep water q_deep, which is constant without it)");
+        }
+        if (pp.contains("radiation.seb_surface_heat_capacity")) {
+            amrex::Abort(key + " forms the surface heat capacity of each column: do not give "
+                         "erf.radiation.seb_surface_heat_capacity as well");
+        }
+        if (seb_snow_enable) {
+            amrex::Abort(key + " cannot be used with erf.radiation.seb_snow_enable = true: the "
+                         "snow layer takes one surface heat capacity for the run");
+        }
+        if (seb_soil_freezing_enable) {
+            amrex::Abort(key + " cannot be used with erf.radiation.seb_soil_freezing_enable = "
+                         "true: the soil ice takes one surface heat capacity for the run");
+        }
+    }
+
+    // With seb_heat_capacity_from_soil_water each column forms its own at every step
+    // (ForceRestoreLand::fill_surface_heat_capacity); the NOTE gives the start-up value.
+    if (seb_prognostic_enable && seb_soil_type != 0 && seb_heat_capacity_from_soil_water) {
+        const NoahMPSoilParams* soil = noahmp_soil_params(seb_soil_type);
+        if (amrex::ParallelDescriptor::IOProcessor()) {
+            amrex::Print() << "NOTE: erf.radiation.seb_heat_capacity_from_soil_water = "
+                           << "true: each land column takes its surface heat capacity at every "
+                           << "step from its soil and its deep water; Noah-MP soil category "
+                           << seb_soil_type << " at seb_q_deep_default = " << seb_q_deep_default
+                           << " gives "
+                           << seb_soil_surface_heat_capacity(seb_q_deep_default, soil->smc_max,
+                                                             soil->quartz, noahmp_soil_heat_capacity,
+                                                             seb_restore_timescale_s)
+                           << " J/m^2/K over " << seb_restore_timescale_s << " s"
+                           << (seb_init_soil_moisture_from_file
+                               ? " (land columns that start from the file's soil water differ).\n"
+                               : ".\n");
+        }
+    } else if (seb_prognostic_enable && seb_soil_type != 0) {
+        // A value given explicitly stands.
         const NoahMPSoilParams* soil = noahmp_soil_params(seb_soil_type);
         const amrex::Real theta = amrex::min(seb_q_sfc_default, soil->smc_max);
         const amrex::Real c = seb_soil_heat_capacity(theta, soil->smc_max, noahmp_soil_heat_capacity);

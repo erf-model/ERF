@@ -42,8 +42,8 @@ int fail (const std::string& message)
 
 int main (int argc, char** argv)
 {
-    if (argc != 7) {
-        std::cerr << "usage: checker plotfile_a plotfile_b shift_x shift_y shift_z tol\n";
+    if (argc != 7 && argc != 8) {
+        std::cerr << "usage: checker plotfile_a plotfile_b shift_x shift_y shift_z tol [compressible]\n";
         return 2;
     }
 
@@ -56,6 +56,8 @@ int main (int argc, char** argv)
         const int shift_y = std::atoi(argv[4]);
         const int shift_z = std::atoi(argv[5]);
         const Real user_tol = static_cast<Real>(std::atof(argv[6]));
+        // A fully compressible run is not divergence-free, so it skips the divU check
+        const bool compressible = (argc == 8 && std::string(argv[7]) == "compressible");
 
         PlotFileData plt_a(plt_a_name);
         PlotFileData plt_b(plt_b_name);
@@ -99,7 +101,7 @@ int main (int argc, char** argv)
 
                 if (max_w_a <= Real(1.0e-4)) {
                     exit_code = fail("z_velocity remained near zero; vertical periodic transport was not exercised");
-                } else if (max_divu_a > div_limit || max_divu_b > div_limit) {
+                } else if (!compressible && (max_divu_a > div_limit || max_divu_b > div_limit)) {
                     std::cerr << "max_divu_a=" << max_divu_a << " max_divu_b=" << max_divu_b
                               << " div_limit=" << div_limit << "\n";
                     exit_code = fail("divU exceeded tolerance");

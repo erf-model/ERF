@@ -42,6 +42,18 @@ In order to ensure that the fine momentum on the coarse-fine boundary stays cons
 interpolated coarse values throughout a fine timestep, we also interpolate the source term for
 the normal momentum on the coarse-fine interface.
 
+A fine face that lies on a physical (non-periodic) domain face is not a coarse-fine face, even where
+the refined level touches the domain face.  In an anelastic run the projection of a refined level
+first fills the level's momenta on the coarse-fine interface from the coarse level, and that fill
+also reaches the fine faces on the domain face.  On an inflow face (``<face>.type = "Inflow"``) the
+normal momentum is a boundary value, which the projection keeps: ERF therefore keeps the boundary
+value on those fine faces across the fill, so that the momentum the projection balances is the one
+every later fill and the scalar advection see.  This matters when the inflow varies along the face,
+as with ``erf.input_bndry_planes`` (the planes are interpolated linearly along the face to the fine
+faces, while the coarse-to-fine interpolation of the momentum conserves each coarse face's flux, and
+the two differ); with a uniform ``<face>.velocity`` the two agree.  The fine faces on an outflow
+face, which the projection corrects, are still set by the fill before the solve.
+
 With acoustic substepping, interpolating linearly in time between the coarse level's old and new
 momenta is not enough: over a time step the density flux through a face is the time integral of the
 momentum on that face over the acoustic substeps, and the coarse level's integral uses what the
