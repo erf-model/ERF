@@ -72,7 +72,7 @@ def main(argv):
     a = ap.parse_args(argv)
 
     rows = read_log(a.log)
-    # time Ea_pot Ea_kin Ea_tot, then P_heat and p_mean, which this check does not use
+    # time Ea_pot Ea_kin Ea_tot, then P_heat, p_mean and dps_dt, which this check does not use
     if not rows or any(len(r) < 4 for r in rows):
         print("FAIL: %s has no data rows, or a row with fewer than 4 columns" % a.log)
         return 1

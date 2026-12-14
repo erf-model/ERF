@@ -1640,8 +1640,8 @@ List of Parameters
 |                                     | Ea_pot, Ea_kin, Ea_tot, then P_heat, the integral of     |                    |                  |
 |                                     | p' Q / theta_0 for the custom theta source Q (0          |                    |                  |
 |                                     | without one), p_mean, the volume mean of p', and         |                    |                  |
-|                                     | dps_dt, the level-0 mean of |dp/dt| in the lowest cells  |                    |                  |
-|                                     | since the last row,                                      |                    |                  |
+|                                     | dps_dt, the level-0 mean of the absolute value of        |                    |                  |
+|                                     | dp/dt in the lowest cells since the last row,            |                    |                  |
 |                                     | written every erf.sum_interval steps or                  |                    |                  |
 |                                     | erf.sum_period seconds                                   |                    |                  |
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -5292,7 +5292,8 @@ List of Parameters
 |                                   | damps sound waves; the lag keeps them much closer to a   |                      |                  |
 |                                   | small-time-step reference. Also lags                     |                      |                  |
 |                                   | erf.custom_rhotheta_forcing_after_step. Not with         |                      |                  |
-|                                   | erf.moisture_tight_coupling                              |                      |                  |
+|                                   | erf.moisture_tight_coupling or with                      |                      |                  |
+|                                   | erf.terrain_type = MovingFittedMesh                      |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
 |                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |

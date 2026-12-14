@@ -1146,6 +1146,12 @@ struct SolverChoice {
             amrex::Error("erf.terrain_type = MovingFittedMesh requires amr.max_level = 0");
         }
 
+        // On a moving mesh the dycore adds dt (detJ_stage/detJ_new) mp_heating to (rho theta),
+        // not the dt mp_heating that remove_lagged_mp_heating takes back out
+        if (lagged_mp_heating && terrain_type == TerrainType::MovingFittedMesh) {
+            amrex::Abort("erf.lagged_mp_heating cannot be used with erf.terrain_type = MovingFittedMesh");
+        }
+
         // Immersed-forcing buildings need the terrain blanking that init_zphys builds, and
         // init_zphys returns before building it when the terrain is EB
         if (terrain_type == TerrainType::EB && buildings_type == BuildingsType::ImmersedForcing) {
