@@ -887,8 +887,11 @@ effects.
 With height-map immersed buildings, ``building_heights`` is the resolved height
 above the local ground in meters and is available independently of radiation.
 Enabling ``erf.if_building_shading`` adds ``building_shadow``, which is 1 where
-an intervening building blocks direct sunlight. Terrain and building shadows are
-combined once before their direct shortwave correction reaches the land model.
+an intervening building blocks direct sunlight. It can also be 1 on an
+immersed-building footprint, where neighboring cells of the same building
+block the ground-level ray. Such a column has ``landmask = 2`` and does not
+contribute land-surface fluxes. Terrain and building shadows are combined once
+before their direct shortwave correction reaches the land model.
 
 ``terrain_direct_factor`` multiplies the horizontal direct shortwave flux after
 terrain shadow and slope correction only. It is 0 in a terrain shadow and can
