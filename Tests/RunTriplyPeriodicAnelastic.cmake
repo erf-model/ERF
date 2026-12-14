@@ -57,7 +57,7 @@ endif()
 
 execute_process(
     COMMAND ${mpi_launch_one}
-            ${CHECKER} ${PLOTFILE_A} ${PLOTFILE_B} ${SHIFT_X} ${SHIFT_Y} ${SHIFT_Z} ${TOL}
+            ${CHECKER} ${PLOTFILE_A} ${PLOTFILE_B} ${SHIFT_X} ${SHIFT_Y} ${SHIFT_Z} ${TOL} ${CHECK_MODE}
     WORKING_DIRECTORY "${WORKING_DIRECTORY}"
     OUTPUT_FILE "${CHECKER_LOG}"
     ERROR_FILE "${CHECKER_LOG}"
