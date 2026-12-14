@@ -13,12 +13,14 @@
         const amrex::Vector<amrex::Real>& zlevels_stag) override;
 
     void add_custom_scalar_sources (
+        int level,
         const double& time,
         const amrex::MultiFab& cons_state,
         amrex::MultiFab& cc_src,
         const amrex::Geometry& geom) override;
 
     void add_custom_momentum_sources (
+        int level,
         const double& time,
         const amrex::MultiFab& cons_state,
         const amrex::MultiFab& xvel,

@@ -53,11 +53,8 @@ erf.poisson_reltol    = 1.0e-11
 erf.poisson_abstol    = 1.0e-13
 
 # CUSTOM FORCING HOOKS
-erf.add_custom_momentum_forcing     = true
-erf.add_custom_scalar_forcing       = true
-erf.add_custom_rhotheta_forcing     = true
-erf.spatial_rhotheta_forcing        = true
-erf.custom_forcing_uses_primitive_vars = true
+erf.add_custom_momentum_forcing = true
+erf.add_custom_scalar_forcing   = true
 
 # PROBLEM PARAMETERS
 erf.prob_name         = "hit_anelastic"
