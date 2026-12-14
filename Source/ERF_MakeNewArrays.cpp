@@ -1131,8 +1131,10 @@ ERF::init_zphys (int lev, double elapsed_time, bool make_immersed_geometry)
     {
         build_zphys_nd(lev, (lev > 0) ? z_phys_nd[lev-1].get() : nullptr, *z_phys_nd[lev], elapsed_time);
 
-        Periodicity xy_per(IntVect(geom[lev].isPeriodic(0), geom[lev].isPeriodic(1), 0));
-        z_phys_nd[lev]->FillBoundary(xy_per);
+        // Periodicity takes the period lengths, not flags; keep x/y, drop z
+        IntVect xy_period = geom[lev].periodicity().intVect();
+        xy_period[2] = 0;
+        z_phys_nd[lev]->FillBoundary(Periodicity(xy_period));
 
         if (lev == 0) {
             Real zmax = z_phys_nd[0]->max(0,0,false);
