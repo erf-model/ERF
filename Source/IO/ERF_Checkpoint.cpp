@@ -285,10 +285,12 @@ ERF::WriteCheckpointFile () const
            }
        }
 
-       // erf.use_variable_beta_s turned on during the run (ERF::CheckVariableBetaS).  The level
-       // that needed it may no longer exist on restart, so the switch itself is kept
-       if (solverChoice.auto_variable_beta_s && solverChoice.use_variable_beta_s) {
-           std::string BetaSFileName(checkpointname + "/variable_beta_s");
+       // erf.beta_s raised during the run to the stability limit of the terrain
+       // (ERF::CheckBetaSStability).  The level that needed it may no longer exist on restart, and
+       // a moving terrain may since have flattened, so the raised value itself is kept, with the
+       // inputs it was raised from
+       if (solverChoice.auto_raise_beta_s && solverChoice.beta_s > solverChoice.beta_s_input) {
+           std::string BetaSFileName(checkpointname + "/raised_beta_s");
            std::ofstream BetaSFile;
            BetaSFile.open(BetaSFileName.c_str(), std::ofstream::out   |
                                                  std::ofstream::trunc |
@@ -296,7 +298,10 @@ ERF::WriteCheckpointFile () const
            if(! BetaSFile.good()) {
                FileOpenFailed(BetaSFileName);
            } else {
-               BetaSFile << 1 << "\n";
+               BetaSFile.precision(17);
+               BetaSFile << static_cast<double>(solverChoice.beta_s_input)  << " "
+                         << static_cast<double>(solverChoice.beta_s_lambda) << " "
+                         << static_cast<double>(solverChoice.beta_s)        << "\n";
            }
        }
 
@@ -2814,12 +2819,24 @@ ERF::ReadCheckpointFile ()
         }
     }
 
-    // erf.use_variable_beta_s, if it was turned on during the run that wrote the checkpoint and
-    // the inputs still leave it unset
-    if (solverChoice.auto_variable_beta_s && !solverChoice.use_variable_beta_s &&
-        erf_checkpoint::file_exists_on_io(restart_chkfile + "/variable_beta_s")) {
-        solverChoice.use_variable_beta_s = true;
-        Print() << "Restored erf.use_variable_beta_s = true from the checkpoint" << std::endl;
+    // erf.beta_s, if it was raised to the stability limit of the terrain during the run that
+    // wrote the checkpoint and the inputs still leave erf.use_variable_beta_s unset and give the
+    // same erf.beta_s and erf.beta_s_lambda
+    if (solverChoice.auto_raise_beta_s &&
+        erf_checkpoint::file_exists_on_io(restart_chkfile + "/raised_beta_s")) {
+        Vector<char> BetaSCharPtr;
+        ParallelDescriptor::ReadAndBcastFile(restart_chkfile + "/raised_beta_s", BetaSCharPtr);
+        std::istringstream beta_s_is(std::string(BetaSCharPtr.dataPtr()), std::istringstream::in);
+        double chk_beta_s_input = 0.0, chk_lambda = 0.0, chk_beta_s = 0.0;
+        beta_s_is >> chk_beta_s_input >> chk_lambda >> chk_beta_s;
+        if (!beta_s_is.fail() &&
+            chk_beta_s_input == static_cast<double>(solverChoice.beta_s_input) &&
+            chk_lambda       == static_cast<double>(solverChoice.beta_s_lambda) &&
+            chk_beta_s > static_cast<double>(solverChoice.beta_s)) {
+            solverChoice.beta_s = static_cast<Real>(chk_beta_s);
+            Print() << "Restored erf.beta_s raised to the stability limit from the checkpoint: "
+                    << solverChoice.beta_s << std::endl;
+        }
     }
 
     // Restore the LSM scalar step counter (e.g. NoahMP itimestep) so the
