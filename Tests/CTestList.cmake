@@ -3565,6 +3565,36 @@ if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
   unset(TEST_FILES_DIR)
 endif()
 
+# A fixed-sun height-map building on flat ground must shadow the direct beam
+# delivered by RRTMGP to SLM. The cube and its shadow cross x/y box boundaries.
+if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
+  set(TEST_NAME ImmersedBuildingRadiation_SLM)
+  set(TEST_FILES_DIR ImmersedBuildingRadiationSLM)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+      "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+      "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+      "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+      "-DNRANKS=${NP}"
+      "-DTEST_EXE=${TEST_EXE}"
+      "-DCONFIG=$<CONFIG>"
+      "-DINPUT=${CURRENT_TEST_BINARY_DIR}/ImmersedBuildingRadiationSLM.i"
+      "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+      "-DFEXTREMA=${FEXTREMA_EXE}"
+      "-DRRTMGP_ROOT=${PROJECT_SOURCE_DIR}/Submodules/RRTMGP"
+      "-DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt"
+      -P ${PROJECT_SOURCE_DIR}/Tests/RunImmersedBuildingRadiationSLM.cmake)
+  set_tests_properties(${TEST_NAME} PROPERTIES
+      TIMEOUT 600
+      PROCESSORS ${NP}
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression;radiation;immersed-forcing;slm"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run/simulation.log")
+  unset(TEST_NAME)
+  unset(TEST_FILES_DIR)
+endif()
+
 # RRTMGP (its AMReX backend, which needs netCDF and not the RRTMGP library) driving the
 # force-restore ground, RRTMGP every third step: the down fluxes the ground holds between
 # RRTMGP calls, its net radiation from them at every step, RRTMGP's lower boundary, and a

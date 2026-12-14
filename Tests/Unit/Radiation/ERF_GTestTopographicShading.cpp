@@ -264,7 +264,11 @@ TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
     const Real flux[] = {c.choice.fixed_mu,400,100,200,30,70,350};
     for (int n = 0; n < T::NRad; ++n) { c.topo.raw(0)->setVal(flux[n],n,1); }
     c.topo.set_sun(0,1.5,0);
-    c.topo.apply(0,c.choice,{});
+    MultiFab broadband(c.ba,c.dm,1,0);
+    broadband.setVal(-999);
+    Vector<MultiFab*> noah_style_outputs(T::NRad,nullptr);
+    noah_style_outputs[T::Shortwave] = &broadband;
+    c.topo.apply(0,c.choice,noah_style_outputs);
     check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
         if (i < 10 && i > 0) {
             EXPECT_EQ(a(i,j,0,T::BuildingShadow),1);
@@ -275,6 +279,13 @@ TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
             EXPECT_EQ(a(i,j,0,T::BuildingShadow),0);
             EXPECT_EQ(a(i,j,0,T::DirectFactor),1);
             EXPECT_EQ(a(i,j,0,T::TerrainSW),400);
+        }
+    });
+    check_cells(broadband, [] (const auto& a, int i, int j) {
+        if (i < 10 && i > 0) {
+            EXPECT_EQ(a(i,j,0),100); // diffuse shortwave remains in the shadow
+        } else if (i > 10) {
+            EXPECT_EQ(a(i,j,0),400); // sunlit Noah-MP-style broadband forcing
         }
     });
 }

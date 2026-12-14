@@ -160,12 +160,12 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``1``
      - ``FillMinus999WhenUnavailable``
-     - Direct sunlight blocked by resolved immersed buildings (1 blocked, 0 otherwise)
+     - Direct sunlight blocked by resolved immersed buildings or by a midpoint sun below the cutoff when averaged cosine exceeds it (1 blocked, 0 otherwise)
    * - ``terrain_direct_factor``
      - ``Radiation``
      - ``1``
      - ``FillMinus999WhenUnavailable``
-     - Terrain correction factor for direct shortwave
+     - Terrain and building correction factor for direct shortwave
    * - ``terrain_incidence``
      - ``Radiation``
      - ``1``
@@ -175,12 +175,12 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``W/m^2``
      - ``FillMinus999WhenUnavailable``
-     - Surface downwelling shortwave before terrain correction
+     - Surface downwelling shortwave before terrain and building correction
    * - ``terrain_sw_flux_dn``
      - ``Radiation``
      - ``W/m^2``
      - ``FillMinus999WhenUnavailable``
-     - Surface downwelling shortwave after terrain correction
+     - Surface downwelling shortwave after terrain and building correction
    * - ``seb_t_sfc``
      - ``Radiation``
      - ``K``

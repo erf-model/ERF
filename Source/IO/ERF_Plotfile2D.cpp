@@ -534,19 +534,19 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     } // OLR
 
-    const Vector<std::string> topo_names = {"topographic_shadow", "terrain_direct_factor",
-        "terrain_incidence", "unshaded_sw_flux_dn", "terrain_sw_flux_dn"};
-    for (int n = 0; n < int(topo_names.size()); ++n) {
-        if (containerHasElement(plot_var_names, topo_names[n])) {
+    const Vector<std::pair<std::string, int>> topo_fields = {
+        {"topographic_shadow", TopographicShading::Shadow},
+        {"building_shadow", TopographicShading::BuildingShadow},
+        {"terrain_direct_factor", TopographicShading::DirectFactor},
+        {"terrain_incidence", TopographicShading::Incidence},
+        {"unshaded_sw_flux_dn", TopographicShading::UnshadedSW},
+        {"terrain_sw_flux_dn", TopographicShading::TerrainSW}};
+    for (const auto& [name, component] : topo_fields) {
+        if (containerHasElement(plot_var_names, name)) {
             plotfile2d::fill_component_from_klevel_or_value(mf_dst, mf_comp,
-                topographic_radiation.diagnostics(lev), 0, -999, n);
+                topographic_radiation.diagnostics(lev), 0, -999, component);
             ++mf_comp;
         }
-    }
-    if (containerHasElement(plot_var_names, "building_shadow")) {
-        plotfile2d::fill_component_from_klevel_or_value(mf_dst, mf_comp,
-            topographic_radiation.diagnostics(lev), 0, -999, TopographicShading::BuildingShadow);
-        ++mf_comp;
     }
 
     // The force-restore surface energy balance carries its own prognostic
