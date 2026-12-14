@@ -37,6 +37,10 @@ The rotation of the blades is taken into consideration as well.
 
 ## What to expect
 
+The initial condition is a uniform flow of about 10 m/s at 45 degrees to the x-axis
+(`prob.U_0 = 7.07`, `prob.V_0 = 7.07`, `prob.W_0 = 0.0`), with the actuator disks
+facing the flow (`erf.turb_disk_angle_from_x = 135.0`).
+
 The run writes the following outputs:
 
 - `actuator_disks_all.vtk`, `actuator_disks_in_dom.vtk` and `averaging_disks_in_dom.vtk`:
