@@ -5677,6 +5677,11 @@ including for ``erf.init_type = WRFInput`` and ``Metgrid``. No additional WPS
 shading fields are required. TwoStream, Simple, and moving or immersed terrain
 are not supported by these options.
 
+TwoStream retains its existing force-restore/IBSEB ground-shadow treatment,
+but does not yet apply the RRTMGP-style terrain or building correction to the
+shortwave forcing delivered to SLM or Noah-MP. Extending that LSM-forcing path
+to TwoStream is future work.
+
 All corrections are disabled by default. Enable ``erf.topo_shading`` to cast
 terrain shadows, ``erf.if_building_shading`` to cast immersed-building shadows,
 and ``erf.slope_rad`` to account for terrain slope.
