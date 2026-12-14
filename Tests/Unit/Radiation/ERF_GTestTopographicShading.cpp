@@ -148,6 +148,9 @@ TEST(TopographicShading, TwoStreamAdapterPartitionsDirectAndDiffuseForcing)
     TerrainCase c;
     c.choice.topo_shading = false;
     c.choice.slope_rad = false;
+    // Exercise the active immersed-building path on flat, zero-height
+    // geometry: it must be exact parity with the uncorrected TwoStream flux.
+    c.choice.if_building_shading = true;
     c.terrain(0); c.initialize();
     MultiFab sw(c.ba,c.dm,1,0), direct(c.ba,c.dm,1,0), lw(c.ba,c.dm,1,0), mu(c.ba,c.dm,1,0);
     sw.setVal(400); direct.setVal(300); lw.setVal(350); mu.setVal(c.choice.fixed_mu);
