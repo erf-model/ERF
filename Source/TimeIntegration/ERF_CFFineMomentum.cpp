@@ -252,7 +252,7 @@ ERF::cf_fine_momentum_record_applied (int crse_lev, const MultiFab& cons)
  */
 void
 ERF::cf_fine_momentum_gradp (int lev, double t_stage, const MultiFab& cons, const MultiFab& base,
-                             Vector<MultiFab>& gradp, bool last_stage, bool substeps,
+                             Vector<MultiFab>& gradpv, bool last_stage, bool substeps,
                              double t_step, double dt_step)
 {
     CFFluxHistory& H = cf_flux_history(lev);
@@ -300,7 +300,7 @@ ERF::cf_fine_momentum_gradp (int lev, double t_stage, const MultiFab& cons, cons
     for (int dir = 0; dir < 2; ++dir) {
         if (H.cba[dir].empty()) { continue; }
         const Real inv_h = dxInv[dir] * Real(2) / Real(rr[dir] + 1);
-        MultiFab& gp_mf = gradp[(dir == 0) ? GpVars::gpx : GpVars::gpy];
+        MultiFab& gp_mf = gradpv[(dir == 0) ? GpVars::gpx : GpVars::gpy];
         const MultiFab& mf_mf = *mapfac[lev][(dir == 0) ? MapFacType::u_x : MapFacType::v_y];
 
         for (MFIter mfi(H.cell[dir][0]); mfi.isValid(); ++mfi) {

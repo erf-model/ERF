@@ -549,7 +549,7 @@ public:
     // the stage pressure for the slow RHS, and the coarse (rho theta)'' for one acoustic substep.
     // Public because they launch device lambdas (CUDA requires it)
     void cf_fine_momentum_gradp (int lev, double t_stage, const amrex::MultiFab& cons,
-                                 const amrex::MultiFab& base, amrex::Vector<amrex::MultiFab>& gradp,
+                                 const amrex::MultiFab& base, amrex::Vector<amrex::MultiFab>& gradpv,
                                  bool last_stage, bool substeps, double t_step, double dt_step);
     void cf_fine_momentum_targets (int lev, double t_stage, double t_sub, double dtau,
                                    bool extrap, amrex::Real beta_d, bool last_stage);
