@@ -4120,7 +4120,7 @@ if(NOT WIN32)
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TriplyPeriodicAnelastic
                  TriplyPeriodicAnelastic.i
                  "A fully compressible level that is periodic in z needs erf.timestepping_type = RK3_NoSubstepping"
-                 "erf.compressibility_type=FullyCompressible erf.timestepping_type=RK3_ImplicitSubstep")
+                 "erf.compressibility_type=FullyCompressible erf.timestepping_type=RK3_ImplicitSubstep amr.no_box_split_dir=2")
 endif()
 
 # The projection on a stretched mesh that is periodic in z has no solver: it stops with the same
