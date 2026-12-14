@@ -13,7 +13,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 # divergence of the size of the difference between the two over a fine cell.
 #
 # READER_OPTIONS holds inputs for the reader, with | between them: the faces and the refined
-# box.
+# box. WRITER_OPTIONS, which may be empty, holds inputs for the writer in the same form.
 
 foreach(_required MPIEXEC MPIEXEC_NUMPROC_FLAG NRANKS TEST_EXE FEXTREMA WRITER READER
                   WORKING_DIRECTORY READER_OPTIONS TOL)
@@ -28,6 +28,7 @@ if(NOT EXISTS "${FEXTREMA}")
 endif()
 
 string(REPLACE "|" ";" _reader_options "${READER_OPTIONS}")
+string(REPLACE "|" ";" _writer_options "${WRITER_OPTIONS}")
 
 erf_mpi_launcher_command(_mpi_run
     LAUNCHER "${MPIEXEC}"
@@ -49,7 +50,7 @@ if(_stale)
 endif()
 
 execute_process(
-  COMMAND ${_mpi_run} "${TEST_EXE}" "${WRITER}" amrex.call_addr2line=0
+  COMMAND ${_mpi_run} "${TEST_EXE}" "${WRITER}" ${_writer_options} amrex.call_addr2line=0
   WORKING_DIRECTORY "${WORKING_DIRECTORY}"
   OUTPUT_FILE "${WORKING_DIRECTORY}/writer.log"
   ERROR_FILE "${WORKING_DIRECTORY}/writer.log"

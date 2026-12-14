@@ -316,9 +316,12 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
         // (x faces: dir 0, y faces: dir 1; domain_bc_type holds the low faces in 0-2, the high ones in 3-5)
         const Box& domain = Geom(lev).Domain();
         Array<MultiFab,2> mom_bc;
+        Array<Array<bool,2>,2> is_inflow; // [dir][side], side 0 low, 1 high
         Array<bool,2> has_inflow;
         for (int dir = 0; dir < 2; ++dir) {
-            has_inflow[dir] = (domain_bc_type[dir] == "Inflow" || domain_bc_type[dir+3] == "Inflow");
+            is_inflow[dir][0] = (domain_bc_type[dir  ] == "Inflow");
+            is_inflow[dir][1] = (domain_bc_type[dir+3] == "Inflow");
+            has_inflow[dir] = (is_inflow[dir][0] || is_inflow[dir][1]);
             if (has_inflow[dir]) {
                 const MultiFab& mom = mom_mf[IntVars::xmom+dir];
                 mom_bc[dir].define(mom.boxArray(), mom.DistributionMap(), 1, 0);
@@ -333,16 +336,17 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
 
         for (int dir = 0; dir < 2; ++dir) {
             if (!has_inflow[dir]) { continue; }
+            // The index of the domain face on each side
+            const Array<int,2> dom_face = {domain.smallEnd(dir), domain.bigEnd(dir)+1};
             for (MFIter mfi(mom_mf[IntVars::xmom+dir]); mfi.isValid(); ++mfi) {
                 const Box& vbx = mfi.validbox();
                 const Array4<Real>& mom_arr = mom_mf[IntVars::xmom+dir].array(mfi);
                 const Array4<const Real>& bc_arr = mom_bc[dir].const_array(mfi);
                 for (int side = 0; side < 2; ++side) {
-                    // The index of the domain face and of the box's own face on that side
-                    const int dom_face = (side == 0) ? domain.smallEnd(dir) : domain.bigEnd(dir)+1;
+                    // The index of the box's own face on that side
                     const int box_face = (side == 0) ? vbx.smallEnd(dir) : vbx.bigEnd(dir);
-                    if (domain_bc_type[dir+3*side] == "Inflow" && box_face == dom_face) {
-                        ParallelFor(makeSlab(vbx,dir,dom_face), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                    if (is_inflow[dir][side] && box_face == dom_face[side]) {
+                        ParallelFor(makeSlab(vbx,dir,dom_face[side]), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
                             mom_arr(i,j,k) = bc_arr(i,j,k);
                         });
                     }

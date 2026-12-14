@@ -3526,10 +3526,13 @@ add_test_bndry_planes_ingest(BndryPlanes_Ingest_RefinedLevel "velocity" x_veloci
 # 1.0e-4 and 9.9e-7 now, which is what the solver leaves in these set-ups without a refined
 # level on the face (the x faces of _XFace are an inflow and an outflow face, those of _YFace
 # are periodic). The reader makes its refined level at the first regrid after a restart.
+# The arguments after TOL are options for the reader, except those after WRITER_OPTIONS,
+# which go to the writer (_XHiFace turns the writer's flow to -x so that xhi is an inflow face).
 function(add_test_bndry_planes_fine_level_inflow TEST_NAME TOL)
-    set(_reader_options "${ARGN}")
-    # The reader's options go through the -D below as one string, with | between them
-    string(REPLACE ";" "|" _reader_options "${_reader_options}")
+    cmake_parse_arguments(_arg "" "" "WRITER_OPTIONS" ${ARGN})
+    # The options go through the -D below as one string each, with | between them
+    string(REPLACE ";" "|" _reader_options "${_arg_UNPARSED_ARGUMENTS}")
+    string(REPLACE ";" "|" _writer_options "${_arg_WRITER_OPTIONS}")
     set(TEST_FILES_DIR BndryPlanes_AnelasticFineLevelInflow)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -3544,6 +3547,7 @@ function(add_test_bndry_planes_fine_level_inflow TEST_NAME TOL)
         "-DREADER=${CURRENT_TEST_BINARY_DIR}/BndryPlanes_AnelasticFineLevelInflow.i"
         "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
         "-DREADER_OPTIONS=${_reader_options}"
+        "-DWRITER_OPTIONS=${_writer_options}"
         "-DTOL=${TOL}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesFineLevelInflow.cmake)
     set_tests_properties(${TEST_NAME} PROPERTIES
@@ -3558,6 +3562,10 @@ add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XFa
 add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_YFace 1.0e-5
     "geometry.is_periodic=1 0 0" "ylo.type=Inflow" "yhi.type=Outflow" "prob.U_0=0.0" "prob.V_0=10.0"
     "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=768. 512. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XHiFace 1.0e-3
+    "geometry.is_periodic=0 1 0" "xlo.type=Outflow" "xhi.type=Inflow" "prob.U_0=-10.0"
+    "erf.box1.in_box_lo=512. 256. 0." "erf.box1.in_box_hi=768. 768. 512."
+    WRITER_OPTIONS "prob.U_0=-10.0")
 # Planes ingested on the x faces of a y-periodic domain, from a writer whose planes vary
 # along y (Tests/RunBndryPlanesGold.cmake): the ghost cells beside the x faces at the y seam
 # take the plane at the periodic image, as the interior cells across the seam do. The reader's
