@@ -567,8 +567,10 @@ ERF::compute_tag_field (int levc, const std::string& field, Real time, MultiFab&
 
     // This allows dynamic refinement based on the lateral convergence -(du/dx + dv/dy)
     //    or on the vertical vorticity times dw/dz (the stretching term of the vertical
-    //    vorticity equation, positive where stretching amplifies vertical vorticity of
-    //    either sign; it is not restricted to cyclonic rotation)
+    //    vorticity equation). zeta*dw/dz is positive where zeta and dw/dz share a sign:
+    //    cyclonic stretching (spin-up) or anticyclonic compression (spin-down). In the
+    //    Northern Hemisphere, value_greater therefore tags cyclonic spin-up; anticyclonic
+    //    stretching also amplifies |zeta| but gives a negative value.
     } else if (field_lc == "lateral_convergence" ||
                field_lc == "cyclonic_vert_vorticity") {
         MultiFab mf_cc_vel(grids[levc], dmap[levc], AMREX_SPACEDIM, IntVect(1,1,1));
