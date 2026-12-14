@@ -637,6 +637,10 @@ List of Parameters
 |                                                  | case: ``density``, ``theta``, ``scalar``, ``qv``,        |                    |                      |
 |                                                  | ``qc``, ``qi``, ``qr``, ``qs``, ``qg``, ``qt``,          |                    |                      |
 |                                                  | ``vorticity``, ``helicity``, ``max_reflectivity``,       |                    |                      |
+|                                                  | ``lateral_convergence`` (-(du/dx + dv/dy) at constant    |                    |                      |
+|                                                  | height), ``cyclonic_vert_vorticity`` (vertical           |                    |                      |
+|                                                  | vorticity times dw/dz, the ``vort_stretching`` plot      |                    |                      |
+|                                                  | variable),                                               |                    |                      |
 |                                                  | ``velmag``, ``u``, ``v``, ``w``, ``omega`` (the          |                    |                      |
 |                                                  | contravariant vertical velocity; equal to ``w``          |                    |                      |
 |                                                  | without terrain-fitted coordinates; with moving          |                    |                      |
