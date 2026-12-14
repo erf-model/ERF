@@ -2,7 +2,6 @@
 
 This test case simulates the flow through the
 [AWAKEN King Plains wind farm](https://awaken-benchmark.readthedocs.io/en/latest/field_site.html)
-([wind farm location](https://eerscmap.usgs.gov/uswtdb/viewer/#10.22/36.346/-97.4708)),
 with each of its 88 wind turbines represented by the generalized actuator disk (GAD) model.
 
 ## About the model
@@ -38,18 +37,11 @@ The rotation of the blades is taken into consideration as well.
 
 ## What to expect
 
-The inputs set a uniform flow of about 10 m/s at 45 degrees to the x-axis
-(`prob.U_0 = prob.V_0 = 7.07`) over an 18 km x 10 km x 1 km domain.
+The run writes the following outputs:
 
-- Wakes form behind each of the turbines and are advected along the flow direction.
-  The figure below shows the hub-height velocity contours at t = 20 min.
-- The total power output of the wind farm (in kW) is written at every time step to
-  `power_output_GeneralAD.txt`.
-- `turbine_locations.vtk`, `actuator_disks_all.vtk`, `actuator_disks_in_dom.vtk` and
-  `averaging_disks_in_dom.vtk` are written at the start of the run, and can be used to
-  visualize the turbine locations, the actuator disks and the upstream velocity sampling disks.
-
-<img width="667" alt="GAD_KingPlains" src="https://github.com/user-attachments/assets/f8635b40-4c6d-455c-af74-b1d78800c42b">
+- `actuator_disks_all.vtk`, `actuator_disks_in_dom.vtk` and `averaging_disks_in_dom.vtk`:
+  VTK files for the actuator disks and the upstream velocity sampling disks.
+- `power_output_GeneralAD.txt`: the total power output of the wind farm (in kW) vs time.
 
 ## Details
 
