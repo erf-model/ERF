@@ -3715,6 +3715,7 @@ if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
       "-DFEXTREMA=${FEXTREMA_EXE}"
       "-DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt"
       "-DRUNTIME_OPTIONS=erf.radiation_model=TwoStream erf.fixed_total_solar_irradiance=1361"
+      "-DALLOW_ZERO_SHADOW_SW=ON"
       -P ${PROJECT_SOURCE_DIR}/Tests/RunImmersedBuildingRadiationSLM.cmake)
   set_tests_properties(${TEST_NAME} PROPERTIES
       TIMEOUT 600

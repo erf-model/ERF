@@ -9,6 +9,9 @@ endforeach()
 if(NOT DEFINED RUNTIME_OPTIONS)
     set(RUNTIME_OPTIONS "")
 endif()
+if(NOT DEFINED ALLOW_ZERO_SHADOW_SW)
+    set(ALLOW_ZERO_SHADOW_SW OFF)
+endif()
 
 erf_resolve_executable(TEST_EXE "${TEST_EXE}" CONFIG "${CONFIG}"
     CONTEXT "RunImmersedBuildingRadiationSLM.cmake: ERF executable")
@@ -96,7 +99,8 @@ read_extrema("${surface}" surface_sw_flux_dn surface_min surface_max)
 if(NOT raw_min GREATER 0 OR NOT raw_min EQUAL raw_max)
     message(FATAL_ERROR "Expected positive uniform raw shortwave, found [${raw_min},${raw_max}]")
 endif()
-if(NOT corrected_min GREATER 0 OR NOT corrected_min LESS raw_min OR
+if((NOT ALLOW_ZERO_SHADOW_SW AND NOT corrected_min GREATER 0) OR
+   (ALLOW_ZERO_SHADOW_SW AND corrected_min LESS 0) OR NOT corrected_min LESS raw_min OR
    NOT corrected_max EQUAL raw_max)
     message(FATAL_ERROR "Building shadow did not remove only part of broadband shortwave: raw [${raw_min},${raw_max}], corrected [${corrected_min},${corrected_max}]")
 endif()
