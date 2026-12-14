@@ -113,6 +113,7 @@ struct TopographicShadingChoice
 {
   bool slope_rad = false;
   bool topo_shading = false;
+  bool if_building_shading = false;
   amrex::Real shadlen = 25000;
   amrex::Real fixed_mu = 0;
   amrex::Real fixed_azimuth = -1; // degrees clockwise from geographic north
@@ -120,7 +121,7 @@ struct TopographicShadingChoice
   amrex::Real longitude = 0;
   int radiation_interval = 0;
 
-  bool active () const { return slope_rad || topo_shading; }
+  bool active () const { return slope_rad || topo_shading || if_building_shading; }
   void read (const std::string& prefix, const RRTMGPSolarChoice& solar);
 };
 

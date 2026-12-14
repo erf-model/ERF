@@ -254,11 +254,11 @@ TEST(Plotfile2D, EmptyRequestsReturnEmptyLists)
 TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
 {
     const amrex::Vector<std::string> expected{
-        "z_surf", "landmask", "mapfac", "lat_m", "lon_m",
+        "z_surf", "building_heights", "landmask", "mapfac", "lat_m", "lon_m",
         "u_star", "w_star", "t_star", "q_star", "Olen", "pblh",
         "t_surf", "q_surf", "z0", "u_10m", "v_10m", "u_east_10m", "v_north_10m",
-        "OLR", "topographic_shadow", "terrain_direct_factor", "terrain_incidence",
-        "unshaded_sw_flux_dn", "terrain_sw_flux_dn", "seb_t_sfc", "seb_q_sfc",
+        "OLR", "topographic_shadow", "building_shadow", "terrain_direct_factor", "building_direct_factor", "surface_direct_factor", "terrain_incidence",
+        "unshaded_sw_flux_dn", "terrain_sw_flux_dn", "building_sw_flux_dn", "surface_sw_flux_dn", "seb_t_sfc", "seb_q_sfc",
         "seb_hfx", "seb_lh", "seb_ground_heat_flux", "seb_surface_heat_capacity", "seb_sw_net",
         "ibseb_ground_shadow", "seb_lw_net", "ibseb_ground_wall_view",
         "seb_t_deep", "seb_q_deep", "seb_albedo", "seb_emissivity", "seb_rain_rate", "seb_rain_total",
@@ -453,16 +453,22 @@ TEST(Plotfile2D, Unified2mFieldsAreNearSurfaceNotLandSurface)
 }
 
 // Motivation: Terrain radiation fields are offered only when their correction
-// is active; either slope or shadow correction can supply all five diagnostics.
+// is active; either slope, terrain shadow, or building shadow can supply the
+// final surface-correction diagnostics.
 TEST(Plotfile2DWaterPath, TopographicRadiationAvailabilityFollowsOptions)
 {
     const amrex::Vector<std::string> terrain_names{
-        "topographic_shadow", "terrain_direct_factor", "terrain_incidence",
-        "unshaded_sw_flux_dn", "terrain_sw_flux_dn"};
+        "topographic_shadow", "terrain_direct_factor", "surface_direct_factor", "terrain_incidence",
+        "unshaded_sw_flux_dn", "terrain_sw_flux_dn", "surface_sw_flux_dn"};
+    const amrex::Vector<std::string> building_only_names{
+        "building_shadow", "building_direct_factor", "building_sw_flux_dn"};
 
     SolverChoice sc;
     const auto inactive = available_diagnostic_names(sc);
     for (const auto& name : terrain_names) {
+        EXPECT_FALSE(has_name(inactive, name)) << name;
+    }
+    for (const auto& name : building_only_names) {
         EXPECT_FALSE(has_name(inactive, name)) << name;
     }
     const auto selection = select_requested_plot_variables(terrain_names, inactive);
@@ -480,6 +486,16 @@ TEST(Plotfile2DWaterPath, TopographicRadiationAvailabilityFollowsOptions)
     const auto shading_names = available_diagnostic_names(sc);
     for (const auto& name : terrain_names) {
         EXPECT_TRUE(has_name(shading_names, name)) << name;
+    }
+
+    sc.topographicChoice.topo_shading = false;
+    sc.topographicChoice.if_building_shading = true;
+    const auto building_available = available_diagnostic_names(sc);
+    for (const auto& name : terrain_names) {
+        EXPECT_TRUE(has_name(building_available, name)) << name;
+    }
+    for (const auto& name : building_only_names) {
+        EXPECT_TRUE(has_name(building_available, name)) << name;
     }
 }
 

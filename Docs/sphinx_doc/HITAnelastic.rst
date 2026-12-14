@@ -24,25 +24,32 @@ The problem stops at initialization unless
 * the domain is a cube (equal :math:`x`, :math:`y` and :math:`z` extents) and periodic in all three
   directions (``geometry.is_periodic = 1 1 1``): the patterns below use the single wavenumber
   :math:`k_0 = 2\pi/L`;
-* ``erf.compressibility_type = Anelastic`` on every level, ``erf.terrain_type = None`` and a
-  uniform :math:`\Delta z` (no grid stretching), so that ERF treats the bottom and top
-  :math:`z`-faces as periodic (see :doc:`BoundaryConditions`);
+* ``erf.terrain_type = None``, a uniform :math:`\Delta z` (no grid stretching) and a
+  :math:`z`-periodic dycore configuration on every level (``SolverChoice::dycore_periodic_z``:
+  ``erf.compressibility_type = Anelastic``, or ``FullyCompressible`` with
+  ``erf.timestepping_type = RK3_NoSubstepping``; see :doc:`BoundaryConditions`);
 * ``erf.use_gravity = false``: a domain that is periodic in :math:`z` cannot hold a hydrostatic
   base state;
-* a :math:`\theta` source in use (``erf.add_custom_rhotheta_forcing = true`` with
-  ``prob.source_std_theta`` nonzero) also has ``erf.spatial_rhotheta_forcing`` and
-  ``erf.custom_forcing_uses_primitive_vars`` true, and likewise a :math:`q_t` source
-  (``erf.add_custom_moisture_forcing``, ``prob.source_std_qt``) has
-  ``erf.spatial_moisture_forcing`` and ``erf.custom_forcing_uses_primitive_vars`` true.
-  Otherwise the source would be applied as a single column or with the wrong units.
+* ``erf.add_custom_rhotheta_forcing`` and ``erf.add_custom_moisture_forcing`` are false: all
+  three-dimensional scalar tendencies (:math:`\theta`, passive ``scalar`` and :math:`q_t`) are
+  injected conservatively as :math:`\rho S_\phi` through ``erf.add_custom_scalar_forcing = true``,
+  so no 1-D column-broadcast flags or primitive-variable source conversions are needed;
+* when ``erf.add_custom_scalar_forcing = true``, a nonzero ``prob.source_std_scalar`` requires
+  ``erf.transport_scalar = true`` and a nonzero ``prob.source_std_qt`` requires an active
+  ``erf.moisture_model`` (not ``None``).
 
-Each forcing is switched on by its ``erf`` flag: ``erf.add_custom_momentum_forcing`` for the
-momentum, ``erf.add_custom_scalar_forcing`` for the passive scalar,
-``erf.add_custom_rhotheta_forcing`` for :math:`\theta` and ``erf.add_custom_moisture_forcing``
-for :math:`q_t`.  With a flag off, the corresponding ``prob`` amplitude is ignored.
+Each forcing family is switched on by its ``erf`` flag: ``erf.add_custom_momentum_forcing`` for
+the momentum and ``erf.add_custom_scalar_forcing`` for :math:`\theta`, the passive scalar and
+:math:`q_t`.  With a flag off, the corresponding ``prob`` amplitudes are ignored.
 
-The constant-power forcing averages over the whole level, so it also stops on a level whose grids
-do not cover the domain.
+Level 0 must cover the whole domain for constant-power momentum forcing.  When mesh refinement
+is active (``amr.max_level > 0``), the box-wide forcing gain :math:`\alpha(t)` is computed on
+level 0 and reused (or linearly interpolated in stage time under subcycling) on refined levels
+``level > 0`` so that the large-scale solenoidal body force :math:`\alpha(t)\,\mathbf{f}_0` stays
+continuous across coarse/fine interfaces; ERF emits rank-0 startup and runtime warnings when this
+occurs.  On anelastic refined levels, partial refined patches must lie strictly inside
+``[prob_lo, prob_hi]`` (or span a periodic axis completely) rather than straddling a periodic
+domain seam.
 
 Initial conditions
 ------------------
@@ -63,13 +70,16 @@ Forcing
 
 The momentum forcing is :math:`\rho\,\alpha\,\mathbf{f}_0` on the faces, where
 :math:`\mathbf{f}_0` is the fixed, discretely divergence-free low-wavenumber pattern.  Every
-Runge-Kutta stage sets :math:`\alpha = \varepsilon_{\rm target} / \langle \mathbf{u}\cdot
-\mathbf{f}_0 \rangle`, so the forcing injects the power ``prob.eps_target`` per unit mass,
-bounded by :math:`|\alpha| \le` ``prob.max_force_gain``.  If
-:math:`\langle \mathbf{u}\cdot\mathbf{f}_0\rangle` is zero to roundoff, :math:`\alpha = 0.05`.
+level-0 Runge-Kutta stage sets :math:`\alpha = \varepsilon_{\rm target} / \langle \mathbf{u}\cdot
+\mathbf{f}_0 \rangle` so the forcing injects the power ``prob.eps_target`` per unit mass.  If
+:math:`\langle \mathbf{u}\cdot\mathbf{f}_0\rangle` is zero to roundoff, the fallback gain starts at
+:math:`0.05`; in both branches :math:`\alpha` is clamped to :math:`|\alpha| \le`
+``prob.max_force_gain``.  Refined levels (``level > 0``) reuse or stage-time interpolate level 0's
+:math:`\alpha(t)`.
 
-The scalar, :math:`\theta` and :math:`q_t` sources are fixed in time: zero-mean large-scale
-patterns with standard deviations ``prob.source_std_scalar``, ``prob.source_std_theta`` and
+The :math:`\theta`, passive-scalar and :math:`q_t` sources are fixed in time and evaluated together
+in ``add_custom_scalar_sources`` as conserved tendencies :math:`\rho S_\phi`: zero-mean large-scale
+patterns with standard deviations ``prob.source_std_theta``, ``prob.source_std_scalar`` and
 ``prob.source_std_qt``.  The scalar and :math:`q_t` patterns are correlated with
 :math:`\theta`'s by ``prob.corr_target``.
 

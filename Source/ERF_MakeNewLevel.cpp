@@ -2129,6 +2129,9 @@ ERF::ClearLevel (int lev)
         eb_index_space[lev] = nullptr;
         mapped_building_roof[lev].reset();
     }
+    if (lev < static_cast<int>(immersed_building_heights.size())) {
+        immersed_building_heights[lev].reset();
+    }
 
     // Drop the level from the surface model too, so its level count (used by its
     // checkpoint) matches finest_level once regridding has removed levels.
