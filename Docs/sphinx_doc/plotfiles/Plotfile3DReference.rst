@@ -390,6 +390,17 @@ The default subvolume inventory is documented on :ref:`sec:Plotfiles`.
 |                             | is active, 0     |
 |                             | when off [-]     |
 +-----------------------------+------------------+
+| **lt_N2**                   | N^2 of the       |
+|                             | long-tail stable |
+|                             | mixing; 0 when   |
+|                             | off [1/s^2]      |
++-----------------------------+------------------+
+| **lt_shear**                | Strain magnitude |
+|                             | S of the         |
+|                             | long-tail stable |
+|                             | mixing; 0 when   |
+|                             | off [1/s]        |
++-----------------------------+------------------+
 | **walldist**                | Wall distance    |
 |                             | for RANS models  |
 |                             | only [m]         |
@@ -1017,6 +1028,11 @@ every AMR level in the plotfile:
   and ``cap_ratio`` is the uncapped eddy viscosity over its realizability cap
   :math:`C_r k / S` (``erf.rans_realizability``; above 1 the cap is active, 0
   when the cap is off); all four are dimensionless.
+* ``lt_N2`` and ``lt_shear`` also require ``use_kturb = true`` at every AMR level.
+  They are the squared buoyancy frequency and the strain magnitude
+  :math:`S = \sqrt{2 S_{ij} S_{ij}}` that the long-tail stable mixing
+  (``erf.rans_long_tail_length``) uses, as the k-eqn closure sees them; both are
+  0 when the mixing is off.
 * ``diss`` requires molecular diffusion or ``use_kturb`` at every level.
 * ``walldist`` requires a non-``None`` RANS choice at every level.
 
