@@ -18,6 +18,8 @@
 #include <cstdio>
 #include <string>
 
+#include <ERF_EpochTime.H>
+
 /** One land-use category's parameters, named as in NoahmpTable.TBL. */
 struct NoahMPVegetationParams
 {
@@ -165,6 +167,28 @@ noahmp_day_of_year (const std::string& datetime, amrex::Real& day,
     day = static_cast<amrex::Real>(whole) +
           static_cast<amrex::Real>((hour * 3600.0 + minute * 60.0 + second) / 86400.0);
     days_in_year = leap ? amrex::Real(366) : amrex::Real(365);
+    return true;
+}
+
+/**
+ * @brief Leaf area index of @p params at the UTC epoch time @p epoch_time (seconds since
+ * 1970-01-01 00:00): the date written as start_datetime is ("YYYY-MM-DD HH:MM:SS", whole
+ * seconds), its day of the year (noahmp_day_of_year) and the interpolated monthly value
+ * (noahmp_leaf_area_index). At the run's start time this is the start-date value the
+ * inputs take (erf.radiation.seb_leaf_area_index), bit for bit.
+ *
+ * @param[out] lai  the leaf area index; unchanged on failure
+ * @param[out] date the date read
+ * @return false when the date cannot be read
+ */
+[[nodiscard]] inline bool
+noahmp_leaf_area_index_at (const NoahMPVegetationParams& params, double epoch_time,
+                           bool southern, amrex::Real& lai, std::string& date)
+{
+    date = getTimestamp(epoch_time, "%Y-%m-%d %H:%M:%S", false);
+    amrex::Real day = 0.0, days_in_year = 0.0;
+    if (!noahmp_day_of_year(date, day, days_in_year)) { return false; }
+    lai = noahmp_leaf_area_index(params, day, days_in_year, southern);
     return true;
 }
 

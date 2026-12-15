@@ -58,7 +58,8 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
                              const ForceRestorePrecipInput& rain,
                              const MultiFab* snow_water,
                              const iMultiFab* land_mask,
-                             const MultiFab* soil_ice)
+                             const MultiFab* soil_ice,
+                             const MultiFab* c1)
 {
     StepSums sums;
     if (!defined(lev)) { return sums; }
@@ -75,6 +76,11 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
                                 soil_ice->boxArray() == q_s.boxArray() &&
                                 soil_ice->DistributionMap() == q_s.DistributionMap()),
         "ForceRestoreHydrology::step: the soil ice is not two components on the layout of q_s");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        c1 == nullptr || (c1->nComp() == SEBMoistureC1::NumComponents &&
+                          c1->boxArray() == q_s.boxArray() &&
+                          c1->DistributionMap() == q_s.DistributionMap()),
+        "ForceRestoreHydrology::step: the C1 terms are not on the layout of q_s");
 
     // The rain of the step: the rate times its scale (ERF_ForceRestorePrecipRate.H).
     const bool has_rain = prm.rain && rain.rate != nullptr;
@@ -106,6 +112,8 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
         Array4<const Real> sw = has_snow ? snow_water->const_array(mfi) : Array4<const Real>{};
         const bool has_ice = soil_ice != nullptr;
         Array4<const Real> ice = has_ice ? soil_ice->const_array(mfi) : Array4<const Real>{};
+        const bool has_c1 = c1 != nullptr;
+        Array4<const Real> c1_arr = has_c1 ? c1->const_array(mfi) : Array4<const Real>{};
         // A water column is not soil: no rain, runoff or drainage is booked on it.
         const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
 
@@ -131,7 +139,9 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
             const Real w_pf = has_ice ? ice(i, j, k, 1) : Real(0.0);
             const ForceRestoreHydrologyFluxes f =
                 force_restore_hydrology_step(qs_c, qd_c, td_c, ts(i, j, k), p, e, dt, prm,
-                                             w_sf, w_pf);
+                                             w_sf, w_pf,
+                                             has_c1 ? SEBMoistureC1::of_field(c1_arr, i, j, k)
+                                                    : SEBMoistureC1{});
             qs(i, j, k) = qs_c;
             if (prm.deep) { qd(i, j, k) = qd_c; td(i, j, k) = td_c; }
 

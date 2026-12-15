@@ -723,6 +723,84 @@ function(add_test_two_stream_seb_soil_heat_capacity TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/water/simulation.log;${CURRENT_TEST_BINARY_DIR}/fixed/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_soil_heat_capacity)
 
+# C1 of the surface soil water from the soil and its water (erf.radiation.seb_moisture_c1_from_soil,
+# seb_surface_moisture_c1 in ERF_SimplifiedSEB.H) on the TwoStream_SEBSoilC1 deck: each column's
+# C1 is Noilhan and Planton (1989) Eq. 19 with C1sat of their Table 2 at its surface water; the
+# evaporation, and the snow's melt water through the hydrology, enter the surface layer times
+# C1; without the input, C1 = 1; across a restart; on two levels; and with the soil categories
+# of a wrfinput file (only with NetCDF and Python's netCDF4) (Tests/RunTwoStreamSEBSoilC1.cmake,
+# Tests/test_files/TwoStream_SEBSoilC1/check_two_stream_seb_soil_c1.py).
+function(add_test_two_stream_seb_soil_c1 TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSoilC1")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_map_dir "")
+    if(ERF_ENABLE_NETCDF)
+        execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                        RESULT_VARIABLE _netcdf4_status OUTPUT_QUIET ERROR_QUIET)
+        if(_netcdf4_status EQUAL 0)
+            set(_map_dir "${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBTypeMaps")
+        endif()
+    endif()
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSoilC1.i"
+        "-DVEG_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate/TwoStream_SEBLeafAreaDate.i"
+        "-DMAP_DIR=${_map_dir}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1/check_two_stream_seb_soil_c1.py"
+        "-DSTEPS=10"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilC1.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/on/simulation.log;${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/melt_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_soil_c1)
+
+# The leaf area index at the model date (erf.radiation.seb_leaf_area_index_follows_date,
+# noahmp_leaf_area_index_at in ERF_NoahMPVegetationTable.H) on the TwoStream_SEBLeafAreaDate
+# deck: each plotfile's value is Noah-MP's monthly table interpolated to the model date, in
+# both hemispheres and on two levels; a step restarted at a later date takes that date's
+# value, bit for bit as with the value given as a constant; and across a restart
+# (Tests/RunTwoStreamSEBLeafAreaDate.cmake,
+# Tests/test_files/TwoStream_SEBLeafAreaDate/check_two_stream_seb_leaf_area_date.py).
+function(add_test_two_stream_seb_leaf_area_date TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBLeafAreaDate")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBLeafAreaDate.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate/check_two_stream_seb_leaf_area_date.py"
+        "-DSTEPS=10"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBLeafAreaDate.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/date/simulation.log;${CURRENT_TEST_BINARY_DIR}/jump/simulation.log;${CURRENT_TEST_BINARY_DIR}/fixed/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_leaf_area_date)
+
 # The force-restore snow layer (erf.radiation.seb_snow_enable, ERF_ForceRestoreSnow.H) on the
 # TwoStream_SEBSnow deck: without snow, where the answers must be those of the deck without
 # the snow layer (fcompare); a 50 kg/m^2 snowpack melting, which must hold the surface at
@@ -4488,6 +4566,10 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     add_test_two_stream_seb_hydrology(TwoStream_SEBHydrology)
     # The surface heat capacity of each column from its soil and its deep water.
     add_test_two_stream_seb_soil_heat_capacity(TwoStream_SEBSoilHeatCapacity)
+    # C1 of the surface soil water of each column from its soil and its surface water.
+    add_test_two_stream_seb_soil_c1(TwoStream_SEBSoilC1)
+    # The leaf area index of the canopy at the model date.
+    add_test_two_stream_seb_leaf_area_date(TwoStream_SEBLeafAreaDate)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
@@ -4549,6 +4631,51 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSoilHeatCapacity.i
                  "seb_heat_capacity_from_soil_water = true cannot be used with erf.radiation.seb_soil_freezing_enable"
                  "erf.radiation.seb_soil_freezing_enable=true")
+
+  # Each start-up check of erf.radiation.seb_moisture_c1_from_soil and
+  # erf.radiation.seb_leaf_area_index_follows_date stops the run with its own message.
+  set(_c1 erf.radiation.seb_moisture_c1_from_soil=true)
+  add_test_abort(TwoStream_SEBSoilC1AbortNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_moisture_c1_from_soil = true needs erf.radiation.seb_prognostic_enable"
+                 "${_c1} erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBSoilC1AbortNeedsSoilType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_moisture_c1_from_soil = true needs erf.radiation.seb_soil_type"
+                 "${_c1}")
+  add_test_abort(TwoStream_SEBSoilC1AbortNoTexture
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
+                 TwoStream_SEBSoilC1.i
+                 "seb_soil_type = 5 has no texture in Noilhan and Planton"
+                 "erf.radiation.seb_soil_type=5")
+  add_test_abort(TwoStream_SEBSoilC1AbortSoilIce
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
+                 TwoStream_SEBSoilC1.i
+                 "seb_moisture_c1_from_soil = true cannot be used with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_soil_freezing_enable=true")
+  add_test_abort(TwoStream_SEBSoilC1AbortLandSurfaceModel
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
+                 TwoStream_SEBSoilC1.i
+                 "seb_moisture_c1_from_soil acts on the two-stream"
+                 "erf.land_surface_model=SLM slm.nsoil=2 \"slm.soil_dz=0.1 0.4\" slm.sw0=0.6 slm.st0=300 slm.clay0=13 slm.sand0=17")
+  set(_lai erf.radiation.seb_leaf_area_index_follows_date=true)
+  add_test_abort(TwoStream_SEBLeafAreaDateAbortGiven
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate
+                 TwoStream_SEBLeafAreaDate.i
+                 "do not give erf.radiation.seb_leaf_area_index as well"
+                 "erf.radiation.seb_leaf_area_index=2.0")
+  add_test_abort(TwoStream_SEBLeafAreaDateAbortNeedsVegetation
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_leaf_area_index_follows_date = true needs erf.radiation.seb_vegetation_type"
+                 "${_lai}")
+  add_test_abort(TwoStream_SEBLeafAreaDateAbortNeedsDate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate
+                 TwoStream_SEBLeafAreaDate.i
+                 "seb_leaf_area_index_follows_date = true needs a valid start_datetime"
+                 "\"start_datetime=2026-13-01 00:00:00\"")
 
   # Each start-up check of the force-restore hydrology stops the run with its own message:
   # one step of the deck above per check, with the inputs that reach it.
@@ -5163,6 +5290,16 @@ add_test_conservation(Conservation_ScalarDiffusion_Ratio221  ScalarDiffusion_Ref
     OPTIONS "'amr.ref_ratio_vect=2 2 1'")
 add_test_conservation(Conservation_ScalarDiffusion_Anelastic ScalarDiffusion_Reflux "RHO SCALAR"
     OPTIONS "erf.compressibility_type=Anelastic erf.timestepping_type=MidPoint")
+# Three levels, the third inside the second: the flux register of the level 1/2 interface is reset
+# at the start of each level 1 step, so the pair must be synchronized at the end of each level 1
+# step (ERF::synchronize_with_finer), not once at the end of the level 0 step.  Synchronized once
+# per level 0 step, the composite (rho scalar) changes by 2e-7 relative.  The anelastic case halves
+# the step: with subcycling, D dt / dx^2 is 0.2 on level 2, above the MidPoint (RK2) limit of 1/6.
+set(_three_lev_options "amr.max_level=2 'amr.ref_ratio_vect=2 2 2 2 2 2' 'erf.refinement_indicators=box1 box2' erf.box2.max_level=2 'erf.box2.in_box_lo=0.375 0.375 0.0' 'erf.box2.in_box_hi=0.625 0.625 0.25'")
+add_test_conservation(Conservation_ScalarDiffusion_ThreeLevels ScalarDiffusion_Reflux "RHO SCALAR"
+    OPTIONS "${_three_lev_options}")
+add_test_conservation(Conservation_ScalarDiffusion_ThreeLevels_Anelastic ScalarDiffusion_Reflux "RHO SCALAR"
+    OPTIONS "${_three_lev_options} erf.compressibility_type=Anelastic erf.timestepping_type=MidPoint erf.fixed_dt=2.5e-5")
 add_test_conservation(Conservation_ScalarDiffusion_AnelasticRK2 ScalarDiffusion_Reflux "RHO SCALAR"
     OPTIONS "erf.compressibility_type=Anelastic erf.timestepping_type=RK2")
 add_test_conservation(Conservation_ScalarAdvection_AnelasticRK2 ScalarDiffusion_Reflux "RHO SCALAR"
