@@ -19,9 +19,9 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real
 BetaSHighCourantLimit (amrex::Real sigma2, amrex::Real lambda)
 {
-    const amrex::Real one(1.0);
-    const amrex::Real two(2.0);
-    return amrex::min((two*sigma2 + one - lambda)/(one + lambda), one);
+    const amrex::Real m_one(1.0);
+    const amrex::Real m_two(2.0);
+    return amrex::min((m_two*sigma2 + m_one - lambda)/(m_one + lambda), m_one);
 }
 
 /**
