@@ -6,6 +6,7 @@
 #include <random>
 #include "ERF_NumericalConstants.H"
 #include "ERF_MaterialProperties.H"
+#include "ERF_SDMacInterpolate.H"
 #include "ERF_SuperDropletPCDefinitions.H"
 #include "ERF_SuperDropletPCProcess.H"
 #include <AMReX_StructOfArrays.H>
@@ -441,6 +442,15 @@ class SuperDropletPC : public ERFPC
         /*! \brief Whether split/merge across AMR levels is enabled. */
         bool splitMergeAMR () const { return m_split_merge_amr; }
 
+        /*! \brief Near-wall normal velocity interpolation mode. */
+        SDWallNormalInterp wallNormalInterp () const { return m_wall_normal_interp; }
+
+        /*! \brief Near-wall tangential velocity interpolation mode. */
+        SDWallTangentialInterp wallTangentialInterp () const { return m_wall_tangential_interp; }
+
+        /*! \brief Trajectory time-integration scheme. */
+        SDAdvectionIntegrator advectionIntegrator () const { return m_advection_integrator; }
+
     protected:
 
         SDCoalescenceKernelType m_coalescence_kernel; /*!< Coalescence kernel */
@@ -456,6 +466,9 @@ class SuperDropletPC : public ERFPC
         bool m_nucleate_particles;  /*!< nucleate new superdroplets from vapor */
         bool m_prescribed_advection; /*!< move particles with prescribed vertical velocity */
         amrex::Real m_prescribed_w = 0.0; /*!< constant prescribed updraft [m/s]; 0 -> sinusoidal pulse */
+        SDWallNormalInterp m_wall_normal_interp = SDWallNormalInterp::linear; /*!< near-wall normal velocity interpolation */
+        SDWallTangentialInterp m_wall_tangential_interp = SDWallTangentialInterp::ext_dir; /*!< near-wall tangential velocity interpolation */
+        SDAdvectionIntegrator m_advection_integrator = SDAdvectionIntegrator::forward_euler; /*!< trajectory time integrator */
         bool m_split_merge_amr = false; /*!< split/merge particles across AMR level boundaries */
         bool m_variable_dz = false; /*!< cells differ in physical thickness (stretched or terrain-fitted mesh) */
 
