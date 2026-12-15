@@ -1170,6 +1170,28 @@ void SLM::init_wrfinput_vars ()
     // TODO: fix - WRFinput sets 3D MFs in lsm_data - these need to be copied into SLM local 2D MFs
     const int d_khi_lsm = khi_lsm;
 
+    // DZS normally reaches s_depth through init_from_wrfinput.  A level first built
+    // during a run, however, can enter the reader with its SLM arrays just allocated;
+    // retain the validated configured layer thickness in a cell when that raw read did
+    // not populate it.  The normal (and potentially level-specific) WRF value is never
+    // replaced.
+    amrex::Gpu::DeviceVector<Real> d_dz_lsm_vec(m_dz_lsm.size());
+    amrex::Gpu::copy(amrex::Gpu::hostToDevice, m_dz_lsm.begin(), m_dz_lsm.end(),
+                     d_dz_lsm_vec.begin());
+    const Real* d_dz_lsm = d_dz_lsm_vec.data();
+    for (MFIter mfi(*lsm_fab_vars[LsmVar_SLM::s_depth], TileNoZ()); mfi.isValid(); ++mfi) {
+        const Box box = mfi.tilebox();
+        auto landmask_arr = landmask.const_array(mfi);
+        auto s_depth_arr = lsm_fab_vars[LsmVar_SLM::s_depth]->array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            if (landmask_arr(i, j, 0) == 1 &&
+                (!(amrex::Math::isfinite(s_depth_arr(i, j, k))) || s_depth_arr(i, j, k) < 1.0e-6)) {
+                s_depth_arr(i, j, k) = d_dz_lsm[d_khi_lsm - k];
+            }
+        });
+    }
+
     const int islake   = 21; // lake cell
 
     // WRF's urban local climate zones are urban, so SLM takes them as class 13 below
