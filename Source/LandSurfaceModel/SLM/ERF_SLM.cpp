@@ -820,7 +820,7 @@ void SLM::init_from_inputs ()
                 "jul", "aug", "sep", "oct", "nov", "dec"};
 
             auto load_monthly_table = [&veg_params, &month_names] (
-                const char* prefix, Vector<Vector<Real>>& table)
+                const char* prefix, std::vector<std::vector<Real>>& table)
             {
                 table.clear();
                 for (const char* month : month_names) {
@@ -831,7 +831,7 @@ void SLM::init_from_inputs ()
                     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(parameter != veg_params.end(),
                         "SLM: parameter file is missing '" + name + "' required for "
                         "slm.interpolate_lai");
-                    table.push_back(parameter->second);
+                    table.emplace_back(parameter->second.begin(), parameter->second.end());
                 }
             };
 
