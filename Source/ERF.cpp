@@ -635,8 +635,11 @@ ERF::set_surface_layer_skin (int lev)
     // With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file the
     // parameters of the soil and the canopy are those of each column's category.
     const RadChoice& rc = solverChoice.radChoice;
+    // With erf.radiation.seb_moisture_c1_from_soil, the surface layer also hands back the
+    // bare-soil share of its two-source flux, which C1 takes.
     surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev)),
-                                     rc.seb_soil_type != 0);
+                                     rc.seb_soil_type != 0,
+                                     force_restore_land.seb_ground_evaporation_share(lev));
 }
 
 // Start-up checks of the two-stream balance's coupling with the zlo surface layer, run
@@ -1305,8 +1308,12 @@ ERF::init_seb_type_maps (int lev)
                 << "soil category of " << from << " (category: columns "
                 << list(counts.soil, [] (int) { return true; }) << ") in place of "
                 << "erf.radiation.seb_soil_type = " << rc.seb_soil_type
-                << " for their surface moisture; the water columns, the hydrology, the heat "
-                << "capacity and the roughness keep seb_soil_type.\n";
+                << " for their surface moisture"
+                << (rc.seb_heat_capacity_from_soil_water ? ", their heat capacity" : "")
+                << (rc.seb_moisture_c1_from_soil ? ", their C1" : "")
+                << "; the water columns, the hydrology"
+                << (rc.seb_heat_capacity_from_soil_water ? "" : ", the heat capacity")
+                << " and the roughness keep seb_soil_type.\n";
     }
     if (maps.vegetation) {
         if (counts.veg[0] > 0) {
@@ -1327,7 +1334,10 @@ ERF::init_seb_type_maps (int lev)
                 << " for their canopy; " << bare << " of them have no vegetation (13, 15, 16, 17, 20) and "
                 << "are bare ground. erf.radiation.seb_vegetation_fraction = "
                 << rc.seb_vegetation_fraction << " and seb_leaf_area_index = "
-                << rc.seb_leaf_area_index << " stay one value for the vegetated columns; the "
+                << rc.seb_leaf_area_index
+                << (rc.seb_leaf_area_index_follows_date
+                    ? " (at the start date; it follows the model date)" : "")
+                << " stay one value for the vegetated columns; the "
                 << "roughness keeps seb_vegetation_type unless erf.most.roughness_type_land = "
                 << "vegetation_table.\n";
     }
@@ -2336,6 +2346,12 @@ ERF::InitData_post ()
 
     if (!restart_chkfile.empty()) {
         restart();
+    }
+    // With erf.radiation.seb_leaf_area_index_follows_date, the leaf area index of each level
+    // at its time: the start date from scratch, the checkpoint's time on a restart (no
+    // checkpoint holds it). A no-op otherwise.
+    for (int lev = 0; lev <= finest_level; ++lev) {
+        force_restore_land.set_model_time(lev, start_time + t_new[lev]);
     }
 
     // The EB strain, stress and diffusion kernels (ComputeStrain_EB, ComputeStress_EB,
@@ -3498,6 +3514,17 @@ ERF::InitData_post ()
         amrex::Abort("erf.radiation.seb_precipitation_source and seb_deep_prognostic_enable act "
                      "on the two-stream force-restore state, which erf.land_surface_model = SLM "
                      "or NOAHMP replaces; turn them off with a land-surface model");
+    }
+    // The same for C1 of the surface soil water: the balance whose soil water it sets does not
+    // run. (A leaf area index that follows the date needs seb_vegetation_type, hence
+    // seb_surface_layer_uses_skin, which check_seb_surface_layer refuses with such a model.)
+    if (solverChoice.radChoice.seb_radiation_selected() &&
+        solverChoice.radChoice.seb_moisture_c1_from_soil &&
+        (solverChoice.lsm_type == LandSurfaceType::SLM ||
+         solverChoice.lsm_type == LandSurfaceType::NOAHMP)) {
+        amrex::Abort("erf.radiation.seb_moisture_c1_from_soil acts on the two-stream "
+                     "force-restore balance, which erf.land_surface_model = SLM or NOAHMP "
+                     "replaces; turn it off with a land-surface model");
     }
 
 #ifdef ERF_USE_DUST
