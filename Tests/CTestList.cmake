@@ -723,6 +723,84 @@ function(add_test_two_stream_seb_soil_heat_capacity TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/water/simulation.log;${CURRENT_TEST_BINARY_DIR}/fixed/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_soil_heat_capacity)
 
+# C1 of the surface soil water from the soil and its water (erf.radiation.seb_moisture_c1_from_soil,
+# seb_surface_moisture_c1 in ERF_SimplifiedSEB.H) on the TwoStream_SEBSoilC1 deck: each column's
+# C1 is Noilhan and Planton (1989) Eq. 19 with C1sat of their Table 2 at its surface water; the
+# evaporation, and the snow's melt water through the hydrology, enter the surface layer times
+# C1; without the input, C1 = 1; across a restart; on two levels; and with the soil categories
+# of a wrfinput file (only with NetCDF and Python's netCDF4) (Tests/RunTwoStreamSEBSoilC1.cmake,
+# Tests/test_files/TwoStream_SEBSoilC1/check_two_stream_seb_soil_c1.py).
+function(add_test_two_stream_seb_soil_c1 TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSoilC1")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_map_dir "")
+    if(ERF_ENABLE_NETCDF)
+        execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                        RESULT_VARIABLE _netcdf4_status OUTPUT_QUIET ERROR_QUIET)
+        if(_netcdf4_status EQUAL 0)
+            set(_map_dir "${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBTypeMaps")
+        endif()
+    endif()
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSoilC1.i"
+        "-DVEG_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate/TwoStream_SEBLeafAreaDate.i"
+        "-DMAP_DIR=${_map_dir}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1/check_two_stream_seb_soil_c1.py"
+        "-DSTEPS=10"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilC1.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/on/simulation.log;${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/melt_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_soil_c1)
+
+# The leaf area index at the model date (erf.radiation.seb_leaf_area_index_follows_date,
+# noahmp_leaf_area_index_at in ERF_NoahMPVegetationTable.H) on the TwoStream_SEBLeafAreaDate
+# deck: each plotfile's value is Noah-MP's monthly table interpolated to the model date, in
+# both hemispheres and on two levels; a step restarted at a later date takes that date's
+# value, bit for bit as with the value given as a constant; and across a restart
+# (Tests/RunTwoStreamSEBLeafAreaDate.cmake,
+# Tests/test_files/TwoStream_SEBLeafAreaDate/check_two_stream_seb_leaf_area_date.py).
+function(add_test_two_stream_seb_leaf_area_date TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBLeafAreaDate")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBLeafAreaDate.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate/check_two_stream_seb_leaf_area_date.py"
+        "-DSTEPS=10"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBLeafAreaDate.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/date/simulation.log;${CURRENT_TEST_BINARY_DIR}/jump/simulation.log;${CURRENT_TEST_BINARY_DIR}/fixed/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_leaf_area_date)
+
 # The force-restore snow layer (erf.radiation.seb_snow_enable, ERF_ForceRestoreSnow.H) on the
 # TwoStream_SEBSnow deck: without snow, where the answers must be those of the deck without
 # the snow layer (fcompare); a 50 kg/m^2 snowpack melting, which must hold the surface at
@@ -4551,6 +4629,10 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     add_test_two_stream_seb_hydrology(TwoStream_SEBHydrology)
     # The surface heat capacity of each column from its soil and its deep water.
     add_test_two_stream_seb_soil_heat_capacity(TwoStream_SEBSoilHeatCapacity)
+    # C1 of the surface soil water of each column from its soil and its surface water.
+    add_test_two_stream_seb_soil_c1(TwoStream_SEBSoilC1)
+    # The leaf area index of the canopy at the model date.
+    add_test_two_stream_seb_leaf_area_date(TwoStream_SEBLeafAreaDate)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
@@ -4612,6 +4694,51 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSoilHeatCapacity.i
                  "seb_heat_capacity_from_soil_water = true cannot be used with erf.radiation.seb_soil_freezing_enable"
                  "erf.radiation.seb_soil_freezing_enable=true")
+
+  # Each start-up check of erf.radiation.seb_moisture_c1_from_soil and
+  # erf.radiation.seb_leaf_area_index_follows_date stops the run with its own message.
+  set(_c1 erf.radiation.seb_moisture_c1_from_soil=true)
+  add_test_abort(TwoStream_SEBSoilC1AbortNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_moisture_c1_from_soil = true needs erf.radiation.seb_prognostic_enable"
+                 "${_c1} erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBSoilC1AbortNeedsSoilType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_moisture_c1_from_soil = true needs erf.radiation.seb_soil_type"
+                 "${_c1}")
+  add_test_abort(TwoStream_SEBSoilC1AbortNoTexture
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
+                 TwoStream_SEBSoilC1.i
+                 "seb_soil_type = 5 has no texture in Noilhan and Planton"
+                 "erf.radiation.seb_soil_type=5")
+  add_test_abort(TwoStream_SEBSoilC1AbortSoilIce
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
+                 TwoStream_SEBSoilC1.i
+                 "seb_moisture_c1_from_soil = true cannot be used with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_soil_freezing_enable=true")
+  add_test_abort(TwoStream_SEBSoilC1AbortLandSurfaceModel
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
+                 TwoStream_SEBSoilC1.i
+                 "seb_moisture_c1_from_soil acts on the two-stream"
+                 "erf.land_surface_model=SLM slm.nsoil=2 \"slm.soil_dz=0.1 0.4\" slm.sw0=0.6 slm.st0=300 slm.clay0=13 slm.sand0=17")
+  set(_lai erf.radiation.seb_leaf_area_index_follows_date=true)
+  add_test_abort(TwoStream_SEBLeafAreaDateAbortGiven
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate
+                 TwoStream_SEBLeafAreaDate.i
+                 "do not give erf.radiation.seb_leaf_area_index as well"
+                 "erf.radiation.seb_leaf_area_index=2.0")
+  add_test_abort(TwoStream_SEBLeafAreaDateAbortNeedsVegetation
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_leaf_area_index_follows_date = true needs erf.radiation.seb_vegetation_type"
+                 "${_lai}")
+  add_test_abort(TwoStream_SEBLeafAreaDateAbortNeedsDate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate
+                 TwoStream_SEBLeafAreaDate.i
+                 "seb_leaf_area_index_follows_date = true needs a valid start_datetime"
+                 "\"start_datetime=2026-13-01 00:00:00\"")
 
   # Each start-up check of the force-restore hydrology stops the run with its own message:
   # one step of the deck above per check, with the inputs that reach it.
@@ -7576,8 +7703,101 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessRegrid_MPI "" "${_rough} ${_types_regrid} amr.max_grid_size=4" runs
           "@PY@ roughness plt2d00002 --level1 tagged --water ${_rough_z0} && @PY@ roughness plt2d00003 --level1 tagged --water ${_rough_z0}" 3)
     endif()
+
+    # Two disjoint sibling WRF nests on AMR level 1 with WRFInput initialization,
+    # terrain-fitted coordinates, and Noah-MP land-surface model: verifies cold start
+    # (terrain_reconstruction = exact and average), multi-box/multi-rank per-nest NetCDF
+    # land & restart I/O, restart parity (fcompare + Noah-MP checkpoint comparison),
+    # and fail-closed abort when a sibling nest restart file is missing.
+    if(ERF_ENABLE_NOAHMP)
+      set(TEST_NAME WRF_SiblingNests_NoahMP)
+      setup_test()
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DGENERATOR=${CURRENT_TEST_BINARY_DIR}/make_wrfinputs.py"
+        "-DCHECKER=${CURRENT_TEST_BINARY_DIR}/check_sibling_nests.py"
+        "-DREADER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFSiblingNestsNoahMP.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;wrfinput;noahmp"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/cold/checker.log;${CURRENT_TEST_BINARY_DIR}/restart/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/restart/checker.log;${CURRENT_TEST_BINARY_DIR}/restart_reordered/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart_reordered/checker.log;${CURRENT_TEST_BINARY_DIR}/restart_4ranks/simulation.log;${CURRENT_TEST_BINARY_DIR}/avg_faces/simulation.log;${CURRENT_TEST_BINARY_DIR}/partial_chk/simulation.log;${CURRENT_TEST_BINARY_DIR}/missing_all_lev1/simulation.log;${CURRENT_TEST_BINARY_DIR}/legacy_no_manifest/simulation.log")
+      unset(TEST_NAME)
+
+      # Multilevel WRF nesting + Noah-MP edge cases: touching/overlapping rejection,
+      # 3-level vertical refinement (2->2, 2->1, 1->2, 1->1, cropped, bad nz),
+      # multi-parent GRID_ID/PARENT_ID resolution + sibling reordering, narrow
+      # 1-parent-cell gap, delayed coincident/staggered starts, and wrflowinp limit.
+      set(TEST_NAME WRF_MultilevelNesting_EdgeCases)
+      setup_test()
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DBASE_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRF_SiblingNests_NoahMP/WRF_SiblingNests_NoahMP.i"
+        "-DNAMELIST=${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRF_SiblingNests_NoahMP/namelist.erf"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DGENERATOR=${CURRENT_TEST_BINARY_DIR}/make_edge_fixtures.py"
+        "-DCHECKER=${CURRENT_TEST_BINARY_DIR}/check_edge_cases.py"
+        "-DREADER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFMultilevelEdgeCases.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 900
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;wrfinput;noahmp")
+      unset(TEST_NAME)
+
+      # Enabled regression for idealized Noah-MP restart parity on both full-size
+      # and cropped level-1 refinement patches (active patch smaller than setup file).
+      set(TEST_NAME NoahMP_IdealizedCroppedRestart)
+      set(CURRENT_TEST_BINARY_DIR "${CMAKE_BINARY_DIR}/Tests/test_files/${TEST_NAME}")
+      file(MAKE_DIRECTORY "${CURRENT_TEST_BINARY_DIR}")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_NoahMPLevels/TwoStream_NoahMPLevels.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_NOAHMP_LEVELS_CHECKER}"
+        "-DONLY_RESTART_PARITY=ON"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunTwoStreamNoahMPLevels.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;noahmp")
+      unset(TEST_NAME)
+    endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, WRFInput_SEBTypeMaps, WRF_SiblingNests_NoahMP, and WRF_MultilevelNesting_EdgeCases: Python netCDF4 and numpy are required")
   endif()
 endif()
 

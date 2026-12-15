@@ -5,6 +5,7 @@
 #include <AMReX_Reduce.H>
 
 #include "ERF_SEBTypeMaps.H"
+#include "ERF_SimplifiedSEB.H"
 
 using namespace amrex;
 
@@ -21,6 +22,7 @@ make_seb_type_tables ()
         s.bb = p->bb;
         s.psi_sat = p->psi_sat;
         s.quartz = p->quartz;
+        s.c1_sat = seb_np89_c1_sat(c);
         // The rule of erf.radiation.seb_soil_type: water (14) has no field capacity above
         // its wilting point, so the soil-water factor has no range.
         s.usable = (p->smc_ref > p->smc_wilt) ? 1 : 0;
