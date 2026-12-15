@@ -1438,6 +1438,7 @@ struct SolverChoice {
         pp.queryAdd("substepping_diag", substepping_diag);
 
         pp.queryAdd("beta_s", beta_s);
+        beta_s_input = beta_s;
 
         // Divergence damping coefficient for the forward projection of (rho theta)
         pp.queryAdd("beta_d", beta_d);
@@ -1451,11 +1452,18 @@ struct SolverChoice {
 
         // Spatially varying beta_s on the w-faces (implicit substepping only), set from the
         //    terrain slope and the vertical acoustic Courant number (see make_fast_coeffs).
-        //    If it is not given, it is turned on during the run on a terrain-fitted mesh where
-        //    beta_s is below the stability limit min(sigma^2, 1) (ERF::CheckVariableBetaS);
-        //    an explicit false keeps the constant beta_s
-        auto_variable_beta_s = !pp.contains("use_variable_beta_s");
+        //    If it is not given, the constant beta_s is raised during the run on a
+        //    terrain-fitted mesh to the stability limit of the steepest w-face
+        //    (ERF::CheckBetaSStability); an explicit false keeps the constant beta_s as given
+        auto_raise_beta_s = !pp.contains("use_variable_beta_s");
         pp.queryAdd("use_variable_beta_s", use_variable_beta_s);
+
+        // Target maximum acoustic amplification factor per substep, from which the variable
+        //    beta_s and the raised constant beta_s are set (1 = neutral stability)
+        pp.queryAdd("beta_s_lambda", beta_s_lambda);
+        if (!(beta_s_lambda >= amrex::Real(0.8) && beta_s_lambda <= amrex::Real(1.0))) {
+            amrex::Abort("erf.beta_s_lambda must lie in [0.8, 1]; got " + std::to_string(beta_s_lambda));
+        }
 
         // *******************************************************************************
         // Error check on deprecated input
@@ -1724,20 +1732,23 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
+
         pp.queryAdd("if_building_edge_ncells", if_building_edge_ncells);
         if (if_building_edge_ncells < 0) {
             amrex::Abort("erf.if_building_edge_ncells must be nonnegative (0 disables the buffer)");
         }
 
-        // The reflux of the pressure impulse on the coarse/fine faces is gone: the fine level's
-        // coarse/fine faces are filled from the coarse level, and the momentum is not refluxed.
-        // Asking for the reflux stops the run; turning it off is what is done anyway
+        // The reflux of the pressure impulse on the x- and y- coarse/fine faces is gone: under
+        // two-way coupling the fine level advances the normal momentum there itself where it can
+        // (ERF_CFFineMomentum.cpp).  Asking for the reflux stops the run; turning it off is what
+        // is done anyway
         if (pp.contains("momentum_reflux")) {
             bool momentum_reflux = false;
             pp.query("momentum_reflux", momentum_reflux);
             if (momentum_reflux) {
-                amrex::Abort("erf.momentum_reflux has been removed: the momentum on the coarse/fine faces "
-                             "of a fine level is filled from the coarse level and is not refluxed");
+                amrex::Abort("erf.momentum_reflux has been removed: under two-way coupling, on fully "
+                             "compressible levels of a flat mesh the fine level advances the momentum "
+                             "on its x- and y- coarse/fine faces itself, and rho and (rho theta) are refluxed");
             }
             amrex::Warning("erf.momentum_reflux has been removed and is ignored");
         }
@@ -3264,14 +3275,19 @@ struct SolverChoice {
     // time off-centering coefficient, > 0 for forward weighting (i.e., bias
     // towards the future time step)
     amrex::Real beta_s = amrex::Real(0.1);
+    // erf.beta_s as given, before any raise to the stability limit of the terrain
+    amrex::Real beta_s_input = amrex::Real(0.1);
     int face_sync_int = 1;
 
     // if true, beta_s varies on the w-faces
     // and beta_s itself is not used (implicit substepping only)
     bool use_variable_beta_s = false;
-    // true if erf.use_variable_beta_s is not given in the inputs, so that it may be turned on
-    // where the constant beta_s is below the stability limit min(sigma^2, 1) of the terrain
-    bool auto_variable_beta_s = true;
+    // true if erf.use_variable_beta_s is not given in the inputs, so that the constant beta_s
+    // is raised where it is below the stability limit of the terrain
+    bool auto_raise_beta_s = true;
+    // target maximum acoustic amplification factor per substep of the variable beta_s and of
+    // the raised constant beta_s, in [0.8, 1]
+    amrex::Real beta_s_lambda = amrex::Real(0.98);
 
     // divergence damping coefficient: how far (rho theta) is projected forward
     // in the horizontal momentum equations of the acoustic substepping
@@ -3498,6 +3514,29 @@ struct SolverChoice {
     {
         return level_substeps(lev) &&
                dampingChoice.rayleigh_damping_type == RayleighDampingType::FastExplicit;
+    }
+
+    // Whether the mesh is one on which a fine level advances the normal momentum on its x- and y-
+    // coarse/fine faces itself (ERF_CFFineMomentum.cpp): flat, of constant or stretched dz, without EB
+    [[nodiscard]] static bool cf_fine_momentum_mesh () noexcept
+    {
+        return mesh_type != MeshType::VariableDz &&
+               terrain_type != TerrainType::EB &&
+               terrain_type != TerrainType::MovingFittedMesh;
+    }
+
+    // Whether level lev (> 0) advances the normal momentum on its x- and y- coarse/fine faces
+    // itself, with the composite pressure gradient (ERF_CFFineMomentum.cpp): under two-way
+    // coupling, on such a mesh, with the level and the one under it fully compressible.  Under
+    // one-way coupling there is no composite solution, and the fine level takes the coarse
+    // fluxes on those faces (ERF_CFFluxHistory.cpp)
+    [[nodiscard]] bool cf_fine_momentum (int lev) const noexcept
+    {
+        return lev > 0 && lev < static_cast<int>(compressibility_type.size()) &&
+               coupling_type == CouplingType::TwoWay &&
+               cf_fine_momentum_mesh() &&
+               compressibility_type[lev  ] == CompressibilityType::FullyCompressible &&
+               compressibility_type[lev-1] == CompressibilityType::FullyCompressible;
     }
 
     // Whether the vertical pressure gradient on level lev, in the slow and the fast terms, uses
@@ -4012,10 +4051,14 @@ struct SolverChoice {
  * @brief Whether to emit extra CFL diagnostics for compressible substepping.
  * @var SolverChoice::beta_s
  * @brief Time off-centering coefficient for forward weighting.
+ * @var SolverChoice::beta_s_input
+ * @brief erf.beta_s as given in the inputs, before any raise to the terrain's stability limit.
  * @var SolverChoice::use_variable_beta_s
  * @brief Whether beta_s varies on the w-faces with the terrain slope and acoustic Courant number.
- * @var SolverChoice::auto_variable_beta_s
- * @brief Whether erf.use_variable_beta_s may be turned on automatically (it is not set in the inputs).
+ * @var SolverChoice::auto_raise_beta_s
+ * @brief Whether beta_s may be raised to the terrain's stability limit (erf.use_variable_beta_s is not set in the inputs).
+ * @var SolverChoice::beta_s_lambda
+ * @brief Target maximum acoustic amplification factor per substep of the variable and raised beta_s.
  * @var SolverChoice::beta_d
  * @brief Divergence damping coefficient used in the acoustic substepping.
  * @var SolverChoice::vert_implicit_fac

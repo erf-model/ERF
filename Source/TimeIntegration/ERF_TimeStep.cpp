@@ -318,10 +318,10 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 // lowered fixed dt applies from the next coarse step
                 CheckFixedDtCFLLimitAfterRegrid(lev);
 
-                // A regridded level over steep terrain may need the variable beta_s before
+                // A regridded level over steep terrain may need a larger beta_s before
                 // its first substep, not at the next ComputeDt
                 for (int k = lev+1; k <= finest_level; ++k) {
-                    CheckVariableBetaS(k);
+                    CheckBetaSStability(k);
                 }
 
                 // The terrain under each regridded level has moved with its
@@ -406,6 +406,12 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
         // between the levels' model dates).
         for (int flev = lev + 1; flev <= finest_level; ++flev) {
             force_restore_land.set_model_time(flev, start_time + t_new[lev]);
+        }
+
+        // Two-way coupling: the finer level onto this one, before this level's next step resets
+        // the flux register of their interface.  Level 0 is synchronized in post_timestep.
+        if (solverChoice.coupling_type == CouplingType::TwoWay && lev > 0) {
+            synchronize_with_finer(lev);
         }
 #ifdef ERF_USE_FIRE
         // A fire on a finer level has reached this time too; its fields take the same time
