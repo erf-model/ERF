@@ -1198,7 +1198,11 @@ void ERF::FillSetMomentaCF (int lev, double time_d, MultiFab& xmom, MultiFab& ym
 {
     BL_PROFILE("ERF::FillSetMomentaCF()");
     set_cf_fill_options(lev, true);
-    FillSetHorizontalMomentaCF(lev, time_d, xmom, ymom);
+    // A compressible level on a flat mesh owns the momentum on its x- and y- coarse/fine faces
+    // (ERF_CFFineMomentum.cpp): it is not set from the coarse level
+    if (!cf_fine_momentum_active(lev)) {
+        FillSetHorizontalMomentaCF(lev, time_d, xmom, ymom);
+    }
     FillSetZMomentumCF(lev, time_d, zmom);
     set_cf_fill_options(lev, false);
 
