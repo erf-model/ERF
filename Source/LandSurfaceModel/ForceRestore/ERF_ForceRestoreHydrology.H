@@ -188,8 +188,8 @@ force_restore_hydrology_step (amrex::Real& q_s, amrex::Real& q_deep, amrex::Real
         const amrex::Real x = dt * p / (rhor * prm.d_s);
         const amrex::Real q_rain = c1.advance(q_s, x);
         if (q_rain > w_sat_s) {
-            const amrex::Real fits = amrex::max(zero, c1.phi(w_sat_s) - c1.phi(q_s));
-            surface_runoff = amrex::min(rhor * prm.d_s * amrex::max(zero, x - fits), p * dt);
+            const amrex::Real fits = amrex::max(amrex::Real(0.0), c1.phi(w_sat_s) - c1.phi(q_s));
+            surface_runoff = amrex::min(rhor * prm.d_s * amrex::max(amrex::Real(0.0), x - fits), p * dt);
             q_s = w_sat_s;
             out.runoff += surface_runoff;
         } else {

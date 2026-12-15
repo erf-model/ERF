@@ -1387,7 +1387,7 @@ ForceRestoreLand::write_checkpoint (int lev, const std::string& checkpointname) 
     // The bare-soil share of the latent heat (seb_moisture_c1_from_soil): the step after a
     // restart takes the share the surface layer writes before it, but the 2D output written
     // at the restart shows the checkpoint's.
-    if (m_ground_share.size() > static_cast<std::size_t>(lev) && m_ground_share[lev]) {
+    if (m_ground_share.size() > lev && m_ground_share[lev]) {
         VisMF::Write(*m_ground_share[lev],
                      MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_GroundShare"));
     }
@@ -1524,7 +1524,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     }
     // A checkpoint without it (written without seb_moisture_c1_from_soil) leaves the share 1
     // of define_level until the surface layer writes it before the first step.
-    if (m_ground_share.size() > static_cast<std::size_t>(lev) && m_ground_share[lev]) {
+    if (m_ground_share.size() > lev && m_ground_share[lev]) {
         const std::string share_name =
             MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_GroundShare");
         if (erf_checkpoint::file_exists_on_io(share_name + "_H")) {
