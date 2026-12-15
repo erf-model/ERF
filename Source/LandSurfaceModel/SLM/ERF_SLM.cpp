@@ -10,6 +10,7 @@
 #include <AMReX_PlotFileUtil.H>
 #include "ERF.H"
 
+#include <array>
 #include <iomanip>
 #include <limits>
 #include <optional>
@@ -800,8 +801,47 @@ void SLM::init_from_inputs ()
     }
 
     if (interpolate_lai) {
-        pp.gettable("lai", lai_table);
-        pp.gettable("sai", sai_table);
+        const bool have_input_lai = pp.contains("lai");
+        const bool have_input_sai = pp.contains("sai");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(have_input_lai == have_input_sai,
+            "SLM: slm.lai and slm.sai must be supplied together");
+
+        if (have_input_lai) {
+            // Explicit input tables take precedence over the parameter-file climatology.
+            pp.gettable("lai", lai_table);
+            pp.gettable("sai", sai_table);
+        } else if (use_param_file) {
+            const std::string veg_param_key =
+                (amrex::toLower(veg_dataset) == "usgs")
+                    ? "noahmp_usgs_parameters" : "noahmp_modis_parameters";
+            const auto& veg_params = full_params.at(veg_param_key);
+            const std::array<const char*, 12> month_names = {
+                "jan", "feb", "mar", "apr", "may", "jun",
+                "jul", "aug", "sep", "oct", "nov", "dec"};
+
+            auto load_monthly_table = [&veg_params, &month_names] (
+                const char* prefix, Vector<Vector<Real>>& table)
+            {
+                table.clear();
+                for (const char* month : month_names) {
+                    const std::string name = std::string(prefix) + "_" + month;
+                    const auto parameter = std::find_if(
+                        veg_params.begin(), veg_params.end(),
+                        [&name] (const auto& entry) { return entry.first == name; });
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(parameter != veg_params.end(),
+                        "SLM: parameter file is missing '" + name + "' required for "
+                        "slm.interpolate_lai");
+                    table.push_back(parameter->second);
+                }
+            };
+
+            load_monthly_table("lai", lai_table);
+            load_monthly_table("sai", sai_table);
+            amrex::Print() << " SLM: monthly LAI/SAI loaded from " << parameter_file << std::endl;
+        } else {
+            pp.gettable("lai", lai_table);
+            pp.gettable("sai", sai_table);
+        }
 
         // validate LAI and SAI tables
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(static_cast<int>(lai_table.size()) == 12, "Invalid LAI table size, expected values for all 12 months");
