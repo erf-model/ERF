@@ -71,6 +71,9 @@ seb_init_soil_moisture_from_file (MultiFab& q, const MultiFab& file_moisture,
     const Real q_lo_ok = q_lo - seb_soil_value_rel_tol * std::abs(q_lo);
     const Real q_hi_ok = q_hi + seb_soil_value_rel_tol * std::abs(q_hi);
 
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     for (MFIter mfi(q, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         const Array4<Real>& dst = q.array(mfi);

@@ -75,8 +75,8 @@ public:
     void usePrecond (bool precond_flag);
 
     /**
-     * Faces of the solve region whose flux is zero (its Neumann faces), as a sum of
-     * TerrainPoissonFaceBit values.
+     * Faces of the solve region whose flux is zero (its Neumann faces), and the z faces
+     * whose ghost cell is extrapolated, as a sum of TerrainPoissonFaceBit values.
      *
      * @return The face mask
      */
@@ -191,7 +191,7 @@ private:
     std::unique_ptr<amrex::FFT::PoissonHybrid<amrex::MultiFab>> m_2D_fft_precond;
     amrex::Array<std::pair<amrex::FFT::Boundary,amrex::FFT::Boundary>,AMREX_SPACEDIM> bc_fft;
 
-    //! Faces of the solve region with zero flux (TerrainPoissonFaceBit values)
+    //! Zero-flux faces and extrapolated z faces of the solve region (TerrainPoissonFaceBit values)
     int m_zero_flux_faces = 0;
 };
 

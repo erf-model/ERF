@@ -58,6 +58,8 @@ ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
     m_hfx_sfc.resize(nlevs_max);
     m_lh_sfc.resize(nlevs_max);
     m_grdflx_sfc.resize(nlevs_max);
+    m_restore_flux.resize(nlevs_max);
+    m_c_from_soil.resize(nlevs_max);
     m_q_sfc.resize(nlevs_max);
     m_t_deep.resize(nlevs_max);
     m_q_deep.resize(nlevs_max);
@@ -69,6 +71,7 @@ ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
     m_precip.resize(nlevs_max);
     m_hydro.resize(nlevs_max);
     m_snow.resize(nlevs_max);
+    m_soil_ice.resize(nlevs_max);
 }
 
 void
@@ -94,6 +97,7 @@ ForceRestoreLand::define_level (int lev,
     m_hfx_sfc[lev]     = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_lh_sfc[lev]      = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_grdflx_sfc[lev]  = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
+    m_restore_flux[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
     m_q_sfc[lev]       = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_t_deep[lev]      = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_q_deep[lev]      = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
@@ -102,6 +106,8 @@ ForceRestoreLand::define_level (int lev,
     m_hfx_sfc[lev]->setVal(rad_choice.seb_hfx_default);
     m_lh_sfc[lev]->setVal(rad_choice.seb_lh_default);
     m_grdflx_sfc[lev]->setVal(rad_choice.seb_grdflx_default);
+    // No update has run on the level yet: no heat has been conducted to the deep soil.
+    m_restore_flux[lev]->setVal(Real(0.0));
     m_q_sfc[lev]->setVal(rad_choice.seb_q_sfc_default);
     m_t_deep[lev]->setVal(rad_choice.seb_t_deep_default);
     m_q_deep[lev]->setVal(rad_choice.seb_q_deep_default);
@@ -112,6 +118,16 @@ ForceRestoreLand::define_level (int lev,
     } else {
         m_moisture[lev].reset();
     }
+    // The category tables the heat capacity from the soil reads (fill_surface_heat_capacity),
+    // and the level's heat capacity of the step, formed again at every step.
+    if (rad_choice.seb_heat_capacity_from_soil_water) {
+        if (!m_type_tables) {
+            m_type_tables = std::make_unique<SEBTypeTablesOnDevice>();
+        }
+        m_c_from_soil[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
+    } else {
+        m_c_from_soil[lev].reset();
+    }
     // Made again only by read_checkpoint; a level defined anew starts without it.
     m_sw_down_restart[lev].reset();
     // The precipitation rate of the step, and the hydrology's running totals (each a
@@ -120,6 +136,8 @@ ForceRestoreLand::define_level (int lev,
     m_hydro.define_level(lev, rad_choice, ba2d, dm, ng_sfc);
     // The snow water equivalent and its running totals (a no-op when it is off).
     m_snow.define_level(lev, rad_choice, ba2d, dm, ng_sfc);
+    // The soil ice and its running totals (a no-op when it is off).
+    m_soil_ice.define_level(lev, rad_choice, ba2d, dm, ng_sfc);
 
     // The downwelling radiation at the ground (surface_downwelling()): on a level that
     // sweeps, for a nest below it; on a nest, what the parent hands it. One ghost column:
@@ -175,8 +193,15 @@ ForceRestoreLand::fill_forcing (int lev,
                          "it off with a land-surface model");
         }
         // No snow lies on a building footprint, or on water.
+        // With erf.radiation.seb_snow_canopy_masking, the canopy masks the snow (DRM95
+        // Eq. 22) with the vegetation fraction and roughness length the surface layer last
+        // formed (seb_surface_moisture, called before the radiation each step). The input
+        // needs seb_vegetation_type, so the field exists; apply_albedo asserts it, as step does.
+        const bool masking = rad_choice.seb_snow_canopy_masking;
         m_snow.apply_albedo(lev, *m_alb_sw[lev], ForceRestoreSnow::params(rad_choice),
-                            footprint, land_mask);
+                            footprint, land_mask, masking ? m_moisture[lev].get() : nullptr,
+                            erf_surface_moisture::VegetationFraction,
+                            erf_surface_moisture::VegetationRoughness);
     }
     fill_or_copy(m_emiss_lw[lev].get(), lsm, lev, "sfc_emis", rad_choice.surface_emissivity_lw);
     // With erf.radiation.seb_emissivity_from_file, the file's emissivity of each column.
@@ -250,9 +275,18 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
     if (!defined(lev)) { return out; }
     seb_assert_land_mask_layout(land_mask, *m_sw_flux_sfc[lev], "ForceRestoreLand::residual");
     assert_footprint_layout(footprint, *m_sw_flux_sfc[lev], "ForceRestoreLand::residual");
-    // Untiled: the work below is per surface column. The boxes are the state's, flattened.
-    for (MFIter mfi(*m_sw_flux_sfc[lev], false); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // GPU-safe reduction for SEB residuals: sum, abs(max) and column count
+    ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum> seb_reduce_ops;
+    ReduceData<amrex::Real, amrex::Real, amrex::Long> seb_reduce_data(seb_reduce_ops);
+    using SEBReduceTuple = typename decltype(seb_reduce_data)::Type;
+
+    // Tiled: the work below is per surface column, and the tiles partition the valid
+    // boxes. The boxes are the state's, flattened.
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(*m_sw_flux_sfc[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         const auto& lo = bx.loVect();
         const auto& hi = bx.hiVect();
         Box xy_box(IntVect(lo[0], lo[1], 0), IntVect(hi[0], hi[1], 0));
@@ -269,12 +303,6 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
         if (skip_footprints) { foot_arr = footprint->const_array(mfi); }
         // Nor is a water column (land mask 0).
         const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
-
-        // GPU-safe reduction for SEB residuals
-        ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum> seb_reduce_ops;
-        ReduceData<amrex::Real, amrex::Real, amrex::Long> seb_reduce_data(seb_reduce_ops);
-
-        using SEBReduceTuple = typename decltype(seb_reduce_data)::Type;
 
         seb_reduce_ops.eval(xy_box, seb_reduce_data,
             [=] AMREX_GPU_DEVICE (int i, int j, int /*k_unused*/) -> SEBReduceTuple {
@@ -295,20 +323,117 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
                 return {res, std::abs(res), amrex::Long(1)};
             }
         );
-
-        // Copy results from device to host
-        amrex::Gpu::synchronize();
-        auto seb_reduce_tuple = seb_reduce_data.value(seb_reduce_ops);
-
-        // Accumulate into global results
-        out.sum += amrex::get<0>(seb_reduce_tuple);
-        out.max = std::max(out.max, amrex::get<1>(seb_reduce_tuple));
-        out.columns += amrex::get<2>(seb_reduce_tuple);
     }
+
+    // Copy results from device to host
+    auto seb_reduce_tuple = seb_reduce_data.value(seb_reduce_ops);
+    out.sum = amrex::get<0>(seb_reduce_tuple);
+    out.max = std::max(out.max, amrex::get<1>(seb_reduce_tuple));
+    out.columns = amrex::get<2>(seb_reduce_tuple);
     ParallelDescriptor::ReduceRealSum(out.sum);
     ParallelDescriptor::ReduceRealMax(out.max);
     ParallelDescriptor::ReduceLongSum(out.columns);
     return out;
+}
+
+bool
+ForceRestoreLand::fill_ground_heat_flux (int lev, MultiFab& dst, int dst_comp) const
+{
+    if (!defined(lev)) { return false; }
+    // As the other 2D outputs (plotfile2d::fill_component_from_klevel): the destination
+    // defines the layout and is on the level's 2D grids.
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        dst.boxArray() == m_grdflx_sfc[lev]->boxArray() &&
+        dst.DistributionMap() == m_grdflx_sfc[lev]->DistributionMap(),
+        "ForceRestoreLand::fill_ground_heat_flux: the destination is not on the level's 2D grids");
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(dst, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        const Array4<Real> out = dst.array(mfi);
+        const Array4<const Real> g = m_grdflx_sfc[lev]->const_array(mfi);
+        const Array4<const Real> r = m_restore_flux[lev]->const_array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            out(i, j, k, dst_comp) = g(i, j, 0) + r(i, j, 0);
+        });
+    }
+    return true;
+}
+
+bool
+ForceRestoreLand::fill_surface_heat_capacity (int lev, MultiFab& dst, int dst_comp,
+                                              const MultiFab* footprint,
+                                              const iMultiFab* land_mask) const
+{
+    if (!defined(lev) || !seb_prognostic_active()) { return false; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        dst.boxArray() == m_q_deep[lev]->boxArray() &&
+        dst.DistributionMap() == m_q_deep[lev]->DistributionMap(),
+        "ForceRestoreLand::fill_surface_heat_capacity: the destination is not on the level's 2D grids");
+    seb_assert_land_mask_layout(land_mask, dst, "ForceRestoreLand::fill_surface_heat_capacity");
+    assert_footprint_layout(footprint, dst, "ForceRestoreLand::fill_surface_heat_capacity");
+    const RadChoice& rc = *m_rad;
+    const bool from_soil = rc.seb_heat_capacity_from_soil_water;
+    // The one soil category (RadChoice::init_params checked that seb_soil_type is set), and
+    // with erf.radiation.seb_soil_type_from_file the category of each land column, where the
+    // tables have it: the rule of seb_surface_moisture.
+    const NoahMPSoilParams* soil = from_soil ? noahmp_soil_params(rc.seb_soil_type) : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!from_soil || (soil != nullptr && m_type_tables != nullptr),
+        "ForceRestoreLand::fill_surface_heat_capacity: no soil category or no category tables");
+    const Real c_fixed = rc.seb_surface_heat_capacity;
+    const Real smc_max = from_soil ? soil->smc_max : Real(0.0);
+    const Real quartz = from_soil ? soil->quartz : Real(0.0);
+    const Real c_solid = noahmp_soil_heat_capacity;
+    const Real tau = rc.seb_restore_timescale_s;
+    const SEBTypeMaps maps = (from_soil && rc.seb_soil_type_from_file && m_type_maps_source)
+                           ? m_type_maps_source(lev) : SEBTypeMaps{};
+    const bool soil_map = (maps.soil != nullptr);
+    const bool use_mask = soil_map && (maps.land_mask != nullptr);
+    for (const iMultiFab* m : {maps.soil, use_mask ? maps.land_mask : nullptr}) {
+        if (m && (m->boxArray() != dst.boxArray() || m->DistributionMap() != dst.DistributionMap())) {
+            Abort("ForceRestoreLand::fill_surface_heat_capacity: the soil categories or the land "
+                  "mask of level " + std::to_string(lev) + " are not on the grids of the surface fields");
+        }
+    }
+    const SEBTypeTables* const tables = from_soil ? m_type_tables->data() : nullptr;
+    const bool skip_footprints = (footprint != nullptr);
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(dst, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        const Array4<Real> out = dst.array(mfi);
+        const Array4<const Real> q_deep = m_q_deep[lev]->const_array(mfi);
+        const auto soil_arr = soil_map ? maps.soil->const_array(mfi) : Array4<const int>{};
+        const auto mask_arr = use_mask ? maps.land_mask->const_array(mfi) : Array4<const int>{};
+        const auto foot_arr = skip_footprints ? footprint->const_array(mfi) : Array4<const Real>{};
+        const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            // A column the balance does not update (a building footprint or water, when
+            // given) takes the missing value.
+            if ((skip_footprints && foot_arr(i, j, 0) > Real(0.5)) || lmask.water(i, j)) {
+                out(i, j, k, dst_comp) = Real(-999.0);
+                return;
+            }
+            if (!from_soil) {
+                out(i, j, k, dst_comp) = c_fixed;
+                return;
+            }
+            Real c_smc_max = smc_max;
+            Real c_quartz = quartz;
+            if (soil_map && (!use_mask || mask_arr(i, j, k) >= 1)) {
+                const SEBSoilColumnParams& sp = tables->soil_of(soil_arr(i, j, k));
+                if (sp.usable) {
+                    c_smc_max = sp.smc_max;
+                    c_quartz = sp.quartz;
+                }
+            }
+            out(i, j, k, dst_comp) = seb_soil_surface_heat_capacity(q_deep(i, j, k), c_smc_max,
+                                                                    c_quartz, c_solid, tau);
+        });
+    }
+    return true;
 }
 
 ForceRestoreLand::StepStats
@@ -327,6 +452,26 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         "ForceRestoreLand: the force-restore update needs a positive, finite dt_step");
     const RadChoice& rad_choice = *m_rad;
 
+    // Once, at the coarsest level (the longest step): new snow lowers the heat capacity of
+    // the surface, and with it the largest step the explicit balance takes without
+    // oscillating. An estimate, so a warning.
+    if (lev == 0 && !m_snow_step_warned && rad_choice.seb_snow_enable &&
+        rad_choice.seb_snow_ageing_enable) {
+        m_snow_step_warned = true;
+        const amrex::Real dt_limit = force_restore_snow_step_limit(ForceRestoreSnow::params(rad_choice));
+        if (dt_step > dt_limit) {
+            amrex::Print() << "WARNING: erf.radiation.seb_snow_ageing_enable: the level-0 step of "
+                           << dt_step << " s is above " << dt_limit << " s, the step above which "
+                           << "the explicit surface balance can oscillate under new snow (heat "
+                           << "capacity of the surface with "
+                           << rad_choice.seb_snow_thermal_swe_kg_m2 << " kg/m^2 of snow of density "
+                           << rad_choice.seb_snow_density_min_kg_m3 << " kg/m^3, and a change of "
+                           << "the surface heating of " << force_restore_snow_step_limit_lambda
+                           << " W/m^2/K). Check seb_t_sfc for a step-to-step oscillation, or use "
+                           << "a shorter step.\n";
+        }
+    }
+
     if (has_external_surface_temperature) {
         // The hydrology acts on the balance's own state, which an external provider
         // leaves unused: stop rather than silently drop the rain.
@@ -337,21 +482,65 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                          "here; turn them off with a land-surface model");
         }
         // An external provider owns the boundary; leave the unused
-        // state untouched and do not report it as active.
+        // state untouched and do not report it as active. Nothing restores T_s here.
+        m_restore_flux[lev]->setVal(Real(0.0));
         return stats;
     }
 
-    // Initialize diagnostics for T_s and q_s
-    amrex::Real t_s_sum = 0.0;
-    amrex::Real t_s_max_val = -std::numeric_limits<amrex::Real>::max();
-    amrex::Real q_s_sum = 0.0;
-    amrex::Real q_s_max_val = -std::numeric_limits<amrex::Real>::max();
-    amrex::Long n_prog_columns = 0;
+    // With the snow in the heat capacity of the surface and the soil ice, the heat capacity
+    // the balance uses in each column, for the latent heat of the surface ice (Boone et al.
+    // 2000, Eq. 1; ERF_ForceRestoreSoilIce.H). Formed here, from the snow at the start of
+    // the step, because the snow step below changes the snow. One flag says whether the
+    // snow is in the heat capacity: the balance below forms its C from it, and the field
+    // exists exactly when it is set and the soil ice runs (checked before the soil ice step).
+    const bool snow_in_heat = rad_choice.seb_snow_enable && m_snow.defined(lev) &&
+                              rad_choice.seb_snow_ageing_enable && m_snow.age(lev) != nullptr;
+    std::unique_ptr<MultiFab> c_surface;
+    if (snow_in_heat && rad_choice.seb_soil_freezing_enable && m_soil_ice.defined(lev)) {
+        c_surface = std::make_unique<MultiFab>(m_t_sfc[lev]->boxArray(),
+                                               m_t_sfc[lev]->DistributionMap(), 1, 0);
+        c_surface->setVal(rad_choice.seb_surface_heat_capacity);
+    }
+    // The snow water at the start of the step, for the snow-free fraction 1 - p_ng of the
+    // soil ice (Boone et al. 2000, Eq. 8; erf-model/ERF#5636). The snow step below changes
+    // the snow; the soil ice takes p_ng from the same snow as the balance's heat capacity
+    // and albedo, so a pack that melts out or a fall of new snow in the step acts from
+    // the next step on.
+    // Whether the snow layer and the soil ice run in this step (both below, after the balance).
+    const bool snow_on = rad_choice.seb_snow_enable && m_snow.defined(lev);
+    const bool ice_on = rad_choice.seb_soil_freezing_enable && m_soil_ice.defined(lev);
+    std::unique_ptr<MultiFab> swe_start;
+    if (snow_on && ice_on) {
+        const MultiFab& swe = *m_snow.swe(lev);
+        swe_start = std::make_unique<MultiFab>(swe.boxArray(), swe.DistributionMap(), 1, 0);
+        MultiFab::Copy(*swe_start, swe, 0, 0, 1, 0);
+    }
 
-    // Untiled: the force-restore update is applied in place, so visiting a column
-    // twice would advance it twice in one step. The boxes are the state's, flattened.
-    for (MFIter mfi(*m_t_sfc[lev], false); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+    // With erf.radiation.seb_heat_capacity_from_soil_water, the heat capacity of
+    // each column from its soil and its deep water at the start of the step (the hydrology
+    // below changes q_deep); the one value of the inputs otherwise.
+    const MultiFab* c_from_soil = nullptr;
+    if (rad_choice.seb_heat_capacity_from_soil_water) {
+        AMREX_ALWAYS_ASSERT(m_c_from_soil[lev] != nullptr);
+        const bool filled = fill_surface_heat_capacity(lev, *m_c_from_soil[lev], 0);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(filled,
+            "ForceRestoreLand::step: the surface heat capacity of the level was not formed");
+        c_from_soil = m_c_from_soil[lev].get();
+    }
+
+    // GPU-safe update for prognostic T_s and q_s with reductions
+    ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax, ReduceOpSum> prog_reduce_ops;
+    ReduceData<amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Long> prog_reduce_data(prog_reduce_ops);
+    using ProgReduceTuple = typename decltype(prog_reduce_data)::Type;
+
+    // The force-restore update is applied in place, so each column must be visited
+    // once: the tiles partition the valid boxes (never grown ones), and the kernel
+    // reads no neighbor column. The boxes are the state's, flattened.
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(*m_t_sfc[lev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
         const auto& lo = bx.loVect();
         const auto& hi = bx.hiVect();
         Box xy_box(IntVect(lo[0], lo[1], 0), IntVect(hi[0], hi[1], 0));
@@ -364,10 +553,15 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         Array4<const amrex::Real> grdflx_arr = m_grdflx_sfc[lev]->const_array(mfi);
         Array4<const amrex::Real> t_deep_arr = m_t_deep[lev]->const_array(mfi);
         Array4<const amrex::Real> q_deep_arr = m_q_deep[lev]->const_array(mfi);
+        Array4<const amrex::Real> c_soil_arr;
+        if (c_from_soil) { c_soil_arr = c_from_soil->const_array(mfi); }
 
         // Get SEB state arrays (read-write for prognostic update)
         Array4<amrex::Real> t_s_arr = m_t_sfc[lev]->array(mfi);
         Array4<amrex::Real> q_s_arr = m_q_sfc[lev]->array(mfi);
+        // The heat this update conducts into the deep soil, for the seb_ground_heat_flux
+        // output: zero where the update does not run.
+        Array4<amrex::Real> restore_arr = m_restore_flux[lev]->array(mfi);
         // A building's footprint keeps its state (see TwoStreamRadiation::set_building_cover).
         const bool hold_footprints = (footprint != nullptr);
         Array4<const amrex::Real> foot_arr;
@@ -377,17 +571,30 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         const bool melt_first = rad_choice.seb_snow_enable && m_snow.defined(lev);
         Array4<const amrex::Real> swe_arr;
         if (melt_first) { swe_arr = m_snow.swe(lev)->const_array(mfi); }
+        // With erf.radiation.seb_snow_ageing_enable the snow is part of the heat capacity
+        // of the surface (Douville et al. 1995, Eq. 16; ERF_ForceRestoreSnow.H), with the
+        // snow water equivalent, the density and the vegetation fraction of each column.
+        const bool snow_heat = snow_in_heat;
+        Array4<const amrex::Real> age_arr;
+        if (snow_heat) { age_arr = m_snow.age(lev)->const_array(mfi); }
+        const bool snow_veg = snow_heat && rad_choice.seb_vegetation_type != 0 &&
+                              m_moisture[lev] != nullptr;
+        Array4<const amrex::Real> veg_arr;
+        if (snow_veg) {
+            AMREX_ALWAYS_ASSERT(m_moisture[lev]->boxArray() == m_snow.age(lev)->boxArray() &&
+                                m_moisture[lev]->DistributionMap() == m_snow.age(lev)->DistributionMap());
+            veg_arr = m_moisture[lev]->const_array(mfi);
+        }
+        const ForceRestoreSnowParams snow_prm = ForceRestoreSnow::params(rad_choice);
+        // Set only with snow_in_heat (above), so the balance fills every open column of it.
+        const bool keep_c = c_surface != nullptr;
+        Array4<amrex::Real> c_arr;
+        if (keep_c) { c_arr = c_surface->array(mfi); }
         // So does a water column (land mask 0): the update is a soil's.
         const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
 
-        // GPU-safe update for prognostic T_s and q_s with reductions
-        ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax, ReduceOpSum> prog_reduce_ops;
-        ReduceData<amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Long> prog_reduce_data(prog_reduce_ops);
-
-        using ProgReduceTuple = typename decltype(prog_reduce_data)::Type;
-
         prog_reduce_ops.eval(xy_box, prog_reduce_data,
-                [=,  C_s=rad_choice.seb_surface_heat_capacity,
+                [=,  C_soil=rad_choice.seb_surface_heat_capacity,
                 tau=rad_choice.seb_restore_timescale_s,
                 d_s=rad_choice.seb_moisture_layer_depth_m,
                 tau_q=rad_choice.seb_moisture_restore_timescale_s,
@@ -398,6 +605,7 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 AMREX_GPU_DEVICE (int i, int j, int /*k_unused*/) -> ProgReduceTuple {
                 if ((hold_footprints && foot_arr(i, j, 0) > amrex::Real(0.5)) ||
                     lmask.water(i, j)) {
+                    restore_arr(i, j, 0) = amrex::Real(0.0);
                     constexpr amrex::Real lowest = std::numeric_limits<amrex::Real>::lowest();
                     return {amrex::Real(0.0), lowest, amrex::Real(0.0), lowest, amrex::Long(0)};
                 }
@@ -413,6 +621,23 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 amrex::Real t_deep_val = t_deep_arr(i, j, 0);
                 amrex::Real q_deep_val = q_deep_arr(i, j, 0);
 
+                // The heat capacity of the surface: the input, or the column's from its
+                // soil and deep water, or with the snow layer the snow's.
+                amrex::Real C_s = c_soil_arr ? c_soil_arr(i, j, 0) : C_soil;
+                if (snow_heat) {
+                    const amrex::Real w_n = swe_arr(i, j, 0);
+                    const amrex::Real rho_n = age_arr(i, j, 0, ForceRestoreSnow::Density);
+                    // With erf.radiation.seb_snow_canopy_masking the apparent fraction of
+                    // DRM95 Eq. 21, as the snow step forms it from the same state.
+                    const amrex::Real veg = snow_veg
+                        ? force_restore_snow_vegetation(
+                              veg_arr(i, j, 0, erf_surface_moisture::VegetationFraction), w_n, rho_n,
+                              veg_arr(i, j, 0, erf_surface_moisture::VegetationRoughness), snow_prm)
+                        : amrex::Real(0.0);
+                    C_s = force_restore_snow_surface_heat_capacity(w_n, rho_n, veg, snow_prm);
+                    if (keep_c) { c_arr(i, j, 0) = C_s; }
+                }
+
                 // Compute SEB residual
                 amrex::Real seb_res = diagnose_seb_residual(sw_net, lw_net, hfx, lh, grdflx);
 
@@ -421,6 +646,9 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                                                          C_s, tau);
                 amrex::Real dq_s_dt = prognostic_dqs_dt(lh, q_s_old, q_deep_val,
                                                          d_s, tau_q);
+                // A diagnostic of the restoring term above; the update does not read it.
+                restore_arr(i, j, 0) = force_restore_ground_heat_flux(t_s_old, t_deep_val,
+                                                                      C_s, tau);
 
                 // Explicit Euler update over the step size
                 amrex::Real t_s_new = t_s_old + dt_step * dT_s_dt;
@@ -438,18 +666,15 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 // Return for reduction: sum T_s, max T_s, sum q_s, max q_s, one column
                 return {t_s_new, std::abs(t_s_new), q_s_new, std::abs(q_s_new), amrex::Long(1)};
             });
-
-        // Copy results from device to host
-        amrex::Gpu::synchronize();
-        auto prog_reduce_tuple = prog_reduce_data.value(prog_reduce_ops);
-
-        // Accumulate into global results
-        t_s_sum += amrex::get<0>(prog_reduce_tuple);
-        t_s_max_val = std::max(t_s_max_val, amrex::get<1>(prog_reduce_tuple));
-        q_s_sum += amrex::get<2>(prog_reduce_tuple);
-        q_s_max_val = std::max(q_s_max_val, amrex::get<3>(prog_reduce_tuple));
-        n_prog_columns += amrex::get<4>(prog_reduce_tuple);
     }
+
+    // Copy results from device to host: the diagnostics for T_s and q_s
+    auto prog_reduce_tuple = prog_reduce_data.value(prog_reduce_ops);
+    amrex::Real t_s_sum = amrex::get<0>(prog_reduce_tuple);
+    amrex::Real t_s_max_val = amrex::get<1>(prog_reduce_tuple);
+    amrex::Real q_s_sum = amrex::get<2>(prog_reduce_tuple);
+    amrex::Real q_s_max_val = amrex::get<3>(prog_reduce_tuple);
+    amrex::Long n_prog_columns = amrex::get<4>(prog_reduce_tuple);
 
     // The force-restore kernels return a zero tendency on any
     // non-finite input, so a NaN here means the state itself was
@@ -467,7 +692,6 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     // The snow layer (ERF_ForceRestoreSnow.H), between the balance and the
     // hydrology: it takes the frozen precipitation, lowers T_s where snow melts
     // and leaves the melt water for the hydrology step below.
-    const bool snow_on = rad_choice.seb_snow_enable && m_snow.defined(lev);
     if (snow_on) {
         amrex::Real t_s_sum_snow = 0.0;
         amrex::Real t_s_max_snow = -std::numeric_limits<amrex::Real>::max();
@@ -475,7 +699,14 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             lev, *m_t_sfc[lev], *m_lh_sfc[lev],
             footprint, dt_step,
             ForceRestoreSnow::params(rad_choice), m_precip.frozen(lev, dt_step),
-            t_s_sum_snow, t_s_max_snow, land_mask);
+            t_s_sum_snow, t_s_max_snow, land_mask,
+            (rad_choice.seb_vegetation_type != 0 && m_moisture[lev] != nullptr)
+                ? m_moisture[lev].get() : nullptr,
+            erf_surface_moisture::VegetationFraction,
+            // With erf.radiation.seb_snow_canopy_masking: DRM95 Eqs. 20 and 23. T_p of Eq. 23
+            // is the deep temperature at the start of the step only because this snow step
+            // runs before m_hydro.step below, which relaxes m_t_deep toward T_s; keep the order.
+            erf_surface_moisture::VegetationRoughness, m_t_deep[lev].get());
         // The melt changed T_s: the step's T_s statistics are those after it.
         t_s_sum = t_s_sum_snow;
         t_s_max_val = t_s_max_snow;
@@ -483,7 +714,13 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         if (ss.bad_columns > 0) {
             amrex::Abort("ForceRestoreLand: non-finite surface temperature, or "
                          "non-finite or negative snow water equivalent, after the force-restore snow step at level " +
-                         std::to_string(lev) + ", step " + std::to_string(nstep));
+                         std::to_string(lev) + ", step " + std::to_string(nstep) +
+                         (rad_choice.seb_snow_ageing_enable
+                          ? "; or, with erf.radiation.seb_snow_ageing_enable, a snow density outside "
+                            "[seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3], a snow albedo "
+                            "outside [seb_snow_albedo_min, seb_snow_albedo_max] (a restart with other "
+                            "bounds than the checkpoint was written with), or a non-finite one"
+                          : ""));
         }
         if (rad_choice.verbosity >= 2 && ss.columns > 0) {
             const amrex::Real inv_n = amrex::Real(1.0) / static_cast<amrex::Real>(ss.columns);
@@ -497,6 +734,54 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         }
     }
 
+    // The soil ice (ERF_ForceRestoreSoilIce.H), after the snow and before the hydrology:
+    // water freezes or ice melts at the temperatures the balance and the snow left, the
+    // latent heat changes T_s and T_deep, and the hydrology below sees the pore space the
+    // ice leaves.
+    if (ice_on) {
+        // The surface ice takes the balance's heat capacity: with the snow in it there must
+        // be a field of it, and without, none (the soil ice then uses C_s, as the balance).
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE((c_surface != nullptr) == snow_in_heat,
+            "ForceRestoreLand: the heat capacity of the surface for the soil ice does not "
+            "match the balance's (snow in the heat capacity or not)");
+        amrex::Real t_s_sum_ice = 0.0;
+        amrex::Real t_s_max_ice = -std::numeric_limits<amrex::Real>::max();
+        amrex::Real q_s_sum_ice = 0.0;
+        amrex::Real q_s_max_ice = -std::numeric_limits<amrex::Real>::max();
+        // The vegetation fraction of each column, as the surface layer last formed it
+        // (seb_surface_moisture); bare ground without it.
+        const bool vegetated = rad_choice.seb_vegetation_type != 0 && m_moisture[lev] != nullptr;
+        const ForceRestoreSoilIce::StepSums is = m_soil_ice.step(
+            lev, *m_t_sfc[lev], *m_t_deep[lev], *m_q_sfc[lev], *m_q_deep[lev],
+            swe_start.get(),
+            vegetated ? m_moisture[lev].get() : nullptr, erf_surface_moisture::VegetationFraction,
+            footprint, c_surface.get(), dt_step, ForceRestoreSoilIce::params(rad_choice),
+            t_s_sum_ice, t_s_max_ice, q_s_sum_ice, q_s_max_ice, land_mask);
+        // The latent heat changed T_s and the phase change q_s: the step's T_s and q_s
+        // statistics are those after it (and before the hydrology, as without the ice).
+        t_s_sum = t_s_sum_ice;
+        t_s_max_val = t_s_max_ice;
+        q_s_sum = q_s_sum_ice;
+        q_s_max_val = q_s_max_ice;
+        if (is.bad_columns > 0) {
+            amrex::Abort("ForceRestoreLand: non-finite temperature or soil water, or "
+                         "non-finite or negative soil ice, at the force-restore soil ice step at level " +
+                         std::to_string(lev) + ", step " + std::to_string(nstep));
+        }
+        if (rad_choice.verbosity >= 2 && is.columns > 0) {
+            const amrex::Real inv_n = amrex::Real(1.0) / static_cast<amrex::Real>(is.columns);
+            amrex::Print() << "Force-restore soil ice at level " << lev << ", step " << nstep
+                           << " (column means, kg/m^2): surface freeze = " << is.sfc_freeze * inv_n
+                           << ", surface melt = " << is.sfc_melt * inv_n
+                           << ", deep freeze = " << is.deep_freeze * inv_n
+                           << ", deep melt = " << is.deep_melt * inv_n
+                           << ", surface ice = " << is.sfc_ice * inv_n
+                           << ", deep ice = " << is.deep_ice * inv_n
+                           << "; max layer water budget residual = " << is.max_water_residual
+                           << " kg/m^2, heat = " << is.max_heat_residual << " J/m^2\n";
+        }
+    }
+
     if (rad_choice.seb_hydrology_enabled()) {
         const ForceRestoreHydrology::StepSums hs = m_hydro.step(
             lev, *m_t_sfc[lev], *m_q_sfc[lev], *m_q_deep[lev], *m_t_deep[lev],
@@ -504,7 +789,7 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             dt_step, ForceRestoreHydrology::params(rad_choice),
             m_precip.rain(lev, dt_step),
             snow_on ? m_snow.soil_water(lev) : nullptr,
-            land_mask);
+            land_mask, ice_on ? m_soil_ice.ice(lev) : nullptr);
         if (m_q_sfc[lev]->contains_nan(0, 1, 0) || m_q_deep[lev]->contains_nan(0, 1, 0) ||
             m_t_deep[lev]->contains_nan(0, 1, 0)) {
             amrex::Abort("ForceRestoreLand: non-finite soil water or deep temperature "
@@ -574,6 +859,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
     const Real rgl = vegetated ? veg->rgl : Real(0.0);
     const Real t_opt = vegetated ? veg->t_opt : Real(0.0);
     const Real hs = vegetated ? veg->hs : Real(0.0);
+    const Real z0_veg = vegetated ? veg->z0 : Real(0.0);
     const Real smc_max = has_soil ? soil->smc_max : Real(0.0);
     const Real bb = has_soil ? soil->bb : Real(0.0);
     const Real psi_sat = has_soil ? soil->psi_sat : Real(0.0);
@@ -602,6 +888,12 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
 
     const MultiFab& q_s = *m_q_sfc[lev];
     const MultiFab& t_s = *m_t_sfc[lev];
+    // The ice of the surface layer (erf.radiation.seb_soil_freezing_enable), or nullptr. It
+    // takes pore space from the liquid water: the porosity, field capacity and wilting
+    // point of the column fall in proportion (Boone et al. 2000, Eqs. 16-17).
+    const MultiFab* soil_ice = m_soil_ice.ice(lev);
+    // The porosity of a column without a soil category (set with the deep reservoir).
+    const Real porosity_input = m_rad->seb_soil_porosity;
     // The shortwave down at the surface, from the net the balance holds and the albedo.
     const MultiFab* sw_net = m_sw_flux_sfc[lev].get();
     const MultiFab* albedo = m_alb_sw[lev].get();
@@ -623,6 +915,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
         const auto soil_arr = soil_map ? maps.soil->const_array(mfi) : Array4<const int>{};
         const auto veg_arr = veg_map ? maps.vegetation->const_array(mfi) : Array4<const int>{};
         const auto mask_arr = use_mask ? maps.land_mask->const_array(mfi) : Array4<const int>{};
+        const auto ice_arr = soil_ice ? soil_ice->const_array(mfi) : Array4<const Real>{};
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             // The maps apply on land (land mask >= 1); a water column keeps the inputs'.
@@ -644,6 +937,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             // vegetation for a category without (13, 15, 16, 17, 20).
             bool c_vegetated = vegetated;
             Real c_rs_min = rs_min, c_rs_max = rs_max, c_rgl = rgl, c_t_opt = t_opt, c_hs = hs;
+            Real c_z0 = z0_veg;
             if (veg_map && land) {
                 const SEBVegetationColumnParams& vp = tables->veg_of(veg_arr(i, j, k));
                 if (vp.valid) {
@@ -653,6 +947,18 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
                     c_rgl = vp.rgl;
                     c_t_opt = vp.t_opt;
                     c_hs = c_vegetated ? vp.hs : Real(0.0);
+                    c_z0 = vp.z0;
+                }
+            }
+
+            if (ice_arr) {
+                const Real w_sf = ice_arr(i, j, k, ForceRestoreSoilIce::Surface);
+                const Real w_sat = has_soil ? c_smc_max : porosity_input;
+                if (w_sf > Real(0.0) && w_sat > Real(0.0)) {
+                    const Real ratio = force_restore_soil_ice_porosity(w_sat, w_sf) / w_sat;
+                    c_wilt *= ratio;
+                    c_fc *= ratio;
+                    c_smc_max *= ratio;
                 }
             }
 
@@ -679,6 +985,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             out_arr(i, j, k, SoilResistance) = r_soil;
             out_arr(i, j, k, GroundRelativeHumidity) = rh_ground;
             out_arr(i, j, k, VaporDeficitParameter) = c_vegetated ? c_hs : Real(0.0);
+            out_arr(i, j, k, VegetationRoughness) = c_vegetated ? c_z0 : Real(0.0);
         });
     }
     return m_moisture[lev].get();
@@ -748,6 +1055,7 @@ ForceRestoreLand::write_checkpoint (int lev, const std::string& checkpointname) 
     }
     m_hydro.write_checkpoint(lev, checkpointname);
     m_snow.write_checkpoint(lev, checkpointname);
+    m_soil_ice.write_checkpoint(lev, checkpointname);
 }
 
 void
@@ -757,7 +1065,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     // Older checkpoints do not carry the state; then the defaults set by
     // define_level stand. Every level, matching write_checkpoint. A checkpoint
     // written before the SEB ran on fine levels simply has no file for them, which
-    // the FileExists test below already handles.
+    // the file test below already handles.
     //
     // Each field is read on the grids in the file and redistributed onto the grids the
     // run uses, which differ when the restart re-made level 0 (issue 4225). The fields
@@ -766,13 +1074,13 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     if (!active()) { return; }
     const std::string tsfc_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_TSfc");
-    if (m_t_sfc[lev] && amrex::FileExists(tsfc_name + "_H")) {
+    if (m_t_sfc[lev] && erf_checkpoint::file_exists_on_io(tsfc_name + "_H")) {
         erf_checkpoint::read_checkpoint_multifab(*m_t_sfc[lev], tsfc_name, 0, 0, 1,
                                                  m_t_sfc[lev]->nGrowVect(), true, period);
     }
     const std::string qsfc_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_QSfc");
-    if (m_q_sfc[lev] && amrex::FileExists(qsfc_name + "_H")) {
+    if (m_q_sfc[lev] && erf_checkpoint::file_exists_on_io(qsfc_name + "_H")) {
         erf_checkpoint::read_checkpoint_multifab(*m_q_sfc[lev], qsfc_name, 0, 0, 1,
                                                  m_q_sfc[lev]->nGrowVect(), true, period);
     }
@@ -790,7 +1098,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
         for (int n = 0; n < (reservoir ? 2 : 1); ++n) {
             const std::string name =
                 MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", deep_names[n]);
-            if (deep[n] && amrex::FileExists(name + "_H")) {
+            if (deep[n] && erf_checkpoint::file_exists_on_io(name + "_H")) {
                 erf_checkpoint::read_checkpoint_multifab(*deep[n], name, 0, 0, 1,
                                                          deep[n]->nGrowVect(), true, period);
                 if (n == 0) { t_deep_read = true; }
@@ -807,7 +1115,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                 amrex::Print() << "NOTE: the checkpoint has no " << deep_names[n]
                                << "; the deep temperature is the checkpoint's and "
                                   "erf.radiation.seb_q_deep_default starts the deep moisture\n";
-            } else if (deep[n] && lev == 0 && n == 0 && amrex::FileExists(
+            } else if (deep[n] && lev == 0 && n == 0 && erf_checkpoint::file_exists_on_io(
                            MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", deep_names[1]) + "_H")) {
                 // Written with seb_init_soil_moisture_from_file and without the reservoir
                 amrex::Print() << "NOTE: the checkpoint has no " << deep_names[n]
@@ -819,7 +1127,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                                   "start the deep reservoir\n";
             }
         }
-    } else if (lev == 0 && amrex::FileExists(
+    } else if (lev == 0 && erf_checkpoint::file_exists_on_io(
                    MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_TDeep") + "_H")) {
         amrex::Print() << "NOTE: the checkpoint holds TwoStream_TDeep, which is not read: "
                           "neither erf.radiation.seb_deep_prognostic_enable nor "
@@ -833,7 +1141,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     const std::string qdeep_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_QDeep");
     if (seb_q_deep_is_state() && !m_rad->seb_deep_prognostic_enable) {
-        if (m_q_deep[lev] && amrex::FileExists(qdeep_name + "_H")) {
+        if (m_q_deep[lev] && erf_checkpoint::file_exists_on_io(qdeep_name + "_H")) {
             erf_checkpoint::read_checkpoint_multifab(*m_q_deep[lev], qdeep_name, 0, 0, 1,
                                                      m_q_deep[lev]->nGrowVect(), true, period);
         } else if (m_q_deep[lev] && lev == 0) {
@@ -843,11 +1151,21 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                               "erf.radiation.seb_q_deep_default = "
                            << m_rad->seb_q_deep_default << " in every column\n";
         }
-    } else if (!seb_q_deep_is_state() && lev == 0 && amrex::FileExists(qdeep_name + "_H")) {
+    } else if (!seb_q_deep_is_state() && lev == 0 && erf_checkpoint::file_exists_on_io(qdeep_name + "_H")) {
         amrex::Print() << "NOTE: the checkpoint holds TwoStream_QDeep, which is not read: "
                           "neither erf.radiation.seb_deep_prognostic_enable nor "
                           "erf.radiation.seb_init_soil_moisture_from_file is set, and the "
                           "deep moisture is erf.radiation.seb_q_deep_default in every column\n";
+        // The deep temperature beside it is read when it is part of this run's state. If the
+        // checkpoint was written with the deep reservoir, that temperature had evolved, and
+        // without the reservoir it is now the fixed restoring temperature.
+        if (seb_t_deep_is_state() && erf_checkpoint::file_exists_on_io(
+                MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_TDeep") + "_H")) {
+            amrex::Print() << "NOTE: the deep temperature of the checkpoint is read and does "
+                              "not evolve in this run. If the checkpoint was written with "
+                              "erf.radiation.seb_deep_prognostic_enable, it is the reservoir's "
+                              "evolved temperature, kept fixed from here on\n";
+        }
     }
     // The shortwave down the canopy resistance read in the step before the checkpoint
     // (see write_checkpoint). It is used until the first radiation call; a checkpoint
@@ -855,7 +1173,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     const std::string swdown_name =
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_SWDown");
     m_sw_down_restart[lev].reset();
-    if (canopy_reads_shortwave() && m_sw_flux_sfc[lev] && amrex::FileExists(swdown_name + "_H")) {
+    if (canopy_reads_shortwave() && m_sw_flux_sfc[lev] && erf_checkpoint::file_exists_on_io(swdown_name + "_H")) {
         m_sw_down_restart[lev] = std::make_unique<MultiFab>(m_sw_flux_sfc[lev]->boxArray(),
                                                             m_sw_flux_sfc[lev]->DistributionMap(), 1, 0);
         erf_checkpoint::read_checkpoint_multifab(*m_sw_down_restart[lev], swdown_name, 0, 0, 1,
@@ -868,6 +1186,7 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
     }
     m_hydro.read_checkpoint(lev, restart_chkfile, period);
     m_snow.read_checkpoint(lev, restart_chkfile, period);
+    m_soil_ice.read_checkpoint(lev, restart_chkfile, period);
 }
 
 Vector<MultiFab*>
@@ -885,6 +1204,11 @@ ForceRestoreLand::seb_prognostic_fields (int lev)
     if (m_snow.defined(lev)) {
         out.push_back(m_snow.swe(lev));
         out.push_back(m_snow.totals(lev));
+        if (m_snow.age(lev)) { out.push_back(m_snow.age(lev)); }
+    }
+    if (m_soil_ice.defined(lev)) {
+        out.push_back(m_soil_ice.ice(lev));
+        out.push_back(m_soil_ice.totals(lev));
     }
     return out;
 }

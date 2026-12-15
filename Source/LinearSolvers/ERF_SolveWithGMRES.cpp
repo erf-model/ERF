@@ -98,9 +98,9 @@ void ERF::solve_with_gmres (int lev, const Box& subdomain, MultiFab& rhs, MultiF
 #endif
 
     // ****************************************************************************
-    // Impose bc's on pprime
+    // Impose bc's on pprime (the Neumann z-faces as TerrainPoisson::apply_bcs fills them)
     // ****************************************************************************
-    ImposeBCsOnPhi(lev, phi, subdomain);
+    ImposeBCsOnPhi(lev, phi, subdomain, true);
 }
 
 /**

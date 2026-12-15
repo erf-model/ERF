@@ -114,7 +114,7 @@ StateResult implicit_theta (bool closed)
     const GpuArray<Real, AMREX_SPACEDIM> dxinv{Real(1.), Real(1.), Real(1.)/dz};
     ImplicitDiffForStateLU_N(dom, dom, 0, RhoTheta_comp, 10.0, neumann, cons[0].array(), dxinv,
                              hfx[0].const_array(), mu[0].const_array(), sc, bcs.data(),
-                             false, Real(1.), false, wf[0].const_array());
+                             false, Real(1.), wf[0].const_array());
     Gpu::streamSynchronize();
 
     StateResult r{0., 0., 0.};
@@ -159,7 +159,7 @@ MomResult implicit_xmom (bool closed)
     const GpuArray<Real, AMREX_SPACEDIM> dxinv{Real(1.), Real(1.), Real(1.)/dz};
     ImplicitDiffForMomLU_N<0>(bax[0], dom, 0, 10.0, kext[0].const_array(), cons[0].const_array(),
                               u[0].array(), tau[0].const_array(), tau_corr[0].const_array(), dxinv,
-                              mu[0].const_array(), sc, bcs.data(), false, Real(1.), false,
+                              mu[0].const_array(), sc, bcs.data(), false, Real(1.),
                               wf[0].const_array());
     Gpu::streamSynchronize();
 

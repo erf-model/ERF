@@ -6,6 +6,9 @@
 
 #include <AMReX_Box.H>
 #include <AMReX_IntVect.H>
+#include <AMReX_Vector.H>
+
+#include <string>
 
 namespace erf_wrfinput {
 
@@ -74,6 +77,7 @@ subdomain_fill_box (const amrex::Box& gbx,
 #include <AMReX_Geometry.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_Vector.H>
+#include <ERF_TerrainReconstruction.H>
 #include <ERF_WRFNestHierarchy.H>
 
 void
@@ -106,7 +110,7 @@ init_terrain_from_wrfinput (int lev,
                             amrex::MultiFab* z_phys_nd,
                             const amrex::MultiFab& NC_PH_fab,
                             const amrex::MultiFab& NC_PHB_fab,
-                            const bool& avg_grid_faces_to_nodes);
+                            NodalTerrainReconstruction terrain_reconstruction);
 void
 read_from_wrfinput (int lev,
                     const amrex::Box& subdomain,
@@ -116,6 +120,13 @@ read_from_wrfinput (int lev,
                     amrex::Geometry& geom,
                     int& use_theta_m,
                     int& success);
+
+void
+read_domain_from_wrfinput (const std::string& fname,
+                           amrex::Vector<int>& n_cell,
+                           amrex::Real& len_x,
+                           amrex::Real& len_y,
+                           amrex::Real& z_top);
 
 void
 check_wrfinput_geometry (int lev,

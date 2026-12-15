@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -252,7 +254,10 @@ TEST(TwoStreamRadiationDriver, ExternalCanonicalTemperatureOwnsBoundary)
     constexpr amrex::Real sigma = 5.670374419e-8;
     const DriverResult no_provider = run_driver(false);
     const DriverResult external_provider = run_driver(true);
-    const amrex::Real flux_tolerance = amrex::Real(1.0e-9) * sigma *
+    // 1e-9 in double; a few ulp in single precision
+    const amrex::Real rel_tol = std::max(amrex::Real(1.0e-9),
+                                         amrex::Real(64.0) * std::numeric_limits<amrex::Real>::epsilon());
+    const amrex::Real flux_tolerance = rel_tol * sigma *
         std::pow(amrex::Real(300.0), 4);
 
     EXPECT_GT(no_provider.t_sfc, amrex::Real(300.0));

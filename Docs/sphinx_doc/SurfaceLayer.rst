@@ -266,7 +266,7 @@ only: a water column starts from the checkpoint's :math:`z_0`, and with
 ``constant`` at the restart. In a domain with no water column,
 ``erf.most.z0`` with ``roughness_type_sea = constant`` is still needed, though it acts on no column.
 
-If the ``charnock`` method is employed, the :math:`a` constant may be specified with ``erf.most.charnock_constant`` (defaults to 0.0185). If the ``modified_charnock`` method is employed, the depth :math:`d` may be specified with ``erf.most.modified_charnock_depth`` (defaults to 30 m). If the ``wave_coupled`` method is employed, the significant wave height and mean wavelength come from a wave model (see :ref:`CouplingToWW3`): a driver such as COASTER supplies them at level 0 only, and the run stops when they are missing on a level where the sea roughness is computed.
+If the ``charnock`` method is employed, the :math:`a` constant may be specified with ``erf.most.charnock_constant`` (defaults to 0.0185). If the ``modified_charnock`` method is employed, the depth :math:`d` may be specified with ``erf.most.modified_charnock_depth`` (defaults to 30 m). If the ``wave_coupled`` method is employed, the significant wave height and mean wavelength come from a wave model (see `COASTER's documentation of the coupling to WW3 <https://coaster-model.readthedocs.io/en/latest/CouplingToWW3.html>`__): a driver such as COASTER supplies them at level 0 only, and the run stops when they are missing on a level where the sea roughness is computed.
 
 While the MOST methods relevant to air-sea interfaces (``charnock``, ``modified_charnock``, and ``wave_coupled``) dynamically compute :math:`z_{0}`, the ``constant`` case can also allow for spatially varying :math:`z_{0}` if an inputs file is employed. More specifically, one may specify
 
@@ -369,9 +369,13 @@ where :math:`w_*` is the (Deardorff) convective velocity scale and
 boundary layer depth, ``erf.most.include_wstar`` requires ``erf.most.pblh_calc`` to
 name a PBL height scheme; leaving it at its default of ``none`` is an error, since no
 boundary layer depth would ever be diagnosed. The surface layer diagnoses the
-``MYNN25`` height itself, but ``YSU`` and ``MRF`` take the height from the PBL scheme
-of the same name, so ``erf.most.pblh_calc = YSU`` or ``MRF`` requires the same
-``erf.pbl_type`` on every level; any other combination is an error.
+``MYNN25`` height itself, with any ``erf.pbl_type``, but ``MYNNEDMF``, ``YSU`` and
+``MRF`` take the height from the PBL scheme of the same name, so
+``erf.most.pblh_calc = MYNNEDMF``, ``YSU`` or ``MRF`` requires the same
+``erf.pbl_type`` on every level; any other combination is an error. ``MYNNEDMF`` is
+the scheme's own hybrid :math:`\theta_v` / TKE height (WRF's ``get_pblh``), the one
+it writes to the ``pblh`` plot variable; it is taken from the previous call of the
+scheme, so the fluxes at the start of a run use no *w*\* correction.
 
 .. _sec:MovingSurface:
 

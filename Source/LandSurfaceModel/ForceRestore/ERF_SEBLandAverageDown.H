@@ -69,6 +69,9 @@ seb_average_down_land (const amrex::Vector<const amrex::MultiFab*>& fine,
     amrex::BoxArray cba = fine_mask.boxArray();
     cba.coarsen(ratio);
     amrex::MultiFab cfine(cba, fine_mask.DistributionMap(), nc + 1, 0);
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
     for (amrex::MFIter mfi(cfine, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const amrex::Box& bx = mfi.tilebox();
         const auto c = cfine.array(mfi);
@@ -109,6 +112,9 @@ seb_average_down_land (const amrex::Vector<const amrex::MultiFab*>& fine,
     amrex::MultiFab cover(crse0.boxArray(), crse0.DistributionMap(), nc + 1, 0);
     cover.setVal(Real(0.0));
     cover.ParallelCopy(cfine, 0, 0, nc + 1);
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
     for (amrex::MFIter mfi(cover, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const amrex::Box& bx = mfi.tilebox();
         const auto v = cover.const_array(mfi);

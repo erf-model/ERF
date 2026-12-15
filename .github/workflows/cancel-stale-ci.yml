@@ -1,32 +1,9 @@
 name: CancelStaleCI
 
-# Cancels CI that nobody is waiting for any more.
-#
-# GitHub does not stop a PR's builds when it is merged, and it does not stop
-# the previous commit's builds when a new one arrives. The concurrency groups
-# are supposed to handle the second case, but they cannot do it under load:
-# a run that is still "pending" has not had its jobs evaluated yet, so it
-# never applies its concurrency group. Exactly when the queue is long enough
-# to matter, the run that is meant to cancel its predecessor is itself stuck
-# behind it. The erf-model org is capped at 20 concurrent jobs, so this is
-# the normal case rather than the rare one.
-#
-# Cancelling over the API needs a single runner slot and does not have that
-# problem.
-#
-# The cancellation rule is monotonic: an event may only cancel runs created
-# BEFORE it, never after. So under a backed-up queue the canceller for an
-# older commit can leave stale work behind for the next canceller, but it can
-# never kill a newer commit's CI. Everything here runs with fork-supplied
-# values (branch names in particular can contain shell metacharacters), so
-# the logic lives in github-script where the payload is data, not shell text.
+# Cancels unfinished CI runs for closed or superseded PRs via workflow_run.
 
 on:
   workflow_run:
-    # "requested" fires when the beacon run is *created*, so this workflow
-    # queues immediately instead of waiting for the noop beacon to win a
-    # runner slot first -- under saturation that would be two trips through
-    # the queue. It also does not fire on manual re-runs of old beacons.
     workflows: [PostPR, PRSync]
     types:
       - requested
@@ -52,8 +29,6 @@ jobs:
             const isClose = trigger.name === 'PostPR';
 
             if (!trigger.head_repository) {
-              // The fork can be deleted between the event and this run; with
-              // no way to pin the runs to a source repo, cancel nothing.
               core.warning('Triggering run has no head repository; not cancelling anything.');
               return;
             }
@@ -65,12 +40,7 @@ jobs:
             const cutoff       = new Date(trigger.created_at);
 
             if (isClose) {
-              // A close event can be arbitrarily stale by the time it gets a
-              // runner: the PR may have been reopened, or the fork branch
-              // reused for a new PR. Re-read the PR state now and stand down
-              // if anything from this fork+branch is open again. (The
-              // monotonic cutoff below already protects a genuinely new PR's
-              // runs, but not a reopened PR's still-queued original runs.)
+              // Stand down if the PR was reopened or the branch reused.
               const prs = await github.paginate(github.rest.pulls.list, {
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -87,11 +57,7 @@ jobs:
               core.info(`New commit ${triggerSha} on ${sourceOwner}:${branch} -- cancelling older unfinished runs`);
             }
 
-            // Only these may ever be cancelled. The beacons (PostPR, PRSync)
-            // are deliberately absent -- stale ones are 15-second noops --
-            // and so is everything else: this mechanism must not be able to
-            // touch deployment, cache-maintenance, or manually dispatched
-            // runs. A new CI workflow must be added here to be covered.
+            // Only PR CI workflows may be cancelled; add new ones here.
             const allowedPaths = new Set([
               '.github/workflows/ci.yml',
               '.github/workflows/cuda-ci.yml',
@@ -107,11 +73,6 @@ jobs:
               '.github/workflows/windows.yml',
             ]);
 
-            // The branch parameter filters on head_branch only, so two forks
-            // with the same branch name -- or a fork branch named
-            // "development" colliding with push runs on the real development
-            // -- land in the same listing. The head_repository.id and event
-            // checks below are what actually scope this to the one PR.
             const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -146,9 +107,6 @@ jobs:
                 core.info(`Cancelled run ${run.id} (${run.path} @ ${run.head_sha})`);
                 cancelled.push(run);
               } catch (error) {
-                // 409: the run reached a terminal state on its own between
-                // the listing and the cancel. Anything else is a real
-                // problem and must fail visibly, not no-op green.
                 if (error.status === 409) {
                   core.info(`Run ${run.id} already finished`);
                 } else {
@@ -158,10 +116,7 @@ jobs:
               }
             }
 
-            // A cancel is only a request: a run whose jobs have not been
-            // evaluated yet (deeply queued under org saturation) can accept
-            // the cancel and then sit in "queued" indefinitely. Give the
-            // normal path a minute, then force-cancel whatever is left.
+            // Force-cancel runs still stuck in queued after 60s.
             if (cancelled.length > 0) {
               await new Promise(resolve => setTimeout(resolve, 60000));
               for (const run of cancelled) {

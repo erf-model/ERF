@@ -1,6 +1,8 @@
 #ifndef ERF_INPUT_SOUNDING_DATA_H_
 #define ERF_INPUT_SOUNDING_DATA_H_
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <iostream>
@@ -201,7 +203,8 @@ public:
             pp_erf.query("most.surf_temp", old_surf_temp);
             if (old_surf_temp > amrex::Real(0.0)) { surf_temp = old_surf_temp; }
             bool surf_temp_specified = (surf_temp > amrex::Real(0.0));
-            if ( itime == 0 && surf_temp_specified && (surf_temp != theta_inp_sound_tmp[0]) ) {
+            if ( itime == 0 && surf_temp_specified &&
+                 !surface_values_match(surf_temp, theta_inp_sound_tmp[0]) ) {
                 amrex::Print() << "Input sounding temp does not match most.pot_surf_temp" << std::endl;
                 amrex::Print() << "Modify one or both to match." << std::endl;
                 amrex::Abort();
@@ -216,7 +219,8 @@ public:
             amrex::Real surf_moist = amrex::Real(-1.0);
             pp_erf.queryAdd("most.surf_moist", surf_moist);
             bool surf_moist_specified = (surf_moist >= amrex::Real(0.0));
-            if ( itime == 0 && surf_moist_specified && (surf_moist != qv_inp_sound_tmp[0]) ) {
+            if ( itime == 0 && surf_moist_specified &&
+                 !surface_values_match(surf_moist, qv_inp_sound_tmp[0]) ) {
                 amrex::Print() << "Input sounding qv does not match most.surf_moist" << std::endl;
                 amrex::Print() << "Modify one or both to match." << std::endl;
                 amrex::Abort();
@@ -542,6 +546,27 @@ public:
     //    the first sounding
     static constexpr amrex::Real surface_pressure_rtol = amrex::Real(1.e-6);
 
+    // Relative difference allowed between a surface value in the inputs file (most.pot_surf_temp,
+    //    most.surf_moist) and the same value in the first sounding.  An exact test fails in single
+    //    precision: the sounding's qv is in g/kg and is scaled by 0.001, so e.g. 9.5 g/kg and
+    //    most.surf_moist = 0.0095 differ in the last bit (erf-model/ERF#5597).  Parsing and the
+    //    scaling round by a few ulp, so the tolerance is a few ulp of amrex::Real: about 2e-6 in
+    //    single precision and 4e-15 in double
+    static constexpr amrex::Real surface_match_rtol =
+        amrex::Real(16.0) * std::numeric_limits<amrex::Real>::epsilon();
+
+    /**
+     * @brief Whether an inputs-file surface value matches the sounding's, to surface_match_rtol.
+     *
+     * @param[in] a Surface value from the inputs file.
+     * @param[in] b The same surface value from the first sounding.
+     * @return True if |a - b| <= surface_match_rtol * max(|a|, |b|).
+     */
+    static bool surface_values_match (amrex::Real a, amrex::Real b)
+    {
+        return std::abs(a - b) <= surface_match_rtol * std::max(std::abs(a), std::abs(b));
+    }
+
     // This is a vector (over time) of Vectors
     amrex::Vector<amrex::Vector<amrex::Real>> z_inp_sound, theta_inp_sound, qv_inp_sound, U_inp_sound, V_inp_sound;
 
@@ -581,6 +606,9 @@ public:
  * @brief Whether the surface line of the first sounding has been read into the members above.
  * @var InputSoundingData::surface_pressure_rtol
  * @brief Relative tolerance on the surface pressure of a later sounding against the first one.
+ * @var InputSoundingData::surface_match_rtol
+ * @brief Relative tolerance on most.pot_surf_temp and most.surf_moist against the first sounding
+ *        (16 machine epsilons of amrex::Real).
  * @var InputSoundingData::z_inp_sound
  * @brief Interpolated host sounding heights for each sounding time [m].
  * @var InputSoundingData::theta_inp_sound

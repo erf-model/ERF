@@ -4,6 +4,7 @@
 #include "ERF_Plotfile2DWaterPath.H"
 #include "ERF_Plotfile2DPrecip.H"
 #include "ERF_Plotfile2DCloudOptics.H"
+#include "ERF_Plotfile2DCloudyPBL.H"
 #include "ERF_TileNoZ.H"
 
 #include <AMReX.H>
@@ -147,9 +148,13 @@ bool is_topographic_radiation_field (DiagnosticID id) noexcept
     switch (id) {
     case DiagnosticID::TopographicShadow:
     case DiagnosticID::TerrainDirectFactor:
+    case DiagnosticID::BuildingDirectFactor:
+    case DiagnosticID::SurfaceDirectFactor:
     case DiagnosticID::TerrainIncidence:
     case DiagnosticID::UnshadedSwFluxDn:
     case DiagnosticID::TerrainSwFluxDn:
+    case DiagnosticID::BuildingSwFluxDn:
+    case DiagnosticID::SurfaceSwFluxDn:
         return true;
     default:
         return false;
@@ -185,6 +190,16 @@ available_diagnostic_names (const SolverChoice& solver_choice,
             !solver_choice.topographicChoice.active()) {
             continue;
         }
+        if ((descriptor.id == DiagnosticID::BuildingShadow ||
+             descriptor.id == DiagnosticID::BuildingDirectFactor ||
+             descriptor.id == DiagnosticID::BuildingSwFluxDn) &&
+            !solver_choice.topographicChoice.if_building_shading) {
+            continue;
+        }
+        if (descriptor.id == DiagnosticID::BuildingHeights &&
+            solver_choice.buildings_type != BuildingsType::ImmersedForcing) {
+            continue;
+        }
         if (is_land_surface_provider_field(descriptor.id) &&
             ((!active_lsm_names.empty() &&
               !active_lsm_contains(active_lsm_names, descriptor.name)) ||
@@ -204,6 +219,15 @@ available_diagnostic_names (const SolverChoice& solver_choice,
         if ((descriptor.id == DiagnosticID::CloudOpticalDepthSW ||
              descriptor.id == DiagnosticID::CloudAlbedoEst) &&
             !cloud_optics_available(solver_choice.moisture_indices)) {
+            continue;
+        }
+        if (descriptor.id == DiagnosticID::PblhTke &&
+            !pblh_tke_available(solver_choice)) {
+            continue;
+        }
+        if ((descriptor.id == DiagnosticID::CloudTopHeight ||
+             descriptor.id == DiagnosticID::CloudBaseHeight) &&
+            !cloud_heights_available(solver_choice.moisture_indices)) {
             continue;
         }
         if (is_condensed_water_path(descriptor.id)) {

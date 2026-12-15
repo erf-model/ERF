@@ -3,7 +3,12 @@
 using namespace amrex;
 
 /**
- * Read the refinement box from the inputs file.
+ * Read the refinement box from the inputs file and append it to boxes_at_level.
+ *
+ * This is called once for each box-only refinement indicator, from refinement_criteria_setup,
+ * so every indicator that gives a box at a level adds its box there, in the order the
+ * indicators are listed.  It only appends: a moving box is moved in ErrorEst from the box
+ * read here (RefinementCriterion::base_box), not by reading it again.
  *
  * @param[in] ref_prefix Prefix for parsing input parameters.
  * @param[out] lev_for_box Level associated with the refinement box.
@@ -47,316 +52,303 @@ ERF::read_box_for_refinement (std::string& ref_prefix, int& lev_for_box, RealBox
     }
 
     // If this indicator doesn't specify a box at all then there is nothing to do here --
-    //    in particular we must not touch num_boxes_at_level / boxes_at_level, since
-    //    lev_for_box has just defaulted to max_level and we would wipe out the boxes
-    //    registered by a previously processed indicator
+    //    in particular we must not register a box at lev_for_box, which has just defaulted
+    //    to max_level
     if (num_real_lo == 0 && num_indx_lo == 0 && num_indx_lo_crse == 0) {
         return;
     }
 
-    // Validate lev_for_box *before* using it to index the per-level containers, which
-    //    are only sized (max_level+1).  We tolerate an out-of-range level -- e.g. an
-    //    inputs file written for more levels than we are currently running with --
-    //    but we must not read or write out of bounds, so we simply ignore this box.
-    if (lev_for_box < 1 || lev_for_box > max_level) {
-        Print() << "Refinement indicator " << ref_prefix << " specifies max_level = " << lev_for_box
-                << " which is outside the range of refined levels [1," << max_level
-                << "] in this run -- ignoring the box specified there" << std::endl;
-        return;
+    // A box above the finest level of this run (an inputs file written for more levels):
+    //    one in real space still describes a region, so it is refined up to the finest level
+    //    there is (refinement_criteria_setup then keeps it out of boxes_at_level where that
+    //    level is read from nc_init_file_<lev>, or where another box there contains it); one in
+    //    index space gives indices of a level this run does not have, so it cannot be honored
+    if (lev_for_box > max_level) {
+        if (num_real_lo > 0) {
+            lev_for_box = max_level;
+        } else {
+            amrex::Abort("Refinement indicator " + ref_prefix + " gives its box in index space at max_level = " +
+                         std::to_string(lev_for_box) + ", above amr.max_level = " + std::to_string(max_level) +
+                         "; give the box in real space (in_box_lo/in_box_hi), or the indices of a level this run has");
+        }
     }
 
-    // Clear stale data at this level (this matters when we are moving boxes and
-    //    therefore re-reading them at every regrid)
-    num_boxes_at_level[lev_for_box] = 0;
-    boxes_at_level[lev_for_box].clear();
+    // Validate lev_for_box *before* using it to index the per-level containers, which
+    //    are only sized (max_level+1): a box at level 0 or below refines nothing, so it is ignored
+    if (lev_for_box < 1) {
+        Print() << "Refinement indicator " << ref_prefix << " specifies max_level = " << lev_for_box
+                << ", which refines nothing -- ignoring the box specified there" << std::endl;
+        return;
+    }
 
     if (num_real_lo > 0) {
 
         std::vector<Real> rbox_lo(3), rbox_hi(3);
-        if (lev_for_box > 0 && lev_for_box <= max_level)
-        {
-            if (n_error_buf[0] != IntVect::TheZeroVector()) {
-                amrex::Abort("Don't use n_error_buf > 0 when setting the box explicitly");
-            }
+        if (n_error_buf[0] != IntVect::TheZeroVector()) {
+            amrex::Abort("Don't use n_error_buf > 0 when setting the box explicitly");
+        }
 
-            ppr.getarr("in_box_lo",rbox_lo,0,num_real_lo);
-            ppr.getarr("in_box_hi",rbox_hi,0,num_real_hi);
+        ppr.getarr("in_box_lo",rbox_lo,0,num_real_lo);
+        ppr.getarr("in_box_hi",rbox_hi,0,num_real_hi);
 
-            if (rbox_lo[0] < plo[0]) rbox_lo[0] = plo[0];
-            if (rbox_lo[1] < plo[1]) rbox_lo[1] = plo[1];
-            if (rbox_hi[0] > phi[0]) rbox_hi[0] = phi[0];
-            if (rbox_hi[1] > phi[1]) rbox_hi[1] = phi[1];
-            if (num_real_lo < AMREX_SPACEDIM) {
-                rbox_lo[2] = plo[2];
-                rbox_hi[2] = phi[2];
-            }
+        if (rbox_lo[0] < plo[0]) rbox_lo[0] = plo[0];
+        if (rbox_lo[1] < plo[1]) rbox_lo[1] = plo[1];
+        if (rbox_hi[0] > phi[0]) rbox_hi[0] = phi[0];
+        if (rbox_hi[1] > phi[1]) rbox_hi[1] = phi[1];
+        if (num_real_lo < AMREX_SPACEDIM) {
+            rbox_lo[2] = plo[2];
+            rbox_hi[2] = phi[2];
+        }
 
-            const Box& domain = geom[lev_for_box].Domain();
+        // After the lateral clip the box must still be a box, and it must overlap the domain in z
+        if (!(rbox_lo[0] < rbox_hi[0]) || !(rbox_lo[1] < rbox_hi[1]) || !(rbox_lo[2] < rbox_hi[2]) ||
+            !(rbox_lo[2] < phi[2]) || !(rbox_hi[2] > plo[2])) {
+            amrex::Abort("Refinement indicator " + ref_prefix + ": in_box_hi must exceed in_box_lo in"
+                         " every direction, and the box must overlap the domain");
+        }
 
-            real_box = RealBox(&(rbox_lo[0]),&(rbox_hi[0]));
+        const Box& domain = geom[lev_for_box].Domain();
 
-            Print() << "Realbox read in and intersected laterally with domain is " << real_box << std::endl;
+        real_box = RealBox(&(rbox_lo[0]),&(rbox_hi[0]));
 
-            num_boxes_at_level[lev_for_box] += 1;
+        Print() << "Realbox read in and intersected laterally with domain is " << real_box << std::endl;
 
-            int ilo, jlo, klo;
-            int ihi, jhi, khi;
-            const auto* dx  = geom[lev_for_box].CellSize();
-            ilo = static_cast<int>((rbox_lo[0] - plo[0])/dx[0]);
-            jlo = static_cast<int>((rbox_lo[1] - plo[1])/dx[1]);
-            ihi = static_cast<int>((rbox_hi[0] - plo[0])/dx[0]-1);
-            jhi = static_cast<int>((rbox_hi[1] - plo[1])/dx[1]-1);
-            if (SolverChoice::mesh_type != MeshType::ConstantDz) {
-                // Search for k indices corresponding to nominal grid
-                // heights, which start at geometry.prob_lo[2]
-                klo = domain.smallEnd(2) - 1;
-                khi = domain.smallEnd(2) - 1;
+        num_boxes_at_level[lev_for_box] += 1;
 
-                if (rbox_lo[2] <= zlevels_stag[lev_for_box][domain.smallEnd(2)])
-                {
-                    klo = domain.smallEnd(2);
-                }
-                else
-                {
-                    for (int k=domain.smallEnd(2); k<=domain.bigEnd(2)+1; ++k) {
-                        if (zlevels_stag[lev_for_box][k] > rbox_lo[2]) {
-                            klo = k-1;
-                            break;
-                        }
-                    }
-                }
-                AMREX_ASSERT(klo >= domain.smallEnd(2));
+        int ilo, jlo, klo;
+        int ihi, jhi, khi;
+        const auto* dx  = geom[lev_for_box].CellSize();
+        ilo = static_cast<int>((rbox_lo[0] - plo[0])/dx[0]);
+        jlo = static_cast<int>((rbox_lo[1] - plo[1])/dx[1]);
+        ihi = static_cast<int>((rbox_hi[0] - plo[0])/dx[0]-1);
+        jhi = static_cast<int>((rbox_hi[1] - plo[1])/dx[1]-1);
+        if (SolverChoice::mesh_type != MeshType::ConstantDz) {
+            // Search for k indices corresponding to nominal grid
+            // heights, which start at geometry.prob_lo[2]
+            klo = domain.smallEnd(2) - 1;
+            khi = domain.smallEnd(2) - 1;
 
-                if (rbox_hi[2] >= zlevels_stag[lev_for_box][domain.bigEnd(2)+1])
-                {
-                    khi = domain.bigEnd(2);
-                }
-                else
-                {
-                    for (int k=klo+1; k<=domain.bigEnd(2)+1; ++k) {
-                        if (zlevels_stag[lev_for_box][k] > rbox_hi[2]) {
-                            khi = k-1;
-                            break;
-                        }
-                    }
-                }
-                AMREX_ASSERT((khi <= domain.bigEnd(2)) && (khi > klo));
-
-                // Need to update real_box because tagging is based on
-                // the initial _un_deformed grid
-                real_box = RealBox(plo[0]+ ilo   *dx[0], plo[1]+ jlo   *dx[1], plo[2]+ klo   *dx[2],
-                                   plo[0]+(ihi+1)*dx[0], plo[1]+(jhi+1)*dx[1], plo[2]+(khi+1)*dx[2]);
-            } else {
-                klo = static_cast<int>((rbox_lo[2] - plo[2])/dx[2]);
-                khi = static_cast<int>((rbox_hi[2] - plo[2])/dx[2]-1);
-            }
-
-            // Snap box indices to ref_ratio alignment (round lo down, hi up)
+            if (rbox_lo[2] <= zlevels_stag[lev_for_box][domain.smallEnd(2)])
             {
-                const auto& rr = ref_ratio[lev_for_box-1];
-                auto snap_lo = [](int idx, int r) { return idx - (idx % r + r) % r; };
-                auto snap_hi = [](int idx_p1, int r) { // idx_p1 = ihi+1
-                    int rem = idx_p1 % r;
-                    return (rem == 0) ? idx_p1 - 1 : idx_p1 + (r - rem) - 1;
-                };
-                int ilo_old = ilo, jlo_old = jlo, klo_old = klo;
-                int ihi_old = ihi, jhi_old = jhi, khi_old = khi;
-                ilo = snap_lo(ilo, rr[0]);
-                jlo = snap_lo(jlo, rr[1]);
-                klo = snap_lo(klo, rr[2]);
-                ihi = snap_hi(ihi+1, rr[0]);
-                jhi = snap_hi(jhi+1, rr[1]);
-                khi = snap_hi(khi+1, rr[2]);
-                if (ilo != ilo_old || ihi != ihi_old ||
-                    jlo != jlo_old || jhi != jhi_old ||
-                    klo != klo_old || khi != khi_old) {
-                    amrex::Print() << "Refinement box indices snapped to ref_ratio alignment:\n"
-                                   << "  ilo: " << ilo_old << " -> " << ilo
-                                   << "  ihi: " << ihi_old << " -> " << ihi
-                                   << "  jlo: " << jlo_old << " -> " << jlo
-                                   << "  jhi: " << jhi_old << " -> " << jhi
-                                   << "  klo: " << klo_old << " -> " << klo
-                                   << "  khi: " << khi_old << " -> " << khi << "\n";
+                klo = domain.smallEnd(2);
+            }
+            else
+            {
+                for (int k=domain.smallEnd(2); k<=domain.bigEnd(2)+1; ++k) {
+                    if (zlevels_stag[lev_for_box][k] > rbox_lo[2]) {
+                        klo = k-1;
+                        break;
+                    }
                 }
             }
+            AMREX_ASSERT(klo >= domain.smallEnd(2));
 
-            Box bx(IntVect(ilo,jlo,klo),IntVect(ihi,jhi,khi));
-
-            bool using_pbl = (solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYJ      ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNN25   ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNNEDMF ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::YSU      ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MRF);
-
-            if ( using_pbl && ( (rbox_lo[2] > plo[2]) || (rbox_hi[2] < phi[2]) ) ) {
-                amrex::Print() << "PBL models need refinement boxes that go from the bottom to the top of the domain for calculation of PBLH" << std::endl;
-                amrex::Print() << "Please set in_box_lo to geometry.prob_lo in z and in_box_hi to geometry.prob_hi in z and try again" << std::endl;
-                amrex::Abort();
+            if (rbox_hi[2] >= zlevels_stag[lev_for_box][domain.bigEnd(2)+1])
+            {
+                khi = domain.bigEnd(2);
             }
+            else
+            {
+                for (int k=klo+1; k<=domain.bigEnd(2)+1; ++k) {
+                    if (zlevels_stag[lev_for_box][k] > rbox_hi[2]) {
+                        khi = k-1;
+                        break;
+                    }
+                }
+            }
+            AMREX_ASSERT((khi <= domain.bigEnd(2)) && (khi > klo));
 
-            boxes_at_level[lev_for_box].push_back(bx);
-            Print() << "Saving in 'boxes at level' as " << bx << std::endl;
-        } // (lev_for_box > 0 && lev_for_box <= max_level)
+            // Need to update real_box because tagging is based on
+            // the initial _un_deformed grid
+            real_box = RealBox(plo[0]+ ilo   *dx[0], plo[1]+ jlo   *dx[1], plo[2]+ klo   *dx[2],
+                               plo[0]+(ihi+1)*dx[0], plo[1]+(jhi+1)*dx[1], plo[2]+(khi+1)*dx[2]);
+        } else {
+            klo = static_cast<int>((rbox_lo[2] - plo[2])/dx[2]);
+            khi = static_cast<int>((rbox_hi[2] - plo[2])/dx[2]-1);
+        }
 
-        if (solverChoice.init_type == InitType::WRFInput) {
-            amrex::Print() << "Size of num_boxes " << num_boxes_at_level.size() << std::endl;
-            amrex::Print() << "Size of num_files " << num_files_at_level.size() << std::endl;
-            amrex::Print() << "Consider lev_for_box = " << lev_for_box << std::endl;
-            amrex::Print() << "Number of boxes at level  " << num_boxes_at_level[lev_for_box] << std::endl;
-            amrex::Print() << "Number of available files " << num_files_at_level[lev_for_box] << std::endl;
-            if (num_boxes_at_level[lev_for_box] != num_files_at_level[lev_for_box]) {
-                amrex::Print() << "Will need to rely on refinement criteria from inputs file" << std::endl;
+        // Snap box indices to ref_ratio alignment (round lo down, hi up)
+        {
+            const auto& rr = ref_ratio[lev_for_box-1];
+            auto snap_lo = [](int idx, int r) { return idx - (idx % r + r) % r; };
+            auto snap_hi = [](int idx_p1, int r) { // idx_p1 = ihi+1
+                int rem = idx_p1 % r;
+                return (rem == 0) ? idx_p1 - 1 : idx_p1 + (r - rem) - 1;
+            };
+            int ilo_old = ilo, jlo_old = jlo, klo_old = klo;
+            int ihi_old = ihi, jhi_old = jhi, khi_old = khi;
+            ilo = snap_lo(ilo, rr[0]);
+            jlo = snap_lo(jlo, rr[1]);
+            klo = snap_lo(klo, rr[2]);
+            ihi = snap_hi(ihi+1, rr[0]);
+            jhi = snap_hi(jhi+1, rr[1]);
+            khi = snap_hi(khi+1, rr[2]);
+            if (ilo != ilo_old || ihi != ihi_old ||
+                jlo != jlo_old || jhi != jhi_old ||
+                klo != klo_old || khi != khi_old) {
+                amrex::Print() << "Refinement box indices snapped to ref_ratio alignment:\n"
+                               << "  ilo: " << ilo_old << " -> " << ilo
+                               << "  ihi: " << ihi_old << " -> " << ihi
+                               << "  jlo: " << jlo_old << " -> " << jlo
+                               << "  jhi: " << jhi_old << " -> " << jhi
+                               << "  klo: " << klo_old << " -> " << klo
+                               << "  khi: " << khi_old << " -> " << khi << "\n";
             }
         }
+
+        Box bx(IntVect(ilo,jlo,klo),IntVect(ihi,jhi,khi));
+
+        bool using_pbl = (solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYJ      ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNN25   ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNNEDMF ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::YSU      ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MRF);
+
+        if ( using_pbl && ( (rbox_lo[2] > plo[2]) || (rbox_hi[2] < phi[2]) ) ) {
+            amrex::Print() << "PBL models need refinement boxes that go from the bottom to the top of the domain for calculation of PBLH" << std::endl;
+            amrex::Print() << "Please set in_box_lo to geometry.prob_lo in z and in_box_hi to geometry.prob_hi in z and try again" << std::endl;
+            amrex::Abort();
+        }
+
+        boxes_at_level[lev_for_box].push_back(bx);
+        Print() << "Saving in 'boxes at level' as " << bx << std::endl;
 
     } else if (num_indx_lo > 0) {
 
         std::vector<int> box_lo(3), box_hi(3);
-        if (lev_for_box > 0 && lev_for_box <= max_level)
-        {
-            if (n_error_buf[0] != IntVect::TheZeroVector()) {
-                amrex::Abort("Don't use n_error_buf > 0 when setting the box explicitly");
-            }
-
-            ppr.getarr("in_box_lo_indices",box_lo,0,num_indx_lo);
-            ppr.getarr("in_box_hi_indices",box_hi,0,num_indx_hi);
-
-            if (num_indx_lo < AMREX_SPACEDIM) {
-                box_lo[2] = geom[lev_for_box].Domain().smallEnd(2);
-                box_hi[2] = geom[lev_for_box].Domain().bigEnd(2);
-            }
-
-            Box bx(IntVect(box_lo[0],box_lo[1],box_lo[2]),IntVect(box_hi[0],box_hi[1],box_hi[2]));
-            const Box& domain = geom[lev_for_box].Domain();
-
-            if (!domain.contains(bx)) {
-                amrex::Print() << "\n";
-                amrex::Print() << "Box specified       is " << bx << std::endl;
-                amrex::Print() << "But domain at level is " << domain << std::endl;
-                amrex::Error("Specified box doesn't fit in the domain");
-            }
-
-            const auto* dx  = geom[lev_for_box].CellSize();
-            real_box = RealBox(plo[0]+ box_lo[0]   *dx[0], plo[1]+ box_lo[1]   *dx[1], plo[2]+ box_lo[2]   *dx[2],
-                               plo[0]+(box_hi[0]+1)*dx[0], plo[1]+(box_hi[1]+1)*dx[1], plo[2]+(box_hi[2]+1)*dx[2]);
-
-            Print() << "Reading " << bx << " at level " << lev_for_box << std::endl;
-            num_boxes_at_level[lev_for_box] += 1;
-
-            // Snap box indices to ref_ratio alignment (round lo down, hi up)
-            {
-                const auto& rr = ref_ratio[lev_for_box-1];
-                auto snap_lo_fn = [](int idx, int r) { return idx - (idx % r + r) % r; };
-                auto snap_hi_fn = [](int idx_p1, int r) {
-                    int rem = idx_p1 % r;
-                    return (rem == 0) ? idx_p1 - 1 : idx_p1 + (r - rem) - 1;
-                };
-                int lo_old[3] = {box_lo[0], box_lo[1], box_lo[2]};
-                int hi_old[3] = {box_hi[0], box_hi[1], box_hi[2]};
-                box_lo[0] = snap_lo_fn(box_lo[0], rr[0]);
-                box_lo[1] = snap_lo_fn(box_lo[1], rr[1]);
-                box_lo[2] = snap_lo_fn(box_lo[2], rr[2]);
-                box_hi[0] = snap_hi_fn(box_hi[0]+1, rr[0]);
-                box_hi[1] = snap_hi_fn(box_hi[1]+1, rr[1]);
-                box_hi[2] = snap_hi_fn(box_hi[2]+1, rr[2]);
-                if (box_lo[0] != lo_old[0] || box_hi[0] != hi_old[0] ||
-                    box_lo[1] != lo_old[1] || box_hi[1] != hi_old[1] ||
-                    box_lo[2] != lo_old[2] || box_hi[2] != hi_old[2]) {
-                    amrex::Print() << "Refinement box indices snapped to ref_ratio alignment:\n"
-                                   << "  ilo: " << lo_old[0] << " -> " << box_lo[0]
-                                   << "  ihi: " << hi_old[0] << " -> " << box_hi[0]
-                                   << "  jlo: " << lo_old[1] << " -> " << box_lo[1]
-                                   << "  jhi: " << hi_old[1] << " -> " << box_hi[1]
-                                   << "  klo: " << lo_old[2] << " -> " << box_lo[2]
-                                   << "  khi: " << hi_old[2] << " -> " << box_hi[2] << "\n";
-                }
-                bx = Box(IntVect(box_lo[0],box_lo[1],box_lo[2]),
-                         IntVect(box_hi[0],box_hi[1],box_hi[2]));
-            }
-
-            bool using_pbl = (solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYJ      ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNN25   ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNNEDMF ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::YSU      ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MRF);
-
-            if ( using_pbl && ( (box_lo[2] > 0) || (box_hi[2] < domain.bigEnd(2)) ) ) {
-                amrex::Print() << "PBL models need refinement boxes that go from the bottom to the top of the domain for calculation of PBLH" << std::endl;
-                amrex::Print() << "Please set in_box_lo_indices to 0 in z and in_box_hi_indices to amr.n_cell-1 in z and try again" << std::endl;
-                amrex::Abort();
-            }
-
-            boxes_at_level[lev_for_box].push_back(bx);
-            Print() << "Saving in 'boxes at level' as " << bx << std::endl;
-        } // lev
-
-        if (solverChoice.init_type == InitType::WRFInput) {
-            if ( (num_files_at_level[lev_for_box] > 0) &&
-                 (num_boxes_at_level[lev_for_box] != num_files_at_level[lev_for_box]) ) {
-                amrex::Error("Number of boxes doesn't match number of input files");
-
-            }
+        if (n_error_buf[0] != IntVect::TheZeroVector()) {
+            amrex::Abort("Don't use n_error_buf > 0 when setting the box explicitly");
         }
+
+        ppr.getarr("in_box_lo_indices",box_lo,0,num_indx_lo);
+        ppr.getarr("in_box_hi_indices",box_hi,0,num_indx_hi);
+
+        if (num_indx_lo < AMREX_SPACEDIM) {
+            box_lo[2] = geom[lev_for_box].Domain().smallEnd(2);
+            box_hi[2] = geom[lev_for_box].Domain().bigEnd(2);
+        }
+
+        Box bx(IntVect(box_lo[0],box_lo[1],box_lo[2]),IntVect(box_hi[0],box_hi[1],box_hi[2]));
+        const Box& domain = geom[lev_for_box].Domain();
+
+        if (!bx.ok()) {
+            amrex::Abort("Refinement indicator " + ref_prefix + ": in_box_hi_indices must be at least"
+                         " in_box_lo_indices in every direction");
+        }
+
+        if (!domain.contains(bx)) {
+            amrex::Print() << "\n";
+            amrex::Print() << "Box specified       is " << bx << std::endl;
+            amrex::Print() << "But domain at level is " << domain << std::endl;
+            amrex::Error("Specified box doesn't fit in the domain");
+        }
+
+        const auto* dx  = geom[lev_for_box].CellSize();
+        real_box = RealBox(plo[0]+ box_lo[0]   *dx[0], plo[1]+ box_lo[1]   *dx[1], plo[2]+ box_lo[2]   *dx[2],
+                           plo[0]+(box_hi[0]+1)*dx[0], plo[1]+(box_hi[1]+1)*dx[1], plo[2]+(box_hi[2]+1)*dx[2]);
+
+        Print() << "Reading " << bx << " at level " << lev_for_box << std::endl;
+        num_boxes_at_level[lev_for_box] += 1;
+
+        // Snap box indices to ref_ratio alignment (round lo down, hi up)
+        {
+            const auto& rr = ref_ratio[lev_for_box-1];
+            auto snap_lo_fn = [](int idx, int r) { return idx - (idx % r + r) % r; };
+            auto snap_hi_fn = [](int idx_p1, int r) {
+                int rem = idx_p1 % r;
+                return (rem == 0) ? idx_p1 - 1 : idx_p1 + (r - rem) - 1;
+            };
+            int lo_old[3] = {box_lo[0], box_lo[1], box_lo[2]};
+            int hi_old[3] = {box_hi[0], box_hi[1], box_hi[2]};
+            box_lo[0] = snap_lo_fn(box_lo[0], rr[0]);
+            box_lo[1] = snap_lo_fn(box_lo[1], rr[1]);
+            box_lo[2] = snap_lo_fn(box_lo[2], rr[2]);
+            box_hi[0] = snap_hi_fn(box_hi[0]+1, rr[0]);
+            box_hi[1] = snap_hi_fn(box_hi[1]+1, rr[1]);
+            box_hi[2] = snap_hi_fn(box_hi[2]+1, rr[2]);
+            if (box_lo[0] != lo_old[0] || box_hi[0] != hi_old[0] ||
+                box_lo[1] != lo_old[1] || box_hi[1] != hi_old[1] ||
+                box_lo[2] != lo_old[2] || box_hi[2] != hi_old[2]) {
+                amrex::Print() << "Refinement box indices snapped to ref_ratio alignment:\n"
+                               << "  ilo: " << lo_old[0] << " -> " << box_lo[0]
+                               << "  ihi: " << hi_old[0] << " -> " << box_hi[0]
+                               << "  jlo: " << lo_old[1] << " -> " << box_lo[1]
+                               << "  jhi: " << hi_old[1] << " -> " << box_hi[1]
+                               << "  klo: " << lo_old[2] << " -> " << box_lo[2]
+                               << "  khi: " << hi_old[2] << " -> " << box_hi[2] << "\n";
+            }
+            bx = Box(IntVect(box_lo[0],box_lo[1],box_lo[2]),
+                     IntVect(box_hi[0],box_hi[1],box_hi[2]));
+        }
+
+        bool using_pbl = (solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYJ      ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNN25   ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNNEDMF ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::YSU      ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MRF);
+
+        if ( using_pbl && ( (box_lo[2] > 0) || (box_hi[2] < domain.bigEnd(2)) ) ) {
+            amrex::Print() << "PBL models need refinement boxes that go from the bottom to the top of the domain for calculation of PBLH" << std::endl;
+            amrex::Print() << "Please set in_box_lo_indices to 0 in z and in_box_hi_indices to amr.n_cell-1 in z and try again" << std::endl;
+            amrex::Abort();
+        }
+
+        boxes_at_level[lev_for_box].push_back(bx);
+        Print() << "Saving in 'boxes at level' as " << bx << std::endl;
 
     } else if (num_indx_lo_crse > 0) {
 
         std::vector<int> box_lo(3), box_hi(3);
-        if (lev_for_box > 0 && lev_for_box <= max_level)
-        {
-            if (n_error_buf[0] != IntVect::TheZeroVector()) {
-                amrex::Abort("Don't use n_error_buf > 0 when setting the box explicitly");
-            }
-
-            ppr.getarr("in_box_lo_indices_crse",box_lo,0,num_indx_lo_crse);
-            ppr.getarr("in_box_hi_indices_crse",box_hi,0,num_indx_hi_crse);
-
-            if (num_indx_lo_crse < AMREX_SPACEDIM) {
-                box_lo[2] = geom[lev_for_box-1].Domain().smallEnd(2);
-                box_hi[2] = geom[lev_for_box-1].Domain().bigEnd(2);
-            }
-
-            Box bx(IntVect(box_lo[0],box_lo[1],box_lo[2]),IntVect(box_hi[0],box_hi[1],box_hi[2]));
-
-            if (!geom[lev_for_box-1].Domain().contains(bx)) {
-                amrex::Print() << "\n";
-                amrex::Print() << "(Coarse) Box specified       is " << bx << std::endl;
-                amrex::Print() << "But (coarse) domain at level is " << geom[lev_for_box-1].Domain() << std::endl;
-                amrex::Error("Specified box doesn't fit in the domain");
-            }
-
-            bx.refine(ref_ratio[lev_for_box-1]);
-
-            const auto* dx  = geom[lev_for_box-1].CellSize();
-
-            real_box = RealBox(plo[0]+ box_lo[0]   *dx[0], plo[1]+ box_lo[1]   *dx[1], plo[2]+ box_lo[2]   *dx[2],
-                               plo[0]+(box_hi[0]+1)*dx[0], plo[1]+(box_hi[1]+1)*dx[1], plo[2]+(box_hi[2]+1)*dx[2]);
-
-            Print() << "Reading " << bx << " at level " << lev_for_box << std::endl;
-            num_boxes_at_level[lev_for_box] += 1;
-            bool using_pbl = (solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYJ      ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNN25   ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNNEDMF ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::YSU      ||
-                              solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MRF);
-
-            const Box& domain = geom[lev_for_box-1].Domain();
-            if ( using_pbl && ( (box_lo[2] > 0) || (box_hi[2] < domain.bigEnd(2)) ) ) {
-                amrex::Print() << "PBL models need refinement boxes that go from the bottom to the top of the domain for calculation of PBLH" << std::endl;
-                amrex::Print() << "Please set in_box_lo_indices_crse to 0 in z and in_box_hi_indices_crse  to amr.n_cell-1 in z and try again" << std::endl;
-                amrex::Abort();
-            }
-
-            boxes_at_level[lev_for_box].push_back(bx);
-            Print() << "Saving in 'boxes at level' as " << bx << std::endl;
-        } // lev
-
-        if (solverChoice.init_type == InitType::WRFInput) {
-            if ( (num_files_at_level[lev_for_box] > 0) &&
-                 (num_boxes_at_level[lev_for_box] != num_files_at_level[lev_for_box]) ) {
-                amrex::Error("Number of boxes doesn't match number of input files");
-
-            }
+        if (n_error_buf[0] != IntVect::TheZeroVector()) {
+            amrex::Abort("Don't use n_error_buf > 0 when setting the box explicitly");
         }
+
+        ppr.getarr("in_box_lo_indices_crse",box_lo,0,num_indx_lo_crse);
+        ppr.getarr("in_box_hi_indices_crse",box_hi,0,num_indx_hi_crse);
+
+        if (num_indx_lo_crse < AMREX_SPACEDIM) {
+            box_lo[2] = geom[lev_for_box-1].Domain().smallEnd(2);
+            box_hi[2] = geom[lev_for_box-1].Domain().bigEnd(2);
+        }
+
+        Box bx(IntVect(box_lo[0],box_lo[1],box_lo[2]),IntVect(box_hi[0],box_hi[1],box_hi[2]));
+
+        if (!bx.ok()) {
+            amrex::Abort("Refinement indicator " + ref_prefix + ": in_box_hi_indices_crse must be at least"
+                         " in_box_lo_indices_crse in every direction");
+        }
+
+        if (!geom[lev_for_box-1].Domain().contains(bx)) {
+            amrex::Print() << "\n";
+            amrex::Print() << "(Coarse) Box specified       is " << bx << std::endl;
+            amrex::Print() << "But (coarse) domain at level is " << geom[lev_for_box-1].Domain() << std::endl;
+            amrex::Error("Specified box doesn't fit in the domain");
+        }
+
+        bx.refine(ref_ratio[lev_for_box-1]);
+
+        const auto* dx  = geom[lev_for_box-1].CellSize();
+
+        real_box = RealBox(plo[0]+ box_lo[0]   *dx[0], plo[1]+ box_lo[1]   *dx[1], plo[2]+ box_lo[2]   *dx[2],
+                           plo[0]+(box_hi[0]+1)*dx[0], plo[1]+(box_hi[1]+1)*dx[1], plo[2]+(box_hi[2]+1)*dx[2]);
+
+        Print() << "Reading " << bx << " at level " << lev_for_box << std::endl;
+        num_boxes_at_level[lev_for_box] += 1;
+        bool using_pbl = (solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYJ      ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNN25   ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MYNNEDMF ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::YSU      ||
+                          solverChoice.turbChoice[lev_for_box].pbl_type == PBLType::MRF);
+
+        const Box& domain = geom[lev_for_box-1].Domain();
+        if ( using_pbl && ( (box_lo[2] > 0) || (box_hi[2] < domain.bigEnd(2)) ) ) {
+            amrex::Print() << "PBL models need refinement boxes that go from the bottom to the top of the domain for calculation of PBLH" << std::endl;
+            amrex::Print() << "Please set in_box_lo_indices_crse to 0 in z and in_box_hi_indices_crse  to amr.n_cell-1 in z and try again" << std::endl;
+            amrex::Abort();
+        }
+
+        boxes_at_level[lev_for_box].push_back(bx);
+        Print() << "Saving in 'boxes at level' as " << bx << std::endl;
     }
 }
 
@@ -420,29 +412,4 @@ ERF::refinement_box_offset (const std::string& ref_prefix, const double time, Re
             offset_y += move_speed_y[i] * static_cast<Real>(std::min(time,move_stop_time[i]) - move_start_time[i]);
         }
     }
-}
-
-/**
- * Update the refinement box position for moving grids.
- *
- * @param[in] ref_prefix Prefix for parsing input parameters.
- * @param[out] lev_for_box Level associated with the refinement box.
- * @param[out] real_box Updated real-space coordinates of the refinement box.
- * @param[in] time Current simulation time.
- */
-void
-ERF::update_box_for_refinement (std::string& ref_prefix, int& lev_for_box, RealBox& real_box, const double time)
-{
-    Real offset_x, offset_y;
-    refinement_box_offset(ref_prefix, time, offset_x, offset_y);
-
-    RealBox orig_real_box;
-    read_box_for_refinement (ref_prefix, lev_for_box, orig_real_box);
-
-    Real xlo = orig_real_box.lo(0) + offset_x; Real ylo = orig_real_box.lo(1) + offset_y;
-    Real xhi = orig_real_box.hi(0) + offset_x; Real yhi = orig_real_box.hi(1) + offset_y;
-    Real zlo = orig_real_box.lo(2); Real zhi = orig_real_box.hi(2);
-
-    real_box.setLo(RealVect(xlo,ylo,zlo));
-    real_box.setHi(RealVect(xhi,yhi,zhi));
 }

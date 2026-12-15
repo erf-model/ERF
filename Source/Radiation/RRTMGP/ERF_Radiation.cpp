@@ -18,6 +18,7 @@
 #include "ERF_Constants.H"
 #include <sstream>
 
+#include <AMReX_String.H>
 #include "ERF_NCInterface.H"
 #include "ERF_Radiation.H"
 #include "ERF_RRTMGP_SurfaceTemperature.H"
@@ -26,6 +27,9 @@
 using namespace amrex;
 
 namespace {
+// Largest in-cloud mixing ratio of cloud water or ice RRTMGP sees [kg/kg] (from E3SM)
+constexpr Real max_incloud_mixing_ratio = Real(0.005);
+
 // Set every entry of a column buffer to val
 template <typename View>
 void
@@ -56,13 +60,14 @@ mixing_ratio_to_cloud_mass (const rrtmgp::amrex_port::Array<Real,2>& mixing_rati
     Table2D<Real const,Order::C> r_tab (rho.data()           , {0,0}, {ncol,nlay});
     Table2D<Real const,Order::C> dz_tab(dz.data()            , {0,0}, {ncol,nlay});
     Table2D<Real,Order::C>       m_tab (cloud_mass.data()    , {0,0}, {ncol,nlay});
+    const Real qmax = max_incloud_mixing_ratio;
     ParallelFor(ncol*nlay, [=] AMREX_GPU_DEVICE (int idx) noexcept
     {
         const int icol = idx / nlay;
         const int ilay = idx % nlay;
         if (cf_tab(icol,ilay) > 0) {
             auto incloud_mixing_ratio = std::min(q_tab(icol,ilay) /
-                                                 std::max(Real(0.0001), cf_tab(icol,ilay)), Real(0.005));
+                                                 std::max(Real(0.0001), cf_tab(icol,ilay)), qmax);
             m_tab(icol,ilay) = incloud_mixing_ratio * r_tab(icol,ilay) * dz_tab(icol,ilay);
         } else {
             m_tab(icol,ilay) = 0;
@@ -142,6 +147,24 @@ Radiation::Radiation (const int& lev,
     m_qi_comp = sc.moisture_indices.qi;
     m_ice = (m_qi_comp >= 0);
 
+    // The effective radii follow from the microphysics where it has a size distribution
+    // to give them (issue #5560): Morrison predicts the ice number and carries the droplet
+    // number; WSM6 and WDM6 diagnose the ice number from the ice mass, and WDM6 predicts
+    // the droplet number
+    if (sc.moisture_type == MoistureType::Morrison ||
+        sc.moisture_type == MoistureType::Morrison_NoIce) {
+        m_eff_radii = EffectiveRadii::Morrison;
+        m_nc_comp = sc.moisture_indices.nc;
+        m_ni_comp = sc.moisture_indices.ni;
+        ParmParse pp_morr("erf");
+        pp_morr.query("morrison_ndcnst", m_morrison_ndcnst);
+    } else if (sc.moisture_type == MoistureType::WSM6) {
+        m_eff_radii = EffectiveRadii::WSM6;
+    } else if (sc.moisture_type == MoistureType::WDM6) {
+        m_eff_radii = EffectiveRadii::WDM6;
+        m_nc_comp = sc.moisture_indices.nc;
+    }
+
     // Check if we have a land surface model enabled
     if (sc.lsm_type != LandSurfaceType::None) { m_lsm = true; }
     // The force-restore ground hands RRTMGP its lower boundary as a land model would
@@ -195,6 +218,10 @@ Radiation::Radiation (const int& lev,
             Abort("erf.rrtmgp_backend = " + backend_name + " needs the RRTMGP library, which this"
                   " build does not have: build with USE_RRTMGP=TRUE, or use erf.rrtmgp_backend = amrex");
         }
+        if (rrtmgp::backend != rrtmgp::Backend::AMReX && !rrtmgp::kokkos_backend_supports_precision()) {
+            Abort("erf.rrtmgp_backend = " + backend_name + " is not supported in single precision:"
+                  " the RRTMGP library overflows there (issue #5470); use erf.rrtmgp_backend = amrex");
+        }
     }
 
     // Print the time each radiation update spends in the SW and LW
@@ -205,6 +232,47 @@ Radiation::Radiation (const int& lev,
 
     // Do MCICA subcolumn sampling
     pp.queryAdd("rad_do_subcol_sampling", m_do_subcol_sampling);
+
+    // The cloud fraction RRTMGP sees: SHOC's where SHOC is the PBL scheme (#5413), and
+    // otherwise 0 or 1. It may be given per level, as erf.pbl_type is; one value for the
+    // hierarchy is meant for its SHOC levels and is reset on the others, while a per-level
+    // list must not name shoc for a level without SHOC. Without subcolumn sampling, a
+    // fractional cloud would overstate the cloud optical depth by 1/(cloud fraction), so shoc
+    // is then not the default and is refused.
+    bool any_shoc = false;
+    for (const auto& tc : sc.turbChoice) { any_shoc = any_shoc || tc.uses_native_shoc(); }
+    const bool has_shoc = sc.turbChoice[lev].uses_native_shoc();
+    std::string cloud_fraction = (has_shoc && m_do_subcol_sampling) ? "shoc" : "binary";
+    query_one_or_per_level(pp, "rad_cloud_fraction", cloud_fraction, lev,
+                           static_cast<int>(sc.turbChoice.size()) - 1);
+    cloud_fraction = amrex::toLower(cloud_fraction);
+    if (cloud_fraction == "shoc" && !has_shoc) {
+        if (!any_shoc) {
+            Abort("erf.rad_cloud_fraction = shoc needs SHOC as the PBL scheme");
+        } else if (pp.countval("rad_cloud_fraction") == 1) {
+            Print() << "erf.rad_cloud_fraction reset to binary on level " << lev
+                    << " (no SHOC there)" << std::endl;
+            cloud_fraction = "binary";
+        } else {
+            Abort("erf.rad_cloud_fraction = shoc needs SHOC as the PBL scheme at level "
+                  + std::to_string(lev));
+        }
+    }
+    if (cloud_fraction == "binary") {
+        m_cloud_fraction = CloudFraction::Binary;
+        if (has_shoc && !m_do_subcol_sampling && pp.countval("rad_cloud_fraction") == 0) {
+            Print() << "Radiation at level " << lev << ": binary cloud fraction, since"
+                    << " erf.rad_do_subcol_sampling = false" << std::endl;
+        }
+    } else if (cloud_fraction == "shoc") {
+        if (!m_do_subcol_sampling) {
+            Abort("erf.rad_cloud_fraction = shoc needs erf.rad_do_subcol_sampling = true: without"
+                  " it, SHOC's fractional cloud would overstate the cloud optical depth");
+        }
+        m_cloud_fraction = CloudFraction::Shoc;
+    } else {
+        Abort("erf.rad_cloud_fraction must be binary or shoc");
+    }
 
     // Determine orbital year. If orbital_year is negative, use current year
     // from timestamp for orbital year; if non-negative, use provided orbital year
@@ -406,6 +474,9 @@ Radiation::set_grids (int& level,
             }
         }
     }
+
+    // SHOC's cloud fraction is handed over for one call (set_subgrid_cloud_fraction)
+    m_subgrid_cldfrac = nullptr;
 }
 
 void
@@ -671,6 +742,10 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
     bool moist = m_moist;
     bool ice   = m_ice;
     const int qi_comp = m_qi_comp;
+    const EffectiveRadii eff_radii = m_eff_radii;
+    const int nc_comp = m_nc_comp;
+    const int ni_comp = m_ni_comp;
+    const Real ndcnst = m_morrison_ndcnst;
     const bool has_lsm = m_lsm;
     const bool has_lat = m_lat;
     const bool has_lon = m_lon;
@@ -682,6 +757,22 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
     Real cons_lon = m_lon_cons;
     Real rad_t_sfc = m_rad_t_sfc;
     Real rdOcp = m_rdOcp;
+    const Real qmax = max_incloud_mixing_ratio;
+
+    // SHOC's cloud fraction, when it is asked for and SHOC has one for these grids. Before
+    // SHOC's first call on a level, and in the cells a regrid added to it (where the
+    // fraction is negative), the binary fraction stands in.
+    const MultiFab* shoc_cldfrac = nullptr;
+    if (m_cloud_fraction == CloudFraction::Shoc) {
+        if (m_subgrid_cldfrac) {
+            shoc_cldfrac = m_subgrid_cldfrac;
+        } else if (!m_warned_no_subgrid_cldfrac) {
+            Print() << "Radiation at level " << m_lev << ": SHOC has no cloud fraction for "
+                    << "these grids yet; using the binary cloud fraction until it does" << std::endl;
+            m_warned_no_subgrid_cldfrac = true;
+        }
+    }
+    if (shoc_cldfrac) { m_warned_no_subgrid_cldfrac = false; }
 
     for (MFIter mfi(*m_cons_in); mfi.isValid(); ++mfi) {
         const auto& vbx  = mfi.validbox();
@@ -696,6 +787,8 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
                                                           Array4<const Real>{};
         const Array4<const Real>& lon_arr  = (m_lon)    ? m_lon->const_array(mfi) :
                                                           Array4<const Real>{};
+        const Array4<const Real>& cf_arr   = (shoc_cldfrac) ? shoc_cldfrac->const_array(mfi) :
+                                                              Array4<const Real>{};
         ParallelFor(vbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
             // map [i,j,k] 0-based to [icol, ilay] 0-based
@@ -739,18 +832,52 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
             qv_lay_tab(icol,ilay) = qv;
             qc_lay_tab(icol,ilay) = qc;
             qi_lay_tab(icol,ilay) = qi;
-            // NOTE: Binary (all-or-nothing) cloud fraction, consistent with saturation adjustment and suited to
-            //       resolved clouds; with it erf.rad_do_subcol_sampling has no effect (see #5212)
-            cldfrac_tot_tab(icol,ilay) = ((qc+qi)>Real(0.)) ? Real(1.) : Real(0.);
+            // NOTE: The binary (all-or-nothing) cloud fraction is consistent with saturation adjustment and
+            //       suited to resolved clouds; with it erf.rad_do_subcol_sampling has no effect (see #5212).
+            //       With SHOC, the cloud fraction is 1 wherever there is ice, as in the binary one, and
+            //       otherwise SHOC's liquid fraction. That is from SHOC's previous call, so cloud water may
+            //       have moved into a cell it saw as clear, or exceed what its fraction holds at the in-cloud
+            //       cap of mixing_ratio_to_cloud_mass; the fraction is raised to hold it all.
+            if (cf_arr) { AMREX_ASSERT(amrex::Math::isfinite(cf_arr(i,j,k))); }
+            if (cf_arr && cf_arr(i,j,k) >= Real(0.)) {
+                Real cf_liq = amrex::Clamp(cf_arr(i,j,k), Real(0.), Real(1.));
+                if (qc > Real(0.)) {
+                    cf_liq = amrex::max(cf_liq, amrex::min(qc / qmax, Real(1.)));
+                }
+                cldfrac_tot_tab(icol,ilay) = (qi > Real(0.)) ? Real(1.) : cf_liq;
+            } else {
+                cldfrac_tot_tab(icol,ilay) = ((qc+qi)>Real(0.)) ? Real(1.) : Real(0.);
+            }
 
             // NOTE: These are populated in 'mixing_ratio_to_cloud_mass'
             lwp_tab(icol,ilay) = Real(0.);
             iwp_tab(icol,ilay) = Real(0.);
 
-            // NOTE: These would be populated from P3 (we use the constants in p3_main_impl.hpp)
             // NOTE: These are in units of micron!
-            eff_radius_qc_tab(icol,ilay) = (qc>Real(0.)) ? Real(10.0) : Real(0.);
-            eff_radius_qi_tab(icol,ilay) = (qi>Real(0.)) ? Real(25.0) : Real(0.);
+            //       Morrison's come from its size distributions, with its constant droplet
+            //       number standing in where the state has none yet; WSM6's and WDM6's are
+            //       WRF's effectRad; the other schemes get fixed radii (the constants in
+            //       P3's p3_main_impl.hpp)
+            Real rel = MorrisonRadius::default_rel;
+            Real rei = MorrisonRadius::default_rei;
+            if (eff_radii == EffectiveRadii::Morrison) {
+                Real nc = (nc_comp >= 0) ? std::max(cons_arr(i,j,k,nc_comp)/r, Real(0.)) : Real(0.);
+                if (nc <= Real(0.)) { nc = ndcnst * Real(1.0e6) / r; }
+                rel = MorrisonRadius::cloud_effective_radius(qc, nc, p_lay_tab(icol,ilay), t_lay_tab(icol,ilay));
+                if (ni_comp >= 0) {
+                    rei = MorrisonRadius::ice_effective_radius(qi, std::max(cons_arr(i,j,k,ni_comp)/r, Real(0.)));
+                }
+            } else if (eff_radii == EffectiveRadii::WSM6) {
+                rel = WSMRadius::wsm6_cloud_effective_radius(qc, r);
+                rei = WSMRadius::ice_effective_radius(qi, r);
+            } else if (eff_radii == EffectiveRadii::WDM6) {
+                // WDM6's droplet number is a concentration (m^-3), stored as is
+                const Real nc = std::max(cons_arr(i,j,k,nc_comp), Real(0.));
+                rel = WSMRadius::wdm6_cloud_effective_radius(qc, nc, r);
+                rei = WSMRadius::ice_effective_radius(qi, r);
+            }
+            eff_radius_qc_tab(icol,ilay) = (qc>Real(0.)) ? rel : Real(0.);
+            eff_radius_qi_tab(icol,ilay) = (qi>Real(0.)) ? rei : Real(0.);
 
             // Buffers on z-faces (nlay+1)
             p_lev_tab(icol,ilay) = getPgivenRTh(rt_avg, qv_avg);
@@ -778,6 +905,41 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
 
         });
     } // mfi
+
+    // Subgrid clouds of the PBL scheme (WRF icloud_bl): the cloud fraction becomes the
+    //    scheme's where it has one, and the subgrid condensate is added where the grid holds
+    //    almost none (merge_subgrid_cloud).  A separate kernel keeps the one above within the
+    //    kernel-argument limit.  Grid-scale cloud the scheme gives no fraction keeps its
+    //    binary one, where WRF would drop it.
+    if (m_subgrid_clouds.active()) {
+        const SubgridClouds sgc = m_subgrid_clouds;
+        for (MFIter mfi(*m_cons_in); mfi.isValid(); ++mfi) {
+            const auto& vbx  = mfi.validbox();
+            const int nx     = vbx.length(0);
+            const int imin   = vbx.smallEnd(0);
+            const int jmin   = vbx.smallEnd(1);
+            const int offset = m_col_offsets[mfi.index()];
+            const Array4<const Real>& cld = sgc.mf->const_array(mfi);
+            ParallelFor(vbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                const int icol = (j-jmin)*nx + (i-imin) + offset;
+                const int ilay = k;
+                Real qc = qc_lay_tab(icol,ilay);
+                Real qi = qi_lay_tab(icol,ilay);
+                const Real cf_bl = cld(i,j,k,sgc.cf_comp);
+                if (merge_subgrid_cloud(qv_lay_tab(icol,ilay), qc, qi, cf_bl,
+                                        cld(i,j,k,sgc.qc_comp),
+                                        (sgc.qi_comp >= 0) ? cld(i,j,k,sgc.qi_comp) : Real(0.)))
+                {
+                    qc_lay_tab(icol,ilay) = qc;
+                    qi_lay_tab(icol,ilay) = qi;
+                    cldfrac_tot_tab(icol,ilay) = amrex::min(cf_bl, Real(1.));
+                    eff_radius_qc_tab(icol,ilay) = (qc>Real(0.)) ? Real(10.0) : Real(0.);
+                    eff_radius_qi_tab(icol,ilay) = (qi>Real(0.)) ? Real(25.0) : Real(0.);
+                }
+            });
+        }
+    }
 
     // Populate vars LSM would provide
     if (!has_lsm && !has_surflayer) {

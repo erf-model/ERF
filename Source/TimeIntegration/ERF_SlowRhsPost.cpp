@@ -210,6 +210,8 @@ void erf_slow_rhs_post (int level, int finest_level,
     if (tc.uses_native_shoc()) {
         AMREX_ALWAYS_ASSERT(native_shoc_lev != nullptr);
         l_apply_surface_layer_fluxes_in_diffusion = false;
+    } else if (tc.pbl_owns_vertical_mixing()) {
+        l_apply_surface_layer_fluxes_in_diffusion = false;
     }
 
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom.InvCellSizeArray();
@@ -663,8 +665,8 @@ void erf_slow_rhs_post (int level, int finest_level,
                     {
                         // Allow for implicit moisture diffusion
                         Real l_vert_implicit_fac = zero;
-                        if ( (ivar == RhoKE_comp && solverChoice.implicit_ke_diffusion      ) ||
-                             (ivar == RhoQ1_comp && solverChoice.implicit_moisture_diffusion) ) {
+                        if ( (ivar == RhoKE_comp && solverChoice.do_implicit_ke_diffusion(level)      ) ||
+                             (ivar == RhoQ1_comp && solverChoice.do_implicit_moisture_diffusion(level)) ) {
                             l_vert_implicit_fac = solverChoice.vert_implicit_fac[level][nrk];
                         }
 

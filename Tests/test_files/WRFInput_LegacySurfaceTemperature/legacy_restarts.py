@@ -879,8 +879,10 @@ def run_nest_aloft_metgrid_case(exe, run_dir, env):
     to_potential_temperature(legacy, 50000.0, level=1)
 
     # Keep the synthetic elevated state physically warm enough for the one-step restart,
-    # while remaining at least 10 kPa away from the true ground pressure.
-    target_cell_pressure = 75000.0
+    # while remaining at least 10 kPa away from the true ground pressure.  That is about
+    # 82 kPa, not the file's PSFC: the rebalanced level 0 keeps the file's bottom-cell
+    # density (ALT = 1) and potential temperature (300 K).
+    target_cell_pressure = 65000.0
     target_rho_theta = set_aloft_checkpoint_pressure(legacy, target_cell_pressure)
     legacy_state = conserved_cells(legacy, 1)
     first_aloft = next((key, values) for key, values in legacy_state.items()

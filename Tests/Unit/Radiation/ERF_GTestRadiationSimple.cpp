@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <AMReX_Geometry.H>
 #include <AMReX_MultiFab.H>
@@ -118,5 +120,8 @@ TEST(RadiationSimple, MoistTopCellStaysInsideTheColumn)
     for (int k = 0; k < SimpleColumn::nz - 1; ++k) {
         EXPECT_NEAR(col.heating_at(k), 0.0, 1.0e-14) << "k = " << k;
     }
-    EXPECT_NEAR(col.heating_at(SimpleColumn::nz - 1), expected_top, 1.0e-12 * std::abs(expected_top));
+    // 1e-12 in double; a few ulp in single precision
+    const amrex::Real rel_tol = std::max(amrex::Real(1.0e-12),
+                                         amrex::Real(64.0) * std::numeric_limits<amrex::Real>::epsilon());
+    EXPECT_NEAR(col.heating_at(SimpleColumn::nz - 1), expected_top, rel_tol * std::abs(expected_top));
 }

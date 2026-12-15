@@ -52,7 +52,8 @@
  * through the map's ghost cells, and the ray cast of the shortwave and the
  * view fractions reads a per-rank *patch* of the map, this rank's boxes
  * grown by a halo that holds every column a ray from one of its faces can
- * reach (build_ray_map()).
+ * reach (build_ray_map()). A matching two-component real map holds the
+ * physical ground and building-top heights, taken from ERF's nodal mesh.
  *
  * **Building ids.** The solid columns are labeled by 4-connectivity in the
  * horizontal (across the periodic seams too) and numbered in scan order over
@@ -75,7 +76,7 @@
  *
  * **Per-step order.** build() detects and stores the faces and
  * compute_view_fractions() fills ``d_f_sky`` / ``d_f_ground`` / ``d_f_bldg``
- * once at initialization; every step then runs compute_shortwave(),
+ * at initialization and after a regrid; every step then runs compute_shortwave(),
  * compute_longwave(), compute_sensible() and, with ``erf.ibseb.prognostic``,
  * solve_balance(), which finds the skin temperature closing the balance,
  * advances the slab with it and rewrites the fluxes at the solution; without
@@ -104,20 +105,21 @@ public:
      * Detect this rank's faces from the cell-centered blanking and allocate
      * every per-face array.
      *
-     * Runs on the host once at initialization: the blanking is copied fab by
+     * Runs on the host at initialization and after a regrid: the blanking is copied fab by
      * fab (a pinned copy on GPU builds), the valid cells are scanned, and the
      * arrays are uploaded to the device at the end. Must be called after the
      * blanking has been built and its ghost cells filled, since the solid
-     * neighbor of a fluid cell on a box edge lives in a ghost cell. Stops
-     * when a solid cell outside the level's grids neighbors a cell of the
-     * level, fluid or solid: a building across the edge of a refined level.
+     * neighbor of a fluid cell on a box edge lives in a ghost cell. A
+     * building cut by the refinement edge contributes only faces whose fluid
+     * and solid cells are both in this level's valid grids.
      *
      * @param blanking Cell-centered blanking of the level (needs at least one
      *                 ghost cell, filled).
-     * @param geom     Geometry of the level: cell sizes for the face areas,
-     *                 domain and periodicity for the neighbor tests.
+     * @param geom     Geometry of the level: horizontal cell sizes, domain and periodicity.
+     * @param z_phys_nd Physical nodal heights on this level, or null on a constant-dz mesh.
      */
-    void build (const amrex::MultiFab& blanking, const amrex::Geometry& geom);
+    void build (const amrex::MultiFab& blanking, const amrex::Geometry& geom,
+                const amrex::MultiFab* z_phys_nd = nullptr);
 
     /**
      * Add the buildings this refined level does not hold to the ray map of
@@ -143,16 +145,18 @@ public:
     /**
      * Give the sun of the next compute_shortwave() or fill_roofs() with
      * ``erf.ibseb.sun_mode = two_stream``: the two-stream radiation's
-     * declination and hour angle at that time, its site latitude and its
-     * top-of-atmosphere irradiance (the date's distance factor included).
+     * declination, site hour angle, and calendar day at the source sweep's
+     * time, its fallback site latitude, and its top-of-atmosphere irradiance
+     * (the date's distance factor included). A per-face WRF coordinate, when
+     * available, replaces the fallback site in the shortwave calculation.
      * ERF::ibseb_set_two_stream_sun() calls it before every call; the call
      * uses it up, so a shortwave or a roofs' shadow without a fresh sun stops
      * rather than reusing an old one.
      */
     void set_two_stream_sun (amrex::Real declination, amrex::Real hour_angle,
-                             amrex::Real latitude_deg, amrex::Real toa_irradiance)
+                             amrex::Real latitude_deg, amrex::Real toa_irradiance, double calday)
     {
-        m_ts_sun = {true, declination, hour_angle, latitude_deg, toa_irradiance};
+        m_ts_sun = {true, declination, hour_angle, latitude_deg, toa_irradiance, calday};
     }
 
     /**
@@ -207,7 +211,7 @@ public:
      * every face's outward normal with ``view_n_az x view_n_el`` rays through
      * the column walk and count where they end: sky, ground or a building.
      * The three fractions sum to one and are view factors. Called once at
-     * initialization; the geometry is static.
+     * initialization and after a regrid; the geometry is static between regrids.
      */
     void compute_view_fractions ();
 
@@ -365,7 +369,8 @@ public:
      * cell receives several faces.
      */
     void add_heat_flux_to_source (amrex::MultiFab& source, const amrex::MultiFab& cons,
-                                  const amrex::Geometry& geom, amrex::Real c_p, amrex::Real rdOcp) const;
+                                  const amrex::Geometry& geom, amrex::Real c_p, amrex::Real rdOcp,
+                                  const amrex::MultiFab* detJ = nullptr) const;
 
     /**
      * Shortwave of the current step: the sun's position (sun_mode), the
@@ -386,13 +391,16 @@ public:
      * @param canopy With ``radiation = two_stream``, this step's two-stream view of
      *               the level (see compute_longwave()), or an empty one before the
      *               first sweep, when every face gets no shortwave.
+     * @param latitude,longitude WRF column coordinates when present. Each face
+     *               uses its fluid cell's column for the sun and shadow ray.
      */
-    void compute_shortwave (amrex::Real time, const TwoStreamCanopyView& canopy = TwoStreamCanopyView{});
+    void compute_shortwave (amrex::Real time, const TwoStreamCanopyView& canopy = TwoStreamCanopyView{},
+                            const amrex::MultiFab* latitude = nullptr, const amrex::MultiFab* longitude = nullptr);
 
     /**
      * The buildings' shadow on the ground of the level, for the two-stream ground
      * balance (erf.ibseb.two_stream_buildings): 1 in a column where the ray from the
-     * center of its ground toward the sun of the last compute_shortwave() meets a
+     * center of its ground toward that column's sun meets a
      * building (the same column walk as the faces' shadow, ibseb::ray_blocked(), on the
      * rank's ray map, build_ray_map(), with the buildings outside a refined level
      * included and the far field beyond its halo open ground), and where the sun is
@@ -401,8 +409,13 @@ public:
      * shaded or not, as a face is.
      * @param[out] shadow A 2D field (k = 0) on the level's grids flattened in z; its
      *                    valid cells are written.
+     * @param latitude,longitude WRF column coordinates when present. With
+     *                    sun_mode = two_stream each ground column uses its own sun,
+     *                    as the building faces do.
      */
-    void compute_ground_shadow (amrex::MultiFab& shadow) const;
+    void compute_ground_shadow (amrex::MultiFab& shadow,
+                                const amrex::MultiFab* latitude = nullptr,
+                                const amrex::MultiFab* longitude = nullptr) const;
 
     /**
      * The highest interface of the level's vertical grid that any of its faces
@@ -427,7 +440,8 @@ public:
     // The two-stream branches of compute_shortwave() (once the sun is placed) and
     // compute_longwave(). Public only because a CUDA extended lambda cannot sit in
     // a private member function; call the two functions above instead.
-    void compute_shortwave_two_stream (const TwoStreamCanopyView& canopy);
+    void compute_shortwave_two_stream (const TwoStreamCanopyView& canopy,
+                                       const amrex::MultiFab* latitude, const amrex::MultiFab* longitude);
     void compute_longwave_two_stream (const amrex::MultiFab& cons, const TwoStreamCanopyView& canopy);
 
     /**
@@ -502,6 +516,21 @@ public:
      */
     void read_state (const std::string& file);
 
+    /** Face state held on the I/O rank while AMR replaces a level's grids. */
+    struct RegridState {
+        std::vector<amrex::Long> keys;
+        std::vector<double> values; // face-major: skin, previous H, slab layers
+        amrex::Long face_count = 0;
+        int n_layers = 0;
+        int nx = 0, ny = 0, nz = 0;
+    };
+
+    /** Gather this level's prognostic face state without writing a checkpoint. Collective. */
+    RegridState capture_regrid_state () const;
+
+    /** Restore matching faces after build(); new faces retain their initialized state. Collective. */
+    void restore_regrid_state (const RegridState& state);
+
     /**
      * Print the ``[IBSEB]`` summary line and, when asked, append one row per
      * building to ``erf.ibseb.csv_file``.
@@ -538,6 +567,9 @@ public:
     amrex::Gpu::DeviceVector<amrex::Real> d_kth, d_rhocp, d_thick; ///< Slab conductivity [W/m/K], heat capacity [J/m3/K], thickness [m]
     amrex::Gpu::DeviceVector<amrex::Real> d_area;          ///< Face area [m2]
     amrex::Gpu::DeviceVector<amrex::Real> d_xf, d_yf, d_zf;///< Face center [m]
+    amrex::Gpu::DeviceVector<amrex::Real> d_delta;         ///< Fluid-cell center to face [m]
+    amrex::Gpu::DeviceVector<amrex::Real> d_z_ground;      ///< Physical ground height below the face [m]
+    amrex::Gpu::DeviceVector<amrex::Real> d_nx, d_ny, d_nz;///< Outward physical unit normal
     // State, advanced by the balance and checkpointed:
     amrex::Gpu::DeviceVector<amrex::Real> d_T_skin;        ///< Skin temperature [K]
     amrex::Gpu::DeviceVector<amrex::Real> d_T_slab;        ///< Slab layers [K], face-major: [face * n_layers + layer]
@@ -592,14 +624,17 @@ public:
     // column is fluid. Kept after build() so the ray map can be rebuilt with
     // the buildings of the levels below (add_outside_occluders()).
     amrex::iMultiFab m_col_valid;
+    amrex::MultiFab  m_col_height; ///< Ground and highest solid interface heights [m] per column
     // The ray map: one box per rank (the ranks with boxes), this rank's boxes
     // grown by m_halo, clipped to the domain where it is not periodic and
     // reduced to one domain width (with wrapping) where it is. Holds the
     // level's own tops, the periodic images and, after add_outside_occluders(),
     // the tops of the levels below outside this level.
     amrex::iMultiFab m_ray_patch;
+    amrex::MultiFab  m_ray_height_patch; ///< Ground and highest solid interface heights in the ray patch
     amrex::Box       m_patch_box;              ///< This rank's patch (empty without boxes)
     amrex::IntVect   m_halo{AMREX_D_DECL(0, 0, 0)}; ///< Halo of the patch in cells
+    amrex::Real      m_min_view_sz = 0.0; ///< Lower bound on |vertical direction| of sampled view rays
     bool m_wrap_x = false, m_wrap_y = false;   ///< The patch spans the periodic domain in x / y
     bool m_map_spans_domain = false;           ///< Every rank's patch spans the domain
     int  m_max_steps = 0;                      ///< Columns a walk is followed for: the halo's reach in x plus y, before the domain cap
@@ -694,7 +729,11 @@ private:
     amrex::Real m_z_ground = 0.0;              ///< Ground height [m] (flat, the domain bottom)
     SunState m_sun;
     /// The two-stream sun of the next compute_shortwave() or fill_roofs() (sun_mode = two_stream).
-    struct TwoStreamSun { bool set = false; amrex::Real decl = 0.0, hour_angle = 0.0, lat_deg = 0.0, S0 = 0.0; };
+    struct TwoStreamSun {
+        bool set = false;
+        amrex::Real decl = 0.0, hour_angle = 0.0, lat_deg = 0.0, S0 = 0.0;
+        double calday = 0.0;
+    };
     TwoStreamSun m_ts_sun;
     double m_cost_s = 0.0;        ///< Wall-clock seconds spent in the per-step update on this rank
     amrex::Long m_cost_n = 0;     ///< Number of per-step updates timed

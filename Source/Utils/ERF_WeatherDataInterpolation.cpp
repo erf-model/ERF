@@ -11,6 +11,7 @@
 #include "ERF.H"
 #include "ERF_ReadCustomBinaryIC.H"
 #include "ERF_Interpolation_Bilinear.H"
+#include "ERF_CustomBinaryFiles.H"
 
 using namespace amrex;
 namespace fs = std::filesystem;
@@ -73,6 +74,38 @@ ERF::FillForecastStateMultiFabs (const int lev,
                                  const std::string& filename,
                                  const std::unique_ptr<MultiFab>& a_z_phys_nd,
                                  Vector<Vector<MultiFab>>& forecast_state)
+{
+    FillFromCustomBinaryFile(lev, filename, a_z_phys_nd,
+                             forecast_state[lev][Vars::cons], forecast_state[lev][Vars::xvel],
+                             forecast_state[lev][Vars::yvel], forecast_state[lev][Vars::zvel],
+                             forecast_state[lev][4]);
+}
+
+/**
+ * Interpolate the fields of a custom binary file (see ReadCustomBinaryIC) to the mesh of
+ * level lev: the density, rho theta and the moisture the moisture model carries at the cell
+ * centers (valid and ghost cells), the velocities on the faces, and the latitude and
+ * longitude.  The other components of cons are zero.  Used for the initial state of a
+ * CustomBinary run and for the lateral-forcing data.
+ *
+ * @param[in]  lev         Level index.
+ * @param[in]  filename    Path to the binary data file.
+ * @param[in]  a_z_phys_nd Nodal physical height field of level lev (or null on a flat mesh).
+ * @param[out] erf_mf_cons   cell-centered state, on the grids of a_z_phys_nd
+ * @param[out] erf_mf_xvel   x-velocity on the x-faces
+ * @param[out] erf_mf_yvel   y-velocity on the y-faces
+ * @param[out] erf_mf_zvel   z-velocity on the z-faces
+ * @param[out] erf_mf_latlon latitude and longitude [degrees] at the cell centers
+ */
+void
+ERF::FillFromCustomBinaryFile (const int lev,
+                               const std::string& filename,
+                               const std::unique_ptr<MultiFab>& a_z_phys_nd,
+                               MultiFab& erf_mf_cons,
+                               MultiFab& erf_mf_xvel,
+                               MultiFab& erf_mf_yvel,
+                               MultiFab& erf_mf_zvel,
+                               MultiFab& erf_mf_latlon)
 {
 
     Vector<Real> latvec_h, lonvec_h, xvec_h, yvec_h, zvec_h;
@@ -152,12 +185,6 @@ ERF::FillForecastStateMultiFabs (const int lev,
     Real* qv_d_ptr = qv_d.data();
     Real* qc_d_ptr = qc_d.data();
     Real* qr_d_ptr = qr_d.data();
-
-    MultiFab& erf_mf_cons   = forecast_state[lev][Vars::cons];
-    MultiFab& erf_mf_xvel   = forecast_state[lev][Vars::xvel];
-    MultiFab& erf_mf_yvel   = forecast_state[lev][Vars::yvel];
-    MultiFab& erf_mf_zvel   = forecast_state[lev][Vars::zvel];
-    MultiFab& erf_mf_latlon = forecast_state[lev][4];
 
     erf_mf_cons.setVal(0.0);
     erf_mf_xvel.setVal(0.0);
@@ -408,7 +435,7 @@ ERF::WeatherDataInterpolation (const int lev,
 
     const int nlevs = static_cast<int>(a_z_phys_nd.size());
 
-    Real hindcast_data_interval = solverChoice.hindcast_data_interval_in_hrs*Real(3600.0);
+    Real custom_binary_data_interval = solverChoice.custom_binary_data_interval_in_hrs*Real(3600.0);
 
     // Initialize static vectors once
     if (next_read_forecast_time.empty()) {
@@ -418,8 +445,8 @@ ERF::WeatherDataInterpolation (const int lev,
     }
 
     if (next_read_forecast_time[lev] < zero) {
-        int next_multiple = static_cast<int>(time / hindcast_data_interval);
-        next_read_forecast_time[lev] = next_multiple * hindcast_data_interval;
+        int next_multiple = static_cast<int>(time / custom_binary_data_interval);
+        next_read_forecast_time[lev] = next_multiple * custom_binary_data_interval;
         last_read_forecast_time[lev] = next_read_forecast_time[lev];
     }
 
@@ -427,34 +454,17 @@ ERF::WeatherDataInterpolation (const int lev,
 
         Print() << "Data reading happening at level " << lev << std::endl;
 
-        std::string folder = solverChoice.hindcast_boundary_data_dir;
+        std::string folder = solverChoice.custom_binary_boundary_data_dir;
 
-        // Check if folder exists and is a directory
-        if (!fs::exists(folder) || !fs::is_directory(folder)) {
-            throw std::runtime_error("Error: Folder '" + folder + "' does not exist or is not a directory.");
-        }
-
-        std::vector<std::string> bin_files;
-
-        for (const auto& entry : fs::directory_iterator(folder)) {
-            if (!entry.is_regular_file()) continue;
-
-            std::string fname = entry.path().filename().string();
-            if (fname.size() >= 4 && fname.substr(fname.size() - 4) == ".bin") {
-                bin_files.push_back(entry.path().string());
-            }
-        }
-        std::sort(bin_files.begin(), bin_files.end());
-
-    // Check if no .bin files were found
-        if (bin_files.empty()) {
-            throw std::runtime_error("Error: No .bin files found in folder '" + folder + "'.");
-        }
+        // The files in time order, by name (see ERF_CustomBinaryFiles.H)
+        const std::vector<std::string> bin_files =
+            custom_binary_files::list_files(folder, solverChoice.custom_binary_data_interval_in_hrs,
+                                            "erf.custom_binary.boundary_data_dir");
 
         std::string filename1, filename2;
 
-        int idx1 = static_cast<int>(time / hindcast_data_interval);
-        int idx2 = static_cast<int>(time / hindcast_data_interval)+1;
+        int idx1 = static_cast<int>(time / custom_binary_data_interval);
+        int idx2 = static_cast<int>(time / custom_binary_data_interval)+1;
         Print() << "Reading weather data " << time << " " << idx1 << " " << idx2 <<" " << bin_files.size() << std::endl;
 
         if (idx2 >= static_cast<int>(bin_files.size())) {
@@ -471,13 +481,13 @@ ERF::WeatherDataInterpolation (const int lev,
         //CreateForecastStateMultiFabs(forecast_state_interp);
         if(!regrid_forces_file_read){
             last_read_forecast_time[lev] = next_read_forecast_time[lev];
-            next_read_forecast_time[lev] += hindcast_data_interval;
+            next_read_forecast_time[lev] += custom_binary_data_interval;
             Print() << "Next forecast time getting updated here " << std::endl;
         }
     }
 
     double prev_read_time = last_read_forecast_time[lev];
-    Real alpha1 = static_cast<Real>(1.0 - (time - prev_read_time)/hindcast_data_interval);
+    Real alpha1 = static_cast<Real>(1.0 - (time - prev_read_time)/custom_binary_data_interval);
     Real alpha2 = one - alpha1;
 
     amrex::Print()<< "The values of alpha1 and alpha2 are " << alpha1 << " "<< alpha2 <<std::endl;
@@ -486,7 +496,7 @@ ERF::WeatherDataInterpolation (const int lev,
     alpha2 < zero || alpha2 > one)
     {
         std::stringstream ss;
-        ss << "Interpolation weights for hindcast files are incorrect: "
+        ss << "Interpolation weights for custom binary files are incorrect: "
         << "alpha1 = " << alpha1 << ", alpha2 = " << alpha2;
        Abort(ss.str());
     }

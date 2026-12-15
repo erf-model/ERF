@@ -3,9 +3,9 @@
 
     python3 plot_longwave.py plt00002 [--out plots] [--z 20] [--y 320]
 
-  f_sky_y.png    x-z centreline slice of ibseb_f_sky: 1 on the tall roof,
+  f_sky_y.png    x-z centerline slice of ibseb_f_sky: 1 on the tall roof,
                  about one half on open walls, less on walls facing the other box
-  lw_net_y.png   x-z centreline slice of ibseb_lw_net (positive into the face)
+  lw_net_y.png   x-z centerline slice of ibseb_lw_net (positive into the face)
   f_sky_z.png    horizontal slice of ibseb_f_sky through both boxes
 Needs yt >= 4 and matplotlib.
 """

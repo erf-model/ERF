@@ -25,8 +25,7 @@ erf.nc_init_file_0 = "wrfinput_d01"
 erf.nc_low_file = "wrflowinp_d01"
 erf.use_real_bcs = false
 erf.terrain_type = StaticFittedMesh
-erf.avg_grid_faces_to_nodes = true
-erf.rebalance_wrf_input = false
+erf.terrain_reconstruction = average
 erf.moisture_model = MoistNoCondensation
 erf.pbl_type = None
 erf.les_type = None
@@ -37,7 +36,7 @@ erf.plot_int_1 = -1
 # The skin and the deep temperature of every column, at the start
 erf.plot2d_file_1 = plt2d
 erf.plot2d_int_1 = 1
-erf.plot2d_vars_1 = seb_t_sfc seb_t_deep
+erf.plot2d_vars_1 = seb_t_sfc seb_t_deep seb_q_deep
 
 # The force-restore balance without a land model
 erf.radiation_model = "TwoStream"

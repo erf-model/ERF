@@ -138,6 +138,20 @@
                      forest_drag, &S_old[IntVars::cons],
                      true, ib_wall_hfx[level].get(), ib_wall_ktarget[level].get(), ib_wall_qfx[level].get());
 
+        if (solverChoice.custom_scalar_forcing) {
+            prob->add_custom_scalar_sources(level, old_stage_time, S_data[IntVars::cons], cc_src, fine_geom);
+        }
+
+        // *****************************************************************************
+        // The last step's microphysical heating (erf.lagged_mp_heating), added AFTER
+        // make_sources, which resets cc_src at every RK stage. It is the same at every
+        // stage, so the step adds dt * mp_heating to (rho theta), spread over the acoustic
+        // substeps; Advance takes that back out before the microphysics runs again.
+        // *****************************************************************************
+        if (solverChoice.lagged_mp_heating) {
+            MultiFab::Add(cc_src, *mp_heating[level], 0, RhoTheta_comp, 1, 0);
+        }
+
 #ifdef ERF_USE_DUST
         // *****************************************************************************
         // The dust model's emission, settling and deposition, added AFTER
@@ -193,7 +207,8 @@
         if (ibseb_params.enable && ibseb_params.couple_heat &&
             level < static_cast<int>(m_ibseb.size()) && m_ibseb[level]) {
             m_ibseb[level]->add_heat_flux_to_source(cc_src, S_data[IntVars::cons], fine_geom,
-                                                    solverChoice.c_p, solverChoice.rdOcp);
+                                                    solverChoice.c_p, solverChoice.rdOcp,
+                                                    detJ_cc[level].get());
         }
 
         // Nudging of potential temperature towards observations at stations
@@ -248,17 +263,6 @@
                         mapfac[level],
                         get_eb(level), gradp[level]);
 
-        // The stage pressure, in the stage whose update the step ends with, for the reflux of
-        // the pressure impulse on the coarse/fine faces (ERF_MomentumReflux.cpp)
-        if (IsRefluxStage(solverChoice, level, finest_level, nrk)) {
-            if (MultiFab* P_reflux = momentum_reflux_pressure(level)) {
-                momentum_reflux_add_slow(level, *P_reflux, S_data[IntVars::cons], p0_to_use, qt,
-                                         solverChoice.moisture_type != MoistureType::None,
-                                         RefluxStageWeight(solverChoice, level, finest_level, nrk) *
-                                         static_cast<Real>(slow_dt));
-            }
-        }
-
         // *****************************************************************************
         // Define the buoyancy forcing term in the z-direction
         // *****************************************************************************
@@ -281,9 +285,15 @@
                          (solverChoice.have_geo_wind_profile) ? d_v_geos[level].data(): nullptr,
                          dptr_wbar_sub, d_rayleigh_ptrs_at_lev, d_sinesq_at_lev, d_sinesq_stag_at_lev,
                          d_sponge_ptrs_at_lev,
-                         (solverChoice.hindcast_lateral_forcing? &forecast_state_interp[level] : nullptr),
+                         (solverChoice.custom_binary_lateral_forcing? &forecast_state_interp[level] : nullptr),
                          sounding_at_level(level), lsf_at_level(level), lsf_data[level],
-                         get_eb(level), true);
+                         get_eb(level), true, if_level_creation_time[level]);
+
+        if (solverChoice.custom_momentum_forcing) {
+            prob->add_custom_momentum_sources(level, old_stage_time, S_data[IntVars::cons],
+                                              xvel_new, yvel_new, zvel_new,
+                                              xmom_src, ymom_src, zmom_src, fine_geom);
+        }
 
 #ifdef ERF_USE_MOVING_BODIES
         // The structures' force on the air (erf.structures.model), fixed over the step
@@ -298,13 +308,18 @@
             MultiFab::Add(ymom_src, m_structure_crse_src[level][1], 0, 0, 1, 0);
             MultiFab::Add(zmom_src, m_structure_crse_src[level][2], 0, 0, 1, 0);
         }
-#endif
-
-        // The impulse of the last momentum reflux onto this level, spread over its steps in
-        // this coarse step (erf.momentum_reflux, ERF_MomentumReflux.cpp)
-        if (momentum_reflux_enabled()) {
-            momentum_reflux_add_sources(level, xmom_src, ymom_src);
+        // The structures' heat (rho theta), on the model's level and restricted onto the coarser
+        // ones, the same way; cc_src was rebuilt by make_sources above at this stage
+        if (m_structure_model && m_structure_model->has_heat_sources()) {
+            if (level == m_structure_model->level(finest_level)) {
+                m_structure_model->add_heat_sources(level, cc_src, RhoTheta_comp);
+            } else if (level < m_structure_model->level(finest_level) &&
+                       level < static_cast<int>(m_structure_crse_heat.size()) &&
+                       m_structure_crse_heat[level].isDefined()) {
+                MultiFab::Add(cc_src, m_structure_crse_heat[level], 0, RhoTheta_comp, 1, 0);
+            }
         }
+#endif
 
         // Nudging of the velocity towards observations at stations
         if (solverChoice.nudging_from_observations && obs_nudging) {
@@ -400,7 +415,8 @@
             MultiFab scratch_ymom(S_data[IntVars::ymom].boxArray(),
                                   S_data[IntVars::ymom].DistributionMap(), 1,
                                   S_data[IntVars::ymom].nGrowVect());
-            if (solverChoice.implicit_momentum_diffusion) {
+            const bool l_mom = solverChoice.do_implicit_momentum_diffusion(level);
+            if (l_mom) {
                 MultiFab::Copy(scratch_xmom, S_old[IntVars::xmom], 0, 0, 1,  S_data[IntVars::xmom].nGrowVect()); // scratch := S_old
                 MultiFab::Saxpy(scratch_xmom, stage_dt, S_rhs[IntVars::xmom], 0, 0, 1, 0);                   // scratch := S_old + stage_dt*Src
                 scratch_xmom.FillBoundary(geom[level].periodicity());
@@ -414,7 +430,6 @@
             // the coarse data at the time we are advancing to, since a column that ends there is
             // closed with the value on the other side
             if (level > 0) {
-                const bool l_mom = solverChoice.implicit_momentum_diffusion;
                 Vector<MultiFab*> scratch_mom = {l_mom ? &scratch_xmom : nullptr,
                                                  l_mom ? &scratch_ymom : nullptr,
                                                  nullptr};
@@ -423,18 +438,23 @@
 
 #include "ERF_ImplicitPre.H"
 
-            // NOTE: the implicit part of the vertical (rho theta) diffusion is not added to the flux
-            //       registers.  (rho theta) is refluxed only on anelastic and pseudo-incompressible
-            //       levels, and there no stage whose fluxes are registered solves implicitly: RK2
-            //       turns the solve off, and
-            //       MidPoint solves in stage 0 but registers stage 1 (see SolverChoice and
-            //       StageFluxWeight).
+            // In the stage whose fluxes are refluxed, add the implicit part of the vertical
+            // (rho theta) diffusion to the flux registers; ERF_SlowRhsPre added the explicit
+            // (1 - fac) part.  It is nonzero on the horizontal coarse/fine faces of a fine grid
+            // that does not span the column -- for example an LES level nested under a level
+            // whose PBL scheme does its own column solve.  On anelastic and pseudo-incompressible
+            // levels no refluxed stage solves implicitly (RK2 turns the solve off; MidPoint
+            // solves in stage 0 but registers stage 1), so this adds nothing there.
+            if (solverChoice.do_implicit_thermal_diffusion(level)) {
+                AddImplicitVerticalFluxesToRegisters(level, nrk, static_cast<Real>(slow_dt), scratch,
+                                                     {RhoTheta_comp}, fr_as_crse, fr_as_fine);
+            }
 
             MultiFab::Saxpy(scratch, -one_d, S_old[IntVars::cons], 1, 1, 1, 0); // scratch  := (S_new - S_old)           (for rhotheta only)
             scratch.mult(one_d / stage_dt);                                 // scratch  := (S_new - S_old) / stage_dt
             MultiFab::Copy(S_rhs[IntVars::cons], scratch, 1, 1, 1, 0);        // slow_rhs := (S_new - S_old) / stage_dt (for rhotheta only)
 
-            if (solverChoice.implicit_momentum_diffusion) {
+            if (l_mom) {
                 MultiFab::Saxpy(scratch_xmom, -one_d, S_old[IntVars::xmom], 0, 0, 1, 0); // scratch  := (S_new - S_old)
                 scratch_xmom.mult(one_d / stage_dt);                                 // scratch  := (S_new - S_old) / stage_dt
                 MultiFab::Copy(S_rhs[IntVars::xmom], scratch_xmom, 0, 0, 1, 0);        // slow_rhs := (S_new - S_old) / stage_dt

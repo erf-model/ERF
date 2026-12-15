@@ -8,6 +8,8 @@
 #   night        the sun below the horizon, a tower beside the cube, traps on;
 #   two_level_*  IBSEB_TwoStreamProviderTwoLevel.i (level 1 refined in z too, with the
 #                columns' longwave on the faces) under a transparent and an absorbing sky.
+#   shallow       the same level-1 buildings on a patch that stops part-way up the domain;
+#                 its canopy forcing comes from level 0 by interpolation.
 # -DX= defines X as empty, so test for a value, not for DEFINED
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ResolveExecutable.cmake")
@@ -102,6 +104,9 @@ run_leg(two_level_clear ${TWO_LEVEL_INPUT} ARGS max_step=1 erf.radiation.tau_per
         erf.radiation.tau_lw_per_layer=0.3)
 run_leg(two_level_absorbing ${TWO_LEVEL_INPUT} ARGS max_step=1 erf.radiation.tau_per_layer=0.02
         erf.radiation.tau_lw_per_layer=0.3)
+run_leg(shallow ${TWO_LEVEL_INPUT} ARGS max_step=1 amr.refine_whole_domain_dir=-1
+        "erf.city.in_box_lo=100.0 180.0 0.0" "erf.city.in_box_hi=220.0 300.0 100.0"
+        erf.ibseb.ground_view_shadow=true)
 
 # The decks' grids (16 layers on level 0, twice as many on level 1 of the two-level deck),
 # their suns (cos z), the top-of-atmosphere irradiance, the ground's albedo, the legs'

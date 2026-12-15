@@ -548,6 +548,7 @@ ERF::BuildPlot3DScratch (const Vector<std::string>& plot_var_names, Plot3DScratc
         containerHasElement(plot_var_names, "helicity"      ) ||
         containerHasElement(plot_var_names, "local_helicity") ||
         containerHasElement(plot_var_names, "vort_stretching") ||
+        containerHasElement(plot_var_names, "lateral_convergence") ||
         containerHasElement(plot_var_names, "vorticity_x"   ) ||
         containerHasElement(plot_var_names, "vorticity_y"   ) ||
         containerHasElement(plot_var_names, "vorticity_z"   ) ) {
@@ -651,10 +652,14 @@ ERF::BuildPlot3DScratch (const Vector<std::string>& plot_var_names, Plot3DScratc
         }
     }
 
-    // We need ghost cells if computing vorticity
+    // We need ghost cells if computing anything from the velocity gradients
     if ( containerHasElement(plot_var_names, "vorticity_x")||
          containerHasElement(plot_var_names, "vorticity_y") ||
-         containerHasElement(plot_var_names, "vorticity_z") )
+         containerHasElement(plot_var_names, "vorticity_z") ||
+         containerHasElement(plot_var_names, "helicity") ||
+         containerHasElement(plot_var_names, "local_helicity") ||
+         containerHasElement(plot_var_names, "vort_stretching") ||
+         containerHasElement(plot_var_names, "lateral_convergence") )
     {
         amrex::Interpolater* mapper = &cell_cons_interp;
         FillBdyCCVels(mf_cc_vel[0],geom[0]);
@@ -932,6 +937,17 @@ ERF::FillPlot3DVars (int lev,
     calculate_derived("KE",          vars_new[lev][Vars::cons], derived::erf_derKE);
     calculate_derived("scalar",      vars_new[lev][Vars::cons], derived::erf_derscalar);
     calculate_derived("soundspeed",  vars_new[lev][Vars::cons], derived::erf_dersoundspeed);
+    if (containerHasElement(plot_var_names, "pert_t")) {
+        // CPM stores its thermal increment cell-centered.  Keep the diagnostic
+        // available at every plot time: it is zero before the first refresh and
+        // outside the perturbation region, and otherwise holds the most recent
+        // increment applied at each cell.
+        mf_dst.setVal(zero, mf_comp, 1, 0);
+        if (solverChoice.pert_type[lev] == PerturbationType::CPM) {
+            MultiFab::Copy(mf_dst, turbPert.pb_last[lev], 0, mf_comp, 1, 0);
+        }
+        ++mf_comp;
+    }
 
     if (containerHasElement(plot_var_names, "reflectivity"))
     {
@@ -970,6 +986,7 @@ ERF::FillPlot3DVars (int lev,
     calculate_derived_vort("helicity",       mf_cc_vel[lev], derived::erf_derhelicity);
     calculate_derived_vort("local_helicity", mf_cc_vel[lev], derived::erf_derlocalhelicity);
     calculate_derived_vort("vort_stretching", mf_cc_vel[lev], derived::erf_dervortstretching);
+    calculate_derived_vort("lateral_convergence", mf_cc_vel[lev], derived::erf_derlatconv);
     calculate_derived("magvel",         mf_cc_vel[lev], derived::erf_dermagvel);
 
     if (containerHasElement(plot_var_names, "divU"))
@@ -1585,6 +1602,12 @@ ERF::FillPlot3DVars (int lev,
             "eddy-diffusivity plot variables require an eddy diagnostic source");
     }
 
+    const MultiFab* mynn_nut_src =
+        (solverChoice.turbChoice[lev].pbl_type == PBLType::MYNNEDMF &&
+         solverChoice.turbChoice[lev].mynnedmf_tendencies &&
+         mynnedmf_state[lev] && mynnedmf_state[lev]->initialized())
+        ? &mynnedmf_state[lev]->vertical_exchange() : nullptr;
+
     if (containerHasElement(plot_var_names, "nut")) {
         MultiFab dmf(mf_dst, make_alias, mf_comp, 1);
         MultiFab cmf(vars_new[lev][Vars::cons], make_alias, 0, 1); // to provide rho only
@@ -1598,10 +1621,13 @@ ERF::FillPlot3DVars (int lev,
             auto const cons = cmf[mfi].const_array();
             auto const diff = (eta_src) ? eta_src->const_array(mfi) :
                                           Array4<const Real>{};
+            // MYNN-EDMF with tendency coupling: its own rho K_m (see mynn_vert_eddy below)
+            const bool mynn_kv = mynn_nut_src != nullptr;
+            auto const mynn = mynn_kv ? mynn_nut_src->const_array(mfi) : Array4<const Real>{};
             ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 const Real rho = cons(i, j, k, Rho_comp);
-                const Real Kmv = diff(i, j, k, EddyDiff::Mom_v);
+                const Real Kmv = mynn_kv ? mynn(i, j, k, 0) : diff(i, j, k, EddyDiff::Mom_v);
                 prim(i,j,k) = Kmv / rho;
             });
         }
@@ -1612,6 +1638,15 @@ ERF::FillPlot3DVars (int lev,
     const MultiFab* shoc_or_host_eddy = have_native_shoc_diagnostics
         ? &native_shoc_driver[lev]->native_diagnostics()
         : eddyDiffs_lev[lev].get();
+
+    // MYNN-EDMF with tendency coupling leaves the host's vertical eddy diffusivities zero;
+    // its own (rho K_m, rho K_h) are plotted instead
+    MultiFab* mynn_vert_eddy = nullptr;
+    if (solverChoice.turbChoice[lev].pbl_type == PBLType::MYNNEDMF &&
+        solverChoice.turbChoice[lev].mynnedmf_tendencies &&
+        mynnedmf_state[lev] && mynnedmf_state[lev]->initialized()) {
+        mynn_vert_eddy = &mynnedmf_state[lev]->vertical_exchange();
+    }
 
     if (containerHasElement(plot_var_names, "Kmv") ||
         containerHasElement(plot_var_names, "Kmh") ||
@@ -1633,7 +1668,11 @@ ERF::FillPlot3DVars (int lev,
     }
 
     if (containerHasElement(plot_var_names, "Kmv")) {
-        MultiFab::Copy(mf_dst,*shoc_or_host_eddy,EddyDiff::Mom_v,mf_comp,1,0);
+        if (mynn_vert_eddy) {
+            MultiFab::Copy(mf_dst,*mynn_vert_eddy,0,mf_comp,1,0);
+        } else {
+            MultiFab::Copy(mf_dst,*shoc_or_host_eddy,EddyDiff::Mom_v,mf_comp,1,0);
+        }
         mf_comp ++;
     }
     if (containerHasElement(plot_var_names, "Kmh")) {
@@ -1641,7 +1680,11 @@ ERF::FillPlot3DVars (int lev,
         mf_comp ++;
     }
     if (containerHasElement(plot_var_names, "Khv")) {
-        MultiFab::Copy(mf_dst,*shoc_or_host_eddy,EddyDiff::Theta_v,mf_comp,1,0);
+        if (mynn_vert_eddy) {
+            MultiFab::Copy(mf_dst,*mynn_vert_eddy,1,mf_comp,1,0);
+        } else {
+            MultiFab::Copy(mf_dst,*shoc_or_host_eddy,EddyDiff::Theta_v,mf_comp,1,0);
+        }
         mf_comp ++;
     }
     if (containerHasElement(plot_var_names, "Khh")) {
@@ -1673,6 +1716,16 @@ ERF::FillPlot3DVars (int lev,
         MultiFab::Copy(mf_dst,*eddyDiffs_lev[lev],EddyDiff::RANS_cap_ratio,mf_comp,1,0);
         mf_comp ++;
     }
+    if (containerHasElement(plot_var_names, "lt_N2")) {
+        AMREX_ALWAYS_ASSERT(eddyDiffs_lev[lev] != nullptr);
+        MultiFab::Copy(mf_dst,*eddyDiffs_lev[lev],EddyDiff::RANS_N2,mf_comp,1,0);
+        mf_comp ++;
+    }
+    if (containerHasElement(plot_var_names, "lt_shear")) {
+        AMREX_ALWAYS_ASSERT(eddyDiffs_lev[lev] != nullptr);
+        MultiFab::Copy(mf_dst,*eddyDiffs_lev[lev],EddyDiff::RANS_shear,mf_comp,1,0);
+        mf_comp ++;
+    }
     auto copy_native_shoc_diagnostic = [&](const MultiFab* src) {
         if (src != nullptr) {
             MultiFab::Copy(mf_dst, *src, 0, mf_comp, 1, 0);
@@ -1688,10 +1741,13 @@ ERF::FillPlot3DVars (int lev,
     // That field is two-dimensional, so broadcast it down each column.
     if (containerHasElement(plot_var_names, "pblh")) {
         const auto& surf_lay_zlo = m_SurfaceLayer[Orientation(Direction::z, Orientation::low)];
+        const bool have_mynn_pblh = mynnedmf_state[lev] && mynnedmf_state[lev]->initialized();
         if (have_native_shoc_diagnostics) {
             copy_native_shoc_diagnostic(&native_shoc_driver[lev]->pblh_diagnostics());
-        } else if (surf_lay_zlo && surf_lay_zlo->computes_pblh()) {
-            const MultiFab* pblh_mf = surf_lay_zlo->get_pblh(lev);
+        } else if (have_mynn_pblh || (surf_lay_zlo && surf_lay_zlo->computes_pblh())) {
+            // MYNN-EDMF's own hybrid theta_v / TKE height when it runs
+            const MultiFab* pblh_mf = have_mynn_pblh ? &mynnedmf_state[lev]->columns()
+                                                     : surf_lay_zlo->get_pblh(lev);
             const int dcomp = mf_comp;
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -1801,6 +1857,61 @@ ERF::FillPlot3DVars (int lev,
         copy_native_shoc_diagnostic(have_native_shoc_diagnostics
                                     ? &native_shoc_driver[lev]->diss_tke_diagnostics()
                                     : nullptr);
+    }
+
+    // MYNN-EDMF: the subgrid clouds it carries, and (erf.mynnedmf.diagnostics) the plume
+    // area, velocity, total water, theta_l and condensate and the column solve's face
+    // fluxes; -999 where unavailable
+    {
+        mynnedmf::MYNNEDMFState* mynn = (mynnedmf_state[lev] && mynnedmf_state[lev]->initialized())
+                                      ? mynnedmf_state[lev].get() : nullptr;
+        MultiFab* mynn_diag = mynn ? mynn->diagnostics() : nullptr;
+        auto copy_mynn = [&](const MultiFab* src, int scomp) {
+            if (src) {
+                MultiFab::Copy(mf_dst, *src, scomp, mf_comp, 1, 0);
+            } else {
+                mf_dst.setVal(-999, mf_comp, 1, 0);
+            }
+            mf_comp ++;
+        };
+        // A per-column value broadcast down the column
+        auto copy_mynn_column = [&](int scomp) {
+            if (!mynn) { mf_dst.setVal(-999, mf_comp, 1, 0); mf_comp ++; return; }
+            const MultiFab& cols = mynn->columns();
+            const int dcomp = mf_comp;
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+            for (MFIter mfi(mf_dst, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                const Box& bx = mfi.tilebox();
+                auto       dst = mf_dst.array(mfi);
+                auto const src = cols.const_array(mfi);
+                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                {
+                    dst(i,j,k,dcomp) = src(i,j,0,scomp);
+                });
+            }
+            mf_comp ++;
+        };
+        using mynnedmf::StateComp;
+        using mynnedmf::DiagComp;
+        using mynnedmf::ColumnComp;
+        const MultiFab* mynn_st = mynn ? &mynn->state() : nullptr;
+        if (containerHasElement(plot_var_names, "mynn_cldfrac"))  { copy_mynn(mynn_st, StateComp::cldfra_bl); }
+        if (containerHasElement(plot_var_names, "mynn_qc_bl"))    { copy_mynn(mynn_st, StateComp::qc_bl); }
+        if (containerHasElement(plot_var_names, "mynn_qi_bl"))    { copy_mynn(mynn_st, StateComp::qi_bl); }
+        if (containerHasElement(plot_var_names, "mynn_edmf_a"))   { copy_mynn(mynn_diag, DiagComp::edmf_a); }
+        if (containerHasElement(plot_var_names, "mynn_edmf_w"))   { copy_mynn(mynn_diag, DiagComp::edmf_w); }
+        if (containerHasElement(plot_var_names, "mynn_edmf_qt"))  { copy_mynn(mynn_diag, DiagComp::edmf_qt); }
+        if (containerHasElement(plot_var_names, "mynn_edmf_thl")) { copy_mynn(mynn_diag, DiagComp::edmf_thl); }
+        if (containerHasElement(plot_var_names, "mynn_edmf_qc"))  { copy_mynn(mynn_diag, DiagComp::edmf_qc); }
+        // The column solve's fluxes on the bottom face of each cell (tendency coupling)
+        if (containerHasElement(plot_var_names, "mynn_uw"))       { copy_mynn(mynn_diag, DiagComp::uw); }
+        if (containerHasElement(plot_var_names, "mynn_vw"))       { copy_mynn(mynn_diag, DiagComp::vw); }
+        if (containerHasElement(plot_var_names, "mynn_wthl"))     { copy_mynn(mynn_diag, DiagComp::wthl); }
+        if (containerHasElement(plot_var_names, "mynn_wqv"))      { copy_mynn(mynn_diag, DiagComp::wqv); }
+        if (containerHasElement(plot_var_names, "mynn_ztop"))     { copy_mynn_column(ColumnComp::ztop); }
+        if (containerHasElement(plot_var_names, "mynn_maxmf"))    { copy_mynn_column(ColumnComp::maxmf); }
     }
     if (containerHasElement(plot_var_names, "walldist")) {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
@@ -2282,10 +2393,16 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
             BoxArray grid_stag_w(grids[lev]); grid_stag_w.surroundingNodes(2);
             mf_u[lev].define(grid_stag_u, dmap[lev], 1, 0);
             mf_v[lev].define(grid_stag_v, dmap[lev], 1, 0);
-            mf_w[lev].define(grid_stag_w, dmap[lev], 1, 0);
+            mf_w[lev].define(grid_stag_w, dmap[lev], m_plot_face_perturbations ? 2 : 1, 0);
             MultiFab::Copy(mf_u[lev],vars_new[lev][Vars::xvel],0,0,1,0);
             MultiFab::Copy(mf_v[lev],vars_new[lev][Vars::yvel],0,0,1,0);
             MultiFab::Copy(mf_w[lev],vars_new[lev][Vars::zvel],0,0,1,0);
+            if (m_plot_face_perturbations) {
+                mf_w[lev].setVal(zero, 1, 1, 0);
+                if (solverChoice.use_wvel_perturbation(lev)) {
+                    MultiFab::Copy(mf_w[lev], turbPert.pb_last[lev], 0, 1, 1, 0);
+                }
+            }
         }
     }
 
@@ -2320,6 +2437,8 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
     std::string plotfilenameU;
     std::string plotfilenameV;
     std::string plotfilenameW;
+    Vector<std::string> w_plot_names = {"z_velocity_stag"};
+    if (m_plot_face_perturbations) { w_plot_names.push_back("pert_w_stag"); }
 
     if (which == 1) {
        if (use_real_time_in_pltname) {
@@ -2395,7 +2514,7 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
                                         Geom(), tnew, istep, refRatio());
                 WriteMultiLevelPlotfile(plotfilenameW, finest_level+1,
                                         GetVecOfConstPtrs(mf_w),
-                                        {"z_velocity_stag"},
+                                        w_plot_names,
                                         Geom(), tnew, istep, refRatio());
             }
 
@@ -2428,12 +2547,12 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
         } else if (plotfile_type == PlotFileType::Netcdf) {
              AMREX_ALWAYS_ASSERT(solverChoice.mesh_type != MeshType::VariableDz);
              int lev   = 0;
-             int l_which = 0;
+             int file_number = 1;
              const Real* p_lo = geom[lev].ProbLo();
              const Real* p_hi = geom[lev].ProbHi();
              const auto dx    = geom[lev].CellSize();
              const NCProvenance nc_provenance{buildInfoGetGitHash(1), buildInfoGetGitHash(2), NoahMPGitHash()};
-             writeNCPlotFile(lev, l_which, plotfilename, GetVecOfConstPtrs(mf), varnames, istep,
+             writeNCPlotFile(lev, file_number, plotfilename, GetVecOfConstPtrs(mf), varnames, istep,
                              {p_lo[0],p_lo[1],p_lo[2]},{p_hi[0],p_hi[1],p_hi[2]}, {dx[0],dx[1],dx[2]},
                              geom[lev].Domain(), tnew, start_bdy_time, solverChoice, zlevels_stag[lev],
                              nc_provenance);
@@ -2470,7 +2589,7 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
                                         geom, tnew, istep, ref_ratio);
                 WriteMultiLevelPlotfile(plotfilenameW, finest_level+1,
                                         GetVecOfConstPtrs(mf_w),
-                                        {"z_velocity_stag"},
+                                        w_plot_names,
                                         geom, tnew, istep, ref_ratio);
             }
 
@@ -2484,14 +2603,22 @@ ERF::Write3DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
 #ifdef ERF_USE_NETCDF
         } else if (plotfile_type == PlotFileType::Netcdf) {
              AMREX_ALWAYS_ASSERT(solverChoice.mesh_type != MeshType::VariableDz);
+             // One file per region, numbered _d01 (level 0), _d02, ... across all the levels, so that
+             //    two regions at one level do not write the same file as a region at the next level.
+             //    The regions of level lev start at _d<lev+1> or after the last file of the levels
+             //    below, whichever is later, so a level that has no region does not move the names
+             //    of the finer levels
+             int file_number = 0;
              for (int lev = 0; lev <= finest_level; ++lev) {
+                 file_number = std::max(file_number, lev);
                  for (int which_box = 0; which_box < num_boxes_at_level[lev]; which_box++) {
+                     ++file_number;
                      Box bounding_region = (lev == 0)  ? geom[lev].Domain() : boxes_at_level[lev][which_box];
                      const Real* p_lo = geom[lev].ProbLo();
                      const Real* p_hi = geom[lev].ProbHi();
                      const auto dx    = geom[lev].CellSizeArray();
                      const NCProvenance nc_provenance{buildInfoGetGitHash(1), buildInfoGetGitHash(2), NoahMPGitHash()};
-                     writeNCPlotFile(lev, which_box, plotfilename, GetVecOfConstPtrs(mf), varnames, istep,
+                     writeNCPlotFile(lev, file_number, plotfilename, GetVecOfConstPtrs(mf), varnames, istep,
                                      {p_lo[0],p_lo[1],p_lo[2]},{p_hi[0],p_hi[1],p_hi[2]}, {dx[0],dx[1],dx[2]},
                                      bounding_region, tnew, start_bdy_time, solverChoice, zlevels_stag[lev],
                                      nc_provenance);

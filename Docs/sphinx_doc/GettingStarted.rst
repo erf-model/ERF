@@ -36,7 +36,7 @@ Clone, build, and run ERF in a few steps:
             cd install/bin
             sbatch ../../Docs/sphinx_doc/scripts/quickstart/run_perlmutter_erf.sbatch
 
-      .. tab-item:: Kestrel (NREL)
+      .. tab-item:: Kestrel (NLR)
 
          .. code-block:: bash
 

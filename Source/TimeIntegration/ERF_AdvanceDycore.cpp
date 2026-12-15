@@ -57,6 +57,9 @@ void ERF::advance_dycore (int level,
 
     const Box& domain = fine_geom.Domain();
 
+    // No walls at the bottom and top z-faces (see SolverChoice::dycore_periodic_z)
+    const bool periodic_z = solverChoice.dycore_periodic_z(fine_geom.isPeriodic(2), level);
+
     if (cloud_chamber_budget) {
         cloud_chamber_budget->set_initial_state(state_old[IntVars::cons], fine_geom, 0, old_time);
     }
@@ -569,14 +572,14 @@ void ERF::advance_dycore (int level,
             Box tbxxz = mfi.tilebox(IntVect(1,0,1),IntVect(1,1,0));
             Box tbxyz = mfi.tilebox(IntVect(0,1,1),IntVect(1,1,0));
 
-            if (bxcc.smallEnd(2) != domain.smallEnd(2)) {
+            if (periodic_z || bxcc.smallEnd(2) != domain.smallEnd(2)) {
                  bxcc.growLo(2,1);
                 tbxxy.growLo(2,1);
                 tbxxz.growLo(2,1);
                 tbxyz.growLo(2,1);
             }
 
-            if (bxcc.bigEnd(2) != domain.bigEnd(2)) {
+            if (periodic_z || bxcc.bigEnd(2) != domain.bigEnd(2)) {
                  bxcc.growHi(2,1);
                 tbxxy.growHi(2,1);
                 tbxxz.growHi(2,1);
@@ -717,7 +720,8 @@ void ERF::advance_dycore (int level,
                                       terrain_blanking[level].get() : nullptr,
                                   (solverChoice.do_forest_drag) ?
                                       m_forest_drag[level]->get_drag_field() : nullptr,
-                                  Q_fire_for_pbl);
+                                  Q_fire_for_pbl,
+                                  mynnedmf_state[level].get());
 
         // Zero turbulent mixing in fully immersed cells
         MultiFab* terrain_blank = (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
@@ -784,7 +788,7 @@ void ERF::advance_dycore (int level,
                                 (solverChoice.terrain_type == TerrainType::EB);
     IntVect ngu = (!all_mom_ghosts) ? IntVect(1,1,1) : xvel_old.nGrowVect();
     IntVect ngv = (!all_mom_ghosts) ? IntVect(1,1,1) : yvel_old.nGrowVect();
-    IntVect ngw = (!all_mom_ghosts) ? IntVect(1,1,0) : zvel_old.nGrowVect();
+    IntVect ngw = (!all_mom_ghosts) ? IntVect(1,1,periodic_z ? 1 : 0) : zvel_old.nGrowVect();
 
     const MultiFab* c_vfrac = nullptr;
     if (solverChoice.terrain_type == TerrainType::EB) {

@@ -56,9 +56,9 @@ erf.plot_file_1     = plt     # prefix of plotfile name
 erf.plot_int_1      = 1000    # number of timesteps between plotfiles
 erf.plot_vars_1     = density rhoQ1 x_velocity y_velocity z_velocity pressure temp theta pres_hse z_phys qt qp qv qc qgraup qrain qsnow vorticity_x vorticity_y vorticity_z rain_accum
 
-erf.io_hurricane_eye_tracker = true
-erf.hurricane_eye_latitude = 25.0; # deg N
-erf.hurricane_eye_longitude = -83.3; # deg W
+erf.hurricane_tracker.output = true
+erf.hurricane_tracker.eye_latitude = 25.0; # deg N
+erf.hurricane_tracker.eye_longitude = -83.3; # deg W
 
 # SOLVER CHOICE
 erf.use_gravity = true
@@ -88,9 +88,7 @@ erf.Cs = 0.1
 erf.use_real_bcs = true
 #erf.upwind_real_bcs = true
 erf.real_width     = 4
-erf.real_set_width = 1
 erf.init_type      = "WRFInput"
 erf.nc_init_file_0 = "./WRFFiles/wrfinput_d01"
 erf.nc_bdy_file    = "./WRFFiles/wrfbdy_d01"
 erf.nc_low_file = "./WRFFiles/wrflowinp_d01"
-erf.rebalance_wrfinput = true

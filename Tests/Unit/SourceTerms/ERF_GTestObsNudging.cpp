@@ -312,7 +312,7 @@ TEST(ObsNudgingKernel, OneStationAgainstTheClosedForm)
     EXPECT_EQ(obs_nudging_tendency(h.v, V, Real(0.0), Real(0.0), Real(50.0), Real(0.0), phi), Real(0.0));
 }
 
-TEST(ObsNudgingKernel, TwoSeparateStationsEachForceTheirOwnNeighbourhood)
+TEST(ObsNudgingKernel, TwoSeparateStationsEachForceTheirOwnNeighborhood)
 {
     auto h = make_view({{Real(0.0), Real(0.0)}, {Real(5000.0), Real(0.0)}},
                        {Real(50.0)}, {Real(8.0)}, {Real(0.0)});

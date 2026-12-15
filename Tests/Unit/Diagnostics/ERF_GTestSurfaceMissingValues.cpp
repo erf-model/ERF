@@ -77,7 +77,7 @@ TEST(NearSurfaceDiagnostics, NativeBundleStillRejectsWeightedInvalidTile)
 
 // Motivation: a missing (-999) neighbor with a small weight must not shift a 2 m
 // station value; missing neighbors must be left out, not averaged in.
-TEST(StationSampler, BilinearSkipsMissingNeighbours)
+TEST(StationSampler, BilinearSkipsMissingNeighbors)
 {
     const Real missing = Real(-999.0);
     const Real wx = Real(0.3), wy = Real(0.6);

@@ -101,8 +101,8 @@ compute_terrain_top_and_bottom (const MultiFab& mf_PH,
  * @param[out] z_phys MultiFab specifying the node-centered z coordinates.
  * @param[in] NC_PH_fab MultiFab storing WRF perturbation geopotential data.
  * @param[in] NC_PHB_fab MultiFab storing WRF base-state geopotential data.
- * @param[in] avg_grid_faces_to_nodes Whether to average the wrfinput heights onto the nodes
- *                                   rather than reconstructing nodal heights from them.
+ * @param[in] terrain_reconstruction Average the wrfinput heights onto the nodes, or
+ *                                  reconstruct the nodal surface from them (Exact or Lim4).
  */
 void
 init_terrain_from_wrfinput (int lev,
@@ -112,7 +112,7 @@ init_terrain_from_wrfinput (int lev,
                             MultiFab* z_phys_nd,
                             const MultiFab& NC_PH_fab,
                             const MultiFab& NC_PHB_fab,
-                            const bool& avg_grid_faces_to_nodes);
+                            NodalTerrainReconstruction terrain_reconstruction);
 
 /**
  * Interpolate a field read from a wrfinput file onto a vertical grid that is refined
@@ -580,12 +580,17 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
     // them is optional, and they go to wrf_surface_fields as the file gives them.
     // A level put together from several files takes each file's part; a field that the
     // files do not give on every column of the level is reported and not held.
-    const bool read_surface_fields = !use_lsm &&
-        (solverChoice.rad_type == RadiationType::TwoStream) &&
-        solverChoice.radChoice.seb_prognostic_enable;
+    const bool read_surface_fields = reads_wrf_surface_fields();
+    const bool read_building_heights = reads_wrf_building_heights(lev);
+    const bool read_any_surface_fields = read_surface_fields || read_building_heights;
     wrf_surface_fields.clear(lev);
-    if (read_surface_fields) {
-        for (const auto& d : WRFSurfaceFields::catalog()) { NC_names.push_back(d.nc_name); }
+    if (read_any_surface_fields) {
+        for (const auto& d : WRFSurfaceFields::catalog()) {
+            const bool building = (d.id == WRFSurfaceFields::Field::BuildingHeights);
+            if ((building && read_building_heights) || (!building && read_surface_fields)) {
+                NC_names.push_back(d.nc_name);
+            }
+        }
     }
     int nvar = NC_names.size();
 
@@ -784,7 +789,15 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
             // With a land model these names are its required inputs; without one they
             // are the optional fields of wrf_surface_fields.
             const WRFSurfaceFields::Descriptor* sfc_desc =
-                read_surface_fields ? WRFSurfaceFields::find(var_name) : nullptr;
+                read_any_surface_fields ? WRFSurfaceFields::find(var_name) : nullptr;
+            if (sfc_desc != nullptr) {
+                const bool building =
+                    (sfc_desc->id == WRFSurfaceFields::Field::BuildingHeights);
+                if ((building && !read_building_heights) ||
+                    (!building && !read_surface_fields)) {
+                    sfc_desc = nullptr;
+                }
+            }
             const bool is_surface_field = (sfc_desc != nullptr);
             has_fallback_behavior = has_fallback_behavior || is_surface_field;
             if (!success && !has_fallback_behavior) {
@@ -1678,7 +1691,12 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
     if (lon_m[lev]) { lon_m[lev]->FillBoundary(geom[lev].periodicity()); }
     if (sst_lev[lev][0]) { sst_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
     if (tsk_lev[lev][0]) { tsk_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
-    if (lmask_lev[lev][0]) { lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
+    if (lmask_lev[lev][0]) {
+        lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
+        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+            capture_underlying_landmask(lev);
+        }
+    }
     if (land_type_lev[lev][0]) { land_type_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
     if (soil_type_lev[lev][0]) { soil_type_lev[lev][0]->FillBoundary(geom[lev].periodicity()); }
     mapfac[lev][MapFacType::u_x]->FillBoundary(geom[lev].periodicity());
@@ -1686,7 +1704,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
     mapfac[lev][MapFacType::m_x]->FillBoundary(geom[lev].periodicity());
 
     // After the last file: reduce the checks over the ranks, report, fill the ghost cells
-    if (read_surface_fields) { wrf_surface_fields.finish_level(lev, geom[lev].periodicity()); }
+    if (read_any_surface_fields) { wrf_surface_fields.finish_level(lev, geom[lev].periodicity()); }
 
     // NOTE: wrfinput carries the physical velocities (WRF's coupled momenta are
     //       mu u / m_y, mu v / m_x and mu w / m_y), and ERF holds the physical velocities
@@ -1728,7 +1746,8 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
         FineTerrain fine_terrain = FineTerrain::None;
         MultiFab z_phys_interp;
 
-        if (lev > 0 && terrain_smoothing != 0 && !solverChoice.avg_grid_faces_to_nodes) {
+        if (lev > 0 && terrain_smoothing != 0 &&
+            solverChoice.terrain_reconstruction != NodalTerrainReconstruction::Average) {
             // Determine fine terrain mode
             fine_terrain = which_fine_terrain();
 
@@ -1736,7 +1755,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
             // the fine terrain detail onto the interpolated coarse mesh. Interpolate mode
             // would leave a mismatch between the fine terrain surface (from wrfinput_d0N) and
             // the interpolated coarse mesh above it, causing grid inconsistencies and NaNs.
-            // NOTE: This transform requirement does not apply when avg_grid_faces_to_nodes = true,
+            // NOTE: This transform requirement does not apply when terrain_reconstruction = Average,
             //       which uses a different terrain handling path.
             if (fine_terrain != FineTerrain::Transform) {
                 Abort("terrain_smoothing = " + std::to_string(terrain_smoothing) +
@@ -1765,10 +1784,10 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
 
         for (int idx = 0; idx < num_boxes_at_level[lev]; ++idx) {
             init_terrain_from_wrfinput(lev, geom[lev], z_top, boxes_at_level[lev][idx], z_phys_nd[lev].get(),
-                                       mf_PH, *mf_PHB, solverChoice.avg_grid_faces_to_nodes);
+                                       mf_PH, *mf_PHB, solverChoice.terrain_reconstruction);
         }
         z_phys_nd[lev]->FillBoundary(geom[lev].periodicity());
-        if (!solverChoice.avg_grid_faces_to_nodes) {
+        if (solverChoice.terrain_reconstruction != NodalTerrainReconstruction::Average) {
 #ifdef AMREX_USE_FLOAT
             const Real tol = Real(1.e-4);
 #else
@@ -1979,7 +1998,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 if (min_dz <= zero) {
                     Error("The mesh built from the wrfinput terrain has a non-positive first "
                           "layer thickness; the WRF terrain is too rough to represent on the "
-                          "ERF nodal mesh.  Consider running with erf.avg_grid_faces_to_nodes = true.");
+                          "ERF nodal mesh.  Consider running with erf.terrain_reconstruction = average.");
                 }
             }
         }
@@ -2103,6 +2122,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
         MultiFab remap_flag(lev_new[Vars::cons].boxArray(), lev_new[Vars::cons].DistributionMap(), 1, 0);
         remap_flag.setVal(0.);
 
+        // Local copy of the water vapor component for the device lambda (absent if dry)
+        const int qv_comp = solverChoice.moisture_indices.qv;
+
         for (MFIter mfi(lev_new[Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             const Box& bx  = mfi.tilebox();
             const Array4<Real>& remap_flag_arr = remap_flag.array(mfi);
@@ -2199,6 +2221,38 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                         Real cons_lo = cons_tmp_arr(i,j,kstart,icons);
                         cons_arr(i,j,k,icons) = ( cons_hi - cons_lo ) * dz_rat + cons_lo;
                     }
+
+                    // The rebalance keeps theta and re-derives rho, so interpolate theta itself
+                    //    rather than rho*theta, as the wrfbdy remap and the end policy below do.
+                    //    The ratio of two linear fits differs from the linear fit of the ratio
+                    //    at second order in the layer thickness, which left the initial and
+                    //    boundary states a few 1e-6 apart in density after the rebalance.
+                    {
+                        const Real rho_lo = cons_tmp_arr(i,j,kstart,Rho_comp);
+                        const Real rho_hi = cons_tmp_arr(i,j,kend  ,Rho_comp);
+                        const Real th_lo  = cons_tmp_arr(i,j,kstart,RhoTheta_comp) / rho_lo;
+                        const Real th_hi  = cons_tmp_arr(i,j,kend  ,RhoTheta_comp) / rho_hi;
+                        cons_arr(i,j,k,RhoTheta_comp) = cons_arr(i,j,k,Rho_comp) * ((th_hi - th_lo) * dz_rat + th_lo);
+                    }
+
+                    // Water vapor falls off roughly exponentially with height, and WRF's upper
+                    //    levels can be kilometers apart, so a linear fit in rho*qv overstates
+                    //    qv between them.  Interpolate the mixing ratio log-linearly instead
+                    //    when both source values are positive and linearly otherwise, as the
+                    //    wrfbdy remap does, and re-weight with the interpolated density.  The
+                    //    switch is deliberate: as one source value goes to zero the log-linear
+                    //    value goes to zero, but at zero the linear value is used.
+                    if (qv_comp >= 0) {
+                        const Real rho_lo = cons_tmp_arr(i,j,kstart,Rho_comp);
+                        const Real rho_hi = cons_tmp_arr(i,j,kend  ,Rho_comp);
+                        if (rho_lo > zero && rho_hi > zero) {
+                            const Real q_lo  = cons_tmp_arr(i,j,kstart,qv_comp) / rho_lo;
+                            const Real q_hi  = cons_tmp_arr(i,j,kend  ,qv_comp) / rho_hi;
+                            const Real q_int = (q_lo > zero && q_hi > zero) ? q_lo * std::pow(q_hi/q_lo, dz_rat)
+                                                                            : ( q_hi - q_lo ) * dz_rat + q_lo;
+                            cons_arr(i,j,k,qv_comp) = cons_arr(i,j,k,Rho_comp) * q_int;
+                        }
+                    }
                 } else {
                     //
                     // The destination height lies outside the wrfinput column.  Extrapolate
@@ -2218,8 +2272,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                     // Density is extrapolated linearly, which is accurate to a few tenths of a
                     //    percent over the ~250 m involved at the top of this grid, and is in any
                     //    case only a seed: rebalance_columns re-derives rho from theta and a
-                    //    marched pressure, which is what makes these cells hydrostatic.  That
-                    //    delegation is why erf.rebalance_wrf_input = false warns below.
+                    //    marched pressure, which is what makes these cells hydrostatic.
                     //
                     const bool below = (z_dst < z_first);
 
@@ -2434,26 +2487,14 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                            "expected; it means a grid is only one cell deep in z.\n";
             }
 
-            if (n_extrap > zero && !solverChoice.rebalance_wrf_input) {
-                Print() << " " << std::endl;
-                Print() << "WARNING: " << n_extrap << " cells lie outside the wrfinput column and "
-                           "have had their density extrapolated linearly, on the understanding "
-                           "that rebalance_columns would re-derive it from theta and a marched "
-                           "pressure.\n";
-                Print() << "         erf.rebalance_wrf_input is false, so that will not happen "
-                           "and those cells are left in whatever hydrostatic state the linear "
-                           "extrapolation produced.  Set erf.rebalance_wrf_input = true, or "
-                           "expect the initial state to be out of hydrostatic balance near the "
-                           "top and bottom of the column.\n";
-            }
             Print() << " " << std::endl;
         }
     }
 
     // **************************************************************************
-    // Rebalance the WRF state if needed
+    // Rebalance the WRF state
     // **************************************************************************
-    if (read_atmos_state && solverChoice.rebalance_wrf_input) {
+    if (read_atmos_state) {
         Print() << "The state read from WRF is being rebalanced!\n";
 
         MultiFab rho (lev_new[Vars::cons], make_alias, Rho_comp, 1);
@@ -2611,7 +2652,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                                              z_phys_cc[lev], z_phys_nd[lev],
                                              lev_new[Vars::xvel], lev_new[Vars::yvel], lev_new[Vars::cons],
                                              r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy,
-                                             solverChoice.rebalance_wrf_input, domain_bcs_type,
+                                             domain_bcs_type,
                                              real_width, bdy_time_interval, is_anelastic);
 
                 // Write this time to erfbdy.
@@ -2635,7 +2676,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                                                  z_phys_cc[lev], z_phys_nd[lev],
                                                  lev_new[Vars::xvel], lev_new[Vars::yvel], lev_new[Vars::cons],
                                                  r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy,
-                                                 solverChoice.rebalance_wrf_input, domain_bcs_type,
+                                                 domain_bcs_type,
                                                  real_width, bdy_time_interval, is_anelastic);
 
                     WriteERFBdyTimeSlice(erfbdy_file, itime,
@@ -3352,7 +3393,7 @@ refine_fab_in_z (const FArrayBox& crse_fab,
 /**
  * Helper function for initializing terrain coordinates from a WRF dataset.
  *
- * With avg_grid_faces_to_nodes every nodal height is averaged from the file.  Otherwise
+ * With terrain_reconstruction = Average every nodal height is averaged from the file.  Otherwise
  * only the surface is reconstructed, and the caller builds the rest of the column with
  * make_terrain_fitted_coords.
  *
@@ -3363,6 +3404,8 @@ refine_fab_in_z (const FArrayBox& crse_fab,
  * @param z_phys MultiFab specifying the node-centered z coordinates of the terrain
  * @param mf_PH MultiFab storing WRF perturbation geopotential data
  * @param mf_PHB MultiFab storing WRF base-state geopotential data
+ * @param terrain_reconstruction Average the file's heights onto the nodes, or reconstruct
+ *                               the surface from them (Exact or Lim4)
  */
 void
 init_terrain_from_wrfinput (int /*lev*/,
@@ -3372,11 +3415,11 @@ init_terrain_from_wrfinput (int /*lev*/,
                             MultiFab* z_phys_nd,
                             const MultiFab& mf_PH,
                             const MultiFab& mf_PHB,
-                            const bool& avg_grid_faces_to_nodes)
+                            NodalTerrainReconstruction terrain_reconstruction)
 {
     Print() << "Constructing nodal heights (z_phys_nd)" << std::endl;
 
-    if (avg_grid_faces_to_nodes) {
+    if (terrain_reconstruction == NodalTerrainReconstruction::Average) {
         // PHB and PH are on z-faces (half dx / half dy ahead of zphys)
         Box z_face_box = convert(subdomain,IntVect(0,0,1));
         Box nodal_sub  = surroundingNodes(subdomain);
@@ -3541,7 +3584,8 @@ init_terrain_from_wrfinput (int /*lev*/,
 
         // Solve for the nodal heights of the surface
         FArrayBox z_slice_erf = reconstruct_nodal_height_slice(z_face_dom_slice, geom,
-                                                               z_slice_wrf, klo, "WRF z-faces");
+                                                               z_slice_wrf, klo, "WRF z-faces",
+                                                               terrain_reconstruction);
 
         // Copy back to z_phys, filling the lateral ghost nodes
         fill_nodal_level_from_slice(*z_phys_nd, klo, z_slice_erf);
@@ -3591,7 +3635,7 @@ init_terrain_from_wrfinput (int /*lev*/,
                 Error("Non-finite nodal heights produced by the terrain reconstruction");
             }
         }
-    } // avg_grid_faces_to_nodes
+    } // terrain_reconstruction
 }
 
 /**

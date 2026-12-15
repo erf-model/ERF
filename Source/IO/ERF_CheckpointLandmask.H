@@ -6,9 +6,10 @@
 
 namespace erf_checkpoint_landmask {
 
-// Older checkpoints can mark building footprints as immersed on levels where
-// the current resolution cutoff disables building forcing. Those footprints
-// are land; restore their ordinary land mask before MOST and the LSM read it.
+// Legacy fallback for checkpoints written before LMASK_UNDERLYING_0.  Their
+// immersed value 2 does not retain whether the building stood over land or
+// water, so retain the historical land interpretation before MOST and the LSM
+// read the mask.
 inline void restore_coarse_building_landmask (amrex::iMultiFab& mask)
 {
     for (amrex::MFIter mfi(mask); mfi.isValid(); ++mfi) {

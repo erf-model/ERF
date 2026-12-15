@@ -150,7 +150,7 @@ MultiFab moisture_field (const RadChoice& rad, const iMultiFab* soil, const iMul
 
 // One column's moisture as the one-category formulas give it for soil category @p sc and
 // land-use category @p vc (0 for none).
-struct Expected { Real soil_factor, veg_fraction, r_canopy, r_soil, rh, hs; };
+struct Expected { Real soil_factor, veg_fraction, r_canopy, r_soil, rh, hs, z0; };
 Expected one_category (int sc, int vc)
 {
     const NoahMPSoilParams* s = noahmp_soil_params(sc);
@@ -170,6 +170,8 @@ Expected one_category (int sc, int vc)
                                                noahmp_soil_resistance_exponent);
     e.rh = seb_soil_surface_relative_humidity(q_soil, s->smc_max, s->psi_sat, s->bb, t_skin);
     e.hs = vegetated ? v->hs : Real(0.0);
+    // Z0MVT of the category, which the snow's masking by the canopy takes.
+    e.z0 = vegetated ? v->z0 : Real(0.0);
     return e;
 }
 
@@ -182,6 +184,7 @@ void expect_column (const MultiFab& m, int ic, const Expected& e, const char* wh
     EXPECT_NEAR(value_at(m, ic, SoilResistance), e.r_soil, tol * (Real(1.0) + e.r_soil)) << what;
     EXPECT_NEAR(value_at(m, ic, GroundRelativeHumidity), e.rh, tol) << what;
     EXPECT_EQ(value_at(m, ic, VaporDeficitParameter), e.hs) << what;
+    EXPECT_EQ(value_at(m, ic, VegetationRoughness), e.z0) << what;
 }
 
 } // namespace
@@ -211,6 +214,7 @@ TEST(SEBTypeMaps, TablesHoldNoahMPByCategory)
         EXPECT_EQ(t.soil[c].smc_max, p->smc_max) << c;
         EXPECT_EQ(t.soil[c].bb, p->bb) << c;
         EXPECT_EQ(t.soil[c].psi_sat, p->psi_sat) << c;
+        EXPECT_EQ(t.soil[c].quartz, p->quartz) << c;
         EXPECT_EQ(t.soil[c].usable, (c == 14) ? 0 : 1) << c;
     }
     for (int c = 1; c < SEBTypeTables::n_veg; ++c) {

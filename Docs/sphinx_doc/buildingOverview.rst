@@ -137,7 +137,7 @@ Platform Support
 ERF is fully supported and actively tested on Linux systems, including major DOE HPC platforms:
 
 * **Perlmutter (NERSC)** - NVIDIA A100 GPUs
-* **Kestrel (NREL)** - NVIDIA H100 GPUs
+* **Kestrel (NLR)** - NVIDIA H100 GPUs
 
 **Partial Support**
 

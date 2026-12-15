@@ -75,7 +75,7 @@ void set_column (MultiFab& mf, int ic, Real value)
     Gpu::streamSynchronize();
 }
 
-RadChoice balance (bool t_deep_from_file)
+RadChoice balance (bool t_deep_from_file, bool reservoir = false)
 {
     RadChoice rad;
     rad.enabled = true;
@@ -97,6 +97,7 @@ RadChoice balance (bool t_deep_from_file)
     rad.seb_surface_heat_capacity = Real(20000.0);
     rad.seb_turbulent_flux_source = SEBTurbulentFluxSource::Defaults;
     rad.seb_init_t_deep_from_file = t_deep_from_file;
+    rad.seb_deep_prognostic_enable = reservoir;
     return rad;
 }
 
@@ -277,5 +278,86 @@ TEST(SEBDeepInit, CheckpointHoldsTheDeepTemperatureWithTheInput)
     }
     if (ParallelDescriptor::IOProcessor()) {
         for (const auto& chk : {with, without}) { amrex::FileSystem::RemoveAll(chk); }
+    }
+}
+
+// A checkpoint of a run with the deep reservoir (erf.radiation.seb_deep_prognostic_enable)
+// holds the deep temperature and the deep moisture. Read with other inputs, each field the
+// run does not read and each field the checkpoint lacks is named in a NOTE, and a run that
+// reads the reservoir's deep temperature without the reservoir says it no longer evolves.
+TEST(SEBDeepInit, CheckpointNotesNameTheFieldsOfTheReservoir)
+{
+    const Level L{};
+    const Periodicity period = L.geom.periodicity();
+    const std::string chk_reservoir = "unit_seb_deep_init_chk_reservoir";
+    const std::string chk_file = "unit_seb_deep_init_chk_file";
+    const std::string chk_neither = "unit_seb_deep_init_chk_neither";
+    for (const auto& chk : {chk_reservoir, chk_file, chk_neither}) {
+        amrex::UtilCreateCleanDirectory(chk, true);
+        amrex::UtilCreateCleanDirectory(chk + "/Level_0", true);
+    }
+    struct Written { const std::string* chk; bool from_file, reservoir; };
+    for (const Written& w : {Written{&chk_reservoir, false, true}, Written{&chk_file, true, false},
+                             Written{&chk_neither, false, false}}) {
+        const RadChoice rad = balance(w.from_file, w.reservoir);
+        TwoStreamWithLand written;
+        written.resize(1, rad);
+        written.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
+        write_deep(written);
+        written.land.write_checkpoint(0, *w.chk);
+    }
+    EXPECT_TRUE(amrex::FileExists(chk_reservoir + "/Level_0/TwoStream_TDeep_H"));
+    EXPECT_TRUE(amrex::FileExists(chk_reservoir + "/Level_0/TwoStream_QDeep_H"));
+
+    const char* t_not_read = "NOTE: the checkpoint holds TwoStream_TDeep, which is not read";
+    const char* q_not_read = "NOTE: the checkpoint holds TwoStream_QDeep, which is not read";
+    const char* t_fixed = "NOTE: the deep temperature of the checkpoint is read and does not "
+                          "evolve in this run";
+    const char* no_q = "NOTE: the checkpoint has no TwoStream_QDeep; the deep temperature is "
+                       "the checkpoint's and erf.radiation.seb_q_deep_default starts the deep "
+                       "moisture";
+    const char* no_t = "NOTE: the checkpoint has no TwoStream_TDeep; "
+                       "erf.radiation.seb_t_deep_default and seb_q_deep_default start the deep "
+                       "reservoir";
+    // What the run reads, the checkpoint, the deep temperature of column 1 after the read,
+    // the notes it must print and one it must not.
+    struct Case
+    {
+        bool from_file, reservoir; const std::string* chk; Real east;
+        const char* note; const char* second; const char* absent;
+    };
+    const Case cases[] = {
+        // The reservoir's deep temperature is read as the fixed one; its moisture is not read
+        {true,  false, &chk_reservoir, t_deep_east,    q_not_read, t_fixed,    "has no"},
+        {false, false, &chk_reservoir, t_deep_default, t_not_read, q_not_read, "does not evolve"},
+        // The reservoir starts from the file's deep temperature and the default moisture
+        {false, true,  &chk_file,      t_deep_east,    no_q,       nullptr,    "which is not read"},
+        {false, true,  &chk_neither,   t_deep_default, no_t,       nullptr,    "which is not read"},
+        {false, true,  &chk_reservoir, t_deep_east,    nullptr,    nullptr,    "TwoStream_"},
+        {true,  true,  &chk_reservoir, t_deep_east,    nullptr,    nullptr,    "TwoStream_"},
+        // Written and read with the input and no reservoir: nothing evolved, nothing to say
+        {true,  false, &chk_file,      t_deep_east,    nullptr,    nullptr,    "TwoStream_"},
+    };
+    for (const Case& c : cases) {
+        const RadChoice rad = balance(c.from_file, c.reservoir);
+        TwoStreamWithLand radiation;
+        radiation.resize(1, rad);
+        radiation.define_level(0, rad, RdoCp, L.ba2d, L.dm, L.ba, L.domain);
+        testing::internal::CaptureStdout();
+        radiation.land.read_checkpoint(0, *c.chk, period);
+        const std::string report = testing::internal::GetCapturedStdout();
+        const std::string what = *c.chk + " " + std::to_string(c.from_file) + std::to_string(c.reservoir);
+        EXPECT_EQ(value_at(*radiation.land.seb_t_deep(0), 1), c.east) << what;
+        // Only the I/O rank prints.
+        if (!ParallelDescriptor::IOProcessor()) { continue; }
+        for (const char* note : {c.note, c.second}) {
+            if (note) { EXPECT_NE(report.find(note), std::string::npos) << what << ": " << report; }
+        }
+        EXPECT_EQ(report.find(c.absent), std::string::npos) << what << ": " << report;
+    }
+    if (ParallelDescriptor::IOProcessor()) {
+        for (const auto& chk : {chk_reservoir, chk_file, chk_neither}) {
+            amrex::FileSystem::RemoveAll(chk);
+        }
     }
 }

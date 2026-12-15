@@ -117,7 +117,7 @@ float_backed_axis (double axis_origin, double axis_spacing, int point_count)
 // spacing tolerance must be the larger of the two allowances, or this
 // perfectly uniform grid is rejected with no way for the user to work around
 // it.
-TEST(ForestGridMetadata, AcceptsSubMetreFloatBackedGridAtLargeProjectedOffset)
+TEST(ForestGridMetadata, AcceptsSubMeterFloatBackedGridAtLargeProjectedOffset)
 {
     const int point_count = 1000;
     const auto easting = float_backed_axis(500000.0, 0.4, point_count);

@@ -8,6 +8,7 @@ CEXE_sources += ERF_SEBTypeMaps.cpp
 CEXE_sources += ERF_ForceRestoreHydrologyState.cpp
 CEXE_sources += ERF_ForceRestorePrecipRate.cpp
 CEXE_sources += ERF_ForceRestoreSnowState.cpp
+CEXE_sources += ERF_ForceRestoreSoilIceState.cpp
 
 CEXE_headers += ERF_ForceRestoreLand.H
 CEXE_headers += ERF_ForceRestoreRRTMGP.H
@@ -27,5 +28,7 @@ CEXE_headers += ERF_ForceRestoreHydrologyState.H
 CEXE_headers += ERF_ForceRestorePrecipRate.H
 CEXE_headers += ERF_ForceRestoreSnow.H
 CEXE_headers += ERF_ForceRestoreSnowState.H
+CEXE_headers += ERF_ForceRestoreSoilIce.H
+CEXE_headers += ERF_ForceRestoreSoilIceState.H
 CEXE_headers += ERF_NoahMPSoilTable.H
 CEXE_headers += ERF_NoahMPVegetationTable.H

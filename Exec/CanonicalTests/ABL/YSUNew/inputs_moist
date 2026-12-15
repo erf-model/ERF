@@ -1,6 +1,6 @@
 # ------------------  INPUTS TO MAIN PROGRAM  -------------------
 # Moist Unstable Atmospheric Boundary Layer Test Case - YSU Scheme
-# 
+#
 # Moist unstable conditions characterized by:
 #   - Strong surface heat flux (heating)
 #   - High moisture content in lower boundary layer

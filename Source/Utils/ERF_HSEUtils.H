@@ -134,6 +134,8 @@ namespace HSEutils
      * @param[in]  z_bot     absolute height of the bottom of the domain
      * @param[in]  klo       z-index corresponding to the small end of the domain
      * @param[in]  khi       z-index corresponding to the big   end of the domain
+     * @param[in]  grav      magnitude of gravity in the hydrostatic balance: the run's
+     *                       SolverChoice::gravity, so that the column is uniform when gravity is off
     */
     AMREX_GPU_HOST_DEVICE
     AMREX_FORCE_INLINE
@@ -144,7 +146,8 @@ namespace HSEutils
                                      amrex::Real* p,
                                      const amrex::Real& dz,
                                      const amrex::Real& z_bot,
-                                     const int klo, const int khi)
+                                     const int klo, const int khi,
+                                     const amrex::Real grav)
     {
       int kstart;
 
@@ -155,7 +158,7 @@ namespace HSEutils
 
       // Initial guess
       r[klo] = r_sfc;
-      p[klo] = p_0 - hz * r[klo] * CONST_GRAV;
+      p[klo] = p_0 - hz * r[klo] * grav;
 
       if (klo == 0)
       {
@@ -168,7 +171,7 @@ namespace HSEutils
 
           for (int iter = 0; iter < newton_max_iter; iter++)
           {
-              p_hse = p_0 - hz * r[klo] * CONST_GRAV;
+              p_hse = p_0 - hz * r[klo] * grav;
               p_eos = getPgivenRTh(r[klo]*theta);
 
               Real A = p_hse - p_eos;
@@ -184,7 +187,7 @@ namespace HSEutils
 
               Real dpdr = getdPdRgivenConstantTheta(r[klo],theta);
 
-              Real drho = A / (dpdr + hz * CONST_GRAV);
+              Real drho = A / (dpdr + hz * grav);
 
               r[klo] = r[klo] + drho;
               p[klo] = getPgivenRTh(r[klo]*theta);
@@ -213,7 +216,7 @@ namespace HSEutils
           for (int iter = 0; iter < newton_max_iter; iter++)
           {
               Real r_avg = myhalf * (r[k-1]+r[k]);
-              p_hse = p[k-1] -  dz * r_avg * CONST_GRAV;
+              p_hse = p[k-1] -  dz * r_avg * grav;
               p_eos = getPgivenRTh(r[k]*theta);
 
               Real A = p_hse - p_eos;
@@ -230,7 +233,7 @@ namespace HSEutils
               Real dpdr = getdPdRgivenConstantTheta(r[k],theta);
               // Gamma * p_0 * std::pow( (R_d * theta / p_0), Gamma) * std::pow(r[k], Gamma-one) ;
 
-              Real drho = A / (dpdr + myhalf * dz * CONST_GRAV);
+              Real drho = A / (dpdr + myhalf * dz * grav);
 
               r[k] = r[k] + drho;
               p[k] = getPgivenRTh(r[k]*theta);
@@ -253,6 +256,8 @@ namespace HSEutils
      * @param[in]  z_bot     absolute height of the bottom of the domain
      * @param[in]  klo       z-index corresponding to the small end of the domain
      * @param[in]  khi       z-index corresponding to the big   end of the domain
+     * @param[in]  grav      magnitude of gravity in the hydrostatic balance: the run's
+     *                       SolverChoice::gravity, so that the column is uniform when gravity is off
     */
     AMREX_GPU_HOST_DEVICE
     AMREX_FORCE_INLINE
@@ -263,7 +268,8 @@ namespace HSEutils
                                       amrex::Real* p,
                                       const amrex::Real* stretched_dz,
                                       const amrex::Real& z_bot,
-                                      const int klo, const int khi)
+                                      const int klo, const int khi,
+                                      const amrex::Real grav)
     {
       int kstart;
 
@@ -274,7 +280,7 @@ namespace HSEutils
 
       // Initial guess
       r[klo] = r_sfc;
-      p[klo] = p_0 - hz * r[klo] * CONST_GRAV;
+      p[klo] = p_0 - hz * r[klo] * grav;
 
       if (klo == 0)
       {
@@ -287,7 +293,7 @@ namespace HSEutils
 
           for (int iter = 0; iter < newton_max_iter; iter++)
           {
-              p_hse = p_0 - hz * r[klo] * CONST_GRAV;
+              p_hse = p_0 - hz * r[klo] * grav;
               p_eos = getPgivenRTh(r[klo]*theta);
 
               Real A = p_hse - p_eos;
@@ -303,7 +309,7 @@ namespace HSEutils
 
               Real dpdr = getdPdRgivenConstantTheta(r[klo],theta);
 
-              Real drho = A / (dpdr + hz * CONST_GRAV);
+              Real drho = A / (dpdr + hz * grav);
 
               r[klo] = r[klo] + drho;
               p[klo] = getPgivenRTh(r[klo]*theta);
@@ -333,7 +339,7 @@ namespace HSEutils
           {
               Real  r_avg = myhalf * (r[k-1]+r[k]);
               Real dz_avg = myhalf * (stretched_dz[k-1] + stretched_dz[k]);
-              p_hse = p[k-1] -  dz_avg * r_avg * CONST_GRAV;
+              p_hse = p[k-1] -  dz_avg * r_avg * grav;
               p_eos = getPgivenRTh(r[k]*theta);
 
               Real A = p_hse - p_eos;
@@ -350,7 +356,7 @@ namespace HSEutils
               Real dpdr = getdPdRgivenConstantTheta(r[k],theta);
               // Gamma * p_0 * std::pow( (R_d * theta / p_0), Gamma) * std::pow(r[k], Gamma-one) ;
 
-              Real drho = A / (dpdr + myhalf * dz_avg * CONST_GRAV);
+              Real drho = A / (dpdr + myhalf * dz_avg * grav);
 
               r[k] = r[k] + drho;
               p[k] = getPgivenRTh(r[k]*theta);
@@ -374,6 +380,8 @@ namespace HSEutils
      * @param[out] p         hydrostatically balanced pressure profile
      * @param[in]  z_cc      cell-center heights
      * @param[in]  khi       z-index corresponding to the big end of the domain
+     * @param[in]  grav      magnitude of gravity in the hydrostatic balance: the run's
+     *                       SolverChoice::gravity, so that the column is uniform when gravity is off
     */
     AMREX_GPU_HOST_DEVICE
     AMREX_FORCE_INLINE
@@ -385,7 +393,8 @@ namespace HSEutils
                                  amrex::Real* r,
                                  amrex::Real* p,
                                  const amrex::Array4<amrex::Real const> z_cc,
-                                 const int& klo, const int& khi)
+                                 const int& klo, const int& khi,
+                                 const amrex::Real grav)
     {
         int kstart;
 
@@ -403,7 +412,7 @@ namespace HSEutils
             // Absolute height of the center of the bottom cell (not its height above the ground)
             Real myhalf_dz = z_cc(i,j,k0);
             r[k0] = r_sfc;
-            p[k0] = p_0 - myhalf_dz * r[k0] * CONST_GRAV;
+            p[k0] = p_0 - myhalf_dz * r[k0] * grav;
             {
                 // We do a Newton iteration to satisfy the EOS & HSE (with constant theta)
                 bool converged_hse = false;
@@ -412,7 +421,7 @@ namespace HSEutils
 
                 for (int iter = 0; iter < newton_max_iter; iter++)
                 {
-                    p_hse = p_0 - myhalf_dz * r[k0] * CONST_GRAV;
+                    p_hse = p_0 - myhalf_dz * r[k0] * grav;
                     p_eos = getPgivenRTh(r[k0]*theta);
 
                     Real A = p_hse - p_eos;
@@ -428,7 +437,7 @@ namespace HSEutils
 
                     Real dpdr = getdPdRgivenConstantTheta(r[k0],theta);
 
-                    Real drho = A / (dpdr + myhalf_dz * CONST_GRAV);
+                    Real drho = A / (dpdr + myhalf_dz * grav);
 
                     r[k0] = r[k0] + drho;
                     p[k0] = getPgivenRTh(r[k0]*theta);
@@ -459,7 +468,7 @@ namespace HSEutils
 
              for (int iter = 0; iter < newton_max_iter; iter++)
              {
-                 p_hse = p[k-1] -  dz_loc * myhalf * (r[k-1]+r[k]) * CONST_GRAV;
+                 p_hse = p[k-1] -  dz_loc * myhalf * (r[k-1]+r[k]) * grav;
                  p_eos = getPgivenRTh(r[k]*theta);
 
                  Real A = p_hse - p_eos;
@@ -475,7 +484,7 @@ namespace HSEutils
 
                  Real dpdr = getdPdRgivenConstantTheta(r[k],theta);
 
-                 Real drho = A / (dpdr + myhalf * dz_loc * CONST_GRAV);
+                 Real drho = A / (dpdr + myhalf * dz_loc * grav);
 
                  r[k] = r[k] + drho;
                  p[k] = getPgivenRTh(r[k]*theta);
@@ -637,7 +646,7 @@ void compute_rho (const Real& pressure, Real& theta, Real& rho, Real& q_v, Real&
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
 Real compute_F (const Real& p_k, const Real& p_k_minus_1, Real &theta_k, Real& rho_k, Real& q_v_k,
-                Real& T_dp, Real& T_b, const Real& dz, const Real& rho_k_minus_1, const Real q_t,
+                Real& T_dp, Real& T_b, const Real& dz, const Real grav, const Real& rho_k_minus_1, const Real q_t,
                 const Real eq_pot_temp, const SatMethod sat_method,
                 const int which_zone, const Real scaled_height, const bool T_from_theta,
                 const Real theta_0, const Real theta_tr, const Real z_tr, const Real T_tr)
@@ -649,11 +658,11 @@ Real compute_F (const Real& p_k, const Real& p_k_minus_1, Real &theta_k, Real& r
 
     if(rho_k_minus_1 == amrex::Real(0)) // This loop is for the first point above the ground
     {
-        F = p_k - p_k_minus_1 + rho_k*CONST_GRAV*dz/two;
+        F = p_k - p_k_minus_1 + rho_k*grav*dz/two;
     }
     else
     {
-        F = p_k - p_k_minus_1 + myhalf * (rho_k + rho_k_minus_1)*CONST_GRAV*dz;
+        F = p_k - p_k_minus_1 + myhalf * (rho_k + rho_k_minus_1)*grav*dz;
     }
 
     return F;
@@ -662,7 +671,7 @@ Real compute_F (const Real& p_k, const Real& p_k_minus_1, Real &theta_k, Real& r
 AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
 Real compute_p_k_in_zone (Real &p_k, const Real p_k_minus_1, Real &theta_k, Real& rho_k, Real& q_v_k,
-                          Real& T_dp, Real& T_b, const Real dz, const Real rho_k_minus_1, const Real q_t,
+                          Real& T_dp, Real& T_b, const Real dz, const Real grav, const Real rho_k_minus_1, const Real q_t,
                           const Real eq_pot_temp, const SatMethod sat_method,
                           const int which_zone, const Real scaled_height, const bool T_from_theta,
                           const Real theta_0, const Real theta_tr, const Real z_tr, const Real T_tr)
@@ -681,14 +690,14 @@ Real compute_p_k_in_zone (Real &p_k, const Real p_k_minus_1, Real &theta_k, Real
     bool converged = false;
     for (int iter = 0; iter <= newton_max_iter; iter++)
     {
-        Real F         = compute_F(p_k      , p_k_minus_1, theta_k, rho_k, q_v_k, T_dp, T_b, dz, rho_k_minus_1,
+        Real F         = compute_F(p_k      , p_k_minus_1, theta_k, rho_k, q_v_k, T_dp, T_b, dz, grav, rho_k_minus_1,
                                    q_t, eq_pot_temp, sat_method, which_zone, scaled_height, T_from_theta,
                                    theta_0, theta_tr, z_tr, T_tr);
         const bool last_step = converged;
         converged = (std::abs(F) <= newton_p_tolerance(p_k));
         if (last_step || (converged && F == Real(0)) || iter == newton_max_iter) { break; }
 
-        Real F_plus_dF = compute_F(p_k+eps, p_k_minus_1, theta_k, rho_k, q_v_k, T_dp, T_b, dz, rho_k_minus_1,
+        Real F_plus_dF = compute_F(p_k+eps, p_k_minus_1, theta_k, rho_k, q_v_k, T_dp, T_b, dz, grav, rho_k_minus_1,
                                    q_t, eq_pot_temp, sat_method, which_zone, scaled_height, T_from_theta,
                                    theta_0, theta_tr, z_tr, T_tr);
         Real F_prime   = (F_plus_dF - F)/eps;
@@ -719,7 +728,7 @@ AMREX_FORCE_INLINE
 AMREX_GPU_HOST_DEVICE
 void
 init_isentropic_hse_no_terrain_column (Real *theta, Real* r, Real* p, Real *q_v,
-                                       ZccFunc const& z_cc, DzFunc const& dz_cc,
+                                       ZccFunc const& z_cc, DzFunc const& dz_cc, const Real grav,
                                        const int& khi, const Real q_t,
                                        const Real eq_pot_temp, const SatMethod sat_method,
                                        const bool T_from_theta,
@@ -749,7 +758,7 @@ init_isentropic_hse_no_terrain_column (Real *theta, Real* r, Real* p, Real *q_v,
         scaled_height = z/z_tr_2;
     }
 
-    compute_p_k_in_zone(p[0], p_0, theta[0], r[0], q_v[0], T_dp, T_b, dz_cc(0), amrex::Real(0), q_t, eq_pot_temp,
+    compute_p_k_in_zone(p[0], p_0, theta[0], r[0], q_v[0], T_dp, T_b, dz_cc(0), grav, amrex::Real(0), q_t, eq_pot_temp,
                         sat_method, which_zone, scaled_height, T_from_theta,
                         theta_0, theta_tr, z_tr_2, T_tr);
 
@@ -769,7 +778,7 @@ init_isentropic_hse_no_terrain_column (Real *theta, Real* r, Real* p, Real *q_v,
             scaled_height = z/z_tr_2;
         }
 
-        compute_p_k_in_zone(p[k], p[k-1], theta[k], r[k], q_v[k], T_dp, T_b, dz_cc(k), r[k-1], q_t, eq_pot_temp,
+        compute_p_k_in_zone(p[k], p[k-1], theta[k], r[k], q_v[k], T_dp, T_b, dz_cc(k), grav, r[k-1], q_t, eq_pot_temp,
                             sat_method, which_zone, scaled_height, T_from_theta,
                             theta_0, theta_tr, z_tr_2, T_tr);
     }
@@ -790,6 +799,8 @@ init_isentropic_hse_no_terrain_column (Real *theta, Real* r, Real* p, Real *q_v,
  * @param[in] q_t Total water mixing ratio.
  * @param[in] eq_pot_temp Equilibrium potential temperature.
  * @param[in] sat_method Saturation vapor pressure correlation.
+ * @param[in] grav Magnitude of gravity in the hydrostatic balance: the run's
+ *                 SolverChoice::gravity, so that the column is uniform when gravity is off.
  * @param[in] T_from_theta Whether temperature is derived from potential temperature.
  * @param[in] z_tr_1 First transition height.
  * @param[in] z_tr_2 Second transition height.
@@ -802,14 +813,14 @@ AMREX_GPU_HOST_DEVICE
 void
 init_isentropic_hse_no_terrain (Real *theta, Real* r, Real* p, Real *q_v,
                                 const Real& dz, const Real& z_bot, const int& khi, const Real q_t,
-                                const Real eq_pot_temp, const SatMethod sat_method,
+                                const Real eq_pot_temp, const SatMethod sat_method, const Real grav,
                                 const bool T_from_theta = false,
                                 const Real z_tr_1 = -one, const Real z_tr_2 = -one,
                                 const Real theta_0 = amrex::Real(300), const Real theta_tr = amrex::Real(300), const Real T_tr = amrex::Real(300))
 {
     init_isentropic_hse_no_terrain_column(theta, r, p, q_v,
         [=] (int k) { return (k == 0) ? myhalf * dz : (k+myhalf) * dz; },
-        [=] (int k) { return (k == 0) ? two * (z_bot + myhalf * dz) : dz; },
+        [=] (int k) { return (k == 0) ? two * (z_bot + myhalf * dz) : dz; }, grav,
         khi, q_t, eq_pot_temp, sat_method, T_from_theta,
         z_tr_1, z_tr_2, theta_0, theta_tr, T_tr);
 }
@@ -827,7 +838,7 @@ AMREX_GPU_HOST_DEVICE
 void
 init_isentropic_hse_no_terrain (Real *theta, Real* r, Real* p, Real *q_v,
                                 const Real* zlevels, const int& khi, const Real q_t,
-                                const Real eq_pot_temp, const SatMethod sat_method,
+                                const Real eq_pot_temp, const SatMethod sat_method, const Real grav,
                                 const bool T_from_theta = false,
                                 const Real z_tr_1 = -one, const Real z_tr_2 = -one,
                                 const Real theta_0 = amrex::Real(300), const Real theta_tr = amrex::Real(300), const Real T_tr = amrex::Real(300))
@@ -835,7 +846,7 @@ init_isentropic_hse_no_terrain (Real *theta, Real* r, Real* p, Real *q_v,
     auto z_cc = [=] (int k) { return myhalf * (zlevels[k] + zlevels[k+1]) - zlevels[0]; };
     init_isentropic_hse_no_terrain_column(theta, r, p, q_v,
         z_cc,
-        [=] (int k) { return (k == 0) ? zlevels[0] + zlevels[1] : z_cc(k) - z_cc(k-1); },
+        [=] (int k) { return (k == 0) ? zlevels[0] + zlevels[1] : z_cc(k) - z_cc(k-1); }, grav,
         khi, q_t, eq_pot_temp, sat_method, T_from_theta,
         z_tr_1, z_tr_2, theta_0, theta_tr, T_tr);
 }

@@ -67,7 +67,6 @@ void erf_substep_NS (int step, int nrk, int level, int finest_level,
                      const amrex::Real l_damp_coef,
                      const amrex::Real beta_d,
                      const CFFaceFluxes& cf_fluxes,
-                     amrex::MultiFab* mom_reflux_p,
                      const amrex::GpuArray<bool,4>& lateral_walls);
 
 /**
@@ -174,6 +173,7 @@ void make_fast_coeffs (int level,
                        const amrex::MultiFab* z_phys_nd,
                        const bool use_zcc_kface_metric,
                        const bool use_variable_beta_s,
+                       const amrex::Real lambda,
                        amrex::GpuArray<ERF_BC, AMREX_SPACEDIM*2> &phys_bc_type);
 
 #endif

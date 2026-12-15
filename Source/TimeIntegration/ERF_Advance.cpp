@@ -1,6 +1,7 @@
 #include <ERF.H>
 #include "ERF_Constants.H"
 #include <ERF_Utils.H>
+#include "ERF_PBLModels.H"
 #include "Microphysics/SBM/ERF_SBMStateManager.H"
 #include "Microphysics/SBM/ERF_SBMTransport.H"
 
@@ -9,6 +10,30 @@
 #endif
 
 using namespace amrex;
+
+namespace {
+
+// Add dt * (rho theta) source to S_new at fixed rho.  This lives outside ERF::Advance because
+// nvcc does not allow an extended __device__ lambda inside a private member function.
+void
+apply_rhotheta_forcing_after_step (MultiFab& S_new, const MultiFab& rhotheta_src,
+                                   const bool spatial, const bool prim_vars, const Real dt_r)
+{
+    for (MFIter mfi(S_new, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        const Box& bx = mfi.tilebox();
+        const Array4<Real>&       cons_arr = S_new.array(mfi);
+        const Array4<const Real>& src_arr  = rhotheta_src.const_array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            Real src = (spatial) ? src_arr(i,j,k) : src_arr(0,0,k);
+            if (prim_vars) { src *= cons_arr(i,j,k,Rho_comp); }
+            cons_arr(i,j,k,RhoTheta_comp) += dt_r * src;
+        });
+    }
+}
+
+} // namespace
 
 /**
  * Function that advances the solution at one level for a single time step --
@@ -93,6 +118,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     bool apply_perturbations = true;
     if (solverChoice.use_perturbation(lev))
     {
+        turbPert_resolve_height_bounds(lev);
         if (solverChoice.perturbation_auto) {
             turbPert_update_automatic(lev, time);
         }
@@ -200,7 +226,10 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
 #else
             double elapsed_time_since_start_low = time;
 #endif
-            if (static_cast<int>(ori) == Orientation::zlo()) { set_surface_layer_skin(lev); }
+            if (static_cast<int>(ori) == Orientation::zlo()) {
+                set_surface_layer_skin(lev);
+                set_surface_layer_snow_roughness(lev);
+            }
             m_SurfaceLayer[ori]->update_fluxes(lev, time, elapsed_time_since_start_low,
                                                S_old, z_phys_nd[lev], walldist[lev]);
         }
@@ -291,6 +320,37 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                                        true, false);
                 }
             }
+        }
+    }
+
+    // **************************************************************************************
+    // Update the "old" state with MYNN-EDMF's column solve (erf.mynnedmf.coupling = tendency)
+    // **************************************************************************************
+    if (solverChoice.turbChoice[lev].pbl_type == PBLType::MYNNEDMF &&
+        solverChoice.turbChoice[lev].mynnedmf_tendencies)
+    {
+        AMREX_ALWAYS_ASSERT(m_SurfaceLayer[Orientation::zlo()] && mynnedmf_state[lev]);
+        ApplyMYNNEDMFTendencies(dt_lev, S_old, U_old, V_old, W_old, Geom(lev),
+                                *m_SurfaceLayer[Orientation::zlo()],
+                                (solverChoice.moisture_type != MoistureType::None), lev,
+                                z_phys_nd[lev].get(), solverChoice.moisture_indices,
+                                qheating_rates[lev].get(), *mynnedmf_state[lev]);
+
+        // As for SHOC: re-fill the updated state and velocities, and the momenta, so the
+        // dycore sees coherent fields
+        Vector<MultiFab*> mfs_vel = {&S_old, &U_old, &V_old, &W_old};
+        if (lev == 0) {
+            FillPatchCrseLevel(lev, time, mfs_vel, false);
+            VelocityToMomentum(U_old, rU_old[lev].nGrowVect(),
+                               V_old, rV_old[lev].nGrowVect(),
+                               W_old, rW_old[lev].nGrowVect(),
+                               S_old, rU_old[lev], rV_old[lev], rW_old[lev],
+                               Geom(lev).Domain(),
+                               domain_bcs_type, c_vfrac);
+        } else {
+            Vector<MultiFab*> mfs_mom = {&S_old, &rU_old[lev], &rV_old[lev], &rW_old[lev]};
+            FillPatchFineLevel(lev, time, mfs_vel, mfs_mom,
+                               true, false);
         }
     }
 
@@ -398,6 +458,28 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     }
 
     // **************************************************************************************
+    // With erf.lagged_mp_heating the dycore has added dt * mp_heating, the heating at fixed
+    //    rho after the last step, to (rho theta): take it back out, so that the heating over
+    //    this step is what the updates below give, and keep the state they start from.
+    // **************************************************************************************
+    MultiFab theta_m_before;
+    if (solverChoice.lagged_mp_heating) {
+        remove_lagged_mp_heating(lev, S_new, dt_lev, theta_m_before);
+    }
+
+    // **************************************************************************************
+    // Apply the custom (rho theta) forcing in one update at fixed rho, after the dycore,
+    //    the way microphysics updates theta (erf.custom_rhotheta_forcing_after_step).
+    //    The source was set at the old time inside advance_dycore.
+    // **************************************************************************************
+    if (solverChoice.custom_rhotheta_forcing && solverChoice.custom_rhotheta_forcing_after_step)
+    {
+        apply_rhotheta_forcing_after_step(S_new, *rhotheta_src[lev],
+                                          solverChoice.spatial_rhotheta_forcing,
+                                          solverChoice.custom_forcing_prim_vars, dt_lev);
+    }
+
+    // **************************************************************************************
     // Update the microphysics (moisture)
     // **************************************************************************************
     if (!solverChoice.moisture_tight_coupling)
@@ -425,6 +507,11 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
             amrex::Print() << "Testing new state for NaNs after advance_microphysics" << std::endl;
             check_state_for_nans(S_new);
         }
+    }
+
+    // The heating at fixed rho of this step, which the dycore will spread over the next one
+    if (solverChoice.lagged_mp_heating) {
+        set_lagged_mp_heating(lev, S_new, dt_lev, theta_m_before);
     }
 
     // **************************************************************************************

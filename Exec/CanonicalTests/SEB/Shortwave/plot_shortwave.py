@@ -6,7 +6,7 @@
   sw_abs_z.png   horizontal slice of ibseb_sw_abs (mean absorbed shortwave of
                  the faces touching each cell) through both buildings
   shadow_z.png   the shadow flag on the same slice
-  sw_abs_y.png   vertical x-z slice through the buildings' centreline: the
+  sw_abs_y.png   vertical x-z slice through the buildings' centerline: the
                  tall box's sunlit west wall, its dark east wall, and the
                  shadow band on the short box's west wall
 Needs yt >= 4 and matplotlib.

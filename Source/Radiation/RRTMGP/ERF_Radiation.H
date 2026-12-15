@@ -35,11 +35,19 @@
 #include <ERF_IndexDefines.H>
 #include <ERF_DataStruct.H>
 #include <ERF_EOS.H>
+#include <ERF_MorrisonEffectiveRadius.H>
+#include <ERF_WSMEffectiveRadius.H>
 
 #include <ERF_LandSurface.H>
 
 class Radiation : public IRadiation {
 public:
+
+    // Whose effective radii RRTMGP sees: Morrison's (MorrisonRadius, from its droplet and
+    // ice numbers), WSM6's or WDM6's (WSMRadius, as WRF hands them to RRTMG), or fixed ones.
+    // Public because a copy is captured in a device lambda, which nvcc forbids for a
+    // private type.
+    enum struct EffectiveRadii { Fixed, Morrison, WSM6, WDM6 };
 
     // Constructor
     Radiation (const int& lev,
@@ -71,6 +79,9 @@ public:
         // Update the nested patch flag - must be set/cleared on every Init call
         // so that levels that stop being nested after regrid will resume radiation computation
         m_is_nested_patch = is_nested_patch;
+
+        // Nothing handed over for earlier grids may be read on these
+        m_subgrid_cldfrac = nullptr;
 
         // Skip radiation on nested patches - heating rates will be interpolated from coarser level.
         // Clear the column layout first, so nothing left from an earlier grid indexes this one.
@@ -174,6 +185,9 @@ public:
     }
 
     bool radiation_updated () const override { return m_update_rad && !m_is_nested_patch; }
+
+    // SHOC's cloud fraction for the next Run (see erf.rad_cloud_fraction)
+    void set_subgrid_cloud_fraction (const amrex::MultiFab* cldfrac) override { m_subgrid_cldfrac = cldfrac; }
 
     // Set the grid info for the column buffers
     void
@@ -305,6 +319,22 @@ private:
     bool m_moist = false;
     bool m_ice   = false;
     int  m_qi_comp = -1;
+
+    EffectiveRadii m_eff_radii = EffectiveRadii::Fixed;
+    int  m_nc_comp = -1;
+    int  m_ni_comp = -1;
+    amrex::Real m_morrison_ndcnst = MorrisonRadius::default_ndcnst;
+
+    // Cloud fraction RRTMGP sees (erf.rad_cloud_fraction): binary (1 where there is
+    // condensate) or shoc (SHOC's liquid fraction, 1 where there is ice), the default
+    // when SHOC is the level's PBL scheme
+    enum struct CloudFraction { Binary, Shoc };
+    CloudFraction m_cloud_fraction = CloudFraction::Binary;
+
+    // SHOC's cloud fraction from its last call on this level's current grids, or nullptr
+    // (set_subgrid_cloud_fraction); without it a shoc run uses the binary fraction
+    const amrex::MultiFab* m_subgrid_cldfrac = nullptr;
+    bool m_warned_no_subgrid_cldfrac = false;
 
     // Do we have a land surface model?
     bool m_lsm   = false;

@@ -214,6 +214,7 @@ jobs:
           name: image-${{ matrix.image.tag }}-${{ needs.plan.outputs.date }}
           path: image-record
           if-no-files-found: error
+          overwrite: true
 
       # The moving tag advances only after the image has run.
       - name: Move the ${{ matrix.image.tag }} tag

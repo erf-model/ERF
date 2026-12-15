@@ -28,6 +28,9 @@ seb_init_skin_from_file (MultiFab& t_sfc, const MultiFab& file_skin,
     using ReduceTuple = typename decltype(reduce_data)::Type;
     const Real huge = std::numeric_limits<Real>::max();
 
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     for (MFIter mfi(t_sfc, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         const Array4<Real>& skin = t_sfc.array(mfi);

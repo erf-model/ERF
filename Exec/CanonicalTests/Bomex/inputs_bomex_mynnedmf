@@ -1,0 +1,90 @@
+# BOMEX (Siebesma et al. 2003) as a near single column with MYNN-EDMF:
+# 4 x 4 x 100 columns, dx = 2 km, dz = 40 m; forcings as inputs_bomex
+erf.prob_name = "BOMEX"
+stop_time = 21600   # 6 h
+
+amrex.fpe_trap_invalid = 0
+fabarray.mfiter_tile_size = 1024 1024 1024
+
+geometry.prob_extent = 8000 8000 4000
+amr.n_cell           =    4    4  100
+geometry.is_periodic = 1 1 0
+
+# Prescribed BOMEX surface fluxes; zref at the first cell center
+zlo.type = "surface_layer"
+erf.surface_layer.flux_type = "moeng"
+erf.most.surf_temp_flux  = 8.0e-3   # [K m/s]
+erf.most.surf_moist_flux = 5.2e-5   # [kg/kg m/s]
+erf.most.z0   = 0.1
+erf.most.zref = 20.0
+erf.is_land   = 0
+
+zhi.type = "SlipWall"
+
+erf.fixed_dt           = 5.0
+erf.fixed_mri_dt_ratio = 4
+
+erf.sum_interval = 60
+erf.v            = 1
+amr.v            = 0
+erf.data_log     = surf.dat mean.dat
+erf.profile_int  = 60
+
+amr.max_level = 0
+erf.check_int = -1
+
+erf.plot_file_1 = plt
+erf.plot_int_1  = -1
+erf.plot_per_1  = 1800
+erf.plot_vars_1 = density x_velocity y_velocity z_velocity theta qv qc qt rhoKE Kmv Khv Lturb pblh mynn_cldfrac mynn_qc_bl mynn_edmf_a mynn_edmf_w mynn_edmf_qt mynn_edmf_thl mynn_edmf_qc mynn_uw mynn_vw mynn_wthl mynn_wqv mynn_ztop mynn_maxmf
+
+erf.use_gravity  = true
+erf.use_coriolis = true
+erf.coriolis_3d  = false
+erf.latitude     = 14.982176712702886  # f = 0.376e-4 1/s
+
+erf.dycore_horiz_adv_type    = Upwind_3rd
+erf.dycore_vert_adv_type     = Upwind_3rd
+erf.dryscal_horiz_adv_type   = Upwind_3rd
+erf.dryscal_vert_adv_type    = Upwind_3rd
+erf.moistscal_horiz_adv_type = Upwind_3rd
+erf.moistscal_vert_adv_type  = Upwind_3rd
+
+erf.moisture_model = "SAM"
+erf.buoyancy_type  = 1
+
+erf.molec_diff_type = "None"
+erf.les_type        = "None"
+erf.pbl_type        = "MYNNEDMF"
+erf.mynnedmf.coupling    = tendency   # plume transport of heat and moisture (needed for cumulus)
+erf.mynnedmf.diagnostics = true
+
+erf.init_type     = "input_sounding"
+erf.sounding_type = Ideal
+
+erf.add_custom_rhotheta_forcing    = true
+erf.add_custom_moisture_forcing    = true
+erf.add_custom_geostrophic_profile = true
+erf.add_custom_w_subsidence        = true
+erf.custom_forcing_uses_primitive_vars = true
+
+# No perturbations: the columns stay identical
+prob.U_0_Pert_Mag  = 0.0
+prob.V_0_Pert_Mag  = 0.0
+prob.W_0_Pert_Mag  = 0.0
+prob.T_0_Pert_Mag  = 0.0
+prob.qv_0_Pert_Mag = 0.0
+
+prob.advection_heating_rate   = -2.3148E-5
+prob.source_cutoff            = 1500.0
+prob.source_cutoff_transition = 1500.0
+
+prob.advection_moisture_rate           = -1.2E-8
+prob.moisture_source_cutoff            = 300.0
+prob.moisture_source_cutoff_transition = 200.0
+
+prob.wbar_sub_max    = -0.0065
+prob.wbar_cutoff_max = 1500.0
+prob.wbar_cutoff_min = 2100.0
+
+prob.custom_TKE = true

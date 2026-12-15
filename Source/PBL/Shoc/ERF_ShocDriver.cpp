@@ -164,7 +164,7 @@ namespace erf_detail_ShocDriver {
             const int ic = shoc_column_index(layout, i, j);
             for (int kk = 0; kk < layout.nlev; ++kk) {
                 const int k = layout.kmin + kk;
-                if (prev_turb_valid) {
+                if (prev_turb_valid && carried(i,j,k,2) > 0.5_rt) {
                     tk(ic,kk,0) = carried(i,j,k,0);
                     tkh(ic,kk,0) = carried(i,j,k,1);
                 } else {
@@ -190,6 +190,7 @@ namespace erf_detail_ShocDriver {
                 const int k = layout.kmin + kk;
                 carried(i,j,k,0) = tk(ic,kk,0);
                 carried(i,j,k,1) = tkh(ic,kk,0);
+                carried(i,j,k,2) = 1.0_rt;
             }
         });
     }
@@ -197,6 +198,7 @@ namespace erf_detail_ShocDriver {
     void seed_carried_buoyancy_flux_impl (
         Box const& xy_box,
         ShocColumnLayout layout,
+        Array4<const Real> const& carried_turb,
         Array4<const Real> const& carried,
         Array4<Real> const& wthv_sec)
     {
@@ -205,7 +207,10 @@ namespace erf_detail_ShocDriver {
             const int ic = shoc_column_index(layout, i, j);
             for (int kk = 0; kk < layout.nlev; ++kk) {
                 const int k = layout.kmin + kk;
-                wthv_sec(ic,kk,0) = carried(i,j,k,0);
+                // Where SHOC has no carried state the column keeps its zero buoyancy flux
+                if (carried_turb(i,j,k,2) > 0.5_rt) {
+                    wthv_sec(ic,kk,0) = carried(i,j,k,0);
+                }
             }
         });
     }
@@ -337,9 +342,23 @@ ShocDriver::ensure_storage (const MultiFab& cons,
         m_eddy_coeffs_cc.boxArray() != eddy_diffs.boxArray() ||
         m_eddy_coeffs_cc.DistributionMap() != eddy_diffs.DistributionMap();
 
+    // SHOC's carried state stays while this level's grids do; a checkpoint or a regrid hands
+    // it over through set_carried_state
+    const bool carried_changed =
+        !m_prev_turb_cc.isDefined() ||
+        m_prev_turb_cc.boxArray() != cons.boxArray() ||
+        m_prev_turb_cc.DistributionMap() != cons.DistributionMap();
+
+    if (carried_changed) {
+        m_prev_turb_valid = false;
+        m_prev_turb_cc.define(cons.boxArray(), cons.DistributionMap(), 3, 0);
+        m_prev_wthv_sec_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
+        m_prev_turb_cc.setVal(0.0);
+        m_prev_wthv_sec_cc.setVal(0.0);
+    }
+
     if (storage_changed) {
         m_column_workspaces.clear();
-        m_prev_turb_valid = false;
         m_theta_tend_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
         m_qv_tend_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
         m_qc_tend_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
@@ -351,8 +370,6 @@ ShocDriver::ensure_storage (const MultiFab& cons,
         m_v_tend_fc.define(yvel.boxArray(), yvel.DistributionMap(), 1, 0);
         m_eddy_coeffs_cc.define(eddy_diffs.boxArray(), eddy_diffs.DistributionMap(),
                                 EddyDiff::NumDiffs, 0);
-        m_prev_turb_cc.define(cons.boxArray(), cons.DistributionMap(), 2, 0);
-        m_prev_wthv_sec_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
         m_consumed_sens_flux_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
         m_consumed_laten_flux_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
         m_pblh_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
@@ -376,8 +393,6 @@ ShocDriver::ensure_storage (const MultiFab& cons,
         m_shear_prod_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
         m_buoy_prod_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
         m_diss_tke_cc.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
-        m_prev_turb_cc.setVal(0.0);
-        m_prev_wthv_sec_cc.setVal(0.0);
     }
     m_theta_tend_cc.setVal(0.0);
     m_qv_tend_cc.setVal(0.0);
@@ -454,12 +469,13 @@ ShocDriver::seed_carried_buoyancy_flux (ShocColumnData& col,
         return;
     }
 
+    const auto carried_turb = m_prev_turb_cc.const_array(mfi);
     const auto carried = m_prev_wthv_sec_cc.const_array(mfi);
     auto wthv_sec = col.wthv_sec.array();
     const auto layout = col.layout;
     const Box xy_box = amrex::makeSlab(mfi.validbox(), 2, layout.kmin);
 
-    seed_carried_buoyancy_flux_impl(xy_box, layout, carried, wthv_sec);
+    seed_carried_buoyancy_flux_impl(xy_box, layout, carried_turb, carried, wthv_sec);
 }
 
 void
@@ -472,6 +488,39 @@ ShocDriver::store_carried_buoyancy_flux (const ShocColumnData& col,
     const Box xy_box = amrex::makeSlab(mfi.validbox(), 2, layout.kmin);
 
     store_carried_buoyancy_flux_impl(xy_box, layout, carried, wthv_sec);
+}
+
+void
+ShocDriver::get_carried_state (MultiFab& dst) const
+{
+    AMREX_ALWAYS_ASSERT(has_carried_state() && has_cloud_fraction());
+    AMREX_ALWAYS_ASSERT(dst.nComp() == NumCarried);
+    dst.ParallelCopy(m_prev_turb_cc, 0, Carried_tk, 3);
+    dst.ParallelCopy(m_prev_wthv_sec_cc, 0, Carried_wthv_sec, 1);
+    dst.ParallelCopy(m_shoc_cldfrac_cc, 0, Carried_cldfrac, 1);
+}
+
+void
+ShocDriver::set_carried_state (const MultiFab& src)
+{
+    AMREX_ALWAYS_ASSERT(src.nComp() == NumCarried);
+    const BoxArray& ba = src.boxArray();
+    const DistributionMapping& dm = src.DistributionMap();
+    m_prev_turb_cc.define(ba, dm, 3, 0);
+    m_prev_wthv_sec_cc.define(ba, dm, 1, 0);
+    m_shoc_cldfrac_cc.define(ba, dm, 1, 0);
+    MultiFab::Copy(m_prev_turb_cc, src, Carried_tk, 0, 3, 0);
+    MultiFab::Copy(m_prev_wthv_sec_cc, src, Carried_wthv_sec, 0, 1, 0);
+    MultiFab::Copy(m_shoc_cldfrac_cc, src, Carried_cldfrac, 0, 1, 0);
+    m_prev_turb_valid = true;
+}
+
+void
+ShocDriver::set_carried_state_unknown (MultiFab& mf)
+{
+    AMREX_ALWAYS_ASSERT(mf.nComp() == NumCarried);
+    mf.setVal(0.0);
+    mf.setVal(-1.0, Carried_cldfrac, 1);
 }
 
 void

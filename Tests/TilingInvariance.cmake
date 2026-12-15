@@ -22,7 +22,7 @@
 # every tile size splits a box in each direction it limits, keeping the cell
 # sizes of the deck so its time step stays stable.
 #
-# Not labelled "regression": the suite runs each deck six to ten times and is
+# Not labeled "regression": the suite runs each deck six to ten times and is
 # meant for an OpenMP build.  A plain "ctest" still runs it (labels select, they
 # do not exclude); "ctest -LE tiling" leaves it out.
 

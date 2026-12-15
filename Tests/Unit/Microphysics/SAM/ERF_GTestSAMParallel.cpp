@@ -1271,7 +1271,7 @@ TEST(SAMParallel, IceFallSubstepCountUsesGlobalMaximum)
 // created. Here cell 1 holds all the ice, and the dry bottom cell has nothing
 // to export, so over a single substep the column's ice must be conserved
 // exactly -- what leaves cell 1 arrives in cell 0.
-TEST(SAMParallel, IceFallDryNeighboursConserveColumnIce)
+TEST(SAMParallel, IceFallDryNeighborsConserveColumnIce)
 {
     constexpr int nx = 8;
     constexpr int ny = 4;

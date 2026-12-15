@@ -322,6 +322,21 @@ public:
           pp, "ysu_moistvars", ysu_moistvars, lev, max_level);
         query_one_or_per_level(
           pp, "pbl_ysunew_highres_bounds", pbl_ysunew_highres_bounds, lev, max_level);
+        // Scale-aware gray-zone options: Shin & Hong (2015) partitioning or Boutle et al. (2014)
+        // power-law-capped diffusivity blending (YSU does not carry 3-D SmnSmn, so pbl_blend_cs
+        // and pbl_blend_use_smag are not used here).
+        query_one_or_per_level(
+          pp, "enable_ysu_shinhong", enable_ysu_shinhong, lev, max_level);
+        query_one_or_per_level(
+          pp, "enable_ysu_shinhong_entrainment", enable_ysu_shinhong_entrainment, lev, max_level);
+        query_one_or_per_level(
+          pp, "pbl_blend_length", pbl_blend_length, lev, max_level);
+        query_one_or_per_level(
+          pp, "pbl_blend_c_max", pbl_blend_c_max, lev, max_level);
+        if (enable_ysu_shinhong && (pbl_blend_length > zero)) {
+          amrex::Abort("erf.enable_ysu_shinhong and erf.pbl_blend_length > 0 cannot both be "
+                       "enabled: both attenuate gray-zone PBL mixing");
+        }
         // Radiative tendency limiter (YSU only)
         query_one_or_per_level(
           pp, "enable_ysu_rad_tend_limiter", enable_ysu_rad_tend_limiter, lev, max_level);
@@ -444,10 +459,25 @@ public:
       }
     }
 
+    // MYNN-EDMF coupling: "diffusivity" (ERF mixes with the scheme's diffusivities) or
+    // "tendency" (the scheme's own column solve, mass flux included, updates the state)
+    if (pbl_type == PBLType::MYNNEDMF) {
+        std::string coupling = "diffusivity";
+        amrex::ParmParse pp_mynn("erf.mynnedmf");
+        pp_mynn.query("coupling", coupling);
+        coupling = amrex::toLower(coupling);
+        if (coupling == "tendency") {
+            mynnedmf_tendencies = true;
+        } else if (coupling != "diffusivity") {
+            amrex::Abort("erf.mynnedmf.coupling must be diffusivity or tendency");
+        }
+    }
+
     // Flags for QKE/TKE equation
     if (pbl_type == PBLType::MYJ || pbl_type == PBLType::MYNN25 || pbl_type == PBLType::MYNNEDMF) {
-        // Add sources/sinks to QKE/TKE? (MYJ does this inline)
-        if (pbl_type == PBLType::MYNN25 || pbl_type == PBLType::MYNNEDMF) {
+        // Add sources/sinks to QKE/TKE? (MYJ does this inline; MYNN-EDMF with tendency
+        // coupling predicts the TKE itself)
+        if (pbl_type == PBLType::MYNN25 || (pbl_type == PBLType::MYNNEDMF && !mynnedmf_tendencies)) {
             use_pbl_tke = true;
         }
         // Advect QKE/TKE?
@@ -540,6 +570,36 @@ public:
     if ((rans_realizability != zero) && (pbl_type != PBLType::None)) {
         amrex::Error("erf.rans_realizability needs erf.pbl_type = None: a PBL scheme overwrites the vertical "
                      "diffusivities the cap acts on (level " + std::to_string(lev) + ")");
+    }
+    // Long-tail stable mixing (ERF_LongTailMixing.H), the asymptotic length in m; 0 = off.
+    // One value for the hierarchy is reset on the levels without the k-eqn closure, as
+    // erf.rans_realizability is; a per-level list must not name a level without it.
+    query_one_or_per_level(pp, "rans_long_tail_length", rans_long_tail_length, lev, max_level);
+    if (!(rans_long_tail_length >= zero) || !std::isfinite(rans_long_tail_length)) {
+        amrex::Error("erf.rans_long_tail_length must be finite and >= 0 (m; 0 = off)");
+    }
+    if (rans_long_tail_length != zero && rans_type != RANSType::kEqn) {
+        amrex::Vector<amrex::Real> all_levels;
+        pp.getarr("rans_long_tail_length", all_levels);
+        bool uniform = true;
+        for (auto v : all_levels) { uniform = uniform && (v == all_levels[0]); }
+        if (uniform) {
+            amrex::Print() << "erf.rans_long_tail_length reset to 0 on level " << lev
+                           << " (no k-eqn closure there)" << std::endl;
+            rans_long_tail_length = zero;
+        } else {
+            amrex::Error("erf.rans_long_tail_length needs erf.rans_type = kEqn (it raises the k-eqn eddy "
+                         "viscosity; level " + std::to_string(lev) + ")");
+        }
+    }
+    if ((rans_long_tail_length != zero) && (pbl_type != PBLType::None)) {
+        amrex::Error("erf.rans_long_tail_length needs erf.pbl_type = None: a PBL scheme overwrites the vertical "
+                     "diffusivities it raises (level " + std::to_string(lev) + ")");
+    }
+    if ((rans_long_tail_length != zero) && !rans_consistent_diffusivities) {
+        amrex::Error("erf.rans_long_tail_length needs erf.rans_consistent_diffusivities = true: otherwise the "
+                     "scalar and moisture diffusivities follow nu_t / Sc_t and not the raised heat "
+                     "diffusivity (level " + std::to_string(lev) + ")");
     }
     if (rans_lscale_from_pblh && !(rans_lscale_min > 0)) {
         amrex::Error("erf.rans_lscale_min must be > 0 with erf.rans_lscale_from_pblh");
@@ -764,6 +824,7 @@ public:
         amrex::Print() << "Rt_min                      : " << Rt_min << std::endl;
         amrex::Print() << "max_geom_lscale             : " << l_g_max << std::endl;
         amrex::Print() << "rans_realizability          : " << rans_realizability << std::endl;
+        amrex::Print() << "rans_long_tail_length       : " << rans_long_tail_length << std::endl;
         amrex::Print() << "rans_shear_stencil          : " << amrex::getEnumNameString(rans_shear_stencil) << std::endl;
         amrex::Print() << "rans_moist_buoyancy         : " << rans_moist_buoyancy << std::endl;
         amrex::Print() << "dirichlet_k                 : " << dirichlet_k << std::endl;
@@ -826,6 +887,14 @@ public:
                      << ysu_moistvars << std::endl;
       amrex::Print() << "    pbl_ysunew_highres_bounds          : "
                      << pbl_ysunew_highres_bounds << std::endl;
+      amrex::Print() << "    enable_ysu_shinhong                : "
+                     << enable_ysu_shinhong << std::endl;
+      amrex::Print() << "    enable_ysu_shinhong_entrainment    : "
+                     << enable_ysu_shinhong_entrainment << std::endl;
+      amrex::Print() << "    pbl_blend_length                   : "
+                     << pbl_blend_length << std::endl;
+      amrex::Print() << "    pbl_blend_c_max                    : "
+                     << pbl_blend_c_max << std::endl;
       // Radiative tendency limiter/smoothing (YSU only)
       amrex::Print() << "    enable_ysu_rad_tend_limiter        : "
                      << enable_ysu_rad_tend_limiter << std::endl;
@@ -988,6 +1057,12 @@ public:
   // the SST limiter form).
   amrex::Real rans_realizability = zero;
 
+  // k-eqn RANS: long-tail stable mixing (ERF_LongTailMixing.H), the asymptotic mixing length
+  // lambda in m, 0 = off. In stable cells nu_t and nu_t' are raised to at least the K_m and K_h
+  // of the ECMWF long-tail stability functions (Beljaars and Viterbo 1998), which, unlike the
+  // k-l closure, do not vanish where k does.
+  amrex::Real rans_long_tail_length = zero;
+
   // k-eqn RANS: vertical gradients of u and v in S_mn S_mn (shear production of k and the S of
   // the realizability cap): central keeps the average of the face strains, log_law uses the
   // difference that is exact for a logarithmic profile over the ground (ERF_LogShear.H)
@@ -1018,6 +1093,16 @@ public:
   bool uses_shoc_family () const noexcept
   {
       return uses_native_shoc();
+  }
+
+  /**
+   * @brief Query whether the PBL scheme mixes vertically itself, updating the state with
+   *        its own column solve (native SHOC; MYNN-EDMF with erf.mynnedmf.coupling =
+   *        tendency), so that ERF's vertical diffusion and surface fluxes are off.
+   */
+  bool pbl_owns_vertical_mixing () const noexcept
+  {
+      return uses_native_shoc() || (pbl_type == PBLType::MYNNEDMF && mynnedmf_tendencies);
   }
 
   /**
@@ -1054,6 +1139,40 @@ public:
       return uses_shoc_family();
   }
 
+  bool mynnedmf_tendencies = false; // erf.mynnedmf.coupling = tendency
+
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        heat fluxes (HGAMT_v) to vertical theta diffusion.
+   * @return True when MRF or YSU is selected with its countergradient switch enabled.
+   */
+  bool uses_theta_countergradient () const noexcept
+  {
+      return (enable_mrf_countergradient && (pbl_type == PBLType::MRF)) ||
+             (enable_ysu_countergradient && (pbl_type == PBLType::YSU));
+  }
+
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        moisture fluxes (HGAMQ_v) to vertical water-vapor diffusion.
+   * @return True when MRF is selected with enable_mrf_countergradient (WRF's YSU
+   *         uses HGAMQ only in VPERT for PBL height diagnosis, not in qv diffusion).
+   */
+  bool uses_moisture_countergradient () const noexcept
+  {
+      return enable_mrf_countergradient && (pbl_type == PBLType::MRF);
+  }
+
+  /**
+   * @brief Query whether the selected PBL scheme adds nonlocal countergradient
+   *        momentum fluxes (HGAMU_v, HGAMV_v) to vertical horizontal-momentum diffusion.
+   * @return True when YSU is selected with enable_ysu_countergradient.
+   */
+  bool uses_momentum_countergradient () const noexcept
+  {
+      return enable_ysu_countergradient && (pbl_type == PBLType::YSU);
+  }
+
   MYNNLevel25 pbl_mynn;
   MYNNLevel2 pbl_mynn_level2; // limiting in the decaying turbulence regime
 
@@ -1085,9 +1204,9 @@ public:
   amrex::Real pbl_ysu_land_Ribcr =
     fourth; // Critical Bulk Richardson number of Land for stable conditions
   bool enable_ysu_countergradient =
-    true; // if true, apply YSU-style HGAMT/HGAMQ/HGAMU/HGAMV countergradient correction
+    true; // if true, apply YSU HGAMT/HGAMU/HGAMV countergradient fluxes (and HGAMQ in VPERT)
   bool enable_ysu_sat_limiter =
-    false; // if true, apply saturation limiter to moisture countergradient
+    false; // if true, apply near-saturation limiter to HGAMQ in VPERT
   bool enable_ysu_topdown =
     true; // if true, enable top-down mixing for cloud-topped boundary layers
   bool enable_ysu_entrainment =
@@ -1099,6 +1218,10 @@ public:
     amrex::Real(1.0e-4); // Cloud water plus cloud ice threshold for YSU (kg/kg)
   bool ysu_moistvars = false; // if true, adds turbulence to moisture
   bool pbl_ysunew_highres_bounds = false; // if true, apply high-resolution grid-dependent diffusivity bounds
+  bool enable_ysu_shinhong =
+    false; // if true, apply Shin & Hong (2015, MWR) scale-aware gray-zone partitioning
+  bool enable_ysu_shinhong_entrainment =
+    true; // if true (with enable_ysu_shinhong), scale PBL-top entrainment diffusivity by species P_NL
   // Radiative tendency limiter (YSU only)
   bool enable_ysu_rad_tend_limiter = false; // if true, guard and bound the qheating_rates top-down forcing
   amrex::Real ysu_rad_tend_limiter_magnitude = amrex::Real(1.0); // Bound on the limited radiative tendency (K/s)
@@ -1228,7 +1351,7 @@ public:
  * @var TurbChoice::enable_ysu_countergradient
  * @brief Whether YSU countergradient corrections are enabled.
  * @var TurbChoice::enable_ysu_sat_limiter
- * @brief Whether YSU applies a saturation limiter to moisture countergradient terms.
+ * @brief Whether YSU applies a near-saturation limiter to HGAMQ in VPERT.
  * @var TurbChoice::enable_ysu_topdown
  * @brief Whether YSU top-down mixing is enabled.
  * @var TurbChoice::enable_ysu_entrainment
@@ -1241,6 +1364,10 @@ public:
  * @brief Whether YSU applies turbulence to moisture variables.
  * @var TurbChoice::pbl_ysunew_highres_bounds
  * @brief Whether YSU applies high-resolution grid-dependent diffusivity bounds.
+ * @var TurbChoice::enable_ysu_shinhong
+ * @brief Whether YSU applies Shin & Hong (2015) scale-aware gray-zone partitioning.
+ * @var TurbChoice::enable_ysu_shinhong_entrainment
+ * @brief Whether YSU scales PBL-top entrainment diffusivity by species P_NL when enable_ysu_shinhong is active.
  * @var TurbChoice::enable_vh96_shear_correction
  * @brief Whether Vogelezang & Holtslag (1996) shear-correction term is enabled.
  * @var TurbChoice::vh96_shear_const_b

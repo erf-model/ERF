@@ -139,34 +139,47 @@ A restart reads `T_deep` from `TwoStream_TDeep` of the checkpoint and not from t
 restart with the input from a checkpoint of a run without it holds 290 K in every column,
 which is what that run used.
 
+A checkpoint of a run with `seb_deep_prognostic_enable` holds the deep temperature that run
+evolved and its deep moisture. Restarted with the deep input in place of the reservoir, the
+run reads that deep temperature and keeps it; two NOTEs say that the deep moisture is not
+read and that the deep temperature no longer evolves.
+
+A second level made by a regrid during the run takes its deep temperature from its parent.
+With a file without water the parent holds the linear field, and so does the new level.
+
 Not covered for the deep temperature: the stop with a land-surface, urban or surface model,
-as for the skin; a regrid during the run, which uses the same carry-over as the skin; and a
-nest with a file that takes its radiation from its parent (a nest of partial height), which
-is filled from its parent.
+as for the skin; a regrid followed by a restart; and a nest with a file that takes its
+radiation from its parent (a nest of partial height), which is filled from its parent.
 
 The unit test `SEBDeepInit` (`Tests/Unit/Radiation`) checks that the balance keeps a
 per-column deep temperature and restores the skin toward it (the two columns' skins differ
 by `dt (2 pi / tau) dT_deep` after one step), that it is one of the fields a new level
-takes from its parent, and the four checkpoint cases.
+takes from its parent, the four checkpoint cases, and the NOTEs of a checkpoint read with
+or without the deep reservoir.
 
 The unit test `SEBSkinInit` (`Tests/Unit/Radiation`) checks the copy itself, with water, a
-building's column, ghost columns, two boxes and values that are not usable.
+building's column, ghost columns, two boxes and values that are not usable, and that a
+file value equal to a bound of the range, stored in single precision, is usable. It is the
+test that a water value of the file is not read: in the deck the lower boundary file puts
+its sea surface temperature in the water columns of `TSK` before the copy, so the `-999`
+of the first CTest does not reach it.
 
 ## CTest
 
 | Test | What it runs | Passes when |
 | --- | --- | --- |
-| `WRFInput_SEBSkinInit` | the deck, with `TSK = -999` in the water column (8, 1) | 78 land columns hold `TSK`, 18 water columns hold 300 K (a water value is not read), and the log reports 78 and the largest distance from the restoring temperature, 10 K |
+| `WRFInput_SEBSkinInit` | the deck, with `TSK = -999` in the water column (8, 1) | 78 land columns hold `TSK`, 18 water columns hold 300 K, and the log reports 78 and the largest distance from the restoring temperature, 10 K |
 | `WRFInput_SEBSkinInit_Off` | `erf.radiation.seb_init_skin_from_file=false` | every column holds 300 K and the log has no report line |
 | `WRFInput_SEBSkinInit_TaggedLevel` | a file without water (`--all-land`); a second level made by tagging at the start on level 0 columns 2..5 x 2..5 | all 96 columns of level 0 hold `TSK`; the 64 fine columns hold the linear field at their centers; the log has no line for level 1 |
 | `WRFInput_SEBSkinInit_Restart` | two steps with a checkpoint after the first, then a restart from it | the restart's skin at step 2 is that of the first run, bit for bit; its log has the NOTE that the input is not used on a restart and no report line |
 | `WRFInput_SEBSkinInit_NoFile` | `erf.init_type=Uniform` | the run stops; the message names the input and says the file of level 0 gave no skin temperature |
-| `WRFInput_SEBSkinInit_NotTwoStream` | `erf.radiation_model=None` | the run stops; the message names the input and `erf.radiation_model = TwoStream` |
+| `WRFInput_SEBSkinInit_NotTwoStream` | `erf.radiation_model=None` | the run stops before the step-0 plotfile is written; the message names the input and `erf.radiation_model = TwoStream` |
 | `WRFInput_SEBSkinInit_Nested` | `--nest`; a second level from `wrfinput_d02` and `wrflowinp_d02` | level 0 as the first test; 62 fine land columns hold the `TSK` of `wrfinput_d02`, the 2 fine water columns 283 K; the log reports 78 and 62 |
-| `WRFInput_SEBSkinInit_NestedParentLow` | `--nest`; a second level from `wrfinput_d02`, no `erf.nc_low_file_1` | level 0 as the first test; only level 0 is reported; the log says level 1 takes the skin of level 0, interpolated |
+| `WRFInput_SEBSkinInit_NestedParentLow` | `--nest`; a second level from `wrfinput_d02`, no `erf.nc_low_file_1` | level 0 as the first test; only level 0 is reported; the fine columns over level 0 land away from water hold the level 0 field at their centers, the others a value inside the range of the level 0 land columns around them, none the value of `wrfinput_d02`; the log says level 1 takes the skin of level 0, interpolated |
 | `WRFInput_SEBSkinInit_AboveRange` | `TSK = 350` in the land column (8, 5), above `seb_prognostic_t_max_k = 340` | the run stops; the message names the input, counts 1 land column and prints the range 200 to 340 K |
 | `WRFInput_SEBSkinInit_RangeRaised` | `TSK = 350` there and `erf.radiation.seb_prognostic_t_max_k=360` | the run finishes and the column holds 350 K |
 | `WRFInput_SEBSkinInit_NotPrognostic` | `erf.radiation.seb_prognostic_enable=false` | the run stops; the message names the input and `seb_prognostic_enable` |
+| `WRFInput_SEBSkinInit_RangeReversed` | `seb_prognostic_t_min_k=340` and `seb_prognostic_t_max_k=200` | the run stops; the message names the two inputs and `0 < t_min_k < t_max_k` |
 | `WRFInput_SEBSkinInit_MPI` | the deck on 4 ranks (2 boxes, so 2 ranks hold none); MPI builds only | as the first test |
 | `WRFInput_SEBSkinInit_FlagOnLand_MPI` | `TSK = -999` in one land column of each box, on 2 ranks; MPI builds only | the run stops and the message counts 2 land columns, the sum over the ranks |
 | `WRFInput_SEBSkinInit_Nested_MPI` | the nested test on 3 ranks with `amr.max_grid_size=4`; MPI builds only | as the nested test |
@@ -177,21 +190,23 @@ building's column, ghost columns, two boxes and values that are not usable.
 | `WRFInput_SEBDeepInit_TaggedLevel` | as the skin's tagged test, with the deep input | all 96 columns of level 0 hold `TMN`; the 64 fine columns hold the linear field at their centers; no line for level 1 |
 | `WRFInput_SEBDeepInit_Nested` | `--nest`, `wrfinput_d02` and `wrflowinp_d02` | 62 fine land columns hold the `TMN` of `wrfinput_d02`, the 2 fine water columns 277.25 K; the log reports 78 and 62 |
 | `WRFInput_SEBDeepInit_NestedParentLow` | `--nest`, no `erf.nc_low_file_1` | as the nested test for `TMN`, while the log says the skin of level 1 is that of level 0 |
-| `WRFInput_SEBDeepInit_Restart` | two steps with a checkpoint after the first, then a restart | the restart's `seb_t_deep` and `seb_t_sfc` at step 2 are those of the first run, bit for bit; `seb_t_deep` holds `TMN`; the restart's log has no report line |
+| `WRFInput_SEBDeepInit_Restart` | two steps with a checkpoint after the first, then a restart | the restart's `seb_t_deep` and `seb_t_sfc` at step 2 are those of the first run, bit for bit; `seb_t_deep` holds `TMN`; the restart's log has no report line and has the NOTE that the input is not used on a restart |
 | `WRFInput_SEBDeepInit_OlderCheckpoint` | the first run without the deep input, the restart with it | every column of the restart holds 290 K; its skin is that of the first run, bit for bit; the log has the NOTE that the checkpoint has no `TwoStream_TDeep` |
 | `WRFInput_SEBDeepInit_DeepPrognostic` | the deep input with `seb_deep_prognostic_enable` | `seb_t_deep` holds `TMN` on land at step 0; at step 2 every land column is within 0.01 K of `TMN` and at least one differs from it; the log says it is the first value of the deep reservoir |
-| `WRFInput_SEBDeepInit_DeepPrognostic_Restart` | the same through a restart | `seb_t_deep` and `seb_t_sfc` at step 2 are those of the first run, bit for bit, and `seb_t_deep` is within 0.01 K of `TMN` |
+| `WRFInput_SEBDeepInit_DeepPrognostic_Restart` | the same through a restart, which sets another `seb_q_deep_default` (0.25) so that a deep moisture not read from the checkpoint would show | `seb_t_deep`, `seb_t_sfc` and the deep moisture `seb_q_deep` at step 2 are those of the first run, bit for bit, and `seb_t_deep` is within 0.01 K of `TMN` |
+| `WRFInput_SEBDeepInit_ReservoirCheckpoint` | the first run with `seb_deep_prognostic_enable` and no deep input, the restart with the deep input and no reservoir | `seb_t_deep` of the restart at step 2 is that of the first run at step 1, the checkpoint's, bit for bit; the log has the NOTE that `TwoStream_QDeep` of the checkpoint is not read, the NOTE that the deep temperature read no longer evolves, and the NOTE that the input is not used on a restart |
+| `WRFInput_SEBDeepInit_RegridLevel` | a file without water; the tagging starts at 0.5 s, so the second level is made by the regrid before step 2 | the step-0 plotfile has one level that holds `TMN`; at step 2 level 0 holds `TMN` and the 64 fine columns hold the linear field at their centers |
 | `WRFInput_SEBDeepInit_RestartInputOff` | the first run with the deep input, the restart without it | the first run holds `TMN` at step 2; every column of the restart holds 290 K; the log has the NOTE that the checkpoint's `TwoStream_TDeep` is not read |
 | `WRFInput_SEBDeepInit_Nested_Restart` | the nested test through a restart (two-way coupling) | `seb_t_deep` and `seb_t_sfc` at step 2 are those of the first run on both levels, bit for bit; the nest holds its file's `TMN`; a level 0 land column under the nest holds the mean of the nest's land `TMN` over it |
 | `WRFInput_SEBDeepInit_NoTMN` | a file without `TMN` (`--no-tmn`) | the run stops; the message names the input and says the file of level 0 gave no usable `TMN` |
 | `WRFInput_SEBDeepInit_NoFile` | `erf.init_type=Uniform`, the skin input off | the same stop |
 | `WRFInput_SEBDeepInit_FlagOnWater` | `TMN = -999` in the water column (8, 1) | the same stop: the reader does not keep a field with a value below 0 K, on water too |
-| `WRFInput_SEBDeepInit_NotTwoStream` | `erf.radiation_model=None`, the skin input off | the run stops; the message names the input and `erf.radiation_model = TwoStream` |
+| `WRFInput_SEBDeepInit_NotTwoStream` | `erf.radiation_model=None`, the skin input off | the run stops before the step-0 plotfile is written; the message names the input and `erf.radiation_model = TwoStream` |
 | `WRFInput_SEBDeepInit_AboveRange` | `TMN = 350` in the land column (8, 5) | the run stops; the message names the input, counts 1 land column and prints the range 200 to 340 K |
 | `WRFInput_SEBDeepInit_BelowRange` | `TMN = 150` there, below `seb_prognostic_t_min_k = 200` | the same stop |
 | `WRFInput_SEBDeepInit_RangeRaised` | `TMN = 350` there and `erf.radiation.seb_prognostic_t_max_k=360` | the run finishes and the column holds 350 K |
 | `WRFInput_SEBDeepInit_NotPrognostic` | `erf.radiation.seb_prognostic_enable=false`, the skin input off | the run stops; the message names the input and `seb_prognostic_enable` |
-| `WRFInput_SEBDeepInit_MPI` | the first deep test on 4 ranks; MPI builds only | `TMN` on land at step 0 and step 2 |
+| `WRFInput_SEBDeepInit_MPI` | the deck with the deep input, two steps, on 4 ranks (no changed water value, no check of the skin or of the log's wording); MPI builds only | `TMN` on land and 290 K on water at step 0 and step 2; the log reports 78 |
 | `WRFInput_SEBDeepInit_AboveRange_MPI` | `TMN = 350` in one land column of each box, on 2 ranks; MPI builds only | the run stops and the message counts 2 land columns |
 | `WRFInput_SEBDeepInit_Nested_MPI` | the nested test on 3 ranks with `amr.max_grid_size=4`; MPI builds only | as the nested test |
 | `WRFInput_SEBDeepInit_Restart_MPI` | the restart test on 3 ranks; MPI builds only | as the restart test |

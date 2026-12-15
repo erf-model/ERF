@@ -472,12 +472,11 @@ function(build_erf_lib erf_lib_name)
                    ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp)
   endif()
 
-  # Coupling source is present only on coupling branches.
-  # Build/link branches should compile without requiring this file.
-  if(EXISTS "${SRC_DIR}/Coupling/ERF_to_REMORA.cpp")
-    target_sources(${erf_lib_name} PRIVATE
-                   ${SRC_DIR}/Coupling/ERF_to_REMORA.cpp)
-  endif()
+  # The ERF side of the coupling to an ocean model, which a driver (COASTER) runs.
+  # Compiled in every build, as in GNU make: timeStep calls into it, and it does
+  # nothing unless a driver supplies coupled fields.
+  target_sources(${erf_lib_name} PRIVATE
+                 ${SRC_DIR}/Coupling/ERF_to_REMORA.cpp)
 
   target_sources(${erf_lib_name}
      PRIVATE
@@ -541,6 +540,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Initialization/ERF_WRFSurfaceFields.cpp
        ${SRC_DIR}/Initialization/ERF_InitCustomPertState.cpp
        ${SRC_DIR}/Initialization/ERF_InitCustomTerrain.cpp
+       ${SRC_DIR}/Initialization/ERF_InitFromCustomBinary.cpp
        ${SRC_DIR}/Initialization/ERF_InitFromHSE.cpp
        ${SRC_DIR}/Initialization/ERF_InitFromInputSounding.cpp
        ${SRC_DIR}/Initialization/ERF_InitGeowind.cpp
@@ -566,6 +566,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/IO/ERF_Plotfile2DFill.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DMetadata.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DCloudOptics.cpp
+       ${SRC_DIR}/IO/ERF_Plotfile2DCloudyPBL.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DWaterPath.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DPrecip.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DSampledField.cpp
@@ -647,7 +648,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/MaterialProperties/ERF_MaterialProperties.cpp
        ${SRC_DIR}/PBL/ERF_ComputeDiffusivityMYJ.cpp
        ${SRC_DIR}/PBL/ERF_ComputeDiffusivityMYNN25.cpp
-       ${SRC_DIR}/PBL/ERF_ComputeDiffusivityMYNNEDMF.cpp
+       ${SRC_DIR}/PBL/MYNNEDMF/ERF_MYNNEDMFCoupling.cpp
        ${SRC_DIR}/PBL/ERF_ComputeDiffusivityYSU.cpp
        ${SRC_DIR}/PBL/ERF_ComputeDiffusivityMRF.cpp
        ${SRC_DIR}/Radiation/ERF_TopographicShading.cpp
@@ -663,6 +664,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreHydrologyState.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestorePrecipRate.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSnowState.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSoilIceState.cpp
        ${SRC_DIR}/Refinement/ERF_Tagging.cpp
        ${SRC_DIR}/Refinement/ERF_RefineBox.cpp
        ${SRC_DIR}/Refinement/ERF_RefineHurricane.cpp
@@ -693,11 +695,11 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/TimeIntegration/ERF_AdvanceRadiation.cpp
        ${SRC_DIR}/TimeIntegration/ERF_MakeFastCoeffs.cpp
        ${SRC_DIR}/TimeIntegration/ERF_MakeTauTerms.cpp
+       ${SRC_DIR}/TimeIntegration/ERF_ImplicitReflux.cpp
        ${SRC_DIR}/TimeIntegration/ERF_SlowRhsPre.cpp
        ${SRC_DIR}/TimeIntegration/ERF_SlowRhsPost.cpp
        ${SRC_DIR}/TimeIntegration/ERF_Substep_NS.cpp
        ${SRC_DIR}/TimeIntegration/ERF_CFFluxHistory.cpp
-       ${SRC_DIR}/TimeIntegration/ERF_MomentumReflux.cpp
        ${SRC_DIR}/TimeIntegration/ERF_Substep_T.cpp
        ${SRC_DIR}/TimeIntegration/ERF_Substep_MT.cpp
        ${SRC_DIR}/Utils/ERF_AverageDown.cpp
@@ -797,6 +799,7 @@ function(build_erf_lib erf_lib_name)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/IO>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/LinearSolvers>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/PBL>)
+  target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/PBL/MYNNEDMF>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/Refinement>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/Radiation/TwoStream>)
   target_include_directories(${erf_lib_name} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Source/SourceTerms>)

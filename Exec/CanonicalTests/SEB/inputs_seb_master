@@ -60,14 +60,14 @@ erf.radiation.seb_lh_default          = 0.0     # Latent heat flux LE [W/m2], li
 erf.radiation.seb_diagnostic_enable   = false   # Compute and report the residual R (radiation CSV columns SEB_residual_mean/max). Bool. Default false.
 erf.radiation.seb_prognostic_enable   = false   # Evolve T_s and q_s by force-restore on every level (also turns on the two above, with a NOTE). Not with a land model that supplies the surface temperature. Bool. Default false.
 erf.rad_t_sfc                         = 300.0   # Initial skin temperature T_s [K] (and the radiation's surface temperature without another source). Required by the two-stream model, > 0.
-erf.radiation.seb_t_deep_default      = 300.0   # Deep temperature T_deep [K] the skin restores to. > 0. Default 300.
+erf.radiation.seb_t_deep_default      = 300.0   # Deep temperature T_deep [K] the skin restores to. > 0. Not tested against [seb_prognostic_t_min_k, seb_prognostic_t_max_k]. Default 300.
 erf.radiation.seb_surface_heat_capacity = 2.0e4 # Surface heat capacity C_s [J/m2/K], > 0 (stops at start-up otherwise). With seb_soil_type and not given: derived from the soil (section 5). Default 2.0e4.
 erf.radiation.seb_restore_timescale_s = 86400.0 # Restore period tau [s], > 0 (stops at start-up otherwise). Default 86400 (a day).
 erf.radiation.seb_q_sfc_default       = 0.0     # Initial q_s: with the prognostic balance a volumetric water content [m3/m3]. Clamped to [0, 1]. Default 0.
 erf.radiation.seb_q_deep_default      = 0.0     # q_deep q_s restores to, same units. Clamped to [0, 1]. Default 0 (with the moisture coupling a NOTE flags a value below the wilting point: it dries the soil).
 erf.radiation.seb_moisture_layer_depth_m = 0.1  # Depth d_s [m] of the soil layer q_s describes, > 0 (stops at start-up otherwise). Default 0.1.
 erf.radiation.seb_moisture_restore_timescale_s = 86400.0  # Restore period tau_q [s] of q_s, > 0 (stops at start-up otherwise). Default 86400.
-erf.radiation.seb_prognostic_t_min_k  = 200.0   # Lower clamp of T_s after each update [K]. Default 200.
+erf.radiation.seb_prognostic_t_min_k  = 200.0   # Lower clamp of T_s after each update [K]. With seb_prognostic_enable the run stops unless 0 < t_min_k < t_max_k. Default 200.
 erf.radiation.seb_prognostic_t_max_k  = 340.0   # Upper clamp of T_s [K]. Default 340.
 erf.radiation.seb_prognostic_q_min    = 0.0     # Lower clamp of q_s, in [0, 1]. Default 0.
 erf.radiation.seb_prognostic_q_max    = 1.0     # Upper clamp of q_s, in [0, 1]. Default 1.
@@ -145,6 +145,8 @@ erf.radiation.seb_leaf_area_index     = 2.0     # Leaf area index [m2/m2], >= 0,
 erf.plot2d_vars_1 = seb_t_sfc seb_q_sfc seb_hfx seb_lh t_surf q_surf sensible_heat_flux latent_heat_flux
 #   seb_t_sfc, seb_q_sfc  the balance's T_s [K] and q_s
 #   seb_hfx, seb_lh       the H and LE [W/m2] the balance removed
+#   seb_ground_heat_flux  (not requested above) the heat [W/m2] the last update conducted into
+#                         the deep soil, C_s (2 pi / tau) (T_s - T_deep), plus seb_grdflx_default
 #   t_surf, q_surf        the surface layer's surface potential temperature and mixing ratio
 #   sensible_heat_flux, latent_heat_flux   what the surface layer applies to the air [W/m2]
 erf.radiation.diag_enable     = true            # Write the radiation CSV (domain means per level and call):

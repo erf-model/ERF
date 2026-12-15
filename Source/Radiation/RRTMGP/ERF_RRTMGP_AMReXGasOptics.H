@@ -212,7 +212,15 @@ add_tau_minor (RealT& tau, MinorSpecies<RealT> const& m, int idx_tropo, int idx_
                 if (m.scale_by_complement(imnr)) { // scale by densities of all gases but the special one
                     scaling = scaling * (1. - mycol_gas_imnr * vmr_fact * dry_fact);
                 } else {
+#ifdef AMREX_USE_FLOAT
+                    // Group the dimensionless ratio first: scaling and mycol_gas_imnr are
+                    // both column amounts, and their product overflows single precision
+                    // (#5470). Double precision keeps the library's order, so that it
+                    // matches the Kokkos backend bit for bit.
+                    scaling = scaling *      (mycol_gas_imnr * vmr_fact * dry_fact);
+#else
                     scaling = scaling *       mycol_gas_imnr * vmr_fact * dry_fact;
+#endif
                 }
             }
         } // minor_scales_with_density(imnr)

@@ -5,11 +5,7 @@ on:
     types:
       - synchronize
 
-# This mirrors PostPR, and exists for the same reason: a pull_request event
-# from a fork gets a read-only GITHUB_TOKEN whatever the permissions block
-# says, so this workflow cannot cancel anything itself. Its only purpose is
-# to be a workflow_run trigger for CancelStaleCI, which then runs in
-# base-repo context where actions: write is actually granted.
+# Beacon to trigger CancelStaleCI via workflow_run (fork PRs get a read-only token).
 
 permissions: {}
 

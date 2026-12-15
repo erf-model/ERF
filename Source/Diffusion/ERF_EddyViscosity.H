@@ -11,6 +11,8 @@
 #include "ERF_EOS.H"
 #include "ERF_EB.H"
 
+namespace mynnedmf { class MYNNEDMFState; }
+
 /** Compute turbulent viscosity and related flux fields for the configured turbulence model. */
 void
 ComputeTurbulentViscosity (double dt,
@@ -41,7 +43,8 @@ ComputeTurbulentViscosity (double dt,
                            const amrex::MultiFab* qheating_rates = nullptr,
                            const amrex::MultiFab* terrain_blank = nullptr,
                            const amrex::MultiFab* forest_drag = nullptr,
-                           const amrex::MultiFab* Q_fire_atm = nullptr);
+                           const amrex::MultiFab* Q_fire_atm = nullptr,
+                           mynnedmf::MYNNEDMFState* mynnedmf_state = nullptr);
 
 /** Compute LES turbulent viscosity and dissipation.
  *

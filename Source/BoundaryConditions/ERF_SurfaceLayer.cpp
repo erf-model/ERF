@@ -510,6 +510,7 @@ SurfaceLayer::update_fluxes (const int& lev,
                              const std::unique_ptr<MultiFab>& walldist,
                              int max_iters)
 {
+    BL_PROFILE("SurfaceLayer::update_fluxes()");
     auto reset_failure = [this] () {
         auto* failure = m_surface_conversion_failure.dataPtr();
         ParallelFor(1, [=] AMREX_GPU_DEVICE (int) noexcept
@@ -1034,8 +1035,9 @@ SurfaceLayer::fill_planar_boundary (const int& lev, MultiFab& mf)
 void
 SurfaceLayer::set_land_roughness (int lev, const MultiFab& z0_columns)
 {
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(land_roughness_from_map(),
-        "SurfaceLayer::set_land_roughness needs most.roughness_type_land = vegetation_table");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(land_roughness_is_fixed(),
+        "SurfaceLayer::set_land_roughness needs most.roughness_type_land = constant or "
+        "vegetation_table");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_face.coordDir() == 2 && m_face.isLow() &&
                                      m_terrain_type != TerrainType::EB,
         "SurfaceLayer::set_land_roughness is defined for the planar z-low face only");
@@ -3647,13 +3649,14 @@ SurfaceLayer::update_pblh (const int& lev,
                            MultiFab* z_phys_cc,
                            const MoistureComponentIndices& moisture_indices)
 {
+    BL_PROFILE("SurfaceLayer::update_pblh()");
     if (pblh_type == PBLHeightCalcType::MYNN25) {
         MYNNPBLH estimator;
         compute_pblh(lev, vars, z_phys_cc, estimator, moisture_indices);
-    } else if (pblh_type == PBLHeightCalcType::YSU || pblh_type == PBLHeightCalcType::MRF)
+    } else if (pblh_type == PBLHeightCalcType::MYNNEDMF ||
+               pblh_type == PBLHeightCalcType::YSU || pblh_type == PBLHeightCalcType::MRF)
     {
-        //amrex::Error("YSU/MRF PBLH calc not implemented yet");
-        // PBLH for MRF/YSU is computed inside ComputeDiffusivityMRF
+        // PBLH for MYNNEDMF/MRF/YSU is computed by that PBL scheme
         // and written back via set_pblh(). Nothing to do here.
     }
 }

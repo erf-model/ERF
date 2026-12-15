@@ -1,6 +1,8 @@
 #ifndef ERF_SEB_SKIN_INIT_H_
 #define ERF_SEB_SKIN_INIT_H_
 
+#include <limits>
+#include <AMReX_Algorithm.H>
 #include <AMReX_GpuQualifiers.H>
 #include <AMReX_INT.H>
 #include <AMReX_Math.H>
@@ -26,13 +28,25 @@
  *
  * A value outside the range would be moved to the nearest bound by the first update of the
  * balance, so it is refused here.
+ *
+ * The initial file stores the field in single precision. In a double precision build a
+ * file value equal to a bound that single precision cannot hold (250.15 K reads as
+ * 250.149994 K) would lie outside the range by that rounding, at most 1.6e-5 K at 340 K.
+ * Each bound is therefore moved outward to its own single precision value when that lies
+ * outside. A single precision build is not changed. A bound beyond the largest single
+ * precision value is left as given, since converting it is not defined.
  */
 [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 bool
 seb_skin_init_usable (const amrex::Real temperature, const amrex::Real t_lo,
                       const amrex::Real t_hi) noexcept
 {
-    return amrex::Math::isfinite(temperature) && temperature >= t_lo && temperature <= t_hi;
+    const auto float_max = static_cast<amrex::Real>(std::numeric_limits<float>::max());
+    const amrex::Real lo = (amrex::Math::abs(t_lo) <= float_max)
+        ? amrex::min(t_lo, static_cast<amrex::Real>(static_cast<float>(t_lo))) : t_lo;
+    const amrex::Real hi = (amrex::Math::abs(t_hi) <= float_max)
+        ? amrex::max(t_hi, static_cast<amrex::Real>(static_cast<float>(t_hi))) : t_hi;
+    return amrex::Math::isfinite(temperature) && temperature >= lo && temperature <= hi;
 }
 
 /** @brief What seb_init_skin_from_file did on the boxes of this rank. */

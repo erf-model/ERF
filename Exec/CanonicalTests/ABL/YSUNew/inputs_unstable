@@ -1,6 +1,6 @@
 # ------------------  INPUTS TO MAIN PROGRAM  -------------------
 # Unstable Atmospheric Boundary Layer Test Case - YSU Scheme
-# 
+#
 # Unstable conditions characterized by:
 #   - Strong surface heat flux (heating)
 #   - Superadiabatic temperature near surface (dθ/dz < 0)

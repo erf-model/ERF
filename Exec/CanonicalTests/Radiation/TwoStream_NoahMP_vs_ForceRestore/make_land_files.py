@@ -8,7 +8,7 @@ Exec/RegTests/NoahMP_Ideal (IVGTYP 10, silty clay loam, 290 K soil at 0.25 m3/m3
 case's grids:
 
   level 0  8 x 8 cells of 250 m (amr.n_cell 8 8, geometry.prob_extent 2000 2000);
-  level 1  8 x 8 cells of 125 m over the middle 4 x 4 of level 0 (erf.centre.in_box
+  level 1  8 x 8 cells of 125 m over the middle 4 x 4 of level 0 (erf.center.in_box
            500 to 1500 m): parent cell (3, 3), 1-based, ratio 2.
 
 With --barren the land is instead bare (IVGTYP 16, barren or sparsely vegetated; no

@@ -72,6 +72,66 @@ set_test_mapfactor (MultiFab& mf, const Geometry& geom, const Real amp)
     }
 }
 
+// Exclude immersed buildings near the boundary of the union of fine-grid boxes,
+// not at internal FAB boundaries. Coverage ghosts are filled from neighboring
+// fine boxes; uncovered ghosts (including nonperiodic domain exterior) stay zero.
+void
+buffer_immersed_building_edges (MultiFab& cell, MultiFab* xface, MultiFab* yface,
+                                MultiFab* zface, const BoxArray& ba2d,
+                                const Geometry& geom, int width)
+{
+    int ng = cell.nGrow();
+    if (xface) { ng = std::max(ng, xface->nGrow()); }
+    if (yface) { ng = std::max(ng, yface->nGrow()); }
+    if (zface) { ng = std::max(ng, zface->nGrow()); }
+
+    iMultiFab covered(ba2d, cell.DistributionMap(), 1,
+                     IntVect(width + ng + 1, width + ng + 1, 0));
+    covered.setVal(0);
+    covered.setVal(1, 0, 1, 0);
+    covered.FillBoundary(geom.periodicity());
+
+    iMultiFab keep(ba2d, cell.DistributionMap(), 1, IntVect(ng + 1, ng + 1, 0));
+    for (MFIter mfi(keep); mfi.isValid(); ++mfi) {
+        const auto cov = covered.const_array(mfi);
+        const auto dst = keep.array(mfi);
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
+            int active = cov(i,j,0);
+            for (int d = 1; d <= width && active; ++d) {
+                active = cov(i-d,j,0) && cov(i+d,j,0) &&
+                         cov(i,j-d,0) && cov(i,j+d,0);
+            }
+            dst(i,j,0) = active;
+        });
+    }
+
+    for (MFIter mfi(cell); mfi.isValid(); ++mfi) {
+        const auto mask = keep.const_array(mfi);
+        const auto blank = cell.array(mfi);
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            if (!mask(i,j,0)) { blank(i,j,k) = 0.0; }
+        });
+    }
+    auto clear_faces = [&] (MultiFab* face, int dir) {
+        if (!face) { return; }
+        for (MFIter mfi(*face); mfi.isValid(); ++mfi) {
+            const auto mask = keep.const_array(mfi);
+            const auto blank = face->array(mfi);
+            ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                bool active = mask(i,j,0);
+                if (dir == 0) { active = active && mask(i-1,j,0); }
+                if (dir == 1) { active = active && mask(i,j-1,0); }
+                if (!active) { blank(i,j,k) = 0.0; }
+            });
+        }
+        face->FillBoundary(geom.periodicity());
+    };
+    clear_faces(xface, 0);
+    clear_faces(yface, 1);
+    clear_faces(zface, 2);
+    cell.FillBoundary(geom.periodicity());
+}
+
 } // namespace
 using namespace erf_detail_MakeNewArrays;
 
@@ -276,6 +336,12 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     if (solverChoice.compressibility_type[lev] == CompressibilityType::FullyCompressible) {
         lagged_delta_rt[lev].define(ba, dm, 1, 1);
         lagged_delta_rt[lev].setVal(zero);
+    }
+
+    // The lagged microphysical heating starts at zero: the first step heats impulsively
+    if (solverChoice.lagged_mp_heating) {
+        mp_heating[lev] = std::make_unique<MultiFab>(ba, dm, 1, 0);
+        mp_heating[lev]->setVal(zero);
     }
 
     // We use these for advecting the slow variables, whether anelastic, pseudo-incompressible or compressible
@@ -503,8 +569,7 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
                                                    // sampling marker in a cell - 2 components
 #endif
 
-    if(solverChoice.init_type == InitType::HindCast and
-        solverChoice.hindcast_lateral_forcing) {
+    if (solverChoice.custom_binary_lateral_forcing) {
 
         int ncomp_extra = 2;
         int nvars = vars_new[lev].size();
@@ -541,8 +606,7 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     }
 
 
-    if(solverChoice.init_type == InitType::HindCast and
-        solverChoice.hindcast_surface_bcs)
+    if (solverChoice.custom_binary_surface_forcing)
 
     {
         const MultiFab& src = vars_new[lev][0];
@@ -610,8 +674,8 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
         topographic_radiation.define_level(lev, ba2d[lev], dm, geom[lev]);
     }
 
-    // Every radiation model needs whole columns; check this level's grids before any of them
-    // sees them
+    // Check column-layout requirements before the affected physics sees this level.
+    check_ibseb_level_grid(lev, ba);
     check_rad_level_grids(lev, ba);
 
     // Two-stream radiation: the model owns its 2D surface property fields.
@@ -649,6 +713,9 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     lmask_lev[lev][0] = std::make_unique<iMultiFab>(ba2d[lev],dm,1,ngv);
     lmask_lev[lev][0]->setVal(solverChoice.is_land[lev]);
     lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
+    if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+        capture_underlying_landmask(lev);
+    }
 
     land_type_lev[lev].resize(1);
     land_type_lev[lev][0] = std::make_unique<iMultiFab>(ba2d[lev],dm,1,ngv);
@@ -728,8 +795,8 @@ ERF::define_column_kextent (int lev, const BoxArray& ba, const DistributionMappi
 {
     if (grids_are_split_in_z(ba))
     {
-        bool implicit_var   = (solverChoice.implicit_thermal_diffusion ||
-                               solverChoice.implicit_momentum_diffusion);
+        bool implicit_var   = (solverChoice.do_implicit_thermal_diffusion(lev) ||
+                               solverChoice.do_implicit_momentum_diffusion(lev));
         bool implicit_stage = false;
         if (lev < solverChoice.vert_implicit_fac.size()) {
             for (int nrk(0); nrk < solverChoice.vert_implicit_fac[lev].size(); ++nrk) {
@@ -837,7 +904,7 @@ ERF::update_diffusive_arrays (int lev, const BoxArray& ba, const DistributionMap
         Tau[lev][TauType::tau12] = std::make_unique<MultiFab>( ba12, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau12]->setVal(zero);
         Tau[lev][TauType::tau13] = std::make_unique<MultiFab>( ba13, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau13]->setVal(zero);
         Tau[lev][TauType::tau23] = std::make_unique<MultiFab>( ba23, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau23]->setVal(zero);
-        if (l_use_terrain || (l_Surf_X || l_Surf_Y)) {
+        if (l_use_terrain || SolverChoice::mesh_type == MeshType::StretchedDz || (l_Surf_X || l_Surf_Y)) {
             Tau[lev][TauType::tau21] = std::make_unique<MultiFab>( ba12, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau21]->setVal(zero);
             Tau[lev][TauType::tau31] = std::make_unique<MultiFab>( ba13, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau31]->setVal(zero);
             Tau[lev][TauType::tau32] = std::make_unique<MultiFab>( ba23, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau32]->setVal(zero);
@@ -873,7 +940,7 @@ ERF::update_diffusive_arrays (int lev, const BoxArray& ba, const DistributionMap
             }
         }
 
-        if (l_implicit_diff && solverChoice.implicit_momentum_diffusion)
+        if (l_implicit_diff && solverChoice.do_implicit_momentum_diffusion(lev))
         {
             Tau_corr[lev][0] = std::make_unique<MultiFab>( ba13, dm, 1, IntVect(1,1,1) ); // Tau31
             Tau_corr[lev][1] = std::make_unique<MultiFab>( ba23, dm, 1, IntVect(1,1,1) ); // Tau32
@@ -1055,7 +1122,7 @@ ERF::build_zphys_nd (int lev, const MultiFab* crse_znd, MultiFab& dst, double ti
 }
 
 void
-ERF::init_zphys (int lev, double elapsed_time)
+ERF::init_zphys (int lev, double elapsed_time, bool make_immersed_geometry)
 {
     // For EB, z_phys_nd was already initialized with the correct z_offset by init_default_zphys.
     // The terrain-fitting (BTF) done below is irrelevant for a flat EB mesh and would clobber
@@ -1070,7 +1137,10 @@ ERF::init_zphys (int lev, double elapsed_time)
     {
         build_zphys_nd(lev, (lev > 0) ? z_phys_nd[lev-1].get() : nullptr, *z_phys_nd[lev], elapsed_time);
 
-        z_phys_nd[lev]->FillBoundary(geom[lev].periodicity());
+        // Periodicity takes the period lengths, not flags; keep x/y, drop z
+        IntVect xy_period = geom[lev].periodicity().intVect();
+        xy_period[2] = 0;
+        z_phys_nd[lev]->FillBoundary(Periodicity(xy_period));
 
         if (lev == 0) {
             Real zmax = z_phys_nd[0]->max(0,0,false);
@@ -1125,8 +1195,14 @@ ERF::init_zphys (int lev, double elapsed_time)
         validate_flat_terrain(lev, *z_phys_nd[lev], zlevels_stag[lev]);
     }
 
-    if (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
-        solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+    if (make_immersed_geometry &&
+        (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
+         solverChoice.buildings_type == BuildingsType::ImmersedForcing)) {
+        // Building heights over fitted terrain are physical AGL values. The EB geometry
+        // therefore cannot be made in initializeEB(): invert the roof through this level's
+        // completed mapped mesh first, then blank from that level-specific geometry.
+        if (defer_fitted_building_eb()) { build_fitted_building_eb(lev); }
+        build_immersed_building_heights(lev);
         make_terrain_blanking(lev);
         check_if_cf_mismatch(lev);
         const bool forcing_active = immersed_forcing_active(lev);
@@ -1140,22 +1216,9 @@ ERF::init_zphys (int lev, double elapsed_time)
             init_immersed_forcing(lev);
         }
 
-        // Mark immersed solids as landmask = 2 only where their forcing is active.
-        // Immersed terrain has no resolution cutoff.
-        if (forcing_active) {
-            for (MFIter mfi(*lmask_lev[lev][0]); mfi.isValid(); ++mfi) {
-                const Box& bx2d = mfi.growntilebox();
-                auto lmask_arr = lmask_lev[lev][0]->array(mfi);
-                const auto& t_blank_arr = terrain_blanking[lev]->array(mfi);
-
-                amrex::ParallelFor(bx2d, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
-                    // Use k=0 for the terrain_blanking field
-                    if (t_blank_arr(i, j, 0) > 0.0) {
-                        lmask_arr(i, j, k) = 2;
-                    }
-                });
-            }
-        }
+        // Immersed terrain has no resolution cutoff. This also restores stale
+        // building landmask values if a buffered patch edge moves on regrid.
+        if (forcing_active) { sync_immersed_landmask(lev); }
     }
 
     // Compute the min dz and pass to the micro model
@@ -1217,8 +1280,13 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
 
     if (solverChoice.terrain_type == TerrainType::ImmersedForcing ||
         solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
-        // This assumes we have already remade the EBGeometry
+        // Regridding changes both the level grids and, for a fileless real-data level, the
+        // interpolated z_phys. Rebuild its mapped roof and EB factories before blanking.
+        if (defer_fitted_building_eb()) { build_fitted_building_eb(lev); }
+        build_immersed_building_heights(lev);
         make_terrain_blanking(lev);
+        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+            immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
         check_if_cf_mismatch(lev);
     }
 
@@ -1227,13 +1295,55 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
     micro->Set_dzmin(lev, dzmin);
 }
 
+void
+ERF::capture_underlying_landmask (int lev)
+{
+    if (lmask_lev[lev].empty() || !lmask_lev[lev][0]) { return; }
+
+    const auto& mask = *lmask_lev[lev][0];
+    underlying_lmask_lev[lev] = std::make_unique<iMultiFab>(
+        mask.boxArray(), mask.DistributionMap(), 1, mask.nGrowVect());
+    iMultiFab::Copy(*underlying_lmask_lev[lev], mask, 0, 0, 1, mask.nGrowVect());
+}
+
+void
+ERF::sync_immersed_landmask (int lev)
+{
+    if (lmask_lev[lev].empty() || !lmask_lev[lev][0]) { return; }
+    const bool building = solverChoice.buildings_type == BuildingsType::ImmersedForcing;
+    if (building && !underlying_lmask_lev[lev]) {
+        capture_underlying_landmask(lev);
+    }
+    for (MFIter mfi(*lmask_lev[lev][0]); mfi.isValid(); ++mfi) {
+        // Surface arrays retain one projected FAB for every three-dimensional grid.
+        // When grids are stacked in z, only the projected FAB paired with the bottom
+        // grid owns this surface column; an upper grid's terrain_blanking FAB does not
+        // contain k=0.
+        if (grids[lev][mfi.index()].smallEnd(2) != geom[lev].Domain().smallEnd(2)) { continue; }
+        const auto land = lmask_lev[lev][0]->array(mfi);
+        const auto blank = terrain_blanking[lev]->const_array(mfi);
+        if (building) {
+            const auto underlying = underlying_lmask_lev[lev]->const_array(mfi);
+            ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                land(i,j,k) = (blank(i,j,0) > 0.0) ? 2 : underlying(i,j,k);
+            });
+        } else {
+            ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                if (blank(i,j,0) > 0.0) { land(i,j,k) = 2; }
+            });
+        }
+    }
+    lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
+}
+
 /**
  * The immersed terrain's (or buildings') solid fraction on level lev, one minus the EB volume
  * fraction, with fractions below eb2.small_volfrac (almost fluid cells) set to zero in the valid
  * cells and in the ghost cells FillBoundary fills; with the face-centered factories, the same on
  * the faces. A fresh start, a regrid and a restart all build it here, so a restarted run forces
  * the same cells as the run it continues. On levels coarser than the building cutoff, all
- * allocated masks are zero.
+ * allocated masks are zero. On finer immersed-building levels, the configurable lateral
+ * patch-edge buffer is applied after the EB-derived masks are built.
  *
  * @param lev Integer specifying the level
  */
@@ -1273,7 +1383,7 @@ ERF::make_terrain_blanking (int lev)
     terrain_blanking[lev]->FillBoundary(geom[lev].periodicity());
 
 #if USE_FC_FACTORY
-    if (!use_native_fc_factories()) { return; }
+    if (use_native_fc_factories()) {
 
     // Face-centered terrain blanking from face-centered EB volume fractions
     terrain_blanking_xface[lev]->setVal(one);
@@ -1319,7 +1429,18 @@ ERF::make_terrain_blanking (int lev)
     terrain_blanking_xface[lev]->FillBoundary(geom[lev].periodicity());
     terrain_blanking_yface[lev]->FillBoundary(geom[lev].periodicity());
     terrain_blanking_zface[lev]->FillBoundary(geom[lev].periodicity());
+    }
 #endif
+
+    if (lev > 0 && solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+        solverChoice.terrain_type != TerrainType::ImmersedForcing &&
+        solverChoice.if_building_edge_ncells > 0) {
+        buffer_immersed_building_edges(*terrain_blanking[lev],
+                                       terrain_blanking_xface[lev].get(),
+                                       terrain_blanking_yface[lev].get(),
+                                       terrain_blanking_zface[lev].get(),
+                                       ba2d[lev], geom[lev], solverChoice.if_building_edge_ncells);
+    }
 }
 
 void

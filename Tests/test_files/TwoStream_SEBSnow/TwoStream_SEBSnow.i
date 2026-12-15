@@ -3,7 +3,8 @@
 # erf.radiation.seb_snow_enable puts one bulk snow layer on the two-stream
 # force-restore surface (Source/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSnow.H), the
 # snow routine of the ISBA scheme as in Douville, Royer and Mahfouf (1995,
-# Climate Dynamics 12, 21-35), Sec. 2.1, for bare ground.
+# Climate Dynamics 12, 21-35), Sec. 2.1. The deck is bare ground; the legs of
+# the test add a vegetation type and the snow roughness length.
 #
 # Tests/RunTwoStreamSEBSnow.cmake runs this deck in several legs and
 # check_two_stream_seb_snow.py (this folder) checks them against the paper's
@@ -42,7 +43,7 @@ erf.plot_file_1 = plt
 erf.plot_int_1 = -1
 erf.plot2d_file_1 = plt2d
 erf.plot2d_int_1 = 1
-erf.plot2d_vars_1 = seb_t_sfc seb_q_sfc seb_lh seb_sw_net seb_snow_swe seb_snowfall_total seb_snow_sublimation_total seb_snow_melt_total seb_rain_total seb_runoff_total precip_rain_accum precip_frozen_accum
+erf.plot2d_vars_1 = seb_t_sfc seb_q_sfc seb_lh seb_sw_net seb_ground_heat_flux seb_t_deep seb_snow_swe seb_snowfall_total seb_snow_sublimation_total seb_snow_melt_total seb_rain_total seb_runoff_total precip_rain_accum precip_frozen_accum z0 u_star
 
 erf.use_gravity = true
 erf.molec_diff_type = "None"

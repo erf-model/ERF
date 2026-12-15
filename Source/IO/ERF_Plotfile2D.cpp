@@ -10,6 +10,7 @@
 #include "ERF_Plotfile2DPrecip.H"
 #include "ERF_Plotfile2DWaterPath.H"
 #include "ERF_Plotfile2DCloudOptics.H"
+#include "ERF_Plotfile2DCloudyPBL.H"
 #include "ERF_NCPlotFile.H"
 #include "ERF_NoahMPGitHash.H"
 #include "ERF_Plotfile2DUtils.H"
@@ -244,7 +245,11 @@ ERF::FillPlot2DVars (int lev,
     //    does (see the end of this routine).  A level whose grids all span the domain in z
     //    reads the fields themselves, as before.
     bool spans_z = true;
+    bool starts_at_ground = true;
     for (int ib = 0; ib < static_cast<int>(grids[lev].size()); ++ib) {
+        if (grids[lev][ib].smallEnd(2) != klo) {
+            starts_at_ground = false;
+        }
         if (grids[lev][ib].smallEnd(2) != klo || grids[lev][ib].bigEnd(2) != khi) {
             spans_z = false;
         }
@@ -326,6 +331,14 @@ ERF::FillPlot2DVars (int lev,
                derdat(i, j, k, mf_comp) = Compute_Z_AtWFace(i, j, 0, z_phys_arr);
             });
         }
+        mf_comp++;
+    }
+
+    if (containerHasElement(plot_var_names, "building_heights")) {
+        const MultiFab* heights = lev < static_cast<int>(immersed_building_heights.size()) ?
+                                  immersed_building_heights[lev].get() : nullptr;
+        plotfile2d::fill_component_from_klevel_or_value(
+            mf_dst, mf_comp, heights, 0, -999, 0);
         mf_comp++;
     }
 
@@ -521,12 +534,21 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     } // OLR
 
-    const Vector<std::string> topo_names = {"topographic_shadow", "terrain_direct_factor",
-        "terrain_incidence", "unshaded_sw_flux_dn", "terrain_sw_flux_dn"};
-    for (int n = 0; n < int(topo_names.size()); ++n) {
-        if (containerHasElement(plot_var_names, topo_names[n])) {
+    const Vector<std::pair<std::string, int>> topo_fields = {
+        {"topographic_shadow", TopographicShading::Shadow},
+        {"building_shadow", TopographicShading::BuildingShadow},
+        {"terrain_direct_factor", TopographicShading::TerrainDirectFactor},
+        {"building_direct_factor", TopographicShading::BuildingDirectFactor},
+        {"surface_direct_factor", TopographicShading::SurfaceDirectFactor},
+        {"terrain_incidence", TopographicShading::Incidence},
+        {"unshaded_sw_flux_dn", TopographicShading::UnshadedSW},
+        {"terrain_sw_flux_dn", TopographicShading::TerrainSW},
+        {"building_sw_flux_dn", TopographicShading::BuildingSW},
+        {"surface_sw_flux_dn", TopographicShading::SurfaceSW}};
+    for (const auto& [name, component] : topo_fields) {
+        if (containerHasElement(plot_var_names, name)) {
             plotfile2d::fill_component_from_klevel_or_value(mf_dst, mf_comp,
-                topographic_radiation.diagnostics(lev), 0, -999, n);
+                topographic_radiation.diagnostics(lev), 0, -999, component);
             ++mf_comp;
         }
     }
@@ -569,6 +591,32 @@ ERF::FillPlot2DVars (int lev,
             0, -999);
         mf_comp++;
     } // seb_lh
+
+    // The heat the balance passed to the ground at its last update, positive into the
+    // ground: the heat the force-restore update conducted into the deep soil,
+    // C_s (2 pi / tau) (T_s - T_deep), added to the balance's ground heat flux term
+    // (ForceRestoreLand::fill_ground_heat_flux).
+    if (containerHasElement(plot_var_names, "seb_ground_heat_flux")) {
+        if (!force_restore_land.fill_ground_heat_flux(lev, mf_dst, mf_comp)) {
+            plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
+        }
+        mf_comp++;
+    } // seb_ground_heat_flux
+
+    // The surface heat capacity the balance takes in its next step: with
+    // erf.radiation.seb_heat_capacity_from_soil_water each column's from its soil and
+    // its current deep water (ForceRestoreLand::fill_surface_heat_capacity). Building
+    // footprints and water columns, which the balance does not update, take -999.
+    if (containerHasElement(plot_var_names, "seb_surface_heat_capacity")) {
+        const MultiFab* footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                                  ? two_stream_rad.building_footprint(lev) : nullptr;
+        const iMultiFab* land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                                   ? lmask_lev[lev][0].get() : nullptr;
+        if (!force_restore_land.fill_surface_heat_capacity(lev, mf_dst, mf_comp, footprint, land_mask)) {
+            plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
+        }
+        mf_comp++;
+    } // seb_surface_heat_capacity
 
     // The net shortwave the balance used at its last update after the dycore: with
     // erf.ibseb.two_stream_buildings, zero under the buildings and without the direct
@@ -621,6 +669,12 @@ ERF::FillPlot2DVars (int lev,
         // The snow layer (ERF_ForceRestoreSnow.H): -999 without erf.radiation.seb_snow_enable.
         const MultiFab* snow_swe = force_restore_land.snow_swe(lev);
         const MultiFab* snow_totals = force_restore_land.snow_totals(lev);
+        // Its density and albedo: -999 without erf.radiation.seb_snow_ageing_enable.
+        const MultiFab* snow_age = force_restore_land.snow_age(lev);
+        // The soil ice (ERF_ForceRestoreSoilIce.H): -999 without
+        // erf.radiation.seb_soil_freezing_enable.
+        const MultiFab* soil_ice = force_restore_land.soil_ice(lev);
+        const MultiFab* soil_ice_totals = force_restore_land.soil_ice_totals(lev);
         // The surface moisture of the balance (erf.radiation.seb_surface_layer_uses_moisture),
         // as last handed to the surface layer.
         const MultiFab* moisture = force_restore_land.seb_surface_moisture_field(lev);
@@ -638,6 +692,14 @@ ERF::FillPlot2DVars (int lev,
             {"seb_snowfall_total", snow_totals, ForceRestoreSnow::Snowfall},
             {"seb_snow_sublimation_total", snow_totals, ForceRestoreSnow::Sublimation},
             {"seb_snow_melt_total", snow_totals, ForceRestoreSnow::Melt},
+            {"seb_snow_density", snow_age, ForceRestoreSnow::Density},
+            {"seb_snow_albedo", snow_age, ForceRestoreSnow::Albedo},
+            {"seb_soil_ice_sfc", soil_ice, ForceRestoreSoilIce::Surface},
+            {"seb_soil_ice_deep", soil_ice, ForceRestoreSoilIce::Deep},
+            {"seb_soil_freeze_sfc_total", soil_ice_totals, ForceRestoreSoilIce::SurfaceFreeze},
+            {"seb_soil_melt_sfc_total", soil_ice_totals, ForceRestoreSoilIce::SurfaceMelt},
+            {"seb_soil_freeze_deep_total", soil_ice_totals, ForceRestoreSoilIce::DeepFreeze},
+            {"seb_soil_melt_deep_total", soil_ice_totals, ForceRestoreSoilIce::DeepMelt},
             {"seb_soil_factor", moisture, erf_surface_moisture::SoilFactor},
             {"seb_veg_fraction", moisture, erf_surface_moisture::VegetationFraction},
             {"seb_canopy_resistance", moisture, erf_surface_moisture::CanopyResistanceWithoutVPD},
@@ -800,6 +862,40 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     } // shoc_wthv_sfc
 
+    // If this level is anelastic or pseudo-incompressible then the base state pressure -- not the compressible
+    //    EOS -- defines the pressure, both for thermodynamic diagnostics and for sampled levels.
+    //    This matches the 3-D plotfile path.
+    MultiFab p_hse(base_state[lev], make_alias, BaseState::p0_comp, 1);
+    const MultiFab* p_hse_ptr = (solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible) ? &p_hse : nullptr;
+
+    // Catalog order places the cloudy-BL column height diagnostics right after
+    // shoc_wthv_sfc and before the LandSurface / NearSurface / dynamic-soil block.
+    const int z_inv_thetal_comp = containerHasElement(plot_var_names, "z_inv_thetal")
+        ? mf_comp++ : -1;
+    const int pblh_tke_comp = containerHasElement(plot_var_names, "pblh_tke")
+        ? mf_comp++ : -1;
+    const int cloud_top_comp = containerHasElement(plot_var_names, "cloud_top_height")
+        ? mf_comp++ : -1;
+    const int cloud_base_comp = containerHasElement(plot_var_names, "cloud_base_height")
+        ? mf_comp++ : -1;
+    const bool any_cloudy_pbl = (z_inv_thetal_comp >= 0 || pblh_tke_comp >= 0 ||
+                                 cloud_top_comp >= 0 || cloud_base_comp >= 0);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_cloudy_pbl || spans_z,
+        "2D plotfile: the cloudy-PBL height diagnostics need every grid at level " + std::to_string(lev) +
+        " to run from the bottom to the top of the domain.  Choose grids that are not decomposed "
+        "in z (amr.max_grid_size_z) and refined regions that span the domain in z.");
+    if (any_cloudy_pbl) {
+        if (!cloudy_pbl_parameters_printed) {
+            plotfile2d::print_cloudy_pbl_parameters(cloudy_pbl_parameters);
+            cloudy_pbl_parameters_printed = true;
+        }
+        plotfile2d::fill_cloudy_pbl(mf_dst,
+            z_inv_thetal_comp, pblh_tke_comp, cloud_top_comp, cloud_base_comp,
+            vars_new[lev][Vars::cons], *z_phys_nd[lev], *z_sfc_nd[lev],
+            solverChoice.moisture_indices, cloudy_pbl_parameters,
+            klo, khi, p_hse_ptr);
+    }
+
     // Land-surface provider fields use the generic LandSurface name/index
     // interface. The catalog supplies metadata; this block only assembles
     // stored values and translates provider sentinels. The NearSurface 2 m
@@ -883,11 +979,6 @@ ERF::FillPlot2DVars (int lev,
     }
 
     const int static_output_count = static_cast<int>(plot_var_names.size());
-    // If this level is anelastic or pseudo-incompressible then the base state pressure -- not the compressible
-    //    EOS -- defines the pressure, both for the sampled "pressure" field and for
-    //    the pressure vertical coordinate.  This matches the 3-D plotfile path.
-    MultiFab p_hse(base_state[lev], make_alias, BaseState::p0_comp, 1);
-    const MultiFab* p_hse_ptr = (solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible) ? &p_hse : nullptr;
     // The grid orientation, for the earth-relative u_east, v_north and wind_dir:
     //    from this level's lat/lon when the run has them (a WRF or metgrid
     //    initialization), otherwise the grid is taken to be aligned with east
@@ -900,16 +991,45 @@ ERF::FillPlot2DVars (int lev,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_sampled || have_latlon || lat_m.empty() || lat_m[0] == nullptr,
         "2D plotfile: level 0 has latitude/longitude arrays but this level does not, so its "
         "sampled u_east, v_north and wind_dir could not be rotated to earth-relative");
-    // The sampled-level fields search the whole column above each point within one box
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_sampled || spans_z,
-        "2D plotfile: the sampled-level fields need every grid at level " + std::to_string(lev) +
-        " to run from the bottom to the top of the domain.  Choose grids that are not decomposed "
-        "in z (amr.max_grid_size_z) and refined regions that span the domain in z.");
+    // The sampled-level fields search each grid's own column. Stacked grids in z
+    // cannot be assembled into one sampled column by the 2D surface-plane copy.
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_sampled || starts_at_ground,
+        "2D plotfile: sampled-level fields need every grid at level " + std::to_string(lev) +
+        " to start at the bottom of the domain. Choose grids that are not decomposed "
+        "in z (amr.max_grid_size_z) and refined regions that start at the bottom.");
     MultiFab cos_alpha, sin_alpha;
     if (have_latlon && any_sampled) {
         cos_alpha.define(ba2d[lev], dmap[lev], 1, 0);
         sin_alpha.define(ba2d[lev], dmap[lev], 1, 0);
         fill_grid_rotation(cos_alpha, sin_alpha, *lat_m[lev], *lon_m[lev], geom[lev]);
+    }
+    plotfile2d::SampledImmersedSources immersed_sources;
+    immersed_sources.terrain_ib_mask = terrain_blanking[lev].get();
+    bool want_ibseb_faces = false;
+    bool want_ibseb_H = false;
+    for (int out_idx = static_output_count; out_idx < static_cast<int>(output_descriptors.size()); ++out_idx) {
+        const auto& sampled = output_descriptors[out_idx].sampled_level;
+        if (!sampled) { continue; }
+        want_ibseb_faces |= sampled->source_field == "ibseb_nfaces" ||
+                            sampled->source_field == "ibseb_tskin";
+        want_ibseb_H |= sampled->source_field == "ibseb_H";
+    }
+    // Without IBSEB the sources stay null and the sampled fields take the
+    //    missing value, so a disabled run is not read as zero faces or flux
+    MultiFab sampled_nfaces, sampled_tskin, sampled_H;
+    const bool have_ibseb = ibseb_params.enable &&
+        lev < static_cast<int>(m_ibseb.size()) && m_ibseb[lev] != nullptr;
+    if (have_ibseb && want_ibseb_faces) {
+        sampled_nfaces.define(grids[lev], dmap[lev], 1, 0);
+        sampled_tskin.define(grids[lev], dmap[lev], 1, 0);
+        m_ibseb[lev]->scatter_diagnostics(sampled_nfaces, sampled_tskin);
+        immersed_sources.ibseb_nfaces = &sampled_nfaces;
+        immersed_sources.ibseb_tskin = &sampled_tskin;
+    }
+    if (have_ibseb && want_ibseb_H) {
+        sampled_H.define(grids[lev], dmap[lev], 1, 0);
+        m_ibseb[lev]->scatter_field(m_ibseb[lev]->d_H, sampled_H);
+        immersed_sources.ibseb_H = &sampled_H;
     }
     for (int out_idx = static_output_count; out_idx < static_cast<int>(output_descriptors.size()); ++out_idx) {
         const auto& descriptor = output_descriptors[out_idx];
@@ -934,7 +1054,8 @@ ERF::FillPlot2DVars (int lev,
             solverChoice.moisture_indices,
             klo, khi,
             wind_sources,
-            p_hse_ptr);
+            p_hse_ptr,
+            immersed_sources);
         mf_comp++;
     }
 
@@ -1020,12 +1141,12 @@ ERF::Write2DPlotFile (int which, PlotFileType plotfile_type, Vector<std::string>
 #ifdef ERF_USE_NETCDF
     } else if (plotfile_type == PlotFileType::Netcdf) {
          int lev   = 0;
-         int l_which = 0;
+         int file_number = 1;
          const Real* p_lo = my_geom[lev].ProbLo();
          const Real* p_hi = my_geom[lev].ProbHi();
          const auto dx    = my_geom[lev].CellSize();
          const NCProvenance nc_provenance{buildInfoGetGitHash(1), buildInfoGetGitHash(2), NoahMPGitHash()};
-         writeNCPlotFile(lev, l_which, plotfilename, GetVecOfConstPtrs(mf), varnames, istep,
+         writeNCPlotFile(lev, file_number, plotfilename, GetVecOfConstPtrs(mf), varnames, istep,
                          {p_lo[0],p_lo[1],p_lo[2]},{p_hi[0],p_hi[1],dx[2]}, {dx[0],dx[1],dx[2]},
                          my_geom[lev].Domain(), static_cast<Real>(t_new[0]),
                          static_cast<Real>(start_bdy_time), solverChoice, zlevels_stag[lev],

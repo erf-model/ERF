@@ -58,7 +58,9 @@ struct RefinementCriterion
     //    in_box_lo/in_box_hi into base_box (where it is before any move_* motion), and its z
     //    extent is compared with the physical height or, by default, the height above ground
     //    (erf.<name>.box_z_coordinate). A box given with two values leaves z unrestricted.
-    //    Without conditions the box is a static nest and is compared on the undeformed grid.
+    //    Without conditions the box is a static nest and is compared on the undeformed grid;
+    //    base_box is then the box read_box_for_refinement gives.  Either way a moving box is
+    //    placed at each regrid by shifting base_box (refinement_box_offset).
     BoxZ box_z = BoxZ::Grid;
     amrex::RealBox base_box;
 

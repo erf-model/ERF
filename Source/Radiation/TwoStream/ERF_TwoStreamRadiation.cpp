@@ -214,6 +214,7 @@ TwoStreamRadiation::resize (int nlevs_max)
     m_shaded_step.resize(nlevs_max, -1);
     m_has_cover.resize(nlevs_max, 0);
     m_water_message.resize(nlevs_max, -1);
+    m_canopy_epoch_time.resize(nlevs_max, 0.0);
     m_flux_diag.resize(nlevs_max);
     m_diag.resize(nlevs_max);
 }
@@ -296,7 +297,7 @@ TwoStreamRadiation::define_level (int lev,
         m_cos_zenith[lev].reset();
     }
     // A rebuilt level has new grids: the canopy forcing, if the faces asked for it,
-    // must be asked for again on them (the faces do not regrid; ERF::init_ibseb()).
+    // must be asked for again on them by ERF::ibseb_rebuild_after_regrid().
     m_canopy[lev].reset();
     m_canopy_cosz[lev].reset();
     m_canopy_alb[lev].reset();
@@ -319,6 +320,7 @@ TwoStreamRadiation::define_level (int lev,
     m_has_cover[lev] = 0;
     // The level may have new grids: look at its land mask again.
     m_water_message[lev] = -1;
+    m_canopy_epoch_time[lev] = 0.0;
     m_flux_diag[lev] = FluxDiag{};
 }
 
@@ -346,12 +348,17 @@ TwoStreamRadiation::supply_canopy_forcing (int lev, int m_top, bool ground_albed
     // The beam alone: the diffuse light, the longwave and the ground's fluxes are the
     // sweep's interface fluxes, which ERF keeps (rad_fluxes); only the beam and the
     // cosine of the zenith are lost after the sweep.
-    m_canopy[lev] = std::make_unique<MultiFab>(BoxArray(std::move(canopy_boxes)), albedo_field(lev)->DistributionMap(), 1, 0);
-    m_canopy_cosz[lev] = std::make_unique<MultiFab>(albedo_field(lev)->boxArray(), albedo_field(lev)->DistributionMap(), 1, 0);
+    // One halo lets a shallow child interpolate these fields with the same
+    // coarse-to-fine stencil as the interface fluxes.
+    m_canopy[lev] = std::make_unique<MultiFab>(BoxArray(std::move(canopy_boxes)), albedo_field(lev)->DistributionMap(),
+                                               1, IntVect(1,1,1));
+    m_canopy_cosz[lev] = std::make_unique<MultiFab>(albedo_field(lev)->boxArray(), albedo_field(lev)->DistributionMap(),
+                                                    1, IntVect(1,1,0));
     // The ground's direct-beam albedo only for the faces that read it (erf.ibseb.ground_view_shadow).
     m_canopy_alb[lev].reset();
     if (ground_albedo) {
-        m_canopy_alb[lev] = std::make_unique<MultiFab>(albedo_field(lev)->boxArray(), albedo_field(lev)->DistributionMap(), 2, 0);
+        m_canopy_alb[lev] = std::make_unique<MultiFab>(albedo_field(lev)->boxArray(), albedo_field(lev)->DistributionMap(),
+                                                       2, IntVect(1,1,0));
         m_canopy_alb[lev]->setVal(0.0);
     }
     // Never read before a sweep has written them: canopy_forcing() returns null until then.
@@ -359,6 +366,7 @@ TwoStreamRadiation::supply_canopy_forcing (int lev, int m_top, bool ground_albed
     m_canopy_cosz[lev]->setVal(0.0);
     m_canopy_m[lev] = m_top;
     m_canopy_step[lev] = -1;
+    m_canopy_epoch_time[lev] = 0.0;
 }
 
 void
@@ -1508,7 +1516,15 @@ TwoStreamRadiation::advance (int lev,
             ParallelDescriptor::ReduceLongSum(n_columns_total);
             ParallelDescriptor::ReduceRealMax(max_heating_global);
             // The faces may take this sweep's canopy forcing in this step, and only in it.
-            if (supplies_canopy_forcing(lev)) { m_canopy_step[lev] = nstep; }
+            if (supplies_canopy_forcing(lev)) {
+                const IntVect per = geom.periodicity().intVect();
+                const Periodicity horiz_per(IntVect(per[0],per[1],0));
+                m_canopy[lev]->FillBoundary(horiz_per);
+                m_canopy_cosz[lev]->FillBoundary(horiz_per);
+                if (m_canopy_alb[lev]) { m_canopy_alb[lev]->FillBoundary(horiz_per); }
+                m_canopy_step[lev] = nstep;
+                m_canopy_epoch_time[lev] = epoch_time;
+            }
             // The shadow on the ground must be of this step too (see the update below).
             m_sweep_step[lev] = nstep;
             // The downwelling at the ground is this sweep's (written only with the interface fluxes).
@@ -1532,12 +1548,16 @@ TwoStreamRadiation::advance (int lev,
             amrex::Real lw_sum = 0.0;
             amrex::Long n_cols = 0;
             if (sw_flux_from_rad || lw_flux_from_rad) {
-                ReduceOps<ReduceOpSum, ReduceOpSum> nest_ops;
-                ReduceData<amrex::Real, amrex::Real> nest_data(nest_ops);
+                // The net shortwave and longwave sums and the column count
+                ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpSum> nest_ops;
+                ReduceData<amrex::Real, amrex::Real, amrex::Long> nest_data(nest_ops);
                 using NestTuple = typename decltype(nest_data)::Type;
-                for (MFIter mfi(*nest_down); mfi.isValid(); ++mfi) {
-                    const Box xy_box = makeSlab(mfi.validbox(), 2, 0);
-                    n_cols += xy_box.numPts();
+                // Pointwise in (i, j), on the level's 2D grids: the tiles partition them.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+                for (MFIter mfi(*nest_down, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                    const Box xy_box = makeSlab(mfi.tilebox(), 2, 0);
                     const auto down = nest_down->const_array(mfi);
                     // The albedo and emissivity in the sweep's order (a land model is excluded
                     // on a nest): the surface model's fields where it gives them, else the
@@ -1570,12 +1590,13 @@ TwoStreamRadiation::advance (int lev,
                                                    t_s(i, j, 0), sigma, sw_net, lw_net);
                             if (do_sw) { sw_out(i, j, 0) = sw_net; }
                             if (do_lw) { lw_out(i, j, 0) = lw_net; }
-                            return {sw_net, lw_net};
+                            return {sw_net, lw_net, amrex::Long(1)};
                         });
                 }
                 auto nest_tuple = nest_data.value(nest_ops);
                 sw_sum = amrex::get<0>(nest_tuple);
                 lw_sum = amrex::get<1>(nest_tuple);
+                n_cols = amrex::get<2>(nest_tuple);
                 amrex::Real sums[2] = {sw_sum, lw_sum};
                 ParallelDescriptor::ReduceRealSum(sums, 2);
                 sw_sum = sums[0];
@@ -1639,8 +1660,12 @@ TwoStreamRadiation::advance (int lev,
                     std::to_string(m_walls_step[lev]) + ", its sweep of step " + std::to_string(m_sweep_step[lev]) +
                     "; the immersed-boundary balance must give it between the sweep and the update (ERF::Advance())");
             }
-            for (MFIter mfi(*m_land->sw_net_field(lev)); mfi.isValid(); ++mfi) {
-                const Box xy_box = makeSlab(mfi.validbox(), 2, 0);
+            // Pointwise in (i, j), in place, on the level's 2D grids: the tiles partition them.
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+            for (MFIter mfi(*m_land->sw_net_field(lev), TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                const Box xy_box = makeSlab(mfi.tilebox(), 2, 0);
                 const auto sw = m_land->sw_net_field(lev)->array(mfi);
                 const auto foot = m_footprint[lev]->const_array(mfi);
                 const auto shadow = take_beam ? m_ground_shadow[lev]->const_array(mfi) : Array4<const Real>{};

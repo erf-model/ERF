@@ -12,6 +12,7 @@
 #include "ERF.H"
 #include "ERF_InputsName.H"
 #include "ERF_InputPreflight.H"
+#include "ERF_ReadFromWRFInput.H"
 
 #ifdef ERF_USE_KOKKOS
 #include <Kokkos_Core.hpp>
@@ -20,6 +21,58 @@
 std::string inputs_name;
 
 using namespace amrex;
+
+#ifdef ERF_USE_NETCDF
+/**
+ * A WRFInput run's level-0 domain is the wrfinput file's own, so an inputs file may leave
+ * it out: amr.n_cell then becomes the file's cells in x, y and z, and geometry.prob_hi
+ * prob_lo plus the file's extent in x and y and, in z, the top ERF puts on the mesh it
+ * builds from the file (read_domain_from_wrfinput); prob_lo is 0 if not given.  Whatever
+ * the inputs do give is kept, and checked against the file as before.
+ */
+void add_domain_from_wrfinput ()
+{
+    ParmParse pp_erf("erf");
+    std::string init_type;
+    if (!pp_erf.query("init_type", init_type) || amrex::toLower(init_type) != "wrfinput") {
+        return;
+    }
+
+    ParmParse pp_amr("amr");
+    ParmParse pp_geom("geometry");
+    const bool need_n_cell = !pp_amr.contains("n_cell");
+    const bool need_prob_hi = !pp_geom.contains("prob_hi") && !pp_geom.contains("prob_extent");
+    if (!need_n_cell && !need_prob_hi) {
+        return;
+    }
+    if (!pp_erf.contains("nc_init_file_0")) {
+        amrex::Abort("erf.init_type = WRFInput without amr.n_cell or geometry.prob_hi takes them from "
+                     "the level-0 wrfinput file, but erf.nc_init_file_0 is not given");
+    }
+    std::string fname;
+    pp_erf.get("nc_init_file_0", fname, 0);
+
+    amrex::Vector<int> n_cell;
+    amrex::Real len_x, len_y, z_top;
+    read_domain_from_wrfinput(fname, n_cell, len_x, len_y, z_top);
+
+    if (need_n_cell) {
+        pp_amr.addarr("n_cell", n_cell);
+        amrex::Print() << "amr.n_cell from " << fname << ": "
+                       << n_cell[0] << " " << n_cell[1] << " " << n_cell[2] << std::endl;
+    }
+    if (need_prob_hi) {
+        amrex::Vector<amrex::Real> lo(AMREX_SPACEDIM, amrex::Real(0));
+        if (!pp_geom.queryarr("prob_lo", lo)) {
+            pp_geom.addarr("prob_lo", lo);
+        }
+        amrex::Vector<amrex::Real> hi{lo[0] + len_x, lo[1] + len_y, z_top};
+        pp_geom.addarr("prob_hi", hi);
+        amrex::Print() << "geometry.prob_hi from " << fname << ": "
+                       << hi[0] << " " << hi[1] << " " << hi[2] << std::endl;
+    }
+}
+#endif
 
 /**
  * Function to set the refine_grid_layout flags to (1,1,0) by default
@@ -155,6 +208,10 @@ void add_par () {
    if (has_erf_is_periodic) {
       pp_geometry.addarr("is_periodic", erf_is_periodic);
    }
+
+#ifdef ERF_USE_NETCDF
+   add_domain_from_wrfinput();
+#endif
 }
 
 #ifdef ERF_HAS_FORTRAN

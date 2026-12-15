@@ -190,9 +190,9 @@ inline bool
 plot3d_fixed_unconditional_diagnostic (const std::string& name)
 {
     static constexpr const char* names[] = {
-        "temp", "theta", "KE", "scalar", "soundspeed", "reflectivity",
+        "temp", "theta", "KE", "scalar", "soundspeed", "pert_t", "reflectivity",
         "max_reflectivity", "mucape", "vorticity_x", "vorticity_y", "vorticity_z",
-        "helicity", "local_helicity", "vort_stretching",
+        "helicity", "local_helicity", "vort_stretching", "lateral_convergence",
         "magvel", "divU", "pres_hse", "dens_hse",
         "theta_hse", "pi_hse", "qv_hse", "pressure", "pert_pres", "pert_dens", "buoyancy",
         "eq_pot_temp", "VPD", "dpdx", "dpdy", "dpdz", "pres_hse_x", "pres_hse_y",
@@ -201,6 +201,9 @@ plot3d_fixed_unconditional_diagnostic (const std::string& name)
         "shoc_cldfrac", "shoc_ql", "shoc_ql2", "shoc_cond", "wqls_sec", "wthv_sec",
         "w_sec", "thl_sec", "qw_sec", "qwthl_sec", "wthl_sec", "wqw_sec", "w3",
         "brunt", "isotropy", "shear_prod", "buoy_prod", "diss_tke",
+        "mynn_cldfrac", "mynn_qc_bl", "mynn_qi_bl", "mynn_edmf_a", "mynn_edmf_w",
+        "mynn_edmf_qt", "mynn_edmf_thl", "mynn_edmf_qc", "mynn_uw", "mynn_vw",
+        "mynn_wthl", "mynn_wqv", "mynn_ztop", "mynn_maxmf",
         "terrain_IB_mask", "volfrac",
         "ibseb_nfaces", "ibseb_tskin", "ibseb_sw_abs", "ibseb_shadow",
         "ibseb_lw_net", "ibseb_f_sky", "ibseb_H", "ibseb_G",
@@ -289,7 +292,8 @@ plot3d_fixed_variable_available (const std::string& name,
         name == "Khv" || name == "Khh" || name == "Lturb") {
         return caps.eddy_diffusivity_storage;
     }
-    if (name == "Rt" || name == "cmu" || name == "cmu_prime" || name == "cap_ratio") {
+    if (name == "Rt" || name == "cmu" || name == "cmu_prime" || name == "cap_ratio" ||
+        name == "lt_N2" || name == "lt_shear") {
         return caps.eddy_diffusivity_storage;
     }
     if (name == "diss") return caps.dissipation_storage;

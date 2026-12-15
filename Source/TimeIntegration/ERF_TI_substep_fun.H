@@ -135,9 +135,9 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                          (solverChoice.have_geo_wind_profile) ? d_v_geos[level].data() : nullptr,
                          dptr_wbar_sub, d_rayleigh_ptrs_at_lev,
                          d_sinesq_at_lev, d_sinesq_stag_at_lev, d_sponge_ptrs_at_lev,
-                         (solverChoice.hindcast_lateral_forcing? &forecast_state_interp[level] : nullptr),
+                         (solverChoice.custom_binary_lateral_forcing? &forecast_state_interp[level] : nullptr),
                          sounding_at_level(level), lsf_at_level(level), lsf_data[level],
-                         get_eb(level), false);
+                         get_eb(level), false, if_level_creation_time[level]);
 
         // Moving terrain
         std::unique_ptr<MultiFab> z_t_pert;
@@ -156,7 +156,7 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                              (l_moving_mesh ? detJ_cc_new[level] : detJ_cc[level]), dtau, beta_s,
                              z_phys_cc[level].get(), z_phys_nd[level].get(),
                              !l_moving_mesh && solverChoice.zcc_vertical_metric(level),
-                             l_variable_beta_s, phys_bc_type);
+                             l_variable_beta_s, solverChoice.beta_s_lambda, phys_bc_type);
         }
 
         bool l_rayleigh_implicit = solverChoice.rayleigh_implicit_w(level);
@@ -250,8 +250,7 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                            dtau, inv_fac, mapfac[level],
                            fr_as_crse, fr_as_fine, l_use_moisture, l_reflux, solverChoice.use_real_bcs,
                            (l_rayleigh_implicit) ? d_sinesq_stag_ptrs[level].data() : nullptr, l_damp_coef,
-                           solverChoice.beta_d, cf_fluxes,
-                           (l_reflux) ? momentum_reflux_pressure(level) : nullptr, lateral_walls);
+                           solverChoice.beta_d, cf_fluxes, lateral_walls);
         }
 
         // The vertical quantity at the start and end of the substep: Omega, recorded by the
@@ -298,6 +297,13 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
             MultiFab scratch_xmom(S_data[IntVars::xmom], make_alias, 0, 1);
             MultiFab scratch_ymom(S_data[IntVars::ymom], make_alias, 0, 1);
 #include "ERF_ImplicitPre.H"
+
+            // As in slow_rhs_fun_pre: in the stage whose fluxes are refluxed, add the implicit
+            // part of the vertical (rho theta) diffusion to the flux registers
+            if (solverChoice.do_implicit_thermal_diffusion(level)) {
+                AddImplicitVerticalFluxesToRegisters(level, nrk, stage_dt, scratch,
+                                                     {RhoTheta_comp}, fr_as_crse, fr_as_fine);
+            }
         }
 
         // Apply vertical velocity damping at the end of the timestep

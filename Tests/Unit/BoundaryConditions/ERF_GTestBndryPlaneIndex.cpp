@@ -120,7 +120,7 @@ TEST(BndryPlaneIndex, AFineNodeAcrossAPeriodicSeamBlendsTheCellsEitherSideOfIt)
     expect_plane_index(plane_index(-1, 2, true, 0, 3, true), 3, 0, 0.0);
 }
 
-TEST(BndryPlaneIndex, ANonPeriodicDirectionClampsBothNeighboursToThePlane)
+TEST(BndryPlaneIndex, ANonPeriodicDirectionClampsBothNeighborsToThePlane)
 {
     expect_plane_index(plane_index(0, 2, false, 0, 3, false), 0, 0, 0.75);
     expect_plane_index(plane_index(7, 2, false, 0, 3, false), 3, 3, 0.25);

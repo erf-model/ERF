@@ -1754,7 +1754,7 @@ consider_donor_ratio (const Array4<const Real>& field,
 }
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE void
-include_neighbourhood (const Array4<const Real>& field,
+include_neighborhood (const Array4<const Real>& field,
                        const int i,
                        const int j,
                        const int k,
@@ -3337,11 +3337,11 @@ SBMTransport::advance_stage (const int level,
                         Real donor_min = std::numeric_limits<Real>::infinity();
                         Real donor_max = -std::numeric_limits<Real>::infinity();
                         int found = 0;
-                        include_neighbourhood(base, i, j, k, support, donor_min,
+                        include_neighborhood(base, i, j, k, support, donor_min,
                                               donor_max, found);
-                        include_neighbourhood(input, i, j, k, support,
+                        include_neighborhood(input, i, j, k, support,
                                               donor_min, donor_max, found);
-                        include_neighbourhood(anchor, i, j, k, support,
+                        include_neighborhood(anchor, i, j, k, support,
                                               donor_min, donor_max, found);
                         Real support_min = found != 0 ? donor_min : Real(0.0);
                         Real support_max = found != 0 ? donor_max : Real(0.0);

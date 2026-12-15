@@ -60,10 +60,10 @@ ERF::initHSE (int lev)
         (MultiFab& dens, MultiFab& pres, MultiFab& pi, MultiFab& theta, MultiFab& qv,
          std::unique_ptr<MultiFab>& z_phys_nd_in, std::unique_ptr<MultiFab>& z_phys_cc_in)
     {
-        if (solverChoice.init_type == InitType::MoistBaseState ||
-            solverChoice.init_type == InitType::HindCast)
+        if (solverChoice.init_type == InitType::MoistBaseState)
         {
-            prob->erf_init_dens_hse_moist(dens, z_phys_nd_in, geom[lev], zlevels_stag[lev]);
+            prob->erf_init_dens_hse_moist(dens, z_phys_nd_in, geom[lev], zlevels_stag[lev],
+                                          solverChoice.gravity);
         }
         else if (solverChoice.init_type == InitType::ConstantDensity)
         {
@@ -90,7 +90,8 @@ ERF::initHSE (int lev)
         else
         {
             prob->erf_init_dens_hse_dry(dens, z_phys_nd_in, z_phys_cc_in, geom[lev],
-                                        stretched_dz_h[lev], is_constant_dz, is_stretched_dz);
+                                        stretched_dz_h[lev], is_constant_dz, is_stretched_dz,
+                                        solverChoice.gravity);
         }
 
         if (solverChoice.init_type != InitType::Uniform &&

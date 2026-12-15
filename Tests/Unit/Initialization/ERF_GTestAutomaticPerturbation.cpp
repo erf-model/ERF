@@ -151,6 +151,36 @@ TEST(AutomaticPerturbationWind, SamplesAGLAcrossStackedBoxesAndRejectsShallowCov
     }
 }
 
+TEST(AutomaticPerturbationWind, SamplesComputationalPlanesOnTerrain)
+{
+    const Box domain(IntVect(-4,2,3), IntVect(7,13,14));
+    const RealBox physical({0.,0.,1000.}, {12.,12.,1024.});
+    const int periodic[3] = {0,0,0};
+    const Geometry geom(domain, &physical, 0, periodic);
+    Box edge = domain;
+    edge.setRange(0, domain.smallEnd(0));
+    BoxArray ba(domain);
+    ba.maxSize(IntVect(5,7,4));
+    const DistributionMapping dm(ba);
+    MultiFab state(ba, dm, 1, 0);
+    MultiFab u(convert(ba, IntVect(1,0,0)), dm, 1, 0);
+    MultiFab v(convert(ba, IntVect(0,1,0)), dm, 1, 0);
+    MultiFab zcc(ba, dm, 1, 0);
+    MultiFab znd(convert(ba, IntVect::TheNodeVector()), dm, 1, 0);
+    fill_sampling_profile(u, v, zcc, znd, domain.smallEnd(2), true);
+    const Real tolerance = Real(256)*real_eps*Real(10);
+
+    const auto cell = sample_perturbation_plane(edge, 6, false, geom, state, u, v);
+    ASSERT_TRUE(cell.complete);
+    EXPECT_NEAR(cell.u, two + Real(1.25) - Real(0.04), tolerance);
+    EXPECT_NEAR(cell.v, -one + Real(0.625) + Real(0.15), tolerance);
+
+    const auto face = sample_perturbation_plane(edge, 6, true, geom, state, u, v);
+    ASSERT_TRUE(face.complete);
+    EXPECT_NEAR(face.u, two + Real(0.95) - Real(0.04), tolerance);
+    EXPECT_NEAR(face.v, -one + Real(0.475) + Real(0.15), tolerance);
+}
+
 TEST(AutomaticPerturbationWind, CPMAmplitudeUsesAbovePBLWindIndependentlyOfAdvection)
 {
     const Box domain(IntVect(0), IntVect(11));
@@ -345,6 +375,36 @@ void check_uniform_application (TurbulentPerturbation& pert, int lev, bool activ
     EXPECT_EQ(applied.norm0(), zero);
 }
 
+TEST(CPMAmplitude, EckertNumberInputScalesThermalPerturbations)
+{
+    const Box domain(IntVect(0), IntVect(5));
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+    const Vector<BoxArray> subdomains{ba};
+    const GpuArray<Real,3> dx{one, one, one};
+    const auto configure = [&](const std::string& prefix, bool specify_Ec, Real Ec) {
+        ParmParse pp(prefix);
+        pp.addarr("perturbation_box_dims", Vector<int>{3, 3, 3});
+        pp.addarr("perturbation_direction", Vector<int>{1, 0, 0, 0, 0, 0});
+        pp.add("perturbation_layers", 1);
+        pp.add("perturbation_offset", 0);
+        pp.add("perturbation_Ug", Real(10));
+        if (specify_Ec) { pp.add("perturbation_Ec", Ec); }
+        TurbulentPerturbation pert;
+        pert.init_tpi_type(0, PerturbationType::CPM, 0);
+        pert.init_tpi(0, subdomains, dx, ba, dm, 0, prefix, Vector<IntVect>{}, 0);
+        pert.calc_tpi_amp(0, 0, 1.);
+        return pert.perturbation_amplitude(0, 0);
+    };
+
+    const Real default_Ec_amplitude = configure("test_cpm_eckert_default", false, zero);
+    const Real half_Ec_amplitude = configure("test_cpm_eckert_half", true, Real(0.1));
+    EXPECT_NEAR(default_Ec_amplitude, Real(100) / (Real(0.2) * Real(1004)),
+                Real(64) * real_eps);
+    EXPECT_NEAR(half_Ec_amplitude, two * default_Ec_amplitude,
+                Real(64) * real_eps * half_Ec_amplitude);
+}
+
 TEST(UniformCPMRefresh, DelayedStartIdleStepsCalmRecoveryAndRegrid)
 {
     const Box domain(IntVect(0), IntVect(11));
@@ -362,6 +422,7 @@ TEST(UniformCPMRefresh, DelayedStartIdleStepsCalmRecoveryAndRegrid)
                                      + "_" + std::to_string(automatic);
             ParmParse pp(prefix);
             // Deliberately omit the flag: uniform refresh must be the default.
+            pp.add("perturbation_refresh_vertical_mode", "level");
             pp.addarr("perturbation_box_dims", Vector<int>{3,3,3});
             pp.addarr("perturbation_direction", Vector<int>{1,0,0,0,0,0});
             pp.add("perturbation_layers", 2);
@@ -431,6 +492,7 @@ TEST(UniformCPMRefresh, LevelsKeepIndependentClocks)
     const DistributionMapping dm(ba);
     const std::string prefix = "test_uniform_level_clocks";
     ParmParse pp(prefix);
+    pp.add("perturbation_refresh_vertical_mode", "level");
     pp.addarr("perturbation_box_dims", Vector<int>{3,3,3});
     pp.addarr("perturbation_direction", Vector<int>{1,0,0,0,0,0});
     pp.add("perturbation_layers", 1);
@@ -453,7 +515,181 @@ TEST(UniformCPMRefresh, LevelsKeepIndependentClocks)
     EXPECT_FALSE(pert.calc_tpi_uniform_update(1, 3603.));
 }
 
-TEST(AutomaticPerturbationWind, SamplesTwentyMetresOnEveryEdge)
+TEST(UniformCPMRefresh, KModeUsesOneClockPerPerturbationCellLayer)
+{
+    const Box domain(IntVect(0), IntVect(11));
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+    const std::string prefix = "test_uniform_k_clocks";
+    ParmParse pp(prefix);
+    pp.addarr("perturbation_box_dims", Vector<int>{3,3,3});
+    pp.addarr("perturbation_direction", Vector<int>{1,0,0,0,0,0});
+    pp.add("perturbation_layers", 1);
+    pp.add("perturbation_offset", 0);
+    pp.add("perturbation_Ug", Real(10));
+    TurbulentPerturbation pert;
+    pert.init_tpi_type(0, PerturbationType::CPM, 0);
+    pert.init_tpi(0, Vector<BoxArray>{ba}, GpuArray<Real,3>{one,one,one},
+                  ba, dm, 0, prefix, {}, 0);
+    ASSERT_TRUE(pert.uniform_k_refresh_enabled(0));
+    const int nk = pert.uniform_k_count(0);
+    ASSERT_EQ(nk, 12);
+    Vector<Real> speeds(nk, one);
+    // A 3-cell-high perturbation layer uses the conservative wind from its
+    // top plane, so the first three computational planes share this clock.
+    speeds[2] = two;
+    pert.set_uniform_k_advection(0, 0., speeds, 600.);
+    EXPECT_EQ(pert.uniform_k_refresh_interval(0, 0), Real(1.5));
+    EXPECT_EQ(pert.uniform_k_refresh_interval(0, 1), Real(1.5));
+    EXPECT_EQ(pert.uniform_k_refresh_interval(0, 2), Real(1.5));
+    EXPECT_EQ(pert.uniform_k_refresh_interval(0, 3), Real(3));
+    EXPECT_TRUE(pert.calc_tpi_uniform_update(0, 0.));
+    MultiFab previous(ba, dm, 1, 0);
+    MultiFab::Copy(previous, pert.pb_cell[0], 0, 0, 1, 0);
+    EXPECT_TRUE(pert.calc_tpi_uniform_update(0, 1.5));
+    MultiFab::Subtract(previous, pert.pb_cell[0], 0, 0, 1, 0);
+    EXPECT_GT(previous.norm0(), zero); // The fast perturbation layer must draw new values.
+    MultiFab applied(ba, dm, 1, 0);
+    applied.setVal(zero);
+    for (MFIter mfi(applied); mfi.isValid(); ++mfi) {
+        pert.apply_tpi(0, mfi.validbox(), 0, applied.ixType(), applied.array(mfi),
+                       pert.pb_cell[0].const_array(mfi));
+    }
+    MultiFab host(applied.boxArray(), applied.DistributionMap(), 1, 0,
+                  MFInfo().SetArena(The_Pinned_Arena()));
+    MultiFab::Copy(host, applied, 0, 0, 1, 0);
+    Gpu::streamSynchronize();
+    EXPECT_GT(applied.norm0(), zero); // The due plane must actually be applied.
+    for (MFIter mfi(host); mfi.isValid(); ++mfi) {
+        const auto a = host.const_array(mfi);
+        const auto lo = lbound(mfi.validbox());
+        const auto hi = ubound(mfi.validbox());
+        for (int k = lo.z; k <= hi.z; ++k) {
+            for (int j = lo.y; j <= hi.y; ++j) {
+                for (int i = lo.x; i <= hi.x; ++i) {
+                    if (i < 3 && k <= 2) {
+                        EXPECT_NE(a(i,j,k), zero);
+                        // One CPM perturbation box spans all three planes, so
+                        // its stochastic amplitude must be vertically constant.
+                        EXPECT_EQ(a(i,j,k), a(i,j,0));
+                    } else {
+                        EXPECT_EQ(a(i,j,k), zero);
+                    }
+                }
+            }
+        }
+    }
+    EXPECT_FALSE(pert.calc_tpi_uniform_update(0, 1.75));
+    check_uniform_application(pert, 0, false);
+    EXPECT_TRUE(pert.calc_tpi_uniform_update(0, 3.));
+    check_uniform_application(pert, 0, true);
+}
+
+TEST(UniformCPMRefresh, KModeKeepsCPMWBoxVerticalValuesUniform)
+{
+    const Box domain(IntVect(0), IntVect(11));
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+    const std::string prefix = "test_uniform_k_cpmw_values";
+    ParmParse pp(prefix);
+    pp.addarr("perturbation_box_dims", Vector<int>{3,3,3});
+    pp.addarr("perturbation_direction", Vector<int>{1,0,0,0,0,0});
+    pp.add("perturbation_layers", 1);
+    pp.add("perturbation_offset", 0);
+    pp.add("perturbation_w_amp", one);
+    TurbulentPerturbation pert;
+    pert.init_tpi_type(0, PerturbationType::CPM_W, 0);
+    pert.init_tpi(0, Vector<BoxArray>{ba}, GpuArray<Real,3>{one,one,one},
+                  ba, dm, 0, prefix, {}, 0);
+    Vector<Real> speeds(pert.uniform_k_count(0), one);
+    pert.set_uniform_k_advection(0, 0., speeds, 600.);
+    ASSERT_TRUE(pert.calc_tpi_uniform_update(0, 0.));
+
+    MultiFab host(pert.pb_cell[0].boxArray(), pert.pb_cell[0].DistributionMap(), 1, 0,
+                  MFInfo().SetArena(The_Pinned_Arena()));
+    MultiFab::Copy(host, pert.pb_cell[0], 0, 0, 1, 0);
+    Gpu::streamSynchronize();
+    for (MFIter mfi(host); mfi.isValid(); ++mfi) {
+        const auto a = host.const_array(mfi);
+        const auto lo = lbound(mfi.validbox());
+        const auto hi = ubound(mfi.validbox());
+        for (int k = lo.z; k <= std::min(hi.z, 2); ++k) {
+            for (int j = lo.y; j <= hi.y; ++j) {
+                for (int i = lo.x; i <= std::min(hi.x, 2); ++i) {
+                    EXPECT_NE(a(i,j,k), zero);
+                    EXPECT_EQ(a(i,j,k), a(i,j,0));
+                }
+            }
+        }
+    }
+}
+
+TEST(UniformCPMRefresh, PhysicalBoundsResolveAndClipPerLevel)
+{
+    const Box domain(IntVect(0), IntVect(11));
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+    ParmParse pp("test_physical_bounds");
+    pp.addarr("perturbation_box_dims", Vector<int>{3,3,3});
+    pp.addarr("perturbation_direction", Vector<int>{1,0,0,0,0,0});
+    pp.add("perturbation_layers", 1);
+    pp.add("perturbation_offset", 0);
+    pp.add("perturbation_Ug", Real(10));
+    pp.add("perturbation_zlo", Real(5));
+    pp.add("perturbation_zhi", Real(800));
+    TurbulentPerturbation pert;
+    pert.init_tpi_type(0, PerturbationType::CPM, 0);
+    pert.init_tpi(0, Vector<BoxArray>{ba}, GpuArray<Real,3>{one,one,one},
+                  ba, dm, 0, "test_physical_bounds", {}, 0);
+    ASSERT_TRUE(pert.height_bounds_pending(0));
+    Vector<Real> agl(12);
+    for (int k = 0; k < 12; ++k) { agl[k] = Real(k) + myhalf; }
+    pert.resolve_height_bounds(0, agl);
+    EXPECT_EQ(pert.active_klo_index(0), 4);
+    EXPECT_EQ(pert.active_khi_index(0), 11);
+}
+
+TEST(UniformCPMRefresh, PerBoxDiagnosticSurvivesIdleSteps)
+{
+    const Box domain(IntVect(0), IntVect(11));
+    BoxArray ba(domain);
+    ba.maxSize(IntVect(5,7,4)); // Unequal splits, including z.
+    const DistributionMapping dm(ba);
+    for (const auto type : {PerturbationType::CPM, PerturbationType::CPM_W}) {
+        const std::string prefix = type == PerturbationType::CPM
+            ? "test_cpm_last_thermal" : "test_cpm_last_w";
+        ParmParse pp(prefix);
+        pp.add("perturbation_uniform_refresh", false);
+        pp.addarr("perturbation_box_dims", Vector<int>{3,3,3});
+        pp.addarr("perturbation_direction", Vector<int>{1,0,0,0,0,0});
+        pp.add("perturbation_layers", 1);
+        pp.add("perturbation_offset", 0);
+        pp.add("perturbation_Ug", Real(10));
+        pp.add("perturbation_w_amp", one);
+        TurbulentPerturbation pert;
+        pert.init_tpi_type(0, type, 0);
+        pert.init_tpi(0, Vector<BoxArray>{BoxArray(domain)}, GpuArray<Real,3>{one,one,one},
+                      ba, dm, 0, prefix, {}, 0);
+        MultiFab state(ba, dm, 1, 0);
+        MultiFab u(convert(ba, IntVect(1,0,0)), dm, 1, 0);
+        MultiFab v(convert(ba, IntVect(0,1,0)), dm, 1, 0);
+        state.setVal(one);
+        u.setVal(two);
+        v.setVal(one);
+        EXPECT_EQ(pert.pb_last[0].norm0(), zero);
+        pert.calc_tpi_update(0, 0.01, u, v, state);
+        EXPECT_GT(pert.pb_last[0].norm0(), zero);
+        MultiFab snapshot(pert.pb_last[0].boxArray(), dm, 1, 0);
+        MultiFab::Copy(snapshot, pert.pb_last[0], 0, 0, 1, 0);
+        pert.calc_tpi_update(0, 0.01, u, v, state);
+        EXPECT_EQ(pert.pb_cell[0].norm0(), zero); // Idle forcing is cleared.
+        EXPECT_GT(pert.pb_last[0].norm0(), zero); // Diagnostic retains the event.
+        MultiFab::Subtract(snapshot, pert.pb_last[0], 0, 0, 1, 0);
+        EXPECT_EQ(snapshot.norm0(), zero);
+    }
+}
+
+TEST(AutomaticPerturbationWind, SamplesTwentyMetersOnEveryEdge)
 {
     const Box domain(IntVect(0), IntVect(11));
     const RealBox physical({0.,0.,0.}, {24.,24.,24.});

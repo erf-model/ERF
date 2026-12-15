@@ -204,8 +204,8 @@ TEST(WRFSiblingNests, InitTerrainFromWrfinputReconstructTwoDisjointSiblingNests)
         Gpu::streamSynchronize();
     }
 
-    init_terrain_from_wrfinput(1, geom, z_top, nest0, &z_phys_nd, mf_PH, mf_PHB, false);
-    init_terrain_from_wrfinput(1, geom, z_top, nest1, &z_phys_nd, mf_PH, mf_PHB, false);
+    init_terrain_from_wrfinput(1, geom, z_top, nest0, &z_phys_nd, mf_PH, mf_PHB, NodalTerrainReconstruction::Exact);
+    init_terrain_from_wrfinput(1, geom, z_top, nest1, &z_phys_nd, mf_PH, mf_PHB, NodalTerrainReconstruction::Exact);
     z_phys_nd.FillBoundary(geom.periodicity());
 
     // Exact de-averaging must recover every WRF z-face height on BOTH sibling nests to round-off.
@@ -305,8 +305,8 @@ TEST(WRFSiblingNests, InitTerrainFromWrfinputAvgFacesTwoDisjointSiblingNests)
         Gpu::streamSynchronize();
     }
 
-    init_terrain_from_wrfinput(1, geom, z_top, nest0, &z_phys_nd, mf_PH, mf_PHB, true);
-    init_terrain_from_wrfinput(1, geom, z_top, nest1, &z_phys_nd, mf_PH, mf_PHB, true);
+    init_terrain_from_wrfinput(1, geom, z_top, nest0, &z_phys_nd, mf_PH, mf_PHB, NodalTerrainReconstruction::Average);
+    init_terrain_from_wrfinput(1, geom, z_top, nest1, &z_phys_nd, mf_PH, mf_PHB, NodalTerrainReconstruction::Average);
     z_phys_nd.FillBoundary(geom.periodicity());
 
     const Box nd0 = amrex::surroundingNodes(nest0);

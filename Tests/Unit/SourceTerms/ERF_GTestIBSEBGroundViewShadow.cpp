@@ -490,6 +490,31 @@ TEST(IBSEBGroundViewShadow, ShadowWalkKeepsToTheReachOfTheFace)
     EXPECT_TRUE(ibseb::ray_blocked_near(22, 1, Real(1.0), Real(0.0), Real(0.0), m, 20, 1));
 }
 
+TEST(IBSEBGroundViewShadow, ShadowWalkStartsAtTheLandingColumnsGround)
+{
+    using namespace amrex;
+
+    const Box patch(IntVect(0, 0, 0), IntVect(2, 0, 0));
+    std::vector<int> tops(3, -1);
+    std::vector<Real> heights(6);
+    for (int i = 0; i < 3; ++i) {
+        heights[static_cast<size_t>(i)] = Real(10.0) * Real(i);
+        heights[static_cast<size_t>(i + 3)] = heights[static_cast<size_t>(i)];
+    }
+
+    ibseb::RayMap m;
+    m.top = Array4<const int>(tops.data(), amrex::begin(patch), amrex::end(patch), 1);
+    m.heights = Array4<const Real>(heights.data(), amrex::begin(patch), amrex::end(patch), 2);
+    m.ilo = 0; m.jlo = 0; m.nx = 3; m.ny = 1;
+    m.x_lo = 0.0; m.y_lo = 0.0; m.dx = 10.0; m.dy = 10.0; m.dz = 10.0;
+    m.z_ground = 0.0; m.z_max = 30.0;
+    m.max_steps = 6; m.reach_x = 3; m.reach_y = 1;
+
+    EXPECT_FALSE(ibseb::ray_blocked_near(2, 0, Real(0.0), Real(0.0), Real(1.0), m, 1, 0));
+    EXPECT_TRUE(ibseb::ray_blocked(m.center_x(2), m.center_y(0), m.z_ground,
+                                  Real(0.0), Real(0.0), Real(1.0), m));
+}
+
 // The ground a face sees takes the shadow by the walk of the ground's own shadow, from the
 // same point: inside the reach of the face, ray_blocked_near() is ray_blocked() from the
 // center of the column's ground, for suns along the street, across it, on the diagonal
@@ -508,7 +533,7 @@ TEST(IBSEBGroundViewShadow, ShadowWalkIsTheGroundShadowsWalk)
             const Real sx = std::sin(az) * std::sin(zen), sy = std::cos(az) * std::sin(zen), sz = std::cos(zen);
             for (int ci = 0; ci < 64; ++ci) {
                 for (int cj = 0; cj < 3; ++cj) {
-                    const bool ground = ibseb::ray_blocked(m.centre_x(ci), m.centre_y(cj), m.z_ground, sx, sy, sz, m);
+                    const bool ground = ibseb::ray_blocked(m.center_x(ci), m.center_y(cj), m.z_ground, sx, sy, sz, m);
                     EXPECT_EQ(ibseb::ray_blocked_near(ci, cj, sx, sy, sz, m, 32, 1), ground)
                         << "column " << ci << "," << cj << " sun " << zen_deg << "/" << az_deg;
                     (ground ? n_shaded : n_sunlit) += 1;
@@ -518,8 +543,8 @@ TEST(IBSEBGroundViewShadow, ShadowWalkIsTheGroundShadowsWalk)
     }
     EXPECT_GT(n_shaded, 200);
     EXPECT_GT(n_sunlit, 200);
-    EXPECT_EQ(m.centre_x(22), Real(225.0));
-    EXPECT_EQ(m.centre_y(1), Real(15.0));
+    EXPECT_EQ(m.center_x(22), Real(225.0));
+    EXPECT_EQ(m.center_y(1), Real(15.0));
 }
 
 // The same face on two maps of the same periodic street: the whole domain, wrapped, as

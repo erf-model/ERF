@@ -1450,7 +1450,7 @@ struct LineSampler
                 if (!containerHasElement(m_varnames, std::string(name))) { return; }
                 amrex::MultiFab* tau = get_tau(ilev, tau_type);
                 if (tau != nullptr) {
-                    const bool at_centre = (e1 == amrex::IntVect(0));
+                    const bool at_center = (e1 == amrex::IntVect(0));
                     const int comp = mf_comp;
                     const int ax = e1[0], ay = e1[1], az = e1[2];
                     const int bx = e2[0], by = e2[1], bz = e2[2];
@@ -1462,7 +1462,7 @@ struct LineSampler
                         const auto& out = mf_cc_data.array(mfi);
                         const auto& t = tau->const_array(mfi);
                         amrex::ParallelFor(tbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-                            out(i,j,k,comp) = at_centre ? t(i,j,k) : amrex::Real(0.25) *
+                            out(i,j,k,comp) = at_center ? t(i,j,k) : amrex::Real(0.25) *
                                 (t(i,j,k) + t(i+ax,j+ay,k+az) +
                                  t(i+bx,j+by,k+bz) + t(i+ax+bx,j+ay+by,k+az+bz));
                         });

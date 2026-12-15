@@ -79,24 +79,12 @@ jobs:
       run: Submodules/AMReX/.github/workflows/dependencies/dependencies_ccache.sh
 
     - name: Restore Cache
-      id: ghcr-cache
       uses: ./.github/actions/ccache-trunk
       with:
         mode: restore
         key: ${{ env.CCACHE_TRUNK_KEY }}
         path: ~/.cache/ccache
         token: ${{ secrets.GITHUB_TOKEN }}
-
-    # Read-only fallback while GHCR trunks fill, and during registry outages.
-    - name: Restore legacy Actions cache
-      if: steps.ghcr-cache.outputs.hit != 'true'
-      continue-on-error: true
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.cache/ccache
-        key: ccache-${{ github.workflow }}-${{ github.job }}-${{ matrix.particles }}-git-${{ github.sha }}
-        restore-keys: |
-             ccache-${{ github.workflow }}-${{ github.job }}-${{ matrix.particles }}-git-
 
     - name: Configure CMake
       run: |
@@ -309,6 +297,7 @@ jobs:
       working-directory: ${{runner.workspace}}/ERF/build-${{matrix.os}}
 
     - name: Regression Tests
+      if: github.event_name != 'pull_request' || matrix.particles == 'ON'
       run: |
         ctest -L regression --parallel "$(nproc)" -VV --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build-${{matrix.os}}
@@ -395,6 +384,7 @@ jobs:
           ${{runner.workspace}}/ERF/build-${{matrix.os}}/Testing/Temporary/LastTest.log
           ${{runner.workspace}}/ERF/build-${{matrix.os}}/Testing/Temporary/LastTestsFailed.log
           ${{runner.workspace}}/ERF/build-${{matrix.os}}/Tests/**/Backtrace.*
+        overwrite: true
 
     # Raf: disabled Codecov since the dashboard and GitHub comments were buggy,
     # but it may be useful to post the gcov coverage reports to GitHub Actions

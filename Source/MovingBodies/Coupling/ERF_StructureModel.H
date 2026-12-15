@@ -19,7 +19,8 @@
  * A structure model represents bodies that the air loads and that push back on
  * the air: power-line conductors and their towers, for example. It samples the
  * wind at its own points, advances its own dynamics, and returns a momentum
- * source that ERF adds to the air at every Runge-Kutta stage. The velocity
+ * source that ERF adds to the air at every Runge-Kutta stage, and, if it has
+ * one, a source of rho theta (the heat the structures give the air). The velocity
  * sampler and the force spreading of the actuator core (Source/MovingBodies/Core,
  * ERF_ActuatorSampling.H and ERF_ActuatorSpreading.H) are the tools a model is
  * expected to use for both.
@@ -47,6 +48,8 @@
  *   erf.coupling_type = TwoWay, once at the start of each step of every coarser
  *   level, into zeroed MultiFabs on the grids of level(), which ERF restricts
  *   onto that level (see add_momentum_sources());
+ * - has_heat_sources(), and when it returns true, add_heat_sources() at the same
+ *   times as add_momentum_sources() (see add_heat_sources());
  * - write_checkpoint() each time ERF writes a checkpoint;
  * - finalize() once, when the run ends normally, after the last plotfile and checkpoint;
  * - plot_var_names() each time ERF builds its plotfile variable list, and
@@ -262,6 +265,43 @@ public:
                                        amrex::MultiFab& xmom_src,
                                        amrex::MultiFab& ymom_src,
                                        amrex::MultiFab& zmom_src) const = 0;
+
+    /**
+     * @brief The model puts heat into the air (add_heat_sources())
+     *
+     * ERF calls add_heat_sources() only when this returns true. The answer depends on the
+     * model's inputs only, is the same on every rank and does not change during the run: ERF
+     * stops the run, naming the model, when ranks disagree (at initialize()) or when the answer
+     * changes (after an advance()).
+     * The default is false: ERF then never calls add_heat_sources() and holds no coarse
+     * heat source, so a model without heat runs as it did before the call existed.
+     */
+    virtual bool has_heat_sources () const { return false; }
+
+    /**
+     * @brief Add the structures' heat to the source of rho theta
+     *
+     * Cell-centered source of rho theta on level lev [kg K/(m^3 s)], added (not set) into
+     * component comp of src, held fixed over the step, like add_momentum_sources(). For dry
+     * air, a heat release q [W/m^3] gives q / (c_p Pi), with c_p ERF's c_p and Pi = (p/p_0)^(R_d/c_p)
+     * the Exner function of the cell (the model can compute it from StructureStep::cons); with
+     * moisture the heat capacity of the vapour changes this by about 2 percent at 10 g/kg, and
+     * latent heat would need a source of vapour, which this call does not carry. ERF calls it
+     * at the same times as add_momentum_sources(), with the same lev, and applies no mask to it.
+     * Called only when has_heat_sources() returns true. A source that depends on the air (for
+     * example on the air temperature at the coolers) is explicit: set at advance() from the
+     * state at the start of the step, and on the coarser levels lagged by up to one of their steps.
+     *
+     * With erf.coupling_type = TwoWay, ERF restricts it onto every coarser level at the start
+     * of each of that level's steps, into a zeroed one-component MultiFab (comp = 0) on the
+     * grids of level() as of the last advance(), with no ghost cells. The restriction keeps the
+     * source's integral over the cells' volumes (J dx dy dz), and ERF writes the source to its
+     * checkpoint, as for add_momentum_sources().
+     */
+    virtual void add_heat_sources (int lev, amrex::MultiFab& src, int comp) const
+    {
+        amrex::ignore_unused(lev, src, comp);
+    }
 
     /**
      * @brief Write the model's state under the checkpoint directory

@@ -262,7 +262,7 @@ TEST(ActuatorSpreading, TerrainVolumesAreTheFaceAveragesOfDetJ)
 // Over a 400 m hill on 40 levels (15 m apart at its crest, 25 m nominal) a point 120 m above the crest
 // sits at nominal index 20 but between the crest's levels 7 and 8: the kernel's faces are those within
 // 3 eps of it in physical height, so the source's centroid is the point's height
-TEST(ActuatorSpreading, OverATallHillTheSourceIsCentredOnThePoint)
+TEST(ActuatorSpreading, OverATallHillTheSourceIsCenteredOnThePoint)
 {
     Mesh m;
     m.nz = 40;

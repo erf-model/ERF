@@ -8,6 +8,8 @@
 #include <ERF_IndexDefines.H>
 #include <ERF_WallGradientCoeffs.H>
 
+#include "ERF_GTestTridiagReference.H"
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -30,20 +32,7 @@ tol_for_scale (const Real scale)
   return scale * (sizeof(Real) == 8 ? Real(1.e-12) : Real(2.e-5));
 }
 
-std::vector<double>
-thomas (std::vector<double> a, std::vector<double> b, std::vector<double> c, std::vector<double> r)
-{
-  const int n = static_cast<int>(b.size());
-  for (int k = 1; k < n; ++k) {
-    const double m = a[k] / b[k-1];
-    b[k] -= m * c[k-1];
-    r[k] -= m * r[k-1];
-  }
-  std::vector<double> x(n);
-  x[n-1] = r[n-1] / b[n-1];
-  for (int k = n-2; k >= 0; --k) { x[k] = (r[k] - c[k] * x[k+1]) / b[k]; }
-  return x;
-}
+using erf_gtest_diffusion::thomas;
 
 // d/dz at z = 0 of the quadratic through (0, f_w), (z0, f_0), (z1, f_1): the weights of
 // f_w, f_0 and f_1, from the derivative of the Lagrange basis
@@ -179,7 +168,7 @@ struct WallColumn
     ImplicitDiffForMomLU_N<0>(col, domain, 0, double(DT), col_kext.const_array(),
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(), dxInv,
-                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0), false);
+                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0));
     Gpu::streamSynchronize();
   }
 
@@ -192,7 +181,7 @@ struct WallColumn
     ImplicitDiffForMomLU_S<0>(col, domain, 0, double(DT), col_kext.const_array(),
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(), dzd,
-                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0), false);
+                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0));
     Gpu::streamSynchronize();
   }
 
@@ -202,7 +191,7 @@ struct WallColumn
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(),
                               z_nd.const_array(), detJ.const_array(), dxInv,
-                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0), false,
+                              Array4<const Real>{}, solver, bcs.data(), false, Real(1.0),
                               mf.const_array(), mf.const_array(), false);
     Gpu::streamSynchronize();
   }

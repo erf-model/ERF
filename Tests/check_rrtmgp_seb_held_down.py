@@ -14,7 +14,7 @@ RRTMGP's step N - 1. Per column of each leg, and each N = 1..7:
           the net longwave follows the skin between RRTMGP calls;
   rrtmgp  at a call (N - 1 = r), RRTMGP's own fluxes at the ground: its upwelling
           shortwave is alpha times its downwelling (it took the ground's albedo), and its
-          upwelling longwave is that of a grey surface at the ground's skin with its
+          upwelling longwave is that of a gray surface at the ground's skin with its
           emissivity, to the accuracy of RRTMGP's band-integrated Planck source.
 
 Then: the skin moves, and the net longwave changes between two RRTMGP calls (the checks
@@ -156,7 +156,7 @@ def check_leg(run, leg, check, snow=False):
             sw_up_ref = {c: alb[c] * sw_dn_r[c] for c in sw_dn_r}
             check(f"{leg} RRTMGP albedo at its step {r}", worst(sw_up_r, sw_up_ref) < 1e-10,
                   f"RRTMGP's SW up = alpha SW_dn at the ground; worst rel diff {worst(sw_up_r, sw_up_ref):.3e}")
-            # The grey surface's longwave up, eps sigma T_s^4 + (1 - eps) LW_dn, against
+            # The gray surface's longwave up, eps sigma T_s^4 + (1 - eps) LW_dn, against
             # RRTMGP's: the same to within its band-integrated Planck source. RRTMGP's
             # defaults (T_s = erf.rad_t_sfc, eps = 0.98) would differ by several W/m^2.
             # The tolerance is 1e-3 of the emitted part: RRTMGP's bands end at 3250 cm^-1,

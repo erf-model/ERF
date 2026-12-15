@@ -74,13 +74,15 @@ void make_mom_sources (int level,
                        const LargeScaleForcingData& lsf_data,
                        std::unique_ptr<amrex::MultiFab>& lsf_tendencies,
                        const eb_& ebfact,
-                       bool is_slow_step)
+                       bool is_slow_step,
+                       double if_level_creation_time)
 {
     BL_PROFILE_REGION("erf_make_mom_sources()");
 
     Real time = static_cast<Real>(time_d);
 
     Box domain(geom.Domain());
+    const bool periodic_z = solverChoice.dycore_periodic_z(geom.isPeriodic(2), level);
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom.InvCellSizeArray();
 
     // Initialize sources to zero each time we may use them
@@ -380,7 +382,8 @@ void make_mom_sources (int level,
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
         Box tbz = mfi.nodaltilebox(2);
-        if (tbz.bigEnd(2) == domain.bigEnd(2)+1) tbz.growHi(2,-1);
+        // The top face is the bottom face's periodic image when the dycore treats z as periodic
+        if (!periodic_z && tbz.bigEnd(2) == domain.bigEnd(2)+1) tbz.growHi(2,-1);
 
         const Array4<const Real>& cell_data = S_data[IntVars::cons].array(mfi);
         const Array4<const Real>&     rho_u = S_data[IntVars::xmom].array(mfi);
@@ -421,37 +424,7 @@ void make_mom_sources (int level,
         // 1. Add Coriolis forcing (this assumes east is +x, north is +y)
         // *****************************************************************************
         if (use_coriolis && is_slow_step) {
-            // The hindcast latitude is there only with erf.hindcast_lateral_forcing (the callers
-            // pass nullptr otherwise); without it, fall through to the variable or constant latitude
-            if (solverChoice.init_type == InitType::HindCast && forecast_state_at_lev != nullptr) {
-                const Array4<const Real>& latlon_arr = (*forecast_state_at_lev)[4].const_array(mfi);
-                ParallelFor(tbx, tby, tbz,
-                [=] AMREX_GPU_DEVICE (int i, int j, int k)
-                {
-                    Real rho_on_u_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i-1,j,k,Rho_comp) );
-                    Real v_loc = fourth * (v(i,j+1,k) + v(i,j,k) + v(i-1,j+1,k) + v(i-1,j,k));
-                    Real w_loc = fourth * (w(i,j,k+1) + w(i,j,k) + w(i-1,j,k+1) + w(i-1,j,k));
-                    Real latitude = latlon_arr(i,j,k,0);
-                    Real sphi_loc = std::sin(latitude*PI/Real(180.0));
-                    Real cphi_loc = std::cos(latitude*PI/Real(180.0));
-                    xmom_src_arr(i, j, k) += coriolis_factor * rho_on_u_face * (v_loc * sphi_loc - w_loc * cphi_loc);
-                },
-                [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    Real rho_on_v_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j-1,k,Rho_comp) );
-                    Real u_loc = fourth * (u(i+1,j,k) + u(i,j,k) + u(i+1,j-1,k) + u(i,j-1,k));
-                    Real latitude = latlon_arr(i,j,k,0);
-                    Real sphi_loc = std::sin(latitude*PI/Real(180.0));
-                    ymom_src_arr(i, j, k) += -coriolis_factor * rho_on_v_face * u_loc * sphi_loc;
-                },
-                [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    Real rho_on_w_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j,k-1,Rho_comp) );
-                    Real u_loc = fourth * (u(i+1,j,k) + u(i,j,k) + u(i+1,j,k-1) + u(i,j,k-1));
-                    Real latitude = latlon_arr(i,j,k,0);
-                    Real cphi_loc = std::cos(latitude*PI/Real(180.0));
-                    zmom_src_arr(i, j, k) += coriolis_factor * rho_on_w_face * u_loc * cphi_loc;
-                });
-            }
-            else if (var_coriolis && (sinPhi_mf) && (cosPhi_mf)) {
+            if (var_coriolis && (sinPhi_mf) && (cosPhi_mf)) {
                 ParallelFor(tbx, tby, tbz,
                 [=] AMREX_GPU_DEVICE (int i, int j, int k)
                 {
@@ -606,24 +579,18 @@ void make_mom_sources (int level,
         // *****************************************************************************
         if (geo_wind_profile && is_slow_step) {
             // sin(latitude) on each face, taken the way the Coriolis forcing above takes it:
-            //    from the hindcast latitude, from the spatially varying factor, or constant
-            const bool geo_hindcast_lat = (solverChoice.init_type == InitType::HindCast) &&
-                                          (forecast_state_at_lev != nullptr);
-            const bool geo_var_sinphi   = !geo_hindcast_lat && var_coriolis && (sinPhi_mf != nullptr);
-            const Array4<const Real> geo_latlon_arr = (geo_hindcast_lat) ?
-                (*forecast_state_at_lev)[4].const_array(mfi) : Array4<const Real>{};
+            //    from the spatially varying factor, or constant
+            const bool geo_var_sinphi = var_coriolis && (sinPhi_mf != nullptr);
             ParallelFor(tbx, tby,
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                Real sphi_loc = (geo_hindcast_lat) ? std::sin(geo_latlon_arr(i,j,k,0)*PI/Real(180.0)) :
-                                (geo_var_sinphi)   ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i-1,j,0)) : sinphi;
+                Real sphi_loc = (geo_var_sinphi) ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i-1,j,0)) : sinphi;
                 Real rho_on_u_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i-1,j,k,Rho_comp) );
                 xmom_src_arr(i, j, k) -= coriolis_factor * rho_on_u_face * dptr_v_geos[k] * sphi_loc;
             },
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                Real sphi_loc = (geo_hindcast_lat) ? std::sin(geo_latlon_arr(i,j,k,0)*PI/Real(180.0)) :
-                                (geo_var_sinphi)   ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i,j-1,0)) : sinphi;
+                Real sphi_loc = (geo_var_sinphi) ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i,j-1,0)) : sinphi;
                 Real rho_on_v_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j-1,k,Rho_comp) );
                 ymom_src_arr(i, j, k) += coriolis_factor * rho_on_v_face * dptr_u_geos[k] * sphi_loc;
             });
@@ -797,7 +764,7 @@ void make_mom_sources (int level,
                                         r0, z_nd_arr, z_cc_arr);
             }
 
-            if(solverChoice.init_type == InitType::HindCast and solverChoice.hindcast_lateral_forcing){
+            if (solverChoice.custom_binary_lateral_forcing) {
 
                 const Array4<const Real>& rho_u_forecast_state  = (*forecast_state_at_lev)[IntVars::xmom].array(mfi);
                 const Array4<const Real>& rho_v_forecast_state  = (*forecast_state_at_lev)[IntVars::ymom].array(mfi);
@@ -886,15 +853,25 @@ void make_mom_sources (int level,
         // *****************************************************************************
         // 9b. Add immersed source terms for buildings
         // *****************************************************************************
-        if (solverChoice.use_building_immersed_forcing(geom) &&
+        if (solverChoice.use_building_immersed_forcing(level, geom) &&
            ((is_slow_step && !use_ImmersedForcing_fast) || (!is_slow_step && use_ImmersedForcing_fast))) {
-
-            ImmersedForcingBuildings_Xmom(tbx, u, v, w, cell_data, t_blank_arr, t_blank_xface_arr,
-                                          z_cc_arr, xmom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
-            ImmersedForcingBuildings_Ymom(tby, u, v, w, cell_data, t_blank_arr, t_blank_yface_arr,
-                                          z_cc_arr, ymom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
-            ImmersedForcingBuildings_Zmom(tbz, u, v, w, cell_data, t_blank_arr, t_blank_zface_arr,
-                                          z_cc_arr, zmom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
+            const Real age = amrex::max(Real(0), time - static_cast<Real>(if_level_creation_time));
+            const Real delay = solverChoice.if_momentum_ramp_delay;
+            const Real duration = solverChoice.if_momentum_ramp_duration;
+            const Real factor = (age <= delay && (delay > zero || duration > zero)) ? zero
+                              : (duration > zero ? amrex::min(one, (age - delay) / duration) : one);
+            const Real effective_cd = factor * solverChoice.if_Cd_momentum;
+            if (effective_cd > zero) {
+                ImmersedForcingBuildings_Xmom(tbx, u, v, w, cell_data, t_blank_arr, t_blank_xface_arr,
+                                              z_cc_arr, xmom_src_arr, geom, solverChoice, dt,
+                                              is_slow_step, l_if_drag_in_projection, effective_cd);
+                ImmersedForcingBuildings_Ymom(tby, u, v, w, cell_data, t_blank_arr, t_blank_yface_arr,
+                                              z_cc_arr, ymom_src_arr, geom, solverChoice, dt,
+                                              is_slow_step, l_if_drag_in_projection, effective_cd);
+                ImmersedForcingBuildings_Zmom(tbz, u, v, w, cell_data, t_blank_arr, t_blank_zface_arr,
+                                              z_cc_arr, zmom_src_arr, geom, solverChoice, dt,
+                                              is_slow_step, l_if_drag_in_projection, effective_cd);
+            }
         }
 
         // *****************************************************************************

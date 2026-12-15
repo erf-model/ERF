@@ -17,7 +17,7 @@
 using namespace amrex;
 
 void
-writeNCPlotFile (int lev, int which_subdomain, const std::string& dir,
+writeNCPlotFile (int lev, int file_number, const std::string& dir,
                  const Vector<const MultiFab*> &plotMF,
                  const Vector<std::string> &plot_var_names,
                  const Vector<int>& /*level_steps*/,
@@ -32,16 +32,11 @@ writeNCPlotFile (int lev, int which_subdomain, const std::string& dir,
                  const NCProvenance& provenance)
 {
     //
-    // Set the full IO path for NetCDF output
+    // Set the full IO path for NetCDF output: <dir>_d<NN>.nc, with NN the file number the caller
+    //    gives (1 for level 0), unique across all the levels and regions written at this time
     //
     std::string FullPath = dir;
-    if (lev == 0) {
-        const std::string& extension = amrex::Concatenate("_d",lev+1,2);
-        FullPath += extension + ".nc";
-    } else {
-        const std::string& extension = amrex::Concatenate("_d",lev+1+which_subdomain,2);
-        FullPath += extension + ".nc";
-    }
+    FullPath += amrex::Concatenate("_d",file_number,2) + ".nc";
 
     Print() << "Writing level " << lev << " NetCDF plot file " << FullPath << std::endl;
 

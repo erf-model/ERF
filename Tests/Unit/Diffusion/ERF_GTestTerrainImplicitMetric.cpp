@@ -10,6 +10,8 @@
 #include <ERF_TerrainDiffusionLimits.H>
 #include <ERF_TerrainImplicitMetric.H>
 
+#include "ERF_GTestTridiagReference.H"
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -38,21 +40,7 @@ copy_to_host (const FArrayBox& src, FArrayBox& dst)
   Gpu::streamSynchronize();
 }
 
-// Solve A x = r for a tridiagonal A (a: sub, b: diag, c: super), in double
-std::vector<double>
-thomas (std::vector<double> a, std::vector<double> b, std::vector<double> c, std::vector<double> r)
-{
-  const int n = static_cast<int>(b.size());
-  for (int k = 1; k < n; ++k) {
-    const double m = a[k] / b[k-1];
-    b[k] -= m * c[k-1];
-    r[k] -= m * r[k-1];
-  }
-  std::vector<double> x(n);
-  x[n-1] = r[n-1] / b[n-1];
-  for (int k = n-2; k >= 0; --k) { x[k] = (r[k] - c[k] * x[k+1]) / b[k]; }
-  return x;
-}
+using erf_gtest_diffusion::thomas;
 
 constexpr int NZ = 8;
 constexpr Real DX = Real(300.0), DY = Real(200.0), DZ = Real(40.0);
@@ -142,7 +130,7 @@ struct ColumnCase
     ImplicitDiffForStateLU_T(col, domain, 0, RhoTheta_comp, double(DT), neumann, cons.array(),
                              z_nd.const_array(), detJ.const_array(), dxInv,
                              Array4<const Real>{}, mu.const_array(), solver, bcs.data(),
-                             false, Real(1.0), false,
+                             false, Real(1.0),
                              mf_m_x.const_array(), mf_m_y.const_array(), metric);
     Gpu::streamSynchronize();
   }
@@ -154,7 +142,7 @@ struct ColumnCase
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(),
                               z_nd.const_array(), detJ.const_array(), dxInv,
-                              mu.const_array(), solver, bcs.data(), false, Real(1.0), false,
+                              mu.const_array(), solver, bcs.data(), false, Real(1.0),
                               mf_u_x.const_array(), mf_u_y.const_array(), metric);
     Gpu::streamSynchronize();
   }
@@ -168,7 +156,7 @@ struct ColumnCase
                               cons.const_array(), rho_u.array(),
                               zero_tau.const_array(), zero_tau.const_array(),
                               z_nd.const_array(), detJ.const_array(), dxInv,
-                              mu.const_array(), solver, bcs.data(), false, Real(1.0), false,
+                              mu.const_array(), solver, bcs.data(), false, Real(1.0),
                               mf_u_x.const_array(), mf_u_y.const_array(), metric);
     Gpu::streamSynchronize();
   }

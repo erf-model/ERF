@@ -91,6 +91,7 @@
 #include "ERF_ForceRestoreRRTMGP.H"
 #include "ERF_WRFSurfaceFields.H"
 #include "ERF_Plotfile2DCloudOptics.H"
+#include "ERF_Plotfile2DCloudyPBL.H"
 
 #ifdef ERF_USE_WINDFARM
 #include "ERF_WindFarm.H"
@@ -104,6 +105,7 @@
 #include <ERF_RadiationModels.H>
 
 #include "ERF_ShocDriver.H"
+#include "ERF_MYNNEDMFState.H"
 #include "AuxiliaryState/ERF_AuxiliaryInertTracer.H"
 
 #include <iostream>
@@ -318,7 +320,6 @@ public:
 
     // Tag cells in a given box
     void read_box_for_refinement   (std::string& ref_prefix, int& lev_for_box, amrex::RealBox& real_box);
-    void update_box_for_refinement (std::string& ref_prefix, int& lev_for_box, amrex::RealBox& real_box, const double time);
     void refinement_box_offset     (const std::string& ref_prefix, const double time,
                                     amrex::Real& offset_x, amrex::Real& offset_y);
 
@@ -494,24 +495,18 @@ public:
                                           const amrex::Vector<int>& cons_comps,
                                           const amrex::Vector<amrex::MultiFab*>& mom);
 
+    // Add the implicit part of the vertical diffusive fluxes that the implicit solves of a
+    // refluxed RK stage applied to the flux registers.  Public because it launches device
+    // lambdas (CUDA requires it)
+    void AddImplicitVerticalFluxesToRegisters (int level, int nrk, amrex::Real slow_dt,
+                                               const amrex::MultiFab& cons,
+                                               const amrex::Vector<int>& comps,
+                                               amrex::YAFluxRegister* fr_as_crse,
+                                               amrex::YAFluxRegister* fr_as_fine);
+
     // Average the coarse level's recorded coarse/fine face fluxes over one substep of level lev
     // (ERF_CFFluxHistory.cpp).  Public because it launches device lambdas (CUDA requires it)
     void cf_flux_history_targets (int lev, amrex::Real t_beg, amrex::Real t_end);
-
-    // The reflux of the pressure impulse on the coarse/fine faces normal to the momentum
-    // (ERF_MomentumReflux.cpp, erf.momentum_reflux).  Public because they launch device lambdas
-    // (CUDA requires it)
-    bool momentum_reflux_enabled () const;
-    amrex::MultiFab* momentum_reflux_pressure (int lev);
-    void momentum_reflux_add_slow (int lev, amrex::MultiFab& P, const amrex::MultiFab& cons,
-                                   const amrex::MultiFab& p0, const amrex::MultiFab& qt,
-                                   bool moist, amrex::Real dt_stage);
-    void momentum_reflux (int crse_lev);
-    void momentum_reflux_add_sources (int lev, amrex::MultiFab& xmom_src, amrex::MultiFab& ymom_src);
-    void momentum_reflux_reset ();
-    // The impulse still to be given, to and from a checkpoint
-    void write_momentum_reflux_checkpoint (const std::string& checkpointname) const;
-    void read_momentum_reflux_checkpoint (int lev);
 
     void WriteMyEBSurface ();
 
@@ -642,7 +637,8 @@ public:
                            amrex::MultiFab& /*dJ_sub*/, amrex::MultiFab& znd_sub,
                            const amrex::MultiFab& mfux_sub, const amrex::MultiFab& mfvy_sub);
 
-    void ImposeBCsOnPhi (int lev, amrex::MultiFab& phi, const amrex::Box& subdomain);
+    void ImposeBCsOnPhi (int lev, amrex::MultiFab& phi, const amrex::Box& subdomain,
+                         bool terrain_extrap = false);
 
     // Init (NOT restart or regrid)
     void init_only (int lev, double time);
@@ -688,6 +684,9 @@ public:
     //! reach both domain ends but are cut in z, since its radiation is then interpolated
     //! from the parent.
     void check_rad_level_grids (int lev, const amrex::BoxArray& ba);
+
+    //! Reject a z-split level before any arrays or physics that IBSEB needs are initialized.
+    void check_ibseb_level_grid (int lev, const amrex::BoxArray& ba) const;
 
     //! Fill a newly built level's two-stream SEB state from its parent
     void fill_seb_from_coarse (int lev);
@@ -736,6 +735,14 @@ public:
     //! runs (without the input).
     amrex::MultiFab apply_seb_roughness_map (int lev);
 
+    //! With erf.radiation.seb_snow_roughness, give the land columns of level lev the
+    //! roughness length with snow (Douville et al. 1995, Eqs. 9-10): the snow-free roughness
+    //! (the map of apply_seb_roughness_map, or the one land roughness) blended with the snow
+    //! roughness by the level's snow water equivalent. Called before each update of the zlo
+    //! surface layer's fluxes, so also at the start, after a restart and after a regrid. A
+    //! level that runs no ground balance keeps the snow-free roughness.
+    void set_surface_layer_snow_roughness (int lev, bool after_restart = false);
+
     //! The start-up checks of erf.most.roughness_type_land = vegetation_table, then
     //! apply_seb_roughness_map with a report of the range; called once per level from
     //! InitData_post, after the surface layers are made (and the checkpoint is read)
@@ -753,6 +760,11 @@ public:
 
     //! check_seb_surface_layer has run
     bool m_seb_surface_layer_checked = false;
+
+    //! Per level, for set_surface_layer_snow_roughness: bit 1 when the "no ground balance,
+    //! snow-free roughness" warning has been printed, bit 2 when the snow roughness length
+    //! has been checked against the reference height
+    amrex::Vector<int> m_snow_roughness_level_seen;
 
     //! Per level: the "takes its radiation from its parent, no skin coupling" warning
     //! of set_surface_layer_skin has been printed since the level last coupled
@@ -908,9 +920,10 @@ public:
     volWgtColumnSum (int lev, const amrex::MultiFab& mf, int comp,
                      amrex::MultiFab& mf_2d, const amrex::MultiFab& dJ);
 
-    // Decide if it is time to take an action
+    // Decide if it is time to take an action; no action is taken before action_start_time
     static bool is_it_time_for_action (int nstep, double time, double dt,
-                                       int action_interval, double action_per);
+                                       int action_interval, double action_per,
+                                       double action_start_time = 0.0);
 
     // Make a new level using provided BoxArray and DistributionMapping and
     // fill with interpolated coarse level data.
@@ -982,10 +995,11 @@ public:
     // true (new grids), otherwise only if it changed by more than 1 % since the last report
     void ReportTerrainSlopeFactor (int lev, bool force);
 
-    // with implicit substepping on a terrain-fitted mesh, turn on erf.use_variable_beta_s (unless
-    // the inputs set it) if erf.beta_s is below min(sigma^2, 1) on a w-face of level lev; called by
-    // ComputeDt and after a regrid for every new set of grids, and every step on a moving terrain
-    void CheckVariableBetaS (int lev);
+    // with implicit substepping on a terrain-fitted mesh and erf.use_variable_beta_s not given,
+    // raise erf.beta_s to the large-Courant stability limit of the steepest w-face of level lev
+    // (min(sigma^2, 1) for erf.beta_s_lambda = 1); called by ComputeDt and after a regrid for
+    // every new set of grids, and every step on a moving terrain
+    void CheckBetaSStability (int lev);
 
     // return the largest terrain slope sigma^2 = h_xi^2 + h_eta^2 over the w-faces of level lev
     amrex::Real ComputeMaxTerrainSlope (int lev);
@@ -1016,6 +1030,13 @@ public:
                                const double& dt_advance,
                                const int& iteration,
                                const double& time);
+
+    // erf.lagged_mp_heating: take the last step's microphysical heating back out of the
+    // state after the dycore, and set it from this step's microphysics
+    void remove_lagged_mp_heating (int lev, amrex::MultiFab& cons, const double& dt_advance,
+                                   amrex::MultiFab& theta_m_before);
+    void set_lagged_mp_heating (int lev, const amrex::MultiFab& cons, const double& dt_advance,
+                                const amrex::MultiFab& theta_m_before);
 
     // Set the surface precipitation accumulators of level lev under its finer level's
     // ground-touching patches to the average of the finer level's (TwoWay coupling)
@@ -1247,6 +1268,8 @@ public:
 
     // Immersed-boundary surface energy balance (Source/ImmersedBoundarySEB)
     void init_ibseb ();
+    void ibseb_rebuild_after_regrid (const std::vector<IBFaceSet::RegridState>& old_state);
+    void ibseb_request_two_stream_canopy ();
     void ibseb_check_refined_levels () const;
     void ibseb_check_sun_matches_two_stream () const;
     void ibseb_check_two_stream_provider () const;
@@ -1278,6 +1301,15 @@ public:
                                      const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
                                      amrex::Vector<amrex::Vector<amrex::MultiFab>>& forecast_state);
 
+    void FillFromCustomBinaryFile (const int lev,
+                                   const std::string& filename,
+                                   const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
+                                   amrex::MultiFab& cons,
+                                   amrex::MultiFab& xvel,
+                                   amrex::MultiFab& yvel,
+                                   amrex::MultiFab& zvel,
+                                   amrex::MultiFab& latlon);
+
     void FillSurfaceStateMultiFabs (const int lev,
                                     const std::string& filename,
                                     amrex::Vector<amrex::MultiFab>& surface_state);
@@ -1292,6 +1324,11 @@ public:
                                    const double time,
                                    amrex::Vector<std::unique_ptr<amrex::MultiFab>>& z_phys_nd,
                                    bool regrid_forces_file_read);
+
+    // Copy the time-interpolated SST and land-sea mask of the custom binary surface files
+    //    into sst_lev and lmask_lev of level lev, where the surface layer reads them; with
+    //    check_mask, compare the file's mask with the run's own where it has one
+    void apply_custom_binary_surface_data (int lev, bool check_mask);
 
     void create_background_state_for_ensemble (int lev,
                                                amrex::MultiFab& mf_cc_pert,
@@ -1422,6 +1459,10 @@ public:
     void restore_base_state_params_on_restart ();
 #endif // ERF_USE_NETCDF
 
+    // The state and the base state of a CustomBinary run from erf.custom_binary.init_file
+    //    (see ERF_InitFromCustomBinary.cpp)
+    void init_from_custom_binary (int lev, double elapsed_time);
+
 #ifdef ERF_USE_WINDFARM
     void init_windfarm (int lev);
     void fill_windfarm_markers (int lev);
@@ -1492,21 +1533,36 @@ public:
     // Automatic inflow perturbation update on a nested level.
     // Public because it launches a GPU lambda.
     void turbPert_update_automatic (int lev, double time);
+    void turbPert_resolve_height_bounds (int lev);
 
     void fill_terrain_surface  (int lev, amrex::MultiFab& z_phys, double elapsed_time);
     void build_zphys_nd        (int lev, const amrex::MultiFab* crse_znd, amrex::MultiFab& dst, double time);
-    void init_zphys            (int lev, double elapsed_time);
+    void init_zphys            (int lev, double elapsed_time,
+                                bool make_immersed_geometry = true);
     void remake_zphys          (int lev, amrex::Real time, std::unique_ptr<amrex::MultiFab>& temp_zphys_nd);
     void update_terrain_arrays (int lev);
     bool metrics_from_finest   (int lev);
     void make_metrics_from_finest (int lev);
     void update_zsfc_nd        (int lev);
     void make_terrain_blanking (int lev);
+    void capture_underlying_landmask (int lev);
+    void sync_immersed_landmask (int lev);
+    void rebuild_fitted_building_fillpatch_index_space ();
+    //! Build the AGL building-height field used by immersed-building radiation shadows.
+    void build_immersed_building_heights (int lev);
+    //! Build one level's building EB from heights mapped through its actual z_phys.
+    //! Public because nvcc rejects device lambdas in private member functions.
+    void build_fitted_building_eb (int lev);
 
     [[nodiscard]] bool immersed_forcing_active (int lev) const noexcept
     {
         return solverChoice.terrain_type == TerrainType::ImmersedForcing ||
-               solverChoice.use_building_immersed_forcing(geom[lev]);
+               solverChoice.use_building_immersed_forcing(lev, geom[lev]);
+    }
+
+    [[nodiscard]] bool building_immersed_forcing_active (int lev) const noexcept
+    {
+        return solverChoice.use_building_immersed_forcing(lev, geom[lev]);
     }
 
     bool m_driver_has_atm2ocn_coupling = false;
@@ -1540,6 +1596,28 @@ public:
     std::unique_ptr<amrex::MultiFab>  m_coupled_current_east;
     std::unique_ptr<amrex::MultiFab>  m_coupled_current_north;
     std::unique_ptr<amrex::iMultiFab> m_coupled_current_valid;
+
+    // The coupled fields above on each level above 0 (entry 0 unused), on ba2d[lev], copied
+    // from the level below after each exchange and each regrid: the coupler exchanges on
+    // level 0 only.
+    // Borrowed by the SurfaceLayer like the level-0 fields.
+    struct CoupledSurfaceFieldsOnLevel {
+        std::unique_ptr<amrex::MultiFab>  sst;
+        std::unique_ptr<amrex::iMultiFab> sst_valid;
+        std::unique_ptr<amrex::MultiFab>  current_east;
+        std::unique_ptr<amrex::MultiFab>  current_north;
+        std::unique_ptr<amrex::iMultiFab> current_valid;
+        std::unique_ptr<amrex::MultiFab>  cos_alpha;
+        std::unique_ptr<amrex::MultiFab>  sin_alpha;
+    };
+    amrex::Vector<CoupledSurfaceFieldsOnLevel> m_coupled_fine;
+    CoupledSurfaceFieldsOnLevel& CoupledFieldsOnLevel (int lev);
+    // Copies the coupler's level-0 surface current and SST to every level above 0 and hands
+    // them to the SurfaceLayer. Run at each exchange and after each regrid, which makes the
+    // finer levels' surface layer again without them. Only levels lev_min and up are filled:
+    // those below are unchanged since they were last filled.
+    void FillCoupledCurrentOnFinerLevels (int lev_min = 1);
+    void FillCoupledSSTOnFinerLevels (int lev_min = 1);
 
     // One-shot latch so a misconfigured deck says so once rather than every step.
     bool m_warned_coupled_sst_declined = false;
@@ -1622,6 +1700,10 @@ private:
     void init_bcs ();
     void init_phys_bcs (bool& read_prim_theta);
 
+    // Read the boundary planes' time file and the first planes, for the time (without
+    //    start_time) the run starts at; after init_bcs, which sets m_bc_extdir_vals
+    void read_first_bndry_planes (amrex::Real time);
+
     // The EB factories of a level on the grids (ba, dm), built before init_stuff needs them
     void make_eb_factories (int lev, const amrex::BoxArray& ba, const amrex::DistributionMapping& dm);
 
@@ -1663,6 +1745,17 @@ private:
 
     // Initialize embedded boundary geometries
     void initializeEB ();
+
+    //! Height-based buildings over a static fitted mesh are mapped through completed, per-level z_phys.
+    //! Explicit EB2 shapes (box, plane, sphere) remain in their supplied computational coordinates.
+    [[nodiscard]] bool defer_fitted_building_eb () const noexcept {
+        std::string geometry = "terrain";
+        amrex::ParmParse pp_eb2("eb2");
+        pp_eb2.query("geometry", geometry);
+        return solverChoice.terrain_type == TerrainType::StaticFittedMesh &&
+               solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
+               geometry == "terrain";
+    }
 
     // Compute a vector of new MultiFabs by copying from valid region and filling ghost cells
     //
@@ -1863,12 +1956,33 @@ private:
     // can use these directly.
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> lat_m, lon_m;
 
-    // The land and soil fields of the wrfinput file that no land model takes (LAI, VEGFRA,
-    // TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, TSLB, SMOIS, ZS, DZS), as read at the initial
+    // The land, building and soil fields of the wrfinput file that no land model takes (LAI,
+    // VEGFRA, TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, building_heights,
+    // TSLB, SMOIS, ZS, DZS), as read at the initial
     // time. Filled by init_from_wrfinput when the two-stream force-restore balance runs
-    // without a land model; empty otherwise. Written to the checkpoint and read back on a
-    // restart; carried onto the new grids by RemakeLevel.
+    // without a land model (reads_wrf_surface_fields); empty otherwise at a start. Written
+    // to the checkpoint and read back on every restart, whatever that run's inputs, so the
+    // fields stay in the checkpoints of a run that does not use them; carried onto the new
+    // grids by RemakeLevel.
     WRFSurfaceFields wrf_surface_fields;
+
+    //! True when wrf_surface_fields is filled from the wrfinput file at a start: the
+    //! two-stream force-restore balance evolves the surface and no land model takes the
+    //! fields
+    [[nodiscard]] bool reads_wrf_surface_fields () const {
+        return (solverChoice.lsm_type == LandSurfaceType::None) &&
+               (solverChoice.rad_type == RadiationType::TwoStream) &&
+               solverChoice.radChoice.seb_prognostic_enable;
+    }
+
+    //! Read the optional WRF building-height field only when it can supply immersed buildings.
+    [[nodiscard]] bool reads_wrf_building_heights (int lev) const {
+        amrex::ParmParse pp("erf");
+        std::string text_file;
+        const bool explicit_text = pp.query("buildings_file_name", text_file);
+        return !explicit_text && defer_fitted_building_eb() &&
+               solverChoice.building_immersed_forcing_resolution(geom[lev]);
+    }
 
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> sinPhi_m, cosPhi_m; // Coriolis factors on the grid
 
@@ -1929,6 +2043,8 @@ private:
 
     amrex::Vector<int> istep;      // which step?
     int m_restart_step = -1;       // level-0 step of the checkpoint we restarted from (-1: none)
+    // Simulation time when each level was first created in its current lifetime.
+    amrex::Vector<double> if_level_creation_time;
     amrex::Vector<int> nsubsteps;  // how many substeps on each level?
 
     // One entry per level: set when that level has just been built by the
@@ -2002,6 +2118,9 @@ private:
 
     // Used only for fast substepping
     amrex::Vector<amrex::MultiFab> lagged_delta_rt;
+    // The last step's microphysical heating as a (rho theta) tendency, added to the slow RHS
+    // of this step and removed before the microphysics (erf.lagged_mp_heating)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_heating;
     amrex::Vector<amrex::MultiFab> avg_xmom;
     amrex::Vector<amrex::MultiFab> avg_ymom;
     amrex::Vector<amrex::MultiFab> avg_zmom;
@@ -2114,6 +2233,7 @@ private:
     TopographicShading topographic_radiation;
 
     amrex::Vector<std::unique_ptr<ShocDriver>> native_shoc_driver; // Native SHOC model at each level
+    amrex::Vector<std::unique_ptr<mynnedmf::MYNNEDMFState>> mynnedmf_state; // MYNN-EDMF state at each level
 
     bool plot_rad = false;
     int rad_datalog_int = -1;
@@ -2148,6 +2268,9 @@ private:
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>>  sst_lev;
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>>  tsk_lev;
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::iMultiFab>>> lmask_lev;
+    // Original 0/1 land-water classification, before immersed buildings temporarily
+    // replace it with 2.  This lets a moved building footprint restore water as water.
+    amrex::Vector<std::unique_ptr<amrex::iMultiFab>> underlying_lmask_lev;
 
     // Land grid types and urban fraction
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::iMultiFab>>> land_type_lev;
@@ -2218,14 +2341,6 @@ private:
     };
     amrex::Vector<CFFluxHistory> m_cf_flux_hist;
 
-    // Per level, the time integral of the pressure its x- and y-momenta have seen in each cell
-    // since the start of the coarse step of level 0 (ERF_MomentumReflux.cpp); whether it has been
-    // added to since, and whether the level's grids changed while it was
-    amrex::Vector<amrex::MultiFab> m_mom_reflux_p;
-    amrex::Vector<int> m_mom_reflux_used;
-    amrex::Vector<int> m_mom_reflux_stale;
-    // Per coarse level, the momentum impulse on its coarse/fine faces (x and y) still to be given
-    amrex::Vector<std::array<amrex::MultiFab,2>> m_mom_reflux_src;
     static bool cf_flux_history_enabled ();
     bool cf_flux_history_active (int crse_lev) const;
     CFFluxHistory& cf_flux_history (int lev);
@@ -2431,7 +2546,7 @@ private:
     amrex::Vector<amrex::BoxArray> fixed_dt_check_grids;
     amrex::Vector<int> fixed_dt_cfl_warned;
     // grids on which the stability of the constant beta_s was last checked, per level
-    // (CheckVariableBetaS)
+    // (CheckBetaSStability)
     amrex::Vector<amrex::BoxArray> beta_s_check_grids;
     amrex::Vector<amrex::Real> slope_report_alpha;
 
@@ -2514,6 +2629,7 @@ private:
     double m_plot2d_per_1 = -1.0;
     double m_plot2d_per_2 = -1.0;
     bool m_plot_face_vels = false;
+    bool m_plot_face_perturbations = false;
     bool m_plot_face_terrain_blanking = false;
 
     bool plot_lsm = false;
@@ -2538,6 +2654,10 @@ private:
     // are printed once, when a Plot2D stream or a station first needs them
     plotfile2d::CloudOpticsParameters cloud_optics_parameters;
     bool cloud_optics_parameters_printed = false;
+    // erf.plot2d.cloudy_pbl.*, read and checked at startup; the resolved values
+    // are printed once, when a Plot2D stream first needs them
+    plotfile2d::CloudyPBLParameters cloudy_pbl_parameters;
+    bool cloudy_pbl_parameters_printed = false;
     // Raw conserved-state names in component order; the list and its
     // name-to-component map live together in IO/ERF_PlotfileSelection.H
     const amrex::Vector<std::string> cons_names = erf_plotfile::plot3d_conserved_state_names();
@@ -2545,10 +2665,11 @@ private:
     // **************************************************************************************
     // NOTE: The order of variable names here **MUST MATCH THE ORDER** in IO/ERF_Plotfile.cpp
     // **************************************************************************************
-    const amrex::Vector<std::string> derived_names {"temp", "theta", "KE", "scalar", "soundspeed",
+    const amrex::Vector<std::string> derived_names {"temp", "theta", "KE", "scalar", "soundspeed", "pert_t",
                                                     "reflectivity","max_reflectivity", "precipitable", "mucape",
                                                     "vorticity_x","vorticity_y","vorticity_z",
                                                     "helicity", "local_helicity", "vort_stretching",
+                                                    "lateral_convergence",
                                                     "magvel", "divU",
                                                     "pres_hse", "dens_hse", "theta_hse", "pi_hse", "qv_hse",
                                                     "pressure", "pert_pres", "pert_dens",
@@ -2577,11 +2698,18 @@ private:
                                                     "Rt", "cmu", "cmu_prime",
                                                     // k-eqn RANS: eddy viscosity over its realizability cap
                                                     "cap_ratio",
+                                                    // k-eqn RANS: N^2 and S of the long-tail stable mixing
+                                                    "lt_N2", "lt_shear",
                                                     // native SHOC diagnostics
                                                     "pblh", "shoc_cldfrac", "shoc_ql", "shoc_ql2", "shoc_cond",
                                                     "wqls_sec", "wthv_sec", "w_sec",
                                                     "thl_sec", "qw_sec", "qwthl_sec", "wthl_sec", "wqw_sec", "w3",
                                                     "brunt", "isotropy", "shear_prod", "buoy_prod", "diss_tke",
+                                                    // MYNN-EDMF diagnostics (subgrid clouds; plumes with erf.mynnedmf.diagnostics)
+                                                    "mynn_cldfrac", "mynn_qc_bl", "mynn_qi_bl",
+                                                    "mynn_edmf_a", "mynn_edmf_w", "mynn_edmf_qt", "mynn_edmf_thl", "mynn_edmf_qc",
+                                                    "mynn_uw", "mynn_vw", "mynn_wthl", "mynn_wqv",
+                                                    "mynn_ztop", "mynn_maxmf",
                                                     // wall distance
                                                     "walldist",
                                                     // dissipation
@@ -2891,10 +3019,19 @@ private:
     /// After a restart, until the model's first advance(): its source on its level when the checkpoint was written
     std::array<amrex::MultiFab,AMREX_SPACEDIM> m_structure_chk_src;
 
-    /// Write the model's current source on its level under checkpointname/StructureCoarseSource (TwoWay, level() > 0)
+    /// has_heat_sources() of the structure model at initialize_structure_model (checked to agree on every rank and never to change)
+    bool m_structure_has_heat = false;
+
+    /// The structure model's heat source (rho theta) restricted onto a coarser level; undefined when unset
+    amrex::Vector<amrex::MultiFab> m_structure_crse_heat;
+
+    /// After a restart, until the model's first advance(): its heat source on its level when the checkpoint was written
+    amrex::MultiFab m_structure_chk_heat;
+
+    /// Write the model's current momentum source (and heat source, if it has one) on its level under checkpointname/StructureCoarseSource (TwoWay, level() > 0)
     void write_structure_coarse_source_checkpoint (const std::string& checkpointname) const;
 
-    /// Read what write_structure_coarse_source_checkpoint wrote, for the model on level L, into m_structure_chk_src
+    /// Read what write_structure_coarse_source_checkpoint wrote, for the model on level L, into m_structure_chk_src and m_structure_chk_heat
     void read_structure_coarse_source_checkpoint (int L);
 
     /// The node heights of the level above the model's, for the check of its support(): kept until that level's boxes change
@@ -3076,6 +3213,9 @@ private:
     int plane_sampling_interval = -1;
     amrex::Real line_sampling_per = -one;
     amrex::Real plane_sampling_per = -one;
+    // Elapsed time [s] before which the line and plane samplers write nothing
+    double line_sampling_start_time = 0.0;
+    double plane_sampling_start_time = 0.0;
     std::unique_ptr<LineSampler> line_sampler = nullptr;
     // erf.sample_line / erf.sample_line_real: full-depth columns on level 0, written to logs
     // at the cadence of the other logs (erf.sum_interval / erf.sum_per)
@@ -3087,6 +3227,8 @@ private:
     // Station time-series output
     int station_sampling_interval = -1;
     amrex::Real station_sampling_per = -one;
+    // Elapsed time [s] before which no station row is written
+    double station_sampling_start_time = 0.0;
     std::unique_ptr<StationSampler> station_sampler = nullptr;
     // The 3D and 2D plot variables the stations need, in the order the fill
     // routines produce their components
@@ -3111,6 +3253,9 @@ private:
     std::unique_ptr<std::fstream> acoustic_datalog;
     std::string acoustic_datalogname;
     amrex::GpuArray<amrex::Real,AMREX_SPACEDIM> acoustic_ref_vel{{amrex::Real(0),amrex::Real(0),amrex::Real(0)}};
+    // Level-0 pressure in the lowest cells at the last acoustic log, for |dp_s/dt|
+    std::unique_ptr<amrex::MultiFab> acoustic_ps_prev;
+    double acoustic_ps_prev_time = 0.0;
 
     //! The filename of the ith datalog file.
     [[nodiscard]] std::string DataLogName (int i) const noexcept { return datalogname[i]; }
@@ -3119,12 +3264,31 @@ private:
     // array of EB objects
     amrex::Vector<std::unique_ptr<eb_>> eb;
 
+    // The EB2 index space used by each level. Buildings on a static fitted mesh get a separate,
+    // deferred index space per level because their roof coordinate comes from that level's z_phys.
+    amrex::Vector<const amrex::EB2::IndexSpace*> eb_index_space;
+
+    // AMReX's default coarse/fine fill asks the top EB2 index space for both participating
+    // domains. Deferred fitted-mesh building geometry cannot be one hierarchy because every level
+    // maps the physical roof through a different z_phys, so keep a lightweight all-regular
+    // hierarchy on top for interpolation. The level factories retain their actual spaces above.
+    const amrex::EB2::IndexSpace* fitted_building_fillpatch_index_space = nullptr;
+
+    // Own the compact mapped roof arrays referenced by the deferred EB2 geometry shops.
+    amrex::Vector<std::unique_ptr<amrex::FArrayBox>> mapped_building_roof;
+
+    // Resolved AGL height maps for height-based immersed buildings.  They use
+    // the 2-D mass-point layout and are also exposed as plotfile diagnostics.
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> immersed_building_heights;
+
     // Keep EB geometry construction, factories, and face-mask allocation in agreement.
-    // Immersed buildings on a static fitted mesh default to cell-centered blanking.
+    // Immersed buildings on a static fitted mesh default to cell-centered blanking;
+    // building-only cases retain their native face-centered default. Both are selectable.
     [[nodiscard]] bool use_native_fc_factories () const noexcept {
         return USE_FC_FACTORY &&
             !(solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
-              solverChoice.terrain_type == TerrainType::StaticFittedMesh &&
+              (solverChoice.terrain_type == TerrainType::StaticFittedMesh ||
+               solverChoice.terrain_type == TerrainType::None) &&
               !solverChoice.buildings_fc_factories);
     }
 

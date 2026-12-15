@@ -90,7 +90,6 @@ jobs:
     # GHCR trunk per configuration; the old Actions cache seeds the first restore.
     # ORAS, not Docker: ubuntu_free_disk_space.sh above uninstalls the Docker CLI.
     - name: Restore Cache
-      id: ghcr-cache
       uses: ./.github/actions/ccache-trunk
       with:
         mode: restore
@@ -98,16 +97,6 @@ jobs:
         key: ${{ env.CCACHE_TRUNK_KEY }}
         path: ~/.cache/ccache
         token: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Restore legacy Actions cache
-      if: steps.ghcr-cache.outputs.hit != 'true'
-      continue-on-error: true
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.cache/ccache
-        key: ccache-${{ github.workflow }}-${{ github.job }}-${{ matrix.mesh_precision }}-git-${{ github.sha }}
-        restore-keys: |
-             ccache-${{ github.workflow }}-${{ github.job }}-${{ matrix.mesh_precision }}-git-
 
     - name: Build & Install
       shell: bash

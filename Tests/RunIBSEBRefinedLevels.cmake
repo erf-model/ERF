@@ -121,6 +121,35 @@ file(MAKE_DIRECTORY "${EMPTY_DIR}/faces")
 run_leg("${EMPTY_DIR}" "erf.city.in_box_lo=320.0 60.0" "erf.city.in_box_hi=420.0 140.0"
         "max_step=2" "erf.ibseb.debug=true")
 
+# A box cutting the cube and one cutting a low block resolved only by level 1
+# must both initialize. The missing cross-edge faces are reported, not assigned
+# a nonexistent building id from the ghost cells.
+set(CUT_DIR "${WORKING_DIRECTORY}/cut")
+file(REMOVE_RECURSE "${CUT_DIR}")
+file(MAKE_DIRECTORY "${CUT_DIR}/faces")
+run_leg("${CUT_DIR}" "erf.city.in_box_lo=160.0 180.0")
+file(READ "${CUT_DIR}/simulation.log" cut_log)
+if(NOT cut_log MATCHES "WARNING: erf.ibseb:.*edge of level 1")
+    message(FATAL_ERROR "RunIBSEBRefinedLevels.cmake: cut building was not reported")
+endif()
+if(NOT cut_log MATCHES "supplies no sensible heat to the atmosphere on either level.*Per-building reports and face CSV files")
+    message(FATAL_ERROR "RunIBSEBRefinedLevels.cmake: cut-building warning did not state the heat and reporting loss")
+endif()
+
+set(LOW_DIR "${WORKING_DIRECTORY}/cut_low")
+file(REMOVE_RECURSE "${LOW_DIR}")
+file(MAKE_DIRECTORY "${LOW_DIR}/faces")
+file(COPY "${input_dir}/cube_and_low_block_10m.txt" DESTINATION "${LOW_DIR}")
+run_leg("${LOW_DIR}" "amr.ref_ratio_vect=2 2 2"
+        "erf.buildings_file_name=cube_and_low_block_10m.txt")
+file(READ "${LOW_DIR}/simulation.log" low_log)
+if(NOT low_log MATCHES "cell faces against solid cells outside its grids")
+    message(FATAL_ERROR "RunIBSEBRefinedLevels.cmake: clipped low building was not reported")
+endif()
+if(NOT low_log MATCHES "supplies no sensible heat to the atmosphere on either level.*Per-building reports and face CSV files")
+    message(FATAL_ERROR "RunIBSEBRefinedLevels.cmake: clipped-building warning did not state the heat and reporting loss")
+endif()
+
 execute_process(
     COMMAND "${PYTHON_EXE}" "${CHECKER}" --both "${BOTH_DIR}" --one "${ONE_DIR}" --tower "${TOWER_DIR}"
     WORKING_DIRECTORY "${WORKING_DIRECTORY}"

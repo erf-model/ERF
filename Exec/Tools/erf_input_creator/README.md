@@ -273,5 +273,5 @@ ERF behaviors found with the generated cases, and where they stand:
 
 SuperDroplets and spectral-bin microphysics, SHOC, GeneralAD wind farms, STL
 buildings, NetCDF terrain and gridded forest files, moving terrain, boundary
-plane input and output, nudging and large-scale forcing files, hindcast
+plane input and output, nudging and large-scale forcing files, custom binary
 initialization, particles, the fire and moving-body couplings.

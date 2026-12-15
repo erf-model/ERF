@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -170,7 +172,9 @@ TEST(ForceRestoreRRTMGP, NetRadiationFromTheHeldDownFluxes)
     EXPECT_EQ(worst_lw(*g.drv.down(0), ForceRestoreRRTMGP::LW_DOWN), 0.0);
 
     const Real sigma = stefan_boltzmann;
-    const Real tol = Real(1e-10);
+    // 1e-10 in double; in single precision a few ulp of the largest net longwave below (310 K)
+    const Real tol = std::max(Real(1e-10), Real(8.0) * std::numeric_limits<Real>::epsilon() * sigma *
+                              Real(310.0) * Real(310.0) * Real(310.0) * Real(310.0));
     const Real t4 = t_skin0 * t_skin0 * t_skin0 * t_skin0;
     g.pre();
     EXPECT_LT(worst_sw(*g.land.sw_net_field(0), 0, Real(1.0) - albedo), tol);
@@ -272,8 +276,12 @@ TEST(ForceRestoreRRTMGP, StepTakesTheHeatFluxOfTheDycore)
     const Real dH = a.land.seb_hfx(0)->min(0) - c.land.seb_hfx(0)->max(0);
     ASSERT_GT(dH, Real(100.0));
     const Real expected = dt * dH / a.rad.seb_surface_heat_capacity;
-    EXPECT_NEAR(diff.min(0), expected, 1e-10 * expected);
-    EXPECT_NEAR(diff.max(0), expected, 1e-10 * expected);
+    // The difference of two skins near t_skin0: in single precision it is good only to a few
+    //    ulp of t_skin0
+    const Real t_tol = std::max(Real(1e-10) * expected,
+                                Real(8.0) * std::numeric_limits<Real>::epsilon() * t_skin0);
+    EXPECT_NEAR(diff.min(0), expected, t_tol);
+    EXPECT_NEAR(diff.max(0), expected, t_tol);
 }
 
 // The held values survive a checkpoint; a checkpoint without them leaves the level asking

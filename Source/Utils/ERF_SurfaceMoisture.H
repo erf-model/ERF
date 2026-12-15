@@ -26,10 +26,13 @@ namespace erf_surface_moisture {
  * soil type, the bare-soil resistance [s/m] and the relative humidity of the bare soil's
  * pore air; with a vegetation type as well, the vegetated fraction and the canopy
  * resistance without its vapor-deficit factor [s/m], and the canopy's vapor-deficit
- * parameter HS [1/(kg/kg)], which canopy_resistance applies with the air's mixing ratio.
- * Absent pieces are a fraction of 0, resistances of no_flux_resistance (1e6 s/m), a
- * relative humidity of 1 and an HS of 0. With erf.radiation.seb_soil_type_from_file and
- * seb_vegetation_type_from_file the parameters differ from column to column.
+ * parameter HS [1/(kg/kg)], which canopy_resistance applies with the air's mixing ratio;
+ * and the roughness length of the vegetation [m] (Noah-MP's Z0MVT of the land-use category),
+ * which the snow's masking by the canopy takes (erf.radiation.seb_snow_canopy_masking,
+ * ERF_ForceRestoreSnow.H). Absent pieces are a fraction of 0, a roughness length of 0,
+ * resistances of no_flux_resistance (1e6 s/m), a relative humidity of 1 and an HS of 0.
+ * With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file the
+ * parameters differ from column to column.
  */
 enum Component : int {
     SoilFactor = 0,
@@ -38,6 +41,7 @@ enum Component : int {
     SoilResistance,
     GroundRelativeHumidity,
     VaporDeficitParameter,
+    VegetationRoughness,
     NumComponents
 };
 

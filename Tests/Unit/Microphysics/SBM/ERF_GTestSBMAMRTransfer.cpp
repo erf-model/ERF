@@ -1865,10 +1865,14 @@ TEST(SBMAMRYA, LocalizedCorrectionPreservesCoveredAndFarfieldBits)
         diagnostic)) << diagnostic;
     ASSERT_TRUE(erf_sbm::MappedRefluxCorrectionMaskIsValid(invalid, diagnostic))
         << diagnostic;
+    // The mapped value is rounded before the correction is added, as in the kernel. Written as
+    // one expression, the compiler may fuse the multiply and add (-ffp-contract=on), which
+    // rounds once and differs in the last bit.
+    const Real mapped_old = Real(0.1) * Real(0.1);
     EXPECT_EQ(value_at(candidate, IntVect(3,0,0), 0),
-              (Real(0.1) * Real(0.1) + Real(0.005)) / Real(0.1));
+              (mapped_old + Real(0.005)) / Real(0.1));
     EXPECT_EQ(value_at(candidate, IntVect(0,3,0), 1),
-              (Real(0.1) * Real(0.1) - Real(0.002)) / Real(0.1));
+              (mapped_old - Real(0.002)) / Real(0.1));
     EXPECT_TRUE(std::signbit(value_at(candidate, IntVect(2,2,2), 1)));
     EXPECT_TRUE(std::signbit(value_at(candidate, IntVect(0,0,0), 1)));
     for (int k = 0; k <= 3; ++k) for (int j = 0; j <= 3; ++j)

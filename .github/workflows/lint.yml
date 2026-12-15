@@ -10,9 +10,9 @@ name: Lint
 on:
   push:
     branches: [development]
-    paths: ['.github/**', 'Build/spack/**']
+    paths: ['.github/**', 'Build/spack/**', 'Submodules/**']
   pull_request:
-    paths: ['.github/**', 'Build/spack/**']
+    paths: ['.github/**', 'Build/spack/**', 'Submodules/**']
   workflow_dispatch:
 
 permissions:

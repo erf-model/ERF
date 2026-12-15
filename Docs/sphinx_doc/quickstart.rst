@@ -52,7 +52,7 @@ directory layout and batch vs interactive runs is listed once below the tabs.
       :download:`Download Perlmutter sbatch example <scripts/quickstart/run_perlmutter_erf.sbatch>`
       Full guide: :doc:`perlmutter_build_run`
 
-   .. tab-item:: Kestrel (NREL)
+   .. tab-item:: Kestrel (NLR)
 
       .. code-block:: bash
 

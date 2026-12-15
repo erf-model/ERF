@@ -38,18 +38,18 @@ ApplyBndryForcing_Forecast (
     int domlo_y = domain.smallEnd(1);
     int domhi_y = domain.bigEnd(1) + 1;
 
-    Real hindcast_lateral_sponge_length   = solverChoice.hindcast_lateral_sponge_length;
-    Real hindcast_lateral_sponge_strength = solverChoice.hindcast_lateral_sponge_strength;
+    Real custom_binary_lateral_sponge_length   = solverChoice.custom_binary_lateral_sponge_length;
+    Real custom_binary_lateral_sponge_strength = solverChoice.custom_binary_lateral_sponge_strength;
 
-    bool hindcast_zhi_sponge_damping      = solverChoice.hindcast_zhi_sponge_damping;
-    Real hindcast_zhi_sponge_length       = solverChoice.hindcast_zhi_sponge_length;
-    Real hindcast_zhi_sponge_strength     = solverChoice.hindcast_zhi_sponge_strength;
+    bool custom_binary_zhi_sponge_damping      = solverChoice.custom_binary_zhi_sponge_damping;
+    Real custom_binary_zhi_sponge_length       = solverChoice.custom_binary_zhi_sponge_length;
+    Real custom_binary_zhi_sponge_strength     = solverChoice.custom_binary_zhi_sponge_strength;
 
-    Real xlo_sponge_end   = ProbLoArr[0] + hindcast_lateral_sponge_length;
-    Real xhi_sponge_start = ProbHiArr[0] - hindcast_lateral_sponge_length;
-    Real ylo_sponge_end   = ProbLoArr[1] + hindcast_lateral_sponge_length;
-    Real yhi_sponge_start = ProbHiArr[1] - hindcast_lateral_sponge_length;
-    Real zhi_sponge_start = ProbHiArr[2] - hindcast_zhi_sponge_length;
+    Real xlo_sponge_end   = ProbLoArr[0] + custom_binary_lateral_sponge_length;
+    Real xhi_sponge_start = ProbHiArr[0] - custom_binary_lateral_sponge_length;
+    Real ylo_sponge_end   = ProbLoArr[1] + custom_binary_lateral_sponge_length;
+    Real yhi_sponge_start = ProbHiArr[1] - custom_binary_lateral_sponge_length;
+    Real zhi_sponge_start = ProbHiArr[2] - custom_binary_zhi_sponge_length;
 
     AMREX_ALWAYS_ASSERT(xlo_sponge_end   > ProbLoArr[0]);
     AMREX_ALWAYS_ASSERT(xhi_sponge_start < ProbHiArr[0]);
@@ -69,23 +69,23 @@ ApplyBndryForcing_Forecast (
         Real rho_u_sponge  = rho_u_initial_state(i,j,k)*rho_on_u_face;
         // x lo sponge
             if (x < xlo_sponge_end) {
-                Real xi = (xlo_sponge_end - x) / hindcast_lateral_sponge_length;
-                rho_u_rhs(i, j, k) -= hindcast_lateral_sponge_strength * xi * xi * (rho_u(i, j, k) - rho_u_sponge);
+                Real xi = (xlo_sponge_end - x) / custom_binary_lateral_sponge_length;
+                rho_u_rhs(i, j, k) -= custom_binary_lateral_sponge_strength * xi * xi * (rho_u(i, j, k) - rho_u_sponge);
             }
         // x hi sponge
             if (x > xhi_sponge_start) {
-                Real xi = (x - xhi_sponge_start) / hindcast_lateral_sponge_length;
-                rho_u_rhs(i, j, k) -= hindcast_lateral_sponge_strength * xi * xi * (rho_u(i, j, k) - rho_u_sponge);
+                Real xi = (x - xhi_sponge_start) / custom_binary_lateral_sponge_length;
+                rho_u_rhs(i, j, k) -= custom_binary_lateral_sponge_strength * xi * xi * (rho_u(i, j, k) - rho_u_sponge);
             }
         // y lo sponge
             if (y < ylo_sponge_end) {
-                Real xi = (ylo_sponge_end - y) / hindcast_lateral_sponge_length;
-                rho_u_rhs(i, j, k) -= hindcast_lateral_sponge_strength * xi * xi * (rho_u(i, j, k) - rho_u_sponge);
+                Real xi = (ylo_sponge_end - y) / custom_binary_lateral_sponge_length;
+                rho_u_rhs(i, j, k) -= custom_binary_lateral_sponge_strength * xi * xi * (rho_u(i, j, k) - rho_u_sponge);
             }
         // x right sponge
             if (y > yhi_sponge_start) {
-                Real xi = (y - yhi_sponge_start) / hindcast_lateral_sponge_length;
-                rho_u_rhs(i, j, k) -= hindcast_lateral_sponge_strength * xi * xi * (rho_u(i, j, k) - rho_u_sponge);
+                Real xi = (y - yhi_sponge_start) / custom_binary_lateral_sponge_length;
+                rho_u_rhs(i, j, k) -= custom_binary_lateral_sponge_strength * xi * xi * (rho_u(i, j, k) - rho_u_sponge);
             }
     });
 
@@ -104,24 +104,24 @@ ApplyBndryForcing_Forecast (
 
         // x lo sponge
             if (x < xlo_sponge_end) {
-                Real xi = (xlo_sponge_end - x) / hindcast_lateral_sponge_length;
-                rho_v_rhs(i, j, k) -= hindcast_lateral_sponge_strength * xi * xi * (rho_v(i, j, k) - rho_v_sponge);
+                Real xi = (xlo_sponge_end - x) / custom_binary_lateral_sponge_length;
+                rho_v_rhs(i, j, k) -= custom_binary_lateral_sponge_strength * xi * xi * (rho_v(i, j, k) - rho_v_sponge);
             }
         // x hi sponge
             if (x > xhi_sponge_start) {
-                Real xi = (x - xhi_sponge_start) / hindcast_lateral_sponge_length;
-                rho_v_rhs(i, j, k) -= hindcast_lateral_sponge_strength * xi * xi * (rho_v(i, j, k) - rho_v_sponge);
+                Real xi = (x - xhi_sponge_start) / custom_binary_lateral_sponge_length;
+                rho_v_rhs(i, j, k) -= custom_binary_lateral_sponge_strength * xi * xi * (rho_v(i, j, k) - rho_v_sponge);
             }
 
         // y lo sponge
             if (y < ylo_sponge_end) {
-                Real xi = (ylo_sponge_end - y) / hindcast_lateral_sponge_length;
-                rho_v_rhs(i, j, k) -= hindcast_lateral_sponge_strength * xi * xi * (rho_v(i, j, k) - rho_v_sponge);
+                Real xi = (ylo_sponge_end - y) / custom_binary_lateral_sponge_length;
+                rho_v_rhs(i, j, k) -= custom_binary_lateral_sponge_strength * xi * xi * (rho_v(i, j, k) - rho_v_sponge);
             }
         // x right sponge
             if (y > yhi_sponge_start) {
-                Real xi = (y - yhi_sponge_start) / hindcast_lateral_sponge_length;
-                rho_v_rhs(i, j, k) -= hindcast_lateral_sponge_strength * xi * xi * (rho_v(i, j, k) - rho_v_sponge);
+                Real xi = (y - yhi_sponge_start) / custom_binary_lateral_sponge_length;
+                rho_v_rhs(i, j, k) -= custom_binary_lateral_sponge_strength * xi * xi * (rho_v(i, j, k) - rho_v_sponge);
             }
     });
 
@@ -129,10 +129,10 @@ ApplyBndryForcing_Forecast (
     {
         Real z = z_phys_nd(i,j,k);
 
-        if(hindcast_zhi_sponge_damping){
+        if(custom_binary_zhi_sponge_damping){
             if (z > zhi_sponge_start) {
-                Real xi = (z - zhi_sponge_start) / hindcast_zhi_sponge_length;
-                rho_w_rhs(i, j, k) -= hindcast_zhi_sponge_strength * xi * xi * (rho_w(i, j, k) - zero);
+                Real xi = (z - zhi_sponge_start) / custom_binary_zhi_sponge_length;
+                rho_w_rhs(i, j, k) -= custom_binary_zhi_sponge_strength * xi * xi * (rho_w(i, j, k) - zero);
             }
         }
     });

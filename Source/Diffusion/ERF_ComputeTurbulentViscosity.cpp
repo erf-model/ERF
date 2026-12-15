@@ -6,6 +6,7 @@
 #include "ERF_EddyViscosity.H"
 #include "ERF_LogShear.H"
 #include "ERF_RANSClosure.H"
+#include "ERF_LongTailMixing.H"
 #include "ERF_CanopyTurbulence.H"
 #include "ERF_Diffusion.H"
 #include "ERF_PBLModels.H"
@@ -694,9 +695,14 @@ void ComputeTurbulentViscosityRANS (int level,
         // Realizability cap nu_t <= C_r k / S (AL01::realizable_nut); off at 0
         const Real Cr = turbChoice.rans_realizability;
         const bool use_cap = (Cr > zero);
-        // The S of the cap with the log-consistent vertical shear (ERF_LogShear.H), as in the
-        // shear production of k
-        const bool cap_log_shear = use_cap && (turbChoice.rans_shear_stencil == RANSShearStencil::log_law);
+        // Long-tail stable mixing (ERF_LongTailMixing.H); off at 0
+        const Real lt_length = turbChoice.rans_long_tail_length;
+        const bool use_long_tail = (lt_length > zero);
+        // The cap and the long-tail mixing need the strain magnitude S
+        const bool need_S = use_cap || use_long_tail;
+        // The S of the cap and of the long-tail mixing with the log-consistent vertical shear
+        // (ERF_LogShear.H), as in the shear production of k
+        const bool cap_log_shear = need_S && (turbChoice.rans_shear_stencil == RANSShearStencil::log_law);
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!cap_log_shear || (use_SurfLayer && xvel && yvel),
             "erf.rans_shear_stencil = log_law needs zlo.type = surface_layer and the velocities of the strain");
         const int dom_klo = geom.Domain().smallEnd(2);
@@ -739,10 +745,10 @@ void ComputeTurbulentViscosityRANS (int level,
             const int ib_khi = geom.Domain().bigEnd(2);
             const Real ib_small = ib_small_volfrac;
 
-            // Strain components for the cap only; the arrays stay empty otherwise. The k-eqn
+            // Strain components for the cap or the long-tail mixing; the arrays stay empty otherwise. The k-eqn
             // closure cannot run with EB terrain (SolverChoice stops the run), so the plain
             // ComputeSmnSmn is the right form here.
-            const StrainArrays tau = (use_cap) ? strain_arrays(Tau_lev, mfi) : StrainArrays{};
+            const StrainArrays tau = (need_S) ? strain_arrays(Tau_lev, mfi) : StrainArrays{};
             const Array4<Real const>& u_arr = (cap_log_shear) ? xvel->const_array(mfi) : Array4<Real const>{};
             const Array4<Real const>& v_arr = (cap_log_shear) ? yvel->const_array(mfi) : Array4<Real const>{};
 
@@ -836,20 +842,39 @@ void ComputeTurbulentViscosityRANS (int level,
                 // K = rho * nu_t = rho * c_mu * tke^(1/2) * length
                 Real nut = cmu * std::sqrt(tke) * length; // eddy viscosity
 
-                // Realizability cap nu_t <= C_r k / S; cap_ratio = nu_t / (C_r k / S)
-                Real cap_ratio = zero;
-                if (use_cap) {
+                // Strain magnitude S = sqrt(2 S_mn S_mn) of the cap and the long-tail mixing
+                Real S = zero;
+                if (need_S) {
                     Real SmnSmn = ComputeSmnSmn(i,j,k,tau.tau11,tau.tau22,tau.tau33,tau.tau12,tau.tau13,tau.tau23);
                     if (cap_log_shear && k > dom_klo && k < dom_khi) {
                         SmnSmn = log_shear::corrected_SmnSmn(i, j, k, SmnSmn, u_arr, v_arr, tau.tau13, tau.tau23,
                                                              d_arr, z0_arr(i,j,0), z_nd_arr);
                     }
-                    Real S = std::sqrt(two * SmnSmn);
+                    S = std::sqrt(two * SmnSmn);
+                }
+                // Realizability cap nu_t <= C_r k / S; cap_ratio = nu_t / (C_r k / S)
+                Real cap_ratio = zero;
+                if (use_cap) {
                     nut = AL01::realizable_nut(nut, tke, S, Cr, cap_ratio);
                 }
                 mu_turb(i, j, k, EddyDiff::RANS_cap_ratio) = cap_ratio;
 
                 Real nut_prime = cmu_prime / cmu * nut;   // eddy diffusivity, capped with nu_t
+
+                // Long-tail stable mixing: nu_t >= K_m and nu_t' >= K_h in stable cells, z the
+                // wall distance. N^2 and S as the closure sees them are stored for the
+                // diagnostics (0 when the mixing is off).
+                if (use_long_tail) {
+                    const long_tail::Diffusivities K =
+                        long_tail::diffusivities(lt_length, KAPPA, d_arr(i, j, k), N2, S);
+                    nut       = amrex::max(nut, K.Km);
+                    nut_prime = amrex::max(nut_prime, K.Kh);
+                    mu_turb(i, j, k, EddyDiff::RANS_N2) = N2;
+                    mu_turb(i, j, k, EddyDiff::RANS_shear) = S;
+                } else {
+                    mu_turb(i, j, k, EddyDiff::RANS_N2) = zero;
+                    mu_turb(i, j, k, EddyDiff::RANS_shear) = zero;
+                }
                 mu_turb(i, j, k, EddyDiff::Mom_h) = cell_data(i, j, k, Rho_comp) * nut;
                 mu_turb(i, j, k, EddyDiff::Mom_v) = mu_turb(i, j, k, EddyDiff::Mom_h);
                 mu_turb(i, j, k, EddyDiff::Theta_v) = cell_data(i, j, k, Rho_comp) * nut_prime;
@@ -982,7 +1007,8 @@ void ComputeTurbulentViscosity (double dt,
                                 const MultiFab* qheating_rates,
                                 const MultiFab* terrain_blank,
                                 const MultiFab* forest_drag,
-                                const MultiFab* Q_fire_atm)
+                                const MultiFab* Q_fire_atm,
+                                mynnedmf::MYNNEDMFState* mynnedmf_state)
 {
     BL_PROFILE_VAR("ComputeTurbulentViscosity()",ComputeTurbulentViscosity);
     //
@@ -1055,11 +1081,11 @@ void ComputeTurbulentViscosity (double dt,
                                  level, bc_ptr, vert_only, z_phys_nd, z_sfc_nd, z_phys_cc,
                                  solverChoice.moisture_indices);
     } else if (turbChoice.pbl_type == PBLType::MYNNEDMF) {
-        ComputeDiffusivityMYNNEDMF(xvel, yvel, cons_in, eddyViscosity,
+        ComputeDiffusivityMYNNEDMF(dt, xvel, yvel, cons_in, eddyViscosity,
                                    geom, turbChoice, SurfLayer,
                                    use_terrain_fitted_coords, use_moisture,
                                    level, bc_ptr, vert_only, z_phys_nd, z_sfc_nd, z_phys_cc,
-                                   solverChoice.moisture_indices);
+                                   solverChoice.moisture_indices, qheating_rates, mynnedmf_state);
     } else if (turbChoice.pbl_type == PBLType::MRF) {
         ComputeDiffusivityMRF(xvel, yvel, cons_in, eddyViscosity,
                               geom, turbChoice, SurfLayer,
@@ -1073,7 +1099,8 @@ void ComputeTurbulentViscosity (double dt,
                               use_terrain_fitted_coords, use_moisture,
                               level, bc_ptr, vert_only, z_phys_nd, z_sfc_nd, z_phys_cc,
                               solverChoice.moisture_indices,
-                              qheating_rates, terrain_blank);
+                              qheating_rates, terrain_blank,
+                              {{mapfac[MapFacType::m_x].get(), mapfac[MapFacType::m_y].get()}});
     } else if (turbChoice.uses_shoc_family()) {
         // NOTE: Nothing to do here. The SHOC class handles setting the vertical
         //       components of eddyDiffs in slow RHS pre.

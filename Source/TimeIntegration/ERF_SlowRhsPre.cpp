@@ -1,4 +1,6 @@
 
+#include <limits>
+
 #include "AMReX_MultiFab.H"
 #include "AMReX_iMultiFab.H"
 #include "AMReX_ArrayLim.H"
@@ -8,6 +10,7 @@
 
 #include "ERF_TI_slow_headers.H"
 #include "ERF_SlowRhsPreUtils.H"
+#include "ERF_CoarseFineZFaces.H"
 #include "ERF_ShocDriver.H"
 #include "ERF_EOS.H"
 #include "ERF_Utils.H"
@@ -150,10 +153,11 @@ void erf_slow_rhs_pre (int level, int finest_level,
                                          erf_wall_thermodynamics::Boundary{};
     const auto chamber_bands = use_physical_chamber_wall_flux ? cloud_chamber_config->temperature_band_views() :
                                         erf_wall_thermodynamics::SidewallBandViews{};
-    int klo = domain.smallEnd(2);
-    int khi = domain.bigEnd(2);
 
     const AdvType l_horiz_adv_type = solverChoice.advChoice.dycore_horiz_adv_type;
+
+    // No walls at the bottom and top z-faces (see SolverChoice::dycore_periodic_z)
+    const bool periodic_z = solverChoice.dycore_periodic_z(geom.isPeriodic(2), level);
     const AdvType l_vert_adv_type  = solverChoice.advChoice.dycore_vert_adv_type;
     const Real    l_horiz_upw_frac = solverChoice.advChoice.dycore_horiz_upw_frac;
     const Real    l_vert_upw_frac  = solverChoice.advChoice.dycore_vert_upw_frac;
@@ -168,7 +172,7 @@ void erf_slow_rhs_pre (int level, int finest_level,
                                     (tc.pbl_type        !=       PBLType::None) );
     const bool l_use_turb       = tc.use_kturb;
 
-    const Real l_vert_implicit_fac = (solverChoice.implicit_thermal_diffusion) ?
+    const Real l_vert_implicit_fac = (solverChoice.do_implicit_thermal_diffusion(level)) ?
                                      solverChoice.vert_implicit_fac[level][nrk] : zero;
 
     const bool l_use_moisture  = (solverChoice.moisture_type != MoistureType::None);
@@ -229,6 +233,10 @@ void erf_slow_rhs_pre (int level, int finest_level,
             // stresses back to the generic host diffusion path.
             l_apply_surface_layer_fluxes_in_diffusion = false;
             native_shoc_lev->set_eddy_diffs();
+        } else if (tc.pbl_owns_vertical_mixing()) {
+            // MYNN-EDMF with tendency coupling: ComputeTurbulentViscosity left the
+            // vertical eddy diffusivities zero
+            l_apply_surface_layer_fluxes_in_diffusion = false;
         }
 
         erf_make_tau_terms(level,nrk,domain_bcs_type_h,z_phys_nd,
@@ -254,6 +262,9 @@ void erf_slow_rhs_pre (int level, int finest_level,
         bool surface_layer_handled = false;
         if (tc.uses_native_shoc()) {
             AMREX_ALWAYS_ASSERT(native_shoc_lev != nullptr);
+            surface_layer_handled = true;
+        } else if (tc.pbl_owns_vertical_mixing()) {
+            // MYNN-EDMF with tendency coupling applied the surface fluxes in its column solve
             surface_layer_handled = true;
         }
         if (!surface_layer_handled && l_use_SurfLayer) {
@@ -284,6 +295,28 @@ void erf_slow_rhs_pre (int level, int finest_level,
             // diffusion source, even if the host SurfaceLayer path was also
             // evaluated for momentum stress ownership.
             native_shoc_lev->set_diff_stresses();
+        } else if (tc.pbl_owns_vertical_mixing()) {
+            // Likewise for MYNN-EDMF: no surface heat, moisture or momentum flux from the
+            // host diffusion (the vertical eddy diffusivities are zero as well)
+            for (MFIter mfi(S_data[IntVars::cons], false); mfi.isValid(); ++mfi) {
+                const Box& vbx_cc = mfi.validbox();
+                const Box vbx_xz = convert(vbx_cc, IntVect(1,0,1));
+                const Box vbx_yz = convert(vbx_cc, IntVect(0,1,1));
+                const Array4<Real> hfx   = Hfx3  ? Hfx3->array(mfi)  : Array4<Real>{};
+                const Array4<Real> qfx   = Q1fx3 ? Q1fx3->array(mfi) : Array4<Real>{};
+                const Array4<Real> tau13 = Tau_lev[TauType::tau13]->array(mfi);
+                const Array4<Real> tau23 = Tau_lev[TauType::tau23]->array(mfi);
+                ParallelFor(vbx_cc, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                    if (hfx) { hfx(i,j,k) = 0.0; }
+                    if (qfx) { qfx(i,j,k) = 0.0; }
+                });
+                ParallelFor(vbx_xz, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                    tau13(i,j,k) = 0.0;
+                });
+                ParallelFor(vbx_yz, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                    tau23(i,j,k) = 0.0;
+                });
+            }
         }
     } // l_use_diff
 
@@ -392,7 +425,7 @@ void erf_slow_rhs_pre (int level, int finest_level,
     // (in AdvectionSrcForRho) and then reads them, while the faces at the high end of a tile
     // belong to the next tile's nodaltilebox: zeroed in that loop, they could be reset by the
     // next tile, on another thread, between this tile's write and its read.  With EB,
-    // EBAdvectionSrcForRho also writes one layer of tangential faces in the neighbouring
+    // EBAdvectionSrcForRho also writes one layer of tangential faces in the neighboring
     // tiles, which are exposed the same way.
     if (l_anelastic) {
 #ifdef _OPENMP
@@ -402,7 +435,9 @@ void erf_slow_rhs_pre (int level, int finest_level,
         {
             avg_xmom[mfi].template setVal<RunOn::Device>(0,mfi.nodaltilebox(0));
             avg_ymom[mfi].template setVal<RunOn::Device>(0,mfi.nodaltilebox(1));
-            avg_zmom[mfi].template setVal<RunOn::Device>(0,ShrinkZmomBoxAtDomainEnds(mfi.nodaltilebox(2), domain));
+            Box zbx_avg = periodic_z ? mfi.nodaltilebox(2)
+                                             : ShrinkZmomBoxAtDomainEnds(mfi.nodaltilebox(2), domain);
+            avg_zmom[mfi].template setVal<RunOn::Device>(0,zbx_avg);
         }
     }
 
@@ -435,7 +470,10 @@ void erf_slow_rhs_pre (int level, int finest_level,
         }
 
         // We don't compute a source term for z-momentum on the bottom or top domain boundary
-        tbz = ShrinkZmomBoxAtDomainEnds(tbz, domain);
+        // unless the dycore treats z as periodic
+        if (!periodic_z) {
+            tbz = ShrinkZmomBoxAtDomainEnds(tbz, domain);
+        }
 
         const Array4<const Real> & cell_data  = S_data[IntVars::cons].array(mfi);
         const Array4<const Real> & cell_prim  = S_prim.array(mfi);
@@ -779,8 +817,8 @@ void erf_slow_rhs_pre (int level, int finest_level,
         // *****************************************************************************
         // Define updates in the RHS of {x, y, z}-momentum equations
         // *****************************************************************************
-        int lo_z_face = domain.smallEnd(2);
-        int hi_z_face = domain.bigEnd(2)+1;
+        int lo_z_face = periodic_z ? (std::numeric_limits<int>::lowest() / 2) : domain.smallEnd(2);
+        int hi_z_face = periodic_z ? (std::numeric_limits<int>::max() / 2)    : (domain.bigEnd(2) + 1);
 
         AdvectionSrcForMom(mfi, tbx, tby, tbz, tbx_grown, tby_grown, tbz_grown,
                            rho_u_rhs, rho_v_rhs, rho_w_rhs,
@@ -821,6 +859,17 @@ void erf_slow_rhs_pre (int level, int finest_level,
                     mf_my, mf_uy, mf_vy,
                     l_use_stretched_dz,
                     l_use_terrain_fitted_coords);
+                if (tc.uses_momentum_countergradient()) {
+                    const Array4<const Real> wall13 = (ib_wall_face13)
+                        ? ib_wall_face13->const_array(mfi) : Array4<const Real>{};
+                    const Array4<const Real> wall23 = (ib_wall_face23)
+                        ? ib_wall_face23->const_array(mfi) : Array4<const Real>{};
+                    AddMomCountergradientSrc(tbx, tby, domain, level,
+                        rho_u_rhs, rho_v_rhs, cell_data, mu_turb,
+                        detJ_arr, stretched_dz_d, dxInv,
+                        solverChoice, l_use_stretched_dz, l_use_terrain_fitted_coords,
+                        wall13, wall23);
+                }
             } else {
                 DiffusionSrcForMom_EB(mfi, domain, tbx, tby, tbz,
                     rho_u_rhs, rho_v_rhs, rho_w_rhs,
@@ -958,27 +1007,16 @@ void erf_slow_rhs_pre (int level, int finest_level,
             }
         });
 
-        auto const lo = lbound(bx);
-        auto const hi = ubound(bx);
-
-        // Note: the logic below assumes no tiling in z!
+        // On the coarse/fine part of the bottom and top faces of the box, (rho w) takes the coarse
+        // level's rate of change.  A face the box shares with another box of the level (grids
+        // split in z, a level that is not a rectangle) is advanced by the level itself
+        // (CoarseFineZFacesOfBox, erf-model/ERF#5653).  bx spans its box in z (TileNoZ).
         if (level > 0) {
-
             const Array4<const Real>& rho_w_rhs_crse = zmom_crse_rhs->const_array(mfi);
-
-            Box b2d = bx; b2d.setRange(2,0);
-
-            if (lo.z > klo) {
-                ParallelFor(b2d, [=] AMREX_GPU_DEVICE (int i, int j, int ) // bottom of box but not of domain
+            for (const Box& f : CoarseFineZFacesOfBox(S_data[IntVars::cons].boxArray(), bx, domain)) {
+                ParallelFor(f, [=] AMREX_GPU_DEVICE (int i, int j, int k)
                 {
-                    rho_w_rhs(i,j,lo.z) = rho_w_rhs_crse(i,j,lo.z);
-                });
-            }
-
-            if (hi.z < khi+1) {
-                ParallelFor(b2d, [=] AMREX_GPU_DEVICE (int i, int j, int ) // top of box but not of domain
-                {
-                    rho_w_rhs(i,j,hi.z+1) = rho_w_rhs_crse(i,j,hi.z+1);
+                    rho_w_rhs(i,j,k) = rho_w_rhs_crse(i,j,k);
                 });
             }
         }

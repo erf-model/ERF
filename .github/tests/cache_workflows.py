@@ -162,7 +162,6 @@ def rendered_settings(workflow, job, row, runner, defaults, temporary):
     """Walk steps to honor step env and the native runner's key setup."""
     env = {**workflow.get("env", {}), **job.get("env", {})}
     settings = []
-    legacy = []
     for index, step in enumerate(job["steps"]):
         local_env = {**env, **step.get("env", {})}
         script = step.get("run", "")
@@ -186,19 +185,8 @@ def rendered_settings(workflow, job, row, runner, defaults, temporary):
             })
             settings.append((key, path, config.transport, config.ref))
         elif step.get("uses", "").startswith("actions/cache"):
-            path = render(step.get("with", {}).get("path", ""), row, runner, local_env)
-            legacy.append((index, step, path))
+            raise ValueError("use GHCR cache, not actions/cache")
     require(settings[0] == settings[1], "restore/save key, path, or transport mismatch")
-    restore_index, save_index = (i for i, s in enumerate(job["steps"]) if is_cache(s))
-    restore_id = job["steps"][restore_index].get("id", "")
-    for index, step, path in legacy:
-        require(step["uses"].startswith("actions/cache/restore@"),
-                "legacy Actions cache must remain read-only")
-        require(restore_index < index < save_index, "legacy fallback must follow restore")
-        require(path == settings[0][1], "legacy fallback path differs from GHCR restore")
-        require(restore_id and condition(step.get("if", ""))
-                == condition(f"steps.{restore_id}.outputs.hit != 'true'"),
-                "legacy fallback must check the GHCR restore step's hit output")
     return settings[0]
 
 

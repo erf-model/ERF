@@ -9,6 +9,8 @@ Inputs
 .. toctree::
    :maxdepth: 3
 
+   ProblemInputs
+
 The ERF executable reads run-time information from an inputs file which you name on the command line.
 This section describes the inputs which can be specified either in the inputs file or on the command line.
 A value specified on the command line will override a value specified in the inputs file.
@@ -24,6 +26,25 @@ Inputs with the ``prob.`` prefix are not listed here: they are read by the
 individual problem setups rather than by ERF itself, so the same name means
 different things in different problems.  They are indexed by problem in
 :ref:`sec:ProblemInputs`.
+
+.. note:: **Where to find an input.** Every input ERF reads is listed either on this page
+   or on the page of the application it belongs to, under APPLICATIONS. An input that
+   only one application uses is listed with that application, and this page has a short
+   pointer to it in the section where it would otherwise be. The application pages that
+   hold their own inputs are:
+
+   - :ref:`sec:Buildings`: the building inputs ``erf.buildings_type``,
+     ``erf.buildings_file_name``, ``erf.buildings_fc_factories`` and
+     ``erf.building_if_lev_active``
+     (:ref:`sec:BuildingsInputs`), the surface energy balance of the walls and roofs
+     ``erf.ibseb.*`` (:ref:`sec:IBSEBInputs`), and the STL building geometry
+     ``erf.buildings_stl_*`` and ``erf.buildings_only`` (:ref:`sec:EBBuildingsSTLInputs`).
+   - :ref:`sec:FireCoupling`: the fire coupling inputs ``erf.fire.*``
+     (:ref:`sec:InputsFire`).
+   - :ref:`sec:FloodCoupling`: the flood coupling inputs ``erf.flood.*``
+     (:ref:`sec:InputsFlood`).
+   - :ref:`sec:StructureCoupling`: the structure model input ``erf.structures.model``
+     (:ref:`sec:InputsStructures`).
 
 .. _inputs-governing-equations:
 
@@ -199,10 +220,10 @@ One further family is documented on its own page rather than here:
   ``erf.perturbation_direction``, ``erf.perturbation_layers``,
   ``erf.perturbation_offset``, ``erf.perturbation_nondimensional``,
   ``erf.perturbation_T_infinity``, ``erf.perturbation_T_intensity``,
-  ``erf.perturbation_Ug``, ``erf.perturbation_w_amp``, ``erf.perturbation_klo``,
+  ``erf.perturbation_Ug``, ``erf.perturbation_Ec``, ``erf.perturbation_w_amp``, ``erf.perturbation_klo``,
   ``erf.perturbation_khi``, ``erf.perturbation_auto``,
   ``erf.perturbation_auto_period``, ``erf.perturbation_auto_pbl_fraction``,
-  ``erf.perturbation_uniform_refresh``, ``erf.perturbation_refresh_height`` and
+  ``erf.perturbation_uniform_refresh``, ``erf.perturbation_refresh_vertical_mode``, ``erf.perturbation_refresh_height`` and
   ``erf.perturbation_refresh_wind_period`` -- are described in
   :ref:`sec:InflowTurbulenceGeneration`.
 
@@ -616,6 +637,10 @@ List of Parameters
 |                                                  | case: ``density``, ``theta``, ``scalar``, ``qv``,        |                    |                      |
 |                                                  | ``qc``, ``qi``, ``qr``, ``qs``, ``qg``, ``qt``,          |                    |                      |
 |                                                  | ``vorticity``, ``helicity``, ``max_reflectivity``,       |                    |                      |
+|                                                  | ``lateral_convergence`` (-(du/dx + dv/dy) at constant    |                    |                      |
+|                                                  | height), ``cyclonic_vert_vorticity`` (vertical           |                    |                      |
+|                                                  | vorticity times dw/dz, the ``vort_stretching`` plot      |                    |                      |
+|                                                  | variable),                                               |                    |                      |
 |                                                  | ``velmag``, ``u``, ``v``, ``w``, ``omega`` (the          |                    |                      |
 |                                                  | contravariant vertical velocity; equal to ``w``          |                    |                      |
 |                                                  | without terrain-fitted coordinates; with moving          |                    |                      |
@@ -1133,6 +1158,18 @@ Notes
      is zeroed for that midpoint stage; with **erf.timestepping_type = RK2** the implicit solve is
      turned off entirely.
 
+-  | The **erf.implicit_*_diffusion** flags apply to every level, but a level whose PBL scheme
+     does its own column solve drops the components that scheme owns, and only that level does.
+     With **erf.pbl_type = NATIVE_SHOC** it drops the thermal, moisture and KE components, and
+     also the momentum unless **erf.shoc.momentum_transport = none**.  With
+     **erf.pbl_type = MYNNEDMF** and **erf.mynnedmf.coupling = tendency** it drops all four
+     (**erf.shoc.momentum_transport** does not apply).  A level left with no component has its
+     **erf.vert_implicit_fac** zeroed.  Other levels keep the implicit solve, so, for example,
+     an LES level nested under a SHOC level still solves its vertical diffusion implicitly.
+     A component whose domain boundary conditions in z the tridiagonal solve does not support
+     is instead turned off on every level, since the boundary conditions are the same at every
+     level.
+
 -  | The implicit vertical diffusion solves invert one tridiagonal system per column, so a
      column of the domain must lie entirely within a single grid.  If the grids at any level
      are decomposed in the vertical -- for example because **amr.max_grid_size_z** is smaller
@@ -1420,7 +1457,10 @@ generation.  The parameters documented there, rather than on this page, are
   ``erf.subvol_per``, ``erf.use_real_time_in_pltname``, ``erf.plot2d.cloud_optics.kext_qc``,
   ``erf.plot2d.cloud_optics.kext_qi``, ``erf.plot2d.cloud_optics.kext_qr``,
   ``erf.plot2d.cloud_optics.kext_qs``, ``erf.plot2d.cloud_optics.kext_qg``,
-  ``erf.plot2d.cloud_optics.reflectance_scale``.
+  ``erf.plot2d.cloud_optics.reflectance_scale``, ``erf.plot2d.cloudy_pbl.inv_min_z``,
+  ``erf.plot2d.cloudy_pbl.inv_max_z``, ``erf.plot2d.cloudy_pbl.inv_min_grad``,
+  ``erf.plot2d.cloudy_pbl.tke_threshold``, ``erf.plot2d.cloudy_pbl.tke_max_z``,
+  ``erf.plot2d.cloudy_pbl.cloud_q_threshold``.
 
 The names of the fields that may be selected are listed in
 :ref:`sec:Plotfile3DReference` and :ref:`sec:Plotfile2DReference`.
@@ -1599,10 +1639,15 @@ List of Parameters
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.acoustic_energy_data_log**    | Output filename for the volume integral (all levels) of  | One string         | NONE             |
 |                                     | the linear acoustic energy, p'^2/(2 rho_0 c_0^2) and     |                    |                  |
-|                                     | rho_0 |u'|^2/2, with p' = p - p_0 measured from the base |                    |                  |
+|                                     | rho_0 u'.u'/2, with p' = p - p_0 measured from the base  |                    |                  |
 |                                     | state and c_0^2 = gamma p_0/rho_0. Columns are time,     |                    |                  |
-|                                     | Ea_pot, Ea_kin and Ea_tot, written every                 |                    |                  |
-|                                     | erf.sum_interval steps or erf.sum_period seconds         |                    |                  |
+|                                     | Ea_pot, Ea_kin, Ea_tot, then P_heat, the integral of     |                    |                  |
+|                                     | p' Q / theta_0 for the custom theta source Q (0          |                    |                  |
+|                                     | without one), p_mean, the volume mean of p', and         |                    |                  |
+|                                     | dps_dt, the level-0 mean of the absolute value of        |                    |                  |
+|                                     | dp/dt in the lowest cells since the last row,            |                    |                  |
+|                                     | written every erf.sum_interval steps or                  |                    |                  |
+|                                     | erf.sum_period seconds                                   |                    |                  |
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.acoustic_energy_ref_vel**     | Background velocity [m/s] subtracted from u to give u'   | Three Reals        | 0 0 0            |
 |                                     | in the acoustic energy                                   |                    |                  |
@@ -1865,6 +1910,14 @@ prefixes "plt_line" and "plt_plane", respectively. Names for sampled data may op
 be provided with ``sample_line_name`` and/or ``sample_plane_name`` -- if provided, each
 line and/or plane must be named.
 
+Sampling may start later than the run does. ``erf.line_sampling_start_time`` and
+``erf.plane_sampling_start_time`` (seconds, default 0) give the elapsed time before which the
+line and the plane samplers write nothing. The time is counted from the start of the run, as for
+``erf.bndry_output_start_time``: the run's own start time is not added, and a restart does not
+count it anew. The samples written after the start time are those a run without a start time
+writes at the same steps; the start time removes the earlier ones and does not shift the later
+ones. ``erf.station_sampling_start_time`` does the same for the station time series below.
+
 A line runs along one direction, ``sample_line_dir``: its two ends must agree in the other two
 directions, and its lo end may not be above its hi end; ERF aborts otherwise. Lines given by
 ``sample_line_lo_real`` and ``sample_line_hi_real`` are not supported with moving terrain
@@ -2028,6 +2081,9 @@ List of Parameters
 | **erf.line_sampling_per**,         | Output frequency (time)                                  | Real               | -1               |
 | **erf.plane_sampling_per**         |                                                          |                    |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.line_sampling_start_time**,  | Elapsed time before which nothing is written; the        | Real, seconds      | 0.0              |
+| **erf.plane_sampling_start_time**  | samples after it are those of a run without a start time |                    |                  |
++------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.do_line_sampling**           | Flag to do line sampling                                 | Boolean            | false            |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.do_plane_sampling**          | Flag to do plane sampling                                | Boolean            | false            |
@@ -2156,6 +2212,7 @@ Example of Usage
 
    erf.do_plane_sampling = true              # Do plane sampling
    erf.plane_sampling_interval = 10          # Write plt files every 10 steps
+   erf.plane_sampling_start_time = 3600.0    # ... from one hour into the run on
    erf.sample_plane_lo   =  48.0  48.0  32.0 # Lo points for one plane
    erf.sample_plane_hi   = 320.0 320.0  32.0 # Hi points for one plane
    erf.sample_plane_dir  = 2                 # One plane with z normal
@@ -2308,6 +2365,11 @@ The series starts at the initial condition, as WRF's tslist output does; a
 restart does not repeat that row, since the run that wrote the file before
 already has it.
 
+With ``erf.station_sampling_start_time`` (seconds of elapsed time, default 0)
+the series starts later: no row is written before that time, the row at the
+initial condition included, and the rows after it are those a run without a
+start time writes.
+
 Rows are buffered in memory and written out every ``erf.station_buffer_steps``
 output steps, whenever a 2D or 3D plotfile or a checkpoint is written, and at the
 end of the run.  A run that aborts loses only the rows sampled since the last of
@@ -2409,6 +2471,9 @@ List of Parameters
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.station_sampling_per**       | Output frequency (time); one of this and                 | Real, seconds      | None             |
 |                                    | ``station_sampling_interval`` is required                |                    |                  |
++------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.station_sampling_start_time**| Elapsed time before which no row is written, the row at  | Real, seconds      | 0.0              |
+|                                    | the initial condition included                           |                    |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.station_buffer_steps**       | Output steps buffered before the files are written       | Integer            | 100              |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -2673,6 +2738,20 @@ List of Parameters
 |                                        | that switches it on at such a level stops the run        |                    |                  |
 |                                        | (per-level)                                              |                    |                  |
 +----------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.rans_long_tail_length**          | k-equation RANS: long-tail stable mixing, the asymptotic | 0, or Real > 0     | 0 (off)          |
+|                                        | mixing length lambda [m]. In stable cells nu_t and nu_t' | (finite)           |                  |
+|                                        | are raised to at least K_m = l^2 S f_m(Ri) and K_h = l^2 |                    |                  |
+|                                        | S f_h(Ri) of the ECMWF long-tail functions (Beljaars and |                    |                  |
+|                                        | Viterbo 1998), 1/l = 1/(kappa z) + 1/lambda, Ri =        |                    |                  |
+|                                        | N^2/S^2, f_m = 1/(1 + 10 Ri/sqrt(1 + Ri)), f_h = 1/(1 +  |                    |                  |
+|                                        | 10 Ri sqrt(1 + Ri)), z the wall distance; unlike the     |                    |                  |
+|                                        | closure they do not vanish where k does. Needs           |                    |                  |
+|                                        | erf.rans_type = kEqn, erf.pbl_type = None and            |                    |                  |
+|                                        | erf.rans_consistent_diffusivities = true; one value      |                    |                  |
+|                                        | for the hierarchy is reset to 0 on levels without the    |                    |                  |
+|                                        | k-eqn closure, a list with different entries that        |                    |                  |
+|                                        | switches it on at such a level stops the run (per-level) |                    |                  |
++----------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.rans_shear_stencil**             | k-equation RANS: vertical gradients of u and v in the    | ``central`` or     | ``central``      |
 |                                        | strain invariant of the shear production of k and of the | ``log_law``        |                  |
 |                                        | realizability cap. ``central`` (default) averages the    |                    |                  |
@@ -2890,9 +2969,13 @@ List of Parameters
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_ysu_use_consistent_coriolis**  | Ignore above param and use the value from ERF coriolis   | Boolean            | false            |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.enable_ysu_countergradient**       | YSU only: apply the nonlocal countergradient             | Boolean            | true             |
-|                                          | corrections to heat, moisture and momentum (HGAMT,       |                    |                  |
-|                                          | HGAMQ, HGAMU, HGAMV); false gives strict HND06 mixing    |                    |                  |
+| **erf.enable_ysu_countergradient**       | YSU only: apply nonlocal countergradient fluxes to       | Boolean            | true             |
+|                                          | heat and momentum (HGAMT, HGAMU, HGAMV) in explicit      |                    |                  |
+|                                          | vertical diffusion and HGAMT, HGAMQ in VPERT for PBL     |                    |                  |
+|                                          | height diagnosis (moisture diffusion carries no          |                    |                  |
+|                                          | -HGAMQ/h term, as in WRF module_bl_ysu.F); false gives   |                    |                  |
+|                                          | strict local mixing (not supported with                  |                    |                  |
+|                                          | ``erf.terrain_type = EB``)                               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.enable_ysu_entrainment**           | YSU only: add the entrainment diffusivity at the         | Boolean            | true             |
 |                                          | first cell above the PBL top (HND06 A9-A13)              |                    |                  |
@@ -2919,6 +3002,24 @@ List of Parameters
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.ysu_rad_tend_limiter_magnitude**   | Bound on that tendency [K/s]; must be positive           | Real               | 1.0              |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.enable_ysu_shinhong**              | YSU only: apply Shin and Hong (2015) scale-aware         | Boolean            | false            |
+|                                          | gray-zone partitioning (pthnl/pq/pu on nonlocal          |                    |                  |
+|                                          | transport and pthl/pq/pu on unstable/neutral local       |                    |                  |
+|                                          | PBL K-profiles; mutually exclusive with                  |                    |                  |
+|                                          | ``erf.pbl_blend_length > 0``)                            |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.enable_ysu_shinhong_entrainment**  | YSU only, with ``erf.enable_ysu_shinhong``: also scale   | Boolean            | true             |
+|                                          | PBL-top entrainment diffusivity for momentum, heat and   |                    |                  |
+|                                          | moisture by pu, pthnl and pq                             |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.pbl_blend_length**                 | MRF and YSU only: Boutle et al. (2014) gray-zone         | Real >= 0          | 0.0              |
+|                                          | blending length scale [m] for vertical scalar            |                    |                  |
+|                                          | diffusivity; 0 disables blending (mutually exclusive     |                    |                  |
+|                                          | with ``erf.enable_ysu_shinhong`` on YSU)                 |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.pbl_blend_c_max**                  | MRF and YSU only: power-law ceiling coefficient          | Real > 0           | 0.1              |
+|                                          | [m^(2/3)/s] for ``erf.pbl_blend_length > 0``             |                    |                  |
++------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_coriolis_freq**            | Coriolis frq. used for MRF PBL Scheme                    | Real               | 1.0e-4           |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_Ribcr**                    | Over land critical Richardson number for MRF PBL Scheme  | Real               | 0.5              |
@@ -2940,8 +3041,10 @@ List of Parameters
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_sf**                       | ratio of surface layer height to boundary layer height   | Real               | 0.1              |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.enable_mrf_countergradient**       | Enable countergradient correction terms in MRF PBL       | Boolean            | false            |
-|                                          | scheme                                                   |                    |                  |
+| **erf.enable_mrf_countergradient**       | Enable nonlocal countergradient heat and moisture fluxes | Boolean            | false            |
+|                                          | (HGAMT, HGAMQ) in explicit vertical diffusion for MRF    |                    |                  |
+|                                          | PBL scheme (not supported with                           |                    |                  |
+|                                          | ``erf.terrain_type = EB``)                               |                    |                  |
 +------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.pbl_mrf_highres_bounds**           | Enable alternative high-resolution grid-dependent        | Boolean            | false            |
 |                                          | diffusivity bounds                                       |                    |                  |
@@ -3251,8 +3354,10 @@ Gravity and Coriolis
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.use_coriolis**            | include the Coriolis forcing                             | Boolean            | false            |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.variable_coriolis**       | allow the Coriolis frequency to vary spatially rather    | Boolean            | false            |
-|                                 | than using a single latitude                             |                    |                  |
+| **erf.variable_coriolis**       | allow the Coriolis frequency to vary spatially rather    | Boolean            | false (true for  |
+|                                 | than using a single latitude, from the latitude of each  |                    | init_type =      |
+|                                 | column of a ``wrfinput``, ``met_em`` or custom binary    |                    | CustomBinary)    |
+|                                 | file                                                     |                    |                  |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.rotational_time_period**  | rotational period of the planet [s], used to form the    | Real > 0           | 86400.0          |
 |                                 | Coriolis factor; read only if ``use_coriolis`` is true   |                    |                  |
@@ -3610,7 +3715,17 @@ function(s).
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_rhotheta_forcing**         | add the problem-specific (rho*theta) source term         | Boolean            | false            |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_rhotheta_forcing_after_step**  | apply the custom (rho*theta) source once after the       | Boolean            | false            |
+|                                             | dycore, at fixed rho, the way microphysics heats,        |                    |                  |
+|                                             | instead of on every acoustic substep                     |                    |                  |
++---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_moisture_forcing**         | add the problem-specific moisture source term            | Boolean            | false            |
++---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.add_custom_scalar_forcing**           | add problem-specific cell-centered conserved scalar      | Boolean            | false            |
+|                                             | source terms via ``add_custom_scalar_sources()``         |                    |                  |
++---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.add_custom_momentum_forcing**         | add problem-specific 3-D MAC face momentum source terms  | Boolean            | false            |
+|                                             | via ``add_custom_momentum_sources()``                    |                    |                  |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_w_subsidence**             | Apply the user-defined vertical velocity profile for use | Boolean            | false            |
 |                                             | in calculating subsidence source terms                   |                    |                  |
@@ -3848,64 +3963,86 @@ Example file format for large scale forcing:
 
 .. _inputs-boundary-plane-i-o-coupling-support:
 
-.. _sec:HindcastInputs:
+.. _sec:CustomBinaryForcingInputs:
 
-Hindcast Forcing and Hurricane Tracking
----------------------------------------
+Custom Binary Forcing and Hurricane Tracking
+--------------------------------------------
 
-Hindcast forcing drives a simulation from a sequence of externally supplied
-data files, optionally with lateral and upper sponge layers, and can track a
-hurricane eye through the run.
+Custom binary forcing drives a simulation towards a sequence of externally supplied
+data files (see :ref:`subsec:CustomBinaryRoute`), with lateral and optionally upper sponge
+layers, and can supply the SST and the land-sea mask of the surface layer.  The keys
+``erf.hindcast_*`` are the former names of ``erf.custom_binary.*`` and are still accepted,
+with a warning.  The hurricane eye can be tracked through any run that has the latitude
+and longitude of each column.
 
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| Parameter                                 | Definition                                               | Acceptable Values  | Default          |
-+===========================================+==========================================================+====================+==================+
-| **erf.hindcast_lateral_forcing**          | drive the lateral boundaries from hindcast data          | Boolean            | false            |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_boundary_data_dir**        | directory containing the hindcast lateral boundary data; | String             | None (must be    |
-|                                           | required if ``hindcast_lateral_forcing`` is true         |                    | set)             |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_data_interval_in_hrs**     | time interval [hr] between successive hindcast data      | Real > 0           | -1.0 (must be    |
-|                                           | files; required if ``hindcast_lateral_forcing`` is true  |                    | set)             |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_lateral_sponge_strength**  | strength of the lateral sponge used with hindcast        | Real > 0           | -1.0 (must be    |
-|                                           | forcing; required if ``hindcast_lateral_forcing`` is     |                    | set)             |
-|                                           | true                                                     |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_lateral_sponge_length**    | width of the lateral sponge region used with hindcast    | Real > 0           | -1.0 (must be    |
-|                                           | forcing; required if ``hindcast_lateral_forcing`` is     |                    | set)             |
-|                                           | true                                                     |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_zhi_sponge_damping**       | apply sponge damping near the upper boundary with        | Boolean            | false            |
-|                                           | hindcast forcing                                         |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_zhi_sponge_length**        | depth of the upper sponge region; required if            | Real > 0           | -1.0 (must be    |
-|                                           | ``hindcast_zhi_sponge_damping`` is true                  |                    | set)             |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_zhi_sponge_strength**      | strength of the upper sponge; required if                | Real > 0           | -1.0 (must be    |
-|                                           | ``hindcast_zhi_sponge_damping`` is true                  |                    | set)             |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_surface_bcs**              | set the surface boundary conditions from hindcast data   | Boolean            | false            |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hindcast_surface_data_dir**         | directory containing the hindcast surface data; read     | String             | None             |
-|                                           | only if ``hindcast_surface_bcs`` is true                 |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.io_hurricane_eye_tracker**          | write out files tracking the eye of a hurricane          | Boolean            | false            |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hurricane_eye_latitude**            | approximate latitude of the hurricane eye in the initial | Real               | must be set      |
-|                                           | condition; required if ``io_hurricane_eye_tracker`` is   |                    |                  |
-|                                           | true                                                     |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.hurricane_eye_longitude**           | approximate longitude of the hurricane eye in the        | Real               | must be set      |
-|                                           | initial condition; required if                           |                    |                  |
-|                                           | ``io_hurricane_eye_tracker`` is true                     |                    |                  |
-+-------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+The boundary and surface data files are timed by their names: ERF takes the
+``.bin`` files of each directory in alphabetical order, one every
+``erf.custom_binary.data_interval_in_hrs`` from the start of the run (see
+:ref:`subsec:CustomBinaryFileOrder`).  The ways to start a real-data run, and the
+tools that write these files, are listed in :ref:`sec:WaysToStartARun`.
+
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| Parameter                                     | Definition                                               | Acceptable Values  | Default          |
++===============================================+==========================================================+====================+==================+
+| **erf.custom_binary.lateral_forcing**         | drive the lateral boundaries towards the data of the     | Boolean            | false            |
+|                                               | custom binary boundary files, with any ``init_type``;    |                    |                  |
+|                                               | not with ``erf.use_real_bcs``                            |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.boundary_data_dir**       | directory containing the custom binary boundary files;   | String             | None (must be    |
+|                                               | required if ``lateral_forcing`` is true                  |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.data_interval_in_hrs**    | time interval [hr] between successive boundary or        | Real > 0           | -1.0 (must be    |
+|                                               | surface files; required if ``lateral_forcing`` or        |                    | set)             |
+|                                               | ``surface_forcing`` is true                              |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.lateral_sponge_strength** | strength of the lateral sponge towards the boundary      | Real > 0           | -1.0 (must be    |
+|                                               | data; required if ``lateral_forcing`` is true            |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.lateral_sponge_length**   | width of the lateral sponge region; required if          | Real > 0           | -1.0 (must be    |
+|                                               | ``lateral_forcing`` is true                              |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.zhi_sponge_damping**      | apply sponge damping near the upper boundary with        | Boolean            | false            |
+|                                               | lateral forcing                                          |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.zhi_sponge_length**       | depth of the upper sponge region; required if            | Real > 0           | -1.0 (must be    |
+|                                               | ``zhi_sponge_damping`` is true                           |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.zhi_sponge_strength**     | strength of the upper sponge; required if                | Real > 0           | -1.0 (must be    |
+|                                               | ``zhi_sponge_damping`` is true                           |                    | set)             |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.surface_forcing**         | take the SST and the land-sea mask of the surface layer  | Boolean            | false            |
+|                                               | from the custom binary surface files (see                |                    |                  |
+|                                               | :ref:`subsec:CustomBinarySurfaceForcing`); not with      |                    |                  |
+|                                               | ``erf.nc_low_file``                                      |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.mask_check**              | what a disagreement between the land mask of a           | abort, warn, off   | abort            |
+|                                               | WRFInput or Metgrid run and that of the surface files    |                    |                  |
+|                                               | does: ``abort`` stops the run, ``warn`` reports it and   |                    |                  |
+|                                               | goes on, ``off`` skips the check                         |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_binary.surface_data_dir**        | directory containing the custom binary surface files;    | String             | None (must be    |
+|                                               | required if ``surface_forcing`` is true, which also      |                    | set)             |
+|                                               | needs ``data_interval_in_hrs``                           |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.hurricane_tracker.output**              | write out files tracking the eye of a hurricane; needs   | Boolean            | false            |
+|                                               | the latitude and longitude of each column, so            |                    |                  |
+|                                               | ``init_type`` = WRFInput, Metgrid or CustomBinary;       |                    |                  |
+|                                               | formerly ``erf.io_hurricane_eye_tracker``                |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.hurricane_tracker.eye_latitude**        | approximate latitude of the hurricane eye in the initial | Real               | must be set      |
+|                                               | condition; required if ``output`` is true; formerly      |                    |                  |
+|                                               | ``erf.hurricane_eye_latitude``                           |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.hurricane_tracker.eye_longitude**       | approximate longitude of the hurricane eye in the        | Real               | must be set      |
+|                                               | initial condition; required if ``output`` is true;       |                    |                  |
+|                                               | formerly ``erf.hurricane_eye_longitude``                 |                    |                  |
++-----------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Boundary Plane I/O (Coupling Support)
 =====================================
 
 These options control writing and reading boundary-plane data for coupling
-workflows (e.g., AMR-Wind). See :ref:`CouplingToAMRWind` for examples.
+workflows (e.g., AMR-Wind).
 
 List of Parameters
 ------------------
@@ -3999,11 +4136,20 @@ List of Parameters
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.use_variable_beta_s** | with implicit substepping, use a beta_s that varies      | Boolean            | unset            |
 |                             | on the w-faces with the terrain slope and the vertical   |                    |                  |
-|                             | acoustic Courant number, in place of ``erf.beta_s``      |                    |                  |
-|                             | (see :ref:`TimeAdvance`).  If not given, turned on       |                    |                  |
-|                             | automatically on a terrain-fitted mesh where             |                    |                  |
-|                             | ``erf.beta_s`` is below min(h_xi^2 + h_eta^2, 1) on any  |                    |                  |
-|                             | w-face; an explicit false keeps ``erf.beta_s``           |                    |                  |
+|                             | acoustic Courant number, in place of ``erf.beta_s``;     |                    |                  |
+|                             | beta_s is set so the maximum acoustic amplification      |                    |                  |
+|                             | factor per substep is ``erf.beta_s_lambda`` (stable with |                    |                  |
+|                             | minimum dissipation; see :ref:`TimeAdvance`).  If not    |                    |                  |
+|                             | given, ``erf.beta_s`` is raised on a terrain-fitted mesh |                    |                  |
+|                             | to the stability limit of the steepest w-face,           |                    |                  |
+|                             | min((2 sigma^2 + 1 - lambda)/(1 + lambda), 1) with       |                    |                  |
+|                             | sigma^2 = h_xi^2 + h_eta^2, if it is below it; an        |                    |                  |
+|                             | explicit false keeps ``erf.beta_s`` as given             |                    |                  |
++-----------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.beta_s_lambda**       | target maximum acoustic amplification factor per         | Real in [0.8, 1]   | 0.98             |
+|                             | substep (lambda) of the variable beta_s and of the       |                    |                  |
+|                             | raised ``erf.beta_s``; 1 is neutral stability, smaller   |                    |                  |
+|                             | values damp more                                         |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.beta_d**              | divergence damping coefficient used in the acoustic      | Real in [0, 1]     | 0.1              |
 |                             | substepping; how far (rho theta) is projected forward    |                    |                  |
@@ -4065,11 +4211,13 @@ A few inputs read at initialization are documented with the feature they belong
 to rather than here: ``erf.init_vels_from_checkpoint`` reuses the velocity field
 from a checkpoint while re-initializing the rest of the state (see
 :ref:`sec:Initialization`), ``erf.prob_name`` selects the built-in problem setup,
-``erf.nc_low_file`` supplies the low-resolution NetCDF data used by
-:ref:`sec:HindCast` (and, with ``erf.init_type = WRFInput``, the wrflowinp SST for level 0;
-``erf.nc_low_file_<lev>`` gives a finer level its own, see :ref:`subsec:wrflow-per-level`),
+``erf.nc_low_file`` supplies, with ``erf.init_type = WRFInput``, the wrflowinp SST for level 0
+(``erf.nc_low_file_<lev>`` gives a finer level its own; see :ref:`sec:Initialization` and
+:ref:`subsec:wrflow-per-level`),
 ``erf.buildings_file_name`` supplies the building geometry
-used by the immersed-forcing path (see :ref:`Forcings`), and
+used by the immersed-forcing path; a non-periodic WRFInput case can alternatively read
+the two-dimensional ``building_heights`` (meters above local ground) from its wrfinput
+files, with the text input taking precedence (see :ref:`sec:BuildingsImmersedForcing`), and
 ``erf.cloud_chamber_budget_interval`` controls the budget output of the cloud
 chamber case (see :ref:`CloudChamber`).
 
@@ -4086,7 +4234,12 @@ List of Parameters
 |                                   |                                                          | Uniform, ConstantDensity,    |                    |
 |                                   |                                                          | ConstantDensityLinearTheta,  |                    |
 |                                   |                                                          | Isentropic, MoistBaseState,  |                    |
-|                                   |                                                          | HindCast                     |                    |
+|                                   |                                                          | CustomBinary                 |                    |
++-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
+| **erf.custom_binary.init_file**   | the file the state is read from when ``init_type`` =     | String                       | None (must be set) |
+|                                   | ``CustomBinary`` (see :ref:`sec:Initialization`); the    |                              |                    |
+|                                   | former names ``erf.custom_binary_file`` and              |                              |                    |
+|                                   | ``erf.hindcast_IC_filename`` are accepted                |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.input_sounding_file**       | Path to the WRF-style input sounding file.  When nudging | String(s)                    | "input_sounding"   |
 |                                   | from input soundings, more than one file may be named,   |                              |                    |
@@ -4114,31 +4267,47 @@ List of Parameters
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.real_width**                | Lateral boundary total width if use_real_bcs is true     | Integer                      | 0                  |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
-| **erf.avg_grid_faces_to_nodes**   | average the ``wrfinput`` / ``met_em`` heights onto the   | Boolean                      | false              |
-|                                   | nodes rather than reconstructing nodal heights whose     |                              |                    |
-|                                   | four-node average reproduces them                        |                              |                    |
+| **erf.terrain_reconstruction**    | how the nodal heights are built from the ``wrfinput`` /  | average, exact, lim4         | lim4               |
+|                                   | ``met_em`` heights, which sit at cell centers in x, y.   |                              |                    |
+|                                   | ``average``: each node is the mean of the cells around   |                              |                    |
+|                                   | it; with ``wrfinput`` this is done at every level and    |                              |                    |
+|                                   | ERF takes the file's vertical grid (formerly             |                              |                    |
+|                                   | ``erf.avg_grid_faces_to_nodes = true``).  ``exact`` and  |                              |                    |
+|                                   | ``lim4`` reconstruct only the surface and ERF builds its |                              |                    |
+|                                   | own vertical grid above it.  ``exact``: the four-node    |                              |                    |
+|                                   | average of the nodes reproduces the file's heights to    |                              |                    |
+|                                   | round-off, falling back to a regularized fit if the      |                              |                    |
+|                                   | nodes leave the range of the file; over rough terrain    |                              |                    |
+|                                   | this can leave a grid-scale sawtooth (#5531).  ``lim4``: |                              |                    |
+|                                   | each height is taken as a cell average and each node is  |                              |                    |
+|                                   | the fourth-order reconstruction from the 4 x 4 cells     |                              |                    |
+|                                   | around it, clamped to the range of its four cells        |                              |                    |
+|                                   | except at a resolved summit, ridge or valley floor: no   |                              |                    |
+|                                   | sawtooth and no spurious extrema; the four-node average  |                              |                    |
+|                                   | then differs from the file by an amount that is printed  |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.wrfinput_zlevels_from_file**| build the vertical grid from the domain-mean layer       | Boolean                      | true               |
 |                                   | thickness profile of the ``wrfinput`` file, rescaled to  |                              |                    |
 |                                   | reach the domain top.  If false, build it instead by     |                              |                    |
 |                                   | solving for the geometric stretch factor that fills the  |                              |                    |
 |                                   | domain starting from the thickest first layer in the     |                              |                    |
-|                                   | file.  Used only when ``avg_grid_faces_to_nodes`` is     |                              |                    |
-|                                   | false; a level whose grids do not reach the domain top   |                              |                    |
-|                                   | falls back to the geometric construction                 |                              |                    |
+|                                   | file.  Used only when ``terrain_reconstruction`` is not  |                              |                    |
+|                                   | ``average``; a level whose grids do not reach the domain |                              |                    |
+|                                   | top falls back to the geometric construction             |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
-| **erf.rebalance_wrf_input**       | rebalance (hydrostatically re-integrate) the state read  | Boolean                      | true               |
-|                                   | from ``wrfinput`` and ``wrfbdy``.  Forced to true if     |                              |                    |
-|                                   | ``avg_grid_faces_to_nodes`` is false                     |                              |                    |
+| **erf.rebalance_wrf_input**       | Deprecated.  The state read from ``wrfinput`` and        | Boolean                      | true               |
+|                                   | ``wrfbdy`` is always rebalanced (hydrostatically         |                              |                    |
+|                                   | re-integrated).  Setting it to true prints a warning;    |                              |                    |
+|                                   | setting it to false aborts                               |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.check_wrfbdy_invariant**    | diagnostic: at the first ``wrfbdy`` time of a fresh      | Boolean                      | false              |
 |                                   | start, print for each side the largest difference        |                              |                    |
 |                                   | between the decoupled, interpolated boundary u, v,       |                              |                    |
 |                                   | theta, qv and density and the initial state built from   |                              |                    |
-|                                   | ``wrfinput`` (points whose height lies inside the WRF    |                              |                    |
-|                                   | column).  The two should agree when the files come from  |                              |                    |
-|                                   | the same real.exe run; the initial density matches only  |                              |                    |
-|                                   | without the rebalance                                    |                              |                    |
+|                                   | ``wrfinput``.  The two should agree when the files come  |                              |                    |
+|                                   | from the same real.exe run.  Both densities are          |                              |                    |
+|                                   | rebalanced, each from its own interpolated theta and qv, |                              |                    |
+|                                   | so the density agrees less closely than the winds        |                              |                    |
 +-----------------------------------+----------------------------------------------------------+------------------------------+--------------------+
 | **erf.interp_atmos_from_coarse**  | For fine levels (lev > 0) with ``WRFInput``              | Boolean                      | false              |
 |                                   | initialization, interpolate atmospheric state (U, V, W,  |                              |                    |
@@ -4269,6 +4438,11 @@ geometry may be built from the terrain height field, from a three-dimensional
 STL mesh of buildings, or from the union of the two; see
 :ref:`sec:EBBuildingsSTL`.
 
+Buildings are documented in :ref:`sec:Buildings`. Their inputs
+(``erf.buildings_type``, ``erf.buildings_file_name``, ``erf.buildings_fc_factories``,
+``erf.building_if_lev_active``)
+are listed in :ref:`sec:BuildingsInputs`, not in the table below.
+
 .. note:: The embedded boundary / cut cell representation is a work in progress and not ready for use!
 
 The height at the surface nodes can be defined analytically, read from a text file
@@ -4344,14 +4518,6 @@ List of Parameters
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.terrain_file_name_nc**     | NetCDF terrain filename                                  | String             | NONE             |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.buildings_type**           | how buildings are represented; see :ref:`Forcings`;      | None,              | None             |
-|                                  | ImmersedForcing is not supported with                    | ImmersedForcing    |                  |
-|                                  | ``erf.terrain_type`` = EB or ImmersedForcing             |                    |                  |
-+----------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.buildings_fc_factories**   | use native face-centered EB factories for immersed       | Boolean            | false            |
-|                                  | buildings with ``StaticFittedMesh`` terrain; see         |                    |                  |
-|                                  | :ref:`sec:ImmersedForcingInputs`                         |                    |                  |
-+----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.use_rotate_surface_flux**  | rotate the MOST surface stresses to be normal to the     | Boolean            | false            |
 |                                  | terrain surface; requires that terrain be used           |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
@@ -4371,6 +4537,11 @@ List of Parameters
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **prob.hmax**                    | peak height [m] of the ``WoA`` and ``Cos4Hill`` custom   | Real               | 0.0              |
 |                                  | terrain                                                  |                    |                  |
++----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **prob.a**                       | for the ``WoA`` custom terrain with ``prob.hmax`` = 0,   | Real > 0           | 0.5 (``WoA``),   |
+|                                  | the hill is ``8a^3/(x^2+4a^2)`` with peak height and     |                    | 5000.0           |
+|                                  | half-width ``2a`` [m]; for ``ScharMountain``, the        |                    | (``Schar``)      |
+|                                  | half-width [m] of the envelope                           |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **prob.z_offset**                | vertical offset [m] applied by the ``WoA``,              | Real               | 0.0              |
 |                                  | ``RaisedFlat``, ``Cos4Hill`` and ``TriangularRidge``     |                    |                  |
@@ -4471,7 +4642,9 @@ interfaces.
       checked. **erf.buildings_file_name** is exempt from this coverage check, so building
       files may cover only a local patch. Building height is zero outside the table's
       x and y coordinates; the terrain edge-extension behavior does not apply to buildings.
-      All other file checks still apply.
+      In a non-periodic WRFInput or Metgrid case, EB construction stores only the grid nodes
+      around this local footprint rather than a height slab over the full finest-level domain.
+      Idealized cases retain the full-domain building surface. All other file checks still apply.
 
     A table larger than the domain is accepted.  For each valid file ERF prints once the
     size and extent of the table, the order its heights are read in, where the lowest and
@@ -4509,19 +4682,6 @@ selected with ``erf.terrain_type`` = ``ImmersedForcing`` or
 ``erf.buildings_type`` = ``ImmersedForcing``, but not both in the same run.  At most one of
 ``erf.if_surf_temp_flux``, ``erf.if_init_surf_temp`` and ``erf.if_Olen`` may be set.
 
-Building immersed forcing is applied only on levels where the nominal horizontal
-grid spacing satisfies :math:`\sqrt{\Delta x\,\Delta y} \leq 50\,\mathrm{m}`.
-Building cells at the surface are marked as ``landmask = 2`` only on those levels;
-coarser levels retain their land/sea mask and have zero building blanking masks.
-The initialization-time velocity reset also follows this cutoff.
-The comparison allows a relative tolerance of :math:`10^{-6}` for coordinate
-roundoff at the 50 m boundary.
-Immersed terrain has no such resolution cutoff.
-
-On restart, ``landmask = 2`` values saved by older checkpoints are converted
-back to land on levels where the building cutoff disables immersed forcing.
-This keeps MOST and the land-surface model active on those coarse levels.
-
 With ``erf.init_type = WRFInput`` or ``Metgrid``, ERF retains the imported initial
 winds inside immersed cells. It does not reset those winds to near zero during
 initialization; the immersed momentum forcing relaxes them during time stepping
@@ -4529,15 +4689,10 @@ on levels where it is active.
 Other initialization paths set velocities on fully immersed faces to 0.01 m/s
 after initialization where immersed forcing is active.
 
-For ``erf.buildings_type = ImmersedForcing`` with
-``erf.terrain_type = StaticFittedMesh``, ``erf.buildings_fc_factories``
-selects the native face-centered EB factories when set to ``true``. The default
-``false`` uses the cell-centered building mask averaged to velocity faces for
-momentum forcing. Native face-centered factories represent the face geometry
-directly, but complex building geometry may cause the EB geometry construction
-or solver convergence to fail. If that occurs, use the default cell-centered
-option as a troubleshooting step. This input does not affect other terrain or
-building combinations.
+The inputs and rules that apply to buildings only (the 50 m resolution cutoff, the
+``landmask = 2`` of building cells, ``erf.buildings_fc_factories``,
+``erf.building_if_lev_active``) are in
+:ref:`sec:BuildingsIFInputs`.
 
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | Parameter                         | Definition                                               | Acceptable Values  | Default          |
@@ -4557,6 +4712,14 @@ building combinations.
 |                                   |                                                          |                    | anelastic or     |
 |                                   |                                                          |                    | pseudo-          |
 |                                   |                                                          |                    | incompressible   |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.if_momentum_ramp_delay**    | seconds after level creation with zero building drag     | Real >= 0          | 0                |
+|                                   | momentum drag; regridding an existing level does not     |                    |                  |
+|                                   | reset this clock                                         |                    |                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.if_momentum_ramp_duration** | seconds to linearly raise building momentum drag         | Real >= 0          | 0                |
+|                                   | from zero to ``erf.if_Cd_momentum`` after the delay      |                    |                  |
+|                                   | (the clock is restored from native checkpoints)          |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.if_Cd_scalar**              | immersed forcing drag coefficient for scalars            | Real > 0           | 50.0 if          |
 |                                   |                                                          |                    | compressible,    |
@@ -4715,279 +4878,25 @@ building combinations.
 |                                   | those faces whose fine solid fractions spread (max -     |                    |                  |
 |                                   | min) by at least this; 0 turns the check off             |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.if_building_edge_ncells**   | number of fine cells along each lateral edge of an       | Integer >= 0       | 0                |
+|                                   | immersed-building fine patch where building blanking     |                    |                  |
+|                                   | and its landmask designation are suppressed; applies     |                    |                  |
+|                                   | at coarse/fine and nonperiodic physical edges, not       |                    |                  |
+|                                   | internal grid-box edges; 0 disables it                   |                    |                  |
++-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.if_damp_alpha**             | damping coefficient used in the immersed forcing wall    | Real               | 0.5              |
 |                                   | model                                                    |                    |                  |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------+
 
-.. _sec:IBSEBInputs:
-
 Surface energy balance on immersed-boundary faces
 -------------------------------------------------
 
-These inputs configure the surface energy balance on the faces of resolved
-buildings; see :ref:`sec:IBSEB` for the formulation. They need
-``erf.buildings_type = ImmersedForcing`` without terrain by immersed
-forcing (``erf.terrain_type = ImmersedForcing`` is not supported: every solid
-column would be taken for a building), a uniform vertical grid (no
-``erf.terrain_z_levels`` or stretched mesh) and no regridding
-(``erf.regrid_int`` unset, and no ``erf.nc_init_file_<lev>`` that starts after
-the run, since such a nest regrids when it starts); they are off by default.
-
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| Parameter                         | Definition                                               | Acceptable         | Default                |
-|                                   |                                                          | Values             |                        |
-+===================================+==========================================================+====================+========================+
-| **erf.ibseb.enable**              | build the face set of the resolved buildings and run     | Boolean            | false                  |
-|                                   | the balance on it                                        |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.n_slab_layers**       | conduction layers per face                               | Integer in [1, 32] | 4                      |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.T_skin_init**         | initial skin temperature of every face [K]               | Real > 0           | 300.0                  |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.T_interior**          | interior (deep) temperature of the slabs [K]             | Real > 0           | 293.0                  |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.csv_file**            | per-building report file; a restart appends from its     | String             | "ibseb_buildings.csv"  |
-|                                   | next report (the step it starts from is not written      |                    |                        |
-|                                   | again). With radiation = two_stream its dni_Wm2 and      |                    |                        |
-|                                   | diffuse_h_Wm2 columns are the means over the level's     |                    |                        |
-|                                   | faces of what each face takes from its own column, not   |                    |                        |
-|                                   | one sky's irradiance as with radiation = prescribed      |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.csv_int**             | steps between report rows; <= 0 disables the report      | Integer            | 100                    |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.debug**               | ``[IBSEB DEBUG]`` prints: the set's description at build | Boolean            | false                  |
-|                                   | (per-rank counts, buildings), a summary every step and   |                    |                        |
-|                                   | per-building rows                                        |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.dump_faces_file**     | prefix of a per-rank CSV of every face (geometry, view   | String             | ""                     |
-|                                   | fractions, shadow, shortwave, skin temperature), written |                    |                        |
-|                                   | at every report; a refined level N adds ``.levN`` to the |                    |                        |
-|                                   | prefix; with ground_view_shadow a column f_ground_lit    |                    |                        |
-|                                   | after f_bldg; empty disables                             |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.radiation**           | where the faces' sunlight, sky light and longwave come   | "prescribed",      | "prescribed"           |
-|                                   | from. ``prescribed``: the clear-sky formulas and inputs  | "two_stream"       |                        |
-|                                   | below. ``two_stream``: the two-stream radiation's        |                    |                        |
-|                                   | columns, each face reading the column next to it at its  |                    |                        |
-|                                   | own height; needs erf.radiation_model = TwoStream with   |                    |                        |
-|                                   | its shortwave on, and every level must span the domain   |                    |                        |
-|                                   | in z. Then sw_direct_normal, sw_diffuse,                 |                    |                        |
-|                                   | sw_transmission, sw_diffuse_coeff, solar_constant and    |                    |                        |
-|                                   | albedo_ground must not be given                          |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.two_stream_buildings**| with erf.radiation_model = TwoStream, the columns see    | Boolean            | true                   |
-|                                   | the buildings: no two-stream heating in a building's     |                    |                        |
-|                                   | solid cells; the two-stream ground balance holds its     |                    |                        |
-|                                   | state under a building (a column whose bottom cell is    |                    |                        |
-|                                   | solid), gives it no shortwave and leaves it out of its   |                    |                        |
-|                                   | means; with erf.radiation.seb_use_radiation_fluxes, the  |                    |                        |
-|                                   | shortwave on and a level that sweeps its own columns,    |                    |                        |
-|                                   | the open ground the buildings shade (the faces' ray cast |                    |                        |
-|                                   | from each column's ground toward the sun, within the ray |                    |                        |
-|                                   | map's halo) loses the direct beam. false: the columns    |                    |                        |
-|                                   | are blind to the buildings, as before. Without the two-  |                    |                        |
-|                                   | stream radiation: stops when no erf.radiation_model is   |                    |                        |
-|                                   | set, warns when another one (or None) is named; ignored, |                    |                        |
-|                                   | with a warning, when erf.ibseb.enable is off             |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.sun_mode**            | the sun's position, and with the prescribed provider its | "fixed", "solar",  | "fixed"                |
-|                                   | irradiances: ``fixed``: the given zenith and azimuth     | "two_stream"       |                        |
-|                                   | (prescribed: with the given irradiances); ``solar``: sun |                    |                        |
-|                                   | and clear-sky irradiances from the site and time;        |                    |                        |
-|                                   | ``two_stream``: the sun of erf.radiation_model =         |                    |                        |
-|                                   | TwoStream (start_datetime, erf.rad_cons_lat / lon;       |                    |                        |
-|                                   | prescribed: its top-of-atmosphere irradiance with the    |                    |                        |
-|                                   | clear-sky irradiances), required with the two-stream     |                    |                        |
-|                                   | calendar sun; the solar site, day, time and solar        |                    |                        |
-|                                   | constant must not be given with it                       |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.sun_zenith_deg**      | fixed sun: zenith angle [deg]                            | Real in [0, 180]   | 45.0                   |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.sun_azimuth_deg**     | fixed sun: azimuth clockwise from north [deg]; 90 east,  | Real               | 180.0                  |
-|                                   | 180 south, 270 west                                      |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.sw_direct_normal**    | fixed sun: direct-normal irradiance [W/m2]; not with     | Real >= 0          | 800.0                  |
-|                                   | radiation = two_stream                                   |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.sw_diffuse**          | fixed sun: diffuse irradiance on a horizontal surface    | Real >= 0          | 100.0                  |
-|                                   | [W/m2]; not with radiation = two_stream                  |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.latitude_deg**        | solar: site latitude, north positive                     | Real in [-90, 90]  | 40.0                   |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.longitude_deg**       | solar: site longitude, east positive                     | Real in [-180,180] | -105.0                 |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.day_of_year**         | solar: day of year (1 = 1 January) of the UTC date at    | Real in [1, 366]   | 172                    |
-|                                   | simulation time zero; advances by one at each 00:00 UTC  |                    |                        |
-|                                   | during the run                                           |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.time_zero_utc_s**     | solar: seconds after 00:00 UTC of day_of_year at         | Real               | 43200.0                |
-|                                   | simulation time zero (86400 or more starts on a later    |                    |                        |
-|                                   | day)                                                     |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.solar_constant**      | solar: solar constant [W/m2]; not with radiation =       | Real > 0           | 1361.0                 |
-|                                   | two_stream                                               |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.sw_transmission**     | prescribed provider, sun_mode solar or two_stream: bulk  | Real in (0, 1]     | 0.7                    |
-|                                   | clear-sky transmission of the Bird form                  |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.sw_diffuse_coeff**    | prescribed provider, sun_mode solar or two_stream: share | Real in [0, 1]     | 0.5                    |
-|                                   | of the attenuated beam that arrives as diffuse light     |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.albedo**              | shortwave albedo of the faces (uniform until the         | Real in [0, 1]     | 0.3                    |
-|                                   | material library)                                        |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.albedo_ground**       | ground albedo for the reflected diffuse term; not with   | Real in [0, 1]     | 0.2                    |
-|                                   | radiation = two_stream                                   |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.ground_view_shadow**  | true: the ground reflects the direct beam onto a face    | Boolean            | false                  |
-|                                   | through the sunlit part of the face's ground view only   |                    |                        |
-|                                   | (the buildings' shadow at each column its view rays land |                    |                        |
-|                                   | in, cast every step); false: through the whole ground    |                    |                        |
-|                                   | view, the ground a face sees being sunlit everywhere     |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.two_stream_roofs**    | true: the two-stream column under a building starts on   | Boolean            | false                  |
-|                                   | the building's roof, with the roof face's albedo,        |                    |                        |
-|                                   | emissivity and skin temperature; false: it passes        |                    |                        |
-|                                   | through the building down to the held ground under it.   |                    |                        |
-|                                   | The run stops unless erf.ibseb.enable,                   |                    |                        |
-|                                   | erf.radiation_model = TwoStream and                      |                    |                        |
-|                                   | erf.ibseb.two_stream_buildings are set and no            |                    |                        |
-|                                   | land-surface model is used                               |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.ground_sky_view**     | true: the two-stream ground balance beside the buildings | Boolean            | false                  |
-|                                   | keeps the sky's diffuse light and longwave through the   |                    |                        |
-|                                   | part of the ground's view the walls leave open, and      |                    |                        |
-|                                   | takes the walls' reflected light and longwave through    |                    |                        |
-|                                   | the rest; false: the ground sees the whole sky. The run  |                    |                        |
-|                                   | stops unless erf.ibseb.enable, erf.radiation_model =     |                    |                        |
-|                                   | TwoStream, erf.ibseb.two_stream_buildings,               |                    |                        |
-|                                   | erf.ibseb.radiation = two_stream, erf.radiation          |                    |                        |
-|                                   | seb_enable, seb_use_radiation_fluxes, sw_enabled and     |                    |                        |
-|                                   | lw_enabled are all set and no land-surface model is used.|                    |                        |
-|                                   | In street canyons raise erf.ibseb.view_n_az / view_n_el  |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.emissivity**          | longwave emissivity of the faces                         | Real in (0, 1]     | 0.9                    |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.emissivity_ground**   | ground emissivity for the ground term; not with lw_mode  | Real in (0, 1]     | 0.95                   |
-|                                   | = two_stream                                             |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.view_n_az**           | azimuths of the hemisphere sampling for the view         | Integer >= 1       | 16                     |
-|                                   | fractions. With erf.ibseb.ground_sky_view in street      |                    |                        |
-|                                   | canyons, use 32 (and view_n_el = 16), or 64 and 32 for   |                    |                        |
-|                                   | walls more than five times as high as the street is      |                    |                        |
-|                                   | wide: the default counts too little wall from the street |                    |                        |
-|                                   | floor (see the IBSEB theory page)                        |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.view_n_el**           | elevations of the hemisphere sampling; see view_n_az for | Integer >= 1       | 8                      |
-|                                   | street canyons with erf.ibseb.ground_sky_view            |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.sun_min_elev_deg**    | lowest sun elevation [deg] at which the shadow test is   | Real in (0, 90)    | 2.0                    |
-|                                   | exact everywhere: each rank's ray map reaches (tallest   |                    |                        |
-|                                   | building) / tan(elevation) beyond its own columns; with  |                    |                        |
-|                                   | the sun lower, a building farther than that from a face  |                    |                        |
-|                                   | casts no shadow on it. The map reaches at least as far   |                    |                        |
-|                                   | as the shallowest view ray (view_n_az, view_n_el) too,   |                    |                        |
-|                                   | and a domain it covers whole is exact whatever the value |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.lw_mode**             | sky longwave. ``fixed``: lw_down. ``gray``:              | "fixed", "gray",   | "gray"; "two_stream"   |
-|                                   | sky_emissivity sigma T_air^4, with the air temperature   | "two_stream"       | with radiation =       |
-|                                   | of the face's fluid cell. ``two_stream`` (only with      |                    | two_stream             |
-|                                   | radiation = two_stream, and the two-stream longwave on): |                    |                        |
-|                                   | the column's longwave down and up at the face's height,  |                    |                        |
-|                                   | for the sky and the ground; then lw_down,                |                    |                        |
-|                                   | sky_emissivity, T_ground and emissivity_ground must not  |                    |                        |
-|                                   | be given                                                 |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.lw_down**             | fixed sky longwave [W/m2]; not with lw_mode = two_stream | Real >= 0          | 300.0                  |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.sky_emissivity**      | gray sky: effective clear-sky emissivity; not with       | Real in (0, 1]     | 0.83                   |
-|                                   | lw_mode = two_stream                                     |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.T_ground**            | ground temperature for the ground longwave term [K]; not | Real > 0           | 300.0                  |
-|                                   | with lw_mode = two_stream                                |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.z0_wall**             | momentum roughness length of the faces for the wall      | Real > 0           | 0.01                   |
-|                                   | function [m]                                             |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.z0h_wall**            | heat roughness length of the faces [m]                   | Real > 0           | 0.001                  |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.stability_correction**| apply the surface layer's similarity functions to the    | Boolean            | false                  |
-|                                   | wall function on roofs, iterated on the face's own       |                    |                        |
-|                                   | Obukhov length; walls stay on the log law                |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.couple_heat**         | add the face sensible flux to the temperature equation;  | Boolean            | true                   |
-|                                   | false diagnoses it only                                  |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.material_file**       | material library CSV in the SLUCM schema (mat_id, name,  | String             | ""                     |
-|                                   | albedo, emissivity, k_therm, rho_cp, thickness,          |                    |                        |
-|                                   | description); empty keeps the uniform inputs             |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.material_default**    | material id of every building not listed below           | Integer            | 1                      |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.material_by_building**| one material id per building, in level 0's building      | Integers           | none                   |
-|                                   | order (every level maps its buildings to level 0's)      |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.k_therm**             | uniform slab conductivity [W/m/K]                        | Real > 0           | 1.0                    |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.rho_cp**              | uniform slab volumetric heat capacity [J/m3/K]           | Real > 0           | 1.6e6                  |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.thickness**           | uniform slab thickness [m]                               | Real > 0           | 0.3                    |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.prognostic**          | solve the balance for the skin temperature every step;   | Boolean            | true                   |
-|                                   | false keeps the skin fixed and diagnoses the terms       |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.T_skin_min**          | lower bound of the skin temperature [K]                  | Real > 0           | 260.0                  |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.T_skin_max**          | upper bound of the skin temperature [K]; raise it for    | Real > T_skin_min  | 380.0                  |
-|                                   | faces under a fire                                       |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.newton_max_iter**     | Newton iteration cap per face and step                   | Integer >= 1       | 20                     |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.newton_tol_K**        | Newton stops when a step changes the skin temperature    | Real > 0           | 1.0e-3                 |
-|                                   | by less than this [K]                                    |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.newton_max_step_K**   | largest Newton step [K]                                  | Real > 0           | 20.0                   |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.Q_ext_uniform**       | external incident flux on every face [W/m2], absorbed    | Real >= 0          | 0.0                    |
-|                                   | with the emissivity (test hook for the fire coupling)    |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.dump_faces_tag_step** | name each face dump by its step so every one is kept     | Boolean            | false                  |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.obukhov_seed**        | with the stability correction, seed the roof's Obukhov   | String             | "ground"               |
-|                                   | iteration from the ground surface layer's field at the   |                    |                        |
-|                                   | face's column ("ground") or from neutral ("neutral")     |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.convective_velocity** | "deardorff" adds a convective velocity scale to the wind |  String            | "none"                 |
-|                                   | of the wall function, sqrt(U_tan^2 + (beta w*)^2), with  |                    |                        |
-|                                   | w* from the previous step's flux out of the face; "none" |                    |                        |
-|                                   | keeps the neutral log law on the tangential wind         |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.beta_conv**           | gustiness factor on w*                                   | Real > 0           | 1.2                    |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.z_i_mode**            | depth in w* on roofs: "bulk_ri" diagnoses the mixed      | String             | "bulk_ri"              |
-|                                   | layer on the horizontal-mean profile every step, "pblh"  |                    |                        |
-|                                   | reads the surface layer's boundary-layer height at the   |                    |                        |
-|                                   | column (falling back to bulk_ri), "fixed" uses z_i; the  |                    |                        |
-|                                   | roof height is subtracted and the building height is the |                    |                        |
-|                                   | floor; walls use the building height                     |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.z_i**                 | fixed mixed-layer depth [m]                              | Real > 0           | 1000.0                 |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.ri_crit**             | critical bulk Richardson number of the depth diagnostic  | Real > 0           | 0.25                   |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-| **erf.ibseb.obukhov_relax**       | under-relaxation of u* between passes of the roof's      | Real in (0, 1]     | 0.5                    |
-|                                   | Obukhov iteration (1 = none), as the surface layer's     |                    |                        |
-+-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
-
-The plotfile variables ``ibseb_nfaces`` (wall faces touching each fluid
-cell), ``ibseb_tskin`` (their mean skin temperature), ``ibseb_sw_abs`` (their
-mean absorbed shortwave), ``ibseb_shadow`` (their mean shadow flag),
-``ibseb_lw_net`` (their mean net longwave), ``ibseb_f_sky`` (their mean
-sky view fraction), ``ibseb_H`` (their mean sensible flux) and ``ibseb_G``
-(their mean conduction into the wall) are available when the balance is on. The immersed forcing's own surface-temperature
-inputs (``erf.if_init_surf_temp``, ``erf.if_surf_temp_flux``,
-``erf.if_Olen``) must be absent when the balance is on: it owns the
-temperature condition at the buildings.
+The inputs ``erf.ibseb.*`` of the surface energy balance on the walls and roofs of
+resolved buildings, and the ``ibseb_*`` plotfile variables, are listed in
+:ref:`sec:IBSEBInputs`, with the other building pages under :ref:`sec:Buildings`.
+``terrain_IB_mask``, ``ibseb_nfaces``, ``ibseb_tskin``, and ``ibseb_H`` are
+also available in sampled 2D plotfile level sets; see
+:ref:`sec:Plotfile2DSampledLevels`.
 
 .. _sec:SurfaceLayerInputs:
 
@@ -5013,10 +4922,10 @@ the ones marked **Required** abort the run if they are not given.
 |                                       | ``erf.most.pblh_calc`` to be set                         |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.pblh_calc**                | which scheme diagnoses the PBL height used by the *w*\*  | none, MYNN25,       | none             |
-|                                       | correction. YSU and MRF take the height from that PBL    | MYNNEDMF, YSU,      |                  |
-|                                       | scheme, so they require the same ``erf.pbl_type``        | MRF (YSUNew is a    |                  |
-|                                       |                                                          | deprecated name for |                  |
-|                                       |                                                          | YSU)                |                  |
+|                                       | correction. MYNN25 is diagnosed by the surface layer     | MYNNEDMF, YSU,      |                  |
+|                                       | itself, with any ``erf.pbl_type``. MYNNEDMF, YSU and MRF | MRF (YSUNew is a    |                  |
+|                                       | take the height from that PBL scheme, so they require    | deprecated name for |                  |
+|                                       | the same ``erf.pbl_type``                                | YSU)                |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.pot_surf_temp**            | prescribed surface potential temperature [K]; a positive | Real > 0            | -1.0 (not set)   |
 |                                       | value selects the surface-temperature formulation.       |                     |                  |
@@ -5260,6 +5169,12 @@ List of Parameters
 |                             | ``smois_<layer>`` / ``sh2o_<layer>`` / ``tslb_<layer>``  |                    |                  |
 |                             | 2-D diagnostics exist                                    |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.noahmp_mask_check**   | What happens at startup when ERF's land mask and         | abort, warn, off   | abort            |
+|                             | Noah-MP's (``XLAND`` and ``SEAICE`` of its setup file)   |                    |                  |
+|                             | disagree on a level that runs Noah-MP: ``abort`` stops   |                    |                  |
+|                             | the run, ``warn`` prints the count and the first cells,  |                    |                  |
+|                             | ``off`` skips the check (:ref:`sec:NoahMPModel`)         |                    |                  |
++-----------------------------+----------------------------------------------------------+--------------------+------------------+
 
 .. note::
 
@@ -5330,15 +5245,6 @@ List of Parameters
 |                        | ``OneWay`` if some levels are FullyCompressible and      |                    |                  |
 |                        | others Anelastic or PseudoIncompressible                 |                    |                  |
 +------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.momentum_reflux**| with ``TwoWay``, reflux the pressure impulse on the      | true / false       | true             |
-|                        | coarse/fine faces normal to the x- and y-momenta (see    |                    |                  |
-|                        | :ref:`MeshRefinement`). Only for fully compressible      |                    |                  |
-|                        | levels on flat meshes (constant or stretched dz)         |                    |                  |
-|                        | without EB: left at its default it is                    |                    |                  |
-|                        | off there and where the map factors can differ from one; |                    |                  |
-|                        | set to ``true`` there, the run stops. Not used with      |                    |                  |
-|                        | ``OneWay`` or with one level                             |                    |                  |
-+------------------------+----------------------------------------------------------+--------------------+------------------+
 
 Notes
 -----
@@ -5346,7 +5252,7 @@ Notes
 - **TwoWay**: Bidirectional coupling - ERF both receives and sends data
 - **OneWay**: ERF receives forcing but doesn't send data back
 
-See :ref:`CouplingToAMRWind` and :ref:`CouplingToWW3` for more information.
+See `COASTER's documentation <https://coaster-model.readthedocs.io/en/latest/CouplingToWW3.html>`__ for the coupling to WW3.
 
 .. _inputs-moisture:
 
@@ -5386,6 +5292,19 @@ List of Parameters
 | **erf.moisture_tight_coupling**   | If true, advance microphysics after every slow step in   | Boolean              | false            |
 |                                   | the dycore; otherwise, update after the dycore has been  |                      |                  |
 |                                   | advanced at each timestep                                |                      |                  |
++-----------------------------------+----------------------------------------------------------+----------------------+------------------+
+| **erf.lagged_mp_heating**         | If true, add the previous step's microphysical heating   | Boolean              | false            |
+|                                   | to the slow (rho theta) RHS, so the RK stages and        |                      |                  |
+|                                   | acoustic substeps see it, and take it back out before    |                      |                  |
+|                                   | the microphysics runs. The total heating is unchanged,   |                      |                  |
+|                                   | but the jump at fixed rho after the step shrinks to the  |                      |                  |
+|                                   | change in heating from one step to the next (WRF's       |                      |                  |
+|                                   | h_diabatic). In saturated air, heating after the step    |                      |                  |
+|                                   | damps sound waves; the lag keeps them much closer to a   |                      |                  |
+|                                   | small-time-step reference. Also lags                     |                      |                  |
+|                                   | erf.custom_rhotheta_forcing_after_step. Not with         |                      |                  |
+|                                   | erf.moisture_tight_coupling or with                      |                      |                  |
+|                                   | erf.terrain_type = MovingFittedMesh                      |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
 |                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |
@@ -5573,9 +5492,14 @@ RRTMGP Radiation Model
 ----------------------
 
 ERF allows for radiative heating computations with RRTMGP, in one of two implementations
-chosen by ``erf.rrtmgp_backend``, which give the same answers bit for bit: ERF's AMReX port
-(``amrex``), which needs neither Kokkos nor the RRTMGP library, or the RRTMGP library's
-Kokkos classes (``kokkos``).
+chosen by ``erf.rrtmgp_backend``: ERF's AMReX port (``amrex``), which needs neither Kokkos
+nor the RRTMGP library, or the RRTMGP library's Kokkos classes (``kokkos``). The two give the
+same answers bit for bit except in the SW: ``amrex`` limits each layer's direct-beam
+reflectance and transmittance to be non-negative and to sum to at most the part of the beam
+the layer does not transmit unscattered, as the Fortran rte-rrtmgp does, and the Kokkos
+kernel does not. This changes the SW fluxes by about 1e-10 relative. In single precision (``PRECISION = FLOAT`` /
+``ERF_PRECISION=SINGLE``) only ``amrex`` is allowed: the RRTMGP library's minor-gas
+scaling overflows there, so ``kokkos`` and ``both`` abort.
 
 The AMReX backend is in every build with netCDF, which it uses to read the lookup tables:
 with cmake, ``-DERF_ENABLE_NETCDF:BOOL=ON``; with gmake, ``USE_NETCDF = TRUE``.
@@ -5617,7 +5541,10 @@ List of Parameters
 | **erf.rad_nvar**                      | Size of block memory allocation                          | Integer > 0        | 12                                 |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_t_sfc**                     | Absolute surface temperature [K] where no land-surface   | Real > 0           | Required (RRTMGP and TwoStream)    |
-|                                       | model or surface layer supplies one                      |                    |                                    |
+|                                       | model or surface layer supplies one. With the two-stream |                    |                                    |
+|                                       | model and erf.radiation.seb_prognostic_enable it starts  |                    |                                    |
+|                                       | the skin temperature; it is not tested against           |                    |                                    |
+|                                       | [seb_prognostic_t_min_k, seb_prognostic_t_max_k]         |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_freq_in_steps**             | Radiation update frequency (steps)                       | Integer >= 1       | 1                                  |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
@@ -5626,14 +5553,17 @@ List of Parameters
 |                                       |                                                          |                    | kernel launch overhead.            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rrtmgp_backend**                | The implementation of RRTMGP: ``amrex``, ERF's AMReX     | amrex, kokkos,     | kokkos when built with             |
-|                                       | port, which needs neither Kokkos nor the RRTMGP library  | both               | ``USE_RRTMGP = TRUE``, otherwise   |
-|                                       | and is in every build with netCDF; ``kokkos``, the       |                    | amrex                              |
-|                                       | RRTMGP library's Kokkos classes, which needs             |                    |                                    |
+|                                       | port, which needs neither Kokkos nor the RRTMGP library  | both               | ``USE_RRTMGP = TRUE`` in double    |
+|                                       | and is in every build with netCDF; ``kokkos``, the       |                    | precision, otherwise amrex.        |
+|                                       | RRTMGP library's Kokkos classes, which needs             |                    | Single precision allows only amrex |
 |                                       | ``USE_RRTMGP = TRUE``; or ``both``, which runs the two,  |                    |                                    |
 |                                       | keeps the Kokkos answer, checks that their lookup        |                    |                                    |
 |                                       | tables are the same and prints, after each radiation     |                    |                                    |
 |                                       | update, the largest relative difference of the SW and    |                    |                                    |
-|                                       | LW outputs. The two give the same answers bit for bit.   |                    |                                    |
+|                                       | LW outputs. The two agree bit for bit except for about   |                    |                                    |
+|                                       | 1e-10 relative in the SW: ``amrex`` limits each layer's  |                    |                                    |
+|                                       | direct-beam reflectance and transmittance (see above),   |                    |                                    |
+|                                       | and the Kokkos kernel does not.                          |                    |                                    |
 |                                       | Kokkos is initialized only for ``kokkos`` and ``both``.  |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rrtmgp_timing**                 | Print the time each radiation update spends in the SW    | Boolean            | false; ``both`` always prints them |
@@ -5651,9 +5581,25 @@ List of Parameters
 |                                       | g-points (no partial cloudiness), with the in-cloud      |                    |                                    |
 |                                       | condensate (grid mean divided by cloud fraction) spread  |                    |                                    |
 |                                       | over the whole layer. That is exact for the binary (0 or |                    |                                    |
-|                                       | 1) cloud fraction ERF uses now, but would overstate the  |                    |                                    |
-|                                       | cloud optical depth by 1/(cloud fraction) for a          |                    |                                    |
-|                                       | fractional one.                                          |                    |                                    |
+|                                       | 1) cloud fraction, but overstates the cloud optical      |                    |                                    |
+|                                       | depth by 1/(cloud fraction) for a fractional one, such   |                    |                                    |
+|                                       | as SHOC's (``erf.rad_cloud_fraction``).                  |                    |                                    |
++---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
+| **erf.rad_cloud_fraction**            | The cloud fraction RRTMGP sees. ``binary``: 1 where      | binary, shoc       | shoc where SHOC is the level's PBL |
+|                                       | there is cloud water or ice, 0 elsewhere. ``shoc``: 1    |                    | scheme and                         |
+|                                       | where there is ice, as in ``binary``, and elsewhere      |                    | erf.rad_do_subcol_sampling is      |
+|                                       | SHOC's liquid cloud fraction, raised where needed to     |                    | true, otherwise binary             |
+|                                       | hold all the cloud water at the 0.005 kg/kg in-cloud     |                    |                                    |
+|                                       | cap; it needs SHOC as the PBL scheme and                 |                    |                                    |
+|                                       | ``erf.rad_do_subcol_sampling = true``. One value is for  |                    |                                    |
+|                                       | the SHOC levels of the hierarchy (``binary`` elsewhere), |                    |                                    |
+|                                       | or one may be given per level. Radiation runs before     |                    |                                    |
+|                                       | SHOC within a step, so it sees SHOC's fraction from the  |                    |                                    |
+|                                       | previous step. A restart reads that fraction from the    |                    |                                    |
+|                                       | checkpoint, and a regrid keeps it where the old grids    |                    |                                    |
+|                                       | cover the new ones; radiation uses the binary one before |                    |                                    |
+|                                       | SHOC's first step on a level, and in cells a regrid      |                    |                                    |
+|                                       | added to it, until SHOC has run there.                   |                    |                                    |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
 | **erf.rad_orbital_year**              | Fixed orbital year for zenith calcs                      | Integer            | < 0 uses timestamp year            |
 +---------------------------------------+----------------------------------------------------------+--------------------+------------------------------------+
@@ -5754,16 +5700,24 @@ netCDF "No such file or directory" error.
 Topographic shading and slope radiation
 ---------------------------------------
 
-RRTMGP can account for terrain blocking direct sunlight and for the angle at
-which sunlight strikes a sloping surface. These corrections require
-``erf.radiation_model = RRTMGP`` and ``erf.terrain_type = StaticFittedMesh``.
+RRTMGP can account for terrain or height-map immersed buildings blocking direct
+sunlight, and for the angle at which sunlight strikes a sloping terrain surface.
+These corrections require ``erf.radiation_model = RRTMGP``. Terrain shading and
+slope radiation require ``erf.terrain_type = StaticFittedMesh``; building shading
+requires ``erf.buildings_type = ImmersedForcing`` with ``eb2.geometry = terrain``.
 They use the finalized terrain heights, map factors, and grid orientation,
 including for ``erf.init_type = WRFInput`` and ``Metgrid``. No additional WPS
 shading fields are required. TwoStream, Simple, and moving or immersed terrain
 are not supported by these options.
 
-Both corrections are disabled by default. Enable ``erf.topo_shading`` explicitly
-to cast terrain shadows, and ``erf.slope_rad`` to account for surface slope.
+TwoStream retains its existing force-restore/IBSEB ground-shadow treatment,
+but does not yet apply the RRTMGP-style terrain or building correction to the
+shortwave forcing delivered to SLM or Noah-MP. Extending that LSM-forcing path
+to TwoStream is future work.
+
+All corrections are disabled by default. Enable ``erf.topo_shading`` to cast
+terrain shadows, ``erf.if_building_shading`` to cast immersed-building shadows,
+and ``erf.slope_rad`` to account for terrain slope.
 
 .. list-table:: Topographic radiation controls
    :header-rows: 1
@@ -5774,6 +5728,10 @@ to cast terrain shadows, and ``erf.slope_rad`` to account for surface slope.
      - Default
    * - ``erf.topo_shading``
      - Boolean; remove the direct beam where resolved terrain blocks the sun.
+     - ``false``
+   * - ``erf.if_building_shading``
+     - Boolean; remove the direct beam where resolved immersed building heights
+       block the sun. It is independent of terrain shading.
      - ``false``
    * - ``erf.slope_rad``
      - Boolean; project the horizontal direct-beam flux onto the terrain normal.
@@ -5788,21 +5746,25 @@ to cast terrain shadows, and ``erf.slope_rad`` to account for surface slope.
        enabled; requires a positive fixed zenith cosine in turn.
      - Unset; use the astronomical sun.
 
-The shading and slope switches are independent. For example, add the following
+The shading and slope switches are independent. If terrain and building shadows
+overlap, the direct beam is removed once. Building heights do not participate in
+the terrain-slope correction. For example, add the following
 to a configured RRTMGP case on static fitted terrain:
 
 .. code-block:: text
 
    erf.topo_shading = true
    erf.slope_rad = true
+   erf.if_building_shading = true
    erf.shadlen = 25000
    erf.rad_freq_in_steps = 1
    amr.no_box_split_dir = 2
 
-The search includes terrain on other MPI ranks and periodic images within
-``erf.shadlen``. It stops at a nonperiodic domain boundary. Terrain farther
-away than the search distance cannot cast a shadow on the target cell.
-Increasing the distance increases the terrain cache size and search work.
+The search includes terrain and resolved building heights on other MPI ranks
+and periodic images within ``erf.shadlen``. It stops at a nonperiodic domain
+boundary. An occluder farther away than the search distance cannot cast a
+shadow on the target cell. Increasing the distance increases the search-cache
+size and work.
 Horizontal column boxes must be disjoint; ``amr.no_box_split_dir = 2`` is the
 ERF default and satisfies this requirement.
 
@@ -6000,7 +5962,7 @@ heat flux it computes responds to the skin. The net shortwave the balance absorb
 update after the dycore is written as ``seb_sw_net``. With immersed-boundary buildings and
 ``erf.ibseb.two_stream_buildings`` (the default) the balance holds the ground under the buildings
 and, with ``seb_use_radiation_fluxes``, takes the direct beam off the ground they shade
-(``ibseb_ground_shadow``); see :ref:`the IBSEB theory page <sec:IBSEB>`. The net longwave
+(``ibseb_ground_shadow``); see :ref:`sec:IBSEB`. The net longwave
 of that update is ``seb_lw_net``. With :cpp:`erf.ibseb.ground_sky_view` the ground beside the
 buildings also takes the walls' reflected light and longwave in place of the part of the sky
 they cover (``ibseb_ground_wall_view``).
@@ -6348,11 +6310,13 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | capacity (WLTSMC, REFSMC; giving either of those as well   |                    |                  |
 |                                                    | stops at start-up), seb_surface_heat_capacity from the     |                    |                  |
 |                                                    | soil's heat capacity and conductivity at seb_q_sfc_default |                    |                  |
-|                                                    | unless that is given, with seb_surface_layer_uses_moisture |                    |                  |
-|                                                    | the bare-soil resistance and pore-air humidity (vegetation |                    |                  |
-|                                                    | or not), with seb_surface_layer_uses_skin the surface      |                    |                  |
-|                                                    | layer's land roughness, f_veg Z0MVT + (1 - f_veg) Z0SOIL,  |                    |                  |
-|                                                    | unless erf.most.z0 is given, and with the hydrology        |                    |                  |
+|                                                    | unless that is given (with                                 |                    |                  |
+|                                                    | seb_heat_capacity_from_soil_water: per column from q_deep  |                    |                  |
+|                                                    | at every step), with seb_surface_layer_uses_moisture the   |                    |                  |
+|                                                    | bare-soil resistance and pore-air humidity (vegetation or  |                    |                  |
+|                                                    | not), with seb_surface_layer_uses_skin the surface layer's |                    |                  |
+|                                                    | land roughness, f_veg Z0MVT + (1 - f_veg) Z0SOIL, unless   |                    |                  |
+|                                                    | erf.most.z0 is given, and with the hydrology               |                    |                  |
 |                                                    | seb_soil_porosity (MAXSMC). Not 14 (water)                 |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type**              | Noah-MP land-use category (modified IGBP MODIS;            | Integer 1-20 but   | 0                |
@@ -6372,10 +6336,10 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | bare-soil resistance, pore-air humidity and soil-water     |                    |                  |
 |                                                    | factor. Needs seb_surface_layer_uses_moisture,             |                    |                  |
 |                                                    | seb_soil_type (kept for water columns, the hydrology, the  |                    |                  |
-|                                                    | heat capacity and the roughness), erf.init_type =          |                    |                  |
-|                                                    | WRFInput and no land-surface, urban or surface model. A    |                    |                  |
-|                                                    | land column of category 14 (water) or outside 1-19 stops   |                    |                  |
-|                                                    | at start-up                                                |                    |                  |
+|                                                    | heat capacity unless seb_heat_capacity_from_soil_water,    |                    |                  |
+|                                                    | and the roughness), erf.init_type = WRFInput and no land-  |                    |                  |
+|                                                    | surface, urban or surface model. A land column of category |                    |                  |
+|                                                    | 14 (water) or outside 1-19 stops at start-up               |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type_from_file**    | Each land column takes the land-use category of the        | Boolean            | false            |
 |                                                    | wrfinput file's IVGTYP in place of seb_vegetation_type for |                    |                  |
@@ -6426,14 +6390,16 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_moisture_layer_depth_m. With                           |                    |                  |
 |                                                    | seb_init_soil_moisture_from_file the value of the water    |                    |                  |
 |                                                    | columns, and still the water content at which              |                    |                  |
-|                                                    | seb_soil_type evaluates seb_surface_heat_capacity          |                    |                  |
+|                                                    | seb_soil_type evaluates seb_surface_heat_capacity (not     |                    |                  |
+|                                                    | with seb_heat_capacity_from_soil_water, which uses q_deep) |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_t_deep_default**               | SEB deep soil temperature [K]: fixed, or with              | Real               | 300.0            |
 |                                                    | seb_deep_prognostic_enable its initial value. With         |                    |                  |
 |                                                    | seb_init_t_deep_from_file the value of the water columns,  |                    |                  |
 |                                                    | of a fine land column with no coarse land column next to   |                    |                  |
 |                                                    | it, and of every column after a restart from a checkpoint  |                    |                  |
-|                                                    | without TwoStream_TDeep                                    |                    |                  |
+|                                                    | without TwoStream_TDeep. Not tested against                |                    |                  |
+|                                                    | [seb_prognostic_t_min_k, seb_prognostic_t_max_k]           |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_q_deep_default**               | Deep soil moisture q_s restores to, in q_s's units. With   | Real [0,1]         | 0.0              |
 |                                                    | seb_surface_layer_uses_moisture a NOTE at start-up flags a |                    |                  |
@@ -6450,7 +6416,24 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_surface_heat_capacity**        | Effective surface heat capacity [J/(m²·K)]. With           | Real > 0; stops at | 2.0e4            |
 |                                                    | seb_soil_type and not given: sqrt(lambda c tau / pi) / 2   | start-up if not    |                  |
 |                                                    | of the soil's conductivity and heat capacity at            |                    |                  |
-|                                                    | seb_q_sfc_default over seb_restore_timescale_s (Deardorff) |                    |                  |
+|                                                    | seb_q_sfc_default over seb_restore_timescale_s             |                    |                  |
+|                                                    | (Deardorff). With seb_snow_ageing_enable the snow of a     |                    |                  |
+|                                                    | column enters its heat capacity (Douville et al. 1995, Eq. |                    |                  |
+|                                                    | 16). Not used, and giving it stops at start-up, with       |                    |                  |
+|                                                    | seb_heat_capacity_from_soil_water                          |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_heat_capacity_from_soil_water**| Form the surface heat capacity of each land column at      | Boolean; stops at  | false            |
+|                                                    | every step from its soil and its deep water q_deep at the  | start-up without   |                  |
+|                                                    | start of the step: sqrt(lambda c tau / pi) / 2, 1 / C_G of | the inputs it      |                  |
+|                                                    | Noilhan and Planton (1989) Eq. 9, with Noah-MP's           | needs or with one  |                  |
+|                                                    | conductivity and heat capacity of the column's soil        | it excludes        |                  |
+|                                                    | category (seb_soil_type, or with seb_soil_type_from_file   |                    |                  |
+|                                                    | that of each land column), q_deep held between 0 and that  |                    |                  |
+|                                                    | category's porosity. Needs seb_prognostic_enable,          |                    |                  |
+|                                                    | seb_soil_type and seb_deep_prognostic_enable; not with     |                    |                  |
+|                                                    | seb_surface_heat_capacity, seb_snow_enable or              |                    |                  |
+|                                                    | seb_soil_freezing_enable. The 2D output                    |                    |                  |
+|                                                    | seb_surface_heat_capacity gives the value of the next step |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_restore_timescale_s**          | Force-restore timescale for surface temperature [s]. With  | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    | seb_deep_prognostic_enable also the relaxation time of     | start-up if not    |                  |
@@ -6463,9 +6446,14 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_moisture_restore_timescale_s** | Force-restore timescale for surface moisture [s]           | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    |                                                            | start-up if not    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
-| **erf.radiation.seb_prognostic_t_min_k**           | Minimum clamping bound for prognostic surface T [K]        | Real               | 200.0            |
+| **erf.radiation.seb_prognostic_t_min_k**           | Lower bound of the prognostic surface temperature [K],     | Real; with the     | 200.0            |
+|                                                    | applied after each update. With seb_prognostic_enable the  | balance > 0 and    |                  |
+|                                                    | run stops unless 0 < seb_prognostic_t_min_k <              | < t_max_k          |                  |
+|                                                    | seb_prognostic_t_max_k                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
-| **erf.radiation.seb_prognostic_t_max_k**           | Maximum clamping bound for prognostic surface T [K]        | Real               | 340.0            |
+| **erf.radiation.seb_prognostic_t_max_k**           | Upper bound of the prognostic surface temperature [K],     | Real; with the     | 340.0            |
+|                                                    | applied after each update. Checked with                    | balance > t_min_k  |                  |
+|                                                    | seb_prognostic_t_min_k                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_prognostic_q_min**             | Minimum clamping bound for prognostic surface moisture q_s | Real [0,1]         | 0.0              |
 |                                                    | (m³/m³ with seb_prognostic_enable). With                   |                    |                  |
@@ -6530,24 +6518,28 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | giving it otherwise stops at start-up                      |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_enable**                  | One bulk snow layer on the force-restore surface: the ISBA | Boolean            | false            |
-|                                                    | snow routine as in Douville et al. (1995), Sec. 2.1, for   |                    |                  |
-|                                                    | bare ground. Frozen surface precipitation (snow, graupel,  |                    |                  |
-|                                                    | hail; for WSM6 and WDM6 also cloud ice) builds a snow      |                    |                  |
-|                                                    | water equivalent, and the hydrology                        |                    |                  |
-|                                                    | then takes the rain only. Snow raises the surface albedo   |                    |                  |
-|                                                    | (their Eq. 8), sublimates, and melts where the balance     |                    |                  |
-|                                                    | takes T_s above 273.16 K (their Eq. 12), which holds T_s   |                    |                  |
-|                                                    | at 273.16 K while snow remains; the melt water enters the  |                    |                  |
-|                                                    | soil as rain. Under snow, seb_prognostic_t_max_k bounds    |                    |                  |
-|                                                    | T_s after the melt, so heat above it melts snow first.     |                    |                  |
+|                                                    | snow routine as in Douville et al. (1995), Sec. 2.1.       |                    |                  |
+|                                                    | Frozen surface precipitation (snow, graupel, hail; for     |                    |                  |
+|                                                    | WSM6 and WDM6 also cloud ice) builds a snow water          |                    |                  |
+|                                                    | equivalent, and the hydrology then takes the rain only.    |                    |                  |
+|                                                    | Snow raises the surface albedo (their Eq. 8), sublimates   |                    |                  |
+|                                                    | (taking the latent heat of fusion from the surface as      |                    |                  |
+|                                                    | well, not below seb_prognostic_t_min_k), and melts where   |                    |                  |
+|                                                    | the balance takes T_s above 273.16 K (their Eq. 12),       |                    |                  |
+|                                                    | which holds T_s at 273.16 K while snow remains; the melt   |                    |                  |
+|                                                    | water enters the soil as rain. Under snow,                 |                    |                  |
+|                                                    | seb_prognostic_t_max_k bounds T_s after the melt, so heat  |                    |                  |
+|                                                    | above it melts snow first. With seb_vegetation_type the    |                    |                  |
+|                                                    | snow covers the canopy as it covers the ground: one cover  |                    |                  |
+|                                                    | fraction, one snow-free albedo, and the canopy resistance  |                    |                  |
+|                                                    | stays in the latent heat flux over snow.                   |                    |                  |
 |                                                    | Checkpointed. Needs seb_prognostic_enable,                 |                    |                  |
 |                                                    | seb_use_radiation_fluxes and seb_precipitation_source =    |                    |                  |
-|                                                    | microphysics, no surface_albedo_sw_diffuse, no             |                    |                  |
-|                                                    | seb_vegetation_type, no land-surface model, and            |                    |                  |
-|                                                    | seb_prognostic_t_min_k at or below 273.16; stops           |                    |                  |
-|                                                    | otherwise. With a scheme that has no snow, graupel or hail |                    |                  |
-|                                                    | accumulation (Kessler) no snow falls, and the run prints a |                    |                  |
-|                                                    | note. false: no snow, results unchanged                    |                    |                  |
+|                                                    | microphysics, no surface_albedo_sw_diffuse, no land-       |                    |                  |
+|                                                    | surface model, and seb_prognostic_t_min_k at or below      |                    |                  |
+|                                                    | 273.16; stops otherwise. With a scheme that has no snow,   |                    |                  |
+|                                                    | graupel or hail accumulation (Kessler) no snow falls, and  |                    |                  |
+|                                                    | the run prints a note. false: no snow, results unchanged   |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_initial_swe_kg_m2**       | Snow water equivalent at the start [kg/m^2], every column  | Real >= 0; stops   | 0.0              |
 |                                                    | and level; a restart takes the snow from the checkpoint.   | at start-up if not |                  |
@@ -6556,13 +6548,153 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | above)                                                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_albedo**                  | Snow albedo (Douville et al. 1995, Eq. 8: 0.70, constant). | Real in [0, 1];    | 0.70             |
-|                                                    | Giving it without seb_snow_enable stops at start-up        | stops at start-up  |                  |
-|                                                    |                                                            | if not             |                  |
+|                                                    | With seb_snow_ageing_enable it is the albedo of the snow   | stops at start-up  |                  |
+|                                                    | of seb_snow_initial_swe_kg_m2 at the start and must be in  | if not             |                  |
+|                                                    | [seb_snow_albedo_min, seb_snow_albedo_max]. Giving it      |                    |                  |
+|                                                    | without seb_snow_enable stops at start-up                  |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_snow_critical_swe_kg_m2**      | Critical snow water equivalent W_crn [kg/m^2] of the snow  | Real > 0; stops at | 10.0             |
 |                                                    | cover fraction W_n / (W_n + W_crn) (Douville et al. 1995,  | start-up if not    |                  |
 |                                                    | Eq. 7: 10 mm). Giving it without seb_snow_enable stops at  |                    |                  |
 |                                                    | start-up                                                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_roughness**               | Snow moves the land roughness length of the zlo surface    | Boolean            | false            |
+|                                                    | layer toward the snow's (Douville et al. 1995, Eqs. 9-10): |                    |                  |
+|                                                    | z0t = (1 - p) z0 + p z0n with p = W_n / (W_n + W_crn +     |                    |                  |
+|                                                    | 0.408 g z0), where z0 is the snow-free land roughness of   |                    |                  |
+|                                                    | the column (erf.most.z0, or the land-use map with          |                    |                  |
+|                                                    | erf.most.roughness_type_land = vegetation_table), W_n the  |                    |                  |
+|                                                    | snow water equivalent at the end of the last step and g =  |                    |                  |
+|                                                    | 9.81 m/s^2. It lowers the roughness where z0 > z0n. Set    |                    |                  |
+|                                                    | each step on the levels where the balance runs (a WARNING  |                    |                  |
+|                                                    | names a level where it does not); water columns keep the   |                    |                  |
+|                                                    | sea roughness. Needs seb_snow_enable and zlo.type =        |                    |                  |
+|                                                    | surface_layer with the moeng flux (the default; or         |                    |                  |
+|                                                    | erf.use_rotate_surface_flux), no                           |                    |                  |
+|                                                    | erf.most.roughness_file_name and no EB terrain; stops      |                    |                  |
+|                                                    | otherwise. false: the roughness is unchanged by snow,      |                    |                  |
+|                                                    | results unchanged. A restart with seb_snow_enable sets the |                    |                  |
+|                                                    | land columns to the snow-free roughness of the inputs      |                    |                  |
+|                                                    | again, with or without this input                          |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_roughness_length_m**      | Roughness length of snow z0n [m] (Douville et al. 1995,    | Real > 0 and <     | 1.0e-3           |
+|                                                    | Eq. 9: 0.001 m). Must be below the surface layer's         | zref; stops at     |                  |
+|                                                    | reference height erf.most.zref. Giving it without          | start-up if not    |                  |
+|                                                    | seb_snow_roughness stops at start-up                       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_ageing_enable**           | The snow layer carries its density and its albedo, and the | Boolean            | false            |
+|                                                    | snow enters the heat capacity of the surface and the melt  |                    |                  |
+|                                                    | (Douville et al. 1995, Sec. 2.2: Eqs. 13-19, and Eq. 24    |                    |                  |
+|                                                    | without vegetation). seb_snow_albedo is then the snow      |                    |                  |
+|                                                    | albedo at the start. The surface can be above 273.16 K     |                    |                  |
+|                                                    | with snow on the ground. New snow lowers the heat capacity |                    |                  |
+|                                                    | of the surface: the first step prints a warning when it is |                    |                  |
+|                                                    | above the estimated stable step of the balance (65 s for   |                    |                  |
+|                                                    | the defaults). Needs seb_snow_enable (giving it without,   |                    |                  |
+|                                                    | even as false, stops at start-up). With                    |                    |                  |
+|                                                    | seb_soil_freezing_enable the latent heat of the surface    |                    |                  |
+|                                                    | ice uses this heat capacity. false: constant snow albedo,  |                    |                  |
+|                                                    | no density, results unchanged                              |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_density_min_kg_m3**       | Density of new snow [kg/m^3] (Douville et al. 1995, Eq.    | Real > 0 and < the | 100.0            |
+|                                                    | 13: 100). Must be below seb_snow_density_max_kg_m3. Giving | maximum; stops at  |                  |
+|                                                    | it without seb_snow_ageing_enable stops at start-up        | start-up if not    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_density_max_kg_m3**       | Density the snow settles toward [kg/m^3] (Douville et al.  | Real > the minimum | 300.0            |
+|                                                    | 1995, Eq. 13: 300). Must be above                          | and <= 900; stops  |                  |
+|                                                    | seb_snow_density_min_kg_m3 and at most 900, the density of | at start-up if not |                  |
+|                                                    | ice. Giving it without seb_snow_ageing_enable stops at     |                    |                  |
+|                                                    | start-up                                                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_initial_density_kg_m3**   | Density [kg/m^3] of the snow of seb_snow_initial_swe_kg_m2 | Real in [minimum,  | density min      |
+|                                                    | at the start, and of the snow of a restart from a          | maximum]; stops at |                  |
+|                                                    | checkpoint written without seb_snow_ageing_enable, in      | start-up if not    |                  |
+|                                                    | [seb_snow_density_min_kg_m3, seb_snow_density_max_kg_m3].  |                    |                  |
+|                                                    | The default is seb_snow_density_min_kg_m3. Giving it       |                    |                  |
+|                                                    | without seb_snow_ageing_enable, or with                    |                    |                  |
+|                                                    | seb_snow_initial_swe_kg_m2 = 0 in a run that is not a      |                    |                  |
+|                                                    | restart, stops at start-up                                 |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_albedo_min**              | Albedo the snow ages toward (Douville et al. 1995, Eqs.    | Real in [0, 1);    | 0.50             |
+|                                                    | 18-19: 0.50). Must be below seb_snow_albedo_max. Giving it | stops at start-up  |                  |
+|                                                    | without seb_snow_ageing_enable stops at start-up           | if not             |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_albedo_max**              | Albedo of new snow (Douville et al. 1995, Sec. 2.2.2:      | Real > the minimum | 0.85             |
+|                                                    | 0.85). Must be above seb_snow_albedo_min. With             | and <= 1; stops at |                  |
+|                                                    | seb_snow_ageing_enable, seb_snow_albedo must be in         | start-up if not    |                  |
+|                                                    | [seb_snow_albedo_min, seb_snow_albedo_max]. Giving it      |                    |                  |
+|                                                    | without seb_snow_ageing_enable stops at start-up           |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_refresh_swe_kg_m2**       | Snowfall [kg/m^2] since the last refresh that returns the  | Real > 0; stops at | 10.0             |
+|                                                    | snow albedo to seb_snow_albedo_max (Douville et al. 1995,  | start-up if not    |                  |
+|                                                    | Sec. 2.2.2: 10 mm). Giving it without                      |                    |                  |
+|                                                    | seb_snow_ageing_enable stops at start-up                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_thermal_swe_kg_m2**       | W_1 [kg/m^2] of the snow fraction min(1, W_n / W_1) of the | Real > 0; stops at | 70.0             |
+|                                                    | heat capacity of the surface and of the melt (Douville et  | start-up if not    |                  |
+|                                                    | al. 1995, Eq. 17: 70 mm). Giving it without                |                    |                  |
+|                                                    | seb_snow_ageing_enable stops at start-up                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_canopy_masking**          | The canopy masks the snow and the snow under it melts at a | Boolean            | false            |
+|                                                    | temperature of its own (Douville et al. 1995, Eqs. 20-23). |                    |                  |
+|                                                    | The snow covers the canopy by h / (h + 5 z0), h the snow   |                    |                  |
+|                                                    | depth and z0 the Z0MVT of the land-use category; the       |                    |                  |
+|                                                    | apparent vegetation fraction enters the heat capacity of   |                    |                  |
+|                                                    | the surface, the albedo (one snow-free albedo for ground   |                    |                  |
+|                                                    | and canopy) and the snow temperature (1 - veg) T_s + veg   |                    |                  |
+|                                                    | T_deep of the melt. The evaporation and the soil ice keep  |                    |                  |
+|                                                    | the snow-free vegetation fraction. true needs              |                    |                  |
+|                                                    | seb_snow_ageing_enable, seb_deep_prognostic_enable (T_deep |                    |                  |
+|                                                    | evolves) and seb_vegetation_type; giving it without        |                    |                  |
+|                                                    | seb_snow_enable or seb_snow_ageing_enable, even as false,  |                    |                  |
+|                                                    | stops at start-up. false: the snow covers the canopy as it |                    |                  |
+|                                                    | covers the ground, results unchanged                       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
+|                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |
+|                                                    | surface layer (seb_moisture_layer_depth_m) and one in the  |                    |                  |
+|                                                    | layer below it, down to seb_deep_layer_depth_m. Water      |                    |                  |
+|                                                    | freezes where the layer is below 273.16 K and ice melts    |                    |                  |
+|                                                    | where it is above, over a time scale of 3300 s (their Eqs. |                    |                  |
+|                                                    | 9-10); the latent heat of fusion warms or cools T_s and    |                    |                  |
+|                                                    | T_deep (their Eqs. 1-2), neither past 273.16 K. Freezing   |                    |                  |
+|                                                    | leaves a liquid water content of 0.01. Snow slows the      |                    |                  |
+|                                                    | phase change by 1 - W_n / (W_n + W_crn), a canopy that of  |                    |                  |
+|                                                    | the surface layer by (1 - veg / 5)(1 - LAI / 30) (their    |                    |                  |
+|                                                    | Eqs. 8, 11), and the deep layer stops freezing once its    |                    |                  |
+|                                                    | ice is deeper than 4 C_s / c_g (their Eqs. 13-15): 0.034 m |                    |                  |
+|                                                    | at the default seb_surface_heat_capacity, so little deep   |                    |                  |
+|                                                    | ice forms there. The ice takes pore space: the hydrology   |                    |                  |
+|                                                    | bounds the water by the porosity less the ice and drains   |                    |                  |
+|                                                    | toward a field capacity scaled by the same ratio, and the  |                    |                  |
+|                                                    | soil-water factor uses a wilting point and field capacity  |                    |                  |
+|                                                    | scaled likewise (their Eqs. 16-17). Checkpointed. Needs    |                    |                  |
+|                                                    | seb_deep_prognostic_enable, a porosity above 0.01,         |                    |                  |
+|                                                    | seb_prognostic_t_min_k at or below and                     |                    |                  |
+|                                                    | seb_prognostic_t_max_k at or above 273.16,                 |                    |                  |
+|                                                    | seb_prognostic_q_min at or below 0.01 and                  |                    |                  |
+|                                                    | seb_prognostic_q_max at or above the porosity; stops       |                    |                  |
+|                                                    | otherwise. Stops with seb_soil_type_from_file: the ice uses|                    |                  |
+|                                                    | one porosity for the run, not each column's soil type's.   |                    |                  |
+|                                                    | Water columns hold no soil ice. Not included:              |                    |                  |
+|                                                    | sublimation of soil ice and the change of the soil thermal |                    |                  |
+|                                                    | coefficient with ice. With seb_snow_ageing_enable the      |                    |                  |
+|                                                    | latent heat of the surface ice uses the heat capacity of   |                    |                  |
+|                                                    | the surface with snow (their Eq. 1). false: no soil ice,   |                    |                  |
+|                                                    | results unchanged                                          |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_ice_sfc_default**         | Ice content of the surface layer at the start [m^3/m^3 of  | Real in [0,        | 0.0              |
+|                                                    | liquid water equivalent], every land column and level; a   | porosity - 0.01];  |                  |
+|                                                    | restart takes it from the checkpoint. With                 | stops at start-up  |                  |
+|                                                    | seb_q_sfc_default it must not exceed the porosity. Giving  | if not             |                  |
+|                                                    | it without seb_soil_freezing_enable stops at start-up      |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_ice_deep_default**        | Ice content of the layer below the surface layer at the    | Real in [0,        | 0.0              |
+|                                                    | start [m^3/m^3 of liquid water equivalent], every land     | porosity - 0.01];  |                  |
+|                                                    | column and level; a restart takes it from the checkpoint.  | stops at start-up  |                  |
+|                                                    | With seb_q_deep_default it must not exceed the porosity.   | if not             |                  |
+|                                                    | Giving it without seb_soil_freezing_enable stops at start- |                    |                  |
+|                                                    | up                                                         |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **Diagnostics Control Parameters**                 |                                                            |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
@@ -6589,6 +6721,144 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.diag_dedup_tol**                   | Tolerance for time equality in duplicate guard [s]         | Real               | 1.0e-12          |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 
+
+.. _inputs-mynnedmf:
+
+MYNN-EDMF
+=========
+
+``erf.pbl_type = MYNNEDMF`` selects the native port of WRF's MYNN-EDMF scheme
+(:ref:`MYNNEDMF`).  It needs ``zlo.type = "surface_layer"`` with similarity-based
+fluxes (not ``surface_layer.flux_type = custom`` or ``rico``, or ``most.use_sfc_fluxes``,
+whose prescribed u*, theta*, q* are not similarity scales), at least 3 cells in z, and
+boxes (and tiles) that span the whole column.  Its options use the ``erf.mynnedmf`` namespace and follow the WRF
+namelist entries, with WRF's defaults.  The closure constants are WRF's and are not set
+by the ``erf.pbl_mynn_*`` inputs of MYNN Level 2.5; ``erf.pbl_mynn_B1`` only enters the
+TKE dissipation ERF computes with ``coupling = diffusivity``.
+
+The scheme's state between steps (length scale, stability functions, second moments,
+subgrid clouds, PBL height) is written to checkpoints and read back on restart, onto new
+grids if the restart re-makes them.  When a level is regridded (moving or re-tagged
+refinement, load balancing) the state is carried over wherever the old and new grids
+overlap; the columns that were not covered before are initialized, as on the first step,
+from the TKE ERF has interpolated there.  A checkpoint without the state starts it
+afresh.
+
+Plot variables: ``pblh`` is the scheme's own (hybrid theta_v / TKE) PBL height;
+``mynn_cldfrac``, ``mynn_qc_bl`` and ``mynn_qi_bl`` are its subgrid cloud fraction and
+condensate; with ``erf.mynnedmf.diagnostics = true``, ``mynn_edmf_a``, ``mynn_edmf_w``,
+``mynn_edmf_qt``, ``mynn_edmf_thl`` and ``mynn_edmf_qc`` are the plume area fraction,
+velocity, total water, liquid-water potential temperature and condensate, and
+``mynn_ztop`` and ``mynn_maxmf`` the plume top and largest mass flux of each column
+(negative when the plumes make no cloud), written down the column.  Unavailable fields
+are -999.  With ``coupling = tendency``, ``Kmv``, ``Khv`` and ``nut`` show the scheme's
+diffusivities, since ERF's own vertical ones are then zero.
+
+The scheme computes its diffusivities on cell faces, and ``Kmv`` and ``Khv`` are the mean
+of each cell's two faces, so a flux formed from them and the resolved gradient is not the
+one the scheme applied (in stable layers its face diffusivity alternates from face to face,
+with the shear alternating the other way).  With ``coupling = tendency`` and
+``erf.mynnedmf.diagnostics = true``, ``mynn_uw``, ``mynn_vw`` (m\ :sup:`2`/s\ :sup:`2`),
+``mynn_wthl`` (K m/s) and ``mynn_wqv`` (m/s, of the specific humidity; of total water with
+``mixqt > 0``) are the kinematic fluxes the column solve applied: eddy diffusion plus the
+plume transport, on the **bottom face** of each cell (z at the cell's lower face; the
+lowest cell holds the surface flux).  The stress is ``-mynn_uw``, ``-mynn_vw``.  With
+``coupling = diffusivity`` they are -999.
+
+For cumulus-topped (moist convective) boundary layers use ``coupling = tendency``.  With
+``coupling = diffusivity`` the plumes carry no heat or moisture (they enter only through
+the length scale), so, as with MYNN Level 2.5, moisture collects under the top of the
+mixed layer and the grid saturates into a cloud deck; on BOMEX this gives a deck at
+550-800 m where the tendency coupling, like WRF, gives shallow cumulus.  Where the grid
+holds cloud water above the PBL height, the subgrid cloud of ``cloudpdf = 2`` largely
+repeats it in ``mynn_qc_bl`` and ``mynn_cldfrac``.
+
+With ``cloudpdf = 2`` the subgrid cloud water drops from about 0.37 sigma to near zero
+where a cell's mean total water reaches saturation, as in WRF, so ``mynn_qc_bl`` can show a
+one-cell maximum at the top of the mixed layer with a near-empty cell above it;
+``cloudpdf = 1`` gives a smooth profile there, with little change to the rest of the
+solution.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 46 14 10
+
+   * - Parameter
+     - Definition
+     - Acceptable Values
+     - Default
+   * - **erf.mynnedmf.coupling**
+     - How the scheme acts on the state: ``diffusivity`` (ERF mixes with its diffusivities; the mass flux transports nothing) or ``tendency`` (its own column solve, mass flux included, updates the state; use it for cumulus-topped boundary layers). ``tendency`` is how WRF applies the scheme: to reproduce WRF, set ``coupling = tendency`` and ``thermo = wrf``. See :ref:`MYNNEDMF`.
+     - diffusivity, tendency
+     - diffusivity
+   * - **erf.mynnedmf.thermo**
+     - Thermodynamics and surface-layer consistency: ``erf`` (ERF's saturation correlation, ``erf.saturation_method``; the gradient functions of ERF's surface layer for the surface TKE condition, as ERF's own TKE source uses; and ERF's von Karman constant, 0.41, and water constants R_v, c_pv, c_liq) or ``wrf`` (WRF's fits and constants, to reproduce WRF). The saturation fits differ by up to 0.2%.
+     - erf, wrf
+     - erf
+   * - **erf.mynnedmf.topdown**
+     - Top-down mixing driven by cloud-top radiative cooling (``bl_mynn_topdown``, ``topdown_cloudrad``): where a cloud sits near the PBL top, the radiative cooling there (from ``erf.radiation_model``) adds TKE production, which deepens the mixing and the entrainment of stratocumulus-topped layers. Needs a radiation model (ERF stops without one); 0 in WRF.
+     - 0, 1
+     - 0
+   * - **erf.mynnedmf.closure**
+     - Closure level (WRF ``bl_mynn_closure``)
+     - 2.5, 2.6, 3.0
+     - 2.6
+   * - **erf.mynnedmf.mixlength**
+     - Master length scale (``bl_mynn_mixlength``): 0 original MYNN, 1 RAP/HRRR blend, 2 BouLac-based
+     - 0, 1, 2
+     - 1
+   * - **erf.mynnedmf.cloudpdf**
+     - Subgrid cloud PDF (``bl_mynn_cloudpdf``): 0 Sommeria-Deardorff, 1 Kuwano, 2 Chaboureau-Bechtold; negative values as in WRF
+     - -2 to 2
+     - 2
+   * - **erf.mynnedmf.edmf**
+     - Mass flux (``bl_mynn_edmf``): 0 off, 1 dynamic multi-plume. The plumes transport heat, moisture and momentum only with ``coupling = tendency``; with ``coupling = diffusivity`` they act only through the length scale
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.edmf_mom**
+     - Mass-flux transport of momentum (``bl_mynn_edmf_mom``); only with ``coupling = tendency``
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.edmf_tke**
+     - Mass-flux transport of TKE (``bl_mynn_edmf_tke``); only with ``coupling = tendency``
+     - 0, 1
+     - 0
+   * - **erf.mynnedmf.mixscalars**
+     - Mix the cloud-water and cloud-ice number concentrations (``nc``, ``ni``) with the column solve, plumes included (``bl_mynn_mixscalars``; WRF's default is 0, which with ``coupling = tendency`` leaves them unmixed)
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.mix_tracers**
+     - With ``coupling = tendency``: eddy-diffuse the passive scalars and the aerosol number ``nn``, which the column solve does not carry, with the scheme's K_h (no plume transport). Rain, snow, graupel and their numbers are not mixed, as in WRF.
+     - Boolean
+     - true
+   * - **erf.mynnedmf.cloudmix**
+     - Mix cloud water and ice with tendency coupling (``bl_mynn_cloudmix``)
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.mixqt**
+     - Mix total water rather than its components (``bl_mynn_mixqt``)
+     - 0, 1, 2
+     - 0
+   * - **erf.mynnedmf.icloud_bl**
+     - Keep the subgrid clouds between steps and give them to the radiation (RRTMGP, Simple) as WRF does (``icloud_bl``): the cloud fraction becomes the scheme's where it has one, and the subgrid condensate is added where the grid holds almost none
+     - 0, 1
+     - 1
+   * - **erf.mynnedmf.scaleaware**
+     - Scale-aware partition functions for gray-zone grid spacings
+     - Boolean
+     - true
+   * - **erf.mynnedmf.max_columns_per_chunk**
+     - Most columns processed at once in a box; bounds the scratch memory, about 120 columns of ``nz`` + 1 values (some 100 kB at ``nz`` = 100) per column
+     - Integer > 0
+     - 4096 (GPU), 256 (CPU)
+   * - **erf.mynnedmf.v**
+     - Verbosity: 1 reports how many columns are initialized at each step that has any (the first step, a regrid)
+     - Integer
+     - 0
+   * - **erf.mynnedmf.diagnostics**
+     - Keep the exchange coefficients, the plume area, velocity, total water, theta_l and condensate profiles, and (tendency coupling) the column solve's face fluxes
+     - Boolean
+     - false
 
 .. _inputs-shoc:
 
@@ -6842,10 +7112,14 @@ are detected. These checks are activated at runtime using the input parameters b
 
 .. note::
 
-   When running on Macs using the Apple-Clang compilers with optimization
-   (``DEBUG = FALSE`` in the ``GNUmakefile``), these checks may lead to false positives
-   due to optimizations performed by the compiler and the flags should be turned off.
-   It is still possible to run with these error checks with Apple-Clang debug builds.
+   An optimized build assumes that floating-point exceptions are not trapped, so the compiler
+   may evaluate guarded code such as ``b != 0 ? a/b : 0`` on both branches, and these checks
+   then stop a run where nothing is wrong. This holds for Clang (Apple-Clang included) and,
+   since AMReX 26.12, for GCC. To use them, build with ``TEST = TRUE`` (GNU Make) or
+   ``-DAMReX_TESTING=ON`` (CMake), or a debug build. CMake turns ``AMReX_TESTING`` on
+   whenever ``ERF_ENABLE_TESTS`` is on, and the nightly tests build with ``TEST = TRUE``.
+   These builds also start every ``MultiFab`` as signaling NaNs, so that with
+   ``amrex.fpe_trap_invalid = 1`` a read of uninitialized data stops the run too.
 
 List of Parameters
 ------------------
@@ -6944,244 +7218,31 @@ List of Parameters
 | **eb2.box_hi**                       | high corner of the embedded box.  Read only when         | 3 Reals            | 0.0 0.0 0.0      |
 |                                      | ``eb2.geometry`` = ``box``                               |                    |                  |
 +--------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.buildings_stl_file**           | path to an STL file describing 3D building geometry,     | String             | None             |
-|                                      | which is unioned with the terrain implicit function.     |                    |                  |
-|                                      | Read only when ``eb2.geometry`` = ``terrain``            |                    |                  |
-+--------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.buildings_stl_scale**          | uniform scale factor applied to the STL coordinates.     | Real > 0           | 1.0              |
-|                                      | Read only when ``erf.buildings_stl_file`` is set         |                    |                  |
-+--------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.buildings_stl_center**         | translation [m] applied to the STL coordinates after     | 3 Reals            | 0.0 0.0 0.0      |
-|                                      | scaling. Read only when ``erf.buildings_stl_file`` is    |                    |                  |
-|                                      | set                                                      |                    |                  |
-+--------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.buildings_stl_reverse_normal** | flip the orientation of the STL triangle normals, for    | 0 or 1             | 0                |
-|                                      | meshes whose normals point into the solid.  Read only    |                    |                  |
-|                                      | when ``erf.buildings_stl_file`` is set                   |                    |                  |
-+--------------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.buildings_only**               | build the embedded boundary from the STL buildings       | Boolean            | true if no       |
-|                                      | alone, leaving the terrain surface out of the implicit   |                    | terrain surface  |
-|                                      | function.  Read only when ``eb2.geometry`` = ``terrain`` |                    | is specified,    |
-|                                      | Setting it to true without                               |                    | false otherwise  |
-|                                      | ``erf.buildings_stl_file`` is an error                   |                    |                  |
-+--------------------------------------+----------------------------------------------------------+--------------------+------------------+
-
-.. _sec:EBBuildingsSTL:
 
 STL-Based Building Geometry
 ---------------------------
 
-When ``eb2.geometry`` = ``terrain`` (the default), the implicit function used to
-cut the mesh can include three-dimensional building geometry read from an STL
-triangle mesh.  Unlike the height-field terrain representation, which stores a
-single surface height per :math:`(x,y)` location and therefore cannot represent
-an overhang or a vertical wall exactly, the STL representation resolves vertical
-walls, roof overhangs and other fully three-dimensional structures.
-
-The STL file is named with ``erf.buildings_stl_file``.  ERF reads either binary
-or ASCII STL, applying ``erf.buildings_stl_scale`` to the coordinates, then
-translating by ``erf.buildings_stl_center``, and flipping the triangle normals
-if ``erf.buildings_stl_reverse_normal`` is set.  These three inputs are read
-only when ``erf.buildings_stl_file`` is present.
-
-.. note:: These inputs use the ``erf`` prefix rather than ``eb2``, because
-          ``eb2`` is AMReX's own namespace and AMReX already reads
-          ``eb2.stl_file``, ``eb2.stl_scale``, ``eb2.stl_center`` and
-          ``eb2.stl_reverse_normal`` for its separate ``eb2.geometry`` =
-          ``stl`` path.  The ERF inputs described here are read only when
-          ``eb2.geometry`` = ``terrain``.
-
-Which geometry is built depends on whether terrain is also requested:
-
-- **Terrain only** (no ``erf.buildings_stl_file``): the implicit function is the
-  terrain height field, exactly as before.
-- **Terrain plus buildings** (``erf.buildings_stl_file`` set and a terrain
-  surface specified): the terrain and building implicit functions are combined
-  with a union, so a cell is solid if it lies below the terrain surface *or*
-  inside a building.
-- **Buildings only** (``erf.buildings_stl_file`` set and no terrain surface
-  specified): the terrain surface is not constructed and the STL mesh alone
-  defines the embedded boundary.  This is the natural choice for an urban case
-  over flat ground, and it also keeps the embedded boundary from coinciding with
-  the lower-:math:`z` domain boundary, so the ground is governed by the ``zlo``
-  boundary condition rather than by ``erf.eb_boundary_type``.
-
-"A terrain surface is specified" means any of the ways ERF can be told about
-terrain: ``erf.terrain_file_name_nc``, ``erf.terrain_file_name``,
-``erf.terrain_file_name_USGS``, or ``prob.custom_terrain_type`` set to anything
-other than ``None``.  This is the same set of sources, in the same precedence
-order, that ``init_terrain_surface`` consults, so a case that would run with
-terrain on its own does not silently lose that terrain when an STL file is added.
-
-You may also state the choice outright instead of relying on that inference, by
-setting ``erf.buildings_only``.  Setting it to ``false`` unions the buildings
-with the terrain surface even when no terrain input is given, which produces a
-flat ground plane at :math:`z = 0`; setting it to ``true`` without an
-``erf.buildings_stl_file`` is an error.
-
-ERF prints which of the three modes it selected, together with the STL file
-name and the scale, center and reverse-normal values, when it builds the EB
-geometry.
-
-Internally the STL mesh is handled by the host-side ``BuildingsIF`` owner
-(``Source/EB/ERF_EBIFBuildings.H``), which uses the AMReX ``STLtools``
-infrastructure with bounding-volume-hierarchy acceleration.  At construction it
-samples the signed distance to the mesh onto the finest-level grid, computing
-the samples in parallel across ranks and then replicating the result so that
-each rank can evaluate the implicit function locally, including on the GPU,
-through its ``BuildingsLevelsetIF`` evaluator.
-Evaluation is a trilinear interpolation of that sampled field, so the building
-geometry is resolved at the finest level's cell size; points outside the sampled
-region are treated as fluid.  Very large or highly detailed meshes will
-therefore be limited by the mesh resolution rather than by the STL itself.
-
-.. _sec:InputsStructures:
+Three-dimensional buildings from an STL mesh, and their inputs ``erf.buildings_stl_*``
+and ``erf.buildings_only``, are described in :ref:`sec:EBBuildingsSTL`, with the other
+building pages under :ref:`sec:Buildings`.
 
 Structure Coupling
 ==================
 
-This input selects the structure model described in :ref:`sec:StructureCoupling`;
-it needs a build with ``ERF_ENABLE_MOVING_BODIES=ON`` (``USE_MOVING_BODIES = TRUE``
-with GNU make), and a build without it stops the run when the key is set. The
-model reads its own inputs under its own prefix besides.
-
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| Parameter                                      | Definition                                                 | Acceptable Values              | Default                |
-+================================================+============================================================+================================+========================+
-| **erf.structures.model**                       | The structure model to run, one of the models compiled in  | String: a registered model     | (none: no model)       |
-|                                                | (ERF_REGISTER_STRUCTURE_MODEL); any other name stops the   | name                           |                        |
-|                                                | run, listing the names that are                            |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-
-.. _sec:InputsFire:
+The inputs of the structure coupling (``erf.structures.model``) are listed with the coupling
+itself, in :ref:`sec:InputsStructures`.
 
 Fire Coupling
 =============
 
-These inputs configure the atmosphere side of the fire coupling described in
-:ref:`sec:FireCoupling`; they need a build with ``ERF_ENABLE_FIRE=ON``
-(``USE_FIRE = TRUE`` with GNU make). The ``erf.fire`` keys are read once at
-start-up by ``FireCouplingParams::read()``, which stops the run on a value
-outside the range given here, naming the key; the three plotfile keys are read
-from ``erf`` with the other output keys. A fire engine reads its own inputs
-besides.
-
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| Parameter                                      | Definition                                                 | Acceptable Values              | Default                |
-+================================================+============================================================+================================+========================+
-| **erf.fire.enable**                            | Run a fire (needs a fire engine compiled in, see           | Boolean                        | false                  |
-|                                                | :ref:`sec:FireCoupling`)                                   |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.engine**                            | The fire engine behind the coupling, one of the engines    | String                         | the only one built     |
-|                                                | compiled in (ERF_REGISTER_FIRE_ENGINE); required when      |                                |                        |
-|                                                | several are; with none, setting it stops the run           |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.fire_debug**                        | Print per-step coupling diagnostics                        | Boolean                        | false                  |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.grid_ratio**                        | Fire cells per atmospheric cell in x and y; every x,y box  | Integer >= 1                   | 5                      |
-|                                                | length on the fire grid's level must divide by it          |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.anchor_level**                      | AMR level whose grid the fire grid refines; -1 is the      | -1, or 0 to the finest level   | -1                     |
-|                                                | finest level at start-up. Above level 0 the level must     |                                |                        |
-|                                                | keep its boxes (erf.regrid_int = -1, and no                |                                |                        |
-|                                                | erf.nc_init_file_<lev> at that level or below that starts  |                                |                        |
-|                                                | after the run) and cover one rectangle of full-height      |                                |                        |
-|                                                | columns; with -1, no such file may start after the run     |                                |                        |
-|                                                | above it either; a level below the finest prints a warning |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.coupling_type**                     | Wind used by the fire and whether its heat is injected     | "passive", "lagged",           | "lagged"               |
-|                                                |                                                            | "synchronous"                  |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.heat_flux_alfg**                    | E-folding height of the injected heat [m]                  | Real > 0                       | 45.0                   |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.fire_atm_feedback**                 | Multiplier on the injected fluxes; 0 is one-way coupling   | Real >= 0                      | 1.0                    |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.inject_latent**                     | Inject the latent flux into the vapor equation when        | Boolean                        | true                   |
-|                                                | moisture is active                                         |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.source_mode**                       | Replace the theta and vapor source slots or add to the     | "overwrite", "add"             | "overwrite"            |
-|                                                | rebuilt stage source. Left at the default with another     |                                |                        |
-|                                                | theta source on the fire level (radiation, Rayleigh        |                                |                        |
-|                                                | damping of T, custom forcing or subsidence, slow-step      |                                |                        |
-|                                                | immersed forcing) the run stops: set it explicitly         |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.heat_open_fraction**                | Place the injected heat by the open fraction and roof      | Boolean                        | false                  |
-|                                                | height the engine reports per column                       |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.heat_tendency_density**             | Multiply the injected tendency by the air density          | Boolean                        | false                  |
-|                                                | (injects rho times the flux; for comparison with runs made |                                |                        |
-|                                                | in that form)                                              |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.heat_tendency_exner**               | Divide the rho theta tendency by the cell's Exner function | Boolean                        | true                   |
-|                                                | so the column enthalpy integrates to the fire flux; false  |                                |                        |
-|                                                | (WRF-SFIRE's form) injects Pi times the flux               |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.heat_profile**                      | How the fire heat is placed in the column: "exponential"   | String                         | exponential            |
-|                                                | (e-folding erf.fire.heat_flux_alfg, WRF-SFIRE) or          |                                |                        |
-|                                                | "bottom_cell" (all of it in the lowest cell, as LSFIRE)    |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.smoke_enable**                      | Inject the smoke tracer (needs erf.transport_scalar =      | Boolean                        | false                  |
-|                                                | true)                                                      |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.smoke_emission_factor**             | Smoke mass per unit fuel burned [kg/kg]; needs             | Real >= 0                      | 0.02                   |
-|                                                | ``erf.fire.smoke_enable = true`` (set without it the run   |                                |                        |
-|                                                | stops, or warns when ``smoke_enable = false`` or           |                                |                        |
-|                                                | ``erf.fire.enable = false`` is given)                      |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.plot_file**                         | Prefix of the engine's fire plotfile                       | String                         | ``plt_fire_``          |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.plot_int**                          | Steps between fire plotfiles; <= 0 disables. With neither  | Integer                        | erf.plot_int_1         |
-|                                                | this nor plot_per given, both take erf.plot_int_1 and      |                                |                        |
-|                                                | erf.plot_per_1 (the old erf.fire_plot_* keys stop the run) |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.fire.plot_per**                          | Seconds between fire plotfiles; <= 0 disables              | Real                           | erf.plot_per_1         |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-
-.. _sec:InputsFlood:
+The inputs of the fire coupling (``erf.fire.*``) are listed with the coupling
+itself, in :ref:`sec:InputsFire`.
 
 Flood Coupling
 ==============
 
-These inputs configure the atmosphere side of the flood coupling described in
-:ref:`sec:FloodCoupling`; they need a build with ``ERF_ENABLE_FLOOD=ON``
-(``USE_FLOOD = TRUE`` with GNU make). The ``erf.flood`` keys other than the
-three plotfile keys are read once at start-up by ``FloodCouplingParams::read()``,
-which stops the run on a value outside the range given here, naming the key;
-``erf.flood.anchor_level`` is checked against the finest level when the flood
-grid is built.
-A flood engine reads its own inputs besides.
-
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| Parameter                                      | Definition                                                 | Acceptable Values              | Default                |
-+================================================+============================================================+================================+========================+
-| **erf.flood.enable**                           | Run a flood (needs a flood engine compiled in, see         | Boolean                        | false                  |
-|                                                | :ref:`sec:FloodCoupling`)                                  |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.flood.engine**                           | The flood engine behind the coupling, one of the engines   | String                         | the only one built     |
-|                                                | compiled in (ERF_REGISTER_FLOOD_ENGINE); required when     |                                |                        |
-|                                                | several are; with none, setting it stops the run           |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.flood.grid_ratio**                       | Flood cells per atmospheric cell in x and y                | Integer >= 1                   | 1                      |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.flood.anchor_level**                     | AMR level whose grid the flood grid refines; -1 is the     | -1, or 0 to the finest level   | -1                     |
-|                                                | finest level at start-up. Above level 0 the level must     |                                |                        |
-|                                                | keep its boxes (erf.regrid_int = -1, and no                |                                |                        |
-|                                                | erf.nc_init_file_<lev> at that level or below that starts  |                                |                        |
-|                                                | after the run); with -1, no such file may start after the  |                                |                        |
-|                                                | run above it either; on every level the boxes must span    |                                |                        |
-|                                                | the full height and cover one rectangle; a level below the |                                |                        |
-|                                                | finest prints a note                                       |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.flood.plot_file**                        | Prefix of the engine's flood plotfile                      | String                         | ``plt_flood_``         |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.flood.plot_int**                         | Steps between flood plotfiles; <= 0 disables. With neither | Integer                        | erf.plot_int_1         |
-|                                                | this nor plot_per given, both take erf.plot_int_1 and      |                                |                        |
-|                                                | erf.plot_per_1, so the engine writes a plotfile at every   |                                |                        |
-|                                                | 3D plotfile                                                |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
-| **erf.flood.plot_per**                         | Seconds between flood plotfiles; <= 0 disables; see        | Real                           | erf.plot_per_1         |
-|                                                | erf.flood.plot_int for the fallback                        |                                |                        |
-+------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+The inputs of the flood coupling (``erf.flood.*``) are listed with the coupling
+itself, in :ref:`sec:InputsFlood`.
 
 .. _inputs-particles:
 
@@ -7314,11 +7375,11 @@ Initialization, Terrain and Vertical Mesh
 
 * :ref:`Grid Stretching <inputs-grid-stretching>` -- ``erf.grid_stretching_ratio``,
   ``erf.initial_dz``, ``erf.terrain_z_levels``
-* :ref:`Initialization <inputs-initialization>` -- ``erf.avg_grid_faces_to_nodes``,
-  ``erf.init_type``, ``erf.nc_bdy_file``, ``erf.rebalance_wrf_input``,
+* :ref:`Initialization <inputs-initialization>` -- ``erf.init_type``,
+  ``erf.terrain_reconstruction``, ``erf.nc_bdy_file``,
   ``erf.sounding_type``, ``erf.use_real_bcs``, ``erf.wrfinput_zlevels_from_file``
-* :ref:`Terrain <inputs-terrain>` -- ``erf.buildings_type``, ``erf.flat_terrain``,
-  ``erf.terrain_type``
+* :ref:`Terrain <inputs-terrain>` -- ``erf.flat_terrain``, ``erf.terrain_type``;
+  ``erf.buildings_type`` is in :ref:`Buildings <sec:BuildingsInputs>`
 
 Physics Model Selection
 -----------------------
@@ -7357,7 +7418,8 @@ Custom and Nudging Forcing
    * :ref:`Diffusive Physics <inputs-diffusive-physics>` -- ``erf.num_diff_coeff``
 
 * :ref:`Forcing Terms <inputs-forcing-terms>` -- ``erf.add_custom_geostrophic_profile``,
-  ``erf.add_custom_moisture_forcing``, ``erf.add_custom_rhotheta_forcing``,
+  ``erf.add_custom_moisture_forcing``, ``erf.add_custom_momentum_forcing``,
+  ``erf.add_custom_rhotheta_forcing``, ``erf.add_custom_scalar_forcing``,
   ``erf.add_custom_w_subsidence``, ``erf.add_do_mom_advection``,
   ``erf.add_do_theta_advection``, ``erf.custom_forcing_uses_primitive_vars``,
   ``erf.large_scale_forcing``, ``erf.nudging_from_input_sounding``, ``erf.nudging_q``,
@@ -7401,16 +7463,16 @@ Wind Farm Models
   ``erf.windfarm_spec_table``, ``erf.windfarm_spec_table_extra``, ``erf.windfarm_type``,
   ``erf.windfarm_x_shift``, ``erf.windfarm_y_shift``
 
-Hindcast Forcing and Hurricane Tracking
----------------------------------------
+Custom Binary Forcing and Hurricane Tracking
+--------------------------------------------
 
-* :ref:`Forcing Terms <inputs-forcing-terms>` -- ``erf.hindcast_boundary_data_dir``,
-  ``erf.hindcast_data_interval_in_hrs``, ``erf.hindcast_lateral_forcing``,
-  ``erf.hindcast_lateral_sponge_length``, ``erf.hindcast_lateral_sponge_strength``,
-  ``erf.hindcast_surface_bcs``, ``erf.hindcast_surface_data_dir``,
-  ``erf.hindcast_zhi_sponge_damping``, ``erf.hindcast_zhi_sponge_length``,
-  ``erf.hindcast_zhi_sponge_strength``, ``erf.hurricane_eye_latitude``,
-  ``erf.hurricane_eye_longitude``, ``erf.io_hurricane_eye_tracker``
+* :ref:`Forcing Terms <inputs-forcing-terms>` -- ``erf.custom_binary.boundary_data_dir``,
+  ``erf.custom_binary.data_interval_in_hrs``, ``erf.custom_binary.lateral_forcing``,
+  ``erf.custom_binary.lateral_sponge_length``, ``erf.custom_binary.lateral_sponge_strength``,
+  ``erf.custom_binary.surface_forcing``, ``erf.custom_binary.surface_data_dir``,
+  ``erf.custom_binary.zhi_sponge_damping``, ``erf.custom_binary.zhi_sponge_length``,
+  ``erf.custom_binary.zhi_sponge_strength``, ``erf.hurricane_tracker.eye_latitude``,
+  ``erf.hurricane_tracker.eye_longitude``, ``erf.hurricane_tracker.output``
 
 Diagnostics and Testing
 -----------------------
@@ -7449,6 +7511,11 @@ ignoring them.
 | **erf.anelastic**                              | deprecated; set ``erf.compressibility_type`` instead.  | 0, 1 (per-level)               | warns if present;      |
 |                                                | 1 maps to ``Anelastic`` and 0 to                       |                                | aborts if given along  |
 |                                                | ``FullyCompressible``                                  |                                | with the new key       |
++------------------------------------------------+--------------------------------------------------------+--------------------------------+------------------------+
+| **erf.avg_grid_faces_to_nodes**                | deprecated; set ``erf.terrain_reconstruction``         | true, false                    | warns if present;      |
+|                                                | instead.  ``true`` maps to ``average``; ``false``      |                                | aborts if it           |
+|                                                | leaves the default, ``lim4`` (set ``exact`` for the    |                                | contradicts the new    |
+|                                                | behavior ``false`` had before)                         |                                | key                    |
 +------------------------------------------------+--------------------------------------------------------+--------------------------------+------------------------+
 | **erf.substepping_type**                       | deprecated; set ``erf.timestepping_type`` instead.     | None, Implicit (per-level)     | warns if present;      |
 |                                                | At FullyCompressible levels ``Implicit`` maps to       |                                | aborts if given along  |

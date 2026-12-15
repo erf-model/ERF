@@ -86,7 +86,7 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                                                  mapfac[lev],
                                                  z_phys_cc[lev], z_phys_nd[lev],
                                                  vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel], vars_new[lev][Vars::cons],
-                                                 r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy, solverChoice.rebalance_wrf_input, domain_bcs_type,
+                                                 r_hse, area_vec, geom[lev], use_moist, use_theta_m_bdy, domain_bcs_type,
                                                  real_width, bdy_time_interval, is_anelastic);
                 }
             } // use_erfbdy
@@ -216,6 +216,28 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 }
 #endif
 
+                // IBSEB faces index the current boxes and carry prognostic skin/slab
+                // temperatures. Save their compact keyed state before AMR replaces
+                // any boxes; rebuild the geometry only when the hierarchy changes.
+                // This collective snapshot is also taken when regrid() ultimately leaves
+                // the grids unchanged. The current regrid callbacks leave m_ibseb intact,
+                // so the capture could be deferred until a change is detected if profiling
+                // shows this conservative, pre-regrid snapshot to be significant.
+                std::vector<IBFaceSet::RegridState> ibseb_old_state;
+                Vector<BoxArray> ibseb_old_grids;
+                Vector<Vector<int>> ibseb_old_pmap;
+                if (ibseb_params.enable) {
+                    ibseb_old_state.reserve(old_finest + 1);
+                    ibseb_old_grids.reserve(old_finest + 1);
+                    ibseb_old_pmap.reserve(old_finest + 1);
+                    for (int k = 0; k <= old_finest; ++k) {
+                        AMREX_ALWAYS_ASSERT(m_ibseb[k]);
+                        ibseb_old_state.push_back(m_ibseb[k]->capture_regrid_state());
+                        ibseb_old_grids.push_back(grids[k]);
+                        ibseb_old_pmap.push_back(dmap[k].ProcessorMap());
+                    }
+                }
+
                 regrid(lev, static_cast<Real>(time));
 
                 // A nest whose parent this regrid has just made can only be tagged now that
@@ -226,6 +248,15 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                         made_finest = finest_level;
                         regrid(lev, static_cast<Real>(time));
                     }
+                }
+
+                if (ibseb_params.enable) {
+                    bool changed = (finest_level != old_finest);
+                    for (int k = 0; !changed && k <= finest_level; ++k) {
+                        changed = (grids[k] != ibseb_old_grids[k] ||
+                                   dmap[k].ProcessorMap() != ibseb_old_pmap[k]);
+                    }
+                    if (changed) { ibseb_rebuild_after_regrid(ibseb_old_state); }
                 }
 
 #ifdef ERF_USE_PARTICLES
@@ -267,6 +298,12 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 }
 #endif
 
+                // A regrid makes the finer levels' surface layer again without the fields an
+                //    ocean coupler supplies on level 0: hand them over again. The regrid
+                //    leaves levels lev and below as they were
+                FillCoupledCurrentOnFinerLevels(lev+1);
+                FillCoupledSSTOnFinerLevels(lev+1);
+
                 // mark that we have regridded this level already
                 for (int k = lev; k <= finest_level; ++k) {
                     last_regrid_step[k] = istep[k];
@@ -281,10 +318,10 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 // lowered fixed dt applies from the next coarse step
                 CheckFixedDtCFLLimitAfterRegrid(lev);
 
-                // A regridded level over steep terrain may need the variable beta_s before
+                // A regridded level over steep terrain may need a larger beta_s before
                 // its first substep, not at the next ComputeDt
                 for (int k = lev+1; k <= finest_level; ++k) {
-                    CheckVariableBetaS(k);
+                    CheckBetaSStability(k);
                 }
 
                 // The terrain under each regridded level has moved with its

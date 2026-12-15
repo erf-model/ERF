@@ -1,4 +1,4 @@
-"""Key-level checks: duplicates, retired names, and misspelt keys."""
+"""Key-level checks: duplicates, retired names, and misspelled keys."""
 
 import difflib
 import os
@@ -16,7 +16,7 @@ RETIRED_KEYS = {
     "erf.use_moist_background": "set erf.init_type = MoistBaseState instead",
     "erf.moisture_type": "renamed: set erf.moisture_model instead",
     "erf.no_substepping": "set erf.timestepping_type = RK3_NoSubstepping instead",
-    "erf.use_wrf_height_grid": "renamed: set erf.wrfinput_zlevels_from_file instead",
+    "erf.use_wrf_height_grid": "renamed: set erf.terrain_reconstruction = average instead",
     "erf.pbl_mynn_diffuse_moistvars": "removed",
     # Source-retired, found by build_erf_schema.py (ERF_DampingStruct.H, ERF_IBSEBParams.H)
     "erf.rayleigh_damp_substep": "deprecated: set erf.rayleigh_damping_type instead",
@@ -28,6 +28,10 @@ DEPRECATED_KEYS = {
     "erf.anelastic": "set erf.compressibility_type = FullyCompressible, Anelastic or PseudoIncompressible instead",
     "erf.substepping_type": "set erf.timestepping_type = RK3_ImplicitSubstep or RK3_NoSubstepping instead",
     "erf.anelastic_type": "set erf.timestepping_type = RK2 or MidPoint instead",
+    "erf.io_hurricane_eye_tracker": "use erf.hurricane_tracker.output instead",
+    "erf.hurricane_eye_latitude": "use erf.hurricane_tracker.eye_latitude instead",
+    "erf.hurricane_eye_longitude": "use erf.hurricane_tracker.eye_longitude instead",
+    "erf.avg_grid_faces_to_nodes": "set erf.terrain_reconstruction = average, exact or lim4 instead",
 }
 RETIRED_VALUES = {
     "erf.init_type": {"real": "WRFInput", "ideal": "WRFInput"},
@@ -47,7 +51,8 @@ FREE_PREFIXES = ("prob.", "amrex.", "fabarray.", "DistributionMapping.",
                  "erf.urban", "erf.canopy", "tiny_profiler.", "vismf.",
                  "erf.wps", "erf.cloud_chamber", "erf.seb", "erf.sdm",
                  "erf.inflow_log_law.", "erf.sampler", "erf.line_", "erf.plane_",
-                 "erf.station_", "erf.moving_bodies", "erf.hindcast", "erf.openfast")
+                 "erf.station_", "erf.moving_bodies", "erf.hindcast", "erf.custom_binary",
+                 "erf.openfast")
 
 
 def _find_docs() -> Optional[str]:
@@ -103,7 +108,7 @@ def _source_key_names(path):
 
 
 def documented_keys(docs_path: Optional[str] = None) -> Set[str]:
-    """Every key named in bold or as inline code in Inputs.rst."""
+    """Every key named in bold or as inline code in Inputs.rst or another page of the docs."""
     path = docs_path or _find_docs()
     if ("doc", path) in _CACHE:
         return _CACHE[("doc", path)]
@@ -119,7 +124,8 @@ _OBS_LEAVES = {"file", "x", "y", "lat", "long"}
 
 
 def _documented_keys(path):
-    """Keys named in Inputs.rst and every other .rst page beside it."""
+    """Keys named in Inputs.rst and every other .rst page beside it or below it, such as the
+    application pages that list their own inputs (buildings/, for one)."""
     keys: Set[str] = set()
     if not path or not os.path.exists(path):
         return keys
@@ -257,7 +263,7 @@ class RetiredKeys(Checker):
 class UnknownKeys(Checker):
     """Keys with an erf./amr./geometry./<face>. prefix that the docs do not list.
 
-    ParmParse never complains about a key nobody reads, so a misspelt key is
+    ParmParse never complains about a key nobody reads, so a misspelled key is
     silently ignored and the default is used instead.
     """
 
@@ -267,7 +273,7 @@ class UnknownKeys(Checker):
     def run(self) -> None:
         known = documented_keys(self.docs_path)
         if not known:
-            self.info("docs", "Docs/sphinx_doc/Inputs.rst not found; misspelt keys are not checked",
+            self.info("docs", "Docs/sphinx_doc/Inputs.rst not found; misspelled keys are not checked",
                       "Run from the ERF repository or pass --docs <path to Inputs.rst>.")
             return
         known_l = {k.lower(): k for k in known}
@@ -336,8 +342,10 @@ class UnknownKeys(Checker):
             last = parts[-1]
             # the code reads it but the docs do not list it: a documentation gap, not a typo
             if last in read_names or ".".join(parts[1:]) in read_names:
-                self.info(key, "read by the code (Source/) but not listed in Docs/sphinx_doc/Inputs.rst",
+                self.info(key, "read by the code (Source/) but not listed in the documentation "
+                          "(Docs/sphinx_doc/Inputs.rst or an application page under Docs/sphinx_doc)",
                           "Worth a documentation row.")
             else:
-                self.advise(key, "not listed in Docs/sphinx_doc/Inputs.rst",
+                self.advise(key, "not listed in the documentation (Docs/sphinx_doc/Inputs.rst or an "
+                            "application page under Docs/sphinx_doc)",
                             "Check the spelling, or that the key belongs to a model built into this executable.")

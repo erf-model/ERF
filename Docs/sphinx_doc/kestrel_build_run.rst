@@ -1,12 +1,12 @@
 .. _sec:kestrel_build_run:
 
-Kestrel (NREL)
+Kestrel (NLR)
 ==============
 
-The `Kestrel <https://nrel.github.io/HPC/Documentation/Systems/Kestrel/>`__ cluster is an HPE Cray system with Intel Xeon Sapphire Rapids CPU nodes (104 cores) and NVIDIA H100 GPUs (4 per node).
+The `Kestrel <https://natlabrockies.github.io/HPC/Documentation/Systems/Kestrel/>`__ cluster is an HPE Cray system with Intel Xeon Sapphire Rapids CPU nodes (104 cores) and NVIDIA H100 GPUs (4 per node).
 
 .. note::
-   Kestrel has **separate login nodes for GPU work**. Access GPU login nodes via ``kestrel-gpu.hpc.nrel.gov``. GPU jobs should only be submitted from GPU login nodes.
+   Kestrel has **separate login nodes for GPU work**. Access GPU login nodes via ``kestrel-gpu.hpc.nlr.gov``. GPU jobs should only be submitted from GPU login nodes.
 
 **Building**
 

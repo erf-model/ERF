@@ -3,11 +3,11 @@
 
     python3 plot_sensible.py plt00080 [--out plots] [--z 22.5] [--y 320]
 
-  H_y.png       x-z centreline slice of ibseb_H, the sensible flux out of the
+  H_y.png       x-z centerline slice of ibseb_H, the sensible flux out of the
                 faces (largest on the windward wall, smallest in the lee)
   theta_z.png   horizontal slice of the potential temperature perturbation
                 (theta - 300 K) through the cube: the warm wake downstream
-  theta_y.png   the same on the x-z centreline
+  theta_y.png   the same on the x-z centerline
 Needs yt >= 4 and matplotlib.
 """
 import argparse, os
