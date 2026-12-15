@@ -52,6 +52,10 @@ public:
     const amrex::MultiFab* diagnostics (int lev) const;
     void set_sun (int lev, double calday, double declin);
     void interpolate_from_coarse (int lev);
+    // A cached nighttime mask is not valid when a TwoStream sweep first has a
+    // direct beam.  This is level-wide because the search cache is refreshed
+    // as a level-wide operation.
+    bool has_direct_sun (int lev) const;
     bool shadows_need_update (int lev, double time, amrex::Real interval) const;
     void mark_shadows_updated (int lev, double time);
     void apply (int lev, const TopographicShadingChoice& choice,
@@ -66,6 +70,7 @@ private:
         bool geometry_ready = false;
         bool forcing_ready = false;
         bool shadows_ready = false;
+        bool shadows_had_direct_sun = false;
         double calday = 0, declin = 0;
         double shadow_update_time = 0;
     };

@@ -5705,6 +5705,8 @@ are not supported by these options.
 
 TwoStream retains its existing force-restore/IBSEB ground-shadow treatment,
 which is separate from this correction of forcing delivered to SLM or Noah-MP.
+The TwoStream terrain, building, and slope options therefore require
+``erf.land_surface_model = SLM`` or ``NOAHMP``.
 
 All corrections are disabled by default. Enable ``erf.topo_shading`` to cast
 terrain shadows, ``erf.if_building_shading`` to cast immersed-building shadows,
@@ -5770,7 +5772,8 @@ updates; there is no separate shadow-update interval. With TwoStream, the
 ray-traced terrain and building masks update every
 ``erf.shading_update_interval`` seconds (default 60 s; zero means every
 sweep), while slope incidence and the corrected surface forcing update every
-sweep. For the astronomical sun, RRTMGP ray direction and slope incidence use
+sweep. A transition between no direct beam and direct sunlight refreshes the
+TwoStream masks immediately. For the astronomical sun, RRTMGP ray direction and slope incidence use
 the midpoint of the upcoming radiation interval. Use a shorter interval to
 resolve moving shadows. Raw surface forcing is not checkpointed. After a
 restart or a level regrid, a full-column level with missing raw forcing runs

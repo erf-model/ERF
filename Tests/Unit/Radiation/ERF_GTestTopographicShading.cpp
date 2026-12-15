@@ -190,6 +190,26 @@ TEST(TopographicShading, ShadowMaskCadenceUsesPhysicalTime)
     EXPECT_TRUE(c.topo.shadows_need_update(0,-1,60));
 }
 
+TEST(TopographicShading, DaylightTransitionRefreshesHeldMaskImmediately)
+{
+    TerrainCase c;
+    c.choice.slope_rad = false;
+    c.terrain(1); c.initialize();
+    // The nighttime sweep stores an empty mask.  Its interval has not elapsed
+    // when the direct beam appears, so this specifically catches a stale
+    // nighttime mask being used after sunrise.
+    c.topo.raw(0)->setVal(Real(0),T::CosZen,1);
+    c.topo.apply(0,c.choice,{},true);
+    c.topo.mark_shadows_updated(0,0);
+    EXPECT_FALSE(c.topo.shadows_need_update(0,1,60));
+    c.topo.raw(0)->setVal(c.choice.fixed_mu,T::CosZen,1);
+    EXPECT_TRUE(c.topo.shadows_need_update(0,1,60));
+    c.topo.apply(0,c.choice,{},true);
+    c.topo.mark_shadows_updated(0,1);
+    EXPECT_FALSE(c.topo.shadows_need_update(0,2,60));
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),1);
+}
+
 TEST(TopographicShading, HeldShadowMaskAvoidsRayTraceUntilRefresh)
 {
     TerrainCase c;
@@ -208,6 +228,39 @@ TEST(TopographicShading, HeldShadowMaskAvoidsRayTraceUntilRefresh)
     check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
         if (i == 5) { EXPECT_EQ(a(i,j,0,T::Shadow),0); }
     });
+}
+
+TEST(TopographicShading, HeldMaskUsesCurrentTwoStreamForcing)
+{
+    TerrainCase c;
+    c.choice.slope_rad = false;
+    c.terrain(1); c.initialize();
+    c.topo.apply(0,c.choice,{},true);
+    c.topo.mark_shadows_updated(0,0);
+
+    // New radiation arrives before the next ray search.  The held terrain
+    // mask must attenuate its direct part, while its diffuse SW and LW pass
+    // through unchanged.
+    c.topo.raw(0)->setVal(Real(200),T::Shortwave,1);
+    c.topo.raw(0)->setVal(Real(50),T::DirectVis,1);
+    c.topo.raw(0)->setVal(Real(100),T::DirectNir,1);
+    c.topo.raw(0)->setVal(Real(20),T::DiffuseVis,1);
+    c.topo.raw(0)->setVal(Real(30),T::DiffuseNir,1);
+    c.topo.raw(0)->setVal(Real(360),T::Longwave,1);
+    MultiFab sw(c.ba,c.dm,1,0), direct(c.ba,c.dm,1,0), diffuse(c.ba,c.dm,1,0), lw(c.ba,c.dm,1,0);
+    c.topo.apply(0,c.choice,{nullptr,&sw,&direct,nullptr,&diffuse,nullptr,&lw},false);
+    check_cells(sw, [] (const auto& a, int i, int j) {
+        if (i >= 5 && i <= 8) { EXPECT_EQ(a(i,j,0),50); }
+        else { EXPECT_EQ(a(i,j,0),200); }
+    });
+    check_cells(direct, [] (const auto& a, int i, int j) {
+        if (i >= 5 && i <= 8) { EXPECT_EQ(a(i,j,0),0); }
+        else { EXPECT_EQ(a(i,j,0),50); }
+    });
+    EXPECT_EQ(diffuse.min(0),20);
+    EXPECT_EQ(diffuse.max(0),20);
+    EXPECT_EQ(lw.min(0),360);
+    EXPECT_EQ(lw.max(0),360);
 }
 
 TEST(TopographicShading, RidgeShadowsAcrossBoxesAndPreservesDiffuse)
@@ -433,12 +486,15 @@ TEST(TopographicShading, FinePatchSeesAncestorRidgeAndUsesRawFlux)
     c.topo.initialize_geometry(1,c.choice,z,map,map,nullptr,nullptr);
     c.topo.interpolate_from_coarse(1);
     c.topo.apply(1,c.choice,{});
+    c.topo.mark_shadows_updated(1,0);
+    EXPECT_FALSE(c.topo.shadows_need_update(1,1,60));
     EXPECT_EQ(c.topo.raw(1)->min(T::Shortwave),400);
     EXPECT_EQ(c.topo.diagnostics(1)->min(T::Shadow),1);
     EXPECT_EQ(c.topo.diagnostics(1)->max(T::TerrainSW),100);
     // Rebuilding a parent invalidates descendant terrain and parent raw forcing.
     c.topo.define_level(0,c.ba,c.dm,c.geom);
     EXPECT_FALSE(c.topo.geometry_ready(1));
+    EXPECT_TRUE(c.topo.shadows_need_update(1,1,60));
     EXPECT_FALSE(c.topo.forcing_ready(0));
 }
 

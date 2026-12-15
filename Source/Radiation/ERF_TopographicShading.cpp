@@ -53,10 +53,9 @@ void TopographicShadingChoice::read (const std::string& prefix, Real solar_fixed
     latitude = solar_latitude;
     longitude = solar_longitude;
     radiation_interval = solar_radiation_interval;
-    // TwoStream shares the public solar inputs with RRTMGP.  Read the fixed
-    // cosine directly as well: SolverChoice parses its radiation model before
-    // command-line overrides are finalized, while this correction must use
-    // the same fixed sun selected by the eventual TwoStream sweep.
+    // Both radiation models expose the same public fixed-sun input.  Query it
+    // here so the ray geometry uses that shared input rather than a
+    // scheme-specific storage detail.
     pp.query("fixed_solar_zenith_angle", fixed_mu);
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(shadlen) && shadlen > 0,
         "erf.shadlen must be a positive finite horizontal distance in meters");
@@ -97,7 +96,10 @@ void TopographicShading::define_level (int lev, const BoxArray& ba,
     }
     // Descendant caches include this level's terrain outside their own grids.
     for (int f = lev+1; f < int(m_levels.size()); ++f) {
-        if (m_levels[f]) { m_levels[f]->geometry_ready = false; }
+        if (m_levels[f]) {
+            m_levels[f]->geometry_ready = false;
+            m_levels[f]->shadows_ready = false;
+        }
     }
 }
 
@@ -116,6 +118,9 @@ void TopographicShading::initialize_geometry (int lev, const TopographicShadingC
     const MultiFab* lat, const MultiFab* lon, const MultiFab* building_height)
 {
     auto& l = *m_levels.at(lev);
+    // A geometry rebuild changes the ray occluders.  Never reuse masks from
+    // the preceding geometry, including after a parent-level regrid.
+    l.shadows_ready = false;
     const Box dom = makeSlab(l.geom.Domain(), 2, 0);
     const auto dx = l.geom.CellSizeArray();
     l.ground.setVal(missing);
@@ -228,7 +233,7 @@ void TopographicShading::set_raw_from_two_stream (int lev, const MultiFab& short
                         l.raw.DistributionMap() == cos_zenith.DistributionMap());
     AMREX_ALWAYS_ASSERT(visible_fraction >= Real(0) && visible_fraction <= Real(1));
     for (MFIter mfi(l.raw, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-        const Box& bx = mfi.validbox();
+        const Box& bx = mfi.tilebox();
         const auto dst = l.raw.array(mfi);
         const auto sw = shortwave.const_array(mfi);
         const auto direct = direct_shortwave.const_array(mfi);
@@ -277,7 +282,8 @@ bool TopographicShading::shadows_need_update (int lev, double time, Real interva
 {
     AMREX_ALWAYS_ASSERT(std::isfinite(time) && std::isfinite(interval) && interval >= 0);
     const auto& l = *m_levels.at(lev);
-    return !l.shadows_ready || interval == Real(0) || time < l.shadow_update_time ||
+    return !l.shadows_ready || has_direct_sun(lev) != l.shadows_had_direct_sun ||
+           interval == Real(0) || time < l.shadow_update_time ||
            time - l.shadow_update_time >= interval;
 }
 
@@ -286,7 +292,13 @@ void TopographicShading::mark_shadows_updated (int lev, double time)
     AMREX_ALWAYS_ASSERT(std::isfinite(time));
     auto& l = *m_levels.at(lev);
     l.shadows_ready = true;
+    l.shadows_had_direct_sun = has_direct_sun(lev);
     l.shadow_update_time = time;
+}
+
+bool TopographicShading::has_direct_sun (int lev) const
+{
+    return m_levels.at(lev)->raw.max(CosZen) > Real(1.e-4);
 }
 
 void TopographicShading::apply (int lev, const TopographicShadingChoice& choice,

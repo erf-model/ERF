@@ -2180,6 +2180,9 @@ struct SolverChoice {
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP ||
                 rad_type == RadiationType::TwoStream,
                 "Terrain and immersed-building shading require erf.radiation_model = RRTMGP or TwoStream");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type != RadiationType::TwoStream || rad_feeds_lsm(),
+                "TwoStream terrain, building, and slope shading require "
+                "erf.land_surface_model = SLM or NOAHMP");
         }
 
         // Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar
