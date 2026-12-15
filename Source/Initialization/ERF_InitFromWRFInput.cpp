@@ -2378,7 +2378,9 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                     //    at this index happens to be the nearest level -- but only almost, and
                     //    only by coincidence of the indexing.  Say what is meant instead.
                     //
-                    xvel_arr(i,j,k) = (z_dst < z_first) ? xvel_tmp_arr(i,j,klo)
+                    // The nearest level below is this box's own bottom, klo_src: a nest
+                    //    that starts above k = 0 holds nothing at klo in xvel_tmp.
+                    xvel_arr(i,j,k) = (z_dst < z_first) ? xvel_tmp_arr(i,j,klo_src)
                                                         : xvel_tmp_arr(i,j,khi_src);
                 }
             });
@@ -2431,7 +2433,7 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                     // Outside the source column: hold the nearest source level, as xvel does
                     //    above and as the cell-centered remap does for every primitive but
                     //    theta.
-                    yvel_arr(i,j,k) = (z_dst < z_first) ? yvel_tmp_arr(i,j,klo)
+                    yvel_arr(i,j,k) = (z_dst < z_first) ? yvel_tmp_arr(i,j,klo_src)
                                                         : yvel_tmp_arr(i,j,khi_src);
                 }
             });
