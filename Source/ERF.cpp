@@ -2024,12 +2024,15 @@ ERF::synchronize_with_finer (int lev)
     AMREX_ASSERT(lev < finest_level);
     int ncomp = vars_new[0][Vars::cons].nComp();
     // This call refluxes the cell-centered variables from the lev/lev+1 interface onto lev:
-    // all "slow" variables, plus (rho theta) on anelastic and compressible levels and rho and
-    // (rho theta) on pseudo-incompressible levels.  Density is not refluxed on anelastic levels
-    // (it is fixed), nor on compressible levels, whose fine coarse/fine faces carry the coarse
+    // all "slow" variables, plus (rho theta) on anelastic levels and rho and (rho theta) on
+    // pseudo-incompressible levels and on compressible levels of a flat mesh, where the fine
+    // level advances the momentum on its x- and y- coarse/fine faces itself
+    // (ERF_CFFineMomentum.cpp).  Density is not refluxed on anelastic levels (it is fixed), nor
+    // on compressible levels with terrain, whose fine coarse/fine faces carry the coarse
     // level's mass flux (CFFaceFluxes).
     int reflux_comp;
-    if (solverChoice.compressibility_type[lev] == CompressibilityType::PseudoIncompressible) {
+    if (solverChoice.compressibility_type[lev] == CompressibilityType::PseudoIncompressible ||
+        cf_fine_momentum_active(lev+1)) {
         reflux_comp = Rho_comp;
     } else {
         reflux_comp = RhoTheta_comp;
