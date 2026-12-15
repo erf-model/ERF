@@ -44,7 +44,7 @@ erf.nc_init_file_1 = "wrfinput_d02" "wrfinput_d03"
 erf.use_real_bcs = false
 
 erf.terrain_type = StaticFittedMesh
-erf.avg_grid_faces_to_nodes = false
+erf.terrain_reconstruction = exact
 erf.rebalance_wrf_input = true
 
 erf.moisture_model = MoistNoCondensation

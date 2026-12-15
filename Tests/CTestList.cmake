@@ -7496,7 +7496,7 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
 
     # Two disjoint sibling WRF nests on AMR level 1 with WRFInput initialization,
     # terrain-fitted coordinates, and Noah-MP land-surface model: verifies cold start
-    # (avg_grid_faces_to_nodes=false and true), multi-box/multi-rank per-nest NetCDF
+    # (terrain_reconstruction = exact and average), multi-box/multi-rank per-nest NetCDF
     # land & restart I/O, restart parity (fcompare + Noah-MP checkpoint comparison),
     # and fail-closed abort when a sibling nest restart file is missing.
     if(ERF_ENABLE_NOAHMP)

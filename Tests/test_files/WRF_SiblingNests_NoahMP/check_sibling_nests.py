@@ -226,11 +226,11 @@ def check_plotfile(plotfile, reader_dir, avg_faces):
     nest_theta_k0 = {0: [], 1: []}
     nest_z_err_max = {0: 0.0, 1: 0.0}
 
-    # When avg_grid_faces_to_nodes = false, ERF builds level 1's shared 1D
+    # When terrain_reconstruction = exact, ERF builds level 1's shared 1D
     # zlevels_stag from the mean wrfinput column depth across both nests
     # (mean z_sfc = 0.5*(123 + 350) = 236.5 m -> dz0 = (Z_TOP - 236.5)/NZ),
     # then applies BTF: z(k=1) = z_sfc + dz0 * (1 - z_sfc / Z_TOP).
-    # When avg_grid_faces_to_nodes = true, z_phys_nd averages each file's own
+    # When terrain_reconstruction = average, z_phys_nd averages each file's own
     # PHB/g z-faces directly, so dz0_eff = Z_TOP / NZ (with boundary clamping).
     dz0_btf = (Z_TOP - 236.5) / NZ
     z_tol = 3.0 if avg_faces else 0.05
@@ -327,7 +327,7 @@ def check_cold(run_dir, reader_dir, avg_faces, reordered=False):
     check_restart_dir_valid(run_dir / "chk00002" / "noahmp_restart", reordered=reordered)
     check_restart_dir_valid(run_dir / "chk00004" / "noahmp_restart", reordered=reordered)
     check_plotfile(run_dir / "plt00004", reader_dir, avg_faces)
-    print(f"cold leg (avg_grid_faces_to_nodes={avg_faces}, reordered={reordered}) PASSED")
+    print(f"cold leg (average={avg_faces}, reordered={reordered}) PASSED")
 
 
 def compare_restart_checkpoints(cold_rst, rest_rst, tol, reordered=False):

@@ -128,10 +128,10 @@ endfunction()
 # === Issue 2: Reject touching (face & corner) and overlapping sibling WRF nests ===
 run_expect_abort(face_touching_aborts "touch along a shared face"
     "erf.nc_init_file_1=wrfinput_d02 wrfinput_d03_face"
-    erf.avg_grid_faces_to_nodes=true max_step=0)
+    erf.terrain_reconstruction=average max_step=0)
 run_expect_abort(face_touching_reordered_aborts "touch along a shared face"
     "erf.nc_init_file_1=wrfinput_d03_face wrfinput_d02"
-    erf.avg_grid_faces_to_nodes=false max_step=0)
+    erf.terrain_reconstruction=exact max_step=0)
 run_expect_abort(corner_touching_aborts "touch at a shared corner node"
     "erf.nc_init_file_1=wrfinput_d02 wrfinput_d03_corner" max_step=0)
 run_expect_abort(overlapping_aborts "overlap"

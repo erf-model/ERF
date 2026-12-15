@@ -277,7 +277,7 @@ TEST(WRFSiblingNests, InitTerrainFromWrfinputAvgFacesTwoDisjointSiblingNests)
     mf_PH.setVal(Real(0.0));
     z_phys_nd.setVal(Real(-999.0));
 
-    // Horizontally constant but distinct elevations on each nest: exact for avg_grid_faces_to_nodes = true.
+    // Horizontally constant but distinct elevations on each nest: exact for terrain_reconstruction = average.
     const Real z0_sfc = Real(150.0);
     const Real z1_sfc = Real(450.0);
     const Real z_top  = Real(1650.0);

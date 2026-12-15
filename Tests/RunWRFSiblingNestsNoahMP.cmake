@@ -1,11 +1,11 @@
 # Run Tests/test_files/WRF_SiblingNests_NoahMP across four legs under MPI:
 #
-#   cold          4 steps from synthetic wrfinput_d01/d02/d03 (avg_grid_faces_to_nodes=false)
+#   cold          4 steps from synthetic wrfinput_d01/d02/d03 (terrain_reconstruction=exact)
 #                 with 2 disjoint sibling nests on level 1, writing lnd00000, chk00002,
 #                 chk00004, and plt00004.
 #   restart       restarts from cold/chk00002 to step 4; compares plt00004 via fcompare
 #                 and checks bit-tight parity of chk00004/noahmp_restart/Level_{0,1_0,1_1}.nc.
-#   avg_faces     same cold-start check with erf.avg_grid_faces_to_nodes=true.
+#   avg_faces     same cold-start check with erf.terrain_reconstruction=average.
 #   partial_chk   copies cold/chk00002 and deletes noahmp_restart/Level_1_1.nc; requires
 #                 restart to abort cleanly (fail-closed) rather than silently skipping nest 1.
 #
@@ -115,7 +115,7 @@ function(fcompare_plt leg plt_ref plt_cur)
     endif()
 endfunction()
 
-# 1. Cold-start leg (default avg_grid_faces_to_nodes = false)
+# 1. Cold-start leg (erf.terrain_reconstruction = exact)
 set(COLD_DIR "${WORKING_DIRECTORY}/cold")
 stage_leg("${COLD_DIR}")
 run_leg(cold TRUE)
@@ -226,10 +226,10 @@ if(NOT rc EQUAL 0)
     message(FATAL_ERROR "RunWRFSiblingNestsNoahMP.cmake: restart_4ranks checker failed (${rc})")
 endif()
 
-# 6. Cold-start legs with erf.avg_grid_faces_to_nodes = true (both file orders)
+# 6. Cold-start legs with erf.terrain_reconstruction = average (both file orders)
 set(AVG_DIR "${WORKING_DIRECTORY}/avg_faces")
 stage_leg("${AVG_DIR}")
-run_leg(avg_faces TRUE erf.avg_grid_faces_to_nodes=true)
+run_leg(avg_faces TRUE erf.terrain_reconstruction=average)
 execute_process(
     COMMAND "${PYTHON_EXE}" "${CHECKER}" --mode cold --run-dir "${AVG_DIR}"
             --reader-dir "${READER_DIR}" --avg-faces
@@ -245,7 +245,7 @@ endif()
 
 set(AVG_REORD_DIR "${WORKING_DIRECTORY}/avg_faces_reordered")
 stage_leg("${AVG_REORD_DIR}")
-run_leg(avg_faces_reordered TRUE erf.avg_grid_faces_to_nodes=true "erf.nc_init_file_1=wrfinput_d03 wrfinput_d02")
+run_leg(avg_faces_reordered TRUE erf.terrain_reconstruction=average "erf.nc_init_file_1=wrfinput_d03 wrfinput_d02")
 fcompare_plt(avg_faces_reordered "${AVG_DIR}/plt00004" "${AVG_REORD_DIR}/plt00004")
 
 # 7. Partial-checkpoint fail-closed leg: remove Level_1_1.nc
