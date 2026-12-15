@@ -1541,6 +1541,18 @@ TEST_F(SLMInterfaceTest, WRFInputRequiresParameterFile)
     }
 }
 
+// The parameter file is the source of the monthly climatology when interpolation is
+// requested without explicit slm.lai/slm.sai tables.  Before this path was added,
+// init_from_inputs unconditionally required those input tables.
+TEST_F(SLMInterfaceTest, ParameterFileSuppliesMonthlyLaiAndSai)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    EXPECT_NO_THROW(initialize_multilevel(1));
+    pp.remove("interpolate_lai");
+}
+
 // Motivation: ISLTYP 17-19 used to fall into the default case, which set sand = clay = -100%
 // and made the thermal soil properties wrong.  Categories 8 and 9 follow the STAS table.
 TEST_F(SLMInterfaceTest, SoilCategoriesSetSandAndClay)
