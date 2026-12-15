@@ -523,6 +523,9 @@ protected:
     LandSurface land_surface;
 };
 
+void advance_land_level (LandSurface& land_surface, SLMTestState& state, int nsteps);
+void set_level_atmosphere (SLMTestState& state);
+
 TEST_F(SLMInterfaceTest, ExposesCurrentStateAndFluxContract)
 {
     const std::vector<std::string> expected_data_names{
@@ -1550,6 +1553,29 @@ TEST_F(SLMInterfaceTest, ParameterFileSuppliesMonthlyLaiAndSai)
     amrex::ParmParse pp("slm");
     pp.add("interpolate_lai", true);
     EXPECT_NO_THROW(initialize_multilevel(1));
+    pp.remove("interpolate_lai");
+}
+
+// plt_lsm writes the WRF-compatible 3-D lai field, while plt_lsm_2D writes SLM's
+// local LAI.  The surface plane must follow the seasonal update rather than retain
+// the value copied from the initial input state.
+TEST_F(SLMInterfaceTest, SeasonalLaiSynchronizesWrfCompatibleSurfaceField)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    initialize_multilevel(1);
+
+    auto& level = *multilevel_states[0];
+    set_level_atmosphere(level);
+    get_slm_data(land_surface, 0, "vegtype")->setVal(10.0);
+    get_slm_data(land_surface, 0, "soiltype")->setVal(1.0);
+    get_slm_data(land_surface, 0, "lai")->setVal(9.0);
+    advance_land_level(land_surface, level, 1);
+
+    const auto* lai = get_slm_data(land_surface, 0, "lai");
+    const amrex::IntVect surface(AMREX_D_DECL(0, 0, -1));
+    EXPECT_NEAR(value_at(*lai, surface), amrex::Real(0.4), amrex::Real(1.0e-6));
     pp.remove("interpolate_lai");
 }
 
