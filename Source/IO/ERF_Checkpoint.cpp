@@ -285,10 +285,12 @@ ERF::WriteCheckpointFile () const
            }
        }
 
-       // erf.use_variable_beta_s turned on during the run (ERF::CheckVariableBetaS).  The level
-       // that needed it may no longer exist on restart, so the switch itself is kept
-       if (solverChoice.auto_variable_beta_s && solverChoice.use_variable_beta_s) {
-           std::string BetaSFileName(checkpointname + "/variable_beta_s");
+       // erf.beta_s raised during the run to the stability limit of the terrain
+       // (ERF::CheckBetaSStability).  The level that needed it may no longer exist on restart, and
+       // a moving terrain may since have flattened, so the raised value itself is kept, with the
+       // inputs it was raised from
+       if (solverChoice.auto_raise_beta_s && solverChoice.beta_s > solverChoice.beta_s_input) {
+           std::string BetaSFileName(checkpointname + "/raised_beta_s");
            std::ofstream BetaSFile;
            BetaSFile.open(BetaSFileName.c_str(), std::ofstream::out   |
                                                  std::ofstream::trunc |
@@ -296,7 +298,10 @@ ERF::WriteCheckpointFile () const
            if(! BetaSFile.good()) {
                FileOpenFailed(BetaSFileName);
            } else {
-               BetaSFile << 1 << "\n";
+               BetaSFile.precision(17);
+               BetaSFile << static_cast<double>(solverChoice.beta_s_input)  << " "
+                         << static_cast<double>(solverChoice.beta_s_lambda) << " "
+                         << static_cast<double>(solverChoice.beta_s)        << "\n";
            }
        }
 
@@ -589,6 +594,11 @@ ERF::WriteCheckpointFile () const
             MultiFab mf_rad(grids[lev],dmap[lev],nrad,0);
             MultiFab::Copy(mf_rad,*qheating_rates[lev],0,0,nrad,0);
             VisMF::Write(mf_rad, amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "Qrad"));
+        }
+
+        // The lagged microphysical heating (erf.lagged_mp_heating)
+        if (solverChoice.lagged_mp_heating && mp_heating[lev]) {
+            VisMF::Write(*mp_heating[lev], amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "MPHeating"));
         }
 
         // SHOC's carried state: its turbulence and buoyancy flux from its last call, and the
@@ -2398,6 +2408,17 @@ ERF::ReadCheckpointFile ()
                                lev, 0, 0, nrad, IntVect(0));
         }
 
+        // The lagged microphysical heating. Without it (a checkpoint from a run without
+        // erf.lagged_mp_heating) it stays zero, and the first step heats impulsively.
+        if (solverChoice.lagged_mp_heating) {
+            if (!read_checkpoint_mf_if_present(*mp_heating[lev],
+                    MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MPHeating"),
+                    lev, 0, 0, 1, IntVect(0))) {
+                amrex::Print() << "Checkpoint has no lagged microphysical heating on level " << lev
+                               << "; it starts from zero" << std::endl;
+            }
+        }
+
         // SHOC's carried state. Without it (a checkpoint from before it was written, or from a
         // run without SHOC on this level) SHOC starts afresh, as on a new level.
         if (native_shoc_driver[lev]) {
@@ -2747,15 +2768,20 @@ ERF::ReadCheckpointFile ()
         }
     }
 
-    // Deferred fitted building geometry needs each level's actual z_phys restored above;
-    // WRFInput may also need its optional building_heights fields. Reconstruct coarse to fine
-    // so a fileless level can inherit the closest coarser WRF source.
-    if (defer_fitted_building_eb()) {
+    // Rebuild the resolved AGL height field after the WRF surface fields are restored above,
+    // including for flat building-only cases. Deferred fitted geometry additionally needs each
+    // level's restored z_phys. Reconstruct coarse to fine so a fileless level can inherit the
+    // closest coarser WRF source.
+    const bool fitted_buildings = defer_fitted_building_eb();
+    if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
         for (int lev = 0; lev <= finest_level; ++lev) {
-            build_fitted_building_eb(lev);
-            make_terrain_blanking(lev);
-            check_if_cf_mismatch(lev);
-            if (immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
+            if (fitted_buildings) { build_fitted_building_eb(lev); }
+            build_immersed_building_heights(lev);
+            if (fitted_buildings) {
+                make_terrain_blanking(lev);
+                check_if_cf_mismatch(lev);
+                if (immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
+            }
         }
     }
 
@@ -2798,12 +2824,34 @@ ERF::ReadCheckpointFile ()
         }
     }
 
-    // erf.use_variable_beta_s, if it was turned on during the run that wrote the checkpoint and
-    // the inputs still leave it unset
-    if (solverChoice.auto_variable_beta_s && !solverChoice.use_variable_beta_s &&
+    // erf.beta_s, if it was raised to the stability limit of the terrain during the run that
+    // wrote the checkpoint and the inputs still leave erf.use_variable_beta_s unset and give the
+    // same erf.beta_s and erf.beta_s_lambda
+    if (solverChoice.auto_raise_beta_s &&
+        erf_checkpoint::file_exists_on_io(restart_chkfile + "/raised_beta_s")) {
+        Vector<char> BetaSCharPtr;
+        ParallelDescriptor::ReadAndBcastFile(restart_chkfile + "/raised_beta_s", BetaSCharPtr);
+        std::istringstream beta_s_is(std::string(BetaSCharPtr.dataPtr()), std::istringstream::in);
+        double chk_beta_s_input = 0.0, chk_lambda = 0.0, chk_beta_s = 0.0;
+        beta_s_is >> chk_beta_s_input >> chk_lambda >> chk_beta_s;
+        if (!beta_s_is.fail() &&
+            chk_beta_s_input == static_cast<double>(solverChoice.beta_s_input) &&
+            chk_lambda       == static_cast<double>(solverChoice.beta_s_lambda) &&
+            chk_beta_s > static_cast<double>(solverChoice.beta_s)) {
+            solverChoice.beta_s = static_cast<Real>(chk_beta_s);
+            Print() << "Restored erf.beta_s raised to the stability limit from the checkpoint: "
+                    << solverChoice.beta_s << std::endl;
+        }
+    }
+
+    // A checkpoint written before erf.beta_s was raised to the stability limit may instead record
+    // that erf.use_variable_beta_s was turned on during the run.  That switch is no longer
+    // restored, so say so: the restarted run raises the constant erf.beta_s instead
+    if (solverChoice.auto_raise_beta_s &&
         erf_checkpoint::file_exists_on_io(restart_chkfile + "/variable_beta_s")) {
-        solverChoice.use_variable_beta_s = true;
-        Print() << "Restored erf.use_variable_beta_s = true from the checkpoint" << std::endl;
+        Print() << "WARNING: the checkpoint turned on erf.use_variable_beta_s during the run; this is "
+                << "no longer restored, and erf.beta_s is raised to the stability limit of the terrain "
+                << "instead. Set erf.use_variable_beta_s = true to keep the variable beta_s" << std::endl;
     }
 
     // Restore the LSM scalar step counter (e.g. NoahMP itimestep) so the

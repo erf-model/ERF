@@ -220,10 +220,10 @@ One further family is documented on its own page rather than here:
   ``erf.perturbation_direction``, ``erf.perturbation_layers``,
   ``erf.perturbation_offset``, ``erf.perturbation_nondimensional``,
   ``erf.perturbation_T_infinity``, ``erf.perturbation_T_intensity``,
-  ``erf.perturbation_Ug``, ``erf.perturbation_w_amp``, ``erf.perturbation_klo``,
+  ``erf.perturbation_Ug``, ``erf.perturbation_Ec``, ``erf.perturbation_w_amp``, ``erf.perturbation_klo``,
   ``erf.perturbation_khi``, ``erf.perturbation_auto``,
   ``erf.perturbation_auto_period``, ``erf.perturbation_auto_pbl_fraction``,
-  ``erf.perturbation_uniform_refresh``, ``erf.perturbation_refresh_height`` and
+  ``erf.perturbation_uniform_refresh``, ``erf.perturbation_refresh_vertical_mode``, ``erf.perturbation_refresh_height`` and
   ``erf.perturbation_refresh_wind_period`` -- are described in
   :ref:`sec:InflowTurbulenceGeneration`.
 
@@ -637,6 +637,10 @@ List of Parameters
 |                                                  | case: ``density``, ``theta``, ``scalar``, ``qv``,        |                    |                      |
 |                                                  | ``qc``, ``qi``, ``qr``, ``qs``, ``qg``, ``qt``,          |                    |                      |
 |                                                  | ``vorticity``, ``helicity``, ``max_reflectivity``,       |                    |                      |
+|                                                  | ``lateral_convergence`` (-(du/dx + dv/dy) at constant    |                    |                      |
+|                                                  | height), ``cyclonic_vert_vorticity`` (vertical           |                    |                      |
+|                                                  | vorticity times dw/dz, the ``vort_stretching`` plot      |                    |                      |
+|                                                  | variable),                                               |                    |                      |
 |                                                  | ``velmag``, ``u``, ``v``, ``w``, ``omega`` (the          |                    |                      |
 |                                                  | contravariant vertical velocity; equal to ``w``          |                    |                      |
 |                                                  | without terrain-fitted coordinates; with moving          |                    |                      |
@@ -1637,8 +1641,13 @@ List of Parameters
 |                                     | the linear acoustic energy, p'^2/(2 rho_0 c_0^2) and     |                    |                  |
 |                                     | rho_0 u'.u'/2, with p' = p - p_0 measured from the base  |                    |                  |
 |                                     | state and c_0^2 = gamma p_0/rho_0. Columns are time,     |                    |                  |
-|                                     | Ea_pot, Ea_kin and Ea_tot, written every                 |                    |                  |
-|                                     | erf.sum_interval steps or erf.sum_period seconds         |                    |                  |
+|                                     | Ea_pot, Ea_kin, Ea_tot, then P_heat, the integral of     |                    |                  |
+|                                     | p' Q / theta_0 for the custom theta source Q (0          |                    |                  |
+|                                     | without one), p_mean, the volume mean of p', and         |                    |                  |
+|                                     | dps_dt, the level-0 mean of the absolute value of        |                    |                  |
+|                                     | dp/dt in the lowest cells since the last row,            |                    |                  |
+|                                     | written every erf.sum_interval steps or                  |                    |                  |
+|                                     | erf.sum_period seconds                                   |                    |                  |
 +-------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.acoustic_energy_ref_vel**     | Background velocity [m/s] subtracted from u to give u'   | Three Reals        | 0 0 0            |
 |                                     | in the acoustic energy                                   |                    |                  |
@@ -2729,6 +2738,20 @@ List of Parameters
 |                                        | that switches it on at such a level stops the run        |                    |                  |
 |                                        | (per-level)                                              |                    |                  |
 +----------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.rans_long_tail_length**          | k-equation RANS: long-tail stable mixing, the asymptotic | 0, or Real > 0     | 0 (off)          |
+|                                        | mixing length lambda [m]. In stable cells nu_t and nu_t' | (finite)           |                  |
+|                                        | are raised to at least K_m = l^2 S f_m(Ri) and K_h = l^2 |                    |                  |
+|                                        | S f_h(Ri) of the ECMWF long-tail functions (Beljaars and |                    |                  |
+|                                        | Viterbo 1998), 1/l = 1/(kappa z) + 1/lambda, Ri =        |                    |                  |
+|                                        | N^2/S^2, f_m = 1/(1 + 10 Ri/sqrt(1 + Ri)), f_h = 1/(1 +  |                    |                  |
+|                                        | 10 Ri sqrt(1 + Ri)), z the wall distance; unlike the     |                    |                  |
+|                                        | closure they do not vanish where k does. Needs           |                    |                  |
+|                                        | erf.rans_type = kEqn, erf.pbl_type = None and            |                    |                  |
+|                                        | erf.rans_consistent_diffusivities = true; one value      |                    |                  |
+|                                        | for the hierarchy is reset to 0 on levels without the    |                    |                  |
+|                                        | k-eqn closure, a list with different entries that        |                    |                  |
+|                                        | switches it on at such a level stops the run (per-level) |                    |                  |
++----------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.rans_shear_stencil**             | k-equation RANS: vertical gradients of u and v in the    | ``central`` or     | ``central``      |
 |                                        | strain invariant of the shear production of k and of the | ``log_law``        |                  |
 |                                        | realizability cap. ``central`` (default) averages the    |                    |                  |
@@ -3692,6 +3715,10 @@ function(s).
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_rhotheta_forcing**         | add the problem-specific (rho*theta) source term         | Boolean            | false            |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.custom_rhotheta_forcing_after_step**  | apply the custom (rho*theta) source once after the       | Boolean            | false            |
+|                                             | dycore, at fixed rho, the way microphysics heats,        |                    |                  |
+|                                             | instead of on every acoustic substep                     |                    |                  |
++---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_moisture_forcing**         | add the problem-specific moisture source term            | Boolean            | false            |
 +---------------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.add_custom_scalar_forcing**           | add problem-specific cell-centered conserved scalar      | Boolean            | false            |
@@ -4111,11 +4138,18 @@ List of Parameters
 |                             | on the w-faces with the terrain slope and the vertical   |                    |                  |
 |                             | acoustic Courant number, in place of ``erf.beta_s``;     |                    |                  |
 |                             | beta_s is set so the maximum acoustic amplification      |                    |                  |
-|                             | factor per substep is 0.98 (stable with minimum          |                    |                  |
-|                             | dissipation; see :ref:`TimeAdvance`).  If not given,     |                    |                  |
-|                             | turned on automatically on a terrain-fitted mesh where   |                    |                  |
-|                             | ``erf.beta_s`` is below min(h_xi^2 + h_eta^2, 1) on any  |                    |                  |
-|                             | w-face; an explicit false keeps ``erf.beta_s``           |                    |                  |
+|                             | factor per substep is ``erf.beta_s_lambda`` (stable with |                    |                  |
+|                             | minimum dissipation; see :ref:`TimeAdvance`).  If not    |                    |                  |
+|                             | given, ``erf.beta_s`` is raised on a terrain-fitted mesh |                    |                  |
+|                             | to the stability limit of the steepest w-face,           |                    |                  |
+|                             | min((2 sigma^2 + 1 - lambda)/(1 + lambda), 1) with       |                    |                  |
+|                             | sigma^2 = h_xi^2 + h_eta^2, if it is below it; an        |                    |                  |
+|                             | explicit false keeps ``erf.beta_s`` as given             |                    |                  |
++-----------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.beta_s_lambda**       | target maximum acoustic amplification factor per         | Real in [0.8, 1]   | 0.98             |
+|                             | substep (lambda) of the variable beta_s and of the       |                    |                  |
+|                             | raised ``erf.beta_s``; 1 is neutral stability, smaller   |                    |                  |
+|                             | values damp more                                         |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.beta_d**              | divergence damping coefficient used in the acoustic      | Real in [0, 1]     | 0.1              |
 |                             | substepping; how far (rho theta) is projected forward    |                    |                  |
@@ -4860,6 +4894,9 @@ Surface energy balance on immersed-boundary faces
 The inputs ``erf.ibseb.*`` of the surface energy balance on the walls and roofs of
 resolved buildings, and the ``ibseb_*`` plotfile variables, are listed in
 :ref:`sec:IBSEBInputs`, with the other building pages under :ref:`sec:Buildings`.
+``terrain_IB_mask``, ``ibseb_nfaces``, ``ibseb_tskin``, and ``ibseb_H`` are
+also available in sampled 2D plotfile level sets; see
+:ref:`sec:Plotfile2DSampledLevels`.
 
 .. _sec:SurfaceLayerInputs:
 
@@ -5256,6 +5293,19 @@ List of Parameters
 |                                   | the dycore; otherwise, update after the dycore has been  |                      |                  |
 |                                   | advanced at each timestep                                |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
+| **erf.lagged_mp_heating**         | If true, add the previous step's microphysical heating   | Boolean              | false            |
+|                                   | to the slow (rho theta) RHS, so the RK stages and        |                      |                  |
+|                                   | acoustic substeps see it, and take it back out before    |                      |                  |
+|                                   | the microphysics runs. The total heating is unchanged,   |                      |                  |
+|                                   | but the jump at fixed rho after the step shrinks to the  |                      |                  |
+|                                   | change in heating from one step to the next (WRF's       |                      |                  |
+|                                   | h_diabatic). In saturated air, heating after the step    |                      |                  |
+|                                   | damps sound waves; the lag keeps them much closer to a   |                      |                  |
+|                                   | small-time-step reference. Also lags                     |                      |                  |
+|                                   | erf.custom_rhotheta_forcing_after_step. Not with         |                      |                  |
+|                                   | erf.moisture_tight_coupling or with                      |                      |                  |
+|                                   | erf.terrain_type = MovingFittedMesh                      |                      |                  |
++-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
 |                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |
 |                                   | diagnostic routines; colder than its fit range each      | Huang                |                  |
@@ -5650,16 +5700,24 @@ netCDF "No such file or directory" error.
 Topographic shading and slope radiation
 ---------------------------------------
 
-RRTMGP can account for terrain blocking direct sunlight and for the angle at
-which sunlight strikes a sloping surface. These corrections require
-``erf.radiation_model = RRTMGP`` and ``erf.terrain_type = StaticFittedMesh``.
+RRTMGP can account for terrain or height-map immersed buildings blocking direct
+sunlight, and for the angle at which sunlight strikes a sloping terrain surface.
+These corrections require ``erf.radiation_model = RRTMGP``. Terrain shading and
+slope radiation require ``erf.terrain_type = StaticFittedMesh``; building shading
+requires ``erf.buildings_type = ImmersedForcing`` with ``eb2.geometry = terrain``.
 They use the finalized terrain heights, map factors, and grid orientation,
 including for ``erf.init_type = WRFInput`` and ``Metgrid``. No additional WPS
 shading fields are required. TwoStream, Simple, and moving or immersed terrain
 are not supported by these options.
 
-Both corrections are disabled by default. Enable ``erf.topo_shading`` explicitly
-to cast terrain shadows, and ``erf.slope_rad`` to account for surface slope.
+TwoStream retains its existing force-restore/IBSEB ground-shadow treatment,
+but does not yet apply the RRTMGP-style terrain or building correction to the
+shortwave forcing delivered to SLM or Noah-MP. Extending that LSM-forcing path
+to TwoStream is future work.
+
+All corrections are disabled by default. Enable ``erf.topo_shading`` to cast
+terrain shadows, ``erf.if_building_shading`` to cast immersed-building shadows,
+and ``erf.slope_rad`` to account for terrain slope.
 
 .. list-table:: Topographic radiation controls
    :header-rows: 1
@@ -5670,6 +5728,10 @@ to cast terrain shadows, and ``erf.slope_rad`` to account for surface slope.
      - Default
    * - ``erf.topo_shading``
      - Boolean; remove the direct beam where resolved terrain blocks the sun.
+     - ``false``
+   * - ``erf.if_building_shading``
+     - Boolean; remove the direct beam where resolved immersed building heights
+       block the sun. It is independent of terrain shading.
      - ``false``
    * - ``erf.slope_rad``
      - Boolean; project the horizontal direct-beam flux onto the terrain normal.
@@ -5684,21 +5746,25 @@ to cast terrain shadows, and ``erf.slope_rad`` to account for surface slope.
        enabled; requires a positive fixed zenith cosine in turn.
      - Unset; use the astronomical sun.
 
-The shading and slope switches are independent. For example, add the following
+The shading and slope switches are independent. If terrain and building shadows
+overlap, the direct beam is removed once. Building heights do not participate in
+the terrain-slope correction. For example, add the following
 to a configured RRTMGP case on static fitted terrain:
 
 .. code-block:: text
 
    erf.topo_shading = true
    erf.slope_rad = true
+   erf.if_building_shading = true
    erf.shadlen = 25000
    erf.rad_freq_in_steps = 1
    amr.no_box_split_dir = 2
 
-The search includes terrain on other MPI ranks and periodic images within
-``erf.shadlen``. It stops at a nonperiodic domain boundary. Terrain farther
-away than the search distance cannot cast a shadow on the target cell.
-Increasing the distance increases the terrain cache size and search work.
+The search includes terrain and resolved building heights on other MPI ranks
+and periodic images within ``erf.shadlen``. It stops at a nonperiodic domain
+boundary. An occluder farther away than the search distance cannot cast a
+shadow on the target cell. Increasing the distance increases the search-cache
+size and work.
 Horizontal column boxes must be disjoint; ``amr.no_box_split_dir = 2`` is the
 ERF default and satisfies this requirement.
 
@@ -6244,11 +6310,13 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | capacity (WLTSMC, REFSMC; giving either of those as well   |                    |                  |
 |                                                    | stops at start-up), seb_surface_heat_capacity from the     |                    |                  |
 |                                                    | soil's heat capacity and conductivity at seb_q_sfc_default |                    |                  |
-|                                                    | unless that is given, with seb_surface_layer_uses_moisture |                    |                  |
-|                                                    | the bare-soil resistance and pore-air humidity (vegetation |                    |                  |
-|                                                    | or not), with seb_surface_layer_uses_skin the surface      |                    |                  |
-|                                                    | layer's land roughness, f_veg Z0MVT + (1 - f_veg) Z0SOIL,  |                    |                  |
-|                                                    | unless erf.most.z0 is given, and with the hydrology        |                    |                  |
+|                                                    | unless that is given (with                                 |                    |                  |
+|                                                    | seb_heat_capacity_from_soil_water: per column from q_deep  |                    |                  |
+|                                                    | at every step), with seb_surface_layer_uses_moisture the   |                    |                  |
+|                                                    | bare-soil resistance and pore-air humidity (vegetation or  |                    |                  |
+|                                                    | not), with seb_surface_layer_uses_skin the surface layer's |                    |                  |
+|                                                    | land roughness, f_veg Z0MVT + (1 - f_veg) Z0SOIL, unless   |                    |                  |
+|                                                    | erf.most.z0 is given, and with the hydrology               |                    |                  |
 |                                                    | seb_soil_porosity (MAXSMC). Not 14 (water)                 |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type**              | Noah-MP land-use category (modified IGBP MODIS;            | Integer 1-20 but   | 0                |
@@ -6268,10 +6336,10 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | bare-soil resistance, pore-air humidity and soil-water     |                    |                  |
 |                                                    | factor. Needs seb_surface_layer_uses_moisture,             |                    |                  |
 |                                                    | seb_soil_type (kept for water columns, the hydrology, the  |                    |                  |
-|                                                    | heat capacity and the roughness), erf.init_type =          |                    |                  |
-|                                                    | WRFInput and no land-surface, urban or surface model. A    |                    |                  |
-|                                                    | land column of category 14 (water) or outside 1-19 stops   |                    |                  |
-|                                                    | at start-up                                                |                    |                  |
+|                                                    | heat capacity unless seb_heat_capacity_from_soil_water,    |                    |                  |
+|                                                    | and the roughness), erf.init_type = WRFInput and no land-  |                    |                  |
+|                                                    | surface, urban or surface model. A land column of category |                    |                  |
+|                                                    | 14 (water) or outside 1-19 stops at start-up               |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type_from_file**    | Each land column takes the land-use category of the        | Boolean            | false            |
 |                                                    | wrfinput file's IVGTYP in place of seb_vegetation_type for |                    |                  |
@@ -6322,7 +6390,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_moisture_layer_depth_m. With                           |                    |                  |
 |                                                    | seb_init_soil_moisture_from_file the value of the water    |                    |                  |
 |                                                    | columns, and still the water content at which              |                    |                  |
-|                                                    | seb_soil_type evaluates seb_surface_heat_capacity          |                    |                  |
+|                                                    | seb_soil_type evaluates seb_surface_heat_capacity (not     |                    |                  |
+|                                                    | with seb_heat_capacity_from_soil_water, which uses q_deep) |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_t_deep_default**               | SEB deep soil temperature [K]: fixed, or with              | Real               | 300.0            |
 |                                                    | seb_deep_prognostic_enable its initial value. With         |                    |                  |
@@ -6350,7 +6419,21 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_q_sfc_default over seb_restore_timescale_s             |                    |                  |
 |                                                    | (Deardorff). With seb_snow_ageing_enable the snow of a     |                    |                  |
 |                                                    | column enters its heat capacity (Douville et al. 1995, Eq. |                    |                  |
-|                                                    | 16)                                                        |                    |                  |
+|                                                    | 16). Not used, and giving it stops at start-up, with       |                    |                  |
+|                                                    | seb_heat_capacity_from_soil_water                          |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_heat_capacity_from_soil_water**| Form the surface heat capacity of each land column at      | Boolean; stops at  | false            |
+|                                                    | every step from its soil and its deep water q_deep at the  | start-up without   |                  |
+|                                                    | start of the step: sqrt(lambda c tau / pi) / 2, 1 / C_G of | the inputs it      |                  |
+|                                                    | Noilhan and Planton (1989) Eq. 9, with Noah-MP's           | needs or with one  |                  |
+|                                                    | conductivity and heat capacity of the column's soil        | it excludes        |                  |
+|                                                    | category (seb_soil_type, or with seb_soil_type_from_file   |                    |                  |
+|                                                    | that of each land column), q_deep held between 0 and that  |                    |                  |
+|                                                    | category's porosity. Needs seb_prognostic_enable,          |                    |                  |
+|                                                    | seb_soil_type and seb_deep_prognostic_enable; not with     |                    |                  |
+|                                                    | seb_surface_heat_capacity, seb_snow_enable or              |                    |                  |
+|                                                    | seb_soil_freezing_enable. The 2D output                    |                    |                  |
+|                                                    | seb_surface_heat_capacity gives the value of the next step |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_restore_timescale_s**          | Force-restore timescale for surface temperature [s]. With  | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    | seb_deep_prognostic_enable also the relaxation time of     | start-up if not    |                  |
@@ -7335,7 +7418,8 @@ Custom and Nudging Forcing
    * :ref:`Diffusive Physics <inputs-diffusive-physics>` -- ``erf.num_diff_coeff``
 
 * :ref:`Forcing Terms <inputs-forcing-terms>` -- ``erf.add_custom_geostrophic_profile``,
-  ``erf.add_custom_moisture_forcing``, ``erf.add_custom_rhotheta_forcing``,
+  ``erf.add_custom_moisture_forcing``, ``erf.add_custom_momentum_forcing``,
+  ``erf.add_custom_rhotheta_forcing``, ``erf.add_custom_scalar_forcing``,
   ``erf.add_custom_w_subsidence``, ``erf.add_do_mom_advection``,
   ``erf.add_do_theta_advection``, ``erf.custom_forcing_uses_primitive_vars``,
   ``erf.large_scale_forcing``, ``erf.nudging_from_input_sounding``, ``erf.nudging_q``,

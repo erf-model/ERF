@@ -59,6 +59,7 @@ ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
     m_lh_sfc.resize(nlevs_max);
     m_grdflx_sfc.resize(nlevs_max);
     m_restore_flux.resize(nlevs_max);
+    m_c_from_soil.resize(nlevs_max);
     m_q_sfc.resize(nlevs_max);
     m_t_deep.resize(nlevs_max);
     m_q_deep.resize(nlevs_max);
@@ -116,6 +117,16 @@ ForceRestoreLand::define_level (int lev,
         m_moisture[lev]->setVal(0.0);
     } else {
         m_moisture[lev].reset();
+    }
+    // The category tables the heat capacity from the soil reads (fill_surface_heat_capacity),
+    // and the level's heat capacity of the step, formed again at every step.
+    if (rad_choice.seb_heat_capacity_from_soil_water) {
+        if (!m_type_tables) {
+            m_type_tables = std::make_unique<SEBTypeTablesOnDevice>();
+        }
+        m_c_from_soil[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
+    } else {
+        m_c_from_soil[lev].reset();
     }
     // Made again only by read_checkpoint; a level defined anew starts without it.
     m_sw_down_restart[lev].reset();
@@ -350,6 +361,81 @@ ForceRestoreLand::fill_ground_heat_flux (int lev, MultiFab& dst, int dst_comp) c
     return true;
 }
 
+bool
+ForceRestoreLand::fill_surface_heat_capacity (int lev, MultiFab& dst, int dst_comp,
+                                              const MultiFab* footprint,
+                                              const iMultiFab* land_mask) const
+{
+    if (!defined(lev) || !seb_prognostic_active()) { return false; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        dst.boxArray() == m_q_deep[lev]->boxArray() &&
+        dst.DistributionMap() == m_q_deep[lev]->DistributionMap(),
+        "ForceRestoreLand::fill_surface_heat_capacity: the destination is not on the level's 2D grids");
+    seb_assert_land_mask_layout(land_mask, dst, "ForceRestoreLand::fill_surface_heat_capacity");
+    assert_footprint_layout(footprint, dst, "ForceRestoreLand::fill_surface_heat_capacity");
+    const RadChoice& rc = *m_rad;
+    const bool from_soil = rc.seb_heat_capacity_from_soil_water;
+    // The one soil category (RadChoice::init_params checked that seb_soil_type is set), and
+    // with erf.radiation.seb_soil_type_from_file the category of each land column, where the
+    // tables have it: the rule of seb_surface_moisture.
+    const NoahMPSoilParams* soil = from_soil ? noahmp_soil_params(rc.seb_soil_type) : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!from_soil || (soil != nullptr && m_type_tables != nullptr),
+        "ForceRestoreLand::fill_surface_heat_capacity: no soil category or no category tables");
+    const Real c_fixed = rc.seb_surface_heat_capacity;
+    const Real smc_max = from_soil ? soil->smc_max : Real(0.0);
+    const Real quartz = from_soil ? soil->quartz : Real(0.0);
+    const Real c_solid = noahmp_soil_heat_capacity;
+    const Real tau = rc.seb_restore_timescale_s;
+    const SEBTypeMaps maps = (from_soil && rc.seb_soil_type_from_file && m_type_maps_source)
+                           ? m_type_maps_source(lev) : SEBTypeMaps{};
+    const bool soil_map = (maps.soil != nullptr);
+    const bool use_mask = soil_map && (maps.land_mask != nullptr);
+    for (const iMultiFab* m : {maps.soil, use_mask ? maps.land_mask : nullptr}) {
+        if (m && (m->boxArray() != dst.boxArray() || m->DistributionMap() != dst.DistributionMap())) {
+            Abort("ForceRestoreLand::fill_surface_heat_capacity: the soil categories or the land "
+                  "mask of level " + std::to_string(lev) + " are not on the grids of the surface fields");
+        }
+    }
+    const SEBTypeTables* const tables = from_soil ? m_type_tables->data() : nullptr;
+    const bool skip_footprints = (footprint != nullptr);
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(dst, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        const Array4<Real> out = dst.array(mfi);
+        const Array4<const Real> q_deep = m_q_deep[lev]->const_array(mfi);
+        const auto soil_arr = soil_map ? maps.soil->const_array(mfi) : Array4<const int>{};
+        const auto mask_arr = use_mask ? maps.land_mask->const_array(mfi) : Array4<const int>{};
+        const auto foot_arr = skip_footprints ? footprint->const_array(mfi) : Array4<const Real>{};
+        const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            // A column the balance does not update (a building footprint or water, when
+            // given) takes the missing value.
+            if ((skip_footprints && foot_arr(i, j, 0) > Real(0.5)) || lmask.water(i, j)) {
+                out(i, j, k, dst_comp) = Real(-999.0);
+                return;
+            }
+            if (!from_soil) {
+                out(i, j, k, dst_comp) = c_fixed;
+                return;
+            }
+            Real c_smc_max = smc_max;
+            Real c_quartz = quartz;
+            if (soil_map && (!use_mask || mask_arr(i, j, k) >= 1)) {
+                const SEBSoilColumnParams& sp = tables->soil_of(soil_arr(i, j, k));
+                if (sp.usable) {
+                    c_smc_max = sp.smc_max;
+                    c_quartz = sp.quartz;
+                }
+            }
+            out(i, j, k, dst_comp) = seb_soil_surface_heat_capacity(q_deep(i, j, k), c_smc_max,
+                                                                    c_quartz, c_solid, tau);
+        });
+    }
+    return true;
+}
+
 ForceRestoreLand::StepStats
 ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                         bool has_external_surface_temperature,
@@ -430,6 +516,18 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         MultiFab::Copy(*swe_start, swe, 0, 0, 1, 0);
     }
 
+    // With erf.radiation.seb_heat_capacity_from_soil_water, the heat capacity of
+    // each column from its soil and its deep water at the start of the step (the hydrology
+    // below changes q_deep); the one value of the inputs otherwise.
+    const MultiFab* c_from_soil = nullptr;
+    if (rad_choice.seb_heat_capacity_from_soil_water) {
+        AMREX_ALWAYS_ASSERT(m_c_from_soil[lev] != nullptr);
+        const bool filled = fill_surface_heat_capacity(lev, *m_c_from_soil[lev], 0);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(filled,
+            "ForceRestoreLand::step: the surface heat capacity of the level was not formed");
+        c_from_soil = m_c_from_soil[lev].get();
+    }
+
     // GPU-safe update for prognostic T_s and q_s with reductions
     ReduceOps<ReduceOpSum, ReduceOpMax, ReduceOpSum, ReduceOpMax, ReduceOpSum> prog_reduce_ops;
     ReduceData<amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Long> prog_reduce_data(prog_reduce_ops);
@@ -455,6 +553,8 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         Array4<const amrex::Real> grdflx_arr = m_grdflx_sfc[lev]->const_array(mfi);
         Array4<const amrex::Real> t_deep_arr = m_t_deep[lev]->const_array(mfi);
         Array4<const amrex::Real> q_deep_arr = m_q_deep[lev]->const_array(mfi);
+        Array4<const amrex::Real> c_soil_arr;
+        if (c_from_soil) { c_soil_arr = c_from_soil->const_array(mfi); }
 
         // Get SEB state arrays (read-write for prognostic update)
         Array4<amrex::Real> t_s_arr = m_t_sfc[lev]->array(mfi);
@@ -521,8 +621,9 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 amrex::Real t_deep_val = t_deep_arr(i, j, 0);
                 amrex::Real q_deep_val = q_deep_arr(i, j, 0);
 
-                // The heat capacity of the surface: the input, or with it the snow's.
-                amrex::Real C_s = C_soil;
+                // The heat capacity of the surface: the input, or the column's from its
+                // soil and deep water, or with the snow layer the snow's.
+                amrex::Real C_s = c_soil_arr ? c_soil_arr(i, j, 0) : C_soil;
                 if (snow_heat) {
                     const amrex::Real w_n = swe_arr(i, j, 0);
                     const amrex::Real rho_n = age_arr(i, j, 0, ForceRestoreSnow::Density);

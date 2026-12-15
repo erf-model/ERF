@@ -35,6 +35,8 @@
 
         double slow_dt = new_stage_time - old_step_time;
 
+        cf_stage_time = old_stage_time;
+
         const GpuArray<Real, AMREX_SPACEDIM> dxInv = fine_geom.InvCellSizeArray();
 
         // *************************************************************************
@@ -139,7 +141,17 @@
                      true, ib_wall_hfx[level].get(), ib_wall_ktarget[level].get(), ib_wall_qfx[level].get());
 
         if (solverChoice.custom_scalar_forcing) {
-            prob->add_custom_scalar_sources(old_stage_time, S_data[IntVars::cons], cc_src, fine_geom);
+            prob->add_custom_scalar_sources(level, old_stage_time, S_data[IntVars::cons], cc_src, fine_geom);
+        }
+
+        // *****************************************************************************
+        // The last step's microphysical heating (erf.lagged_mp_heating), added AFTER
+        // make_sources, which resets cc_src at every RK stage. It is the same at every
+        // stage, so the step adds dt * mp_heating to (rho theta), spread over the acoustic
+        // substeps; Advance takes that back out before the microphysics runs again.
+        // *****************************************************************************
+        if (solverChoice.lagged_mp_heating) {
+            MultiFab::Add(cc_src, *mp_heating[level], 0, RhoTheta_comp, 1, 0);
         }
 
 #ifdef ERF_USE_DUST
@@ -253,6 +265,21 @@
                         mapfac[level],
                         get_eb(level), gradp[level]);
 
+        // On the x- and y- coarse/fine faces of a level that advances them itself, the gradient
+        // from the first fine cell to the coarse cell outside (ERF_CFFineMomentum.cpp)
+        // A level without acoustic substeps applies the pressure of the stage state of its last
+        // stage over the whole step: the level above takes it as it is on its own last stage
+        const bool cf_last_stage = (StageFluxWeight(solverChoice, level, nrk) > Real(0));
+        const bool cf_substeps   = (solverChoice.timestepping_type[level] != TimesteppingType::RK3_NoSubstepping);
+        if (cf_last_stage && !cf_substeps && cf_fine_momentum_active(level+1)) {
+            cf_fine_momentum_record_applied(level, S_data[IntVars::cons]);
+        }
+        if (cf_fine_momentum_active(level)) {
+            cf_fine_momentum_gradp(level, old_stage_time, S_data[IntVars::cons],
+                                   base_to_use, gradp[level], cf_last_stage, cf_substeps,
+                                   old_step_time, slow_dt);
+        }
+
         // *****************************************************************************
         // Define the buoyancy forcing term in the z-direction
         // *****************************************************************************
@@ -280,7 +307,7 @@
                          get_eb(level), true, if_level_creation_time[level]);
 
         if (solverChoice.custom_momentum_forcing) {
-            prob->add_custom_momentum_sources(old_stage_time, S_data[IntVars::cons],
+            prob->add_custom_momentum_sources(level, old_stage_time, S_data[IntVars::cons],
                                               xvel_new, yvel_new, zvel_new,
                                               xmom_src, ymom_src, zmom_src, fine_geom);
         }

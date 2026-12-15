@@ -16,8 +16,22 @@ class TopographicShading
 public:
     // Same order as SurfaceModel's canonical radiation outputs.
     enum RadiationField { CosZen, Shortwave, DirectVis, DirectNir, DiffuseVis, DiffuseNir, Longwave, NRad };
-    enum Diagnostic { Shadow, DirectFactor, Incidence, UnshadedSW, TerrainSW, NDiag };
-    enum GeometryField { Height, MapX, MapY, Latitude, Longitude, CosAlpha, SinAlpha, NGeom };
+    enum Diagnostic {
+        Shadow,
+        TerrainDirectFactor,
+        BuildingDirectFactor,
+        SurfaceDirectFactor,
+        Incidence,
+        UnshadedSW,
+        TerrainSW,
+        BuildingSW,
+        SurfaceSW,
+        BuildingShadow,
+        NDiag
+    };
+    // Keep the AGL building height separate from terrain so vertical walls do
+    // not enter the terrain-slope correction.
+    enum GeometryField { Height, BuildingHeight, MapX, MapY, Latitude, Longitude, CosAlpha, SinAlpha, NGeom };
 
     void define_level (int lev, const amrex::BoxArray& ba2d,
                        const amrex::DistributionMapping& dm, const amrex::Geometry& geom);
@@ -26,7 +40,8 @@ public:
     void initialize_geometry (int lev, const TopographicShadingChoice& choice,
                               const amrex::MultiFab& z_nd,
                               const amrex::MultiFab& map_x, const amrex::MultiFab& map_y,
-                              const amrex::MultiFab* lat, const amrex::MultiFab* lon);
+                              const amrex::MultiFab* lat, const amrex::MultiFab* lon,
+                              const amrex::MultiFab* building_height = nullptr);
     amrex::Vector<amrex::MultiFab*> raw_fields (int lev);
     amrex::MultiFab* raw (int lev);
     const amrex::MultiFab* diagnostics (int lev) const;

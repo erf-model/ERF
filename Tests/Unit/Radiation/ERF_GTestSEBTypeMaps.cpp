@@ -214,6 +214,7 @@ TEST(SEBTypeMaps, TablesHoldNoahMPByCategory)
         EXPECT_EQ(t.soil[c].smc_max, p->smc_max) << c;
         EXPECT_EQ(t.soil[c].bb, p->bb) << c;
         EXPECT_EQ(t.soil[c].psi_sat, p->psi_sat) << c;
+        EXPECT_EQ(t.soil[c].quartz, p->quartz) << c;
         EXPECT_EQ(t.soil[c].usable, (c == 14) ? 0 : 1) << c;
     }
     for (int c = 1; c < SEBTypeTables::n_veg; ++c) {

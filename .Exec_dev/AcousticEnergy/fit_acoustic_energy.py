@@ -9,7 +9,7 @@ by a least-squares linear fit of ln(E_a) against t. sigma < 0 means the
 acoustic energy decays; since E_a is quadratic in the perturbation amplitude,
 the amplitude itself evolves as exp(sigma/2 * t).
 
-Log columns: time  Ea_pot  Ea_kin  Ea_tot
+Log columns: time  Ea_pot  Ea_kin  Ea_tot  P_heat  p_mean  dps_dt
 
 Usage:
     python fit_acoustic_energy.py [acoustic_energy.log] [--tmin T] [--tmax T]

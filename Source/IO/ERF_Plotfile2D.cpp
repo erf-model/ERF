@@ -245,7 +245,11 @@ ERF::FillPlot2DVars (int lev,
     //    does (see the end of this routine).  A level whose grids all span the domain in z
     //    reads the fields themselves, as before.
     bool spans_z = true;
+    bool starts_at_ground = true;
     for (int ib = 0; ib < static_cast<int>(grids[lev].size()); ++ib) {
+        if (grids[lev][ib].smallEnd(2) != klo) {
+            starts_at_ground = false;
+        }
         if (grids[lev][ib].smallEnd(2) != klo || grids[lev][ib].bigEnd(2) != khi) {
             spans_z = false;
         }
@@ -327,6 +331,14 @@ ERF::FillPlot2DVars (int lev,
                derdat(i, j, k, mf_comp) = Compute_Z_AtWFace(i, j, 0, z_phys_arr);
             });
         }
+        mf_comp++;
+    }
+
+    if (containerHasElement(plot_var_names, "building_heights")) {
+        const MultiFab* heights = lev < static_cast<int>(immersed_building_heights.size()) ?
+                                  immersed_building_heights[lev].get() : nullptr;
+        plotfile2d::fill_component_from_klevel_or_value(
+            mf_dst, mf_comp, heights, 0, -999, 0);
         mf_comp++;
     }
 
@@ -522,12 +534,21 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     } // OLR
 
-    const Vector<std::string> topo_names = {"topographic_shadow", "terrain_direct_factor",
-        "terrain_incidence", "unshaded_sw_flux_dn", "terrain_sw_flux_dn"};
-    for (int n = 0; n < int(topo_names.size()); ++n) {
-        if (containerHasElement(plot_var_names, topo_names[n])) {
+    const Vector<std::pair<std::string, int>> topo_fields = {
+        {"topographic_shadow", TopographicShading::Shadow},
+        {"building_shadow", TopographicShading::BuildingShadow},
+        {"terrain_direct_factor", TopographicShading::TerrainDirectFactor},
+        {"building_direct_factor", TopographicShading::BuildingDirectFactor},
+        {"surface_direct_factor", TopographicShading::SurfaceDirectFactor},
+        {"terrain_incidence", TopographicShading::Incidence},
+        {"unshaded_sw_flux_dn", TopographicShading::UnshadedSW},
+        {"terrain_sw_flux_dn", TopographicShading::TerrainSW},
+        {"building_sw_flux_dn", TopographicShading::BuildingSW},
+        {"surface_sw_flux_dn", TopographicShading::SurfaceSW}};
+    for (const auto& [name, component] : topo_fields) {
+        if (containerHasElement(plot_var_names, name)) {
             plotfile2d::fill_component_from_klevel_or_value(mf_dst, mf_comp,
-                topographic_radiation.diagnostics(lev), 0, -999, n);
+                topographic_radiation.diagnostics(lev), 0, -999, component);
             ++mf_comp;
         }
     }
@@ -581,6 +602,21 @@ ERF::FillPlot2DVars (int lev,
         }
         mf_comp++;
     } // seb_ground_heat_flux
+
+    // The surface heat capacity the balance takes in its next step: with
+    // erf.radiation.seb_heat_capacity_from_soil_water each column's from its soil and
+    // its current deep water (ForceRestoreLand::fill_surface_heat_capacity). Building
+    // footprints and water columns, which the balance does not update, take -999.
+    if (containerHasElement(plot_var_names, "seb_surface_heat_capacity")) {
+        const MultiFab* footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                                  ? two_stream_rad.building_footprint(lev) : nullptr;
+        const iMultiFab* land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                                   ? lmask_lev[lev][0].get() : nullptr;
+        if (!force_restore_land.fill_surface_heat_capacity(lev, mf_dst, mf_comp, footprint, land_mask)) {
+            plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
+        }
+        mf_comp++;
+    } // seb_surface_heat_capacity
 
     // The net shortwave the balance used at its last update after the dycore: with
     // erf.ibseb.two_stream_buildings, zero under the buildings and without the direct
@@ -955,16 +991,45 @@ ERF::FillPlot2DVars (int lev,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_sampled || have_latlon || lat_m.empty() || lat_m[0] == nullptr,
         "2D plotfile: level 0 has latitude/longitude arrays but this level does not, so its "
         "sampled u_east, v_north and wind_dir could not be rotated to earth-relative");
-    // The sampled-level fields search the whole column above each point within one box
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_sampled || spans_z,
-        "2D plotfile: the sampled-level fields need every grid at level " + std::to_string(lev) +
-        " to run from the bottom to the top of the domain.  Choose grids that are not decomposed "
-        "in z (amr.max_grid_size_z) and refined regions that span the domain in z.");
+    // The sampled-level fields search each grid's own column. Stacked grids in z
+    // cannot be assembled into one sampled column by the 2D surface-plane copy.
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!any_sampled || starts_at_ground,
+        "2D plotfile: sampled-level fields need every grid at level " + std::to_string(lev) +
+        " to start at the bottom of the domain. Choose grids that are not decomposed "
+        "in z (amr.max_grid_size_z) and refined regions that start at the bottom.");
     MultiFab cos_alpha, sin_alpha;
     if (have_latlon && any_sampled) {
         cos_alpha.define(ba2d[lev], dmap[lev], 1, 0);
         sin_alpha.define(ba2d[lev], dmap[lev], 1, 0);
         fill_grid_rotation(cos_alpha, sin_alpha, *lat_m[lev], *lon_m[lev], geom[lev]);
+    }
+    plotfile2d::SampledImmersedSources immersed_sources;
+    immersed_sources.terrain_ib_mask = terrain_blanking[lev].get();
+    bool want_ibseb_faces = false;
+    bool want_ibseb_H = false;
+    for (int out_idx = static_output_count; out_idx < static_cast<int>(output_descriptors.size()); ++out_idx) {
+        const auto& sampled = output_descriptors[out_idx].sampled_level;
+        if (!sampled) { continue; }
+        want_ibseb_faces |= sampled->source_field == "ibseb_nfaces" ||
+                            sampled->source_field == "ibseb_tskin";
+        want_ibseb_H |= sampled->source_field == "ibseb_H";
+    }
+    // Without IBSEB the sources stay null and the sampled fields take the
+    //    missing value, so a disabled run is not read as zero faces or flux
+    MultiFab sampled_nfaces, sampled_tskin, sampled_H;
+    const bool have_ibseb = ibseb_params.enable &&
+        lev < static_cast<int>(m_ibseb.size()) && m_ibseb[lev] != nullptr;
+    if (have_ibseb && want_ibseb_faces) {
+        sampled_nfaces.define(grids[lev], dmap[lev], 1, 0);
+        sampled_tskin.define(grids[lev], dmap[lev], 1, 0);
+        m_ibseb[lev]->scatter_diagnostics(sampled_nfaces, sampled_tskin);
+        immersed_sources.ibseb_nfaces = &sampled_nfaces;
+        immersed_sources.ibseb_tskin = &sampled_tskin;
+    }
+    if (have_ibseb && want_ibseb_H) {
+        sampled_H.define(grids[lev], dmap[lev], 1, 0);
+        m_ibseb[lev]->scatter_field(m_ibseb[lev]->d_H, sampled_H);
+        immersed_sources.ibseb_H = &sampled_H;
     }
     for (int out_idx = static_output_count; out_idx < static_cast<int>(output_descriptors.size()); ++out_idx) {
         const auto& descriptor = output_descriptors[out_idx];
@@ -989,7 +1054,8 @@ ERF::FillPlot2DVars (int lev,
             solverChoice.moisture_indices,
             klo, khi,
             wind_sources,
-            p_hse_ptr);
+            p_hse_ptr,
+            immersed_sources);
         mf_comp++;
     }
 

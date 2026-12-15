@@ -38,7 +38,8 @@ is_builtin_tag_field (const std::string& f)
            f == "qr"        || f == "qs"       || f == "qg"               || f == "qt" ||
            f == "vorticity" || f == "helicity" || f == "max_reflectivity" ||
            f == "velmag"    || f == "u"        || f == "v"                || f == "w"  ||
-           f == "omega"     || f == "terrain_blanking";
+           f == "omega"     || f == "terrain_blanking" ||
+           f == "lateral_convergence" || f == "cyclonic_vert_vorticity";
 }
 
 /**
@@ -562,6 +563,34 @@ ERF::compute_tag_field (int levc, const std::string& field, Real time, MultiFab&
             derived::erf_dervortz(bx, dfab, 0, 1, sfab, zfab, Geom(levc), time, nullptr, levc,
                                   &(*mapfac[levc][MapFacType::m_x])[mfi],
                                   &(*mapfac[levc][MapFacType::m_y])[mfi]);
+        }
+
+    // This allows dynamic refinement based on the lateral convergence -(du/dx + dv/dy)
+    //    or on the vertical vorticity times dw/dz (the stretching term of the vertical
+    //    vorticity equation). zeta*dw/dz is positive where zeta and dw/dz share a sign:
+    //    cyclonic stretching (spin-up) or anticyclonic compression (spin-down). In the
+    //    Northern Hemisphere, value_greater therefore tags cyclonic spin-up; anticyclonic
+    //    stretching also amplifies |zeta| but gives a negative value.
+    } else if (field_lc == "lateral_convergence" ||
+               field_lc == "cyclonic_vert_vorticity") {
+        MultiFab mf_cc_vel(grids[levc], dmap[levc], AMREX_SPACEDIM, IntVect(1,1,1));
+        average_face_to_cellcenter(mf_cc_vel,0,Array<const MultiFab*,3>{&U_new, &V_new, &W_new}, 1);
+
+        for (MFIter mfi(mf, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+        {
+            const Box& bx = mfi.tilebox();
+            auto& dfab = mf[mfi];
+            auto& sfab = mf_cc_vel[mfi];
+            auto& zfab = (*z_phys_cc[levc])[mfi];
+            const FArrayBox* mfx = &(*mapfac[levc][MapFacType::m_x])[mfi];
+            const FArrayBox* mfy = &(*mapfac[levc][MapFacType::m_y])[mfi];
+            if (field_lc == "lateral_convergence") {
+                derived::erf_derlatconv(bx, dfab, 0, 1, sfab, zfab, Geom(levc), time, nullptr, levc,
+                                        mfx, mfy);
+            } else {
+                derived::erf_dervortstretching(bx, dfab, 0, 1, sfab, zfab, Geom(levc), time, nullptr, levc,
+                                               mfx, mfy);
+            }
         }
 
     // This allows dynamic refinement based on the value of the scalar/theta

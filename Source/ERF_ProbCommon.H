@@ -59,7 +59,8 @@ public:
                            std::unique_ptr<amrex::MultiFab>& /*z_phys_cc*/,
                            amrex::Geometry const& /*geom*/,
                            const amrex::Vector<amrex::Real>& /*stretched_dz_h*/,
-                           bool /*is_constant_dz*/, bool /*is_stretched_dz*/)
+                           bool /*is_constant_dz*/, bool /*is_stretched_dz*/,
+                           amrex::Real /*gravity*/)
     {
         amrex::Print() << "Hydrostatically balanced density was NOT set"
             << " -- an appropriate init_type should probably have been specified"
@@ -95,7 +96,8 @@ public:
     erf_init_dens_hse_moist (amrex::MultiFab& /*rho_hse*/,
                              std::unique_ptr<amrex::MultiFab>& /*z_phys_nd*/,
                              amrex::Geometry const& /*geom*/,
-                             const amrex::Vector<amrex::Real>& /*zlevels_stag*/)
+                             const amrex::Vector<amrex::Real>& /*zlevels_stag*/,
+                             amrex::Real /*gravity*/)
     {
 
     }
@@ -238,14 +240,16 @@ public:
     }
 
     virtual void
-    add_custom_scalar_sources (const double& /*time*/,
+    add_custom_scalar_sources (int /*level*/,
+                               const double& /*time*/,
                                const amrex::MultiFab& /*cons_state*/,
                                amrex::MultiFab& /*cc_src*/,
                                const amrex::Geometry& /*geom*/)
     {}
 
     virtual void
-    add_custom_momentum_sources (const double& /*time*/,
+    add_custom_momentum_sources (int /*level*/,
+                                 const double& /*time*/,
                                  const amrex::MultiFab& /*cons_state*/,
                                  const amrex::MultiFab& /*xvel*/,
                                  const amrex::MultiFab& /*yvel*/,
@@ -346,7 +350,8 @@ public:
     void
     init_buildings_surface (const amrex::Geometry& geom,
                           amrex::FArrayBox& buildings_fab,
-                          const double& time)
+                          const double& time,
+                          bool synchronize_periodic_nodes = true)
     {
         // Check if a valid text file exists for the buildings
         std::string fname;
@@ -362,7 +367,9 @@ public:
             init_my_custom_terrain(geom, buildings_fab, time);
         }
 
-        make_terrain_surface_periodic(geom, buildings_fab);
+        if (synchronize_periodic_nodes) {
+            make_terrain_surface_periodic(geom, buildings_fab);
+        }
     }
 
 
