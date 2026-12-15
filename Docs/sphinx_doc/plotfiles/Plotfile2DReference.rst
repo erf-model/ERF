@@ -231,6 +231,21 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``J/m^2/K``
      - ``FillMinus999WhenUnavailable``
      - Surface heat capacity the two-stream force-restore balance takes in its next step, per column: with erf.radiation.seb_heat_capacity_from_soil_water that of each column's soil at its current deep water q_deep, otherwise the one value erf.radiation.seb_surface_heat_capacity (without the snow layer's heat capacity); -999 on water columns and building footprints, where the balance does not run
+   * - ``seb_moisture_c1``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Coefficient C1 of the surface soil-water equation of the two-stream force-restore balance at each column's current surface water q_s: with erf.radiation.seb_moisture_c1_from_soil that of the column's soil (Noilhan and Planton 1989, Eq. 19; the balance integrates it over each step), otherwise 1; -999 on water columns and building footprints, where the balance does not run
+   * - ``seb_ground_evaporation_share``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Bare-soil share of the latent heat in the surface layer's last two-source flux, the part C1 of erf.radiation.seb_moisture_c1_from_soil takes from the surface layer (the canopy's transpiration does not enter it): 1 without a canopy; may lie outside [0, 1] (below 0 where the soil takes up vapor while the canopy transpires, above 1 where it takes up more than the net dew); -999 on water columns and building footprints, before the level's first step (it is not part of the checkpoint), and unless both erf.radiation.seb_moisture_c1_from_soil and erf.radiation.seb_surface_layer_uses_moisture are set
+   * - ``seb_leaf_area_index``
+     - ``Radiation``
+     - ``m^2/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Leaf area index the two-stream force-restore balance takes, per column: erf.radiation.seb_leaf_area_index (with erf.radiation.seb_leaf_area_index_follows_date its table value at the level's current time, the value its next step takes) on vegetated land columns, 0 on columns without vegetation, -999 on water columns and building footprints; -999 everywhere without erf.radiation.seb_vegetation_type
    * - ``seb_sw_net``
      - ``Radiation``
      - ``W/m^2``
@@ -802,6 +817,38 @@ The selection contract and the value written after selection are separate:
        ``-999`` without ``erf.radiation.seb_prognostic_enable``. Where a land-surface
        model owns the surface temperature the balance does not run and the value is not
        used.
+   * - ``seb_moisture_c1``
+     - Selectable: fixed request name.
+     - Value: :math:`C_1` of the force-restore surface soil water [1] at each column's
+       current surface water :math:`q_s`. With ``erf.radiation.seb_moisture_c1_from_soil``,
+       Noilhan and Planton (1989) Eq. 19 of the column's soil, which the balance integrates
+       over each step (see :ref:`C1 from the soil and its water <sec:TwoStreamMoistureC1>`);
+       1 on a land column whose map category has no texture in their Table 2. Otherwise 1.
+       Either way, ``-999`` on water columns of the land mask and under building
+       footprints, where the balance does not run, and without
+       ``erf.radiation.seb_prognostic_enable``.
+   * - ``seb_ground_evaporation_share``
+     - Selectable: fixed request name.
+     - Value: the bare-soil share :math:`s` [1] of the latent heat in the surface layer's
+       last two-source flux, the part :math:`C_1` takes from the surface layer; the canopy's
+       transpiration does not enter it (see :ref:`C1 from the soil and its water
+       <sec:TwoStreamMoistureC1>`). ``1`` without a canopy; below 0 where the soil takes up
+       vapor while the canopy transpires, above 1 where it takes up more than the net dew.
+       ``-999`` on water columns of the land mask, under building footprints, before the
+       level's first step (it is not part of the checkpoint), and unless both
+       ``erf.radiation.seb_moisture_c1_from_soil`` and
+       ``erf.radiation.seb_surface_layer_uses_moisture`` are set.
+   * - ``seb_leaf_area_index``
+     - Selectable: fixed request name.
+     - Value: the leaf area index [m\ :sup:`2` m\ :sup:`-2`] of the force-restore balance's
+       canopy that its next step takes, per column: ``erf.radiation.seb_leaf_area_index``,
+       or the land-use category's table value at ``start_datetime``; with
+       ``erf.radiation.seb_leaf_area_index_follows_date`` the table value at the level's
+       current model date (see
+       :ref:`leaf area index at the model date <sec:TwoStreamLeafAreaDate>`). ``0`` on a
+       land column of a land-use map category without vegetation. ``-999`` on water
+       columns of the land mask, under building footprints, and without
+       ``erf.radiation.seb_vegetation_type`` or ``erf.radiation.seb_prognostic_enable``.
    * - ``sens_flux``, ``laten_flux``
      - Selectable: fixed request names.
      - Value: legacy conservative surface flux outputs.
