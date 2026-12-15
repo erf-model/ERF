@@ -63,7 +63,10 @@ ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
     m_c1.resize(nlevs_max);
     m_ground_share.resize(nlevs_max);
     m_c1_noted.resize(nlevs_max, 0);
+    m_c1_ready.resize(nlevs_max, 0);
+    m_share_formed.resize(nlevs_max, 0);
     m_lai.resize(nlevs_max, std::numeric_limits<Real>::quiet_NaN());
+    m_lai_time.resize(nlevs_max, std::numeric_limits<double>::quiet_NaN());
     m_q_sfc.resize(nlevs_max);
     m_t_deep.resize(nlevs_max);
     m_q_deep.resize(nlevs_max);
@@ -141,20 +144,35 @@ ForceRestoreLand::define_level (int lev,
     } else {
         m_c1[lev].reset();
     }
+    // The terms depend only on the soil map and d_s: step() forms them once on this layout,
+    // after ERF has filled the level's soil categories. A regrid can bring columns of a
+    // category without a Table 2 texture: count them again.
+    if (lev < static_cast<int>(m_c1_ready.size())) { m_c1_ready[lev] = 0; }
+    if (lev < static_cast<int>(m_c1_noted.size())) { m_c1_noted[lev] = 0; }
     // The bare-soil share of the latent heat, which the surface layer writes when it forms
     // the surface mixing ratio from the two sources (fill_qsurf_with_skin_moisture), on the
     // layout of the moisture field it reads. 1 until it does: all of it.
     if (rad_choice.seb_moisture_c1_from_soil && rad_choice.seb_surface_layer_uses_moisture) {
         m_ground_share[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
         m_ground_share[lev]->setVal(Real(1.0));
-        // A regrid can bring columns of a category without a Table 2 texture: count them again.
-        if (lev < static_cast<int>(m_c1_noted.size())) { m_c1_noted[lev] = 0; }
     } else {
         m_ground_share[lev].reset();
     }
-    // The leaf area index of the level: the start-date value until the first
-    // set_model_time; a level made again by a regrid keeps the value it has.
-    if (std::isnan(m_lai[lev])) { m_lai[lev] = rad_choice.seb_leaf_area_index; }
+    // Not formed until the level's first step (fill_ground_evaporation_share writes -999).
+    if (lev < static_cast<int>(m_share_formed.size())) { m_share_formed[lev] = 0; }
+    // The leaf area index of the level at the current model time: a level made by a regrid
+    // takes the date of the level below it (or, for level 0, its own last date), which is the
+    // time of the regrid; before the first set_model_time, the start-date value.
+    {
+        double t = std::numeric_limits<double>::quiet_NaN();
+        if (lev > 0 && lev - 1 < static_cast<int>(m_lai_time.size())) { t = m_lai_time[lev - 1]; }
+        if (lev == 0) { t = m_lai_time[0]; }
+        if (!std::isnan(t)) {
+            set_model_time(lev, t);
+        } else {
+            m_lai[lev] = rad_choice.seb_leaf_area_index;
+        }
+    }
     // Made again only by read_checkpoint; a level defined anew starts without it.
     m_sw_down_restart[lev].reset();
     // The precipitation rate of the step, and the hydrology's running totals (each a
@@ -538,11 +556,17 @@ ForceRestoreLand::fill_moisture_c1 (int lev, MultiFab& dst, int dst_comp,
     seb_assert_land_mask_layout(land_mask, dst, "ForceRestoreLand::fill_moisture_c1");
     assert_footprint_layout(footprint, dst, "ForceRestoreLand::fill_moisture_c1");
     const bool from_soil = m_rad->seb_moisture_c1_from_soil;
-    std::unique_ptr<MultiFab> terms;
-    if (from_soil) {
-        terms = std::make_unique<MultiFab>(dst.boxArray(), dst.DistributionMap(),
-                                           SEBMoistureC1::NumComponents, 0);
-        fill_moisture_c1_terms(lev, *terms);
+    // The terms step() integrates; before the level's first step (a 2D output at the start or
+    // at a restart) they are formed here on a copy.
+    std::unique_ptr<MultiFab> formed_here;
+    const MultiFab* terms = nullptr;
+    if (from_soil && m_c1_ready[lev]) {
+        terms = m_c1[lev].get();
+    } else if (from_soil) {
+        formed_here = std::make_unique<MultiFab>(dst.boxArray(), dst.DistributionMap(),
+                                                 SEBMoistureC1::NumComponents, 0);
+        fill_moisture_c1_terms(lev, *formed_here);
+        terms = formed_here.get();
     }
     const bool skip_footprints = (footprint != nullptr);
 #ifdef _OPENMP
@@ -582,6 +606,9 @@ ForceRestoreLand::fill_ground_evaporation_share (int lev, MultiFab& dst, int dst
     seb_assert_land_mask_layout(land_mask, dst, "ForceRestoreLand::fill_ground_evaporation_share");
     assert_footprint_layout(footprint, dst, "ForceRestoreLand::fill_ground_evaporation_share");
     const MultiFab& share = *m_ground_share[lev];
+    // Before the level's first step the surface layer has not formed the share (it is not
+    // part of the checkpoint): every column holds -999.
+    const bool formed = m_share_formed[lev] != 0;
     const bool skip_footprints = (footprint != nullptr);
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -594,7 +621,7 @@ ForceRestoreLand::fill_ground_evaporation_share (int lev, MultiFab& dst, int dst
         const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             const bool skip = (skip_footprints && foot_arr(i, j, 0) > Real(0.5)) || lmask.water(i, j);
-            out(i, j, k, dst_comp) = skip ? Real(-999.0) : s(i, j, k);
+            out(i, j, k, dst_comp) = (skip || !formed) ? Real(-999.0) : s(i, j, k);
         });
     }
     return true;
@@ -658,6 +685,7 @@ ForceRestoreLand::set_model_time (int lev, double epoch_time)
         Abort("erf.radiation.seb_leaf_area_index_follows_date: the model date " + date +
               " of level " + std::to_string(lev) + " cannot be read");
     }
+    m_lai_time[lev] = epoch_time;
 }
 
 Real
@@ -825,9 +853,13 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     const MultiFab* share_field = nullptr;
     if (rad_choice.seb_moisture_c1_from_soil) {
         AMREX_ALWAYS_ASSERT(m_c1[lev] != nullptr);
-        fill_moisture_c1_terms(lev, *m_c1[lev]);
+        if (!m_c1_ready[lev]) {
+            fill_moisture_c1_terms(lev, *m_c1[lev]);
+            m_c1_ready[lev] = 1;
+        }
         c1_field = m_c1[lev].get();
         share_field = m_ground_share[lev].get();
+        if (share_field) { m_share_formed[lev] = 1; }
         if (!m_c1_noted[lev]) {
             m_c1_noted[lev] = 1;
             note_columns_without_c1(lev, land_mask);
@@ -954,8 +986,9 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 // Compute tendencies
                 amrex::Real dT_s_dt = prognostic_dTs_dt(seb_res, t_s_old, t_deep_val,
                                                          C_s, tau);
-                amrex::Real dq_s_dt = prognostic_dqs_dt(lh, q_s_old, q_deep_val,
-                                                         d_s, tau_q);
+                const SEBMoistureTendency dq_parts = prognostic_dqs_parts(lh, q_s_old, q_deep_val,
+                                                                          d_s, tau_q);
+                amrex::Real dq_s_dt = dq_parts.evaporation - dq_parts.restore;
                 // A diagnostic of the restoring term above; the update does not read it.
                 restore_arr(i, j, 0) = force_restore_ground_heat_flux(t_s_old, t_deep_val,
                                                                       C_s, tau);
@@ -966,19 +999,19 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 const SEBMoistureC1 c1 = c1_arr ? SEBMoistureC1::of_field(c1_arr, i, j, 0)
                                                 : SEBMoistureC1{};
                 // A column without a Table 2 texture (C1 = 1) keeps the update above bit for
-                // bit, and so does one whose inputs prognostic_dqs_dt takes as no tendency
-                // (a non-finite flux or deep water).
-                if (c1.active() && amrex::Math::isfinite(lh) &&
-                    amrex::Math::isfinite(q_deep_val) && amrex::Math::isfinite(q_s_old)) {
-                    // NP89 Eq. (11): C1 takes the bare-soil evaporation E_g, the surface
-                    // layer's share of the latent heat (1 without a canopy), integrated over
-                    // the step; the transpiration and the restoring term keep the rates above.
+                // bit, and so does one whose inputs prognostic_dqs_parts takes as no tendency
+                // (a non-finite flux or state).
+                if (c1.active() && dq_parts.valid) {
+                    // NP89 Eq. (11): the surface layer gains the rain (the hydrology, after this
+                    // update) and loses the bare-soil evaporation E_g, both through C1, which is
+                    // integrated over the step; E_g is the surface layer's share of the latent
+                    // heat (1 without a canopy). The transpiration does not enter Eq. (11): the
+                    // paper takes it from the column, Eq. (12) (with
+                    // erf.radiation.seb_deep_prognostic_enable, the hydrology's q_deep).
                     amrex::Real share = share_arr ? share_arr(i, j, 0) : amrex::Real(1.0);
                     if (!amrex::Math::isfinite(share)) { share = amrex::Real(1.0); }
-                    const amrex::Real x_ground = -share * lh * dt_step / (L_v * rhor * d_s);
-                    const amrex::Real rest = -(amrex::Real(1.0) - share) * lh / (L_v * rhor * d_s)
-                                           - (q_s_old - q_deep_val) / tau_q;
-                    q_s_new = c1.advance(q_s_old, x_ground) + dt_step * rest;
+                    q_s_new = c1.advance(q_s_old, share * dq_parts.evaporation * dt_step)
+                            - dt_step * dq_parts.restore;
                 }
 
                 // Clamp to valid ranges
@@ -1384,13 +1417,6 @@ ForceRestoreLand::write_checkpoint (int lev, const std::string& checkpointname) 
         }
         VisMF::Write(down, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_SWDown"));
     }
-    // The bare-soil share of the latent heat (seb_moisture_c1_from_soil): the step after a
-    // restart takes the share the surface layer writes before it, but the 2D output written
-    // at the restart shows the checkpoint's.
-    if (m_ground_share.size() > lev && m_ground_share[lev]) {
-        VisMF::Write(*m_ground_share[lev],
-                     MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_GroundShare"));
-    }
     m_hydro.write_checkpoint(lev, checkpointname);
     m_snow.write_checkpoint(lev, checkpointname);
     m_soil_ice.write_checkpoint(lev, checkpointname);
@@ -1521,16 +1547,6 @@ ForceRestoreLand::read_checkpoint (int lev, const std::string& restart_chkfile,
                           "radiation step the canopy resistance reads "
                           "erf.radiation.seb_sw_flux_default = " << m_rad->seb_sw_flux_default
                        << " W/m^2, so this restart does not continue the run bit for bit\n";
-    }
-    // A checkpoint without it (written without seb_moisture_c1_from_soil) leaves the share 1
-    // of define_level until the surface layer writes it before the first step.
-    if (m_ground_share.size() > lev && m_ground_share[lev]) {
-        const std::string share_name =
-            MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_GroundShare");
-        if (erf_checkpoint::file_exists_on_io(share_name + "_H")) {
-            erf_checkpoint::read_checkpoint_multifab(*m_ground_share[lev], share_name, 0, 0, 1,
-                                                     m_ground_share[lev]->nGrowVect(), true, period);
-        }
     }
     m_hydro.read_checkpoint(lev, restart_chkfile, period);
     m_snow.read_checkpoint(lev, restart_chkfile, period);

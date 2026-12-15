@@ -9,7 +9,7 @@
 #              step: the melt water enters it through C1 too (the hydrology);
 #   veg_on, veg_off     the same pair on VEG_INPUT (loam under grassland, the surface layer
 #              with the balance's moisture): C1 takes the bare-soil share of the latent
-#              heat only, the transpiration keeps C1 = 1;
+#              heat only, and the transpiration does not leave the surface layer;
 #   restart    the on leg checkpointed half-way and restarted: its last 2D plotfile equals
 #              the on leg's;
 #   two_level  the on leg with a level 1 made half-way over the middle half of x
@@ -134,8 +134,8 @@ endif()
 
 # The same on the grassland deck, where the share of the latent heat is below 1: every 2D
 # plotfile the restart leg writes after its first step is equal to the straight run's, and
-# the one it writes at the restart carries the checkpoint's C1 fields and share (its seb_lh
-# is the default there: the latent heat is not part of the checkpoint).
+# the one it writes at the restart carries the checkpoint's C1 fields, and -999 for the share,
+# which is not part of the checkpoint (its seb_lh is the default there, for the same reason).
 set(veg_chk "${chk_step}")
 string(LENGTH "${veg_chk}" _len)
 math(EXPR _pad "5 - ${_len}")

@@ -295,8 +295,8 @@ public:
      * (SEBMoistureC1, in its components) into @p dst, on the level's 2D grids: that of its
      * soil (seb_soil_type, or with erf.radiation.seb_soil_type_from_file the category of each
      * land column), and C1 = 1 (k = 0) in a land column whose category has no texture in
-     * Noilhan and Planton's Table 2. step() integrates it over the step; public because it
-     * launches a device lambda.
+     * Noilhan and Planton's Table 2. step() forms it once per level layout and integrates it
+     * over each step; public because it launches a device lambda.
      */
     void fill_moisture_c1_terms (int lev, amrex::MultiFab& dst) const;
 
@@ -304,7 +304,8 @@ public:
      * @brief Write into component @p dst_comp of @p dst the bare-soil share of the latent
      * heat that the surface layer formed the surface mixing ratio with (its two-source flux,
      * fill_qsurf_with_skin_moisture), which C1 takes in step(): 1 without a canopy; -999
-     * where @p footprint or @p land_mask leave the column out.
+     * where @p footprint or @p land_mask leave the column out, and in every column before
+     * the level's first step since define_level (the share is not part of the checkpoint).
      *
      * @return false, with @p dst untouched, without erf.radiation.seb_moisture_c1_from_soil
      *         and erf.radiation.seb_surface_layer_uses_moisture, or before the level is built.
@@ -642,9 +643,12 @@ private:
     mutable std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;    // the category tables of seb_surface_moisture, the heat capacity and C1 from the soil and the leaf area index output, in device memory (a cache, made on first use)
     std::function<SEBTypeMaps(int)> m_type_maps_source;             // the soil categories of a level (set_type_maps_source)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c_from_soil; // heat capacity of the step (seb_heat_capacity_from_soil_water)
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c1;          // C1 terms of the step (seb_moisture_c1_from_soil; SEBMoistureC1 components)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c1;          // C1 terms of each column (seb_moisture_c1_from_soil; SEBMoistureC1 components), formed once per level layout
+    amrex::Vector<int> m_c1_ready;                                  // m_c1 holds the terms of the level's soil (formed at its first step after define_level)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_ground_share; // bare-soil share of the latent heat, written by the surface layer (seb_moisture_c1_from_soil)
+    amrex::Vector<int> m_share_formed;                              // a step has run on the level since define_level, so the surface layer has written m_ground_share
     amrex::Vector<amrex::Real> m_lai;                               // leaf area index of each level (set_model_time)
+    amrex::Vector<double> m_lai_time;                               // the model time of m_lai (set_model_time); NaN before the first
     amrex::Vector<int> m_c1_noted;                                  // the count of columns without a Table 2 texture was printed
 
     // The downwelling radiation at the ground (surface_downwelling(), SFC_DOWN_NCOMP

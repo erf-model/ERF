@@ -6448,10 +6448,12 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | the latent heat with seb_surface_layer_uses_moisture, all  |                    |                  |
 |                                                    | of it otherwise) and the rain and snow water of the        |                    |                  |
 |                                                    | force-restore hydrology enter the surface layer through    |                    |                  |
-|                                                    | C1, integrated over each step; the transpiration keeps     |                    |                  |
-|                                                    | C1 = 1, and C1 = 1 without the input. A land column of a   |                    |                  |
-|                                                    | map category without a Table 2 texture (5, 13, 15-19)      |                    |                  |
-|                                                    | keeps C1 = 1 and the log counts them. Needs                |                    |                  |
+|                                                    | C1, integrated over each step; the transpiration does not  |                    |                  |
+|                                                    | enter the surface layer (NP89 Eq. 11; the deep reservoir   |                    |                  |
+|                                                    | takes it), whose water is bounded by the column's          |                    |                  |
+|                                                    | porosity. C1 = 1 without the input. A land column of a map |                    |                  |
+|                                                    | category without a Table 2 texture (5, 13, 15-19) keeps    |                    |                  |
+|                                                    | C1 = 1 and the log counts them. Needs                      |                    |                  |
 |                                                    | seb_prognostic_enable and a seb_soil_type with a Table 2   |                    |                  |
 |                                                    | texture (1-4, 6-12); not with seb_soil_freezing_enable or  |                    |                  |
 |                                                    | a land-surface model. The 2D outputs seb_moisture_c1 and   |                    |                  |

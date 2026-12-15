@@ -149,7 +149,8 @@ amrex::Real force_restore_rain_rate (amrex::Real accum_end, amrex::Real accum_st
  * @param[in]     w_pf   ice content of the layer below it [m^3/m^3]; 0 without soil freezing
  * @param[in]     c1     the C1 term of the rain into the surface layer (NP89 Eqs. 11 and 19,
  *                       integrated over the step: SEBMoistureC1) with
- *                       erf.radiation.seb_moisture_c1_from_soil; default-constructed, C1 = 1
+ *                       erf.radiation.seb_moisture_c1_from_soil, whose porosity also bounds
+ *                       q_s; default-constructed, C1 = 1 and prm.w_sat
  * @return the water that left the column, and any deficit
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -164,7 +165,11 @@ force_restore_hydrology_step (amrex::Real& q_s, amrex::Real& q_deep, amrex::Real
     ForceRestoreHydrologyFluxes out;
     // The pore space the ice leaves to liquid water (B00 Eq. 16) and the field capacity
     // with it (B00 Eq. 17a). Without ice these are prm.w_sat and prm.w_fc themselves.
-    const amrex::Real w_sat_s = force_restore_soil_ice_porosity(prm.w_sat, w_sf);
+    // With C1 from the soil, the surface layer's porosity is that of the column's soil, the
+    // one C1 takes (with erf.radiation.seb_soil_type_from_file, its category's); the column
+    // below keeps prm.w_sat. C1 is not used with soil ice, so w_sf = 0 there.
+    const amrex::Real w_sat_s = force_restore_soil_ice_porosity(c1.active() ? c1.w_sat : prm.w_sat,
+                                                                w_sf);
     // q_deep is the column mean over d_2 and w_pf the ice of the layer d_2 - d_s, so the
     // column's ice per unit depth of d_2 is w_pf (d_2 - d_s) / d_2.
     const amrex::Real w_pf_col = (w_pf > amrex::Real(0.0) && prm.d_2 > amrex::Real(0.0))

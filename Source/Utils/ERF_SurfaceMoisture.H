@@ -207,7 +207,7 @@ two_source_surface_mixing_ratio (const amrex::Real r_a,
  * the latent heat only (Noilhan and Planton 1989, Eq. 11). s E = g / (g + c) E is the
  * bare-soil flux, bounded as the total E (proportional to g + c) goes to zero; where the two
  * parts cancel (the soil takes up the vapor the canopy gives off) the ratio itself is
- * regularised continuously,
+ * regularized continuously,
  *
  *   s = g (g + c) / ((g + c)^2 + eps^2),  eps = 1e-3 (|g| + |c|),
  *

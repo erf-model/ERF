@@ -170,6 +170,49 @@ amrex::Real force_restore_ground_heat_flux (amrex::Real t_s,
     return c_s * (amrex::Real(2.0) * PI / tau) * (t_s - t_deep);
 }
 
+/** @brief The two parts of dq_s/dt that prognostic_dqs_parts returns. */
+struct SEBMoistureTendency
+{
+    amrex::Real evaporation = amrex::Real(0.0); //!< -LE / (L_v rhor d_s) [1/s]
+    amrex::Real restore = amrex::Real(0.0);     //!< (q_s - q_deep) / tau_q [1/s]
+    bool valid = false;                         //!< false: no tendency (see prognostic_dqs_dt)
+};
+
+/**
+ * @brief The two parts of prognostic_dqs_dt, dq_s/dt = evaporation - restore, with its
+ *        guards: both 0 and valid = false when an input is not finite or d_s or tau_q is
+ *        not positive. The update with erf.radiation.seb_moisture_c1_from_soil takes the
+ *        parts apart (C1 multiplies the bare-soil share of the evaporation only).
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+SEBMoistureTendency prognostic_dqs_parts (amrex::Real le,
+                                          amrex::Real q_s,
+                                          amrex::Real q_deep,
+                                          amrex::Real d_s,
+                                          amrex::Real tau_q)
+{
+    SEBMoistureTendency t;
+    // Guard all inputs against non-finite values
+    if (!amrex::Math::isfinite(le) || !amrex::Math::isfinite(q_s) ||
+        !amrex::Math::isfinite(q_deep) || !amrex::Math::isfinite(d_s) || !amrex::Math::isfinite(tau_q)) {
+        return t;  // Safe no-op
+    }
+
+    // Validate parameter ranges
+    if (d_s <= 0.0 || tau_q <= 0.0) {
+        return t;  // Safe no-op for invalid parameters
+    }
+
+    // L_v comes from ERF_Constants.H and rhor from ERF_MicrophysicsConstants.H. A local L_v here shadowed
+    // the global one, and a local water density duplicated rhor.
+
+    // -(LE / (L_v * rhor * d_s)) and (1/tau_q) * (q_s - q_deep)
+    t.evaporation = -(le / (L_v * rhor * d_s));
+    t.restore = (1.0 / tau_q) * (q_s - q_deep);
+    t.valid = true;
+    return t;
+}
+
 /**
  * @brief Compute prognostic surface moisture tendency using force-restore formulation.
  *
@@ -206,26 +249,9 @@ amrex::Real prognostic_dqs_dt (amrex::Real le,
                                amrex::Real d_s,
                                amrex::Real tau_q)
 {
-    // Guard all inputs against non-finite values
-    if (!amrex::Math::isfinite(le) || !amrex::Math::isfinite(q_s) ||
-        !amrex::Math::isfinite(q_deep) || !amrex::Math::isfinite(d_s) || !amrex::Math::isfinite(tau_q)) {
-        return 0.0;  // Safe no-op
-    }
-
-    // Validate parameter ranges
-    if (d_s <= 0.0 || tau_q <= 0.0) {
-        return 0.0;  // Safe no-op for invalid parameters
-    }
-
-    // L_v comes from ERF_Constants.H and rhor from ERF_MicrophysicsConstants.H. A local L_v here shadowed
-    // the global one, and a local water density duplicated rhor.
-
     // Compute tendency: -(LE / (L_v * rhor * d_s)) - (1/tau_q) * (q_s - q_deep)
-    amrex::Real le_term = -(le / (L_v * rhor * d_s));
-    amrex::Real restore_term = (1.0 / tau_q) * (q_s - q_deep);
-    amrex::Real dq_s_dt = le_term - restore_term;
-
-    return dq_s_dt;
+    const SEBMoistureTendency t = prognostic_dqs_parts(le, q_s, q_deep, d_s, tau_q);
+    return t.evaporation - t.restore;
 }
 
 /**
@@ -434,7 +460,7 @@ amrex::Real seb_soil_surface_heat_capacity (amrex::Real theta, amrex::Real theta
                                            seb_soil_heat_capacity(w, theta_sat, c_soil), tau);
 }
 
-/** @brief Depth d_1 [m] Noilhan and Planton (1989) normalise C1 with (their Eq. 11). */
+/** @brief Depth d_1 [m] Noilhan and Planton (1989) normalize C1 with (their Eq. 11). */
 inline constexpr amrex::Real seb_np89_c1_depth = amrex::Real(0.1);
 
 /**
@@ -463,46 +489,12 @@ amrex::Real seb_np89_c1_sat (int category) noexcept
     }
 }
 
-/**
- * @brief The coefficient C1 of the surface soil-water equation (Noilhan and Planton 1989,
- * Eq. 19), dq_s/dt = C1 (P - E) / (rho_w d_s) - (q_s - q_deep) / tau_q:
- *
- *   C1 = C1sat (d_s / d_1) (w_sat / w)^(b/2 + 1),  w = min(w_sat, max(w_wilt, q_s)),
- *
- * with C1sat from Table 2 (seb_np89_c1_sat) for d_1 = 0.1 m, scaled to the layer depth
- * d_s so that C1 / d_s, which the equation uses, is the paper's C1 / d_1 (Eq. 19 gives
- * C1 = 2 d_1 / d). Below the wilting point C1 keeps its value there, as the paper limits
- * it; above saturation, its value at saturation.
- *
- * @param q_s    volumetric water of the surface layer [m^3/m^3]
- * @param w_sat  porosity (MAXSMC) [m^3/m^3]
- * @param w_wilt wilting point (WLTSMC) [m^3/m^3]
- * @param b      Clapp-Hornberger exponent (BB) [1]
- * @param c1_sat C1sat of Table 2 [1]; 0 for a soil without one
- * @param d_s    depth of the surface layer (seb_moisture_layer_depth_m) [m]
- * @return C1 [1]; 1 (the balance without this option) when c1_sat, w_sat, w_wilt or d_s
- *         is not positive, w_wilt is not below w_sat, or an input is not finite
- */
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-amrex::Real seb_surface_moisture_c1 (amrex::Real q_s, amrex::Real w_sat, amrex::Real w_wilt,
-                                     amrex::Real b, amrex::Real c1_sat, amrex::Real d_s) noexcept
-{
-    if (!amrex::Math::isfinite(q_s) || !amrex::Math::isfinite(w_sat) ||
-        !amrex::Math::isfinite(w_wilt) || !amrex::Math::isfinite(b) ||
-        !amrex::Math::isfinite(c1_sat) || !amrex::Math::isfinite(d_s) ||
-        !(c1_sat > amrex::Real(0.0)) || !(w_wilt > amrex::Real(0.0)) ||
-        !(w_sat > w_wilt) || !(d_s > amrex::Real(0.0)) || b < amrex::Real(0.0)) {
-        return amrex::Real(1.0);
-    }
-    const amrex::Real w = amrex::min(w_sat, amrex::max(w_wilt, q_s));
-    return c1_sat * (d_s / seb_np89_c1_depth) *
-           std::pow(w_sat / w, amrex::Real(0.5) * b + amrex::Real(1.0));
-}
 
 /**
  * @brief The C1 term of the surface soil-water equation, integrated exactly over a step.
  *
- * With C1(q) of seb_surface_moisture_c1 the term dq/dt = C1(q) F / (rho_w d_s), for a water
+ * With C1(q) of NP89 Eq. (19) (seb_surface_moisture_c1) the term
+ * dq/dt = C1(q) F / (rho_w d_s), for a water
  * flux F [kg/m^2/s] held over the step, is separable: with the water potential
  *
  *   Phi(q) = integral of dq / C1(q),
@@ -528,8 +520,8 @@ struct SEBMoistureC1
     amrex::Real w_wilt = amrex::Real(0.0); //!< wilting point [m^3/m^3]
     amrex::Real w_sat = amrex::Real(1.0);  //!< porosity [m^3/m^3]
 
-    /** The term for one soil, as seb_surface_moisture_c1 forms C1; C1 = 1 where that
-     *  function returns 1 for want of usable parameters. */
+    /** The term for one soil; C1 = 1 (k = 0) without usable parameters: c1_sat, w_wilt
+     *  or d_s not positive, w_wilt not below w_sat, b negative, or one not finite. */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     static SEBMoistureC1 of_soil (amrex::Real w_sat_in, amrex::Real w_wilt_in, amrex::Real b,
                                   amrex::Real c1_sat, amrex::Real d_s) noexcept
@@ -553,7 +545,7 @@ struct SEBMoistureC1
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     bool active () const noexcept { return k > amrex::Real(0.0); }
 
-    /** C1 at water content q (seb_surface_moisture_c1). */
+    /** C1 at water content q: NP89 Eq. (19), held at w_wilt below it and at w_sat above. */
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real at (amrex::Real q) const noexcept
     {
@@ -619,5 +611,35 @@ struct SEBMoistureC1
         return c;
     }
 };
+
+/**
+ * @brief The coefficient C1 of the surface soil-water equation (Noilhan and Planton 1989,
+ * Eq. 19), dq_s/dt = C1 (P - E_g) / (rho_w d_s) - (q_s - q_deep) / tau_q, with E_g the
+ * evaporation from the bare soil:
+ *
+ *   C1 = C1sat (d_s / d_1) (w_sat / w)^(b/2 + 1),  w = min(w_sat, max(w_wilt, q_s)),
+ *
+ * with C1sat from Table 2 (seb_np89_c1_sat) for d_1 = 0.1 m, scaled to the layer depth
+ * d_s so that C1 / d_s, which the equation uses, is the paper's C1 / d_1 (Eq. 19 gives
+ * C1 = 2 d_1 / d). Below the wilting point C1 keeps its value there, as the paper limits
+ * it; above saturation, its value at saturation.
+ *
+ * @param q_s    volumetric water of the surface layer [m^3/m^3]
+ * @param w_sat  porosity (MAXSMC) [m^3/m^3]
+ * @param w_wilt wilting point (WLTSMC) [m^3/m^3]
+ * @param b      Clapp-Hornberger exponent (BB) [1]
+ * @param c1_sat C1sat of Table 2 [1]; 0 for a soil without one
+ * @param d_s    depth of the surface layer (seb_moisture_layer_depth_m) [m]
+ * @return C1 [1]; 1 (the balance without this option) when c1_sat, w_sat, w_wilt or d_s
+ *         is not positive, w_wilt is not below w_sat, or an input is not finite
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real seb_surface_moisture_c1 (amrex::Real q_s, amrex::Real w_sat, amrex::Real w_wilt,
+                                     amrex::Real b, amrex::Real c1_sat, amrex::Real d_s) noexcept
+{
+    // The term step() integrates, at q_s: one copy of the checks and of Eq. (19).
+    if (!amrex::Math::isfinite(q_s)) { return amrex::Real(1.0); }
+    return SEBMoistureC1::of_soil(w_sat, w_wilt, b, c1_sat, d_s).at(q_s);
+}
 
 #endif // ERF_SIMPLIFIED_SEB_H_

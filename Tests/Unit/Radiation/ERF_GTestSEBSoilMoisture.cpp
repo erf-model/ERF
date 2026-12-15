@@ -495,7 +495,7 @@ TEST(SEBSoilMoisture, GroundShareIsTheBareSoilPartOfTheTwoSourceFlux)
     EXPECT_EQ(two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.0),
                                       Real(0.02), Real(0.9), Real(0.01)), Real(1.0));
     // g = 0.25 (0.9 * 0.02 - 0.01) / 250 = 8e-6, c = 0.75 (0.02 - 0.01) / 150 = 5e-5:
-    // g / (g + c) = 8 / 58 = 0.13793103..., and the regularised value (a separate script)
+    // g / (g + c) = 8 / 58 = 0.13793103..., and the regularized value (a separate script)
     // 0.1379308965518621, 1e-6 below it.
     const Real rel = sizeof(Real) == 8 ? Real(1.0e-13) : Real(1.0e-5);
     EXPECT_NEAR(two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.75),

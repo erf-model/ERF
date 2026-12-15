@@ -24,8 +24,9 @@ NoahmpTable.TBL), and checks the plotfiles against them:
         (seb_lh of that leg); with the input the bare-soil share s of the evaporation
         (seb_ground_evaporation_share, 1 without a canopy) enters the surface layer by
         dq/dt = C1(q) F / (rho_w d_s) over the step, then the rain and the snow's water
-        x - x_e do (the hydrology), and the transpiration keeps C1 = 1:
-            q_mid = A(q_s0, s x_e) + (1 - s) x_e - R,   q_s1(on) = A(q_mid, x - x_e),
+        x - x_e do (the hydrology); the transpiration (1 - s) x_e does not enter the
+        surface layer (NP89 Eq. 11):
+            q_mid = A(q_s0, s x_e) - R,   q_s1(on) = A(q_mid, x - x_e),
         where A(q, y) integrates dq/dy = C1(q) from y = 0 (RK4 in 4000 steps, not the
         closed form the code uses), in every column.
   map   with erf.radiation.seb_soil_type_from_file: a land column (LANDMASK 1) takes C1 of
@@ -162,7 +163,7 @@ def check_pair(a, errors):
         x_e = -off1[ij]["seb_lh"] * a.dt / (L_V * RHO_W * a.d_s)
         s = on1[ij]["seb_ground_evaporation_share"] if a.share else 1.0
         shares.append(s)
-        q_mid = advance(q0, s * x_e, a.cat, a.d_s) + (1.0 - s) * x_e - r
+        q_mid = advance(q0, s * x_e, a.cat, a.d_s) - r
         want = advance(q_mid, x - x_e, a.cat, a.d_s) if abs(x - x_e) > 0.0 else q_mid
         got = on1[ij]["seb_q_sfc"]
         if not abs(x) > a.min_water:
@@ -222,11 +223,15 @@ def check_map(a, errors):
 
 
 def check_same(a, errors):
-    """The C1 fields and the share of plotfile a.first of two runs, bit for bit: the 2D
-    plotfile a restart writes before its first step. Its seb_lh is the default there (the
-    latent heat is not part of the checkpoint), so it is not compared."""
-    fields = ("seb_q_sfc", "seb_q_deep", "seb_moisture_c1", "seb_ground_evaporation_share")
-    x, y = read(a.on, a.first, extra=fields[3:]), read(a.off, a.first, extra=fields[3:])
+    """Plotfile a.first of a straight run (--on) and of a run restarted there (--off): the
+    2D plotfile a restart writes before its first step. q_s, q_deep and C1 are equal bit for
+    bit. The share is not part of the checkpoint: the restart writes -999 in every column,
+    while the straight run holds the share of its last step (below 1 on a canopy). The
+    restart's seb_lh is the default there (the latent heat is not part of the checkpoint),
+    so it is not compared."""
+    fields = ("seb_q_sfc", "seb_q_deep", "seb_moisture_c1")
+    share = "seb_ground_evaporation_share"
+    x, y = read(a.on, a.first, extra=(share,)), read(a.off, a.first, extra=(share,))
     if not x or set(x) != set(y):
         errors.append(f"same: plotfile {a.first} has no columns, or not the same in both runs")
         return
@@ -234,10 +239,14 @@ def check_same(a, errors):
         for f in fields:
             if v[f] != y[ij][f]:
                 errors.append(f"same column {ij}: {f} = {v[f]!r} and {y[ij][f]!r}")
-    s = [v["seb_ground_evaporation_share"] for v in x.values()]
+        if y[ij][share] != -999.0:
+            errors.append(f"same column {ij}: the restart's share is {y[ij][share]!r}, not -999")
+    s = [v[share] for v in x.values()]
     if not max(s) < 0.99:
-        errors.append(f"same: the share {max(s)!r} is not below 1, so it does not test the checkpoint")
-    print(f"same: plotfile {a.first}, {len(x)} columns, share {min(s):.4f} ... {max(s):.4f}")
+        errors.append(f"same: the straight run's share {max(s)!r} is not below 1, so -999 at "
+                      "the restart does not show that the share was dropped")
+    print(f"same: plotfile {a.first}, {len(x)} columns; straight run's share "
+          f"{min(s):.4f} ... {max(s):.4f}, the restart's -999")
 
 
 def main():

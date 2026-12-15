@@ -766,14 +766,14 @@ public:
 
   /**
    * @brief Form the coefficient C1 of the surface soil-water equation in each land column
-   * at every step from its soil and its surface water q_s at the start of the step, in
-   * place of C1 = 1: seb_surface_moisture_c1 (ERF_SimplifiedSEB.H), Noilhan and Planton
+   * from its soil and its surface water q_s, in place of C1 = 1: seb_surface_moisture_c1 (ERF_SimplifiedSEB.H), Noilhan and Planton
    * (1989), Eq. (19), with C1sat of their Table 2 for the column's soil category scaled by
    * seb_moisture_layer_depth_m / 0.1 m, and the porosity, wilting point and exponent b of
    * Noah-MP's category. The bare-soil evaporation of the balance (the surface layer's
    * bare-soil share of the latent heat) and, with the hydrology, the rain and snow water
    * enter the surface layer through C1, integrated over each step (SEBMoistureC1); the
-   * transpiration keeps C1 = 1. Needs seb_prognostic_enable and a seb_soil_type with a
+   * transpiration does not enter it (NP89 Eq. 11; the deep reservoir takes it, Eq. 12),
+   * and the surface layer is bounded by the column's porosity. Needs seb_prognostic_enable and a seb_soil_type with a
    * Table 2 texture (1-4, 6-12); with seb_soil_type_from_file a column of a category
    * without one keeps C1 = 1. Not with seb_soil_freezing_enable or a land-surface model.
    * Default false: C1 = 1.

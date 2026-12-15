@@ -240,7 +240,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``1``
      - ``FillMinus999WhenUnavailable``
-     - Bare-soil share of the latent heat in the surface layer's last two-source flux, which C1 of erf.radiation.seb_moisture_c1_from_soil takes (the canopy's transpiration keeps C1 = 1): 1 without a canopy; may lie outside [0, 1] (below 0 where the soil takes up vapor while the canopy transpires, above 1 where it takes up more than the net dew); -999 on water columns and building footprints, and unless both erf.radiation.seb_moisture_c1_from_soil and erf.radiation.seb_surface_layer_uses_moisture are set
+     - Bare-soil share of the latent heat in the surface layer's last two-source flux, the part C1 of erf.radiation.seb_moisture_c1_from_soil takes from the surface layer (the canopy's transpiration does not enter it): 1 without a canopy; may lie outside [0, 1] (below 0 where the soil takes up vapor while the canopy transpires, above 1 where it takes up more than the net dew); -999 on water columns and building footprints, before the level's first step (it is not part of the checkpoint), and unless both erf.radiation.seb_moisture_c1_from_soil and erf.radiation.seb_surface_layer_uses_moisture are set
    * - ``seb_leaf_area_index``
      - ``Radiation``
      - ``m^2/m^2``
@@ -830,11 +830,12 @@ The selection contract and the value written after selection are separate:
    * - ``seb_ground_evaporation_share``
      - Selectable: fixed request name.
      - Value: the bare-soil share :math:`s` [1] of the latent heat in the surface layer's
-       last two-source flux, which :math:`C_1` takes; the canopy's transpiration keeps
-       :math:`C_1 = 1` (see :ref:`C1 from the soil and its water <sec:TwoStreamMoistureC1>`).
-       ``1`` without a canopy; below 0 where the soil takes up vapor while the canopy
-       transpires, above 1 where it takes up more than the net dew. ``-999`` on water
-       columns of the land mask, under building footprints, and unless both
+       last two-source flux, the part :math:`C_1` takes from the surface layer; the canopy's
+       transpiration does not enter it (see :ref:`C1 from the soil and its water
+       <sec:TwoStreamMoistureC1>`). ``1`` without a canopy; below 0 where the soil takes up
+       vapor while the canopy transpires, above 1 where it takes up more than the net dew.
+       ``-999`` on water columns of the land mask, under building footprints, before the
+       level's first step (it is not part of the checkpoint), and unless both
        ``erf.radiation.seb_moisture_c1_from_soil`` and
        ``erf.radiation.seb_surface_layer_uses_moisture`` are set.
    * - ``seb_leaf_area_index``

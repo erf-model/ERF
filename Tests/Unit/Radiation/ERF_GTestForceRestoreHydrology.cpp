@@ -450,9 +450,11 @@ TEST(ForceRestoreHydrology, RainEntersTheSurfaceLayerWithC1)
 
 TEST(ForceRestoreHydrology, RunoffWithC1IsTheRainThatDidNotFit)
 {
-    // Rain that would fill the layer past w_sat = 0.45: the rain that fits is
-    // rho_w d_s times the integral of dq / C1 from q_s to w_sat (a separate Simpson
-    // quadrature: 23.137 kg/m^2 from 0.40), the rest runs off; the column's budget closes.
+    // Rain that would fill the layer past the loam's porosity, 0.439 (the one C1 takes, not
+    // prm.w_sat = 0.45): the rain that fits is rho_w d_s times the integral of dq / C1 from
+    // q_s to w_sat (a separate Simpson quadrature: 17.377 kg/m^2 from 0.40), the rest runs
+    // off; the column's budget closes.
+    const Real w_sat_loam = noahmp_soil_params(6)->smc_max;
     ForceRestoreHydrologyParams prm = base();
     prm.rain = true;
     prm.deep = true;
@@ -461,8 +463,8 @@ TEST(ForceRestoreHydrology, RunoffWithC1IsTheRainThatDidNotFit)
     Real qs = Real(0.40), qd = Real(0.3), td = Real(290.0);
     const auto f = force_restore_hydrology_step(qs, qd, td, Real(300.0), p, Real(0.0), dt, prm,
                                                 Real(0.0), Real(0.0), loam_c1());
-    EXPECT_EQ(qs, prm.w_sat);
-    EXPECT_NEAR(f.runoff, Real(12.86336577494225), sizeof(Real) == 8 ? Real(1.0e-8) : Real(1.0e-2));
+    EXPECT_EQ(qs, w_sat_loam);
+    EXPECT_NEAR(f.runoff, Real(18.6225280786158), sizeof(Real) == 8 ? Real(1.0e-8) : Real(1.0e-2));
     EXPECT_NEAR(Real(1000.0) * prm.d_2 * (qd - Real(0.3)), p * dt - f.runoff,
                 sizeof(Real) == 8 ? Real(1.0e-9) : Real(1.0e-2));
     // The same rain in 60 steps runs off the same water: the update does not depend on dt
@@ -474,7 +476,7 @@ TEST(ForceRestoreHydrology, RunoffWithC1IsTheRainThatDidNotFit)
                                                loam_c1()).runoff;
     }
     EXPECT_NEAR(runoff, f.runoff, sizeof(Real) == 8 ? Real(1.0e-8) : Real(1.0e-2));
-    EXPECT_EQ(qs6, prm.w_sat);
+    EXPECT_EQ(qs6, w_sat_loam);
     // From the wilting point, light rain (1 mm/h) in one hour-long step and in 3600 one-second
     // steps leaves the same water in the layer, and none runs off.
     const NoahMPSoilParams* loam = noahmp_soil_params(6);
@@ -491,4 +493,30 @@ TEST(ForceRestoreHydrology, RunoffWithC1IsTheRainThatDidNotFit)
     EXPECT_EQ(fa.runoff, Real(0.0));
     EXPECT_EQ(rb, Real(0.0));
     EXPECT_NEAR(qa, qb, sizeof(Real) == 8 ? Real(1.0e-10) : Real(1.0e-4));
+}
+
+TEST(ForceRestoreHydrology, SurfaceLayerWithC1IsBoundedByTheColumnsPorosity)
+{
+    // With erf.radiation.seb_soil_type_from_file a clay column (category 12, w_sat = 0.468)
+    // in a run whose seb_soil_type is sand (prm.w_sat = 0.339): its surface layer fills to
+    // the clay's porosity, the one its C1 takes, and the rain that fits is rho_w d_s times
+    // the integral of dq / C1 from 0.30 to 0.468 (a separate Simpson quadrature:
+    // 17.046 kg/m^2); the rest of 10 mm/h over an hour runs off.
+    const NoahMPSoilParams* clay = noahmp_soil_params(12);
+    const SEBMoistureC1 c1 = SEBMoistureC1::of_soil(clay->smc_max, clay->smc_wilt, clay->bb,
+                                                    seb_np89_c1_sat(12), Real(0.1));
+    ForceRestoreHydrologyParams prm = base();
+    prm.rain = true;
+    prm.deep = true;
+    prm.d_2 = Real(10.0);
+    prm.w_sat = noahmp_soil_params(1)->smc_max;
+    const Real p = Real(1.0e-2), dt = Real(3600.0);
+    Real qs = Real(0.30), qd = Real(0.2), td = Real(290.0);
+    const auto f = force_restore_hydrology_step(qs, qd, td, Real(300.0), p, Real(0.0), dt, prm,
+                                                Real(0.0), Real(0.0), c1);
+    EXPECT_EQ(qs, clay->smc_max);
+    EXPECT_GT(qs, prm.w_sat);
+    EXPECT_NEAR(f.runoff, Real(18.9543237761712), sizeof(Real) == 8 ? Real(1.0e-8) : Real(1.0e-2));
+    EXPECT_NEAR(Real(1000.0) * prm.d_2 * (qd - Real(0.2)), p * dt - f.runoff,
+                sizeof(Real) == 8 ? Real(1.0e-9) : Real(1.0e-2));
 }

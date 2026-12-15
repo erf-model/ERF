@@ -1312,20 +1312,23 @@ capacity varies.
 
 .. _sec:TwoStreamMoistureC1:
 
-**C1 from the soil and its water** (``seb_moisture_c1_from_soil``). The surface soil water of
-Noilhan and Planton (1989, Eq. 11) takes the rain :math:`P` and the evaporation from the bare
-soil :math:`E_g` times a coefficient :math:`C_1`; the transpiration :math:`E_{tr}` of the
-canopy draws on the root zone (their Eq. 12), which ERF's balance takes from :math:`q_s`
-with :math:`C_1 = 1`:
+**C1 from the soil and its water** (``seb_moisture_c1_from_soil``). Without this input the
+balance takes the whole latent heat flux, :math:`E = \text{LE}/L_v`, from the surface layer
+with :math:`C_1 = 1`. With it the surface water follows Noilhan and Planton (1989, Eq. 11): it
+takes the rain :math:`P` and the evaporation from the bare soil :math:`E_g` times a
+coefficient :math:`C_1`, and not the transpiration :math:`E_{tr}` of the canopy, which the
+paper takes from the root zone (their Eq. 12):
 
 .. math::
 
-   \frac{dq_s}{dt} = \frac{C_1 (P - E_g) - E_{tr}}{\rho_w d_s}
-                   - \frac{q_s - q_{\text{deep}}}{\tau_q}.
+   \frac{dq_s}{dt} = \frac{C_1 (P - E_g)}{\rho_w d_s}
+                   - \frac{q_s - q_{\text{deep}}}{\tau_q}, \qquad
+   \frac{dq_{\text{deep}}}{dt} = \frac{P - E_g - E_{tr}}{\rho_w d_2}.
 
-Without this input :math:`C_1 = 1` and :math:`E_g + E_{tr} = E`, the whole latent heat flux
-divided by :math:`L_v`. With it each land column takes :math:`C_1` of its soil and its surface
-water (their Eq. 19 and Table 2):
+The second is the hydrology's deep reservoir (``seb_deep_prognostic_enable``), which takes
+all of :math:`E` with or without this input; without the deep reservoir
+:math:`q_{\text{deep}}` is held, and the transpiration leaves no reservoir. Each land column
+takes :math:`C_1` of its soil and its surface water (their Eq. 19 and Table 2):
 
 .. math::
 
@@ -1396,13 +1399,11 @@ with :math:`K = C_{1\text{sat}}\, d_s / 0.1` m and :math:`n = b/2 + 1`, continue
 :math:`C_1(w_{\text{wilt}})` below the wilting point and with :math:`K` above saturation.
 :math:`\Phi` is monotone, so :math:`q_s` after the step is
 :math:`\Phi^{-1}\bigl(\Phi(q_s) + F \Delta t / (\rho_w d_s)\bigr)`, the exact solution of the
-:math:`C_1` term for that flux, whatever the step. The rest of the update (the transpiration
-and the restore term, taken at the start of the step) is first order in :math:`\Delta t`, as
-without the input. The rain that fits is
+:math:`C_1` term for that flux, whatever the step. The restore term, taken at the start of
+the step, is first order in :math:`\Delta t`, as without the input. The rain that fits is
 :math:`\rho_w d_s \bigl(\Phi(w_{\text{sat}}) - \Phi(q_s)\bigr)`; the rest of the step's rain
-runs off. The evaporation from the bare soil goes first, then the transpiration and the
-restore term are added with the rates at the start of the step, as without the input, then
-the hydrology adds the rain.
+runs off. The evaporation from the bare soil goes first, then the restore term is added with
+its rate at the start of the step, as without the input, then the hydrology adds the rain.
 
 **The bare-soil part of the latent heat.** With ``seb_surface_layer_uses_moisture`` and a
 vegetation type the surface layer forms the surface mixing ratio from two sources, the canopy
@@ -1414,7 +1415,8 @@ and the bare soil (see above). It writes the bare-soil share of that flux,
    g = \frac{(1 - f_{\text{veg}})(h_g q_{\text{sat}} - q_a)}{r_a + r_{\text{soil}}}, \quad
    c = \frac{f_{\text{veg}}(q_{\text{sat}} - q_a)}{r_a + r_c},
 
-and the balance takes :math:`E_g = s E` and :math:`E_{tr} = (1 - s) E`. Without a canopy
+and the balance takes :math:`E_g = s E` from the surface layer; the rest,
+:math:`E_{tr} = (1 - s) E`, does not enter it. Without a canopy
 :math:`s = 1`. :math:`s` is negative when the soil takes up vapor while the canopy
 transpires, and above 1 when the soil takes up more than the net dew. :math:`s E` stays
 bounded as the total :math:`E` goes to zero, but the ratio does not where the two parts cancel,
@@ -1428,14 +1430,16 @@ and, with ``seb_precipitation_source``, the rain and the snow layer's water (its
 the sublimation the balance took from the soil; the hydrology) enter the surface layer through
 :math:`C_1`. The rain that runs off is taken from the column, at most the step's rain, so
 the water of the column still balances: the deep reservoir takes the rest as before. The
-runoff starts at the hydrology's porosity (``seb_soil_porosity``), while :math:`C_1` stops
-falling at the column's :math:`w_{\text{sat}}`; above it :math:`C_1 = K`. The restore term,
-the transpiration, the deep layer and the drainage do not change. The 2D output
-``seb_moisture_c1`` gives :math:`C_1` at the current :math:`q_s` (1 without the input).
-:math:`C_1` is formed again from the soil after a restart or a regrid. The surface layer
-writes :math:`s` again before each step; the checkpoint carries it (``TwoStream_GroundShare``)
-so that the 2D output written at a restart shows the value of the run, and a level made by a
-regrid starts from 1 until its first step.
+surface layer is bounded, and its runoff starts, at the column's own :math:`w_{\text{sat}}`,
+the porosity :math:`C_1` takes (with ``seb_soil_type_from_file``, that of the column's
+category); the deep reservoir keeps the hydrology's one porosity (``seb_soil_porosity``). The
+transpiration no longer leaves the surface layer; the restore term, the deep layer and the
+drainage do not change. The 2D output ``seb_moisture_c1`` gives :math:`C_1` at the current
+:math:`q_s` (1 without the input). The :math:`C_1` terms of each column depend only on its
+soil and :math:`d_s`: they are formed at the first step of a level and again after a restart
+or a regrid. The surface layer writes :math:`s` before each step; it is not part of the
+checkpoint, so ``seb_ground_evaporation_share`` is -999 in a 2D output written before a
+level's first step (at the start, at a restart, or on a level a regrid has just made).
 
 **Limits.** Noilhan and Planton also give :math:`C_2` and :math:`w_{\text{geq}}` of the
 restore term from the texture (their Eqs. 20-21 and Table 2); ERF keeps its restore term.
@@ -1454,8 +1458,8 @@ at the wilting point. Small amounts of water change a dry surface layer by a lot
 NP89: 1 mm of rain lifts loam at the wilting point from 0.066 to 0.189 (0.076 with
 :math:`C_1 = 1`), and 8 h of 20 W m\ :sup:`-2` of dew lifts it to 0.138. :math:`q_s` under
 :math:`C_1` is therefore not a water budget of the surface layer; the column's water,
-:math:`q_{\text{deep}}`, is. The transpiration comes from :math:`q_s`, not from a root zone,
-as without the input.
+:math:`q_{\text{deep}}`, is. A land column of a map category without a Table 2 texture keeps
+the update without the input, transpiration included.
 
 The ground heat flux :math:`G` and the deep-soil reservoir values are the scalar defaults unless
 the land-surface model exposes them by name (``grdflx`` for the ground heat flux).
