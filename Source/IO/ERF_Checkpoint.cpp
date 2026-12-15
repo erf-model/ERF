@@ -2763,15 +2763,20 @@ ERF::ReadCheckpointFile ()
         }
     }
 
-    // Deferred fitted building geometry needs each level's actual z_phys restored above;
-    // WRFInput may also need its optional building_heights fields. Reconstruct coarse to fine
-    // so a fileless level can inherit the closest coarser WRF source.
-    if (defer_fitted_building_eb()) {
+    // Rebuild the resolved AGL height field after the WRF surface fields are restored above,
+    // including for flat building-only cases. Deferred fitted geometry additionally needs each
+    // level's restored z_phys. Reconstruct coarse to fine so a fileless level can inherit the
+    // closest coarser WRF source.
+    const bool fitted_buildings = defer_fitted_building_eb();
+    if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
         for (int lev = 0; lev <= finest_level; ++lev) {
-            build_fitted_building_eb(lev);
-            make_terrain_blanking(lev);
-            check_if_cf_mismatch(lev);
-            if (immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
+            if (fitted_buildings) { build_fitted_building_eb(lev); }
+            build_immersed_building_heights(lev);
+            if (fitted_buildings) {
+                make_terrain_blanking(lev);
+                check_if_cf_mismatch(lev);
+                if (immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
+            }
         }
     }
 
