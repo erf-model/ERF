@@ -1049,10 +1049,11 @@ public:
     // true (new grids), otherwise only if it changed by more than 1 % since the last report
     void ReportTerrainSlopeFactor (int lev, bool force);
 
-    // with implicit substepping on a terrain-fitted mesh, turn on erf.use_variable_beta_s (unless
-    // the inputs set it) if erf.beta_s is below min(sigma^2, 1) on a w-face of level lev; called by
-    // ComputeDt and after a regrid for every new set of grids, and every step on a moving terrain
-    void CheckVariableBetaS (int lev);
+    // with implicit substepping on a terrain-fitted mesh and erf.use_variable_beta_s not given,
+    // raise erf.beta_s to the large-Courant stability limit of the steepest w-face of level lev
+    // (min(sigma^2, 1) for erf.beta_s_lambda = 1); called by ComputeDt and after a regrid for
+    // every new set of grids, and every step on a moving terrain
+    void CheckBetaSStability (int lev);
 
     // return the largest terrain slope sigma^2 = h_xi^2 + h_eta^2 over the w-faces of level lev
     amrex::Real ComputeMaxTerrainSlope (int lev);
@@ -2573,7 +2574,7 @@ private:
     amrex::Vector<amrex::BoxArray> fixed_dt_check_grids;
     amrex::Vector<int> fixed_dt_cfl_warned;
     // grids on which the stability of the constant beta_s was last checked, per level
-    // (CheckVariableBetaS)
+    // (CheckBetaSStability)
     amrex::Vector<amrex::BoxArray> beta_s_check_grids;
     amrex::Vector<amrex::Real> slope_report_alpha;
 

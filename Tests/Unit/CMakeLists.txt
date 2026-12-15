@@ -264,10 +264,10 @@ target_sources(${erf_exe_name}
     # Motivation: a fixed dt above the CFL limit erf.cfl must be lowered to the Courant number
     # min(erf.cfl, 0.8), and a fixed dt within the limit kept (erf-model/ERF#5238).
     ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestFixedDtCFLLimit.cpp
-    # Motivation: with erf.use_variable_beta_s unset, the constant beta_s must be replaced
-    # exactly when it is below the acoustic stability limit min(sigma^2, 1) of the terrain
-    # (erf-model/ERF#5082).
-    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestVariableBetaSSwitch.cpp
+    # Motivation: with erf.use_variable_beta_s unset, the constant beta_s must be raised to the
+    # large-Courant acoustic stability limit of the terrain exactly when it is below it, the
+    # limit being min(sigma^2, 1) for erf.beta_s_lambda = 1 (erf-model/ERF#5082).
+    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestBetaSStabilityLimit.cpp
     # Motivation: on an x-z slice or a single column the cell size in the one-cell direction is
     # arbitrary, so it must not set the anelastic or diffusive time step.
     ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestOneCellDirections.cpp
