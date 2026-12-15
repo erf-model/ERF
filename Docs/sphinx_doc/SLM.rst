@@ -146,13 +146,13 @@ Parameter tables and external forcing
 +----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **slm.interpolate_lai**          | interpolate monthly LAI and SAI tables between months    | Boolean              | false            |
 +----------------------------------+----------------------------------------------------------+----------------------+------------------+
-| **slm.lai**                      | monthly LAI table, one row per month and one column per  | Table of Reals;      | Noah-MP table   |
+| **slm.lai**                      | monthly LAI table, one row per month and one column per  | Table of Reals;      | Noah-MP table    |
 |                                  | land type; overrides the parameter-file climatology      | 12 rows              | or required      |
-|                                  |                                                          |                      | without one     |
+|                                  |                                                          |                      | without one      |
 +----------------------------------+----------------------------------------------------------+----------------------+------------------+
-| **slm.sai**                      | monthly SAI table, one row per month and one column per  | Table of Reals;      | Noah-MP table   |
+| **slm.sai**                      | monthly SAI table, one row per month and one column per  | Table of Reals;      | Noah-MP table    |
 |                                  | land type; must match LAI and overrides the file values  | 12 rows              | or required      |
-|                                  |                                                          |                      | without one     |
+|                                  |                                                          |                      | without one      |
 +----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **slm.use_param_tbl**            | use WRF/Noah-style vegetation parameter table            | Boolean              | false            |
 +----------------------------------+----------------------------------------------------------+----------------------+------------------+

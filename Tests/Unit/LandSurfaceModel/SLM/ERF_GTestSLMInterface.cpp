@@ -1556,6 +1556,27 @@ TEST_F(SLMInterfaceTest, ParameterFileSuppliesMonthlyLaiAndSai)
     pp.remove("interpolate_lai");
 }
 
+TEST_F(SLMInterfaceTest, MonthlyLaiAndSaiInputsMustBeSuppliedTogether)
+{
+    ScopedThrowOnAbort throw_on_abort;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+
+    for (const char* input : {"lai", "sai"}) {
+        pp.add(input, "0.0");
+        try {
+            initialize_multilevel(1);
+            ADD_FAILURE() << "expected an abort when only slm." << input << " is supplied";
+        } catch (const amrex::RuntimeError& e) {
+            EXPECT_NE(std::string(e.what()).find("slm.lai and slm.sai"), std::string::npos)
+                << e.what();
+        }
+        pp.remove(input);
+    }
+
+    pp.remove("interpolate_lai");
+}
+
 // plt_lsm writes the WRF-compatible 3-D lai field, while plt_lsm_2D writes SLM's
 // local LAI.  The surface plane must follow the seasonal update rather than retain
 // the value copied from the initial input state.
@@ -1576,6 +1597,19 @@ TEST_F(SLMInterfaceTest, SeasonalLaiSynchronizesWrfCompatibleSurfaceField)
     const auto* lai = get_slm_data(land_surface, 0, "lai");
     const amrex::IntVect surface(AMREX_D_DECL(0, 0, -1));
     EXPECT_NEAR(value_at(*lai, surface), amrex::Real(0.4), amrex::Real(1.0e-6));
+
+    // MODIS category 10 has January LAI = 0.4 and SAI = 0.3 in NoahmpTable.TBL.
+    // mw_mx is calculated from both values, so this verifies that automatic table
+    // loading updates SAI as well as the LAI exposed in the WRF-compatible field.
+    const std::filesystem::path checkpoint = erf_gtest_temp_path("erf_slm_unit_seasonal_lai");
+    std::filesystem::remove_all(checkpoint);
+    std::filesystem::create_directories(checkpoint / "Level_0");
+    land_surface.WriteCheckpoint(0, checkpoint.string());
+    const auto [mw_mx_lo, mw_mx_hi] = read_checkpoint_range(checkpoint, 0, "mw_mx");
+    EXPECT_NEAR(mw_mx_lo, amrex::Real(0.07), amrex::Real(1.0e-6));
+    EXPECT_NEAR(mw_mx_hi, amrex::Real(0.07), amrex::Real(1.0e-6));
+    std::filesystem::remove_all(checkpoint);
+
     pp.remove("interpolate_lai");
 }
 
