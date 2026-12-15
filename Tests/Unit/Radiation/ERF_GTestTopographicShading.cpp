@@ -297,6 +297,19 @@ TEST(TopographicShading, SlopeUsesPhysicalMapFactors)
     EXPECT_NEAR(sw.min(0),100+300*factor,tol);
 }
 
+TEST(TopographicShading, SlopeCanIncreaseDirectForcingOnSunFacingTerrain)
+{
+    TerrainCase c;
+    c.choice.topo_shading = false;
+    c.terrain(2); c.initialize();
+    // The terrain rises eastward.  Westward sunlight illuminates its upward
+    // face more directly than a horizontal surface, so I/mu is above one.
+    c.choice.fixed_azimuth = 270;
+    c.topo.apply(0,c.choice,{});
+    EXPECT_GT(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1);
+    EXPECT_GT(c.topo.diagnostics(0)->min(T::TerrainSW),400);
+}
+
 TEST(TopographicShading, SlopeUsesRadiationIntervalCosine)
 {
     TerrainCase c(false,2,3);
