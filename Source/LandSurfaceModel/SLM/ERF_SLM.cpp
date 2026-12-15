@@ -3230,6 +3230,7 @@ void SLM::init_from_params ()
     for (amrex::MFIter mfi(landtype, TileNoZ()); mfi.isValid(); ++mfi) {
         UpdateLAIParameters(mfi);
     }
+
 }
 
 /**
@@ -3379,6 +3380,21 @@ void SLM::UpdateLAI (const amrex::MFIter &mfi)
         });
 
         UpdateLAIParameters(mfi);
+    }
+
+    // The 3-D lai field is the WRF-compatible input/output field written in
+    // plt_lsm_*.  Keep its two surface copies synchronized with SLM's local
+    // value so it agrees with LAI in plt_lsm_2D_* after either update method.
+    if (interpolate_lai || use_wrf_lai) {
+        Box box = mfi.tilebox();
+        box.makeSlab(2, 0);
+        auto lai_input_arr = lsm_fab_vars[LsmVar_SLM::lai]->array(mfi);
+        auto LAI_arr = LAI.const_array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+        {
+            lai_input_arr(i, j, d_khi_lsm) = LAI_arr(i, j, 0);
+            lai_input_arr(i, j, 0) = LAI_arr(i, j, 0);
+        });
     }
 }
 
