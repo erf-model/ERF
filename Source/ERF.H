@@ -788,6 +788,10 @@ public:
     // Called after every level 0 timestep
     void post_timestep (int nstep, double time, double dt_lev);
 
+    // Two-way coupling: reflux level lev+1 onto level lev and average it down, once level lev+1
+    // has caught up with level lev (ERF.cpp)
+    void synchronize_with_finer (int lev);
+
     // Defined only in ERF_SBM_AMR_QUALIFICATION builds
     // (Microphysics/SBM/ERF_SBMAMRQualification.cpp); public because they
     // launch device lambdas.

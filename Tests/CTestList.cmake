@@ -5163,6 +5163,16 @@ add_test_conservation(Conservation_ScalarDiffusion_Ratio221  ScalarDiffusion_Ref
     OPTIONS "'amr.ref_ratio_vect=2 2 1'")
 add_test_conservation(Conservation_ScalarDiffusion_Anelastic ScalarDiffusion_Reflux "RHO SCALAR"
     OPTIONS "erf.compressibility_type=Anelastic erf.timestepping_type=MidPoint")
+# Three levels, the third inside the second: the flux register of the level 1/2 interface is reset
+# at the start of each level 1 step, so the pair must be synchronized at the end of each level 1
+# step (ERF::synchronize_with_finer), not once at the end of the level 0 step.  Synchronized once
+# per level 0 step, the composite (rho scalar) changes by 2e-7 relative.  The anelastic case halves
+# the step: with subcycling, D dt / dx^2 is 0.2 on level 2, above the MidPoint (RK2) limit of 1/6.
+set(_three_lev_options "amr.max_level=2 'amr.ref_ratio_vect=2 2 2 2 2 2' 'erf.refinement_indicators=box1 box2' erf.box2.max_level=2 'erf.box2.in_box_lo=0.375 0.375 0.0' 'erf.box2.in_box_hi=0.625 0.625 0.25'")
+add_test_conservation(Conservation_ScalarDiffusion_ThreeLevels ScalarDiffusion_Reflux "RHO SCALAR"
+    OPTIONS "${_three_lev_options}")
+add_test_conservation(Conservation_ScalarDiffusion_ThreeLevels_Anelastic ScalarDiffusion_Reflux "RHO SCALAR"
+    OPTIONS "${_three_lev_options} erf.compressibility_type=Anelastic erf.timestepping_type=MidPoint erf.fixed_dt=2.5e-5")
 add_test_conservation(Conservation_ScalarDiffusion_AnelasticRK2 ScalarDiffusion_Reflux "RHO SCALAR"
     OPTIONS "erf.compressibility_type=Anelastic erf.timestepping_type=RK2")
 add_test_conservation(Conservation_ScalarAdvection_AnelasticRK2 ScalarDiffusion_Reflux "RHO SCALAR"
