@@ -4138,11 +4138,18 @@ List of Parameters
 |                             | on the w-faces with the terrain slope and the vertical   |                    |                  |
 |                             | acoustic Courant number, in place of ``erf.beta_s``;     |                    |                  |
 |                             | beta_s is set so the maximum acoustic amplification      |                    |                  |
-|                             | factor per substep is 0.98 (stable with minimum          |                    |                  |
-|                             | dissipation; see :ref:`TimeAdvance`).  If not given,     |                    |                  |
-|                             | turned on automatically on a terrain-fitted mesh where   |                    |                  |
-|                             | ``erf.beta_s`` is below min(h_xi^2 + h_eta^2, 1) on any  |                    |                  |
-|                             | w-face; an explicit false keeps ``erf.beta_s``           |                    |                  |
+|                             | factor per substep is ``erf.beta_s_lambda`` (stable with |                    |                  |
+|                             | minimum dissipation; see :ref:`TimeAdvance`).  If not    |                    |                  |
+|                             | given, ``erf.beta_s`` is raised on a terrain-fitted mesh |                    |                  |
+|                             | to the stability limit of the steepest w-face,           |                    |                  |
+|                             | min((2 sigma^2 + 1 - lambda)/(1 + lambda), 1) with       |                    |                  |
+|                             | sigma^2 = h_xi^2 + h_eta^2, if it is below it; an        |                    |                  |
+|                             | explicit false keeps ``erf.beta_s`` as given             |                    |                  |
++-----------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.beta_s_lambda**       | target maximum acoustic amplification factor per         | Real in [0.8, 1]   | 0.98             |
+|                             | substep (lambda) of the variable beta_s and of the       |                    |                  |
+|                             | raised ``erf.beta_s``; 1 is neutral stability, smaller   |                    |                  |
+|                             | values damp more                                         |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.beta_d**              | divergence damping coefficient used in the acoustic      | Real in [0, 1]     | 0.1              |
 |                             | substepping; how far (rho theta) is projected forward    |                    |                  |
