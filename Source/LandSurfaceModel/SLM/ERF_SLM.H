@@ -924,7 +924,7 @@ private:
     amrex::iMultiFab landmask;
     amrex::iMultiFab landtype; // MODIS landtype (0 for water, 1 to 20 on land)
     // Non-owning ERF per-column latitude [degrees]. ERF refreshes this before every
-    // Advance and whenever a level is remade, before UpdateLAI can use it.
+    // Advance, including after a level remake, before UpdateLAI can use it.
     const amrex::MultiFab* m_latitude = nullptr;
     // Constant erf.latitude fallback [degrees] for cases without m_latitude.
     amrex::Real m_latitude_degrees = amrex::Real(90.0);
