@@ -2676,6 +2676,16 @@ if(ERF_ENABLE_PARTICLES AND Python3_Interpreter_FOUND)
         "--mpi-preflags=${_species_mpi_preflags}" "--ranks=${_species_ranks}")
     set_tests_properties(SDM_DSDProbes PROPERTIES WORKING_DIRECTORY "${_probe_dir}"
         TIMEOUT 600 PROCESSORS ${_species_ranks} LABELS "regression;restart;particles")
+    set(_wall_interp_dir "${CMAKE_CURRENT_BINARY_DIR}/test_files/CloudChamber_SDM_WallInterp")
+    file(MAKE_DIRECTORY "${_wall_interp_dir}")
+    add_test(NAME CloudChamber_SDM_WallInterp COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_files/CloudChamber_SDM_WallInterp/check_sdm_wall_interp.py"
+        "--exe=$<TARGET_FILE:erf_exec>"
+        "--input=${CMAKE_CURRENT_SOURCE_DIR}/test_files/CloudChamber_SDM_WallInterp/CloudChamber_SDM_WallInterp.i"
+        "--mpi-exec=${_species_mpi_exec}" "--mpi-numproc-flag=${MPIEXEC_NUMPROC_FLAG}"
+        "--mpi-preflags=${_species_mpi_preflags}" "--ranks=${_species_ranks}")
+    set_tests_properties(CloudChamber_SDM_WallInterp PROPERTIES WORKING_DIRECTORY "${_wall_interp_dir}"
+        TIMEOUT 600 PROCESSORS ${_species_ranks} LABELS "regression;particles")
     set(_anelastic_options "erf.input_sounding_file=${_species_input}/input_sounding erf.c_p=1200 erf.Cs=2 super_droplets_moisture.include_phase_change=true super_droplets_moisture.num_substeps_phase_change=2 super_droplets_moisture.initial_phase_change_relaxation=true super_droplets_moisture.initial_phase_change_relaxation_time=0.02")
     # Motivation: Restart reconstruction must preserve the active phase-change
     # trajectory with base pressure and a nondefault heat capacity.
@@ -3768,6 +3778,38 @@ if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
       PROCESSORS ${NP}
       WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
       LABELS "regression;radiation;immersed-forcing;slm"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run/simulation.log")
+  unset(TEST_NAME)
+  unset(TEST_FILES_DIR)
+endif()
+
+# The same immersed-building fixture through TwoStream: retain its direct beam,
+# apply the shared correction, and pass direct/diffuse forcing to SLM.  The
+# runner's RRTMGP data setup is optional because this path has no table files.
+if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
+  set(TEST_NAME ImmersedBuildingRadiation_TwoStream_SLM)
+  set(TEST_FILES_DIR ImmersedBuildingRadiationSLM)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+      "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+      "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+      "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+      "-DNRANKS=${NP}"
+      "-DTEST_EXE=${TEST_EXE}"
+      "-DCONFIG=$<CONFIG>"
+      "-DINPUT=${CURRENT_TEST_BINARY_DIR}/ImmersedBuildingRadiationSLM.i"
+      "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+      "-DFEXTREMA=${FEXTREMA_EXE}"
+      "-DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt"
+      "-DRUNTIME_OPTIONS=erf.radiation_model=TwoStream erf.fixed_total_solar_irradiance=1361"
+      "-DALLOW_ZERO_SHADOW_SW=ON"
+      -P ${PROJECT_SOURCE_DIR}/Tests/RunImmersedBuildingRadiationSLM.cmake)
+  set_tests_properties(${TEST_NAME} PROPERTIES
+      TIMEOUT 600
+      PROCESSORS ${NP}
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression;radiation;immersed-forcing;slm;twostream"
       ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run/simulation.log")
   unset(TEST_NAME)
   unset(TEST_FILES_DIR)

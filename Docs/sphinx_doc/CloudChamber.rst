@@ -1363,6 +1363,8 @@ contains no such substitutions.
      - ``Tests/test_files/CloudChamber_Bulk_Legacy/CloudChamber_Bulk_Legacy.i``
    * - Legacy theta/qv configuration
      - ``Tests/test_files/CloudChamber_Legacy_Config/CloudChamber_Legacy_Config.i``
+   * - SuperDroplets near-wall velocity interpolation and RK2 advection
+     - ``Tests/test_files/CloudChamber_SDM_WallInterp/CloudChamber_SDM_WallInterp.i``
 
 A complete dry physical example is included below.
 

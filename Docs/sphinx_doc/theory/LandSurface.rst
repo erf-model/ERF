@@ -134,13 +134,14 @@ Noah-MP also needs:
   252 K in one land hour. With RRTMGP or TwoStream, inputs still missing on the first land step
   mean the coupling did not reach that level (RRTMGP does not solve on a fine level that is a
   nested patch), and ERF stops with a message instead of running on zero.
-  On static terrain-following grids with RRTMGP, ``erf.topo_shading`` and
-  ``erf.slope_rad`` optionally correct direct sunlight for terrain obstruction
-  and slope before supplying Noah-MP's broadband shortwave forcing. The mask
-  and correction follow ``erf.rad_freq_in_steps``; diffuse shortwave, longwave,
-  and the original solar zenith cosine are preserved. These terrain options
-  currently require RRTMGP. See :ref:`inputs-topographic-radiation` for controls
-  and :ref:`sec:Plotfile2DTopographicRadiation` for the diagnostic outputs.
+  On static terrain-following grids, RRTMGP and TwoStream can apply
+  ``erf.topo_shading``, ``erf.if_building_shading``, and ``erf.slope_rad``
+  before supplying Noah-MP's broadband shortwave forcing. Diffuse shortwave,
+  longwave, and the original solar zenith cosine are preserved. RRTMGP updates
+  the correction with its radiation interval; TwoStream updates its ray-traced
+  masks at ``erf.shading_update_interval`` and its forcing every sweep. See
+  :ref:`inputs-topographic-radiation` for controls and
+  :ref:`sec:Plotfile2DTopographicRadiation` for diagnostic outputs.
 - **A surface layer.** The land model's fluxes reach the atmosphere only through the surface
   layer, so a ``surface_layer`` boundary is needed (``zlo.type = "surface_layer"``); without one
   ERF warns that the fluxes will not be applied. The surface layer in turn needs a diffusive
