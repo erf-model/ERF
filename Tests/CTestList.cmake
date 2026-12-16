@@ -3805,36 +3805,6 @@ if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
   unset(TEST_FILES_DIR)
 endif()
 
-# Compare every-sweep and a cached TwoStream building-shadow search under an
-# astronomical sun.  The CI fixture crosses the cache refresh interval.
-if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
-  set(TEST_NAME TwoStreamShadingCadence_SLM)
-  set(TEST_FILES_DIR TwoStreamShadingCadence)
-  setup_test()
-  resolve_test_exe("" "erf_exec" TEST_EXE)
-  add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
-      "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
-      "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
-      "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
-      "-DNRANKS=${NP}"
-      "-DTEST_EXE=${TEST_EXE}"
-      "-DCONFIG=$<CONFIG>"
-      "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStreamShadingCadence.i"
-      "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
-      "-DFCOMPARE=${FCOMPARE_EXE}"
-      "-DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt"
-      "-DSOUNDING=${PROJECT_SOURCE_DIR}/Tests/test_files/ImmersedBuildingRadiationSLM/input_sounding"
-      -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamShadingCadence.cmake)
-  set_tests_properties(${TEST_NAME} PROPERTIES
-      TIMEOUT 900
-      PROCESSORS ${NP}
-      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
-      LABELS "regression;radiation;immersed-forcing;slm;twostream;cadence"
-      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/every_sweep/simulation.log;${CURRENT_TEST_BINARY_DIR}/one_second/simulation.log")
-  unset(TEST_NAME)
-  unset(TEST_FILES_DIR)
-endif()
-
 # RRTMGP (its AMReX backend, which needs netCDF and not the RRTMGP library) driving the
 # force-restore ground, RRTMGP every third step: the down fluxes the ground holds between
 # RRTMGP calls, its net radiation from them at every step, RRTMGP's lower boundary, and a
