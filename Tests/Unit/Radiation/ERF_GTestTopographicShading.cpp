@@ -210,21 +210,27 @@ TEST(TopographicShading, DaylightTransitionRefreshesHeldMaskImmediately)
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),1);
 }
 
-TEST(TopographicShading, HeldShadowMaskAvoidsRayTraceUntilRefresh)
+TEST(TopographicShading, ScheduledRefreshRetracesHeldShadowMask)
 {
     TerrainCase c;
     c.choice.slope_rad = false;
     c.terrain(1); c.initialize();
     c.topo.apply(0,c.choice,{},true);
     c.topo.mark_shadows_updated(0,0,true);
-    // The ridge to the east shadows i=5.  Reverse the sun without refreshing:
-    // the cached mask remains in force.  A refresh traces the new direction.
+    // The ridge to the east shadows i=5.  Reverse the sun after caching that
+    // mask: before the one-second interval expires it must be held, and at
+    // the interval it must be retraced in the new direction.
     c.choice.fixed_azimuth = 270;
-    c.topo.apply(0,c.choice,{},false);
+    const bool held_update = c.topo.shadows_need_update(0,Real(0.5),Real(1),true);
+    EXPECT_FALSE(held_update);
+    c.topo.apply(0,c.choice,{},held_update);
     check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
         if (i == 5) { EXPECT_EQ(a(i,j,0,T::Shadow),1); }
     });
-    c.topo.apply(0,c.choice,{},true);
+    const bool refresh = c.topo.shadows_need_update(0,Real(1),Real(1),true);
+    EXPECT_TRUE(refresh);
+    c.topo.apply(0,c.choice,{},refresh);
+    if (refresh) { c.topo.mark_shadows_updated(0,1,true); }
     check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
         if (i == 5) { EXPECT_EQ(a(i,j,0,T::Shadow),0); }
     });
