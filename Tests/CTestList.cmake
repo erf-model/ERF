@@ -3773,6 +3773,38 @@ if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
   unset(TEST_FILES_DIR)
 endif()
 
+# The same immersed-building fixture through TwoStream: retain its direct beam,
+# apply the shared correction, and pass direct/diffuse forcing to SLM.  The
+# runner's RRTMGP data setup is optional because this path has no table files.
+if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
+  set(TEST_NAME ImmersedBuildingRadiation_TwoStream_SLM)
+  set(TEST_FILES_DIR ImmersedBuildingRadiationSLM)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+      "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+      "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+      "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+      "-DNRANKS=${NP}"
+      "-DTEST_EXE=${TEST_EXE}"
+      "-DCONFIG=$<CONFIG>"
+      "-DINPUT=${CURRENT_TEST_BINARY_DIR}/ImmersedBuildingRadiationSLM.i"
+      "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+      "-DFEXTREMA=${FEXTREMA_EXE}"
+      "-DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt"
+      "-DRUNTIME_OPTIONS=erf.radiation_model=TwoStream erf.fixed_total_solar_irradiance=1361"
+      "-DALLOW_ZERO_SHADOW_SW=ON"
+      -P ${PROJECT_SOURCE_DIR}/Tests/RunImmersedBuildingRadiationSLM.cmake)
+  set_tests_properties(${TEST_NAME} PROPERTIES
+      TIMEOUT 600
+      PROCESSORS ${NP}
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression;radiation;immersed-forcing;slm;twostream"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run/simulation.log")
+  unset(TEST_NAME)
+  unset(TEST_FILES_DIR)
+endif()
+
 # RRTMGP (its AMReX backend, which needs netCDF and not the RRTMGP library) driving the
 # force-restore ground, RRTMGP every third step: the down fluxes the ground holds between
 # RRTMGP calls, its net radiation from them at every step, RRTMGP's lower boundary, and a

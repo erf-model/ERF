@@ -194,6 +194,8 @@ TwoStreamRadiation::resize (int nlevs_max)
     m_sw_dir_sfc.resize(nlevs_max);
     m_lw_dn_sfc.resize(nlevs_max);
     m_cos_zenith.resize(nlevs_max);
+    m_solar_calday.resize(nlevs_max, 0.0);
+    m_solar_declin.resize(nlevs_max, 0.0);
     m_canopy.resize(nlevs_max);
     m_canopy_cosz.resize(nlevs_max);
     m_canopy_alb.resize(nlevs_max);
@@ -228,11 +230,11 @@ TwoStreamRadiation::define_level (int lev,
                                   const BoxArray& ba,
                                   const Box& domain,
                                   bool supply_land_forcing,
-                                  bool split_shortwave_for_slm)
+                                  bool retain_direct_shortwave)
 {
     if (!rad_choice.enabled) { return; }
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!split_shortwave_for_slm || supply_land_forcing,
-        "SLM shortwave partition requires land-model radiation forcing");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!retain_direct_shortwave || supply_land_forcing,
+        "Two-stream direct-shortwave retention requires land-model radiation forcing");
     m_rad = &rad_choice;
     m_rdOcp = rdOcp;
 
@@ -284,7 +286,7 @@ TwoStreamRadiation::define_level (int lev,
         m_sw_dn_sfc[lev]->setVal(lsm_undefined);
         m_lw_dn_sfc[lev]->setVal(lsm_undefined);
         m_cos_zenith[lev]->setVal(lsm_undefined);
-        if (split_shortwave_for_slm) {
+        if (retain_direct_shortwave) {
             m_sw_dir_sfc[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
             m_sw_dir_sfc[lev]->setVal(lsm_undefined);
         } else {
@@ -321,6 +323,8 @@ TwoStreamRadiation::define_level (int lev,
     // The level may have new grids: look at its land mask again.
     m_water_message[lev] = -1;
     m_canopy_epoch_time[lev] = 0.0;
+    m_solar_calday[lev] = 0.0;
+    m_solar_declin[lev] = 0.0;
     m_flux_diag[lev] = FluxDiag{};
 }
 
@@ -863,7 +867,11 @@ TwoStreamRadiation::advance (int lev,
     // incident SW at the top (SW_TOA) is a domain mean formed by the sweep,
     // since with a calendar sun it varies across the columns.
     TwoStreamParams ts_params = make_two_stream_params(rad_choice, m_rdOcp);
-    if (do_sweep) { set_solar_state(ts_params, rad_choice, m_orbit, epoch_time, have_datetime, lev, nstep); }
+    if (do_sweep) {
+        set_solar_state(ts_params, rad_choice, m_orbit, epoch_time, have_datetime, lev, nstep);
+        m_solar_calday[lev] = ts_params.calday;
+        m_solar_declin[lev] = ts_params.declin;
+    }
 
         // Host-side storage for reduction results (will be set by device-side reduction)
         amrex::Real max_heating_global = 0.0;

@@ -1,11 +1,17 @@
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ResolveExecutable.cmake")
 
-foreach(arg NRANKS TEST_EXE INPUT WORKING_DIRECTORY FEXTREMA RRTMGP_ROOT HEIGHT_FILE)
+foreach(arg NRANKS TEST_EXE INPUT WORKING_DIRECTORY FEXTREMA HEIGHT_FILE)
     if("${${arg}}" STREQUAL "")
         message(FATAL_ERROR "RunImmersedBuildingRadiationSLM.cmake: ${arg} is required")
     endif()
 endforeach()
+if(NOT DEFINED RUNTIME_OPTIONS)
+    set(RUNTIME_OPTIONS "")
+endif()
+if(NOT DEFINED ALLOW_ZERO_SHADOW_SW)
+    set(ALLOW_ZERO_SHADOW_SW OFF)
+endif()
 
 erf_resolve_executable(TEST_EXE "${TEST_EXE}" CONFIG "${CONFIG}"
     CONTEXT "RunImmersedBuildingRadiationSLM.cmake: ERF executable")
@@ -22,25 +28,28 @@ erf_mpi_launcher_command(launch_one
 
 set(run_dir "${WORKING_DIRECTORY}/run")
 file(REMOVE_RECURSE "${run_dir}")
-file(MAKE_DIRECTORY "${run_dir}/radiation_data")
 file(COPY "${WORKING_DIRECTORY}/input_sounding" DESTINATION "${run_dir}")
 configure_file("${HEIGHT_FILE}" "${run_dir}/building_heights.txt" COPYONLY)
-foreach(name rrtmgp-data-sw-g224-2018-12-04.nc rrtmgp-data-lw-g256-2018-12-04.nc)
-    file(CREATE_LINK "${RRTMGP_ROOT}/rrtmgp/data/${name}"
-        "${run_dir}/radiation_data/${name}" SYMBOLIC RESULT link_result)
-    if(NOT link_result STREQUAL "0")
-        message(FATAL_ERROR "Cannot link RRTMGP data ${name}: ${link_result}")
-    endif()
-endforeach()
-foreach(name rrtmgp-cloud-optics-coeffs-sw.nc rrtmgp-cloud-optics-coeffs-lw.nc)
-    file(CREATE_LINK "${RRTMGP_ROOT}/extensions/cloud_optics/${name}"
-        "${run_dir}/radiation_data/${name}" SYMBOLIC RESULT link_result)
-    if(NOT link_result STREQUAL "0")
-        message(FATAL_ERROR "Cannot link RRTMGP data ${name}: ${link_result}")
-    endif()
-endforeach()
+if(DEFINED RRTMGP_ROOT AND NOT "${RRTMGP_ROOT}" STREQUAL "")
+    file(MAKE_DIRECTORY "${run_dir}/radiation_data")
+    foreach(name rrtmgp-data-sw-g224-2018-12-04.nc rrtmgp-data-lw-g256-2018-12-04.nc)
+        file(CREATE_LINK "${RRTMGP_ROOT}/rrtmgp/data/${name}"
+            "${run_dir}/radiation_data/${name}" SYMBOLIC RESULT link_result)
+        if(NOT link_result STREQUAL "0")
+            message(FATAL_ERROR "Cannot link RRTMGP data ${name}: ${link_result}")
+        endif()
+    endforeach()
+    foreach(name rrtmgp-cloud-optics-coeffs-sw.nc rrtmgp-cloud-optics-coeffs-lw.nc)
+        file(CREATE_LINK "${RRTMGP_ROOT}/extensions/cloud_optics/${name}"
+            "${run_dir}/radiation_data/${name}" SYMBOLIC RESULT link_result)
+        if(NOT link_result STREQUAL "0")
+            message(FATAL_ERROR "Cannot link RRTMGP data ${name}: ${link_result}")
+        endif()
+    endforeach()
+endif()
 
-execute_process(COMMAND ${launch} ${TEST_EXE} ${INPUT}
+separate_arguments(runtime_options NATIVE_COMMAND "${RUNTIME_OPTIONS}")
+execute_process(COMMAND ${launch} ${TEST_EXE} ${INPUT} ${runtime_options}
     WORKING_DIRECTORY "${run_dir}"
     OUTPUT_FILE "${run_dir}/simulation.log" ERROR_FILE "${run_dir}/simulation.log"
     TIMEOUT 300 RESULT_VARIABLE run_result)
@@ -90,7 +99,8 @@ read_extrema("${surface}" surface_sw_flux_dn surface_min surface_max)
 if(NOT raw_min GREATER 0 OR NOT raw_min EQUAL raw_max)
     message(FATAL_ERROR "Expected positive uniform raw shortwave, found [${raw_min},${raw_max}]")
 endif()
-if(NOT corrected_min GREATER 0 OR NOT corrected_min LESS raw_min OR
+if((NOT ALLOW_ZERO_SHADOW_SW AND NOT corrected_min GREATER 0) OR
+   (ALLOW_ZERO_SHADOW_SW AND corrected_min LESS 0) OR NOT corrected_min LESS raw_min OR
    NOT corrected_max EQUAL raw_max)
     message(FATAL_ERROR "Building shadow did not remove only part of broadband shortwave: raw [${raw_min},${raw_max}], corrected [${corrected_min},${corrected_max}]")
 endif()
