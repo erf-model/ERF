@@ -93,3 +93,6 @@ Backtrace.*
 # Build trees next to the source (build/, build-cuda/, ...), at any depth
 build/
 build-*/
+
+# build_erf_container.sh's default build context (dependency and ERF source tarballs), made in the current directory
+erf-container-context/
