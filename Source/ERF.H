@@ -1743,6 +1743,8 @@ public:
         amrex::Real time = amrex::Real(0.0);
     };
     amrex::Vector<A2OPrecipSnapshot> m_a2o_precip_finer;
+    void StartFinerA2OPrecipSnapshots ();
+    void ResetFinerA2OPrecipSnapshot (int lev);
     // Whether the level's microphysics keeps any surface precipitation accumulator
     [[nodiscard]] bool HasA2OPrecipSource (int lev = 0) const;
     // The total liquid-equivalent surface accumulation [kg m^-2] per column, on ba2d[lev].

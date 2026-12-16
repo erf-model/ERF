@@ -344,11 +344,15 @@ ApplyFinerOceanFields (const amrex::Vector<amrex::MultiFab*>& fields, amrex::iMu
     const BoxArray& ba = valid.boxArray();
     const DistributionMapping& dm = valid.DistributionMap();
     const int n = static_cast<int>(fields.size());
+    // A cell the inputs do not reach has no remapped value
     MultiFab in_here(ba, dm, n, 0);
+    in_here.setVal(Real(0.0));
     for (int m = 0; m < n; ++m) { in_here.ParallelCopy(*in[m], 0, m, 1); }
     iMultiFab in_valid_here(ba, dm, 1, 0);
+    in_valid_here.setVal(0);
     in_valid_here.ParallelCopy(in_valid, 0, 0, 1);
     MultiFab cover_here(ba, dm, 1, 0);
+    cover_here.setVal(Real(0.0));
     cover_here.ParallelCopy(cover, 0, 0, 1);
     for (int m = 0; m < n; ++m) {
         AMREX_ALWAYS_ASSERT(fields[m]->boxArray() == ba && fields[m]->DistributionMap() == dm);
@@ -476,6 +480,35 @@ ERF::FillCoupledSSTOnFinerLevels (int lev_min, const FinerOceanState* finer)
     }
 }
 
+// Starts the rain snapshot of each finer level that has none, at the level's own time: before
+// the first step, and after a regrid for the levels it made or remade.
+void
+ERF::StartFinerA2OPrecipSnapshots ()
+{
+    if (m_a2o_precip_accum == nullptr) { return; }
+    if (static_cast<int>(m_a2o_precip_finer.size()) <= finest_level) {
+        m_a2o_precip_finer.resize(finest_level + 1);
+    }
+    for (int lev = 1; lev <= finest_level; ++lev) {
+        auto& p = m_a2o_precip_finer[lev];
+        if (p.accum != nullptr || !HasA2OPrecipSource(lev)) { continue; }
+        p.accum = std::make_unique<amrex::MultiFab>(ba2d[lev], dmap[lev], 1, 0);
+        p.rate  = std::make_unique<amrex::MultiFab>(ba2d[lev], dmap[lev], 1, 0);
+        SampleA2OPrecipAccumulation(*p.accum, lev);
+        p.rate->setVal(amrex::Real(0.0));
+        p.time = t_new[lev];
+    }
+}
+
+// Drops a finer level's rain snapshot, which is on the grids the level had.
+void
+ERF::ResetFinerA2OPrecipSnapshot (int lev)
+{
+    if (lev > 0 && lev < static_cast<int>(m_a2o_precip_finer.size())) {
+        m_a2o_precip_finer[lev] = A2OPrecipSnapshot{};
+    }
+}
+
 double
 ERF::EvolveOneStep (double /*time*/, double /*dt_request*/)
 {
@@ -496,21 +529,7 @@ ERF::EvolveOneStep (double /*time*/, double /*dt_request*/)
         m_a2o_precip_rate->setVal(amrex::Real(0.0));
         m_a2o_precip_time = t_new[0];
     }
-    // The same for each finer level, which the coupler may also take rain from
-    if (m_a2o_precip_accum != nullptr) {
-        if (static_cast<int>(m_a2o_precip_finer.size()) <= finest_level) {
-            m_a2o_precip_finer.resize(finest_level + 1);
-        }
-        for (int lev = 1; lev <= finest_level; ++lev) {
-            auto& p = m_a2o_precip_finer[lev];
-            if (p.accum != nullptr || !HasA2OPrecipSource(lev)) { continue; }
-            p.accum = std::make_unique<amrex::MultiFab>(ba2d[lev], dmap[lev], 1, 0);
-            p.rate  = std::make_unique<amrex::MultiFab>(ba2d[lev], dmap[lev], 1, 0);
-            SampleA2OPrecipAccumulation(*p.accum, lev);
-            p.rate->setVal(amrex::Real(0.0));
-            p.time = t_new[lev];
-        }
-    }
+    StartFinerA2OPrecipSnapshots();
 
     ComputeDt(step);
 
@@ -553,6 +572,12 @@ ERF::GetOceanToAtmosSurfaceLayout (amrex::BoxArray& ba,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
         lev >= 0 && lev < static_cast<int>(ba2d.size()) && ba2d[lev].size() == grids[lev].size(),
         "ERF::GetOceanToAtmosSurfaceLayout requires the level's 2D layout after InitData.");
+    for (int n = 0; lev > 0 && n < static_cast<int>(grids[lev].size()); ++n) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            grids[lev][n].smallEnd(2) == geom[lev].Domain().smallEnd(2),
+            "ERF::GetOceanToAtmosSurfaceLayout: a refined level that exchanges fields with the "
+            "ocean must reach the ground everywhere.");
+    }
     ba = ba2d[lev];
     dm = dmap[lev];
 }
@@ -593,46 +618,9 @@ void
 ERF::SampleA2OPrecipAccumulation (amrex::MultiFab& accum_2d, int lev) const
 {
     // Rain, snow, graupel and hail together, as liquid water: all of it reaches
-    // the ocean as fresh water. A scheme's total is taken when it has one, else
-    // the sum of its species, so nothing is counted twice (the rule of the 2D
-    // plotfile precipitation fields). The accumulators live in the k = klo plane
-    // of the level's 3D boxes; box n of accum_2d is box n of them.
-    using namespace amrex;
-    const SurfacePrecipAccumulationSources src = micro->Get_Surface_Precip_Accumulation_Ptrs(lev);
-    const bool has_total   = surface_precip_has_source(src.total);
-    const bool has_rain    = surface_precip_has_source(src.rain);
-    const bool has_snow    = surface_precip_has_source(src.snow);
-    const bool has_graupel = surface_precip_has_source(src.graupel);
-    const bool has_hail    = surface_precip_has_source(src.hail);
-    const Real f_total   = src.total.native_to_kg_m2;
-    const Real f_rain    = src.rain.native_to_kg_m2;
-    const Real f_snow    = src.snow.native_to_kg_m2;
-    const Real f_graupel = src.graupel.native_to_kg_m2;
-    const Real f_hail    = src.hail.native_to_kg_m2;
-    const int klo = geom[lev].Domain().smallEnd(2);
-
-    for (MFIter mfi(accum_2d, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-        const Box bx = mfi.tilebox();
-        auto a = accum_2d.array(mfi);
-        const auto total   = has_total   ? src.total.accum->const_array(mfi)   : Array4<const Real>{};
-        const auto rain    = has_rain    ? src.rain.accum->const_array(mfi)    : Array4<const Real>{};
-        const auto snow    = has_snow    ? src.snow.accum->const_array(mfi)    : Array4<const Real>{};
-        const auto graupel = has_graupel ? src.graupel.accum->const_array(mfi) : Array4<const Real>{};
-        const auto hail    = has_hail    ? src.hail.accum->const_array(mfi)    : Array4<const Real>{};
-        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-        {
-            Real v = Real(0.0);
-            if (has_total) {
-                v = total(i,j,klo) * f_total;
-            } else {
-                if (has_rain)    { v += rain(i,j,klo)    * f_rain; }
-                if (has_snow)    { v += snow(i,j,klo)    * f_snow; }
-                if (has_graupel) { v += graupel(i,j,klo) * f_graupel; }
-                if (has_hail)    { v += hail(i,j,klo)    * f_hail; }
-            }
-            a(i,j,k) = v;
-        });
-    }
+    // the ocean as fresh water. A box that does not reach the ground gets zero.
+    surface_precip_accum_k0(accum_2d, micro->Get_Surface_Precip_Accumulation_Ptrs(lev),
+                            geom[lev].Domain().smallEnd(2));
 }
 
 void
