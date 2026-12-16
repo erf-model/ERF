@@ -1,2 +1,2 @@
-# fcompare for an image with no GPU build to supply it (erf-portable-arm): loaded as an extra cache for its erf_full build.
+# fcompare, built with erf_full in both images (an extra cache for that build), so it runs on hosts without a GPU.
 set(ERF_ENABLE_FCOMPARE ON CACHE BOOL "")
