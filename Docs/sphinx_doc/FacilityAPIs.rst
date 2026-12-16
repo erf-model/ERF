@@ -76,16 +76,43 @@ account system; NERSC's documentation gives the steps. Its tokens are not the Gl
 Getting a Token
 ===============
 
-The IRI API's tokens are issued by Globus: each facility runs Globus Auth (https://docs.globus.org/api/auth/) for its IRI
-API, and issues its own token from a small command-line tool:
+The IRI API's tokens are issued by Globus (https://docs.globus.org/api/auth/). The IRI token project
+(https://github.com/NERSC/iri-api-get-globus-token) ships a pip package, ``nersc-tokens`` (PyPI 0.1.1, Python 3.10+,
+``--facilities nersc alcf``), and the original standalone script ``get_globus_token.py``; this page uses the script
+and does not cover the package (untested by this page's author). The script gets tokens for both the NERSC IRI API
+and the ALCF IRI API, and saves them to ``~/.globus/auth_tokens.json`` (written with private, ``0600``,
+permissions); its flags are documented in the project's README under the standalone-script heading:
 
 .. code-block:: shell
 
-   pip install nersc-tokens          # NERSC: Globus access tokens for the NERSC IRI API
-   nersc-tokens login iri            # once: opens a URL to sign in with your NERSC account
-   export IRI_TOKEN=$(nersc-tokens get-token iri)
+   python -m pip install 'globus-sdk>=3.65.0'   # prerequisite (Python 3.10+)
+   git clone https://github.com/NERSC/iri-api-get-globus-token.git
+   cd iri-api-get-globus-token
+   python get_globus_token.py                        # both facilities: opens a Globus URL to sign in once
+   python get_globus_token.py --facilities nersc     # one facility only
+   python get_globus_token.py --refresh-only         # reuse/refresh saved tokens, no browser login
+   python get_globus_token.py --validate-iri         # check the token against each facility's IRI API
+   python get_globus_token.py --print-token          # print the access token(s); logs may expose them
 
-   pip install alcf-tokens           # ALCF
+One login yields both facilities' tokens in the usual case. ALCF's IRI API may require the ALCF identity to be the
+primary Globus identity: a NERSC-primary account with ALCF linked underneath can get a rejected ALCF token; the
+project README's troubleshooting section gives the recovery path.
+
+The NERSC IRI and ALCF IRI access tokens are in that file's ``other_tokens``; set ``export IRI_TOKEN=<token>`` from
+it (or from ``--print-token``) for the calls below. Example token file paths (comments, not commands):
+
+.. code-block:: shell
+
+   #   ~/.globus/auth_tokens.json                                      default location, written 0600
+   #   python get_globus_token.py --token-file /path/to/auth_tokens.json   custom location, also written 0600
+   #   export IRI_TOKEN=<access token from that file>                  e.g. as printed by --print-token
+
+ALCF also ships its own client, ``alcf-tokens`` (https://pypi.org/project/alcf-tokens/), as a secondary, ALCF-only
+option:
+
+.. code-block:: shell
+
+   pip install alcf-tokens
    alcf-tokens login iri             # once: sign in with your ALCF account
    export IRI_TOKEN=$(alcf-tokens get-token iri)
 
