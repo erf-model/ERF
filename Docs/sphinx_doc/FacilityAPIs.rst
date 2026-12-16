@@ -25,8 +25,8 @@ two of them:
 
 .. warning::
 
-   **Experimental.** Submitting through these APIs is one possible path for workflows and agents, not the supported way to
-   run ERF at these facilities: the batch scripts in the facility guides are. The IRI API is still changing (a version 2 is
+   **Experimental.** Submitting through these APIs is one possible path for workflows and agents. The supported way to
+   run ERF at these facilities is the batch scripts in the facility guides. The IRI API is still changing (a version 2 is
    in development), and what each facility accepts, tokens included, may change with it.
 
 What Both Facilities Publish
@@ -46,7 +46,7 @@ The ones a run needs, after the facility's base URL:
   ``active``, ``completed``, ``failed`` or ``canceled``.
 * ``DELETE /api/v1/compute/cancel/{resource_id}/{job_id}`` cancels it.
 
-Every call except the resource list and the status calls below needs a bearer token.
+Every call except the resource list and the center-status calls below needs a bearer token.
 
 Center Status
 -------------
