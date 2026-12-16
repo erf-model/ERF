@@ -1,7 +1,7 @@
 # erf-portable (linux/amd64): ERF for x86_64 hosts, with and without NVIDIA A100 GPUs, in one image:
 #   /opt/erf/bin/erf_full   CPU: RRTMGP, Noah-MP, parallel HDF5 and NetCDF, FFT
 #   /opt/erf/bin/erf_min    CPU: lean (no radiation, land model, HDF5 or NetCDF)
-#   /opt/erf/bin/erf_cuda   GPU, sm_80 only: the full feature set
+#   /opt/erf/bin/erf_cuda   GPU, sm_80 only: RRTMGP, Noah-MP, parallel HDF5 and NetCDF (no FFT)
 #   /opt/erf/bin/fcompare   AMReX's plotfile comparison
 # CUDA 13 on Ubuntu 24.04 (glibc 2.39), and MPICH 4.2.2 (the libmpi.so.12 ABI, which a facility's Cray MPICH can replace at run time).
 # Built by build_erf_container.sh --target erf-portable, which makes the context: src/ (the dependency tarballs and erf-src.tar.gz)

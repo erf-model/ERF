@@ -222,7 +222,7 @@ so the same commands and job scripts work with either:
      - CPU, lean: no radiation, land model, HDF5 or NetCDF
      - the same
    * - ``/opt/erf/bin/erf_cuda``
-     - NVIDIA A100 (``sm_80``, as on Perlmutter and Polaris), the full feature set
+     - NVIDIA A100 (``sm_80``, as on Perlmutter and Polaris): RRTMGP radiation, Noah-MP land, parallel HDF5 and NetCDF; no FFT
      - none
    * - ``/opt/erf/bin/fcompare``
      - AMReX's plotfile comparison
