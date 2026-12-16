@@ -289,6 +289,10 @@ Running on a workstation
 (``HYDRA_LAUNCHER=fork`` in ``erf-portable``, ``OMPI_MCA_plm=isolated`` and the run-as-root variables in ``erf-portable-arm``), since
 there is no ``ssh`` in either.
 
+To change a setting for one run, give it after the inputs file (``erf_full inputs max_step=10 erf.plot_int_1=10``) or edit its line in
+place: ERF stops with an error when an inputs file sets the same key twice (``CheckForDuplicateInputs`` in ``Source/ERF_InputsName.H``;
+command-line values are not checked and override the file's), so appending a line for a key the file already sets fails.
+
 Running on Perlmutter (NERSC)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
