@@ -1,7 +1,7 @@
 # Settings every erf-portable executable shares, loaded after the feature file (the first value set wins):
 #   cmake -C <features>.cmake [-C <toolchain>.cmake] [-C <extra>.cmake] -C erf_common.cmake -C <target>.cmake
-# The image builds from a source tarball, so ERF's version lookup is off; EKAT still needs git's path for its own
-# FetchContent, which build_erf_portable.sh passes as GIT_EXECUTABLE.
+# The image builds from a source tarball, so ERF's version lookup is off. build_erf_portable.sh still passes GIT_EXECUTABLE, as in
+# the tested build; it was for EKAT's FetchContent, and EKAT is no longer used (#5382).
 set(CMAKE_BUILD_TYPE Release CACHE STRING "")
 set(ERF_DIM 3 CACHE STRING "")
 set(CMAKE_C_COMPILER gcc CACHE STRING "")

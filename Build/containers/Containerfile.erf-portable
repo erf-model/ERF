@@ -15,7 +15,8 @@ ARG ERF_COMMIT
 ARG ERF_SRC_SHA256
 # Extra cache files for the GPU build only. A fallback without relocatable device code is GPU_CACHE="erf_portable_gpu_arch <your file>".
 ARG GPU_CACHE=erf_portable_gpu_arch
-# gfortran is for Noah-MP and RRTMGP; git is for EKAT's FetchContent (spdlog, pinned by commit in EKAT).
+# gfortran is for Noah-MP and RRTMGP. git was for EKAT's FetchContent; EKAT was replaced by Kokkos (#5382) before the tested commit,
+# and git is kept only because the image was built and tested with it.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       gcc g++ gfortran make perl file cmake python3 pkg-config git ca-certificates zlib1g-dev libxml2-dev && rm -rf /var/lib/apt/lists/* && \
     mkdir -p /pins && dpkg-query -W -f '${Package} ${Version}\n' | sort > /pins/installed-debs.txt
@@ -27,7 +28,7 @@ COPY src/ /src/
 RUN test -n "${ERF_COMMIT}" && cd /src && grep -E '  (mpich|fftw|hdf5|netcdf)' /containers/sources.sha256 | sha256sum --strict -c - && \
     echo "${ERF_SRC_SHA256}  erf-src.tar.gz" | sha256sum --strict -c -
 
-# MPICH 4.2.2 (ch3) with Fortran: EKAT (RRTMGP) and Noah-MP find MPI with its Fortran component, and libmpifort.so.12 is the Fortran
+# MPICH 4.2.2 (ch3) with Fortran: Noah-MP finds MPI with its Fortran component, and libmpifort.so.12 is the Fortran
 # ABI Cray's lib-abi-mpich also ships.
 RUN cd /src && tar -xzf mpich-4.2.2.tar.gz && cd mpich-4.2.2 && \
     ./configure --prefix=/opt/mpich --enable-fortran=all FC=gfortran --with-device=ch3 --enable-shared --disable-static && \
