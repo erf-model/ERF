@@ -20,6 +20,9 @@ Each leg ran in its own directory under run_dir and wrote a plotfile every step:
             must appear as in noregrid, and on the step each appears its soil temperature,
             soil wetness and vegetation fraction must be those of its own file, which differ
             from d01's (make_wrfinput.SLM_LAND), not its parent's
+  slm_twostream
+            a vertically refined, shallow delayed d02 with SLM and TwoStream: its DZS must
+            be its own file's values, which differ from the configured d01 defaults
 """
 
 import argparse
@@ -119,6 +122,28 @@ def check_slm_land(leg, read_fields):
         print(f"{leg.name}: {name} holds the land state of its own file on {first.name}")
 
 
+def check_slm_twostream_dzs(leg, read_fields):
+    """The shallow, vertically refined delayed d02 must retain its file's DZS, not the
+    configured d01 default. This is stable through the first SLM step and detects a missing
+    write to soil_thickness without depending on allocator contents."""
+    from make_wrfinput import SLM_LAND  # noqa: E402 (beside this script)
+    lsm = sorted(p for p in leg.glob("plt_lsm_?????") if (p / "Header").exists())
+    first = next((p for p in lsm if levels(p) > 1), None)
+    if first is None:
+        raise AssertionError(f"{leg}: no SLM plotfile has delayed level 1")
+    own = read_fields(str(first), ["soil_thickness"], 1)[1]["soil_thickness"]
+    want = SLM_LAND["d02"]["DZS"]
+    (ilo, jlo, _), (ihi, jhi, _) = D02
+    for i in range(ilo, ihi + 1):
+        for j in range(jlo, jhi + 1):
+            for layer, dz in enumerate(reversed(want)):
+                got = own[i][j][layer]
+                if abs(got - dz) > 1.0e-12:
+                    raise AssertionError(f"{first}: d02 soil thickness at ({i},{j}), layer "
+                                         f"{layer} is {got}, its file gives {dz}")
+    print(f"{leg.name}: delayed d02 retains its file's DZS on {first.name}")
+
+
 def same_files(a, b, names):
     """Compare the plotfiles of two legs byte for byte (job_info holds wall-clock data)."""
     compared = 0
@@ -149,6 +174,7 @@ def main():
     check_timing(args.run_dir / "dt02", (2.0, 4.0), _read_cell_h)
     check_timing(args.run_dir / "slm", (2.0, 4.0), _read_cell_h)
     check_slm_land(args.run_dir / "slm", read_fields)
+    check_slm_twostream_dzs(args.run_dir / "slm_twostream", read_fields)
 
     names = [p.name for p in plotfiles(noregrid)]
     n = same_files(noregrid, args.run_dir / "regrid1", names)

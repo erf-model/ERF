@@ -72,8 +72,9 @@ run_leg(slm pass
   slm.parameter_file=${SLM_PARAMETER_FILE} slm.veg_dataset=modis slm.soil_dataset=stas
   erf.plot_lsm=true)
 # On a shallow delayed nest, SLM's first ground-energy solve consumes DZS immediately.
-# This used to see the just-allocated, unfilled s_depth field and abort; TwoStream supplies
-# the radiation forcing that exercises that solve.
+# d02 deliberately has different DZS from the configured d01 values: the checker verifies
+# that its own file overwrites the deterministic allocation default. TwoStream supplies the
+# radiation forcing that exercises that solve.
 run_leg(slm_twostream pass
   max_step=4 amr.max_level=1 "amr.ref_ratio_vect=2 2 2" amr.refine_whole_domain_dir=-1
   erf.refinement_indicators=box1 erf.box1.max_level=1
@@ -88,7 +89,7 @@ run_leg(slm_twostream pass
   erf.radiation.tau_per_layer=0.0125 erf.radiation.tau_lw_per_layer=0.25
   erf.radiation.sw_visible_fraction=0.4 erf.fixed_solar_zenith_angle=0.5
   erf.fixed_total_solar_irradiance=1361 erf.rad_t_sfc=300
-  erf.radiation.diag_csv_enable=false erf.radiation.diag_stdout_enable=false)
+  erf.radiation.diag_csv_enable=false erf.radiation.diag_stdout_enable=false erf.plot_lsm=true)
 file(READ "${RUN_DIR}/slm_twostream/run.log" slm_twostream_log)
 if(NOT slm_twostream_log MATCHES "\\[Level 1 step 1\\] Advanced")
   message(FATAL_ERROR "The slm_twostream leg did not complete level 1's first delayed step; inspect ${RUN_DIR}/slm_twostream/run.log")
