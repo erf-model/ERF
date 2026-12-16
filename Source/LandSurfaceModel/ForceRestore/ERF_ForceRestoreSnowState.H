@@ -43,6 +43,9 @@ public:
      */
     enum Age : int { Density = 0, Albedo, FreshSnow, NumAge };
 
+    /** @brief Components of soil_water(lev) [kg/m^2]: melt plus sublimation, and the sublimation. */
+    enum SoilWater : int { SoilWaterTotal = 0, SoilWaterSublimation, NumSoilWater };
+
     /** @brief Domain sums of one step on one level (rank-reduced), for the log. */
     struct StepSums {
         amrex::Real snowfall = 0.0;      ///< [kg/m^2]
@@ -147,7 +150,12 @@ public:
         return defined(lev) ? m_totals[lev].get() : nullptr;
     }
 
-    /** @brief Water the last step() handed the soil [kg/m^2]: melt plus sublimation; or nullptr. */
+    /**
+     * @brief Water the last step() handed the soil [kg/m^2], or nullptr: component
+     * SoilWaterTotal is the melt plus the sublimation, SoilWaterSublimation the sublimation
+     * alone (the hydrology returns the latter to the surface layer only as far as the
+     * balance took it from there; ForceRestoreHydrology::step).
+     */
     [[nodiscard]] const amrex::MultiFab* soil_water (int lev) const noexcept {
         return defined(lev) ? m_soil_water[lev].get() : nullptr;
     }
@@ -166,7 +174,7 @@ public:
 private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_swe;          ///< W_n
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_totals;       ///< Total components
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_soil_water;   ///< melt + sublimation of the last step
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_soil_water;   ///< SoilWater components of the last step
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_age;          ///< Age components (seb_snow_ageing_enable)
     amrex::Real m_restart_density = amrex::Real(100.0);             ///< Density of the snow of a checkpoint without Age [kg/m^3]
     amrex::Real m_restart_albedo = amrex::Real(0.70);               ///< Albedo of the snow of a checkpoint without Age [-]

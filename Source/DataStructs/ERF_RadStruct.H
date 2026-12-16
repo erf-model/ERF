@@ -1280,7 +1280,7 @@ public:
    * - erf.radiation.seb_prognostic_t_min_k (real, optional, default 200.0)
    * - erf.radiation.seb_prognostic_t_max_k (real, optional, default 340.0)
    * - erf.radiation.seb_prognostic_q_min (real, optional, default 0.0, clamped to [0, 1])
-   * - erf.radiation.seb_prognostic_q_max (real, optional, default 1.0, clamped to [0, 1])
+   * - erf.radiation.seb_prognostic_q_max (real, optional, default 1.0, clamped to [0, 1]; at least 0.476 with seb_moisture_c1_from_soil, seb_soil_type_from_file and rain, stops at start-up otherwise)
    * - erf.radiation.seb_precipitation_source (string "none"|"microphysics", optional, default "none")
    * - erf.radiation.seb_soil_porosity (real, needed with rain or the deep reservoir unless seb_soil_type, in (0, 1]; above fc with drainage; at most seb_prognostic_q_max with rain)
    * - erf.radiation.seb_deep_prognostic_enable (bool, optional, default false)
@@ -2394,6 +2394,28 @@ public:
                        ") must be at or above erf.radiation.seb_soil_porosity (" +
                        std::to_string(seb_soil_porosity) + ") with seb_precipitation_source = "
                        "microphysics: a lower cap would remove rain without counting it as runoff");
+      }
+      // With C1 from the soil and a soil map, the surface layer of each column holds up to
+      // the porosity of its own category (SEBMoistureC1::w_sat), not seb_soil_porosity: the
+      // cap must not lie below the largest porosity a column with C1 can have.
+      if (seb_precipitation_source == SEBPrecipitationSource::Microphysics &&
+          seb_moisture_c1_from_soil && seb_soil_type_from_file) {
+          amrex::Real w_sat_max = seb_soil_porosity;
+          for (int cat = 1; cat <= 19; ++cat) {
+              const NoahMPSoilParams* soil = noahmp_soil_params(cat);
+              if (soil != nullptr && seb_np89_c1_sat(cat) > 0.0) {
+                  w_sat_max = amrex::max(w_sat_max, soil->smc_max);
+              }
+          }
+          if (seb_prognostic_q_max < w_sat_max) {
+              amrex::Abort("erf.radiation.seb_prognostic_q_max (" +
+                           std::to_string(seb_prognostic_q_max) + ") must be at or above " +
+                           std::to_string(w_sat_max) + ", the largest porosity of a soil "
+                           "category with C1, with seb_moisture_c1_from_soil, "
+                           "seb_soil_type_from_file and seb_precipitation_source = "
+                           "microphysics: a lower cap would remove rain without counting it "
+                           "as runoff");
+          }
       }
   }
 

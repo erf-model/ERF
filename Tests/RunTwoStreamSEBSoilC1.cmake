@@ -10,6 +10,9 @@
 #   veg_on, veg_off     the same pair on VEG_INPUT (loam under grassland, the surface layer
 #              with the balance's moisture): C1 takes the bare-soil share of the latent
 #              heat only, and the transpiration does not leave the surface layer;
+#   veg_melt_on, veg_melt_off   the veg pair under the melt legs' snow: the snow's
+#              sublimation, part of the evaporation, returns to the surface layer at the
+#              bare-soil share only, the share the balance took from it;
 #   restart    the on leg checkpointed half-way and restarted: its last 2D plotfile equals
 #              the on leg's;
 #   two_level  the on leg with a level 1 made half-way over the middle half of x
@@ -86,7 +89,7 @@ endfunction()
 file(REMOVE "${WORKING_DIRECTORY}/checker.log")
 
 # The deck reads input_sounding from where it runs.
-foreach(leg on off melt_on melt_off veg_on veg_off veg_run veg_restart restart two_level)
+foreach(leg on off melt_on melt_off veg_on veg_off veg_melt_on veg_melt_off veg_run veg_restart restart two_level)
     file(REMOVE_RECURSE "${WORKING_DIRECTORY}/${leg}")
     file(MAKE_DIRECTORY "${WORKING_DIRECTORY}/${leg}")
     file(COPY "${input_dir}/input_sounding" DESTINATION "${WORKING_DIRECTORY}/${leg}")
@@ -107,6 +110,12 @@ set(veg_vars "erf.plot2d_vars_1=seb_t_sfc seb_q_sfc seb_q_deep seb_lh seb_moistu
 run_in(veg_on simulation.log FALSE ${VEG_INPUT} 1 ${flag}=true "${veg_vars}")
 run_in(veg_off simulation.log FALSE ${VEG_INPUT} 1 "${veg_vars}")
 check(pair --on "${WORKING_DIRECTORY}/veg_on" --off "${WORKING_DIRECTORY}/veg_off" --share)
+
+set(veg_melt_vars "erf.plot2d_vars_1=seb_t_sfc seb_q_sfc seb_q_deep seb_lh seb_moisture_c1 seb_ground_evaporation_share seb_snow_sublimation_total")
+run_in(veg_melt_on simulation.log FALSE ${VEG_INPUT} 1 ${melt} ${flag}=true "${veg_melt_vars}")
+run_in(veg_melt_off simulation.log FALSE ${VEG_INPUT} 1 ${melt} "${veg_melt_vars}")
+check(pair --on "${WORKING_DIRECTORY}/veg_melt_on" --off "${WORKING_DIRECTORY}/veg_melt_off"
+      --share --sublimation --min-water 5.0e-3 --rel 1.0e-11)
 
 # Checkpointed half-way, then restarted from that checkpoint.
 math(EXPR chk_step "${STEPS} / 2")

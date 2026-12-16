@@ -1392,6 +1392,12 @@ water of the surface reaches in a day. A wet soil carries water down quickly, so
 evaporation and the rain change the surface layer little (:math:`C_1 < 1`); a dry soil
 keeps them near the surface (:math:`C_1 \gg 1`). For loam :math:`C_1` is 0.19 at
 saturation, 1.47 at :math:`q_s = 0.25`, 3.30 at 0.20 and 184 at the wilting point 0.066.
+Below the wilting point :math:`C_1` is held at its value there, as NP89 do. Noah-MP's wilting
+points are low, so that value is, for :math:`d_s` = 0.1 m (it scales with :math:`d_s/0.1`), 88
+(silt loam) to 3144 (sandy clay), and 379 for sand; NP89's Fig. 4 shows :math:`C_1` up to about
+16. Near the wilting point a small evaporation or rain therefore moves :math:`q_s` far: one hour
+of a latent heat flux of 50 W m\ :sup:`-2` from 0.01 above the wilting point takes :math:`q_s`
+to its lower bound in every category with :math:`C_1` except silt loam. The update stays bounded (it is exact over the step, then clamped).
 
 **The update over a step.** :math:`C_1` changes by orders of magnitude across the range of
 :math:`q_s`, so taking it at the start of the step would make the result depend on
@@ -1439,7 +1445,11 @@ output ``seb_ground_evaporation_share`` gives :math:`s`.
 **What it changes.** The evaporation from the bare soil (the moisture update of the balance)
 and, with ``seb_precipitation_source``, the rain and the snow layer's water (its melt, and
 the sublimation the balance took from the soil; the hydrology) enter the surface layer through
-:math:`C_1`. The rain that runs off is taken from the column, at most the step's rain, so
+:math:`C_1`. The balance takes only the share :math:`s` of the evaporation from the surface
+layer, so the snow's sublimation, part of that evaporation, returns to the surface layer at
+:math:`s` (taken in [0, 1]) and, with ``seb_deep_prognostic_enable``, to the deep reservoir in
+full; the rest of it was never taken from the surface layer, and without the deep reservoir it
+goes to no reservoir, as the transpiration does. The rain that runs off is taken from the column, at most the step's rain, so
 the water of the column still balances: the deep reservoir takes the rest as before. The
 surface layer is bounded, and its runoff starts, at the column's own :math:`w_{\text{sat}}`,
 the porosity :math:`C_1` takes (with ``seb_soil_type_from_file``, that of the column's
@@ -1470,7 +1480,11 @@ NP89: 1 mm of rain lifts loam at the wilting point from 0.066 to 0.189 (0.076 wi
 :math:`C_1 = 1`), and 8 h of 20 W m\ :sup:`-2` of dew lifts it to 0.138. :math:`q_s` under
 :math:`C_1` is therefore not a water budget of the surface layer; the column's water,
 :math:`q_{\text{deep}}`, is. A land column of a map category without a Table 2 texture keeps
-the update without the input, transpiration included.
+the update without the input, transpiration included. In single precision the update goes
+through :math:`\Phi(q_s)` and back, so a change of :math:`q_s` near its rounding is lost or
+distorted: 1 s steps of :math:`10^{-5}` kg m\ :sup:`-2` s\ :sup:`-1` of evaporation for an
+hour change a nearly saturated sand by nothing (-3.8 x 10\ :sup:`-5` in double precision),
+and loam by 13 % too much (the update with :math:`C_1 = 1` errs by 11 % in the same test).
 
 The ground heat flux :math:`G` and the deep-soil reservoir values are the scalar defaults unless
 the land-surface model exposes them by name (``grdflx`` for the ground heat flux).
@@ -1617,13 +1631,17 @@ ground, as the last update used it:
    G_{\text{out}} = G + C_s \left( \frac{2\pi}{\tau} \right) (T_s^n - T_{\text{deep}}),
 
 with the :math:`T_s^n` the update started from (``seb_t_sfc`` of the plotfile one step earlier).
-The second term is zero where no update ran: without the prognostic mode, before a level's first
-update, on a water column, under a building footprint, and where a land-surface model owns the
-surface temperature. The update does not read this field and it is not checkpointed.
+The second term is zero where a land-surface model owns the surface temperature. The update does
+not read this field and it is not checkpointed, so with the prognostic mode the field is -999
+before a level's first update (the first plotfile of a run or of a restart, and a level a regrid
+has just made). It is -999 on water columns, under building footprints, and on a level whose
+balance does not run (a nest that does not reach the ground, or with
+``erf.ibseb.two_stream_buildings``), as the other force-restore outputs are.
 
-**What the field holds without an update:** with ``seb_prognostic_enable = false``, and in the
-first plotfile of a run or of a restart, the field is the input ``seb_grdflx_default`` alone
-(0 by default). It is then an input written back, not a computed flux.
+**What the field holds without an update:** with ``seb_prognostic_enable = false`` the field is
+the input ``seb_grdflx_default`` alone (0 by default), and -999 on water columns, under building
+footprints and on a level whose balance does not run. It is then an input written back, not a
+computed flux.
 
 **What this is and is not:** :math:`G_{\text{out}}` is the heat that leaves the bottom of the
 surface layer. The heat that enters it through the surface is
@@ -1700,7 +1718,10 @@ The surface layer's runoff is at most the step's rain: water above :math:`w_{\te
 hydrology) is clamped off :math:`q_s` and stays in the column. The surface runoff is taken
 before the drainage, so water that never entered the soil does not drain. With rain,
 ``seb_prognostic_q_max`` must be at or above :math:`w_{\text{sat}}`; a lower cap would remove
-rain that the runoff does not count. When the balance skips a step (the first step of a level
+rain that the runoff does not count. With ``seb_moisture_c1_from_soil`` and
+``seb_soil_type_from_file`` the surface layer of a column holds up to its category's porosity,
+so the cap must be at or above the largest porosity of a category with :math:`C_1` (0.476,
+silt loam); the run stops at start-up otherwise. When the balance skips a step (the first step of a level
 built from a coarser one), that step's rain is carried into the next: the next step's rain rate
 is the mean over both steps, and the step takes the rain of both. A rain rate is used once: a
 step that runs without a new rate (a level whose radiation is interpolated from the coarser
