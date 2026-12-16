@@ -581,6 +581,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/IO/ERF_BuildDescription.cpp
        ${SRC_DIR}/IO/ERF_InputPreflight.cpp
        ${SRC_DIR}/IO/ERF_NoahMPGitHash.cpp
+       ${SRC_DIR}/IO/ERF_SourceCommit.cpp
        ${SRC_DIR}/IO/ERF_ConsoleIO.cpp
        ${SRC_DIR}/IO/ERF_ReadFromERFBdy.cpp
        ${SRC_DIR}/IO/ERF_WriteERFBdy.cpp
@@ -738,6 +739,15 @@ function(build_erf_lib erf_lib_name)
 
   include(AMReXBuildInfo)
   generate_buildinfo(${erf_lib_name} ${PROJECT_SOURCE_DIR})
+
+  # A source tree with no .git (a source tarball, as container builds use) leaves
+  # the ERF hash slot above empty, so job_info would name no ERF commit. The
+  # builder can give it here; it is compiled into ERF_SourceCommit.cpp alone, as
+  # the Noah-MP hash below is, and job_info writes it only when git describe
+  # found nothing.
+  set(ERF_SOURCE_COMMIT "" CACHE STRING "ERF commit of a source tree without .git, for job_info")
+  set_source_files_properties(${SRC_DIR}/IO/ERF_SourceCommit.cpp PROPERTIES
+    COMPILE_DEFINITIONS "ERF_SOURCE_COMMIT=\"${ERF_SOURCE_COMMIT}\"")
 
   # AMReX's generate_buildinfo() hard-codes exactly two hash slots (the app and
   # AMReX), so the Noah-MP hash is captured here instead and compiled into
