@@ -84,7 +84,7 @@ requirements and its flags (one facility only, refreshing without a new login, c
 
 .. code-block:: shell
 
-   python -m pip install globus-sdk          # see the README for the Python and globus-sdk versions
+   python -m pip install 'globus-sdk>=3.65.0'   # prerequisite (Python 3.10+)
    git clone https://github.com/NERSC/iri-api-get-globus-token.git
    cd iri-api-get-globus-token
    python get_globus_token.py                # both facilities: opens a Globus URL to sign in once
