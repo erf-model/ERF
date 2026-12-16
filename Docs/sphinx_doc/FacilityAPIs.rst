@@ -23,8 +23,8 @@ documentation:
    :ref:`sec:aurora_build_run`). The IRI API is still changing (a version 2 is in development), and what each facility
    accepts may change with it. None of the requests below has been submitted through the API as written.
 
-Put the token in ``IRI_TOKEN``, in the environment of the shell or the workflow that submits. Never write it into an inputs file, a run
-directory, a job request or the container's environment.
+Put the token in ``IRI_TOKEN``, in the environment of the shell or the workflow that submits. Never write it into an
+inputs file, a run directory, a job request or the container's environment.
 
 Status Checks
 -------------
@@ -86,7 +86,8 @@ the IRI project's NERSC GPU example does. ``environment`` and ``launcher`` are N
 ``<run_dir>/m8`` with its own inputs file, run at once on two nodes, one GPU each, and the job succeeds only if every
 member does. The script starts eight one-GPU steps in the background, as NERSC documents for parallel single-GPU tasks
 (https://docs.nersc.gov/systems/perlmutter/running-jobs/#single-gpu-tasks-in-parallel), then waits. Each member is one
-rank without the host's MPI (``--mpi=none``), so none uses the network, which takes at most three applications per node.
+rank without the host's MPI (``--mpi=none``), so none uses the network: NERSC allows at most three applications per node
+on it (https://docs.nersc.gov/jobs/examples/#multiple-parallel-jobs-while-sharing-nodes), and this layout runs four.
 ``"launcher": "single"`` asks NERSC to run the script once, outside any ``srun`` step, so that it can start its own
 steps; whether NERSC's IRI API honours it has not been checked.
 
@@ -125,6 +126,31 @@ ALCF's IRI API documentation gives for Polaris.
      "stdout_path": "<run_dir>/erf.out",
      "stderr_path": "<run_dir>/erf.err",
      "resources": {"node_count": 1},
+     "attributes": {
+       "duration": 1200,
+       "queue_name": "debug",
+       "account": "<project>",
+       "custom_attributes": {"filesystems": "home:eagle"}
+     }
+   }
+
+**Polaris (ALCF): an ensemble in one job.** The same eight members on two nodes, one GPU each, under GNU parallel:
+slot ``{%}`` (1 to 8) picks the member's node from ``$PBS_NODEFILE`` and its GPU on that node, and one ``mpiexec -n 1``
+per member starts its container there. ``--cleanenv`` keeps the host's MPI environment out, so ERF runs as one rank on
+the image's own MPICH; ``CUDA_VISIBLE_DEVICES`` is passed in explicitly. ``--cpu-bind none``: Polaris's default binding
+pinned such a member to one CPU, and it ran about two hundred times slower. As on Perlmutter, the job succeeds only if
+every member does.
+
+.. code-block:: json
+
+   {
+     "name": "erf-portable-ensemble",
+     "directory": "<run_dir>",
+     "executable": "/bin/bash",
+     "arguments": ["-lc", "module use /soft/modulefiles && module load spack-pe-base/0.10.1 apptainer/1.4.1 parallel && cd <run_dir> && parallel --will-cite -j 8 'host=$(sed -n \"$(( ({%} - 1) / 4 + 1 ))p\" $PBS_NODEFILE); mpiexec --hosts $host -n 1 --ppn 1 --no-transfer --cpu-bind none apptainer exec --fakeroot --nv --cleanenv --env HDF5_USE_FILE_LOCKING=FALSE --env CUDA_VISIBLE_DEVICES=$(( ({%} - 1) % 4 )) -B <run_dir>/{}:/run --pwd /run <sif> /opt/erf/bin/erf_cuda inputs > {}/erf.log 2>&1 && echo ok > {}/exit_status || echo failed > {}/exit_status' ::: m1 m2 m3 m4 m5 m6 m7 m8; test \"$(grep -lx ok m?/exit_status | wc -l)\" -eq 8"],
+     "stdout_path": "<run_dir>/ensemble.out",
+     "stderr_path": "<run_dir>/ensemble.err",
+     "resources": {"node_count": 2},
      "attributes": {
        "duration": 1200,
        "queue_name": "debug",
