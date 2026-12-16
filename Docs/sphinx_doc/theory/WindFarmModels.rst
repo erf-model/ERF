@@ -345,7 +345,7 @@ An iterative procedure is needed to compute the source terms, and is as follows:
 Power output of the wind farm
 ------------------------------------------------------------
 
-For the actuator disk models, the power output of the wind farm is computed at every time step from the
+The power output of the wind farm is computed at every level 0 time step from the
 power curve of the wind turbine, i.e. the table of wind speed vs. power production given in
 ``erf.windfarm_spec_table`` (see :ref:`Inputs<sec:WindFarmInputs>`). The steps are as follows.
 
@@ -357,7 +357,13 @@ power curve of the wind turbine, i.e. the table of wind speed vs. power producti
 
       \overline{U}_i = \frac{1}{N_i}\sum_{n=1}^{N_i}\sqrt{u_n^2 + v_n^2},
 
-   where :math:`u_n` and :math:`v_n` are the horizontal components of velocity in the cell :math:`n`.
+   where :math:`u_n` and :math:`v_n` are the horizontal components of velocity for the cell :math:`n`.
+   Note that these are the face-based (staggered) velocities and not the cell-centered velocities -- for
+   a cell with indices :math:`(i,j,k)`, :math:`u_n` is the x-velocity on its low-side x-face
+   :math:`(i-1/2,j,k)` and :math:`v_n` is the y-velocity on its low-side y-face :math:`(i,j-1/2,k)`.
+   Hence, :math:`\overline{U}_i` will differ slightly from the value computed using the cell-centered
+   ``x_velocity`` and ``y_velocity`` in the plotfiles, which are the averages of the velocities on the
+   two opposite faces of the cell.
 
 2. Compute the power output of the turbine, :math:`P_i`, by linear interpolation of the power curve at the
    average freestream velocity. If :math:`U_m \le \overline{U}_i \le U_{m+1}`, where :math:`U_m` and :math:`P_m`
@@ -368,8 +374,11 @@ power curve of the wind turbine, i.e. the table of wind speed vs. power producti
       P_i = P_m + \left(P_{m+1}-P_m\right)\frac{\overline{U}_i - U_m}{U_{m+1}-U_m}.
 
    If the average freestream velocity is outside the range of wind speeds in the table, the power is
-   linearly extrapolated using the two nearest entries of the table. Hence, the table should cover the
-   range of wind speeds expected in the simulation.
+   linearly extrapolated using the two nearest entries of the table, and then limited to the range
+   :math:`[0, P_\text{max}]`, where :math:`P_\text{max}` is the maximum power in the table. Hence, a turbine
+   below the cut-in wind speed does not produce negative power. A turbine whose sampling disk does not
+   contain any mesh cells (:math:`N_i = 0`, for example, when the sampling disk is outside the domain) has no
+   freestream velocity, and does not contribute to the total power output.
 
 3. Sum the power output of all the :math:`N_t` turbines to get the total power output of the wind farm
 
@@ -377,9 +386,11 @@ power curve of the wind turbine, i.e. the table of wind speed vs. power producti
 
       P_\text{total} = \sum_{i=1}^{N_t} P_i.
 
-The time and the total power output (in kW, the units of the power curve) are written at every time step to the file
+The time and the total power output (in kW, the units of the power curve) are written to the file
 ``power_output_SimpleAD.txt`` for the simplified actuator disk model and ``power_output_GeneralAD.txt`` for the
-generalized actuator disk model.
+generalized actuator disk model. With mesh refinement (``amr.max_level >= 1``), the power output is computed
+and written only on level 0 (the coarsest level), using the level 0 velocity field, so that the file has one
+line per level 0 time step.
 
 .. _sec:WindFarmInputs:
 
