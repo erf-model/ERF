@@ -292,10 +292,14 @@ there is no ``ssh`` in either.
 Running on Perlmutter (NERSC)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``erf-portable`` runs with ``podman-hpc``. Make a built image usable from compute nodes once:
+``erf-portable`` runs with ``podman-hpc``. Keep a built image in both forms: save it as a docker archive first, then make it
+usable from compute nodes with ``migrate``. Once only the squashed copy is left, it cannot be saved (``podman-hpc save``
+answers "image not known"), so it cannot be taken to another facility such as Polaris without building it again.
 
 .. code:: shell
 
+   podman-hpc save --format docker-archive -o erf-portable_<commit>.docker.tar erf-portable:<commit>
+   sha256sum erf-portable_<commit>.docker.tar > erf-portable_<commit>.docker.tar.sha256
    podman-hpc --squash-dir <image store> migrate erf-portable:<commit>
 
 then, in a job (``Build/containers/perlmutter/run_erf_portable.sbatch`` is a complete one):
