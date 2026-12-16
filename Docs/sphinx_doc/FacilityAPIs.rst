@@ -30,7 +30,7 @@ two of them:
    in development), and what each facility accepts, tokens included, may change with it.
 
 What Both Facilities Publish
-============================
+----------------------------
 
 Each facility serves its own OpenAPI document for its IRI API, which says what its service supports:
 
@@ -49,7 +49,7 @@ The ones a run needs, after the facility's base URL:
 Every call except the resource list and the status calls below needs a bearer token.
 
 Center Status
-=============
+-------------
 
 Before submitting, or when a run is stuck in the queue, a workflow can ask whether the system is up. None of these calls
 needs a token.
@@ -74,7 +74,7 @@ The SFAPI's other calls (submitting jobs, accounting) need a token from an SF AP
 account system; NERSC's documentation gives the steps. Its tokens are not the Globus tokens the IRI API takes.
 
 Getting a Token
-===============
+---------------
 
 The IRI API's tokens are issued by Globus (https://docs.globus.org/api/auth/). The IRI token project
 (https://github.com/NERSC/iri-api-get-globus-token) ships a pip package, ``nersc-tokens`` (PyPI 0.1.1, Python 3.10+,
@@ -125,7 +125,7 @@ returns 401. Access to the IRI API may have to be enabled for your account separ
 still gets 401 or 403, ask the facility.
 
 Finding the Compute Resource
-============================
+----------------------------
 
 Look the resource up by name rather than copying its id, so the script follows the facility if the id changes:
 
@@ -144,7 +144,7 @@ compute resource too, as ``"login"``, and the script leaves them out. At ALCF th
 ``"Polaris"`` and ``"Aurora"``.
 
 Job Requests
-============
+------------
 
 Each request below runs an ERF executable already built on that system, in a run directory that already holds the
 inputs file and whatever it reads. Replace ``<project>`` with the project the run is charged to, ``<run_dir>`` with the
@@ -216,7 +216,7 @@ project's NERSC example does (https://github.com/doe-iri/iri-facility-api-exampl
    }
 
 Submitting and Watching
-=======================
+-----------------------
 
 With the request in ``job.json`` and the resource id in ``RES``:
 
@@ -252,7 +252,7 @@ with the same ``Authorization`` header. The same in Python, with ``requests``:
    print(job_id, status.get("state"), status.get("exit_code"))
 
 Recording the Run
-=================
+-----------------
 
 Keep the job ``id`` the API returns with the run's own record: it names the job to the API, and it may differ from the
 scheduler's job id. ERF writes its provenance into every plotfile and checkpoint (:ref:`sec:Provenance`) whichever way
