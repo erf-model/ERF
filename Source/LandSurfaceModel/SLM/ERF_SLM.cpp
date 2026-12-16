@@ -672,6 +672,10 @@ void SLM::init_from_inputs ()
         amrex::Abort("SLM: slm.veg_dataset = usgs is not supported when initializing from WRFInput or Metgrid; "
                      "land-category handling assumes MODIS numbering (water = 17, lake = 21)");
     }
+    if (interpolate_lai && amrex::toLower(veg_dataset) == "usgs") {
+        amrex::Abort("SLM: slm.interpolate_lai requires slm.veg_dataset = modis; "
+                     "seasonal LAI/SAI handling assumes MODIS land-category numbering");
+    }
 
     if (use_param_file) {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(use_wrf_lai != use_param_file, "Cannot use parameter file and parameter table, must choose one method");
@@ -811,10 +815,7 @@ void SLM::init_from_inputs ()
             pp.gettable("lai", lai_table);
             pp.gettable("sai", sai_table);
         } else if (use_param_file) {
-            const std::string veg_param_key =
-                (amrex::toLower(veg_dataset) == "usgs")
-                    ? "noahmp_usgs_parameters" : "noahmp_modis_parameters";
-            const auto& veg_params = full_params.at(veg_param_key);
+            const auto& veg_params = full_params.at("noahmp_modis_parameters");
             const std::array<const char*, 12> month_names = {
                 "jan", "feb", "mar", "apr", "may", "jun",
                 "jul", "aug", "sep", "oct", "nov", "dec"};
@@ -3230,7 +3231,6 @@ void SLM::init_from_params ()
     for (amrex::MFIter mfi(landtype, TileNoZ()); mfi.isValid(); ++mfi) {
         UpdateLAIParameters(mfi);
     }
-
 }
 
 /**
@@ -3390,10 +3390,13 @@ void SLM::UpdateLAI (const amrex::MFIter &mfi)
         box.makeSlab(2, 0);
         auto lai_input_arr = lsm_fab_vars[LsmVar_SLM::lai]->array(mfi);
         auto LAI_arr = LAI.const_array(mfi);
+        auto landmask_arr = landmask.const_array(mfi);
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
         {
-            lai_input_arr(i, j, d_khi_lsm) = LAI_arr(i, j, 0);
-            lai_input_arr(i, j, 0) = LAI_arr(i, j, 0);
+            if (landmask_arr(i, j, 0) == 1) {
+                lai_input_arr(i, j, d_khi_lsm) = LAI_arr(i, j, 0);
+                lai_input_arr(i, j, 0) = LAI_arr(i, j, 0);
+            }
         });
     }
 }

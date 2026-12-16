@@ -145,6 +145,7 @@ Parameter tables and external forcing
 |                                  |                                                          | ``stas_ruc``         |                  |
 +----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **slm.interpolate_lai**          | interpolate monthly LAI and SAI tables between months    | Boolean              | false            |
+|                                  | MODIS land categories only; USGS aborts                  |                      |                  |
 +----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **slm.lai**                      | monthly LAI table, one row per month and one column per  | Table of Reals;      | Noah-MP table    |
 |                                  | land type; overrides the parameter-file climatology      | 12 rows              | or required      |
