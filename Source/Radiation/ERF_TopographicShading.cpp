@@ -53,10 +53,6 @@ void TopographicShadingChoice::read (const std::string& prefix, Real solar_fixed
     latitude = solar_latitude;
     longitude = solar_longitude;
     radiation_interval = solar_radiation_interval;
-    // Both radiation models expose the same public fixed-sun input.  Query it
-    // here so the ray geometry uses that shared input rather than a
-    // scheme-specific storage detail.
-    pp.query("fixed_solar_zenith_angle", fixed_mu);
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(shadlen) && shadlen > 0,
         "erf.shadlen must be a positive finite horizontal distance in meters");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(shading_update_interval) &&
@@ -278,21 +274,22 @@ void TopographicShading::interpolate_from_coarse (int lev)
     set_sun(lev, c.calday, c.declin);
 }
 
-bool TopographicShading::shadows_need_update (int lev, double time, Real interval) const
+bool TopographicShading::shadows_need_update (int lev, double time, Real interval,
+                                              bool level_has_direct_sun) const
 {
     AMREX_ALWAYS_ASSERT(std::isfinite(time) && std::isfinite(interval) && interval >= 0);
     const auto& l = *m_levels.at(lev);
-    return !l.shadows_ready || has_direct_sun(lev) != l.shadows_had_direct_sun ||
+    return !l.shadows_ready || level_has_direct_sun != l.shadows_had_direct_sun ||
            interval == Real(0) || time < l.shadow_update_time ||
            time - l.shadow_update_time >= interval;
 }
 
-void TopographicShading::mark_shadows_updated (int lev, double time)
+void TopographicShading::mark_shadows_updated (int lev, double time, bool level_has_direct_sun)
 {
     AMREX_ALWAYS_ASSERT(std::isfinite(time));
     auto& l = *m_levels.at(lev);
     l.shadows_ready = true;
-    l.shadows_had_direct_sun = has_direct_sun(lev);
+    l.shadows_had_direct_sun = level_has_direct_sun;
     l.shadow_update_time = time;
 }
 

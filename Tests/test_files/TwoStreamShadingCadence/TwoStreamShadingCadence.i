@@ -1,8 +1,7 @@
-# Short moving-sun fixture for comparing every-sweep shadow searches with the
-# default 60 s cache.  The test runner may override max_step for a longer
-# benchmark without changing this CI-sized deck.
+# Short moving-sun fixture for comparing every-sweep shadow searches with a
+# one-second opt-in cache.  Four half-second steps cross the cache refresh.
 erf.prob_name = ABL
-max_step = 3
+max_step = 4
 stop_time = 1.0e6
 amrex.fpe_trap_invalid = 0
 
@@ -55,6 +54,7 @@ erf.init_type = input_sounding
 erf.input_sounding_file = input_sounding
 erf.use_gravity = true
 erf.fixed_dt = 0.5
+erf.fixed_dt_cfl_limit = false
 erf.les_type = Smagorinsky
 erf.Cs = 0.1
 erf.molec_diff_type = None

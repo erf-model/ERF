@@ -5742,9 +5742,11 @@ and ``erf.slope_rad`` to account for terrain slope.
      - ``25000`` (25 km)
    * - ``erf.shading_update_interval``
      - For TwoStream only, physical time in seconds between ray-traced shadow-mask
-       updates. A value of zero updates on every TwoStream sweep. The slope and
-       direct-flux corrections still use the current sweep every step.
-     - ``60`` s
+       updates. A value of zero (the default) updates on every TwoStream sweep.
+       The slope and direct-flux corrections still use the current sweep every step.
+       A nonzero cache interval is not restart-bitwise: its uncheckpointed mask is
+       refreshed at restart time.
+     - ``0`` s
    * - ``erf.fixed_solar_azimuth_angle``
      - Degrees clockwise from geographic north in ``[0, 360)``. Required with
        a positive ``erf.fixed_solar_zenith_angle`` when either correction is
@@ -5777,10 +5779,14 @@ ERF default and satisfies this requirement.
 at ``erf.rad_freq_in_steps`` (default ``1``). Both are held between radiation
 updates; there is no separate shadow-update interval. With TwoStream, the
 ray-traced terrain and building masks update every
-``erf.shading_update_interval`` seconds (default 60 s; zero means every
+``erf.shading_update_interval`` seconds (default zero, meaning every
 sweep), while slope incidence and the corrected surface forcing update every
 sweep. A transition between no direct beam and direct sunlight refreshes the
-TwoStream masks immediately. For the astronomical sun, RRTMGP ray direction and slope incidence use
+TwoStream masks immediately at the level scale. With per-column latitude and
+longitude, a column whose local sunrise follows the level-wide transition uses
+the cached mask until the next scheduled refresh. A nonzero cache interval is
+not restart-bitwise because the cached mask is not checkpointed and is refreshed
+at restart time. For the astronomical sun, RRTMGP ray direction and slope incidence use
 the midpoint of the upcoming radiation interval. Use a shorter interval to
 resolve moving shadows. Raw surface forcing is not checkpointed. After a
 restart or a level regrid, a full-column level with missing raw forcing runs

@@ -80,16 +80,21 @@ void ERF::advance_radiation (int lev,
         }
     }
     auto apply_terrain_radiation = [&] () {
+        // The level-wide direct-sun check is an MPI reduction.  Compute it once
+        // per TwoStream sweep and reuse it when the refreshed cache is marked.
+        const bool level_has_direct_sun = solverChoice.rad_type == RadiationType::TwoStream &&
+            topographic_radiation.has_direct_sun(lev);
         const bool update_shadows = solverChoice.rad_type != RadiationType::TwoStream ||
             topographic_radiation.shadows_need_update(lev, t_old[lev] + start_time,
-                topo_choice.shading_update_interval);
+                topo_choice.shading_update_interval, level_has_direct_sun);
         Vector<MultiFab*> outputs;
         if (m_SurfaceModel && solverChoice.rad_feeds_lsm()) {
             outputs = m_SurfaceModel->get_radiation_output_fields(lev);
         }
         topographic_radiation.apply(lev, topo_choice, outputs, update_shadows);
         if (solverChoice.rad_type == RadiationType::TwoStream && update_shadows) {
-            topographic_radiation.mark_shadows_updated(lev, t_old[lev] + start_time);
+            topographic_radiation.mark_shadows_updated(lev, t_old[lev] + start_time,
+                                                       level_has_direct_sun);
         }
         if (m_SurfaceModel) { m_SurfaceModel->distribute_radiation_outputs(lev); }
     };

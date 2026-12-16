@@ -3805,9 +3805,8 @@ if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
   unset(TEST_FILES_DIR)
 endif()
 
-# Compare every-sweep and cached TwoStream building-shadow searches under an
-# astronomical sun.  The runner also accepts a longer max_step override for
-# measuring the 60 s cache tradeoff outside CI.
+# Compare every-sweep and a cached TwoStream building-shadow search under an
+# astronomical sun.  The CI fixture crosses the cache refresh interval.
 if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
   set(TEST_NAME TwoStreamShadingCadence_SLM)
   set(TEST_FILES_DIR TwoStreamShadingCadence)
@@ -3831,7 +3830,7 @@ if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
       PROCESSORS ${NP}
       WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
       LABELS "regression;radiation;immersed-forcing;slm;twostream;cadence"
-      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/every_sweep/simulation.log;${CURRENT_TEST_BINARY_DIR}/sixty_seconds/simulation.log")
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/every_sweep/simulation.log;${CURRENT_TEST_BINARY_DIR}/one_second/simulation.log")
   unset(TEST_NAME)
   unset(TEST_FILES_DIR)
 endif()

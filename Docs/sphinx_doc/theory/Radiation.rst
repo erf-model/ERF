@@ -103,11 +103,14 @@ RRTMGP averages its zenith cosine over the upcoming radiation interval; the
 terrain correction uses the sun direction at that interval's midpoint, keeping
 the column solver's zenith cosine as the land-model input. With TwoStream, the
 ray-traced terrain and building masks update every
-``erf.shading_update_interval`` seconds (60 s by default, or every sweep for
-zero), while the slope factor and corrected forcing update every sweep. A
-night-to-day or day-to-night transition refreshes the masks immediately. This
-approximates shadow motion over the interval, so resolving a moving shadow
-requires a sufficiently short interval. Raw surface forcing is not checkpointed:
+``erf.shading_update_interval`` seconds (zero by default, meaning every sweep),
+while the slope factor and corrected forcing update every sweep. A night-to-day
+or day-to-night transition refreshes the masks immediately at the level scale;
+with per-column latitude and longitude, a later local sunrise waits for the
+next scheduled refresh. This approximates shadow motion over a nonzero interval,
+so resolving a moving shadow requires a sufficiently short interval. The cached
+mask is not checkpointed, so a nonzero interval is not restart-bitwise: it is
+refreshed at restart time. Raw surface forcing is not checkpointed:
 after restart or a level regrid, a full-column level without it forces an
 RRTMGP update on its next step, even if that step is off schedule. With
 ``erf.rad_freq_in_steps > 1``, restarts may therefore lose bitwise equivalence

@@ -182,12 +182,12 @@ TEST(TopographicShading, ShadowMaskCadenceUsesPhysicalTime)
 {
     TerrainCase c;
     c.terrain(0); c.initialize();
-    EXPECT_TRUE(c.topo.shadows_need_update(0,0,60));
-    c.topo.mark_shadows_updated(0,0);
-    EXPECT_FALSE(c.topo.shadows_need_update(0,59.999,60));
-    EXPECT_TRUE(c.topo.shadows_need_update(0,60,60));
-    EXPECT_TRUE(c.topo.shadows_need_update(0,1,0));
-    EXPECT_TRUE(c.topo.shadows_need_update(0,-1,60));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,0,60,true));
+    c.topo.mark_shadows_updated(0,0,true);
+    EXPECT_FALSE(c.topo.shadows_need_update(0,59.999,60,true));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,60,60,true));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,1,0,true));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,-1,60,true));
 }
 
 TEST(TopographicShading, DaylightTransitionRefreshesHeldMaskImmediately)
@@ -200,13 +200,13 @@ TEST(TopographicShading, DaylightTransitionRefreshesHeldMaskImmediately)
     // nighttime mask being used after sunrise.
     c.topo.raw(0)->setVal(Real(0),T::CosZen,1);
     c.topo.apply(0,c.choice,{},true);
-    c.topo.mark_shadows_updated(0,0);
-    EXPECT_FALSE(c.topo.shadows_need_update(0,1,60));
+    c.topo.mark_shadows_updated(0,0,false);
+    EXPECT_FALSE(c.topo.shadows_need_update(0,1,60,false));
     c.topo.raw(0)->setVal(c.choice.fixed_mu,T::CosZen,1);
-    EXPECT_TRUE(c.topo.shadows_need_update(0,1,60));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,1,60,true));
     c.topo.apply(0,c.choice,{},true);
-    c.topo.mark_shadows_updated(0,1);
-    EXPECT_FALSE(c.topo.shadows_need_update(0,2,60));
+    c.topo.mark_shadows_updated(0,1,true);
+    EXPECT_FALSE(c.topo.shadows_need_update(0,2,60,true));
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),1);
 }
 
@@ -216,7 +216,7 @@ TEST(TopographicShading, HeldShadowMaskAvoidsRayTraceUntilRefresh)
     c.choice.slope_rad = false;
     c.terrain(1); c.initialize();
     c.topo.apply(0,c.choice,{},true);
-    c.topo.mark_shadows_updated(0,0);
+    c.topo.mark_shadows_updated(0,0,true);
     // The ridge to the east shadows i=5.  Reverse the sun without refreshing:
     // the cached mask remains in force.  A refresh traces the new direction.
     c.choice.fixed_azimuth = 270;
@@ -236,7 +236,7 @@ TEST(TopographicShading, HeldMaskUsesCurrentTwoStreamForcing)
     c.choice.slope_rad = false;
     c.terrain(1); c.initialize();
     c.topo.apply(0,c.choice,{},true);
-    c.topo.mark_shadows_updated(0,0);
+    c.topo.mark_shadows_updated(0,0,true);
 
     // New radiation arrives before the next ray search.  The held terrain
     // mask must attenuate its direct part, while its diffuse SW and LW pass
@@ -499,15 +499,15 @@ TEST(TopographicShading, FinePatchSeesAncestorRidgeAndUsesRawFlux)
     c.topo.initialize_geometry(1,c.choice,z,map,map,nullptr,nullptr);
     c.topo.interpolate_from_coarse(1);
     c.topo.apply(1,c.choice,{});
-    c.topo.mark_shadows_updated(1,0);
-    EXPECT_FALSE(c.topo.shadows_need_update(1,1,60));
+    c.topo.mark_shadows_updated(1,0,true);
+    EXPECT_FALSE(c.topo.shadows_need_update(1,1,60,true));
     EXPECT_EQ(c.topo.raw(1)->min(T::Shortwave),400);
     EXPECT_EQ(c.topo.diagnostics(1)->min(T::Shadow),1);
     EXPECT_EQ(c.topo.diagnostics(1)->max(T::TerrainSW),100);
     // Rebuilding a parent invalidates descendant terrain and parent raw forcing.
     c.topo.define_level(0,c.ba,c.dm,c.geom);
     EXPECT_FALSE(c.topo.geometry_ready(1));
-    EXPECT_TRUE(c.topo.shadows_need_update(1,1,60));
+    EXPECT_TRUE(c.topo.shadows_need_update(1,1,60,true));
     EXPECT_FALSE(c.topo.forcing_ready(0));
 }
 

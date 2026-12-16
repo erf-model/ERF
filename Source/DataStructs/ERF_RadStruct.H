@@ -115,10 +115,10 @@ struct TopographicShadingChoice
   bool topo_shading = false;
   bool if_building_shading = false;
   amrex::Real shadlen = 25000;
-  // TwoStream sweeps every ERF step.  Limit the expensive ray tracing while
-  // still applying the current direct flux and slope factor on each sweep.
-  // A value of zero requests a refresh on every TwoStream sweep.
-  amrex::Real shading_update_interval = 60;
+  // TwoStream sweeps every ERF step.  A nonzero interval limits the expensive
+  // ray tracing while still applying the current direct flux and slope factor
+  // on each sweep.  Zero (the default) refreshes on every TwoStream sweep.
+  amrex::Real shading_update_interval = 0;
   amrex::Real fixed_mu = 0;
   amrex::Real fixed_azimuth = -1; // degrees clockwise from geographic north
   amrex::Real latitude = 0;

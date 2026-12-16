@@ -54,10 +54,12 @@ public:
     void interpolate_from_coarse (int lev);
     // A cached nighttime mask is not valid when a TwoStream sweep first has a
     // direct beam.  This is level-wide because the search cache is refreshed
-    // as a level-wide operation.
+    // as a level-wide operation; with per-column lat/lon, a later local
+    // sunrise waits for the next scheduled refresh.
     bool has_direct_sun (int lev) const;
-    bool shadows_need_update (int lev, double time, amrex::Real interval) const;
-    void mark_shadows_updated (int lev, double time);
+    bool shadows_need_update (int lev, double time, amrex::Real interval,
+                              bool level_has_direct_sun) const;
+    void mark_shadows_updated (int lev, double time, bool level_has_direct_sun);
     void apply (int lev, const TopographicShadingChoice& choice,
                 const amrex::Vector<amrex::MultiFab*>& destinations,
                 bool update_shadows = true);
