@@ -2174,6 +2174,14 @@ struct SolverChoice {
                 radChoice.rad_cons_lat, radChoice.rad_cons_lon, 1);
         }
         if (topographicChoice.active()) {
+            // The force-restore ground (topo_shades_seb_ground()) takes its buildings' shadow
+            // from erf.ibseb.two_stream_buildings; the height-map shadow would take the same
+            // beam a second time.
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!topographicChoice.if_building_shading ||
+                !topo_shades_seb_ground(),
+                "erf.if_building_shading = true cannot be used with the force-restore ground "
+                "(erf.radiation.seb_*): buildings shade that ground through "
+                "erf.ibseb.two_stream_buildings");
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
                 (!topographicChoice.topo_shading && !topographicChoice.slope_rad) ||
                 terrain_type == TerrainType::StaticFittedMesh,
@@ -2191,9 +2199,11 @@ struct SolverChoice {
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP ||
                 rad_type == RadiationType::TwoStream,
                 "Terrain and immersed-building shading require erf.radiation_model = RRTMGP or TwoStream");
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type != RadiationType::TwoStream || rad_feeds_lsm(),
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type != RadiationType::TwoStream || rad_feeds_lsm() ||
+                topo_shades_seb_ground(),
                 "TwoStream terrain, building, and slope shading require "
-                "erf.land_surface_model = SLM or NOAHMP");
+                "erf.land_surface_model = SLM or NOAHMP, or the force-restore ground "
+                "(erf.radiation.seb_enable)");
         }
 
         // Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar
@@ -3905,6 +3915,18 @@ struct SolverChoice {
      *  (RRTMGP, Simple); the two-stream model has its own class. */
     [[nodiscard]] bool rad_uses_interface () const {
         return (rad_type == RadiationType::RRTMGP) || (rad_type == RadiationType::Simple);
+    }
+
+    /**
+     * The topographic correction (erf.topo_shading, erf.slope_rad) shades the force-restore
+     * ground (erf.radiation.seb_*) rather than a land-surface model's forcing: the ground is
+     * on and no land-surface model takes the radiation. With SLM or Noah-MP the land model gets
+     * the corrected forcing (rad_feeds_lsm()); a force-restore ground beside it on the
+     * two-stream sweep's shortwave (seb_use_radiation_fluxes) is not corrected.
+     */
+    [[nodiscard]] bool topo_shades_seb_ground () const {
+        return topographicChoice.active() && lsm_type == LandSurfaceType::None &&
+               radChoice.seb_radiation_selected() && radChoice.seb_enable;
     }
 
     /** @brief True when the radiation model's outputs feed the land model

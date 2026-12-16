@@ -28,7 +28,8 @@ With RRTMGP or TwoStream on a static terrain-following mesh,
 and ``erf.slope_rad`` adjusts the direct beam for surface slope. All options
 default to false; runtime controls are listed in
 :ref:`inputs-topographic-radiation`. The correction follows the surface-only
-approach used by WRF: it changes the land model's shortwave forcing while
+approach used by WRF: it changes the shortwave forcing of the land model or the
+force-restore ground while
 retaining the column solver's atmospheric fluxes and heating. It is not a
 three-dimensional atmospheric radiative-transfer solve.
 
@@ -68,6 +69,26 @@ broadband sum for Noah-MP. SLM consumes the spectral components. Longwave and
 the radiation solver's solar zenith cosine are preserved. Diffuse sky-view
 reduction and radiation reflected or emitted by surrounding terrain are not
 included.
+
+**The force-restore ground.** With no land-surface model and the force-restore
+ground (``erf.radiation.seb_enable``), the ground takes the same direct factor:
+:math:`D = (1-S)\,I/\mu` with ``erf.slope_rad``, :math:`D = 1-S` without it. As for the land
+models, :math:`I` is taken on the unit normal, so :math:`D` is per unit area of the slope,
+the convention of WRF's slope correction; the balance is per unit horizontal area, and the
+two differ by the cosine of the slope angle. With TwoStream the net
+shortwave of each column becomes
+
+.. math::
+
+   F_{\mathrm{SW,net}} = F_{\mathrm{SW,net,flat}} + (D-1)\,(1-\alpha_{\mathrm{dir}})\,F_{\mathrm{direct}},
+
+where :math:`F_{\mathrm{direct}}` is the beam that reaches the column's ground in the sweep
+and :math:`\alpha_{\mathrm{dir}}` its direct albedo. Under a building's shadow of
+``erf.ibseb.two_stream_buildings`` :math:`D=0`, so the beam is removed once where the
+two shadows overlap. With RRTMGP the ground keeps the corrected shortwave down,
+:math:`F_{\mathrm{SW,terrain}}`, in place of RRTMGP's, and takes its one broadband
+albedo. In both cases the sweep's heating and upward fluxes, and the column's
+diffuse shortwave and longwave, are unchanged.
 
 Terrain geometry and search
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -1546,8 +1567,9 @@ is new or was regridded, and to a checkpoint without the file.
 
 Limits with RRTMGP:
 
-- No land-surface, urban or surface model, and no topographic correction
-  (``erf.topo_shading``, ``erf.slope_rad``) with the ground.
+- No land-surface, urban or surface model with the ground. The topographic correction
+  (``erf.topo_shading``, ``erf.slope_rad``) gives the ground the corrected shortwave down
+  (`Topographic correction of surface radiation`_).
 - ``erf.radiation.surface_albedo_sw_diffuse`` is refused: RRTMGP's shortwave at the ground
   is not split into the direct beam and the diffuse light here, so the ground takes one albedo.
 - The file inputs of the balance (``seb_init_skin_from_file``, ``seb_init_t_deep_from_file``,

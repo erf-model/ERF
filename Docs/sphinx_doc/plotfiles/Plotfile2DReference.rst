@@ -175,7 +175,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``1``
      - ``FillMinus999WhenUnavailable``
-     - Combined terrain/slope and immersed-building correction factor for direct shortwave delivered to the land model
+     - Combined terrain/slope and immersed-building correction factor for direct shortwave delivered to the land model or the force-restore ground
    * - ``terrain_incidence``
      - ``Radiation``
      - ``1``
@@ -200,7 +200,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``W/m^2``
      - ``FillMinus999WhenUnavailable``
-     - Surface downwelling shortwave after combined terrain/slope and immersed-building correction, delivered to the land model
+     - Surface downwelling shortwave after combined terrain/slope and immersed-building correction, delivered to the land model or the force-restore ground
    * - ``seb_t_sfc``
      - ``Radiation``
      - ``K``
@@ -946,7 +946,7 @@ before their direct shortwave correction reaches the land model.
 terrain shadow and slope correction only. It is 0 in a terrain shadow and can
 exceed 1 on a sun-facing slope. ``building_direct_factor`` is 0 in a building
 shadow and 1 otherwise. ``surface_direct_factor`` is their product and is the
-factor delivered to the land model, so either kind of cast shadow removes the
+factor delivered to the land model (or, with TwoStream, to the force-restore ground), so either kind of cast shadow removes the
 direct beam once.
 ``terrain_incidence`` is the nonnegative cosine of the angle between the sun
 direction and the terrain normal. If the radiation solver's zenith cosine is
@@ -959,7 +959,7 @@ illumination.
 ``unshaded_sw_flux_dn`` is the total downwelling shortwave before correction.
 ``terrain_sw_flux_dn`` and ``building_sw_flux_dn`` apply only their respective
 correction. ``surface_sw_flux_dn`` applies both and is the total delivered to
-the land model. All retain the unchanged diffuse component, so a corrected
+the land model (or, with RRTMGP, held by the force-restore ground). All retain the unchanged diffuse component, so a corrected
 shortwave flux need not vanish in shadow. Where Noah-MP receives this forcing,
 its ``sw_flux_dn`` corresponds to ``surface_sw_flux_dn``.
 

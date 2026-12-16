@@ -767,6 +767,46 @@ function(add_test_two_stream_seb_soil_c1 TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/on/simulation.log;${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/melt_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_soil_c1)
 
+# The terrain's shadow and the slope (erf.topo_shading, erf.slope_rad) on the two-stream
+# force-restore ground, on a ridge under a low sun: each column's net shortwave changes by the
+# absorbed share of the change of its direct shortwave down; with erf.slope_rad alone no
+# column is shaded and the factor is the incidence over the flat cosine; across a restart
+# (Tests/RunTwoStreamSEBTerrainShading.cmake,
+# Tests/test_files/TwoStream_SEBTerrainShading/check_two_stream_seb_terrain_shading.py).
+function(add_test_two_stream_seb_terrain_shading TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBTerrainShading")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    # The RRTMGP pair needs RRTMGP's AMReX backend (netCDF) and its tables.
+    set(_rrtmgp_input "")
+    if(ERF_ENABLE_NETCDF AND _rrtmgp_seb_tables_found)
+        set(_rrtmgp_input "${CURRENT_TEST_BINARY_DIR}/RRTMGP_SEBTerrainShading.i")
+    endif()
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBTerrainShading.i"
+        "-DRRTMGP_INPUT=${_rrtmgp_input}"
+        "-DRRTMGP_ROOT=${PROJECT_SOURCE_DIR}/Submodules/RRTMGP"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading/check_two_stream_seb_terrain_shading.py"
+        "-DSTEPS=4"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBTerrainShading.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 900
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/on/simulation.log;${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/slope/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/rrtmgp_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_terrain_shading)
+
 # The leaf area index at the model date (erf.radiation.seb_leaf_area_index_follows_date,
 # noahmp_leaf_area_index_at in ERF_NoahMPVegetationTable.H) on the TwoStream_SEBLeafAreaDate
 # deck: each plotfile's value is Noah-MP's monthly table interpolated to the model date, in
@@ -4610,6 +4650,8 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     add_test_two_stream_seb_soil_heat_capacity(TwoStream_SEBSoilHeatCapacity)
     # C1 of the surface soil water of each column from its soil and its surface water.
     add_test_two_stream_seb_soil_c1(TwoStream_SEBSoilC1)
+    # The terrain's shadow and the slope on the force-restore ground.
+    add_test_two_stream_seb_terrain_shading(TwoStream_SEBTerrainShading)
     # The leaf area index of the canopy at the model date.
     add_test_two_stream_seb_leaf_area_date(TwoStream_SEBLeafAreaDate)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
@@ -4697,6 +4739,22 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSoilC1.i
                  "seb_moisture_c1_from_soil = true cannot be used with erf.radiation.seb_soil_freezing_enable"
                  "erf.radiation.seb_soil_freezing_enable=true")
+  set(_topo "erf.topo_shading=true erf.slope_rad=true")
+  add_test_abort(TwoStream_SEBTerrainShadingAbortBuildings
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "erf.if_building_shading = true cannot be used with the force-restore ground"
+                 "${_topo} erf.if_building_shading=true")
+  add_test_abort(TwoStream_SEBTerrainShadingAbortNoRadiationFluxes
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "needs erf.radiation.seb_use_radiation_fluxes = true"
+                 "${_topo} erf.radiation.seb_use_radiation_fluxes=false")
+  add_test_abort(TwoStream_SEBTerrainShadingAbortNoShortwave
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "needs erf.radiation.sw_enabled = true"
+                 "${_topo} erf.radiation.sw_enabled=false")
   add_test_abort(TwoStream_SEBSoilC1AbortLandSurfaceModel
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
                  TwoStream_SEBSoilC1.i

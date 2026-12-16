@@ -701,16 +701,29 @@ ERF::check_seb_surface_layer ()
     }
     if (!force_restore_land.active()) { return; }
     // RRTMGP drives the balance only on its own: a land-surface, urban or surface model would
-    // own the surface, and the topographic correction hands its fluxes to a land model.
+    // own the surface.
     if (solverChoice.rad_type == RadiationType::RRTMGP) {
         if (solverChoice.lsm_type != LandSurfaceType::None ||
             solverChoice.urban_type != UrbanType::None || m_SurfaceModel) {
             Abort("The force-restore ground (erf.radiation.seb_*) with erf.radiation_model = RRTMGP cannot be used with "
                   "a land-surface, urban or surface model: it owns the surface");
         }
-        if (solverChoice.topographicChoice.active()) {
-            Abort("The force-restore ground (erf.radiation.seb_*) with erf.radiation_model = RRTMGP cannot be used with "
-                  "the topographic radiation correction (erf.topo_shading, erf.slope_rad)");
+    }
+    // The topographic correction on the ground (topo_shades_seb_ground()): the terrain's shadow
+    // and the slope take the ground's direct beam (TopographicShading's direct factor). The
+    // beam is the radiation model's: a ground on the scalar defaults has none to correct.
+    // (erf.if_building_shading is refused with this ground in SolverChoice::init_params.)
+    if (solverChoice.topo_shades_seb_ground()) {
+        if (solverChoice.rad_type == RadiationType::TwoStream && !rc.sw_enabled) {
+            Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
+                  "(erf.radiation.seb_*) needs erf.radiation.sw_enabled = true: with the "
+                  "shortwave off there is no direct beam to correct");
+        }
+        if (!rc.seb_use_radiation_fluxes) {
+            Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
+                  "(erf.radiation.seb_*) needs erf.radiation.seb_use_radiation_fluxes = true: "
+                  "they correct the direct beam of the radiation model, and the ground takes "
+                  "the scalar defaults otherwise");
         }
     }
     // Checked here and not in init_seb_skin_from_file, so that a restart is checked too, and
