@@ -239,12 +239,15 @@ with the same ``Authorization`` header. The same in Python, with ``requests``:
 
    base, res = "https://api.iri.nersc.gov", os.environ["RES"]
    headers = {"Authorization": "Bearer " + os.environ["IRI_TOKEN"]}
-   job = requests.post(f"{base}/api/v1/compute/job/{res}", json=json.load(open("job.json")),
-                       headers=headers, timeout=60)
+   with open("job.json") as f:
+       spec = json.load(f)
+   job = requests.post(f"{base}/api/v1/compute/job/{res}", json=spec, headers=headers, timeout=60)
    job.raise_for_status()
    job_id = job.json()["id"]
    while True:
-       state = requests.get(f"{base}/api/v1/compute/status/{res}/{job_id}", headers=headers, timeout=60).json()
+       reply = requests.get(f"{base}/api/v1/compute/status/{res}/{job_id}", headers=headers, timeout=60)
+       reply.raise_for_status()                    # stops on 401/403: an expired token never shows a terminal state
+       state = reply.json()
        status = state.get("status") or {}          # Job.status may be null
        if status.get("state") in ("completed", "failed", "canceled"):
            break
