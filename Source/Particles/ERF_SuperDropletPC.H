@@ -307,6 +307,12 @@ class SuperDropletPC : public ERFPC
         /*! \brief Cells differ in physical thickness (stretched or terrain-fitted mesh) */
         void setVariableDz ( const bool a_variable_dz )
         {
+            if (a_variable_dz && !m_variable_dz &&
+                m_wall_normal_interp == SDWallNormalInterp::divfree_consistent) {
+                amrex::Warning("SuperDropletPC::setVariableDz() - wall_normal_interp = divfree_consistent "
+                               "is formulated in uniform index space; exact pointwise nabla . v = 0 "
+                               "does not hold on stretched-dz or terrain-fitted grids.");
+            }
             m_variable_dz = a_variable_dz;
             for (auto& inj : m_injections) { inj->m_variable_dz = a_variable_dz; }
         }

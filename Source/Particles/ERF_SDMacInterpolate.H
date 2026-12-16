@@ -15,26 +15,38 @@
 #include "ERF_IndexDefines.H"
 #include "ERF_NumericalConstants.H"
 
-/*! \brief Near-wall normal velocity interpolation scheme for super-droplet advection */
+/*! \brief Velocity interpolation scheme for super-droplet MAC advection.
+ *
+ *  Note: linear, lagrange_3node_noslip, and lagrange_3node_onesided differ only in the
+ *  wall-adjacent cell next to an impermeable wall, whereas divfree_consistent switches
+ *  velocity interpolation across the entire domain to quadratic cardinal B-splines along
+ *  each component's normal direction (with linear hat weights in the two transverse
+ *  directions in the interior) and guarantees exact pointwise nabla . v_interp = 0 only
+ *  on uniform Cartesian grids.
+ */
 enum class SDWallNormalInterp : int {
-    linear = 0,              /*!< 2-node MAC linear V(eta) = eta * u_1 (default) */
-    lagrange_3node_noslip,   /*!< 3-node Lagrange across no-slip wall (u_-1 = +u_1): V(eta) = eta^2 * u_1 */
+    linear = 0,              /*!< 2-node MAC linear V(eta) = (1 - eta)*u_0 + eta*u_1 (default) */
+    lagrange_3node_noslip,   /*!< 3-node Lagrange across no-slip/surface_layer wall: V(eta) = (1 - eta^2)*u_0 + eta^2*u_1 */
     lagrange_3node_onesided, /*!< 3-node one-sided Lagrange on {0, dx, 2 dx} */
-    divfree_consistent       /*!< 3D divergence-consistent Meyer-Jenny quadratic B-spline / wall polynomial */
+    divfree_consistent       /*!< Global 3D divergence-consistent Meyer-Jenny quadratic B-spline / wall polynomial */
 };
 
-/*! \brief Near-wall tangential velocity interpolation scheme in the wall half-cell eta in [0, 1/2] */
+/*! \brief Near-wall tangential velocity interpolation scheme in the wall half-cell eta in [0, 1/2]
+ *  adjacent to NoSlipWall or surface_layer boundaries.
+ */
 enum class SDWallTangentialInterp : int {
-    ext_dir = 0,             /*!< Use MultiFab ghost cell (default linear stencil) */
-    foextrap,                /*!< Zero normal gradient (u_-1 = +u_0 => phi_0 = 1) */
-    reflect_odd,             /*!< Linear physical no-slip (u_-1 = -u_0 => phi_0 = 2*eta) */
-    divfree_noslip           /*!< Cell-average-preserving quadratic no-slip (phi_0 = 8*eta - 12*eta^2) */
+    ext_dir = 0,             /*!< Use MultiFab ghost cell with linear weights (default) */
+    foextrap,                /*!< Zero normal gradient (v_t = u_0; stationary walls only) */
+    reflect_odd,             /*!< Linear profile to wall velocity: v_t = (1 - 2*eta)*u_wall + 2*eta*u_0 */
+    divfree_noslip           /*!< Cell-average-preserving quadratic to wall velocity: v_t = (1 - phi_0)*u_wall + phi_0*u_0 */
 };
 
-/*! \brief Time integrator for super-droplet trajectory advection */
+/*! \brief Time integrator for super-droplet trajectory advection (evaluated on the frozen
+ *  velocity field at t^n).
+ */
 enum class SDAdvectionIntegrator : int {
     forward_euler = 0,       /*!< 1-stage Forward Euler (default) */
-    rk2                      /*!< 2-stage explicit midpoint (RK2) */
+    rk2                      /*!< 2-stage explicit midpoint on frozen t^n velocity field */
 };
 
 namespace SDAdvection {
@@ -160,8 +172,22 @@ bool isImpermeableWallBC (ERF_BC bc) noexcept
             bc == ERF_BC::symmetry);
 }
 
+/*! \brief Boundaries where tangential velocity has a physical wall/surface condition
+ *  (stationary or moving NoSlipWall, or stationary surface_layer).
+ */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-bool isNoSlipWallBC (ERF_BC bc) noexcept
+bool isNoSlipOrSurfaceLayerBC (ERF_BC bc) noexcept
+{
+    return (bc == ERF_BC::no_slip_wall ||
+            bc == ERF_BC::surface_layer);
+}
+
+/*! \brief Whether the MAC tangential velocity ghost cell stores the physical wall velocity
+ *  (true on NoSlipWall via ERFBCType::ext_dir; false on surface_layer where ERFBCType::hoextrap
+ *  stores 2*u_0 - u_1 and the surface itself is stationary).
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool macGhostStoresWallVelocity (ERF_BC bc) noexcept
 {
     return (bc == ERF_BC::no_slip_wall);
 }
@@ -169,6 +195,12 @@ bool isNoSlipWallBC (ERF_BC bc) noexcept
 /*! \brief Compute 2-point tangential interpolation weights along axis b != a.
  *
  *  Returns base cell index jb and weights w0, w1 on cells jb and jb+1.
+ *  On NoSlipWall, the MAC ghost cell holds the prescribed wall velocity u_wall
+ *  (0 when stationary, or <face>.velocity / terrain velocity when moving), so
+ *  weights (1 - phi, phi) interpolate smoothly to u_wall at eta = 0 while
+ *  reducing to phi * u_0 when u_wall = 0.  On surface_layer, the MAC ghost cell
+ *  holds hoextrap (2*u_0 - u_1) while the physical surface is stationary (u_wall = 0),
+ *  so the ghost weight is zeroed in foextrap, reflect_odd, and divfree_noslip.
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void tangentialWeights1D (amrex::Real xi,
@@ -191,22 +223,25 @@ void tangentialWeights1D (amrex::Real xi,
     if (!is_per && jb == dom_lo - 1 && isImpermeableWallBC(bc_lo)) {
         const amrex::Real eta = amrex::Clamp(xi - static_cast<amrex::Real>(dom_lo),
                                              amrex::Real(0.0), amrex::Real(0.5));
-        if (isNoSlipWallBC(bc_lo)) {
+        if (isNoSlipOrSurfaceLayerBC(bc_lo)) {
+            const bool use_ghost_wall_vel = macGhostStoresWallVelocity(bc_lo);
             if (tang_mode == SDWallTangentialInterp::foextrap) {
                 w0 = amrex::Real(0.0);
                 w1 = amrex::Real(1.0);
                 return;
             } else if (tang_mode == SDWallTangentialInterp::reflect_odd) {
-                w0 = amrex::Real(0.0);
-                w1 = amrex::Real(2.0) * eta;
+                const amrex::Real phi = amrex::Real(2.0) * eta;
+                w0 = use_ghost_wall_vel ? (amrex::Real(1.0) - phi) : amrex::Real(0.0);
+                w1 = phi;
                 return;
             } else if (tang_mode == SDWallTangentialInterp::divfree_noslip) {
-                w0 = amrex::Real(0.0);
-                w1 = eta * (amrex::Real(8.0) - amrex::Real(12.0) * eta);
+                const amrex::Real phi = eta * (amrex::Real(8.0) - amrex::Real(12.0) * eta);
+                w0 = use_ghost_wall_vel ? (amrex::Real(1.0) - phi) : amrex::Real(0.0);
+                w1 = phi;
                 return;
             }
         } else if (divfree_mode) {
-            // Free-slip / surface_layer / symmetry impermeable wall in divfree_consistent mode:
+            // Free-slip / symmetry impermeable wall in divfree_consistent mode:
             // enforce exact zero-gradient weight phi_0(eta) = 1 without relying on ghost values.
             w0 = amrex::Real(0.0);
             w1 = amrex::Real(1.0);
@@ -218,18 +253,21 @@ void tangentialWeights1D (amrex::Real xi,
     if (!is_per && jb == dom_hi && isImpermeableWallBC(bc_hi)) {
         const amrex::Real eta = amrex::Clamp(static_cast<amrex::Real>(dom_hi + 1) - xi,
                                              amrex::Real(0.0), amrex::Real(0.5));
-        if (isNoSlipWallBC(bc_hi)) {
+        if (isNoSlipOrSurfaceLayerBC(bc_hi)) {
+            const bool use_ghost_wall_vel = macGhostStoresWallVelocity(bc_hi);
             if (tang_mode == SDWallTangentialInterp::foextrap) {
                 w0 = amrex::Real(1.0);
                 w1 = amrex::Real(0.0);
                 return;
             } else if (tang_mode == SDWallTangentialInterp::reflect_odd) {
-                w0 = amrex::Real(2.0) * eta;
-                w1 = amrex::Real(0.0);
+                const amrex::Real phi = amrex::Real(2.0) * eta;
+                w0 = phi;
+                w1 = use_ghost_wall_vel ? (amrex::Real(1.0) - phi) : amrex::Real(0.0);
                 return;
             } else if (tang_mode == SDWallTangentialInterp::divfree_noslip) {
-                w0 = eta * (amrex::Real(8.0) - amrex::Real(12.0) * eta);
-                w1 = amrex::Real(0.0);
+                const amrex::Real phi = eta * (amrex::Real(8.0) - amrex::Real(12.0) * eta);
+                w0 = phi;
+                w1 = use_ghost_wall_vel ? (amrex::Real(1.0) - phi) : amrex::Real(0.0);
                 return;
             }
         } else if (divfree_mode) {
@@ -239,12 +277,18 @@ void tangentialWeights1D (amrex::Real xi,
         }
     }
 
-    // Default interior / periodic / ext_dir linear weights
+    // Default interior / periodic / ext_dir linear (hat) weights
     w0 = amrex::Real(1.0) - sy;
     w1 = sy;
 }
 
-/*! \brief Compute normal-direction face indices and weights (up to 3 faces) along axis a. */
+/*! \brief Compute normal-direction face indices and weights (up to 3 faces) along axis a.
+ *
+ *  Note: When norm_mode == divfree_consistent, this uses quadratic cardinal B-splines
+ *  across all interior spans (not only near walls), paired with linear hat weights in
+ *  tangentialWeights1D so that on uniform Cartesian grids nabla . v_interp equals the
+ *  trilinear interpolation of the discrete cell-centered MAC divergence.
+ */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void normalWeights1D (amrex::Real xi,
                       int dom_lo,
@@ -267,7 +311,7 @@ void normalWeights1D (amrex::Real xi,
         {
             const amrex::Real eta = amrex::Clamp(xi - static_cast<amrex::Real>(dom_lo),
                                                  amrex::Real(0.0), amrex::Real(0.5));
-            const bool use_noslip_poly = isNoSlipWallBC(bc_lo) &&
+            const bool use_noslip_poly = isNoSlipOrSurfaceLayerBC(bc_lo) &&
                                          (tang_mode == SDWallTangentialInterp::divfree_noslip);
             const amrex::Real alpha = use_noslip_poly
                 ? (eta * eta * (amrex::Real(4.0) - amrex::Real(4.0) * eta))
@@ -288,7 +332,7 @@ void normalWeights1D (amrex::Real xi,
         {
             const amrex::Real eta = amrex::Clamp(static_cast<amrex::Real>(dom_hi + 1) - xi,
                                                  amrex::Real(0.0), amrex::Real(0.5));
-            const bool use_noslip_poly = isNoSlipWallBC(bc_hi) &&
+            const bool use_noslip_poly = isNoSlipOrSurfaceLayerBC(bc_hi) &&
                                          (tang_mode == SDWallTangentialInterp::divfree_noslip);
             const amrex::Real alpha = use_noslip_poly
                 ? (eta * eta * (amrex::Real(4.0) - amrex::Real(4.0) * eta))
@@ -342,8 +386,8 @@ void normalWeights1D (amrex::Real xi,
     if (!is_per && i0 == dom_lo && isImpermeableWallBC(bc_lo)) {
         const amrex::Real eta = amrex::Clamp(xi - static_cast<amrex::Real>(dom_lo),
                                              amrex::Real(0.0), amrex::Real(1.0));
-        if (norm_mode == SDWallNormalInterp::lagrange_3node_noslip && isNoSlipWallBC(bc_lo)) {
-            // Centered 3-node Lagrange on {-dx, 0, +dx} with u_{-1} = +u_{+1}, u_0 prescribed
+        if (norm_mode == SDWallNormalInterp::lagrange_3node_noslip && isNoSlipOrSurfaceLayerBC(bc_lo)) {
+            // Centered 3-node Lagrange on {-dx, 0, +dx} with du_n/dn = 0 at the wall
             nfaces = 2;
             idx[0] = dom_lo;
             idx[1] = dom_lo + 1;
@@ -370,7 +414,7 @@ void normalWeights1D (amrex::Real xi,
     if (!is_per && i0 == dom_hi && isImpermeableWallBC(bc_hi)) {
         const amrex::Real eta = amrex::Clamp(static_cast<amrex::Real>(dom_hi + 1) - xi,
                                              amrex::Real(0.0), amrex::Real(1.0));
-        if (norm_mode == SDWallNormalInterp::lagrange_3node_noslip && isNoSlipWallBC(bc_hi)) {
+        if (norm_mode == SDWallNormalInterp::lagrange_3node_noslip && isNoSlipOrSurfaceLayerBC(bc_hi)) {
             nfaces = 2;
             idx[0] = dom_hi;
             idx[1] = dom_hi + 1;

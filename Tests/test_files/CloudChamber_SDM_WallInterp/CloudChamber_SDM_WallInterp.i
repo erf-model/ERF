@@ -13,15 +13,15 @@ erf.alpha_T = 0.001
 erf.alpha_C = 0.001
 erf.les_type = Smagorinsky
 erf.Cs = 0.1
-erf.fixed_dt = 0.005
+erf.fixed_dt = 0.01
 erf.sum_interval = 1
 erf.check_int = -1
 erf.cloud_chamber_budget_interval = 0
 erf.plot_file_1 = plt
-erf.plot_int_1 = 2
+erf.plot_int_1 = 4
 erf.plot_vars_1 = density theta temp pressure qv qc x_velocity y_velocity z_velocity super_droplets_moisture_number_density
 
-max_step = 4
+max_step = 8
 geometry.prob_lo = 0.0 0.0 0.0
 geometry.prob_hi = 2.0 2.0 1.0
 geometry.is_periodic = 0 0 0
@@ -63,7 +63,7 @@ zhi.temperature = 284.0
 zhi.moisture = wet
 zhi.wall_transfer_model = resolved_molecular
 
-particles.disable_plt = true
+particles.disable_plt = false
 
 super_droplets_moisture.include_phase_change = false
 super_droplets_moisture.include_coalescence = false

@@ -224,44 +224,64 @@ fall speed, holding the speed at this plateau and avoiding the unphysical diverg
 large radii. The simpler Rogers-Yau and Atlas-Ulbrich formulae are also available. Frozen and mixed-phase particles
 fall at the Böhm ice speed and a meltwater-weighted blend, described among the cold microphysical processes below.
 
-**Near-wall MAC velocity interpolation and trajectory time integration**
+**MAC velocity interpolation and trajectory time integration**
 
 On ERF's staggered MAC grid, standard trilinear interpolation (``wall_normal_interp = linear`` with
 ``wall_tangential_interp = ext_dir``) linearly interpolates the wall-normal velocity between the wall face
-(:math:`u_n = 0`) and the first interior face (:math:`\eta \in [0, 1]`), even adjacent to a stationary
-``NoSlipWall`` where continuity and tangential no-slip enforce :math:`\partial u_n / \partial n = 0` at the wall
-so that :math:`u_n(\eta) = \mathcal{O}(\eta^2)`. In wall-bounded simulations (such as the Cloud Chamber), that
-linear profile breaks discrete solenoidal consistency in the wall-adjacent cell and produces artificial particle
-clustering near solid walls and elevated boundary crossings under explicit Euler stepping.
+(:math:`u_n = 0`) and the first interior face (:math:`\eta \in [0, 1]`), even adjacent to a ``NoSlipWall`` or
+``surface_layer`` boundary where continuity and no-slip enforce :math:`\partial u_n / \partial n = 0` at the wall
+so that :math:`u_n(\eta) = \mathcal{O}(\eta^2)`. Meanwhile, in the wall half-cell :math:`\eta \in [0, 1/2]`,
+2-point linear tangential interpolation against the MAC ghost cell produces a nonzero slip velocity
+:math:`\frac{1}{2}(u_0 + u_\text{wall})` at :math:`\eta = 0` on a ``NoSlipWall`` (where the ghost cell holds
+:math:`u_\text{wall}`) and linearly extrapolates ``hoextrap`` (:math:`u_{-1} = 2 u_0 - u_1`, giving
+:math:`\frac{3}{2} u_0 - \frac{1}{2} u_1` at :math:`\eta = 0`, which can reverse sign when :math:`u_1 > 3 u_0`)
+on a ``surface_layer`` boundary. In wall-bounded simulations (such as the Cloud Chamber), these near-wall profiles
+break discrete solenoidal consistency in the wall-adjacent cell and produce artificial particle clustering near solid
+walls and elevated boundary crossings under explicit Euler stepping.
 
 To support wall-bounded super-droplet transport, three container-level options (under ``super_droplets_moisture.*``)
 control velocity reconstruction and trajectory integration:
 
 - ``wall_normal_interp``:
   - ``linear`` *(default)*: standard 2-node linear MAC interpolation along the velocity axis.
-  - ``lagrange_3node_noslip``: centered 3-node Lagrange quadratic across a ``NoSlipWall`` using symmetric normal-velocity
-    reflection (:math:`u_{-1} = +u_1`), giving :math:`V(\eta) = (1 - \eta^2) u_0 + \eta^2 u_1` in the wall-adjacent cell
-    (:math:`\eta \in [0, 1]`, :math:`C^0`-continuous with interior linear MAC at :math:`\eta = 1`).
+  - ``lagrange_3node_noslip``: centered 3-node Lagrange quadratic across a ``NoSlipWall`` or ``surface_layer`` boundary
+    enforcing :math:`\partial u_n / \partial n = 0` at the wall, giving :math:`V(\eta) = (1 - \eta^2) u_0 + \eta^2 u_1`
+    in the wall-adjacent cell (:math:`\eta \in [0, 1]`, :math:`C^0`-continuous with interior linear MAC at :math:`\eta = 1`).
   - ``lagrange_3node_onesided``: one-sided 3-node Lagrange quadratic using the wall face and first two interior faces
-    :math:`\{0, \Delta n, 2\Delta n\}` in the wall-adjacent cell.
-  - ``divfree_consistent``: 3D pointwise divergence-consistent MAC velocity reconstruction following Meyer & Jenny (2004),
-    combining :math:`C^1` quadratic cardinal B-splines along interior velocity directions with cell-average-preserving
-    transverse reconstructions so that :math:`\nabla \cdot \mathbf{U}_{\text{interp}} = 0` pointwise throughout the domain
-    (including wall half-cells, edges, and corners) whenever the discrete cell-centered MAC divergence vanishes.
-- ``wall_tangential_interp`` (applied in the wall half-cell :math:`\eta \in [0, 1/2]` adjacent to a ``NoSlipWall``):
-  - ``ext_dir`` *(default unless ``wall_normal_interp = divfree_consistent``)*: uses the MAC ghost cell directly.
-  - ``foextrap``: zero-gradient reconstruction (:math:`\phi_0(\eta) = 1`), preserving cell-averaged tangential velocity.
-  - ``reflect_odd``: physical linear no-slip profile (:math:`\phi_0(\eta) = 2\eta`) vanishing on the wall.
-  - ``divfree_noslip`` *(automatic default when ``wall_normal_interp = divfree_consistent``)*: quadratic no-slip profile
-    :math:`\phi_0(\eta) = 8\eta - 12\eta^2` vanishing on the wall while preserving the half-cell average so that exact 3D
-    pointwise :math:`\nabla \cdot \mathbf{U}_{\text{interp}} = 0` holds with a cubic wall-normal profile
-    :math:`u_0 + (4\eta^2 - 4\eta^3)(u_1 - u_0)` on :math:`\eta \in [0, 1/2]`. Combining ``divfree_consistent`` with an
-    explicit ``ext_dir`` or ``reflect_odd`` is rejected at startup because it breaks solenoidal consistency in the wall
-    half-cell.
+    :math:`\{0, \Delta n, 2\Delta n\}` in the wall-adjacent cell next to an impermeable wall.
+  - ``divfree_consistent``: **global** 3D divergence-consistent MAC velocity reconstruction following Meyer & Jenny (2004).
+    Unlike ``lagrange_3node_noslip`` and ``lagrange_3node_onesided`` (which modify only the wall-adjacent cell),
+    ``divfree_consistent`` switches velocity interpolation **across the entire domain** to :math:`C^1` quadratic cardinal
+    B-splines along each component's normal direction paired with linear (hat) weights in the two transverse directions in
+    the interior, and matched wall half-cell polynomials on :math:`\eta \in [0, 1/2]`, so that :math:`\nabla \cdot \mathbf{U}_{\text{interp}}`
+    equals the trilinear interpolation of the discrete cell-centered MAC divergence. Because this reconstruction is formulated
+    in index space, exact pointwise :math:`\nabla \cdot \mathbf{U}_{\text{interp}} = 0` holds **only on uniform Cartesian grids**
+    (not with stretched vertical spacing or terrain-fitted coordinates; on moving ``NoSlipWall`` boundaries it also assumes a
+    spatially uniform tangential wall velocity).
+- ``wall_tangential_interp`` (applied in the wall half-cell :math:`\eta \in [0, 1/2]` adjacent to ``NoSlipWall`` and
+  ``surface_layer`` boundaries):
+  - ``ext_dir`` *(default unless ``wall_normal_interp = divfree_consistent``)*: uses the MAC ghost cell directly with linear
+    weights.
+  - ``foextrap``: zero-gradient reconstruction (:math:`v_t(\eta) = u_0`), preserving the cell-averaged tangential velocity.
+    Because ``foextrap`` ignores the wall velocity, ERF aborts at startup if ``foextrap`` is selected together with a moving
+    ``NoSlipWall`` (nonzero tangential ``<face>.velocity``).
+  - ``reflect_odd``: linear profile reaching the wall velocity at :math:`\eta = 0`:
+    :math:`v_t(\eta) = (1 - 2\eta) u_\text{wall} + 2\eta u_0` on ``NoSlipWall`` (using :math:`u_\text{wall}` from the MAC
+    ghost cell, so moving walls via ``<face>.velocity`` are respected) and :math:`2\eta u_0` on stationary ``surface_layer``
+    boundaries.
+  - ``divfree_noslip`` *(automatic default when ``wall_normal_interp = divfree_consistent``)*: cell-average-preserving
+    quadratic profile :math:`v_t(\eta) = [1 - \phi_0(\eta)] u_\text{wall} + \phi_0(\eta) u_0` with
+    :math:`\phi_0(\eta) = 8\eta - 12\eta^2` on ``NoSlipWall`` (and :math:`\phi_0(\eta) u_0` on stationary ``surface_layer``
+    boundaries), paired with the cubic wall-normal profile :math:`u_0 + (4\eta^2 - 4\eta^3)(u_1 - u_0)` on
+    :math:`\eta \in [0, 1/2]`. Combining ``divfree_consistent`` with an explicit ``ext_dir`` or ``reflect_odd`` is rejected at
+    startup because it breaks solenoidal consistency in the wall half-cell.
 - ``advection_integrator``:
   - ``forward_euler`` *(default; alias ``euler``)*: 1-stage explicit Euler update.
-  - ``rk2`` *(alias ``midpoint``)*: 2-stage explicit midpoint update, eliminating first-order centrifugal streamline
-    outward drift in cellular or vortical flows.
+  - ``rk2`` *(alias ``midpoint``)*: 2-stage explicit midpoint update evaluated on the **frozen** flow velocity field at
+    :math:`t^n` (not at :math:`t^n + \Delta t / 2`). This is second-order accurate for steady/frozen velocity fields—eliminating
+    first-order centrifugal streamline drift in steady cellular or vortical flows—and first-order in time for unsteady flows.
+    After the position update, the particle's stored local flow velocity is refreshed at the updated particle position (for
+    particles remaining inside the domain) rather than retaining the midpoint velocity.
 
 Condensation and Evaporation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1044,14 +1064,21 @@ Particle population and motion
 +-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+
 | **advect_with_gravity**                         | let the particles settle at their terminal velocity      | Boolean                                          | true                                |
 +-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+
-| **wall_normal_interp**                          | wall-normal MAC velocity interpolation near solid walls  | linear, lagrange_3node_noslip,                   | linear                              |
-|                                                 | (and interior B-spline when ``divfree_consistent``)      | lagrange_3node_onesided, divfree_consistent      |                                     |
+| **wall_normal_interp**                          | MAC velocity interpolation scheme: ``linear``,           | linear, lagrange_3node_noslip,                   | linear                              |
+|                                                 | ``lagrange_3node_noslip``, and                           | lagrange_3node_onesided, divfree_consistent      |                                     |
+|                                                 | ``lagrange_3node_onesided`` act in the wall-adjacent     |                                                  |                                     |
+|                                                 | cell, whereas ``divfree_consistent`` switches every      |                                                  |                                     |
+|                                                 | velocity component across the whole domain to quadratic  |                                                  |                                     |
+|                                                 | B-splines (exact :math:`\nabla\cdot\mathbf{U}=0` on      |                                                  |                                     |
+|                                                 | uniform Cartesian grids only)                            |                                                  |                                     |
 +-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+
 | **wall_tangential_interp**                      | tangential MAC velocity reconstruction in the wall       | ext_dir, foextrap, reflect_odd, divfree_noslip   | ext_dir (divfree_noslip when        |
-|                                                 | half-cell adjacent to ``NoSlipWall``                     |                                                  | wall_normal_interp is               |
-|                                                 |                                                          |                                                  | divfree_consistent)                 |
+|                                                 | half-cell adjacent to ``NoSlipWall`` or                  |                                                  | wall_normal_interp is               |
+|                                                 | ``surface_layer`` (``foextrap`` aborts on moving         |                                                  | divfree_consistent)                 |
+|                                                 | ``NoSlipWall``)                                          |                                                  |                                     |
 +-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+
-| **advection_integrator**                        | trajectory time-stepping scheme for particle advection   | forward_euler (or euler), rk2 (or midpoint)      | forward_euler                       |
+| **advection_integrator**                        | trajectory time-stepping scheme on the frozen :math:`t^n`| forward_euler (or euler), rk2 (or midpoint)      | forward_euler                       |
+|                                                 | velocity field                                           |                                                  |                                     |
 +-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+
 
 Deactivation and recycling
