@@ -262,9 +262,9 @@ The script:
 
 1. downloads each dependency named in ``Build/containers/sources.urls`` and stops unless it matches its sha256 in
    ``Build/containers/sources.sha256``;
-2. makes the ERF source as a tarball, from a temporary clone of the checkout at the commit with every submodule, packed so that the same
-   commit always gives the same file, and prints its sha256 (record it, and pass it back with ``--erf-sha256`` to rebuild the same
-   source);
+2. makes the ERF source as a tarball, from a temporary clone of the checkout at the commit with every submodule, packed with a fixed
+   file order, times and owners, and prints its sha256 (record it, and pass it back with ``--erf-sha256`` to rebuild the same source
+   on the same host: as above, the same commit can give a different sha256 on another host);
 3. builds the image: the MPI, then FFTW, parallel HDF5 and NetCDF (``Build/containers/scripts/build_deps.sh``), then each ERF executable
    with the cache files in ``Build/containers/cmake/`` (``Build/containers/scripts/build_erf_portable.sh``);
 4. runs ``Build/containers/check_image.sh`` in the image: every library of every executable is found; ``--validate-input`` accepts a

@@ -78,7 +78,8 @@ for f in $deps; do
   echo "$want  $ctx/src/$f" | sha256sum -c - || { echo "$f does not match its pin" >&2; exit 3; }
 done
 
-# 2. The ERF source: a temporary clone of the checkout at the commit, with every submodule, packed so the same commit always gives the same tarball.
+# 2. The ERF source: a temporary clone of the checkout at the commit, with every submodule, packed with fixed order, times and owners.
+#    The commit fixes the files; the compressed bytes can still differ between hosts (umask, gzip version), as --erf-sha256 says.
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 git clone -q --no-local "$repo" "$work/erf"
 git -C "$work/erf" checkout -q --detach "$commit"
