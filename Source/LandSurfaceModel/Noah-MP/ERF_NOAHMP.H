@@ -433,8 +433,8 @@ private:
     // decision is well-defined on land-free ranks too.
     amrex::Real m_dtbl = std::numeric_limits<amrex::Real>::max();
 
-    // Elapsed ERF time at this level's WRF input timestamp. Noah-MP's
-    // itimestep and calendar are relative to its own land setup file.
+    // Elapsed ERF time at this level's WRF input timestamp. Its Noah-MP
+    // ITIMESTEP counter starts when the level is made from that file.
     double m_time_origin = 0.0;
 
     // Default -1; not written at runtime (single-slab LSM has no z extent to track).
