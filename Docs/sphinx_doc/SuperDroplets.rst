@@ -280,8 +280,8 @@ control velocity reconstruction and trajectory integration:
   - ``rk2`` *(alias ``midpoint``)*: 2-stage explicit midpoint update evaluated on the **frozen** flow velocity field at
     :math:`t^n` (not at :math:`t^n + \Delta t / 2`). This is second-order accurate for steady/frozen velocity fields—eliminating
     first-order centrifugal streamline drift in steady cellular or vortical flows—and first-order in time for unsteady flows.
-    After the position update, the particle's stored local flow velocity is refreshed at the updated particle position (for
-    particles remaining inside the domain) rather than retaining the midpoint velocity.
+    As with ``forward_euler``, the particle's stored flow velocity is the velocity sampled at its position at the start of
+    the step, not the midpoint velocity.
 
 Condensation and Evaporation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

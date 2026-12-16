@@ -271,34 +271,6 @@ void SuperDropletPC::AdvectParticles ( int                   a_lev,
                 p.pos(1) = static_cast<ParticleReal>(y_n);
                 p.pos(AMREX_SPACEDIM-1) = static_cast<ParticleReal>(
                     ERF::ParticlePos::zeta_from_z(x_n, y_n, z_n, ctx.plo, ctx.dxi, zheight, k_max));
-
-                // Keep v_ptr consistent with the local fluid velocity at the particle's
-                // own position (rather than storing the midpoint velocity).  Only re-sample
-                // when the updated position lies safely inside the domain and tile ghost
-                // stencil; particles that crossed a boundary are handled next by
-                // applyBoundaryTreatment().
-                if (adv_integrator == SDAdvectionIntegrator::rk2 && advect_w_flow) {
-                    ParticleType p_chk = p;
-                    SDAdvection::clampProbePositionForVel(
-                        p_chk, ctx.plo, ctx.dxi, dom, is_per, umacarr);
-                    if (p_chk.pos(0) == p.pos(0) &&
-                        p_chk.pos(1) == p.pos(1) &&
-                        p_chk.pos(AMREX_SPACEDIM-1) == p.pos(AMREX_SPACEDIM-1))
-                    {
-                        ParticleReal v_end[AMREX_SPACEDIM] = { zero, zero, zero };
-                        SDAdvection::sd_mac_interpolate(
-                            p, ctx.plo, ctx.dxi, umacarr, v_end,
-                            dom, is_per, a_bctypes, wall_norm_interp, wall_tang_interp);
-                        if (!amrex::isnan(v_end[0]) && !amrex::isnan(v_end[1]) && !amrex::isnan(v_end[2])) {
-                            if (prescribed_advection) {
-                                v_end[2] = v[2];
-                            }
-                            for (int dim = 0; dim < AMREX_SPACEDIM; ++dim) {
-                                ptrs.v_ptr[dim][i] = v_end[dim];
-                            }
-                        }
-                    }
-                }
             }
         });
         Gpu::synchronize();

@@ -818,12 +818,12 @@ TEST(SDMacInterpolate, AdvectParticlesRK2FrozenFieldAccuracyStoredVelocityAndWal
     EXPECT_GT(ratio, Real(3.7));
     EXPECT_LT(ratio, Real(4.3));
 
-    // Stored particle velocity v_ptr after RK2 matches the local fluid velocity at the particle's
-    // final position (-(y - 0.5), +(x - 0.5), 0), NOT the midpoint velocity!
+    // Stored particle velocity v_ptr after RK2 is the fluid velocity sampled at the particle's
+    // starting position (-(y0 - 0.5), +(x0 - 0.5), 0), as with forward_euler, NOT the midpoint velocity.
     const auto rk2_one = run_single_particle_advect(
         "rk2_vptr", "rk2", "linear", "ext_dir", x0, y0, z0, 0.25, 1, 0);
-    const Real vx_local = -(rk2_one.y - Real(0.5));
-    const Real vy_local =  (rk2_one.x - Real(0.5));
+    const Real vx_local = -(static_cast<Real>(y0) - Real(0.5));
+    const Real vy_local =  (static_cast<Real>(x0) - Real(0.5));
     // Midpoint position was (0.7, 0.5 + 0.125 * 0.2) = (0.7, 0.525) => vx_mid = -0.025 != vx_local
     EXPECT_GT(std::abs(vx_local - Real(-0.025)), Real(1.0e-3));
     EXPECT_NEAR(rk2_one.vx, vx_local, Real(1.0e-13));
