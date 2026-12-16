@@ -1694,6 +1694,59 @@ TEST_F(SLMInterfaceTest, SeasonalLaiUsesPerColumnHemisphere)
     pp.remove("interpolate_lai");
 }
 
+TEST_F(SLMInterfaceTest, SeasonalLaiUsesScalarLatitudeFallback)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    solver_choice.latitude = amrex::Real(-30.0);
+    initialize_multilevel(1);
+
+    auto& level = *multilevel_states[0];
+    set_level_atmosphere(level);
+    get_slm_data(land_surface, 0, "vegtype")->setVal(10.0);
+    get_slm_data(land_surface, 0, "soiltype")->setVal(1.0);
+    const auto* lai = get_slm_data(land_surface, 0, "lai");
+
+    const amrex::Real june_16_noon = amrex::Real(166.5 * 86400.0);
+    advance_land_level(land_surface, level, 1, june_16_noon - amrex::Real(0.3));
+
+    // With no per-column latitude field, a negative erf.latitude selects the
+    // same half-year shift that Noah-MP uses in the Southern Hemisphere.
+    const amrex::Real south_weight = amrex::Real(11.5) -
+        amrex::Real(12.0) * amrex::Real(349.0) / amrex::Real(365.0);
+    const amrex::Real expected_south = south_weight * amrex::Real(0.5) +
+        (amrex::Real(1.0) - south_weight) * amrex::Real(0.4);
+    EXPECT_NEAR(value_at(*lai, amrex::IntVect(AMREX_D_DECL(0, 0, -1))),
+                expected_south, amrex::Real(1.0e-6));
+
+    pp.remove("interpolate_lai");
+}
+
+TEST_F(SLMInterfaceTest, SeasonalLaiRejectsLatitudeLayoutMismatch)
+{
+    ScopedSLMParameterFile parameter_file;
+    ScopedThrowOnAbort throw_on_abort;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    initialize_multilevel(1);
+
+    const amrex::Box one_cell(amrex::IntVect(AMREX_D_DECL(0, 0, 0)),
+                              amrex::IntVect(AMREX_D_DECL(0, 0, 0)));
+    const amrex::BoxArray bad_boxes(one_cell);
+    const amrex::DistributionMapping bad_dm(bad_boxes);
+    amrex::MultiFab bad_latitude(bad_boxes, bad_dm, 1, amrex::IntVect(0));
+    try {
+        land_surface.set_LSM_latitude_input(0, &bad_latitude);
+        ADD_FAILURE() << "expected an abort for a latitude layout mismatch";
+    } catch (const amrex::RuntimeError& e) {
+        EXPECT_NE(std::string(e.what()).find("same 2-D layout"), std::string::npos)
+            << e.what();
+    }
+
+    pp.remove("interpolate_lai");
+}
+
 // Noah-MP uses the calendar year's length in the monthly-coordinate transform.
 // The December assertion detects the table-index wrap, while the leap-day
 // assertion detects treating every year as 365 days.

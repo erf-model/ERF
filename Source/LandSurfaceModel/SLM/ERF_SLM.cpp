@@ -3304,6 +3304,7 @@ void SLM::UpdateLAI (const amrex::MFIter &mfi)
         const Real* d_lai_table_ptr = d_lai_table.data();
         const Real* d_sai_table_ptr = d_sai_table.data();
         const int d_num_landtypes = num_landtypes;
+        const Real fallback_latitude = m_latitude_degrees;
 
         // Update LAI and SAI
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int)
@@ -3319,7 +3320,8 @@ void SLM::UpdateLAI (const amrex::MFIter &mfi)
                     // vegetation
                     const int ltype = landtype_arr(i,j,0) - 1;
 
-                    const bool southern = has_latitude && latitude_arr(i, j, 0) < zero;
+                    const bool southern = has_latitude ? latitude_arr(i, j, 0) < zero
+                                                       : fallback_latitude < zero;
                     const int first = southern ? south_first : north_first;
                     const int second = southern ? south_second : north_second;
                     const Real lai_x = d_lai_table_ptr[first * d_num_landtypes + ltype];

@@ -252,6 +252,7 @@ public:
             "or choose a different erf.land_surface_model.");
 
         use_terrain = sc.terrain_type != TerrainType::None;
+        m_latitude_degrees = sc.latitude;
 
         // Where the initial data come from, which can supply the soil layers (see Init)
         m_init_type = sc.init_type;
@@ -595,6 +596,12 @@ public:
 
     void set_latitude_input (const amrex::MultiFab* latitude_in) override
     {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            latitude_in == nullptr ||
+            (latitude_in->boxArray() == landtype.boxArray() &&
+             latitude_in->DistributionMap() == landtype.DistributionMap()),
+            "SLM: latitude input must have the same 2-D layout and distribution mapping as "
+            "the SLM landtype field");
         m_latitude = latitude_in;
     }
 
@@ -916,8 +923,11 @@ private:
     // TODO: placeholder landmask array - should probably use the one defined by ERF
     amrex::iMultiFab landmask;
     amrex::iMultiFab landtype; // MODIS landtype (0 for water, 1 to 20 on land)
-    // ERF-owned per-column latitude [degrees], when a WRFInput or metgrid file provides it.
+    // Non-owning ERF per-column latitude [degrees]. ERF refreshes this before every
+    // Advance and whenever a level is remade, before UpdateLAI can use it.
     const amrex::MultiFab* m_latitude = nullptr;
+    // Constant erf.latitude fallback [degrees] for cases without m_latitude.
+    amrex::Real m_latitude_degrees = amrex::Real(90.0);
     amrex::iMultiFab nroot; // number of rooted soil layers used by the Noah BTR=1 stress factor
     amrex::MultiFab LAI; // leaf area index
     amrex::MultiFab SAI; // stem area index
