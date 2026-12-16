@@ -407,12 +407,19 @@ A pathway marked *untested* has not been run with these files; it is not known t
        differs by less than 1e-37. In earlier tests, not of this image or the one above: the recipe it comes from (the same
        CUDA 13 base, MPICH 4.2.2 and three executables) ran ``erf_cuda`` with RRTMGP radiation every step on one and four A100s,
        and images of the same shape, run this way, ran a one-day case to completion and matched a native Perlmutter build.
-   * - Polaris, both ways
-     - *Untested with this image.* In earlier tests, not of this image: CUDA 13 images of the same shape, run both ways on one
-       node, matched native Perlmutter results, bitwise on one case and to about 1e-12 in the thermodynamic fields and 1e-9 in the
-       velocities on another; and a native Polaris build with Kokkos 5.1.0 and CUDA 13 crashed at RRTMGP's first GPU kernel with
-       radiation on, while an image with Kokkos 4.5.1 ran. ``erf_cuda`` here uses the Kokkos in ERF's submodules, and has not
-       been run on Polaris.
+   * - Polaris, both ways, one node
+     - Run with this image (ERF development 599c94de) on one Polaris node. ``build_sif.sh`` built the ``.sif`` from the saved image
+       (Apptainer 1.4.1) after checking the tarball's sha256; ``libcudart.so`` is in the image's library cache and ``erf_cuda`` finds
+       all its libraries (``libcuda.so.1`` comes with ``--nv``). The Couette deck then ran two steps on four ranks, three ways:
+       ``erf_cuda`` on four GPUs with the image's MPICH (``run_erf_portable.pbs``); ``erf_cuda`` on four GPUs with the host's Cray
+       MPICH 9.1.0 and its CUDA transport layer, GPU-aware (``run_erf_portable_hostmpi.pbs``, ``amrex.use_gpu_aware_mpi=1``); and
+       ``erf_full`` on four CPU ranks. ``fcompare -a`` finds the plotfiles equal, the image-MPICH run's against the CPU run's and
+       against the host-MPICH run's: zero absolute and relative error in density and the three velocities. Radiation was not on.
+       In earlier tests, not of this image: CUDA 13 images of the same shape, run both ways on one node, matched native Perlmutter
+       results, bitwise on one
+       case and to about 1e-12 in the thermodynamic fields and 1e-9 in the velocities on another; and a native Polaris build with
+       Kokkos 5.1.0 and CUDA 13 crashed at RRTMGP's first GPU kernel with radiation on, while an image with Kokkos 4.5.1 ran.
+       ``erf_cuda`` here uses the Kokkos in ERF's submodules.
    * - Polaris, more than one node
      - *Untested.*
    * - GPU-aware MPI on Perlmutter
