@@ -3,211 +3,144 @@
 Facility APIs at NERSC and ALCF
 ===============================
 
-NERSC and ALCF each serve web APIs that a script or a workflow can use over HTTPS, without logging in to a login node:
-to check whether a system is up, to find its compute resources, and to submit, watch and cancel jobs. This page covers
-two of them:
+NERSC and ALCF both serve the DOE Integrated Research Infrastructure (IRI) Facility API, a web API that a script or a
+workflow can use over HTTPS to check a system, and to submit, watch and cancel jobs without logging in. This page covers
+only what is specific to ERF: job requests that run the ``erf-portable`` image (:ref:`containers`), including an
+ensemble, the status checks a run needs, and how to record the run. For everything else, see the facilities' own
+documentation:
 
-* the DOE Integrated Research Infrastructure (IRI) Facility API, served by both centres, for their resources, status
-  and jobs; this page uses version 1 of the IRI Facility API:
-
-  * the API pages: https://api.iri.nersc.gov and https://api.alcf.anl.gov
-  * the specification: https://github.com/doe-iri/iri-facility-api-docs/tree/main/specification-v1 (its OpenAPI
-    document gives version 1.0.0; the project's README, https://github.com/doe-iri/iri-facility-api-docs , calls it the
-    "Accepted production version");
-  * the reference implementation, release 1.2.0: https://github.com/doe-iri/iri-facility-api-python/tree/1.2.0;
-  * the IRI project's own submission examples: https://github.com/doe-iri/iri-facility-api-examples;
-  * ALCF's documentation of its IRI API: https://docs.alcf.anl.gov/services/iri-api/
-
-* NERSC's Superfacility API (SFAPI), version 1.2, for NERSC's system status, outages and notes, and more:
-
-  * the API page, with its reference documentation: https://api.nersc.gov/api/v1.2/
-  * NERSC's documentation: https://docs.nersc.gov/services/sfapi/
+* the IRI Facility API, version 1: https://api.iri.nersc.gov and https://api.alcf.anl.gov, the specification
+  (https://github.com/doe-iri/iri-facility-api-docs), the IRI project's examples
+  (https://github.com/doe-iri/iri-facility-api-examples), and ALCF's guide (https://docs.alcf.anl.gov/services/iri-api/);
+* NERSC's Superfacility API (SFAPI): https://docs.nersc.gov/services/sfapi/;
+* tokens: the IRI API takes Globus tokens; the IRI token project's README
+  (https://github.com/NERSC/iri-api-get-globus-token) gives the commands.
 
 .. warning::
 
    **Experimental.** Submitting through these APIs is one possible path for workflows and agents. The supported way to
-   run ERF at these facilities is the batch scripts in the facility guides. The IRI API is still changing (a version 2 is
-   in development), and what each facility accepts, tokens included, may change with it.
+   run ERF at these facilities is the batch scripts in the facility guides (:ref:`sec:perlmutter_build_run`,
+   :ref:`sec:aurora_build_run`). The IRI API is still changing (a version 2 is in development), and what each facility
+   accepts may change with it. None of the requests below has been submitted through the API as written.
 
-What Both Facilities Publish
-----------------------------
+Put the token in ``IRI_TOKEN``, in the environment of the shell or the workflow that submits. Never write it into an inputs file, a run
+directory, a job request or the container's environment.
 
-Each facility serves its own OpenAPI document for its IRI API, which says what its service supports:
-
-* NERSC: ``https://api.iri.nersc.gov/openapi.json``
-* ALCF: ``https://api.alcf.anl.gov/api/v1/openapi.json``
-
-Both describe the same job request (``JobSpec``, the PSI/J job specification) and the same calls.
-The ones a run needs, after the facility's base URL:
-
-* ``GET /api/v1/status/resources`` lists the facility's resources and their ids. It needs no token.
-* ``POST /api/v1/compute/job/{resource_id}`` submits a job and returns it, with its ``id``.
-* ``GET /api/v1/compute/status/{resource_id}/{job_id}`` returns the job and its state: ``new``, ``queued``, ``held``,
-  ``active``, ``completed``, ``failed`` or ``canceled``.
-* ``DELETE /api/v1/compute/cancel/{resource_id}/{job_id}`` cancels it.
-
-Every call except the resource list and the center-status calls below needs a bearer token.
-
-Center Status
+Status Checks
 -------------
 
-Before submitting, or when a run is stuck in the queue, a workflow can ask whether the system is up. None of these calls
-needs a token.
-
-**Both centres, through the IRI API.** Each resource in ``GET /api/v1/status/resources`` carries its
-``current_status``, and ``GET /api/v1/status/incidents`` lists the facility's incidents (outages and degradations), with
-their start, end and the resources they touch.
-
-**NERSC, through the Superfacility API**, base ``https://api.nersc.gov``:
-
-* ``GET /api/v1.2/status`` gives the status of each NERSC system and service (Perlmutter is ``"perlmutter"``);
-* ``GET /api/v1.2/status/{name}`` gives one of them;
-* ``GET /api/v1.2/status/outages/planned`` lists the planned outages, and ``GET /api/v1.2/status/notes`` the notes
-  NERSC posts about its systems.
+Before submitting, or when a run is stuck in the queue, check that the system is up; none of these calls needs a token.
+``GET /api/v1/status/resources?resource_type=compute`` lists each facility's compute resources with their ``id`` and
+``current_status``, and ``GET /api/v1/status/incidents`` its outages. At NERSC, Perlmutter's compute nodes are the
+resource named ``"compute"`` (its login nodes are listed too, as ``"login"``); at ALCF the resources are named
+``"Polaris"`` and ``"Aurora"``. Look the id up by name each time rather than copying it. NERSC's SFAPI also gives
+Perlmutter's status and the planned outages:
 
 .. code-block:: shell
 
-   curl -s https://api.nersc.gov/api/v1.2/status/perlmutter     # Perlmutter's status, with any notes
+   curl -s https://api.nersc.gov/api/v1.2/status/perlmutter
    curl -s https://api.nersc.gov/api/v1.2/status/outages/planned
-
-The SFAPI's other calls (submitting jobs, accounting) need a token from an SF API client that you create in Iris, NERSC's
-account system; NERSC's documentation gives the steps. Its tokens are not the Globus tokens the IRI API takes.
-
-Getting a Token
----------------
-
-The IRI API's tokens are issued by Globus (https://docs.globus.org/api/auth/). The IRI token project
-(https://github.com/NERSC/iri-api-get-globus-token) ships the standalone script ``get_globus_token.py``, used here, and
-a pip package, ``nersc-tokens``, which this page does not cover. The script gets tokens for both the NERSC IRI API and
-the ALCF IRI API and saves them to ``~/.globus/auth_tokens.json``, readable only by you. The project's README gives its
-requirements and its flags (one facility only, refreshing without a new login, checking a token, another token file).
-
-.. code-block:: shell
-
-   python -m pip install 'globus-sdk>=3.65.0'   # prerequisite (Python 3.10+)
-   git clone https://github.com/NERSC/iri-api-get-globus-token.git
-   cd iri-api-get-globus-token
-   python get_globus_token.py                # both facilities: opens a Globus URL to sign in once
-
-One login yields both facilities' tokens in the usual case. ALCF's IRI API may require the ALCF identity to be the
-primary Globus identity: a NERSC-primary account with ALCF linked underneath can get a rejected ALCF token; the
-project README's troubleshooting section gives the recovery path.
-
-The NERSC IRI and ALCF IRI access tokens are in that file's ``other_tokens``; set ``export IRI_TOKEN=<token>`` from
-it for the calls below.
-
-ALCF also ships its own client, ``alcf-tokens`` (https://pypi.org/project/alcf-tokens/), as a secondary, ALCF-only
-option:
-
-.. code-block:: shell
-
-   pip install alcf-tokens
-   alcf-tokens login iri             # once: sign in with your ALCF account
-   export IRI_TOKEN=$(alcf-tokens get-token iri)
-
-Before the first submit, check that the API accepts the token: ``GET /api/v1/account/projects`` with the
-``Authorization`` header below lists your projects, and answers 401 or 403 otherwise.
-
-Keep the token in the environment of the shell or the workflow that submits. Never write it into an inputs file, a
-batch script, the run directory, a notebook's output or a repository. A token is short-lived; get a new one when a call
-returns 401. Access to the IRI API may have to be enabled for your account separately from your login: if a fresh token
-still gets 401 or 403, ask the facility.
-
-Finding the Compute Resource
-----------------------------
-
-Look the resource up by name rather than copying its id, so the script follows the facility if the id changes:
-
-.. code-block:: shell
-
-   BASE=https://api.iri.nersc.gov            # or https://api.alcf.anl.gov
-   curl -s "$BASE/api/v1/status/resources?resource_type=compute" | python3 -c '
-   import json, sys
-   for r in json.load(sys.stdin):
-       if r["name"] != "login":
-           print(r["id"], r["name"], r.get("group", ""), r["current_status"])'
-
-The list is paged (100 resources at a time by default); asking for ``resource_type=compute`` keeps it short. At NERSC,
-Perlmutter's compute nodes are the resource named ``"compute"`` (group ``perlmutter``); its login nodes are listed as a
-compute resource too, as ``"login"``, and the script leaves them out. At ALCF the resources are named for the systems:
-``"Polaris"`` and ``"Aurora"``.
 
 Job Requests
 ------------
 
-Each request below runs an ERF executable already built on that system, in a run directory that already holds the
-inputs file and whatever it reads. Replace ``<project>`` with the project the run is charged to, ``<run_dir>`` with the
-run directory, and the launcher line with what the system's documentation gives for your layout. ``duration`` is in
-seconds. None of these requests has been submitted as written: each is checked against both facilities' version 1
-OpenAPI documents, and ``custom_attributes``, which each facility defines for itself, against the facility's own
-example or guide.
+Each request runs ``erf-portable`` in a run directory that already holds the inputs file and whatever it reads.
+Replace ``<project>`` with the project the run is charged to, ``<run_dir>`` with the run directory, and
+``erf-portable:<commit>`` with the image's tag. On Perlmutter the image must have been made usable from compute nodes
+(``podman-hpc migrate``) into ``<image store>``; on Polaris, ``<sif>`` is the ``.sif`` built from the saved image. The
+launch lines are those of the image's batch scripts (``Build/containers/perlmutter/run_erf_portable.sbatch`` and
+``Build/containers/polaris/run_erf_portable.pbs``), and the comments there say what each argument is for.
+``duration`` is in seconds.
 
-**Perlmutter (NERSC), one GPU node. Untested.** The ``gpu`` constraint places the job on GPU nodes, as the IRI
-project's NERSC example does (https://github.com/doe-iri/iri-facility-api-examples/blob/main/genesis_hackathon/03_submit_gpu_job.py).
+**Perlmutter (NERSC): one GPU node.** One ``srun`` task holds the node's four GPUs and starts one container, and
+``mpiexec`` inside it starts one rank per GPU, with the image's own MPICH (one node, not GPU-aware).
+``gpu_cores_per_process`` asks for the GPUs at the job level, and the ``gpu`` constraint places the job on GPU nodes, as
+the IRI project's NERSC GPU example does. ``environment`` and ``launcher`` are NERSC's; ALCF does not implement them.
 
 .. code-block:: json
 
    {
-     "name": "erf-abl",
+     "name": "erf-portable",
      "directory": "<run_dir>",
-     "executable": "/bin/bash",
-     "arguments": ["-lc", "srun -n 4 --gpus-per-task=1 ./erf_exec inputs"],
+     "executable": "podman-hpc",
+     "arguments": ["run", "--rm", "--gpu", "--entrypoint=",
+                   "-e", "HDF5_USE_FILE_LOCKING=FALSE", "-e", "NERSC_HOST", "-e", "LMOD_SYSTEM_NAME",
+                   "-v", "<run_dir>:/run", "-w", "/run", "erf-portable:<commit>",
+                   "mpiexec", "-n", "4", "-launcher", "fork", "-bind-to", "numa",
+                   "/opt/erf/bin/erf_cuda", "inputs", "amrex.use_gpu_aware_mpi=0"],
+     "launcher": "srun",
+     "environment": {"PODMANHPC_ADDITIONAL_STORES": "<image store>"},
      "stdout_path": "<run_dir>/erf.out",
      "stderr_path": "<run_dir>/erf.err",
-     "resources": {"node_count": 1},
+     "resources": {"node_count": 1, "processes_per_node": 1, "gpu_cores_per_process": 4,
+                   "exclusive_node_use": true},
      "attributes": {
-       "duration": 600,
+       "duration": 1200,
+       "queue_name": "debug",
+       "account": "<project>",
+       "custom_attributes": {"constraint": "gpu"}
+     }
+   }
+
+**Perlmutter (NERSC): an ensemble in one job.** Eight members, each in its own directory ``<run_dir>/m1`` to
+``<run_dir>/m8`` with its own inputs file, run at once on two nodes, one GPU each, and the job succeeds only if every
+member does. The script starts eight one-GPU steps in the background, as NERSC documents for parallel single-GPU tasks
+(https://docs.nersc.gov/systems/perlmutter/running-jobs/#single-gpu-tasks-in-parallel), then waits. Each member is one
+rank without the host's MPI (``--mpi=none``), so none uses the network, which takes at most three applications per node.
+``"launcher": "single"`` asks NERSC to run the script once, outside any ``srun`` step, so that it can start its own
+steps; whether NERSC's IRI API honours it has not been checked.
+
+.. code-block:: json
+
+   {
+     "name": "erf-portable-ensemble",
+     "directory": "<run_dir>",
+     "executable": "/bin/bash",
+     "arguments": ["-lc", "export PODMANHPC_ADDITIONAL_STORES=<image store>; for i in 1 2 3 4 5 6 7 8; do ( srun --exact -u -N 1 -n 1 --gpus-per-task=1 -c 32 --mem-per-cpu=1G --mpi=none podman-hpc run --rm --gpu --entrypoint= -e HDF5_USE_FILE_LOCKING=FALSE -v <run_dir>/m$i:/run -w /run erf-portable:<commit> /opt/erf/bin/erf_cuda inputs > m$i/erf.log 2>&1 && echo ok > m$i/exit_status || echo failed > m$i/exit_status ) & done; wait; test \"$(grep -lx ok m?/exit_status | wc -l)\" -eq 8"],
+     "launcher": "single",
+     "stdout_path": "<run_dir>/ensemble.out",
+     "stderr_path": "<run_dir>/ensemble.err",
+     "resources": {"node_count": 2, "processes_per_node": 4, "gpu_cores_per_process": 1,
+                   "exclusive_node_use": true},
+     "attributes": {
+       "duration": 1200,
        "queue_name": "regular",
        "account": "<project>",
        "custom_attributes": {"constraint": "gpu"}
      }
    }
 
-**Polaris (ALCF), one node. Untested.** ``filesystems`` names the file systems the job needs mounted;
-``home:eagle`` is the value ALCF's IRI API documentation gives for Polaris.
+**Polaris (ALCF): one node.** The same run with Apptainer, as ``run_erf_portable.pbs`` does it: one container, and
+``mpiexec`` inside it with ``gpu_affinity.sh`` giving each rank one GPU. ALCF implements ``node_count`` only, so the
+script loads its own modules; ``filesystems`` names the file systems the job needs, and ``home:eagle`` is the value
+ALCF's IRI API documentation gives for Polaris.
 
 .. code-block:: json
 
    {
-     "name": "erf-abl",
+     "name": "erf-portable",
      "directory": "<run_dir>",
      "executable": "/bin/bash",
-     "arguments": ["-lc", "mpiexec -n 4 --ppn 4 ./erf_exec inputs"],
+     "arguments": ["-lc", "module use /soft/modulefiles && module load spack-pe-base/0.10.1 apptainer/1.4.1 && apptainer exec --fakeroot --nv --cleanenv --env HDF5_USE_FILE_LOCKING=FALSE -B <run_dir>:/run --pwd /run <sif> mpiexec -n 4 -launcher fork bash /opt/erf/check/gpu_affinity.sh /opt/erf/bin/erf_cuda inputs amrex.use_gpu_aware_mpi=0"],
      "stdout_path": "<run_dir>/erf.out",
      "stderr_path": "<run_dir>/erf.err",
      "resources": {"node_count": 1},
      "attributes": {
-       "duration": 600,
+       "duration": 1200,
        "queue_name": "debug",
        "account": "<project>",
        "custom_attributes": {"filesystems": "home:eagle"}
      }
    }
 
-**Aurora (ALCF), one node. Untested.** ALCF's IRI API documentation says to use ``"filesystems": "flare"`` for Aurora.
-
-.. code-block:: json
-
-   {
-     "name": "erf-abl",
-     "directory": "<run_dir>",
-     "executable": "/bin/bash",
-     "arguments": ["-lc", "mpiexec -n 12 --ppn 12 ./erf_exec inputs"],
-     "stdout_path": "<run_dir>/erf.out",
-     "stderr_path": "<run_dir>/erf.err",
-     "resources": {"node_count": 1},
-     "attributes": {
-       "duration": 600,
-       "queue_name": "debug",
-       "account": "<project>",
-       "custom_attributes": {"filesystems": "flare"}
-     }
-   }
+**Aurora (ALCF).** ``erf-portable`` has no build for Aurora's Intel GPUs; run ERF there as :ref:`sec:aurora_build_run`
+describes.
 
 Submitting and Watching
 -----------------------
 
-With the request in ``job.json`` and the resource id in ``RES``:
+With the request in ``job.json``, the resource id in ``RES`` and ``BASE`` set to ``https://api.iri.nersc.gov`` or
+``https://api.alcf.anl.gov``:
 
 .. code-block:: shell
 
@@ -215,8 +148,8 @@ With the request in ``job.json`` and the resource id in ``RES``:
         -H "Authorization: Bearer $IRI_TOKEN" -H "Content-Type: application/json" \
         --data @job.json
 
-The reply is the job, with its ``id``. Version 1 has no way to make a retried submit safe: if the call times out,
-check ``GET /api/v1/compute/status/$RES/$JOB`` for a job you may already have before submitting again.
+The reply is the job, with its ``id``. Version 1 has no way to make a retried submit safe: if the call times out, check
+``GET /api/v1/compute/status/$RES/$JOB`` for a job you may already have before submitting again.
 
 Watch it with ``GET /api/v1/compute/status/$RES/$JOB`` and cancel it with ``DELETE /api/v1/compute/cancel/$RES/$JOB``,
 with the same ``Authorization`` header. The same in Python, with ``requests``:
@@ -226,7 +159,7 @@ with the same ``Authorization`` header. The same in Python, with ``requests``:
    import json, os, time
    import requests
 
-   base, res = "https://api.iri.nersc.gov", os.environ["RES"]
+   base, res = os.environ["BASE"], os.environ["RES"]
    headers = {"Authorization": "Bearer " + os.environ["IRI_TOKEN"]}
    with open("job.json") as f:
        spec = json.load(f)
@@ -247,5 +180,5 @@ Recording the Run
 -----------------
 
 Keep the job ``id`` the API returns with the run's own record: it names the job to the API, and it may differ from the
-scheduler's job id. ERF writes its provenance into every plotfile and checkpoint (:ref:`sec:Provenance`) whichever way
-the job was submitted.
+scheduler's job id. Record the image too, by its tag and, once it is in a registry, its digest. ERF writes its
+provenance into every plotfile and checkpoint (:ref:`sec:Provenance`) whichever way the job was submitted.
