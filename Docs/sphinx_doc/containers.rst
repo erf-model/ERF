@@ -385,7 +385,8 @@ Running on AWS Graviton
 Which pathways have been run
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A pathway marked *untested* has not been run with these files; it is not known to work.
+*Tested* means run to completion on that system with these files; it does not mean the results were checked against a
+reference. A pathway marked *untested* has not been run with these files; it is not known to work.
 
 .. list-table::
    :header-rows: 1
