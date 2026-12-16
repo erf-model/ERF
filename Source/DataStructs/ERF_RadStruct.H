@@ -108,13 +108,17 @@ struct RRTMGPSolarChoice
   }
 };
 
-/** Inputs for the optional topographic correction of RRTMGP land forcing. */
+/** Inputs for the optional terrain and immersed-building correction of land forcing. */
 struct TopographicShadingChoice
 {
   bool slope_rad = false;
   bool topo_shading = false;
   bool if_building_shading = false;
   amrex::Real shadlen = 25000;
+  // TwoStream sweeps every ERF step.  A nonzero interval limits the expensive
+  // ray tracing while still applying the current direct flux and slope factor
+  // on each sweep.  Zero (the default) refreshes on every TwoStream sweep.
+  amrex::Real shading_update_interval = 0;
   amrex::Real fixed_mu = 0;
   amrex::Real fixed_azimuth = -1; // degrees clockwise from geographic north
   amrex::Real latitude = 0;
@@ -122,7 +126,9 @@ struct TopographicShadingChoice
   int radiation_interval = 0;
 
   bool active () const { return slope_rad || topo_shading || if_building_shading; }
-  void read (const std::string& prefix, const RRTMGPSolarChoice& solar);
+  void read (const std::string& prefix, amrex::Real solar_fixed_mu,
+             amrex::Real solar_latitude, amrex::Real solar_longitude,
+             int solar_radiation_interval);
 };
 
 /**

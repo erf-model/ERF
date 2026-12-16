@@ -2676,6 +2676,16 @@ if(ERF_ENABLE_PARTICLES AND Python3_Interpreter_FOUND)
         "--mpi-preflags=${_species_mpi_preflags}" "--ranks=${_species_ranks}")
     set_tests_properties(SDM_DSDProbes PROPERTIES WORKING_DIRECTORY "${_probe_dir}"
         TIMEOUT 600 PROCESSORS ${_species_ranks} LABELS "regression;restart;particles")
+    set(_wall_interp_dir "${CMAKE_CURRENT_BINARY_DIR}/test_files/CloudChamber_SDM_WallInterp")
+    file(MAKE_DIRECTORY "${_wall_interp_dir}")
+    add_test(NAME CloudChamber_SDM_WallInterp COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_files/CloudChamber_SDM_WallInterp/check_sdm_wall_interp.py"
+        "--exe=$<TARGET_FILE:erf_exec>"
+        "--input=${CMAKE_CURRENT_SOURCE_DIR}/test_files/CloudChamber_SDM_WallInterp/CloudChamber_SDM_WallInterp.i"
+        "--mpi-exec=${_species_mpi_exec}" "--mpi-numproc-flag=${MPIEXEC_NUMPROC_FLAG}"
+        "--mpi-preflags=${_species_mpi_preflags}" "--ranks=${_species_ranks}")
+    set_tests_properties(CloudChamber_SDM_WallInterp PROPERTIES WORKING_DIRECTORY "${_wall_interp_dir}"
+        TIMEOUT 600 PROCESSORS ${_species_ranks} LABELS "regression;particles")
     set(_anelastic_options "erf.input_sounding_file=${_species_input}/input_sounding erf.c_p=1200 erf.Cs=2 super_droplets_moisture.include_phase_change=true super_droplets_moisture.num_substeps_phase_change=2 super_droplets_moisture.initial_phase_change_relaxation=true super_droplets_moisture.initial_phase_change_relaxation_time=0.02")
     # Motivation: Restart reconstruction must preserve the active phase-change
     # trajectory with base pressure and a nondefault heat capacity.
@@ -3768,6 +3778,38 @@ if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
       PROCESSORS ${NP}
       WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
       LABELS "regression;radiation;immersed-forcing;slm"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run/simulation.log")
+  unset(TEST_NAME)
+  unset(TEST_FILES_DIR)
+endif()
+
+# The same immersed-building fixture through TwoStream: retain its direct beam,
+# apply the shared correction, and pass direct/diffuse forcing to SLM.  The
+# runner's RRTMGP data setup is optional because this path has no table files.
+if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
+  set(TEST_NAME ImmersedBuildingRadiation_TwoStream_SLM)
+  set(TEST_FILES_DIR ImmersedBuildingRadiationSLM)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+      "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+      "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+      "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+      "-DNRANKS=${NP}"
+      "-DTEST_EXE=${TEST_EXE}"
+      "-DCONFIG=$<CONFIG>"
+      "-DINPUT=${CURRENT_TEST_BINARY_DIR}/ImmersedBuildingRadiationSLM.i"
+      "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+      "-DFEXTREMA=${FEXTREMA_EXE}"
+      "-DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt"
+      "-DRUNTIME_OPTIONS=erf.radiation_model=TwoStream erf.fixed_total_solar_irradiance=1361"
+      "-DALLOW_ZERO_SHADOW_SW=ON"
+      -P ${PROJECT_SOURCE_DIR}/Tests/RunImmersedBuildingRadiationSLM.cmake)
+  set_tests_properties(${TEST_NAME} PROPERTIES
+      TIMEOUT 600
+      PROCESSORS ${NP}
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression;radiation;immersed-forcing;slm;twostream"
       ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run/simulation.log")
   unset(TEST_NAME)
   unset(TEST_FILES_DIR)
@@ -7640,8 +7682,101 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessRegrid_MPI "" "${_rough} ${_types_regrid} amr.max_grid_size=4" runs
           "@PY@ roughness plt2d00002 --level1 tagged --water ${_rough_z0} && @PY@ roughness plt2d00003 --level1 tagged --water ${_rough_z0}" 3)
     endif()
+
+    # Two disjoint sibling WRF nests on AMR level 1 with WRFInput initialization,
+    # terrain-fitted coordinates, and Noah-MP land-surface model: verifies cold start
+    # (terrain_reconstruction = exact and average), multi-box/multi-rank per-nest NetCDF
+    # land & restart I/O, restart parity (fcompare + Noah-MP checkpoint comparison),
+    # and fail-closed abort when a sibling nest restart file is missing.
+    if(ERF_ENABLE_NOAHMP)
+      set(TEST_NAME WRF_SiblingNests_NoahMP)
+      setup_test()
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DGENERATOR=${CURRENT_TEST_BINARY_DIR}/make_wrfinputs.py"
+        "-DCHECKER=${CURRENT_TEST_BINARY_DIR}/check_sibling_nests.py"
+        "-DREADER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFSiblingNestsNoahMP.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;wrfinput;noahmp"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/cold/checker.log;${CURRENT_TEST_BINARY_DIR}/restart/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/restart/checker.log;${CURRENT_TEST_BINARY_DIR}/restart_reordered/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart_reordered/checker.log;${CURRENT_TEST_BINARY_DIR}/restart_4ranks/simulation.log;${CURRENT_TEST_BINARY_DIR}/avg_faces/simulation.log;${CURRENT_TEST_BINARY_DIR}/partial_chk/simulation.log;${CURRENT_TEST_BINARY_DIR}/missing_all_lev1/simulation.log;${CURRENT_TEST_BINARY_DIR}/legacy_no_manifest/simulation.log")
+      unset(TEST_NAME)
+
+      # Multilevel WRF nesting + Noah-MP edge cases: touching/overlapping rejection,
+      # 3-level vertical refinement (2->2, 2->1, 1->2, 1->1, cropped, bad nz),
+      # multi-parent GRID_ID/PARENT_ID resolution + sibling reordering, narrow
+      # 1-parent-cell gap, delayed coincident/staggered starts, and wrflowinp limit.
+      set(TEST_NAME WRF_MultilevelNesting_EdgeCases)
+      setup_test()
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DBASE_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRF_SiblingNests_NoahMP/WRF_SiblingNests_NoahMP.i"
+        "-DNAMELIST=${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRF_SiblingNests_NoahMP/namelist.erf"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DGENERATOR=${CURRENT_TEST_BINARY_DIR}/make_edge_fixtures.py"
+        "-DCHECKER=${CURRENT_TEST_BINARY_DIR}/check_edge_cases.py"
+        "-DREADER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFMultilevelEdgeCases.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 900
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;wrfinput;noahmp")
+      unset(TEST_NAME)
+
+      # Enabled regression for idealized Noah-MP restart parity on both full-size
+      # and cropped level-1 refinement patches (active patch smaller than setup file).
+      set(TEST_NAME NoahMP_IdealizedCroppedRestart)
+      set(CURRENT_TEST_BINARY_DIR "${CMAKE_BINARY_DIR}/Tests/test_files/${TEST_NAME}")
+      file(MAKE_DIRECTORY "${CURRENT_TEST_BINARY_DIR}")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_NoahMPLevels/TwoStream_NoahMPLevels.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_NOAHMP_LEVELS_CHECKER}"
+        "-DONLY_RESTART_PARITY=ON"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunTwoStreamNoahMPLevels.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;noahmp")
+      unset(TEST_NAME)
+    endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, WRFInput_SEBTypeMaps, WRF_SiblingNests_NoahMP, and WRF_MultilevelNesting_EdgeCases: Python netCDF4 and numpy are required")
   endif()
 endif()
 

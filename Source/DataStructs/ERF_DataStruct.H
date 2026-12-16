@@ -2165,7 +2165,14 @@ struct SolverChoice {
         if (rad_type == RadiationType::RRTMGP) {
             rrtmgpSolarChoice.read(pp_prefix);
         }
-        topographicChoice.read(pp_prefix, rrtmgpSolarChoice);
+        if (rad_type == RadiationType::RRTMGP) {
+            topographicChoice.read(pp_prefix, rrtmgpSolarChoice.fixed_mu,
+                rrtmgpSolarChoice.latitude, rrtmgpSolarChoice.longitude,
+                rrtmgpSolarChoice.radiation_interval);
+        } else {
+            topographicChoice.read(pp_prefix, radChoice.fixed_solar_zenith_angle,
+                radChoice.rad_cons_lat, radChoice.rad_cons_lon, 1);
+        }
         if (topographicChoice.active()) {
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
                 (!topographicChoice.topo_shading && !topographicChoice.slope_rad) ||
@@ -2181,8 +2188,12 @@ struct SolverChoice {
                 AMREX_ALWAYS_ASSERT_WITH_MESSAGE(geometry == "terrain",
                     "erf.if_building_shading requires height-map buildings (eb2.geometry = terrain)");
             }
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP,
-                "Terrain and immersed-building shading currently require erf.radiation_model = RRTMGP");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP ||
+                rad_type == RadiationType::TwoStream,
+                "Terrain and immersed-building shading require erf.radiation_model = RRTMGP or TwoStream");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type != RadiationType::TwoStream || rad_feeds_lsm(),
+                "TwoStream terrain, building, and slope shading require "
+                "erf.land_surface_model = SLM or NOAHMP");
         }
 
         // Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar
