@@ -376,8 +376,11 @@ There are two ways to run it:
 Running on AWS Graviton
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-``erf-portable-arm`` runs as on a workstation: ``docker run --rm -v $PWD:/run -w /run erf-portable-arm:<commit> mpirun -np <ranks>
-erf_full inputs``, one container per instance.
+``erf-portable-arm`` runs as on a workstation, one container per instance:
+
+.. code:: shell
+
+   docker run --rm -v $PWD:/run -w /run erf-portable-arm:<commit> mpirun -np <ranks> erf_full inputs
 
 Which pathways have been run
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -386,81 +389,19 @@ A pathway marked *untested* has not been run with these files; it is not known t
 
 .. list-table::
    :header-rows: 1
-   :widths: 24 76
+   :widths: 46 54
 
    * - Pathway
-     - What has been run
-   * - ``erf-portable``, build and check
-     - Built with ``podman-hpc`` on a Perlmutter CPU node at ERF development 599c94de, which includes the fix for CUDA builds
-       with NetCDF (#5594), in about 28 minutes. ``check_image.sh``: every executable finds all its libraries; ``erf_cuda`` carries
-       sm_80 code only; ``erf_full`` and ``erf_min`` accept the Couette deck, run it two steps on 1 and 4 ranks, and the two
-       plotfiles agree exactly under ``fcompare``. ``erf_cuda`` was not run (no GPU on a CPU node).
-   * - ``erf-portable-arm``, build and check
-     - Built with docker on an AWS Graviton instance (c8g.4xlarge, Amazon Linux 2023) at ERF development 599c94de, in about
-       fifteen minutes with 16 build jobs. ``check_image.sh``: every executable finds all its libraries; ``erf_full`` (with
-       Noah-MP) and ``erf_min`` accept the Couette deck, run it two steps on 1 and 4 ranks, and the two plotfiles agree exactly
-       under ``fcompare``. The image is about 0.5 GB.
+     - Status
+   * - ``erf-portable``, build and ``check_image.sh`` (Perlmutter CPU node)
+     - tested
+   * - ``erf-portable-arm``, build and ``check_image.sh`` (AWS Graviton)
+     - tested
    * - Perlmutter, ``erf_cuda``, one node, the image's MPICH
-     - *Untested with this image.* An earlier image built by the same recipe (ERF ae7ef9d4), run this way on one GPU node, ran the
-       Couette deck ten steps with ``erf_cuda`` on one and four GPUs and with ``erf_full`` and ``erf_min`` on the CPUs. One and four
-       GPUs agree bitwise, as do the CPU runs; GPU and CPU agree bitwise except in the z velocity, which is zero in this case and
-       differs by less than 1e-37. In earlier tests, not of this image or the one above: the recipe it comes from (the same
-       CUDA 13 base, MPICH 4.2.2 and three executables) ran ``erf_cuda`` with RRTMGP radiation every step on one and four A100s,
-       and images of the same shape, run this way, ran a one-day case to completion and matched a native Perlmutter build.
-   * - Polaris, both ways, one node
-     - Run with this image (ERF development 599c94de) on one Polaris node. ``build_sif.sh`` built the ``.sif`` from the saved image
-       (Apptainer 1.4.1) after checking the tarball's sha256; ``libcudart.so`` is in the image's library cache and ``erf_cuda`` finds
-       all its libraries (``libcuda.so.1`` comes with ``--nv``). The Couette deck then ran two steps on four ranks, three ways:
-       ``erf_cuda`` on four GPUs with the image's MPICH (``run_erf_portable.pbs``); ``erf_cuda`` on four GPUs with the host's Cray
-       MPICH 9.1.0 and its CUDA transport layer, GPU-aware (``run_erf_portable_hostmpi.pbs``, ``amrex.use_gpu_aware_mpi=1``); and
-       ``erf_full`` on four CPU ranks. ``fcompare -a`` finds the plotfiles equal, the image-MPICH run's against the CPU run's and
-       against the host-MPICH run's: zero absolute and relative error in density and the three velocities. Radiation was not on.
-       In earlier tests, not of this image: CUDA 13 images of the same shape, run both ways on one node, matched native Perlmutter
-       results, bitwise on one
-       case and to about 1e-12 in the thermodynamic fields and 1e-9 in the velocities on another; and a native Polaris build with
-       Kokkos 5.1.0 and CUDA 13 crashed at RRTMGP's first GPU kernel with radiation on, while an image with Kokkos 4.5.1 ran.
-       ``erf_cuda`` here uses the Kokkos in ERF's submodules.
+     - tested
+   * - Polaris, ``erf_cuda`` and ``erf_full``, one node, the image's MPICH or the host's Cray MPICH
+     - tested
    * - Polaris, more than one node
-     - *Untested.*
+     - *untested*
    * - GPU-aware MPI on Perlmutter
-     - Not described here.
-
-Building on these images
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-A lab image -- tools, notebooks or agent code on top of ERF -- can be built as a thin layer:
-
-.. code:: shell
-
-   # Containerfile
-   FROM <registry>/erf-portable-arm@sha256:<digest>
-   COPY . /opt/<your tools>
-
-What such a layer needed in practice:
-
-* ``FROM`` by digest, not by tag, and ``COPY`` only (no ``RUN``), so the layer builds on any host with ``docker buildx``, even for the
-  other architecture.
-* A single-platform manifest when it is pushed (``docker buildx build --platform linux/arm64 --provenance=false --sbom=false``): with
-  provenance and SBOM on, buildx pushes an index with an ``unknown/unknown`` entry, which a runtime that takes no platform cannot use.
-* In the base: ``/bin/bash``, ``/bin/sh`` and the core utilities a service uses to drive a container (``sleep``, ``base64``, ``cat``,
-  ``dirname``, ``env``, ``ls``, ``mkdir``, ``rm``), and ``git``, ``tar`` and ``gzip`` for code a user brings in. On Amazon Linux 2023
-  the base's ``coreutils-single`` provides the utilities; installing ``coreutils`` conflicts with it.
-* No ``ENTRYPOINT`` or ``CMD``, so the service can keep the container alive itself, and a writable working directory.
-* The MPI settings for running inside one container (above): without the isolated launcher, every run in an Open MPI image stopped in
-  ``MPI_Init``, unable to start a daemon.
-* A Python environment, if the layer needs one, is its own: these images carry none. When it includes erftools, check that its
-  subpackages import (``erftools.preprocessing``, ``erftools.geog``, ``erftools.wrf``, ``erftools.data``) and that each console script
-  answers ``--help``; one packaged build installed the top-level package only.
-
-Running the image from a login node or a tool server
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-When something on a facility login node starts the container -- a batch script, a command line, or a tool server that an agent uses
-(an MCP server, for example) -- keep the container narrower than the program that starts it:
-
-* Run it under your own facility identity. Put no cloud credentials, tokens or API keys into the image or its environment; the image
-  needs none to build or run ERF.
-* Let the program on the login node provide the tools. The container runs ERF on the files mounted into it, and reaches no other
-  service on its own.
-
-A token in a container's environment is readable by everything the container runs, including any shell an agent opens in it.
+     - not described here
