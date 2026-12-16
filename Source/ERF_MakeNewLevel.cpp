@@ -614,6 +614,26 @@ fill_qmoist_restart_var (MultiFab& dst, const MultiFab* old_mf, const MultiFab* 
     if (old_mf != nullptr) { dst.ParallelCopy(*old_mf, 0, 0, ncomp); }
     dst.FillBoundary(fine_geom.periodicity());
 }
+
+// Fill the lagged microphysical heating (erf.lagged_mp_heating) on new grids: cells the old
+// grids covered keep their old value, and the rest take the coarse level's (piecewise
+// constant). It is a rate, so the different time steps of the levels do not matter.
+void
+fill_mp_heating (MultiFab& dst, const MultiFab* old_mf, const MultiFab* crse_mf,
+                 const Geometry& crse_geom, const Geometry& fine_geom, const IntVect& ratio)
+{
+    dst.setVal(0.0);
+    if (crse_mf != nullptr) {
+        Vector<BCRec> bcs(1); // unused by pc_interp, which needs no coarse ghost cells
+        for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+            bcs[0].setLo(dir, BCType::foextrap);
+            bcs[0].setHi(dir, BCType::foextrap);
+        }
+        InterpFromCoarseLevel(dst, IntVect(0), IntVect(0), *crse_mf, 0, 0, 1,
+                              crse_geom, fine_geom, ratio, &pc_interp, bcs, 0);
+    }
+    if (old_mf != nullptr) { dst.ParallelCopy(*old_mf, 0, 0, 1); }
+}
 } // namespace erf_detail_MakeNewLevel
 using namespace erf_detail_MakeNewLevel;
 
@@ -674,6 +694,12 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     //      terrain arrays, ba2d, metric terms and base state.
     // *******************************************************************************************
     init_stuff(lev, ba, dm, vars_new[lev], vars_old[lev], base_state[lev], z_phys_nd[lev]);
+
+    // The lagged microphysical heating of the new level, from the coarse level's
+    if (solverChoice.lagged_mp_heating) {
+        fill_mp_heating(*mp_heating[lev], nullptr, mp_heating[lev-1].get(),
+                        geom[lev-1], geom[lev], refRatio(lev-1));
+    }
 
     // init_stuff leaves map factors of 1.  A level with no init file of its own takes them from
     // the coarser level; do that now, as MakeNewLevelFromScratch and RemakeLevel do, so they are
@@ -1281,11 +1307,22 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // before it (erf-model/ERF#5033).  The old state keeps its own copy of the old factory.
     make_eb_factories(lev, ba, dm);
 
+    // init_stuff rebuilds the lagged microphysical heating as zero, so keep it
+    std::unique_ptr<MultiFab> old_mp_heating = std::move(mp_heating[lev]);
+
     //********************************************************************************************
     // This allocates all kinds of things, including but not limited to: solution arrays,
     //      terrain arrays and metrics, and base state.
     // *******************************************************************************************
     init_stuff(lev, ba, dm, temp_lev_new, temp_lev_old, temp_base_state, temp_zphys_nd);
+
+    // Carry the lagged microphysical heating onto the new grids
+    if (solverChoice.lagged_mp_heating) {
+        fill_mp_heating(*mp_heating[lev], old_mp_heating.get(),
+                        (lev > 0) ? mp_heating[lev-1].get() : nullptr,
+                        geom[(lev > 0) ? lev-1 : 0], geom[lev],
+                        (lev > 0) ? refRatio(lev-1) : IntVect(1));
+    }
 
     // init_stuff starts the time averages of this level empty; carry the old sums and their
     // windows onto the new grids, and fill newly covered cells from the coarse level
@@ -2012,6 +2049,7 @@ ERF::ClearLevel (int lev)
     if (solverChoice.compressibility_type[lev] == CompressibilityType::FullyCompressible) {
         lagged_delta_rt[lev].clear();
     }
+    mp_heating[lev].reset();
     avg_xmom[lev].clear();
     avg_ymom[lev].clear();
     avg_zmom[lev].clear();
@@ -2090,6 +2128,9 @@ ERF::ClearLevel (int lev)
             const_cast<amrex::EB2::IndexSpace*>(eb_index_space[lev]));
         eb_index_space[lev] = nullptr;
         mapped_building_roof[lev].reset();
+    }
+    if (lev < static_cast<int>(immersed_building_heights.size())) {
+        immersed_building_heights[lev].reset();
     }
 
     // Drop the level from the surface model too, so its level count (used by its

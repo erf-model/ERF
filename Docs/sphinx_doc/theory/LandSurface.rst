@@ -203,7 +203,9 @@ keys are written in full.
        ``seb_init_t_deep_from_file`` reads ``TMN``.
    * - Surface temperature
      - Force-restore equation, explicit, one step per ERF step, with one bulk heat capacity
-       (``seb_surface_heat_capacity``, 2.0e4 J/m²/K, or from ``seb_soil_type``). With
+       (``seb_surface_heat_capacity``, 2.0e4 J/m²/K, or from ``seb_soil_type``), or with
+       ``seb_heat_capacity_from_soil_water`` one per column from its soil and deep water at
+       every step. With
        ``seb_prognostic_enable``, clamped after each step to [``seb_prognostic_t_min_k``,
        ``seb_prognostic_t_max_k``] = [200, 340] K without a message; the upper bound is not applied
        under snow.

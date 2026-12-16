@@ -804,6 +804,45 @@ erf_dervortstretching ( const Box& bx,
 }
 
 void
+erf_derlatconv ( const Box& bx,
+                 FArrayBox& derfab,
+                 int dcomp,
+                 int /*ncomp*/,
+                 const FArrayBox& datfab,
+                 const FArrayBox& zcc_fab,
+                 const Geometry& geomdata,
+                 Real /*time*/,
+                 const int* /*bcrec*/,
+                 const int /*level*/,
+                 const FArrayBox* mfx_fab,
+                 const FArrayBox* mfy_fab)
+{
+    AMREX_ALWAYS_ASSERT(dcomp == 0);
+
+    auto const dat = datfab.array();  // cell-centered velocity
+    auto dfab      = derfab.array();  // cell-centered lateral convergence
+    auto z_arr     = zcc_fab.array(); // cell-centered height z
+    auto mfx       = mf_array(mfx_fab);
+    auto mfy       = mf_array(mfy_fab);
+
+    const Real two_dx = two * geomdata.CellSize(0);
+    const Real two_dy = two * geomdata.CellSize(1);
+
+    ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+    {
+        // Horizontal divergence at constant height, with the map factors as in cc_vort_z:
+        //    m_x m_y [ d(u/m_y)/dxi + d(v/m_x)/deta ]
+        Real div_h = dxi_at_z (i,j,k,0,dat,z_arr,mfy,two_dx)   // d(u/m_y)/dxi
+                   + deta_at_z(i,j,k,1,dat,z_arr,mfx,two_dy);  // d(v/m_x)/deta
+        if (mfx) { div_h *= mfx(i,j,0); }
+        if (mfy) { div_h *= mfy(i,j,0); }
+
+        // Lateral convergence -(du/dx + dv/dy)
+        dfab(i,j,k,dcomp) = -div_h;
+    });
+}
+
+void
 erf_derhelicity ( const Box& bx,
                   FArrayBox& derfab,
                   int dcomp,

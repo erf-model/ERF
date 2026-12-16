@@ -2,8 +2,12 @@
 #define ERF_HIT_ANELASTIC_H_
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <string>
+#include <type_traits>
 
 #include <AMReX_Geometry.H>
 #include <AMReX_GpuQualifiers.H>
@@ -23,6 +27,9 @@ struct Config
 {
     bool active = false;
     bool is_forced_hit = false;
+    bool transport_scalar = true;
+    bool has_moisture = false;
+    std::uint32_t anelastic_level_mask = 0u;
 
     amrex::Real p_amb = amrex::Real(98000.0);
     amrex::Real T_amb = amrex::Real(288.15);
@@ -47,6 +54,29 @@ struct Config
     amrex::Real source_std_scalar = amrex::Real(0.0);
     amrex::Real source_std_qt = amrex::Real(0.0);
     amrex::Real corr_target = amrex::Real(0.5);
+
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool is_level_anelastic (int lev) const noexcept
+    {
+        return (lev >= 0 && lev < 32) && (((anelastic_level_mask >> lev) & 1u) != 0u);
+    }
+};
+
+static_assert(std::is_trivially_copyable_v<Config>,
+              "erf_hit_anelastic::Config must remain trivially copyable for GPU kernels");
+
+struct StageGain
+{
+    double time = 0.0;
+    amrex::Real alpha = amrex::Real(0.0);
+};
+
+struct RuntimeState
+{
+    std::array<StageGain, 4> l0_stages{};
+    int num_l0_stages = 0;
+    bool fine_seen_since_l0 = false;
+    std::uint32_t warned_fine_mask = 0u;
 };
 
 inline Config
@@ -61,6 +91,24 @@ parse_config ()
         return cfg;
     }
     cfg.active = true;
+
+    bool legacy_rhotheta_forcing = false;
+    bool legacy_moisture_forcing = false;
+    pp_erf.query("add_custom_rhotheta_forcing", legacy_rhotheta_forcing);
+    pp_erf.query("add_custom_moisture_forcing", legacy_moisture_forcing);
+    if (legacy_rhotheta_forcing) {
+        amrex::Abort("hit_anelastic: erf.add_custom_rhotheta_forcing is not used by hit_anelastic; "
+                     "enable erf.add_custom_scalar_forcing = true with prob.source_std_theta instead");
+    }
+    if (legacy_moisture_forcing) {
+        amrex::Abort("hit_anelastic: erf.add_custom_moisture_forcing is not used by hit_anelastic; "
+                     "enable erf.add_custom_scalar_forcing = true with prob.source_std_qt instead");
+    }
+
+    pp_erf.query("transport_scalar", cfg.transport_scalar);
+    MoistureType moisture_model = MoistureType::None;
+    pp_erf.query_enum_case_insensitive("moisture_model", moisture_model);
+    cfg.has_moisture = (moisture_model != MoistureType::None);
 
     amrex::ParmParse pp("prob");
     std::string case_type = "tgv";
@@ -90,11 +138,62 @@ parse_config ()
 
     pp.query("eps_target", cfg.eps_target);
     pp.query("max_force_gain", cfg.max_force_gain);
+    if (!std::isfinite(cfg.max_force_gain) || cfg.max_force_gain < zero) {
+        amrex::Abort("hit_anelastic: prob.max_force_gain must be finite and >= 0");
+    }
     pp.query("source_std_theta", cfg.source_std_theta);
     pp.query("source_std_scalar", cfg.source_std_scalar);
     pp.query("source_std_qt", cfg.source_std_qt);
     pp.query("corr_target", cfg.corr_target);
     cfg.corr_target = amrex::max(amrex::Real(-0.995), amrex::min(amrex::Real(0.995), cfg.corr_target));
+
+    int max_level = 0;
+    amrex::ParmParse pp_amr("amr");
+    pp_amr.query("max_level", max_level);
+    amrex::Vector<std::string> ct_strs;
+    pp_erf.queryarr("compressibility_type", ct_strs);
+    int anelastic_Deprecated = 0;
+    const bool has_dep_anelastic = pp_erf.query("anelastic", anelastic_Deprecated);
+    const int nlev_mask = amrex::min(max_level + 1, 32);
+    for (int lev = 0; lev < nlev_mask; ++lev) {
+        bool is_anel = false;
+        if (!ct_strs.empty()) {
+            const std::string& s = (static_cast<int>(ct_strs.size()) == 1)
+                                 ? ct_strs[0]
+                                 : ct_strs[amrex::min(lev, static_cast<int>(ct_strs.size()) - 1)];
+            is_anel = (amrex::toLower(s) == "anelastic");
+        } else if (has_dep_anelastic) {
+            is_anel = (anelastic_Deprecated != 0);
+        }
+        if (is_anel) {
+            cfg.anelastic_level_mask |= (std::uint32_t(1u) << lev);
+        }
+    }
+
+    if (cfg.is_forced_hit) {
+        bool custom_scalar_forcing = false;
+        pp_erf.query("add_custom_scalar_forcing", custom_scalar_forcing);
+        if (custom_scalar_forcing) {
+            if (cfg.source_std_scalar != zero && !cfg.transport_scalar) {
+                amrex::Abort("hit_anelastic: nonzero prob.source_std_scalar with erf.add_custom_scalar_forcing "
+                             "requires erf.transport_scalar = true");
+            }
+            if (cfg.source_std_qt != zero && !cfg.has_moisture) {
+                amrex::Abort("hit_anelastic: nonzero prob.source_std_qt with erf.add_custom_scalar_forcing "
+                             "requires an active erf.moisture_model (not None)");
+            }
+        }
+
+        bool custom_momentum_forcing = false;
+        pp_erf.query("add_custom_momentum_forcing", custom_momentum_forcing);
+        if (custom_momentum_forcing && cfg.eps_target > zero && max_level > 0) {
+            if (amrex::ParallelDescriptor::IOProcessor()) {
+                amrex::Warning("[hit_anelastic] amr.max_level > 0 with constant-power momentum forcing: "
+                               "box-wide forcing gain alpha(t) is computed on level 0 and reused/interpolated "
+                               "on refined levels > 0 for coarse/fine forcing continuity.");
+            }
+        }
+    }
 
     return cfg;
 }
@@ -258,13 +357,13 @@ scalar_modes_ab (amrex::Real x, amrex::Real y, amrex::Real z, amrex::Real k0,
     mode_b = raw_b * inv_std;
 }
 
-// The setup assumes a cubic, triply periodic, anelastic domain on a flat mesh: k0 is taken from
-// the x extent alone, the forcing patterns are periodic in all three directions, and only the
-// anelastic dycore treats z as periodic.  The erf.add_custom_*_forcing flags switch each forcing
-// on or off; a theta or qt source that is on also needs a three-dimensional source array and
-// primitive-variable units, or it would be applied as a single column or with the wrong units.
+// The setup assumes a cubic, triply periodic domain on a flat mesh with uniform dz and without
+// gravity, where every level's dycore treats z as periodic (SolverChoice::dycore_periodic_z): k0
+// is taken from the x extent alone and the forcing patterns are periodic in all three directions.
+// Scalar, theta and qt tendencies are applied together as conserved 3-D cell-centered sources
+// through erf.add_custom_scalar_forcing.
 inline void
-validate (const Config& cfg, const SolverChoice& sc, const amrex::GeometryData& geomdata)
+validate (const Config& /*cfg*/, const SolverChoice& sc, const amrex::GeometryData& geomdata)
 {
     const amrex::Real Lx = geomdata.ProbHi(0) - geomdata.ProbLo(0);
     const amrex::Real Ly = geomdata.ProbHi(1) - geomdata.ProbLo(1);
@@ -276,25 +375,44 @@ validate (const Config& cfg, const SolverChoice& sc, const amrex::GeometryData& 
     if (!geomdata.isPeriodic(0) || !geomdata.isPeriodic(1) || !geomdata.isPeriodic(2)) {
         amrex::Abort("hit_anelastic: the domain must be periodic in x, y and z (geometry.is_periodic = 1 1 1)");
     }
+    // A stretched mesh sets terrain_type = StaticFittedMesh, so this also excludes it; gravity,
+    //    which a domain periodic in z cannot have, is stopped earlier by ERF::init_phys_bcs
     if (sc.terrain_type != TerrainType::None) {
-        amrex::Abort("hit_anelastic: needs a flat mesh (erf.terrain_type = None)");
+        amrex::Abort("hit_anelastic: needs a flat mesh with uniform dz (erf.terrain_type = None)");
     }
-    for (const auto& ct : sc.compressibility_type) {
-        if (ct != CompressibilityType::Anelastic) {
-            amrex::Abort("hit_anelastic: needs erf.compressibility_type = Anelastic on every level");
+
+    for (int lev = 0; lev < static_cast<int>(sc.compressibility_type.size()); ++lev) {
+        if (!sc.dycore_periodic_z(geomdata.isPeriodic(2), lev)) {
+            amrex::Abort("hit_anelastic: every level needs a z-periodic dycore configuration "
+                         "(flat mesh with Anelastic, or FullyCompressible with RK3_NoSubstepping)");
         }
     }
-    if (!cfg.is_forced_hit) { return; }
+}
 
-    if (sc.custom_rhotheta_forcing && cfg.source_std_theta != zero &&
-        (!sc.spatial_rhotheta_forcing || !sc.custom_forcing_prim_vars)) {
-        amrex::Abort("hit_anelastic: a theta source (erf.add_custom_rhotheta_forcing with prob.source_std_theta) "
-                     "needs erf.spatial_rhotheta_forcing and erf.custom_forcing_uses_primitive_vars = true");
-    }
-    if (sc.custom_moisture_forcing && cfg.source_std_qt != zero &&
-        (!sc.spatial_moisture_forcing || !sc.custom_forcing_prim_vars)) {
-        amrex::Abort("hit_anelastic: a qt source (erf.add_custom_moisture_forcing with prob.source_std_qt) "
-                     "needs erf.spatial_moisture_forcing and erf.custom_forcing_uses_primitive_vars = true");
+inline void
+validate_amr_level_boxes (const Config& cfg,
+                          int level,
+                          const amrex::BoxArray& ba,
+                          const amrex::Geometry& geom)
+{
+    if (level <= 0 || !cfg.is_level_anelastic(level)) { return; }
+    const amrex::Box& dom = geom.Domain();
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        if (!geom.isPeriodic(d)) { continue; }
+        // Only a box that reaches the periodic boundary in d must belong to a full span of d;
+        //    an interior patch elsewhere on the level is fine
+        for (int ib = 0; ib < static_cast<int>(ba.size()); ++ib) {
+            if (ba[ib].smallEnd(d) != dom.smallEnd(d) &&
+                ba[ib].bigEnd(d)   != dom.bigEnd(d)) { continue; }
+            amrex::Box full_span(ba[ib]);
+            full_span.setSmall(d, dom.smallEnd(d));
+            full_span.setBig(d, dom.bigEnd(d));
+            if (!ba.contains(full_span)) {
+                amrex::Abort("hit_anelastic: on an anelastic refined level (level > 0), refined patches "
+                             "may not touch or straddle a periodic domain boundary unless they span that "
+                             "periodic direction completely; keep refined patches strictly inside [prob_lo, prob_hi]");
+            }
+        }
     }
 }
 
@@ -454,68 +572,88 @@ init_custom_pert_vels (const Config& cfg,
 }
 
 inline void
-update_theta_source (const Config& cfg,
-                     amrex::MultiFab* src,
-                     const amrex::Geometry& geom)
+record_l0_stage_gain (RuntimeState& rt, double time, amrex::Real alpha) noexcept
 {
-    if (!cfg.active || !cfg.is_forced_hit || src == nullptr || src->empty()) { return; }
-    const amrex::Real Lx = geom.ProbHi(0) - geom.ProbLo(0);
-    const amrex::Real k0 = amrex::Real(2.0) * PI / Lx;
-    const auto geomdata = geom.data();
-
-    for (amrex::MFIter mfi(*src, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-        const amrex::Box& bx = mfi.tilebox();
-        const amrex::Array4<amrex::Real>& src_arr = src->array(mfi);
-        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-        {
-            const amrex::Real* prob_lo = geomdata.ProbLo();
-            const amrex::Real* dx = geomdata.CellSize();
-            const amrex::Real x = prob_lo[0] + (static_cast<amrex::Real>(i) + myhalf) * dx[0];
-            const amrex::Real y = prob_lo[1] + (static_cast<amrex::Real>(j) + myhalf) * dx[1];
-            const amrex::Real z = prob_lo[2] + (static_cast<amrex::Real>(k) + myhalf) * dx[2];
-            amrex::Real mode_a = zero, mode_b = zero;
-            scalar_modes_ab(x, y, z, k0, mode_a, mode_b);
-            src_arr(i, j, k) = cfg.source_std_theta * mode_a;
-        });
+    if (rt.fine_seen_since_l0) {
+        rt.num_l0_stages = 0;
+        rt.fine_seen_since_l0 = false;
+    }
+    constexpr double tol = 1.0e-12;
+    for (int m = 0; m < rt.num_l0_stages; ++m) {
+        if (std::abs(rt.l0_stages[m].time - time) <= tol) {
+            rt.l0_stages[m].alpha = alpha;
+            return;
+        }
+    }
+    if (rt.num_l0_stages == static_cast<int>(rt.l0_stages.size())) {
+        for (int m = 1; m < rt.num_l0_stages; ++m) {
+            rt.l0_stages[m - 1] = rt.l0_stages[m];
+        }
+        rt.l0_stages[rt.num_l0_stages - 1] = StageGain{time, alpha};
+    } else {
+        rt.l0_stages[rt.num_l0_stages++] = StageGain{time, alpha};
     }
 }
 
-inline void
-update_qt_source (const Config& cfg,
-                  amrex::MultiFab* qsrc,
-                  const amrex::Geometry& geom)
+inline amrex::Real
+lookup_l0_stage_gain (const RuntimeState& rt, double time)
 {
-    if (!cfg.active || !cfg.is_forced_hit || qsrc == nullptr || qsrc->empty()) { return; }
-    const amrex::Real Lx = geom.ProbHi(0) - geom.ProbLo(0);
-    const amrex::Real k0 = amrex::Real(2.0) * PI / Lx;
-    const amrex::Real rc = cfg.corr_target;
-    const amrex::Real orth = std::sqrt(amrex::max(zero, one - rc * rc));
-    const auto geomdata = geom.data();
-
-    for (amrex::MFIter mfi(*qsrc, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-        const amrex::Box& bx = mfi.tilebox();
-        const amrex::Array4<amrex::Real>& qsrc_arr = qsrc->array(mfi);
-        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-        {
-            const amrex::Real* prob_lo = geomdata.ProbLo();
-            const amrex::Real* dx = geomdata.CellSize();
-            const amrex::Real x = prob_lo[0] + (static_cast<amrex::Real>(i) + myhalf) * dx[0];
-            const amrex::Real y = prob_lo[1] + (static_cast<amrex::Real>(j) + myhalf) * dx[1];
-            const amrex::Real z = prob_lo[2] + (static_cast<amrex::Real>(k) + myhalf) * dx[2];
-            amrex::Real mode_a = zero, mode_b = zero;
-            scalar_modes_ab(x, y, z, k0, mode_a, mode_b);
-            qsrc_arr(i, j, k) = cfg.source_std_qt * (rc * mode_a + orth * mode_b);
-        });
+    if (rt.num_l0_stages <= 0) {
+        amrex::Abort("hit_anelastic: refined-level momentum forcing requires level-0 stage gain history");
     }
+    constexpr double tol = 1.0e-12;
+    int lo_idx = -1;
+    int hi_idx = -1;
+    double best_lo_t = -std::numeric_limits<double>::infinity();
+    double best_hi_t =  std::numeric_limits<double>::infinity();
+    int nearest_idx = 0;
+    double nearest_dt = std::abs(rt.l0_stages[0].time - time);
+
+    for (int m = 0; m < rt.num_l0_stages; ++m) {
+        const double tm = rt.l0_stages[m].time;
+        const double dt_abs = std::abs(tm - time);
+        if (dt_abs <= tol) {
+            return rt.l0_stages[m].alpha;
+        }
+        if (dt_abs < nearest_dt) {
+            nearest_dt = dt_abs;
+            nearest_idx = m;
+        }
+        if (tm <= time && tm > best_lo_t) {
+            best_lo_t = tm;
+            lo_idx = m;
+        }
+        if (tm >= time && tm < best_hi_t) {
+            best_hi_t = tm;
+            hi_idx = m;
+        }
+    }
+
+    if (lo_idx >= 0 && hi_idx >= 0 && (best_hi_t - best_lo_t) > tol) {
+        const amrex::Real w = static_cast<amrex::Real>((time - best_lo_t) / (best_hi_t - best_lo_t));
+        return (one - w) * rt.l0_stages[lo_idx].alpha + w * rt.l0_stages[hi_idx].alpha;
+    }
+    return rt.l0_stages[nearest_idx].alpha;
 }
 
 inline void
-add_passive_scalar_source (const Config& cfg,
-                           const amrex::MultiFab& cons_state,
-                           amrex::MultiFab& cc_src,
-                           const amrex::Geometry& geom)
+add_scalar_sources (const Config& cfg,
+                    int level,
+                    const amrex::MultiFab& cons_state,
+                    amrex::MultiFab& cc_src,
+                    const amrex::Geometry& geom)
 {
-    if (!cfg.active || !cfg.is_forced_hit || cfg.source_std_scalar == zero) { return; }
+    if (!cfg.active) { return; }
+    validate_amr_level_boxes(cfg, level, cons_state.boxArray(), geom);
+    if (!cfg.is_forced_hit) { return; }
+
+    const bool do_theta  = (cfg.source_std_theta != zero);
+    const bool do_scalar = (cfg.source_std_scalar != zero && cfg.transport_scalar &&
+                            cc_src.nComp() > RhoScalar_comp);
+    const bool do_qt     = (cfg.source_std_qt != zero && cfg.has_moisture &&
+                            cc_src.nComp() > RhoQ1_comp);
+    if (!do_theta && !do_scalar && !do_qt) { return; }
+
     const amrex::Real Lx = geom.ProbHi(0) - geom.ProbLo(0);
     const amrex::Real k0 = amrex::Real(2.0) * PI / Lx;
     const amrex::Real rc = cfg.corr_target;
@@ -535,14 +673,26 @@ add_passive_scalar_source (const Config& cfg,
             const amrex::Real z = prob_lo[2] + (static_cast<amrex::Real>(k) + myhalf) * dx[2];
             amrex::Real mode_a = zero, mode_b = zero;
             scalar_modes_ab(x, y, z, k0, mode_a, mode_b);
-            const amrex::Real s_q = cfg.source_std_scalar * (rc * mode_a + orth * mode_b);
-            src_arr(i, j, k, RhoScalar_comp) += state_arr(i, j, k, Rho_comp) * s_q;
+            const amrex::Real mode_q = rc * mode_a + orth * mode_b;
+            const amrex::Real rho = state_arr(i, j, k, Rho_comp);
+            if (do_theta) {
+                src_arr(i, j, k, RhoTheta_comp) += rho * (cfg.source_std_theta * mode_a);
+            }
+            if (do_scalar) {
+                src_arr(i, j, k, RhoScalar_comp) += rho * (cfg.source_std_scalar * mode_q);
+            }
+            if (do_qt) {
+                src_arr(i, j, k, RhoQ1_comp) += rho * (cfg.source_std_qt * mode_q);
+            }
         });
     }
 }
 
 inline void
 add_constant_power_momentum_forcing (const Config& cfg,
+                                     RuntimeState& rt,
+                                     int level,
+                                     const double& time,
                                      const amrex::MultiFab& cons_state,
                                      const amrex::MultiFab& xvel,
                                      const amrex::MultiFab& yvel,
@@ -552,52 +702,66 @@ add_constant_power_momentum_forcing (const Config& cfg,
                                      amrex::MultiFab& zmom_src,
                                      const amrex::Geometry& geom)
 {
-    if (!cfg.active || !cfg.is_forced_hit || cfg.eps_target <= zero) { return; }
-
-    // The mean power below divides by the number of cells in the level's domain, so the level's
-    // grids must cover all of it
-    if (cons_state.boxArray().numPts() != geom.Domain().numPts()) {
-        amrex::Abort("hit_anelastic: the constant-power forcing needs a level that covers the whole domain");
-    }
+    if (!cfg.active) { return; }
+    validate_amr_level_boxes(cfg, level, cons_state.boxArray(), geom);
+    if (!cfg.is_forced_hit || cfg.eps_target <= zero) { return; }
 
     const amrex::Real Lx = geom.ProbHi(0) - geom.ProbLo(0);
     const amrex::Real k0 = amrex::Real(2.0) * PI / Lx;
     const auto geomdata = geom.data();
 
-    // 1. Global volume-averaged mechanical power <u . f0> over unique periodic faces (valid cell box)
-    amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
-    amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
-    using ReduceTuple = typename decltype(reduce_data)::Type;
-
-    for (amrex::MFIter mfi(cons_state, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-        const amrex::Box& bx = mfi.tilebox();
-        const amrex::Array4<const amrex::Real>& u = xvel.const_array(mfi);
-        const amrex::Array4<const amrex::Real>& v = yvel.const_array(mfi);
-        const amrex::Array4<const amrex::Real>& w = zvel.const_array(mfi);
-
-        reduce_op.eval(bx, reduce_data, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
-        {
-            const amrex::Real* prob_lo = geomdata.ProbLo();
-            const amrex::Real* dx = geomdata.CellSize();
-            const amrex::Real f0x = force_pattern_u(i, j, k, prob_lo, dx, k0);
-            const amrex::Real f0y = force_pattern_v(i, j, k, prob_lo, dx, k0);
-            const amrex::Real f0z = force_pattern_w(i, j, k, prob_lo, dx, k0);
-            return {u(i, j, k) * f0x + v(i, j, k) * f0y + w(i, j, k) * f0z};
-        });
-    }
-
-    amrex::Real dot_sum = amrex::get<0>(reduce_data.value(reduce_op));
-    amrex::ParallelDescriptor::ReduceRealSum(dot_sum);
-
-    const amrex::Real n_pts = static_cast<amrex::Real>(geom.Domain().d_numPts());
-    const amrex::Real power_raw = dot_sum / n_pts;
-
     amrex::Real alpha = zero;
-    if (std::abs(power_raw) > amrex::Real(1.0e-14)) {
-        alpha = cfg.eps_target / power_raw;
+    if (level == 0) {
+        if (cons_state.boxArray().numPts() != geom.Domain().numPts()) {
+            amrex::Abort("hit_anelastic: level 0 must cover the whole domain for constant-power forcing");
+        }
+
+        // 1. Global volume-averaged mechanical power <u . f0> over unique periodic faces (valid cell box)
+        amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
+        amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
+        using ReduceTuple = typename decltype(reduce_data)::Type;
+
+        for (amrex::MFIter mfi(cons_state, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            const amrex::Box& bx = mfi.tilebox();
+            const amrex::Array4<const amrex::Real>& u = xvel.const_array(mfi);
+            const amrex::Array4<const amrex::Real>& v = yvel.const_array(mfi);
+            const amrex::Array4<const amrex::Real>& w = zvel.const_array(mfi);
+
+            reduce_op.eval(bx, reduce_data, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
+            {
+                const amrex::Real* prob_lo = geomdata.ProbLo();
+                const amrex::Real* dx = geomdata.CellSize();
+                const amrex::Real f0x = force_pattern_u(i, j, k, prob_lo, dx, k0);
+                const amrex::Real f0y = force_pattern_v(i, j, k, prob_lo, dx, k0);
+                const amrex::Real f0z = force_pattern_w(i, j, k, prob_lo, dx, k0);
+                return {u(i, j, k) * f0x + v(i, j, k) * f0y + w(i, j, k) * f0z};
+            });
+        }
+
+        amrex::Real dot_sum = amrex::get<0>(reduce_data.value(reduce_op));
+        amrex::ParallelDescriptor::ReduceRealSum(dot_sum);
+
+        const amrex::Real n_pts = static_cast<amrex::Real>(geom.Domain().d_numPts());
+        const amrex::Real power_raw = dot_sum / n_pts;
+
+        if (std::abs(power_raw) > amrex::Real(1.0e-14)) {
+            alpha = cfg.eps_target / power_raw;
+        } else {
+            alpha = amrex::Real(0.05);
+        }
         alpha = amrex::max(-cfg.max_force_gain, amrex::min(cfg.max_force_gain, alpha));
+        record_l0_stage_gain(rt, time, alpha);
     } else {
-        alpha = amrex::Real(0.05);
+        rt.fine_seen_since_l0 = true;
+        alpha = lookup_l0_stage_gain(rt, time);
+        if (level < 32 && ((rt.warned_fine_mask >> level) & 1u) == 0u) {
+            rt.warned_fine_mask |= (std::uint32_t(1u) << level);
+            if (amrex::ParallelDescriptor::IOProcessor()) {
+                amrex::Warning("[hit_anelastic] Reusing/interpolating level-0 box-wide forcing gain alpha(t) "
+                               "on refined level " + std::to_string(level) +
+                               " for coarse/fine forcing continuity.");
+            }
+        }
     }
 
     // 2. Apply rho_face * alpha * f0 on all valid nodal faces (including shared periodic faces)

@@ -1830,16 +1830,23 @@ public:
    *                            the two-stream balance passes true whenever it has a soil type;
    *                            the canopy's vapor-deficit parameter is then the field's
    *                            VaporDeficitParameter, column by column
+   * @param ground_share        with use_resistances, a field on the layout of @p moisture
+   *                            into which the surface layer writes the bare-soil share of
+   *                            the two-source flux (two_source_ground_share), or nullptr;
+   *                            the owner keeps it alive
    */
   void set_skin_moisture (const int& lev, const amrex::MultiFab* moisture,
-                          bool use_resistances = false)
+                          bool use_resistances = false,
+                          amrex::MultiFab* ground_share = nullptr)
   {
       if (lev >= static_cast<int>(m_skin_moisture_lev.size())) {
           m_skin_moisture_lev.resize(lev + 1, nullptr);
           m_skin_moisture_resistances_lev.resize(lev + 1, 0);
+          m_skin_ground_share_lev.resize(lev + 1, nullptr);
       }
       m_skin_moisture_lev[lev] = moisture;
       m_skin_moisture_resistances_lev[lev] = use_resistances ? 1 : 0;
+      m_skin_ground_share_lev[lev] = (moisture && use_resistances) ? ground_share : nullptr;
   }
 
   /**
@@ -2441,6 +2448,7 @@ private:
   // field, per level (set_skin_moisture), so setting one level never changes another's.
   amrex::Vector<const amrex::MultiFab*> m_skin_moisture_lev;
   amrex::Vector<int> m_skin_moisture_resistances_lev;
+  amrex::Vector<amrex::MultiFab*> m_skin_ground_share_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_data_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_flux_lev;
   amrex::Vector<std::string> m_lsm_data_name;

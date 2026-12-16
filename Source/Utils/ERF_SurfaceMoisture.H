@@ -197,6 +197,47 @@ two_source_surface_mixing_ratio (const amrex::Real r_a,
                           (amrex::Real(1.0) - f) * (rh * q_sat - q_air) / (r_a + r_soil));
 }
 
+/**
+ * The bare-soil share of the two-source flux of two_source_surface_mixing_ratio:
+ *
+ *   E_g / E = g / (g + c),  g = (1 - f_veg) (rh_ground q_sat - q_air) / (r_a + r_soil),
+ *                           c = f_veg (q_sat - q_air) / (r_a + r_c),
+ *
+ * 1 without a canopy (f_veg = 0). The force-restore surface water takes C1 on this part of
+ * the latent heat only (Noilhan and Planton 1989, Eq. 11). s E = g / (g + c) E is the
+ * bare-soil flux, bounded as the total E (proportional to g + c) goes to zero; where the two
+ * parts cancel (the soil takes up the vapor the canopy gives off) the ratio itself is
+ * regularized continuously,
+ *
+ *   s = g (g + c) / ((g + c)^2 + eps^2),  eps = 1e-3 (|g| + |c|),
+ *
+ * which differs from g / (g + c) by a relative 1e-6 where |g + c| >= |g| + |c| / 1000 and is 0
+ * where g + c = 0, and where neither part carries a flux. s is negative when the soil takes up
+ * vapor while the canopy transpires, and above 1 when it takes up more than the net dew.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+two_source_ground_share (const amrex::Real r_a,
+                         const amrex::Real r_c,
+                         const amrex::Real r_soil,
+                         const amrex::Real f_veg,
+                         const amrex::Real q_sat,
+                         const amrex::Real rh_ground,
+                         const amrex::Real q_air)
+{
+    const amrex::Real f = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), f_veg));
+    if (!(f > amrex::Real(0.0))) { return amrex::Real(1.0); }
+    const amrex::Real rh = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), rh_ground));
+    const amrex::Real g = (amrex::Real(1.0) - f) * (rh * q_sat - q_air) / (r_a + r_soil);
+    const amrex::Real c = f * (q_sat - q_air) / (r_a + r_c);
+    const amrex::Real sum = g + c;
+    const amrex::Real eps = amrex::Real(1.0e-3) * (std::abs(g) + std::abs(c));
+    const amrex::Real den = sum * sum + eps * eps;
+    if (!amrex::Math::isfinite(den) || !(den > amrex::Real(0.0))) { return amrex::Real(0.0); }
+    const amrex::Real s = g * sum / den;
+    return amrex::Math::isfinite(s) ? s : amrex::Real(0.0);
+}
+
 } // namespace erf_surface_moisture
 
 #endif

@@ -37,7 +37,7 @@ erf.check_file   = chk
 erf.check_int    = -1
 erf.plot_file_1  = plt
 erf.plot_int_1   = 100
-erf.plot_vars_1  = density theta scalar x_velocity y_velocity z_velocity vorticity divU
+erf.plot_vars_1  = density theta scalar x_velocity y_velocity z_velocity vorticity_x vorticity_y vorticity_z divU
 
 # ADVECTION & MOLECULAR DIFFUSION (DNS / ILES / LES)
 erf.dycore_horiz_adv_type  = "Centered_6th"
@@ -55,11 +55,8 @@ erf.alpha_C           = 0.0072
 erf.rho0_trans        = 1.184644
 
 # CUSTOM FORCING HOOKS
-erf.add_custom_momentum_forcing        = true
-erf.add_custom_scalar_forcing          = true
-erf.add_custom_rhotheta_forcing        = true
-erf.spatial_rhotheta_forcing           = true
-erf.custom_forcing_uses_primitive_vars = true
+erf.add_custom_momentum_forcing = true
+erf.add_custom_scalar_forcing   = true
 
 # PROBLEM PARAMETERS
 erf.prob_name          = "hit_anelastic"

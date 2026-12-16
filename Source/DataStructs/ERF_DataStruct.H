@@ -973,6 +973,15 @@ struct SolverChoice {
             pp.queryAdd("moisture_tight_coupling",moisture_tight_coupling);
         }
 
+        // Spread the last step's heating at fixed rho after the dycore (the microphysics,
+        // and erf.custom_rhotheta_forcing_after_step) over this step's RK stages and acoustic
+        // substeps, then take it back out before those updates run again (WRF's h_diabatic)
+        pp.queryAdd("lagged_mp_heating",lagged_mp_heating);
+        if (lagged_mp_heating && moisture_tight_coupling) {
+            amrex::Abort("erf.lagged_mp_heating needs the microphysics after the dycore: "
+                         "it cannot be used with erf.moisture_tight_coupling = true");
+        }
+
         // Which expression (1,2/3 or 4) to use for buoyancy
         int default_buoyancy_type = buoyancy_type[0];
         read_int_string(max_level, "buoyancy_type", buoyancy_type, default_buoyancy_type);
@@ -1135,6 +1144,12 @@ struct SolverChoice {
         // fluxes through coarse/fine faces from the coarse level (cf_flux_history_active)
         if (terrain_type == TerrainType::MovingFittedMesh && max_level > 0) {
             amrex::Error("erf.terrain_type = MovingFittedMesh requires amr.max_level = 0");
+        }
+
+        // On a moving mesh the dycore adds dt (detJ_stage/detJ_new) mp_heating to (rho theta),
+        // not the dt mp_heating that remove_lagged_mp_heating takes back out
+        if (lagged_mp_heating && terrain_type == TerrainType::MovingFittedMesh) {
+            amrex::Abort("erf.lagged_mp_heating cannot be used with erf.terrain_type = MovingFittedMesh");
         }
 
         // Immersed-forcing buildings need the terrain blanking that init_zphys builds, and
@@ -1423,6 +1438,7 @@ struct SolverChoice {
         pp.queryAdd("substepping_diag", substepping_diag);
 
         pp.queryAdd("beta_s", beta_s);
+        beta_s_input = beta_s;
 
         // Divergence damping coefficient for the forward projection of (rho theta)
         pp.queryAdd("beta_d", beta_d);
@@ -1436,11 +1452,18 @@ struct SolverChoice {
 
         // Spatially varying beta_s on the w-faces (implicit substepping only), set from the
         //    terrain slope and the vertical acoustic Courant number (see make_fast_coeffs).
-        //    If it is not given, it is turned on during the run on a terrain-fitted mesh where
-        //    beta_s is below the stability limit min(sigma^2, 1) (ERF::CheckVariableBetaS);
-        //    an explicit false keeps the constant beta_s
-        auto_variable_beta_s = !pp.contains("use_variable_beta_s");
+        //    If it is not given, the constant beta_s is raised during the run on a
+        //    terrain-fitted mesh to the stability limit of the steepest w-face
+        //    (ERF::CheckBetaSStability); an explicit false keeps the constant beta_s as given
+        auto_raise_beta_s = !pp.contains("use_variable_beta_s");
         pp.queryAdd("use_variable_beta_s", use_variable_beta_s);
+
+        // Target maximum acoustic amplification factor per substep, from which the variable
+        //    beta_s and the raised constant beta_s are set (1 = neutral stability)
+        pp.queryAdd("beta_s_lambda", beta_s_lambda);
+        if (!(beta_s_lambda >= amrex::Real(0.8) && beta_s_lambda <= amrex::Real(1.0))) {
+            amrex::Abort("erf.beta_s_lambda must lie in [0.8, 1]; got " + std::to_string(beta_s_lambda));
+        }
 
         // *******************************************************************************
         // Error check on deprecated input
@@ -1709,20 +1732,23 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
+
         pp.queryAdd("if_building_edge_ncells", if_building_edge_ncells);
         if (if_building_edge_ncells < 0) {
             amrex::Abort("erf.if_building_edge_ncells must be nonnegative (0 disables the buffer)");
         }
 
-        // The reflux of the pressure impulse on the coarse/fine faces is gone: the fine level's
-        // coarse/fine faces are filled from the coarse level, and the momentum is not refluxed.
-        // Asking for the reflux stops the run; turning it off is what is done anyway
+        // The reflux of the pressure impulse on the x- and y- coarse/fine faces is gone: under
+        // two-way coupling the fine level advances the normal momentum there itself where it can
+        // (ERF_CFFineMomentum.cpp).  Asking for the reflux stops the run; turning it off is what
+        // is done anyway
         if (pp.contains("momentum_reflux")) {
             bool momentum_reflux = false;
             pp.query("momentum_reflux", momentum_reflux);
             if (momentum_reflux) {
-                amrex::Abort("erf.momentum_reflux has been removed: the momentum on the coarse/fine faces "
-                             "of a fine level is filled from the coarse level and is not refluxed");
+                amrex::Abort("erf.momentum_reflux has been removed: under two-way coupling, on fully "
+                             "compressible levels of a flat mesh the fine level advances the momentum "
+                             "on its x- and y- coarse/fine faces itself, and rho and (rho theta) are refluxed");
             }
             amrex::Warning("erf.momentum_reflux has been removed and is ignored");
         }
@@ -1887,6 +1913,9 @@ struct SolverChoice {
         }
 
         pp.queryAdd("add_custom_rhotheta_forcing", custom_rhotheta_forcing);
+        // If true, the custom (rho theta) forcing is applied once after the dycore, at fixed rho,
+        // the way microphysics updates theta, instead of on every acoustic substep
+        pp.queryAdd("custom_rhotheta_forcing_after_step", custom_rhotheta_forcing_after_step);
         pp.queryAdd("add_custom_moisture_forcing", custom_moisture_forcing);
         pp.queryAdd("add_custom_scalar_forcing", custom_scalar_forcing);
         pp.queryAdd("add_custom_momentum_forcing", custom_momentum_forcing);
@@ -2138,10 +2167,22 @@ struct SolverChoice {
         }
         topographicChoice.read(pp_prefix, rrtmgpSolarChoice);
         if (topographicChoice.active()) {
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(terrain_type == TerrainType::StaticFittedMesh,
-                "Topographic radiation requires erf.terrain_type = StaticFittedMesh");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                (!topographicChoice.topo_shading && !topographicChoice.slope_rad) ||
+                terrain_type == TerrainType::StaticFittedMesh,
+                "Terrain shading and slope radiation require erf.terrain_type = StaticFittedMesh");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!topographicChoice.if_building_shading ||
+                buildings_type == BuildingsType::ImmersedForcing,
+                "erf.if_building_shading requires erf.buildings_type = ImmersedForcing");
+            if (topographicChoice.if_building_shading) {
+                amrex::ParmParse pp_eb2("eb2");
+                std::string geometry = "terrain";
+                pp_eb2.query("geometry", geometry);
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(geometry == "terrain",
+                    "erf.if_building_shading requires height-map buildings (eb2.geometry = terrain)");
+            }
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP,
-                "Topographic radiation currently requires erf.radiation_model = RRTMGP");
+                "Terrain and immersed-building shading currently require erf.radiation_model = RRTMGP");
         }
 
         // Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar
@@ -3263,14 +3304,19 @@ struct SolverChoice {
     // time off-centering coefficient, > 0 for forward weighting (i.e., bias
     // towards the future time step)
     amrex::Real beta_s = amrex::Real(0.1);
+    // erf.beta_s as given, before any raise to the stability limit of the terrain
+    amrex::Real beta_s_input = amrex::Real(0.1);
     int face_sync_int = 1;
 
     // if true, beta_s varies on the w-faces
     // and beta_s itself is not used (implicit substepping only)
     bool use_variable_beta_s = false;
-    // true if erf.use_variable_beta_s is not given in the inputs, so that it may be turned on
-    // where the constant beta_s is below the stability limit min(sigma^2, 1) of the terrain
-    bool auto_variable_beta_s = true;
+    // true if erf.use_variable_beta_s is not given in the inputs, so that the constant beta_s
+    // is raised where it is below the stability limit of the terrain
+    bool auto_raise_beta_s = true;
+    // target maximum acoustic amplification factor per substep of the variable beta_s and of
+    // the raised constant beta_s, in [0.8, 1]
+    amrex::Real beta_s_lambda = amrex::Real(0.98);
 
     // divergence damping coefficient: how far (rho theta) is projected forward
     // in the horizontal momentum equations of the acoustic substepping
@@ -3385,6 +3431,7 @@ struct SolverChoice {
 
     // User-specified forcings in problem definition
     bool custom_rhotheta_forcing  = false;
+    bool custom_rhotheta_forcing_after_step = false; // Apply it after the dycore at fixed rho, not each substep
     bool custom_moisture_forcing  = false;
     bool custom_scalar_forcing    = false;
     bool custom_momentum_forcing  = false;
@@ -3496,6 +3543,29 @@ struct SolverChoice {
     {
         return level_substeps(lev) &&
                dampingChoice.rayleigh_damping_type == RayleighDampingType::FastExplicit;
+    }
+
+    // Whether the mesh is one on which a fine level advances the normal momentum on its x- and y-
+    // coarse/fine faces itself (ERF_CFFineMomentum.cpp): flat, of constant or stretched dz, without EB
+    [[nodiscard]] static bool cf_fine_momentum_mesh () noexcept
+    {
+        return mesh_type != MeshType::VariableDz &&
+               terrain_type != TerrainType::EB &&
+               terrain_type != TerrainType::MovingFittedMesh;
+    }
+
+    // Whether level lev (> 0) advances the normal momentum on its x- and y- coarse/fine faces
+    // itself, with the composite pressure gradient (ERF_CFFineMomentum.cpp): under two-way
+    // coupling, on such a mesh, with the level and the one under it fully compressible.  Under
+    // one-way coupling there is no composite solution, and the fine level takes the coarse
+    // fluxes on those faces (ERF_CFFluxHistory.cpp)
+    [[nodiscard]] bool cf_fine_momentum (int lev) const noexcept
+    {
+        return lev > 0 && lev < static_cast<int>(compressibility_type.size()) &&
+               coupling_type == CouplingType::TwoWay &&
+               cf_fine_momentum_mesh() &&
+               compressibility_type[lev  ] == CompressibilityType::FullyCompressible &&
+               compressibility_type[lev-1] == CompressibilityType::FullyCompressible;
     }
 
     // Whether the vertical pressure gradient on level lev, in the slow and the fast terms, uses
@@ -3616,17 +3686,33 @@ struct SolverChoice {
 
     /**
      * @brief Whether the dycore treats z as periodic on a level, with no walls at the bottom
-     *        and top faces.  Only an anelastic run on a flat mesh without EB or immersed
-     *        buildings does; any other run that is periodic in z keeps its walls there.
+     *        and top faces.  Only a level on a flat mesh with uniform dz, without EB or immersed
+     *        buildings, that is anelastic, or fully compressible without acoustic substeps, does;
+     *        any other run that is periodic in z keeps its walls there.  (The acoustic substeps' implicit
+     *        vertical solve cannot be periodic, and init_phys_bcs stops a fully compressible
+     *        run that is periodic in z and uses them.)
      * @param z_is_periodic Whether the level's geometry is periodic in z.
      * @param lev The level.
      */
     bool dycore_periodic_z (bool z_is_periodic, int lev) const noexcept
     {
-        return z_is_periodic &&
-               terrain_type == TerrainType::None &&
-               buildings_type == BuildingsType::None &&
-               compressibility_type[lev] == CompressibilityType::Anelastic;
+        // The geometric conditions come first: the per-level vectors are read only for a mesh
+        //    that can be periodic in z (a SolverChoice built in a unit test may leave them empty)
+        if (!z_is_periodic || !periodic_z_mesh()) { return false; }
+        if (compressibility_type[lev] == CompressibilityType::Anelastic) { return true; }
+        return compressibility_type[lev] == CompressibilityType::FullyCompressible &&
+               timestepping_type[lev] == TimesteppingType::RK3_NoSubstepping;
+    }
+
+    /**
+     * @brief Whether the mesh allows the dycore to treat z as periodic: flat, with uniform dz,
+     *        and without immersed buildings (see dycore_periodic_z).
+     */
+    bool periodic_z_mesh () const noexcept
+    {
+        return terrain_type == TerrainType::None &&
+               mesh_type == MeshType::ConstantDz &&
+               buildings_type == BuildingsType::None;
     }
 
     /**
@@ -3873,6 +3959,7 @@ struct SolverChoice {
     MoistureComponentIndices moisture_indices;
 
     bool moisture_tight_coupling {false};
+    bool lagged_mp_heating {false};
 
     std::string windfarm_loc_table, windfarm_spec_table, windfarm_spec_table_extra;
     std::string windfarm_blade_table, windfarm_airfoil_tables;
@@ -3993,10 +4080,14 @@ struct SolverChoice {
  * @brief Whether to emit extra CFL diagnostics for compressible substepping.
  * @var SolverChoice::beta_s
  * @brief Time off-centering coefficient for forward weighting.
+ * @var SolverChoice::beta_s_input
+ * @brief erf.beta_s as given in the inputs, before any raise to the terrain's stability limit.
  * @var SolverChoice::use_variable_beta_s
  * @brief Whether beta_s varies on the w-faces with the terrain slope and acoustic Courant number.
- * @var SolverChoice::auto_variable_beta_s
- * @brief Whether erf.use_variable_beta_s may be turned on automatically (it is not set in the inputs).
+ * @var SolverChoice::auto_raise_beta_s
+ * @brief Whether beta_s may be raised to the terrain's stability limit (erf.use_variable_beta_s is not set in the inputs).
+ * @var SolverChoice::beta_s_lambda
+ * @brief Target maximum acoustic amplification factor per substep of the variable and raised beta_s.
  * @var SolverChoice::beta_d
  * @brief Divergence damping coefficient used in the acoustic substepping.
  * @var SolverChoice::vert_implicit_fac
@@ -4151,6 +4242,8 @@ struct SolverChoice {
  * @brief Sine of the latitude used for Coriolis forcing.
  * @var SolverChoice::custom_rhotheta_forcing
  * @brief Whether custom rho-theta forcing is enabled.
+ * @var SolverChoice::custom_rhotheta_forcing_after_step
+ * @brief Whether the custom rho-theta forcing is applied once after the dycore, at fixed rho.
  * @var SolverChoice::custom_moisture_forcing
  * @brief Whether custom moisture forcing is enabled.
  * @var SolverChoice::custom_w_subsidence
@@ -4224,6 +4317,9 @@ struct SolverChoice {
  *        components for the species and qmoist slots for the moist diagnostics.
  * @var SolverChoice::moisture_tight_coupling
  * @brief Whether moisture updates use tight coupling.
+ * @var SolverChoice::lagged_mp_heating
+ * @brief Whether the last step's microphysical heating is applied through the RK stages and
+ *        acoustic substeps and removed again before the microphysics (WRF's h_diabatic).
  * @var SolverChoice::windfarm_loc_table
  * @brief Wind-farm location table path.
  * @var SolverChoice::windfarm_spec_table

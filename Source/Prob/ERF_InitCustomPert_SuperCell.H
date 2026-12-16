@@ -61,11 +61,11 @@
 
     if (use_z_phys) {
         HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(),h_p.data(),h_q_v.data(),m_zlevels_stag[lev].data(),khi,
-                                                 q_t,eq_pot_temp,sat_method,true,height,z_tr,
+                                                 q_t,eq_pot_temp,sat_method,sc.gravity,true,height,z_tr,
                                                  theta_0, theta_tr, T_tr);
     } else {
         HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(),h_p.data(),h_q_v.data(),dz,geomdata.ProbLo(2),khi,
-                                                 q_t,eq_pot_temp,sat_method,true,height,z_tr,
+                                                 q_t,eq_pot_temp,sat_method,sc.gravity,true,height,z_tr,
                                                  theta_0, theta_tr, T_tr);
     }
 

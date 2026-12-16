@@ -285,6 +285,12 @@ Other
 |                      |                                | ``thermodynamic_initialization``, ``theta_bottom``,                                |
 |                      |                                | ``theta_perturbation_amplitude``, ``theta_top``                                    |
 +----------------------+--------------------------------+------------------------------------------------------------------------------------+
+| HITAnelastic         | ``ERF_HITAnelastic.H``         | ``T_amb``, ``V_0``, ``case_type``, ``corr_target``, ``eps_target``,                |
+|                      |                                | ``high_k_init_frac``, ``max_force_gain``, ``p_amb``, ``phase_x``, ``phase_y``,     |
+|                      |                                | ``phase_z``, ``qc_mean``, ``qt_pert_amp``, ``qv_mean``, ``rho_0``,                 |
+|                      |                                | ``scalar_pert_amp``, ``source_std_qt``, ``source_std_scalar``,                     |
+|                      |                                | ``source_std_theta``, ``theta_0``, ``theta_pert_amp``                              |
++----------------------+--------------------------------+------------------------------------------------------------------------------------+
 | InitDensityHSE       | ``ERF_InitDensityHSE.H``       | ``T_from_theta_in_moist_init``, ``T_tr``, ``dtheta_dz``, ``eq_pot_temp``,          |
 |                      |                                | ``height``, ``qt_init``, ``theta_0``, ``theta_tr``, ``use_empirical_psat``,        |
 |                      |                                | ``z_tr``                                                                           |

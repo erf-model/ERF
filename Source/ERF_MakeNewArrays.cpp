@@ -338,6 +338,12 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
         lagged_delta_rt[lev].setVal(zero);
     }
 
+    // The lagged microphysical heating starts at zero: the first step heats impulsively
+    if (solverChoice.lagged_mp_heating) {
+        mp_heating[lev] = std::make_unique<MultiFab>(ba, dm, 1, 0);
+        mp_heating[lev]->setVal(zero);
+    }
+
     // We use these for advecting the slow variables, whether anelastic, pseudo-incompressible or compressible
     avg_xmom[lev].define(convert(ba, IntVect(1,0,0)), dm, 1, 1);
     avg_ymom[lev].define(convert(ba, IntVect(0,1,0)), dm, 1, 1);
@@ -898,7 +904,7 @@ ERF::update_diffusive_arrays (int lev, const BoxArray& ba, const DistributionMap
         Tau[lev][TauType::tau12] = std::make_unique<MultiFab>( ba12, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau12]->setVal(zero);
         Tau[lev][TauType::tau13] = std::make_unique<MultiFab>( ba13, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau13]->setVal(zero);
         Tau[lev][TauType::tau23] = std::make_unique<MultiFab>( ba23, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau23]->setVal(zero);
-        if (l_use_terrain || (l_Surf_X || l_Surf_Y)) {
+        if (l_use_terrain || SolverChoice::mesh_type == MeshType::StretchedDz || (l_Surf_X || l_Surf_Y)) {
             Tau[lev][TauType::tau21] = std::make_unique<MultiFab>( ba12, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau21]->setVal(zero);
             Tau[lev][TauType::tau31] = std::make_unique<MultiFab>( ba13, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau31]->setVal(zero);
             Tau[lev][TauType::tau32] = std::make_unique<MultiFab>( ba23, dm, 1, IntVect(1,1,1) ); Tau[lev][TauType::tau32]->setVal(zero);
@@ -1131,7 +1137,10 @@ ERF::init_zphys (int lev, double elapsed_time, bool make_immersed_geometry)
     {
         build_zphys_nd(lev, (lev > 0) ? z_phys_nd[lev-1].get() : nullptr, *z_phys_nd[lev], elapsed_time);
 
-        z_phys_nd[lev]->FillBoundary(geom[lev].periodicity());
+        // Periodicity takes the period lengths, not flags; keep x/y, drop z
+        IntVect xy_period = geom[lev].periodicity().intVect();
+        xy_period[2] = 0;
+        z_phys_nd[lev]->FillBoundary(Periodicity(xy_period));
 
         if (lev == 0) {
             Real zmax = z_phys_nd[0]->max(0,0,false);
@@ -1193,6 +1202,7 @@ ERF::init_zphys (int lev, double elapsed_time, bool make_immersed_geometry)
         // therefore cannot be made in initializeEB(): invert the roof through this level's
         // completed mapped mesh first, then blank from that level-specific geometry.
         if (defer_fitted_building_eb()) { build_fitted_building_eb(lev); }
+        build_immersed_building_heights(lev);
         make_terrain_blanking(lev);
         check_if_cf_mismatch(lev);
         const bool forcing_active = immersed_forcing_active(lev);
@@ -1273,6 +1283,7 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
         // Regridding changes both the level grids and, for a fileless real-data level, the
         // interpolated z_phys. Rebuild its mapped roof and EB factories before blanking.
         if (defer_fitted_building_eb()) { build_fitted_building_eb(lev); }
+        build_immersed_building_heights(lev);
         make_terrain_blanking(lev);
         if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
             immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
