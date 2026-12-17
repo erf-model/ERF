@@ -78,7 +78,7 @@ erf.alpha_C           = 1.0
 erf.pbl_type        = "None"
 
 erf.init_type = "uniform"
-erf.use_gravity = "false"
+erf.use_gravity = false
 
 # PROBLEM PARAMETERS
 prob.rho_0 = 1.0

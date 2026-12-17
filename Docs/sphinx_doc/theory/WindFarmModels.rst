@@ -345,9 +345,15 @@ An iterative procedure is needed to compute the source terms, and is as follows:
 Power output of the wind farm
 ------------------------------------------------------------
 
-The power output of the wind farm is computed at every level 0 time step from the
+All four models compute the power output of the wind farm from the
 power curve of the wind turbine, i.e. the table of wind speed vs. power production given in
-``erf.windfarm_spec_table`` (see :ref:`Inputs<sec:WindFarmInputs>`). The steps are as follows.
+``erf.windfarm_spec_table`` (see :ref:`Inputs<sec:WindFarmInputs>`). They differ in the velocity
+at which the power curve is evaluated.
+
+Simplified and generalized actuator disk models
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The power output is computed at every level 0 time step. The steps are as follows.
 
 1. For each turbine :math:`i`, compute the average freestream velocity :math:`\overline{U}_i` over the
    :math:`N_i` mesh cells marked by its freestream velocity sampling disk, which is at a distance of :math:`d`
@@ -391,6 +397,21 @@ The time and the total power output (in kW, the units of the power curve) are wr
 generalized actuator disk model. With mesh refinement (``amr.max_level >= 1``), the power output is computed
 and written only on level 0 (the coarsest level), using the level 0 velocity field, so that the file has one
 line per level 0 time step.
+
+Fitch and EWP models
+~~~~~~~~~~~~~~~~~~~~
+
+The Fitch and EWP models have no upstream sampling disk. In each column with turbines, the power curve is
+evaluated at the velocity of the one cell that contains the hub height, and the result is multiplied by the
+number of turbines in that cell. The velocity magnitude is :math:`\sqrt{u^2 + v^2}` for the Fitch model and
+:math:`\sqrt{u^2 + v^2 + w^2}` for the EWP model, using the same face-based velocities as above. The power is
+computed after the turbine source terms have been applied to the velocity in that time step, so it is evaluated
+at the local velocity at the turbine, not at a freestream velocity. The interpolation of the power curve is the
+same as in step 2 above, except that the extrapolated power outside the range of the table is not limited, so a
+velocity below the cut-in wind speed gives negative power. The total power output of the wind farm is written to
+``power_output_Fitch.txt`` or ``power_output_EWP.txt``. The power output is computed and written on every level
+and at every time step of that level, so with mesh refinement (``amr.max_level >= 1``) the file has several lines
+per level 0 time step.
 
 .. _sec:WindFarmInputs:
 
