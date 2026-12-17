@@ -91,9 +91,11 @@ The abort tests check the start-up messages: `erf.if_building_shading` with the 
 ground (`TwoStream_SEBTerrainShadingAbortBuildings`; immersed buildings shade that ground through
 `erf.ibseb.two_stream_buildings`), the inputs with
 `erf.radiation.seb_use_radiation_fluxes = false` (`TwoStream_SEBTerrainShadingAbortNoRadiationFluxes`),
-and the inputs with `erf.radiation.sw_enabled = false` (`TwoStream_SEBTerrainShadingAbortNoShortwave`).
+the inputs with `erf.radiation.sw_enabled = false` (`TwoStream_SEBTerrainShadingAbortNoShortwave`),
+and a nest on the ground that stops below the domain top, refused when the level is made
+(`TwoStream_SEBTerrainShadingAbortShallowNest`).
 
 ## CTest
 
-`TwoStream_SEBTerrainShading` (labels `regression;radiation`) and the three
+`TwoStream_SEBTerrainShading` (labels `regression;radiation`) and the four
 `TwoStream_SEBTerrainShadingAbort*` tests, in `Tests/CTestList.cmake`.

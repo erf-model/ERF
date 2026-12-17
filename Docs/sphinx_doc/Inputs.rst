@@ -5719,9 +5719,10 @@ radiation model, ``erf.topo_shading`` and ``erf.slope_rad`` require
 is refused: immersed buildings shade that ground through
 ``erf.ibseb.two_stream_buildings`` (TwoStream). A TwoStream nest on the ground whose
 boxes do not span the column takes its parent's radiation, which the correction
-does not reach; ERF stops at that nest's first radiation step. With SLM or Noah-MP the
-correction reaches the land model; a force-restore ground run beside SLM on the TwoStream
-sweep's shortwave is not corrected.
+does not reach; ERF stops when that level is made (at the start, at a restart or at a
+regrid). With SLM or Noah-MP the correction reaches the land model; a force-restore ground
+run beside either on the TwoStream sweep's shortwave is not corrected, and ERF prints a
+NOTE saying so at start-up.
 
 All corrections are disabled by default. Enable ``erf.topo_shading`` to cast
 terrain shadows, ``erf.if_building_shading`` to cast immersed-building shadows,

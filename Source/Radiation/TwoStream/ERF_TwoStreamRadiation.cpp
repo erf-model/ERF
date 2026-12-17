@@ -238,7 +238,8 @@ TwoStreamRadiation::define_level (int lev,
 {
     if (!rad_choice.enabled) { return; }
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!retain_direct_shortwave || supply_land_forcing || ground_shading,
-        "Two-stream direct-shortwave retention requires land-model radiation forcing");
+        "Two-stream direct-shortwave retention requires land-model radiation forcing or the "
+        "force-restore ground's topographic correction (ground_shading)");
     m_rad = &rad_choice;
     m_rdOcp = rdOcp;
 

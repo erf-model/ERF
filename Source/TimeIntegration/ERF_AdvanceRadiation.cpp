@@ -585,6 +585,7 @@ void ERF::advance_radiation (int lev,
             // the nest formed on an earlier step.
             // The nest's balance takes its parent's downwelling, beam included, with no sweep
             // and no direct factor of its own: the topographic correction cannot reach it.
+            // Defensive guard: ERF::check_topo_ground_nest refuses such a level when it is made.
             if (solverChoice.topo_shades_seb_ground()) {
                 Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
                       "(erf.radiation.seb_*) cannot be used with a nest on the ground whose "
@@ -633,9 +634,9 @@ void ERF::advance_radiation (int lev,
         // step's radiation. The destinations are LSM data, which the LSM checkpoints; a
         // restarted run refills them here before its first land step.
         // supplies_land_forcing(lev) is set in init_stuff from rad_feeds_lsm() or, for the
-        // force-restore ground's correction, topo_shades_seb_ground(). That correction (topo_shades_seb_ground(), no land model) uses
-        // the same raw forcing and direct factor; the sweep takes the factor at its update
-        // after the dycore (TwoStreamRadiation::set_ground_direct_factor).
+        // force-restore ground's correction (no land model), topo_shades_seb_ground(). That
+        // correction uses the same raw forcing and direct factor; the sweep takes the factor
+        // at its update after the dycore (TwoStreamRadiation::set_ground_direct_factor).
         const bool shade_ground = two_stream_rad.shades_ground(lev);
         if ((m_SurfaceModel || shade_ground) && two_stream_rad.supplies_land_forcing(lev)) {
             const bool slm_split = solverChoice.lsm_type == LandSurfaceType::SLM;
