@@ -228,6 +228,10 @@ ERF::writeJobInfo (const std::string& dir,
                     jobInfoFile << line << "\n";
                 }
             }
+            // getline also stops on a read error; say so, or a cut-off section looks complete
+            if (extra.bad()) {
+                jobInfoFile << "(erf.job_info_extra = " << extra_file << " could not be read to the end)\n";
+            }
         } else {
             jobInfoFile << "(erf.job_info_extra = " << extra_file << " could not be read)\n";
         }

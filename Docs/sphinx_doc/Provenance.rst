@@ -264,6 +264,7 @@ several runs packed into one batch job (they all see the same job id, so the lin
 A job id can identify a person's allocation, and a PBS job id also names the scheduler's server host
 (``<number>.<server>``). ``job_info`` travels with every plotfile and checkpoint, and tools that derive files from a
 plotfile can copy it too (AMReX's ``fextract`` does), so a workflow that publishes any of them should hash the job id.
+
 **What a workflow knows.** ``erf.job_info_extra = <file>`` copies that file, line for line, into every ``job_info`` the
 run writes, as its own section:
 
