@@ -317,6 +317,10 @@ class NullSurf {
     void
     Set_WRF_Nest_Hierarchy (const erf_wrf_nest::WRFNestHierarchy* /*hierarchy*/) { }
 
+    virtual
+    void
+    Set_Nest_Start_Times (const amrex::Vector<amrex::Vector<double>>* /*nest_start_times*/) { }
+
  private:
     int m_lsm_size = 0;
     amrex::Geometry m_lsm_geom;

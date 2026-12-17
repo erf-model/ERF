@@ -29,11 +29,14 @@ noahmp_level_runs_driver (int lev, bool has_init_file, bool idealized_init,
     return idealized_init && namelist_names_setup;
 }
 
-/** Return the level-0-relative start time of a WRFInput level. */
-[[nodiscard]] inline constexpr double
-noahmp_wrf_time_origin (double level0_start, double level_start) noexcept
+/**
+ * Whether two sibling nests start together, within the 1 s resolution of the
+ * WRF Times strings their start times are read from.
+ */
+[[nodiscard]] inline constexpr bool
+noahmp_same_start_time (double start_a, double start_b) noexcept
 {
-    return level_start - level0_start;
+    return (start_a > start_b ? start_a - start_b : start_b - start_a) < 0.5;
 }
 
 /**

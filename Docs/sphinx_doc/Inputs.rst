@@ -4391,7 +4391,10 @@ For ``WRFInput``, each finer file's ``Times`` value schedules that nest on the
 level-0 simulation clock. ERF creates the nest on the first coarse-step
 boundary at or after that timestamp, once its parent exists. Setting
 ``erf.regrid_int`` is not required to activate a timed WRF nest; it still
-controls periodic regridding for other refinement changes.
+controls periodic regridding for other refinement changes. With Noah-MP, a
+level that runs the land model on its own files steps it on that level's own
+clock, from the files' ``Times``; sibling nests at such a level must all have
+the same ``Times``.
 
 In addition, if **erf.use_real_bcs = true**, the lateral boundary conditions must be supplied in a NetCDF files
 specified by ``erf.nc_bdy_file`` (e.g., "wrfbdy_d01").  (If **erf.use_real_bcs = false**, no file is read for the

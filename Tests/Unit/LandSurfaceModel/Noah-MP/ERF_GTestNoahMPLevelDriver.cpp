@@ -52,11 +52,8 @@ TEST(NoahMPLevelDriver, DelayedNestUsesItsOwnWrfClock)
 {
     // A level whose file starts 2 h after level 0 must take its first 15 min
     // Noah-MP step then, not treat the global elapsed time as a 2 h land clock.
-    constexpr double level0_start = 1000.0;
-    constexpr double level_start = 8200.0;
-    constexpr double start = noahmp_wrf_time_origin(level0_start, level_start);
+    constexpr double start = 7200.0;
     constexpr double dtbl  = 900.0;
-    EXPECT_DOUBLE_EQ(start, 7200.0);
     EXPECT_TRUE(noahmp_land_step_due(start, start, 1, dtbl));
     EXPECT_FALSE(noahmp_land_step_due(start + 1.0, start, 2, dtbl));
     EXPECT_TRUE(noahmp_land_step_due(start + dtbl, start, 2, dtbl));
@@ -64,6 +61,14 @@ TEST(NoahMPLevelDriver, DelayedNestUsesItsOwnWrfClock)
     // This is the pre-fix calculation: the second driver step fires one
     // second after activation because it compares to the level-0 clock.
     EXPECT_TRUE(noahmp_land_step_due(start + 1.0, 0.0, 2, dtbl));
+}
+
+TEST(NoahMPLevelDriver, SiblingNestsMustStartTogether)
+{
+    EXPECT_TRUE(noahmp_same_start_time(7200.0, 7200.0));
+    EXPECT_TRUE(noahmp_same_start_time(7200.0, 7200.4));
+    EXPECT_FALSE(noahmp_same_start_time(7200.0, 7201.0));
+    EXPECT_FALSE(noahmp_same_start_time(10800.0, 7200.0));
 }
 
 TEST(NoahMPLevelDriver, SiblingNestBoxMatchingAndOverlapDetection)
