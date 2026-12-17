@@ -1,4 +1,14 @@
 #26.12
+    -- Coupling to REMORA: with a moisture model, ERF now sends its near-surface relative
+       humidity when the driver exchanges atmospheric state (driver.atm2ocn_mode = state in
+       COASTER). It is the vapor pressure over the saturation value from
+       erf.saturation_method, as in the rel_humidity plot variable, limited to 0-1. REMORA
+       used its own humidity before, by default a constant 0.776, so the answers of these
+       runs change unless the REMORA deck sets its humidity. REMORA converts the relative
+       humidity back with the saturation formula of Buck (1981), so with the default Flatau
+       correlation its specific humidity is 0.44-0.51% above ERF's (-10 to 35 C, 1015 hPa).
+       Dry runs, and runs that exchange fluxes, do not change (#5690)
+
     -- Anelastic runs with a refined level that touches an inflow face
        (<face>.type = "Inflow"): the projection of the refined level now keeps the inflow
        boundary value of the normal momentum on the fine faces of that domain face. The

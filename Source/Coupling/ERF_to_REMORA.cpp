@@ -725,12 +725,14 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
     // valid domain over cells the atmosphere grid never covered. Wind is the one
     // field where zero is genuinely meaningful (calm), so it needs no special
     // value. Zero humidity would be completely dry air, so it takes REMORA's
-    // default for remora.air_humidity. Units are the driver contract's: Pa and K,
-    // converted downstream, and humidity as a relative humidity fraction.
+    // default for remora.air_humidity (Hair in REMORA_DataStruct.H): keep the two
+    // the same. A value set in the REMORA deck does not reach here. Units are the
+    // driver contract's: Pa and K, converted downstream, and humidity as a
+    // relative humidity fraction.
     constexpr Real fallback_pressure_pa = Real(101325.0);   // sea-level standard
     constexpr Real fallback_temp_k      = Real(288.15);     // 15 C, standard
     constexpr Real fallback_wind_ms     = Real(0.0);        // calm
-    constexpr Real fallback_rh          = Real(0.776);      // REMORA's default
+    constexpr Real fallback_rh          = Real(0.776);      // remora.air_humidity's default
 
     auto& cons = vars_new[lev][Vars::cons];
     auto& xvel = vars_new[lev][Vars::xvel]; // XFace
