@@ -2411,6 +2411,7 @@ ERF::make_lsm_at_level (int lev, bool from_regrid,
 #ifdef ERF_USE_NETCDF
         if (solverChoice.init_type == InitType::WRFInput) {
             lsm.Set_WRF_Nest_Hierarchy(&wrf_nest_hierarchy);
+            lsm.Set_Nest_Start_Times(&nc_init_file_start);
         }
 #endif
         IntVect RefRatio(1);

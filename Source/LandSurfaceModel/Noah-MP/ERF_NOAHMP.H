@@ -280,6 +280,12 @@ public:
         m_wrf_hierarchy = hierarchy;
     }
 
+    void
+    Set_Nest_Start_Times (const amrex::Vector<amrex::Vector<double>>* nest_start_times) override
+    {
+        m_nest_start_times = nest_start_times;
+    }
+
     // --- Advance_With_State pipeline helpers (ERF_NOAHMP_Advance.cpp) ---------
 
     // Fine-level (lev>0) coupling data/flux fill by interpolation from level 0,
@@ -432,6 +438,14 @@ private:
     // NoahMP timestep (DTBL), broadcast to all ranks in Init so the firing
     // decision is well-defined on land-free ranks too.
     amrex::Real m_dtbl = std::numeric_limits<amrex::Real>::max();
+
+    // Elapsed ERF time at this level's WRF input timestamp. Its Noah-MP
+    // ITIMESTEP counter starts when the level is made from that file.
+    double m_time_origin = 0.0;
+
+    // ERF::nc_init_file_start, the same start times that decide when ERF makes each
+    // nest, so the land clock cannot disagree with the nest's creation.
+    const amrex::Vector<amrex::Vector<double>>* m_nest_start_times = nullptr;
 
     // Default -1; not written at runtime (single-slab LSM has no z extent to track).
     int khi_lsm = -1;

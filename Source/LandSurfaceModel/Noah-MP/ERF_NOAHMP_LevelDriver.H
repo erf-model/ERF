@@ -29,6 +29,31 @@ noahmp_level_runs_driver (int lev, bool has_init_file, bool idealized_init,
     return idealized_init && namelist_names_setup;
 }
 
+/**
+ * Whether two sibling nests start together, within the 1 s resolution of the
+ * WRF Times strings their start times are read from.
+ */
+[[nodiscard]] inline constexpr bool
+noahmp_same_start_time (double start_a, double start_b) noexcept
+{
+    return (start_a > start_b ? start_a - start_b : start_b - start_a) < 0.5;
+}
+
+/**
+ * Whether a Noah-MP driver whose level was made at time_origin is due to run.
+ *
+ * ERF supplies elapsed time from level 0, while ITIMESTEP is counted from the
+ * WRF timestamp of the file that created this level. The first call uses
+ * ITIMESTEP = 1.
+ */
+[[nodiscard]] inline bool
+noahmp_land_step_due (double elapsed_time, double time_origin, int itimestep,
+                      double land_timestep) noexcept
+{
+    const double noah_time = static_cast<double>(itimestep - 1) * land_timestep;
+    return elapsed_time - time_origin >= noah_time;
+}
+
 /** Inclusive 2D cell-index footprint of one WRF nest in global level-lev index space. */
 struct NoahmpNestFootprint {
     int lo_x = 0;
