@@ -1,7 +1,7 @@
 #!/bin/bash
 # ERF from erf-portable on one Polaris node (4 A100s), with the MPICH inside the image: one container, and mpiexec inside it starts one
 # rank per GPU. Needs nothing from the host's MPI; one node only; not GPU-aware (run with amrex.use_gpu_aware_mpi=0).
-# Fill in the placeholders, or pass them with qsub -v SIF=...,RUN=...,INPUTS=..., then qsub this file.
+# Fill in the placeholders, or pass them with qsub -v SIF=...,RUN=...,INPUTS=...,ERF_EXE=..., then qsub this file.
 #PBS -A <project>
 #PBS -q debug
 #PBS -l select=1:system=polaris
@@ -13,12 +13,14 @@
 SIF=${SIF:-'<path to erf-portable.sif>'}
 RUN=${RUN:-'<run directory, holding the inputs file and what it reads>'}
 INPUTS=${INPUTS:-inputs}
+# ERF_EXE: the executable under /opt/erf/bin; erf_cuda_physics for the physics variant (an image built with --physics).
+ERF_EXE=${ERF_EXE:-erf_cuda}
 for v in SIF RUN; do case "${!v}" in *"<"*) echo "set $v (qsub -v $v=...)"; exit 2;; esac; done
 module use /soft/modulefiles
 module load spack-pe-base/0.10.1 apptainer/1.4.1
 # --cleanenv: Apptainer passes the host environment in by default, and the host's Cray LD_LIBRARY_PATH would pull host libraries into a
 # run meant to use the image's own MPICH.
 apptainer exec --fakeroot --nv --cleanenv --env HDF5_USE_FILE_LOCKING=FALSE -B "$RUN":/run --pwd /run "$SIF" \
-  mpiexec -n 4 -launcher fork bash /opt/erf/check/gpu_affinity.sh /opt/erf/bin/erf_cuda "$INPUTS" amrex.use_gpu_aware_mpi=0 \
+  mpiexec -n 4 -launcher fork bash /opt/erf/check/gpu_affinity.sh /opt/erf/bin/"$ERF_EXE" "$INPUTS" amrex.use_gpu_aware_mpi=0 \
   > "$RUN/erf.log" 2>&1
 echo "exit $?; log in $RUN/erf.log"
