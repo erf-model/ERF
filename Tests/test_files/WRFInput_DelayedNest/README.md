@@ -32,8 +32,10 @@ The case checks that:
   the run crashed (issue 5559). Each SLM file has its own soil temperature, soil moisture
   and vegetation fraction, and on the step a nest appears it must hold its own file's, not
   its parent's.
-- with SLM and TwoStream radiation, a shallow d02 starts after level 0 and completes its
-  first ground-energy solve. This covers the delayed initialization of SLM's DZS field.
+- with SLM and TwoStream radiation, a shallow vertically refined d02 starts after level 0 and
+  completes its first ground-energy solve. Its `DZS`, `ZS`, `TSLB`, `SMOIS`, vegetation type
+  and soil type are checked against d02, so the cropped WRFInput reader cannot silently leave
+  any of those SLM fields unset.
 
 Before the change, without `erf.regrid_int` neither nest appeared; with it, d03 was tagged
 at t = 2 s, the time of d02's start plus the elapsed time, which counts d02's delay twice.
@@ -83,7 +85,7 @@ dt02: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
 slm: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
 slm: d02 holds the land state of its own file on plt_lsm_<n>
 slm: d03 holds the land state of its own file on plt_lsm_<n>
-slm_twostream: runs through the delayed shallow d02 ground-energy solve
+slm_twostream: delayed d02 retains its file's DZS, ZS, TSLB, SMOIS and land types on plt_lsm_<n>
 regrid1: <n> plotfile files equal to noregrid, byte for byte
 restart: <n> plotfile files equal to noregrid, byte for byte
 restart2: <n> plotfile files equal to noregrid, byte for byte

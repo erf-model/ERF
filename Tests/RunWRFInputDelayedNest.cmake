@@ -13,6 +13,14 @@ foreach(arg PYTHON TEST_DIR RUN_DIR ERF_EXECUTABLE PLOTFILE_READER_DIR SLM_PARAM
   endif()
 endforeach()
 
+# The plotfile checker must itself reject both NaNs and values outside its comparison bands.
+execute_process(COMMAND "${PYTHON}" "${TEST_DIR}/check_delayed_nest.py" --self-test
+  WORKING_DIRECTORY "${RUN_DIR}" OUTPUT_FILE "${RUN_DIR}/checker_self_test.log"
+  ERROR_FILE "${RUN_DIR}/checker_self_test.err" RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "WRFInput_DelayedNest checker self-test failed (${status}); inspect ${RUN_DIR}/checker_self_test.err")
+endif()
+
 execute_process(COMMAND "${PYTHON}" "${TEST_DIR}/make_wrfinput.py"
   WORKING_DIRECTORY "${RUN_DIR}" OUTPUT_FILE "${RUN_DIR}/generate.log"
   ERROR_FILE "${RUN_DIR}/generate.err" RESULT_VARIABLE status)
