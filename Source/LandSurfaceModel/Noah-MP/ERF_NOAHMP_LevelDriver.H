@@ -29,6 +29,13 @@ noahmp_level_runs_driver (int lev, bool has_init_file, bool idealized_init,
     return idealized_init && namelist_names_setup;
 }
 
+/** Return the level-0-relative start time of a WRFInput level. */
+[[nodiscard]] inline constexpr double
+noahmp_wrf_time_origin (double level0_start, double level_start) noexcept
+{
+    return level_start - level0_start;
+}
+
 /**
  * Whether a Noah-MP driver whose level was made at time_origin is due to run.
  *

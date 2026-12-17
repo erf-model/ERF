@@ -467,10 +467,10 @@ NOAHMP::Init (const int& lev,
         !nc_init_file[0].empty() && !nc_init_file[0][0].empty() &&
         !nc_init_file[lev][0].empty()) {
         // ERF passes elapsed time since the level-0 file, while this driver
-        // starts from the finer file's own calendar time.
+        // begins its ITIMESTEP sequence when ERF creates the finer level.
         const double coarse_start = read_start_time_from_wrfinput(0, nc_init_file[0][0]);
         const double level_start = read_start_time_from_wrfinput(lev, nc_init_file[lev][0]);
-        m_time_origin = level_start - coarse_start;
+        m_time_origin = noahmp_wrf_time_origin(coarse_start, level_start);
     }
 #endif
     if (lev > 0) {
