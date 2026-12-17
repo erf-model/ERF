@@ -1,0 +1,55 @@
+#!/bin/bash
+# ERF from erf-portable on Polaris with the host's Cray MPICH (cray-mpich-abi 9.1.0) and its CUDA 13 GPU transport layer bound into the
+# image, and Polaris's mpiexec starting one container per rank: GPU-aware MPI, and the host's network. Tied to the host's MPICH 9.1.0 and the
+# paths below; check the ldd step after any Polaris software update. Fill in the placeholders (or qsub -v ...), then qsub this file.
+#PBS -A <project>
+#PBS -q debug
+#PBS -l select=1:system=polaris
+#PBS -l place=scatter
+#PBS -l walltime=0:30:00
+#PBS -l filesystems=home:eagle
+#PBS -N erf-portable-hostmpi
+#PBS -j oe
+SIF=${SIF:-'<path to erf-portable.sif>'}
+RUN=${RUN:-'<run directory, holding the inputs file and what it reads>'}
+INPUTS=${INPUTS:-inputs}
+NODES=$(wc -l < "$PBS_NODEFILE")
+for v in SIF RUN; do case "${!v}" in *"<"*) echo "set $v (qsub -v $v=...)"; exit 2;; esac; done
+module use /soft/modulefiles
+module load spack-pe-base/0.10.1 apptainer/1.4.1
+module load cray-mpich-abi/9.1.0
+MPICH9=/opt/cray/pe/mpich/9.1.0
+ABI=$(ls -d $MPICH9/ofi/gnu/*/lib-abi-mpich | sort -V | tail -1)    # the host's libmpi.so.12
+GTL=$MPICH9/gtl/lib/libmpi_gtl_cuda.so.0                           # the CUDA 13 GPU transport layer
+PALS_LIB=$(dirname "$(dirname "$(command -v mpiexec)")")/lib
+for f in "$ABI/libmpi.so.12" "$GTL" "$PALS_LIB"; do test -e "$f" || { echo "not found: $f"; exit 2; }; done
+# Host libraries the image lacks, which the host's libfabric and libcurl need, bound under /opt/hostlib.
+HOSTLIB=""
+for l in libcxi.so.1 libjson-c.so.5 libxpmem.so.0 libatomic.so.1 libnl-3.so.200 libcurl.so.4 libnghttp2.so.14 libssh.so.4 \
+    libpsl.so.5 libgssapi_krb5.so.2 libldap_r-2.4.so.2 liblber-2.4.so.2 libbrotlidec.so.1 libbrotlicommon.so.1 \
+    libunistring.so.2 libjitterentropy.so.3 libkrb5.so.3 libk5crypto.so.3 libkrb5support.so.0 libsasl2.so.3 libkeyutils.so.1 \
+    libssl.so.3 libcrypto.so.3; do
+  [ -e /usr/lib64/$l ] && HOSTLIB="$HOSTLIB -B /usr/lib64/$l:/opt/hostlib/$l"
+done
+# The host's MPICH ABI directory first, so its libmpi.so.12 replaces the image's.
+export APPTAINERENV_LD_LIBRARY_PATH="$ABI:$MPICH9/gtl/lib:$CRAY_LD_LIBRARY_PATH:$LD_LIBRARY_PATH:$PALS_LIB:/opt/hostlib"
+export APPTAINERENV_LD_PRELOAD=$GTL
+export APPTAINERENV_MPICH_GPU_SUPPORT_ENABLED=1
+export APPTAINERENV_HDF5_USE_FILE_LOCKING=FALSE
+# The host's Lmod BASH_ENV would be sourced by every bash in the container (ldd is one): neutralise it.
+export APPTAINERENV_BASH_ENV=/dev/null
+# Each rank is its own --fakeroot container, in its own user namespace, so MPICH's cross-process memory copy (CMA) is refused: turn it off.
+export APPTAINERENV_MPICH_SMP_SINGLE_COPY_MODE=NONE
+# Narrow binds, not all of /opt: the image keeps ERF, MPICH and their libraries under /opt, which a whole-/opt bind would hide.
+B="-B /opt/cray/pe -B /opt/cray/libfabric -B /var/run/palsd -B /opt/cray/pals -B /opt/nvidia $HOSTLIB -B $RUN:/run"
+EXEC="apptainer exec --fakeroot --nv $B --pwd /run $SIF"
+echo "== libraries under the host MPICH (nothing may be missing)"
+$EXEC ldd /opt/erf/bin/erf_cuda > "$RUN/ldd.txt" 2>&1
+grep -E 'libmpi|libmpi_gtl|libcudart' "$RUN/ldd.txt"
+if grep 'not found' "$RUN/ldd.txt" | grep -v 'libcuda\.so\.1 '; then echo "a host library is missing in the container: bind it under /opt/hostlib"; exit 3; fi
+# --no-transfer: on more than one node, PALS would otherwise copy the container runtime to the other nodes, where it cannot find its
+# configuration. The GPU wrapper runs inside each rank's container (the image's /opt/erf is not on the host): PALS's PMI_LOCAL_RANK reaches
+# it through apptainer's environment, and the CUDA_VISIBLE_DEVICES it sets is read by erf_cuda in the same container.
+mpiexec -n $((4 * NODES)) --ppn 4 --depth=8 --cpu-bind depth --no-transfer \
+  $EXEC bash /opt/erf/check/gpu_affinity.sh /opt/erf/bin/erf_cuda "$INPUTS" amrex.use_gpu_aware_mpi=1 > "$RUN/erf.log" 2>&1
+echo "exit $?; log in $RUN/erf.log"

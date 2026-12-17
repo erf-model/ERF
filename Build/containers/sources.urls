@@ -1,0 +1,7 @@
+# Where each tarball in sources.sha256 is downloaded from (the projects' own release pages).
+mpich-4.2.2.tar.gz https://www.mpich.org/static/downloads/4.2.2/mpich-4.2.2.tar.gz
+openmpi-4.1.8.tar.bz2 https://download.open-mpi.org/release/open-mpi/v4.1/openmpi-4.1.8.tar.bz2
+fftw-3.3.10.tar.gz https://www.fftw.org/fftw-3.3.10.tar.gz
+hdf5-1.14.6.tar.gz https://github.com/HDFGroup/hdf5/releases/download/hdf5_1.14.6/hdf5-1.14.6.tar.gz
+netcdf-c-4.9.3.tar.gz https://github.com/Unidata/netcdf-c/archive/refs/tags/v4.9.3.tar.gz
+netcdf-fortran-4.6.2.tar.gz https://downloads.unidata.ucar.edu/netcdf-fortran/4.6.2/netcdf-fortran-4.6.2.tar.gz
