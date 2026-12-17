@@ -452,6 +452,11 @@ public:
         m_lsm_model[lev]->set_terrain_inputs(sst_in[lev], lmask_in[lev]);
     }
 
+    void set_LSM_latitude_input (const int& lev, const amrex::MultiFab* latitude_in)
+    {
+        m_lsm_model[lev]->set_latitude_input(latitude_in);
+    }
+
     template<class SurfModelType>
     SurfModelType* get_model_lev (const int &lev) {
         return static_cast<SurfModelType*>(m_lsm_model[lev].get());

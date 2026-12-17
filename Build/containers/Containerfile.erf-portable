@@ -1,0 +1,78 @@
+# erf-portable (linux/amd64): ERF for x86_64 hosts, with and without NVIDIA A100 GPUs, in one image:
+#   /opt/erf/bin/erf_full   CPU: RRTMGP, Noah-MP, parallel HDF5 and NetCDF, FFT
+#   /opt/erf/bin/erf_min    CPU: lean (no radiation, land model, HDF5 or NetCDF)
+#   /opt/erf/bin/erf_cuda   GPU, sm_80 only: RRTMGP, Noah-MP, parallel HDF5 and NetCDF (no FFT)
+#   /opt/erf/bin/fcompare   AMReX's plotfile comparison
+# CUDA 13 on Ubuntu 24.04 (glibc 2.39), and MPICH 4.2.2 (the libmpi.so.12 ABI, which a facility's Cray MPICH can replace at run time).
+# Built by build_erf_container.sh --target erf-portable, which makes the context: src/ (the dependency tarballs and erf-src.tar.gz)
+# and this directory's files. See Docs/sphinx_doc/containers.rst.
+
+ARG BASE_DEVEL=docker.io/nvidia/cuda:13.0.3-devel-ubuntu24.04@sha256:b7ae301dea2c162444795462ce17a05f6a516e5a75944b57af5b88540a1a2266
+ARG BASE_RUN=docker.io/nvidia/cuda:13.0.3-base-ubuntu24.04@sha256:7c7413a56200486f71f181cad9310f6fd31b6bb21816ade15fc9c1e1e927a5c1
+FROM ${BASE_DEVEL} AS build
+ARG JOBS=8
+ARG ERF_COMMIT
+ARG ERF_SRC_SHA256
+# Extra cache files for the GPU build only. A fallback without relocatable device code is GPU_CACHE="erf_portable_gpu_arch <your file>".
+ARG GPU_CACHE=erf_portable_gpu_arch
+# gfortran is for Noah-MP and RRTMGP. git was for EKAT's FetchContent; EKAT was replaced by Kokkos (#5382) before the tested commit,
+# and git is kept only because the image was built and tested with it.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      gcc g++ gfortran make perl file cmake python3 pkg-config git ca-certificates zlib1g-dev libxml2-dev && rm -rf /var/lib/apt/lists/* && \
+    mkdir -p /pins && dpkg-query -W -f '${Package} ${Version}\n' | sort > /pins/installed-debs.txt
+ENV PATH=/usr/local/cuda/bin:$PATH
+
+COPY sources.sha256 /containers/
+COPY scripts/ /containers/scripts/
+COPY src/ /src/
+RUN test -n "${ERF_COMMIT}" && cd /src && grep -E '  (mpich|fftw|hdf5|netcdf)' /containers/sources.sha256 | sha256sum --strict -c - && \
+    echo "${ERF_SRC_SHA256}  erf-src.tar.gz" | sha256sum --strict -c -
+
+# MPICH 4.2.2 (ch3) with Fortran: Noah-MP finds MPI with its Fortran component, and libmpifort.so.12 is the Fortran
+# ABI Cray's lib-abi-mpich also ships.
+RUN cd /src && tar -xzf mpich-4.2.2.tar.gz && cd mpich-4.2.2 && \
+    ./configure --prefix=/opt/mpich --enable-fortran=all FC=gfortran --with-device=ch3 --enable-shared --disable-static && \
+    make -j${JOBS} && make install && cd .. && rm -rf mpich-4.2.2 && \
+    readelf -d /opt/mpich/lib/libmpi.so | grep -q 'SONAME.*libmpi\.so\.12' && \
+    readelf -d /opt/mpich/lib/libmpifort.so | grep -q 'SONAME.*libmpifort\.so\.12'
+ENV PATH=/opt/mpich/bin:$PATH LD_LIBRARY_PATH=/opt/mpich/lib
+
+RUN JOBS=${JOBS} /containers/scripts/build_deps.sh
+# The cache files are copied here, after MPI and the dependencies, so changing one rebuilds only ERF.
+COPY cmake/ /containers/cmake/
+RUN mkdir -p /src/erf && tar -xzf /src/erf-src.tar.gz -C /src/erf && \
+    printf 'ERF_COMMIT %s\nERF_SRC_SHA256 %s\n' "${ERF_COMMIT}" "${ERF_SRC_SHA256}" > /pins/commits.txt
+# fcompare comes from the CPU build, so it runs on hosts without a GPU (one from the CUDA build would need the driver library).
+RUN PINS_OUT=/pins/erf_full.build.txt FEATURES=erf_portable_full TOOLCHAIN=erf_portable_toolchain_mpich EXTRA_CACHE=erf_portable_fcompare JOBS=${JOBS} \
+    /containers/scripts/build_erf_portable.sh erf-portable-cpu /opt/erf/bin/erf_full /opt/erf/bin/fcompare
+RUN PINS_OUT=/pins/erf_min.build.txt FEATURES=erf_portable_lean TOOLCHAIN=erf_portable_toolchain_mpich JOBS=${JOBS} \
+    /containers/scripts/build_erf_portable.sh erf-portable-cpu /opt/erf/bin/erf_min
+RUN PINS_OUT=/pins/erf_cuda.build.txt FEATURES=erf_portable_gpu_features TOOLCHAIN=erf_portable_toolchain_mpich EXTRA_CACHE="${GPU_CACHE}" JOBS=${JOBS} \
+    /containers/scripts/build_erf_portable.sh erf-portable-cuda-sm80 /opt/erf/bin/erf_cuda && \
+    install -D /src/erf/Exec/RegTests/Couette_Poiseuille/inputs_couette_x /opt/erf/check/inputs && rm -rf /src
+RUN cuobjdump --list-elf /opt/erf/bin/erf_cuda | tee /pins/cuobjdump.txt | grep -q 'sm_80' && \
+    ! grep -v 'sm_80' /pins/cuobjdump.txt | grep -q '\.cubin'
+RUN ! ldd /opt/erf/bin/erf_full /opt/erf/bin/erf_min /opt/erf/bin/fcompare | grep -q libcudart
+
+FROM ${BASE_RUN}
+ARG ERF_COMMIT
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      libcurand-13-0 libcusparse-13-0 libnvjitlink-13-0 libxml2 zlib1g libgfortran5 && rm -rf /var/lib/apt/lists/*
+COPY --from=build /opt/mpich /opt/mpich
+COPY --from=build /opt/deps/lib /opt/deps/lib
+COPY --from=build /opt/erf /opt/erf
+COPY --from=build /pins/ /pins/
+COPY check_image.sh polaris/gpu_affinity.sh /opt/erf/check/
+LABEL org.opencontainers.image.revision="${ERF_COMMIT}" org.opencontainers.image.title="erf-portable"
+# A host libfabric with CUDA support dlopens the unversioned libcudart.so; libraries through ld.so.conf.d, not LD_LIBRARY_PATH, so a
+# facility's MPI bound in at run time is not shadowed by the image's.
+RUN ln -s libcudart.so.13 /usr/local/cuda/targets/x86_64-linux/lib/libcudart.so && \
+    printf '%s\n' /opt/mpich/lib /opt/deps/lib > /etc/ld.so.conf.d/erf-portable.conf && ldconfig && \
+    ldconfig -p | grep -q 'libcudart.so (libc6,x86-64)'
+# One container is one node, and there is no ssh in it: MPICH's mpiexec starts its ranks with fork.
+ENV PATH=/opt/mpich/bin:/opt/erf/bin:$PATH HDF5_USE_FILE_LOCKING=FALSE HYDRA_LAUNCHER=fork
+# libcuda.so.1 is the NVIDIA driver library: never in an image, supplied by the GPU runtime (--gpu, --nv, --gpus).
+RUN ! ldd /opt/erf/bin/erf_full /opt/erf/bin/erf_min /opt/erf/bin/erf_cuda /opt/erf/bin/fcompare | grep 'not found' | grep -v 'libcuda\.so\.1 ' && \
+    mpiexec -n 2 /bin/true
+ENTRYPOINT []
+WORKDIR /run
