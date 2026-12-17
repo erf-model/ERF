@@ -151,11 +151,14 @@ def check_slm_twostream_land(leg, read_fields):
         for j in range(jlo, jhi + 1):
             for layer, source_layer in enumerate(reversed(range(len(want["DZS"])))):
                 prefix = f"{first}: d02 at ({i},{j}), layer {layer}"
+                # WRFInput stores the generated values as float32; allow that
+                # representation error while still rejecting d01's 0.1/0.3/...
+                # allocation defaults.
                 require_finite_close(own["soil_thickness"][i][j][layer],
-                                     want["DZS"][source_layer], 1.0e-12,
+                                     want["DZS"][source_layer], 1.0e-6,
                                      prefix + " soil thickness")
                 require_finite_close(own["node_z"][i][j][layer], want_zs[source_layer],
-                                     1.0e-12, prefix + " node depth")
+                                     1.0e-6, prefix + " node depth")
                 require_finite_close(own["tsoil"][i][j][layer],
                                      want["TSLB"][source_layer], 0.05,
                                      prefix + " soil temperature")
@@ -176,10 +179,18 @@ def check_slm_twostream_land(leg, read_fields):
 
 
 def self_test():
-    """Exercise the checker's two failure modes without a plotfile reader."""
-    for got, want, tolerance in ((math.nan, 1.0, 1.0e-12), (1.02, 1.0, 1.0e-3)):
+    """Exercise every comparison band without a plotfile reader."""
+    bad_values = (
+        (math.nan, 0.12, 1.0e-6, "non-finite DZS"),
+        (0.10, 0.12, 1.0e-6, "d01 DZS allocation default"),
+        (290.0, 289.0, 0.05, "TSLB"),
+        (0.20, 0.23, 1.0e-3, "SMOIS ratio"),
+        (0.54, 0.55, 1.0e-6, "vegetation fraction"),
+        (9.0, 10.0, 0.0, "vegetation type"),
+    )
+    for got, want, tolerance, field in bad_values:
         try:
-            require_finite_close(got, want, tolerance, "checker self-test")
+            require_finite_close(got, want, tolerance, f"checker self-test {field}")
         except AssertionError as err:
             print(f"self-test rejected bad value: {err}")
         else:

@@ -35,7 +35,7 @@ The case checks that:
 - with SLM and TwoStream radiation, a shallow vertically refined d02 starts after level 0 and
   completes its first ground-energy solve. Its `DZS`, `ZS`, `TSLB`, `SMOIS`, vegetation type
   and soil type are checked against d02, so the cropped WRFInput reader cannot silently leave
-  any of those SLM fields unset.
+  any of those SLM fields at d01's configured allocation defaults.
 
 Before the change, without `erf.regrid_int` neither nest appeared; with it, d03 was tagged
 at t = 2 s, the time of d02's start plus the elapsed time, which counts d02's delay twice.
