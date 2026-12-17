@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <ERF_EpochTime.H>
 #include <ERF_NoahMPSoilTable.H>
 #include <ERF_NoahMPVegetationTable.H>
 #include <ERF_RadStruct.H>
@@ -150,7 +151,7 @@ MultiFab moisture_field (const RadChoice& rad, const iMultiFab* soil, const iMul
 
 // One column's moisture as the one-category formulas give it for soil category @p sc and
 // land-use category @p vc (0 for none).
-struct Expected { Real soil_factor, veg_fraction, r_canopy, r_soil, rh, hs; };
+struct Expected { Real soil_factor, veg_fraction, r_canopy, r_soil, rh, hs, z0; };
 Expected one_category (int sc, int vc)
 {
     const NoahMPSoilParams* s = noahmp_soil_params(sc);
@@ -170,6 +171,8 @@ Expected one_category (int sc, int vc)
                                                noahmp_soil_resistance_exponent);
     e.rh = seb_soil_surface_relative_humidity(q_soil, s->smc_max, s->psi_sat, s->bb, t_skin);
     e.hs = vegetated ? v->hs : Real(0.0);
+    // Z0MVT of the category, which the snow's masking by the canopy takes.
+    e.z0 = vegetated ? v->z0 : Real(0.0);
     return e;
 }
 
@@ -182,6 +185,7 @@ void expect_column (const MultiFab& m, int ic, const Expected& e, const char* wh
     EXPECT_NEAR(value_at(m, ic, SoilResistance), e.r_soil, tol * (Real(1.0) + e.r_soil)) << what;
     EXPECT_NEAR(value_at(m, ic, GroundRelativeHumidity), e.rh, tol) << what;
     EXPECT_EQ(value_at(m, ic, VaporDeficitParameter), e.hs) << what;
+    EXPECT_EQ(value_at(m, ic, VegetationRoughness), e.z0) << what;
 }
 
 } // namespace
@@ -211,6 +215,7 @@ TEST(SEBTypeMaps, TablesHoldNoahMPByCategory)
         EXPECT_EQ(t.soil[c].smc_max, p->smc_max) << c;
         EXPECT_EQ(t.soil[c].bb, p->bb) << c;
         EXPECT_EQ(t.soil[c].psi_sat, p->psi_sat) << c;
+        EXPECT_EQ(t.soil[c].quartz, p->quartz) << c;
         EXPECT_EQ(t.soil[c].usable, (c == 14) ? 0 : 1) << c;
     }
     for (int c = 1; c < SEBTypeTables::n_veg; ++c) {
@@ -443,4 +448,84 @@ TEST(SEBTypeMaps, RoughnessMapHoldsLandColumnsAndMarksWater)
     EXPECT_EQ(value_at(z0, 1), noahmp_vegetation_params(13)->z0);   // a building column (mask 2) is land
     EXPECT_EQ(value_at(z0, 2), noahmp_soil_roughness);
     EXPECT_EQ(value_at(z0, 3), Real(-1.0));
+}
+
+TEST(SEBTypeMaps, LeafAreaIndexOfARemadeLevelIsAtTheRegridDate)
+{
+    // erf.radiation.seb_leaf_area_index_follows_date on grassland: a level made again by a
+    // regrid takes the date of the level below it (the time of the regrid), not the value
+    // it held when it was removed; level 0 keeps its own date; before any date is set, the
+    // start-date value of the inputs.
+    RadChoice rad = moisture_balance(6, 10);
+    rad.seb_leaf_area_index_follows_date = true;
+    const Level L{};
+    const std::string fmt = "%Y-%m-%d %H:%M:%S";
+    const double day10 = static_cast<double>(getEpochTime("2026-01-11 00:00:00", fmt));
+    const double day100 = static_cast<double>(getEpochTime("2026-04-11 00:00:00", fmt));
+    const NoahMPVegetationParams* grass = noahmp_vegetation_params(10);
+    ASSERT_NE(grass, nullptr);
+    Real lai10 = 0, lai100 = 0;
+    std::string date;
+    ASSERT_TRUE(noahmp_leaf_area_index_at(*grass, day10, rad.rad_cons_lat < 0.0, lai10, date));
+    ASSERT_TRUE(noahmp_leaf_area_index_at(*grass, day100, rad.rad_cons_lat < 0.0, lai100, date));
+    ASSERT_NE(lai10, lai100);
+    ASSERT_NE(lai10, rad.seb_leaf_area_index);
+
+    TwoStreamWithLand r;
+    r.resize(2, rad);
+    r.define_level(0, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
+    r.define_level(1, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
+    EXPECT_EQ(r.land.leaf_area_index(1), rad.seb_leaf_area_index);
+    r.land.set_model_time(0, day10);
+    r.land.set_model_time(1, day10);
+    EXPECT_EQ(r.land.leaf_area_index(1), lai10);
+    // Level 1 is removed at day 10 and made again at day 100.
+    r.land.set_model_time(0, day100);
+    r.define_level(1, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
+    EXPECT_EQ(r.land.leaf_area_index(1), lai100);
+    r.define_level(0, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
+    EXPECT_EQ(r.land.leaf_area_index(0), lai100);
+}
+
+TEST(SEBTypeMaps, C1TermsAreFormedAgainWhenALevelIsMadeAgain)
+{
+    // erf.radiation.seb_moisture_c1_from_soil with the soil map: the C1 terms are formed at
+    // the first step after define_level and then kept. A level made again (a regrid, here
+    // on the same grids) with other soil categories takes C1 of the new categories: loam
+    // (6) before, clay (12) after.
+    RadChoice rad;
+    rad.enabled = true;
+    rad.seb_enable = true;
+    rad.seb_use_radiation_fluxes = true;
+    rad.seb_prognostic_enable = true;
+    rad.seb_turbulent_flux_source = SEBTurbulentFluxSource::Defaults;
+    rad.seb_q_sfc_default = Real(0.25);
+    rad.seb_soil_type = 6;
+    rad.seb_soil_type_from_file = true;
+    rad.seb_moisture_c1_from_soil = true;
+    const Level L{};
+    iMultiFab soil(L.ba2d, L.dm, 1, 0);
+    soil.setVal(6);
+    ForceRestoreLand land;
+    land.resize(1, rad);
+    land.set_type_maps_source([&soil] (int) { return SEBTypeMaps{&soil, nullptr, nullptr}; });
+    auto c1_of = [] (int cat, Real q) {
+        const NoahMPSoilParams* s = noahmp_soil_params(cat);
+        return seb_surface_moisture_c1(q, s->smc_max, s->smc_wilt, s->bb, seb_np89_c1_sat(cat),
+                                       Real(0.1));
+    };
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-12) : Real(1.0e-5);
+    MultiFab c1(L.ba2d, L.dm, 1, 0);
+    for (int cat : {6, 12}) {
+        soil.setVal(cat);
+        land.define_level(0, rad, L.ba2d, L.dm);
+        land.step(0, 1, Real(60.0), false, nullptr, nullptr);
+        ASSERT_TRUE(land.fill_moisture_c1(0, c1, 0));
+        const Real q = land.seb_q_sfc(0)->min(0);
+        ASSERT_EQ(q, land.seb_q_sfc(0)->max(0));
+        EXPECT_NEAR(c1.min(0), c1_of(cat, q), rel * c1_of(cat, q)) << "category " << cat;
+        EXPECT_NEAR(c1.max(0), c1_of(cat, q), rel * c1_of(cat, q)) << "category " << cat;
+    }
+    // The two soils give C1 far apart at this water content, so the check above tells them apart.
+    EXPECT_GT(c1_of(12, Real(0.25)), Real(2.0) * c1_of(6, Real(0.25)));
 }

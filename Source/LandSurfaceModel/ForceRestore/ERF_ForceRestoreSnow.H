@@ -117,8 +117,8 @@
  *   at most the snow there is. The melt takes L_f F_n dt from the surface, so
  *   T_s = T_s* - L_f F_n dt / C: the rest of the heat stays in the surface, which can be
  *   above T_00 with snow on the ground. With vegetation the same form is used, with the
- *   heat of the melt at most C (T_s* - T_00); the snow temperature under a canopy of DRM95
- *   Eq. 23 is not here.
+ *   heat of the melt at most C (T_s* - T_00); with erf.radiation.seb_snow_canopy_masking the
+ *   melt under a canopy follows DRM95 Eq. 23 (below).
  *   For W_n < W_1 the melt of a step is a fraction of the pack (p_nc = W_n / W_1), so this
  *   form alone never takes the last snow. A melting pack that would be left with less than
  *   1e-6 kg/m^2 (force_restore_snow_trace) melts whole; this is a choice of this code.
@@ -126,10 +126,45 @@
  *   step: over many short steps the surface of a pack that keeps receiving heat stays close
  *   to T_00, as with DRM95 Eq. 12.
  *
- * Not here: the masking of the snow by the canopy (DRM95 Eqs. 20-22) and the snow
- * temperature under a canopy (DRM95 Eq. 23).
+ * With erf.radiation.seb_snow_canopy_masking as well (it needs seb_snow_ageing_enable,
+ * seb_deep_prognostic_enable and seb_vegetation_type), the canopy masks the snow (DRM95
+ * Sec. 2.2.2) and the snow under it melts at a temperature of its own (DRM95 Sec. 2.2.3):
+ *
+ * - Snow on the canopy (DRM95 Eq. 20, from Pitman et al. 1991):
+ *     p_nv = h_n / (h_n + 5 z_0),   h_n = W_n / rho_n,
+ *   with h_n the snow depth [m] and z_0 the roughness length of the vegetation [m]: here
+ *   Z0MVT of the column's land-use category (ERF_NoahMPVegetationTable.H), not the
+ *   roughness length of the surface layer.
+ * - Apparent vegetation fraction (DRM95 Eq. 21): veg = veg_0 (1 - p_nv), with veg_0 the
+ *   snow-free vegetation fraction of the column. It is the veg of DRM95 Eq. 16 (the heat
+ *   capacity C above), of Eq. 22 and of Eq. 23.
+ * - Albedo (DRM95 Eq. 22):
+ *     alpha_t = (1 - veg)(1 - p_ng) alpha_g + (1 - veg) p_ng alpha_n + veg alpha_v.
+ *   The balance holds one snow-free albedo alpha_sf per column; here alpha_g = alpha_v =
+ *   alpha_sf, as 1 / C_g = 1 / C_v = C_s in Eq. 16. A canopy that the snow does not bury
+ *   keeps its snow-free albedo instead of taking the snow's as in Eq. 8.
+ * - Snow temperature under a canopy (DRM95 Eq. 23): T_n = (1 - veg) T_s* + veg T_p, with
+ *   T_p the deep temperature at the start of the step. DRM95's T_p is the prognostic daily
+ *   mean of ISBA, so the masking needs seb_deep_prognostic_enable, where T_deep relaxes
+ *   toward T_s (NP89 Eq. 6); without it T_deep would be the constant seb_t_deep_default.
+ *   The melt of Eq. 24 uses T_n:
+ *     F_n dt = p_nc (T_n - T_00) / (C_n L_f),
+ *   where snow lies, T_n > T_00 and T_s* > T_00. DRM95 does not say where the heat of this
+ *   melt comes from; here, as without the canopy, from the surface, at most C (T_s* - T_00):
+ *   a warm deep soil under a surface below T_00 melts no snow, and the melt takes no more
+ *   heat than the surface holds above T_00 (the trace rule above can add up to
+ *   L_f * 1e-6 J/m^2 when it melts the last of the snow).
+ *   Without vegetation (veg = 0) this is the melt above.
+ *
+ * Not here: the evaporation with the apparent vegetation fraction (the canopy's latent
+ * heat flux uses veg_0), and the canopy factor of the soil ice (Boone et al. 2000;
+ * ERF_ForceRestoreSoilIce.H), which also uses veg_0. The ageing of Eqs. 18-19 is
+ * conditioned on the surface temperature at the end of the step, T_s+, as in DRM95.
  *
  * Reference:
+ * - Pitman, A. J., Z.-L. Yang, J. G. Cogley, and A. Henderson-Sellers, 1991: Description of
+ *   bare essentials of surface transfer for the Bureau of Meteorology Research Centre AGCM.
+ *   BMRC Research Report 32 (as DRM95 cite it for Eq. 20; not seen here).
  * - Douville, H., J.-F. Royer, and J.-F. Mahfouf, 1995: A new snow parameterization for the
  *   Meteo-France climate model. Part I: validation in stand-alone experiments. Climate
  *   Dynamics, 12, 21-35.
@@ -160,6 +195,9 @@ constexpr amrex::Real force_restore_snow_trace = amrex::Real(1.0e-6);
 /// The exponent of the snow conductivity, DRM95 Eq. (14).
 constexpr amrex::Real force_restore_snow_conductivity_exponent = amrex::Real(1.88);
 
+/// The factor of the roughness length in the snow fraction of the canopy, DRM95 Eq. (20).
+constexpr amrex::Real force_restore_snow_canopy_z0_factor = amrex::Real(5.0);
+
 /**
  * @brief Parameters of one snow step (from erf.radiation.seb_*).
  */
@@ -182,6 +220,8 @@ struct ForceRestoreSnowParams
     amrex::Real w_refresh = amrex::Real(10.0);    ///< Snowfall that refreshes the albedo [kg/m^2] (seb_snow_refresh_swe_kg_m2)
     amrex::Real w_1       = amrex::Real(70.0);    ///< W_1 of p_nc [kg/m^2] (seb_snow_thermal_swe_kg_m2)
     amrex::Real tau       = amrex::Real(86400.0); ///< Restore period of the balance [s] (seb_restore_timescale_s)
+    // DRM95 Eqs. 20-23 (seb_snow_canopy_masking; needs ageing).
+    bool        canopy_masking = false;          ///< The canopy masks the snow; melt at T_n (seb_snow_canopy_masking)
 };
 
 /**
@@ -267,6 +307,89 @@ amrex::Real force_restore_snow_thermal_fraction (amrex::Real w_n, amrex::Real w_
 {
     if (!(w_n > amrex::Real(0.0)) || !amrex::Math::isfinite(w_n)) { return amrex::Real(0.0); }
     return amrex::min(amrex::Real(1.0), w_n / w_1);
+}
+
+/**
+ * @brief Snow fraction p_nv of the canopy, DRM95 Eq. (20).
+ *
+ * @param[in] w_n   snow water equivalent [kg/m^2]
+ * @param[in] rho_n snow density [kg/m^3]
+ * @param[in] z0    roughness length of the vegetation [m]; a value <= 0 counts as 0
+ * @return h_n / (h_n + 5 z0) with h_n = W_n / rho_n, in [0, 1]; zero for no snow, or for a
+ *         W_n or a density that is not finite and positive.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real force_restore_snow_canopy_fraction (amrex::Real w_n, amrex::Real rho_n,
+                                                amrex::Real z0) noexcept
+{
+    if (!(w_n > amrex::Real(0.0)) || !amrex::Math::isfinite(w_n) ||
+        !(rho_n > amrex::Real(0.0)) || !amrex::Math::isfinite(rho_n)) { return amrex::Real(0.0); }
+    const amrex::Real h_n = w_n / rho_n;
+    // A trace of snow can give h_n = 0 (underflow); with z_0 = 0 that would be 0 / 0.
+    if (!(h_n > amrex::Real(0.0))) { return amrex::Real(0.0); }
+    const amrex::Real z = (z0 > amrex::Real(0.0)) ? z0 : amrex::Real(0.0);
+    return h_n / (h_n + force_restore_snow_canopy_z0_factor * z);
+}
+
+/**
+ * @brief The vegetation fraction the snow scheme uses: with prm.canopy_masking the
+ *        apparent fraction veg_0 (1 - p_nv) of DRM95 Eq. (21), otherwise @p veg.
+ *
+ * The balance (the heat capacity of DRM95 Eq. 16) and the snow step call this with the
+ * same state at the start of the step, so that both use one fraction.
+ *
+ * @param[in] veg   snow-free vegetation fraction veg_0 of the column [-]
+ * @param[in] w_n   snow water equivalent [kg/m^2]
+ * @param[in] rho_n snow density [kg/m^3]
+ * @param[in] z0    roughness length of the vegetation [m]
+ * @param[in] prm   parameters
+ * @return a fraction in [0, 1] with prm.canopy_masking; @p veg as given otherwise
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real force_restore_snow_vegetation (amrex::Real veg, amrex::Real w_n, amrex::Real rho_n,
+                                           amrex::Real z0, const ForceRestoreSnowParams& prm) noexcept
+{
+    if (!prm.canopy_masking) { return veg; }
+    const amrex::Real veg_0 = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), veg));
+    if (!(veg_0 > amrex::Real(0.0))) { return amrex::Real(0.0); }
+    return veg_0 * (amrex::Real(1.0) - force_restore_snow_canopy_fraction(w_n, rho_n, z0));
+}
+
+/**
+ * @brief Surface albedo with snow under a canopy that masks it, DRM95 Eq. (22) with one
+ *        snow-free albedo for the ground and the canopy.
+ *
+ * @param[in] alb_sf snow-free albedo of the column [-] (alpha_g = alpha_v)
+ * @param[in] w_n    snow water equivalent [kg/m^2]
+ * @param[in] alb_n  snow albedo alpha_n [-]
+ * @param[in] veg    apparent vegetation fraction [-], force_restore_snow_vegetation()
+ * @param[in] prm    parameters
+ * @return (1 - veg)(1 - p_ng) alpha_sf + (1 - veg) p_ng alpha_n + veg alpha_sf; the albedo
+ *         of DRM95 Eq. (8) for veg = 0
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real force_restore_snow_albedo_masked (amrex::Real alb_sf, amrex::Real w_n,
+                                              amrex::Real alb_n, amrex::Real veg,
+                                              const ForceRestoreSnowParams& prm) noexcept
+{
+    const amrex::Real p_ng = force_restore_snow_fraction(w_n, prm.w_crn);
+    const amrex::Real open = amrex::Real(1.0) - veg;
+    return open * (amrex::Real(1.0) - p_ng) * alb_sf + open * p_ng * alb_n + veg * alb_sf;
+}
+
+/**
+ * @brief Temperature of the snow under a canopy, DRM95 Eq. (23).
+ *
+ * @param[in] t_s the balance's estimate T_s* of the surface temperature [K]
+ * @param[in] t_p the deep temperature T_p of the balance [K]
+ * @param[in] veg apparent vegetation fraction [-]
+ * @return (1 - veg) T_s* + veg T_p
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real force_restore_snow_canopy_temperature (amrex::Real t_s, amrex::Real t_p,
+                                                   amrex::Real veg) noexcept
+{
+    return (amrex::Real(1.0) - veg) * t_s + veg * t_p;
 }
 
 /**
@@ -522,16 +645,22 @@ force_restore_snow_step (amrex::Real& w_n, amrex::Real& t_s, amrex::Real p_n, am
  * @param[in,out] age density, albedo and snowfall since the last refresh
  * @param[in]     p_n frozen precipitation [kg/m^2/s]
  * @param[in]     e   evaporation LE / L_v [kg/m^2/s], positive upward
- * @param[in]     veg vegetation fraction of the column [-]
+ * @param[in]     veg snow-free vegetation fraction of the column [-]
  * @param[in]     dt  the step [s]
  * @param[in]     prm parameters
+ * @param[in]     z0  with prm.canopy_masking, the roughness length of the vegetation [m]
+ *                    (DRM95 Eq. 20); not used otherwise
+ * @param[in]     t_p with prm.canopy_masking, the deep temperature [K] (DRM95 Eq. 23); not
+ *                    used otherwise
  * @return the snow taken in, sublimated and melted, and the cooling by the sublimation
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 ForceRestoreSnowFluxes
 force_restore_snow_step_ageing (amrex::Real& w_n, amrex::Real& t_s, ForceRestoreSnowAge& age,
                                 amrex::Real p_n, amrex::Real e, amrex::Real veg,
-                                amrex::Real dt, const ForceRestoreSnowParams& prm) noexcept
+                                amrex::Real dt, const ForceRestoreSnowParams& prm,
+                                amrex::Real z0 = amrex::Real(0.0),
+                                amrex::Real t_p = amrex::Real(0.0)) noexcept
 {
     ForceRestoreSnowFluxes out;
     if (!(p_n > zero) || !amrex::Math::isfinite(p_n)) { p_n = zero; }
@@ -551,10 +680,12 @@ force_restore_snow_step_ageing (amrex::Real& w_n, amrex::Real& t_s, ForceRestore
     age.alb = amrex::min(prm.alb_max, amrex::max(prm.alb_min, age.alb));
 
     // The state at the start of the step: the cover fraction of DRM95 Eq. (7), the snow
-    // fraction of Eq. (17), and the heat capacities the balance used for T_s.
+    // fraction of Eq. (17), the vegetation fraction (apparent, Eq. 21, with
+    // prm.canopy_masking), and the heat capacities the balance used for T_s.
     const amrex::Real p_ng = force_restore_snow_fraction(w_n, prm.w_crn);
     const amrex::Real p_nc = force_restore_snow_thermal_fraction(w_n, prm.w_1);
-    const amrex::Real c_t  = force_restore_snow_surface_heat_capacity(w_n, age.rho, veg, prm);
+    const amrex::Real veg_s = force_restore_snow_vegetation(veg, w_n, age.rho, z0, prm);
+    const amrex::Real c_t  = force_restore_snow_surface_heat_capacity(w_n, age.rho, veg_s, prm);
     const bool rho_ok = age.rho > zero && amrex::Math::isfinite(age.rho);
     const amrex::Real c_n = rho_ok ? force_restore_snow_thermal_inertia(age.rho, prm.tau) : zero;
 
@@ -591,10 +722,26 @@ force_restore_snow_step_ageing (amrex::Real& w_n, amrex::Real& t_s, ForceRestore
 
     // Melt: DRM95 Eq. (24) without vegetation, F_n dt = p_nc (T_s* - T_00) / (C_n L_f). Its
     // heat is at most the heat the surface holds above T_00 (the bound acts only with
-    // vegetation, where C leaves out the snow under the canopy).
-    if (w_n > zero && t_s > force_restore_snow_t_melt && p_nc > zero) {
-        const amrex::Real c_melt = amrex::min(p_nc * c_n, c_t);
-        const amrex::Real potential = c_melt * (t_s - force_restore_snow_t_melt) / lat_ice;
+    // vegetation, where C leaves out the snow under the canopy). With prm.canopy_masking the
+    // snow under the canopy melts at T_n of DRM95 Eq. (23), with the same bound.
+    bool melts = false;
+    amrex::Real potential = zero;
+    if (prm.canopy_masking) {
+        const amrex::Real t_n = force_restore_snow_canopy_temperature(t_s, t_p, veg_s);
+        melts = w_n > zero && t_s > force_restore_snow_t_melt &&
+                t_n > force_restore_snow_t_melt && p_nc > zero;
+        if (melts) {
+            potential = amrex::min(p_nc * c_n * (t_n - force_restore_snow_t_melt),
+                                   c_t * (t_s - force_restore_snow_t_melt)) / lat_ice;
+        }
+    } else {
+        melts = w_n > zero && t_s > force_restore_snow_t_melt && p_nc > zero;
+        if (melts) {
+            const amrex::Real c_melt = amrex::min(p_nc * c_n, c_t);
+            potential = c_melt * (t_s - force_restore_snow_t_melt) / lat_ice;
+        }
+    }
+    if (melts) {
         // With p_nc = W_n / W_1 the melt of a thin pack is a fraction of the pack, so Eq. 24
         // alone never takes the last snow: a melting pack that would be left with less than
         // force_restore_snow_trace melts whole.

@@ -109,10 +109,10 @@
         // One component list for the solve, stage ghosts and implicit reflux.
         Vector<int> implicit_post_comps;
         if (solverChoice.vert_implicit_fac[level][nrk] > zero) {
-            if (solverChoice.implicit_ke_diffusion && solverChoice.turbChoice[level].use_tke) {
+            if (solverChoice.do_implicit_ke_diffusion(level) && solverChoice.turbChoice[level].use_tke) {
                 implicit_post_comps.push_back(RhoKE_comp);
             }
-            if (solverChoice.implicit_moisture_diffusion && solverChoice.moisture_type != MoistureType::None) {
+            if (solverChoice.do_implicit_moisture_diffusion(level) && solverChoice.moisture_type != MoistureType::None) {
                 const int q_end = (solverChoice.moisture_type == MoistureType::SBM) ?
                     RhoQ1_comp + 1 : S_new[IntVars::cons].nComp();
                 for (int n = RhoQ1_comp; n < q_end; ++n) {
@@ -138,80 +138,9 @@
         // In the stage whose fluxes are refluxed, add the implicit part of the vertical diffusive
         // fluxes the solves above applied to the flux registers.  erf_slow_rhs_post has added the
         // advective fluxes and the explicit part of the diffusive ones.
-        if (IsRefluxStage(solverChoice, level, finest_level, nrk) && !implicit_post_comps.empty() &&
-            solverChoice.terrain_type != TerrainType::EB)
-        {
-            const Real l_fac = solverChoice.vert_implicit_fac[level][nrk];
-            // weighted as in the step's update (RefluxStageWeight)
-            const Real l_dt  = RefluxStageWeight(solverChoice, level, finest_level, nrk) *
-                               static_cast<Real>(slow_dt);
-            const bool l_stretched = (solverChoice.mesh_type == MeshType::StretchedDz);
-            const bool l_implicit_metric = solverChoice.implicit_terrain_metric &&
-                                           l_use_terrain_fitted_coords;
-            const bool l_turb_post = solverChoice.turbChoice[level].use_kturb;
-            const Real* l_dx = fine_geom.CellSize();
-            const GpuArray<Real, AMREX_SPACEDIM> l_dxInv = fine_geom.InvCellSizeArray();
-
-            // The fluxes hold only the components solved for, packed in the order of
-            // implicit_post_comps; each run of consecutive state components goes to the
-            // registers in one call
-            const int l_ncomp = static_cast<int>(implicit_post_comps.size());
-
-            for (MFIter mfi(S_new[IntVars::cons], false); mfi.isValid(); ++mfi)
-            {
-                const Box& bx = mfi.validbox();
-
-                // The solves are vertical, so the x and y fluxes are zero
-                FArrayBox fx(surroundingNodes(bx,0), l_ncomp, The_Async_Arena());
-                FArrayBox fy(surroundingNodes(bx,1), l_ncomp, The_Async_Arena());
-                FArrayBox fz(surroundingNodes(bx,2), l_ncomp, The_Async_Arena());
-                fx.setVal<RunOn::Device>(zero);
-                fy.setVal<RunOn::Device>(zero);
-
-                const Array4<const Real>& cell_data = S_new[IntVars::cons].const_array(mfi);
-                const Array4<const Real>& mu_turb   = l_turb_post ? eddyDiffs->const_array(mfi)
-                                                                  : Array4<const Real>{};
-                const Array4<const Real>& mf_mx = mapfac[level][MapFacType::m_x]->const_array(mfi);
-                const Array4<const Real>& mf_my = mapfac[level][MapFacType::m_y]->const_array(mfi);
-
-                for (int m = 0; m < l_ncomp; ++m) {
-                    const int c = implicit_post_comps[m];
-                    const Array4<Real> fz_arr(fz.array(), m, 1);
-                    if (l_stretched) {
-                        ImplicitVerticalFluxForReflux_S(bx, fine_geom.Domain(), level, c, l_fac, cell_data,
-                                                        stretched_dz_d[level], mu_turb, solverChoice,
-                                                        mf_mx, mf_my, fz_arr);
-                    } else if (l_use_terrain_fitted_coords) {
-                        ImplicitVerticalFluxForReflux_T(bx, fine_geom.Domain(), level, c, l_fac, cell_data,
-                                                        z_phys_nd[level]->const_array(mfi), l_dxInv, mu_turb,
-                                                        solverChoice, mf_mx, mf_my, l_implicit_metric,
-                                                        fz_arr);
-                    } else {
-                        ImplicitVerticalFluxForReflux_N(bx, fine_geom.Domain(), level, c, l_fac, cell_data,
-                                                        l_dxInv, mu_turb, solverChoice, mf_mx, mf_my,
-                                                        fz_arr);
-                    }
-                }
-
-                for (int m = 0; m < l_ncomp; ) {
-                    int len = 1;
-                    while (m + len < l_ncomp && implicit_post_comps[m+len] == implicit_post_comps[m] + len) {
-                        ++len;
-                    }
-                    if (fr_as_crse) {
-                        fr_as_crse->CrseAdd(mfi, {{AMREX_D_DECL(&fx, &fy, &fz)}}, l_dx, l_dt,
-                                            m, implicit_post_comps[m], len, RunOn::Device);
-                    }
-                    if (fr_as_fine) {
-                        fr_as_fine->FineAdd(mfi, {{AMREX_D_DECL(&fx, &fy, &fz)}}, l_dx, l_dt,
-                                            m, implicit_post_comps[m], len, RunOn::Device);
-                    }
-                    m += len;
-                }
-                // The FArrayBoxes come from The_Async_Arena, which frees them only once the
-                // kernels queued on the stream above have finished with them
-            }
-        }
+        AddImplicitVerticalFluxesToRegisters(level, nrk, static_cast<Real>(slow_dt),
+                                             S_new[IntVars::cons], implicit_post_comps,
+                                             fr_as_crse, fr_as_fine);
 
         // Apply state redistribution for cons states
 

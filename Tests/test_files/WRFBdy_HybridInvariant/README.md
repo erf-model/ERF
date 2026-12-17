@@ -42,7 +42,7 @@ differ by up to 2.5e-4 and 1.4e-3.
 | File | Role |
 | --- | --- |
 | `make_wrf_hybrid.py` | Writes `wrfinput_d01` and `wrfbdy_d01`: 16 x 12 x 20 cells, `hybrid_opt = 2` with `eta_c = 0.2`, a 1200 m hill next to the west boundary, a column-mass perturbation of up to 400 Pa, map factors from 1 to about 1.05, sheared physical winds, `USE_THETA_M = 1`, water vapor, and a geopotential integrated hydrostatically from `ALT`; three-cell boundary zone, two times. `--no-cf` leaves out C1F/C2F, `--hybrid0` uses the sigma coordinate, `--bdy-without-msf` couples the winds without the map factors |
-| `WRFBdy_HybridInvariant.i` | One level in four boxes, `max_step = 0`, `erf.real_width = 3`, `erf.avg_grid_faces_to_nodes = true`, Kessler moisture, the check on |
+| `WRFBdy_HybridInvariant.i` | One level in four boxes, `max_step = 0`, `erf.real_width = 3`, `erf.terrain_reconstruction = average`, Kessler moisture, the check on |
 | `check_invariant.py` | Reads the invariant lines of the log and compares them with the tolerances; `--fail FIELD` requires that field out of tolerance (a control), and the fields not named are then reported but not judged; `--outside` requires some boundary points outside the WRF column |
 
 ## Tests

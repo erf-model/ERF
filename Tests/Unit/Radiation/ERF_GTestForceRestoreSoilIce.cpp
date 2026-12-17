@@ -170,7 +170,7 @@ TEST(ForceRestoreSoilIce, SurfaceFreezeIsEq9aWhenTheHeatLimits)
     // Integrated exactly over the step (the relaxation of T_s toward T_f).
     const Real rate = eps * c_ice_day / (tau_i * Real(1.2e5));
     const Real exact = Real(1.2e5) * Real(4.0) * (Real(1.0) - std::exp(-rate * dt)) / l_f;
-    const Real m = force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), Real(1.0),
+    const Real m = force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), prm.c_s, Real(1.0),
                                                 true, dt, prm);
     EXPECT_NEAR(m, exact, exact * Real(1.0e3) * tol);
     // For rate * dt << 1 the exact integral is B00's rate times dt.
@@ -198,7 +198,7 @@ TEST(ForceRestoreSoilIce, SurfaceFreezeIsEq9aWhenTheWaterLimits)
     thin.c_ice = Real(1.0e8);
     // Eq. (9a), second argument, over the step: rho_w d_s (w - w_min) (1 - exp(-dt/tau_i)).
     const Real by_water = rho_w * Real(0.1) * Real(0.0001) * (Real(1.0) - std::exp(-dt / tau_i));
-    const Real m = force_restore_soil_ice_layer(t, w, w_f, thin.d_s, thin.d_s, Real(1.0),
+    const Real m = force_restore_soil_ice_layer(t, w, w_f, thin.d_s, thin.d_s, Real(1.0), thin.c_s,
                                                 Real(1.0), true, dt, thin);
     EXPECT_NEAR(m, by_water, by_water * (sizeof(Real) == 8 ? Real(1.0e-6) : Real(1.0e-2)));
     // For dt << tau_i it is B00's (1/tau_i) rho_w d_s (w - w_min) dt.
@@ -217,7 +217,7 @@ TEST(ForceRestoreSoilIce, SurfaceMeltIsEq9b)
     // expm1, as the scheme takes it: rate * dt is about 1e-4, and 1 - exp loses three digits
     //    of it in single precision
     const Real exact = Real(1.2e5) * Real(2.0) * (-std::expm1(-rate * dt)) / l_f;
-    const Real m = force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), Real(1.0),
+    const Real m = force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), prm.c_s, Real(1.0),
                                                 true, dt, prm);
     // Melt is returned negative.
     EXPECT_NEAR(-m, exact, exact * Real(1.0e3) * tol);
@@ -236,7 +236,7 @@ TEST(ForceRestoreSoilIce, SurfaceMeltIsEq9b)
     ForceRestoreSoilIceParams fast = prm;
     fast.c_ice = Real(1.0e12);
     const Real by_ice = rho_w * Real(0.1) * Real(1.0e-9) * (Real(1.0) - std::exp(-dt / tau_i));
-    const Real m2 = force_restore_soil_ice_layer(t2, w2, w_f2, fast.d_s, fast.d_s, Real(1.0),
+    const Real m2 = force_restore_soil_ice_layer(t2, w2, w_f2, fast.d_s, fast.d_s, Real(1.0), fast.c_s,
                                                  Real(1.0), true, dt, fast);
     // As above, to an ulp or two of the ice there was (1e-9)
     const Real w_res2 = Real(4.0) * std::numeric_limits<Real>::epsilon() * Real(1.0e-9) * rho_w * Real(0.1);
@@ -248,16 +248,16 @@ TEST(ForceRestoreSoilIce, NothingMovesAtTheFreezingPointOrWithoutIceAboveIt)
 {
     const ForceRestoreSoilIceParams prm = base();
     Real t = t_f, w = Real(0.3), w_f = Real(0.1);
-    EXPECT_EQ(force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), Real(1.0), true,
+    EXPECT_EQ(force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), prm.c_s, Real(1.0), true,
                                            Real(10.0), prm), Real(0.0));
     EXPECT_EQ(t, t_f); EXPECT_EQ(w, Real(0.3)); EXPECT_EQ(w_f, Real(0.1));
     Real t2 = t_f + Real(5.0), w2 = Real(0.3), w_f2 = Real(0.0);
-    EXPECT_EQ(force_restore_soil_ice_layer(t2, w2, w_f2, prm.d_s, prm.d_s, Real(1.0), Real(1.0),
+    EXPECT_EQ(force_restore_soil_ice_layer(t2, w2, w_f2, prm.d_s, prm.d_s, Real(1.0), prm.c_s, Real(1.0),
                                            true, Real(10.0), prm), Real(0.0));
     EXPECT_EQ(t2, t_f + Real(5.0));
     // Below T_f with the liquid at w_min: Eq. (12a) gives no water to freeze.
     Real t3 = t_f - Real(5.0), w3 = w_min, w_f3 = Real(0.2);
-    EXPECT_EQ(force_restore_soil_ice_layer(t3, w3, w_f3, prm.d_s, prm.d_s, Real(1.0), Real(1.0),
+    EXPECT_EQ(force_restore_soil_ice_layer(t3, w3, w_f3, prm.d_s, prm.d_s, Real(1.0), prm.c_s, Real(1.0),
                                            true, Real(10.0), prm), Real(0.0));
     EXPECT_EQ(t3, t_f - Real(5.0));
 }
@@ -270,7 +270,7 @@ TEST(ForceRestoreSoilIce, TheTemperatureNeverCrossesTheFreezingPoint)
     prm.c_s = Real(2.0e3);
     for (const Real dt : {Real(1.0), Real(600.0), Real(3600.0), Real(86400.0), Real(1.0e7)}) {
         Real t = t_f - Real(10.0), w = Real(0.40), w_f = Real(0.0);
-        const Real m = force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0),
+        const Real m = force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), prm.c_s,
                                                     Real(1.0), true, dt, prm);
         EXPECT_GT(m, Real(0.0)) << "dt = " << dt;
         EXPECT_LE(t, t_f) << "dt = " << dt;
@@ -278,7 +278,7 @@ TEST(ForceRestoreSoilIce, TheTemperatureNeverCrossesTheFreezingPoint)
         EXPECT_NEAR(prm.c_s * (t - (t_f - Real(10.0))), l_f * m, l_f * m * Real(1.0e3) * tol + Real(1.0e4) * tol)
             << "dt = " << dt;
         Real t2 = t_f + Real(10.0), w2 = Real(0.10), w_f2 = Real(0.30);
-        const Real m2 = force_restore_soil_ice_layer(t2, w2, w_f2, prm.d_s, prm.d_s, Real(1.0),
+        const Real m2 = force_restore_soil_ice_layer(t2, w2, w_f2, prm.d_s, prm.d_s, Real(1.0), prm.c_s,
                                                      Real(1.0), true, dt, prm);
         EXPECT_LT(m2, Real(0.0)) << "dt = " << dt;
         EXPECT_GE(t2, t_f) << "dt = " << dt;
@@ -293,7 +293,7 @@ TEST(ForceRestoreSoilIce, IceFillsThePoresUpToThePorosityLessWMin)
     // an initial state may hold).
     const ForceRestoreSoilIceParams prm = base();
     Real t = t_f - Real(20.0), w = Real(0.2), w_f = Real(0.44);
-    EXPECT_EQ(force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), Real(1.0), true,
+    EXPECT_EQ(force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), prm.c_s, Real(1.0), true,
                                            Real(100.0), prm), Real(0.0));
     EXPECT_EQ(w_f, Real(0.44));
 }
@@ -305,7 +305,7 @@ TEST(ForceRestoreSoilIce, SnowCoverScalesThePhaseChangeEq8)
     auto freeze = [&] (Real w_n) {
         Real t_s = t_f - Real(4.0), t_d = t_f, q_s = Real(0.3), q_d = Real(0.3);
         Real w_sf = Real(0.0), w_pf = Real(0.0);
-        return force_restore_soil_ice_step(t_s, t_d, q_s, q_d, w_sf, w_pf, w_n, Real(0.0), dt, prm)
+        return force_restore_soil_ice_step(t_s, t_d, q_s, q_d, w_sf, w_pf, w_n, Real(0.0), prm.c_s, dt, prm)
                .sfc_freeze;
     };
     const Real bare = freeze(Real(0.0));
@@ -329,11 +329,11 @@ TEST(ForceRestoreSoilIce, CanopyScalesTheSurfaceLayerOnly)
     Real t_s = t_f - Real(4.0), t_d = t_f - Real(4.0), q_s = Real(0.3), q_d = Real(0.3);
     Real w_sf = Real(0.0), w_pf = Real(0.0);
     const ForceRestoreSoilIceFluxes veg = force_restore_soil_ice_step(
-        t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(1.0), dt, prm);
+        t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(1.0), prm.c_s, dt, prm);
     Real t_s2 = t_f - Real(4.0), t_d2 = t_f - Real(4.0), q_s2 = Real(0.3), q_d2 = Real(0.3);
     Real w_sf2 = Real(0.0), w_pf2 = Real(0.0);
     const ForceRestoreSoilIceFluxes bare = force_restore_soil_ice_step(
-        t_s2, t_d2, q_s2, q_d2, w_sf2, w_pf2, Real(0.0), Real(0.0), dt, prm);
+        t_s2, t_d2, q_s2, q_d2, w_sf2, w_pf2, Real(0.0), Real(0.0), prm.c_s, dt, prm);
     // Eq. (11): K_s = 0.72 in Eq. (9a); none in Eq. (10a).
     EXPECT_NEAR(veg.sfc_freeze / bare.sfc_freeze, Real(0.72), Real(1.0e-4));
     EXPECT_EQ(veg.deep_freeze, bare.deep_freeze);
@@ -347,7 +347,7 @@ TEST(ForceRestoreSoilIce, DeepLayerIsEq10WithItsOwnDepths)
     Real t_s = t_f, t_d = t_f - Real(3.0), q_s = Real(0.3), q_d = Real(0.25);
     Real w_sf = Real(0.0), w_pf = Real(0.0);
     const ForceRestoreSoilIceFluxes f = force_restore_soil_ice_step(
-        t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0), dt, prm);
+        t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0), prm.c_s, dt, prm);
     const Real eps = (Real(0.25) - w_min) / Real(0.45);
     const Real rate = eps * c_ice_day / (tau_i * Real(1.2e5));
     const Real exact = Real(1.2e5) * Real(3.0) * (Real(1.0) - std::exp(-rate * dt)) / l_f;
@@ -378,7 +378,7 @@ TEST(ForceRestoreSoilIce, DeepFreezingStopsAtTheDepthLimitEq13)
         Real t_s = t_f, t_d = t_f - Real(3.0), q_s = Real(0.3), q_d = q_deep;
         Real w_sf = Real(0.0), w_pf = below ? w_below : w_above;
         const ForceRestoreSoilIceFluxes f = force_restore_soil_ice_step(
-            t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0), Real(1.0), prm);
+            t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0), prm.c_s, Real(1.0), prm);
         if (below) {
             EXPECT_GT(f.deep_freeze, Real(0.0));
         } else {
@@ -389,7 +389,7 @@ TEST(ForceRestoreSoilIce, DeepFreezingStopsAtTheDepthLimitEq13)
     // The limit does not stop the melt.
     Real t_s = t_f, t_d = t_f + Real(3.0), q_s = Real(0.3), q_d = q_deep;
     Real w_sf = Real(0.0), w_pf = w_above;
-    EXPECT_GT(force_restore_soil_ice_step(t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0),
+    EXPECT_GT(force_restore_soil_ice_step(t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0), prm.c_s,
                                           Real(1.0), prm).deep_melt, Real(0.0));
 }
 
@@ -406,7 +406,7 @@ TEST(ForceRestoreSoilIce, EachLayerConservesItsWaterAndHeat)
     for (const Case& c : cases) {
         Real t_s = c.t_s, t_d = c.t_d, q_s = c.q_s, q_d = c.q_d, w_sf = c.w_sf, w_pf = c.w_pf;
         const ForceRestoreSoilIceFluxes f = force_restore_soil_ice_step(
-            t_s, t_d, q_s, q_d, w_sf, w_pf, c.w_n, c.veg, c.dt, prm);
+            t_s, t_d, q_s, q_d, w_sf, w_pf, c.w_n, c.veg, prm.c_s, c.dt, prm);
         const Real net_s = f.sfc_freeze - f.sfc_melt;
         const Real net_p = f.deep_freeze - f.deep_melt;
         const Real wtol = Real(1.0e3) * tol;
@@ -423,6 +423,60 @@ TEST(ForceRestoreSoilIce, EachLayerConservesItsWaterAndHeat)
         EXPECT_TRUE(f.deep_freeze == Real(0.0) || f.deep_melt == Real(0.0));
         EXPECT_GE(w_sf, Real(0.0)); EXPECT_GE(w_pf, Real(0.0));
         EXPECT_LE(w_sf, prm.w_sat - w_min + tol); EXPECT_LE(w_pf, prm.w_sat - w_min + tol);
+    }
+}
+
+// B00 Eq. (1): the surface layer takes its latent heat with the heat capacity of the surface
+// C_T that the balance uses (with the snow in it under erf.radiation.seb_snow_ageing_enable),
+// Eq. (2): the deep layer with the soil's, C_s here. The rate r = K_s eps / (tau_i C_I C) and
+// the heat bound C (T_f - T) of the surface layer both take C_T.
+TEST(ForceRestoreSoilIce, SurfaceLatentHeatUsesTheSurfaceHeatCapacityEq1)
+{
+    const ForceRestoreSoilIceParams prm = base();
+    // A step of an hour: r dt is of order one, so C_T sets the mass through
+    // 1 - exp(-r dt) (for r dt << 1 the mass C (T_f - T) r dt / L_f does not depend on C).
+    const Real dt = Real(3600.0);
+    for (const Real c_t : {Real(0.4) * prm.c_s, Real(3.0) * prm.c_s}) {
+        // Freezing surface (heat limited), melting deep layer.
+        Real t_s = t_f - Real(5.0), t_d = t_f + Real(2.0), q_s = Real(0.30), q_d = Real(0.28);
+        Real w_sf = Real(0.02), w_pf = Real(0.01);
+        const ForceRestoreSoilIceFluxes f = force_restore_soil_ice_step(
+            t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0), c_t, dt, prm);
+        // The same column with C_T = C_s.
+        Real t_s0 = t_f - Real(5.0), t_d0 = t_f + Real(2.0), q_s0 = Real(0.30), q_d0 = Real(0.28);
+        Real w_sf0 = Real(0.02), w_pf0 = Real(0.01);
+        const ForceRestoreSoilIceFluxes f0 = force_restore_soil_ice_step(
+            t_s0, t_d0, q_s0, q_d0, w_sf0, w_pf0, Real(0.0), Real(0.0), prm.c_s, dt, prm);
+
+        // Surface: the closed form of B00 Eq. (9a) with C_T, computed apart from the code.
+        const Real eps = (Real(0.30) - w_min) / prm.w_sat;
+        const Real rate = eps * c_ice_day / (tau_i * c_t);
+        const Real freeze = c_t * Real(5.0) * (Real(1.0) - std::exp(-rate * dt)) / l_f;
+        EXPECT_NEAR(f.sfc_freeze, freeze, Real(1.0e3) * tol * freeze);
+        EXPECT_EQ(f.sfc_melt, Real(0.0));
+        // Heat: C_T dT_s = L_f m_s (B00 Eq. 1), not C_s dT_s.
+        EXPECT_NEAR(c_t * (t_s - (t_f - Real(5.0))), l_f * f.sfc_freeze, Real(1.0e9) * tol);
+        EXPECT_GT(std::abs(prm.c_s * (t_s - (t_f - Real(5.0))) - l_f * f.sfc_freeze),
+                  Real(0.1) * l_f * f.sfc_freeze);
+        // The surface mass differs from that with C_s by more than 10 %: C_T enters the rate.
+        EXPECT_GT(std::abs(f.sfc_freeze - f0.sfc_freeze), Real(0.1) * f0.sfc_freeze);
+        // Deep layer: B00 Eq. (2) with C_s, the same as with C_T = C_s.
+        EXPECT_EQ(f.deep_melt, f0.deep_melt);
+        EXPECT_EQ(f.deep_freeze, f0.deep_freeze);
+        EXPECT_EQ(t_d, t_d0);
+        EXPECT_EQ(q_d, q_d0);
+        EXPECT_EQ(w_pf, w_pf0);
+        EXPECT_NEAR(prm.c_s * (t_d - (t_f + Real(2.0))), -l_f * f.deep_melt, Real(1.0e9) * tol);
+    }
+    // A heat capacity that is not finite and positive moves nothing in the surface layer.
+    for (const Real bad : {Real(0.0), Real(-1.0), std::numeric_limits<Real>::quiet_NaN()}) {
+        Real t_s = t_f - Real(5.0), t_d = t_f - Real(5.0), q_s = Real(0.30), q_d = Real(0.28);
+        Real w_sf = Real(0.02), w_pf = Real(0.0);
+        const ForceRestoreSoilIceFluxes f = force_restore_soil_ice_step(
+            t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0), bad, dt, prm);
+        EXPECT_EQ(f.sfc_freeze, Real(0.0));
+        EXPECT_EQ(t_s, t_f - Real(5.0));
+        EXPECT_EQ(w_sf, Real(0.02));
     }
 }
 
@@ -512,7 +566,7 @@ TEST(ForceRestoreSoilIce, FreezingASaturatedColumnMakesNoRunoff)
     Real w_sf = Real(0.0), w_pf = Real(0.0);
     Real runoff = Real(0.0), frozen = Real(0.0);
     for (int n = 0; n < 50; ++n) {
-        frozen += force_restore_soil_ice_step(t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0),
+        frozen += force_restore_soil_ice_step(t_s, t_d, q_s, q_d, w_sf, w_pf, Real(0.0), Real(0.0), prm.c_s,
                                               Real(600.0), prm).deep_freeze;
         Real t_keep = t_d;   // hold the deep temperature: only the water is under test
         runoff += force_restore_hydrology_step(q_s, q_d, t_keep, t_d, Real(0.0), Real(0.0),
@@ -532,7 +586,7 @@ TEST(ForceRestoreSoilIce, AnHourStepIsCloseToTheCoupledEquations)
     // starting value, so it freezes a little more: within 3 %.
     const ForceRestoreSoilIceParams prm = base();
     Real t = t_f - Real(10.0), w = Real(0.30), w_f = Real(0.0);
-    const Real m = force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), Real(1.0),
+    const Real m = force_restore_soil_ice_layer(t, w, w_f, prm.d_s, prm.d_s, Real(1.0), prm.c_s, Real(1.0),
                                                 true, Real(3600.0), prm);
     EXPECT_NEAR(m, Real(2.208259), Real(0.03) * Real(2.208259));
     EXPECT_GT(m, Real(2.208259));
@@ -552,7 +606,7 @@ TEST(ForceRestoreSoilIce, SnowSlowsTheWaterLimitedBranchAtItsOwnRate)
     Real w_sf = Real(0.0), w_pf = Real(0.0);
     // W_n = W_crn: half covered.
     const ForceRestoreSoilIceFluxes f = force_restore_soil_ice_step(
-        t_s, t_d, q_s, q_d, w_sf, w_pf, Real(10.0), Real(0.0), dt, prm);
+        t_s, t_d, q_s, q_d, w_sf, w_pf, Real(10.0), Real(0.0), prm.c_s, dt, prm);
     const Real water = rho_w * Real(0.1) * (Real(0.0101) - w_min);
     const Real rtol = sizeof(Real) == 8 ? Real(1.0e-6) : Real(1.0e-2);
     EXPECT_NEAR(f.sfc_freeze, water * (Real(1.0) - std::exp(Real(-0.5))), water * rtol);
@@ -718,7 +772,7 @@ TEST(ForceRestoreSoilIce, StateStepsLandColumnsHoldsFootprintsAndClearsWater)
 
     const Real dt = Real(2.0);
     Real ts_sum = 0.0, ts_max = 0.0, qs_sum = 0.0, qs_max = 0.0;
-    const auto ss = ice.step(0, t_s, t_d, q_s, q_d, nullptr, nullptr, 0, &foot, dt, prm,
+    const auto ss = ice.step(0, t_s, t_d, q_s, q_d, nullptr, nullptr, 0, &foot, nullptr, dt, prm,
                              ts_sum, ts_max, qs_sum, qs_max, &land);
     EXPECT_EQ(ss.bad_columns, Long(0));
     EXPECT_EQ(ss.columns, Long(14));
@@ -797,6 +851,67 @@ TEST(ForceRestoreSoilIce, StateStepsLandColumnsHoldsFootprintsAndClearsWater)
     }
 }
 
+// The state step takes the heat capacity of the surface per column (B00 Eq. 1) where it is
+// given, and C_s for the deep layer; its heat residual uses the same C_T.
+TEST(ForceRestoreSoilIce, StateTakesTheSurfaceHeatCapacityPerColumn)
+{
+    using namespace amrex;
+    RadChoice rc;
+    rc.seb_soil_freezing_enable = true;
+    rc.seb_deep_prognostic_enable = true;
+    rc.seb_soil_porosity = Real(0.45);
+    rc.seb_surface_heat_capacity = Real(1.2e5);
+    rc.seb_restore_timescale_s = Real(86400.0);
+    rc.seb_soil_ice_sfc_default = Real(0.02);
+    rc.seb_soil_ice_deep_default = Real(0.0);
+    const BoxArray ba2d(Box(IntVect(0, 0, 0), IntVect(3, 3, 0)));
+    const DistributionMapping dm(ba2d);
+    ForceRestoreSoilIce ice;
+    ice.resize(1);
+    ice.define_level(0, rc, ba2d, dm, IntVect(1, 1, 0));
+    ASSERT_TRUE(ice.defined(0));
+    const ForceRestoreSoilIceParams prm = ForceRestoreSoilIce::params(rc);
+
+    MultiFab t_s(ba2d, dm, 1, 0), t_d(ba2d, dm, 1, 0), q_s(ba2d, dm, 1, 0), q_d(ba2d, dm, 1, 0);
+    MultiFab c_sfc(ba2d, dm, 1, 0);
+    t_s.setVal(t_f - Real(5.0)); t_d.setVal(t_f - Real(1.0));
+    q_s.setVal(Real(0.30)); q_d.setVal(Real(0.28));
+    // Two heat capacities: C_s and a third of it in column (2, 1).
+    const Real c_low = Real(4.0e4);
+    c_sfc.setVal(prm.c_s);
+    c_sfc.setVal(c_low, Box(IntVect(2, 1, 0), IntVect(2, 1, 0)), 0, 1);
+
+    const Real dt = Real(2.0);
+    Real ts_sum = 0.0, ts_max = 0.0, qs_sum = 0.0, qs_max = 0.0;
+    const auto ss = ice.step(0, t_s, t_d, q_s, q_d, nullptr, nullptr, 0, nullptr, &c_sfc, dt, prm,
+                             ts_sum, ts_max, qs_sum, qs_max);
+    EXPECT_EQ(ss.bad_columns, Long(0));
+    EXPECT_EQ(ss.columns, Long(16));
+    EXPECT_LE(ss.max_heat_residual, Real(1.0e9) * tol);
+
+    const Real eps = (Real(0.30) - w_min) / Real(0.45);
+    auto freeze_of = [&] (Real c) {
+        const Real rate = eps * c_ice_day / (tau_i * c);
+        return c * Real(5.0) * (Real(1.0) - std::exp(-rate * dt)) / l_f;
+    };
+    const Real f_hi = freeze_of(prm.c_s), f_lo = freeze_of(c_low);
+    for (MFIter mfi(t_s); mfi.isValid(); ++mfi) {
+        const auto ts = t_s.const_array(mfi);
+        const auto td = t_d.const_array(mfi);
+        const auto tot = ice.totals(0)->const_array(mfi);
+        EXPECT_NEAR(tot(0, 0, 0, ForceRestoreSoilIce::SurfaceFreeze), f_hi, Real(1.0e3) * tol);
+        EXPECT_NEAR(tot(2, 1, 0, ForceRestoreSoilIce::SurfaceFreeze), f_lo, Real(1.0e3) * tol);
+        EXPECT_NEAR(ts(0, 0, 0), t_f - Real(5.0) + l_f * f_hi / prm.c_s, Real(1.0e3) * tol);
+        EXPECT_NEAR(ts(2, 1, 0), t_f - Real(5.0) + l_f * f_lo / c_low, Real(1.0e3) * tol);
+        // The surface warms more where C_T is smaller.
+        EXPECT_GT(ts(2, 1, 0) - ts(0, 0, 0), Real(1.0e-3) * (ts(0, 0, 0) - (t_f - Real(5.0))));
+        // The deep layer does not see C_T: the same in both columns.
+        EXPECT_EQ(td(2, 1, 0), td(0, 0, 0));
+        EXPECT_EQ(tot(2, 1, 0, ForceRestoreSoilIce::DeepFreeze),
+                  tot(0, 0, 0, ForceRestoreSoilIce::DeepFreeze));
+    }
+}
+
 TEST(ForceRestoreSoilIce, StateRefusesACorruptColumn)
 {
     using namespace amrex;
@@ -816,7 +931,7 @@ TEST(ForceRestoreSoilIce, StateRefusesACorruptColumn)
                        ForceRestoreSoilIce::Surface, 1);
     t_d.setVal(std::numeric_limits<Real>::quiet_NaN(), Box(IntVect(1, 1, 0), IntVect(1, 1, 0)), 0, 1);
     Real ts_sum = 0.0, ts_max = 0.0, qs_sum = 0.0, qs_max = 0.0;
-    const auto ss = ice.step(0, t_s, t_d, q_s, q_d, nullptr, nullptr, 0, nullptr, Real(1.0),
+    const auto ss = ice.step(0, t_s, t_d, q_s, q_d, nullptr, nullptr, 0, nullptr, nullptr, Real(1.0),
                              ForceRestoreSoilIce::params(rc), ts_sum, ts_max, qs_sum, qs_max);
     EXPECT_EQ(ss.columns, Long(4));
     EXPECT_EQ(ss.bad_columns, Long(2));

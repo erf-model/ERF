@@ -12,7 +12,7 @@ Radiation
 
 Radiative transfer in ERF includes both a full k-distribution model (RRTMGP) for detailed studies
 and a simplified two-stream model for idealized and intermediate-complexity atmospheric simulations.
-This section describes RRTMGP's surface terrain correction, the temperatures ERF gives RRTMGP,
+This section describes the surface terrain correction shared by RRTMGP and TwoStream, the temperatures ERF gives RRTMGP,
 and the two-stream radiation model's physics. The two-stream model employs Beer-Lambert direct-beam
 attenuation for shortwave radiation, a Meador-Weaver two-stream diffuse field combined by the adding method
 with the surface albedo, gray-gas longwave two-stream, and an optional Simplified Surface Energy Balance (SEB) module.
@@ -22,17 +22,21 @@ with the surface albedo, gray-gas longwave two-stream, and an optional Simplifie
 Topographic correction of surface radiation
 -------------------------------------------
 
-With RRTMGP on a static terrain-following mesh, ``erf.topo_shading`` removes
-direct sunlight obstructed by resolved terrain, and ``erf.slope_rad`` adjusts
-the direct beam for surface slope. Both options default to false; runtime
-controls are listed in :ref:`inputs-topographic-radiation`. The correction
-follows the surface-only approach used by WRF: it changes the land model's
-shortwave forcing while retaining the column solver's atmospheric fluxes and
-heating. It is not a three-dimensional atmospheric radiative-transfer solve.
+With RRTMGP or TwoStream on a static terrain-following mesh,
+``erf.topo_shading`` removes direct sunlight obstructed by resolved terrain,
+``erf.if_building_shading`` does the same for height-map immersed buildings,
+and ``erf.slope_rad`` adjusts the direct beam for surface slope. All options
+default to false; runtime controls are listed in
+:ref:`inputs-topographic-radiation`. The correction follows the surface-only
+approach used by WRF: it changes the land model's shortwave forcing while
+retaining the column solver's atmospheric fluxes and heating. It is not a
+three-dimensional atmospheric radiative-transfer solve.
 
 Let :math:`h(x,y)` be the terrain elevation, :math:`\boldsymbol{s}` the unit
-vector toward the sun at the radiation interval's midpoint in grid coordinates,
-and :math:`\bar\mu` RRTMGP's interval-averaged zenith cosine. The upward
+vector toward the sun in grid coordinates, and :math:`\mu` the solar zenith
+cosine supplied with the raw surface forcing. RRTMGP uses the sun at its
+radiation-interval midpoint and its interval-averaged :math:`\mu`; TwoStream
+uses the sun and :math:`\mu` of its current sweep. The upward
 terrain normal and nonnegative incidence cosine are
 
 .. math::
@@ -40,28 +44,28 @@ terrain normal and nonnegative incidence cosine are
    \boldsymbol{n} = \frac{(-h_x,-h_y,1)}{\sqrt{1+h_x^2+h_y^2}},
    \qquad I = \max(0,\boldsymbol{n}\cdot\boldsymbol{s}).
 
-For :math:`\bar\mu>10^{-4}`, with both corrections enabled, the surface
+For :math:`\mu>10^{-4}`, with both corrections enabled, the surface
 shortwave flux is
 
 .. math::
 
    F_{\mathrm{SW,terrain}} = F_{\mathrm{diffuse}}
-       + (1-S)\,\frac{I}{\bar\mu}\,F_{\mathrm{direct,horizontal}},
+       + (1-S)\,\frac{I}{\mu}\,F_{\mathrm{direct,horizontal}},
 
-where :math:`S=1` if terrain obstructs the ray toward the sun or the midpoint
-sun has :math:`s_z\leq10^{-4}`, and :math:`S=0` otherwise. ERF sets :math:`I=0`
-at that midpoint cutoff. Disabling shading sets :math:`S=0`; disabling the
-slope correction replaces :math:`I/\bar\mu` with 1. When the averaged cosine
-is at or below :math:`10^{-4}`, the correction is bypassed, with shadow mask 0
-and direct factor 1. The midpoint sun can be below its cutoff while the
-interval-averaged cosine remains above its cutoff; then the direct factor is 0
-when either correction is enabled. A surface facing away from the sun has
+where :math:`S=1` if terrain obstructs the ray toward the sun or the ray sun
+has :math:`s_z\leq10^{-4}`, and :math:`S=0` otherwise. ERF sets :math:`I=0`
+at that cutoff. Disabling shading sets :math:`S=0`; disabling the slope
+correction replaces :math:`I/\mu` with 1. When the supplied cosine is at or
+below :math:`10^{-4}`, the correction is bypassed, with shadow mask 0 and
+direct factor 1. RRTMGP's midpoint sun can be below its cutoff while the
+interval-averaged cosine remains above it; then the direct factor is 0 when
+either correction is enabled. A surface facing away from the sun has
 :math:`I=0` even when no other terrain casts a shadow on it.
 
-RRTMGP's visible and near-infrared direct fluxes receive the same factor.
-Their diffuse components are preserved, and the corrected components supply
-the broadband sum for Noah-MP. SLM consumes the spectral components. Longwave
-and the radiation solver's solar zenith cosine are preserved. Diffuse sky-view
+The visible and near-infrared direct fluxes receive the same factor. Their
+diffuse components are preserved, and the corrected components supply the
+broadband sum for Noah-MP. SLM consumes the spectral components. Longwave and
+the radiation solver's solar zenith cosine are preserved. Diffuse sky-view
 reduction and radiation reflected or emitted by surrounding terrain are not
 included.
 
@@ -93,13 +97,20 @@ its own land setup file inherits level-0 land state.
 Update timing
 ^^^^^^^^^^^^^
 
-The mask and slope factor update when RRTMGP computes radiation, every
-``erf.rad_freq_in_steps`` ERF steps, and remain fixed between updates.
+With RRTMGP, the mask and slope factor update when it computes radiation,
+every ``erf.rad_freq_in_steps`` ERF steps, and remain fixed between updates.
 RRTMGP averages its zenith cosine over the upcoming radiation interval; the
 terrain correction uses the sun direction at that interval's midpoint, keeping
-the column solver's zenith cosine as the land-model input. This approximates
-shadow motion over the interval, so resolving a moving shadow requires a
-sufficiently short radiation interval. Raw surface forcing is not checkpointed:
+the column solver's zenith cosine as the land-model input. With TwoStream, the
+ray-traced terrain and building masks update every
+``erf.shading_update_interval`` seconds (zero by default, meaning every sweep),
+while the slope factor and corrected forcing update every sweep. A night-to-day
+or day-to-night transition refreshes the masks immediately at the level scale;
+with per-column latitude and longitude, a later local sunrise waits for the
+next scheduled refresh. This approximates shadow motion over a nonzero interval,
+so resolving a moving shadow requires a sufficiently short interval. The cached
+mask is not checkpointed, so a nonzero interval is not restart-bitwise: it is
+refreshed at restart time. Raw surface forcing is not checkpointed:
 after restart or a level regrid, a full-column level without it forces an
 RRTMGP update on its next step, even if that step is off schedule. With
 ``erf.rad_freq_in_steps > 1``, restarts may therefore lose bitwise equivalence
@@ -746,7 +757,9 @@ Limitations
   hydrology. Two inputs still use the defaults: with ``seb_soil_type`` and no
   ``seb_surface_heat_capacity`` given, the heat capacity is evaluated at
   ``seb_q_sfc_default``, not at the file's values, so set that default to a representative
-  water content of the land; and the start-up checks of ``seb_q_sfc_default`` and
+  water content of the land (with ``seb_heat_capacity_from_soil_water`` it follows each
+  column's :math:`q_{\text{deep}}` instead, see
+  :ref:`heat capacity from the soil water <sec:TwoStreamHeatCapacityFromSoilWater>`); and the start-up checks of ``seb_q_sfc_default`` and
   ``seb_q_deep_default`` against the porosity still apply. See
   :ref:`sec:TwoStreamForceRestoreSpinUp` for how long the file's values last in a run.
 
@@ -1110,7 +1123,8 @@ big-leaf Jarvis canopy resistance (Chen et al. 1996) on the parameters and floor
 canopy-resistance option 2, with the category's leaf area index (``seb_leaf_area_index``; by
 default the table's monthly values interpolated to ``start_datetime`` as Noah-MP does, with the
 day of the year counted from 0 at 00:00 on 1 January and shifted half a year when
-``erf.rad_cons_lat`` < 0):
+``erf.rad_cons_lat`` < 0; with ``seb_leaf_area_index_follows_date``, see
+:ref:`below <sec:TwoStreamLeafAreaDate>`, at the model date of each step):
 
 .. math::
 
@@ -1156,6 +1170,31 @@ NOTE at start-up when it is below the wilting point. With
 ``seb_init_soil_moisture_from_file`` a land column restores toward its own
 :math:`q_{\text{deep}}` from the file and the NOTE is not printed.
 
+.. _sec:TwoStreamLeafAreaDate:
+
+**Leaf area index at the model date** (``seb_leaf_area_index_follows_date``). By default the
+leaf area index is the table value at ``start_datetime`` and holds for the run. With this input
+each level takes, at the start of each of its steps, the table value at ``start_datetime``
+plus the level's time, interpolated as Noah-MP does (PhenologyMainMod): with the day of the
+year :math:`d` (from 0 at 00:00 on 1 January, in whole seconds) of a year of :math:`n` days,
+
+.. math::
+
+   T = \frac{12\, d}{n}, \quad m_1 = \lfloor T + 0.5 \rfloor, \quad
+   w_1 = m_1 + 0.5 - T, \quad
+   \text{LAI} = w_1\, \text{LAI}_{m_1} + (1 - w_1)\, \text{LAI}_{m_1 + 1},
+
+with month 0 read as December and month 13 as January, and :math:`d` moved by half a year
+when ``erf.rad_cons_lat`` < 0. At the start time it is the start-date value, bit for bit. One
+value holds for all columns of a level (``seb_vegetation_type_from_file`` changes the canopy
+parameters per column, not the leaf area index). For grassland (category 10) it rises from
+0.65 on 1 April to 2.9 by mid-June, about 0.003 a day in early April. The 2D output
+``seb_leaf_area_index`` gives the value of the next step. The value is formed again from the
+model date after a restart or a regrid, so nothing is added to the checkpoint; a restart with
+a different ``start_datetime`` takes the value of the new date. The input needs
+``seb_vegetation_type`` and ``start_datetime``, and stops at start-up with
+``seb_leaf_area_index`` given.
+
 With the skin coupling and a soil type, the surface layer's land roughness length, unless
 ``erf.most.z0`` is given, comes from Noah-MP's tables: :math:`f_\text{veg}\, z_{0,\text{veg}} + (1 - f_\text{veg})\, z_{0,\text{soil}}`
 with the land-use category's Z0MVT and Noah-MP's bare-soil Z0SOIL (0.002 m), :math:`f_\text{veg} = 0`
@@ -1185,6 +1224,253 @@ restore period's temperature wave reaches (Deardorff 1978),
 :math:`c` and Noah-MP's (Johansen) thermal conductivity :math:`\lambda` at ``seb_q_sfc_default``.
 ``Exec/CanonicalTests/Radiation/TwoStream_NoahMP_vs_ForceRestore`` compares the balance with
 Noah-MP on the same grid, atmosphere and land.
+
+.. _sec:TwoStreamHeatCapacityFromSoilWater:
+
+**Heat capacity from the soil water** (``seb_heat_capacity_from_soil_water``). The capacity
+above is formed once, at one water content, and holds for the whole run. With this input each
+land column forms it at every step from its soil and its own deep water
+:math:`w_2 = q_{\text{deep}}` at the start of the step (Noilhan and Planton 1989, Eq. 9):
+
+.. math::
+
+   C_s = \frac{1}{C_G}, \qquad
+   C_G = 2\sqrt{\frac{\pi}{\lambda(w_2)\, c(w_2)\, \tau}}, \qquad
+   0 \le w_2 \le w_{\text{sat}},
+
+where :math:`\tau` is ``seb_restore_timescale_s``, :math:`w_{\text{sat}}` the porosity
+(MAXSMC) of the column's soil and :math:`w_2` is held in :math:`[0, w_{\text{sat}}]`.
+The hydrology bounds :math:`q_{\text{deep}}` by the porosity of the run
+(``seb_soil_porosity`` or that of ``seb_soil_type``), so with ``seb_soil_type_from_file`` a
+column whose own porosity is lower takes the capacity at its saturation, and one whose
+porosity is higher cannot reach it. A land column whose category the tables cannot use takes
+that of ``seb_soil_type``, as for the moisture. The heat
+capacity and conductivity are Noah-MP's for unfrozen soil (SoilThermalPropertyMod), the same
+as for the value at start-up:
+
+.. math::
+
+   c(w) = w\, c_w + (1 - w_{\text{sat}})\, c_{\text{soil}} + (w_{\text{sat}} - w)\, c_a,
+   \qquad
+   \lambda(w) = K_e\, (\lambda_{\text{sat}} - \lambda_{\text{dry}}) + \lambda_{\text{dry}},
+
+with :math:`c_w = 4.188 \times 10^6` and :math:`c_{\text{soil}} = 2 \times 10^6`
+J m\ :sup:`-3` K\ :sup:`-1`, :math:`c_a = 1004.64` (Noah-MP's air constant, per unit
+volume), the Kersten number :math:`K_e = \log_{10}(w / w_{\text{sat}}) + 1` above a
+saturation of 0.1 and 0 below, and :math:`\lambda_{\text{sat}}`, :math:`\lambda_{\text{dry}}`
+Johansen's saturated and dry conductivities from the quartz fraction (QTZ) and the porosity.
+
+**Why.** A wet soil holds and conducts more heat than a dry one. For loam (category 6) over
+one day :math:`C_s` is :math:`9.0 \times 10^4` J m\ :sup:`-2` K\ :sup:`-1` at a quarter of
+the porosity and :math:`1.78 \times 10^5` at saturation, so a drying soil warms faster by day
+and cools faster by night than one held at the start-up value.
+
+**What it takes.** The porosity and quartz fraction of the column's soil category:
+``seb_soil_type``, or with ``seb_soil_type_from_file`` the category of each land column. The
+deep water is that of the deep reservoir, so the input needs ``seb_deep_prognostic_enable``;
+the hydrology step after the balance changes :math:`q_{\text{deep}}`, and the next step
+uses the new value. The 2D output ``seb_surface_heat_capacity`` gives the value of the next
+step (``seb_surface_heat_capacity`` everywhere without the input, and ``-999`` on water
+columns and building footprints, where the balance does not run): a field per column,
+where the input of the same name is one value for the run. The soil categories of the
+file reach the heat capacity only with the two-stream radiation, as for the moisture. The value is formed again
+from :math:`q_{\text{deep}}` after a restart or a regrid, so nothing is added to the
+checkpoint.
+
+**Eq. 9 or Eq. 10.** Noilhan and Planton fit a power law to Eq. 9 for the 11 USDA textures,
+:math:`C_G = C_{G\text{sat}} (w_{\text{sat}} / w_2)^{b / (2 \ln 10)}`, capped at the wilting
+point (their Eq. 10 and Table 2), with McCumber and Pielke's (1981) soil properties. ERF keeps
+Eq. 9 with Noah-MP's properties, which covers all 19 Noah-MP categories and gives the same
+value as the start-up rule at the same water content. The two differ most for dry,
+fine soils (Eq. 10 here with :math:`b` and :math:`C_{G\text{sat}}` of Table 2; the clay row
+at 0.25 lies below Noah-MP's wilting point, where Eq. 10 is capped and Eq. 9 is not):
+
+.. list-table:: :math:`C_s` [J m\ :sup:`-2` K\ :sup:`-1`], one day; Eq. 10 with the porosity and wilting point of Noah-MP
+   :header-rows: 1
+
+   * - soil, :math:`w_2 / w_{\text{sat}}`
+     - Eq. 9, Noah-MP (ERF)
+     - Eq. 10, Table 2
+   * - sand, 0.5
+     - :math:`1.74 \times 10^5`
+     - :math:`1.69 \times 10^5`
+   * - loam, 0.5
+     - :math:`1.27 \times 10^5`
+     - :math:`1.08 \times 10^5`
+   * - loam, 1
+     - :math:`1.78 \times 10^5`
+     - :math:`2.43 \times 10^5`
+   * - clay, 0.25
+     - :math:`8.30 \times 10^4`
+     - :math:`1.35 \times 10^4`
+   * - clay, 0.75
+     - :math:`1.44 \times 10^5`
+     - :math:`1.36 \times 10^5`
+
+**Limits.** The input stops at start-up with ``seb_surface_heat_capacity`` given (it would
+not be used), and with ``seb_snow_enable`` or ``seb_soil_freezing_enable``: the snow layer
+and the soil ice take one surface heat capacity for the run. The vegetation term of Noilhan
+and Planton's Eq. 8, :math:`C_T = 1 / \bigl((1 - \text{veg})/C_G + \text{veg}/C_V\bigr)`, is
+not added: as before, one capacity stands for the soil and the canopy. The update of
+:math:`T_s` is explicit; the capacity of a column that dries falls (loam: from
+:math:`1.48 \times 10^5` at 0.30 to :math:`4.05 \times 10^4` when dry), which shortens the
+longest stable step, but over every category and water content it stays above the default
+:math:`2 \times 10^4` of ``seb_surface_heat_capacity``. The update is also not strictly
+energy-conserving: the heat held by the surface layer, :math:`C_s T_s`, changes when
+:math:`C_s` changes between steps although no flux carries it. The change is small, since
+:math:`q_{\text{deep}}` moves slowly, and is inherent to a force-restore balance whose
+capacity varies.
+
+.. _sec:TwoStreamMoistureC1:
+
+**C1 from the soil and its water** (``seb_moisture_c1_from_soil``). Without this input the
+balance takes the whole latent heat flux, :math:`E = \text{LE}/L_v`, from the surface layer
+with :math:`C_1 = 1`. With it the surface water follows Noilhan and Planton (1989, Eq. 11): it
+takes the rain :math:`P` and the evaporation from the bare soil :math:`E_g` times a
+coefficient :math:`C_1`, and not the transpiration :math:`E_{tr}` of the canopy, which the
+paper takes from the root zone (their Eq. 12):
+
+.. math::
+
+   \frac{dq_s}{dt} = \frac{C_1 (P - E_g)}{\rho_w d_s}
+                   - \frac{q_s - q_{\text{deep}}}{\tau_q}, \qquad
+   \frac{dq_{\text{deep}}}{dt} = \frac{P - E_g - E_{tr}}{\rho_w d_2}.
+
+The second is the hydrology's deep reservoir (``seb_deep_prognostic_enable``), which takes
+all of :math:`E` with or without this input; without the deep reservoir
+:math:`q_{\text{deep}}` is held, and the transpiration leaves no reservoir. Each land column
+takes :math:`C_1` of its soil and its surface water (their Eq. 19 and Table 2):
+
+.. math::
+
+   C_1 = C_{1\text{sat}} \, \frac{d_s}{0.1\ \text{m}}
+         \left(\frac{w_{\text{sat}}}{w}\right)^{b/2 + 1}, \qquad
+   w = \min\bigl(w_{\text{sat}}, \max(w_{\text{wilt}}, q_s)\bigr),
+
+where :math:`C_{1\text{sat}}` is the Table 2 value of the column's soil texture,
+:math:`w_{\text{sat}}`, :math:`w_{\text{wilt}}` and :math:`b` are Noah-MP's porosity
+(MAXSMC), wilting point (WLTSMC) and Clapp-Hornberger exponent (BB) of the column's
+category, and :math:`d_s` is ``seb_moisture_layer_depth_m``. Eq. 19 is
+:math:`C_1 = 2 d_1 / d`, with :math:`d_1 = 0.1` m the depth of the surface layer of the
+paper and :math:`d` the depth the daily moisture wave reaches. The factor
+:math:`d_s / 0.1` m keeps :math:`C_1 / d_s = 2/d` when :math:`d_s` differs from
+:math:`d_1`. The Noah-MP categories map to the USDA textures of Table 2 as follows:
+
+.. list-table:: :math:`C_{1\text{sat}}` of Noilhan and Planton (1989), Table 2
+   :header-rows: 1
+
+   * - Noah-MP category
+     - texture
+     - :math:`C_{1\text{sat}}`
+   * - 1, 2, 3, 4
+     - sand, loamy sand, sandy loam, silt loam
+     - 0.082, 0.098, 0.132, 0.153
+   * - 6, 7, 8, 9
+     - loam, sandy clay loam, silty clay loam, clay loam
+     - 0.191, 0.213, 0.385, 0.227
+   * - 10, 11, 12
+     - sandy clay, silty clay, clay
+     - 0.421, 0.375, 0.342
+
+Categories 5 (silt), 13 (organic), 15 (bedrock), 16 (other), 17 (playa), 18 (lava) and 19
+(white sand) have no texture in Table 2; 14 is water. The input stops at start-up when
+``seb_soil_type`` is one of them. With ``seb_soil_type_from_file`` a land column of such a
+category keeps :math:`C_1 = 1`, and the log gives the number of these columns on each
+level; a land column whose category the tables cannot use takes that of
+``seb_soil_type``, as for the moisture.
+
+The factor :math:`d_s / 0.1` m cancels against the :math:`1/d_s` of the equation, so the
+:math:`C_1` term changes :math:`q_s` by the same amount for any ``seb_moisture_layer_depth_m``;
+:math:`d_s` still sets the change the transpiration makes. Table 2 also lists its
+own :math:`b`, :math:`w_{\text{sat}}` and :math:`w_{\text{wilt}}` for each texture; ERF
+pairs :math:`C_{1\text{sat}}` with Noah-MP's values of the category, as the rest of the
+balance uses them, so away from saturation :math:`C_1` differs from that of Table 2's own
+parameters.
+
+**Why.** :math:`C_1` is the ratio of the depth the surface layer represents to the depth the
+water of the surface reaches in a day. A wet soil carries water down quickly, so the
+evaporation and the rain change the surface layer little (:math:`C_1 < 1`); a dry soil
+keeps them near the surface (:math:`C_1 \gg 1`). For loam :math:`C_1` is 0.19 at
+saturation, 1.47 at :math:`q_s = 0.25`, 3.30 at 0.20 and 184 at the wilting point 0.066.
+
+**The update over a step.** :math:`C_1` changes by orders of magnitude across the range of
+:math:`q_s`, so taking it at the start of the step would make the result depend on
+:math:`\Delta t`: a heavy shower on a dry column would fill the layer in one long step but not
+in many short ones. ERF integrates the :math:`C_1` term over the step instead. With
+:math:`F` the flux of the step (:math:`P`, or :math:`-E_g`) held constant,
+:math:`d\Phi/dt = F / (\rho_w d_s)` for
+
+.. math::
+
+   \Phi(q) = \int \frac{dq}{C_1(q)}
+           = \frac{q^{\,n+1} - w_{\text{wilt}}^{\,n+1}}{(n+1)\, K\, w_{\text{sat}}^{\,n}},
+   \qquad w_{\text{wilt}} \le q \le w_{\text{sat}},
+
+with :math:`K = C_{1\text{sat}}\, d_s / 0.1` m and :math:`n = b/2 + 1`, continued linearly with
+:math:`C_1(w_{\text{wilt}})` below the wilting point and with :math:`K` above saturation.
+:math:`\Phi` is monotone, so :math:`q_s` after the step is
+:math:`\Phi^{-1}\bigl(\Phi(q_s) + F \Delta t / (\rho_w d_s)\bigr)`, the exact solution of the
+:math:`C_1` term for that flux, whatever the step. The restore term, taken at the start of
+the step, is first order in :math:`\Delta t`, as without the input. The rain that fits is
+:math:`\rho_w d_s \bigl(\Phi(w_{\text{sat}}) - \Phi(q_s)\bigr)`; the rest of the step's rain
+runs off. The evaporation from the bare soil goes first, then the restore term is added with
+its rate at the start of the step, as without the input, then the hydrology adds the rain.
+
+**The bare-soil part of the latent heat.** With ``seb_surface_layer_uses_moisture`` and a
+vegetation type the surface layer forms the surface mixing ratio from two sources, the canopy
+and the bare soil (see above). It writes the bare-soil share of that flux,
+
+.. math::
+
+   s = \frac{g}{g + c}, \quad
+   g = \frac{(1 - f_{\text{veg}})(h_g q_{\text{sat}} - q_a)}{r_a + r_{\text{soil}}}, \quad
+   c = \frac{f_{\text{veg}}(q_{\text{sat}} - q_a)}{r_a + r_c},
+
+and the balance takes :math:`E_g = s E` from the surface layer; the rest,
+:math:`E_{tr} = (1 - s) E`, does not enter it. Without a canopy
+:math:`s = 1`. :math:`s` is negative when the soil takes up vapor while the canopy
+transpires, and above 1 when the soil takes up more than the net dew. :math:`s E` stays
+bounded as the total :math:`E` goes to zero, but the ratio does not where the two parts cancel,
+so ERF takes :math:`s = g (g + c) / \bigl((g + c)^2 + \epsilon^2\bigr)` with
+:math:`\epsilon = 10^{-3}(|g| + |c|)`: it differs from :math:`g/(g + c)` by a relative
+:math:`10^{-6}` away from the cancellation and passes continuously through 0 there. The 2D
+output ``seb_ground_evaporation_share`` gives :math:`s`.
+
+**What it changes.** The evaporation from the bare soil (the moisture update of the balance)
+and, with ``seb_precipitation_source``, the rain and the snow layer's water (its melt, and
+the sublimation the balance took from the soil; the hydrology) enter the surface layer through
+:math:`C_1`. The rain that runs off is taken from the column, at most the step's rain, so
+the water of the column still balances: the deep reservoir takes the rest as before. The
+surface layer is bounded, and its runoff starts, at the column's own :math:`w_{\text{sat}}`,
+the porosity :math:`C_1` takes (with ``seb_soil_type_from_file``, that of the column's
+category); the deep reservoir keeps the hydrology's one porosity (``seb_soil_porosity``). The
+transpiration no longer leaves the surface layer; the restore term, the deep layer and the
+drainage do not change. The 2D output ``seb_moisture_c1`` gives :math:`C_1` at the current
+:math:`q_s` (1 without the input). The :math:`C_1` terms of each column depend only on its
+soil and :math:`d_s`: they are formed at the first step of a level and again after a restart
+or a regrid. The surface layer writes :math:`s` before each step; it is not part of the
+checkpoint, so ``seb_ground_evaporation_share`` is -999 in a 2D output written before a
+level's first step (at the start, at a restart, or on a level a regrid has just made).
+
+**Limits.** Noilhan and Planton also give :math:`C_2` and :math:`w_{\text{geq}}` of the
+restore term from the texture (their Eqs. 20-21 and Table 2); ERF keeps its restore term.
+Their appendix gives :math:`C_{1\text{sat}}` from the soil's hydraulic properties as well;
+with Noah-MP's properties that formula gives 0.6 to 5.4 times the Table 2 values, so ERF
+takes Table 2. The input stops at start-up with ``seb_soil_freezing_enable``: Eq. 19 covers
+liquid soil water only. The flux of the step (the latent heat from the surface layer, the
+rain rate) is held over the step, so the update is exact for :math:`C_1` but not for the
+coupling: a dry column, where :math:`C_1` is large, dries faster than a wet one, as in the
+equation itself, and the soil resistance of ``seb_surface_layer_uses_moisture`` shuts the
+evaporation off only at the next step. :math:`C_1` stops rising at :math:`w_{\text{wilt}}`
+and :math:`q_s` is clamped at ``seb_prognostic_q_min``, but a step can take :math:`q_s` below
+:math:`w_{\text{wilt}}`: with 200 W m\ :sup:`-2` of bare-soil latent heat and
+:math:`\Delta t` = 60 s, by 0.009 per step for loam, 0.064 for clay and 0.151 for sandy clay
+at the wilting point. Small amounts of water change a dry surface layer by a lot, as in
+NP89: 1 mm of rain lifts loam at the wilting point from 0.066 to 0.189 (0.076 with
+:math:`C_1 = 1`), and 8 h of 20 W m\ :sup:`-2` of dew lifts it to 0.138. :math:`q_s` under
+:math:`C_1` is therefore not a water budget of the surface layer; the column's water,
+:math:`q_{\text{deep}}`, is. A land column of a map category without a Table 2 texture keeps
+the update without the input, transpiration included.
 
 The ground heat flux :math:`G` and the deep-soil reservoir values are the scalar defaults unless
 the land-surface model exposes them by name (``grdflx`` for the ground heat flux).
@@ -1394,11 +1680,19 @@ NP89 Eq. (11), with :math:`d_1 = d_s`:
 
    q_s \leftarrow q_s + \frac{P \, \Delta t}{\rho_w d_s}.
 
-NP89 Eq. (11) multiplies :math:`P - E` by one coefficient :math:`C_1`. The balance removes
+NP89 Eq. (11) multiplies :math:`P - E_g` by one coefficient :math:`C_1`. The balance removes
 :math:`E` with :math:`C_1 = 1`, so rain uses :math:`C_1 = 1` too. NP89 (Eq. 19, Table 2) gives
-:math:`C_1` = 0.08 to 0.34 at saturation, rising as the soil dries; Deardorff (1978, Eq. 13) gives
-0.5 to 14. With :math:`C_1 = 1` the surface layer fills faster near saturation than with NP89's
-value, so heavy rain runs off sooner.
+:math:`C_1` = 0.082 to 0.421 at saturation, rising as the soil dries; Deardorff (1978, Eq. 13)
+gives 0.5 to 14. With :math:`C_1 = 1` the surface layer fills faster near saturation than with
+NP89's value, so heavy rain runs off sooner. With ``seb_moisture_c1_from_soil`` the rain and
+the evaporation from the bare soil take NP89's :math:`C_1` of each column, integrated over the
+step (see :ref:`C1 from the soil and its water <sec:TwoStreamMoistureC1>`):
+
+.. math::
+
+   q_s \leftarrow \Phi^{-1}\!\left(\Phi(q_s) + \frac{P \, \Delta t}{\rho_w d_s}\right),
+
+and the rain beyond :math:`\rho_w d_s (\Phi(w_{\text{sat}}) - \Phi(q_s))` runs off.
 
 Water above the porosity :math:`w_{\text{sat}}` (``seb_soil_porosity``) runs off (NP89 Sec. 4a).
 The surface layer's runoff is at most the step's rain: water above :math:`w_{\text{sat}}` that
@@ -1852,13 +2146,12 @@ does not age it. Double precision, the default, has no such limit.
 
 Limits of this part:
 
-- the masking of the snow by the canopy (DRM95 Eqs. 20-22) and the snow temperature under a
-  canopy (DRM95 Eq. 23) are not used. With ``seb_vegetation_type`` the albedo still treats
-  the snow as covering the canopy, and the melt uses the surface temperature. The heat
-  capacity uses the vegetation fraction without snow, where DRM95 Eq. 21 reduces it as snow
-  covers the canopy: a canopy over 0.9 of a column keeps 0.9 of :math:`C_s` under deep snow;
-- ``seb_soil_freezing_enable`` stops the run with this input: the soil ice takes its latent
-  heat with the heat capacity :math:`C_s` of the surface without snow;
+- without ``seb_snow_canopy_masking`` (below) the masking of the snow by the canopy (DRM95
+  Eqs. 20-22) and the snow temperature under a canopy (DRM95 Eq. 23) are not used. With
+  ``seb_vegetation_type`` the albedo then treats the snow as covering the canopy, and the
+  melt uses the surface temperature. The heat capacity uses the vegetation fraction without
+  snow, where DRM95 Eq. 21 reduces it as snow covers the canopy: a canopy over 0.9 of a
+  column keeps 0.9 of :math:`C_s` under deep snow;
 - a smaller heat capacity shortens the largest stable step of the explicit balance, and
   there is no check of it. With :math:`\lambda` the decrease of the net surface heating per
   kelvin of :math:`T_s` [W m\ :sup:`-2` K\ :sup:`-1`], :math:`T_s` oscillates for
@@ -1871,12 +2164,109 @@ Limits of this part:
   run goes on;
 - the density is averaged between levels as it is, not weighted by the snow mass;
 - the cover fractions keep the snow water equivalent as their measure. The snow depth
-  :math:`W_n/\rho_n` is not used (in DRM95 it enters only the canopy masking);
+  :math:`W_n/\rho_n` is not used (in DRM95 it enters only the canopy masking, below);
 - the longwave emissivity is unchanged by snow.
+
+**Masking of the snow by the canopy** (DRM95 Sec. 2.2.2-2.2.3, Eqs. 20-23), with
+``erf.radiation.seb_snow_canopy_masking`` (default off; it needs ``seb_snow_ageing_enable``,
+for the snow depth, ``seb_deep_prognostic_enable``, for the deep temperature of Eq. 23, and
+``seb_vegetation_type``, for a canopy).
+
+**Why:** without it the snow covers a forest as it covers the ground. A forest under
+50 kg m\ :sup:`-2` of snow then takes nearly the snow albedo, and it melts its snow with the
+temperature of the tree tops. DRM95 Sec. 2.1 names both as limits of their old scheme.
+
+*Snow on the canopy* (DRM95 Eq. 20, from Pitman et al. 1991). The snow covers the canopy by
+
+.. math::
+
+   p_{nv} = \frac{h_n}{h_n + 5\,z_0},
+   \qquad
+   h_n = \frac{W_n}{\rho_n},
+
+with :math:`h_n` the snow depth [m] and :math:`z_0` the roughness length of the vegetation
+[m]. Here :math:`z_0` is ``Z0MVT`` of the column's land-use category in the Noah-MP table
+(``seb_vegetation_type``, or the category of each column with
+``seb_vegetation_type_from_file``): 1.09 m for an evergreen needleleaf forest, 0.12 m for
+grassland. It is not the roughness length of the surface layer (``erf.most.z0``).
+
+*Apparent vegetation fraction* (DRM95 Eq. 21):
+
+.. math::
+
+   veg = veg_0\,(1 - p_{nv}),
+
+with :math:`veg_0` the snow-free vegetation fraction of the column
+(``seb_vegetation_fraction``). DRM95 uses this :math:`veg` in the heat capacity of their
+Eq. 16 (:math:`C` above), in the albedo and in the snow temperature below. The balance and the snow
+step form it from :math:`W_n` and :math:`\rho_n` at the start of the step.
+
+*Albedo* (DRM95 Eq. 22):
+
+.. math::
+
+   \alpha_t = (1 - veg)(1 - p_{ng})\,\alpha_g + (1 - veg)\,p_{ng}\,\alpha_n + veg\,\alpha_v.
+
+The balance holds one snow-free albedo per column, so here
+:math:`\alpha_g = \alpha_v` = the snow-free albedo, as Eq. 16 takes one heat capacity for the
+soil and the canopy. **What this does:** the part of the canopy that stands above the snow
+keeps its snow-free albedo. 50 kg m\ :sup:`-2` of snow of 250 kg m\ :sup:`-3` under a forest
+over 0.8 of a column with :math:`z_0` = 1.09 m gives :math:`veg` = 0.77, and an albedo of 0.27
+instead of 0.69 for a snow-free albedo of 0.15 and a snow albedo of 0.80. Without vegetation,
+or under snow that buries the canopy (:math:`veg = 0`), the albedo is that of Eq. 8.
+
+*Snow temperature under a canopy* (DRM95 Eq. 23). DRM95 take the daily mean surface
+temperature as closer to that of the snow under trees than the instantaneous :math:`T_s^*`,
+which belongs to the tree tops:
+
+.. math::
+
+   T_n = (1 - veg)\,T_s^* + veg\,T_p,
+
+with :math:`T_p` the deep temperature of the balance (``seb_t_deep``, the restoring
+temperature of the force-restore method) at the start of the step. DRM95's :math:`T_p` is
+the prognostic daily mean of ISBA. Here it is the deep temperature of
+``seb_deep_prognostic_enable``, which relaxes toward :math:`T_s` over
+``seb_restore_timescale_s``. **Why the masking needs it:** without the deep reservoir the
+deep temperature is ``seb_t_deep_default`` (300 K by default) at every step, and the snow
+under a canopy would melt faster than without the masking. The run stops instead. The melt
+of Eq. 24 uses :math:`T_n`,
+
+.. math::
+
+   F_n\,\Delta t = \min\!\left(\frac{\min\!\left(p_{nc}\,(T_n - T_{00}) / C_n,\;
+                     C\,(T_s^* - T_{00})\right)}{L_f},\; W_n'\right),
+   \qquad
+   T_s = T_s^* - \frac{L_f\,F_n\,\Delta t}{C},
+
+where snow lies, :math:`T_n > T_{00}` and :math:`T_s^* > T_{00}`. DRM95 does not say where
+the heat of this melt comes from. Here, as without the canopy, it comes from the surface and is
+at most the heat the surface holds above :math:`T_{00}`. So a warm deep soil under a surface
+below :math:`T_{00}` melts no snow, a cold deep soil delays the melt under a canopy, and the
+melt takes no more heat than the surface holds above :math:`T_{00}` (the rule that melts the
+last 10\ :sup:`-6` kg m\ :sup:`-2` whole can add up to :math:`L_f \times 10^{-6}`
+J m\ :sup:`-2`). Without vegetation :math:`T_n = T_s^*` and the melt is the one above.
+
+Limits of this part:
+
+- the evaporation keeps the snow-free vegetation fraction :math:`veg_0`: the canopy's latent
+  heat flux is not reduced as snow covers the canopy;
+- the canopy factor of the soil ice (Boone et al. 2000) keeps :math:`veg_0`;
+- the heat of the melt under the canopy, :math:`veg\,p_{nc}(T_p - T_{00})/C_n`, comes from
+  the surface, which includes the canopy's share of :math:`C`, not from the deep soil;
+- the roughness length of ``seb_snow_roughness`` (Eqs. 9-10) has no masking: it uses the
+  surface layer's :math:`z_0` and :math:`p_{nz0}`, not :math:`p_{nv}`;
+- :math:`z_0` of a column is the table's ``Z0MVT``; there is no input to set it apart from
+  the land-use category;
+- the vegetation fraction and :math:`z_0` come from the field that the surface layer forms
+  before the radiation of each step. A plotfile written before the first radiation call
+  shows the snow-free albedo, with or without the input;
+- the apparent vegetation fraction is not a plotfile variable.
 
 References: Douville, H., J.-F. Royer and J.-F. Mahfouf, 1995, Climate Dynamics, 12, 21-35.
 Boone, A., V. Masson, T. Meyers and J. Noilhan, 2000, J. Appl. Meteor., 39, 1544-1569 (the
-heat capacity and the density of ice).
+heat capacity and the density of ice). Pitman, A. J., Z.-L. Yang, J. G. Cogley and
+A. Henderson-Sellers, 1991, BMRC Research Report 32 (Eq. 20, as DRM95 cite it).
 
 .. _sec:TwoStreamForceRestoreSoilIce:
 
@@ -1951,7 +2341,11 @@ where
   :math:`K_3` = 30 is the insulation by the canopy (B00 Eq. 11), 1 on bare ground, with the
   column's vegetation fraction and ``seb_leaf_area_index``;
 - :math:`p_{ng} = W_n/(W_n + W_{crn})` is the snow cover fraction of the snow layer above
-  (zero without ``seb_snow_enable``);
+  (zero without ``seb_snow_enable``), from the snow at the start of the step, as the
+  balance's heat capacity and albedo; snow that falls or melts out in a step acts from the
+  next step on. This lag of one step is as large as that of the snow after the step, with
+  the other sign: a 5 kg m\ :sup:`-2` pack melting 20 mm a day moves the snow-free fraction
+  by 5 x 10\ :sup:`-4` in a 60 s step, 3 % in a 3600 s step;
 - :math:`\delta_{pf}` is 1 while the ice of the lower layer is shallower than the depth the
   daily temperature wave reaches and 0 beyond it (B00 Eqs. 13-15):
 
@@ -1974,7 +2368,7 @@ ice in each layer and puts its latent heat in that layer's temperature:
 
    \rho_w d_s \frac{dw_{sf}}{dt} = F_s, \qquad
    \rho_w d_s \frac{dq_s}{dt} = \dots - F_s, \qquad
-   C_s \frac{dT_s}{dt} = \dots + L_f F_s,
+   C_T \frac{dT_s}{dt} = \dots + L_f F_s,
 
 .. math::
 
@@ -1983,7 +2377,18 @@ ice in each layer and puts its latent heat in that layer's temperature:
    C_s \frac{dT_{\text{deep}}}{dt} = \dots + L_f F_p,
 
 where the dots stand for the terms of the balance and the hydrology above. The ice is
-bounded by :math:`0 \le w_{jf} \le w_{\text{sat}} - w_{\min}`.
+bounded by :math:`0 \le w_{jf} \le w_{\text{sat}} - w_{\min}`. :math:`C_T` is the heat
+capacity of the surface that the balance uses in the same step: :math:`C_s`, or with
+``seb_snow_ageing_enable`` the heat capacity :math:`C` of the surface with snow (DRM95
+Eq. 16, above), formed from the snow at the start of the step.
+
+**Why** :math:`C_T` **for the surface layer:** B00 Eq. (1) takes the latent heat of the
+surface ice with the total coefficient :math:`C_T^{*}` of the surface, the one the net
+radiation and the turbulent fluxes use, and Eq. (2) takes that of the lower layer with the
+soil's :math:`C_G^{*}`. With one :math:`C_T` the freezing and the balance hold the same heat
+for one surface temperature. Under 5 kg m\ :sup:`-2` of new snow (density 100 kg m\ :sup:`-3`)
+on bare ground, :math:`C_T` is 1.90 x 10\ :sup:`4` J m\ :sup:`-2` K\ :sup:`-1` for the
+default :math:`C_s` of 2 x 10\ :sup:`4`.
 
 **What this does:** freezing releases heat and holds a cooling soil near 273.16 K; melting
 takes heat and holds a warming soil there. For :math:`C_s` = 2 x 10\ :sup:`4`
@@ -1993,7 +2398,8 @@ which is 266 W m\ :sup:`-2` of latent heat.
 
 **Time integration.** While the first argument of a minimum applies, the layer's temperature
 relaxes toward :math:`T_f` at the rate
-:math:`r = (1 - p_{ng}) K_s\,\epsilon/(\tau_i C_I C_s)`, with :math:`\epsilon` held at its
+:math:`r = (1 - p_{ng}) K_s\,\epsilon/(\tau_i C_I C)`, with :math:`C = C_T` for the surface
+layer and :math:`C_s` for the lower layer and :math:`\epsilon` held at its
 value at the start of the step. The step integrates this exactly,
 
 .. math::
@@ -2056,7 +2462,7 @@ surface layer.
 
 .. math::
 
-   C_s\,\Delta T_s = L_f\,\rho_w d_s\,\Delta w_{sf}, \qquad
+   C_T\,\Delta T_s = L_f\,\rho_w d_s\,\Delta w_{sf}, \qquad
    C_s\,\Delta T_{\text{deep}} = L_f\,\rho_w (d_2 - d_s)\,\Delta w_{pf}.
 
 The column water budget of the hydrology above holds with
@@ -2081,8 +2487,8 @@ column residuals.
   0.034 m, which a 1 m column with a water content of 0.30 reaches at
   :math:`w_{pf}` = 0.011. A :math:`C_s` of 1.2 x 10\ :sup:`5` gives 0.2 m;
 - the coefficients of the force-restore equations do not change with ice (B00 appendix B:
-  :math:`C_G^{*}`, :math:`C_1^{*}`, :math:`C_2^{*}`, :math:`w_{seq}^{*}`). The balance uses
-  one input :math:`C_s` for the surface, so :math:`z_{f\max}` uses :math:`C_s` where B00
+  :math:`C_G^{*}`, :math:`C_1^{*}`, :math:`C_2^{*}`, :math:`w_{seq}^{*}`). The soil's heat
+  capacity is the one input :math:`C_s`, so :math:`z_{f\max}` uses :math:`C_s` where B00
   Eq. (14) has :math:`1/C_G^{*}`, and the latent heat of the lower layer changes
   :math:`T_{\text{deep}}` through :math:`C_s` as B00 Eq. (2) does through :math:`C_G`;
 - B00 Eq. (8) uses the snow fraction of the vegetation, :math:`p_{nc}`. The snow layer above
@@ -2266,8 +2672,9 @@ that of ``seb_vegetation_type``.
 fast the ground dries; one category for the domain spreads one soil over sand and clay
 alike.
 
-**What stays one value.** The categories feed only the surface's moisture. The
-hydrology's porosity and field capacity, the soil's heat capacity, the surface layer's
+**What stays one value.** The categories feed the surface's moisture, and with
+``seb_heat_capacity_from_soil_water`` the soil's heat capacity. The
+hydrology's porosity and field capacity, the soil's heat capacity without that input, the surface layer's
 roughness, the vegetated fraction ``seb_vegetation_fraction`` and the leaf area index
 ``seb_leaf_area_index`` keep the values of ``seb_soil_type`` and ``seb_vegetation_type``,
 so each input needs the one category of its kind. A water column (land mask 0) keeps them

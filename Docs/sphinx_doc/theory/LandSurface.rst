@@ -134,13 +134,14 @@ Noah-MP also needs:
   252 K in one land hour. With RRTMGP or TwoStream, inputs still missing on the first land step
   mean the coupling did not reach that level (RRTMGP does not solve on a fine level that is a
   nested patch), and ERF stops with a message instead of running on zero.
-  On static terrain-following grids with RRTMGP, ``erf.topo_shading`` and
-  ``erf.slope_rad`` optionally correct direct sunlight for terrain obstruction
-  and slope before supplying Noah-MP's broadband shortwave forcing. The mask
-  and correction follow ``erf.rad_freq_in_steps``; diffuse shortwave, longwave,
-  and the original solar zenith cosine are preserved. These terrain options
-  currently require RRTMGP. See :ref:`inputs-topographic-radiation` for controls
-  and :ref:`sec:Plotfile2DTopographicRadiation` for the diagnostic outputs.
+  On static terrain-following grids, RRTMGP and TwoStream can apply
+  ``erf.topo_shading``, ``erf.if_building_shading``, and ``erf.slope_rad``
+  before supplying Noah-MP's broadband shortwave forcing. Diffuse shortwave,
+  longwave, and the original solar zenith cosine are preserved. RRTMGP updates
+  the correction with its radiation interval; TwoStream updates its ray-traced
+  masks at ``erf.shading_update_interval`` and its forcing every sweep. See
+  :ref:`inputs-topographic-radiation` for controls and
+  :ref:`sec:Plotfile2DTopographicRadiation` for diagnostic outputs.
 - **A surface layer.** The land model's fluxes reach the atmosphere only through the surface
   layer, so a ``surface_layer`` boundary is needed (``zlo.type = "surface_layer"``); without one
   ERF warns that the fluxes will not be applied. The surface layer in turn needs a diffusive
@@ -203,7 +204,9 @@ keys are written in full.
        ``seb_init_t_deep_from_file`` reads ``TMN``.
    * - Surface temperature
      - Force-restore equation, explicit, one step per ERF step, with one bulk heat capacity
-       (``seb_surface_heat_capacity``, 2.0e4 J/m²/K, or from ``seb_soil_type``). With
+       (``seb_surface_heat_capacity``, 2.0e4 J/m²/K, or from ``seb_soil_type``), or with
+       ``seb_heat_capacity_from_soil_water`` one per column from its soil and deep water at
+       every step. With
        ``seb_prognostic_enable``, clamped after each step to [``seb_prognostic_t_min_k``,
        ``seb_prognostic_t_max_k``] = [200, 340] K without a message; the upper bound is not applied
        under snow.
@@ -262,9 +265,11 @@ keys are written in full.
        (option 2); optional dynamic vegetation.
      - SLM's defaults (``slm.landtype0 = 16``, ``slm.LAI0 = 0``) give bare soil.
    * - Snow and frozen soil
-     - Optional single snow bucket on bare ground (``seb_snow_enable``, default false),
+     - Optional single snow bucket (``seb_snow_enable``, default false),
        with optional snow density, albedo ageing and snow heat capacity
-       (``seb_snow_ageing_enable``, default false; Douville et al. 1995, Sec. 2.2).
+       (``seb_snow_ageing_enable``, default false; Douville et al. 1995, Sec. 2.2) and
+       masking of the snow by the canopy (``seb_snow_canopy_masking``, default false;
+       their Eqs. 20-23; needs ``seb_deep_prognostic_enable``).
        Optional soil ice in two reservoirs with its latent heat
        (``seb_soil_freezing_enable``, default false; Boone et al. 2000).
      - No snow. No latent heat of soil freezing; no water moves between a frozen layer and its

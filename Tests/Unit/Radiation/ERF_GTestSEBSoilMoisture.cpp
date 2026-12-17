@@ -212,6 +212,57 @@ TEST(SEBSoilMoisture, ForceRestoreHeatCapacityFromNoahMPSoil)
                   Real(86400.0)), c_s);
 }
 
+TEST(SEBSoilMoisture, SurfaceHeatCapacityFromSoilWaterIsNoilhanPlantonEq9)
+{
+    // erf.radiation.seb_heat_capacity_from_soil_water: 1 / C_G of Noilhan and Planton
+    // (1989), Eq. (9), C_G = 2 sqrt(pi / (lambda c tau)), with Noah-MP's unfrozen heat
+    // capacity and conductivity (SoilThermalPropertyMod) and the soil rows of
+    // NoahmpTable.TBL, over one day. The values were computed by a separate Python script
+    // that reads NoahmpTable.TBL itself, not from the functions tested here.
+    const Real tau = Real(86400.0);
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-12) : Real(2.0e-5);
+    const auto c_s = [tau] (int cat, Real theta) {
+        const NoahMPSoilParams* s = noahmp_soil_params(cat);
+        return seb_soil_surface_heat_capacity(theta, s->smc_max, s->quartz,
+                                              noahmp_soil_heat_capacity, tau);
+    };
+    struct Case { int cat; Real theta; double expected; };
+    const Case cases[] = {
+        {6,  Real(0.30), 147873.70801074686},  // loam
+        {1,  Real(0.10), 136396.3709675852},   // sand
+        {12, Real(0.40), 153571.36336293488},  // clay
+        {6,  Real(0.05), 51425.968751710934},  // loam below a saturation of 0.1: Kersten 0
+        {6,  Real(0.0),  40514.83595640923},   // dry loam
+    };
+    for (const Case& k : cases) {
+        EXPECT_NEAR(c_s(k.cat, k.theta), Real(k.expected), rel * Real(k.expected))
+            << "category " << k.cat << " at " << k.theta;
+    }
+    // The water content is held in [0, porosity]: below 0 the dry soil, above the
+    // porosity the saturated soil (loam, MAXSMC 0.439).
+    EXPECT_EQ(c_s(6, Real(-0.1)), c_s(6, Real(0.0)));
+    EXPECT_EQ(c_s(6, Real(0.5)), c_s(6, Real(0.439)));
+    EXPECT_NEAR(c_s(6, Real(0.5)), Real(178188.20687981186), rel * Real(178188.20687981186));
+    // The same as the heat capacity the start-up derives from one water content
+    // (RadChoice::init_params with seb_soil_type), at that water content.
+    const NoahMPSoilParams* loam = noahmp_soil_params(6);
+    EXPECT_EQ(c_s(6, Real(0.3)),
+              seb_force_restore_heat_capacity(
+                  seb_soil_thermal_conductivity(Real(0.3), loam->smc_max, loam->quartz),
+                  seb_soil_heat_capacity(Real(0.3), loam->smc_max, noahmp_soil_heat_capacity), tau));
+    // A wetter soil holds more heat and conducts better, in every usable category.
+    for (int cat = 1; cat <= noahmp_num_soil_categories; ++cat) {
+        if (cat == 14) { continue; }  // water
+        const Real sat = noahmp_soil_params(cat)->smc_max;
+        Real prev = c_s(cat, Real(0.0));
+        for (int n = 1; n <= 10; ++n) {
+            const Real next = c_s(cat, sat * Real(n) / Real(10));
+            EXPECT_GT(next, prev) << "category " << cat << " at " << n << "/10 of the porosity";
+            prev = next;
+        }
+    }
+}
+
 TEST(SEBSoilMoisture, AerodynamicResistanceIsTheSurfaceLayersLimitedCmPsih)
 {
     using namespace erf_surface_moisture;
@@ -337,4 +388,199 @@ TEST(SEBSoilMoisture, BareSoilAtTheWiltingPointDoesNotEvaporate)
                                                         noahmp_soil_resistance_exponent);
     EXPECT_LE(two_source_surface_mixing_ratio(Real(40.0), Real(1.0e6), r_soil, Real(0.0),
                                               Real(0.1), rh_wilt, Real(0.008)), Real(0.008));
+}
+
+TEST(SEBSoilMoisture, SurfaceMoistureC1IsNoilhanPlantonEq19)
+{
+    // erf.radiation.seb_moisture_c1_from_soil: C1 = C1sat (d_s / 0.1 m) (w_sat / w)^(b/2 + 1)
+    // (Noilhan and Planton 1989, Eq. 19, C1sat of their Table 2), w held in [w_wilt, w_sat],
+    // with BB, MAXSMC and WLTSMC of NoahmpTable.TBL. The values were computed by a separate
+    // Python script that reads NoahmpTable.TBL itself, not from the functions tested here.
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-12) : Real(2.0e-5);
+    const auto c1 = [] (int cat, Real q, Real d_s) {
+        const NoahMPSoilParams* s = noahmp_soil_params(cat);
+        return seb_surface_moisture_c1(q, s->smc_max, s->smc_wilt, s->bb, seb_np89_c1_sat(cat), d_s);
+    };
+    struct Case { int cat; Real q; Real d_s; double expected; };
+    const Case cases[] = {
+        {6,  Real(0.30), Real(0.1),  0.7592813014018422},   // loam
+        {1,  Real(0.10), Real(0.1),  1.5263078209001002},   // sand
+        {12, Real(0.40), Real(0.1),  0.9907984520078659},   // clay
+        {6,  Real(0.30), Real(0.05), 0.3796406507009211},   // loam, half the layer depth
+        {6,  Real(0.02), Real(0.1),  183.70479268440172},   // loam below the wilting point: held there
+        {6,  Real(0.60), Real(0.1),  0.191},                // loam above saturation: C1sat
+        {8,  Real(0.25), Real(0.1),  10.593480190327412},   // silty clay loam
+    };
+    for (const Case& k : cases) {
+        EXPECT_NEAR(c1(k.cat, k.q, k.d_s), Real(k.expected), rel * Real(k.expected))
+            << "category " << k.cat << " at " << k.q << ", d_s " << k.d_s;
+    }
+    // Table 2's eleven textures, and none for the Noah-MP categories it does not have.
+    const int with[] = {1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12};
+    for (const int cat : with) { EXPECT_GT(seb_np89_c1_sat(cat), Real(0.0)) << cat; }
+    const int without[] = {-1, 0, 5, 13, 14, 15, 16, 17, 18, 19, 20};
+    for (const int cat : without) { EXPECT_EQ(seb_np89_c1_sat(cat), Real(0.0)) << cat; }
+    EXPECT_EQ(seb_np89_c1_sat(4), Real(0.153));
+    EXPECT_EQ(seb_np89_c1_sat(10), Real(0.421));
+    // C1 = 1, the balance without the option, for a soil without C1sat or invalid inputs.
+    EXPECT_EQ(seb_surface_moisture_c1(Real(0.2), Real(0.45), Real(0.05), Real(5.0), Real(0.0), Real(0.1)), Real(1.0));
+    EXPECT_EQ(seb_surface_moisture_c1(Real(0.2), Real(0.45), Real(0.0), Real(5.0), Real(0.2), Real(0.1)), Real(1.0));
+    EXPECT_EQ(seb_surface_moisture_c1(Real(0.2), Real(0.05), Real(0.05), Real(5.0), Real(0.2), Real(0.1)), Real(1.0));
+    EXPECT_EQ(seb_surface_moisture_c1(Real(0.2), Real(0.45), Real(0.05), Real(5.0), Real(0.2), Real(0.0)), Real(1.0));
+    EXPECT_EQ(seb_surface_moisture_c1(std::numeric_limits<Real>::quiet_NaN(), Real(0.45), Real(0.05),
+                                      Real(5.0), Real(0.2), Real(0.1)), Real(1.0));
+    // C1 rises as the soil dries, and C1 / d_s does not depend on d_s.
+    for (const int cat : with) {
+        const NoahMPSoilParams* s = noahmp_soil_params(cat);
+        Real prev = Real(0.0);
+        for (int n = 0; n <= 20; ++n) {
+            const Real q = s->smc_max - (s->smc_max - s->smc_wilt) * Real(n) / Real(20);
+            const Real v = c1(cat, q, Real(0.1));
+            EXPECT_GE(v, prev) << "category " << cat << " at " << q;
+            prev = v;
+            EXPECT_NEAR(c1(cat, q, Real(0.02)) / Real(0.02), v / Real(0.1), rel * v / Real(0.1));
+        }
+    }
+}
+
+TEST(SEBSoilMoisture, C1TermIntegratesEq19OverTheStep)
+{
+    // erf.radiation.seb_moisture_c1_from_soil: dq/dt = C1(q) F / (rho_w d_s) integrated over a
+    // step, for loam (category 6) and d_s = 0.1 m, against a separate RK4 integration of
+    // dq/ds = C1(q) over s in [0, x] in 200000 steps (C1 of Eq. 19, held at w_wilt below it).
+    const NoahMPSoilParams* loam = noahmp_soil_params(6);
+    ASSERT_NE(loam, nullptr);
+    const SEBMoistureC1 c = SEBMoistureC1::of_soil(loam->smc_max, loam->smc_wilt, loam->bb,
+                                                   seb_np89_c1_sat(6), Real(0.1));
+    ASSERT_TRUE(c.active());
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-10) : Real(1.0e-4);
+    struct Case { double q0, x, q1; };
+    const Case cases[] = {
+        {0.20,    0.01,   0.2261002009903262},   // rain, C1 falls as it wets
+        {0.20,   -0.01,   0.1464326069212442},   // drying, C1 rises
+        {0.08,   -0.02,  -3.5876258941960937},   // through the wilting point: C1(w_wilt) below
+        {0.40,    0.03,   0.4077513471976524},
+        {0.066,   0.0006, 0.10542446202006354},  // from the wilting point up
+    };
+    for (const Case& k : cases) {
+        EXPECT_NEAR(c.advance(Real(k.q0), Real(k.x)), Real(k.q1), rel * std::abs(Real(k.q1)))
+            << k.q0 << " " << k.x;
+    }
+    // C1 itself is Eq. 19 (seb_surface_moisture_c1), and a small step is C1 x.
+    for (const Real q : {Real(0.03), Real(0.066), Real(0.2), Real(0.439), Real(0.47)}) {
+        EXPECT_EQ(c.at(q), seb_surface_moisture_c1(q, loam->smc_max, loam->smc_wilt, loam->bb,
+                                                   seb_np89_c1_sat(6), Real(0.1)));
+        EXPECT_NEAR(c.q_of_phi(c.phi(q)), q, rel * q);
+    }
+    // dq/dx at x = 0 is C1 (a central difference).
+    const Real dx = sizeof(Real) == 8 ? Real(1.0e-6) : Real(1.0e-3);
+    EXPECT_NEAR((c.advance(Real(0.2), dx) - c.advance(Real(0.2), -dx)) / (Real(2.0) * dx),
+                c.at(Real(0.2)), sizeof(Real) == 8 ? Real(1.0e-6) : Real(5.0e-2));
+    // The update does not depend on how the water is cut into steps: ten steps are one.
+    Real q = Real(0.08);
+    for (int n = 0; n < 10; ++n) { q = c.advance(q, Real(0.003)); }
+    EXPECT_NEAR(q, c.advance(Real(0.08), Real(0.03)), rel);
+    // Default-constructed, and for a soil without a Table 2 texture, C1 = 1: q + x exactly.
+    EXPECT_EQ(SEBMoistureC1{}.advance(Real(0.2), Real(0.01)), Real(0.2) + Real(0.01));
+    const SEBMoistureC1 none = SEBMoistureC1::of_soil(loam->smc_max, loam->smc_wilt, loam->bb,
+                                                      Real(0.0), Real(0.1));
+    EXPECT_FALSE(none.active());
+    EXPECT_EQ(none.at(Real(0.2)), Real(1.0));
+}
+
+TEST(SEBSoilMoisture, GroundShareIsTheBareSoilPartOfTheTwoSourceFlux)
+{
+    using namespace erf_surface_moisture;
+    // Without a canopy all of the flux is the bare soil's.
+    EXPECT_EQ(two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.0),
+                                      Real(0.02), Real(0.9), Real(0.01)), Real(1.0));
+    // g = 0.25 (0.9 * 0.02 - 0.01) / 250 = 8e-6, c = 0.75 (0.02 - 0.01) / 150 = 5e-5:
+    // g / (g + c) = 8 / 58 = 0.13793103..., and the regularized value (a separate script)
+    // 0.1379308965518621, 1e-6 below it.
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-13) : Real(1.0e-5);
+    EXPECT_NEAR(two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.75),
+                                        Real(0.02), Real(0.9), Real(0.01)),
+                Real(0.1379308965518621), rel);
+    // Net dew while the canopy transpires (g = -2.02e-5, c = 1.3e-5): the soil takes up more
+    // than the net flux, s = 2.805495904131842 (g / (g + c) = 2.80556).
+    EXPECT_NEAR(two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.5),
+                                        Real(0.02), Real(0.3), Real(0.0161)),
+                Real(2.805495904131842), rel * Real(3.0));
+    // Through the cancellation (q_air = 0.017: g + c = 0) s is continuous and odd in g + c:
+    // 0 there, +-1.3333 at q_air -+ 1e-8 (a separate script).
+    const Real at = two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.5),
+                                            Real(0.02), Real(0.6), Real(0.017));
+    EXPECT_NEAR(at, Real(0.0), sizeof(Real) == 8 ? Real(1.0e-8) : Real(1.0));
+    if (sizeof(Real) == 8) {
+        EXPECT_NEAR(two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.5),
+                                            Real(0.02), Real(0.6), Real(0.017) + Real(1.0e-8)),
+                    Real(1.3333282966580677), Real(1.0e-6));
+        EXPECT_NEAR(two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.5),
+                                            Real(0.02), Real(0.6), Real(0.017) - Real(1.0e-8)),
+                    Real(-1.3333194076035646), Real(1.0e-6));
+    }
+    // The soil takes up vapor (rh q_sat < q_air) while the canopy transpires: a negative share.
+    EXPECT_LT(two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.5),
+                                      Real(0.02), Real(0.3), Real(0.01)), Real(0.0));
+    // Neither part carries a flux: 0.
+    EXPECT_EQ(two_source_ground_share(Real(50.0), Real(100.0), Real(200.0), Real(0.5),
+                                      Real(0.01), Real(1.0), Real(0.01)), Real(0.0));
+}
+
+TEST(SEBSoilMoisture, LeafAreaIndexWrapsBetweenDecemberAndJanuary)
+{
+    // In Noah-MP's MODIS table LAI_JAN = LAI_DEC for every category, so the table cannot
+    // show the wrap of months 0 -> 12 and 13 -> 1. Monthly values 1 (January) ... 12
+    // (December): at 00:00 on 1 January (T = 0) the weights are one half on December and
+    // one half on January, 6.5; on day 5, T = 60/365 and w(Dec) = 0.5 - T; on day 364.5,
+    // w(Dec) = 12.5 - 12 * 364.5 / 365; on day 200 (mid-July), between July and August.
+    NoahMPVegetationParams p{};
+    for (int m = 0; m < 12; ++m) { p.lai[m] = Real(m + 1); }
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-13) : Real(1.0e-6);
+    const Real n = Real(365.0);
+    struct Case { double day, north, south; };
+    const Case cases[] = {
+        {0.0,   6.5,               6.5},
+        {5.0,   4.691780821917808, 6.664383561643835},
+        {364.5, 6.680821917808226, 6.483561643835617},
+        {200.0, 7.075342465753424, 1.0753424657534247},
+    };
+    for (const Case& k : cases) {
+        EXPECT_NEAR(noahmp_leaf_area_index(p, Real(k.day), n, false), Real(k.north), rel * Real(k.north)) << k.day;
+        EXPECT_NEAR(noahmp_leaf_area_index(p, Real(k.day), n, true), Real(k.south), rel * Real(k.south)) << k.day;
+    }
+}
+
+TEST(SEBSoilMoisture, LeafAreaIndexAtAModelDate)
+{
+    // erf.radiation.seb_leaf_area_index_follows_date: the leaf area index of land-use category
+    // 10 (grassland) at UTC epoch times, against a separate Python script that reads
+    // NoahmpTable.TBL and writes Noah-MP's interpolation out itself.
+    const NoahMPVegetationParams* grass = noahmp_vegetation_params(10);
+    ASSERT_NE(grass, nullptr);
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-12) : Real(2.0e-5);
+    struct Case { const char* when; double north; double south; };
+    const Case cases[] = {
+        {"2026-04-01 00:00:00", 0.6458904109589041, 0.654109589041096},
+        {"2026-04-11 00:00:00", 0.6787671232876712, 0.6212328767123286},
+        {"2026-04-01 06:00:00", 0.6467123287671233, 0.6532876712328766},
+        {"2024-02-29 12:00:00", 0.5450819672131147, 1.1393442622950822},
+        {"2026-12-31 23:00:00", 0.4,                3.2493150684931495},
+    };
+    const std::string fmt = "%Y-%m-%d %H:%M:%S";
+    for (const Case& k : cases) {
+        const double epoch = static_cast<double>(getEpochTime(k.when, fmt));
+        Real lai = Real(-1.0);
+        std::string date;
+        ASSERT_TRUE(noahmp_leaf_area_index_at(*grass, epoch, false, lai, date));
+        EXPECT_EQ(date, std::string(k.when));
+        EXPECT_NEAR(lai, Real(k.north), rel * Real(k.north)) << k.when;
+        ASSERT_TRUE(noahmp_leaf_area_index_at(*grass, epoch, true, lai, date));
+        EXPECT_NEAR(lai, Real(k.south), rel * Real(k.south)) << k.when << " (south)";
+        // The value the start-up takes from start_datetime, bit for bit.
+        Real day = 0, days = 0;
+        ASSERT_TRUE(noahmp_day_of_year(k.when, day, days));
+        ASSERT_TRUE(noahmp_leaf_area_index_at(*grass, epoch, false, lai, date));
+        EXPECT_EQ(lai, noahmp_leaf_area_index(*grass, day, days, false));
+    }
 }

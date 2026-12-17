@@ -74,13 +74,15 @@ void make_mom_sources (int level,
                        const LargeScaleForcingData& lsf_data,
                        std::unique_ptr<amrex::MultiFab>& lsf_tendencies,
                        const eb_& ebfact,
-                       bool is_slow_step)
+                       bool is_slow_step,
+                       double if_level_creation_time)
 {
     BL_PROFILE_REGION("erf_make_mom_sources()");
 
     Real time = static_cast<Real>(time_d);
 
     Box domain(geom.Domain());
+    const bool periodic_z = solverChoice.dycore_periodic_z(geom.isPeriodic(2), level);
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom.InvCellSizeArray();
 
     // Initialize sources to zero each time we may use them
@@ -380,7 +382,8 @@ void make_mom_sources (int level,
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
         Box tbz = mfi.nodaltilebox(2);
-        if (tbz.bigEnd(2) == domain.bigEnd(2)+1) tbz.growHi(2,-1);
+        // The top face is the bottom face's periodic image when the dycore treats z as periodic
+        if (!periodic_z && tbz.bigEnd(2) == domain.bigEnd(2)+1) tbz.growHi(2,-1);
 
         const Array4<const Real>& cell_data = S_data[IntVars::cons].array(mfi);
         const Array4<const Real>&     rho_u = S_data[IntVars::xmom].array(mfi);
@@ -850,15 +853,25 @@ void make_mom_sources (int level,
         // *****************************************************************************
         // 9b. Add immersed source terms for buildings
         // *****************************************************************************
-        if (solverChoice.use_building_immersed_forcing(geom) &&
+        if (solverChoice.use_building_immersed_forcing(level, geom) &&
            ((is_slow_step && !use_ImmersedForcing_fast) || (!is_slow_step && use_ImmersedForcing_fast))) {
-
-            ImmersedForcingBuildings_Xmom(tbx, u, v, w, cell_data, t_blank_arr, t_blank_xface_arr,
-                                          z_cc_arr, xmom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
-            ImmersedForcingBuildings_Ymom(tby, u, v, w, cell_data, t_blank_arr, t_blank_yface_arr,
-                                          z_cc_arr, ymom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
-            ImmersedForcingBuildings_Zmom(tbz, u, v, w, cell_data, t_blank_arr, t_blank_zface_arr,
-                                          z_cc_arr, zmom_src_arr, geom, solverChoice, dt, is_slow_step, l_if_drag_in_projection);
+            const Real age = amrex::max(Real(0), time - static_cast<Real>(if_level_creation_time));
+            const Real delay = solverChoice.if_momentum_ramp_delay;
+            const Real duration = solverChoice.if_momentum_ramp_duration;
+            const Real factor = (age <= delay && (delay > zero || duration > zero)) ? zero
+                              : (duration > zero ? amrex::min(one, (age - delay) / duration) : one);
+            const Real effective_cd = factor * solverChoice.if_Cd_momentum;
+            if (effective_cd > zero) {
+                ImmersedForcingBuildings_Xmom(tbx, u, v, w, cell_data, t_blank_arr, t_blank_xface_arr,
+                                              z_cc_arr, xmom_src_arr, geom, solverChoice, dt,
+                                              is_slow_step, l_if_drag_in_projection, effective_cd);
+                ImmersedForcingBuildings_Ymom(tby, u, v, w, cell_data, t_blank_arr, t_blank_yface_arr,
+                                              z_cc_arr, ymom_src_arr, geom, solverChoice, dt,
+                                              is_slow_step, l_if_drag_in_projection, effective_cd);
+                ImmersedForcingBuildings_Zmom(tbz, u, v, w, cell_data, t_blank_arr, t_blank_zface_arr,
+                                              z_cc_arr, zmom_src_arr, geom, solverChoice, dt,
+                                              is_slow_step, l_if_drag_in_projection, effective_cd);
+            }
         }
 
         // *****************************************************************************

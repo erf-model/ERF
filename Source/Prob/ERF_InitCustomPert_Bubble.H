@@ -24,7 +24,9 @@
 
     const int khi = geomdata.Domain().bigEnd()[2];
 
-    AMREX_ALWAYS_ASSERT(bx.length()[2] == khi+1);
+    // The background profile below covers the whole column and is read at each cell's own k,
+    //    so a box may hold any part of the column (grids split in z, a refined patch aloft)
+    AMREX_ALWAYS_ASSERT(bx.smallEnd(2) >= 0 && bx.bigEnd(2) <= khi);
 
     const Real dz        = geomdata.CellSize()[2];
     const Real rdOcp     = sc.rdOcp;
@@ -64,10 +66,10 @@
 
         if (use_z_phys) {
             HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(),h_p.data(),h_q_v.data(),m_zlevels_stag[lev].data(),khi,
-                                                     qt_init,eq_pot_temp,sat_method,false);
+                                                     qt_init,eq_pot_temp,sat_method,sc.gravity,false);
         } else {
             HSEutils::init_isentropic_hse_no_terrain(h_t.data(), h_r.data(),h_p.data(),h_q_v.data(),dz,geomdata.ProbLo(2),khi,
-                                                     qt_init,eq_pot_temp,sat_method,false);
+                                                     qt_init,eq_pot_temp,sat_method,sc.gravity,false);
         }
 
         Gpu::copyAsync(Gpu::hostToDevice, h_r.begin(), h_r.end(), d_r.begin());

@@ -10,6 +10,7 @@
 #include <AMReX_PlotFileUtil.H>
 #include "ERF.H"
 
+#include <array>
 #include <iomanip>
 #include <limits>
 #include <optional>
@@ -671,6 +672,10 @@ void SLM::init_from_inputs ()
         amrex::Abort("SLM: slm.veg_dataset = usgs is not supported when initializing from WRFInput or Metgrid; "
                      "land-category handling assumes MODIS numbering (water = 17, lake = 21)");
     }
+    if (interpolate_lai && amrex::toLower(veg_dataset) == "usgs") {
+        amrex::Abort("SLM: slm.interpolate_lai requires slm.veg_dataset = modis; "
+                     "seasonal LAI/SAI handling assumes MODIS land-category numbering");
+    }
 
     if (use_param_file) {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(use_wrf_lai != use_param_file, "Cannot use parameter file and parameter table, must choose one method");
@@ -800,8 +805,44 @@ void SLM::init_from_inputs ()
     }
 
     if (interpolate_lai) {
-        pp.gettable("lai", lai_table);
-        pp.gettable("sai", sai_table);
+        const bool have_input_lai = pp.contains("lai");
+        const bool have_input_sai = pp.contains("sai");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(have_input_lai == have_input_sai,
+            "SLM: slm.lai and slm.sai must be supplied together");
+
+        if (have_input_lai) {
+            // Explicit input tables take precedence over the parameter-file climatology.
+            pp.gettable("lai", lai_table);
+            pp.gettable("sai", sai_table);
+        } else if (use_param_file) {
+            const auto& veg_params = full_params.at("noahmp_modis_parameters");
+            const std::array<const char*, 12> month_names = {
+                "jan", "feb", "mar", "apr", "may", "jun",
+                "jul", "aug", "sep", "oct", "nov", "dec"};
+
+            auto load_monthly_table = [&veg_params, &month_names] (
+                const char* prefix, std::vector<std::vector<Real>>& table)
+            {
+                table.clear();
+                for (const char* month : month_names) {
+                    const std::string name = std::string(prefix) + "_" + month;
+                    const auto parameter = std::find_if(
+                        veg_params.begin(), veg_params.end(),
+                        [&name] (const auto& entry) { return entry.first == name; });
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(parameter != veg_params.end(),
+                        "SLM: parameter file is missing '" + name + "' required for "
+                        "slm.interpolate_lai");
+                    table.emplace_back(parameter->second.begin(), parameter->second.end());
+                }
+            };
+
+            load_monthly_table("lai", lai_table);
+            load_monthly_table("sai", sai_table);
+            amrex::Print() << " SLM: monthly LAI/SAI loaded from " << parameter_file << std::endl;
+        } else {
+            pp.gettable("lai", lai_table);
+            pp.gettable("sai", sai_table);
+        }
 
         // validate LAI and SAI tables
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(static_cast<int>(lai_table.size()) == 12, "Invalid LAI table size, expected values for all 12 months");
@@ -3339,6 +3380,24 @@ void SLM::UpdateLAI (const amrex::MFIter &mfi)
         });
 
         UpdateLAIParameters(mfi);
+    }
+
+    // The 3-D lai field is the WRF-compatible input/output field written in
+    // plt_lsm_*.  Keep its two surface copies synchronized with SLM's local
+    // value so it agrees with LAI in plt_lsm_2D_* after either update method.
+    if (interpolate_lai || use_wrf_lai) {
+        Box box = mfi.tilebox();
+        box.makeSlab(2, 0);
+        auto lai_input_arr = lsm_fab_vars[LsmVar_SLM::lai]->array(mfi);
+        auto LAI_arr = LAI.const_array(mfi);
+        auto landmask_arr = landmask.const_array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+        {
+            if (landmask_arr(i, j, 0) == 1) {
+                lai_input_arr(i, j, d_khi_lsm) = LAI_arr(i, j, 0);
+                lai_input_arr(i, j, 0) = LAI_arr(i, j, 0);
+            }
+        });
     }
 }
 

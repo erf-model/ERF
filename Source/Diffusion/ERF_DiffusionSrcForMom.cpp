@@ -101,25 +101,28 @@ DiffusionSrcForMom (const Box& bxx, const Box& bxy , const Box& bxz,
     } else if (l_stretched_dz) { // Stretched dz
 
         auto dz_ptr = stretched_dz_d.data();
+        const int nz_dz = static_cast<int>(stretched_dz_d.size());
 
         ParallelFor(bxx, bxy, bxz,
         [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
             Real mfsq = mf_ux(i,j,0) * mf_uy(i,j,0);
+            const int kw = (k % nz_dz + nz_dz) % nz_dz;
 
             Real diffContrib  = ( (tau11(i  , j  , k  ) - tau11(i-1, j  ,k  )) * dxinv * mfsq // Contribution to x-mom eqn from diffusive flux in x-dir
                                 + (tau12(i  , j+1, k  ) - tau12(i  , j  ,k  )) * dyinv * mfsq // Contribution to x-mom eqn from diffusive flux in y-dir
-                                + (tau13(i  , j  , k+1) - tau13(i  , j  ,k  )) / dz_ptr[k] ); // Contribution to x-mom eqn from diffusive flux in z-dir;
+                                + (tau13(i  , j  , k+1) - tau13(i  , j  ,k  )) / dz_ptr[kw] ); // Contribution to x-mom eqn from diffusive flux in z-dir;
 
             rho_u_rhs(i,j,k) -= diffContrib;
         },
         [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
             Real mfsq = mf_vx(i,j,0) * mf_vy(i,j,0);
+            const int kw = (k % nz_dz + nz_dz) % nz_dz;
 
             Real diffContrib  = ( (tau21(i+1, j  , k  ) - tau21(i  , j  , k  )) * dxinv * mfsq // Contribution to y-mom eqn from diffusive flux in x-dir
                                 + (tau22(i  , j  , k  ) - tau22(i  , j-1, k  )) * dyinv * mfsq // Contribution to y-mom eqn from diffusive flux in y-dir
-                                + (tau23(i  , j  , k+1) - tau23(i  , j  , k  )) / dz_ptr[k] ); // Contribution to y-mom eqn from diffusive flux in z-dir;
+                                + (tau23(i  , j  , k+1) - tau23(i  , j  , k  )) / dz_ptr[kw] ); // Contribution to y-mom eqn from diffusive flux in z-dir;
 
             rho_v_rhs(i,j,k) -= diffContrib;
         },
@@ -127,9 +130,11 @@ DiffusionSrcForMom (const Box& bxx, const Box& bxy , const Box& bxz,
         {
             Real mfsq = mf_mx(i,j,0) * mf_my(i,j,0);
 
-            // Note: We don't compute a source term for z-momentum on the bottom or top domain boundary (from erf_slow_rhs_pre)
-            //Real dzinv_loc = (k == 0) ? one / dz_ptr[k] : two / (dz_ptr[k] + dz_ptr[k-1]);
-            Real dzinv_loc = two / (dz_ptr[k] + dz_ptr[k-1]);
+            // Wrap indices so z-periodic domain-end w-faces (k == 0 and k == nz_dz)
+            // evaluate the seam spacing 2 / (dz[0] + dz[nz_dz-1]) safely.
+            const int k_hi = (k % nz_dz + nz_dz) % nz_dz;
+            const int k_lo = ((k - 1) % nz_dz + nz_dz) % nz_dz;
+            Real dzinv_loc = two / (dz_ptr[k_hi] + dz_ptr[k_lo]);
 
             Real diffContrib  = ( (tau31(i+1, j  , k  ) - tau31(i  , j  , k  )) * dxinv * mfsq // Contribution to z-mom eqn from diffusive flux in x-dir
                                 + (tau32(i  , j+1, k  ) - tau32(i  , j  , k  )) * dyinv * mfsq // Contribution to z-mom eqn from diffusive flux in y-dir

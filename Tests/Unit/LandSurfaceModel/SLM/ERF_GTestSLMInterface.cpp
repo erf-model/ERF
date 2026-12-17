@@ -523,6 +523,11 @@ protected:
     LandSurface land_surface;
 };
 
+void advance_land_level (LandSurface& land_surface, SLMTestState& state, int nsteps,
+                         amrex::Real time_offset = amrex::Real(0.0),
+                         int terrain_landmask = 1);
+void set_level_atmosphere (SLMTestState& state);
+
 TEST_F(SLMInterfaceTest, ExposesCurrentStateAndFluxContract)
 {
     const std::vector<std::string> expected_data_names{
@@ -1541,6 +1546,108 @@ TEST_F(SLMInterfaceTest, WRFInputRequiresParameterFile)
     }
 }
 
+TEST_F(SLMInterfaceTest, MonthlyLaiAndSaiInputsMustBeSuppliedTogether)
+{
+    ScopedThrowOnAbort throw_on_abort;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+
+    for (const char* input : {"lai", "sai"}) {
+        pp.add(input, "0.0");
+        try {
+            initialize_multilevel(1);
+            ADD_FAILURE() << "expected an abort when only slm." << input << " is supplied";
+        } catch (const amrex::RuntimeError& e) {
+            EXPECT_NE(std::string(e.what()).find("slm.lai and slm.sai"), std::string::npos)
+                << e.what();
+        }
+        pp.remove(input);
+    }
+
+    pp.remove("interpolate_lai");
+}
+
+TEST_F(SLMInterfaceTest, SeasonalLaiRejectsUsgsLandCategories)
+{
+    ScopedSLMParameterFile parameter_file;
+    ScopedThrowOnAbort throw_on_abort;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    pp.add("veg_dataset", "usgs");
+    try {
+        initialize_multilevel(1);
+        ADD_FAILURE() << "expected an abort for USGS seasonal LAI/SAI";
+    } catch (const amrex::RuntimeError& e) {
+        EXPECT_NE(std::string(e.what()).find("interpolate_lai requires"), std::string::npos)
+            << e.what();
+    }
+    pp.remove("veg_dataset");
+    pp.remove("interpolate_lai");
+}
+
+// plt_lsm writes the WRF-compatible 3-D lai field, while plt_lsm_2D writes SLM's
+// local LAI.  The surface plane must follow the seasonal update rather than retain
+// the value copied from the initial input state. This also verifies that the
+// parameter-file climatology supplies both tables without explicit slm.lai/slm.sai.
+TEST_F(SLMInterfaceTest, SeasonalLaiSynchronizesWrfCompatibleSurfaceField)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    initialize_multilevel(1);
+
+    auto& level = *multilevel_states[0];
+    set_level_atmosphere(level);
+    get_slm_data(land_surface, 0, "vegtype")->setVal(10.0);
+    get_slm_data(land_surface, 0, "soiltype")->setVal(1.0);
+    get_slm_data(land_surface, 0, "lai")->setVal(9.0);
+    advance_land_level(land_surface, level, 1);
+
+    const auto* lai = get_slm_data(land_surface, 0, "lai");
+    const amrex::IntVect surface(AMREX_D_DECL(0, 0, -1));
+    EXPECT_NEAR(value_at(*lai, surface), amrex::Real(0.4), amrex::Real(1.0e-6));
+
+    // On 16 June at noon, category 10 interpolates 15.5/30 of the way from the
+    // June (LAI = 3.0, SAI = 0.4) to July (LAI = 3.5, SAI = 0.8) table rows.
+    const amrex::Real june_16_noon = amrex::Real(166.5 * 86400.0);
+    advance_land_level(land_surface, level, 1, june_16_noon - amrex::Real(0.3));
+    const amrex::Real expected_lai = amrex::Real(3.0 + 0.5 * 15.5 / 30.0);
+    const amrex::Real expected_sai = amrex::Real(0.4 + 0.4 * 15.5 / 30.0);
+    EXPECT_NEAR(value_at(*lai, surface), expected_lai, amrex::Real(1.0e-6));
+
+    // mw_mx is calculated from both fields, so this independently verifies that
+    // the parameter-file SAI table is loaded and interpolated with LAI.
+    const std::filesystem::path checkpoint = erf_gtest_temp_path("erf_slm_unit_seasonal_lai");
+    std::filesystem::remove_all(checkpoint);
+    std::filesystem::create_directories(checkpoint / "Level_0");
+    land_surface.WriteCheckpoint(0, checkpoint.string());
+    const auto [mw_mx_lo, mw_mx_hi] = read_checkpoint_range(checkpoint, 0, "mw_mx");
+    const amrex::Real expected_mw_mx = amrex::Real(0.1) * (expected_lai + expected_sai);
+    EXPECT_NEAR(mw_mx_lo, expected_mw_mx, amrex::Real(1.0e-6));
+    EXPECT_NEAR(mw_mx_hi, expected_mw_mx, amrex::Real(1.0e-6));
+    std::filesystem::remove_all(checkpoint);
+
+    pp.remove("interpolate_lai");
+}
+
+TEST_F(SLMInterfaceTest, SeasonalLaiLeavesWaterInputFieldUnchanged)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    initialize_multilevel(1);
+
+    auto& level = *multilevel_states[0];
+    set_level_atmosphere(level);
+    auto* lai = get_slm_data(land_surface, 0, "lai");
+    lai->setVal(9.0);
+    advance_land_level(land_surface, level, 1, amrex::Real(0.0), 0);
+
+    const amrex::IntVect surface(AMREX_D_DECL(0, 0, -1));
+    EXPECT_NEAR(value_at(*lai, surface), amrex::Real(9.0), amrex::Real(1.0e-6));
+    pp.remove("interpolate_lai");
+}
+
 // Motivation: ISLTYP 17-19 used to fall into the default case, which set sand = clay = -100%
 // and made the thermal soil properties wrong.  Categories 8 and 9 follow the STAS table.
 TEST_F(SLMInterfaceTest, SoilCategoriesSetSandAndClay)
@@ -1609,7 +1716,8 @@ TEST_F(SLMInterfaceTest, SoilCategoriesOutsideRangeAbortOnLandOnly)
  * Couples level 0 of the fixture to its atmosphere, all of it land, and advances it by
  * nsteps steps of 0.3 s.
  */
-void advance_land_level (LandSurface& land_surface, SLMTestState& state, const int nsteps)
+void advance_land_level (LandSurface& land_surface, SLMTestState& state, const int nsteps,
+                         const amrex::Real time_offset, const int terrain_landmask)
 {
     const auto lsm_box = get_slm_data(land_surface, 0, "tsurf")->boxArray();
     const auto lsm_dm = get_slm_data(land_surface, 0, "tsurf")->DistributionMap();
@@ -1622,7 +1730,7 @@ void advance_land_level (LandSurface& land_surface, SLMTestState& state, const i
     sst[0][0] = std::make_unique<amrex::MultiFab>(surface_box, lsm_dm, 1, amrex::IntVect(0));
     landmask[0][0] = std::make_unique<amrex::iMultiFab>(surface_box, lsm_dm, 1, amrex::IntVect(0));
     sst[0][0]->setVal(301.0);
-    landmask[0][0]->setVal(1);
+    landmask[0][0]->setVal(terrain_landmask);
 
     amrex::MultiFab precip(surface_box, lsm_dm, 1, amrex::IntVect(0));
     precip.setVal(0.0);
@@ -1631,7 +1739,7 @@ void advance_land_level (LandSurface& land_surface, SLMTestState& state, const i
         land_surface.Update_Lsm_Vars_Lev(0, state.cons, state.uvel, state.vvel);
         land_surface.set_LSM_terrain_inputs(0, sst, landmask);
         land_surface.set_LSM_precip_input(0, &precip);
-        const amrex::Real t = amrex::Real(0.3) * (n + 1);
+        const amrex::Real t = time_offset + amrex::Real(0.3) * (n + 1);
         land_surface.Advance(0, amrex::Real(0.3), t, amrex::Real(0.0));
     }
 }

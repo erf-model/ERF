@@ -303,6 +303,7 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 //    leaves levels lev and below as they were
                 FillCoupledCurrentOnFinerLevels(lev+1);
                 FillCoupledSSTOnFinerLevels(lev+1);
+                StartFinerA2OPrecipSnapshots();
 
                 // mark that we have regridded this level already
                 for (int k = lev; k <= finest_level; ++k) {
@@ -318,10 +319,10 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 // lowered fixed dt applies from the next coarse step
                 CheckFixedDtCFLLimitAfterRegrid(lev);
 
-                // A regridded level over steep terrain may need the variable beta_s before
+                // A regridded level over steep terrain may need a larger beta_s before
                 // its first substep, not at the next ComputeDt
                 for (int k = lev+1; k <= finest_level; ++k) {
-                    CheckVariableBetaS(k);
+                    CheckBetaSStability(k);
                 }
 
                 // The terrain under each regridded level has moved with its
@@ -344,6 +345,10 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
     // finer level's clock cannot drift away from its parent's over many steps.
     t_old[lev] = time;
     t_new[lev] = time + dt[lev];
+    // With erf.radiation.seb_leaf_area_index_follows_date, the leaf area index of the
+    // level at the start of its step (a no-op otherwise); a level a regrid has just made
+    // has had no step yet.
+    force_restore_land.set_model_time(lev, start_time + t_old[lev]);
 
     if (Verbose()) {
         amrex::Print() << "[Level " << lev << " step " << istep[lev]+1 << "] ";
@@ -367,6 +372,8 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
 
     // Advance a single level for a single time step
     Advance(lev, time, dt[lev], istep[lev], nsubsteps[lev]);
+    // ... and at its end, the value the next step takes, which the outputs show.
+    force_restore_land.set_model_time(lev, start_time + t_new[lev]);
 
     if (sbm_state_manager) {
         std::string diagnostic;
@@ -396,6 +403,17 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
         // The finer level has now reached this level's new time; make the two agree
         // exactly rather than to within the roundoff of summing its substeps.
         t_new[lev+1] = t_new[lev];
+        // ... and the finer levels' leaf area index takes that time too (no round-off
+        // between the levels' model dates).
+        for (int flev = lev + 1; flev <= finest_level; ++flev) {
+            force_restore_land.set_model_time(flev, start_time + t_new[lev]);
+        }
+
+        // Two-way coupling: the finer level onto this one, before this level's next step resets
+        // the flux register of their interface.  Level 0 is synchronized in post_timestep.
+        if (solverChoice.coupling_type == CouplingType::TwoWay && lev > 0) {
+            synchronize_with_finer(lev);
+        }
 #ifdef ERF_USE_FIRE
         // A fire on a finer level has reached this time too; its fields take the same time
         if (m_fire_coupler && m_fire_coupler->level() > lev) {

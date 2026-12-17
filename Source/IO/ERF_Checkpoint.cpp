@@ -5,12 +5,14 @@
 #include <iostream>
 #include "ERF_Constants.H"
 #include <fstream>
+#include <iterator>
 #include <cmath>
 #include <sstream>
 #include <vector>
 #include <string>
 
 #include "ERF.H"
+#include "ERF_ReadFromWRFInput.H"
 #include "AMReX_ParmParse.H"
 #include "AMReX_PlotFileUtil.H"
 #include "ERF_ReadFromERFBdy.H"
@@ -285,10 +287,12 @@ ERF::WriteCheckpointFile () const
            }
        }
 
-       // erf.use_variable_beta_s turned on during the run (ERF::CheckVariableBetaS).  The level
-       // that needed it may no longer exist on restart, so the switch itself is kept
-       if (solverChoice.auto_variable_beta_s && solverChoice.use_variable_beta_s) {
-           std::string BetaSFileName(checkpointname + "/variable_beta_s");
+       // erf.beta_s raised during the run to the stability limit of the terrain
+       // (ERF::CheckBetaSStability).  The level that needed it may no longer exist on restart, and
+       // a moving terrain may since have flattened, so the raised value itself is kept, with the
+       // inputs it was raised from
+       if (solverChoice.auto_raise_beta_s && solverChoice.beta_s > solverChoice.beta_s_input) {
+           std::string BetaSFileName(checkpointname + "/raised_beta_s");
            std::ofstream BetaSFile;
            BetaSFile.open(BetaSFileName.c_str(), std::ofstream::out   |
                                                  std::ofstream::trunc |
@@ -296,7 +300,10 @@ ERF::WriteCheckpointFile () const
            if(! BetaSFile.good()) {
                FileOpenFailed(BetaSFileName);
            } else {
-               BetaSFile << 1 << "\n";
+               BetaSFile.precision(17);
+               BetaSFile << static_cast<double>(solverChoice.beta_s_input)  << " "
+                         << static_cast<double>(solverChoice.beta_s_lambda) << " "
+                         << static_cast<double>(solverChoice.beta_s)        << "\n";
            }
        }
 
@@ -591,6 +598,11 @@ ERF::WriteCheckpointFile () const
             VisMF::Write(mf_rad, amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "Qrad"));
         }
 
+        // The lagged microphysical heating (erf.lagged_mp_heating)
+        if (solverChoice.lagged_mp_heating && mp_heating[lev]) {
+            VisMF::Write(*mp_heating[lev], amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "MPHeating"));
+        }
+
         // SHOC's carried state: its turbulence and buoyancy flux from its last call, and the
         // cloud fraction radiation reads before its next one
         if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_carried_state()) {
@@ -751,6 +763,22 @@ ERF::WriteCheckpointFile () const
                                                                     "SOILTYPE_" + std::to_string(nt)));
                 }
             }
+
+            if (underlying_lmask_lev[lev]) {
+                MultiFab underlying_at_t(ba2d[lev], dmap[lev], 1, ng);
+                for (MFIter mfi(underlying_at_t); mfi.isValid(); ++mfi) {
+                    const Box& bx = mfi.growntilebox();
+                    Array4<int>  const& src_arr = underlying_lmask_lev[lev]->array(mfi);
+                    Array4<Real> const& dst_arr = underlying_at_t.array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                    {
+                        dst_arr(i,j,k) = Real(src_arr(i,j,k));
+                    });
+                }
+                VisMF::Write(underlying_at_t,
+                             MultiFabFileFullPrefix(lev, checkpointname, "Level_",
+                                                    "LMASK_UNDERLYING_0"));
+            }
         }
 
         if (urb_frac_lev[lev][0]) {
@@ -825,6 +853,39 @@ ERF::WriteCheckpointFile () const
 #endif
     } // for lev
 
+    if (solverChoice.lsm_type == LandSurfaceType::NOAHMP) {
+        // Ensure all ranks have finished collective NetCDF writes before rank 0
+        // stamps per-payload identity attributes and writes noahmp_restart/Manifest.
+        ParallelDescriptor::Barrier();
+        std::vector<erf_wrf_nest::NoahmpRestartEntry> manifest_entries;
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            if (!lsm.Runs_Own_Land_Driver(lev)) { continue; }
+            auto lev_entries = lsm.Get_Lsm_Restart_Entries(lev);
+            manifest_entries.insert(manifest_entries.end(), lev_entries.begin(), lev_entries.end());
+        }
+        if (ParallelDescriptor::IOProcessor() && !manifest_entries.empty()) {
+            const std::string LsmRestartDir(checkpointname + "/noahmp_restart");
+            amrex::UtilCreateDirectory(LsmRestartDir, 0755);
+#ifdef ERF_USE_NETCDF
+            for (const auto& entry : manifest_entries) {
+                const std::string nc_path = LsmRestartDir + "/" + entry.file;
+                std::string stamp_err;
+                if (!write_noahmp_restart_nc_identity(nc_path, entry, stamp_err)) {
+                    amrex::Abort(stamp_err);
+                }
+            }
+#endif
+            const std::string ManifestFile(LsmRestartDir + "/Manifest");
+            std::ofstream mout(ManifestFile, std::ios::out | std::ios::trunc);
+            if (!mout) {
+                amrex::Abort("Failed to write Noah-MP restart manifest '" + ManifestFile + "'.");
+            }
+            mout << erf_wrf_nest::format_noahmp_restart_manifest(manifest_entries);
+            mout.close();
+        }
+        ParallelDescriptor::Barrier();
+    }
+
      // The wrfinput land and soil fields that no land model takes (none for most runs)
      wrf_surface_fields.write_checkpoint(checkpointname, finest_level+1);
 
@@ -865,6 +926,17 @@ ERF::WriteCheckpointFile () const
         m_SurfaceModel->WriteCheckpoint(checkpointname);
     }
 
+    if (solverChoice.if_momentum_ramp_delay > zero || solverChoice.if_momentum_ramp_duration > zero) {
+        if (ParallelDescriptor::IOProcessor()) {
+            const std::string filename = checkpointname + "/IFMomentumLevelCreationTime";
+            std::ofstream output(filename);
+            if (!output.good()) { FileOpenFailed(filename); }
+            output.precision(17);
+            output << if_level_creation_time.size() << '\n';
+            for (double creation_time : if_level_creation_time) { output << creation_time << '\n'; }
+        }
+    }
+
     // Write zlevels to its own directory and read it as well, similar to bdy data
     if (ParallelDescriptor::IOProcessor()) {
         std::string ZLevelsFileName(checkpointname + "/zlevels");
@@ -892,7 +964,7 @@ ERF::WriteCheckpointFile () const
 #ifdef ERF_USE_NETCDF
             //
             // The height of the top of the domain that the wrfinput path derived from PH/PHB
-            // at level 0.  zlevels_stag does not carry it: with erf.avg_grid_faces_to_nodes
+            // at level 0.  zlevels_stag does not carry it: with erf.terrain_reconstruction = Average
             // the vertical grid is never rebuilt from z_top, so the two differ there.  A level
             // created from a wrfinput file AFTER a restart -- a nest whose start time has not
             // been reached yet when the checkpoint was written -- builds its terrain from this
@@ -900,6 +972,10 @@ ERF::WriteCheckpointFile () const
             // before this line simply ends after the per-level data.
             //
             ZLevelsFile << z_top << "\n";
+
+            // The method that built that terrain, so that a restart can say when a level it
+            // builds from a file later would be built differently
+            ZLevelsFile << amrex::getEnumNameString(solverChoice.terrain_reconstruction) << "\n";
 #endif
         }
     }
@@ -1601,6 +1677,23 @@ ERF::ReadCheckpointFile ()
 
 #ifdef ERF_USE_NETCDF
             isz >> z_top;
+
+            // Absent from a checkpoint written before it was stored
+            std::string chk_reconstruction;
+            if (isz >> chk_reconstruction) {
+                std::string const inputs_reconstruction =
+                    amrex::getEnumNameString(solverChoice.terrain_reconstruction);
+                bool const from_file = solverChoice.init_type == InitType::WRFInput ||
+                                       solverChoice.init_type == InitType::Metgrid;
+                if (from_file && amrex::toLower(chk_reconstruction) != amrex::toLower(inputs_reconstruction)) {
+                    Print() << "WARNING: the terrain in this checkpoint was built with "
+                               "erf.terrain_reconstruction = " << amrex::toLower(chk_reconstruction)
+                            << ", but the inputs ask for " << amrex::toLower(inputs_reconstruction)
+                            << ".  A level built from a file after this restart uses "
+                            << amrex::toLower(inputs_reconstruction)
+                            << ", so its terrain will not match the levels read from the checkpoint.\n";
+                }
+            }
 #endif
         } // zlevels file exists
 
@@ -1610,15 +1703,16 @@ ERF::ReadCheckpointFile ()
         // restart does not do, so without the value just read it would stay at zero and any
         // level created from a wrfinput file later in the run would build a degenerate
         // vertical grid.  Fall back to the top of the level-0 grid for a checkpoint written
-        // before z_top was stored; that is exactly z_top unless avg_grid_faces_to_nodes is
-        // set, in which case the vertical grid was never rebuilt from it and we cannot know.
+        // before z_top was stored; that is exactly z_top unless terrain_reconstruction is
+        // Average, in which case the vertical grid was never rebuilt from it and we cannot know.
         //
         if (z_top == zero && !zlevels_stag.empty() && !zlevels_stag[0].empty()) {
             z_top = zlevels_stag[0].back();
-            if (solverChoice.init_type == InitType::WRFInput && solverChoice.avg_grid_faces_to_nodes) {
+            if (solverChoice.init_type == InitType::WRFInput &&
+                solverChoice.terrain_reconstruction == NodalTerrainReconstruction::Average) {
                 Print() << "WARNING: this checkpoint does not store z_top; falling back to the top "
                            "of the level-0 grid (" << z_top << " m), which with "
-                           "erf.avg_grid_faces_to_nodes is not the value the original run used.\n";
+                           "erf.terrain_reconstruction = average is not the value the original run used.\n";
             }
         }
 #endif
@@ -1740,6 +1834,32 @@ ERF::ReadCheckpointFile ()
             }
             msg += ". See ERF issue 4225.";
             Abort(msg);
+        }
+    }
+
+    if (solverChoice.if_momentum_ramp_delay > zero || solverChoice.if_momentum_ramp_duration > zero) {
+        const std::string filename = restart_chkfile + "/IFMomentumLevelCreationTime";
+        if (FileExists(filename)) {
+            Vector<char> chars;
+            ParallelDescriptor::ReadAndBcastFile(filename, chars);
+            std::istringstream input(std::string(chars.dataPtr()));
+            int count = 0;
+            input >> count;
+            if (count != static_cast<int>(if_level_creation_time.size())) {
+                Abort("Invalid level count in " + filename);
+            }
+            for (double& creation_time : if_level_creation_time) {
+                if (!(input >> creation_time)) { Abort("Invalid creation time in " + filename); }
+            }
+        } else {
+            // Older checkpoints have no ramp state. Their existing levels have already
+            // been running without this ramp; keep their drag fully active.
+            for (int lev = 0; lev <= finest_level; ++lev) {
+                if_level_creation_time[lev] = t_new[lev] -
+                    solverChoice.if_momentum_ramp_delay - solverChoice.if_momentum_ramp_duration;
+            }
+            Print() << "NOTE: restart checkpoint has no immersed momentum ramp state; "
+                       "existing levels retain full building drag.\n";
         }
     }
 
@@ -2323,6 +2443,17 @@ ERF::ReadCheckpointFile ()
                                lev, 0, 0, nrad, IntVect(0));
         }
 
+        // The lagged microphysical heating. Without it (a checkpoint from a run without
+        // erf.lagged_mp_heating) it stays zero, and the first step heats impulsively.
+        if (solverChoice.lagged_mp_heating) {
+            if (!read_checkpoint_mf_if_present(*mp_heating[lev],
+                    MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MPHeating"),
+                    lev, 0, 0, 1, IntVect(0))) {
+                amrex::Print() << "Checkpoint has no lagged microphysical heating on level " << lev
+                               << "; it starts from zero" << std::endl;
+            }
+        }
+
         // SHOC's carried state. Without it (a checkpoint from before it was written, or from a
         // run without SHOC on this level) SHOC starts afresh, as on a new level.
         if (native_shoc_driver[lev]) {
@@ -2425,9 +2556,46 @@ ERF::ReadCheckpointFile ()
             lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
         }
 
-        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
-            !immersed_forcing_active(lev)) {
+        std::string UnderlyingLMaskFileName = MultiFabFileFullPrefix(
+            lev, restart_chkfile, "Level_", "LMASK_UNDERLYING_0_H");
+        if (erf_checkpoint::file_exists_on_io(UnderlyingLMaskFileName))
+        {
+            amrex::Print() << "Reading underlying LMASK data" << std::endl;
+            ng = vars_new[lev][Vars::cons].nGrowVect(); ng[2]=0;
+            MultiFab underlying_at_t(ba2d[lev], dmap[lev], 1, ng);
+            read_checkpoint_mf(underlying_at_t,
+                               MultiFabFileFullPrefix(lev, restart_chkfile, "Level_",
+                                                      "LMASK_UNDERLYING_0"),
+                               lev, 0, 0, 1, ng, /*src_ghosts=*/true);
+            underlying_lmask_lev[lev] = std::make_unique<iMultiFab>(ba2d[lev], dmap[lev], 1, ng);
+            for (MFIter mfi(underlying_at_t); mfi.isValid(); ++mfi) {
+                const Box& bx = mfi.growntilebox();
+                Array4<int>  const& dst_arr = underlying_lmask_lev[lev]->array(mfi);
+                Array4<Real> const& src_arr = underlying_at_t.array(mfi);
+                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                {
+                    dst_arr(i,j,k) = int(src_arr(i,j,k));
+                });
+            }
+        } else if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+            // A checkpoint predating LMASK_UNDERLYING_0 cannot tell whether an old
+            // immersed footprint covered land or water.  Retain the historical
+            // land fallback before taking its baseline copy.
             erf_checkpoint_landmask::restore_coarse_building_landmask(*lmask_lev[lev][0]);
+            capture_underlying_landmask(lev);
+        }
+
+        if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+            if (immersed_forcing_active(lev)) {
+                // The checkpoint may predate the buffer or have a different fine patch.
+                sync_immersed_landmask(lev);
+            } else if (underlying_lmask_lev[lev]) {
+                // The checkpoint may have been written while buildings were active on this
+                // level.  Disabling them restores the original land/water classification.
+                iMultiFab::Copy(*lmask_lev[lev][0], *underlying_lmask_lev[lev],
+                                0, 0, 1, lmask_lev[lev][0]->nGrowVect());
+                lmask_lev[lev][0]->FillBoundary(geom[lev].periodicity());
+            }
         }
 
         // See if we wrote out SST data
@@ -2607,7 +2775,7 @@ ERF::ReadCheckpointFile ()
 #endif
     } // for lev
 
-    // The wrfinput land and soil fields that no land model takes: data of the initial time,
+    // The wrfinput land, building and soil fields that no land model takes: data of the initial time,
     // restored onto this run's grids. Every restart restores what the checkpoint holds,
     // also one that does not use the fields (the balance off, or a land model): they then
     // reach the next checkpoint, and a later restart with the balance still finds them.
@@ -2632,6 +2800,23 @@ ERF::ReadCheckpointFile ()
                        "model, from a wrfinput file that gave none, or before these fields "
                        "were stored. None is restored, and the wrfinput file is not read again "
                        "on a restart.\n";
+        }
+    }
+
+    // Rebuild the resolved AGL height field after the WRF surface fields are restored above,
+    // including for flat building-only cases. Deferred fitted geometry additionally needs each
+    // level's restored z_phys. Reconstruct coarse to fine so a fileless level can inherit the
+    // closest coarser WRF source.
+    const bool fitted_buildings = defer_fitted_building_eb();
+    if (solverChoice.buildings_type == BuildingsType::ImmersedForcing) {
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            if (fitted_buildings) { build_fitted_building_eb(lev); }
+            build_immersed_building_heights(lev);
+            if (fitted_buildings) {
+                make_terrain_blanking(lev);
+                check_if_cf_mismatch(lev);
+                if (immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }
+            }
         }
     }
 
@@ -2674,12 +2859,34 @@ ERF::ReadCheckpointFile ()
         }
     }
 
-    // erf.use_variable_beta_s, if it was turned on during the run that wrote the checkpoint and
-    // the inputs still leave it unset
-    if (solverChoice.auto_variable_beta_s && !solverChoice.use_variable_beta_s &&
+    // erf.beta_s, if it was raised to the stability limit of the terrain during the run that
+    // wrote the checkpoint and the inputs still leave erf.use_variable_beta_s unset and give the
+    // same erf.beta_s and erf.beta_s_lambda
+    if (solverChoice.auto_raise_beta_s &&
+        erf_checkpoint::file_exists_on_io(restart_chkfile + "/raised_beta_s")) {
+        Vector<char> BetaSCharPtr;
+        ParallelDescriptor::ReadAndBcastFile(restart_chkfile + "/raised_beta_s", BetaSCharPtr);
+        std::istringstream beta_s_is(std::string(BetaSCharPtr.dataPtr()), std::istringstream::in);
+        double chk_beta_s_input = 0.0, chk_lambda = 0.0, chk_beta_s = 0.0;
+        beta_s_is >> chk_beta_s_input >> chk_lambda >> chk_beta_s;
+        if (!beta_s_is.fail() &&
+            chk_beta_s_input == static_cast<double>(solverChoice.beta_s_input) &&
+            chk_lambda       == static_cast<double>(solverChoice.beta_s_lambda) &&
+            chk_beta_s > static_cast<double>(solverChoice.beta_s)) {
+            solverChoice.beta_s = static_cast<Real>(chk_beta_s);
+            Print() << "Restored erf.beta_s raised to the stability limit from the checkpoint: "
+                    << solverChoice.beta_s << std::endl;
+        }
+    }
+
+    // A checkpoint written before erf.beta_s was raised to the stability limit may instead record
+    // that erf.use_variable_beta_s was turned on during the run.  That switch is no longer
+    // restored, so say so: the restarted run raises the constant erf.beta_s instead
+    if (solverChoice.auto_raise_beta_s &&
         erf_checkpoint::file_exists_on_io(restart_chkfile + "/variable_beta_s")) {
-        solverChoice.use_variable_beta_s = true;
-        Print() << "Restored erf.use_variable_beta_s = true from the checkpoint" << std::endl;
+        Print() << "WARNING: the checkpoint turned on erf.use_variable_beta_s during the run; this is "
+                << "no longer restored, and erf.beta_s is raised to the stability limit of the terrain "
+                << "instead. Set erf.use_variable_beta_s = true to keep the variable beta_s" << std::endl;
     }
 
     // Restore the LSM scalar step counter (e.g. NoahMP itimestep) so the
@@ -2718,24 +2925,216 @@ ERF::ReadCheckpointFile ()
             // has already cold-initialized this state from wrfinput/tables; this
             // overwrites it with the checkpoint, and NoahMP's per-step In-transfer
             // pulls it into the physics state on the first Advance (issue #3255).
-            // Legacy checkpoints without this directory fall back to cold-init.
-            std::string LsmRestartDir(restart_chkfile + "/noahmp_restart");
-            for (int lev = 0; lev <= finest_level; ++lev) {
-                std::string LsmRestartFile = LsmRestartDir + "/Level_" + std::to_string(lev) + ".nc";
-                if (erf_checkpoint::file_exists_on_io(LsmRestartFile)) {
-                    lsm.Read_Lsm_Restart(lev, LsmRestartDir);
-                    Print() << "Restored full NoahMP prognostic state from "
-                            << LsmRestartFile << " at level " << lev << std::endl;
-                } else {
-                    Print() << "NoahMP restart file " << LsmRestartFile << " is not present at level " << lev << std::endl;
-                    if (lev == 0) {
-                        Print() << "WARNING: NoahMP will cold-initialize from wrfinput at level " << lev << std::endl;
+            //
+            // Validation runs across ALL active driver-owned levels before ANY file
+            // is read, matching each nest by stable identity from noahmp_restart/Manifest
+            // (independent of input file list order or MPI rank count).
+            const std::string LsmRestartDir(restart_chkfile + "/noahmp_restart");
+            const std::string ManifestFile(LsmRestartDir + "/Manifest");
+
+            int restart_mode = 0; // 0 = legacy absent dir (cold-init), 1 = manifest, 2 = legacy single-nest
+            std::string validation_error;
+            Vector<Vector<int>> resolved_slots(finest_level + 1);
+            Vector<Vector<std::string>> resolved_files(finest_level + 1);
+            Vector<int> used_legacy_v1_crop(finest_level + 1, 0);
+
+            if (ParallelDescriptor::IOProcessor()) {
+                const bool dir_exists = amrex::FileSystem::Exists(LsmRestartDir);
+                const bool manifest_exists = dir_exists && amrex::FileExists(ManifestFile);
+
+                if (!dir_exists) {
+                    restart_mode = 0;
+                } else if (manifest_exists) {
+                    restart_mode = 1;
+                    std::ifstream min(ManifestFile);
+                    std::string mtext((std::istreambuf_iterator<char>(min)),
+                                      std::istreambuf_iterator<char>());
+                    std::vector<erf_wrf_nest::NoahmpRestartEntry> manifest_entries;
+                    if (!erf_wrf_nest::parse_noahmp_restart_manifest(mtext, manifest_entries, validation_error)) {
+                        restart_mode = -1;
                     } else {
-                        Print() << "NOTE: NoahMP will cold-initialize if a wrfinput file is present at level " << lev
-                                << " or it will interpolate from coarse if the file does not exist." << std::endl;
+                        // Reject unexpected manifest levels that are no longer active driver-owned levels.
+                        for (const auto& me : manifest_entries) {
+                            if (me.level < 0 || me.level > finest_level || !lsm.Runs_Own_Land_Driver(me.level)) {
+                                validation_error = "Noah-MP restart manifest contains entry '" + me.file +
+                                                   "' for level " + std::to_string(me.level) +
+                                                   ", which does not run its own Noah-MP driver in this restart.";
+                                restart_mode = -1;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (restart_mode == 1) {
+                        for (int lev = 0; lev <= finest_level; ++lev) {
+                            if (!lsm.Runs_Own_Land_Driver(lev)) { continue; }
+                            const auto expected = lsm.Get_Lsm_Restart_Entries(lev);
+                            std::vector<int> slots_vec;
+                            std::vector<std::string> files_vec;
+                            std::vector<bool> legacy_full_vec;
+                            if (!erf_wrf_nest::match_noahmp_restart_level(
+                                    lev, expected, manifest_entries, slots_vec, files_vec,
+                                    validation_error, &legacy_full_vec)) {
+                                restart_mode = -1;
+                                break;
+                            }
+
+                            std::string missing_files;
+                            for (std::size_t n = 0; n < files_vec.size(); ++n) {
+                                const std::string full_path = LsmRestartDir + "/" + files_vec[n];
+                                if (!amrex::FileExists(full_path)) {
+                                    if (!missing_files.empty()) { missing_files += ", "; }
+                                    missing_files += full_path;
+                                }
+                            }
+                            if (!missing_files.empty()) {
+                                validation_error = "Incomplete NoahMP restart checkpoint at level " +
+                                                   std::to_string(lev) + ": missing " + missing_files;
+                                restart_mode = -1;
+                                break;
+                            }
+
+#ifdef ERF_USE_NETCDF
+                            for (std::size_t n = 0; n < files_vec.size(); ++n) {
+                                const std::string full_path = LsmRestartDir + "/" + files_vec[n];
+                                const bool is_legacy_full = (n < legacy_full_vec.size() && legacy_full_vec[n]);
+                                erf_wrf_nest::NoahmpRestartNcMeta nc_meta;
+                                if (!read_noahmp_restart_nc_meta(full_path, nc_meta, validation_error) ||
+                                    !erf_wrf_nest::validate_noahmp_restart_nc_meta(
+                                        expected[n], nc_meta, full_path, validation_error, is_legacy_full)) {
+                                    restart_mode = -1;
+                                    break;
+                                }
+                                if (is_legacy_full) {
+                                    if (!verify_noahmp_restart_nc_active_cells(
+                                            full_path, expected[n], grids[lev], validation_error)) {
+                                        restart_mode = -1;
+                                        break;
+                                    }
+                                    used_legacy_v1_crop[lev] = 1;
+                                }
+                            }
+                            if (restart_mode == -1) { break; }
+#endif
+
+                            resolved_slots[lev].assign(slots_vec.begin(), slots_vec.end());
+                            resolved_files[lev].assign(files_vec.begin(), files_vec.end());
+                        }
+                    }
+                } else {
+                    // Legacy pre-manifest checkpoint: noahmp_restart/ exists without Manifest.
+                    restart_mode = 2;
+                    for (int lev = 0; lev <= finest_level; ++lev) {
+                        if (!lsm.Runs_Own_Land_Driver(lev)) { continue; }
+                        const auto expected = lsm.Get_Lsm_Restart_Entries(lev);
+                        if (expected.size() > 1) {
+                            std::string missing_files;
+                            int found = 0;
+                            for (std::size_t n = 0; n < expected.size(); ++n) {
+                                const std::string f = LsmRestartDir + "/Level_" + std::to_string(lev) +
+                                                      "_" + std::to_string(n) + ".nc";
+                                if (amrex::FileExists(f)) {
+                                    ++found;
+                                } else {
+                                    if (!missing_files.empty()) { missing_files += ", "; }
+                                    missing_files += f;
+                                }
+                            }
+                            if (found < static_cast<int>(expected.size())) {
+                                validation_error = "Incomplete NoahMP multi-nest restart checkpoint at level " +
+                                                   std::to_string(lev) + ": missing " + missing_files +
+                                                   " (and no noahmp_restart/Manifest is present).";
+                            } else {
+                                validation_error = "Legacy positional NoahMP multi-nest checkpoint at level " +
+                                                   std::to_string(lev) + " lacks '" + ManifestFile +
+                                                   "' and cannot safely verify sibling nest identity or file "
+                                                   "ordering. Regenerate the checkpoint with the current ERF version.";
+                            }
+                            restart_mode = -1;
+                            break;
+                        }
+
+                        const std::string single_file = LsmRestartDir + "/Level_" + std::to_string(lev) + ".nc";
+                        if (!amrex::FileExists(single_file)) {
+                            validation_error = "Incomplete NoahMP restart checkpoint: '" + LsmRestartDir +
+                                               "' exists, but active driver-owned level " + std::to_string(lev) +
+                                               " is missing '" + single_file + "'.";
+                            restart_mode = -1;
+                            break;
+                        }
+#ifdef ERF_USE_NETCDF
+                        if (!expected.empty()) {
+                            erf_wrf_nest::NoahmpRestartNcMeta nc_meta;
+                            if (!read_noahmp_restart_nc_meta(single_file, nc_meta, validation_error) ||
+                                !erf_wrf_nest::validate_noahmp_restart_nc_meta(
+                                    expected[0], nc_meta, single_file, validation_error)) {
+                                restart_mode = -1;
+                                break;
+                            }
+                        }
+#endif
+                        resolved_slots[lev] = {-1};
+                        resolved_files[lev] = {"Level_" + std::to_string(lev) + ".nc"};
                     }
                 }
-            } // lev
+            }
+
+            ParallelDescriptor::Bcast(&restart_mode, 1, ParallelDescriptor::IOProcessorNumber());
+            if (restart_mode < 0) {
+                int err_len = static_cast<int>(validation_error.size());
+                ParallelDescriptor::Bcast(&err_len, 1, ParallelDescriptor::IOProcessorNumber());
+                if (!ParallelDescriptor::IOProcessor()) {
+                    validation_error.resize(static_cast<std::size_t>(err_len));
+                }
+                if (err_len > 0) {
+                    ParallelDescriptor::Bcast(validation_error.data(), err_len,
+                                              ParallelDescriptor::IOProcessorNumber());
+                }
+                amrex::Abort(validation_error);
+            }
+
+            if (restart_mode == 0) {
+                Print() << "WARNING: Legacy checkpoint " << restart_chkfile
+                        << " has no noahmp_restart directory; NoahMP will cold-initialize "
+                           "from land setup files on all driver-owned levels." << std::endl;
+            } else {
+                // Broadcast resolved slot mappings so every rank reads the exact validated file per nest.
+                for (int lev = 0; lev <= finest_level; ++lev) {
+                    if (!lsm.Runs_Own_Land_Driver(lev)) { continue; }
+                    int nslots = static_cast<int>(resolved_slots[lev].size());
+                    ParallelDescriptor::Bcast(&nslots, 1, ParallelDescriptor::IOProcessorNumber());
+                    if (!ParallelDescriptor::IOProcessor()) {
+                        resolved_slots[lev].resize(static_cast<std::size_t>(nslots));
+                    }
+                    if (nslots > 0) {
+                        ParallelDescriptor::Bcast(resolved_slots[lev].data(), nslots,
+                                                  ParallelDescriptor::IOProcessorNumber());
+                    }
+
+                    lsm.Read_Lsm_Restart(lev, LsmRestartDir, resolved_slots[lev]);
+
+                    if (ParallelDescriptor::IOProcessor()) {
+                        if (resolved_files[lev].size() > 1) {
+                            std::ostringstream flist;
+                            for (int k = 0; k < static_cast<int>(resolved_files[lev].size()); ++k) {
+                                if (k > 0) { flist << ", "; }
+                                flist << resolved_files[lev][k];
+                            }
+                            Print() << "Restored full NoahMP prognostic state from "
+                                    << resolved_files[lev].size() << " sibling nest files ("
+                                    << flist.str() << ") by nest identity"
+                                    << (used_legacy_v1_crop[lev] ? " (legacy pre-stamp V1 full-footprint manifest)" : "")
+                                    << " at level " << lev << std::endl;
+                        } else if (resolved_files[lev].size() == 1) {
+                            Print() << "Restored full NoahMP prognostic state from "
+                                    << LsmRestartDir << "/" << resolved_files[lev][0]
+                                    << (restart_mode == 2 ? " (legacy single-nest checkpoint)" : "")
+                                    << (used_legacy_v1_crop[lev] ? " (legacy pre-stamp V1 full-footprint manifest)" : "")
+                                    << " at level " << lev << std::endl;
+                        }
+                    }
+                }
+            }
         } // NoahMP
     } // has LSM
 

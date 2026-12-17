@@ -1,8 +1,8 @@
         // *****************************************************************************
         // Do semi-implicit solve for vertical diffusion: KE and moisture
         // *****************************************************************************
-        const bool l_do_implicit_ke    = solverChoice.implicit_ke_diffusion;
-        const bool l_do_implicit_moist = solverChoice.implicit_moisture_diffusion;
+        const bool l_do_implicit_ke    = solverChoice.do_implicit_ke_diffusion(level);
+        const bool l_do_implicit_moist = solverChoice.do_implicit_moisture_diffusion(level);
         const Real l_vert_implicit_fac = solverChoice.vert_implicit_fac[level][nrk];
         if ( l_vert_implicit_fac > zero ) {
 

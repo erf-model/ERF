@@ -127,6 +127,7 @@ void ERF::advance_microphysics (int lev,
                                 const int& iteration,
                                 const double& time )
 {
+    BL_PROFILE("ERF::advance_microphysics()");
     if (solverChoice.moisture_type != MoistureType::None) {
         if (lev > 0) {
             MultiFab& U_new = vars_new[lev][Vars::xvel];
@@ -159,8 +160,14 @@ void ERF::advance_microphysics (int lev,
             micro->Set_Sed_Inflow(lev, &sed_inflow);
         }
 
-        micro->Advance(lev, static_cast<Real>(dt_advance), iteration,
-                       static_cast<Real>(time), solverChoice, vars_new, z_phys_nd, phys_bc_type);
+        {
+            // The scheme alone, apart from the halo fills and copies around it, so a
+            // profile separates the microphysics work, which follows the clouds, from
+            // the communication.
+            BL_PROFILE("ERF::advance_microphysics()::scheme");
+            micro->Advance(lev, static_cast<Real>(dt_advance), iteration,
+                           static_cast<Real>(time), solverChoice, vars_new, z_phys_nd, phys_bc_type);
+        }
 
         if (has_inflow) { micro->Set_Sed_Inflow(lev, nullptr); }
 
@@ -233,5 +240,100 @@ ERF::average_down_precip_accumulators (int lev)
         MultiFab* crse = micro->Get_Qmoist_Ptr(lev, n);
         if (!fine || !crse) { continue; }
         ground.apply(*fine, *crse, inv_area);
+    }
+}
+
+/**
+ * With erf.lagged_mp_heating, take dt * mp_heating, which the dycore added to (rho theta)
+ * over the step, back out of cons, and keep rho theta_m = rho theta (1 + R_v/R_d q_v) as
+ * the microphysics will find it, for set_lagged_mp_heating.
+ *
+ * Over one step (h^n = mp_heating from the step before),
+ *
+ *    theta*      = theta^n + dt F_dyn + dt h^n   (the dycore)
+ *    theta**     = theta*  - dt h^n              (here)
+ *    theta^{n+1} = theta** + dt h^{n+1}          (the microphysics)
+ *
+ * so the total heating is the microphysics' own, and the jump at fixed rho after the
+ * dycore, theta^{n+1} - theta*, is dt (h^{n+1} - h^n) instead of dt h^{n+1}.
+ *
+ * @param[in   ] lev            level
+ * @param[inout] cons           conserved state after the dycore
+ * @param[in   ] dt_advance     time step of this level
+ * @param[  out] theta_m_before rho theta_m of cons once the lagged heating is out
+ */
+void
+ERF::remove_lagged_mp_heating (int lev, MultiFab& cons, const double& dt_advance,
+                               MultiFab& theta_m_before)
+{
+    BL_PROFILE("ERF::remove_lagged_mp_heating()");
+    const Real dt_lev   = static_cast<Real>(dt_advance);
+    const int  qv_comp  = solverChoice.moisture_indices.qv;
+    const bool has_qv   = (qv_comp >= 0);
+    const Real RvOverRd = R_v / R_d;
+
+    theta_m_before.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
+
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(cons, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        const Box& bx = mfi.tilebox();
+        const auto& cons_arr = cons.array(mfi);
+        const auto& h_arr    = mp_heating[lev]->const_array(mfi);
+        const auto& thm_arr  = theta_m_before.array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            cons_arr(i,j,k,RhoTheta_comp) -= dt_lev * h_arr(i,j,k);
+            const Real qv = (has_qv) ? cons_arr(i,j,k,qv_comp) / cons_arr(i,j,k,Rho_comp) : zero;
+            thm_arr(i,j,k) = cons_arr(i,j,k,RhoTheta_comp) * (one + RvOverRd * qv);
+        });
+    }
+}
+
+/**
+ * With erf.lagged_mp_heating, set mp_heating to the heating the microphysics just applied,
+ * for the dycore to spread over the next step (WRF's h_diabatic).
+ *
+ * The pressure follows rho theta_m = rho theta (1 + R_v/R_d q_v), and the acoustic substeps
+ * hold q_v at its value at the start of the stage. So the heating is the change in
+ * rho theta_m, as a (rho theta) tendency at the new q_v,
+ *
+ *    mp_heating = [ (rho theta_m)^after - (rho theta_m)^before ] / [ (1 + R_v/R_d q_v^after) dt ]
+ *
+ * which includes the vapor that condensed or evaporated; the dycore adds and removes the same
+ * dt * mp_heating, so the choice does not change the total heating.
+ *
+ * @param[in] lev            level
+ * @param[in] cons           conserved state after the microphysics
+ * @param[in] dt_advance     time step of this level
+ * @param[in] theta_m_before rho theta_m before the microphysics (remove_lagged_mp_heating)
+ */
+void
+ERF::set_lagged_mp_heating (int lev, const MultiFab& cons, const double& dt_advance,
+                            const MultiFab& theta_m_before)
+{
+    BL_PROFILE("ERF::set_lagged_mp_heating()");
+    const Real inv_dt   = one / static_cast<Real>(dt_advance);
+    const int  qv_comp  = solverChoice.moisture_indices.qv;
+    const bool has_qv   = (qv_comp >= 0);
+    const Real RvOverRd = R_v / R_d;
+
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(cons, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        const Box& bx = mfi.tilebox();
+        const auto& cons_arr = cons.const_array(mfi);
+        const auto& thm_arr  = theta_m_before.const_array(mfi);
+        const auto& h_arr    = mp_heating[lev]->array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            const Real qv  = (has_qv) ? cons_arr(i,j,k,qv_comp) / cons_arr(i,j,k,Rho_comp) : zero;
+            const Real fac = one + RvOverRd * qv;
+            h_arr(i,j,k) = (cons_arr(i,j,k,RhoTheta_comp) * fac - thm_arr(i,j,k)) * inv_dt / fac;
+        });
     }
 }

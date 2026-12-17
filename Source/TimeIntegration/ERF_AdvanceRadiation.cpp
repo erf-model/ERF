@@ -73,16 +73,29 @@ void ERF::advance_radiation (int lev,
                 const MultiFab* lon = nullptr;
 #endif
                 topographic_radiation.initialize_geometry(l, topo_choice, *z_phys_nd[l],
-                    *mapfac[l][MapFacType::m_x], *mapfac[l][MapFacType::m_y], lat, lon);
+                    *mapfac[l][MapFacType::m_x], *mapfac[l][MapFacType::m_y], lat, lon,
+                    l < static_cast<int>(immersed_building_heights.size()) ?
+                        immersed_building_heights[l].get() : nullptr);
             }
         }
     }
     auto apply_terrain_radiation = [&] () {
+        // The level-wide direct-sun check is an MPI reduction.  Compute it once
+        // per TwoStream sweep and reuse it when the refreshed cache is marked.
+        const bool level_has_direct_sun = solverChoice.rad_type == RadiationType::TwoStream &&
+            topographic_radiation.has_direct_sun(lev);
+        const bool update_shadows = solverChoice.rad_type != RadiationType::TwoStream ||
+            topographic_radiation.shadows_need_update(lev, t_old[lev] + start_time,
+                topo_choice.shading_update_interval, level_has_direct_sun);
         Vector<MultiFab*> outputs;
         if (m_SurfaceModel && solverChoice.rad_feeds_lsm()) {
             outputs = m_SurfaceModel->get_radiation_output_fields(lev);
         }
-        topographic_radiation.apply(lev, topo_choice, outputs);
+        topographic_radiation.apply(lev, topo_choice, outputs, update_shadows);
+        if (solverChoice.rad_type == RadiationType::TwoStream && update_shadows) {
+            topographic_radiation.mark_shadows_updated(lev, t_old[lev] + start_time,
+                                                       level_has_direct_sun);
+        }
         if (m_SurfaceModel) { m_SurfaceModel->distribute_radiation_outputs(lev); }
     };
 
@@ -609,15 +622,28 @@ void ERF::advance_radiation (int lev,
         // supplies_land_forcing(lev) is what init_stuff set from rad_feeds_lsm(): one test.
         if (m_SurfaceModel && two_stream_rad.supplies_land_forcing(lev)) {
             const bool slm_split = solverChoice.lsm_type == LandSurfaceType::SLM;
-            two_stream_rad.write_land_forcing(lev,
-                m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn"),
-                m_SurfaceModel->get_radiation_output_field(lev, "lw_flux_dn"),
-                m_SurfaceModel->get_radiation_output_field(lev, "cos_zenith_angle"),
-                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_vis") : nullptr,
-                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_nir") : nullptr,
-                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_vis") : nullptr,
-                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_nir") : nullptr);
-            m_SurfaceModel->distribute_radiation_outputs(lev);
+            if (terrain_radiation) {
+                const MultiFab* sw = two_stream_rad.land_forcing_sw_dn(lev);
+                const MultiFab* direct = two_stream_rad.land_forcing_direct_sw(lev);
+                const MultiFab* lw = two_stream_rad.land_forcing_lw_dn(lev);
+                const MultiFab* coszen = two_stream_rad.land_forcing_cos_zenith(lev);
+                AMREX_ALWAYS_ASSERT(sw && direct && lw && coszen);
+                topographic_radiation.set_raw_from_two_stream(lev, *sw, *direct, *lw, *coszen,
+                    solverChoice.radChoice.sw_visible_fraction);
+                topographic_radiation.set_sun(lev, two_stream_rad.solar_calday(lev),
+                    two_stream_rad.solar_declination(lev));
+                apply_terrain_radiation();
+            } else {
+                two_stream_rad.write_land_forcing(lev,
+                    m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn"),
+                    m_SurfaceModel->get_radiation_output_field(lev, "lw_flux_dn"),
+                    m_SurfaceModel->get_radiation_output_field(lev, "cos_zenith_angle"),
+                    slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_vis") : nullptr,
+                    slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_nir") : nullptr,
+                    slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_vis") : nullptr,
+                    slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_nir") : nullptr);
+                m_SurfaceModel->distribute_radiation_outputs(lev);
+            }
         }
 
         // Fill this level's halo so a finer level can interpolate from it. The

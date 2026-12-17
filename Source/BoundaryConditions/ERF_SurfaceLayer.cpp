@@ -510,6 +510,7 @@ SurfaceLayer::update_fluxes (const int& lev,
                              const std::unique_ptr<MultiFab>& walldist,
                              int max_iters)
 {
+    BL_PROFILE("SurfaceLayer::update_fluxes()");
     auto reset_failure = [this] () {
         auto* failure = m_surface_conversion_failure.dataPtr();
         ParallelFor(1, [=] AMREX_GPU_DEVICE (int) noexcept
@@ -3526,6 +3527,14 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
     const Real dz = m_geom[lev].CellSize(2);
     const bool have_rho_qv = cons_in.nComp() > RhoQ1_comp;
     const bool use_resistances = m_skin_moisture_resistances_lev[lev] != 0;
+    // With the two-stream balance's C1 from the soil, the bare-soil share of the two-source
+    // flux, on the layout of the moisture field (erf.radiation.seb_moisture_c1_from_soil).
+    MultiFab* ground_share = (use_resistances && lev < static_cast<int>(m_skin_ground_share_lev.size()))
+                           ? m_skin_ground_share_lev[lev] : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        ground_share == nullptr || (ground_share->boxArray() == moisture.boxArray() &&
+                                    ground_share->DistributionMap() == moisture.DistributionMap()),
+        "The bare-soil share of the latent heat is not on the layout of the skin moisture.");
     const auto *const qvm_ptr  = m_ma.get_average(lev, 4); // reference-height mixing ratio
     const auto *const umm_ptr  = m_ma.get_average(lev, 6); // horizontal velocity magnitude
     const auto *const zref_ptr = m_ma.get_zref(lev);       // reference height
@@ -3551,6 +3560,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                                                   Array4<int> {};
         const auto skin_arr = skin.const_array(mfi);
         const auto moist_arr = moisture.const_array(mfi);
+        const auto share_arr = ground_share ? ground_share->array(mfi) : Array4<Real>{};
         const auto cons_arr = cons_in.const_array(mfi);
         const auto z_arr    = (z_phys_nd) ? z_phys_nd->const_array(mfi) :
                                             Array4<const Real> {};
@@ -3620,6 +3630,12 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                     r_a, r_c, moist_arr(li,lj,k,SoilResistance),
                     moist_arr(li,lj,k,VegetationFraction), q_sat,
                     moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
+                if (share_arr && i == li && j == lj) {
+                    share_arr(i,j,k) = two_source_ground_share(
+                        r_a, r_c, moist_arr(li,lj,k,SoilResistance),
+                        moist_arr(li,lj,k,VegetationFraction), q_sat,
+                        moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
+                }
             } else {
                 q_surf_value = surface_mixing_ratio(moist_arr(li,lj,k,SoilFactor), q_sat, q_air);
             }
@@ -3648,6 +3664,7 @@ SurfaceLayer::update_pblh (const int& lev,
                            MultiFab* z_phys_cc,
                            const MoistureComponentIndices& moisture_indices)
 {
+    BL_PROFILE("SurfaceLayer::update_pblh()");
     if (pblh_type == PBLHeightCalcType::MYNN25) {
         MYNNPBLH estimator;
         compute_pblh(lev, vars, z_phys_cc, estimator, moisture_indices);

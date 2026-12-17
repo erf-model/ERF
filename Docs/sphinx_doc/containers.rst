@@ -197,3 +197,212 @@ Common Issues
     podman-hpc build -t erf:1.00 .
 
   Note that for this case, the period is mandatory. Here it does not denote the end of a sentence.
+
+
+
+.. _containers_portable:
+
+erf-portable: one set of ERF images for a workstation, the cloud and HPC centres
+================================================================================
+
+``Build/containers/`` builds two images from one ERF commit, with every dependency pinned by its sha256. They have the same layout,
+so the same commands and job scripts work with either:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 39 39
+
+   * -
+     - ``erf-portable`` (linux/amd64)
+     - ``erf-portable-arm`` (linux/arm64)
+   * - ``/opt/erf/bin/erf_full``
+     - CPU: RRTMGP radiation, Noah-MP land, parallel HDF5 and NetCDF, FFT
+     - the same
+   * - ``/opt/erf/bin/erf_min``
+     - CPU, lean: no radiation, land model, HDF5 or NetCDF
+     - the same
+   * - ``/opt/erf/bin/erf_cuda``
+     - NVIDIA A100 (``sm_80``, as on Perlmutter and Polaris): RRTMGP radiation, Noah-MP land, parallel HDF5 and NetCDF; no FFT
+     - none
+   * - ``/opt/erf/bin/fcompare``
+     - AMReX's plotfile comparison
+     - the same
+   * - MPI
+     - MPICH 4.2.2 (the ``libmpi.so.12`` ABI, which a facility's Cray MPICH can replace at run time)
+     - Open MPI 4.1.8
+   * - Base
+     - CUDA 13.0.3 on Ubuntu 24.04, by digest
+     - Amazon Linux 2023, by digest
+   * - Build it on
+     - any x86_64 machine with a container engine (no GPU needed)
+     - an aarch64 machine (for example an AWS Graviton instance)
+
+``/pins/`` in each image records the ERF commit and the sha256 of the ERF source, and what each executable was configured with
+(``/pins/erf_<name>.build.txt``); ``erf_cuda``'s GPU code is recorded in ``/pins/cuobjdump.txt``. The ERF commit identifies the
+source: the same commit gives the same files on any host. The source sha256 is that of the compressed tarball the build made, so
+it can differ between hosts (their default file permissions and gzip versions differ); use it to check one build's input, and
+the commit to compare builds.
+
+Building an image
+~~~~~~~~~~~~~~~~~
+
+From an ERF checkout:
+
+.. code:: shell
+
+   Build/containers/build_erf_container.sh --target erf-portable --erf <commit>        # on x86_64
+   Build/containers/build_erf_container.sh --target erf-portable-arm --erf <commit>    # on aarch64
+
+``--erf`` names the ERF commit, for example a ``development`` commit (default: the checkout's ``HEAD``). The image is tagged with it:
+``erf-portable:<first 8 characters of the commit>``, so one tag always means one ERF. ``--erf-sha256`` stops the build unless the ERF
+source has a known hash; ``--engine`` picks ``podman-hpc``, ``docker`` or ``podman``; ``--jobs`` sets the build parallelism;
+``--no-check`` skips the checks. ``--help`` lists them all.
+
+The script:
+
+1. downloads each dependency named in ``Build/containers/sources.urls`` and stops unless it matches its sha256 in
+   ``Build/containers/sources.sha256``;
+2. makes the ERF source as a tarball, from a temporary clone of the checkout at the commit with every submodule, packed with a fixed
+   file order, times and owners, and prints its sha256 (record it, and pass it back with ``--erf-sha256`` to rebuild the same source
+   on the same host: as above, the same commit can give a different sha256 on another host);
+3. builds the image: the MPI, then FFTW, parallel HDF5 and NetCDF (``Build/containers/scripts/build_deps.sh``), then each ERF executable
+   with the cache files in ``Build/containers/cmake/`` (``Build/containers/scripts/build_erf_portable.sh``);
+4. runs ``Build/containers/check_image.sh`` in the image: every library of every executable is found; ``--validate-input`` accepts a
+   regression deck (``Exec/RegTests/Couette_Poiseuille/inputs_couette_x``, copied in as ``/opt/erf/check/inputs``); ``erf_full`` and
+   ``erf_min`` run it for two steps on one rank and on four, and ``fcompare -a`` finds the two plotfiles equal; ``erf_cuda`` is checked
+   to hold ``sm_80`` code only. It prints ``CHECK PASS`` or ``CHECK FAIL``. On a GPU node, ``ERF_CHECK_GPU=1`` adds a two-step
+   ``erf_cuda`` run.
+
+On Perlmutter, build on a CPU compute node with ``podman-hpc`` and keep podman's working storage node-local
+(``PODMANHPC_GRAPH_ROOT`` under ``/tmp``): a working storage on ``$PSCRATCH`` broke the MPICH configure.
+
+Running on a workstation
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code:: shell
+
+   docker run --rm -v $PWD:/run -w /run erf-portable:<commit> mpirun -np 4 erf_full inputs
+   docker run --rm -v $PWD:/run -w /run erf-portable-arm:<commit> mpirun -np 4 erf_full inputs     # on an Arm machine
+   docker run --rm --gpus all -v $PWD:/run -w /run erf-portable:<commit> erf_cuda inputs          # with an NVIDIA GPU
+
+``podman run`` takes the same arguments. One container is one node: ``mpirun`` inside it starts the ranks. The images set what that needs
+(``HYDRA_LAUNCHER=fork`` in ``erf-portable``, ``OMPI_MCA_plm=isolated`` and the run-as-root variables in ``erf-portable-arm``), since
+there is no ``ssh`` in either.
+
+To change a setting for one run, give it after the inputs file (``erf_full inputs max_step=10 erf.plot_int_1=10``) or edit its line in
+place: ERF stops with an error when an inputs file sets the same key twice (``CheckForDuplicateInputs`` in ``Source/ERF_InputsName.H``;
+command-line values are not checked and override the file's), so appending a line for a key the file already sets fails.
+
+Running on Perlmutter (NERSC)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``erf-portable`` runs with ``podman-hpc``. Keep a built image in both forms: save it as a docker archive first, then make it
+usable from compute nodes with ``migrate``. Once only the squashed copy is left, it cannot be saved (``podman-hpc save``
+answers "image not known"), so it cannot be taken to another facility such as Polaris without building it again.
+
+.. code:: shell
+
+   podman-hpc save --format docker-archive -o erf-portable_<commit>.docker.tar erf-portable:<commit>
+   sha256sum erf-portable_<commit>.docker.tar > erf-portable_<commit>.docker.tar.sha256
+   podman-hpc --squash-dir <image store> migrate erf-portable:<commit>
+
+then, in a job (``Build/containers/perlmutter/run_erf_portable.sbatch`` is a complete one):
+
+.. code:: shell
+
+   export PODMANHPC_ADDITIONAL_STORES=<image store>
+   srun -N 1 -n 1 --gpus-per-node=4 podman-hpc run --rm --gpu --entrypoint= \
+        -e HDF5_USE_FILE_LOCKING=FALSE -e NERSC_HOST -e LMOD_SYSTEM_NAME \
+        -v $PWD:/run -w /run erf-portable:<commit> \
+        mpiexec -n 4 -launcher fork -bind-to numa /opt/erf/bin/erf_cuda inputs amrex.use_gpu_aware_mpi=0
+
+One ``srun`` task starts one container on the node, and ``mpiexec`` inside it starts one rank per GPU. This uses the image's MPICH, needs
+nothing from the host, works on one node, and is not GPU-aware. On a CPU node, drop ``--gpu`` and run ``erf_full`` or ``erf_min``.
+
+* ``-e NERSC_HOST -e LMOD_SYSTEM_NAME``: without them AMReX does not recognise Perlmutter and loses its rank-to-GPU mapping.
+* ``HDF5_USE_FILE_LOCKING=FALSE``: CFS has no file locking, and HDF5 fails without this (the image sets it too).
+* ``--entrypoint=``: an entrypoint interferes with podman-hpc's MPI modules (the image has none).
+* Not ``--mpi`` or ``--cuda-mpi``: with the host MPICH that ``--mpi`` injects, an image of this shape stopped at
+  ``undefined symbol: MPIX_GPU_query_support``, and ``--cuda-mpi`` could not start a CUDA 12 image. GPU-aware MPI across nodes needs the
+  host's Cray MPICH 9 bound into the image, which is not described here.
+
+Running on Polaris (ALCF)
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``erf-portable`` runs with Apptainer. Save the image where it was built and copy it to Polaris:
+
+.. code:: shell
+
+   docker save -o erf-portable.tar erf-portable:<commit>                                # or, on Perlmutter, before migrating:
+   podman-hpc save --format docker-archive -o erf-portable.tar erf-portable:<commit>
+   sha256sum erf-portable.tar
+
+then, on a Polaris compute node, in a job with ``-l filesystems=home:eagle -l singularity_fakeroot=true``:
+
+.. code:: shell
+
+   bash Build/containers/polaris/build_sif.sh erf-portable.tar erf-portable.sif <sha256 of erf-portable.tar>
+
+It loads Apptainer (``module use /soft/modulefiles; module load spack-pe-base/0.10.1 apptainer/1.4.1``), keeps Apptainer's working
+directories on node-local scratch, checks the archive's sha256, builds the ``.sif`` with ``--fakeroot`` and checks inside it.
+
+There are two ways to run it:
+
+* **The image's own MPICH**, one node (``Build/containers/polaris/run_erf_portable.pbs``):
+
+  .. code:: shell
+
+     apptainer exec --fakeroot --nv --cleanenv --env HDF5_USE_FILE_LOCKING=FALSE -B <run dir>:/run --pwd /run erf-portable.sif \
+       mpiexec -n 4 -launcher fork bash /opt/erf/check/gpu_affinity.sh /opt/erf/bin/erf_cuda inputs amrex.use_gpu_aware_mpi=0
+
+  ``--cleanenv`` keeps the host's Cray ``LD_LIBRARY_PATH`` out of the container. ``gpu_affinity.sh`` gives each rank one GPU, in
+  ALCF's order for Polaris. If an outer Polaris ``mpiexec`` starts this, give it ``--cpu-bind none``: its default pinned every rank to
+  one CPU, and the run was two hundred times slower.
+
+* **The host's Cray MPICH**, GPU-aware (``Build/containers/polaris/run_erf_portable_hostmpi.pbs``): ``module load
+  cray-mpich-abi/9.1.0``; the host's ``libmpi.so.12`` and its CUDA 13 GPU transport layer come first on the container's library path
+  and the transport layer is preloaded; Polaris's ``mpiexec`` starts one container per rank. What that needed, each found on Polaris:
+
+  * narrow binds (``/opt/cray/pe``, ``/opt/cray/libfabric``, ``/opt/cray/pals``, ``/var/run/palsd``, ``/opt/nvidia``), not all of
+    ``/opt``, which would hide the image's own ``/opt``;
+  * the host libraries the image lacks (the libfabric and libcurl dependencies, and the host's ``libssl``) bound one by one;
+  * ``APPTAINERENV_BASH_ENV=/dev/null``, because the host's Lmod ``BASH_ENV`` breaks ``ldd`` and other bash scripts in the container;
+  * ``APPTAINERENV_MPICH_SMP_SINGLE_COPY_MODE=NONE``, because each rank is its own ``--fakeroot`` container and MPICH's cross-process
+    copy is refused;
+  * ``--no-transfer`` on ``mpiexec`` for more than one node.
+
+  It is tied to the host's MPICH 9.1.0 and the paths in the script: rerun its ``ldd`` step after a Polaris software update.
+
+Running on AWS Graviton
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``erf-portable-arm`` runs as on a workstation, one container per instance:
+
+.. code:: shell
+
+   docker run --rm -v $PWD:/run -w /run erf-portable-arm:<commit> mpirun -np <ranks> erf_full inputs
+
+Which pathways have been run
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+*Tested* means run to completion on that system with these files; it does not mean the results were checked against a
+reference. A pathway marked *untested* has not been run with these files; it is not known to work.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 54
+
+   * - Pathway
+     - Status
+   * - ``erf-portable``, build and ``check_image.sh`` (Perlmutter CPU node)
+     - tested
+   * - ``erf-portable-arm``, build and ``check_image.sh`` (AWS Graviton)
+     - tested
+   * - Perlmutter, ``erf_cuda``, one node, the image's MPICH
+     - tested
+   * - Polaris, ``erf_cuda`` and ``erf_full``, one node, the image's MPICH or the host's Cray MPICH
+     - tested
+   * - Polaris, more than one node
+     - *untested*
+   * - GPU-aware MPI on Perlmutter
+     - not described here

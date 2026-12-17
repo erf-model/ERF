@@ -110,8 +110,9 @@ public:
      *                   cos(zenith) fields the sweep fills for a land-surface model
      *                   (SolverChoice::rad_feeds_lsm()); off, the sweep does no
      *                   extra work and the fields do not exist
-     * @param split_shortwave_for_slm retain the surface direct beam so SLM can
-     *                   receive direct/diffuse VIS/NIR forcing from the gray sweep
+     * @param retain_direct_shortwave retain the surface direct beam so SLM can
+     *                   receive direct/diffuse VIS/NIR forcing and terrain or
+     *                   building shading can separate direct from diffuse SW
      */
     void define_level (int lev,
                        const RadChoice& rad_choice,
@@ -121,7 +122,7 @@ public:
                        const amrex::BoxArray& ba,
                        const amrex::Box& domain,
                        bool supply_land_forcing = false,
-                       bool split_shortwave_for_slm = false);
+                       bool retain_direct_shortwave = false);
 
     /**
      * @brief One radiation call at one level.
@@ -240,6 +241,11 @@ public:
     [[nodiscard]] const amrex::MultiFab* land_forcing_cos_zenith (int lev) const noexcept {
         return supplies_land_forcing(lev) ? m_cos_zenith[lev].get() : nullptr;
     }
+    [[nodiscard]] const amrex::MultiFab* land_forcing_direct_sw (int lev) const noexcept {
+        return supplies_land_forcing(lev) ? m_sw_dir_sfc[lev].get() : nullptr;
+    }
+    [[nodiscard]] double solar_calday (int lev) const noexcept { return m_solar_calday[lev]; }
+    [[nodiscard]] double solar_declination (int lev) const noexcept { return m_solar_declin[lev]; }
 
     /**
      * @brief Copy the surface forcing of the last sweep on @p lev into a land-surface
@@ -429,6 +435,12 @@ public:
     }
 
 
+    /** @brief The building footprints of @p lev (2D: 1 where the bottom cell is solid) when it has a building cover (see set_building_cover()), or nullptr. Read-only: for output. */
+    [[nodiscard]] const amrex::MultiFab* building_footprint (int lev) const noexcept {
+        return has_building_cover(lev) && lev < static_cast<int>(m_footprint.size())
+             ? m_footprint[lev].get() : nullptr;
+    }
+
     /** @brief The ground's shadow last given for @p lev (see ground_shadow_for_step()), or nullptr before one is given or when the level takes none. Read-only: for output. */
     [[nodiscard]] const amrex::MultiFab* ground_shadow (int lev) const noexcept {
         return (lev >= 0 && lev < static_cast<int>(m_ground_shadow.size()) && m_shadow_step[lev] >= 0)
@@ -512,9 +524,11 @@ private:
     // the net fluxes above that the SEB consumes: a land model applies its own albedo
     // and emissivity, so they cannot be recovered from the net fields.
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_dn_sfc;   // downwelling shortwave at the surface [W/m^2]
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_dir_sfc;  // direct horizontal beam at the surface [W/m^2], SLM only
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_dir_sfc;  // direct horizontal beam at the surface [W/m^2]
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_lw_dn_sfc;   // downwelling longwave at the surface [W/m^2]
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_cos_zenith;  // cosine of the solar zenith angle, >= 0 [1]
+    amrex::Vector<double> m_solar_calday;
+    amrex::Vector<double> m_solar_declin;
 
     // The canopy forcing of the building faces (see supply_canopy_forcing), its top
     // interface counted from the surface, the step at which it was supplied,

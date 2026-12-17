@@ -42,6 +42,7 @@ void erf_make_tau_terms (int level, int nrk,
 
     const bool    l_use_terrain_fitted_coords = (solverChoice.mesh_type != MeshType::ConstantDz);
     const bool    l_moving_terrain = (solverChoice.terrain_type == TerrainType::MovingFittedMesh);
+    const bool    periodic_z = solverChoice.dycore_periodic_z(geom.isPeriodic(2), level);
     if (l_moving_terrain) AMREX_ALWAYS_ASSERT (l_use_terrain_fitted_coords);
 
 
@@ -71,7 +72,8 @@ void erf_make_tau_terms (int level, int nrk,
         z0_log_shear = sl_zlo->get_z0(level);
     }
 
-    const bool do_implicit = (solverChoice.vert_implicit_fac[level][nrk] > 0) && solverChoice.implicit_momentum_diffusion;
+    const bool do_implicit = (solverChoice.vert_implicit_fac[level][nrk] > 0) &&
+                             solverChoice.do_implicit_momentum_diffusion(level);
     // erf.implicit_terrain_metric: the implicit solve also takes the compact terrain-metric
     // term, so the explicit part it removes (Tau_corr) must hold it as well
     const bool l_implicit_metric = do_implicit && solverChoice.implicit_terrain_metric;
@@ -182,14 +184,14 @@ void erf_make_tau_terms (int level, int nrk,
             tbxxz.grow(IntVect(1,1,0));
             tbxyz.grow(IntVect(1,1,0));
 
-            if (bxcc.smallEnd(2) != domain.smallEnd(2)) {
+            if (periodic_z || bxcc.smallEnd(2) != domain.smallEnd(2)) {
                  bxcc.growLo(2,1);
                 tbxxy.growLo(2,1);
                 tbxxz.growLo(2,1);
                 tbxyz.growLo(2,1);
             }
 
-            if (bxcc.bigEnd(2) != domain.bigEnd(2)) {
+            if (periodic_z || bxcc.bigEnd(2) != domain.bigEnd(2)) {
                  bxcc.growHi(2,1);
                 tbxxy.growHi(2,1);
                 tbxxz.growHi(2,1);
@@ -270,12 +272,16 @@ void erf_make_tau_terms (int level, int nrk,
                 // *****************************************************************************
                 {
                 BL_PROFILE("slow_rhs_making_er_S");
+                const int nz_dz = domhi_z - domlo_z + 1;
                 ParallelFor(bxcc, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
                 {
+                    const int kw = periodic_z
+                        ? (domlo_z + ((k - domlo_z) % nz_dz + nz_dz) % nz_dz)
+                        : amrex::max(domlo_z, amrex::min(domhi_z, k));
                     Real mfsq = mf_mx(i,j,0)*mf_my(i,j,0);
                     er_arr(i,j,k) = (u(i+1, j  , k  )/mf_uy(i+1,j,0) - u(i, j, k)/mf_uy(i,j,0))*dxInv[0] * mfsq +  // == du / (dη/dy) * (1/dξ) * (dξ/dx)*(dη/dy) = du/dx
                                     (v(i  , j+1, k  )/mf_vx(i,j+1,0) - v(i, j, k)/mf_vx(i,j,0))*dxInv[1] * mfsq +  // == dv / (dξ/dx) * (1/dη) * (dξ/dx)*(dη/dy) = dv/dy
-                                    (w(i  , j  , k+1)                - w(i, j, k)             )/dz_ptr[k];
+                                    (w(i  , j  , k+1)                - w(i, j, k)             )/dz_ptr[kw];
                 });
                 } // end profile
 
@@ -320,6 +326,16 @@ void erf_make_tau_terms (int level, int nrk,
                 tbxxy.grow(IntVect(-1,-1,0));
                 tbxxz.grow(IntVect(-1,-1,0));
                 tbxyz.grow(IntVect(-1,-1,0));
+                if (periodic_z || tbxxy.smallEnd(2) > domlo_z) {
+                    tbxxy.growLo(2,-1);
+                    tbxxz.growLo(2,-1);
+                    tbxyz.growLo(2,-1);
+                }
+                if (periodic_z || tbxxy.bigEnd(2) < domhi_z) {
+                    tbxxy.growHi(2,-1);
+                    tbxxz.growHi(2,-1);
+                    tbxyz.growHi(2,-1);
+                }
 
                 if (!l_use_turb) {
                     ComputeStressConsVisc_S(bxcc, tbxxy, tbxxz, tbxyz, mu_eff,
@@ -664,12 +680,12 @@ void erf_make_tau_terms (int level, int nrk,
                 tbxxy.grow(IntVect(-1,-1,0));
                 tbxxz.grow(IntVect(-1,-1,0));
                 tbxyz.grow(IntVect(-1,-1,0));
-                if (tbxxy.smallEnd(2) > domlo_z) {
+                if (periodic_z || tbxxy.smallEnd(2) > domlo_z) {
                     tbxxy.growLo(2,-1);
                     tbxxz.growLo(2,-1);
                     tbxyz.growLo(2,-1);
                 }
-                if (tbxxy.bigEnd(2) < domhi_z) {
+                if (periodic_z || tbxxy.bigEnd(2) < domhi_z) {
                     tbxxy.growHi(2,-1);
                     tbxxz.growHi(2,-1);
                     tbxyz.growHi(2,-1);

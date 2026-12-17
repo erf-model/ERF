@@ -90,6 +90,14 @@ plotfiles also write ``2DMetadata.json``. NetCDF output uses the same public 2D
 variable names but does not provide the equivalent sidecar metadata. See
 :ref:`sec:Provenance` and :ref:`sec:Plotfile2DMetadata`.
 
+With more than one level, a NetCDF 3D plotfile writes one file per fixed region
+of each level: the boxes of refinement indicators that give only a box, and the
+nests read from ``nc_init_file_<lev>``. It cannot write levels whose grids change
+during the run, so ERF stops at startup when a NetCDF 3D stream is written and a
+refinement indicator tests a field (``field_name`` or ``conditions``), is
+``storm_tracker``, or moves (``move_speed_x`` or ``move_speed_y``). Use native
+AMReX plotfiles for such runs and convert them afterward if needed.
+
 Subvolume output uses the native AMReX single-level plotfile writer. The
 standard 3D and 2D format parameters do not select a NetCDF subvolume format.
 
@@ -192,6 +200,10 @@ Configuring 3D output
      - None
    * - ``erf.plot_face_vels``
      - Also write the native staggered velocity components.
+     - Boolean
+     - ``false``
+   * - ``erf.plot_face_perturbations``
+     - Also write ``pert_w_stag`` in the staggered vertical-velocity plotfile; requires ``erf.plot_face_vels = true``.
      - Boolean
      - ``false``
 

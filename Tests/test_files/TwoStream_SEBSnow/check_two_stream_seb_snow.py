@@ -94,6 +94,31 @@ the plotfile (seb_veg_fraction), which must be between 0 and 1.
 ageing_two_level (the ageing leg with a second level made half-way through): the density,
 the albedo, the snow and the surface temperature on every cell of the finest data at the
 last step equal the ageing leg's, and the last plotfile has level 1.
+
+canopy and canopy_cold (the ageing_veg leg with erf.radiation.seb_snow_canopy_masking, DRM95
+Eqs. 20-23, and the deep reservoir; T_deep starts at 300 K in canopy and at 273.16 K in
+canopy_cold), every step n >= 1, with W, rho, alpha_n and T_p = T_deep of the plotfile one
+step earlier, veg_0 = seb_veg_fraction and z_0 the Z0MVT of the land-use category:
+
+17. precondition, not an output check: the apparent vegetation fraction formed here,
+    veg = veg_0 (1 - p_nv), p_nv = h / (h + 5 z_0) with h = W / rho (Eqs. 20-21), lies away
+    from 0 and from veg_0, so that checks 18-20 can tell veg from 0 and from veg_0; and
+    T_deep relaxes toward the new T_s by (1 - exp(-dt / tau)) (NP89 Eq. 6);
+18. the seb_albedo output is DRM95 Eq. 22 with one snow-free albedo alpha_g:
+      alpha_t = (1 - veg)(1 - p_ng) alpha_g + (1 - veg) p_ng alpha_n + veg alpha_g;
+19. the ground heat flux output uses C of Eq. 16 with veg (check 15 with veg);
+20. the melt follows Eqs. 23-24 with the heat of the melt at most C (T_s* - T_00). With
+    a = p_nc / C_n and T_p the deep temperature at the start of the step, the step leaves T_s = T_s* - L_f melt / C and
+    either
+      uncapped:  L_f melt = a ((1 - veg) T_s* + veg T_p - T_00), so
+                 L_f melt = a ((1 - veg) T_s + veg T_p - T_00) / (1 - a (1 - veg) / C),
+      capped:    T_s = T_00 and a (T_n - T_00) >= C (T_s* - T_00),
+    the branch taken from T_s. canopy (T_p near 300 K, a stress case) starts uncapped (the
+    skin starts at 299 K) and must take the capped branch in at least one cell-step;
+    canopy_cold must be uncapped at every step, with T_n away from T_s*. In the capped branch
+    T_s* is inferred from the melt, so only the inequality is checked there; the unit test
+    ForceRestoreSnowCanopy pins one capped melt.
+The old (ageing_veg) and the new surface temperature and melt are printed side by side.
 """
 
 import argparse
@@ -521,6 +546,120 @@ def check_ageing_veg(args):
     check_ageing(args, args.ageing_veg_dir, 'ageing_veg', vegetated=True)
 
 
+def check_canopy(args, run_dir, label, t_deep_start, need_capped):
+    """Checks 17 to 20 on the leg in RUN_DIR."""
+    run = Run(args, run_dir, args.steps)
+    old = Run(args, args.ageing_veg_dir, args.steps)
+    scale = 2.0 * math.pi / args.tau
+    w0 = run.get(0, 'seb_snow_swe')
+    prev = {v: run.get(0, v) for v in ('seb_snow_swe', 'seb_snow_density', 'seb_snow_albedo',
+                                       'seb_t_sfc', 'seb_t_deep', 'seb_snow_melt_total')}
+    relax = 1.0 - math.exp(-args.dt / args.tau)
+    for c in range(len(w0)):
+        close(prev['seb_t_deep'][c], t_deep_start, 1e-14, 0.0,
+              f"{label}: seb_t_deep at step 0, cell {c}")
+    rows = []
+    n_capped = 0
+    for n in range(1, args.steps + 1):
+        check_budget(run, n, w0, label)
+        now = {v: run.get(n, v) for v in prev}
+        g, alb, veg_0 = (run.get(n, v) for v in ('seb_ground_heat_flux', 'seb_albedo',
+                                                 'seb_veg_fraction'))
+        for c in range(len(w0)):
+            w, rho, alpha = (prev[v][c] for v in ('seb_snow_swe', 'seb_snow_density',
+                                                  'seb_snow_albedo'))
+            # T_p of Eq. 23 is the deep temperature at the start of the step: the snow step
+            # runs before the reservoir relaxes T_deep toward the new T_s (NP89 Eq. 6).
+            ts, t_p = now['seb_t_sfc'][c], prev['seb_t_deep'][c]
+            if not now['seb_snow_swe'][c] > 0.0:
+                raise CheckError(f"{label}: the snow melted away at step {n}, cell {c}")
+            close(now['seb_t_deep'][c], t_p + (ts - t_p) * relax, 1e-13, 0.0,
+                  f"{label}: seb_t_deep at step {n}, cell {c} (NP89 Eq. 6)")
+            # 17 (precondition): the leg's snow partly buries the canopy.
+            h = w / rho
+            veg = veg_0[c] * (1.0 - h / (h + 5.0 * args.canopy_z0))
+            # Away from 0 also keeps the uncapped melt of check 20 well posed: its
+            # denominator 1 - a (1 - veg) / C goes to 0 as veg -> 0 with p_nc = 1.
+            if not 0.05 < veg < 0.95 * veg_0[c]:
+                raise CheckError(f"{label}: apparent vegetation fraction {veg} (veg_0 = "
+                                 f"{veg_0[c]}) at step {n}, cell {c}; the leg needs a canopy "
+                                 "that the snow partly buries")
+            # 18: the albedo.
+            p_ng = fraction(w, args.w_crn)
+            a_g = args.albedo_ground
+            alpha_t = (1.0 - veg) * (1.0 - p_ng) * a_g + (1.0 - veg) * p_ng * alpha + veg * a_g
+            alpha_8 = a_g + (alpha - a_g) * p_ng
+            if not abs(alpha_t - alpha_8) > 1.0e-3:
+                raise CheckError(f"{label}: Eq. 22 and Eq. 8 give {alpha_t} and {alpha_8} at step "
+                                 f"{n}, cell {c}; check 18 could not tell them apart")
+            close(alb[c], alpha_t, 1e-12, 0.0, f"{label}: seb_albedo at step {n}, cell {c} (DRM95 Eq. 22)")
+            # 19: the ground heat flux with C of Eq. 16 and the apparent fraction.
+            p_nc = min(1.0, w / args.w_1)
+            c_n = snow_inertia(rho, args.tau)
+            cap = args.c_s + (1.0 - veg) * p_nc * (c_n - args.c_s)
+            cap_0 = args.c_s + (1.0 - veg_0[c]) * p_nc * (c_n - args.c_s)
+            diff = prev['seb_t_sfc'][c] - prev['seb_t_deep'][c]
+            if not abs((cap - cap_0) * scale * diff) > 1.0e-6:
+                raise CheckError(f"{label}: C with veg and with veg_0 give the same ground heat "
+                                 f"flux at step {n}, cell {c}; check 19 could not tell them apart")
+            close(g[c], cap * scale * diff, 1e-9, 1e-9,
+                  f"{label}: ground heat flux at step {n}, cell {c} (DRM95 Eq. 16 with Eq. 21)")
+            # 20: the melt.
+            melt = now['seb_snow_melt_total'][c] - prev['seb_snow_melt_total'][c]
+            a = p_nc * c_n
+            t_star = ts + L_F * melt / cap
+            t_n = (1.0 - veg) * t_star + veg * t_p
+            if not melt > 0.0:
+                raise CheckError(f"{label}: no melt at step {n}, cell {c}")
+            capped = abs(ts - T_00) <= 1e-12 * T_00
+            if capped and not need_capped:
+                raise CheckError(f"{label}: T_s = T_00 at step {n}, cell {c}; the leg needs the "
+                                 "uncapped branch")
+            if capped:
+                n_capped += 1
+                # Rounding of T_n - T_00 and of C (T_s* - T_00), which come from T_s = T_00.
+                if not a * (t_n - T_00) >= cap * (t_star - T_00) * (1.0 - 1e-9):
+                    raise CheckError(f"{label}: step {n}, cell {c}: a (T_n - T_00) = "
+                                     f"{a * (t_n - T_00)} is below C (T_s* - T_00) = "
+                                     f"{cap * (t_star - T_00)}, yet T_s is T_00")
+            else:
+                expected = a * ((1.0 - veg) * ts + veg * t_p - T_00) / (L_F * (1.0 - a * (1.0 - veg) / cap))
+                close(melt, expected, 1e-8, 0.0,
+                      f"{label}: melt of step {n}, cell {c} (DRM95 Eqs. 23-24)")
+                if not a * (t_n - T_00) < cap * (t_star - T_00):
+                    raise CheckError(f"{label}: step {n}, cell {c}: T_s = {ts} is above T_00 "
+                                     "but the melt of Eq. 24 exceeds the heat of the surface")
+                # T_n must differ from T_s* by more than the tolerance of the melt.
+                if not abs(t_n - t_star) * a > 1.0e-6 * L_F * melt:
+                    raise CheckError(f"{label}: T_n = T_s* at step {n}, cell {c}; check 20 "
+                                     "could not tell Eq. 23 from Eq. 24 without vegetation")
+        rows.append((n, old.get(n, 'seb_t_sfc')[0], now['seb_t_sfc'][0],
+                     old.get(n, 'seb_snow_melt_total')[0], now['seb_snow_melt_total'][0],
+                     old.get(n, 'seb_albedo')[0], alb[0]))
+        prev = now
+    if need_capped and n_capped == 0:
+        raise CheckError(f"{label}: no step took the capped branch; the leg needs a warm deep "
+                         "soil that makes T_n above T_s*")
+    print(f"{label}: old (erf.radiation.seb_snow_canopy_masking = false, ageing_veg) against new "
+          "(true), cell 0")
+    print("  step   T_s old [K]   T_s new [K]   melt old [kg/m2]   melt new [kg/m2]   "
+          "albedo old   albedo new")
+    for n, a_, b, c_, d, e, f in rows:
+        print(f"  {n:4d}   {a_:11.6f}   {b:11.6f}   {c_:16.6f}   {d:16.6f}   {e:10.6f}   {f:10.6f}")
+    print(f"PASS {label}: apparent vegetation, albedo, ground heat flux and melt per cell over "
+          f"{args.steps} steps; {n_capped} cell-steps capped at the heat of the surface, the "
+          "others set by the snow temperature of Eq. 23")
+
+
+def check_canopy_warm(args):
+    # 300 K: erf.radiation.seb_t_deep_default of TwoStream_SEBSnow.i, the start of T_deep.
+    check_canopy(args, args.canopy_dir, 'canopy', 300.0, need_capped=True)
+
+
+def check_canopy_cold(args):
+    check_canopy(args, args.canopy_cold_dir, 'canopy_cold', args.canopy_t_deep, need_capped=False)
+
+
 def check_ageing_two_level(args):
     run = Run(args, args.ageing_two_level_dir, args.steps)
     one = Run(args, args.ageing_dir, args.steps)
@@ -558,6 +697,12 @@ def main():
     parser.add_argument('--ageing-dir', required=True)
     parser.add_argument('--ageing-veg-dir', required=True)
     parser.add_argument('--ageing-two-level-dir', required=True)
+    parser.add_argument('--canopy-dir', required=True)
+    parser.add_argument('--canopy-cold-dir', required=True)
+    parser.add_argument('--canopy-z0', type=float, required=True,
+                        help='Z0MVT of the land-use category of the canopy legs [m]')
+    parser.add_argument('--canopy-t-deep', type=float, required=True,
+                        help='seb_t_deep_default of canopy_cold, the start of T_deep [K]')
     parser.add_argument('--rho0', type=float, required=True, help='seb_snow_initial_density_kg_m3')
     parser.add_argument('--w-1', type=float, required=True, help='seb_snow_thermal_swe_kg_m2')
     parser.add_argument('--z0', type=float, required=True, help='erf.most.z0')
@@ -575,7 +720,8 @@ def main():
     args = parser.parse_args()
     checks = [check_melt, check_full_melt, check_ground_heat_flux, check_two_level, check_veg,
               check_rough, check_rough_two_level, check_rough_restart_off,
-              check_ageing, check_ageing_veg, check_ageing_two_level]
+              check_ageing, check_ageing_veg, check_ageing_two_level,
+              check_canopy_warm, check_canopy_cold]
     failed = False
     for check in checks:
         try:

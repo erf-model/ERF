@@ -331,7 +331,8 @@ void make_sources (int level,
         // *************************************************************************************
         // 4. Add custom forcing for (rho theta)
         // *************************************************************************************
-        if (solverChoice.custom_rhotheta_forcing && is_slow_step) {
+        //    (with custom_rhotheta_forcing_after_step it is applied after the dycore instead)
+        if (solverChoice.custom_rhotheta_forcing && !solverChoice.custom_rhotheta_forcing_after_step && is_slow_step) {
             const int n = RhoTheta_comp;
             auto const& rhotheta_src_arr = rhotheta_src->const_array(mfi);
             if (solverChoice.spatial_rhotheta_forcing)
@@ -522,7 +523,7 @@ void make_sources (int level,
         // *************************************************************************************
         // 10b. Add immersed source terms for buildings
         // *************************************************************************************
-        if (solverChoice.use_building_immersed_forcing(geom) &&
+        if (solverChoice.use_building_immersed_forcing(level, geom) &&
            ((is_slow_step && !use_ImmersedForcing_fast) || (!is_slow_step && use_ImmersedForcing_fast))) {
 
             const Array4<const Real>& u = xvel.array(mfi);

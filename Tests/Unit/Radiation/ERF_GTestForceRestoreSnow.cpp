@@ -1717,3 +1717,297 @@ TEST(ForceRestoreSnowAgeing, StepLimitOfTheWarningIsTheNewSnowOne)
     p.c_s = Real(3.0e3);
     EXPECT_NEAR(force_restore_snow_step_limit(p), Real(29.9347), Real(1.0e-3));
 }
+
+// The masking of the snow by the canopy and the snow temperature under it (DRM95 Eqs. 20-23,
+// erf.radiation.seb_snow_canopy_masking). The pinned numbers come from a short script written
+// from the paper (Eqs. 7 and 14-24), not from this code.
+namespace {
+ForceRestoreSnowParams canopy ()
+{
+    ForceRestoreSnowParams p = ageing();
+    p.canopy_masking = true;
+    return p;
+}
+}
+
+TEST(ForceRestoreSnowCanopy, ConstantsAndDefaults)
+{
+    EXPECT_EQ(force_restore_snow_canopy_z0_factor, Real(5.0));   // Eq. 20
+    const ForceRestoreSnowParams p{};
+    EXPECT_FALSE(p.canopy_masking);
+    RadChoice rc;
+    EXPECT_FALSE(rc.seb_snow_canopy_masking);
+    EXPECT_FALSE(ForceRestoreSnow::params(rc).canopy_masking);
+    rc.seb_snow_canopy_masking = true;
+    EXPECT_TRUE(ForceRestoreSnow::params(rc).canopy_masking);
+}
+
+TEST(ForceRestoreSnowCanopy, CanopyFractionIsEq20)
+{
+    // h_n = 50 / 250 = 0.2 m under an evergreen needleleaf forest (Z0MVT 1.09 m).
+    EXPECT_NEAR(force_restore_snow_canopy_fraction(Real(50.0), Real(250.0), Real(1.09)),
+                Real(0.035398230088495575), rel(Real(0.0354)));
+    // Deep old snow on grass (Z0MVT 0.12 m) nearly buries it.
+    EXPECT_NEAR(force_restore_snow_canopy_fraction(Real(1000.0), Real(300.0), Real(0.12)),
+                Real(0.847457627118644), rel(Real(0.847)));
+    // No snow, no density, a non-finite state: no snow on the canopy.
+    EXPECT_EQ(force_restore_snow_canopy_fraction(Real(0.0), Real(250.0), Real(1.0)), Real(0.0));
+    EXPECT_EQ(force_restore_snow_canopy_fraction(Real(50.0), Real(0.0), Real(1.0)), Real(0.0));
+    EXPECT_EQ(force_restore_snow_canopy_fraction(std::numeric_limits<Real>::quiet_NaN(),
+                                                 Real(250.0), Real(1.0)), Real(0.0));
+    EXPECT_EQ(force_restore_snow_canopy_fraction(Real(50.0),
+                                                 std::numeric_limits<Real>::infinity(), Real(1.0)), Real(0.0));
+    // A surface without roughness is buried by any snow.
+    EXPECT_EQ(force_restore_snow_canopy_fraction(Real(1.0), Real(100.0), Real(0.0)), Real(1.0));
+    EXPECT_EQ(force_restore_snow_canopy_fraction(Real(1.0), Real(100.0), Real(-1.0)), Real(1.0));
+    // A trace of snow whose depth underflows to 0 on a column without roughness: no snow on
+    // the canopy, not 0 / 0.
+    EXPECT_EQ(force_restore_snow_canopy_fraction(std::numeric_limits<Real>::denorm_min(),
+                                                 Real(250.0), Real(0.0)), Real(0.0));
+    // A deeper or lighter pack covers more of the canopy; a taller canopy less.
+    const Real f = force_restore_snow_canopy_fraction(Real(50.0), Real(200.0), Real(0.5));
+    EXPECT_GT(force_restore_snow_canopy_fraction(Real(60.0), Real(200.0), Real(0.5)), f);
+    EXPECT_GT(force_restore_snow_canopy_fraction(Real(50.0), Real(150.0), Real(0.5)), f);
+    EXPECT_LT(force_restore_snow_canopy_fraction(Real(50.0), Real(200.0), Real(0.8)), f);
+}
+
+TEST(ForceRestoreSnowCanopy, ApparentVegetationIsEq21AndOnlyWithTheInput)
+{
+    const ForceRestoreSnowParams p = canopy();
+    EXPECT_NEAR(force_restore_snow_vegetation(Real(0.8), Real(50.0), Real(250.0), Real(1.09), p),
+                Real(0.7716814159292036), rel(Real(0.77)));
+    // Without the input the fraction is the one given, whatever the snow.
+    const ForceRestoreSnowParams q = ageing();
+    EXPECT_EQ(force_restore_snow_vegetation(Real(0.8), Real(50.0), Real(250.0), Real(1.09), q), Real(0.8));
+    // No snow: the snow-free fraction; bare ground stays bare; the fraction is held in [0, 1].
+    EXPECT_EQ(force_restore_snow_vegetation(Real(0.8), Real(0.0), Real(250.0), Real(1.09), p), Real(0.8));
+    EXPECT_EQ(force_restore_snow_vegetation(Real(0.0), Real(50.0), Real(250.0), Real(1.09), p), Real(0.0));
+    EXPECT_EQ(force_restore_snow_vegetation(Real(1.5), Real(0.0), Real(250.0), Real(1.09), p), Real(1.0));
+    EXPECT_EQ(force_restore_snow_vegetation(Real(-0.5), Real(50.0), Real(250.0), Real(1.09), p), Real(0.0));
+    EXPECT_EQ(force_restore_snow_vegetation(Real(0.0), std::numeric_limits<Real>::denorm_min(),
+                                            Real(250.0), Real(0.0), p), Real(0.0));
+    // 5000 kg/m^2 of old snow (h_n = 16.7 m) on a short canopy (z_0 = 0.06 m) buries nearly
+    // all of it: p_nv = 0.982, veg = 0.0141.
+    EXPECT_NEAR(force_restore_snow_canopy_fraction(Real(5000.0), Real(300.0), Real(0.06)),
+                Real(0.9823182711198428), rel(Real(0.98)));
+    EXPECT_NEAR(force_restore_snow_vegetation(Real(0.8), Real(5000.0), Real(300.0), Real(0.06), p),
+                Real(0.014145383104125742), Real(0.98) * rel(Real(1.0)));
+}
+
+TEST(ForceRestoreSnowCanopy, AlbedoIsEq22)
+{
+    const ForceRestoreSnowParams p = canopy();
+    const Real veg = force_restore_snow_vegetation(Real(0.8), Real(50.0), Real(250.0), Real(1.09), p);
+    // A forest that the snow does not bury keeps most of its snow-free albedo: 0.274, where
+    // Eq. 8 gives 0.692.
+    EXPECT_NEAR(force_restore_snow_albedo_masked(Real(0.15), Real(50.0), Real(0.8), veg, p),
+                Real(0.2736725663716814), rel(Real(0.27)));
+    EXPECT_NEAR(force_restore_snow_albedo(Real(0.15), Real(50.0), Real(0.8), p),
+                Real(0.6916666666666668), rel(Real(0.69)));
+    // No apparent canopy: exactly Eq. 8. A full one: the snow-free albedo. No snow: snow-free.
+    // Two expressions of one value: a fused multiply-add may move the last bit.
+    EXPECT_NEAR(force_restore_snow_albedo_masked(Real(0.15), Real(50.0), Real(0.8), Real(0.0), p),
+                force_restore_snow_albedo(Real(0.15), Real(50.0), Real(0.8), p), rel(Real(0.69)));
+    EXPECT_EQ(force_restore_snow_albedo_masked(Real(0.15), Real(50.0), Real(0.8), Real(1.0), p), Real(0.15));
+    EXPECT_NEAR(force_restore_snow_albedo_masked(Real(0.15), Real(0.0), Real(0.8), Real(0.5), p), Real(0.15), tol);
+}
+
+TEST(ForceRestoreSnowCanopy, SnowTemperatureIsEq23)
+{
+    EXPECT_NEAR(force_restore_snow_canopy_temperature(Real(275.0), Real(270.0), Real(0.6)),
+                Real(272.0), Real(272.0) * tol);
+    EXPECT_EQ(force_restore_snow_canopy_temperature(Real(275.0), Real(270.0), Real(0.0)), Real(275.0));
+    EXPECT_EQ(force_restore_snow_canopy_temperature(Real(275.0), Real(270.0), Real(1.0)), Real(270.0));
+}
+
+TEST(ForceRestoreSnowCanopy, HeatCapacityUsesTheApparentVegetation)
+{
+    // DRM95 Eq. 16 with the veg of Eq. 21: W_n = 35, rho_n = 200, veg_0 = 0.8, z_0 = 1.09.
+    const ForceRestoreSnowParams p = canopy();
+    const Real veg = force_restore_snow_vegetation(Real(0.8), Real(35.0), Real(200.0), Real(1.09), p);
+    EXPECT_NEAR(veg, Real(0.7751111111111112), rel(Real(0.78)));
+    EXPECT_NEAR(force_restore_snow_surface_heat_capacity(Real(35.0), Real(200.0), veg, p),
+                Real(19737.10911063494), rel(Real(2.0e4)));
+    EXPECT_NEAR(force_restore_snow_surface_heat_capacity(Real(35.0), Real(200.0), Real(0.8), p),
+                Real(19766.20375451724), rel(Real(2.0e4)));
+}
+
+TEST(ForceRestoreSnowCanopy, MeltUnderTheCanopyIsEq24AtTheTemperatureOfEq23)
+{
+    const ForceRestoreSnowParams p = canopy();
+    const Real veg0 = Real(0.8), z0 = Real(1.09), ts0 = t00 + Real(2.0);
+    // A cold deep soil: T_n = 272.83 K < T_00, so the snow under the canopy does not melt,
+    // though T_s* is 2 K above T_00 (and the snow would melt without the input).
+    {
+        Real w = Real(35.0), t = ts0;
+        ForceRestoreSnowAge a; a.rho = Real(200.0); a.alb = Real(0.7);
+        const auto f = force_restore_snow_step_ageing(w, t, a, Real(0.0), Real(0.0), veg0, Real(1.0), p,
+                                                      z0, t00 - Real(1.0));
+        EXPECT_EQ(f.melt, Real(0.0));
+        EXPECT_EQ(t, ts0);
+        EXPECT_EQ(w, Real(35.0));
+        Real w2 = Real(35.0), t2 = ts0;
+        ForceRestoreSnowAge b; b.rho = Real(200.0); b.alb = Real(0.7);
+        const auto g = force_restore_snow_step_ageing(w2, t2, b, Real(0.0), Real(0.0), veg0, Real(1.0), ageing());
+        EXPECT_GT(g.melt, Real(0.0));
+    }
+    // A deep soil 0.5 K above T_00: T_n = 273.997 K and F_n dt = p_nc (T_n - T_00) / (C_n L_f).
+    {
+        Real w = Real(35.0), t = ts0;
+        ForceRestoreSnowAge a; a.rho = Real(200.0); a.alb = Real(0.7);
+        const Real veg = force_restore_snow_vegetation(veg0, w, a.rho, z0, p);
+        const Real c_t = force_restore_snow_surface_heat_capacity(w, a.rho, veg, p);
+        const auto f = force_restore_snow_step_ageing(w, t, a, Real(0.0), Real(0.0), veg0, Real(1.0), p,
+                                                      z0, t00 + Real(0.5));
+        EXPECT_NEAR(f.melt, Real(0.022159144098228473), rel(Real(0.022)) + c_t * t_res / lat_ice);
+        EXPECT_NEAR(t, Real(274.78535007816345), Real(275.0) * tol + t_res);
+        EXPECT_NEAR(w, Real(35.0) - Real(0.022159144098228473), Real(35.0) * tol);
+        // The heat of the melt is the heat the surface lost.
+        EXPECT_NEAR(lat_ice * f.melt, c_t * (ts0 - t), Real(1.0e-9) * lat_ice + c_t * t_res);
+    }
+    // A warm deep soil: T_n is above T_s*, and the heat of the melt stops at what the surface
+    // holds above T_00: T_s ends at T_00.
+    {
+        Real w = Real(35.0), t = ts0;
+        ForceRestoreSnowAge a; a.rho = Real(200.0); a.alb = Real(0.7);
+        const auto f = force_restore_snow_step_ageing(w, t, a, Real(0.0), Real(0.0), veg0, Real(1.0), p,
+                                                      z0, t00 + Real(10.0));
+        EXPECT_NEAR(f.melt, Real(0.11829253287764424), rel(Real(0.12)) + Real(2.0e4) * t_res / lat_ice);
+        EXPECT_NEAR(t, t00, Real(274.0) * tol);
+        EXPECT_GE(t, t00);
+    }
+    // A surface below T_00 over a warm deep soil melts no snow and gains no heat.
+    {
+        Real w = Real(35.0), t = t00 - Real(0.5);
+        ForceRestoreSnowAge a; a.rho = Real(200.0); a.alb = Real(0.7);
+        const auto f = force_restore_snow_step_ageing(w, t, a, Real(0.0), Real(0.0), veg0, Real(1.0), p,
+                                                      z0, t00 + Real(10.0));
+        EXPECT_EQ(f.melt, Real(0.0));
+        EXPECT_EQ(t, t00 - Real(0.5));
+    }
+}
+
+TEST(ForceRestoreSnowCanopy, WithoutVegetationOrWithoutTheInputTheMeltIsUnchanged)
+{
+    // Bare ground: T_n = T_s* and the melt is that of Eq. 24 without vegetation.
+    Real w = Real(35.0), t = t00 + Real(2.0);
+    ForceRestoreSnowAge a; a.rho = Real(200.0); a.alb = Real(0.7);
+    const auto f = force_restore_snow_step_ageing(w, t, a, Real(0.0), Real(0.0), Real(0.0), Real(1.0),
+                                                  canopy(), Real(1.09), Real(250.0));
+    Real wb = Real(35.0), tb = t00 + Real(2.0);
+    ForceRestoreSnowAge b; b.rho = Real(200.0); b.alb = Real(0.7);
+    const auto g = force_restore_snow_step_ageing(wb, tb, b, Real(0.0), Real(0.0), Real(0.0), Real(1.0), ageing());
+    EXPECT_NEAR(f.melt, g.melt, rel(g.melt));
+    EXPECT_NEAR(t, tb, Real(274.0) * tol);
+    // Without the input the roughness length and the deep temperature are not read.
+    Real wc = Real(35.0), tc = t00 + Real(2.0);
+    ForceRestoreSnowAge c; c.rho = Real(200.0); c.alb = Real(0.7);
+    const auto h = force_restore_snow_step_ageing(wc, tc, c, Real(0.0), Real(0.0), Real(0.6), Real(1.0),
+                                                  ageing(), Real(1.09), Real(250.0));
+    Real wd = Real(35.0), td = t00 + Real(2.0);
+    ForceRestoreSnowAge d; d.rho = Real(200.0); d.alb = Real(0.7);
+    const auto k = force_restore_snow_step_ageing(wd, td, d, Real(0.0), Real(0.0), Real(0.6), Real(1.0), ageing());
+    EXPECT_EQ(h.melt, k.melt);
+    EXPECT_EQ(tc, td);
+    EXPECT_EQ(wc, wd);
+}
+
+TEST(ForceRestoreSnowCanopy, ColumnBudgetClosesWithSnowfallAndSublimation)
+{
+    const ForceRestoreSnowParams p = canopy();
+    Real w = Real(35.0), t = t00 + Real(3.0);
+    ForceRestoreSnowAge a; a.rho = Real(200.0); a.alb = Real(0.7);
+    const Real w0 = w;
+    const auto f = force_restore_snow_step_ageing(w, t, a, Real(1.0e-3), Real(2.0e-5), Real(0.7), Real(60.0), p,
+                                                  Real(0.5), t00 + Real(1.0));
+    EXPECT_GT(f.melt, Real(0.0));
+    EXPECT_GT(f.sublimation, Real(0.0));
+    EXPECT_NEAR(w - w0, f.snowfall - f.sublimation - f.melt, Real(35.0) * tol);
+}
+
+TEST(ForceRestoreSnowCanopy, StateUsesTheRoughnessComponentAndTheDeepTemperature)
+{
+    using namespace amrex;
+    RadChoice rc;
+    rc.seb_snow_enable = true;
+    rc.seb_snow_ageing_enable = true;
+    rc.seb_snow_canopy_masking = true;
+    rc.seb_snow_initial_swe_kg_m2 = Real(35.0);
+    rc.seb_snow_initial_density_kg_m3 = Real(200.0);
+    rc.seb_snow_albedo = Real(0.7);
+    const BoxArray ba2d(Box(IntVect(0, 0, 0), IntVect(3, 3, 0)));
+    const DistributionMapping dm(ba2d);
+    const ForceRestoreSnowParams prm = ForceRestoreSnow::params(rc);
+    ASSERT_TRUE(prm.canopy_masking);
+
+    // The vegetation fraction in component 1, the roughness length in component 2, decoys
+    // elsewhere; column (2, 1) has a canopy of its own.
+    MultiFab veg(ba2d, dm, 3, 0);
+    veg.setVal(0.3, 0, 1, 0); veg.setVal(0.8, 1, 1, 0); veg.setVal(1.09, 2, 1, 0);
+    for (MFIter mfi(veg); mfi.isValid(); ++mfi) {
+        veg.array(mfi)(2, 1, 0, 1) = Real(0.6);
+        veg.array(mfi)(2, 1, 0, 2) = Real(0.12);
+    }
+    MultiFab t_deep(ba2d, dm, 1, 0);
+    t_deep.setVal(t00 + Real(0.5));
+
+    // The albedo is Eq. 22 with each column's fraction and roughness length.
+    {
+        ForceRestoreSnow snow;
+        snow.resize(1);
+        snow.define_level(0, rc, ba2d, dm, IntVect(0));
+        MultiFab alb(ba2d, dm, 1, 0);
+        alb.setVal(0.15);
+        snow.apply_albedo(0, alb, prm, nullptr, nullptr, &veg, 1, 2);
+        const Real v = force_restore_snow_vegetation(Real(0.8), Real(35.0), Real(200.0), Real(1.09), prm);
+        const Real v21 = force_restore_snow_vegetation(Real(0.6), Real(35.0), Real(200.0), Real(0.12), prm);
+        // Kernel against host: a device compiler may fuse multiply-adds, so not bit for bit.
+        for (MFIter mfi(alb); mfi.isValid(); ++mfi) {
+            EXPECT_NEAR(alb.const_array(mfi)(0, 0, 0),
+                        force_restore_snow_albedo_masked(Real(0.15), Real(35.0), Real(0.7), v, prm),
+                        rel(Real(1.0)));
+            EXPECT_NEAR(alb.const_array(mfi)(2, 1, 0),
+                        force_restore_snow_albedo_masked(Real(0.15), Real(35.0), Real(0.7), v21, prm),
+                        rel(Real(1.0)));
+        }
+        EXPECT_NE(v, v21);
+        // The fields are required with the input.
+        ScopedThrowOnAbort guard;
+        MultiFab alb2(ba2d, dm, 1, 0);
+        alb2.setVal(0.15);
+        EXPECT_THROW(snow.apply_albedo(0, alb2, prm), std::runtime_error);
+    }
+
+    // The step melts at T_n with the column's apparent fraction and the deep temperature.
+    {
+        ForceRestoreSnow snow;
+        snow.resize(1);
+        snow.define_level(0, rc, ba2d, dm, IntVect(0));
+        MultiFab t_s(ba2d, dm, 1, 0), lh(ba2d, dm, 1, 0);
+        t_s.setVal(t00 + Real(2.0)); lh.setVal(0.0);
+        Real ts_sum = 0.0, ts_max = 0.0;
+        const auto ss = snow.step(0, t_s, lh, nullptr, Real(1.0), prm, ForceRestorePrecipInput{},
+                                  ts_sum, ts_max, nullptr, &veg, 1, 2, &t_deep);
+        EXPECT_EQ(ss.columns, Long(16));
+        EXPECT_EQ(ss.bad_columns, Long(0));
+        Real w = Real(35.0), t = t00 + Real(2.0);
+        ForceRestoreSnowAge a; a.rho = Real(200.0); a.alb = Real(0.7);
+        force_restore_snow_step_ageing(w, t, a, Real(0.0), Real(0.0), Real(0.8), Real(1.0), prm,
+                                       Real(1.09), t00 + Real(0.5));
+        Real w21 = Real(35.0), t21 = t00 + Real(2.0);
+        ForceRestoreSnowAge a21; a21.rho = Real(200.0); a21.alb = Real(0.7);
+        force_restore_snow_step_ageing(w21, t21, a21, Real(0.0), Real(0.0), Real(0.6), Real(1.0), prm,
+                                       Real(0.12), t00 + Real(0.5));
+        for (MFIter mfi(t_s); mfi.isValid(); ++mfi) {
+            EXPECT_NEAR(t_s.const_array(mfi)(0, 0, 0), t, rel(t));
+            EXPECT_NEAR(snow.swe(0)->const_array(mfi)(0, 0, 0), w, rel(w));
+            EXPECT_NEAR(t_s.const_array(mfi)(2, 1, 0), t21, rel(t21));
+            EXPECT_NEAR(snow.swe(0)->const_array(mfi)(2, 1, 0), w21, rel(w21));
+        }
+        EXPECT_NEAR(w, Real(35.0) - Real(0.022159144098228473), Real(35.0) * tol);
+        // The fields are required with the input.
+        ScopedThrowOnAbort guard;
+        EXPECT_THROW(snow.step(0, t_s, lh, nullptr, Real(1.0), prm, ForceRestorePrecipInput{},
+                               ts_sum, ts_max, nullptr, &veg, 1), std::runtime_error);
+    }
+}

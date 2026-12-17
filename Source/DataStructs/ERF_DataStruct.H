@@ -26,6 +26,7 @@
 #include "ERF_CanopyTurbStruct.H"
 #include "ERF_MOSTUtils.H"
 #include "ERF_SaturationUtils.H"
+#include "ERF_TerrainReconstruction.H"
 
 /**
  * Enum of possible plotfile types.
@@ -298,6 +299,8 @@ struct MoistureComponentIndices {
 
     // ---------------------------------------------------------------------
     // Conserved-state components: number concentrations (rho-weighted)
+    // state(i,j,k,n*) is rho * (#/kg) = #/m^3; WDM6 uses this value directly
+    // as its concentration, Morrison divides by rho to get #/kg.
     // ---------------------------------------------------------------------
     int nc = absent;  //!< cloud liquid water number
     int ni = absent;  //!< cloud ice number
@@ -970,6 +973,15 @@ struct SolverChoice {
             pp.queryAdd("moisture_tight_coupling",moisture_tight_coupling);
         }
 
+        // Spread the last step's heating at fixed rho after the dycore (the microphysics,
+        // and erf.custom_rhotheta_forcing_after_step) over this step's RK stages and acoustic
+        // substeps, then take it back out before those updates run again (WRF's h_diabatic)
+        pp.queryAdd("lagged_mp_heating",lagged_mp_heating);
+        if (lagged_mp_heating && moisture_tight_coupling) {
+            amrex::Abort("erf.lagged_mp_heating needs the microphysics after the dycore: "
+                         "it cannot be used with erf.moisture_tight_coupling = true");
+        }
+
         // Which expression (1,2/3 or 4) to use for buoyancy
         int default_buoyancy_type = buoyancy_type[0];
         read_int_string(max_level, "buoyancy_type", buoyancy_type, default_buoyancy_type);
@@ -1043,7 +1055,19 @@ struct SolverChoice {
         if (buildings_type_temp == "ImmersedForcing") {
             buildings_type = BuildingsType::ImmersedForcing;
         }
-        pp.queryAdd("buildings_fc_factories", buildings_fc_factories);
+        read_int_string(max_level, "building_if_lev_active", building_if_lev_active, 1);
+        for (int lev = 0; lev <= max_level; ++lev) {
+            if (building_if_lev_active[lev] != 0 && building_if_lev_active[lev] != 1) {
+                amrex::Error("building_if_lev_active should be 0 or 1");
+            }
+        }
+        // Preserve the established defaults while allowing the same input to select either
+        // factory path for building-only idealized cases. WRFInput uses StaticFittedMesh.
+        buildings_fc_factories =
+            buildings_type == BuildingsType::ImmersedForcing &&
+            terrain_type == TerrainType::None;
+        buildings_fc_factories_set =
+            pp.queryAdd("buildings_fc_factories", buildings_fc_factories) != 0;
 
         //
         // Read the init_type here to make sure we correctly set the mesh and terrain types
@@ -1122,6 +1146,12 @@ struct SolverChoice {
             amrex::Error("erf.terrain_type = MovingFittedMesh requires amr.max_level = 0");
         }
 
+        // On a moving mesh the dycore adds dt (detJ_stage/detJ_new) mp_heating to (rho theta),
+        // not the dt mp_heating that remove_lagged_mp_heating takes back out
+        if (lagged_mp_heating && terrain_type == TerrainType::MovingFittedMesh) {
+            amrex::Abort("erf.lagged_mp_heating cannot be used with erf.terrain_type = MovingFittedMesh");
+        }
+
         // Immersed-forcing buildings need the terrain blanking that init_zphys builds, and
         // init_zphys returns before building it when the terrain is EB
         if (terrain_type == TerrainType::EB && buildings_type == BuildingsType::ImmersedForcing) {
@@ -1186,7 +1216,10 @@ struct SolverChoice {
         pp.queryAdd("use_lagged_delta_rt", use_lagged_delta_rt);
 
         // Average the input z-face heights onto the nodes, or reconstruct our own
-        pp.queryAdd("avg_grid_faces_to_nodes",avg_grid_faces_to_nodes);
+        {
+            std::string const error = read_terrain_reconstruction(pp, terrain_reconstruction);
+            if (!error.empty()) { amrex::Abort(error); }
+        }
 
         // Build the ERF vertical grid from the file's own mean layer-thickness profile,
         // or from a single geometric stretch anchored on the file's first layer?
@@ -1196,9 +1229,9 @@ struct SolverChoice {
         // rather than silently ignoring the setting.
         if (pp.contains("use_wrf_height_grid")) {
             amrex::Abort("erf.use_wrf_height_grid has been renamed. "
-                         "Set erf.avg_grid_faces_to_nodes instead; it carries "
-                         "the same meaning (average the input z-face heights "
-                         "onto the nodes rather than reconstructing them).");
+                         "Set erf.terrain_reconstruction = average instead; it "
+                         "carries the same meaning (average the input z-face "
+                         "heights onto the nodes rather than reconstructing them).");
         }
 
         // Interpolate atmospheric state from coarse level instead of reading from wrfinput
@@ -1405,6 +1438,7 @@ struct SolverChoice {
         pp.queryAdd("substepping_diag", substepping_diag);
 
         pp.queryAdd("beta_s", beta_s);
+        beta_s_input = beta_s;
 
         // Divergence damping coefficient for the forward projection of (rho theta)
         pp.queryAdd("beta_d", beta_d);
@@ -1418,11 +1452,18 @@ struct SolverChoice {
 
         // Spatially varying beta_s on the w-faces (implicit substepping only), set from the
         //    terrain slope and the vertical acoustic Courant number (see make_fast_coeffs).
-        //    If it is not given, it is turned on during the run on a terrain-fitted mesh where
-        //    beta_s is below the stability limit min(sigma^2, 1) (ERF::CheckVariableBetaS);
-        //    an explicit false keeps the constant beta_s
-        auto_variable_beta_s = !pp.contains("use_variable_beta_s");
+        //    If it is not given, the constant beta_s is raised during the run on a
+        //    terrain-fitted mesh to the stability limit of the steepest w-face
+        //    (ERF::CheckBetaSStability); an explicit false keeps the constant beta_s as given
+        auto_raise_beta_s = !pp.contains("use_variable_beta_s");
         pp.queryAdd("use_variable_beta_s", use_variable_beta_s);
+
+        // Target maximum acoustic amplification factor per substep, from which the variable
+        //    beta_s and the raised constant beta_s are set (1 = neutral stability)
+        pp.queryAdd("beta_s_lambda", beta_s_lambda);
+        if (!(beta_s_lambda >= amrex::Real(0.8) && beta_s_lambda <= amrex::Real(1.0))) {
+            amrex::Abort("erf.beta_s_lambda must lie in [0.8, 1]; got " + std::to_string(beta_s_lambda));
+        }
 
         // *******************************************************************************
         // Error check on deprecated input
@@ -1507,6 +1548,11 @@ struct SolverChoice {
 
         // immersed forcing parameters
         pp.queryAdd("if_Cd_momentum", if_Cd_momentum);
+        pp.queryAdd("if_momentum_ramp_delay", if_momentum_ramp_delay);
+        pp.queryAdd("if_momentum_ramp_duration", if_momentum_ramp_duration);
+        if (if_momentum_ramp_delay < zero || if_momentum_ramp_duration < zero) {
+            amrex::Abort("erf.if_momentum_ramp_delay and erf.if_momentum_ramp_duration must be nonnegative");
+        }
         pp.queryAdd("if_Cd_scalar", if_Cd_scalar);
         pp.queryAdd("if_implicit_drag", if_implicit_drag); // flag for implicit vs. explicit drag formulation
         pp.queryAdd("if_z0", if_z0);
@@ -1686,15 +1732,23 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
-        // The reflux of the pressure impulse on the coarse/fine faces is gone: the fine level's
-        // coarse/fine faces are filled from the coarse level, and the momentum is not refluxed.
-        // Asking for the reflux stops the run; turning it off is what is done anyway
+
+        pp.queryAdd("if_building_edge_ncells", if_building_edge_ncells);
+        if (if_building_edge_ncells < 0) {
+            amrex::Abort("erf.if_building_edge_ncells must be nonnegative (0 disables the buffer)");
+        }
+
+        // The reflux of the pressure impulse on the x- and y- coarse/fine faces is gone: under
+        // two-way coupling the fine level advances the normal momentum there itself where it can
+        // (ERF_CFFineMomentum.cpp).  Asking for the reflux stops the run; turning it off is what
+        // is done anyway
         if (pp.contains("momentum_reflux")) {
             bool momentum_reflux = false;
             pp.query("momentum_reflux", momentum_reflux);
             if (momentum_reflux) {
-                amrex::Abort("erf.momentum_reflux has been removed: the momentum on the coarse/fine faces "
-                             "of a fine level is filled from the coarse level and is not refluxed");
+                amrex::Abort("erf.momentum_reflux has been removed: under two-way coupling, on fully "
+                             "compressible levels of a flat mesh the fine level advances the momentum "
+                             "on its x- and y- coarse/fine faces itself, and rho and (rho theta) are refluxed");
             }
             amrex::Warning("erf.momentum_reflux has been removed and is ignored");
         }
@@ -1771,6 +1825,10 @@ struct SolverChoice {
         // with rate the drag rate of the source term on that face, and the solid is not frozen
         // afterwards, so the projected field stays divergence free in the solid too
         pp.queryAdd("if_implicit_projection", if_implicit_projection);
+        if (if_implicit_projection && buildings_type == BuildingsType::ImmersedForcing &&
+            (if_momentum_ramp_delay > zero || if_momentum_ramp_duration > zero)) {
+            amrex::Abort("Building momentum ramp is not supported with erf.if_implicit_projection");
+        }
         if (if_implicit_projection) {
             const bool if_terrain   = (terrain_type   == TerrainType::ImmersedForcing);
             const bool if_buildings = (buildings_type == BuildingsType::ImmersedForcing);
@@ -1855,7 +1913,12 @@ struct SolverChoice {
         }
 
         pp.queryAdd("add_custom_rhotheta_forcing", custom_rhotheta_forcing);
+        // If true, the custom (rho theta) forcing is applied once after the dycore, at fixed rho,
+        // the way microphysics updates theta, instead of on every acoustic substep
+        pp.queryAdd("custom_rhotheta_forcing_after_step", custom_rhotheta_forcing_after_step);
         pp.queryAdd("add_custom_moisture_forcing", custom_moisture_forcing);
+        pp.queryAdd("add_custom_scalar_forcing", custom_scalar_forcing);
+        pp.queryAdd("add_custom_momentum_forcing", custom_momentum_forcing);
         pp.queryAdd("add_custom_w_subsidence", custom_w_subsidence);
         pp.queryAdd("add_do_theta_advection", do_theta_advection);  // If true, apply custom subsidence to (rho*theta) when add_custom_w_subsidence is used
         pp.queryAdd("add_do_mom_advection", do_mom_advection);      // If true, apply custom subsidence to momentum when add_custom_w_subsidence is used
@@ -2102,12 +2165,35 @@ struct SolverChoice {
         if (rad_type == RadiationType::RRTMGP) {
             rrtmgpSolarChoice.read(pp_prefix);
         }
-        topographicChoice.read(pp_prefix, rrtmgpSolarChoice);
+        if (rad_type == RadiationType::RRTMGP) {
+            topographicChoice.read(pp_prefix, rrtmgpSolarChoice.fixed_mu,
+                rrtmgpSolarChoice.latitude, rrtmgpSolarChoice.longitude,
+                rrtmgpSolarChoice.radiation_interval);
+        } else {
+            topographicChoice.read(pp_prefix, radChoice.fixed_solar_zenith_angle,
+                radChoice.rad_cons_lat, radChoice.rad_cons_lon, 1);
+        }
         if (topographicChoice.active()) {
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(terrain_type == TerrainType::StaticFittedMesh,
-                "Topographic radiation requires erf.terrain_type = StaticFittedMesh");
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP,
-                "Topographic radiation currently requires erf.radiation_model = RRTMGP");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                (!topographicChoice.topo_shading && !topographicChoice.slope_rad) ||
+                terrain_type == TerrainType::StaticFittedMesh,
+                "Terrain shading and slope radiation require erf.terrain_type = StaticFittedMesh");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!topographicChoice.if_building_shading ||
+                buildings_type == BuildingsType::ImmersedForcing,
+                "erf.if_building_shading requires erf.buildings_type = ImmersedForcing");
+            if (topographicChoice.if_building_shading) {
+                amrex::ParmParse pp_eb2("eb2");
+                std::string geometry = "terrain";
+                pp_eb2.query("geometry", geometry);
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(geometry == "terrain",
+                    "erf.if_building_shading requires height-map buildings (eb2.geometry = terrain)");
+            }
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP ||
+                rad_type == RadiationType::TwoStream,
+                "Terrain and immersed-building shading require erf.radiation_model = RRTMGP or TwoStream");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type != RadiationType::TwoStream || rad_feeds_lsm(),
+                "TwoStream terrain, building, and slope shading require "
+                "erf.land_surface_model = SLM or NOAHMP");
         }
 
         // Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar
@@ -2193,9 +2279,6 @@ struct SolverChoice {
                 use_native_shoc = true;
                 read_shoc_transport_modes(shoc_transport_mode, shoc_momentum_transport);
             }
-            // Global, as use_native_shoc: one level whose PBL scheme mixes its columns
-            // (MYNN-EDMF with tendency coupling) turns off ERF's implicit vertical
-            // diffusion on every level
             if (turbChoice[lev].pbl_owns_vertical_mixing()) {
                 use_pbl_column_mixing = true;
             }
@@ -2251,41 +2334,61 @@ struct SolverChoice {
         }
 
         // A PBL scheme with its own column solve (SHOC, MYNN-EDMF with tendency coupling)
-        // owns whatever vertical diffusion the host does not
-        if (uses_shoc_family() || use_pbl_column_mixing) {
-            const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion();
-            const bool host_owns_momentum = host_owns_vertical_momentum_diffusion();
-            if (!host_owns_scalars &&
-                ( (user_set_imp_thermal  && implicit_thermal_diffusion ) ||
-                  (user_set_imp_moisture && implicit_moisture_diffusion) ||
-                  (user_set_imp_ke       && implicit_ke_diffusion      ) ) ) {
-                amrex::Print() << "Ignoring erf.implicit_{thermal,moisture,ke}_diffusion = true; "
-                               << "the PBL scheme owns vertical scalar diffusion." << "\n";
-            }
-            if (!host_owns_momentum && user_set_imp_momentum && implicit_momentum_diffusion) {
-                amrex::Print() << "Ignoring erf.implicit_momentum_diffusion = true; "
-                               << "the PBL scheme owns vertical momentum diffusion." << "\n";
+        // owns whatever vertical diffusion the host does not on that level.  The messages
+        // list the levels they apply to, so a deep hierarchy prints each one once.
+        {
+            std::string ignore_scalar_levels, ignore_mom_levels, all_off_levels, partial_levels;
+            int partial_lev = -1;
+            for (int lev = 0; lev <= max_level; ++lev) {
+                if (!turbChoice[lev].pbl_owns_vertical_mixing()) {
+                    continue;
+                }
+                const std::string slev = " " + std::to_string(lev);
+                const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion(lev);
+                const bool host_owns_momentum = host_owns_vertical_momentum_diffusion(lev);
+                if (!host_owns_scalars &&
+                    ( (user_set_imp_thermal  && implicit_thermal_diffusion ) ||
+                      (user_set_imp_moisture && implicit_moisture_diffusion) ||
+                      (user_set_imp_ke       && implicit_ke_diffusion      ) ) ) {
+                    ignore_scalar_levels += slev;
+                }
+                if (!host_owns_momentum && user_set_imp_momentum && implicit_momentum_diffusion) {
+                    ignore_mom_levels += slev;
+                }
+                if (!host_owns_scalars && !host_owns_momentum) {
+                    all_off_levels += slev;
+                } else {
+                    // Only SHOC with erf.shoc.momentum_transport = none gets here, and that
+                    // setting is global, so every such level hands the host the same components
+                    partial_levels += slev;
+                    partial_lev = lev;
+                }
             }
 
-            implicit_thermal_diffusion  = (implicit_thermal_diffusion  && host_owns_scalars);
-            implicit_moisture_diffusion = (implicit_moisture_diffusion && host_owns_scalars);
-            implicit_ke_diffusion       = (implicit_ke_diffusion       && host_owns_scalars);
-            implicit_momentum_diffusion = (implicit_momentum_diffusion && host_owns_momentum);
-
-            // Make the resulting configuration visible in the run log
-            if (!host_owns_scalars && !host_owns_momentum) {
-                amrex::Print() << "Turning off vertical implicit solve for all components since the PBL scheme owns diffusion." << "\n";
-            } else {
-                amrex::Print() << "The PBL scheme hands vertical diffusion of"
-                               << (host_owns_scalars  ? " scalars"  : "")
-                               << (host_owns_momentum ? " momentum" : "")
+            if (!ignore_scalar_levels.empty()) {
+                amrex::Print() << "Ignoring erf.implicit_{thermal,moisture,ke}_diffusion = true at level(s)"
+                               << ignore_scalar_levels << "; the PBL scheme owns vertical scalar diffusion there." << "\n";
+            }
+            if (!ignore_mom_levels.empty()) {
+                amrex::Print() << "Ignoring erf.implicit_momentum_diffusion = true at level(s)"
+                               << ignore_mom_levels << "; the PBL scheme owns vertical momentum diffusion there." << "\n";
+            }
+            // Make the resulting per-level configuration visible in the run log
+            if (!all_off_levels.empty()) {
+                amrex::Print() << "Turning off vertical implicit solve for all components at level(s)"
+                               << all_off_levels << " since the PBL scheme owns diffusion there." << "\n";
+            }
+            if (partial_lev >= 0) {
+                amrex::Print() << "At level(s)" << partial_levels << ", the PBL scheme hands vertical diffusion of"
+                               << (host_owns_vertical_scalar_diffusion(partial_lev)   ? " scalars"  : "")
+                               << (host_owns_vertical_momentum_diffusion(partial_lev) ? " momentum" : "")
                                << " to the host; keeping the vertical implicit solve on (theta = "
-                               << implicit_thermal_diffusion
-                               << ", moisture = " << implicit_moisture_diffusion
-                               << ", tke = "      << implicit_ke_diffusion
-                               << ", momenta = "  << implicit_momentum_diffusion << ")." << "\n";
+                               << do_implicit_thermal_diffusion(partial_lev)
+                               << ", moisture = " << do_implicit_moisture_diffusion(partial_lev)
+                               << ", tke = "      << do_implicit_ke_diffusion(partial_lev)
+                               << ", momenta = "  << do_implicit_momentum_diffusion(partial_lev) << ")." << "\n";
             }
-        } // use_pbl_column_mixing
+        }
 
         // Do not allow implicit vertical diff if user turns it off
         bool do_vert_implicit = true;
@@ -2365,16 +2468,23 @@ struct SolverChoice {
             }
         }
 
-        // Do not allow implicit vertical diff when all the components are false
-        if (!implicit_thermal_diffusion  &&
-            !implicit_moisture_diffusion &&
-            !implicit_ke_diffusion       &&
-            !implicit_momentum_diffusion) {
-            amrex::Print() << "Thermal, moisture, KE, and momentum diffusion are all turned off; turning off vertical implicit solve." << std::endl;
+        // Do not allow implicit vertical diff on levels where all components are false
+        {
+            std::string all_off_levels;
             for (int lev = 0; lev <= max_level; lev++) {
-                vert_implicit_fac[lev][0] = zero;
-                vert_implicit_fac[lev][1] = zero;
-                vert_implicit_fac[lev][2] = zero;
+                if (!do_implicit_thermal_diffusion(lev)  &&
+                    !do_implicit_moisture_diffusion(lev) &&
+                    !do_implicit_ke_diffusion(lev)       &&
+                    !do_implicit_momentum_diffusion(lev)) {
+                    all_off_levels += " " + std::to_string(lev);
+                    vert_implicit_fac[lev][0] = zero;
+                    vert_implicit_fac[lev][1] = zero;
+                    vert_implicit_fac[lev][2] = zero;
+                }
+            }
+            if (!all_off_levels.empty()) {
+                amrex::Print() << "Thermal, moisture, KE, and momentum diffusion are all turned off at level(s)"
+                               << all_off_levels << "; turning off vertical implicit solve there." << std::endl;
             }
         }
 
@@ -2806,10 +2916,17 @@ struct SolverChoice {
             }
             // The momentum solves carry most of the stiffness; with them explicit the option
             // treats only the scalar metric terms implicitly
-            if (!implicit_momentum_diffusion) {
+            std::string explicit_mom_levels;
+            for (int lev = 0; lev <= max_level; lev++) {
+                if (!do_implicit_momentum_diffusion(lev)) {
+                    explicit_mom_levels += " " + std::to_string(lev);
+                }
+            }
+            if (!explicit_mom_levels.empty()) {
                 amrex::Print() << "WARNING: erf.implicit_terrain_metric = true with "
-                               << "erf.implicit_momentum_diffusion = false: the momentum terrain-metric "
-                               << "terms stay explicit; only the scalars are treated implicitly" << std::endl;
+                               << "implicit momentum diffusion off at level(s)" << explicit_mom_levels
+                               << ": there the momentum terrain-metric terms stay explicit; only the "
+                               << "scalars are treated implicitly" << std::endl;
             }
         } else if (mesh_type == MeshType::VariableDz) {
             // On a terrain-fitted mesh the projected horizontal stresses carry K_h, and their
@@ -2882,17 +2999,17 @@ struct SolverChoice {
                 vert_implicit_fac[lev][1] > zero ||
                 vert_implicit_fac[lev][2] > zero)
             {
-                amrex::Print() << " (theta = " << implicit_thermal_diffusion
-                               << ", moisture = " << implicit_moisture_diffusion
-                               << ", tke = " << implicit_ke_diffusion
-                               << ", momenta = " << implicit_momentum_diffusion;
+                amrex::Print() << " (theta = " << do_implicit_thermal_diffusion(lev)
+                               << ", moisture = " << do_implicit_moisture_diffusion(lev)
+                               << ", tke = " << do_implicit_ke_diffusion(lev)
+                               << ", momenta = " << do_implicit_momentum_diffusion(lev);
                 if (implicit_terrain_metric) {
                     amrex::Print() << "; terrain metric implicit";
                 }
                 amrex::Print() << ")";
             }
+            amrex::Print() << std::endl;
         }
-        amrex::Print() << std::endl;
         amrex::Print() << "use_coriolis                : " << use_coriolis << std::endl;
         amrex::Print() << "use_gravity                 : " << use_gravity << std::endl;
 
@@ -2949,6 +3066,11 @@ struct SolverChoice {
 
         if (buildings_type == BuildingsType::ImmersedForcing) {
             amrex::Print() << "Buildings Type: ImmersedForcing" << std::endl;
+            amrex::Print() << "   Active levels:";
+            for (int lev = 0; lev <= max_level; ++lev) {
+                amrex::Print() << " " << building_if_lev_active[lev];
+            }
+            amrex::Print() << std::endl;
         } else {
             amrex::Print() << "Buildings Type: None" << std::endl;
         }
@@ -3109,6 +3231,11 @@ struct SolverChoice {
     bool buildings_fc_factories = false;
 
     inline static
+    bool buildings_fc_factories_set = false;
+
+    amrex::Vector<int> building_if_lev_active;
+
+    inline static
     bool use_real_bcs = false;
 
     inline static
@@ -3159,14 +3286,19 @@ struct SolverChoice {
     // time off-centering coefficient, > 0 for forward weighting (i.e., bias
     // towards the future time step)
     amrex::Real beta_s = amrex::Real(0.1);
+    // erf.beta_s as given, before any raise to the stability limit of the terrain
+    amrex::Real beta_s_input = amrex::Real(0.1);
     int face_sync_int = 1;
 
     // if true, beta_s varies on the w-faces
     // and beta_s itself is not used (implicit substepping only)
     bool use_variable_beta_s = false;
-    // true if erf.use_variable_beta_s is not given in the inputs, so that it may be turned on
-    // where the constant beta_s is below the stability limit min(sigma^2, 1) of the terrain
-    bool auto_variable_beta_s = true;
+    // true if erf.use_variable_beta_s is not given in the inputs, so that the constant beta_s
+    // is raised where it is below the stability limit of the terrain
+    bool auto_raise_beta_s = true;
+    // target maximum acoustic amplification factor per substep of the variable beta_s and of
+    // the raised constant beta_s, in [0.8, 1]
+    amrex::Real beta_s_lambda = amrex::Real(0.98);
 
     // divergence damping coefficient: how far (rho theta) is projected forward
     // in the horizontal momentum equations of the acoustic substepping
@@ -3225,6 +3357,8 @@ struct SolverChoice {
 
     // immersed forcing parameters
     amrex::Real if_Cd_momentum        = amrex::Real(50.0);
+    amrex::Real if_momentum_ramp_delay = zero;
+    amrex::Real if_momentum_ramp_duration = zero;
     amrex::Real if_Cd_scalar          = amrex::Real(10.0);
     // Use a point-implicit (linearly-implicit) formulation of the immersed-forcing
     // drag. Defaults to false (explicit forward-Euler source).
@@ -3256,6 +3390,7 @@ struct SolverChoice {
     amrex::Real if_small_volfrac         = amrex::Real(0.005);  // [-] eb2.small_volfrac
     std::string if_average_down          = "plain";  // or fluid_mass
     amrex::Real if_cf_mismatch_warning   = amrex::Real(0.75); // erf.if_cf_mismatch_warning: c/f surface mismatch threshold
+    int         if_building_edge_ncells = 0; // fine cells excluded at lateral immersed-building patch edges
     bool        cf_loglaw_fill           = false;    // erf.cf_loglaw_fill: log-law share of the wall coarse face's flux
     amrex::Real cf_loglaw_z0             = amrex::Real(-1.0); // erf.cf_loglaw_z0 [m]; < 0: resolved from if_z0 / most.z0
 
@@ -3278,7 +3413,10 @@ struct SolverChoice {
 
     // User-specified forcings in problem definition
     bool custom_rhotheta_forcing  = false;
+    bool custom_rhotheta_forcing_after_step = false; // Apply it after the dycore at fixed rho, not each substep
     bool custom_moisture_forcing  = false;
+    bool custom_scalar_forcing    = false;
+    bool custom_momentum_forcing  = false;
     bool custom_w_subsidence      = false;
     bool do_theta_advection       = true;   // Apply custom vertical subsidence to (rho*theta) equation when using custom w subsidence
     bool do_mom_advection         = true;  // Apply custom vertical subsidence to momentum equations when using custom w subsidence
@@ -3345,14 +3483,25 @@ struct SolverChoice {
                (compressibility_type[lev] != CompressibilityType::FullyCompressible);
     }
 
-    // Building forcing and its landmask use the same horizontal resolution cutoff, with dx in
-    // place of a dy over one cell, and the reverse.
-    [[nodiscard]] bool use_building_immersed_forcing (const amrex::Geometry& geom) const noexcept
+    // Whether this resolution is eligible to supply and represent immersed buildings. Building
+    // input is deliberately independent of the per-level forcing switch: an inactive WRFInput
+    // level can still supply building_heights to an active finer level.
+    [[nodiscard]] bool building_immersed_forcing_resolution (const amrex::Geometry& geom) const noexcept
     {
         const auto len = LengthScaleCellSize(geom);
         return buildings_type == BuildingsType::ImmersedForcing &&
                std::sqrt(len[0] * len[1]) <=
                    amrex::Real(50.0) * (one + amrex::Real(1.e-6));
+    }
+
+    // Building forcing, blanking, landmask changes and IBSEB use the same per-level decision.
+    [[nodiscard]] bool use_building_immersed_forcing (int lev,
+                                                       const amrex::Geometry& geom) const noexcept
+    {
+        const bool level_enabled = building_if_lev_active.empty() ||
+            (lev < static_cast<int>(building_if_lev_active.size()) &&
+             building_if_lev_active[lev] != 0);
+        return level_enabled && building_immersed_forcing_resolution(geom);
     }
 
     // Whether a level takes acoustic substeps.  Anelastic, pseudo-incompressible and
@@ -3376,6 +3525,29 @@ struct SolverChoice {
     {
         return level_substeps(lev) &&
                dampingChoice.rayleigh_damping_type == RayleighDampingType::FastExplicit;
+    }
+
+    // Whether the mesh is one on which a fine level advances the normal momentum on its x- and y-
+    // coarse/fine faces itself (ERF_CFFineMomentum.cpp): flat, of constant or stretched dz, without EB
+    [[nodiscard]] static bool cf_fine_momentum_mesh () noexcept
+    {
+        return mesh_type != MeshType::VariableDz &&
+               terrain_type != TerrainType::EB &&
+               terrain_type != TerrainType::MovingFittedMesh;
+    }
+
+    // Whether level lev (> 0) advances the normal momentum on its x- and y- coarse/fine faces
+    // itself, with the composite pressure gradient (ERF_CFFineMomentum.cpp): under two-way
+    // coupling, on such a mesh, with the level and the one under it fully compressible.  Under
+    // one-way coupling there is no composite solution, and the fine level takes the coarse
+    // fluxes on those faces (ERF_CFFluxHistory.cpp)
+    [[nodiscard]] bool cf_fine_momentum (int lev) const noexcept
+    {
+        return lev > 0 && lev < static_cast<int>(compressibility_type.size()) &&
+               coupling_type == CouplingType::TwoWay &&
+               cf_fine_momentum_mesh() &&
+               compressibility_type[lev  ] == CompressibilityType::FullyCompressible &&
+               compressibility_type[lev-1] == CompressibilityType::FullyCompressible;
     }
 
     // Whether the vertical pressure gradient on level lev, in the slow and the fast terms, uses
@@ -3495,24 +3667,137 @@ struct SolverChoice {
     }
 
     /**
-     * @brief Test whether the host owns momentum diffusion.
-     * @return True if ERF dycore does vertical diffusion of momentum.
+     * @brief Whether the dycore treats z as periodic on a level, with no walls at the bottom
+     *        and top faces.  Only a level on a flat mesh with uniform dz, without EB or immersed
+     *        buildings, that is anelastic, or fully compressible without acoustic substeps, does;
+     *        any other run that is periodic in z keeps its walls there.  (The acoustic substeps' implicit
+     *        vertical solve cannot be periodic, and init_phys_bcs stops a fully compressible
+     *        run that is periodic in z and uses them.)
+     * @param z_is_periodic Whether the level's geometry is periodic in z.
+     * @param lev The level.
+     */
+    bool dycore_periodic_z (bool z_is_periodic, int lev) const noexcept
+    {
+        // The geometric conditions come first: the per-level vectors are read only for a mesh
+        //    that can be periodic in z (a SolverChoice built in a unit test may leave them empty)
+        if (!z_is_periodic || !periodic_z_mesh()) { return false; }
+        if (compressibility_type[lev] == CompressibilityType::Anelastic) { return true; }
+        return compressibility_type[lev] == CompressibilityType::FullyCompressible &&
+               timestepping_type[lev] == TimesteppingType::RK3_NoSubstepping;
+    }
+
+    /**
+     * @brief Whether the mesh allows the dycore to treat z as periodic: flat, with uniform dz,
+     *        and without immersed buildings (see dycore_periodic_z).
+     */
+    bool periodic_z_mesh () const noexcept
+    {
+        return terrain_type == TerrainType::None &&
+               mesh_type == MeshType::ConstantDz &&
+               buildings_type == BuildingsType::None;
+    }
+
+    /**
+     * @brief Test whether the host owns momentum diffusion on every level.
+     * @return True if ERF dycore does vertical diffusion of momentum on every level.
      */
     bool host_owns_vertical_momentum_diffusion () const noexcept
     {
+        if (!turbChoice.empty()) {
+            for (const auto& tc : turbChoice) {
+                const bool host_owns = tc.uses_native_shoc()
+                                     ? shoc_disables_momentum_transport(shoc_momentum_transport)
+                                     : !tc.pbl_owns_vertical_mixing();
+                if (!host_owns) { return false; }
+            }
+            return true;
+        }
         // MYNN-EDMF's column solve (use_pbl_column_mixing without SHOC) always mixes momentum
         if (!use_native_shoc) { return !use_pbl_column_mixing; }
         return shoc_disables_momentum_transport(shoc_momentum_transport);
     }
 
     /**
-     * @brief Test whether the host owns scalar diffusion.
-     * @return True if ERF dycore does vertical diffusion of scalars.
+     * @brief Test whether the host owns vertical momentum diffusion on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if ERF dycore does vertical diffusion of momentum on level @p lev.
+     */
+    bool host_owns_vertical_momentum_diffusion (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return host_owns_vertical_momentum_diffusion();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::host_owns_vertical_momentum_diffusion(lev): level index out of range");
+        if (turbChoice[lev].uses_native_shoc()) {
+            return shoc_disables_momentum_transport(shoc_momentum_transport);
+        }
+        return !turbChoice[lev].pbl_owns_vertical_mixing();
+    }
+
+    /**
+     * @brief Test whether the host owns scalar diffusion on every level.
+     * @return True if ERF dycore does vertical diffusion of scalars on every level.
      */
     bool host_owns_vertical_scalar_diffusion () const noexcept
     {
+        if (!turbChoice.empty()) {
+            for (const auto& tc : turbChoice) {
+                if (tc.pbl_owns_vertical_mixing()) { return false; }
+            }
+            return true;
+        }
         if (!use_native_shoc && !use_pbl_column_mixing) { return true; }
         return false;
+    }
+
+    /**
+     * @brief Test whether the host owns vertical scalar diffusion on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if ERF dycore does vertical diffusion of scalars on level @p lev.
+     */
+    bool host_owns_vertical_scalar_diffusion (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return host_owns_vertical_scalar_diffusion();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::host_owns_vertical_scalar_diffusion(lev): level index out of range");
+        return !turbChoice[lev].pbl_owns_vertical_mixing();
+    }
+
+    /**
+     * @brief Query whether vertical thermal diffusion is solved implicitly on level @p lev.
+     */
+    bool do_implicit_thermal_diffusion (int lev) const
+    {
+        return implicit_thermal_diffusion && host_owns_vertical_scalar_diffusion(lev);
+    }
+
+    /**
+     * @brief Query whether vertical moisture diffusion is solved implicitly on level @p lev.
+     */
+    bool do_implicit_moisture_diffusion (int lev) const
+    {
+        return implicit_moisture_diffusion && host_owns_vertical_scalar_diffusion(lev);
+    }
+
+    /**
+     * @brief Query whether vertical TKE/KE diffusion is solved implicitly on level @p lev.
+     */
+    bool do_implicit_ke_diffusion (int lev) const
+    {
+        return implicit_ke_diffusion && host_owns_vertical_scalar_diffusion(lev);
+    }
+
+    /**
+     * @brief Query whether vertical momentum diffusion is solved implicitly on level @p lev.
+     */
+    bool do_implicit_momentum_diffusion (int lev) const
+    {
+        return implicit_momentum_diffusion && host_owns_vertical_momentum_diffusion(lev);
     }
 
     /**
@@ -3656,6 +3941,7 @@ struct SolverChoice {
     MoistureComponentIndices moisture_indices;
 
     bool moisture_tight_coupling {false};
+    bool lagged_mp_heating {false};
 
     std::string windfarm_loc_table, windfarm_spec_table, windfarm_spec_table_extra;
     std::string windfarm_blade_table, windfarm_airfoil_tables;
@@ -3676,11 +3962,11 @@ struct SolverChoice {
     // Which approach to nudging the moist variables in the boundary region?
     int bdy_moist_nudge_type = 1;
 
-    // Average the input z-face heights onto the nodes rather than reconstructing them?
-    bool avg_grid_faces_to_nodes {false};
+    // Average the input z-face heights onto the nodes, or reconstruct the surface (and how)?
+    NodalTerrainReconstruction terrain_reconstruction {NodalTerrainReconstruction::Lim4};
 
     // When the ERF mesh is reconstructed rather than taken from the file
-    // (avg_grid_faces_to_nodes = false), build zlevels_stag from the domain-mean
+    // (terrain_reconstruction != Average), build zlevels_stag from the domain-mean
     // layer-thickness profile of the wrfinput file.  Set false to recover the older
     // construction: a single geometric stretch whose first layer is the thickest first
     // layer in the file and whose ratio is solved for so the column reaches z_top.
@@ -3739,7 +4025,9 @@ struct SolverChoice {
  * @var SolverChoice::buildings_type
  * @brief Building representation.
  * @var SolverChoice::buildings_fc_factories
- * @brief Use native face-centered EB factories for immersed buildings on a static fitted mesh.
+ * @brief Use native face-centered EB factories for immersed buildings with no terrain or a static fitted mesh.
+ * @var SolverChoice::building_if_lev_active
+ * @brief Per-level switches for immersed-building blanking, forcing and surface energy balance.
  * @var SolverChoice::use_real_bcs
  * @brief Whether real-data lateral boundary conditions are used.
  * @var SolverChoice::mesh_type
@@ -3774,10 +4062,14 @@ struct SolverChoice {
  * @brief Whether to emit extra CFL diagnostics for compressible substepping.
  * @var SolverChoice::beta_s
  * @brief Time off-centering coefficient for forward weighting.
+ * @var SolverChoice::beta_s_input
+ * @brief erf.beta_s as given in the inputs, before any raise to the terrain's stability limit.
  * @var SolverChoice::use_variable_beta_s
  * @brief Whether beta_s varies on the w-faces with the terrain slope and acoustic Courant number.
- * @var SolverChoice::auto_variable_beta_s
- * @brief Whether erf.use_variable_beta_s may be turned on automatically (it is not set in the inputs).
+ * @var SolverChoice::auto_raise_beta_s
+ * @brief Whether beta_s may be raised to the terrain's stability limit (erf.use_variable_beta_s is not set in the inputs).
+ * @var SolverChoice::beta_s_lambda
+ * @brief Target maximum acoustic amplification factor per substep of the variable and raised beta_s.
  * @var SolverChoice::beta_d
  * @brief Divergence damping coefficient used in the acoustic substepping.
  * @var SolverChoice::vert_implicit_fac
@@ -3864,6 +4156,9 @@ struct SolverChoice {
  * @brief Spread of the fine solid fractions under a coarse cell along a lateral coarse/fine face
  *        at or above which the start-up warning counts the cell (the levels describe the surface
  *        differently there); 0 turns the check off.
+ * @var SolverChoice::if_building_edge_ncells
+ * @brief Number of fine cells at immersed-building patch lateral edges where blanking is zero;
+ *        0 disables the buffer. Applies to coarse/fine and nonperiodic physical edges.
  * @var SolverChoice::cf_loglaw_fill
  * @brief Share the flux of the first coarse face above a wall among its fine sub-faces at the
  *        lateral coarse/fine faces by ln(1 + z/z0) at their heights above the wall, instead of the
@@ -3929,6 +4224,8 @@ struct SolverChoice {
  * @brief Sine of the latitude used for Coriolis forcing.
  * @var SolverChoice::custom_rhotheta_forcing
  * @brief Whether custom rho-theta forcing is enabled.
+ * @var SolverChoice::custom_rhotheta_forcing_after_step
+ * @brief Whether the custom rho-theta forcing is applied once after the dycore, at fixed rho.
  * @var SolverChoice::custom_moisture_forcing
  * @brief Whether custom moisture forcing is enabled.
  * @var SolverChoice::custom_w_subsidence
@@ -4002,6 +4299,9 @@ struct SolverChoice {
  *        components for the species and qmoist slots for the moist diagnostics.
  * @var SolverChoice::moisture_tight_coupling
  * @brief Whether moisture updates use tight coupling.
+ * @var SolverChoice::lagged_mp_heating
+ * @brief Whether the last step's microphysical heating is applied through the RK stages and
+ *        acoustic substeps and removed again before the microphysics (WRF's h_diabatic).
  * @var SolverChoice::windfarm_loc_table
  * @brief Wind-farm location table path.
  * @var SolverChoice::windfarm_spec_table

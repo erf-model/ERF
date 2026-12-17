@@ -23,7 +23,7 @@ erf.nc_bdy_file = "wrfbdy_d01"
 erf.real_width = 3
 erf.terrain_type = StaticFittedMesh
 # The ERF heights come from the WRF ones
-erf.avg_grid_faces_to_nodes = true
+erf.terrain_reconstruction = average
 erf.moisture_model = "Kessler"
 erf.pbl_type = None
 erf.les_type = None

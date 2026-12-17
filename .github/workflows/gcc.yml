@@ -176,10 +176,11 @@ jobs:
         ctest -L sbm --output-on-failure --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build
 
-    - name: Run Auxiliary Integration Tests
+    - name: Run Auxiliary, Immersed Forcing, and Cloud Optics Integration Tests
       if: matrix.particles == 'OFF' && matrix.particles_precision == 'DOUBLE' && matrix.mesh_precision == 'DOUBLE'
       run: |
         ctest -L auxiliary --output-on-failure --no-tests=error
+        ctest -L '^(immersed-forcing|cloud_optics)$' --output-on-failure --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build
 
     # Keep the existing DOUBLE unit/regression coverage and add focused SINGLE
@@ -210,10 +211,12 @@ jobs:
       working-directory: ${{runner.workspace}}/ERF/build
 
     # The radiation and force-restore unit tests, whose tolerances follow the precision (#5605).
+    # Only the gtest suites (Suite.Test): the TwoStream_* decks are regression tests whose
+    # checkers compare to double-precision tolerances.
     - name: Run SINGLE Radiation Unit Tests
       if: matrix.mesh_precision == 'SINGLE' && matrix.particles == 'ON' && matrix.particles_precision == 'SINGLE'
       run: |
-        ctest -R '^(TwoStream|RadiationSimple\.|ForceRestore)' -j 4 \
+        ctest -R '^(TwoStream[A-Za-z0-9]*\.|RadiationSimple\.|ForceRestore[A-Za-z0-9]*\.)' -j 4 \
               --output-on-failure \
               --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build

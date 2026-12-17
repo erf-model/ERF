@@ -26,6 +26,8 @@ using namespace amrex;
  * @param[in] u_vfrac u-face volume fraction (optional, only needed for EB)
  * @param[in] v_vfrac v-face volume fraction (optional, only needed for EB)
  * @param[in] w_vfrac w-face volume fraction (optional, only needed for EB)
+ * @param[in] cf_side on the x- and y- faces, the side of the level on the coarse/fine faces it
+ *                    owns (+1 high, -1 low, 0 elsewhere; ERF::cf_fine_side); optional
  */
 
 void VelocityToMomentum (const MultiFab& xvel_in,
@@ -38,9 +40,15 @@ void VelocityToMomentum (const MultiFab& xvel_in,
                          MultiFab& xmom, MultiFab& ymom, MultiFab& zmom,
                          const Box& domain,
                          const Vector<BCRec>& domain_bcs_type_h,
-                         const MultiFab* c_vfrac // optional
+                         const MultiFab* c_vfrac, // optional
+                         const std::array<const MultiFab*,2>& cf_side // optional
 ) {
     BL_PROFILE_VAR("VelocityToMomentum()",VelocityToMomentum);
+    for (int dir = 0; dir < 2; ++dir) {
+        AMREX_ALWAYS_ASSERT(!cf_side[dir] ||
+                            (cf_side[dir]->DistributionMap() == density.DistributionMap() &&
+                             cf_side[dir]->boxArray().CellEqual(density.boxArray())));
+    }
 
     const BCRec* bc_ptr_h = domain_bcs_type_h.data();
 
@@ -58,9 +66,13 @@ void VelocityToMomentum (const MultiFab& xvel_in,
         tby = mfi.tilebox(IntVect(0,1,0),yvel_ngrow);
         tbz = mfi.tilebox(IntVect(0,0,1),zvel_ngrow);
 
-        // Don't actually try to fill w above or below the domain
-        if (tbz.smallEnd(2) < domain.smallEnd(2)) tbz.setSmall(2,domain.smallEnd(2));
-        if (tbz.bigEnd(2)   > domain.bigEnd(2)+1) tbz.setBig(2,domain.bigEnd(2)+1);
+        // Don't actually try to fill w above or below a non-periodic domain
+        if (bc_ptr_h[BCVars::zvel_bc].lo(2) != ERFBCType::int_dir && tbz.smallEnd(2) < domain.smallEnd(2)) {
+            tbz.setSmall(2,domain.smallEnd(2));
+        }
+        if (bc_ptr_h[BCVars::zvel_bc].hi(2) != ERFBCType::int_dir && tbz.bigEnd(2) > domain.bigEnd(2)+1) {
+            tbz.setBig(2,domain.bigEnd(2)+1);
+        }
 
         // Conserved/state variables on cell centers -- we use this for density
         const Array4<const Real>& dens_arr = density.array(mfi);
@@ -130,6 +142,27 @@ void VelocityToMomentum (const MultiFab& xvel_in,
                     momz(i,j,k) = velz(i,j,k) * rho;
                 } else {
                     momz(i,j,k) = zero;
+                }
+            });
+        }
+
+        // On the x- and y- coarse/fine faces a level owns (ERF_CFFineMomentum.cpp), the density
+        // of the fine cell alone, as in MomentumToVelocity: the ghost density, interpolated from
+        // the coarse level, changes when the coarse level is refluxed and averaged down, and the
+        // momentum the fine level advanced there would change with it
+        for (int dir = 0; dir < 2; ++dir) {
+            if (!cf_side[dir]) { continue; }
+            const Array4<const Real>& side = cf_side[dir]->const_array(mfi);
+            const Box fbx = ((dir == 0) ? tbx : tby) & cf_side[dir]->fabbox(mfi.index());
+            const Array4<      Real>& mom  = (dir == 0) ? momx : momy;
+            const Array4<const Real>& vel  = (dir == 0) ? velx : vely;
+            const IntVect e = IntVect::TheDimensionVector(dir);
+            ParallelFor(fbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                const IntVect iv(i,j,k);
+                if (side(iv,1) > myhalf) {
+                    mom(iv) = vel(iv) * dens_arr(iv,Rho_comp);
+                } else if (side(iv,1) < -myhalf) {
+                    mom(iv) = vel(iv) * dens_arr(iv-e,Rho_comp);
                 }
             });
         }
@@ -203,16 +236,18 @@ void VelocityToMomentum (const MultiFab& xvel_in,
             }
         }
 
-        // Extrapolate momenta at top of domain (in case they need to be used in OmegaFromW)
+        // Extrapolate momenta at non-periodic top of domain (in case they need to be used in OmegaFromW)
         if (bx.bigEnd(2) == domain.bigEnd(2))
         {
-            if (bc_ptr_h[BCVars::xvel_bc].hi(2) != ERFBCType::ext_dir) {
+            if (bc_ptr_h[BCVars::xvel_bc].hi(2) != ERFBCType::ext_dir &&
+                bc_ptr_h[BCVars::xvel_bc].hi(2) != ERFBCType::int_dir) {
                 ParallelFor(makeSlab(tbx,2,domain.bigEnd(2)+1), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     momx(i,j,k) = momx(i,j,k-1);
                 });
             }
 
-            if (bc_ptr_h[BCVars::yvel_bc].hi(2) != ERFBCType::ext_dir) {
+            if (bc_ptr_h[BCVars::yvel_bc].hi(2) != ERFBCType::ext_dir &&
+                bc_ptr_h[BCVars::yvel_bc].hi(2) != ERFBCType::int_dir) {
                 ParallelFor(makeSlab(tby,2,domain.bigEnd(2)+1), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     momy(i,j,k) = momy(i,j,k-1);
                 });

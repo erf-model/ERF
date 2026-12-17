@@ -16,7 +16,7 @@ RETIRED_KEYS = {
     "erf.use_moist_background": "set erf.init_type = MoistBaseState instead",
     "erf.moisture_type": "renamed: set erf.moisture_model instead",
     "erf.no_substepping": "set erf.timestepping_type = RK3_NoSubstepping instead",
-    "erf.use_wrf_height_grid": "renamed: set erf.wrfinput_zlevels_from_file instead",
+    "erf.use_wrf_height_grid": "renamed: set erf.terrain_reconstruction = average instead",
     "erf.pbl_mynn_diffuse_moistvars": "removed",
     # Source-retired, found by build_erf_schema.py (ERF_DampingStruct.H, ERF_IBSEBParams.H)
     "erf.rayleigh_damp_substep": "deprecated: set erf.rayleigh_damping_type instead",
@@ -31,6 +31,7 @@ DEPRECATED_KEYS = {
     "erf.io_hurricane_eye_tracker": "use erf.hurricane_tracker.output instead",
     "erf.hurricane_eye_latitude": "use erf.hurricane_tracker.eye_latitude instead",
     "erf.hurricane_eye_longitude": "use erf.hurricane_tracker.eye_longitude instead",
+    "erf.avg_grid_faces_to_nodes": "set erf.terrain_reconstruction = average, exact or lim4 instead",
 }
 RETIRED_VALUES = {
     "erf.init_type": {"real": "WRFInput", "ideal": "WRFInput"},

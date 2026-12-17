@@ -34,10 +34,23 @@
 #                     refresh is covered by the unit test);
 #   ageing_step_warning  two steps of the ageing leg with a restore timescale of 5 s: the
 #                     warning of the step is printed once (and not in the ageing leg);
-#   ageing_veg        the veg leg with the ageing and a vegetation fraction of 0.6: the same
-#                     closed forms with the vegetation fraction of the column;
+#   ageing_veg        the veg leg with the ageing, a vegetation fraction of 0.6 and the deep
+#                     reservoir (erf.radiation.seb_deep_prognostic_enable): the same closed
+#                     forms with the vegetation fraction of the column;
 #   ageing_two_level  the ageing leg on the two levels of two_level: the density and the
 #                     albedo on every cell of the finest data equal the ageing leg's.
+#   canopy     the ageing_veg leg with erf.radiation.seb_snow_canopy_masking (Douville et al.
+#              1995, Eqs. 20-23): the albedo, the ground heat flux and the melt follow their
+#              closed forms with the apparent vegetation fraction, and T_deep relaxes
+#              toward T_s (NP89 Eq. 6). The deep soil starts at 300 K, a stress case: the
+#              snow temperature of Eq. 23 is then warmer than the surface, the first step
+#              melts at Eq. 24 and later steps take all the heat above 273.16 K (the old
+#              against the new);
+#   canopy_cold       the canopy leg with the deep soil starting at 273.16 K: the snow
+#                     temperature of Eq. 23 sets the melt in every step;
+#   canopy_restart    the canopy_cold leg checkpointed half-way and restarted: its last 2D
+#                     plotfile equals the canopy_cold leg's (the apparent fraction is formed
+#                     again from the snow).
 # -DX= defines X as empty, so test for a value, not for DEFINED
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ResolveExecutable.cmake")
@@ -85,6 +98,10 @@ set(Z0N 0.002)
 # The snow density the ageing legs start from, and W_1 of the snow fraction p_nc.
 set(RHO0 200.0)
 set(W_1 70.0)
+# The canopy legs: Z0MVT of grassland, MODIS category 10 (ERF_NoahMPVegetationTable.H), and
+# the starting deep temperature of canopy_cold.
+set(CANOPY_Z0 0.12)
+set(CANOPY_T_DEEP 273.16)
 set(common
     erf.radiation.surface_albedo_sw=${ALBEDO_GROUND}
     erf.radiation.seb_moisture_layer_depth_m=${D_S}
@@ -253,15 +270,29 @@ list(LENGTH warnings n_warnings)
 if(NOT n_warnings EQUAL 1)
     message(FATAL_ERROR "RunTwoStreamSEBSnow.cmake: the step warning was printed ${n_warnings} times in ageing_step_warning/simulation.log; expected once")
 endif()
-# A canopy over 0.6 of the column, so that the vegetation fraction acts in Eq. 16.
-run_in(ageing_veg simulation.log TRUE "${veg_deck}" ${STEPS} ${ageing}
-       "erf.plot2d_vars_1=${ageing_vars}"
-       erf.radiation.seb_vegetation_type=10 erf.radiation.seb_soil_type=3
-       erf.radiation.seb_vegetation_fraction=0.6
-       erf.radiation.seb_q_sfc_default=0.25 erf.radiation.seb_q_deep_default=0.25
-       erf.radiation.seb_leaf_area_index=2.0
-       erf.radiation.seb_surface_layer_uses_skin=true
-       erf.radiation.seb_surface_layer_uses_moisture=true)
+# A canopy over 0.6 of the column, so that the vegetation fraction acts in Eq. 16. The deep
+# reservoir is on, as the canopy legs need it (T_deep is the T_p of DRM95 Eq. 23), so that
+# ageing_veg and canopy differ only in erf.radiation.seb_snow_canopy_masking.
+set(ageing_veg ${ageing}
+           "erf.plot2d_vars_1=${ageing_vars}"
+           erf.radiation.seb_vegetation_type=10 erf.radiation.seb_soil_type=3
+           erf.radiation.seb_vegetation_fraction=0.6
+           erf.radiation.seb_q_sfc_default=0.25 erf.radiation.seb_q_deep_default=0.25
+           erf.radiation.seb_leaf_area_index=2.0
+           erf.radiation.seb_surface_layer_uses_skin=true
+           erf.radiation.seb_surface_layer_uses_moisture=true
+           erf.radiation.seb_deep_prognostic_enable=true)
+run_in(ageing_veg simulation.log TRUE "${veg_deck}" ${STEPS} ${ageing_veg})
+# The canopy legs: the ageing_veg leg with the masking of the snow by the canopy.
+set(canopy ${ageing_veg} erf.radiation.seb_snow_canopy_masking=true)
+run_in(canopy simulation.log TRUE "${veg_deck}" ${STEPS} ${canopy})
+run_in(canopy_cold simulation.log TRUE "${veg_deck}" ${STEPS} ${canopy}
+       erf.radiation.seb_t_deep_default=${CANOPY_T_DEEP})
+run_in(canopy_restart checkpoint.log TRUE "${veg_deck}" ${chk_step} erf.check_int=${chk_step}
+       ${canopy} erf.radiation.seb_t_deep_default=${CANOPY_T_DEEP})
+run_in(canopy_restart restart.log FALSE "${veg_deck}" ${STEPS} erf.restart=${chkfile}
+       ${canopy} erf.radiation.seb_t_deep_default=${CANOPY_T_DEEP})
+same_last_plotfile(canopy_cold canopy_restart "${WORKING_DIRECTORY}/canopy_restart/fcompare.log")
 run_in(ageing_two_level simulation.log TRUE "${INPUT}" ${STEPS} ${ageing}
        "erf.plot2d_vars_1=${ageing_vars}"
        "geometry.prob_extent=800 400 800" "amr.n_cell=8 4 16"
@@ -281,6 +312,9 @@ execute_process(
             --ageing-dir "${WORKING_DIRECTORY}/ageing"
             --ageing-veg-dir "${WORKING_DIRECTORY}/ageing_veg"
             --ageing-two-level-dir "${WORKING_DIRECTORY}/ageing_two_level"
+            --canopy-dir "${WORKING_DIRECTORY}/canopy"
+            --canopy-cold-dir "${WORKING_DIRECTORY}/canopy_cold"
+            --canopy-z0 ${CANOPY_Z0} --canopy-t-deep ${CANOPY_T_DEEP}
             --rho0 ${RHO0} --w-1 ${W_1}
             --z0 ${Z0} --z0n ${Z0N}
             --steps ${STEPS} --dt ${DT} --swe0 ${SWE0} --full-melt-swe0 ${FULL_MELT_SWE0}

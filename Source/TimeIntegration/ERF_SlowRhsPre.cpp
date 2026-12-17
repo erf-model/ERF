@@ -1,4 +1,6 @@
 
+#include <limits>
+
 #include "AMReX_MultiFab.H"
 #include "AMReX_iMultiFab.H"
 #include "AMReX_ArrayLim.H"
@@ -8,6 +10,7 @@
 
 #include "ERF_TI_slow_headers.H"
 #include "ERF_SlowRhsPreUtils.H"
+#include "ERF_CoarseFineZFaces.H"
 #include "ERF_ShocDriver.H"
 #include "ERF_EOS.H"
 #include "ERF_Utils.H"
@@ -150,10 +153,11 @@ void erf_slow_rhs_pre (int level, int finest_level,
                                          erf_wall_thermodynamics::Boundary{};
     const auto chamber_bands = use_physical_chamber_wall_flux ? cloud_chamber_config->temperature_band_views() :
                                         erf_wall_thermodynamics::SidewallBandViews{};
-    int klo = domain.smallEnd(2);
-    int khi = domain.bigEnd(2);
 
     const AdvType l_horiz_adv_type = solverChoice.advChoice.dycore_horiz_adv_type;
+
+    // No walls at the bottom and top z-faces (see SolverChoice::dycore_periodic_z)
+    const bool periodic_z = solverChoice.dycore_periodic_z(geom.isPeriodic(2), level);
     const AdvType l_vert_adv_type  = solverChoice.advChoice.dycore_vert_adv_type;
     const Real    l_horiz_upw_frac = solverChoice.advChoice.dycore_horiz_upw_frac;
     const Real    l_vert_upw_frac  = solverChoice.advChoice.dycore_vert_upw_frac;
@@ -168,7 +172,7 @@ void erf_slow_rhs_pre (int level, int finest_level,
                                     (tc.pbl_type        !=       PBLType::None) );
     const bool l_use_turb       = tc.use_kturb;
 
-    const Real l_vert_implicit_fac = (solverChoice.implicit_thermal_diffusion) ?
+    const Real l_vert_implicit_fac = (solverChoice.do_implicit_thermal_diffusion(level)) ?
                                      solverChoice.vert_implicit_fac[level][nrk] : zero;
 
     const bool l_use_moisture  = (solverChoice.moisture_type != MoistureType::None);
@@ -431,7 +435,9 @@ void erf_slow_rhs_pre (int level, int finest_level,
         {
             avg_xmom[mfi].template setVal<RunOn::Device>(0,mfi.nodaltilebox(0));
             avg_ymom[mfi].template setVal<RunOn::Device>(0,mfi.nodaltilebox(1));
-            avg_zmom[mfi].template setVal<RunOn::Device>(0,ShrinkZmomBoxAtDomainEnds(mfi.nodaltilebox(2), domain));
+            Box zbx_avg = periodic_z ? mfi.nodaltilebox(2)
+                                             : ShrinkZmomBoxAtDomainEnds(mfi.nodaltilebox(2), domain);
+            avg_zmom[mfi].template setVal<RunOn::Device>(0,zbx_avg);
         }
     }
 
@@ -464,7 +470,10 @@ void erf_slow_rhs_pre (int level, int finest_level,
         }
 
         // We don't compute a source term for z-momentum on the bottom or top domain boundary
-        tbz = ShrinkZmomBoxAtDomainEnds(tbz, domain);
+        // unless the dycore treats z as periodic
+        if (!periodic_z) {
+            tbz = ShrinkZmomBoxAtDomainEnds(tbz, domain);
+        }
 
         const Array4<const Real> & cell_data  = S_data[IntVars::cons].array(mfi);
         const Array4<const Real> & cell_prim  = S_prim.array(mfi);
@@ -808,8 +817,8 @@ void erf_slow_rhs_pre (int level, int finest_level,
         // *****************************************************************************
         // Define updates in the RHS of {x, y, z}-momentum equations
         // *****************************************************************************
-        int lo_z_face = domain.smallEnd(2);
-        int hi_z_face = domain.bigEnd(2)+1;
+        int lo_z_face = periodic_z ? (std::numeric_limits<int>::lowest() / 2) : domain.smallEnd(2);
+        int hi_z_face = periodic_z ? (std::numeric_limits<int>::max() / 2)    : (domain.bigEnd(2) + 1);
 
         AdvectionSrcForMom(mfi, tbx, tby, tbz, tbx_grown, tby_grown, tbz_grown,
                            rho_u_rhs, rho_v_rhs, rho_w_rhs,
@@ -998,27 +1007,16 @@ void erf_slow_rhs_pre (int level, int finest_level,
             }
         });
 
-        auto const lo = lbound(bx);
-        auto const hi = ubound(bx);
-
-        // Note: the logic below assumes no tiling in z!
+        // On the coarse/fine part of the bottom and top faces of the box, (rho w) takes the coarse
+        // level's rate of change.  A face the box shares with another box of the level (grids
+        // split in z, a level that is not a rectangle) is advanced by the level itself
+        // (CoarseFineZFacesOfBox, erf-model/ERF#5653).  bx spans its box in z (TileNoZ).
         if (level > 0) {
-
             const Array4<const Real>& rho_w_rhs_crse = zmom_crse_rhs->const_array(mfi);
-
-            Box b2d = bx; b2d.setRange(2,0);
-
-            if (lo.z > klo) {
-                ParallelFor(b2d, [=] AMREX_GPU_DEVICE (int i, int j, int ) // bottom of box but not of domain
+            for (const Box& f : CoarseFineZFacesOfBox(S_data[IntVars::cons].boxArray(), bx, domain)) {
+                ParallelFor(f, [=] AMREX_GPU_DEVICE (int i, int j, int k)
                 {
-                    rho_w_rhs(i,j,lo.z) = rho_w_rhs_crse(i,j,lo.z);
-                });
-            }
-
-            if (hi.z < khi+1) {
-                ParallelFor(b2d, [=] AMREX_GPU_DEVICE (int i, int j, int ) // top of box but not of domain
-                {
-                    rho_w_rhs(i,j,hi.z+1) = rho_w_rhs_crse(i,j,hi.z+1);
+                    rho_w_rhs(i,j,k) = rho_w_rhs_crse(i,j,k);
                 });
             }
         }
@@ -1030,22 +1028,28 @@ void erf_slow_rhs_pre (int level, int finest_level,
         // On anelastic levels we reflux (rho theta); the density is fixed so there is no density flux.
         //       On pseudo-incompressible levels the density evolves, so we reflux rho and (rho theta).
         //       On compressible levels we reflux (rho theta): its flux here is the part carried by the
-        //       stage momenta, and the acoustic substeps register the rest; their density is not refluxed
-        //       (see ERF::post_timestep).
+        //       stage momenta (all of it without substeps), and the acoustic substeps register the rest.
+        //       At an interface where the fine level advances its x- and y- coarse/fine faces itself
+        //       (ERF_CFFineMomentum.cpp), we reflux rho too; elsewhere the coarse/fine faces of a
+        //       fine level carry the coarse mass flux, and density is not refluxed
+        //       (see ERF::synchronize_with_finer).
         // The flux components are indexed by conserved state component, which is why srccomp and
         //       destcomp below are both the state component being refluxed.
         if (l_reflux) {
-            int strt_comp_reflux = (l_fixed_rho || !l_anelastic) ? RhoTheta_comp : Rho_comp;
-            int  num_comp_reflux = RhoTheta_comp + 1 - strt_comp_reflux;
+            // The first component refluxed at the interface of fine level fine_lev
+            auto strt_comp_reflux = [&] (int fine_lev) {
+                return (l_fixed_rho || (!l_anelastic && !solverChoice.cf_fine_momentum(fine_lev)))
+                       ? RhoTheta_comp : Rho_comp;
+            };
             if (level < finest_level) {
+                const int strt = strt_comp_reflux(level+1);
                 fr_as_crse->CrseAdd(mfi, {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
-                                    dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux,
-                                    num_comp_reflux, RunOn::Device);
+                                    dx, l_reflux_dt, strt, strt, RhoTheta_comp + 1 - strt, RunOn::Device);
             }
             if (level > 0) {
+                const int strt = strt_comp_reflux(level);
                 fr_as_fine->FineAdd(mfi, {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
-                                    dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux,
-                                    num_comp_reflux, RunOn::Device);
+                                    dx, l_reflux_dt, strt, strt, RhoTheta_comp + 1 - strt, RunOn::Device);
             }
 
         } // two-way coupling

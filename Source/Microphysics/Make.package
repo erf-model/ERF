@@ -1,4 +1,6 @@
 CEXE_headers += ERF_MicrophysicsConstants.H
+CEXE_headers += ERF_WSMIceNumber.H
+CEXE_headers += ERF_WSMEffectiveRadius.H
 CEXE_headers += ERF_Microphysics.H
 CEXE_headers += ERF_EulerianMicrophysics.H
 CEXE_headers += ERF_LagrangianMicrophysics.H

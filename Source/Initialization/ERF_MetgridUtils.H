@@ -117,7 +117,7 @@ read_from_metgrid (int lev,
  * Initialize nodal terrain heights from metgrid surface-height data.
  */
 void
-init_terrain_from_metgrid (const bool& avg_grid_faces_to_nodes,
+init_terrain_from_metgrid (NodalTerrainReconstruction terrain_reconstruction,
                            amrex::Geometry& geom,
                            amrex::MultiFab* z_phys_nd,
                            amrex::FArrayBox& NC_hgt_fab);
@@ -199,6 +199,7 @@ init_base_state_from_metgrid (const bool use_moisture,
                               amrex::FArrayBox& z_phys_nd_fab,
                               amrex::FArrayBox& z_phys_cc_fab,
                               const amrex::FArrayBox& NC_psfc_fab,
+                              const amrex::FArrayBox& NC_hgt_fab,
                               int* base_state_column_failed,
                               const BaseStateParams& bsp);
 

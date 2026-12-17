@@ -15,6 +15,7 @@ ERF::advance_urban (int lev,
                     const MultiFab* z_phys_nd_in,
                     MultiFab& eddyDiffs_in)
 {
+    BL_PROFILE("ERF::advance_urban()");
     if (solverChoice.urban_type != UrbanType::None &&
         solverChoice.urban_enabled_lev[lev] == 1) {
         u_in.FillBoundary(geom_in.periodicity());

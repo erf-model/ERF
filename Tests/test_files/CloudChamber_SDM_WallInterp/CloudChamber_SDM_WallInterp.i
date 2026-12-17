@@ -1,0 +1,90 @@
+# Physical-temperature/RH Cloud Chamber with SuperDroplets near-wall MAC
+# velocity interpolation and trajectory integration options.
+erf.prob_name = "Cloud Chamber"
+erf.init_type = ConstantDensity
+erf.compressibility_type = Anelastic
+erf.timestepping_type = RK2
+erf.use_gravity = true
+erf.moisture_model = SuperDroplets
+erf.vert_implicit = false
+erf.molec_diff_type = ConstantAlpha
+erf.dynamic_viscosity = 0.0
+erf.alpha_T = 0.001
+erf.alpha_C = 0.001
+erf.les_type = Smagorinsky
+erf.Cs = 0.1
+erf.fixed_dt = 0.01
+erf.sum_interval = 1
+erf.check_int = -1
+erf.cloud_chamber_budget_interval = 0
+erf.plot_file_1 = plt
+erf.plot_int_1 = 4
+erf.plot_vars_1 = density theta temp pressure qv qc x_velocity y_velocity z_velocity super_droplets_moisture_number_density
+
+max_step = 8
+geometry.prob_lo = 0.0 0.0 0.0
+geometry.prob_hi = 2.0 2.0 1.0
+geometry.is_periodic = 0 0 0
+amr.n_cell = 8 8 8
+amr.max_level = 0
+amr.max_grid_size = 4
+
+prob.p_inf = 100000.0
+prob.T_0 = 292.0
+prob.thermodynamic_initialization = physical_temperature_rh
+prob.initial_temperature_bottom = 300.0
+prob.initial_temperature_top = 284.0
+prob.initial_relative_humidity = 0.90
+prob.temperature_perturbation_amplitude = 0.05
+prob.perturbation_mode = deterministic_sine
+
+xlo.type = NoSlipWall
+xhi.type = NoSlipWall
+ylo.type = NoSlipWall
+yhi.type = NoSlipWall
+zlo.type = NoSlipWall
+zhi.type = NoSlipWall
+xlo.temperature = 292.0
+xlo.moisture = dry
+xlo.wall_transfer_model = resolved_molecular
+xhi.temperature = 292.0
+xhi.moisture = dry
+xhi.wall_transfer_model = resolved_molecular
+ylo.temperature = 292.0
+ylo.moisture = dry
+ylo.wall_transfer_model = resolved_molecular
+yhi.temperature = 292.0
+yhi.moisture = dry
+yhi.wall_transfer_model = resolved_molecular
+zlo.temperature = 300.0
+zlo.moisture = wet
+zlo.wall_transfer_model = resolved_molecular
+zhi.temperature = 284.0
+zhi.moisture = wet
+zhi.wall_transfer_model = resolved_molecular
+
+particles.disable_plt = false
+
+super_droplets_moisture.include_phase_change = false
+super_droplets_moisture.include_coalescence = false
+super_droplets_moisture.include_cold_processes = false
+super_droplets_moisture.include_advection = true
+super_droplets_moisture.advect_with_flow = true
+super_droplets_moisture.advect_with_gravity = false
+# Near-wall MAC velocity interpolation options:
+#   wall_normal_interp     = linear | lagrange_3node_noslip | lagrange_3node_onesided | divfree_consistent
+#   wall_tangential_interp = ext_dir | foextrap | reflect_odd | divfree_noslip
+#   advection_integrator   = forward_euler | rk2
+super_droplets_moisture.wall_normal_interp = divfree_consistent
+super_droplets_moisture.wall_tangential_interp = divfree_noslip
+super_droplets_moisture.advection_integrator = rk2
+super_droplets_moisture.diagnostics_interval = 100
+super_droplets_moisture.place_randomly_in_cells = false
+super_droplets_moisture.aerosols = NaCl
+super_droplets_moisture.num_initializations = 1
+super_droplets_moisture.0.initial_particles_per_cell = 2
+super_droplets_moisture.0.initial_number_density = 1.0e7
+super_droplets_moisture.0.initial_species_distribution_type_H2O = mass_constant
+super_droplets_moisture.0.initial_species_mean_mass_H2O = 0.0
+super_droplets_moisture.0.initial_aerosol_distribution_type_NaCl = mass_constant
+super_droplets_moisture.0.initial_aerosol_mean_mass_NaCl = 1.0e-18
