@@ -457,6 +457,27 @@ NOAHMP::Init (const int& lev,
                                     ? namelist_names_setup_file(lev) : false;
     m_has_nc_file = noahmp_level_runs_driver(lev, has_init_file, m_idealized_init,
                                              namelist_names_setup);
+    // ERF passes elapsed time since the level-0 file, while this driver begins its
+    // ITIMESTEP sequence when ERF creates the finer level from its own file. Sibling
+    // nests at one level share that one ITIMESTEP, so they must start together: a later
+    // sibling would remake the level, which a level running its own driver refuses.
+    m_time_origin = 0.0;
+    if (lev > 0 && m_wrfinput_init && m_has_nc_file && m_nest_start_times &&
+        lev < static_cast<int>(m_nest_start_times->size()) &&
+        !(*m_nest_start_times)[lev].empty()) {
+        const auto& starts = (*m_nest_start_times)[lev];
+        m_time_origin = starts[0];
+        for (int i = 1; i < static_cast<int>(starts.size()); ++i) {
+            if (!noahmp_same_start_time(starts[i], m_time_origin)) {
+                amrex::Abort("Noah-MP at level " + std::to_string(lev) + ": sibling nests in "
+                             "erf.nc_init_file_" + std::to_string(lev) + " start at t = " +
+                             std::to_string(m_time_origin) + " s (entry 0) and t = " +
+                             std::to_string(starts[i]) + " s (entry " + std::to_string(i) +
+                             "). The level's land model keeps one ITIMESTEP clock, so its "
+                             "nests must have the same Times.");
+            }
+        }
+    }
     if (lev > 0) {
         Print() << "Noah-MP at level " << lev << ": "
                 << (m_has_nc_file ? "runs the land model on its own setup file"
