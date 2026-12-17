@@ -244,10 +244,13 @@ configure time,
 
 and ``job_info``, ``erf_exec --describe`` and ``--describe-json`` then name it, ``job_info`` under the usual
 ``ERF       git hash:`` key. A tree that has ``.git`` still uses ``git describe``, and the option is ignored. The
+option applies to the configure it is given to and is not kept in the CMake cache, so give it on every configure: a
+newer tarball unpacked into the same tree and configured again without it names no commit, rather than the old one. The
 option is for CMake builds; a GNU Make build of a tree without ``.git`` names no ERF commit.
 
 **Where the run ran.** When a batch scheduler started the run, ``job_info`` names it and the job id it gave the run
-(from ``SLURM_JOB_ID``, ``PBS_JOBID``, ``LSB_JOBID``, ``COBALT_JOBID``, ``FLUX_JOB_ID`` or ``AWS_BATCH_JOB_ID``):
+(from ``FLUX_JOB_ID``, ``SLURM_JOB_ID``, ``PBS_JOBID``, ``LSB_JOBID``, ``COBALT_JOBID`` or ``AWS_BATCH_JOB_ID``, the
+first one set; Flux comes first because it often runs inside another scheduler's allocation, and its job is the run's):
 
 .. code-block:: text
 
@@ -276,6 +279,8 @@ run writes, as its own section:
    image_digest: sha256:...
    member: couette-a
 
+The file is read once, when the run writes its first ``job_info``, so every ``job_info`` of the run has the same section
+even if the workflow changes or removes the file later; a relative path is taken from the run's working directory.
 ERF does not read the file otherwise. Use it for what ERF cannot know: the container image digest, the hashes of the
 forcing files, an ensemble member's name. If the file cannot be read, the section says so and the run continues. A
 line equal to ``ERF_PROVENANCE_BEGIN`` or ``ERF_PROVENANCE_END`` is left out, with a note in its place, so that the file

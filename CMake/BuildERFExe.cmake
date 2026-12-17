@@ -744,10 +744,17 @@ function(build_erf_lib erf_lib_name)
   # the ERF hash slot above empty, so job_info would name no ERF commit. The
   # builder can give it here; it is compiled into ERF_SourceCommit.cpp alone, as
   # the Noah-MP hash below is, and job_info writes it only when git describe
-  # found nothing.
+  # found nothing. The value is used for this configure only and then dropped from
+  # the cache: a newer tarball unpacked into the same tree and reconfigured without
+  # it then names no commit, rather than the old one.
   set(ERF_SOURCE_COMMIT "" CACHE STRING "ERF commit of a source tree without .git, for job_info")
+  set(erf_source_commit "${ERF_SOURCE_COMMIT}")
+  unset(ERF_SOURCE_COMMIT CACHE)
+  if(erf_source_commit)
+    message(STATUS "ERF source commit for job_info: ${erf_source_commit} (give -DERF_SOURCE_COMMIT again on every configure)")
+  endif()
   set_source_files_properties(${SRC_DIR}/IO/ERF_SourceCommit.cpp PROPERTIES
-    COMPILE_DEFINITIONS "ERF_SOURCE_COMMIT=\"${ERF_SOURCE_COMMIT}\"")
+    COMPILE_DEFINITIONS "ERF_SOURCE_COMMIT=\"${erf_source_commit}\"")
 
   # AMReX's generate_buildinfo() hard-codes exactly two hash slots (the app and
   # AMReX), so the Noah-MP hash is captured here instead and compiled into
