@@ -155,6 +155,7 @@ if [ -n "$n_rm" ] && [ -n "$n_fp" ] && [ -n "$n_cp" ] && [ "$n_fp" -lt "$n_rm" ]
   ok "the physics builds come before the source is removed (lines $n_fp, $n_cp < $n_rm)"
 else bad "the physics builds are not before the source is removed (full ${n_fp:-none}, cuda ${n_cp:-none}, rm -rf /src ${n_rm:-none})"; fi
 pin "$rec" "cuobjdump --list-elf /opt/erf/bin/erf_cuda_physics | tee /pins/cuobjdump_physics.txt | grep -q 'sm_80'" "the recipe checks erf_cuda_physics is sm_80"
+pin "$rec" "! grep -v 'sm_80' /pins/cuobjdump_physics.txt | grep -q '\\.cubin'" "the recipe checks erf_cuda_physics has no other cubin"
 bld=$here/build_erf_container.sh
 pin "$bld" 'mounts=(-v "$ctx/check-decks":/check-decks:ro -e ERF_CHECK_DECKS=/check-decks)' "the checks mount the physics decks"
 pin "$bld" '"$engine" run --rm "${mounts[@]}" "$tag"' "the check run uses the mounts"
