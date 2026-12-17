@@ -684,7 +684,9 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
         two_stream_rad.define_level(lev, solverChoice.radChoice, solverChoice.rdOcp, ba2d[lev], dm,
                                     ba, geom[lev].Domain(), solverChoice.rad_feeds_lsm(),
                                     solverChoice.lsm_type == LandSurfaceType::SLM ||
-                                    solverChoice.topographicChoice.active());
+                                    solverChoice.topographicChoice.active(),
+                                    solverChoice.topo_shades_seb_ground());
+        check_topo_ground_nest(lev, ba);
     }
     // With erf.radiation.seb_enable the force-restore ground owns its own fields, on the
     // same grids; a no-op without the balance (ForceRestoreLand::active()).

@@ -1,4 +1,16 @@
 #26.12
+    -- The force-restore ground (erf.radiation.seb_enable with no land-surface model) now
+       takes the terrain's shadow and the slope (erf.topo_shading, erf.slope_rad), the
+       correction that already reaches SLM and Noah-MP. With TwoStream the ground's absorbed
+       direct beam is scaled by the correction's direct factor after each sweep; with RRTMGP
+       the ground keeps the corrected shortwave down. The sweep's heating and the diffuse
+       and longwave fluxes do not change. The two inputs need
+       erf.radiation.seb_use_radiation_fluxes = true; erf.if_building_shading is refused
+       with that ground, which immersed buildings shade through
+       erf.ibseb.two_stream_buildings. Before, RRTMGP refused the inputs with that ground
+       and TwoStream required SLM or Noah-MP. New test TwoStream_SEBTerrainShading. Runs
+       without the two inputs do not change
+
     -- Coupling to REMORA: with a moisture model, ERF now sends its near-surface relative
        humidity when the driver exchanges atmospheric state (driver.atm2ocn_mode = state in
        COASTER). It is the vapor pressure over the saturation value from

@@ -504,6 +504,29 @@ ERF::seb_balance_runs (int lev) const
            seb_balance_runs(lev-1);
 }
 
+// The topographic correction on the force-restore ground (topo_shades_seb_ground()) needs the
+// level's own sweep: a nest on the ground whose boxes do not span the column takes its
+// parent's downwelling, beam included, with no direct factor of its own. Called from
+// init_stuff after two_stream_rad.define_level, so a level made at the start, at a restart
+// or by a regrid is refused when it is made, not at its first radiation step. The conditions
+// are those of seb_balance_runs(lev), on the new boxes @p ba (grids[lev] is not yet set on a
+// regrid). The buildings are asked through the input, as there: the cover is set later.
+void
+ERF::check_topo_ground_nest (int lev, const BoxArray& ba) const
+{
+    if (lev <= 0 || !solverChoice.topo_shades_seb_ground() ||
+        solverChoice.rad_type != RadiationType::TwoStream || ibseb_two_stream_buildings()) {
+        return;
+    }
+    if (two_stream_rad.balance_on_nest(lev, ba, geom[lev].Domain()) && seb_balance_runs(lev-1)) {
+        Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
+              "(erf.radiation.seb_*) cannot be used with a nest on the ground whose boxes do "
+              "not span the column: level " + std::to_string(lev) + " is refused when it is "
+              "made. Its balance takes its parent's radiation, which the correction does not "
+              "reach; refine the whole column (amr.refine_whole_domain_dir = 2)");
+    }
+}
+
 // The downwelling radiation at the ground of the parent (beam, diffuse shortwave, longwave;
 // ForceRestoreLand::surface_downwelling()) interpolated onto a nest on the ground, before
 // its balance step. The parent advanced first in this step, so it is the parent's radiation
@@ -701,17 +724,40 @@ ERF::check_seb_surface_layer ()
     }
     if (!force_restore_land.active()) { return; }
     // RRTMGP drives the balance only on its own: a land-surface, urban or surface model would
-    // own the surface, and the topographic correction hands its fluxes to a land model.
+    // own the surface.
     if (solverChoice.rad_type == RadiationType::RRTMGP) {
         if (solverChoice.lsm_type != LandSurfaceType::None ||
             solverChoice.urban_type != UrbanType::None || m_SurfaceModel) {
             Abort("The force-restore ground (erf.radiation.seb_*) with erf.radiation_model = RRTMGP cannot be used with "
                   "a land-surface, urban or surface model: it owns the surface");
         }
-        if (solverChoice.topographicChoice.active()) {
-            Abort("The force-restore ground (erf.radiation.seb_*) with erf.radiation_model = RRTMGP cannot be used with "
-                  "the topographic radiation correction (erf.topo_shading, erf.slope_rad)");
+    }
+    // The topographic correction on the ground (topo_shades_seb_ground()): the terrain's shadow
+    // and the slope take the ground's direct beam (TopographicShading's direct factor). The
+    // beam is the radiation model's: a ground on the scalar defaults has none to correct.
+    // (erf.if_building_shading is refused with this ground in SolverChoice::init_params.)
+    if (solverChoice.topo_shades_seb_ground()) {
+        if (solverChoice.rad_type == RadiationType::TwoStream && !rc.sw_enabled) {
+            Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
+                  "(erf.radiation.seb_*) needs erf.radiation.sw_enabled = true: with the "
+                  "shortwave off there is no direct beam to correct");
         }
+        if (!rc.seb_use_radiation_fluxes) {
+            Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
+                  "(erf.radiation.seb_*) needs erf.radiation.seb_use_radiation_fluxes = true: "
+                  "they correct the direct beam of the radiation model, and the ground takes "
+                  "the scalar defaults otherwise");
+        }
+    }
+    // With a land-surface model the correction goes to its forcing (rad_feeds_lsm()); a
+    // force-restore ground beside it on the two-stream sweep's shortwave is not corrected.
+    if (solverChoice.topographicChoice.active() &&
+        solverChoice.lsm_type != LandSurfaceType::None &&
+        solverChoice.rad_type == RadiationType::TwoStream && rc.seb_use_radiation_fluxes) {
+        Print() << "NOTE: erf.topo_shading / erf.slope_rad with a land-surface model: the land "
+                   "model's forcing takes the terrain's shadow and the slope; the force-restore "
+                   "ground (erf.radiation.seb_*) takes the two-stream sweep's shortwave without "
+                   "them.\n";
     }
     // Checked here and not in init_seb_skin_from_file, so that a restart is checked too, and
     // because the surface model does not exist yet when the level is made. At a fresh start
