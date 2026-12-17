@@ -823,6 +823,8 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 int nx = var_box.length(0);
                 int ny = var_box.length(1);
                 int nz = var_box.length(2);
+                const bool is_soil_var = WRFSurfaceFields::has_soil_layers(var_name) ||
+                                         (var_name == "SH2O");
                 Box subdomain_tmp(subdomain_to_fill);
                 if (nx == 1 and ny == 1) {
                     subdomain_tmp.setBig(0,subdomain_tmp.smallEnd(0));
@@ -836,6 +838,12 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 }
 
                 Box subdomain_to_fill_typed(convert(subdomain_tmp,var_box.ixType()));
+                if (is_soil_var) {
+                    // Soil k is independent of the atmospheric grid. In particular, a
+                    // vertically refined atmospheric patch can have many more levels
+                    // than the DZS/ZS soil column.
+                    subdomain_to_fill_typed.setRange(2, var_box.smallEnd(2), nz);
+                }
 
                 // Only the part of the box to fill that this rank's own grids need
                 Box local_to_fill = local_region(subdomain_to_fill_typed);
@@ -849,8 +857,6 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                 // fields, whose third index is a soil layer rather than an atmospheric
                 // level even though their fab is staggered in z.
                 // *********************************************************************
-                const bool is_soil_var = WRFSurfaceFields::has_soil_layers(var_name) ||
-                                         (var_name == "SH2O");
                 const bool refine_in_z = (rr_z > 1) && (nz > 1) && !is_soil_var;
 
                 Box subdomain_crse(local_to_fill);
@@ -1528,11 +1534,21 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                       // check for special case of single column data (such as soil thickness ZS, DZS)
                       //  the single column is duplicated across all grid points
                       bool is_column = var_fab_from_file.box().length(0) == 1 && var_fab_from_file.box().length(1) == 1;
+                      // The file column can be outside this rank's cropped patch. The read
+                      // path has already copied it to var_fab at the patch origin in that case.
+                      const FArrayBox& lsm_src = is_column ? var_fab : var_fab_from_file;
+                      const int col_i = lsm_src.box().smallEnd(0);
+                      const int col_j = lsm_src.box().smallEnd(1);
+                      AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!is_column ||
+                          (lsm_src.box().length(0) == 1 && lsm_src.box().length(1) == 1 &&
+                           lsm_src.box().smallEnd(2) == 0 &&
+                           lsm_src.box().length(2) == var_fab_from_file.box().length(2)),
+                          "WRFInput LSM column was not copied into the local patch");
 
-                      const int file_ilo = var_fab_from_file.box().smallEnd(0);
-                      const int file_ihi = var_fab_from_file.box().bigEnd(0);
-                      const int file_jlo = var_fab_from_file.box().smallEnd(1);
-                      const int file_jhi = var_fab_from_file.box().bigEnd(1);
+                      const int file_ilo = lsm_src.box().smallEnd(0);
+                      const int file_ihi = lsm_src.box().bigEnd(0);
+                      const int file_jlo = lsm_src.box().smallEnd(1);
+                      const int file_jhi = lsm_src.box().bigEnd(1);
 
                       for ( MFIter mfi(*lsm_data[lev][lsm_idx], TilingIfNotGPU()); mfi.isValid(); ++mfi ) {
                           Box gtbx = erf_wrfinput::subdomain_fill_box(
@@ -1541,15 +1557,15 @@ ERF::init_from_wrfinput (int lev, MultiFab& mf_PSFC_lev, bool read_atmos_state)
                           int lsm_khi = gtbx.bigEnd(2);
                           gtbx.setRange(2, 0, var_fab_from_file.box().length(2));
                           const Array4<      Real>& dst_arr = lsm_data[lev][lsm_idx]->array(mfi);
-                          const Array4<const Real>& src_arr = var_fab_from_file.const_array();
+                          const Array4<const Real>& src_arr = lsm_src.const_array();
                           ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
                           {
                               int li = amrex::min(amrex::max(i, file_ilo), file_ihi);
                               int lj = amrex::min(amrex::max(j, file_jlo), file_jhi);
                               if (is_column) {
                                 // single column src input is copied to all i,j in dst
-                                li = file_ilo;
-                                lj = file_jlo;
+                                li = col_i;
+                                lj = col_j;
                               }
                               // Note: LSM z levels are at negative k below surface
                               //  map [0, nsoil-1] to [-1, -nsoil]
