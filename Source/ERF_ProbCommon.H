@@ -350,7 +350,8 @@ public:
     void
     init_buildings_surface (const amrex::Geometry& geom,
                           amrex::FArrayBox& buildings_fab,
-                          const double& time)
+                          const double& time,
+                          bool synchronize_periodic_nodes = true)
     {
         // Check if a valid text file exists for the buildings
         std::string fname;
@@ -366,7 +367,9 @@ public:
             init_my_custom_terrain(geom, buildings_fab, time);
         }
 
-        make_terrain_surface_periodic(geom, buildings_fab);
+        if (synchronize_periodic_nodes) {
+            make_terrain_surface_periodic(geom, buildings_fab);
+        }
     }
 
 
@@ -968,8 +971,12 @@ public:
         // direction; a local building patch is left as it is
         const amrex::Array<bool,2> periodic{require_domain_coverage && geom.isPeriodic(0),
                                             require_domain_coverage && geom.isPeriodic(1)};
+        // The table lives in ReadHeightTable's cache. Named arguments, not temporaries, keep
+        // GCC 13's -Wdangling-reference from taking the reference for one into them.
+        const auto prob_lo_arr = geom.ProbLoArray();
+        const auto prob_hi_arr = geom.ProbHiArray();
         const auto& table = erf_terrain_file::ReadHeightTable(fname, is_usgs,
-                                                              geom.ProbLoArray(), geom.ProbHiArray(),
+                                                              prob_lo_arr, prob_hi_arr,
                                                               require_domain_coverage, periodic);
         const int nx = table.nx;
         const int ny = table.ny;

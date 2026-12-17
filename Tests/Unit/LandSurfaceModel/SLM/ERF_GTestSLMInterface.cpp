@@ -523,6 +523,13 @@ protected:
     LandSurface land_surface;
 };
 
+void advance_land_level (LandSurface& land_surface, SLMTestState& state, int nsteps,
+                         amrex::Real time_offset = amrex::Real(0.0),
+                         int terrain_landmask = 1,
+                         const amrex::MultiFab* latitude = nullptr,
+                         amrex::Real start_time = amrex::Real(0.0));
+void set_level_atmosphere (SLMTestState& state);
+
 TEST_F(SLMInterfaceTest, ExposesCurrentStateAndFluxContract)
 {
     const std::vector<std::string> expected_data_names{
@@ -1541,6 +1548,283 @@ TEST_F(SLMInterfaceTest, WRFInputRequiresParameterFile)
     }
 }
 
+TEST_F(SLMInterfaceTest, MonthlyLaiAndSaiInputsMustBeSuppliedTogether)
+{
+    ScopedThrowOnAbort throw_on_abort;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+
+    for (const char* input : {"lai", "sai"}) {
+        pp.add(input, "0.0");
+        try {
+            initialize_multilevel(1);
+            ADD_FAILURE() << "expected an abort when only slm." << input << " is supplied";
+        } catch (const amrex::RuntimeError& e) {
+            EXPECT_NE(std::string(e.what()).find("slm.lai and slm.sai"), std::string::npos)
+                << e.what();
+        }
+        pp.remove(input);
+    }
+
+    pp.remove("interpolate_lai");
+}
+
+TEST_F(SLMInterfaceTest, SeasonalLaiRejectsUsgsLandCategories)
+{
+    ScopedSLMParameterFile parameter_file;
+    ScopedThrowOnAbort throw_on_abort;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    pp.add("veg_dataset", "usgs");
+    try {
+        initialize_multilevel(1);
+        ADD_FAILURE() << "expected an abort for USGS seasonal LAI/SAI";
+    } catch (const amrex::RuntimeError& e) {
+        EXPECT_NE(std::string(e.what()).find("interpolate_lai requires"), std::string::npos)
+            << e.what();
+    }
+    pp.remove("veg_dataset");
+    pp.remove("interpolate_lai");
+}
+
+// plt_lsm writes the WRF-compatible 3-D lai field, while plt_lsm_2D writes SLM's
+// local LAI.  The surface plane must follow the seasonal update rather than retain
+// the value copied from the initial input state. This also verifies that the
+// parameter-file climatology supplies both tables without explicit slm.lai/slm.sai.
+TEST_F(SLMInterfaceTest, SeasonalLaiSynchronizesWrfCompatibleSurfaceField)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    initialize_multilevel(1);
+
+    auto& level = *multilevel_states[0];
+    set_level_atmosphere(level);
+    get_slm_data(land_surface, 0, "vegtype")->setVal(10.0);
+    get_slm_data(land_surface, 0, "soiltype")->setVal(1.0);
+    get_slm_data(land_surface, 0, "lai")->setVal(9.0);
+    advance_land_level(land_surface, level, 1);
+
+    const auto* lai = get_slm_data(land_surface, 0, "lai");
+    const amrex::IntVect surface(AMREX_D_DECL(0, 0, -1));
+    EXPECT_NEAR(value_at(*lai, surface), amrex::Real(0.4), amrex::Real(1.0e-6));
+
+    // Noah-MP centers its equally spaced monthly climatology values at mid-month.
+    // On 16 June at noon in its 365-day calendar, category 10 is 0.973973 of
+    // the way from May (LAI = 1.2, SAI = 0.3) to June (LAI = 3.0, SAI = 0.4).
+    const amrex::Real june_16_noon = amrex::Real(166.5 * 86400.0);
+    advance_land_level(land_surface, level, 1, june_16_noon - amrex::Real(0.3));
+    const amrex::Real may_weight = amrex::Real(5.5) - amrex::Real(12.0) * amrex::Real(166.5) / amrex::Real(365.0);
+    const amrex::Real expected_lai = may_weight * amrex::Real(1.2) +
+                                     (amrex::Real(1.0) - may_weight) * amrex::Real(3.0);
+    const amrex::Real expected_sai = may_weight * amrex::Real(0.3) +
+                                     (amrex::Real(1.0) - may_weight) * amrex::Real(0.4);
+    EXPECT_NEAR(value_at(*lai, surface), expected_lai, amrex::Real(1.0e-6));
+
+    // mw_mx is calculated from both fields, so this independently verifies that
+    // the parameter-file SAI table is loaded and interpolated with LAI.
+    const std::filesystem::path checkpoint = erf_gtest_temp_path("erf_slm_unit_seasonal_lai");
+    std::filesystem::remove_all(checkpoint);
+    std::filesystem::create_directories(checkpoint / "Level_0");
+    land_surface.WriteCheckpoint(0, checkpoint.string());
+    const auto [mw_mx_lo, mw_mx_hi] = read_checkpoint_range(checkpoint, 0, "mw_mx");
+    const amrex::Real expected_mw_mx = amrex::Real(0.1) * (expected_lai + expected_sai);
+    EXPECT_NEAR(mw_mx_lo, expected_mw_mx, amrex::Real(1.0e-6));
+    EXPECT_NEAR(mw_mx_hi, expected_mw_mx, amrex::Real(1.0e-6));
+    std::filesystem::remove_all(checkpoint);
+
+    pp.remove("interpolate_lai");
+}
+
+// Noah-MP shifts the table climatology by half a year below the equator.  Check
+// both signs in one update so a latitude field that is ignored, or a domain-wide
+// rather than per-column shift, fails the test.
+TEST_F(SLMInterfaceTest, SeasonalLaiUsesPerColumnHemisphere)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    initialize_multilevel(1);
+
+    auto& level = *multilevel_states[0];
+    set_level_atmosphere(level);
+    get_slm_data(land_surface, 0, "vegtype")->setVal(10.0);
+    get_slm_data(land_surface, 0, "soiltype")->setVal(1.0);
+    const auto* lai = get_slm_data(land_surface, 0, "lai");
+    const amrex::BoxArray surface_boxes = make_surface_box_array(lai->boxArray());
+    amrex::MultiFab latitude(surface_boxes, lai->DistributionMap(), 1, amrex::IntVect(0));
+    latitude.setVal(amrex::Real(-30.0));
+    set_cell_value(latitude, amrex::IntVect(AMREX_D_DECL(0, 0, 0)), amrex::Real(30.0));
+
+    const amrex::Real june_16_noon = amrex::Real(166.5 * 86400.0);
+    advance_land_level(land_surface, level, 1, june_16_noon - amrex::Real(0.3), 1, &latitude);
+
+    const amrex::Real north_weight = amrex::Real(5.5) - amrex::Real(12.0) * amrex::Real(166.5) / amrex::Real(365.0);
+    const amrex::Real expected_north = north_weight * amrex::Real(1.2) +
+                                       (amrex::Real(1.0) - north_weight) * amrex::Real(3.0);
+    // A half-year shift gives day 349, which lies between November (0.5) and
+    // December (0.4) for MODIS category 10.
+    const amrex::Real south_weight = amrex::Real(11.5) - amrex::Real(12.0) * amrex::Real(349.0) / amrex::Real(365.0);
+    const amrex::Real expected_south = south_weight * amrex::Real(0.5) +
+                                       (amrex::Real(1.0) - south_weight) * amrex::Real(0.4);
+    const amrex::Real expected_north_sai = north_weight * amrex::Real(0.3) +
+                                           (amrex::Real(1.0) - north_weight) * amrex::Real(0.4);
+    const amrex::Real expected_south_sai = south_weight * amrex::Real(0.4) +
+                                           (amrex::Real(1.0) - south_weight) * amrex::Real(0.4);
+    EXPECT_NEAR(value_at(*lai, amrex::IntVect(AMREX_D_DECL(0, 0, -1))),
+                expected_north, amrex::Real(1.0e-6));
+    EXPECT_NEAR(value_at(*lai, amrex::IntVect(AMREX_D_DECL(1, 0, -1))),
+                expected_south, amrex::Real(1.0e-6));
+    // mw_mx is 0.1 * (LAI + SAI), and its extrema retain the separate north
+    // and south values in this two-column setup.  This verifies that SAI uses
+    // the same per-column phase shift even though it is not an ERF I/O field.
+    const std::filesystem::path checkpoint = erf_gtest_temp_path("erf_slm_unit_hemisphere_lai");
+    std::filesystem::remove_all(checkpoint);
+    std::filesystem::create_directories(checkpoint / "Level_0");
+    land_surface.WriteCheckpoint(0, checkpoint.string());
+    const auto [mw_mx_lo, mw_mx_hi] = read_checkpoint_range(checkpoint, 0, "mw_mx");
+    const amrex::Real expected_north_mw_mx = amrex::Real(0.1) *
+        (expected_north + expected_north_sai);
+    const amrex::Real expected_south_mw_mx = amrex::Real(0.1) *
+        (expected_south + expected_south_sai);
+    EXPECT_NEAR(mw_mx_lo, expected_south_mw_mx, amrex::Real(1.0e-6));
+    EXPECT_NEAR(mw_mx_hi, expected_north_mw_mx, amrex::Real(1.0e-6));
+    std::filesystem::remove_all(checkpoint);
+
+    pp.remove("interpolate_lai");
+}
+
+TEST_F(SLMInterfaceTest, SeasonalLaiUsesScalarLatitudeFallback)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    solver_choice.latitude = amrex::Real(-30.0);
+    initialize_multilevel(1);
+
+    auto& level = *multilevel_states[0];
+    set_level_atmosphere(level);
+    get_slm_data(land_surface, 0, "vegtype")->setVal(10.0);
+    get_slm_data(land_surface, 0, "soiltype")->setVal(1.0);
+    const auto* lai = get_slm_data(land_surface, 0, "lai");
+
+    const amrex::Real june_16_noon = amrex::Real(166.5 * 86400.0);
+    advance_land_level(land_surface, level, 1, june_16_noon - amrex::Real(0.3));
+
+    // With no per-column latitude field, a negative erf.latitude selects the
+    // same half-year shift that Noah-MP uses in the Southern Hemisphere.
+    const amrex::Real south_weight = amrex::Real(11.5) -
+        amrex::Real(12.0) * amrex::Real(349.0) / amrex::Real(365.0);
+    const amrex::Real expected_south = south_weight * amrex::Real(0.5) +
+        (amrex::Real(1.0) - south_weight) * amrex::Real(0.4);
+    EXPECT_NEAR(value_at(*lai, amrex::IntVect(AMREX_D_DECL(0, 0, -1))),
+                expected_south, amrex::Real(1.0e-6));
+
+    pp.remove("interpolate_lai");
+}
+
+TEST_F(SLMInterfaceTest, SeasonalLaiRejectsLatitudeLayoutMismatch)
+{
+    ScopedSLMParameterFile parameter_file;
+    ScopedThrowOnAbort throw_on_abort;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    initialize_multilevel(1);
+
+    const amrex::Box one_cell(amrex::IntVect(AMREX_D_DECL(0, 0, 0)),
+                              amrex::IntVect(AMREX_D_DECL(0, 0, 0)));
+    const amrex::BoxArray bad_boxes(one_cell);
+    const amrex::DistributionMapping bad_dm(bad_boxes);
+    amrex::MultiFab bad_latitude(bad_boxes, bad_dm, 1, amrex::IntVect(0));
+    try {
+        land_surface.set_LSM_latitude_input(0, &bad_latitude);
+        ADD_FAILURE() << "expected an abort for a latitude layout mismatch";
+    } catch (const amrex::RuntimeError& e) {
+        EXPECT_NE(std::string(e.what()).find("same 2-D layout"), std::string::npos)
+            << e.what();
+    }
+
+    pp.remove("interpolate_lai");
+}
+
+// Noah-MP uses the calendar year's length in the monthly-coordinate transform.
+// The December assertion detects the table-index wrap, while the leap-day
+// assertion detects treating every year as 365 days.
+TEST_F(SLMInterfaceTest, SeasonalLaiWrapsYearAndUsesLeapYearLength)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    initialize_multilevel(1);
+
+    auto& level = *multilevel_states[0];
+    set_level_atmosphere(level);
+    get_slm_data(land_surface, 0, "vegtype")->setVal(10.0);
+    get_slm_data(land_surface, 0, "soiltype")->setVal(1.0);
+    const auto* lai = get_slm_data(land_surface, 0, "lai");
+    const amrex::IntVect surface(AMREX_D_DECL(0, 0, -1));
+    const std::filesystem::path checkpoint = erf_gtest_temp_path("erf_slm_unit_calendar_lai");
+    std::filesystem::remove_all(checkpoint);
+    std::filesystem::create_directories(checkpoint / "Level_0");
+
+    // 31 December 1970 at noon: interpolate December SAI = 0.4 toward
+    // January SAI = 0.3, using Noah-MP's 365-day coordinate.
+    const amrex::Real december_31_noon = amrex::Real(364.5 * 86400.0);
+    advance_land_level(land_surface, level, 1, december_31_noon - amrex::Real(0.3));
+    const amrex::Real december_weight = amrex::Real(12.5) -
+        amrex::Real(12.0) * amrex::Real(364.5) / amrex::Real(365.0);
+    const amrex::Real expected_december_sai = december_weight * amrex::Real(0.4) +
+        (amrex::Real(1.0) - december_weight) * amrex::Real(0.3);
+    land_surface.WriteCheckpoint(0, checkpoint.string());
+    const auto [december_mw_mx_lo, december_mw_mx_hi] =
+        read_checkpoint_range(checkpoint, 0, "mw_mx");
+    const amrex::Real expected_december_mw_mx = amrex::Real(0.1) *
+        (amrex::Real(0.4) + expected_december_sai);
+    EXPECT_NEAR(december_mw_mx_lo, expected_december_mw_mx, amrex::Real(1.0e-6));
+    EXPECT_NEAR(december_mw_mx_hi, expected_december_mw_mx, amrex::Real(1.0e-6));
+
+    // 29 February 1972 at noon.  1972-01-01 is 63,072,000 seconds after the
+    // Unix epoch and this date is day 59.5 in a 366-day year.
+    const amrex::Real leap_year_start = amrex::Real(63072000.0);
+    const amrex::Real leap_day_noon = amrex::Real(59.5 * 86400.0);
+    advance_land_level(land_surface, level, 1, leap_day_noon - amrex::Real(0.3),
+                       1, nullptr, leap_year_start);
+    const amrex::Real february_weight = amrex::Real(2.5) -
+        amrex::Real(12.0) * amrex::Real(59.5) / amrex::Real(366.0);
+    const amrex::Real expected_february_sai = amrex::Real(0.3);
+    const amrex::Real expected_february_lai = february_weight * amrex::Real(0.5) +
+        (amrex::Real(1.0) - february_weight) * amrex::Real(0.6);
+    EXPECT_NEAR(value_at(*lai, surface), expected_february_lai, amrex::Real(1.0e-6));
+    land_surface.WriteCheckpoint(0, checkpoint.string());
+    const auto [february_mw_mx_lo, february_mw_mx_hi] =
+        read_checkpoint_range(checkpoint, 0, "mw_mx");
+    const amrex::Real expected_february_mw_mx = amrex::Real(0.1) *
+        (expected_february_lai + expected_february_sai);
+    EXPECT_NEAR(february_mw_mx_lo, expected_february_mw_mx, amrex::Real(1.0e-6));
+    EXPECT_NEAR(february_mw_mx_hi, expected_february_mw_mx, amrex::Real(1.0e-6));
+    std::filesystem::remove_all(checkpoint);
+
+    pp.remove("interpolate_lai");
+}
+
+TEST_F(SLMInterfaceTest, SeasonalLaiLeavesWaterInputFieldUnchanged)
+{
+    ScopedSLMParameterFile parameter_file;
+    amrex::ParmParse pp("slm");
+    pp.add("interpolate_lai", true);
+    initialize_multilevel(1);
+
+    auto& level = *multilevel_states[0];
+    set_level_atmosphere(level);
+    auto* lai = get_slm_data(land_surface, 0, "lai");
+    lai->setVal(9.0);
+    advance_land_level(land_surface, level, 1, amrex::Real(0.0), 0);
+
+    const amrex::IntVect surface(AMREX_D_DECL(0, 0, -1));
+    EXPECT_NEAR(value_at(*lai, surface), amrex::Real(9.0), amrex::Real(1.0e-6));
+    pp.remove("interpolate_lai");
+}
+
 // Motivation: ISLTYP 17-19 used to fall into the default case, which set sand = clay = -100%
 // and made the thermal soil properties wrong.  Categories 8 and 9 follow the STAS table.
 TEST_F(SLMInterfaceTest, SoilCategoriesSetSandAndClay)
@@ -1609,7 +1893,9 @@ TEST_F(SLMInterfaceTest, SoilCategoriesOutsideRangeAbortOnLandOnly)
  * Couples level 0 of the fixture to its atmosphere, all of it land, and advances it by
  * nsteps steps of 0.3 s.
  */
-void advance_land_level (LandSurface& land_surface, SLMTestState& state, const int nsteps)
+void advance_land_level (LandSurface& land_surface, SLMTestState& state, const int nsteps,
+                         const amrex::Real time_offset, const int terrain_landmask,
+                         const amrex::MultiFab* latitude, const amrex::Real start_time)
 {
     const auto lsm_box = get_slm_data(land_surface, 0, "tsurf")->boxArray();
     const auto lsm_dm = get_slm_data(land_surface, 0, "tsurf")->DistributionMap();
@@ -1622,17 +1908,18 @@ void advance_land_level (LandSurface& land_surface, SLMTestState& state, const i
     sst[0][0] = std::make_unique<amrex::MultiFab>(surface_box, lsm_dm, 1, amrex::IntVect(0));
     landmask[0][0] = std::make_unique<amrex::iMultiFab>(surface_box, lsm_dm, 1, amrex::IntVect(0));
     sst[0][0]->setVal(301.0);
-    landmask[0][0]->setVal(1);
+    landmask[0][0]->setVal(terrain_landmask);
 
     amrex::MultiFab precip(surface_box, lsm_dm, 1, amrex::IntVect(0));
     precip.setVal(0.0);
 
     for (int n = 0; n < nsteps; ++n) {
         land_surface.Update_Lsm_Vars_Lev(0, state.cons, state.uvel, state.vvel);
+        land_surface.set_LSM_latitude_input(0, latitude);
         land_surface.set_LSM_terrain_inputs(0, sst, landmask);
         land_surface.set_LSM_precip_input(0, &precip);
-        const amrex::Real t = amrex::Real(0.3) * (n + 1);
-        land_surface.Advance(0, amrex::Real(0.3), t, amrex::Real(0.0));
+        const amrex::Real t = time_offset + amrex::Real(0.3) * (n + 1);
+        land_surface.Advance(0, amrex::Real(0.3), t, start_time);
     }
 }
 

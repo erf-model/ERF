@@ -226,16 +226,20 @@ public:
      * (erf.radiation.seb_grdflx_default, or a land model's value) and the second term is
      * the heat the last force-restore update conducted into the deep soil
      * (force_restore_ground_heat_flux() in ERF_SimplifiedSEB.H), with the T_s and T_deep
-     * that update started from. The second term is zero where no update ran: without
-     * erf.radiation.seb_prognostic_enable, before the level's first update, on a water
-     * column or a building footprint, and where a land-surface model owns the surface
-     * temperature. A diagnostic for output: the update does not read it, and it is not
-     * checkpointed (a restart writes G alone until the first update).
+     * that update started from. The second term is zero without
+     * erf.radiation.seb_prognostic_enable, on a water column or a building footprint the
+     * update holds, and where a land-surface model owns the surface temperature. A
+     * diagnostic for output: the update does not read it, and it is not checkpointed.
+     * Building footprints (@p footprint) and water columns (@p land_mask), when given,
+     * take -999.
      *
-     * @return false, with @p dst untouched, when the balance is off or the level has not
-     *         been built.
+     * @return false, with @p dst untouched, when the balance is off, the level has not been
+     *         built, or, with erf.radiation.seb_prognostic_enable, before the level's first
+     *         update since it was made (the initial plotfile, a restart, a regrid).
      */
-    bool fill_ground_heat_flux (int lev, amrex::MultiFab& dst, int dst_comp) const;
+    [[nodiscard]] bool fill_ground_heat_flux (int lev, amrex::MultiFab& dst, int dst_comp,
+                                              const amrex::MultiFab* footprint = nullptr,
+                                              const amrex::iMultiFab* land_mask = nullptr) const;
 
     /**
      * @brief Where step() and fill_surface_heat_capacity() ask for the soil categories of a
@@ -269,6 +273,98 @@ public:
     [[nodiscard]] bool fill_surface_heat_capacity (int lev, amrex::MultiFab& dst, int dst_comp,
                                                    const amrex::MultiFab* footprint = nullptr,
                                                    const amrex::iMultiFab* land_mask = nullptr) const;
+
+    /**
+     * @brief Write into component @p dst_comp of @p dst (on the level's 2D grids) the
+     * coefficient C1 of the surface soil-water equation at each column's current surface
+     * water q_s: with erf.radiation.seb_moisture_c1_from_soil that of its soil
+     * (SEBMoistureC1::at, seb_surface_moisture_c1 in ERF_SimplifiedSEB.H; with
+     * erf.radiation.seb_soil_type_from_file the category of each land column, and C1 = 1 in a
+     * land column whose category has no texture in Noilhan and Planton's Table 2), and
+     * otherwise 1 everywhere.
+     *
+     * @return false, with @p dst untouched, when the prognostic balance is off or the level
+     *         has not been built.
+     *
+     * When @p footprint (1 on a building footprint) or @p land_mask (0 on water) is given,
+     * the columns the balance does not update take -999 instead (the 2D output passes them;
+     * step() does not).
+     */
+    [[nodiscard]] bool fill_moisture_c1 (int lev, amrex::MultiFab& dst, int dst_comp,
+                                         const amrex::MultiFab* footprint = nullptr,
+                                         const amrex::iMultiFab* land_mask = nullptr) const;
+
+    /**
+     * @brief With erf.radiation.seb_moisture_c1_from_soil, write the C1 term of each column
+     * (SEBMoistureC1, in its components) into @p dst, on the level's 2D grids: that of its
+     * soil (seb_soil_type, or with erf.radiation.seb_soil_type_from_file the category of each
+     * land column), and C1 = 1 (k = 0) in a land column whose category has no texture in
+     * Noilhan and Planton's Table 2. step() forms it once per level layout and integrates it
+     * over each step; public because it launches a device lambda.
+     */
+    void fill_moisture_c1_terms (int lev, amrex::MultiFab& dst) const;
+
+    /**
+     * @brief Write into component @p dst_comp of @p dst the bare-soil share of the latent
+     * heat that the surface layer formed the surface mixing ratio with (its two-source flux,
+     * fill_qsurf_with_skin_moisture), which C1 takes in step(): 1 without a canopy; -999
+     * where @p footprint or @p land_mask leave the column out, and in every column before
+     * the level's first step since define_level (the share is not part of the checkpoint).
+     *
+     * @return false, with @p dst untouched, without erf.radiation.seb_moisture_c1_from_soil
+     *         and erf.radiation.seb_surface_layer_uses_moisture, or before the level is built.
+     */
+    [[nodiscard]] bool fill_ground_evaporation_share (int lev, amrex::MultiFab& dst, int dst_comp,
+                                                      const amrex::MultiFab* footprint = nullptr,
+                                                      const amrex::iMultiFab* land_mask = nullptr) const;
+
+    /**
+     * @brief The field the surface layer writes the bare-soil share of the latent heat into
+     * (on the layout of seb_surface_moisture), or nullptr when C1 does not use it. The owner
+     * keeps it alive; ERF hands it to SurfaceLayer::set_skin_moisture.
+     */
+    [[nodiscard]] amrex::MultiFab* seb_ground_evaporation_share (int lev) noexcept;
+
+    /**
+     * @brief With erf.radiation.seb_moisture_c1_from_soil and the soil map, print how many
+     * land columns of level @p lev have a category without a texture in Noilhan and
+     * Planton's Table 2 and so keep C1 = 1. step() calls it once per level. Public because
+     * it launches a device lambda (CUDA does not allow one in a private member).
+     */
+    void note_columns_without_c1 (int lev, const amrex::iMultiFab* land_mask) const;
+
+    /**
+     * @brief Set the model time of level @p lev, as seconds since 1970-01-01 00:00 UTC
+     * (start_time plus the level's time). With
+     * erf.radiation.seb_leaf_area_index_follows_date the leaf area index of the level
+     * becomes the land-use category's table value at that date (noahmp_leaf_area_index);
+     * otherwise nothing changes. ERF calls it at the start and at the end of each step of
+     * the level (the end's value is the next step's, which the outputs show) and at
+     * start-up and restart, so no checkpoint holds the value.
+     */
+    void set_model_time (int lev, double epoch_time);
+
+    /**
+     * @brief The leaf area index level @p lev's balance takes [m^2/m^2]:
+     * erf.radiation.seb_leaf_area_index, or with seb_leaf_area_index_follows_date its value
+     * at the last set_model_time: during a step, at the step's start; between steps, the
+     * value the next step takes. Without a vegetation type it is not used.
+     */
+    [[nodiscard]] amrex::Real leaf_area_index (int lev) const;
+
+    /**
+     * @brief Write into component @p dst_comp of @p dst (on the level's 2D grids) the leaf
+     * area index the balance takes: leaf_area_index(lev) on the vegetated land columns (with
+     * erf.radiation.seb_vegetation_type_from_file those whose category has vegetation), 0 on
+     * the columns without vegetation, and -999 where @p footprint or @p land_mask, when
+     * given, mark a column the balance does not update.
+     *
+     * @return false, with @p dst untouched, when the level has not been built or no
+     *         vegetation type is set.
+     */
+    [[nodiscard]] bool fill_leaf_area_index (int lev, amrex::MultiFab& dst, int dst_comp,
+                                             const amrex::MultiFab* footprint = nullptr,
+                                             const amrex::iMultiFab* land_mask = nullptr) const;
 
     /**
      * @brief What level lev's surface hands the surface layer for its surface mixing ratio
@@ -548,9 +644,17 @@ private:
     ForceRestoreSoilIce m_soil_ice;                                 // frozen soil water (ERF_ForceRestoreSoilIceState.H)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_moisture;    // seb_surface_moisture (seb_surface_layer_uses_moisture)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_down_restart; // shortwave down of the checkpoint, until the first radiation call (read_checkpoint)
-    std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;            // the category tables of seb_surface_moisture and of the heat capacity from the soil, in device memory
+    mutable std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;    // the category tables of seb_surface_moisture, the heat capacity and C1 from the soil and the leaf area index output, in device memory (a cache, made on first use)
     std::function<SEBTypeMaps(int)> m_type_maps_source;             // the soil categories of a level (set_type_maps_source)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c_from_soil; // heat capacity of the step (seb_heat_capacity_from_soil_water)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c1;          // C1 terms of each column (seb_moisture_c1_from_soil; SEBMoistureC1 components), formed once per level layout
+    amrex::Vector<int> m_c1_ready;                                  // m_c1 holds the terms of the level's soil (formed at its first step after define_level)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_ground_share; // bare-soil share of the latent heat, written by the surface layer (seb_moisture_c1_from_soil)
+    amrex::Vector<int> m_restore_formed;                            // step() has run on the level since define_level, so m_restore_flux holds its update's term
+    amrex::Vector<int> m_share_formed;                              // a step has run on the level since define_level, so the surface layer has written m_ground_share
+    amrex::Vector<amrex::Real> m_lai;                               // leaf area index of each level (set_model_time)
+    amrex::Vector<double> m_lai_time;                               // the model time of m_lai (set_model_time); NaN before the first
+    amrex::Vector<int> m_c1_noted;                                  // the count of columns without a Table 2 texture was printed
 
     // The downwelling radiation at the ground (surface_downwelling(), SFC_DOWN_NCOMP
     // components, 2D: i,j), allocated with a prognostic balance on the radiation's fluxes:

@@ -32,13 +32,16 @@
  * hydrology's porosity and field capacity, the vegetated fraction and the leaf area index
  * keep the values of the one category. The soil's surface heat capacity takes the soil map
  * with erf.radiation.seb_heat_capacity_from_soil_water (porosity and quartz fraction of
- * each column's category), and otherwise is the one value of the run. The surface layer's land
+ * each column's category), and otherwise is the one value of the run. C1 of the surface
+ * water takes it with erf.radiation.seb_moisture_c1_from_soil (C1sat, porosity, wilting
+ * point and b of each column's category). The surface layer's land
  * roughness takes the land-use map too with erf.most.roughness_type_land = vegetation_table
  * (seb_column_roughness, seb_roughness_map).
  */
 
-/** One soil category's parameters used by the moisture of the balance, and with
- * erf.radiation.seb_heat_capacity_from_soil_water by its heat capacity. */
+/** One soil category's parameters used by the moisture of the balance, with
+ * erf.radiation.seb_heat_capacity_from_soil_water by its heat capacity, and with
+ * erf.radiation.seb_moisture_c1_from_soil by C1 of its surface water. */
 struct SEBSoilColumnParams
 {
     amrex::Real wilt = 0;     ///< WLTSMC wilting point [m^3/m^3]
@@ -47,6 +50,7 @@ struct SEBSoilColumnParams
     amrex::Real bb = 0;       ///< BB Clapp-Hornberger b [1]
     amrex::Real psi_sat = 0;  ///< SATPSI saturated matric potential [m]
     amrex::Real quartz = 0;   ///< QTZ quartz fraction [1] (the soil's conductivity)
+    amrex::Real c1_sat = 0;   ///< C1sat of Noilhan and Planton (1989), Table 2 [1]; 0 without a texture there
     int usable = 0;           ///< 1 when the category exists and REFSMC > WLTSMC (not 14, water)
 };
 

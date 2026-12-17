@@ -1438,6 +1438,7 @@ struct SolverChoice {
         pp.queryAdd("substepping_diag", substepping_diag);
 
         pp.queryAdd("beta_s", beta_s);
+        beta_s_input = beta_s;
 
         // Divergence damping coefficient for the forward projection of (rho theta)
         pp.queryAdd("beta_d", beta_d);
@@ -1451,11 +1452,18 @@ struct SolverChoice {
 
         // Spatially varying beta_s on the w-faces (implicit substepping only), set from the
         //    terrain slope and the vertical acoustic Courant number (see make_fast_coeffs).
-        //    If it is not given, it is turned on during the run on a terrain-fitted mesh where
-        //    beta_s is below the stability limit min(sigma^2, 1) (ERF::CheckVariableBetaS);
-        //    an explicit false keeps the constant beta_s
-        auto_variable_beta_s = !pp.contains("use_variable_beta_s");
+        //    If it is not given, the constant beta_s is raised during the run on a
+        //    terrain-fitted mesh to the stability limit of the steepest w-face
+        //    (ERF::CheckBetaSStability); an explicit false keeps the constant beta_s as given
+        auto_raise_beta_s = !pp.contains("use_variable_beta_s");
         pp.queryAdd("use_variable_beta_s", use_variable_beta_s);
+
+        // Target maximum acoustic amplification factor per substep, from which the variable
+        //    beta_s and the raised constant beta_s are set (1 = neutral stability)
+        pp.queryAdd("beta_s_lambda", beta_s_lambda);
+        if (!(beta_s_lambda >= amrex::Real(0.8) && beta_s_lambda <= amrex::Real(1.0))) {
+            amrex::Abort("erf.beta_s_lambda must lie in [0.8, 1]; got " + std::to_string(beta_s_lambda));
+        }
 
         // *******************************************************************************
         // Error check on deprecated input
@@ -1505,6 +1513,8 @@ struct SolverChoice {
 
         // Include Coriolis forcing?
         pp.queryAdd("use_coriolis", use_coriolis);
+        // queryAdd puts the default into the table, so remember here whether the inputs set it
+        const bool latitude_in_inputs = pp.queryAdd("latitude", latitude);
         // A CustomBinary file gives the latitude of every column, so Coriolis takes it unless
         //    the inputs say otherwise
         if (init_type == InitType::CustomBinary) { variable_coriolis = true; }
@@ -1724,20 +1734,23 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
+
         pp.queryAdd("if_building_edge_ncells", if_building_edge_ncells);
         if (if_building_edge_ncells < 0) {
             amrex::Abort("erf.if_building_edge_ncells must be nonnegative (0 disables the buffer)");
         }
 
-        // The reflux of the pressure impulse on the coarse/fine faces is gone: the fine level's
-        // coarse/fine faces are filled from the coarse level, and the momentum is not refluxed.
-        // Asking for the reflux stops the run; turning it off is what is done anyway
+        // The reflux of the pressure impulse on the x- and y- coarse/fine faces is gone: under
+        // two-way coupling the fine level advances the normal momentum there itself where it can
+        // (ERF_CFFineMomentum.cpp).  Asking for the reflux stops the run; turning it off is what
+        // is done anyway
         if (pp.contains("momentum_reflux")) {
             bool momentum_reflux = false;
             pp.query("momentum_reflux", momentum_reflux);
             if (momentum_reflux) {
-                amrex::Abort("erf.momentum_reflux has been removed: the momentum on the coarse/fine faces "
-                             "of a fine level is filled from the coarse level and is not refluxed");
+                amrex::Abort("erf.momentum_reflux has been removed: under two-way coupling, on fully "
+                             "compressible levels of a flat mesh the fine level advances the momentum "
+                             "on its x- and y- coarse/fine faces itself, and rho and (rho theta) are refluxed");
             }
             amrex::Warning("erf.momentum_reflux has been removed and is ignored");
         }
@@ -2154,12 +2167,45 @@ struct SolverChoice {
         if (rad_type == RadiationType::RRTMGP) {
             rrtmgpSolarChoice.read(pp_prefix);
         }
-        topographicChoice.read(pp_prefix, rrtmgpSolarChoice);
+        if (rad_type == RadiationType::RRTMGP) {
+            topographicChoice.read(pp_prefix, rrtmgpSolarChoice.fixed_mu,
+                rrtmgpSolarChoice.latitude, rrtmgpSolarChoice.longitude,
+                rrtmgpSolarChoice.radiation_interval);
+        } else {
+            topographicChoice.read(pp_prefix, radChoice.fixed_solar_zenith_angle,
+                radChoice.rad_cons_lat, radChoice.rad_cons_lon, 1);
+        }
         if (topographicChoice.active()) {
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(terrain_type == TerrainType::StaticFittedMesh,
-                "Topographic radiation requires erf.terrain_type = StaticFittedMesh");
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP,
-                "Topographic radiation currently requires erf.radiation_model = RRTMGP");
+            // The force-restore ground (topo_shades_seb_ground()) takes its buildings' shadow
+            // from erf.ibseb.two_stream_buildings; the height-map shadow would take the same
+            // beam a second time.
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!topographicChoice.if_building_shading ||
+                !topo_shades_seb_ground(),
+                "erf.if_building_shading = true cannot be used with the force-restore ground "
+                "(erf.radiation.seb_*): buildings shade that ground through "
+                "erf.ibseb.two_stream_buildings");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                (!topographicChoice.topo_shading && !topographicChoice.slope_rad) ||
+                terrain_type == TerrainType::StaticFittedMesh,
+                "Terrain shading and slope radiation require erf.terrain_type = StaticFittedMesh");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!topographicChoice.if_building_shading ||
+                buildings_type == BuildingsType::ImmersedForcing,
+                "erf.if_building_shading requires erf.buildings_type = ImmersedForcing");
+            if (topographicChoice.if_building_shading) {
+                amrex::ParmParse pp_eb2("eb2");
+                std::string geometry = "terrain";
+                pp_eb2.query("geometry", geometry);
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(geometry == "terrain",
+                    "erf.if_building_shading requires height-map buildings (eb2.geometry = terrain)");
+            }
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type == RadiationType::RRTMGP ||
+                rad_type == RadiationType::TwoStream,
+                "Terrain and immersed-building shading require erf.radiation_model = RRTMGP or TwoStream");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_type != RadiationType::TwoStream || rad_feeds_lsm() ||
+                topo_shades_seb_ground(),
+                "TwoStream terrain, building, and slope shading require "
+                "erf.land_surface_model = SLM or NOAHMP, or the force-restore ground "
+                "(erf.radiation.seb_enable)");
         }
 
         // Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar
@@ -2468,9 +2514,42 @@ struct SolverChoice {
         windfarm_type = WindFarmType::None; // Default
         pp.query_enum_case_insensitive("windfarm_type",windfarm_type);
 
+#ifndef ERF_USE_WINDFARM
+        // Without windfarm support, any windfarm input is an error. This is checked here,
+        // before the other windfarm checks, so that the reason for the failure is clear.
+        // (erf.windfarm_type = None is allowed, since it is the default.)
+        {
+            const char* windfarm_keys[] = {"windfarm_loc_type", "windfarm_loc_table",
+                                           "windfarm_spec_table", "windfarm_blade_table",
+                                           "windfarm_airfoil_tables", "windfarm_spec_table_extra",
+                                           "sampling_distance_by_D", "turb_disk_angle_from_x",
+                                           "windfarm_x_shift", "windfarm_y_shift"};
+            std::string windfarm_key_found;
+            if (windfarm_type != WindFarmType::None) {
+                windfarm_key_found = "windfarm_type";
+            } else {
+                for (const char* key : windfarm_keys) {
+                    if (pp.contains(key)) {
+                        windfarm_key_found = key;
+                        break;
+                    }
+                }
+            }
+            if (!windfarm_key_found.empty()) {
+                amrex::Error("erf." + windfarm_key_found + " is set in the inputs, but ERF was not "
+                             "built with windfarm support. Rebuild with USE_WINDFARM=TRUE (gmake) or "
+                             "-DERF_ENABLE_WINDFARM=ON (cmake).");
+            }
+        }
+#endif
+
         windfarm_loc_type = WindFarmLocType::None;
         pp.query_enum_case_insensitive("windfarm_loc_type",windfarm_loc_type);
 
+#ifdef ERF_USE_WINDFARM
+        // These are read only with windfarm support. queryAdd writes the default of a
+        // key that is not set back into the ParmParse table, and without windfarm support
+        // the check above would then find that key on the next call of this function.
         pp.queryAdd("windfarm_loc_table",  windfarm_loc_table);
         pp.queryAdd("windfarm_spec_table", windfarm_spec_table);
         pp.queryAdd("windfarm_blade_table", windfarm_blade_table);
@@ -2486,6 +2565,7 @@ struct SolverChoice {
 
         pp.queryAdd("windfarm_x_shift",windfarm_x_shift);
         pp.queryAdd("windfarm_y_shift",windfarm_y_shift);
+#endif
         // Test if time averaged data is to be output
         pp.queryAdd("time_avg_vel",time_avg_vel);
 
@@ -2530,7 +2610,7 @@ struct SolverChoice {
         if (init_type == InitType::CustomBinary && use_coriolis && !variable_coriolis) {
             amrex::Print() << "WARNING: erf.init_type = CustomBinary with erf.variable_coriolis = false:"
                            << " Coriolis uses the constant erf.latitude, not the latitude of the file"
-                           << (pp.contains("latitude") ? "" : ", and erf.latitude is not set (default 90 degrees)")
+                           << (latitude_in_inputs ? "" : ", and erf.latitude is not set (default 90 degrees)")
                            << std::endl;
         }
 
@@ -2796,13 +2876,13 @@ struct SolverChoice {
                          + " needs erf.windfarm_loc_type, either lat_lon or x_y, with the turbine locations"
                          " in erf.windfarm_loc_table and their specifications in erf.windfarm_spec_table.");
         }
-#endif
         if (windfarm_loc_type == WindFarmLocType::lat_lon and (windfarm_x_shift < zero or windfarm_y_shift < zero)) {
             amrex::Error("You are using windfarms with latitude-logitude option to position the turbines."
                          " For this you should provide the inputs erf.windfarm_x_shift and"
                          " erf.windfarm_y_shift which are the values by which the bounding box of the"
                          " windfarm is shifted from the x and the y axes.");
         }
+#endif
 
 
         if ( (const_massflux_u != 0) && !(geom_vect[0].isPeriodic(0)) ) {
@@ -3116,10 +3196,8 @@ struct SolverChoice {
 
         pp.queryAdd("coriolis_3d", coriolis_3d);
 
-        // Convert to radians
-        amrex::Real latitude_for_coriolis = amrex::Real(90.0);
-        pp.queryAdd("latitude", latitude_for_coriolis);
-        latitude_for_coriolis *= (PI/amrex::Real(180.));
+        // Convert the input latitude in degrees to radians.
+        const amrex::Real latitude_for_coriolis = latitude * (PI/amrex::Real(180.));
         sinphi = std::sin(latitude_for_coriolis);
 
         // Note: cosphi defaults to 0
@@ -3252,14 +3330,19 @@ struct SolverChoice {
     // time off-centering coefficient, > 0 for forward weighting (i.e., bias
     // towards the future time step)
     amrex::Real beta_s = amrex::Real(0.1);
+    // erf.beta_s as given, before any raise to the stability limit of the terrain
+    amrex::Real beta_s_input = amrex::Real(0.1);
     int face_sync_int = 1;
 
     // if true, beta_s varies on the w-faces
     // and beta_s itself is not used (implicit substepping only)
     bool use_variable_beta_s = false;
-    // true if erf.use_variable_beta_s is not given in the inputs, so that it may be turned on
-    // where the constant beta_s is below the stability limit min(sigma^2, 1) of the terrain
-    bool auto_variable_beta_s = true;
+    // true if erf.use_variable_beta_s is not given in the inputs, so that the constant beta_s
+    // is raised where it is below the stability limit of the terrain
+    bool auto_raise_beta_s = true;
+    // target maximum acoustic amplification factor per substep of the variable beta_s and of
+    // the raised constant beta_s, in [0.8, 1]
+    amrex::Real beta_s_lambda = amrex::Real(0.98);
 
     // divergence damping coefficient: how far (rho theta) is projected forward
     // in the horizontal momentum equations of the acoustic substepping
@@ -3309,6 +3392,9 @@ struct SolverChoice {
     bool        use_gravity            = false;
     bool        use_coriolis           = false;
     bool        coriolis_3d            = true;
+    // Constant site latitude [degrees], used by Coriolis and as SLM's
+    // hemisphere fallback when no per-column latitude field is available.
+    amrex::Real latitude               = amrex::Real(90.0);
 
     bool        four_stream_radiation  = false;
 
@@ -3486,6 +3572,29 @@ struct SolverChoice {
     {
         return level_substeps(lev) &&
                dampingChoice.rayleigh_damping_type == RayleighDampingType::FastExplicit;
+    }
+
+    // Whether the mesh is one on which a fine level advances the normal momentum on its x- and y-
+    // coarse/fine faces itself (ERF_CFFineMomentum.cpp): flat, of constant or stretched dz, without EB
+    [[nodiscard]] static bool cf_fine_momentum_mesh () noexcept
+    {
+        return mesh_type != MeshType::VariableDz &&
+               terrain_type != TerrainType::EB &&
+               terrain_type != TerrainType::MovingFittedMesh;
+    }
+
+    // Whether level lev (> 0) advances the normal momentum on its x- and y- coarse/fine faces
+    // itself, with the composite pressure gradient (ERF_CFFineMomentum.cpp): under two-way
+    // coupling, on such a mesh, with the level and the one under it fully compressible.  Under
+    // one-way coupling there is no composite solution, and the fine level takes the coarse
+    // fluxes on those faces (ERF_CFFluxHistory.cpp)
+    [[nodiscard]] bool cf_fine_momentum (int lev) const noexcept
+    {
+        return lev > 0 && lev < static_cast<int>(compressibility_type.size()) &&
+               coupling_type == CouplingType::TwoWay &&
+               cf_fine_momentum_mesh() &&
+               compressibility_type[lev  ] == CompressibilityType::FullyCompressible &&
+               compressibility_type[lev-1] == CompressibilityType::FullyCompressible;
     }
 
     // Whether the vertical pressure gradient on level lev, in the slow and the fast terms, uses
@@ -3845,6 +3954,18 @@ struct SolverChoice {
         return (rad_type == RadiationType::RRTMGP) || (rad_type == RadiationType::Simple);
     }
 
+    /**
+     * The topographic correction (erf.topo_shading, erf.slope_rad) shades the force-restore
+     * ground (erf.radiation.seb_*) rather than a land-surface model's forcing: the ground is
+     * on and no land-surface model takes the radiation. With SLM or Noah-MP the land model gets
+     * the corrected forcing (rad_feeds_lsm()); a force-restore ground beside it on the
+     * two-stream sweep's shortwave (seb_use_radiation_fluxes) is not corrected.
+     */
+    [[nodiscard]] bool topo_shades_seb_ground () const {
+        return topographicChoice.active() && lsm_type == LandSurfaceType::None &&
+               radChoice.seb_radiation_selected() && radChoice.seb_enable;
+    }
+
     /** @brief True when the radiation model's outputs feed the land model
      *  (downwelling shortwave, downwelling longwave, solar zenith angle). RRTMGP
      *  writes them for any land model through lsm_output_ptrs; the two-stream
@@ -4000,10 +4121,14 @@ struct SolverChoice {
  * @brief Whether to emit extra CFL diagnostics for compressible substepping.
  * @var SolverChoice::beta_s
  * @brief Time off-centering coefficient for forward weighting.
+ * @var SolverChoice::beta_s_input
+ * @brief erf.beta_s as given in the inputs, before any raise to the terrain's stability limit.
  * @var SolverChoice::use_variable_beta_s
  * @brief Whether beta_s varies on the w-faces with the terrain slope and acoustic Courant number.
- * @var SolverChoice::auto_variable_beta_s
- * @brief Whether erf.use_variable_beta_s may be turned on automatically (it is not set in the inputs).
+ * @var SolverChoice::auto_raise_beta_s
+ * @brief Whether beta_s may be raised to the terrain's stability limit (erf.use_variable_beta_s is not set in the inputs).
+ * @var SolverChoice::beta_s_lambda
+ * @brief Target maximum acoustic amplification factor per substep of the variable and raised beta_s.
  * @var SolverChoice::beta_d
  * @brief Divergence damping coefficient used in the acoustic substepping.
  * @var SolverChoice::vert_implicit_fac

@@ -108,20 +108,27 @@ struct RRTMGPSolarChoice
   }
 };
 
-/** Inputs for the optional topographic correction of RRTMGP land forcing. */
+/** Inputs for the optional terrain and immersed-building correction of land forcing. */
 struct TopographicShadingChoice
 {
   bool slope_rad = false;
   bool topo_shading = false;
+  bool if_building_shading = false;
   amrex::Real shadlen = 25000;
+  // TwoStream sweeps every ERF step.  A nonzero interval limits the expensive
+  // ray tracing while still applying the current direct flux and slope factor
+  // on each sweep.  Zero (the default) refreshes on every TwoStream sweep.
+  amrex::Real shading_update_interval = 0;
   amrex::Real fixed_mu = 0;
   amrex::Real fixed_azimuth = -1; // degrees clockwise from geographic north
   amrex::Real latitude = 0;
   amrex::Real longitude = 0;
   int radiation_interval = 0;
 
-  bool active () const { return slope_rad || topo_shading; }
-  void read (const std::string& prefix, const RRTMGPSolarChoice& solar);
+  bool active () const { return slope_rad || topo_shading || if_building_shading; }
+  void read (const std::string& prefix, amrex::Real solar_fixed_mu,
+             amrex::Real solar_latitude, amrex::Real solar_longitude,
+             int solar_radiation_interval);
 };
 
 /**
@@ -656,9 +663,21 @@ public:
    * giving it otherwise stops at start-up). Default: the land-use category's monthly
    * values interpolated to the run's start date and time (start_datetime), as Noah-MP does
    * with its table LAI (noahmp_day_of_year: day 0 at 00:00 on 1 January), shifted half a year when erf.rad_cons_lat < 0 (one latitude for the domain,
-   * where Noah-MP uses each column's); fixed for the run.
+   * where Noah-MP uses each column's); fixed for the run unless
+   * seb_leaf_area_index_follows_date.
    */
   amrex::Real seb_leaf_area_index = -1.0;
+
+  /**
+   * @brief Let the leaf area index follow the model date: at every step of each level, the
+   * land-use category's monthly table values interpolated to start_datetime plus the
+   * level's time at the start of the step, as the start-date value above is
+   * (ForceRestoreLand::set_model_time).
+   * Needs seb_vegetation_type (which needs seb_surface_layer_uses_moisture) and a valid
+   * start_datetime; not with seb_leaf_area_index given. Default false: the start-date value
+   * for the whole run.
+   */
+  bool seb_leaf_area_index_follows_date = false;
 
   /**
    * @brief Land roughness length [m] the coupled surface layer takes when erf.most.z0 is
@@ -750,6 +769,22 @@ public:
    * take one heat capacity for the run. Default false: the one value.
    */
   bool seb_heat_capacity_from_soil_water = false;
+
+  /**
+   * @brief Form the coefficient C1 of the surface soil-water equation in each land column
+   * from its soil and its surface water q_s, in place of C1 = 1: seb_surface_moisture_c1 (ERF_SimplifiedSEB.H), Noilhan and Planton
+   * (1989), Eq. (19), with C1sat of their Table 2 for the column's soil category scaled by
+   * seb_moisture_layer_depth_m / 0.1 m, and the porosity, wilting point and exponent b of
+   * Noah-MP's category. The bare-soil evaporation of the balance (the surface layer's
+   * bare-soil share of the latent heat) and, with the hydrology, the rain and snow water
+   * enter the surface layer through C1, integrated over each step (SEBMoistureC1); the
+   * transpiration does not enter it (NP89 Eq. 11; the deep reservoir takes it, Eq. 12),
+   * and the surface layer is bounded by the column's porosity. Needs seb_prognostic_enable and a seb_soil_type with a
+   * Table 2 texture (1-4, 6-12); with seb_soil_type_from_file a column of a category
+   * without one keeps C1 = 1. Not with seb_soil_freezing_enable or a land-surface model.
+   * Default false: C1 = 1.
+   */
+  bool seb_moisture_c1_from_soil = false;
 
   /**
    * @brief Force-restore timescale for surface temperature [s].
@@ -1225,6 +1260,7 @@ public:
    * - erf.radiation.seb_vegetation_type (int, optional, default 0 = unset; 1-20 except 13, 15, 16, 17 and 20 (LAI 0 all year: no vegetation), a Noah-MP MODIS land-use category)
    * - erf.radiation.seb_vegetation_fraction (real, optional, default 1, in [0, 1])
    * - erf.radiation.seb_leaf_area_index (real, optional, default from the table at the start date, >= 0)
+   * - erf.radiation.seb_leaf_area_index_follows_date (bool, optional, default false; needs seb_vegetation_type and start_datetime; not with seb_leaf_area_index)
    * - erf.radiation.seb_soil_type_from_file (bool, optional, default false)
    * - erf.radiation.seb_vegetation_type_from_file (bool, optional, default false)
    * - erf.radiation.seb_hfx_default (real, optional, default 0.0)
@@ -1237,13 +1273,14 @@ public:
    * - erf.radiation.seb_prognostic_enable (bool, optional, default false)
    * - erf.radiation.seb_surface_heat_capacity (real, optional, default 2.0e4, > 0, stops at start-up otherwise)
    * - erf.radiation.seb_heat_capacity_from_soil_water (bool, optional, default false; needs seb_prognostic_enable, seb_soil_type and seb_deep_prognostic_enable; not with seb_surface_heat_capacity, seb_snow_enable or seb_soil_freezing_enable)
+   * - erf.radiation.seb_moisture_c1_from_soil (bool, optional, default false; needs seb_prognostic_enable and seb_soil_type 1-4 or 6-12; not with seb_soil_freezing_enable or a land-surface model)
    * - erf.radiation.seb_restore_timescale_s (real, optional, default 86400.0, > 0, stops at start-up otherwise)
    * - erf.radiation.seb_moisture_layer_depth_m (real, optional, default 0.1, > 0, stops at start-up otherwise)
    * - erf.radiation.seb_moisture_restore_timescale_s (real, optional, default 86400.0, > 0, stops at start-up otherwise)
    * - erf.radiation.seb_prognostic_t_min_k (real, optional, default 200.0)
    * - erf.radiation.seb_prognostic_t_max_k (real, optional, default 340.0)
    * - erf.radiation.seb_prognostic_q_min (real, optional, default 0.0, clamped to [0, 1])
-   * - erf.radiation.seb_prognostic_q_max (real, optional, default 1.0, clamped to [0, 1])
+   * - erf.radiation.seb_prognostic_q_max (real, optional, default 1.0, clamped to [0, 1]; with seb_moisture_c1_from_soil, seb_soil_type_from_file and rain, at least the porosity of each map category with C1 on land; stops at start-up otherwise)
    * - erf.radiation.seb_precipitation_source (string "none"|"microphysics", optional, default "none")
    * - erf.radiation.seb_soil_porosity (real, needed with rain or the deep reservoir unless seb_soil_type, in (0, 1]; above fc with drainage; at most seb_prognostic_q_max with rain)
    * - erf.radiation.seb_deep_prognostic_enable (bool, optional, default false)
@@ -1689,6 +1726,7 @@ public:
     pp.query("radiation.seb_vegetation_type", seb_vegetation_type);
     pp.query("radiation.seb_vegetation_fraction", seb_vegetation_fraction);
     pp.query("radiation.seb_leaf_area_index", seb_leaf_area_index);
+    pp.query("radiation.seb_leaf_area_index_follows_date", seb_leaf_area_index_follows_date);
     if (seb_vegetation_type != 0) {
         const NoahMPVegetationParams* veg = noahmp_vegetation_params(seb_vegetation_type);
         if (veg == nullptr) {
@@ -1716,6 +1754,11 @@ public:
             amrex::Abort("erf.radiation.seb_vegetation_fraction must be in [0, 1]; got " +
                          std::to_string(seb_vegetation_fraction));
         }
+        if (pp.contains("radiation.seb_leaf_area_index") && seb_leaf_area_index_follows_date) {
+            amrex::Abort("erf.radiation.seb_leaf_area_index_follows_date = true takes the leaf "
+                         "area index from Noah-MP's table at each step: do not give "
+                         "erf.radiation.seb_leaf_area_index as well");
+        }
         if (pp.contains("radiation.seb_leaf_area_index")) {
             if (!(std::isfinite(seb_leaf_area_index) && seb_leaf_area_index >= 0.0)) {
                 amrex::Abort("erf.radiation.seb_leaf_area_index must be >= 0; got " +
@@ -1729,9 +1772,13 @@ public:
             amrex::Real day = 0.0, days_in_year = 0.0;
             if (!pp_top.query("start_datetime", start) ||
                 !noahmp_day_of_year(start, day, days_in_year)) {
-                amrex::Abort("erf.radiation.seb_vegetation_type: give "
-                             "erf.radiation.seb_leaf_area_index, or a valid start_datetime "
-                             "(YYYY-MM-DD HH:MM:SS) so that it can be taken from the table");
+                amrex::Abort(seb_leaf_area_index_follows_date
+                    ? "erf.radiation.seb_leaf_area_index_follows_date = true needs a valid "
+                      "start_datetime (YYYY-MM-DD HH:MM:SS): the leaf area index follows the "
+                      "model date from it"
+                    : "erf.radiation.seb_vegetation_type: give "
+                      "erf.radiation.seb_leaf_area_index, or a valid start_datetime "
+                      "(YYYY-MM-DD HH:MM:SS) so that it can be taken from the table");
             }
             seb_leaf_area_index = noahmp_leaf_area_index(*veg, day, days_in_year,
                                                          rad_cons_lat < 0.0);
@@ -1739,7 +1786,10 @@ public:
                 amrex::Print() << "NOTE: erf.radiation.seb_leaf_area_index = "
                                << seb_leaf_area_index << ", Noah-MP's table value for land-use "
                                   "category " << seb_vegetation_type << " at " << start
-                               << ", fixed for the run.\n";
+                               << (seb_leaf_area_index_follows_date
+                                   ? "; it follows the model date at every step "
+                                     "(erf.radiation.seb_leaf_area_index_follows_date).\n"
+                                   : ", fixed for the run.\n");
             }
         }
     }
@@ -1780,6 +1830,7 @@ public:
     pp.query("radiation.seb_prognostic_enable", seb_prognostic_enable);
     pp.query("radiation.seb_surface_heat_capacity", seb_surface_heat_capacity);
     pp.query("radiation.seb_heat_capacity_from_soil_water", seb_heat_capacity_from_soil_water);
+    pp.query("radiation.seb_moisture_c1_from_soil", seb_moisture_c1_from_soil);
     pp.query("radiation.seb_restore_timescale_s", seb_restore_timescale_s);
     pp.query("radiation.seb_moisture_layer_depth_m", seb_moisture_layer_depth_m);
     pp.query("radiation.seb_moisture_restore_timescale_s", seb_moisture_restore_timescale_s);
@@ -1964,6 +2015,13 @@ public:
         amrex::Abort("erf.radiation.seb_vegetation_fraction and seb_leaf_area_index are used "
                      "only with erf.radiation.seb_vegetation_type");
     }
+    if (seb_leaf_area_index_follows_date) {
+        const std::string key = "erf.radiation.seb_leaf_area_index_follows_date = true";
+        if (seb_vegetation_type == 0) {
+            amrex::Abort(key + " needs erf.radiation.seb_vegetation_type (the leaf area index "
+                         "comes from its Noah-MP category)");
+        }
+    }
 
     if (seb_surface_layer_uses_moisture) {
         if (!seb_surface_layer_uses_skin) {
@@ -2042,6 +2100,49 @@ public:
         // which include all those with Z0MVT = 0 (15, 16, 17).
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(seb_land_roughness > 0.0,
             "erf.radiation.seb_*: the land roughness from Noah-MP's tables is not positive");
+    }
+
+    // C1 of the surface soil water from the soil and its water: what it needs.
+    if (seb_moisture_c1_from_soil) {
+        const std::string key = "erf.radiation.seb_moisture_c1_from_soil = true";
+        if (!seb_prognostic_enable) {
+            amrex::Abort(key + " needs erf.radiation.seb_prognostic_enable = true");
+        }
+        if (seb_soil_type == 0) {
+            amrex::Abort(key + " needs erf.radiation.seb_soil_type (C1sat, the porosity, wilting "
+                         "point and b come from its category)");
+        }
+        if (!(seb_np89_c1_sat(seb_soil_type) > 0.0)) {
+            amrex::Abort(key + ": erf.radiation.seb_soil_type = " + std::to_string(seb_soil_type) +
+                         " has no texture in Noilhan and Planton (1989), Table 2; use 1-4 or "
+                         "6-12");
+        }
+        if (seb_soil_freezing_enable) {
+            amrex::Abort(key + " cannot be used with erf.radiation.seb_soil_freezing_enable = "
+                         "true: Eq. (19) of Noilhan and Planton (1989) covers liquid soil "
+                         "water only");
+        }
+        const NoahMPSoilParams* soil = noahmp_soil_params(seb_soil_type);
+        if (amrex::ParallelDescriptor::IOProcessor()) {
+            amrex::Print() << "NOTE: " << key << ": the bare-soil evaporation and the rain "
+                           << "enter each land column's surface water through C1 of its soil "
+                           << "(Noah-MP soil category " << seb_soil_type << "), integrated over "
+                           << "each step";
+            // With the soil moisture from file seb_q_sfc_default is the water columns'
+            // value, not a land column's start.
+            if (!seb_init_soil_moisture_from_file) {
+                amrex::Print() << "; at seb_q_sfc_default = " << seb_q_sfc_default << " C1 = "
+                               << seb_surface_moisture_c1(seb_q_sfc_default, soil->smc_max,
+                                                          soil->smc_wilt, soil->bb,
+                                                          seb_np89_c1_sat(seb_soil_type),
+                                                          seb_moisture_layer_depth_m);
+            }
+            amrex::Print() << " (C1 = 1 without the option)"
+                           << (seb_soil_type_from_file
+                               ? "; land columns of a category without a Table 2 texture "
+                                 "keep C1 = 1.\n"
+                               : ".\n");
+        }
     }
 
     // The heat capacity of each column from its soil and its deep water: what it needs,
@@ -2294,6 +2395,8 @@ public:
                        std::to_string(seb_soil_porosity) + ") with seb_precipitation_source = "
                        "microphysics: a lower cap would remove rain without counting it as runoff");
       }
+      // With C1 from the soil and a soil map, ERF::init_seb_type_maps checks the cap
+      // against the porosity of each soil category that holds land columns.
   }
 
   /**

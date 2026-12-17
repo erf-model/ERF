@@ -264,10 +264,10 @@ target_sources(${erf_exe_name}
     # Motivation: a fixed dt above the CFL limit erf.cfl must be lowered to the Courant number
     # min(erf.cfl, 0.8), and a fixed dt within the limit kept (erf-model/ERF#5238).
     ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestFixedDtCFLLimit.cpp
-    # Motivation: with erf.use_variable_beta_s unset, the constant beta_s must be replaced
-    # exactly when it is below the acoustic stability limit min(sigma^2, 1) of the terrain
-    # (erf-model/ERF#5082).
-    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestVariableBetaSSwitch.cpp
+    # Motivation: with erf.use_variable_beta_s unset, the constant beta_s must be raised to the
+    # large-Courant acoustic stability limit of the terrain exactly when it is below it, the
+    # limit being min(sigma^2, 1) for erf.beta_s_lambda = 1 (erf-model/ERF#5082).
+    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestBetaSStabilityLimit.cpp
     # Motivation: on an x-z slice or a single column the cell size in the one-cell direction is
     # arbitrary, so it must not set the anelastic or diffusive time step.
     ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestOneCellDirections.cpp
@@ -494,6 +494,10 @@ target_sources(${erf_exe_name}
     # and soil layer for soil layer; a field with a value that cannot be the quantity must be
     # left out without stopping the run; and the fields must survive a regrid and a checkpoint.
     ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestWRFSurfaceFields.cpp
+    # Motivation: a level initialized from multiple sibling wrfinput files must fill each
+    # nest's fields and reconstruct its nodal terrain independently without overwriting or
+    # indexing outside sibling boxes.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestWRFSiblingNests.cpp
     # Motivation: erf.metgrid_force_sfc_k must drop the same origin levels whether or not the
     # column has origin levels below the surface (erf-model/ERF#4607).
     ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestMetgridForceSfc.cpp
@@ -622,6 +626,7 @@ if(ERF_ENABLE_PARTICLES)
   target_sources(${erf_exe_name} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestAnelasticThermodynamics.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestCellVolume.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestSDMacInterpolate.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestSDSampledWeight.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestSpeciesProjection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/TerminalVelocity/ERF_GTestTerminalVelocityScalar.cpp
@@ -846,6 +851,19 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3")
         -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingLandmaskRestart.cmake)
     set_tests_properties(ImmersedBuildingLandmaskRestart PROPERTIES
+      LABELS "integration;immersed-forcing;restart"
+      RUN_SERIAL TRUE
+      TIMEOUT 120)
+    add_test(NAME ImmersedBuildingHeightRestart
+      COMMAND ${CMAKE_COMMAND}
+        -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
+        -DCHECK_EXECUTABLE=$<TARGET_FILE:erf_immersed_cutoff_check>
+        -DFCOMPARE_EXECUTABLE=${FCOMPARE_EXE}
+        -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/ImmersedForcing/inputs_building_fc_factories
+        -DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt
+        -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingHeightRestart.cmake)
+    set_tests_properties(ImmersedBuildingHeightRestart PROPERTIES
       LABELS "integration;immersed-forcing;restart"
       RUN_SERIAL TRUE
       TIMEOUT 120)

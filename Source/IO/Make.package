@@ -23,8 +23,10 @@ CEXE_sources += ERF_InputPreflight.cpp
 CEXE_headers += ERF_DescriptionWriter.H
 CEXE_headers += ERF_InputPreflight.H
 CEXE_sources += ERF_NoahMPGitHash.cpp
+CEXE_sources += ERF_SourceCommit.cpp
 CEXE_headers += ERF_Provenance.H
 CEXE_headers += ERF_NoahMPGitHash.H
+CEXE_headers += ERF_SourceCommit.H
 CEXE_headers += ERF_IntervalMeansCheckpoint.H
 CEXE_headers += ERF_CheckpointSurfaceTemperature.H
 CEXE_headers += ERF_ReadCheckpointMF.H
@@ -64,5 +66,6 @@ ifeq ($(USE_NETCDF), TRUE)
   CEXE_headers += ERF_NCInterface.H
   CEXE_headers += ERF_ReadFromWRFBdy.H
   CEXE_headers += ERF_ReadFromWRFInput.H
+  CEXE_headers += ERF_WRFNestHierarchy.H
 endif
 CEXE_headers += ERF_StationSampler.H

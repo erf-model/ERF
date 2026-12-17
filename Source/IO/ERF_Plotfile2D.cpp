@@ -334,6 +334,14 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     }
 
+    if (containerHasElement(plot_var_names, "building_heights")) {
+        const MultiFab* heights = lev < static_cast<int>(immersed_building_heights.size()) ?
+                                  immersed_building_heights[lev].get() : nullptr;
+        plotfile2d::fill_component_from_klevel_or_value(
+            mf_dst, mf_comp, heights, 0, -999, 0);
+        mf_comp++;
+    }
+
     if (containerHasElement(plot_var_names, "landmask")) {
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
@@ -526,12 +534,21 @@ ERF::FillPlot2DVars (int lev,
         mf_comp++;
     } // OLR
 
-    const Vector<std::string> topo_names = {"topographic_shadow", "terrain_direct_factor",
-        "terrain_incidence", "unshaded_sw_flux_dn", "terrain_sw_flux_dn"};
-    for (int n = 0; n < int(topo_names.size()); ++n) {
-        if (containerHasElement(plot_var_names, topo_names[n])) {
+    const Vector<std::pair<std::string, int>> topo_fields = {
+        {"topographic_shadow", TopographicShading::Shadow},
+        {"building_shadow", TopographicShading::BuildingShadow},
+        {"terrain_direct_factor", TopographicShading::TerrainDirectFactor},
+        {"building_direct_factor", TopographicShading::BuildingDirectFactor},
+        {"surface_direct_factor", TopographicShading::SurfaceDirectFactor},
+        {"terrain_incidence", TopographicShading::Incidence},
+        {"unshaded_sw_flux_dn", TopographicShading::UnshadedSW},
+        {"terrain_sw_flux_dn", TopographicShading::TerrainSW},
+        {"building_sw_flux_dn", TopographicShading::BuildingSW},
+        {"surface_sw_flux_dn", TopographicShading::SurfaceSW}};
+    for (const auto& [name, component] : topo_fields) {
+        if (containerHasElement(plot_var_names, name)) {
             plotfile2d::fill_component_from_klevel_or_value(mf_dst, mf_comp,
-                topographic_radiation.diagnostics(lev), 0, -999, n);
+                topographic_radiation.diagnostics(lev), 0, -999, component);
             ++mf_comp;
         }
     }
@@ -578,9 +595,15 @@ ERF::FillPlot2DVars (int lev,
     // The heat the balance passed to the ground at its last update, positive into the
     // ground: the heat the force-restore update conducted into the deep soil,
     // C_s (2 pi / tau) (T_s - T_deep), added to the balance's ground heat flux term
-    // (ForceRestoreLand::fill_ground_heat_flux).
+    // (ForceRestoreLand::fill_ground_heat_flux). -999 before the level's first update, on
+    // building footprints and water columns, and on a level whose balance does not run.
     if (containerHasElement(plot_var_names, "seb_ground_heat_flux")) {
-        if (!force_restore_land.fill_ground_heat_flux(lev, mf_dst, mf_comp)) {
+        const MultiFab* footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                                  ? two_stream_rad.building_footprint(lev) : nullptr;
+        const iMultiFab* land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                                   ? lmask_lev[lev][0].get() : nullptr;
+        if (!seb_balance_runs(lev) ||
+            !force_restore_land.fill_ground_heat_flux(lev, mf_dst, mf_comp, footprint, land_mask)) {
             plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
         }
         mf_comp++;
@@ -595,11 +618,36 @@ ERF::FillPlot2DVars (int lev,
                                   ? two_stream_rad.building_footprint(lev) : nullptr;
         const iMultiFab* land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
                                    ? lmask_lev[lev][0].get() : nullptr;
-        if (!force_restore_land.fill_surface_heat_capacity(lev, mf_dst, mf_comp, footprint, land_mask)) {
+        if (!seb_balance_runs(lev) ||
+            !force_restore_land.fill_surface_heat_capacity(lev, mf_dst, mf_comp, footprint, land_mask)) {
             plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
         }
         mf_comp++;
     } // seb_surface_heat_capacity
+
+    // C1 of the surface soil water the balance takes in its next step
+    // (ForceRestoreLand::fill_moisture_c1), the bare-soil share of the latent heat C1 takes
+    // (fill_ground_evaporation_share), and the leaf area index it takes
+    // (ForceRestoreLand::fill_leaf_area_index); -999 where the balance does not run.
+    for (const char* name : {"seb_moisture_c1", "seb_ground_evaporation_share", "seb_leaf_area_index"}) {
+        if (!containerHasElement(plot_var_names, name)) { continue; }
+        const MultiFab* footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                                  ? two_stream_rad.building_footprint(lev) : nullptr;
+        const iMultiFab* land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                                   ? lmask_lev[lev][0].get() : nullptr;
+        const std::string n(name);
+        // A level whose balance does not run (a nest aloft, a building cover) has none.
+        const bool filled = !seb_balance_runs(lev) ? false
+            : (n == "seb_moisture_c1")
+            ? force_restore_land.fill_moisture_c1(lev, mf_dst, mf_comp, footprint, land_mask)
+            : (n == "seb_ground_evaporation_share")
+            ? force_restore_land.fill_ground_evaporation_share(lev, mf_dst, mf_comp, footprint, land_mask)
+            : force_restore_land.fill_leaf_area_index(lev, mf_dst, mf_comp, footprint, land_mask);
+        if (!filled) {
+            plotfile2d::fill_component_with_value(mf_dst, mf_comp, -999);
+        }
+        mf_comp++;
+    } // seb_moisture_c1, seb_ground_evaporation_share, seb_leaf_area_index
 
     // The net shortwave the balance used at its last update after the dycore: with
     // erf.ibseb.two_stream_buildings, zero under the buildings and without the direct

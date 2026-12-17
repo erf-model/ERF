@@ -683,7 +683,10 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     {
         two_stream_rad.define_level(lev, solverChoice.radChoice, solverChoice.rdOcp, ba2d[lev], dm,
                                     ba, geom[lev].Domain(), solverChoice.rad_feeds_lsm(),
-                                    solverChoice.lsm_type == LandSurfaceType::SLM);
+                                    solverChoice.lsm_type == LandSurfaceType::SLM ||
+                                    solverChoice.topographicChoice.active(),
+                                    solverChoice.topo_shades_seb_ground());
+        check_topo_ground_nest(lev, ba);
     }
     // With erf.radiation.seb_enable the force-restore ground owns its own fields, on the
     // same grids; a no-op without the balance (ForceRestoreLand::active()).
@@ -1202,6 +1205,7 @@ ERF::init_zphys (int lev, double elapsed_time, bool make_immersed_geometry)
         // therefore cannot be made in initializeEB(): invert the roof through this level's
         // completed mapped mesh first, then blank from that level-specific geometry.
         if (defer_fitted_building_eb()) { build_fitted_building_eb(lev); }
+        build_immersed_building_heights(lev);
         make_terrain_blanking(lev);
         check_if_cf_mismatch(lev);
         const bool forcing_active = immersed_forcing_active(lev);
@@ -1282,6 +1286,7 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
         // Regridding changes both the level grids and, for a fileless real-data level, the
         // interpolated z_phys. Rebuild its mapped roof and EB factories before blanking.
         if (defer_fitted_building_eb()) { build_fitted_building_eb(lev); }
+        build_immersed_building_heights(lev);
         make_terrain_blanking(lev);
         if (solverChoice.buildings_type == BuildingsType::ImmersedForcing &&
             immersed_forcing_active(lev)) { sync_immersed_landmask(lev); }

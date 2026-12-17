@@ -53,6 +53,9 @@ void SuperDropletPC::readInputs (const double a_dt)
     // selected in ERFPCOptions; re-reading them here would duplicate that.
     m_prescribed_advection = false;
     m_prescribed_w = 0.0;
+    m_wall_normal_interp = SDWallNormalInterp::linear;
+    m_wall_tangential_interp = SDWallTangentialInterp::ext_dir;
+    m_advection_integrator = SDAdvectionIntegrator::forward_euler;
     m_distribution_grid_size = 100;
 #ifdef ERF_USE_ML_UPHYS_DIAGNOSTICS
     m_bindist_rmin = 1e-6;
@@ -115,6 +118,69 @@ void SuperDropletPC::readInputs (const double a_dt)
     pp.queryAdd("nucleate_particles", m_nucleate_particles);
     pp.queryAdd("prescribed_advection", m_prescribed_advection);
     pp.queryAdd("prescribed_w", m_prescribed_w);
+    {
+        std::string norm_interp_str = "linear";
+        pp.queryAdd("wall_normal_interp", norm_interp_str);
+        if (!SDAdvection::parseWallNormalInterp(norm_interp_str, m_wall_normal_interp)) {
+            amrex::Abort("Error in SuperDropletPC::readInputs() - invalid choice for wall_normal_interp ('" +
+                         norm_interp_str + "'); expected linear, lagrange_3node_noslip, lagrange_3node_onesided, or divfree_consistent");
+        }
+
+        const bool tang_explicit = pp.contains("wall_tangential_interp");
+        std::string tang_interp_str =
+            (m_wall_normal_interp == SDWallNormalInterp::divfree_consistent) ? "divfree_noslip" : "ext_dir";
+        pp.queryAdd("wall_tangential_interp", tang_interp_str);
+        if (!SDAdvection::parseWallTangentialInterp(tang_interp_str, m_wall_tangential_interp)) {
+            amrex::Abort("Error in SuperDropletPC::readInputs() - invalid choice for wall_tangential_interp ('" +
+                         tang_interp_str + "'); expected ext_dir, foextrap, reflect_odd, or divfree_noslip");
+        }
+
+        std::string compat_err;
+        if (!SDAdvection::resolveAndValidateWallInterp(
+                m_wall_normal_interp, m_wall_tangential_interp, tang_explicit, compat_err))
+        {
+            amrex::Abort("Error in SuperDropletPC::readInputs() - " + compat_err);
+        }
+
+        if (m_wall_tangential_interp == SDWallTangentialInterp::foextrap) {
+            constexpr const char* face_names[6] = {"xlo", "xhi", "ylo", "yhi", "zlo", "zhi"};
+            constexpr int face_normal_dir[6]    = {0, 0, 1, 1, 2, 2};
+            for (int f = 0; f < 6; ++f) {
+                std::string pp_face_prefix = std::string("erf.") + face_names[f];
+                ParmParse pp_face(pp_face_prefix);
+                std::string bc_type_in;
+                if (pp_face.query("type", bc_type_in) <= 0) {
+                    pp_face_prefix = face_names[f];
+                    pp_face = ParmParse(pp_face_prefix);
+                    pp_face.query("type", bc_type_in);
+                }
+                if (amrex::toLower(bc_type_in) == "noslipwall") {
+                    Vector<Real> v_wall(AMREX_SPACEDIM, Real(0.0));
+                    if (pp_face.queryarr("velocity", v_wall, 0, AMREX_SPACEDIM)) {
+                        const int ndir = face_normal_dir[f];
+                        const bool has_tang_vel =
+                            ((ndir != 0) && (v_wall[0] != Real(0.0))) ||
+                            ((ndir != 1) && (v_wall[1] != Real(0.0))) ||
+                            ((ndir != 2) && (v_wall[2] != Real(0.0)));
+                        if (has_tang_vel) {
+                            amrex::Abort("Error in SuperDropletPC::readInputs() - "
+                                         "wall_tangential_interp = foextrap ignores the wall velocity "
+                                         "and cannot be used with a moving NoSlipWall (" +
+                                         pp_face_prefix + ".velocity has nonzero tangential component); "
+                                         "use reflect_odd, divfree_noslip, or ext_dir instead.");
+                        }
+                    }
+                }
+            }
+        }
+
+        std::string adv_int_str = "forward_euler";
+        pp.queryAdd("advection_integrator", adv_int_str);
+        if (!SDAdvection::parseAdvectionIntegrator(adv_int_str, m_advection_integrator)) {
+            amrex::Abort("Error in SuperDropletPC::readInputs() - invalid choice for advection_integrator ('" +
+                         adv_int_str + "'); expected forward_euler (or euler) or rk2 (or midpoint)");
+        }
+    }
     pp.queryAdd("split_merge_amr", m_split_merge_amr);
     pp.queryAdd("newton_solver_rtol", m_newton_rtol);
     pp.queryAdd("newton_solver_atol", m_newton_atol);
@@ -328,6 +394,12 @@ void SuperDropletPC::InitializeParticles (const int a_lev, const double a_t, con
                                                   << " x [" << m_recyc_zmin << ", " << m_recyc_zmax << "]\n"
                 << "  Advect with flow: " << (m_advect_w_flow ? "true" : "false") << "\n"
                 << "  Advect with gravity: " << (m_advect_w_gravity ? "true" : "false") << "\n"
+                << "  Advection integrator: "
+                << SDAdvection::advectionIntegratorName(m_advection_integrator) << "\n"
+                << "  Wall-normal velocity interp: "
+                << SDAdvection::wallNormalInterpName(m_wall_normal_interp) << "\n"
+                << "  Wall-tangential velocity interp: "
+                << SDAdvection::wallTangentialInterpName(m_wall_tangential_interp) << "\n"
                 << "  Prescribed advection: " << (m_prescribed_advection ? "true" : "false") << "\n"
                 << "  Prescribed updraft [m/s]: " << m_prescribed_w << "\n"
                 << "  Random initial placement: " << (m_place_randomly_in_cells ? "true" : "false") << "\n"

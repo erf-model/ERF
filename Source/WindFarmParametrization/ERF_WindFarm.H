@@ -253,6 +253,15 @@ public:
     }
 
     /**
+     * @brief Set whether the next call to advance writes the power output.
+     * @param[in] a_write_power_output True to write the power output.
+     */
+    void set_write_power_output (bool a_write_power_output) override
+    {
+        m_windfarm_model[0]->set_write_power_output(a_write_power_output);
+    }
+
+    /**
      * @brief Set blade specifications.
      * @param[in] a_bld_rad_loc Blade radial locations.
      * @param[in] a_bld_twist Blade twist.
