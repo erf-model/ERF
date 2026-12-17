@@ -800,12 +800,12 @@ The selection contract and the value written after selection are separate:
        ``erf.radiation.seb_prognostic_enable``, ``-999`` before a level's first update (the
        first plotfile of a run, of a restart and of a new level: the term is not
        checkpointed). ``-999`` on a water column of the land mask, under a building
-       footprint, and on a level whose balance does not run. It is the flux out of the bottom of the surface layer, not the flux
-       through the surface: that one is ``seb_sw_net + seb_lw_net - seb_hfx - seb_lh``,
-       and the two differ by the heat the surface layer stores (and, under snow, by the
-       heat of the melt and of the sublimation). The Bowen ratio is ``seb_hfx`` over
-       ``seb_lh``. ``-999`` unless the surface energy balance is on
-       (``erf.radiation.seb_enable = true``).
+       footprint, and on a level whose balance does not run. It is the flux out of the
+       bottom of the surface layer, not the flux through the surface: that one is
+       ``seb_sw_net + seb_lw_net - seb_hfx - seb_lh``, and the two differ by the heat the
+       surface layer stores (and, under snow, by the heat of the melt and of the
+       sublimation). The Bowen ratio is ``seb_hfx`` over ``seb_lh``. ``-999`` unless the
+       surface energy balance is on (``erf.radiation.seb_enable = true``).
    * - ``seb_surface_heat_capacity``
      - Selectable: fixed request name.
      - Value: the surface heat capacity :math:`C_s` [J m\ :sup:`-2` K\ :sup:`-1`] the
@@ -816,10 +816,11 @@ The selection contract and the value written after selection are separate:
        Otherwise the one value of the input
        ``erf.radiation.seb_surface_heat_capacity`` (or its start-up value from
        ``seb_soil_type``). Either way, ``-999`` on water columns of the land mask and
-       under building footprints, where the balance does not run, and on a level whose balance does not run (a nest that does not reach the ground, or with ``erf.ibseb.two_stream_buildings``). The snow layer's heat capacity is not included.
-       ``-999`` without ``erf.radiation.seb_prognostic_enable``. Where a land-surface
-       model owns the surface temperature the balance does not run and the value is not
-       used.
+       under building footprints, where the balance does not run, and on a level whose
+       balance does not run (a nest that does not reach the ground, or with
+       ``erf.ibseb.two_stream_buildings``). The snow layer's heat capacity is not included.
+       ``-999`` without ``erf.radiation.seb_prognostic_enable``. Where a land-surface model
+       owns the surface temperature the balance does not run and the value is not used.
    * - ``seb_moisture_c1``
      - Selectable: fixed request name.
      - Value: :math:`C_1` of the force-restore surface soil water [1] at each column's
@@ -828,8 +829,9 @@ The selection contract and the value written after selection are separate:
        over each step (see :ref:`C1 from the soil and its water <sec:TwoStreamMoistureC1>`);
        1 on a land column whose map category has no texture in their Table 2. Otherwise 1.
        Either way, ``-999`` on water columns of the land mask and under building
-       footprints, where the balance does not run, on a level whose balance does not run (a nest that does not reach the ground, or with ``erf.ibseb.two_stream_buildings``), and without
-       ``erf.radiation.seb_prognostic_enable``.
+       footprints, where the balance does not run, on a level whose balance does not run (a
+       nest that does not reach the ground, or with ``erf.ibseb.two_stream_buildings``), and
+       without ``erf.radiation.seb_prognostic_enable``.
    * - ``seb_ground_evaporation_share``
      - Selectable: fixed request name.
      - Value: the bare-soil share :math:`s` [1] of the latent heat in the surface layer's
@@ -838,7 +840,9 @@ The selection contract and the value written after selection are separate:
        <sec:TwoStreamMoistureC1>`). ``1`` without a canopy; below 0 where the soil takes up
        vapor while the canopy transpires, above 1 where it takes up more than the net dew.
        ``-999`` on water columns of the land mask, under building footprints, before the
-       level's first step (it is not part of the checkpoint), on a level whose balance does not run (a nest that does not reach the ground, or with ``erf.ibseb.two_stream_buildings``), and unless both
+       level's first step (it is not part of the checkpoint), on a level whose balance does
+       not run (a nest that does not reach the ground, or with
+       ``erf.ibseb.two_stream_buildings``), and unless both
        ``erf.radiation.seb_moisture_c1_from_soil`` and
        ``erf.radiation.seb_surface_layer_uses_moisture`` are set.
    * - ``seb_leaf_area_index``
@@ -850,7 +854,9 @@ The selection contract and the value written after selection are separate:
        current model date (see
        :ref:`leaf area index at the model date <sec:TwoStreamLeafAreaDate>`). ``0`` on a
        land column of a land-use map category without vegetation. ``-999`` on water
-       columns of the land mask, under building footprints, on a level whose balance does not run (a nest that does not reach the ground, or with ``erf.ibseb.two_stream_buildings``), and without
+       columns of the land mask, under building footprints, on a level whose balance does
+       not run (a nest that does not reach the ground, or with
+       ``erf.ibseb.two_stream_buildings``), and without
        ``erf.radiation.seb_vegetation_type`` or ``erf.radiation.seb_prognostic_enable``.
    * - ``sens_flux``, ``laten_flux``
      - Selectable: fixed request names.

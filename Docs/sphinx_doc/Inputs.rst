@@ -6479,8 +6479,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | layer at the bare-soil share (taken in [0, 1]) and, with   |                    |                  |
 |                                                    | seb_deep_prognostic_enable, to the deep reservoir in full. |                    |                  |
 |                                                    | With seb_soil_type_from_file and rain,                     |                    |                  |
-|                                                    | seb_prognostic_q_max must be at or above 0.476, the        |                    |                  |
-|                                                    | largest porosity of a category with C1. Below w_wilt C1 is |                    |                  |
+|                                                    | seb_prognostic_q_max must be at or above the porosity of   |                    |                  |
+|                                                    | each map category with C1 on land. Below w_wilt C1 is      |                    |                  |
 |                                                    | held at its value there, 88 to 3144 with Noah-MP's wilting |                    |                  |
 |                                                    | points at d_s = 0.1 m (NP89 Fig. 4 shows up to about 16).  |                    |                  |
 |                                                    | C1 = 1 without the input. A land column of a map category  |                    |                  |
@@ -6524,7 +6524,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | q_deep; it stops above it. With seb_precipitation_source = |                    |                  |
 |                                                    | microphysics it must be at or above seb_soil_porosity, and |                    |                  |
 |                                                    | with seb_moisture_c1_from_soil and seb_soil_type_from_file |                    |                  |
-|                                                    | at or above 0.476; stops at start-up otherwise             |                    |                  |
+|                                                    | at or above the porosity of each map category with C1      |                    |                  |
+|                                                    | on land; stops at start-up otherwise                       |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_precipitation_source**         | Rain into the force-restore surface layer (Noilhan and     | none |             | none             |
 |                                                    | Planton 1989, Eq. 11, with C1 = 1 as the balance's         | microphysics       |                  |

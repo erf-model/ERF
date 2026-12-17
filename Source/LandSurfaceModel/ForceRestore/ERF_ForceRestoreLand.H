@@ -228,9 +228,10 @@ public:
      * (force_restore_ground_heat_flux() in ERF_SimplifiedSEB.H), with the T_s and T_deep
      * that update started from. The second term is zero without
      * erf.radiation.seb_prognostic_enable, on a water column or a building footprint the
-     * update holds, and where a land-surface model owns the surface temperature. A diagnostic for output: the update does not read it, and it is not
-     * checkpointed. Building footprints (@p footprint) and water columns (@p land_mask),
-     * when given, take -999.
+     * update holds, and where a land-surface model owns the surface temperature. A
+     * diagnostic for output: the update does not read it, and it is not checkpointed.
+     * Building footprints (@p footprint) and water columns (@p land_mask), when given,
+     * take -999.
      *
      * @return false, with @p dst untouched, when the balance is off, the level has not been
      *         built, or, with erf.radiation.seb_prognostic_enable, before the level's first

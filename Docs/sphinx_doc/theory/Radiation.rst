@@ -1397,7 +1397,8 @@ points are low, so that value is, for :math:`d_s` = 0.1 m (it scales with :math:
 (silt loam) to 3144 (sandy clay), and 379 for sand; NP89's Fig. 4 shows :math:`C_1` up to about
 16. Near the wilting point a small evaporation or rain therefore moves :math:`q_s` far: one hour
 of a latent heat flux of 50 W m\ :sup:`-2` from 0.01 above the wilting point takes :math:`q_s`
-to its lower bound in every category with :math:`C_1` except silt loam. The update stays bounded (it is exact over the step, then clamped).
+to its lower bound in every category with :math:`C_1` except silt loam. The update stays bounded
+(it is exact over the step, then clamped).
 
 **The update over a step.** :math:`C_1` changes by orders of magnitude across the range of
 :math:`q_s`, so taking it at the start of the step would make the result depend on
@@ -1449,18 +1450,18 @@ the sublimation the balance took from the soil; the hydrology) enter the surface
 layer, so the snow's sublimation, part of that evaporation, returns to the surface layer at
 :math:`s` (taken in [0, 1]) and, with ``seb_deep_prognostic_enable``, to the deep reservoir in
 full; the rest of it was never taken from the surface layer, and without the deep reservoir it
-goes to no reservoir, as the transpiration does. The rain that runs off is taken from the column, at most the step's rain, so
-the water of the column still balances: the deep reservoir takes the rest as before. The
-surface layer is bounded, and its runoff starts, at the column's own :math:`w_{\text{sat}}`,
-the porosity :math:`C_1` takes (with ``seb_soil_type_from_file``, that of the column's
-category); the deep reservoir keeps the hydrology's one porosity (``seb_soil_porosity``). The
-transpiration no longer leaves the surface layer; the restore term, the deep layer and the
-drainage do not change. The 2D output ``seb_moisture_c1`` gives :math:`C_1` at the current
-:math:`q_s` (1 without the input). The :math:`C_1` terms of each column depend only on its
-soil and :math:`d_s`: they are formed at the first step of a level and again after a restart
-or a regrid. The surface layer writes :math:`s` before each step; it is not part of the
-checkpoint, so ``seb_ground_evaporation_share`` is -999 in a 2D output written before a
-level's first step (at the start, at a restart, or on a level a regrid has just made).
+goes to no reservoir, as the transpiration does. The rain that runs off is taken from the
+column, at most the step's rain, so the water of the column still balances: the deep reservoir
+takes the rest as before. The surface layer is bounded, and its runoff starts, at the column's
+own :math:`w_{\text{sat}}`, the porosity :math:`C_1` takes (with ``seb_soil_type_from_file``,
+that of the column's category); the deep reservoir keeps the hydrology's one porosity
+(``seb_soil_porosity``). The transpiration no longer leaves the surface layer; the restore term,
+the deep layer and the drainage do not change. The 2D output ``seb_moisture_c1`` gives
+:math:`C_1` at the current :math:`q_s` (1 without the input). The :math:`C_1` terms of each
+column depend only on its soil and :math:`d_s`: they are formed at the first step of a level and
+again after a restart or a regrid. The surface layer writes :math:`s` before each step; it is
+not part of the checkpoint, so ``seb_ground_evaporation_share`` is -999 in a 2D output written
+before a level's first step (at the start, at a restart, or on a level a regrid has just made).
 
 **Limits.** Noilhan and Planton also give :math:`C_2` and :math:`w_{\text{geq}}` of the
 restore term from the texture (their Eqs. 20-21 and Table 2); ERF keeps its restore term.
@@ -1720,13 +1721,13 @@ before the drainage, so water that never entered the soil does not drain. With r
 ``seb_prognostic_q_max`` must be at or above :math:`w_{\text{sat}}`; a lower cap would remove
 rain that the runoff does not count. With ``seb_moisture_c1_from_soil`` and
 ``seb_soil_type_from_file`` the surface layer of a column holds up to its category's porosity,
-so the cap must be at or above the largest porosity of a category with :math:`C_1` (0.476,
-silt loam); the run stops at start-up otherwise. When the balance skips a step (the first step of a level
-built from a coarser one), that step's rain is carried into the next: the next step's rain rate
-is the mean over both steps, and the step takes the rain of both. A rain rate is used once: a
-step that runs without a new rate (a level whose radiation is interpolated from the coarser
-level) takes no rain, and ``seb_rain_rate`` there keeps the last rate for output. A level whose
-boxes do not span the domain in :math:`z` takes the rain only when its balance runs
+so the cap must be at or above the porosity of each category with :math:`C_1` that holds land
+columns; the run stops at start-up otherwise. When the balance skips a step (the first step of
+a level built from a coarser one), that step's rain is carried into the next: the next step's
+rain rate is the mean over both steps, and the step takes the rain of both. A rain rate is used
+once: a step that runs without a new rate (a level whose radiation is interpolated from the
+coarser level) takes no rain, and ``seb_rain_rate`` there keeps the last rate for output. A
+level whose boxes do not span the domain in :math:`z` takes the rain only when its balance runs
 (`Nests on the ground`_); otherwise it takes none.
 
 **Deep reservoir** (``seb_deep_prognostic_enable``). :math:`q_{\text{deep}}` becomes

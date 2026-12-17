@@ -4697,13 +4697,6 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSoilC1.i
                  "seb_moisture_c1_from_soil = true cannot be used with erf.radiation.seb_soil_freezing_enable"
                  "erf.radiation.seb_soil_freezing_enable=true")
-  # With a soil map each column's surface layer holds up to its category's porosity: a cap
-  # between the run's porosity (loam, 0.439) and the largest with C1 (silt loam, 0.476) stops.
-  add_test_abort(TwoStream_SEBSoilC1AbortQMaxBelowMapPorosity
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
-                 TwoStream_SEBSoilC1.i
-                 "the largest porosity of a soil category with C1"
-                 "erf.radiation.seb_surface_layer_uses_skin=true erf.radiation.seb_surface_layer_uses_moisture=true erf.radiation.seb_soil_type_from_file=true erf.radiation.seb_precipitation_source=microphysics erf.radiation.seb_prognostic_q_max=0.45")
   add_test_abort(TwoStream_SEBSoilC1AbortLandSurfaceModel
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
                  TwoStream_SEBSoilC1.i
