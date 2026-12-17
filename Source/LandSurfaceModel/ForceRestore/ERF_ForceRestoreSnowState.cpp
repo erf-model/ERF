@@ -56,7 +56,7 @@ ForceRestoreSnow::define_level (int lev, const RadChoice& rc, const BoxArray& ba
     if (!rc.seb_snow_enable) { return; }
     m_swe[lev]         = std::make_unique<MultiFab>(ba2d, dm, 1, ng);
     m_totals[lev]      = std::make_unique<MultiFab>(ba2d, dm, NumTotals, ng);
-    m_soil_water[lev]  = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
+    m_soil_water[lev]  = std::make_unique<MultiFab>(ba2d, dm, NumSoilWater, 0);
     m_swe[lev]->setVal(rc.seb_snow_initial_swe_kg_m2);
     m_totals[lev]->setVal(0.0);
     m_soil_water[lev]->setVal(0.0);
@@ -148,7 +148,8 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
                 // No snow lies on a building footprint, and the layer is not kept on water
                 // (the balance does not run there): the initial cover is taken off.
                 wn(i, j, k) = Real(0.0);
-                out(i, j, k) = Real(0.0);
+                out(i, j, k, SoilWaterTotal) = Real(0.0);
+                out(i, j, k, SoilWaterSublimation) = Real(0.0);
                 if (ageing) {
                     ag(i, j, k, Density) = prm.rho_min;
                     ag(i, j, k, Albedo) = prm.alb_max;
@@ -191,7 +192,8 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
             }
             wn(i, j, k) = w_c;
             ts(i, j, k) = t_c;
-            out(i, j, k) = f.melt + f.sublimation;
+            out(i, j, k, SoilWaterTotal) = f.melt + f.sublimation;
+            out(i, j, k, SoilWaterSublimation) = f.sublimation;
 
             tot(i, j, k, Snowfall)    += f.snowfall;
             tot(i, j, k, Sublimation) += f.sublimation;
@@ -359,7 +361,17 @@ ForceRestoreSnow::read_checkpoint (int lev, const std::string& restart_chkfile,
                                              m_swe[lev]->nGrowVect(), true, period);
     erf_checkpoint::read_checkpoint_multifab(*m_totals[lev], totals_name, 0, 0, NumTotals,
                                              m_totals[lev]->nGrowVect(), true, period);
-    if (!m_age[lev]) { return; }
+    if (!m_age[lev]) {
+        // A restart without seb_snow_ageing_enable from a run that had it: the snow keeps its
+        // water and takes the albedo of the inputs (as the soil ice says when it is dropped).
+        if (lev == 0 && has_age) {
+            amrex::Print() << "NOTE: the checkpoint holds force-restore snow density and "
+                           << "albedo, and this run has erf.radiation.seb_snow_ageing_enable = "
+                           << "false: they are dropped, and the snow takes "
+                           << "erf.radiation.seb_snow_albedo.\n";
+        }
+        return;
+    }
     if (!has_age) {
         // Written without erf.radiation.seb_snow_ageing_enable: the snow it holds takes the
         // density and the albedo of the inputs, whatever seb_snow_initial_swe_kg_m2 is (a

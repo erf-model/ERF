@@ -12,6 +12,7 @@
 #include <ERF_Constants.H>          // L_v
 #include <ERF_RadStruct.H>
 #include <ERF_SEBLandMask.H>
+#include <ERF_ForceRestoreSnowState.H>  // ForceRestoreSnow::SoilWater
 #include <ERF_ReadCheckpointMF.H>
 
 using namespace amrex;
@@ -59,7 +60,8 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
                              const MultiFab* snow_water,
                              const iMultiFab* land_mask,
                              const MultiFab* soil_ice,
-                             const MultiFab* c1)
+                             const MultiFab* c1,
+                             const MultiFab* ground_share)
 {
     StepSums sums;
     if (!defined(lev)) { return sums; }
@@ -81,6 +83,16 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
                           c1->boxArray() == q_s.boxArray() &&
                           c1->DistributionMap() == q_s.DistributionMap()),
         "ForceRestoreHydrology::step: the C1 terms are not on the layout of q_s");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        snow_water == nullptr || (snow_water->nComp() == ForceRestoreSnow::NumSoilWater &&
+                                  snow_water->boxArray() == q_s.boxArray() &&
+                                  snow_water->DistributionMap() == q_s.DistributionMap()),
+        "ForceRestoreHydrology::step: the snow layer's water is not on the layout of q_s");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        ground_share == nullptr || (c1 != nullptr &&
+                                    ground_share->boxArray() == q_s.boxArray() &&
+                                    ground_share->DistributionMap() == q_s.DistributionMap()),
+        "ForceRestoreHydrology::step: the ground share needs the C1 terms and the layout of q_s");
 
     // The rain of the step: the rate times its scale (ERF_ForceRestorePrecipRate.H).
     const bool has_rain = prm.rain && rain.rate != nullptr;
@@ -114,6 +126,8 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
         Array4<const Real> ice = has_ice ? soil_ice->const_array(mfi) : Array4<const Real>{};
         const bool has_c1 = c1 != nullptr;
         Array4<const Real> c1_arr = has_c1 ? c1->const_array(mfi) : Array4<const Real>{};
+        const bool has_share = has_snow && ground_share != nullptr;
+        Array4<const Real> sh = has_share ? ground_share->const_array(mfi) : Array4<const Real>{};
         // A water column is not soil: no rain, runoff or drainage is booked on it.
         const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
 
@@ -133,15 +147,28 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
             // The snow layer's water (melt, and the sublimation the balance took from the
             // soil) enters as rain does; the Rain total keeps the rain alone.
             const Real p_rain = p;
-            if (has_snow) { p += sw(i, j, k) / dt; }
+            if (has_snow) { p += sw(i, j, k, ForceRestoreSnow::SoilWaterTotal) / dt; }
             // The ice of each layer takes pore space from the water (B00 Eqs. 16-17).
             const Real w_sf = has_ice ? ice(i, j, k, 0) : Real(0.0);
             const Real w_pf = has_ice ? ice(i, j, k, 1) : Real(0.0);
+            const SEBMoistureC1 c1_col = has_c1 ? SEBMoistureC1::of_field(c1_arr, i, j, k)
+                                                : SEBMoistureC1{};
+            // With C1 the balance took the bare-soil share of E from q_s, and the snow's
+            // sublimation is part of E: q_s gets back that share of it, the column all of it.
+            Real p_column_only = Real(0.0);
+            if (has_share && c1_col.active()) {
+                Real share = sh(i, j, k);
+                if (!amrex::Math::isfinite(share)) { share = Real(1.0); }
+                // A share outside [0, 1] (dew on the soil beside a transpiring canopy) is
+                // taken at its bound here: the water withheld from q_s stays between none
+                // and all of the sublimation. The balance uses it as it is.
+                share = amrex::max(Real(0.0), amrex::min(Real(1.0), share));
+                p_column_only = (Real(1.0) - share) *
+                                sw(i, j, k, ForceRestoreSnow::SoilWaterSublimation) / dt;
+            }
             const ForceRestoreHydrologyFluxes f =
                 force_restore_hydrology_step(qs_c, qd_c, td_c, ts(i, j, k), p, e, dt, prm,
-                                             w_sf, w_pf,
-                                             has_c1 ? SEBMoistureC1::of_field(c1_arr, i, j, k)
-                                                    : SEBMoistureC1{});
+                                             w_sf, w_pf, c1_col, p_column_only);
             qs(i, j, k) = qs_c;
             if (prm.deep) { qd(i, j, k) = qd_c; td(i, j, k) = td_c; }
 

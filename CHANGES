@@ -1,4 +1,35 @@
 #26.12
+    -- Coupling to REMORA: with a moisture model, ERF now sends its near-surface relative
+       humidity when the driver exchanges atmospheric state (driver.atm2ocn_mode = state in
+       COASTER). It is the vapor pressure over the saturation value from
+       erf.saturation_method, as in the rel_humidity plot variable, limited to 0-1. REMORA
+       used its own humidity before, by default a constant 0.776, so the answers of these
+       runs change unless the REMORA deck sets its humidity. REMORA converts the relative
+       humidity back with the saturation formula of Buck (1981), so with the default Flatau
+       correlation its specific humidity is 0.44-0.51% above ERF's (-10 to 35 C, 1015 hPa).
+       Dry runs, and runs that exchange fluxes, do not change (#5690)
+
+    -- Two-stream force-restore soil, follow-ups to the audit of #5539-#5673. (1) With
+       erf.radiation.seb_moisture_c1_from_soil, snow and a canopy, the snow's sublimation
+       now returns to the surface soil water at the bare-soil share only, the share the
+       balance took from it; it returned in full, so the surface water gained water it had
+       not lost. The deep reservoir took the right water and changes only where the surface
+       layer fills and its runoff, now of less water, changes. New legs
+       veg_melt_on/veg_melt_off of TwoStream_SEBSoilC1. Runs without that combination do
+       not change. (2) With seb_moisture_c1_from_soil, seb_soil_type_from_file and rain,
+       seb_prognostic_q_max must be at or above the porosity of each map category with C1
+       that holds land columns; the run stops at start-up otherwise (new map legs of
+       TwoStream_SEBSoilC1). (3) The 2D
+       output seb_ground_heat_flux is -999 before a level's first update with
+       seb_prognostic_enable (it is not checkpointed; it held seb_grdflx_default there),
+       and on water columns, building footprints and levels whose balance does not run;
+       seb_surface_heat_capacity, seb_moisture_c1, seb_ground_evaporation_share and
+       seb_leaf_area_index are -999 on such levels too. (4) A restart with
+       seb_snow_ageing_enable = false from a checkpoint that holds the snow density and
+       albedo prints a NOTE that they are dropped. The docs now give C1 at the
+       wilting point with Noah-MP's wilting points and the single-precision limits of C1.
+       TwoStream_SEBSnow now expects -999 for seb_ground_heat_flux at step 0.
+
     -- Noah-MP with a WRFInput nest that starts after level 0 (a later Times in
        erf.nc_init_file_<lev>): the nest's land model now steps on the nest's own clock, once
        every NOAH_TIMESTEP from the nest's start. It had compared the level-0 elapsed time with
