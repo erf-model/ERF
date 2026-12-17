@@ -7,14 +7,25 @@
 #  3. erf_full and erf_min: a 2-step run on 1 rank and on 4, each writing a plotfile with its job_info, and fcompare finds the two equal;
 #  4. erf_cuda: built for sm_80 only (/pins/cuobjdump.txt); with ERF_CHECK_GPU=1, on a GPU node, also a 2-step run on 1 rank;
 #  5. the physics variant (build_erf_container.sh --physics), if present: its recorded configuration has FFT and particles on;
-#     erf_full_physics links FFTW, and one step of the FFT deck and of the particle deck runs, the particle run writing its particles
-#     into the plotfile; erf_cuda_physics links cuFFT and is built for sm_80 only, and with ERF_CHECK_GPU=1 runs the same two decks.
+#     erf_full_physics links FFTW, and erf_cuda_physics links cuFFT and is built for sm_80 only; with the decks mounted (ERF_CHECK_DECKS,
+#     below), erf_full_physics runs one step of the FFT deck and of the particle deck, the particle run writing its particles into the
+#     plotfile, and with ERF_CHECK_GPU=1 erf_cuda_physics runs the same two decks;
+#  6. no case data in the image: no NetCDF, GRIB, wrfinput, wrfbdy or met_em file and no plotfile under /opt or /pins.
+# The physics decks are not in the image (it carries no case data): build_erf_container.sh mounts them from the ERF source and sets
+# ERF_CHECK_DECKS to their directory (inputs_fft, inputs_particles). Without it the physics runs are skipped, and say so.
 # Prints CHECK PASS or CHECK FAIL last; exit 0 only on PASS.
 #
-# check_image.sh --variant-check FILE.cmake, outside an image: reads a physics feature cache, following its include()s in order, as
-# cmake -C does (the first CACHE set of a name wins, unless a later one has FORCE), and prints VARIANT PASS if ERF_ENABLE_FFT and
-# ERF_ENABLE_PARTICLES are both ON; otherwise VARIANT FAIL naming each that is not, exit 1. A line it cannot read also fails.
+# check_image.sh --variant-check FILE.cmake [--context DIR]..., outside an image: reads a physics feature cache, following its include()s
+# in order, as cmake -C does (the first CACHE set of a name wins, unless a later one has FORCE), and prints VARIANT PASS if
+# ERF_ENABLE_FFT and ERF_ENABLE_PARTICLES are both ON and no data file (as in 6) is in the cache's directory or a --context directory
+# (what a build copies into an image); otherwise VARIANT FAIL naming each setting or file, exit 1. A line it cannot read also fails.
 set -u
+
+data_files() {  # dir...: print every NetCDF, GRIB, wrfinput, wrfbdy or met_em file, and every plotfile directory, under the dirs
+  find "$@" -type f \( -iname '*.nc' -o -iname '*.nc4' -o -iname '*.grib' -o -iname '*.grib2' -o -iname '*.grb' -o -iname '*.grb2' \
+    -o -name 'wrfinput*' -o -name 'wrfbdy*' -o -name 'met_em*' \) -print 2>/dev/null
+  find "$@" -type f -name Header -print 2>/dev/null | while IFS= read -r h; do [ -d "$(dirname "$h")/Level_0" ] && dirname "$h"; done
+}
 
 variant_check() {  # file
   declare -A val=()
@@ -36,17 +47,27 @@ variant_check() {  # file
     done < "$f"
   }
   read_cache "$1"
-  local v ok=$bad_lines
+  local cache=$1 v ok=$bad_lines file dirs=("$(dirname "$1")")
+  shift
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --context) [ -d "${2:-}" ] || { echo "VARIANT FAIL: --context ${2:-} is not a directory"; return 1; }; dirs+=("$2"); shift 2 ;;
+      *) echo "VARIANT FAIL: unknown argument $1"; return 1 ;;
+    esac
+  done
+  while IFS= read -r file; do
+    [ -n "$file" ] && { echo "VARIANT FAIL: data file $file (an image carries no case data)"; ok=1; }
+  done < <(data_files "${dirs[@]}")
   for v in ERF_ENABLE_FFT ERF_ENABLE_PARTICLES; do
     case "${val[$v]:-unset}" in
       [Oo][Nn]|[Tt][Rr][Uu][Ee]|1|[Yy][Ee][Ss]|[Yy]) echo "$v ON" ;;
-      *) echo "VARIANT FAIL: $v is ${val[$v]:-unset} in $1 (as cmake -C reads it)"; ok=1 ;;
+      *) echo "VARIANT FAIL: $v is ${val[$v]:-unset} in $cache (as cmake -C reads it)"; ok=1 ;;
     esac
   done
-  [ $ok -eq 0 ] && echo "VARIANT PASS $1"
+  [ $ok -eq 0 ] && echo "VARIANT PASS $cache"
   return $ok
 }
-if [ "${1:-}" = --variant-check ]; then variant_check "${2:?--variant-check FILE.cmake}"; exit $?; fi
+if [ "${1:-}" = --variant-check ]; then shift; variant_check "${1:?--variant-check FILE.cmake}" "${@:2}"; exit $?; fi
 
 bin=/opt/erf/bin; deck=/opt/erf/check/inputs; fcomp=$bin/fcompare
 work=$(mktemp -d); cd "$work" || exit 1
@@ -77,7 +98,7 @@ run() {  # exe name ranks
   [ -f "$name/plt00002/job_info" ] || { bad "$name wrote no plotfile with a job_info"; return 1; }
   echo "$name: exit 0, plotfile $name/plt00002"
 }
-phys=/opt/erf/check/physics
+decks=${ERF_CHECK_DECKS:-}
 physics_config() {  # exe
   local p=/pins/$1.build.txt
   if grep -qx 'ERF_ENABLE_FFT ON' "$p" && grep -qx 'ERF_ENABLE_PARTICLES ON' "$p"; then echo "$1: FFT and particles on"; else bad "$1 was not configured with FFT and particles ($p)"; fi
@@ -92,8 +113,11 @@ run_one() {  # exe name deck: one step, writing a plotfile
   echo "$name: exit 0, plotfile $name/plt00001"
 }
 physics_runs() {  # exe prefix
-  run_one "$1" "${2}_fft" "$phys/inputs_fft"
-  if run_one "$1" "${2}_particles" "$phys/inputs_particles"; then
+  if [ -z "$decks" ] || [ ! -f "$decks/inputs_fft" ] || [ ! -f "$decks/inputs_particles" ]; then
+    echo "SKIP: $1 FFT and particle runs (mount the decks and set ERF_CHECK_DECKS; build_erf_container.sh does)"; return
+  fi
+  run_one "$1" "${2}_fft" "$decks/inputs_fft"
+  if run_one "$1" "${2}_particles" "$decks/inputs_particles"; then
     [ -f "${2}_particles/plt00001/tracer_particles/Header" ] && echo "$1: particles in the plotfile" || bad "$1 wrote no particles into its plotfile (plt00001/tracer_particles)"
   fi
 }
@@ -126,6 +150,10 @@ for e in $exes; do
       fi ;;
   esac
 done
+
+step "no case data"
+found=$(data_files /opt /pins)
+if [ -n "$found" ]; then bad "case data in the image:"; echo "$found"; else echo "no data files under /opt or /pins"; fi
 
 cd / && rm -rf "$work"
 [ $fail -eq 0 ] && echo "CHECK PASS" || echo "CHECK FAIL"

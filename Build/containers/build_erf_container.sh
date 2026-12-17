@@ -21,6 +21,8 @@ Usage: Build/containers/build_erf_container.sh --target erf-portable|erf-portabl
   --no-check    do not run check_image.sh in the built image.
   --physics     erf-portable only: also build erf_full_physics (erf_full with Lagrangian particles) and erf_cuda_physics (erf_cuda with
                 FFT, using cuFFT, and Lagrangian particles), and install cuFFT in the image. The other executables are built as without it.
+                First, check_image.sh --variant-check checks both physics caches and that no case data file (NetCDF, GRIB, wrfinput,
+                wrfbdy, met_em, plotfile) is in this directory; the checks mount the FFT and particle decks rather than build them in.
   --dry-run     print the build command (the line starting BUILD) and stop: nothing is downloaded, cloned or built. A full 40-character
                 --erf is taken as given; anything else is looked up in the checkout.
 
@@ -29,7 +31,7 @@ submodules (the clone is removed afterwards; the tarball stays in the context fo
 run check_image.sh in it (the CPU executables, and erf_cuda's
 libraries and architecture; its GPU run needs a GPU node); print the image line.
 Exit codes: 2 usage or wrong host, 3 a dependency does not match its pin, 4 the ERF tarball does not match --erf-sha256,
-5 the build failed, 6 the checks failed.
+5 the build failed, 6 the checks failed, 7 the physics variant check failed.
 EOF
 }
 
@@ -81,6 +83,11 @@ build_cmd() {  # erf source sha256; sets cmd and prints it on a line starting BU
   cmd+=(-t "$tag" "$ctx")
   echo "BUILD $(printf '%q ' "${cmd[@]}")"
 }
+if [ $physics -eq 1 ]; then
+  for f in erf_portable_full_physics erf_portable_gpu_physics; do
+    bash "$here/check_image.sh" --variant-check "$here/cmake/$f.cmake" --context "$here" || exit 7
+  done
+fi
 if [ $dry -eq 1 ]; then build_cmd '<erf-src.tar.gz sha256>'; exit 0; fi
 mkdir -p "$ctx/src"
 echo "ERF $commit, target $target, engine $engine, context $ctx"
@@ -104,6 +111,12 @@ git -C "$work/erf" checkout -q --detach "$commit"
 git -C "$work/erf" remote set-url origin https://github.com/erf-model/ERF.git
 git -C "$work/erf" -c url."https://github.com/".insteadOf="git@github.com:" submodule update --init --recursive -q
 tar --sort=name --mtime='2000-01-01 00:00Z' --owner=0 --group=0 --numeric-owner --exclude-vcs -cf - -C "$work/erf" . | gzip -n > "$ctx/src/erf-src.tar.gz"
+# The physics checks' decks, mounted when the checks run (an image carries no case data).
+if [ $physics -eq 1 ]; then
+  mkdir -p "$ctx/check-decks"
+  cp "$work/erf/Exec/CanonicalTests/DensityCurrent/inputs_fft" "$ctx/check-decks/inputs_fft"
+  cp "$work/erf/Exec/RegTests/ParticleTests/inputs_over_flat" "$ctx/check-decks/inputs_particles"
+fi
 rm -rf "$work/erf"
 erf_sha=$(sha256sum "$ctx/src/erf-src.tar.gz" | cut -d' ' -f1)
 echo "ERF source tarball sha256 $erf_sha"
@@ -118,7 +131,9 @@ build_cmd "$erf_sha"
 
 # 4. The checks.
 if [ $check -eq 1 ]; then
-  "$engine" run --rm "$tag" /opt/erf/check/check_image.sh || exit 6
+  mounts=()
+  [ $physics -eq 1 ] && mounts=(-v "$ctx/check-decks":/check-decks:ro -e ERF_CHECK_DECKS=/check-decks)
+  "$engine" run --rm "${mounts[@]}" "$tag" /opt/erf/check/check_image.sh || exit 6
 fi
 id=$("$engine" image inspect --format '{{.Id}}' "$tag")
 variant=; [ $physics -eq 1 ] && variant=" variant=physics"

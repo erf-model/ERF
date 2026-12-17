@@ -292,10 +292,15 @@ in the image. The other executables are built exactly as without it; the image i
 
 Each physics cache sets ``ERF_ENABLE_FFT`` and ``ERF_ENABLE_PARTICLES`` and then includes its base executable's cache, so every other
 setting is the base executable's. ``check_image.sh --variant-check <file>.cmake`` reads a cache as ``cmake -C`` does (the first value set
-wins) and refuses it unless both are on. In the image, ``check_image.sh`` also checks each physics executable's recorded configuration,
+wins) and refuses it unless both are on, or if a case data file (NetCDF, GRIB, ``wrfinput``, ``wrfbdy``, ``met_em`` or a plotfile) is
+beside it or in a ``--context`` directory; ``--physics`` runs it on both caches and ``Build/containers/`` before anything else. An
+image carries build settings and code, never case data (forcing, observations, terrain or inputs decks), so it can be used at any
+site; ``check_image.sh`` also refuses such files under ``/opt`` or ``/pins`` in the image. In the image, ``check_image.sh`` also checks each physics executable's recorded configuration,
 that ``erf_full_physics`` links FFTW and ``erf_cuda_physics`` links cuFFT, and runs ``erf_full_physics`` for one step of
 ``Exec/CanonicalTests/DensityCurrent/inputs_fft`` and of ``Exec/RegTests/ParticleTests/inputs_over_flat``, the second writing its
-particles into the plotfile; with ``ERF_CHECK_GPU=1`` it runs the same two decks with ``erf_cuda_physics``.
+particles into the plotfile; with ``ERF_CHECK_GPU=1`` it runs the same two decks with ``erf_cuda_physics``. The two decks are not
+in the image: ``build_erf_container.sh`` copies them from the ERF source, mounts them for the checks and sets ``ERF_CHECK_DECKS`` to
+their directory. Without it, the runs are skipped and ``check_image.sh`` says so.
 
 The job scripts for Perlmutter and Polaris run ``erf_cuda`` unless ``ERF_EXE`` names another executable, for example
 ``ERF_EXE=erf_cuda_physics``.

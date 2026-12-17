@@ -52,7 +52,8 @@ RUN PINS_OUT=/pins/erf_min.build.txt FEATURES=erf_portable_lean TOOLCHAIN=erf_po
     /containers/scripts/build_erf_portable.sh erf-portable-cpu /opt/erf/bin/erf_min
 # The physics variant, built only with PHYSICS=1, before the erf_cuda build removes the source. Each executable is built with its base
 # executable's cache stack, with its physics feature file in place of the base one; the recorded configuration must show FFT and
-# particles on. The FFT and particle decks are kept for check_image.sh.
+# particles on. No inputs deck is copied in for it: an image carries no case data, and check_image.sh reads the physics decks from a
+# mount (build_erf_container.sh mounts them from the ERF source).
 ARG PHYSICS=0
 RUN case "${PHYSICS}" in 0) exit 0 ;; 1) ;; *) echo "PHYSICS must be 0 or 1" >&2; exit 1 ;; esac && \
     PINS_OUT=/pins/erf_full_physics.build.txt FEATURES=erf_portable_full_physics TOOLCHAIN=erf_portable_toolchain_mpich \
@@ -61,8 +62,6 @@ RUN case "${PHYSICS}" in 0) exit 0 ;; 1) ;; *) echo "PHYSICS must be 0 or 1" >&2
     PINS_OUT=/pins/erf_cuda_physics.build.txt FEATURES=erf_portable_gpu_physics TOOLCHAIN=erf_portable_toolchain_mpich \
       EXTRA_CACHE="${GPU_CACHE}" JOBS=${JOBS} /containers/scripts/build_erf_portable.sh erf-portable-cuda-sm80 /opt/erf/bin/erf_cuda_physics && \
     grep -qx 'ERF_ENABLE_FFT ON' /pins/erf_cuda_physics.build.txt && grep -qx 'ERF_ENABLE_PARTICLES ON' /pins/erf_cuda_physics.build.txt && \
-    install -D /src/erf/Exec/CanonicalTests/DensityCurrent/inputs_fft /opt/erf/check/physics/inputs_fft && \
-    install -D /src/erf/Exec/RegTests/ParticleTests/inputs_over_flat /opt/erf/check/physics/inputs_particles && \
     cuobjdump --list-elf /opt/erf/bin/erf_cuda_physics | tee /pins/cuobjdump_physics.txt | grep -q 'sm_80' && \
     ! grep -v 'sm_80' /pins/cuobjdump_physics.txt | grep -q '\.cubin' && \
     ! ldd /opt/erf/bin/erf_full_physics | grep -q libcudart
