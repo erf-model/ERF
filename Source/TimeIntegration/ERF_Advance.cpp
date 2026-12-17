@@ -240,6 +240,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     // Update the windfarm sources
     // **************************************************************************************
     if (solverChoice.windfarm_type != WindFarmType::None) {
+        // The actuator disk models write the power output only from level 0
+        windfarm->set_write_power_output(lev == 0);
         advance_windfarm(Geom(lev), dt_lev, S_old,
                          U_old, V_old, W_old, vars_windfarm[lev],
                          Nturb[lev], SMark[lev],

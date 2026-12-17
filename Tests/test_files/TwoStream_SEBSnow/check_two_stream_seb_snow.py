@@ -301,9 +301,11 @@ def check_ground_heat_flux(args):
             g, ts, td = (run.get(n, v) for v in ('seb_ground_heat_flux', 'seb_t_sfc', 'seb_t_deep'))
             for c in range(len(g)):
                 if n == 0:
-                    if g[c] != 0.0:
+                    # Before any update the restoring term is not known (it is not
+                    # checkpointed): the field holds the missing value.
+                    if g[c] != -999.0:
                         raise CheckError(f"ground heat flux: {label} leg, {g[c]} W/m^2 at "
-                                         f"step 0, cell {c}, before any update")
+                                         f"step 0, cell {c}, before any update (want -999)")
                     continue
                 close(g[c], scale * (ts_prev[c] - td_prev[c]), 1e-9, 1e-9,
                       f"ground heat flux: {label} leg, step {n}, cell {c}")
