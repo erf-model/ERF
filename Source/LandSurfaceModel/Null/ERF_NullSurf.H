@@ -88,6 +88,7 @@ class NullSurf {
     virtual void set_precip_input (const amrex::MultiFab*) { }
     virtual void set_terrain_inputs (const amrex::Vector<std::unique_ptr<amrex::MultiFab>>&,
                                      const amrex::Vector<std::unique_ptr<amrex::iMultiFab>>&) { }
+    virtual void set_latitude_input (const amrex::MultiFab*) { }
     virtual int Lsm_Type () { return 0; }
     virtual void WriteCheckpoint (const int&, const std::string&) const { }
     virtual void ReadCheckpoint (const int&, const std::string&) { }

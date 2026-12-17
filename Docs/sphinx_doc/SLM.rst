@@ -144,8 +144,8 @@ Parameter tables and external forcing
 | **slm.soil_dataset**             | soil dataset within the parameter file                   | ``stas``,            | ``stas``         |
 |                                  |                                                          | ``stas_ruc``         |                  |
 +----------------------------------+----------------------------------------------------------+----------------------+------------------+
-| **slm.interpolate_lai**          | interpolate monthly LAI and SAI tables between months.   | Boolean              | false            |
-|                                  | MODIS land categories only; USGS aborts.                 |                      |                  |
+| **slm.interpolate_lai**          | interpolate monthly LAI and SAI tables using Noah-MP's   | Boolean              | false            |
+|                                  | mid-month convention; MODIS only; USGS aborts.           |                      |                  |
 +----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **slm.lai**                      | monthly LAI table, one row per month and one column per  | Table of Reals;      | Noah-MP table    |
 |                                  | land type; overrides the parameter-file climatology      | 12 rows              | or required      |
@@ -169,10 +169,18 @@ When ``use_parameter_file`` is false, SLM uses built-in typical MODIS/STAS
 values for canopy parameters and soil properties.
 When it is true, values from the parameter file are used directly.
 Initializing from WRFInput or Metgrid requires ``use_parameter_file = true``.
-With ``slm.interpolate_lai = true``, SLM uses the selected Noah-MP vegetation
+With ``slm.interpolate_lai = true``, SLM uses the Noah-MP MODIS vegetation
 block's monthly LAI and SAI climatology by default.  Supplying both ``slm.lai``
 and ``slm.sai`` overrides that climatology; without a parameter file, both
 input tables are required.
+SLM follows Noah-MP's equal-year-fraction, mid-month convention: the January
+through December values in ``slm.lai`` and ``slm.sai`` are valid at the centers
+of their respective climatological months.  With WRFInput or Metgrid, columns
+at negative latitude use the same half-year seasonal shift as Noah-MP; without
+a latitude field, SLM uses the sign of ``erf.latitude`` (default 90 degrees).
+This setting matches Noah-MP's timing and hemisphere convention only: SLM does
+not apply Noah-MP's post-interpolation rules that zero SAI below 0.05 and then
+zero LAI when SAI is zero or LAI is below 0.05.
 
 ``use_parameter_file`` and ``use_param_tbl`` are mutually exclusive.  When
 ``use_param_tbl`` is true, SLM reads the ``slm.vegparam`` table for

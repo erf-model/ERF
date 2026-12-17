@@ -1513,6 +1513,8 @@ struct SolverChoice {
 
         // Include Coriolis forcing?
         pp.queryAdd("use_coriolis", use_coriolis);
+        // queryAdd puts the default into the table, so remember here whether the inputs set it
+        const bool latitude_in_inputs = pp.queryAdd("latitude", latitude);
         // A CustomBinary file gives the latitude of every column, so Coriolis takes it unless
         //    the inputs say otherwise
         if (init_type == InitType::CustomBinary) { variable_coriolis = true; }
@@ -2564,7 +2566,7 @@ struct SolverChoice {
         if (init_type == InitType::CustomBinary && use_coriolis && !variable_coriolis) {
             amrex::Print() << "WARNING: erf.init_type = CustomBinary with erf.variable_coriolis = false:"
                            << " Coriolis uses the constant erf.latitude, not the latitude of the file"
-                           << (pp.contains("latitude") ? "" : ", and erf.latitude is not set (default 90 degrees)")
+                           << (latitude_in_inputs ? "" : ", and erf.latitude is not set (default 90 degrees)")
                            << std::endl;
         }
 
@@ -3150,10 +3152,8 @@ struct SolverChoice {
 
         pp.queryAdd("coriolis_3d", coriolis_3d);
 
-        // Convert to radians
-        amrex::Real latitude_for_coriolis = amrex::Real(90.0);
-        pp.queryAdd("latitude", latitude_for_coriolis);
-        latitude_for_coriolis *= (PI/amrex::Real(180.));
+        // Convert the input latitude in degrees to radians.
+        const amrex::Real latitude_for_coriolis = latitude * (PI/amrex::Real(180.));
         sinphi = std::sin(latitude_for_coriolis);
 
         // Note: cosphi defaults to 0
@@ -3348,6 +3348,9 @@ struct SolverChoice {
     bool        use_gravity            = false;
     bool        use_coriolis           = false;
     bool        coriolis_3d            = true;
+    // Constant site latitude [degrees], used by Coriolis and as SLM's
+    // hemisphere fallback when no per-column latitude field is available.
+    amrex::Real latitude               = amrex::Real(90.0);
 
     bool        four_stream_radiation  = false;
 

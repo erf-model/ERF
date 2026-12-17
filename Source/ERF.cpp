@@ -3598,6 +3598,7 @@ ERF::InitData_post ()
             if (solverChoice.lsm_type == LandSurfaceType::SLM) {
                 lsm.get_model_lev<SLM>(lev)->set_dt(dt[lev]); // set SLM dt
             }
+            lsm.set_LSM_latitude_input(lev, lat_m[lev].get());
             lsm.set_LSM_terrain_inputs(lev, tsk_lev, lmask_lev);
             lsm.Update_Lsm_Vars_Lev(lev, vars_new[lev][Vars::cons],
                                      vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel]);
