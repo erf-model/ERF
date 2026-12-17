@@ -4756,12 +4756,13 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  "needs erf.radiation.sw_enabled = true"
                  "${_topo} erf.radiation.sw_enabled=false")
   # A nest on the ground that stops below the domain top (in_box_hi has a z bound) takes
-  # its parent's radiation: refused when the level is made, before the first step.
+  # its parent's radiation: refused when the level is made, before the first step. No
+  # PBL scheme: it needs refinement boxes that span the column.
   add_test_abort(TwoStream_SEBTerrainShadingAbortShallowNest
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
                  TwoStream_SEBTerrainShading.i
                  "level 1 is refused when it is made"
-                 "${_topo} amr.max_level=1 amr.ref_ratio_vect=2 2 1 amr.n_error_buf=0 erf.refinement_indicators=patch erf.patch.max_level=1 erf.patch.in_box_lo=200.0 0.0 0.0 erf.patch.in_box_hi=600.0 200.0 200.0")
+                 "${_topo} erf.pbl_type=None amr.max_level=1 amr.ref_ratio_vect=2 2 1 amr.n_error_buf=0 erf.refinement_indicators=patch erf.patch.max_level=1 erf.patch.in_box_lo=200.0 0.0 0.0 erf.patch.in_box_hi=600.0 200.0 200.0")
   add_test_abort(TwoStream_SEBSoilC1AbortLandSurfaceModel
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
                  TwoStream_SEBSoilC1.i
