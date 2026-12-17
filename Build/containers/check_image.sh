@@ -18,7 +18,8 @@
 # check_image.sh --variant-check FILE.cmake [--context DIR]..., outside an image: reads a physics feature cache, following its include()s
 # in order, as cmake -C does (the first CACHE set of a name wins, unless a later one has FORCE), and prints VARIANT PASS if
 # ERF_ENABLE_FFT and ERF_ENABLE_PARTICLES are both ON and no data file (as in 6) is in the cache's directory or a --context directory
-# (what a build copies into an image); otherwise VARIANT FAIL naming each setting or file, exit 1. A line it cannot read also fails.
+# (what a build copies into an image); otherwise VARIANT FAIL naming each setting or file, exit 1. A line it cannot read also fails,
+# among them a value cmake would expand (${...}), a quoted value or a list.
 set -u
 
 data_files() {  # dir...: print every NetCDF, GRIB, wrfinput, wrfbdy or met_em file, and every plotfile directory, under the dirs
@@ -38,7 +39,7 @@ variant_check() {  # file
       [ -z "$line" ] && continue
       if [[ $line =~ ^include\(\$\{CMAKE_CURRENT_LIST_DIR\}/([A-Za-z0-9_.-]+\.cmake)\)$ ]]; then
         read_cache "$dir/${BASH_REMATCH[1]}"
-      elif [[ $line =~ ^set\(([A-Za-z0-9_]+)[[:space:]]+([^[:space:]]+)[[:space:]]+CACHE[[:space:]]+[A-Z]+[[:space:]]+\"[^\"]*\"([[:space:]]+FORCE)?\)$ ]]; then
+      elif [[ $line =~ ^set\(([A-Za-z0-9_]+)[[:space:]]+([A-Za-z0-9_.+/-]+)[[:space:]]+CACHE[[:space:]]+[A-Z]+[[:space:]]+\"[^\"]*\"([[:space:]]+FORCE)?\)$ ]]; then
         name=${BASH_REMATCH[1]}
         if [ -n "${BASH_REMATCH[3]}" ] || [ -z "${val[$name]+x}" ]; then val[$name]=${BASH_REMATCH[2]}; fi
       else
