@@ -226,16 +226,20 @@ public:
      * (erf.radiation.seb_grdflx_default, or a land model's value) and the second term is
      * the heat the last force-restore update conducted into the deep soil
      * (force_restore_ground_heat_flux() in ERF_SimplifiedSEB.H), with the T_s and T_deep
-     * that update started from. The second term is zero where no update ran: without
-     * erf.radiation.seb_prognostic_enable, before the level's first update, on a water
-     * column or a building footprint, and where a land-surface model owns the surface
-     * temperature. A diagnostic for output: the update does not read it, and it is not
-     * checkpointed (a restart writes G alone until the first update).
+     * that update started from. The second term is zero without
+     * erf.radiation.seb_prognostic_enable, on a water column or a building footprint the
+     * update holds, and where a land-surface model owns the surface temperature. A
+     * diagnostic for output: the update does not read it, and it is not checkpointed.
+     * Building footprints (@p footprint) and water columns (@p land_mask), when given,
+     * take -999.
      *
-     * @return false, with @p dst untouched, when the balance is off or the level has not
-     *         been built.
+     * @return false, with @p dst untouched, when the balance is off, the level has not been
+     *         built, or, with erf.radiation.seb_prognostic_enable, before the level's first
+     *         update since it was made (the initial plotfile, a restart, a regrid).
      */
-    bool fill_ground_heat_flux (int lev, amrex::MultiFab& dst, int dst_comp) const;
+    [[nodiscard]] bool fill_ground_heat_flux (int lev, amrex::MultiFab& dst, int dst_comp,
+                                              const amrex::MultiFab* footprint = nullptr,
+                                              const amrex::iMultiFab* land_mask = nullptr) const;
 
     /**
      * @brief Where step() and fill_surface_heat_capacity() ask for the soil categories of a
@@ -646,6 +650,7 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c1;          // C1 terms of each column (seb_moisture_c1_from_soil; SEBMoistureC1 components), formed once per level layout
     amrex::Vector<int> m_c1_ready;                                  // m_c1 holds the terms of the level's soil (formed at its first step after define_level)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_ground_share; // bare-soil share of the latent heat, written by the surface layer (seb_moisture_c1_from_soil)
+    amrex::Vector<int> m_restore_formed;                            // step() has run on the level since define_level, so m_restore_flux holds its update's term
     amrex::Vector<int> m_share_formed;                              // a step has run on the level since define_level, so the surface layer has written m_ground_share
     amrex::Vector<amrex::Real> m_lai;                               // leaf area index of each level (set_model_time)
     amrex::Vector<double> m_lai_time;                               // the model time of m_lai (set_model_time); NaN before the first

@@ -150,9 +150,11 @@ def check_off(a, errors):
 
 def check_pair(a, errors):
     extra = ("seb_ground_evaporation_share",) if a.share else ()
+    if a.sublimation:
+        extra += ("seb_snow_sublimation_total",)
     on0, on1 = read(a.on, 0), read(a.on, 1, extra=extra)
     off0, off1 = read(a.off, 0), read(a.off, 1)
-    worst, n, shares = 0.0, 0, []
+    worst, n, shares, subs = 0.0, 0, [], []
     for ij, v0 in on0.items():
         if v0["seb_q_sfc"] != off0[ij]["seb_q_sfc"] or v0["seb_q_deep"] != off0[ij]["seb_q_deep"]:
             errors.append(f"pair column {ij}: the two legs do not start from the same state")
@@ -163,8 +165,22 @@ def check_pair(a, errors):
         x_e = -off1[ij]["seb_lh"] * a.dt / (L_V * RHO_W * a.d_s)
         s = on1[ij]["seb_ground_evaporation_share"] if a.share else 1.0
         shares.append(s)
+        # The snow's sublimation is part of E: the leg without the input takes all of E from
+        # q_s and returns all of the sublimation; with it, q_s lost s E and gets back s times
+        # the sublimation (the rest enters the deep reservoir only).
+        x_sub = (on1[ij]["seb_snow_sublimation_total"] / (RHO_W * a.d_s)
+                 if a.sublimation else 0.0)
+        subs.append(x_sub)
         q_mid = advance(q0, s * x_e, a.cat, a.d_s) - r
-        want = advance(q_mid, x - x_e, a.cat, a.d_s) if abs(x - x_e) > 0.0 else q_mid
+        x_in = x - x_e - (1.0 - s) * x_sub
+        want = advance(q_mid, x_in, a.cat, a.d_s) if abs(x_in) > 0.0 else q_mid
+        if a.sublimation:
+            # The rule that returned all of the sublimation must give a q_s this check tells
+            # apart from want, by far more than its tolerance, in every column.
+            full = advance(q_mid, x - x_e, a.cat, a.d_s)
+            if not abs(full - want) > 100.0 * a.rel * abs(want - q0):
+                errors.append(f"pair column {ij}: the sublimation's share ({x_sub!r} as q_s, "
+                              f"s = {s!r}) is too small to test its return")
         got = on1[ij]["seb_q_sfc"]
         if not abs(x) > a.min_water:
             errors.append(f"pair column {ij}: the water of the step ({x!r}) is not above "
@@ -179,6 +195,8 @@ def check_pair(a, errors):
     if a.share and not (0.05 < min(shares) and max(shares) < 0.99):
         errors.append(f"pair: the bare-soil shares {min(shares)!r} ... {max(shares)!r} do not "
                       "test the split")
+    if a.sublimation:
+        print(f"pair: sublimation as q_s {min(subs):.6e} ... {max(subs):.6e}")
     ij = next(iter(on0))
     print(f"pair: {n} columns; C1(q_s0) = {c1(on0[ij]['seb_q_sfc'], a.cat, a.d_s):.9f}; water of the "
           f"step without the input {off1[ij]['seb_q_sfc'] - on0[ij]['seb_q_sfc']:.6e}; share "
@@ -266,6 +284,8 @@ def main():
     p.add_argument("--rel", type=float, default=1.0e-8, help="pair: relative tolerance")
     p.add_argument("--share", action="store_true",
                    help="pair: read the bare-soil share (a canopy) from the leg with the input")
+    p.add_argument("--sublimation", action="store_true",
+                   help="pair: the legs have snow; q_s gets back the share of its sublimation")
     p.add_argument("--min-water", type=float, default=1.0e-9,
                    help="pair: the least |q_s1 - q_s0 + R| without the input (m^3/m^3)")
     p.add_argument("--wrfinput", help="map: the wrfinput file")

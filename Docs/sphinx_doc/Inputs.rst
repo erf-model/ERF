@@ -6483,15 +6483,23 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | force-restore hydrology enter the surface layer through    |                    |                  |
 |                                                    | C1, integrated over each step; the transpiration does not  |                    |                  |
 |                                                    | enter the surface layer (NP89 Eq. 11; the deep reservoir   |                    |                  |
-|                                                    | takes it), whose water is bounded by the column's          |                    |                  |
-|                                                    | porosity. C1 = 1 without the input. A land column of a map |                    |                  |
-|                                                    | category without a Table 2 texture (5, 13, 15-19) keeps    |                    |                  |
-|                                                    | C1 = 1 and the log counts them. Needs                      |                    |                  |
-|                                                    | seb_prognostic_enable and a seb_soil_type with a Table 2   |                    |                  |
-|                                                    | texture (1-4, 6-12); not with seb_soil_freezing_enable or  |                    |                  |
-|                                                    | a land-surface model. The 2D outputs seb_moisture_c1 and   |                    |                  |
-|                                                    | seb_ground_evaporation_share give C1 at q_s and the        |                    |                  |
-|                                                    | bare-soil share                                            |                    |                  |
+|                                                    | takes it with seb_deep_prognostic_enable, and no reservoir |                    |                  |
+|                                                    | without it), whose water is bounded by the column's        |                    |                  |
+|                                                    | porosity. The snow's sublimation returns to the surface    |                    |                  |
+|                                                    | layer at the bare-soil share (taken in [0, 1]) and, with   |                    |                  |
+|                                                    | seb_deep_prognostic_enable, to the deep reservoir in full. |                    |                  |
+|                                                    | With seb_soil_type_from_file and rain,                     |                    |                  |
+|                                                    | seb_prognostic_q_max must be at or above the porosity of   |                    |                  |
+|                                                    | each map category with C1 on land. Below w_wilt C1 is      |                    |                  |
+|                                                    | held at its value there, 88 to 3144 with Noah-MP's wilting |                    |                  |
+|                                                    | points at d_s = 0.1 m (NP89 Fig. 4 shows up to about 16).  |                    |                  |
+|                                                    | C1 = 1 without the input. A land column of a map category  |                    |                  |
+|                                                    | without a Table 2 texture (5, 13, 15-19) keeps C1 = 1 and  |                    |                  |
+|                                                    | the log counts them. Needs seb_prognostic_enable and a     |                    |                  |
+|                                                    | seb_soil_type with a Table 2 texture (1-4, 6-12); not with |                    |                  |
+|                                                    | seb_soil_freezing_enable or a land-surface model. The 2D   |                    |                  |
+|                                                    | outputs seb_moisture_c1 and seb_ground_evaporation_share   |                    |                  |
+|                                                    | give C1 at q_s and the bare-soil share                     |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_restore_timescale_s**          | Force-restore timescale for surface temperature [s]. With  | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    | seb_deep_prognostic_enable also the relaxation time of     | start-up if not    |                  |
@@ -6523,7 +6531,11 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | (m³/m³ with seb_prognostic_enable). With                   |                    |                  |
 |                                                    | seb_init_soil_moisture_from_file also the highest land     |                    |                  |
 |                                                    | mean of the file's SMOIS the run accepts for q_s and       |                    |                  |
-|                                                    | q_deep; it stops above it                                  |                    |                  |
+|                                                    | q_deep; it stops above it. With seb_precipitation_source = |                    |                  |
+|                                                    | microphysics it must be at or above seb_soil_porosity, and |                    |                  |
+|                                                    | with seb_moisture_c1_from_soil and seb_soil_type_from_file |                    |                  |
+|                                                    | at or above the porosity of each map category with C1      |                    |                  |
+|                                                    | on land; stops at start-up otherwise                       |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_precipitation_source**         | Rain into the force-restore surface layer (Noilhan and     | none |             | none             |
 |                                                    | Planton 1989, Eq. 11, with C1 = 1 as the balance's         | microphysics       |                  |
@@ -6732,14 +6744,15 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_prognostic_t_max_k at or above 273.16,                 |                    |                  |
 |                                                    | seb_prognostic_q_min at or below 0.01 and                  |                    |                  |
 |                                                    | seb_prognostic_q_max at or above the porosity; stops       |                    |                  |
-|                                                    | otherwise. Stops with seb_soil_type_from_file: the ice uses|                    |                  |
-|                                                    | one porosity for the run, not each column's soil type's.   |                    |                  |
-|                                                    | Water columns hold no soil ice. Not included:              |                    |                  |
-|                                                    | sublimation of soil ice and the change of the soil thermal |                    |                  |
-|                                                    | coefficient with ice. With seb_snow_ageing_enable the      |                    |                  |
-|                                                    | latent heat of the surface ice uses the heat capacity of   |                    |                  |
-|                                                    | the surface with snow (their Eq. 1). false: no soil ice,   |                    |                  |
-|                                                    | results unchanged                                          |                    |                  |
+|                                                    | otherwise. Stops with seb_soil_type_from_file: the ice     |                    |                  |
+|                                                    | uses one porosity for the run, not each column's soil      |                    |                  |
+|                                                    | type's; and with seb_moisture_c1_from_soil or              |                    |                  |
+|                                                    | seb_heat_capacity_from_soil_water. Water columns hold no   |                    |                  |
+|                                                    | soil ice. Not included: sublimation of soil ice and the    |                    |                  |
+|                                                    | change of the soil thermal coefficient with ice. With      |                    |                  |
+|                                                    | seb_snow_ageing_enable the latent heat of the surface ice  |                    |                  |
+|                                                    | uses the heat capacity of the surface with snow (their Eq. |                    |                  |
+|                                                    | 1). false: no soil ice, results unchanged                  |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_ice_sfc_default**         | Ice content of the surface layer at the start [m^3/m^3 of  | Real in [0,        | 0.0              |
 |                                                    | liquid water equivalent], every land column and level; a   | porosity - 0.01];  |                  |

@@ -7,6 +7,7 @@
 
 #include <ERF_ForceRestoreHydrology.H>
 #include <ERF_ForceRestoreHydrologyState.H>
+#include <ERF_ForceRestoreSnowState.H>
 #include <ERF_NoahMPSoilTable.H>
 #include <ERF_RadStruct.H>
 
@@ -519,4 +520,104 @@ TEST(ForceRestoreHydrology, SurfaceLayerWithC1IsBoundedByTheColumnsPorosity)
     EXPECT_NEAR(f.runoff, Real(18.9543237761712), sizeof(Real) == 8 ? Real(1.0e-8) : Real(1.0e-2));
     EXPECT_NEAR(Real(1000.0) * prm.d_2 * (qd - Real(0.2)), p * dt - f.runoff,
                 sizeof(Real) == 8 ? Real(1.0e-9) : Real(1.0e-2));
+}
+
+TEST(ForceRestoreHydrology, ColumnOnlyWaterEntersTheColumnButNotTheSurfaceLayer)
+{
+    // Water that enters q_deep and not q_s (the share of the snow's sublimation the balance
+    // did not take from q_s with C1): q_s is that of the step with the rest of the water
+    // alone, bit for bit, and the column takes all of it, so its budget still closes.
+    ForceRestoreHydrologyParams prm = base();
+    prm.rain = true;
+    prm.deep = true;
+    const Real p = Real(2.0e-3), p_col = Real(5.0e-4), e = Real(1.0e-4), dt = Real(30.0);
+    for (const SEBMoistureC1& c1 : {SEBMoistureC1{}, loam_c1()}) {
+        Real qs = Real(0.2), qd = Real(0.3), td = Real(290.0);
+        const auto f = force_restore_hydrology_step(qs, qd, td, Real(300.0), p, e, dt, prm,
+                                                    Real(0.0), Real(0.0), c1, p_col);
+        Real qs_ref = Real(0.2), qd_ref = Real(0.3), td_ref = Real(290.0);
+        (void) force_restore_hydrology_step(qs_ref, qd_ref, td_ref, Real(300.0), p - p_col, e,
+                                            dt, prm, Real(0.0), Real(0.0), c1);
+        EXPECT_EQ(qs, qs_ref);
+        EXPECT_NEAR(qd, Real(0.3) + (p - e) * dt / (Real(1000.0) * prm.d_2), tol);
+        EXPECT_NEAR(Real(1000.0) * prm.d_2 * (qd - Real(0.3)),
+                    (p - e) * dt - f.drainage - f.runoff + f.deficit, Real(100.0) * tol);
+        // None of it: the step without the argument, bit for bit.
+        Real qs0 = Real(0.2), qd0 = Real(0.3), td0 = Real(290.0);
+        Real qs1 = qs0, qd1 = qd0, td1 = td0;
+        (void) force_restore_hydrology_step(qs0, qd0, td0, Real(300.0), p, e, dt, prm,
+                                            Real(0.0), Real(0.0), c1);
+        (void) force_restore_hydrology_step(qs1, qd1, td1, Real(300.0), p, e, dt, prm,
+                                            Real(0.0), Real(0.0), c1, Real(0.0));
+        EXPECT_EQ(qs0, qs1);
+        EXPECT_EQ(qd0, qd1);
+        // More than the water of the step is all of it: q_s gets none.
+        Real qs2 = Real(0.2), qd2 = Real(0.3), td2 = Real(290.0);
+        (void) force_restore_hydrology_step(qs2, qd2, td2, Real(300.0), p, Real(0.0), dt, prm,
+                                            Real(0.0), Real(0.0), c1, Real(2.0) * p);
+        EXPECT_EQ(qs2, Real(0.2));
+        EXPECT_NEAR(qd2, Real(0.3) + p * dt / (Real(1000.0) * prm.d_2), tol);
+    }
+}
+
+TEST(ForceRestoreHydrology, SnowSublimationReturnsToTheSurfaceLayerAtTheBareSoilShare)
+{
+    // With C1 the balance took only s E from q_s, so the snow's sublimation S returns to q_s
+    // at s and to q_deep in full: q_s gets the melt plus s S through C1. 4 x 4 columns, 0.2
+    // kg/m^2 of melt and 0.4 of sublimation in a 1 s step; s = 0.25 where i < 2 and not a
+    // number (taken as 1, as the balance does) where i >= 2.
+    using namespace amrex;
+    RadChoice rc;
+    rc.seb_precipitation_source = SEBPrecipitationSource::Microphysics;
+    const BoxArray ba2d(Box(IntVect(0, 0, 0), IntVect(3, 3, 0)));
+    const DistributionMapping dm(ba2d);
+    ForceRestoreHydrology hydro;
+    hydro.resize(1);
+    hydro.define_level(0, rc, ba2d, dm, IntVect(0));
+    MultiFab t_s(ba2d, dm, 1, 0), q_s(ba2d, dm, 1, 0), q_deep(ba2d, dm, 1, 0);
+    MultiFab t_deep(ba2d, dm, 1, 0), lh(ba2d, dm, 1, 0);
+    t_s.setVal(275.0); q_s.setVal(0.2); q_deep.setVal(0.3); t_deep.setVal(275.0); lh.setVal(0.0);
+    MultiFab snow(ba2d, dm, ForceRestoreSnow::NumSoilWater, 0);
+    snow.setVal(0.6, ForceRestoreSnow::SoilWaterTotal, 1);
+    snow.setVal(0.4, ForceRestoreSnow::SoilWaterSublimation, 1);
+    const SEBMoistureC1 c = loam_c1();
+    MultiFab c1(ba2d, dm, SEBMoistureC1::NumComponents, 0);
+    c1.setVal(c.k, SEBMoistureC1::K, 1);
+    c1.setVal(c.n, SEBMoistureC1::N, 1);
+    c1.setVal(c.w_wilt, SEBMoistureC1::WWilt, 1);
+    c1.setVal(c.w_sat, SEBMoistureC1::WSat, 1);
+    MultiFab share(ba2d, dm, 1, 0);
+    share.setVal(std::numeric_limits<Real>::quiet_NaN());
+    const Box west(IntVect(0, 0, 0), IntVect(1, 3, 0)), east(IntVect(2, 0, 0), IntVect(3, 3, 0));
+    share.setVal(0.25, west, 0, 1);
+    ForceRestoreHydrologyParams prm = base();
+    prm.rain = true;
+    prm.deep = true;
+    MultiFab q_s0(ba2d, dm, 1, 0), q_deep0(ba2d, dm, 1, 0);
+    MultiFab::Copy(q_s0, q_s, 0, 0, 1, 0);
+    MultiFab::Copy(q_deep0, q_deep, 0, 0, 1, 0);
+    const auto sums = hydro.step(0, t_s, q_s, q_deep, t_deep, lh, nullptr, Real(1.0), prm,
+                                 ForceRestorePrecipInput{}, &snow, nullptr, nullptr, &c1, &share);
+    EXPECT_EQ(sums.columns, Long(16));
+    EXPECT_LE(sums.max_residual, Real(100.0) * tol);
+    const Real rd = Real(1000.0) * prm.d_s;
+    const Real q_west = c.advance(Real(0.2), (Real(0.2) + Real(0.25) * Real(0.4)) / rd);
+    const Real q_east = c.advance(Real(0.2), Real(0.6) / rd);
+    EXPECT_NEAR(q_s.min(west, 0), q_west, tol);
+    EXPECT_NEAR(q_s.max(west, 0), q_west, tol);
+    EXPECT_NEAR(q_s.min(east, 0), q_east, tol);
+    EXPECT_NEAR(q_s.max(east, 0), q_east, tol);
+    EXPECT_GT(q_east - q_west, Real(1.0e-4));
+    // The column takes all of the snow's water, whatever the share.
+    const Real qd = Real(0.3) + Real(0.6) / (Real(1000.0) * prm.d_2);
+    EXPECT_NEAR(q_deep.min(0), qd, tol);
+    EXPECT_NEAR(q_deep.max(0), qd, tol);
+
+    // Without the share field all of it enters q_s, as before the input.
+    MultiFab::Copy(q_s, q_s0, 0, 0, 1, 0);
+    MultiFab::Copy(q_deep, q_deep0, 0, 0, 1, 0);
+    (void) hydro.step(0, t_s, q_s, q_deep, t_deep, lh, nullptr, Real(1.0), prm,
+                      ForceRestorePrecipInput{}, &snow, nullptr, nullptr, &c1);
+    EXPECT_NEAR(q_s.min(0), q_east, tol);
+    EXPECT_NEAR(q_s.max(0), q_east, tol);
 }
