@@ -2504,9 +2504,42 @@ struct SolverChoice {
         windfarm_type = WindFarmType::None; // Default
         pp.query_enum_case_insensitive("windfarm_type",windfarm_type);
 
+#ifndef ERF_USE_WINDFARM
+        // Without windfarm support, any windfarm input is an error. This is checked here,
+        // before the other windfarm checks, so that the reason for the failure is clear.
+        // (erf.windfarm_type = None is allowed, since it is the default.)
+        {
+            const char* windfarm_keys[] = {"windfarm_loc_type", "windfarm_loc_table",
+                                           "windfarm_spec_table", "windfarm_blade_table",
+                                           "windfarm_airfoil_tables", "windfarm_spec_table_extra",
+                                           "sampling_distance_by_D", "turb_disk_angle_from_x",
+                                           "windfarm_x_shift", "windfarm_y_shift"};
+            std::string windfarm_key_found;
+            if (windfarm_type != WindFarmType::None) {
+                windfarm_key_found = "windfarm_type";
+            } else {
+                for (const char* key : windfarm_keys) {
+                    if (pp.contains(key)) {
+                        windfarm_key_found = key;
+                        break;
+                    }
+                }
+            }
+            if (!windfarm_key_found.empty()) {
+                amrex::Error("erf." + windfarm_key_found + " is set in the inputs, but ERF was not "
+                             "built with windfarm support. Rebuild with USE_WINDFARM=TRUE (gmake) or "
+                             "-DERF_ENABLE_WINDFARM=ON (cmake).");
+            }
+        }
+#endif
+
         windfarm_loc_type = WindFarmLocType::None;
         pp.query_enum_case_insensitive("windfarm_loc_type",windfarm_loc_type);
 
+#ifdef ERF_USE_WINDFARM
+        // These are read only with windfarm support. queryAdd writes the default of a
+        // key that is not set back into the ParmParse table, and without windfarm support
+        // the check above would then find that key on the next call of this function.
         pp.queryAdd("windfarm_loc_table",  windfarm_loc_table);
         pp.queryAdd("windfarm_spec_table", windfarm_spec_table);
         pp.queryAdd("windfarm_blade_table", windfarm_blade_table);
@@ -2522,6 +2555,7 @@ struct SolverChoice {
 
         pp.queryAdd("windfarm_x_shift",windfarm_x_shift);
         pp.queryAdd("windfarm_y_shift",windfarm_y_shift);
+#endif
         // Test if time averaged data is to be output
         pp.queryAdd("time_avg_vel",time_avg_vel);
 
@@ -2832,13 +2866,13 @@ struct SolverChoice {
                          + " needs erf.windfarm_loc_type, either lat_lon or x_y, with the turbine locations"
                          " in erf.windfarm_loc_table and their specifications in erf.windfarm_spec_table.");
         }
-#endif
         if (windfarm_loc_type == WindFarmLocType::lat_lon and (windfarm_x_shift < zero or windfarm_y_shift < zero)) {
             amrex::Error("You are using windfarms with latitude-logitude option to position the turbines."
                          " For this you should provide the inputs erf.windfarm_x_shift and"
                          " erf.windfarm_y_shift which are the values by which the bounding box of the"
                          " windfarm is shifted from the x and the y axes.");
         }
+#endif
 
 
         if ( (const_massflux_u != 0) && !(geom_vect[0].isPeriodic(0)) ) {

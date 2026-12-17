@@ -971,8 +971,12 @@ public:
         // direction; a local building patch is left as it is
         const amrex::Array<bool,2> periodic{require_domain_coverage && geom.isPeriodic(0),
                                             require_domain_coverage && geom.isPeriodic(1)};
+        // The table lives in ReadHeightTable's cache. Named arguments, not temporaries, keep
+        // GCC 13's -Wdangling-reference from taking the reference for one into them.
+        const auto prob_lo_arr = geom.ProbLoArray();
+        const auto prob_hi_arr = geom.ProbHiArray();
         const auto& table = erf_terrain_file::ReadHeightTable(fname, is_usgs,
-                                                              geom.ProbLoArray(), geom.ProbHiArray(),
+                                                              prob_lo_arr, prob_hi_arr,
                                                               require_domain_coverage, periodic);
         const int nx = table.nx;
         const int ny = table.ny;

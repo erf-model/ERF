@@ -493,10 +493,14 @@ ERF::build_fitted_building_eb (int lev)
         // A problem initializer may prescribe a height anywhere on this level, so it
         // retains the full level footprint below.
         if (use_text) {
-            const auto& table = erf_terrain_file::ReadHeightTable(
-                text_file, false, geom[lev].ProbLoArray(), geom[lev].ProbHiArray(),
-                /*require_domain_coverage=*/false);
+            // The table lives in ReadHeightTable's cache. Named arguments, not temporaries,
+            // keep GCC 13's -Wdangling-reference from taking the reference for one into them.
             const auto prob_lo = geom[lev].ProbLoArray();
+            const auto prob_hi = geom[lev].ProbHiArray();
+            const amrex::Array<bool,2> periodic{false, false};
+            const auto& table = erf_terrain_file::ReadHeightTable(
+                text_file, false, prob_lo, prob_hi,
+                /*require_domain_coverage=*/false, periodic);
             const auto dx = geom[lev].CellSizeArray();
             const auto xr = building_table_range(table.x, prob_lo[0], dx[0],
                                                  roof_box.smallEnd(0), roof_box.bigEnd(0));
