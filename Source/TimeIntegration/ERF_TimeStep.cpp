@@ -303,6 +303,7 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
                 //    leaves levels lev and below as they were
                 FillCoupledCurrentOnFinerLevels(lev+1);
                 FillCoupledSSTOnFinerLevels(lev+1);
+                StartFinerA2OPrecipSnapshots();
 
                 // mark that we have regridded this level already
                 for (int k = lev; k <= finest_level; ++k) {

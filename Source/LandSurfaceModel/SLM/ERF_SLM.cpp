@@ -856,10 +856,21 @@ void SLM::init_from_inputs ()
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(static_cast<int>(sai_table[i].size()) == num_landtypes, "Invalid SAI table - inconsistent number of landtype entries between months");
         }
 
-        d_lai_curr.resize(num_landtypes);
-        d_lai_next.resize(num_landtypes);
-        d_sai_curr.resize(num_landtypes);
-        d_sai_next.resize(num_landtypes);
+        Vector<Real> lai_table_host(12 * num_landtypes);
+        Vector<Real> sai_table_host(12 * num_landtypes);
+        for (int month = 0; month < 12; ++month) {
+            std::copy(lai_table[month].begin(), lai_table[month].end(),
+                      lai_table_host.begin() + month * num_landtypes);
+            std::copy(sai_table[month].begin(), sai_table[month].end(),
+                      sai_table_host.begin() + month * num_landtypes);
+        }
+        d_lai_table.resize(lai_table_host.size());
+        d_sai_table.resize(sai_table_host.size());
+        Gpu::copyAsync(Gpu::hostToDevice, lai_table_host.begin(), lai_table_host.end(),
+                       d_lai_table.begin());
+        Gpu::copyAsync(Gpu::hostToDevice, sai_table_host.begin(), sai_table_host.end(),
+                       d_sai_table.begin());
+        Gpu::streamSynchronize();
     }
 
     if (use_wrf_lai) {
@@ -3259,40 +3270,41 @@ void SLM::UpdateLAI (const amrex::MFIter &mfi)
         m_orbital_day  = timeinfo->tm_mday;
         m_orbital_sec  = timeinfo->tm_hour*3600 + timeinfo->tm_min*60 + timeinfo->tm_sec;
 
-        static constexpr double dpy[] = {0.0  ,  31.0,  59.0,  90.0, 120.0, 151.0,
-                                        181.0, 212.0, 243.0, 273.0, 304.0, 334.0};
         bool leap = (m_orbital_year % 4 == 0 && (!(m_orbital_year % 100 == 0) || (m_orbital_year % 400 == 0))) ? true : false;
-        // In a leap year, 29 February shifts the start of every month from March on by
-        // one day; the dates, the month boundaries and the year end must all agree on it.
-        const Real leap_day = (leap) ? one : zero;
-        auto month_start = [&] (const int m) { return dpy[m] + ((m >= 2) ? leap_day : zero); };
+        const Real num_days = leap ? Real(366.0) : Real(365.0);
+        // Noah-MP treats its twelve values as equally spaced mid-month climatology,
+        // rather than values at calendar-month boundaries.
+        const Real day_north = Real(timeinfo->tm_yday) + Real(m_orbital_sec) / Real(86400.0);
+        m_calday = day_north;
+        auto interpolation_points = [num_days] (const Real day, int& first, int& second,
+                                                Real& first_weight)
+        {
+            const Real month_current = Real(12.0) * day / num_days;
+            first = static_cast<int>(month_current + Real(0.5));
+            second = first + 1;
+            first_weight = Real(first) + Real(0.5) - month_current;
+            if (first < 1) { first = 12; }
+            if (second > 12) { second = 1; }
+            --first;
+            --second;
+        };
 
-        int curr_mon = m_orbital_mon - 1;
-        int next_mon = curr_mon + 1;
-        m_calday = month_start(curr_mon) + (m_orbital_day-1.0) + m_orbital_sec/86400.0;
+        int north_first, north_second, south_first, south_second;
+        Real north_first_weight, south_first_weight;
+        interpolation_points(day_north, north_first, north_second, north_first_weight);
+        Real day_south = day_north + Real(0.5) * num_days;
+        if (day_south >= num_days) { day_south -= num_days; }
+        interpolation_points(day_south, south_first, south_second, south_first_weight);
 
-        Real t0 = month_start(curr_mon);
-        Real t1;
-        if (next_mon > 11) {
-            // December interpolates toward the following January
-            next_mon = 0;
-            t1 = 365.0 + leap_day;
-        } else {
-            t1 = month_start(next_mon);
+        const bool has_latitude = m_latitude != nullptr;
+        amrex::Array4<const Real> latitude_arr{};
+        if (has_latitude) {
+            latitude_arr = m_latitude->const_array(mfi);
         }
-
-        const Real d_calday = m_calday;
-
-        // Setup device interpolation points
-        Real *d_lai_curr_ptr = d_lai_curr.data();
-        Real *d_lai_next_ptr = d_lai_next.data();
-        Real *d_sai_curr_ptr = d_sai_curr.data();
-        Real *d_sai_next_ptr = d_sai_next.data();
-        Gpu::copyAsync(Gpu::hostToDevice, lai_table[curr_mon].data(), lai_table[curr_mon].data()+num_landtypes, d_lai_curr_ptr);
-        Gpu::copyAsync(Gpu::hostToDevice, lai_table[next_mon].data(), lai_table[next_mon].data()+num_landtypes, d_lai_next_ptr);
-        Gpu::copyAsync(Gpu::hostToDevice, sai_table[curr_mon].data(), sai_table[curr_mon].data()+num_landtypes, d_sai_curr_ptr);
-        Gpu::copyAsync(Gpu::hostToDevice, sai_table[next_mon].data(), sai_table[next_mon].data()+num_landtypes, d_sai_next_ptr);
-        Gpu::streamSynchronize();
+        const Real* d_lai_table_ptr = d_lai_table.data();
+        const Real* d_sai_table_ptr = d_sai_table.data();
+        const int d_num_landtypes = num_landtypes;
+        const Real fallback_latitude = m_latitude_degrees;
 
         // Update LAI and SAI
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int)
@@ -3308,16 +3320,20 @@ void SLM::UpdateLAI (const amrex::MFIter &mfi)
                     // vegetation
                     const int ltype = landtype_arr(i,j,0) - 1;
 
-                    const Real lai_x = d_lai_curr_ptr[ltype];
-                    const Real lai_y = d_lai_next_ptr[ltype];
-
-                    const Real sai_x = d_sai_curr_ptr[ltype];
-                    const Real sai_y = d_sai_next_ptr[ltype];
+                    const bool southern = has_latitude ? latitude_arr(i, j, 0) < zero
+                                                       : fallback_latitude < zero;
+                    const int first = southern ? south_first : north_first;
+                    const int second = southern ? south_second : north_second;
+                    const Real lai_x = d_lai_table_ptr[first * d_num_landtypes + ltype];
+                    const Real lai_y = d_lai_table_ptr[second * d_num_landtypes + ltype];
+                    const Real sai_x = d_sai_table_ptr[first * d_num_landtypes + ltype];
+                    const Real sai_y = d_sai_table_ptr[second * d_num_landtypes + ltype];
+                    const Real first_weight = southern ? south_first_weight : north_first_weight;
 
                     // Update the LAI and SAI using interpolated values from the monthly tables
                     // NOTE: LAI + SAI is computed later when needed
-                    LAI_arr(i,j,0) = linear_interp(t0, t1, d_calday, lai_x, lai_y);
-                    SAI_arr(i,j,0) = linear_interp(t0, t1, d_calday, sai_x, sai_y);
+                    LAI_arr(i,j,0) = first_weight * lai_x + (one - first_weight) * lai_y;
+                    SAI_arr(i,j,0) = first_weight * sai_x + (one - first_weight) * sai_y;
                 }
             }
         });
