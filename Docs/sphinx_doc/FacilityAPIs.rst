@@ -21,7 +21,9 @@ documentation:
    **Experimental.** Submitting through these APIs is one possible path for workflows and agents. The supported way to
    run ERF at these facilities is the batch scripts in the facility guides (:ref:`sec:perlmutter_build_run`,
    :ref:`sec:aurora_build_run`). The IRI API is still changing (a version 2 is in development), and what each facility
-   accepts may change with it. None of the requests below has been submitted through the API as written.
+   accepts may change with it. Of the requests below, only the Perlmutter one-node request has been submitted through
+   the API: through NERSC's IRI API, it ran a short Couette case on one GPU node with all four GPUs. The Perlmutter
+   ensemble and both Polaris requests have not been submitted through the API yet.
 
 Put the token in ``IRI_TOKEN``, in the environment of the shell or the workflow that submits. Never write it into an
 inputs file, a run directory, a job request or the container's environment.
