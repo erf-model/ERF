@@ -13,6 +13,7 @@
 #include "ERF_NOAHMP.H"
 #include "ERF_Constants.H"
 #include "ERF_EOS.H"
+#include "ERF_NOAHMP_LevelDriver.H"
 #include "ERF_NOAHMP_ResultPolicy.H"
 #include "ERF_TypedInterp.H"
 #include "ERF_TerrainMetrics.H"
@@ -127,8 +128,10 @@ NOAHMP::interp_from_lev0 (const int& lev,
 bool
 NOAHMP::time_to_fire (const Real& elapsed_time)
 {
-    Real NOAH_time = static_cast<Real>(m_itimestep-1) * m_dtbl;
-    if (elapsed_time < NOAH_time) {
+    // ITIMESTEP starts at one when this level is made from its WRF input file.
+    // Convert ERF's global elapsed clock to time since that file's timestamp.
+    if (!noahmp_land_step_due(static_cast<double>(elapsed_time), m_time_origin,
+                              m_itimestep, static_cast<double>(m_dtbl))) {
         m_updated = false;
         return false;
     }

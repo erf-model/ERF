@@ -20,6 +20,14 @@
        wilting point with Noah-MP's wilting points and the single-precision limits of C1.
        TwoStream_SEBSnow now expects -999 for seb_ground_heat_flux at step 0.
 
+    -- Noah-MP with a WRFInput nest that starts after level 0 (a later Times in
+       erf.nc_init_file_<lev>): the nest's land model now steps on the nest's own clock, once
+       every NOAH_TIMESTEP from the nest's start. It had compared the level-0 elapsed time with
+       its own step count, which starts at the nest's start, and so took a land step on every
+       call until it caught up. Sibling nests at a level that runs its own land model must now
+       have the same Times; the run stops at initialization otherwise. Runs whose nests start
+       with level 0 do not change
+
     -- Anelastic runs with a refined level that touches an inflow face
        (<face>.type = "Inflow"): the projection of the refined level now keeps the inflow
        boundary value of the normal momentum on the fine faces of that domain face. The

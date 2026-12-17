@@ -6237,6 +6237,7 @@ ERF::ReadParameters ()
     if (solverChoice.init_type == InitType::WRFInput) {
         init_wrf_nest_hierarchy();
         lsm.Set_WRF_Nest_Hierarchy(&wrf_nest_hierarchy);
+        lsm.Set_Nest_Start_Times(&nc_init_file_start);
     }
 #endif
 
