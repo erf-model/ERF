@@ -9,7 +9,9 @@
 # 5. the run templates take the executable from ERF_EXE, default erf_cuda;
 # 6. no case data goes into an image: --variant-check refuses data files (NetCDF, GRIB, wrfinput/wrfbdy, met_em, plotfiles) beside the
 #    cache or in a --context directory, build_erf_container.sh --physics runs it on its own directory before anything else, the recipe
-#    copies no inputs deck in for the variant, and check_image.sh screens the image for the same files.
+#    copies no inputs deck in for the variant, and check_image.sh screens the image for the same files;
+# 7. the physics builds come before the erf_cuda build removes the source, erf_cuda_physics's sm_80 check is in the recipe, the checks
+#    mount the physics decks, and the variant check refuses a later FORCE and a line it cannot read.
 # Prints TESTS PASS or TESTS FAIL last.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -143,6 +145,36 @@ rc=$?
 grep -qE 'inputs_fft|inputs_over_flat|/opt/erf/check/physics' "$rec" && bad "the recipe copies a physics inputs deck into the image" \
   || ok "the recipe copies no physics inputs deck into the image"
 pin "$chk" "data_files /opt /pins" "check_image screens the image for data files"
+
+# 7. Order in the recipe, the decks mount, FORCE and unreadable lines.
+first_line() { grep -nF -- "$2" "$1" | head -n 1 | cut -d: -f1; }
+n_rm=$(first_line "$rec" 'rm -rf /src')
+n_fp=$(first_line "$rec" '/containers/scripts/build_erf_portable.sh erf-portable-cpu /opt/erf/bin/erf_full_physics')
+n_cp=$(first_line "$rec" '/containers/scripts/build_erf_portable.sh erf-portable-cuda-sm80 /opt/erf/bin/erf_cuda_physics')
+if [ -n "$n_rm" ] && [ -n "$n_fp" ] && [ -n "$n_cp" ] && [ "$n_fp" -lt "$n_rm" ] && [ "$n_cp" -lt "$n_rm" ]; then
+  ok "the physics builds come before the source is removed (lines $n_fp, $n_cp < $n_rm)"
+else bad "the physics builds are not before the source is removed (full ${n_fp:-none}, cuda ${n_cp:-none}, rm -rf /src ${n_rm:-none})"; fi
+pin "$rec" "cuobjdump --list-elf /opt/erf/bin/erf_cuda_physics | tee /pins/cuobjdump_physics.txt | grep -q 'sm_80'" "the recipe checks erf_cuda_physics is sm_80"
+bld=$here/build_erf_container.sh
+pin "$bld" 'mounts=(-v "$ctx/check-decks":/check-decks:ro -e ERF_CHECK_DECKS=/check-decks)' "the checks mount the physics decks"
+pin "$bld" '"$engine" run --rm "${mounts[@]}" "$tag"' "the check run uses the mounts"
+pin "$bld" 'DensityCurrent/inputs_fft" "$ctx/check-decks/inputs_fft"' "the FFT deck is copied for the mount"
+pin "$bld" 'ParticleTests/inputs_over_flat" "$ctx/check-decks/inputs_particles"' "the particle deck is copied for the mount"
+# Each plant in its own directory: the variant check also screens the cache's directory for data files.
+fd=$(mktemp -d -p "$tmp"); cp "$cm"/*.cmake "$fd/"
+printf 'set(ERF_ENABLE_FFT ON CACHE BOOL "")\nset(ERF_ENABLE_PARTICLES ON CACHE BOOL "")\ninclude(${CMAKE_CURRENT_LIST_DIR}/erf_portable_full.cmake)\nset(ERF_ENABLE_PARTICLES OFF CACHE BOOL "" FORCE)\n' > "$fd/forced.cmake"
+e=$(entries "$fd/forced.cmake" "$fd/erf_common.cmake")
+if grep -qxF 'ERF_ENABLE_PARTICLES:BOOL=ON' <<< "$e"; then bad "plant forced has particles ON to cmake"
+else
+  bash "$here/check_image.sh" --variant-check "$fd/forced.cmake" > "$tmp/forced.out" 2>&1
+  [ $? -eq 1 ] && grep -q 'VARIANT FAIL.*ERF_ENABLE_PARTICLES' "$tmp/forced.out" && ok "the variant check refuses a later FORCE OFF" \
+    || { bad "the variant check does not refuse a later FORCE OFF"; cat "$tmp/forced.out"; }
+fi
+ud=$(mktemp -d -p "$tmp"); cp "$cm"/*.cmake "$ud/"
+printf 'set(ERF_ENABLE_FFT ON CACHE BOOL "")\nset(ERF_ENABLE_PARTICLES ${X} CACHE BOOL "")\ninclude(${CMAKE_CURRENT_LIST_DIR}/erf_portable_full.cmake)\n' > "$ud/unreadable.cmake"
+bash "$here/check_image.sh" --variant-check "$ud/unreadable.cmake" > "$tmp/unreadable.out" 2>&1
+[ $? -eq 1 ] && grep -q 'VARIANT FAIL: cannot read' "$tmp/unreadable.out" && ok "the variant check refuses a line it cannot read" \
+  || { bad "the variant check does not refuse a line it cannot read"; cat "$tmp/unreadable.out"; }
 
 [ $fail -eq 0 ] && echo "TESTS PASS" || echo "TESTS FAIL"
 exit $fail
