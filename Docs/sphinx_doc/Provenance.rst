@@ -225,3 +225,63 @@ files, or particle-only files. Provenance is supplemental metadata: it does
 not change the physical checkpoint state or the checkpoint ``Header``. If the
 metadata is missing or invalid, ERF continues the restart and records the
 lineage as incomplete rather than refusing to read the checkpoint.
+
+.. _sec:RunMetadata:
+
+Run Metadata in job_info
+========================
+
+Beside the provenance block, ``job_info`` records three things a workflow needs to say where a run ran and what it was
+built from, so that one file per output is enough to describe the run.
+
+**The ERF commit of a build without git.** ``job_info`` names the ERF commit through ``git describe``, which finds nothing
+in a source tree with no ``.git`` -- a source tarball, as container builds use. Such a build can give the commit at
+configure time,
+
+.. code-block:: shell
+
+   cmake -DERF_SOURCE_COMMIT=<full commit> ...
+
+and ``job_info``, ``erf_exec --describe`` and ``--describe-json`` then name it, ``job_info`` under the usual
+``ERF       git hash:`` key. A tree that has ``.git`` still uses ``git describe``, and the option is ignored. The
+option applies to the configure it is given to and is not kept in the CMake cache, so give it on every configure: a
+newer tarball unpacked into the same tree and configured again without it names no commit, rather than the old one. The
+option is for CMake builds; a GNU Make build of a tree without ``.git`` names no ERF commit.
+
+**Where the run ran.** When a batch scheduler started the run, ``job_info`` names it and the job id it gave the run
+(from ``FLUX_JOB_ID``, ``SLURM_JOB_ID``, ``PBS_JOBID``, ``LSB_JOBID``, ``COBALT_JOBID`` or ``AWS_BATCH_JOB_ID``, the
+first one set; Flux comes first because it often runs inside another scheduler's allocation, and its job is the run's):
+
+.. code-block:: text
+
+   site:                    <the value of ERF_SITE, if set>
+   scheduler:               slurm
+   scheduler job id:        4242
+
+A job id is unique only within one scheduler at one site, so set ``ERF_SITE`` (for example in the batch script) to
+name the site; together the three lines name a batch job across sites. Nothing is written when no scheduler started the
+run and ``ERF_SITE`` is unset. Two cases need the workflow's help, through ``erf.job_info_extra`` below: a run started
+without one of these schedulers (a container task on a cloud service such as ECS sets none of the variables), and
+several runs packed into one batch job (they all see the same job id, so the line names the pack, not the run).
+
+A job id can identify a person's allocation, and a PBS job id also names the scheduler's server host
+(``<number>.<server>``). ``job_info`` travels with every plotfile and checkpoint, and tools that derive files from a
+plotfile can copy it too (AMReX's ``fextract`` does), so a workflow that publishes any of them should hash the job id.
+
+**What a workflow knows.** ``erf.job_info_extra = <file>`` copies that file, line for line, into every ``job_info`` the
+run writes, as its own section:
+
+.. code-block:: text
+
+   ===============================================================================
+    Workflow Information
+   ===============================================================================
+   image_digest: sha256:...
+   member: couette-a
+
+The file is read once, when the run writes its first ``job_info``, so every ``job_info`` of the run has the same section
+even if the workflow changes or removes the file later; a relative path is taken from the run's working directory.
+ERF does not read the file otherwise. Use it for what ERF cannot know: the container image digest, the hashes of the
+forcing files, an ensemble member's name. If the file cannot be read, the section says so and the run continues. A
+line equal to ``ERF_PROVENANCE_BEGIN`` or ``ERF_PROVENANCE_END`` is left out, with a note in its place, so that the file
+cannot add a second provenance block (which a restart would read as malformed lineage).

@@ -1402,6 +1402,15 @@ Examples of Usage of Additional Parameters
      Note that the time step can shrink by any factor; this only
      controls the extent to which it can grow.
 
+.. _inputs-run-metadata:
+
+Run Metadata
+============
+
+See :ref:`sec:RunMetadata` for what ``job_info`` records about where a run ran. The parameter documented there is
+
+* ``erf.job_info_extra``: a file copied, unchanged, into every ``job_info`` as a "Workflow Information" section.
+
 .. _inputs-restart-capability:
 
 Restart Capability

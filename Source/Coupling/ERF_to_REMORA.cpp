@@ -628,10 +628,10 @@ ERF::GetFillableAtmosToOceanLanes (bool state_contract,
                                    amrex::Vector<int>& can_fill) const
 {
     // Each entry restates PackAtmosphericStates' own gate for that lane, which
-    // is why this lives beside it: changing a pack gate - re-enabling an #if 0
-    // block included - means changing the matching line here. Report false and
-    // the driver withholds the lane; report true wrongly and the ocean reads the
-    // driver's prefill as an atmospheric value.
+    // is why this lives beside it: changing a pack gate means changing the
+    // matching line here. Report false and the driver withholds the lane; report
+    // true wrongly and the ocean reads the driver's prefill as an atmospheric
+    // value.
     //
     // A configuration predicate, like HasRadiation()/HasCloudWater(): the lane
     // will be written, not that any physics step has run.
@@ -648,8 +648,7 @@ ERF::GetFillableAtmosToOceanLanes (bool state_contract,
         can_fill[iVwind] = 1;                       // always packed from Vars::yvel
         can_fill[iPatm]  = 1;                       // always packed via getPgivenRTh
         can_fill[iTair]  = 1;                       // always packed via getTgivenRandRTh
-        // #if 0 below, pending Qair (RH vs specific humidity) semantics.
-        can_fill[iRH]    = 0;
+        can_fill[iRH]    = has_moisture ? 1 : 0;
         can_fill[iRain]  = has_precip ? 1 : 0;
         can_fill[iCloud] = (has_moisture &&
                             (solverChoice.moisture_indices.qc != -1 ||
@@ -725,10 +724,15 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
     // physics: they exist so the receiving model's flux formulas stay in their
     // valid domain over cells the atmosphere grid never covered. Wind is the one
     // field where zero is genuinely meaningful (calm), so it needs no special
-    // value. Units are the driver contract's: Pa and K, converted downstream.
+    // value. Zero humidity would be completely dry air, so it takes REMORA's
+    // default for remora.air_humidity (Hair in REMORA_DataStruct.H): keep the two
+    // the same. A value set in the REMORA deck does not reach here. Units are the
+    // driver contract's: Pa and K, converted downstream, and humidity as a
+    // relative humidity fraction.
     constexpr Real fallback_pressure_pa = Real(101325.0);   // sea-level standard
     constexpr Real fallback_temp_k      = Real(288.15);     // 15 C, standard
     constexpr Real fallback_wind_ms     = Real(0.0);        // calm
+    constexpr Real fallback_rh          = Real(0.776);      // remora.air_humidity's default
 
     auto& cons = vars_new[lev][Vars::cons];
     auto& xvel = vars_new[lev][Vars::xvel]; // XFace
@@ -1066,7 +1070,10 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
 
     // --- Humidity/Cloud/Rain ---
     if (has_moisture) {
-#if 0
+        // Relative humidity over liquid water, as a fraction: the vapor pressure over its
+        // saturation value, as in the rel_humidity plot variable. qv/qsat would be lower,
+        // since qv is a mixing ratio; REMORA multiplies this by its own saturation vapor
+        // pressure to get the vapor pressure back.
         if (iRH < static_cast<int>(states.size()) && states[iRH] != nullptr) {
             MultiFab tmp(ba2d_lev, dm, 1, 0);
             for (MFIter mfi(tmp, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
@@ -1078,20 +1085,14 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
                     const Real qv = c(i,j,k,RhoQ1_comp) / c(i,j,k,Rho_comp);
                     const Real p_pa = getPgivenRTh(c(i,j,k,RhoTheta_comp), qv);
                     const Real temp = getTgivenRandRTh(c(i,j,k,Rho_comp), c(i,j,k,RhoTheta_comp), qv);
-                    Real qsat = Real(0.0);
-                    erf_qsatw(temp, p_pa * Real(0.01), qsat, sat_method);
-                    t(i,j,k) = amrex::max(Real(0.0), amrex::min(Real(1.0),
-                                                                 qv / amrex::max(qsat, Real(1.0e-12))));
+                    const Real vapor_pressure = p_pa * qv / (RdoRv + qv);
+                    const Real rh = vapor_pressure / (Real(100.0) * erf_esatw(temp, sat_method));
+                    t(i,j,k) = amrex::max(Real(0.0), amrex::min(Real(1.0), rh));
                 });
             }
-            IntVect ratio = ba2d_lev.minimalBox().length() / states[iRH]->boxArray().minimalBox().length();
-            amrex::average_down(tmp, *states[iRH], 0, 1, ratio);
+            ApplyConservativeRemap(tmp, *states[iRH], weight_mf, index_mf, max_stencil_size, dst_mskr,
+                                   fallback_rh);
         }
-#else
-        amrex::ignore_unused(iRH);
-        // Avoiding unexercised moist assumptions: retain the driver-prefilled
-        // humidity lane until live ERF->REMORA Qair semantics are made explicit.
-#endif
         if (iCloud < static_cast<int>(states.size()) && states[iCloud] != nullptr) {
             const int qc_idx = solverChoice.moisture_indices.qc;
             const int qi_idx = solverChoice.moisture_indices.qi;

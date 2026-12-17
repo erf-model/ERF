@@ -9,6 +9,7 @@
 #include <AMReX_buildInfo.H>
 #include <ERF_NoahMPGitHash.H>
 #include <ERF_DescriptionWriter.H>
+#include <ERF_SourceCommit.H>
 #include <climits>
 
 #ifdef ERF_USE_NETCDF
@@ -56,7 +57,7 @@ void write_description (std::ostream& os, erf_description::Format format)
     erf_description::Writer writer(os, format);
     writer.value("schema_version", 1);
     writer.value("application", "ERF");
-    writer.optional_string("source_describe", amrex::buildInfoGetGitHash(1));
+    writer.optional_string("source_describe", ERFCommit());
     writer.value("dimension", AMREX_SPACEDIM); // always 3 for ERF
     writer.value("real_bits", static_cast<int>(sizeof(amrex::Real) * CHAR_BIT));
 #ifdef ERF_USE_PARTICLES
