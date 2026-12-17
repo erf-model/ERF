@@ -1,0 +1,116 @@
+#!/bin/bash
+# Offline checks of the erf-portable physics variant (FFT and Lagrangian particles). No image is built and nothing is fetched; needs bash
+# and cmake.   bash Build/containers/tests/test_containers.sh
+# 1. each physics feature cache, in the cache stack build_erf_portable.sh uses, gives its base executable's settings with FFT and particles ON
+#    and nothing else changed; the base caches are unchanged;
+# 2. build_erf_container.sh with no --physics gives the same build command as before; --physics adds PHYSICS=1 and a -physics tag;
+# 3. check_image.sh --variant-check refuses a cache without FFT or particles (as cmake reads it: the first CACHE set of a name wins);
+# 4. the image recipe and check carry the variant's own checks (its recorded configuration, cuFFT, the FFT library, the particle output);
+# 5. the run templates take the executable from ERF_EXE, default erf_cuda.
+# Prints TESTS PASS or TESTS FAIL last.
+set -u
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cm=$here/cmake
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+fail=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; fail=1; }
+
+# The cache entries cmake keeps for a stack of -C files, NAME:TYPE=VALUE, sorted (an empty project, so nothing is compiled).
+entries() {
+  local d; d=$(mktemp -d -p "$tmp") a=()
+  for f in "$@"; do a+=(-C "$f"); done
+  printf 'cmake_minimum_required(VERSION 3.20)\nproject(cache_probe NONE)\n' > "$d/CMakeLists.txt"
+  cmake -S "$d" -B "$d/b" "${a[@]}" > "$d/log" 2>&1 || { cat "$d/log"; return 1; }
+  cmake -LA -N "$d/b" | grep -E '^[A-Za-z_][A-Za-z0-9_]*:' | grep -vE '^CMAKE_(CACHEFILE_DIR|HOME_DIRECTORY|PROJECT_NAME|INSTALL_PREFIX)' | sort
+}
+
+# 1. The caches. The base files as merged (sha256); the variant adds files and changes none.
+declare -A BASE_SHA=(
+  [erf_portable_full]=1b2325122440bb7239e4d084bf3cc0c00d9f74cd861591a87c6174a711e16420
+  [erf_portable_gpu_features]=10ea7cec0aed52d22e24ac5e35a012c737cbbb686a0db074b1bbd671b0e0ac56
+  [erf_common]=06329c862a892efd0fdd10852c776eaa5e938c138fadc95d15478c54b2f694d9
+  [erf-portable-cpu]=d81c3628d369519508bd741eeebde5e11fbad3d18a8db07fed7021a449ec979c
+  [erf-portable-cuda-sm80]=5cabc520d8f1d56a57d41a23623c9d3b053df94eda1ebe834f6494e05cdb7364)
+for f in "${!BASE_SHA[@]}"; do
+  [ "$(sha256sum "$cm/$f.cmake" | cut -d' ' -f1)" = "${BASE_SHA[$f]}" ] || bad "$f.cmake changed"
+done
+ok "the base caches checked against their merged sha256"
+# base feature file, physics feature file, and the rest of the stack the image uses for that executable
+stack_full="erf_portable_toolchain_mpich erf_portable_fcompare erf_common erf-portable-cpu"
+stack_gpu="erf_portable_toolchain_mpich erf_portable_gpu_arch erf_common erf-portable-cuda-sm80"
+for pair in "erf_portable_full erf_portable_full_physics full" "erf_portable_gpu_features erf_portable_gpu_physics gpu"; do
+  set -- $pair; base=$1 phys=$2; rest=stack_$3
+  if [ ! -f "$cm/$phys.cmake" ]; then bad "$phys.cmake missing"; continue; fi
+  files_b=("$cm/$base.cmake"); files_p=("$cm/$phys.cmake")
+  for f in ${!rest}; do files_b+=("$cm/$f.cmake"); files_p+=("$cm/$f.cmake"); done
+  b=$(entries "${files_b[@]}") || { bad "$base stack does not configure"; continue; }
+  p=$(entries "${files_p[@]}") || { bad "$phys stack does not configure"; continue; }
+  grep -qxF 'ERF_ENABLE_FFT:BOOL=ON' <<< "$p" && grep -qxF 'ERF_ENABLE_PARTICLES:BOOL=ON' <<< "$p" && ok "$phys: FFT and particles ON" \
+    || bad "$phys: FFT or particles not ON"
+  changed=$(comm -3 <(grep -vE '^ERF_ENABLE_(FFT|PARTICLES):' <<< "$b") <(grep -vE '^ERF_ENABLE_(FFT|PARTICLES):' <<< "$p"))
+  [ -z "$changed" ] && ok "$phys: every other setting is $base's" || { bad "$phys differs from $base beyond FFT and particles:"; echo "$changed"; }
+  extra=$(grep -oE '^[[:space:]]*set\([A-Za-z0-9_]+' "$cm/$phys.cmake" | sed 's/.*set(//' | grep -vxE 'ERF_ENABLE_(FFT|PARTICLES)')
+  [ -z "$extra" ] && ok "$phys sets only FFT and particles" || bad "$phys also sets: $extra"
+  grep -qxF "include(\${CMAKE_CURRENT_LIST_DIR}/$base.cmake)" "$cm/$phys.cmake" && ok "$phys includes $base" || bad "$phys does not include $base.cmake"
+done
+
+# 2. The build command, printed by --dry-run before anything is fetched or built.
+c=0123456789abcdef0123456789abcdef01234567
+q() { printf '%q ' "$@"; }
+ctx=$tmp/ctx
+want=$(q docker build -f "$ctx/Containerfile.erf-portable" --build-arg ERF_COMMIT="$c" --build-arg ERF_SRC_SHA256='<erf-src.tar.gz sha256>' \
+         --build-arg JOBS=8 -t "erf-portable:${c:0:8}" "$ctx")
+got=$(CONTEXT_DIR=$ctx bash "$here/build_erf_container.sh" --dry-run --target erf-portable --erf "$c" --engine docker 2>/dev/null | grep '^BUILD ' | cut -c7-)
+[ "$got" = "$want" ] && ok "the default build command is unchanged" || { bad "default build command"; echo " want $want"; echo " got  $got"; }
+want=$(q docker build -f "$ctx/Containerfile.erf-portable" --build-arg ERF_COMMIT="$c" --build-arg ERF_SRC_SHA256='<erf-src.tar.gz sha256>' \
+         --build-arg JOBS=8 --build-arg PHYSICS=1 -t "erf-portable:${c:0:8}-physics" "$ctx")
+got=$(CONTEXT_DIR=$ctx bash "$here/build_erf_container.sh" --dry-run --physics --target erf-portable --erf "$c" --engine docker 2>/dev/null | grep '^BUILD ' | cut -c7-)
+[ "$got" = "$want" ] && ok "--physics: PHYSICS=1 and the -physics tag" || { bad "--physics build command"; echo " want $want"; echo " got  $got"; }
+CONTEXT_DIR=$ctx bash "$here/build_erf_container.sh" --dry-run --physics --target erf-portable-arm --erf "$c" --engine docker > "$tmp/arm.out" 2>&1
+[ $? -eq 2 ] && grep -q 'physics' "$tmp/arm.out" && ok "--physics is refused for erf-portable-arm" || bad "--physics not refused for erf-portable-arm"
+
+# 3. The variant check, held to cmake's own reading of each planted cache.
+cp "$cm"/*.cmake "$tmp/"
+sed 's/^set(ERF_ENABLE_RRTMGP ON /set(ERF_ENABLE_PARTICLES OFF CACHE BOOL "")\nset(ERF_ENABLE_RRTMGP ON /' "$cm/erf_portable_gpu_features.cmake" > "$tmp/gpu_particles_off.cmake"
+printf 'set(ERF_ENABLE_FFT OFF CACHE BOOL "")\nset(ERF_ENABLE_PARTICLES ON CACHE BOOL "")\ninclude(${CMAKE_CURRENT_LIST_DIR}/erf_portable_full.cmake)\n' > "$tmp/no_fft.cmake"
+printf 'include(${CMAKE_CURRENT_LIST_DIR}/erf_portable_full.cmake)\n' > "$tmp/no_particles.cmake"
+printf 'include(${CMAKE_CURRENT_LIST_DIR}/gpu_particles_off.cmake)\nset(ERF_ENABLE_FFT ON CACHE BOOL "")\nset(ERF_ENABLE_PARTICLES ON CACHE BOOL "")\n' > "$tmp/shadowed.cmake"
+for f in no_fft:ERF_ENABLE_FFT no_particles:ERF_ENABLE_PARTICLES shadowed:ERF_ENABLE_PARTICLES; do
+  name=${f%%:*} var=${f#*:}
+  e=$(entries "$tmp/$name.cmake" "$tmp/erf_common.cmake")
+  grep -qxF "$var:BOOL=ON" <<< "$e" && { bad "plant $name has $var ON to cmake"; continue; }
+  bash "$here/check_image.sh" --variant-check "$tmp/$name.cmake" > "$tmp/$name.out" 2>&1
+  [ $? -eq 1 ] && grep -q 'VARIANT FAIL' "$tmp/$name.out" && grep -q "$var" "$tmp/$name.out" && ok "the variant check refuses $name, naming $var" \
+    || { bad "the variant check does not refuse $name by name"; cat "$tmp/$name.out"; }
+done
+for phys in erf_portable_full_physics erf_portable_gpu_physics; do
+  [ -f "$cm/$phys.cmake" ] || { bad "$phys.cmake missing"; continue; }
+  bash "$here/check_image.sh" --variant-check "$cm/$phys.cmake" > "$tmp/$phys.out" 2>&1 && grep -q 'VARIANT PASS' "$tmp/$phys.out" \
+    && ok "the variant check passes $phys" || { bad "the variant check refuses $phys"; cat "$tmp/$phys.out"; }
+done
+
+# 4. The variant's checks in the recipe and in check_image.sh (text pins: they act only in a built image).
+rec=$here/Containerfile.erf-portable chk=$here/check_image.sh
+pin() {  # file fixed-string what
+  grep -qF -- "$2" "$1" && ok "$3" || bad "$3 (missing: $2)"
+}
+pin "$rec" "grep -qx 'ERF_ENABLE_FFT ON' /pins/erf_full_physics.build.txt" "the recipe checks erf_full_physics's recorded FFT"
+pin "$rec" "grep -qx 'ERF_ENABLE_PARTICLES ON' /pins/erf_full_physics.build.txt" "the recipe checks erf_full_physics's recorded particles"
+pin "$rec" "grep -qx 'ERF_ENABLE_FFT ON' /pins/erf_cuda_physics.build.txt" "the recipe checks erf_cuda_physics's recorded FFT"
+pin "$rec" "grep -qx 'ERF_ENABLE_PARTICLES ON' /pins/erf_cuda_physics.build.txt" "the recipe checks erf_cuda_physics's recorded particles"
+pin "$rec" "libcufft-13-0" "the runtime stage installs cuFFT for the variant"
+pin "$chk" "grep -q libcufft" "check_image requires cuFFT in erf_cuda_physics's ldd"
+pin "$chk" "grep -q libfftw3" "check_image requires FFTW in erf_full_physics's ldd"
+pin "$chk" "_particles/plt00001/tracer_particles/Header\" ]" "check_image requires the particle output"
+grep -E '^RUN .*libcufft' "$rec" | grep -q 'PHYSICS' && ok "cuFFT is installed only for the variant" || bad "cuFFT is not tied to PHYSICS"
+
+# 5. The run templates.
+for t in perlmutter/run_erf_portable.sbatch polaris/run_erf_portable.pbs polaris/run_erf_portable_hostmpi.pbs; do
+  f=$here/$t
+  grep -qxF 'ERF_EXE=${ERF_EXE:-erf_cuda}' "$f" && ! grep -q '/opt/erf/bin/erf_cuda\b' "$f" && grep -q '/opt/erf/bin/$ERF_EXE\|/opt/erf/bin/"$ERF_EXE"' "$f" \
+    && ok "$t takes ERF_EXE (default erf_cuda)" || bad "$t does not take the executable from ERF_EXE"
+done
+
+[ $fail -eq 0 ] && echo "TESTS PASS" || echo "TESTS FAIL"
+exit $fail
