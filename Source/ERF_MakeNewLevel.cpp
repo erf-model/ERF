@@ -1412,6 +1412,8 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
 void
 ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapping& dm)
 {
+    ResetFinerA2OPrecipSnapshot(lev);
+
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!auxiliary_inert_tracer,
         "M2 auxiliary inert tracer fixture does not support regrid/remake");
     //
@@ -2213,6 +2215,8 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
 void
 ERF::ClearLevel (int lev)
 {
+    ResetFinerA2OPrecipSnapshot(lev);
+
     if (lev < static_cast<int>(mynnedmf_state.size()) && mynnedmf_state[lev]) {
         mynnedmf_state[lev]->clear();
     }
@@ -2407,6 +2411,7 @@ ERF::make_lsm_at_level (int lev, bool from_regrid,
 #ifdef ERF_USE_NETCDF
         if (solverChoice.init_type == InitType::WRFInput) {
             lsm.Set_WRF_Nest_Hierarchy(&wrf_nest_hierarchy);
+            lsm.Set_Nest_Start_Times(&nc_init_file_start);
         }
 #endif
         IntVect RefRatio(1);

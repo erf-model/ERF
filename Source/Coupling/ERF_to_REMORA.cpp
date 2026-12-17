@@ -325,6 +325,65 @@ FillFromCoarser (MF& fine, const MF& crse, const amrex::IntVect& ratio)
         });
     }
 }
+
+// Puts a level's own remapped ocean values over the ones it took from the level below.
+// A cell the remap fully covers is simply replaced. A cell at the edge of the ocean's
+// refined patch is only partly covered, so it takes the area-weighted average
+//     cover * remapped + (1 - cover) * from below.
+// If the level below had no ocean value there, the cell takes the remapped value whole and
+// becomes valid. Cells with no valid remapped value (in_valid = 0) are unchanged.
+//
+// fields are the components sharing the flag valid; in, in_valid and cover are on any 2D
+// layout of the level.
+void
+ApplyFinerOceanFields (const amrex::Vector<amrex::MultiFab*>& fields, amrex::iMultiFab& valid,
+                       const amrex::Vector<const amrex::MultiFab*>& in,
+                       const amrex::iMultiFab& in_valid, const amrex::MultiFab& cover)
+{
+    using namespace amrex;
+    const BoxArray& ba = valid.boxArray();
+    const DistributionMapping& dm = valid.DistributionMap();
+    const int n = static_cast<int>(fields.size());
+    // A cell the inputs do not reach has no remapped value
+    MultiFab in_here(ba, dm, n, 0);
+    in_here.setVal(Real(0.0));
+    for (int m = 0; m < n; ++m) { in_here.ParallelCopy(*in[m], 0, m, 1); }
+    iMultiFab in_valid_here(ba, dm, 1, 0);
+    in_valid_here.setVal(0);
+    in_valid_here.ParallelCopy(in_valid, 0, 0, 1);
+    MultiFab cover_here(ba, dm, 1, 0);
+    cover_here.setVal(Real(0.0));
+    cover_here.ParallelCopy(cover, 0, 0, 1);
+    for (int m = 0; m < n; ++m) {
+        AMREX_ALWAYS_ASSERT(fields[m]->boxArray() == ba && fields[m]->DistributionMap() == dm);
+    }
+    for (MFIter mfi(valid, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box bx = mfi.tilebox();
+        auto const& v  = valid.array(mfi);
+        auto const& r  = in_here.const_array(mfi);
+        auto const& rv = in_valid_here.const_array(mfi);
+        auto const& c  = cover_here.const_array(mfi);
+        Array4<Real> f[3];
+        AMREX_ALWAYS_ASSERT(n <= 3);
+        for (int m = 0; m < n; ++m) { f[m] = fields[m]->array(mfi); }
+        const Array4<Real> f0 = f[0], f1 = (n > 1) ? f[1] : f[0], f2 = (n > 2) ? f[2] : f[0];
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            if (rv(i,j,k) == 0) { return; }
+            const Real frac = amrex::min(Real(1.0), amrex::max(Real(0.0), c(i,j,k)));
+            if (v(i,j,k) != 0) {
+                f0(i,j,k) = frac * r(i,j,k,0) + (Real(1.0) - frac) * f0(i,j,k);
+                if (n > 1) { f1(i,j,k) = frac * r(i,j,k,1) + (Real(1.0) - frac) * f1(i,j,k); }
+                if (n > 2) { f2(i,j,k) = frac * r(i,j,k,2) + (Real(1.0) - frac) * f2(i,j,k); }
+            } else {
+                f0(i,j,k) = r(i,j,k,0);
+                if (n > 1) { f1(i,j,k) = r(i,j,k,1); }
+                if (n > 2) { f2(i,j,k) = r(i,j,k,2); }
+                v(i,j,k) = 1;
+            }
+        });
+    }
+}
 }
 using namespace erf_detail_to_REMORA;
 
@@ -339,10 +398,12 @@ ERF::CoupledFieldsOnLevel (int lev)
 }
 
 // Each finer level takes the current, its coverage and the grid orientation of the level-0
-// cell it lies in, so it turns that current onto its axes as level 0 does. Levels below
-// lev_min keep what they were last given. Nothing to do before the first exchange.
+// cell it lies in, so it turns that current onto its axes as level 0 does. Where finer
+// gives the level its own current, that goes over it (ApplyFinerOceanFields) before the
+// next level takes it. Levels below lev_min keep what they were last given. Nothing to do
+// before the first exchange.
 void
-ERF::FillCoupledCurrentOnFinerLevels (int lev_min)
+ERF::FillCoupledCurrentOnFinerLevels (int lev_min, const FinerOceanState* finer)
 {
     lev_min = std::max(lev_min, 1);
     SurfaceLayer* surface_layer = m_SurfaceLayer[amrex::Orientation::zlo()].get();
@@ -367,6 +428,11 @@ ERF::FillCoupledCurrentOnFinerLevels (int lev_min)
         FillFromCoarser(DefineOnSurfaceLayout(f.current_east, ba2d[lev], dmap[lev]), *east, rr);
         FillFromCoarser(DefineOnSurfaceLayout(f.current_north, ba2d[lev], dmap[lev]), *north, rr);
         FillFromCoarser(DefineOnSurfaceLayout(f.current_valid, ba2d[lev], dmap[lev]), *valid, rr);
+        if (finer != nullptr && finer->has_current(lev)) {
+            ApplyFinerOceanFields({f.current_east.get(), f.current_north.get()}, *f.current_valid,
+                                  {finer->east[lev], finer->north[lev]}, *finer->valid[lev],
+                                  *finer->cover[lev]);
+        }
         if (rotate) {
             FillFromCoarser(DefineOnSurfaceLayout(f.cos_alpha, ba2d[lev], dmap[lev]), *cos_a, rr);
             FillFromCoarser(DefineOnSurfaceLayout(f.sin_alpha, ba2d[lev], dmap[lev]), *sin_a, rr);
@@ -383,10 +449,11 @@ ERF::FillCoupledCurrentOnFinerLevels (int lev_min)
     }
 }
 
-// Each finer level takes the SST and coverage of the level-0 cell it lies in. Levels below
-// lev_min keep what they were last given. Nothing to do before the first exchange.
+// Each finer level takes the SST and coverage of the level-0 cell it lies in, then its own
+// SST where finer gives one (ApplyFinerOceanFields). Levels below lev_min keep what
+// they were last given. Nothing to do before the first exchange.
 void
-ERF::FillCoupledSSTOnFinerLevels (int lev_min)
+ERF::FillCoupledSSTOnFinerLevels (int lev_min, const FinerOceanState* finer)
 {
     lev_min = std::max(lev_min, 1);
     SurfaceLayer* surface_layer = m_SurfaceLayer[amrex::Orientation::zlo()].get();
@@ -403,9 +470,42 @@ ERF::FillCoupledSSTOnFinerLevels (int lev_min)
         const amrex::IntVect rr = refRatio(lev - 1);
         FillFromCoarser(DefineOnSurfaceLayout(f.sst, ba2d[lev], dmap[lev]), *sst, rr);
         FillFromCoarser(DefineOnSurfaceLayout(f.sst_valid, ba2d[lev], dmap[lev]), *valid, rr);
+        if (finer != nullptr && finer->has_sst(lev)) {
+            ApplyFinerOceanFields({f.sst.get()}, *f.sst_valid, {finer->sst[lev]},
+                                  *finer->valid[lev], *finer->cover[lev]);
+        }
         surface_layer->update_coupled_sst_ptr(lev, f.sst.get(), f.sst_valid.get());
         sst   = f.sst.get();
         valid = f.sst_valid.get();
+    }
+}
+
+// Starts the rain snapshot of each finer level that has none, at the level's own time: before
+// the first step, and after a regrid for the levels it made or remade.
+void
+ERF::StartFinerA2OPrecipSnapshots ()
+{
+    if (m_a2o_precip_accum == nullptr) { return; }
+    if (static_cast<int>(m_a2o_precip_finer.size()) <= finest_level) {
+        m_a2o_precip_finer.resize(finest_level + 1);
+    }
+    for (int lev = 1; lev <= finest_level; ++lev) {
+        auto& p = m_a2o_precip_finer[lev];
+        if (p.accum != nullptr || !HasA2OPrecipSource(lev)) { continue; }
+        p.accum = std::make_unique<amrex::MultiFab>(ba2d[lev], dmap[lev], 1, 0);
+        p.rate  = std::make_unique<amrex::MultiFab>(ba2d[lev], dmap[lev], 1, 0);
+        SampleA2OPrecipAccumulation(*p.accum, lev);
+        p.rate->setVal(amrex::Real(0.0));
+        p.time = t_new[lev];
+    }
+}
+
+// Drops a finer level's rain snapshot, which is on the grids the level had.
+void
+ERF::ResetFinerA2OPrecipSnapshot (int lev)
+{
+    if (lev > 0 && lev < static_cast<int>(m_a2o_precip_finer.size())) {
+        m_a2o_precip_finer[lev] = A2OPrecipSnapshot{};
     }
 }
 
@@ -429,6 +529,7 @@ ERF::EvolveOneStep (double /*time*/, double /*dt_request*/)
         m_a2o_precip_rate->setVal(amrex::Real(0.0));
         m_a2o_precip_time = t_new[0];
     }
+    StartFinerA2OPrecipSnapshots();
 
     ComputeDt(step);
 
@@ -464,92 +565,62 @@ ERF::SetDriverAtmosToOceanStateContract (bool use_state_contract)
 
 void
 ERF::GetOceanToAtmosSurfaceLayout (amrex::BoxArray& ba,
-                                   amrex::DistributionMapping& dm)
+                                   amrex::DistributionMapping& dm, int lev)
 {
-    // The level-0 flattened cell layout.
-    // We take ba2d[0] directly and assert the shape the driver depends on.
+    // The level's flattened cell layout.
+    // We take ba2d[lev] directly and assert the shape the driver depends on.
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-        !ba2d.empty() && ba2d[0].size() == grids[0].size(),
-        "ERF::GetOceanToAtmosSurfaceLayout requires the level-0 2D layout after InitData.");
-    ba = ba2d[0];
-    dm = dmap[0];
+        lev >= 0 && lev < static_cast<int>(ba2d.size()) && ba2d[lev].size() == grids[lev].size(),
+        "ERF::GetOceanToAtmosSurfaceLayout requires the level's 2D layout after InitData.");
+    for (int n = 0; lev > 0 && n < static_cast<int>(grids[lev].size()); ++n) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            grids[lev][n].smallEnd(2) == geom[lev].Domain().smallEnd(2),
+            "ERF::GetOceanToAtmosSurfaceLayout: a refined level that exchanges fields with the "
+            "ocean must reach the ground everywhere.");
+    }
+    ba = ba2d[lev];
+    dm = dmap[lev];
 }
 
 void
 ERF::GetOceanToAtmosCellCenterLonLat (const amrex::MultiFab*& lon_cc,
-                                      const amrex::MultiFab*& lat_cc) const
+                                      const amrex::MultiFab*& lat_cc, int lev) const
 {
-    if (lon_m.empty() || lat_m.empty() ||
-        lon_m[0] == nullptr || lat_m[0] == nullptr) {
+    if (lev < 0 || lev >= static_cast<int>(lon_m.size()) || lev >= static_cast<int>(lat_m.size()) ||
+        lon_m[lev] == nullptr || lat_m[lev] == nullptr) {
         lon_cc = nullptr;
         lat_cc = nullptr;
         return;
     }
-    lon_cc = lon_m[0].get();
-    lat_cc = lat_m[0].get();
+    lon_cc = lon_m[lev].get();
+    lat_cc = lat_m[lev].get();
 }
 
 void
-ERF::GetLandMask (const amrex::iMultiFab*& lmask) const
+ERF::GetLandMask (const amrex::iMultiFab*& lmask, int lev) const
 {
-    if (lmask_lev.empty() || lmask_lev[0].empty() || lmask_lev[0][0] == nullptr) {
+    if (lev < 0 || lev >= static_cast<int>(lmask_lev.size()) || lmask_lev[lev].empty() ||
+        lmask_lev[lev][0] == nullptr) {
         lmask = nullptr;
         return;
     }
-    lmask = lmask_lev[0][0].get();
+    lmask = lmask_lev[lev][0].get();
 }
 
 bool
-ERF::HasA2OPrecipSource () const
+ERF::HasA2OPrecipSource (int lev) const
 {
     return micro != nullptr &&
-           surface_precip_has_any_source(micro->Get_Surface_Precip_Accumulation_Ptrs(0));
+           surface_precip_has_any_source(micro->Get_Surface_Precip_Accumulation_Ptrs(lev));
 }
 
 void
-ERF::SampleA2OPrecipAccumulation (amrex::MultiFab& accum_2d) const
+ERF::SampleA2OPrecipAccumulation (amrex::MultiFab& accum_2d, int lev) const
 {
     // Rain, snow, graupel and hail together, as liquid water: all of it reaches
-    // the ocean as fresh water. A scheme's total is taken when it has one, else
-    // the sum of its species, so nothing is counted twice (the rule of the 2D
-    // plotfile precipitation fields). The accumulators live in the k = klo plane
-    // of the level's 3D boxes; box n of accum_2d is box n of them.
-    using namespace amrex;
-    const SurfacePrecipAccumulationSources src = micro->Get_Surface_Precip_Accumulation_Ptrs(0);
-    const bool has_total   = surface_precip_has_source(src.total);
-    const bool has_rain    = surface_precip_has_source(src.rain);
-    const bool has_snow    = surface_precip_has_source(src.snow);
-    const bool has_graupel = surface_precip_has_source(src.graupel);
-    const bool has_hail    = surface_precip_has_source(src.hail);
-    const Real f_total   = src.total.native_to_kg_m2;
-    const Real f_rain    = src.rain.native_to_kg_m2;
-    const Real f_snow    = src.snow.native_to_kg_m2;
-    const Real f_graupel = src.graupel.native_to_kg_m2;
-    const Real f_hail    = src.hail.native_to_kg_m2;
-    const int klo = geom[0].Domain().smallEnd(2);
-
-    for (MFIter mfi(accum_2d, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-        const Box bx = mfi.tilebox();
-        auto a = accum_2d.array(mfi);
-        const auto total   = has_total   ? src.total.accum->const_array(mfi)   : Array4<const Real>{};
-        const auto rain    = has_rain    ? src.rain.accum->const_array(mfi)    : Array4<const Real>{};
-        const auto snow    = has_snow    ? src.snow.accum->const_array(mfi)    : Array4<const Real>{};
-        const auto graupel = has_graupel ? src.graupel.accum->const_array(mfi) : Array4<const Real>{};
-        const auto hail    = has_hail    ? src.hail.accum->const_array(mfi)    : Array4<const Real>{};
-        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-        {
-            Real v = Real(0.0);
-            if (has_total) {
-                v = total(i,j,klo) * f_total;
-            } else {
-                if (has_rain)    { v += rain(i,j,klo)    * f_rain; }
-                if (has_snow)    { v += snow(i,j,klo)    * f_snow; }
-                if (has_graupel) { v += graupel(i,j,klo) * f_graupel; }
-                if (has_hail)    { v += hail(i,j,klo)    * f_hail; }
-            }
-            a(i,j,k) = v;
-        });
-    }
+    // the ocean as fresh water. A box that does not reach the ground gets zero.
+    surface_precip_accum_k0(accum_2d, micro->Get_Surface_Precip_Accumulation_Ptrs(lev),
+                            geom[lev].Domain().smallEnd(2));
 }
 
 void
@@ -631,7 +702,8 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
                             const amrex::MultiFab& weight_mf,
                             const amrex::iMultiFab& index_mf,
                             int max_stencil_size,
-                            const amrex::MultiFab* dst_mskr)
+                            const amrex::MultiFab* dst_mskr,
+                            int lev)
 {
     using namespace amrex;
 
@@ -658,15 +730,14 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
     constexpr Real fallback_temp_k      = Real(288.15);     // 15 C, standard
     constexpr Real fallback_wind_ms     = Real(0.0);        // calm
 
-    const int lev   = 0;
-
     auto& cons = vars_new[lev][Vars::cons];
     auto& xvel = vars_new[lev][Vars::xvel]; // XFace
     auto& yvel = vars_new[lev][Vars::yvel]; // YFace
 
     const bool has_moisture  = (solverChoice.moisture_type != MoistureType::None);
-    // Level 0 only, matching HasRadiation(); lev is 0 throughout this routine.
-    const bool has_radiation = HasRadiation();
+    // Configured on level 0 (HasRadiation) and made on this level
+    const bool has_radiation = HasRadiation() && lev < static_cast<int>(rad_fluxes.size()) &&
+                               rad_fluxes[lev] != nullptr;
 
     amrex::ignore_unused(has_moisture, has_radiation);
 
@@ -681,26 +752,54 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
     // and one that packs after every step gets each step's. A pack at the time of
     // the previous one (nothing elapsed) repeats that pack's rate. Negative
     // differences are clamped: REMORA reads negative rain as snow.
-    const MultiFab* precip_rate = m_a2o_precip_rate.get();
-    if (precip_rate != nullptr && t_new[lev] > m_a2o_precip_time) {
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_a2o_precip_accum->boxArray() == ba2d_lev &&
-                                         m_a2o_precip_accum->DistributionMap() == dm,
-            "PackAtmosphericStates: the level-0 layout changed under the precipitation snapshot.");
+    // Each level keeps its own snapshot (EvolveOneStep makes them).
+    const bool finer_snapshot = lev > 0 && lev < static_cast<int>(m_a2o_precip_finer.size());
+    MultiFab* precip_accum = (lev == 0) ? m_a2o_precip_accum.get()
+                           : (finer_snapshot ? m_a2o_precip_finer[lev].accum.get() : nullptr);
+    MultiFab* precip_rate_mf = (lev == 0) ? m_a2o_precip_rate.get()
+                             : (finer_snapshot ? m_a2o_precip_finer[lev].rate.get() : nullptr);
+    Real& precip_time = (lev == 0 || !finer_snapshot) ? m_a2o_precip_time
+                                                      : m_a2o_precip_finer[lev].time;
+    const MultiFab* precip_rate = precip_rate_mf;
+    if (precip_rate != nullptr && t_new[lev] > precip_time) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(precip_accum->boxArray() == ba2d_lev &&
+                                         precip_accum->DistributionMap() == dm,
+            "PackAtmosphericStates: the level's layout changed under the precipitation snapshot.");
         MultiFab accum_now(ba2d_lev, dm, 1, 0);
-        SampleA2OPrecipAccumulation(accum_now);
-        const Real inv_elapsed = Real(1.0) / (t_new[lev] - m_a2o_precip_time);
+        SampleA2OPrecipAccumulation(accum_now, lev);
+        const Real inv_elapsed = Real(1.0) / (t_new[lev] - precip_time);
         for (MFIter mfi(accum_now, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             Box bx = mfi.tilebox();
             auto const& now  = accum_now.const_array(mfi);
-            auto        prev = m_a2o_precip_accum->array(mfi);
-            auto        rate = m_a2o_precip_rate->array(mfi);
+            auto        prev = precip_accum->array(mfi);
+            auto        rate = precip_rate_mf->array(mfi);
             ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 rate(i,j,k) = amrex::max(Real(0.0), now(i,j,k) - prev(i,j,k)) * inv_elapsed;
                 prev(i,j,k) = now(i,j,k);
             });
         }
-        m_a2o_precip_time = t_new[lev];
+        precip_time = t_new[lev];
     }
+
+    // The orientation of this level's grid, for the vectors: level 0's is kept for the
+    // surface layer (SetCouplerGridRotation), a finer level's is made from its own lat/lon
+    const MultiFab* cos_alpha = nullptr;
+    const MultiFab* sin_alpha = nullptr;
+    MultiFab cos_alpha_lev, sin_alpha_lev;
+    auto set_rotation = [&] () {
+        if (lev == 0) {
+            SetCouplerGridRotation();
+            cos_alpha = m_coupler_cos_alpha.get();
+            sin_alpha = m_coupler_sin_alpha.get();
+        } else if (lev < static_cast<int>(lat_m.size()) && lev < static_cast<int>(lon_m.size()) &&
+                   lat_m[lev] != nullptr && lon_m[lev] != nullptr) {
+            cos_alpha_lev.define(ba2d_lev, dm, 1, 0);
+            sin_alpha_lev.define(ba2d_lev, dm, 1, 0);
+            fill_grid_rotation(cos_alpha_lev, sin_alpha_lev, *lat_m[lev], *lon_m[lev], geom[lev]);
+            cos_alpha = &cos_alpha_lev;
+            sin_alpha = &sin_alpha_lev;
+        }
+    };
 
     const bool flux_mode = (states.size() == nFluxLanes);
     if (flux_mode) {
@@ -753,26 +852,26 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
         // from the faces to the centers first; REMORA turns the stress to its own axes at
         // its rho points and averages it to its u and v points, as ROMS does with the
         // stress COAWST sends it from WRF.
-        // A surface flux at level 0's cells: made on each level by fill(l, out) and averaged
-        // down from the levels above, so that under a finer level level 0 holds the mean of
-        // that level's fluxes rather than its own coarse estimate of them. has(l) says
-        // whether level l has the field; level 0 must.
-        auto level0_composite = [&] (int ncomp, auto&& has, auto&& fill) {
+        // A surface flux at this level's cells: made on it and each finer level by
+        // fill(l, out) and averaged down from the levels above, so that under a finer level
+        // this one holds the mean of that level's fluxes rather than its own coarse estimate
+        // of them. has(l) says whether level l has the field; this level must.
+        auto level_composite = [&] (int ncomp, auto&& has, auto&& fill) {
             Vector<MultiFab> per_level(finest_level + 1);
-            for (int l = 0; l <= finest_level; ++l) {
+            for (int l = lev; l <= finest_level; ++l) {
                 if (has(l)) {
                     per_level[l].define(ba2d[l], dmap[l], ncomp, 0);
                     fill(l, per_level[l]);
                 }
             }
-            for (int l = finest_level; l > 0; --l) {
+            for (int l = finest_level; l > lev; --l) {
                 if (per_level[l].ok() && per_level[l-1].ok()) {
                     const IntVect rr = refRatio(l - 1);
                     amrex::average_down(per_level[l], per_level[l-1], 0, ncomp,
                                         IntVect(AMREX_D_DECL(rr[0], rr[1], 1)));
                 }
             }
-            return std::move(per_level[0]);
+            return std::move(per_level[lev]);
         };
 
         const bool want_taux = iTauX < static_cast<int>(states.size()) && states[iTauX] != nullptr;
@@ -781,16 +880,16 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
                 Tau[lev][TauType::tau13] != nullptr && Tau[lev][TauType::tau23] != nullptr,
                 "Flux-mode coupling of the surface stress requires Tau; enable diffusion or a surface_layer bc");
-            SetCouplerGridRotation();
-            // Along the grid axes on every level, then turned east and north on level 0
-            MultiFab tau_en = level0_composite(2,
+            set_rotation();
+            // Along the grid axes on every level, then turned east and north on this one
+            MultiFab tau_en = level_composite(2,
                 [&] (int l) { return Tau[l][TauType::tau13] != nullptr &&
                                      Tau[l][TauType::tau23] != nullptr; },
                 [&] (int l, MultiFab& out) {
                     FillEastNorth(out, *Tau[l][TauType::tau13], *Tau[l][TauType::tau23], klo,
                                   nullptr, nullptr);
                 });
-            RotateGridToEarth(tau_en, m_coupler_cos_alpha.get(), m_coupler_sin_alpha.get());
+            RotateGridToEarth(tau_en, cos_alpha, sin_alpha);
             if (want_taux) {
                 MultiFab tau_east(tau_en, amrex::make_alias, 0, 1);
                 ApplyConservativeRemap(tau_east, *states[iTauX], weight_mf, index_mf,
@@ -814,7 +913,7 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
 
         if (iSHflux < static_cast<int>(states.size()) && states[iSHflux] != nullptr &&
             has_hfx(lev)) {
-            MultiFab tmp = level0_composite(1, has_hfx, [&] (int l, MultiFab& out) {
+            MultiFab tmp = level_composite(1, has_hfx, [&] (int l, MultiFab& out) {
                 for (MFIter mfi(out, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
                     Box bx = mfi.tilebox();
                     auto const& hfx = SFS_hfx3_lev[l]->const_array(mfi);
@@ -831,7 +930,7 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
 
         if (iLHflux < static_cast<int>(states.size()) && states[iLHflux] != nullptr &&
             has_qfx(lev)) {
-            MultiFab tmp = level0_composite(1, has_qfx, [&] (int l, MultiFab& out) {
+            MultiFab tmp = level_composite(1, has_qfx, [&] (int l, MultiFab& out) {
                 for (MFIter mfi(out, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
                     Box bx = mfi.tilebox();
                     auto const& qfx = SFS_q1fx3_lev[l]->const_array(mfi);
@@ -879,7 +978,7 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
 
         if (iFluxEvap < static_cast<int>(states.size()) && states[iFluxEvap] != nullptr &&
             has_qfx(lev)) {
-            MultiFab tmp = level0_composite(1, has_qfx, [&] (int l, MultiFab& out) {
+            MultiFab tmp = level_composite(1, has_qfx, [&] (int l, MultiFab& out) {
                 for (MFIter mfi(out, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
                     Box bx = mfi.tilebox();
                     auto const& qfx = SFS_q1fx3_lev[l]->const_array(mfi);
@@ -904,10 +1003,9 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
     if ((iUwind < static_cast<int>(states.size()) && states[iUwind] != nullptr) ||
         (iVwind < static_cast<int>(states.size()) && states[iVwind] != nullptr)) {
 
-        SetCouplerGridRotation();
+        set_rotation();
         MultiFab wind_en(ba2d_lev, dm, 2, 0);  // comp0 = east, comp1 = north
-        FillEastNorth(wind_en, xvel, yvel, klo,
-                      m_coupler_cos_alpha.get(), m_coupler_sin_alpha.get());
+        FillEastNorth(wind_en, xvel, yvel, klo, cos_alpha, sin_alpha);
 
         if (iUwind < static_cast<int>(states.size()) && states[iUwind] != nullptr) {
             MultiFab u_east(wind_en, amrex::make_alias, 0, 1);
@@ -1085,9 +1183,41 @@ ERF::SetCouplerGridRotation ()
 }
 
 void
+ERF::ApplyOceanSurfaceStateOnLevels (const amrex::Vector<amrex::Vector<amrex::MultiFab*>>& state,
+                                     const amrex::Vector<const amrex::iMultiFab*>& erf_coverage,
+                                     const amrex::Vector<const amrex::MultiFab*>& cover_fraction,
+                                     double time)
+{
+    if (state.empty()) { return; }
+    const int nlev = static_cast<int>(state.size());
+    FinerOceanState finer;
+    finer.sst.assign(nlev, nullptr);
+    finer.east.assign(nlev, nullptr);
+    finer.north.assign(nlev, nullptr);
+    finer.valid.assign(nlev, nullptr);
+    finer.cover.assign(nlev, nullptr);
+    for (int lev = 1; lev < nlev; ++lev) {
+        const auto& s = state[lev];
+        if (s.empty() || lev >= static_cast<int>(erf_coverage.size()) || erf_coverage[lev] == nullptr ||
+            lev >= static_cast<int>(cover_fraction.size()) || cover_fraction[lev] == nullptr) {
+            continue;
+        }
+        finer.valid[lev] = erf_coverage[lev];
+        finer.cover[lev] = cover_fraction[lev];
+        finer.sst[lev] = s[0];
+        if (s.size() > 2) {
+            finer.east[lev]  = s[1];
+            finer.north[lev] = s[2];
+        }
+    }
+    ApplyOceanSurfaceState(state[0], time, erf_coverage.empty() ? nullptr : erf_coverage[0], &finer);
+}
+
+void
 ERF::ApplyOceanSurfaceState (const amrex::Vector<amrex::MultiFab*>& state,
                              double time,
-                             const amrex::iMultiFab* erf_coverage)
+                             const amrex::iMultiFab* erf_coverage,
+                             const FinerOceanState* finer)
 {
     // The surface current (state[1], state[2]), on every call: the coupler hands over the
     // current of its last exchange, and turning it to the grid faces is cheap
@@ -1130,7 +1260,7 @@ ERF::ApplyOceanSurfaceState (const amrex::Vector<amrex::MultiFab*>& state,
                                                       m_coupled_current_valid.get(),
                                                       m_coupler_cos_alpha.get(),
                                                       m_coupler_sin_alpha.get());
-        FillCoupledCurrentOnFinerLevels();
+        FillCoupledCurrentOnFinerLevels(1, finer);
     } else if (state.size() > 2 && state[1] != nullptr && state[2] != nullptr &&
                !m_warned_coupled_current_declined) {
         m_warned_coupled_current_declined = true;
@@ -1177,7 +1307,7 @@ ERF::ApplyOceanSurfaceState (const amrex::Vector<amrex::MultiFab*>& state,
     if (m_SurfaceLayer[amrex::Orientation::zlo()]) {
         m_SurfaceLayer[amrex::Orientation::zlo()]->update_coupled_sst_ptr(
             0, m_coupled_sst.get(), m_coupled_sst_valid.get());
-        FillCoupledSSTOnFinerLevels();
+        FillCoupledSSTOnFinerLevels(1, finer);
     }
 
     // Diagnostics only from here on. The driver calls this once per exchange with

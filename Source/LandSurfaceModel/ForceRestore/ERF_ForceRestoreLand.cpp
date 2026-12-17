@@ -65,6 +65,7 @@ ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
     m_c1_noted.resize(nlevs_max, 0);
     m_c1_ready.resize(nlevs_max, 0);
     m_share_formed.resize(nlevs_max, 0);
+    m_restore_formed.resize(nlevs_max, 0);
     m_lai.resize(nlevs_max, std::numeric_limits<Real>::quiet_NaN());
     m_lai_time.resize(nlevs_max, std::numeric_limits<double>::quiet_NaN());
     m_q_sfc.resize(nlevs_max);
@@ -113,8 +114,10 @@ ForceRestoreLand::define_level (int lev,
     m_hfx_sfc[lev]->setVal(rad_choice.seb_hfx_default);
     m_lh_sfc[lev]->setVal(rad_choice.seb_lh_default);
     m_grdflx_sfc[lev]->setVal(rad_choice.seb_grdflx_default);
-    // No update has run on the level yet: no heat has been conducted to the deep soil.
+    // No update has run on the level yet: no heat has been conducted to the deep soil, and
+    // fill_ground_heat_flux writes -999 until one does.
     m_restore_flux[lev]->setVal(Real(0.0));
+    if (lev < static_cast<int>(m_restore_formed.size())) { m_restore_formed[lev] = 0; }
     m_q_sfc[lev]->setVal(rad_choice.seb_q_sfc_default);
     m_t_deep[lev]->setVal(rad_choice.seb_t_deep_default);
     m_q_deep[lev]->setVal(rad_choice.seb_q_deep_default);
@@ -382,15 +385,23 @@ ForceRestoreLand::residual (int lev, const MultiFab* footprint, const iMultiFab*
 }
 
 bool
-ForceRestoreLand::fill_ground_heat_flux (int lev, MultiFab& dst, int dst_comp) const
+ForceRestoreLand::fill_ground_heat_flux (int lev, MultiFab& dst, int dst_comp,
+                                         const MultiFab* footprint,
+                                         const iMultiFab* land_mask) const
 {
     if (!defined(lev)) { return false; }
+    // With the prognostic update, its term is not known before the level's first step (the
+    // initial plotfile, a restart, a regrid): not checkpointed, so the caller writes -999.
+    if (seb_prognostic_active() && m_restore_formed[lev] == 0) { return false; }
     // As the other 2D outputs (plotfile2d::fill_component_from_klevel): the destination
     // defines the layout and is on the level's 2D grids.
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
         dst.boxArray() == m_grdflx_sfc[lev]->boxArray() &&
         dst.DistributionMap() == m_grdflx_sfc[lev]->DistributionMap(),
         "ForceRestoreLand::fill_ground_heat_flux: the destination is not on the level's 2D grids");
+    seb_assert_land_mask_layout(land_mask, dst, "ForceRestoreLand::fill_ground_heat_flux");
+    assert_footprint_layout(footprint, dst, "ForceRestoreLand::fill_ground_heat_flux");
+    const bool skip_footprints = (footprint != nullptr);
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
@@ -399,7 +410,15 @@ ForceRestoreLand::fill_ground_heat_flux (int lev, MultiFab& dst, int dst_comp) c
         const Array4<Real> out = dst.array(mfi);
         const Array4<const Real> g = m_grdflx_sfc[lev]->const_array(mfi);
         const Array4<const Real> r = m_restore_flux[lev]->const_array(mfi);
+        const auto foot_arr = skip_footprints ? footprint->const_array(mfi) : Array4<const Real>{};
+        const SEBLandMaskView lmask = seb_land_mask_view(land_mask, mfi);
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            // A column the balance does not update (a building footprint or water, when
+            // given) takes the missing value, as the other per-column outputs do.
+            if ((skip_footprints && foot_arr(i, j, 0) > Real(0.5)) || lmask.water(i, j)) {
+                out(i, j, k, dst_comp) = Real(-999.0);
+                return;
+            }
             out(i, j, k, dst_comp) = g(i, j, 0) + r(i, j, 0);
         });
     }
@@ -769,6 +788,8 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(dt_step > 0.0 && std::isfinite(dt_step),
         "ForceRestoreLand: the force-restore update needs a positive, finite dt_step");
     const RadChoice& rad_choice = *m_rad;
+    // Every path below sets m_restore_flux (zero where a land-surface model owns T_s).
+    m_restore_formed[lev] = 1;
 
     // Once, at the coarsest level (the longest step): new snow lowers the heat capacity of
     // the surface, and with it the largest step the explicit balance takes without
@@ -1153,7 +1174,8 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             dt_step, ForceRestoreHydrology::params(rad_choice),
             m_precip.rain(lev, dt_step),
             snow_on ? m_snow.soil_water(lev) : nullptr,
-            land_mask, ice_on ? m_soil_ice.ice(lev) : nullptr, c1_field);
+            land_mask, ice_on ? m_soil_ice.ice(lev) : nullptr, c1_field,
+            snow_on ? share_field : nullptr);
         if (m_q_sfc[lev]->contains_nan(0, 1, 0) || m_q_deep[lev]->contains_nan(0, 1, 0) ||
             m_t_deep[lev]->contains_nan(0, 1, 0)) {
             amrex::Abort("ForceRestoreLand: non-finite soil water or deep temperature "

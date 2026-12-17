@@ -1280,7 +1280,7 @@ public:
    * - erf.radiation.seb_prognostic_t_min_k (real, optional, default 200.0)
    * - erf.radiation.seb_prognostic_t_max_k (real, optional, default 340.0)
    * - erf.radiation.seb_prognostic_q_min (real, optional, default 0.0, clamped to [0, 1])
-   * - erf.radiation.seb_prognostic_q_max (real, optional, default 1.0, clamped to [0, 1])
+   * - erf.radiation.seb_prognostic_q_max (real, optional, default 1.0, clamped to [0, 1]; with seb_moisture_c1_from_soil, seb_soil_type_from_file and rain, at least the porosity of each map category with C1 on land; stops at start-up otherwise)
    * - erf.radiation.seb_precipitation_source (string "none"|"microphysics", optional, default "none")
    * - erf.radiation.seb_soil_porosity (real, needed with rain or the deep reservoir unless seb_soil_type, in (0, 1]; above fc with drainage; at most seb_prognostic_q_max with rain)
    * - erf.radiation.seb_deep_prognostic_enable (bool, optional, default false)
@@ -2395,6 +2395,8 @@ public:
                        std::to_string(seb_soil_porosity) + ") with seb_precipitation_source = "
                        "microphysics: a lower cap would remove rain without counting it as runoff");
       }
+      // With C1 from the soil and a soil map, ERF::init_seb_type_maps checks the cap
+      // against the porosity of each soil category that holds land columns.
   }
 
   /**

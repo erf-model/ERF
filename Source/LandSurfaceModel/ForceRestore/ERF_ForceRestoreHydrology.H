@@ -151,6 +151,11 @@ amrex::Real force_restore_rain_rate (amrex::Real accum_end, amrex::Real accum_st
  *                       integrated over the step: SEBMoistureC1) with
  *                       erf.radiation.seb_moisture_c1_from_soil, whose porosity also bounds
  *                       q_s; default-constructed, C1 = 1 and prm.w_sat
+ * @param[in]     p_column_only the part of p [kg/m^2/s] that enters the column (q_deep) and
+ *                       not the surface layer, in [0, p]; 0 by default. With C1 from the
+ *                       soil the balance takes only the bare-soil share of the evaporation
+ *                       from q_s, so the sublimation the snow layer returns enters q_s at
+ *                       that share and the column in full (ForceRestoreHydrology::step).
  * @return the water that left the column, and any deficit
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -160,7 +165,8 @@ force_restore_hydrology_step (amrex::Real& q_s, amrex::Real& q_deep, amrex::Real
                               const ForceRestoreHydrologyParams& prm,
                               amrex::Real w_sf = amrex::Real(0.0),
                               amrex::Real w_pf = amrex::Real(0.0),
-                              const SEBMoistureC1& c1 = SEBMoistureC1{}) noexcept
+                              const SEBMoistureC1& c1 = SEBMoistureC1{},
+                              amrex::Real p_column_only = amrex::Real(0.0)) noexcept
 {
     ForceRestoreHydrologyFluxes out;
     // The pore space the ice leaves to liquid water (B00 Eq. 16) and the field capacity
@@ -181,6 +187,10 @@ force_restore_hydrology_step (amrex::Real& q_s, amrex::Real& q_deep, amrex::Real
     if (!prm.rain) { p = zero; }
     if (!amrex::Math::isfinite(p)) { p = zero; }
     if (!amrex::Math::isfinite(e)) { e = zero; }
+    if (!(p_column_only > zero)) { p_column_only = zero; }
+    p_column_only = amrex::min(p_column_only, p);
+    // The water into the surface layer.
+    const amrex::Real p_s = p - p_column_only;
 
     // Rain into the surface layer: NP89 Eq. (11), first term, with d_1 = d_s and C1 = 1, or
     // the column's C1 integrated over the step (SEBMoistureC1::advance).
@@ -190,20 +200,20 @@ force_restore_hydrology_step (amrex::Real& q_s, amrex::Real& q_deep, amrex::Real
     // is the change of the water potential Phi from q_s to w_sat; the rest runs off.
     amrex::Real surface_runoff = zero;
     if (prm.rain && c1.active()) {
-        const amrex::Real x = dt * p / (rhor * prm.d_s);
+        const amrex::Real x = dt * p_s / (rhor * prm.d_s);
         const amrex::Real q_rain = c1.advance(q_s, x);
         if (q_rain > w_sat_s) {
             const amrex::Real fits = amrex::max(amrex::Real(0.0), c1.phi(w_sat_s) - c1.phi(q_s));
-            surface_runoff = amrex::min(rhor * prm.d_s * amrex::max(amrex::Real(0.0), x - fits), p * dt);
+            surface_runoff = amrex::min(rhor * prm.d_s * amrex::max(amrex::Real(0.0), x - fits), p_s * dt);
             q_s = w_sat_s;
             out.runoff += surface_runoff;
         } else {
             q_s = q_rain;
         }
     } else if (prm.rain) {
-        q_s += dt * p / (rhor * prm.d_s);
+        q_s += dt * p_s / (rhor * prm.d_s);
         if (q_s > w_sat_s) {
-            surface_runoff = amrex::min(rhor * prm.d_s * (q_s - w_sat_s), p * dt);
+            surface_runoff = amrex::min(rhor * prm.d_s * (q_s - w_sat_s), p_s * dt);
             q_s = w_sat_s;
             out.runoff += surface_runoff;
         }

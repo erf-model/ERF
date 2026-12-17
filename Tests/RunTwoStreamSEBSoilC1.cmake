@@ -10,13 +10,21 @@
 #   veg_on, veg_off     the same pair on VEG_INPUT (loam under grassland, the surface layer
 #              with the balance's moisture): C1 takes the bare-soil share of the latent
 #              heat only, and the transpiration does not leave the surface layer;
+#   veg_melt_on, veg_melt_off   the veg pair under the melt legs' snow: the snow's
+#              sublimation, part of the evaporation, returns to the surface layer at the
+#              bare-soil share only, the share the balance took from it;
 #   restart    the on leg checkpointed half-way and restarted: its last 2D plotfile equals
 #              the on leg's;
 #   two_level  the on leg with a level 1 made half-way over the middle half of x
 #              (regridded every step, no subcycling): level 1 checked as level 0;
 #   map        the WRFInput_SEBTypeMaps deck with erf.radiation.seb_soil_type_from_file and
 #              the input: each land column takes C1 of its own ISLTYP. Run only with MAP_DIR
-#              (a build with NetCDF and Python's netCDF4).
+#              (a build with NetCDF and Python's netCDF4);
+#   qmax_loam, qmax_silt, qmax_silt_loam   the map leg with rain (Kessler,
+#              seb_precipitation_source = microphysics) and seb_prognostic_q_max = 0.45 on a loam map (porosity 0.439),
+#              with one column of silt (5, 0.484, no Table 2 texture, so no C1) and with one
+#              of silt loam (4, 0.476): the cap must reach the porosity of each category with
+#              C1 that holds land, so the first two run and the third stops. With MAP_DIR only.
 # -DX= defines X as empty, so test for a value, not for DEFINED
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ResolveExecutable.cmake")
@@ -86,7 +94,7 @@ endfunction()
 file(REMOVE "${WORKING_DIRECTORY}/checker.log")
 
 # The deck reads input_sounding from where it runs.
-foreach(leg on off melt_on melt_off veg_on veg_off veg_run veg_restart restart two_level)
+foreach(leg on off melt_on melt_off veg_on veg_off veg_melt_on veg_melt_off veg_run veg_restart restart two_level)
     file(REMOVE_RECURSE "${WORKING_DIRECTORY}/${leg}")
     file(MAKE_DIRECTORY "${WORKING_DIRECTORY}/${leg}")
     file(COPY "${input_dir}/input_sounding" DESTINATION "${WORKING_DIRECTORY}/${leg}")
@@ -107,6 +115,12 @@ set(veg_vars "erf.plot2d_vars_1=seb_t_sfc seb_q_sfc seb_q_deep seb_lh seb_moistu
 run_in(veg_on simulation.log FALSE ${VEG_INPUT} 1 ${flag}=true "${veg_vars}")
 run_in(veg_off simulation.log FALSE ${VEG_INPUT} 1 "${veg_vars}")
 check(pair --on "${WORKING_DIRECTORY}/veg_on" --off "${WORKING_DIRECTORY}/veg_off" --share)
+
+set(veg_melt_vars "erf.plot2d_vars_1=seb_t_sfc seb_q_sfc seb_q_deep seb_lh seb_moisture_c1 seb_ground_evaporation_share seb_snow_sublimation_total")
+run_in(veg_melt_on simulation.log FALSE ${VEG_INPUT} 1 ${melt} ${flag}=true "${veg_melt_vars}")
+run_in(veg_melt_off simulation.log FALSE ${VEG_INPUT} 1 ${melt} "${veg_melt_vars}")
+check(pair --on "${WORKING_DIRECTORY}/veg_melt_on" --off "${WORKING_DIRECTORY}/veg_melt_off"
+      --share --sublimation --min-water 5.0e-3 --rel 1.0e-11)
 
 # Checkpointed half-way, then restarted from that checkpoint.
 math(EXPR chk_step "${STEPS} / 2")
@@ -202,3 +216,40 @@ endif()
 run_in(map simulation.log FALSE "${MAP_DIR}/WRFInput_SEBTypeMaps.i" 1 ${flag}=true
        "erf.plot2d_vars_1=seb_q_sfc seb_q_deep seb_t_sfc seb_lh seb_moisture_c1")
 check(map --dir "${map}" --wrfinput "${map}/wrfinput_d01" --log "${map}/simulation.log")
+
+# The cap of q_s against the porosity of the map's categories with C1 (ERF::init_seb_type_maps)
+function(qmax_leg name expect)
+    set(dir "${WORKING_DIRECTORY}/${name}")
+    file(REMOVE_RECURSE "${dir}")
+    file(MAKE_DIRECTORY "${dir}")
+    execute_process(
+        COMMAND "${PYTHON_EXE}" "${MAP_DIR}/make_wrfinput.py" --uniform ${ARGN}
+        WORKING_DIRECTORY "${dir}"
+        OUTPUT_FILE "${dir}/make_wrfinput.log"
+        ERROR_FILE "${dir}/make_wrfinput.log"
+        RESULT_VARIABLE _result)
+    if(NOT _result EQUAL 0)
+        message(FATAL_ERROR "RunTwoStreamSEBSoilC1.cmake: make_wrfinput.py failed (see ${dir}/make_wrfinput.log)")
+    endif()
+    execute_process(
+        COMMAND ${launch} ${TEST_EXE} "${MAP_DIR}/WRFInput_SEBTypeMaps.i" max_step=1 ${flag}=true
+                erf.moisture_model=Kessler erf.radiation.seb_precipitation_source=microphysics
+                erf.radiation.seb_prognostic_q_max=0.45
+        WORKING_DIRECTORY "${dir}"
+        OUTPUT_FILE "${dir}/simulation.log"
+        ERROR_FILE "${dir}/simulation.log"
+        TIMEOUT 600
+        RESULT_VARIABLE _result)
+    file(STRINGS "${dir}/simulation.log" _hits
+         REGEX "must be at or above 0[.]476000, the porosity of soil category 4,")
+    if("${expect}" STREQUAL "runs")
+        if(NOT _result EQUAL 0)
+            message(FATAL_ERROR "RunTwoStreamSEBSoilC1.cmake: the ${name} run failed: ${_result} (see ${dir}/simulation.log)")
+        endif()
+    elseif(_result EQUAL 0 OR NOT _hits)
+        message(FATAL_ERROR "RunTwoStreamSEBSoilC1.cmake: the ${name} run did not stop on the cap of q_s (see ${dir}/simulation.log)")
+    endif()
+endfunction()
+qmax_leg(qmax_loam runs)
+qmax_leg(qmax_silt runs --land-soil 5)
+qmax_leg(qmax_silt_loam stops --land-soil 4)

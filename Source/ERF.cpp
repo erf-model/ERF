@@ -1316,6 +1316,31 @@ ERF::init_seb_type_maps (int lev)
                      "SOILTYPE_0 holds none"
                    : ". The land mask and ISLTYP of the file disagree there"));
         }
+        // With C1 from the soil, the surface layer of a column holds up to the porosity of
+        // its own category (SEBMoistureC1::w_sat). The balance clamps q_s to
+        // seb_prognostic_q_max after its update, so a cap below the porosity of a category
+        // with C1 that holds land columns would remove rain the runoff never records.
+        if (rc.seb_moisture_c1_from_soil &&
+            rc.seb_precipitation_source == SEBPrecipitationSource::Microphysics) {
+            Real w_sat_max = 0.0;
+            int cat_max = 0;
+            for (int c = 1; c < static_cast<int>(counts.soil.size()); ++c) {
+                if (counts.soil[c] > 0 && tables.soil[c].usable && tables.soil[c].c1_sat > 0.0 &&
+                    tables.soil[c].smc_max > w_sat_max) {
+                    w_sat_max = tables.soil[c].smc_max;
+                    cat_max = c;
+                }
+            }
+            if (rc.seb_prognostic_q_max < w_sat_max) {
+                Abort("erf.radiation.seb_prognostic_q_max (" +
+                      std::to_string(rc.seb_prognostic_q_max) + ") must be at or above " +
+                      std::to_string(w_sat_max) + ", the porosity of soil category " +
+                      std::to_string(cat_max) + ", which holds land columns at level " +
+                      std::to_string(lev) + ", with seb_moisture_c1_from_soil, "
+                      "seb_soil_type_from_file and seb_precipitation_source = microphysics: "
+                      "a lower cap would remove rain without counting it as runoff");
+            }
+        }
         Print() << "ERF::init_seb_type_maps: level " << lev
                 << ": erf.radiation.seb_soil_type_from_file = true: the land columns take the "
                 << "soil category of " << from << " (category: columns "
@@ -3611,6 +3636,7 @@ ERF::InitData_post ()
             if (solverChoice.lsm_type == LandSurfaceType::SLM) {
                 lsm.get_model_lev<SLM>(lev)->set_dt(dt[lev]); // set SLM dt
             }
+            lsm.set_LSM_latitude_input(lev, lat_m[lev].get());
             lsm.set_LSM_terrain_inputs(lev, tsk_lev, lmask_lev);
             lsm.Update_Lsm_Vars_Lev(lev, vars_new[lev][Vars::cons],
                                      vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel]);
@@ -6224,6 +6250,7 @@ ERF::ReadParameters ()
     if (solverChoice.init_type == InitType::WRFInput) {
         init_wrf_nest_hierarchy();
         lsm.Set_WRF_Nest_Hierarchy(&wrf_nest_hierarchy);
+        lsm.Set_Nest_Start_Times(&nc_init_file_start);
     }
 #endif
 

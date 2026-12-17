@@ -178,8 +178,8 @@ public:
     // need exact copy semantics, promote this to expose IndexType/ngrow
     // explicitly or return the underlying MultiFab pointer/reference instead.
     void GetOceanToAtmosSurfaceLayout (amrex::BoxArray& ba,
-                                       amrex::DistributionMapping& dm);
-    // Returns pointers to level-0 lon_m/lat_m coordinate MultiFabs (populated
+                                       amrex::DistributionMapping& dm, int lev = 0);
+    // Returns pointers to a level's lon_m/lat_m coordinate MultiFabs (populated
     // by the WRF-grid init paths, e.g. ERF_InitFromWRFInput.cpp/ERF_InitFromMetgrid.cpp)
     // used to build ocean->atmos remap weights. Sets both to nullptr if
     // unavailable (e.g. idealized/non-WRF configurations).
@@ -193,12 +193,12 @@ public:
     // caller written against the old edge-staggered contract fails to compile
     // instead of silently building its mesh half a cell off.
     void GetOceanToAtmosCellCenterLonLat (const amrex::MultiFab*& lon_cc,
-                                          const amrex::MultiFab*& lat_cc) const;
+                                          const amrex::MultiFab*& lat_cc, int lev = 0) const;
 
-    // Returns the level-0, current-time land mask (1 = land, 0 = water) used
+    // Returns a level's current-time land mask (1 = land, 0 = water) used
     // by the driver to exclude land cells from atmos->ocean remap stencils.
     // Sets lmask to nullptr if unavailable.
-    void GetLandMask (const amrex::iMultiFab*& lmask) const;
+    void GetLandMask (const amrex::iMultiFab*& lmask, int lev = 0) const;
 
     // Wave coupling through a driver that exchanges with a wave model (COASTER with WW3).
     // EnableDriverWaveCoupling must be called before InitData: it has ERF allocate the
@@ -284,11 +284,34 @@ public:
     // atmospheric values over REMORA land while Patm/Tair carry fallbacks there. REMORA
     // re-masks on its own side, so this asymmetry is currently harmless. Pass nullptr to
     // skip masking.
+    //
+    // lev is the level whose cells are sent, with weights built from that level's layout.
+    // Its fluxes include the average of the finer levels over it; its state is that of
+    // its own cells, which hold the average of the finer levels already.
     void PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states, double time,
                                 const amrex::MultiFab& weight_mf,
                                 const amrex::iMultiFab& index_mf,
                                 int max_stencil_size,
-                                const amrex::MultiFab* dst_mskr = nullptr);
+                                const amrex::MultiFab* dst_mskr = nullptr,
+                                int lev = 0);
+
+    // The coupler's own SST and current for the levels above 0, each on that level's
+    // layout (GetOceanToAtmosSurfaceLayout(lev)), with their coverage flag and the fraction
+    // of each cell the remap covered; entries are null for a level it sent nothing for.
+    struct FinerOceanState {
+        amrex::Vector<const amrex::MultiFab*>  sst;
+        amrex::Vector<const amrex::MultiFab*>  east;
+        amrex::Vector<const amrex::MultiFab*>  north;
+        amrex::Vector<const amrex::iMultiFab*> valid;
+        amrex::Vector<const amrex::MultiFab*>  cover;
+        [[nodiscard]] bool has_sst (int lev) const {
+            return lev < static_cast<int>(sst.size()) && sst[lev] != nullptr &&
+                   valid[lev] != nullptr && cover[lev] != nullptr;
+        }
+        [[nodiscard]] bool has_current (int lev) const {
+            return has_sst(lev) && east[lev] != nullptr && north[lev] != nullptr;
+        }
+    };
     // Apply ocean-model sea-surface temperature, and with erf.use_coupled_currents the
     // surface current, to the ERF lower boundary.
     //
@@ -304,9 +327,23 @@ public:
     // there instead. Passing erf_coverage = nullptr therefore means "no cell is
     // covered", not "every cell is covered" -- a driver that has coverage
     // information must pass it.
+    //
+    // finer carries the coupler's own values for the levels above 0. They replace what those
+    // levels take from the level below, or are averaged with it by area in cells they only
+    // partly cover. Without finer, the levels take the level below's values alone.
     void ApplyOceanSurfaceState (const amrex::Vector<amrex::MultiFab*>& state,
                                  double time,
-                                 const amrex::iMultiFab* erf_coverage = nullptr);
+                                 const amrex::iMultiFab* erf_coverage = nullptr,
+                                 const FinerOceanState* finer = nullptr);
+    // As ApplyOceanSurfaceState, with state, erf_coverage and the covered fraction of each
+    // cell given for each level; level 0's are what ApplyOceanSurfaceState takes. On a
+    // finer level, where the level below has a coupled value a cell takes the covered
+    // fraction of its own remapped value and the rest from below; where it has none, a
+    // covered cell takes its own value.
+    void ApplyOceanSurfaceStateOnLevels (const amrex::Vector<amrex::Vector<amrex::MultiFab*>>& state,
+                                         const amrex::Vector<const amrex::iMultiFab*>& erf_coverage,
+                                         const amrex::Vector<const amrex::MultiFab*>& cover_fraction,
+                                         double time);
 
     // Tag cells for refinement
     void ErrorEst (int lev, amrex::TagBoxArray& tags, amrex::Real time, int ngrow) override;
@@ -1672,8 +1709,8 @@ public:
     // them to the SurfaceLayer. Run at each exchange and after each regrid, which makes the
     // finer levels' surface layer again without them. Only levels lev_min and up are filled:
     // those below are unchanged since they were last filled.
-    void FillCoupledCurrentOnFinerLevels (int lev_min = 1);
-    void FillCoupledSSTOnFinerLevels (int lev_min = 1);
+    void FillCoupledCurrentOnFinerLevels (int lev_min = 1, const FinerOceanState* finer = nullptr);
+    void FillCoupledSSTOnFinerLevels (int lev_min = 1, const FinerOceanState* finer = nullptr);
 
     // One-shot latch so a misconfigured deck says so once rather than every step.
     bool m_warned_coupled_sst_declined = false;
@@ -1698,11 +1735,21 @@ public:
     std::unique_ptr<amrex::MultiFab> m_a2o_precip_accum;
     std::unique_ptr<amrex::MultiFab> m_a2o_precip_rate;
     amrex::Real m_a2o_precip_time = amrex::Real(0.0);
-    // Whether the level-0 microphysics keeps any surface precipitation accumulator
-    [[nodiscard]] bool HasA2OPrecipSource () const;
-    // The total liquid-equivalent surface accumulation [kg m^-2] per column, on ba2d[0].
+    // The same on each level above 0 (entry 0 unused), on ba2d[lev], for a coupler that
+    // also takes rain from the finer levels
+    struct A2OPrecipSnapshot {
+        std::unique_ptr<amrex::MultiFab> accum;
+        std::unique_ptr<amrex::MultiFab> rate;
+        amrex::Real time = amrex::Real(0.0);
+    };
+    amrex::Vector<A2OPrecipSnapshot> m_a2o_precip_finer;
+    void StartFinerA2OPrecipSnapshots ();
+    void ResetFinerA2OPrecipSnapshot (int lev);
+    // Whether the level's microphysics keeps any surface precipitation accumulator
+    [[nodiscard]] bool HasA2OPrecipSource (int lev = 0) const;
+    // The total liquid-equivalent surface accumulation [kg m^-2] per column, on ba2d[lev].
     // Public because nvcc rejects extended __device__ lambdas in private members.
-    void SampleA2OPrecipAccumulation (amrex::MultiFab& accum_2d) const;
+    void SampleA2OPrecipAccumulation (amrex::MultiFab& accum_2d, int lev = 0) const;
 
 private:
 
