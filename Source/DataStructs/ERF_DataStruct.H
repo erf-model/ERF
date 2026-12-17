@@ -2534,6 +2534,10 @@ struct SolverChoice {
         windfarm_loc_type = WindFarmLocType::None;
         pp.query_enum_case_insensitive("windfarm_loc_type",windfarm_loc_type);
 
+#ifdef ERF_USE_WINDFARM
+        // These are read only with windfarm support. queryAdd writes the default of a
+        // key that is not set back into the ParmParse table, and without windfarm support
+        // the check above would then find that key on the next call of this function.
         pp.queryAdd("windfarm_loc_table",  windfarm_loc_table);
         pp.queryAdd("windfarm_spec_table", windfarm_spec_table);
         pp.queryAdd("windfarm_blade_table", windfarm_blade_table);
@@ -2549,6 +2553,7 @@ struct SolverChoice {
 
         pp.queryAdd("windfarm_x_shift",windfarm_x_shift);
         pp.queryAdd("windfarm_y_shift",windfarm_y_shift);
+#endif
         // Test if time averaged data is to be output
         pp.queryAdd("time_avg_vel",time_avg_vel);
 
