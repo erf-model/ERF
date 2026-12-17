@@ -2247,7 +2247,6 @@ void SLM::init_soil_tw ()
         auto sand_arr = lsm_fab_vars[LsmVar_SLM::sand]->array(mfi);
         auto clay_arr = lsm_fab_vars[LsmVar_SLM::clay]->array(mfi);
 
-        auto s_depth_arr = lsm_fab_vars[LsmVar_SLM::s_depth]->array(mfi);
         auto soil_relax_hgt_arr = lsm_fab_vars[LsmVar_SLM::soil_relax_hgt]->array(mfi);
 
         auto sstxy_arr = sstxy.array(mfi);
