@@ -6,7 +6,10 @@
 # 2. build_erf_container.sh with no --physics gives the same build command as before; --physics adds PHYSICS=1 and a -physics tag;
 # 3. check_image.sh --variant-check refuses a cache without FFT or particles (as cmake reads it: the first CACHE set of a name wins);
 # 4. the image recipe and check carry the variant's own checks (its recorded configuration, cuFFT, the FFT library, the particle output);
-# 5. the run templates take the executable from ERF_EXE, default erf_cuda.
+# 5. the run templates take the executable from ERF_EXE, default erf_cuda;
+# 6. no case data goes into an image: --variant-check refuses data files (NetCDF, GRIB, wrfinput/wrfbdy, met_em, plotfiles) beside the
+#    cache or in a --context directory, build_erf_container.sh --physics runs it on its own directory before anything else, the recipe
+#    copies no inputs deck in for the variant, and check_image.sh screens the image for the same files.
 # Prints TESTS PASS or TESTS FAIL last.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -111,6 +114,35 @@ for t in perlmutter/run_erf_portable.sbatch polaris/run_erf_portable.pbs polaris
   grep -qxF 'ERF_EXE=${ERF_EXE:-erf_cuda}' "$f" && ! grep -q '/opt/erf/bin/erf_cuda\b' "$f" && grep -q '/opt/erf/bin/$ERF_EXE\|/opt/erf/bin/"$ERF_EXE"' "$f" \
     && ok "$t takes ERF_EXE (default erf_cuda)" || bad "$t does not take the executable from ERF_EXE"
 done
+
+# 6. No case data in an image.
+data_plant() {  # dir name: put one data file (or a plotfile directory) named name into dir
+  case $2 in
+    plt*) mkdir -p "$1/$2/Level_0"; echo x > "$1/$2/Header"; echo x > "$1/$2/Level_0/Cell_H" ;;
+    *) echo x > "$1/$2" ;;
+  esac
+}
+for name in case.nc wind.grib2 wind.grb wrfinput_d01 wrfbdy_d01 met_em.d01.2020-01-01_00:00:00.nc plt00010; do
+  d=$(mktemp -d -p "$tmp"); cp "$cm"/*.cmake "$d/"; data_plant "$d" "$name"
+  bash "$here/check_image.sh" --variant-check "$d/erf_portable_full_physics.cmake" > "$d.out" 2>&1
+  [ $? -eq 1 ] && grep -q 'VARIANT FAIL' "$d.out" && grep -qF "$name" "$d.out" && ok "the variant check refuses the data file $name" \
+    || { bad "the variant check does not refuse the data file $name"; cat "$d.out"; }
+done
+d=$(mktemp -d -p "$tmp"); cp "$cm"/*.cmake "$d/"; ctxd=$(mktemp -d -p "$tmp")
+bash "$here/check_image.sh" --variant-check "$d/erf_portable_full_physics.cmake" --context "$ctxd" > "$d.out" 2>&1 \
+  && grep -q 'VARIANT PASS' "$d.out" && ok "the variant check passes a clean --context" || { bad "the variant check refuses a clean --context"; cat "$d.out"; }
+mkdir -p "$ctxd/sub"; data_plant "$ctxd/sub" obs.nc
+bash "$here/check_image.sh" --variant-check "$d/erf_portable_full_physics.cmake" --context "$ctxd" > "$d.out" 2>&1
+[ $? -eq 1 ] && grep -q 'VARIANT FAIL' "$d.out" && grep -qF 'sub/obs.nc' "$d.out" && ok "the variant check refuses a data file in --context" \
+  || { bad "the variant check does not refuse a data file in --context"; cat "$d.out"; }
+cdir=$tmp/containers_copy; cp -r "$here" "$cdir"; data_plant "$cdir" forcing.nc
+CONTEXT_DIR=$ctx bash "$cdir/build_erf_container.sh" --dry-run --physics --target erf-portable --erf "$c" --engine docker > "$tmp/dd.out" 2>&1
+rc=$?
+[ $rc -ne 0 ] && grep -q 'VARIANT FAIL' "$tmp/dd.out" && grep -qF 'forcing.nc' "$tmp/dd.out" && ! grep -q '^BUILD ' "$tmp/dd.out" \
+  && ok "build_erf_container.sh --physics stops on a data file in its directory" || { bad "build_erf_container.sh --physics builds with a data file beside it"; cat "$tmp/dd.out"; }
+grep -qE 'inputs_fft|inputs_over_flat|/opt/erf/check/physics' "$rec" && bad "the recipe copies a physics inputs deck into the image" \
+  || ok "the recipe copies no physics inputs deck into the image"
+pin "$chk" "data_files /opt /pins" "check_image screens the image for data files"
 
 [ $fail -eq 0 ] && echo "TESTS PASS" || echo "TESTS FAIL"
 exit $fail
