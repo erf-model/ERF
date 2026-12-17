@@ -3362,9 +3362,10 @@ Gravity and Coriolis
 | **erf.rotational_time_period**  | rotational period of the planet [s], used to form the    | Real > 0           | 86400.0          |
 |                                 | Coriolis factor; read only if ``use_coriolis`` is true   |                    |                  |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.latitude**                | latitude [degrees] at which the constant-latitude        | Real               | 90.0             |
-|                                 | Coriolis frequency is evaluated; read only if            |                    |                  |
-|                                 | ``use_coriolis`` is true                                 |                    |                  |
+| **erf.latitude**                | latitude [degrees] at which constant-latitude Coriolis   | Real               | 90.0             |
+|                                 | frequency is evaluated; also selects SLM seasonal phase  |                    |                  |
+|                                 | when ``slm.interpolate_lai`` is true and no per-column   |                    |                  |
+|                                 | latitude field is available                              |                    |                  |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.coriolis_3d**             | include the vertical (cosine of latitude) Coriolis terms | Boolean            | true             |
 |                                 | in addition to the traditional terms                     |                    |                  |
