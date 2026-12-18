@@ -183,13 +183,18 @@ void erf_substep_T (int step, int /*nrk*/,
     MultiFab extrap(S_data[IntVars::cons].boxArray(),S_data[IntVars::cons].DistributionMap(),1,1);
 
     // The lateral gradient is formed from the linearized increments of the substep, with pi
-    //    and qt held at their stage values:
+    //    held at its stage value:
     //        p''   = Gamma R_d pi (rho theta_m)''   (with the divergence-damping extrapolation)
-    //        rho'' = (1 + qt) rho''                 (the moist density that buoyancy_rhopert uses;
-    //                                                HydrostaticHybrid only)
+    //        rho''                                  (HydrostaticHybrid only)
+    //    The moist density rho (1 + qt) = rho + sum(rho q) that buoyancy_rhopert uses has the
+    //    increment rho'' alone, since the substeps hold rho q fixed; the fast w equation uses
+    //    rho'' alone in its buoyancy too.
     //    This is the exact linearization of the slow p' and rho' that make_gradp_pert
     //    differences, so the slow gradient at the stage plus the fast one is the slow gradient
-    //    of the updated state, to first order in the increments
+    //    of the updated state, to first order in the increments.
+    //    With HydrostaticHybrid p'' is damped but rho'' is not, so a hydrostatically balanced
+    //    increment still leaves a lateral residual of size beta_d (Theta'' - Theta''_lagged).
+    //    That is intended: the divergence damping acts on the lateral equations only
     const bool l_gradp_hse = (gradp_type == GradpType::HydrostaticHybrid);
 
     // The second-order one-sided dp/dz at the bottom and top needs three cells in the column,
@@ -233,7 +238,6 @@ void erf_substep_T (int step, int /*nrk*/,
         const Array4<const Real>& prim   = S_stage_prim.const_array(mfi);
 
         const Array4<const Real>& pi_stage_ca = pi_stage.const_array(mfi);
-        const Array4<const Real>& qt_arr      = qt.const_array(mfi);
         const Array4<Real>& pp_arr = fast_pp.array(mfi);
         const Array4<Real>& rp_arr = (l_gradp_hse) ? fast_rp.array(mfi) : Array4<Real>{};
 
@@ -312,8 +316,7 @@ void erf_substep_T (int step, int /*nrk*/,
 
             pp_arr(i,j,k) = Gamma * R_d * pi_stage_ca(i,j,k) * theta_extrap(i,j,k);
             if (l_gradp_hse) {
-                Real qt_loc = (l_use_moisture) ? qt_arr(i,j,k) : zero;
-                rp_arr(i,j,k) = (one + qt_loc) * old_drho(i,j,k);
+                rp_arr(i,j,k) = old_drho(i,j,k);
             }
         });
     } // mfi
