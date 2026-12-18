@@ -23,7 +23,7 @@
        value for an ocean cell (outside ERF's grid, or REMORA land), ERF now sends -1, and
        REMORA uses its own humidity (remora.air_humidity) there; ERF sent 0.776, REMORA's
        default, which ignored a humidity set in the REMORA deck. This needs a REMORA that
-       replaces the -1 (#5690)
+       replaces the -1 (#5690, #5701)
 
     -- Two-stream force-restore soil, follow-ups to the audit of #5539-#5673. (1) With
        erf.radiation.seb_moisture_c1_from_soil, snow and a canopy, the snow's sublimation
