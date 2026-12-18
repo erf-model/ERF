@@ -10,7 +10,8 @@
 #   run, restart  with the inputs, STEPS steps straight and restarted from the checkpoint of
 #               step STEPS / 2: the last 2D plotfiles equal (fcompare);
 #   bld_on, bld_off  the pair with the immersed buildings of buildings.txt in both legs
-#               (erf.ibseb.two_stream_buildings): the beam goes once under their shadow;
+#               (erf.ibseb.two_stream_buildings): a footprint takes no shortwave, and the
+#               beam goes once in a building's shadow, also on the slope facing the sun;
 #   lev_on, lev_off  the pair with a level 1 over the ridge that spans the column, made at
 #               the start and subcycled: the relation on level 1;
 #   rrtmgp_on, rrtmgp_off  with RRTMGP_INPUT (given only in NetCDF builds with RRTMGP's
@@ -101,9 +102,10 @@ set(bld erf.buildings_type=ImmersedForcing erf.buildings_file_name=buildings.txt
         erf.ibseb.T_skin_init=300.0 erf.ibseb.T_interior=293.0 erf.ibseb.n_slab_layers=2
         erf.ibseb.radiation=two_stream erf.ibseb.sun_mode=fixed
         erf.ibseb.sun_zenith_deg=69.51268488 erf.ibseb.sun_azimuth_deg=90.0)
-set(bvars "erf.plot2d_vars_1=seb_sw_net seb_albedo ibseb_ground_shadow surface_direct_factor unshaded_sw_flux_dn surface_sw_flux_dn")
+# seb_surface_heat_capacity is -999 on a building's footprint: the checker finds the footprints by it.
+set(bvars "erf.plot2d_vars_1=seb_sw_net seb_albedo ibseb_ground_shadow seb_surface_heat_capacity surface_direct_factor unshaded_sw_flux_dn surface_sw_flux_dn")
 run_in(bld_on simulation.log ${INPUT} 1 ${both} ${bld} "${bvars}")
-run_in(bld_off simulation.log ${INPUT} 1 ${bld} "erf.plot2d_vars_1=seb_sw_net seb_albedo ibseb_ground_shadow")
+run_in(bld_off simulation.log ${INPUT} 1 ${bld} "erf.plot2d_vars_1=seb_sw_net seb_albedo ibseb_ground_shadow seb_surface_heat_capacity")
 check(buildings --on "${WORKING_DIRECTORY}/bld_on" --off "${WORKING_DIRECTORY}/bld_off")
 
 set(lev amr.max_level=1 "amr.ref_ratio_vect=2 2 1" amr.n_error_buf=0
