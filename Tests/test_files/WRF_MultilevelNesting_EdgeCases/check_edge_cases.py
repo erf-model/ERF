@@ -132,7 +132,7 @@ def check_multiparent(run_dir, reader_dir, expected_l2_footprints, expected_lnd_
     print(f"multiparent check ({run_dir.name}): PASSED footprints={list(found.keys())}")
 
 
-def check_narrow_gap(run_dir, reader_dir):
+def check_narrow_gap(run_dir, reader_dir, expected_boxes=None):
     pf = run_dir / "plt00002"
     names, entries = read_level_cubes(pf, 1, reader_dir)
     idx_theta = names.index("theta")
@@ -153,6 +153,8 @@ def check_narrow_gap(run_dir, reader_dir):
     for nid in (0, 1):
         if nest_cells[nid] != 12 * 12 * 12:
             raise AssertionError(f"{pf} Level_1 nest {nid}: cell count {nest_cells[nid]} != 1728")
+    if expected_boxes is not None and len(entries) != expected_boxes:
+        raise AssertionError(f"{pf} Level_1 Cell_H has {len(entries)} boxes, expected {expected_boxes}")
     th0, th1 = float(np.mean(nest_theta[0])), float(np.mean(nest_theta[1]))
     if th1 - th0 < 8.0:
         raise AssertionError(f"{pf} Level_1 narrow gap theta not distinct ({th0:.2f} vs {th1:.2f})")
@@ -167,7 +169,7 @@ def check_narrow_gap(run_dir, reader_dir):
     print(f"narrow_gap check ({run_dir.name}): PASSED boxes={len(entries)}, theta=({th0:.2f}, {th1:.2f} K)")
 
 
-def check_delayed_coincident(run_dir, reader_dir):
+def check_delayed_coincident(run_dir, reader_dir, expected_boxes=None):
     # At step 0 (t=0) level 1 must NOT exist yet; by step 4 (t=20s) level 1 MUST exist with both nests.
     if (run_dir / "plt00000" / "Level_1").exists():
         raise AssertionError(f"{run_dir}/plt00000 should not have Level_1 before t=10 s")
@@ -187,6 +189,8 @@ def check_delayed_coincident(run_dir, reader_dir):
     for nid in (0, 1):
         if nest_cells[nid] != 12 * 12 * 12:
             raise AssertionError(f"{pf} Level_1 delayed nest {nid}: cell count {nest_cells[nid]} != 1728")
+    if expected_boxes is not None and len(entries) != expected_boxes:
+        raise AssertionError(f"{pf} Level_1 Cell_H has {len(entries)} boxes, expected {expected_boxes}")
     for fname in ("Level_0.nc", "Level_1_0.nc", "Level_1_1.nc"):
         if not (run_dir / "lnd00000" / fname).exists():
             raise AssertionError(f"{run_dir}/lnd00000/{fname} missing after delayed coincident activation")
@@ -324,6 +328,7 @@ def main():
     ])
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--reader-dir", type=Path, required=True)
+    parser.add_argument("--expected-boxes", type=int)
     args = parser.parse_args()
 
     if args.case == "vert_2x2":
@@ -361,9 +366,9 @@ def main():
             {"Level_2_0.nc": (8, 8, 288.0, 0.35), "Level_2_1.nc": (4, 4, 293.0, 0.26)},
         )
     elif args.case == "narrow_gap":
-        check_narrow_gap(args.run_dir, args.reader_dir)
+        check_narrow_gap(args.run_dir, args.reader_dir, args.expected_boxes)
     elif args.case == "delayed_coincident":
-        check_delayed_coincident(args.run_dir, args.reader_dir)
+        check_delayed_coincident(args.run_dir, args.reader_dir, args.expected_boxes)
     elif args.case == "delayed_child_of_delayed_parent":
         check_delayed_child_of_delayed_parent(args.run_dir, args.reader_dir)
     elif args.case == "delayed_child_of_delayed_parent_subcycle":
