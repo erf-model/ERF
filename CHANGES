@@ -9,7 +9,7 @@
        with that ground, which immersed buildings shade through
        erf.ibseb.two_stream_buildings. Before, RRTMGP refused the inputs with that ground
        and TwoStream required SLM or Noah-MP. New test TwoStream_SEBTerrainShading. Runs
-       without the two inputs do not change
+       without the two inputs do not change (#5689)
 
     -- Coupling to REMORA: with a moisture model, ERF now sends its near-surface relative
        humidity when the driver exchanges atmospheric state (driver.atm2ocn_mode = state in
