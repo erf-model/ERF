@@ -758,13 +758,27 @@ function(add_test_two_stream_seb_soil_c1 TEST_NAME)
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1/check_two_stream_seb_soil_c1.py"
         "-DSTEPS=10"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilC1.cmake)
+    # Each leg's logs, in the order of the run_in calls in Tests/RunTwoStreamSEBSoilC1.cmake:
+    # a new leg there needs its name here.
+    set(_logs "")
+    foreach(_leg on off melt_on melt_off veg_on veg_off veg_melt_on veg_melt_off veg_run two_level map
+                 qmax_loam qmax_silt qmax_silt_loam)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/simulation.log")
+    endforeach()
+    foreach(_leg map qmax_loam qmax_silt qmax_silt_loam)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/make_wrfinput.log")
+    endforeach()
+    foreach(_leg restart veg_restart)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/checkpoint.log" "${CURRENT_TEST_BINARY_DIR}/${_leg}/restart.log")
+    endforeach()
+    list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log" "${CURRENT_TEST_BINARY_DIR}/checker.log")
     set_tests_properties(${TEST_NAME}
         PROPERTIES
         TIMEOUT 1200
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/on/simulation.log;${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/melt_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${_logs}")
 endfunction(add_test_two_stream_seb_soil_c1)
 
 # The terrain's shadow and the slope (erf.topo_shading, erf.slope_rad) on the two-stream
@@ -798,13 +812,25 @@ function(add_test_two_stream_seb_terrain_shading TEST_NAME)
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading/check_two_stream_seb_terrain_shading.py"
         "-DSTEPS=4"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBTerrainShading.cmake)
+    # Each leg's logs, in the order of the run_in calls in Tests/RunTwoStreamSEBTerrainShading.cmake:
+    # a new leg there needs its name here.
+    set(_logs "")
+    foreach(_leg on off slope bld_on bld_off lev_on lev_off run rrtmgp_on rrtmgp_off rrtmgp_held)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/simulation.log")
+    endforeach()
+    foreach(_leg restart rrtmgp_restart)
+        foreach(_log checkpoint restart fcompare)
+            list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/${_log}.log")
+        endforeach()
+    endforeach()
+    list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/checker.log")
     set_tests_properties(${TEST_NAME}
         PROPERTIES
         TIMEOUT 900
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/on/simulation.log;${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/slope/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/rrtmgp_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${_logs}")
 endfunction(add_test_two_stream_seb_terrain_shading)
 
 # The leaf area index at the model date (erf.radiation.seb_leaf_area_index_follows_date,

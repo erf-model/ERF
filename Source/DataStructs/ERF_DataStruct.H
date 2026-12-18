@@ -2185,13 +2185,15 @@ struct SolverChoice {
         }
         if (topographicChoice.active()) {
             // The force-restore ground (topo_shades_seb_ground()) takes its buildings' shadow
-            // from erf.ibseb.two_stream_buildings; the height-map shadow would take the same
-            // beam a second time.
+            // from erf.ibseb.two_stream_buildings under TwoStream; the height-map shadow would
+            // take the same beam a second time. Under RRTMGP building shadows on that ground are
+            // not supported.
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!topographicChoice.if_building_shading ||
                 !topo_shades_seb_ground(),
                 "erf.if_building_shading = true cannot be used with the force-restore ground "
-                "(erf.radiation.seb_*): buildings shade that ground through "
-                "erf.ibseb.two_stream_buildings");
+                "(erf.radiation.seb_*): with TwoStream, buildings shade that ground through "
+                "erf.ibseb.two_stream_buildings; with RRTMGP, building shadows on that ground "
+                "are not supported");
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
                 (!topographicChoice.topo_shading && !topographicChoice.slope_rad) ||
                 terrain_type == TerrainType::StaticFittedMesh,

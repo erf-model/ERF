@@ -5738,8 +5738,9 @@ options require one of the three. With the force-restore ground, under either
 radiation model, ``erf.topo_shading`` and ``erf.slope_rad`` require
 ``erf.radiation.seb_use_radiation_fluxes = true`` (and, with TwoStream,
 ``erf.radiation.sw_enabled = true``), and ``erf.if_building_shading``
-is refused: immersed buildings shade that ground through
-``erf.ibseb.two_stream_buildings`` (TwoStream). A TwoStream nest on the ground whose
+is refused: with TwoStream, immersed buildings shade that ground through
+``erf.ibseb.two_stream_buildings``; with RRTMGP, building shadows on that ground are
+not supported. A TwoStream nest on the ground whose
 boxes do not span the column takes its parent's radiation, which the correction
 does not reach; ERF stops when that level is made (at the start, at a restart or at a
 regrid). With SLM or Noah-MP the correction reaches the land model; a force-restore ground
@@ -6174,7 +6175,8 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_use_radiation_fluxes**         | Take the SEB net surface SW and LW fluxes from the         | Boolean            | false            |
 |                                                    | two-stream sweep where the LSM does not supply them, or    |                    |                  |
 |                                                    | from RRTMGP's held down fluxes; must be true with RRTMGP   |                    |                  |
-|                                                    | and with erf.topo_shading or erf.slope_rad                 |                    |                  |
+|                                                    | and, with no land-surface model, with erf.topo_shading or  |                    |                  |
+|                                                    | erf.slope_rad                                              |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_turbulent_flux_source**        | Source of the SEB sensible (H) and latent (LE) heat        | surface_layer,     | surface_layer    |
 |                                                    | fluxes where no land-surface model supplies them:          | defaults           |                  |
