@@ -249,6 +249,8 @@ ERF::build_wrf_nest_boxarray (int lev) const
         }
 
         const Long target = ParallelDescriptor::NProcs();
+        Vector<Box> coarse_nest_boxes(nest_layouts.size());
+        Vector<bool> rank_aware_nests(nest_layouts.size(), false);
         Vector<int> requested_pieces_per_nest(nest_layouts.size(), 1);
         Vector<Long> max_requested_pieces_per_nest(nest_layouts.size(), 1);
         Vector<Long> actual_pieces_per_nest(nest_layouts.size(), 1);
@@ -259,6 +261,8 @@ ERF::build_wrf_nest_boxarray (int lev) const
             // again behind the user's back.
             if (nest_layouts[i].size() == 1) {
                 const Box crse_box = amrex::coarsen(nest_layouts[i][0], rr);
+                coarse_nest_boxes[i] = crse_box;
+                rank_aware_nests[i] = true;
                 Long max_requested_pieces = 1;
                 for (int d = 0; d < AMREX_SPACEDIM; ++d) {
                     if (split_dirs[d]) {
@@ -288,13 +292,12 @@ ERF::build_wrf_nest_boxarray (int lev) const
             bool best_fits = false;
             Real best_cells_per_piece = -1;
             for (int i = 0; i < static_cast<int>(nest_layouts.size()); ++i) {
-                if (nest_layouts[i].size() != 1 ||
+                if (!rank_aware_nests[i] ||
                     requested_pieces_per_nest[i] >= max_requested_pieces_per_nest[i]) {
                     continue;
                 }
-                const Box crse_box = amrex::coarsen(nest_layouts[i][0], rr);
                 const BoxArray candidate = amrex::decompose(
-                    crse_box, requested_pieces_per_nest[i] + 1, split_dirs);
+                    coarse_nest_boxes[i], requested_pieces_per_nest[i] + 1, split_dirs);
                 const Long candidate_pieces = candidate.size();
                 if (candidate_pieces <= actual_pieces_per_nest[i]) { continue; }
 
@@ -318,7 +321,7 @@ ERF::build_wrf_nest_boxarray (int lev) const
                 // Advance one request and try again; request counts are
                 // capped at the rank target, so this always terminates.
                 for (int i = 0; i < static_cast<int>(nest_layouts.size()); ++i) {
-                    if (nest_layouts[i].size() == 1 &&
+                    if (rank_aware_nests[i] &&
                         requested_pieces_per_nest[i] < max_requested_pieces_per_nest[i]) {
                         ++requested_pieces_per_nest[i];
                         best = i;
@@ -331,7 +334,7 @@ ERF::build_wrf_nest_boxarray (int lev) const
             if (best_actual_pieces > actual_pieces_per_nest[best]) {
                 ++requested_pieces_per_nest[best];
                 BoxArray pieces_ba = amrex::decompose(
-                    amrex::coarsen(nest_layouts[best][0], rr),
+                    coarse_nest_boxes[best],
                     requested_pieces_per_nest[best], split_dirs);
                 pieces_ba.refine(rr);
                 pieces += pieces_ba.size() - actual_pieces_per_nest[best];
