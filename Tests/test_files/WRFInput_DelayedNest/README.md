@@ -32,6 +32,10 @@ The case checks that:
   the run crashed (issue 5559). Each SLM file has its own soil temperature, soil moisture
   and vegetation fraction, and on the step a nest appears it must hold its own file's, not
   its parent's.
+- with SLM and TwoStream radiation, a shallow vertically refined d02 starts after level 0 and
+  completes its first ground-energy solve. Its `DZS`, `ZS`, `TSLB`, `SMOIS`, vegetation type
+  and soil type are checked against d02, so the cropped WRFInput reader cannot silently leave
+  any of those SLM fields at d01's configured allocation defaults.
 
 Before the change, without `erf.regrid_int` neither nest appeared; with it, d03 was tagged
 at t = 2 s, the time of d02's start plus the elapsed time, which counts d02's delay twice.
@@ -72,7 +76,7 @@ cmake -DPYTHON=python3 -DTEST_DIR=<ERF>/Tests/test_files/WRFInput_DelayedNest \
 ## Expected Results
 
 The legs run in `noregrid/`, `regrid1/`, `restart/`, `restart2/`, `restart4/`, `same/`,
-`dt02/`, `slm/` and `edge/`. The checker prints:
+`dt02/`, `slm/`, `slm_twostream/` and `edge/`. The checker prints:
 
 ```
 noregrid: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
@@ -81,6 +85,7 @@ dt02: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
 slm: d02 and d03 appear at (2.0, 4.0) s on the boxes of their files
 slm: d02 holds the land state of its own file on plt_lsm_<n>
 slm: d03 holds the land state of its own file on plt_lsm_<n>
+slm_twostream: delayed d02 retains its file's DZS, ZS, TSLB, SMOIS and land types on plt_lsm_<n>
 regrid1: <n> plotfile files equal to noregrid, byte for byte
 restart: <n> plotfile files equal to noregrid, byte for byte
 restart2: <n> plotfile files equal to noregrid, byte for byte
@@ -94,7 +99,7 @@ level-1 grids with the proper-nesting buffer".
 
 | Test | What it runs | Passes when |
 | --- | --- | --- |
-| `WRFInput_DelayedNest` | the eight legs above, one rank each | the checker passes and the edge leg stops with the proper-nesting message |
+| `WRFInput_DelayedNest` | the ten legs above, one rank each | the checker passes, the TwoStream SLM leg reaches its delayed ground solve, and the edge leg stops with the proper-nesting message |
 
 It has the labels `regression;wrfinput` and is registered only with `ERF_ENABLE_NETCDF` and
 a Python that has `netCDF4` and `numpy`.

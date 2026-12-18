@@ -1,4 +1,26 @@
 #26.12
+    -- The force-restore ground (erf.radiation.seb_enable with no land-surface model) now
+       takes the terrain's shadow and the slope (erf.topo_shading, erf.slope_rad), the
+       correction that already reaches SLM and Noah-MP. With TwoStream the ground's absorbed
+       direct beam is scaled by the correction's direct factor after each sweep; with RRTMGP
+       the ground keeps the corrected shortwave down. The sweep's heating and the diffuse
+       and longwave fluxes do not change. The two inputs need
+       erf.radiation.seb_use_radiation_fluxes = true; erf.if_building_shading is refused
+       with that ground, which immersed buildings shade through
+       erf.ibseb.two_stream_buildings. Before, RRTMGP refused the inputs with that ground
+       and TwoStream required SLM or Noah-MP. New test TwoStream_SEBTerrainShading. Runs
+       without the two inputs do not change
+
+    -- Coupling to REMORA: with a moisture model, ERF now sends its near-surface relative
+       humidity when the driver exchanges atmospheric state (driver.atm2ocn_mode = state in
+       COASTER). It is the vapor pressure over the saturation value from
+       erf.saturation_method, as in the rel_humidity plot variable, limited to 0-1. REMORA
+       used its own humidity before, by default a constant 0.776, so the answers of these
+       runs change unless the REMORA deck sets its humidity. REMORA converts the relative
+       humidity back with the saturation formula of Buck (1981), so with the default Flatau
+       correlation its specific humidity is 0.44-0.51% above ERF's (-10 to 35 C, 1015 hPa).
+       Dry runs, and runs that exchange fluxes, do not change (#5690)
+
     -- Two-stream force-restore soil, follow-ups to the audit of #5539-#5673. (1) With
        erf.radiation.seb_moisture_c1_from_soil, snow and a canopy, the snow's sublimation
        now returns to the surface soil water at the bare-soil share only, the share the

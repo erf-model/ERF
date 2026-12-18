@@ -763,6 +763,9 @@ public:
     //! (TwoStreamRadiation::balance_on_nest()). It is true on any level that sweeps,
     //! whatever erf.radiation.type is; callers check for TwoStream themselves.
     [[nodiscard]] bool seb_balance_runs (int lev) const;
+    // Refuses erf.topo_shading / erf.slope_rad with the force-restore ground on a ground
+    // nest that takes its parent's radiation, when level lev is made on ba (init_stuff).
+    void check_topo_ground_nest (int lev, const amrex::BoxArray& ba) const;
 
     //! Hand a nest on the ground the downwelling radiation at the ground of its parent's
     //! last step, interpolated; false when the parent has none yet.

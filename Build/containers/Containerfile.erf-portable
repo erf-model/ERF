@@ -3,6 +3,9 @@
 #   /opt/erf/bin/erf_min    CPU: lean (no radiation, land model, HDF5 or NetCDF)
 #   /opt/erf/bin/erf_cuda   GPU, sm_80 only: RRTMGP, Noah-MP, parallel HDF5 and NetCDF (no FFT)
 #   /opt/erf/bin/fcompare   AMReX's plotfile comparison
+# With PHYSICS=1 (build_erf_container.sh --physics), also:
+#   /opt/erf/bin/erf_full_physics   erf_full with Lagrangian particles
+#   /opt/erf/bin/erf_cuda_physics   erf_cuda with FFT (cuFFT) and Lagrangian particles
 # CUDA 13 on Ubuntu 24.04 (glibc 2.39), and MPICH 4.2.2 (the libmpi.so.12 ABI, which a facility's Cray MPICH can replace at run time).
 # Built by build_erf_container.sh --target erf-portable, which makes the context: src/ (the dependency tarballs and erf-src.tar.gz)
 # and this directory's files. See Docs/sphinx_doc/containers.rst.
@@ -47,6 +50,21 @@ RUN PINS_OUT=/pins/erf_full.build.txt FEATURES=erf_portable_full TOOLCHAIN=erf_p
     /containers/scripts/build_erf_portable.sh erf-portable-cpu /opt/erf/bin/erf_full /opt/erf/bin/fcompare
 RUN PINS_OUT=/pins/erf_min.build.txt FEATURES=erf_portable_lean TOOLCHAIN=erf_portable_toolchain_mpich JOBS=${JOBS} \
     /containers/scripts/build_erf_portable.sh erf-portable-cpu /opt/erf/bin/erf_min
+# The physics variant, built only with PHYSICS=1, before the erf_cuda build removes the source. Each executable is built with its base
+# executable's cache stack, with its physics feature file in place of the base one; the recorded configuration must show FFT and
+# particles on. No inputs deck is copied in for it: an image carries no case data, and check_image.sh reads the physics decks from a
+# mount (build_erf_container.sh mounts them from the ERF source).
+ARG PHYSICS=0
+RUN case "${PHYSICS}" in 0) exit 0 ;; 1) ;; *) echo "PHYSICS must be 0 or 1" >&2; exit 1 ;; esac && \
+    PINS_OUT=/pins/erf_full_physics.build.txt FEATURES=erf_portable_full_physics TOOLCHAIN=erf_portable_toolchain_mpich \
+      EXTRA_CACHE=erf_portable_fcompare JOBS=${JOBS} /containers/scripts/build_erf_portable.sh erf-portable-cpu /opt/erf/bin/erf_full_physics && \
+    grep -qx 'ERF_ENABLE_FFT ON' /pins/erf_full_physics.build.txt && grep -qx 'ERF_ENABLE_PARTICLES ON' /pins/erf_full_physics.build.txt && \
+    PINS_OUT=/pins/erf_cuda_physics.build.txt FEATURES=erf_portable_gpu_physics TOOLCHAIN=erf_portable_toolchain_mpich \
+      EXTRA_CACHE="${GPU_CACHE}" JOBS=${JOBS} /containers/scripts/build_erf_portable.sh erf-portable-cuda-sm80 /opt/erf/bin/erf_cuda_physics && \
+    grep -qx 'ERF_ENABLE_FFT ON' /pins/erf_cuda_physics.build.txt && grep -qx 'ERF_ENABLE_PARTICLES ON' /pins/erf_cuda_physics.build.txt && \
+    cuobjdump --list-elf /opt/erf/bin/erf_cuda_physics | tee /pins/cuobjdump_physics.txt | grep -q 'sm_80' && \
+    ! grep -v 'sm_80' /pins/cuobjdump_physics.txt | grep -q '\.cubin' && \
+    ! ldd /opt/erf/bin/erf_full_physics | grep -q libcudart
 RUN PINS_OUT=/pins/erf_cuda.build.txt FEATURES=erf_portable_gpu_features TOOLCHAIN=erf_portable_toolchain_mpich EXTRA_CACHE="${GPU_CACHE}" JOBS=${JOBS} \
     /containers/scripts/build_erf_portable.sh erf-portable-cuda-sm80 /opt/erf/bin/erf_cuda && \
     install -D /src/erf/Exec/RegTests/Couette_Poiseuille/inputs_couette_x /opt/erf/check/inputs && rm -rf /src
@@ -58,6 +76,9 @@ FROM ${BASE_RUN}
 ARG ERF_COMMIT
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       libcurand-13-0 libcusparse-13-0 libnvjitlink-13-0 libxml2 zlib1g libgfortran5 && rm -rf /var/lib/apt/lists/*
+# cuFFT, for erf_cuda_physics only.
+ARG PHYSICS=0
+RUN if [ "${PHYSICS}" = 1 ]; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libcufft-13-0 && rm -rf /var/lib/apt/lists/*; fi
 COPY --from=build /opt/mpich /opt/mpich
 COPY --from=build /opt/deps/lib /opt/deps/lib
 COPY --from=build /opt/erf /opt/erf
@@ -72,7 +93,7 @@ RUN ln -s libcudart.so.13 /usr/local/cuda/targets/x86_64-linux/lib/libcudart.so 
 # One container is one node, and there is no ssh in it: MPICH's mpiexec starts its ranks with fork.
 ENV PATH=/opt/mpich/bin:/opt/erf/bin:$PATH HDF5_USE_FILE_LOCKING=FALSE HYDRA_LAUNCHER=fork
 # libcuda.so.1 is the NVIDIA driver library: never in an image, supplied by the GPU runtime (--gpu, --nv, --gpus).
-RUN ! ldd /opt/erf/bin/erf_full /opt/erf/bin/erf_min /opt/erf/bin/erf_cuda /opt/erf/bin/fcompare | grep 'not found' | grep -v 'libcuda\.so\.1 ' && \
+RUN ! ldd /opt/erf/bin/erf_* /opt/erf/bin/fcompare | grep 'not found' | grep -v 'libcuda\.so\.1 ' && \
     mpiexec -n 2 /bin/true
 ENTRYPOINT []
 WORKDIR /run

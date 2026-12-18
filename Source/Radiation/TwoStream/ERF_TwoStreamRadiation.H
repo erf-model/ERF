@@ -113,6 +113,12 @@ public:
      * @param retain_direct_shortwave retain the surface direct beam so SLM can
      *                   receive direct/diffuse VIS/NIR forcing and terrain or
      *                   building shading can separate direct from diffuse SW
+     * @param ground_shading the topographic correction shades the force-restore ground
+     *                   (SolverChoice::topo_shades_seb_ground()): the surface forcing
+     *                   fields are made for it as for a land model, and on a level that
+     *                   sweeps its columns with the ground on the sweep's shortwave the
+     *                   absorbed beam and the direct factor (set_ground_direct_factor())
+     *                   are kept
      */
     void define_level (int lev,
                        const RadChoice& rad_choice,
@@ -122,7 +128,8 @@ public:
                        const amrex::BoxArray& ba,
                        const amrex::Box& domain,
                        bool supply_land_forcing = false,
-                       bool retain_direct_shortwave = false);
+                       bool retain_direct_shortwave = false,
+                       bool ground_shading = false);
 
     /**
      * @brief One radiation call at one level.
@@ -218,6 +225,21 @@ public:
      */
     void invalidate_nest_radiation (int lev) {
         if (lev >= 0 && lev < static_cast<int>(m_flux_diag.size())) { m_flux_diag[lev] = FluxDiag{}; }
+    }
+
+    /**
+     * @brief The topographic correction's direct factor of this level's last sweep
+     * (TopographicShading::SurfaceDirectFactor, component @p comp of @p src): the update
+     * after the dycore takes (1 - factor) of the ground's absorbed beam off its net
+     * shortwave, once per sweep. Called between the sweep and that update; a no-op on a
+     * level that does not shade its ground (shades_ground()).
+     */
+    void set_ground_direct_factor (int lev, const amrex::MultiFab& src, int comp);
+
+    /** @brief True when define_level kept the ground's beam and direct factor on @p lev. */
+    [[nodiscard]] bool shades_ground (int lev) const noexcept {
+        return lev >= 0 && lev < static_cast<int>(m_ground_direct_factor.size()) &&
+               m_ground_direct_factor[lev] != nullptr;
     }
 
     /** @brief True when define_level allocated the land-model forcing fields on @p lev. */
@@ -567,6 +589,14 @@ private:
     amrex::Vector<int> m_shadow_step;
     amrex::Vector<int> m_sweep_step;
     amrex::Vector<int> m_shaded_step;
+    // The topographic correction on the force-restore ground (define_level's ground_shading):
+    // the direct factor of the sweep of step m_factor_step (2D; 1 until set), and whether a
+    // land-surface model takes the surface forcing (define_level's supply_land_forcing;
+    // the fields also exist for the ground's correction, so supplies_land_forcing() alone
+    // does not say).
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_ground_direct_factor;
+    amrex::Vector<int> m_factor_step;
+    amrex::Vector<int> m_feeds_land;
     amrex::Vector<int> m_has_cover;
     // Whether advance() has looked at the level's land mask for its one message about
     // water columns: 1 water was found and reported, 0 none was found, -1 not looked at

@@ -88,6 +88,18 @@ function(erf_register_gtest_suite target)
       TEST_SUFFIX "${ERF_GTEST_TEST_SUFFIX}")
   endif()
 
+  # In an MPI build each test starts MPI on its own, and concurrent tests share Open MPI's
+  # session directory under $TMPDIR: one finishing can remove it while another creates its own
+  # there, failing that test in MPI_Init. Run each test with a temporary directory of its own.
+  # GoogleTest runs discovered tests through the target's emulator, cross-compiling or not.
+  if(ERF_ENABLE_MPI AND UNIX)
+    get_target_property(_erf_gtest_emulator ${target} CROSSCOMPILING_EMULATOR)
+    if(NOT _erf_gtest_emulator OR _erf_gtest_emulator MATCHES "-NOTFOUND$")
+      set_property(TARGET ${target} PROPERTY CROSSCOMPILING_EMULATOR
+                   "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/erf_private_tmpdir.sh")
+    endif()
+  endif()
+
   gtest_discover_tests(${target}
     DISCOVERY_MODE POST_BUILD
     WORKING_DIRECTORY ${ERF_GTEST_WORKING_DIRECTORY}

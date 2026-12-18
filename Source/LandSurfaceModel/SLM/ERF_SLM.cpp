@@ -341,6 +341,24 @@ SLM::Init (const int& lev,
         lsm_fab_vars[ivar]->setVal(zero);
     }
 
+    // WRFInput may overwrite these layer thicknesses immediately after SLM is
+    // allocated.  Establish a valid value first so a delayed level that lacks
+    // DZS over part of its footprint cannot depend on allocator contents.
+    amrex::Gpu::DeviceVector<Real> d_dz_lsm_vec(m_dz_lsm.size());
+    amrex::Gpu::copy(Gpu::hostToDevice, m_dz_lsm.begin(), m_dz_lsm.end(),
+                     d_dz_lsm_vec.begin());
+    const Real* d_dz_lsm = d_dz_lsm_vec.data();
+    const int d_khi_lsm = khi_lsm;
+    auto& s_depth = *lsm_fab_vars[LsmVar_SLM::s_depth];
+    for (MFIter mfi(s_depth); mfi.isValid(); ++mfi) {
+        const Box box = mfi.validbox();
+        const auto s_depth_arr = s_depth.array(mfi);
+        ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            s_depth_arr(i, j, k) = d_dz_lsm[d_khi_lsm - k];
+        });
+    }
+
     // Create the fluxes
     for (auto ivar = 0; ivar < LsmFlux_SLM::NumVars; ++ivar) {
         // NOTE: Fluxes are CC with ghost cells for averaging
@@ -2207,20 +2225,17 @@ void SLM::init_soil_tw ()
 
     const bool wrfinput = use_wrfinput;
 
-    amrex::Gpu::DeviceVector<Real> d_dz_lsm_vec(m_dz_lsm.size());
     amrex::Gpu::DeviceVector<Real> d_clay_vec(m_dz_lsm.size());
     amrex::Gpu::DeviceVector<Real> d_sand_vec(m_dz_lsm.size());
     amrex::Gpu::DeviceVector<Real> d_st0_vec(m_dz_lsm.size());
     amrex::Gpu::DeviceVector<Real> d_sw0_vec(m_dz_lsm.size());
     amrex::Gpu::DeviceVector<Real> d_relax_vec(m_dz_lsm.size());
 
-    amrex::Gpu::copy(Gpu::hostToDevice, m_dz_lsm.begin(), m_dz_lsm.end(), d_dz_lsm_vec.begin());
     amrex::Gpu::copy(Gpu::hostToDevice, clay0.begin(), clay0.end(), d_clay_vec.begin());
     amrex::Gpu::copy(Gpu::hostToDevice, sand0.begin(), sand0.end(), d_sand_vec.begin());
     amrex::Gpu::copy(Gpu::hostToDevice, st0.begin(), st0.end(), d_st0_vec.begin());
     amrex::Gpu::copy(Gpu::hostToDevice, sw0.begin(), sw0.end(), d_sw0_vec.begin());
     amrex::Gpu::copy(Gpu::hostToDevice, relax_hgt.begin(), relax_hgt.end(), d_relax_vec.begin());
-    Real *d_dz_lsm = d_dz_lsm_vec.data();
     Real *d_clay0 = d_clay_vec.data();
     Real *d_sand0 = d_sand_vec.data();
     Real *d_st0 = d_st0_vec.data();
@@ -2243,7 +2258,6 @@ void SLM::init_soil_tw ()
         auto sand_arr = lsm_fab_vars[LsmVar_SLM::sand]->array(mfi);
         auto clay_arr = lsm_fab_vars[LsmVar_SLM::clay]->array(mfi);
 
-        auto s_depth_arr = lsm_fab_vars[LsmVar_SLM::s_depth]->array(mfi);
         auto soil_relax_hgt_arr = lsm_fab_vars[LsmVar_SLM::soil_relax_hgt]->array(mfi);
 
         auto sstxy_arr = sstxy.array(mfi);
@@ -2257,7 +2271,6 @@ void SLM::init_soil_tw ()
             if (landmask_arr(i, j, 0) == 1)
             {
                 if (!wrfinput) {
-                    s_depth_arr(i, j, k) = d_dz_lsm[(k*-1)+d_khi_lsm];
                     clay_arr(i, j, k) = d_clay0[(k*-1)+d_khi_lsm];
                     sand_arr(i, j, k) = d_sand0[(k*-1)+d_khi_lsm];
                     soilt_arr(i, j, k) = d_st0[(k*-1)+d_khi_lsm];

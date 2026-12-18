@@ -530,7 +530,12 @@ void ERF::advance_radiation (int lev,
         // from them at every step, with its current albedo, emissivity and skin.
         if (rrtmgp_ground) {
             if (rad[lev]->radiation_updated()) {
-                rrtmgp_land.capture(lev, *rad_fluxes[lev], geom[lev].Domain().smallEnd(2));
+                // With the topographic correction (topo_shades_seb_ground()) the ground keeps
+                // the corrected shortwave down: the terrain's shadow and the slope take its
+                // beam, as they take a land model's (apply_terrain_radiation above).
+                rrtmgp_land.capture(lev, *rad_fluxes[lev], geom[lev].Domain().smallEnd(2),
+                                    terrain_radiation ? topographic_radiation.diagnostics(lev) : nullptr,
+                                    TopographicShading::SurfaceSW);
             }
             rrtmgp_land.form_net_radiation(lev);
         }
@@ -578,6 +583,15 @@ void ERF::advance_radiation (int lev,
             if (!seb_balance_runs(lev)) { return; }
             // No forcing this step: the post-dycore balance must not take the net fluxes
             // the nest formed on an earlier step.
+            // The nest's balance takes its parent's downwelling, beam included, with no sweep
+            // and no direct factor of its own: the topographic correction cannot reach it.
+            // Defensive guard: ERF::check_topo_ground_nest refuses such a level when it is made.
+            if (solverChoice.topo_shades_seb_ground()) {
+                Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
+                      "(erf.radiation.seb_*) cannot be used with a nest on the ground whose "
+                      "boxes do not span the column (level " + std::to_string(lev) + "): its "
+                      "balance takes its parent's radiation, which the correction does not reach");
+            }
             if (!fill_seb_nest_forcing(lev)) { two_stream_rad.invalidate_nest_radiation(lev); return; }
             nest_balance = true;
         }
@@ -619,8 +633,12 @@ void ERF::advance_radiation (int lev,
         // every step, and the land model -- which runs after the dycore -- always sees this
         // step's radiation. The destinations are LSM data, which the LSM checkpoints; a
         // restarted run refills them here before its first land step.
-        // supplies_land_forcing(lev) is what init_stuff set from rad_feeds_lsm(): one test.
-        if (m_SurfaceModel && two_stream_rad.supplies_land_forcing(lev)) {
+        // supplies_land_forcing(lev) is set in init_stuff from rad_feeds_lsm() or, for the
+        // force-restore ground's correction (no land model), topo_shades_seb_ground(). That
+        // correction uses the same raw forcing and direct factor; the sweep takes the factor
+        // at its update after the dycore (TwoStreamRadiation::set_ground_direct_factor).
+        const bool shade_ground = two_stream_rad.shades_ground(lev);
+        if ((m_SurfaceModel || shade_ground) && two_stream_rad.supplies_land_forcing(lev)) {
             const bool slm_split = solverChoice.lsm_type == LandSurfaceType::SLM;
             if (terrain_radiation) {
                 const MultiFab* sw = two_stream_rad.land_forcing_sw_dn(lev);
@@ -633,6 +651,10 @@ void ERF::advance_radiation (int lev,
                 topographic_radiation.set_sun(lev, two_stream_rad.solar_calday(lev),
                     two_stream_rad.solar_declination(lev));
                 apply_terrain_radiation();
+                if (shade_ground) {
+                    two_stream_rad.set_ground_direct_factor(lev,
+                        *topographic_radiation.diagnostics(lev), TopographicShading::SurfaceDirectFactor);
+                }
             } else {
                 two_stream_rad.write_land_forcing(lev,
                     m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn"),
