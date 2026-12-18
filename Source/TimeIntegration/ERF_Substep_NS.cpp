@@ -41,6 +41,7 @@ using namespace amrex;
  * @param[in   ]  l_real_bc
  * @param[inout]  cf_fluxes coarse/fine face fluxes: recorded here on a coarse level, imposed on a fine one
  * @param[in   ]  lateral_walls whether the xlo, xhi, ylo and yhi faces are walls (zero normal velocity)
+ * @param[in   ]  l_verlet the first substep of the RK stage takes half a kick of the x- and y-momenta (erf.substep_verlet)
  */
 
 void erf_substep_NS (int step, int nrk,
@@ -76,7 +77,8 @@ void erf_substep_NS (int step, int nrk,
                      const Real l_damp_coef,
                      const Real beta_d,
                      const CFFaceFluxes& cf_fluxes,
-                     const GpuArray<bool,4>& lateral_walls)
+                     const GpuArray<bool,4>& lateral_walls,
+                     bool l_verlet)
 {
     //
     // NOTE: for step > 0, S_data and S_prev point to the same MultiFab data!!
@@ -152,6 +154,11 @@ void erf_substep_NS (int step, int nrk,
     // This will hold the new x- and y-momenta temporarily (so that we don't overwrite values we need when tiling)
     MultiFab temp_cur_xmom(S_stage_data[IntVars::xmom].boxArray(),S_stage_data[IntVars::xmom].DistributionMap(),1,0);
     MultiFab temp_cur_ymom(S_stage_data[IntVars::ymom].boxArray(),S_stage_data[IntVars::ymom].DistributionMap(),1,0);
+
+    // The step of the kick of the x- and y-momenta: with l_verlet, half of it in the first substep
+    // of the RK stage, so that the momentum of each substep, which gives the fluxes of rho and
+    // (rho theta) over the substep, sits at its middle (verlet_closing_kick gives the other half)
+    const Real dtau_kick = (l_verlet && step == 0) ? myhalf * dtau : dtau;
 
     // We assume that in the first step (nrk == 0) we are only doing one substep.
     AMREX_ALWAYS_ASSERT(nrk > 0 || step == 0);
@@ -290,7 +297,7 @@ void erf_substep_NS (int step, int nrk,
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
                 Real h_zeta = dz_ptr[k] * dzi;
-                Real new_drho_u = dtau * slow_rhs_rho_u(i,j,k) + dtau * xmom_src_arr(i,j,k);
+                Real new_drho_u = dtau_kick * slow_rhs_rho_u(i,j,k) + dtau_kick * xmom_src_arr(i,j,k);
                 if ((wall_xlo && i == ilo) || (wall_xhi && i == ihi)) { new_drho_u = zero; }
                 avg_xmom_arr(i,j,k) += facinv * new_drho_u * h_zeta / mf_uy(i,j,0);
                 temp_cur_xmom_arr(i,j,k) = stage_xmom(i,j,k) + new_drho_u;
@@ -298,7 +305,7 @@ void erf_substep_NS (int step, int nrk,
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
                 Real h_zeta = dz_ptr[k] * dzi;
-                Real new_drho_v = dtau * slow_rhs_rho_v(i,j,k) + dtau * ymom_src_arr(i,j,k);
+                Real new_drho_v = dtau_kick * slow_rhs_rho_v(i,j,k) + dtau_kick * ymom_src_arr(i,j,k);
                 if ((wall_ylo && j == jlo) || (wall_yhi && j == jhi)) { new_drho_v = zero; }
                 avg_ymom_arr(i,j,k) += facinv * new_drho_v * h_zeta / mf_vx(i,j,0);
                 temp_cur_ymom_arr(i,j,k) = stage_ymom(i,j,k) + new_drho_v;
@@ -325,8 +332,8 @@ void erf_substep_NS (int step, int nrk,
                 Real fast_rhs_rho_u = -Gamma * R_d * pi_c * gpx / (one + q);
 
                 Real new_drho_u = prev_xmom(i,j,k) - stage_xmom(i,j,k)
-                                + dtau * fast_rhs_rho_u + dtau * slow_rhs_rho_u(i,j,k)
-                                + dtau * xmom_src_arr(i,j,k);
+                                + dtau_kick * fast_rhs_rho_u + dtau_kick * slow_rhs_rho_u(i,j,k)
+                                + dtau_kick * xmom_src_arr(i,j,k);
                 if ((wall_xlo && i == ilo) || (wall_xhi && i == ihi)) { new_drho_u = zero; }
 
                 Real h_zeta = dz_ptr[k] * dzi;
@@ -354,8 +361,8 @@ void erf_substep_NS (int step, int nrk,
                 Real fast_rhs_rho_v = -Gamma * R_d * pi_c * gpy / (one + q);
 
                 Real new_drho_v = prev_ymom(i,j,k) - stage_ymom(i,j,k)
-                                + dtau * fast_rhs_rho_v + dtau * slow_rhs_rho_v(i,j,k)
-                                + dtau * ymom_src_arr(i,j,k);
+                                + dtau_kick * fast_rhs_rho_v + dtau_kick * slow_rhs_rho_v(i,j,k)
+                                + dtau_kick * ymom_src_arr(i,j,k);
                 if ((wall_ylo && j == jlo) || (wall_yhi && j == jhi)) { new_drho_v = zero; }
 
                 Real h_zeta = dz_ptr[k] * dzi;
