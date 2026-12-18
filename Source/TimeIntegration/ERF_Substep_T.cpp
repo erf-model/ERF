@@ -664,9 +664,16 @@ void erf_substep_T (int step, int /*nrk*/,
                 omega_arr(i,j,k) = old_drho_w(i,j,k);
             });
         }
+        // With l_verlet, Omega'' here, the explicit part of the vertical flux of rho and
+        // (rho theta), takes its terrain terms from the momenta of this substep, as Omega'' at the
+        // end of the substep and the lateral fluxes do: these momenta sit at the middle of the
+        // substep, and with the momenta of the previous substep the terrain part of the vertical
+        // flux would sit half a substep before the lateral fluxes
+        const Array4<Real>& omega_u = (l_verlet) ? new_drho_u : old_drho_u;
+        const Array4<Real>& omega_v = (l_verlet) ? new_drho_v : old_drho_v;
         ParallelFor(gbxo_mid, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             omega_arr(i,j,k) = OmegaFromW(i,j,k,old_drho_w(i,j,k),
-                                          old_drho_u,old_drho_v,
+                                          omega_u,omega_v,
                                           mf_ux,mf_vy,z_nd,dxInv);
         });
         }
