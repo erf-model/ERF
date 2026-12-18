@@ -1519,6 +1519,17 @@ struct SolverChoice {
 #endif
         pp.queryAdd("force_stage1_single_substep", force_stage1_single_substep);
 
+        // Velocity Verlet for the x- and y-momenta in the acoustic substeps: a half kick opens and
+        //    closes each RK stage, so that the momenta of the substeps sit half a substep after
+        //    rho and (rho theta), whose fluxes they give (erf_substep_NS, erf_substep_T,
+        //    verlet_closing_kick)
+        pp.queryAdd("substep_verlet", substep_verlet);
+        if (substep_verlet && (terrain_type == TerrainType::MovingFittedMesh ||
+                               terrain_type == TerrainType::EB || max_level > 0)) {
+            amrex::Abort("erf.substep_verlet is implemented only on a single level, "
+                         "without moving terrain or EB");
+        }
+
         // Include Coriolis forcing?
         pp.queryAdd("use_coriolis", use_coriolis);
         // queryAdd puts the default into the table, so remember here whether the inputs set it
@@ -3327,6 +3338,9 @@ struct SolverChoice {
 
     int         force_stage1_single_substep = 1;
 
+    // half kicks of the x- and y-momenta at the start and end of each RK stage of the substeps
+    bool        substep_verlet = false;
+
     amrex::Vector<CompressibilityType> compressibility_type;
     amrex::Vector<TimesteppingType> timestepping_type;
     amrex::Vector<int> fixed_density;
@@ -4115,6 +4129,8 @@ struct SolverChoice {
  * @brief Embedded-boundary options.
  * @var SolverChoice::force_stage1_single_substep
  * @brief Flag forcing a single substep in the first RK stage.
+ * @var SolverChoice::substep_verlet
+ * @brief Whether the substeps open and close each RK stage with a half kick of the x- and y-momenta (velocity Verlet).
  * @var SolverChoice::compressibility_type
  * @brief Per-level compressibility (FullyCompressible, Anelastic or PseudoIncompressible).
  * @var SolverChoice::timestepping_type

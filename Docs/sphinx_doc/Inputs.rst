@@ -1112,6 +1112,13 @@ List of Parameters
 | **erf.force_stage1_single_substep**  | if 1, take a single substep in the first Runge-Kutta     | 0, 1               | 1                 |
 |                                      | stage                                                    |                    |                   |
 +--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
+| **erf.substep_verlet**               | velocity Verlet for the horizontal momenta in the        | Boolean            | false             |
+|                                      | acoustic substeps: half a kick opens and closes each     |                    |                   |
+|                                      | Runge-Kutta stage, which makes the substeps second       |                    |                   |
+|                                      | order in the fast time step (with erf.beta_s and         |                    |                   |
+|                                      | erf.beta_d at 0). Single level, flat or static           |                    |                   |
+|                                      | terrain-fitted mesh only                                 |                    |                   |
++--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
 | **erf.ncorr**                        | number of corrector passes in the thin-body              | Integer >= 1       | 1                 |
 |                                      | projection (anelastic runs with zero-flux faces; thin    |                    |                   |
 |                                      | bodies are not supported with PseudoIncompressible);     |                    |                   |
