@@ -237,6 +237,13 @@ gradient comes from the projection and ``erf.gradp_type`` is not used.
   exactly over the segment, and a non-hydrostatic remainder, which alone it differences.
   It is described below.
 
+The acoustic substeps apply the same stencil to the linearized increments
+:math:`p^{\prime\prime} = \Gamma R_d \pi (\rho\theta_m)^{\prime\prime}` and :math:`\rho^{\prime\prime}`,
+so that the fast and slow lateral gradients are one discrete operator and HydrostaticHybrid
+also acts in the fast step.  The exception is ``erf.terrain_type = MovingFittedMesh``,
+whose substeps still use the ChainRule form; a warning is printed at start-up for that
+combination.
+
 (These replace the former integer values 0 and 2, which are still accepted with a
 warning.  A former ``erf.gradp_type = 1``, the interpolated-pressure gradient of
 `Klemp (2011)`_, has been removed: in tests over steep terrain it was less accurate than

@@ -1146,6 +1146,14 @@ struct SolverChoice {
             amrex::Error("erf.terrain_type = MovingFittedMesh requires amr.max_level = 0");
         }
 
+        // erf_substep_MT still forms the lateral gradient of the acoustic substeps with the
+        //    ChainRule-like stencil, so with HydrostaticHybrid the fast and slow lateral
+        //    gradients are not the same operator on a moving mesh
+        if (gradp_type == GradpType::HydrostaticHybrid && terrain_type == TerrainType::MovingFittedMesh) {
+            amrex::Print() << "WARNING: with erf.terrain_type = MovingFittedMesh the acoustic substeps use the"
+                           << " ChainRule lateral pressure gradient, not erf.gradp_type = HydrostaticHybrid" << std::endl;
+        }
+
         // On a moving mesh the dycore adds dt (detJ_stage/detJ_new) mp_heating to (rho theta),
         // not the dt mp_heating that remove_lagged_mp_heating takes back out
         if (lagged_mp_heating && terrain_type == TerrainType::MovingFittedMesh) {

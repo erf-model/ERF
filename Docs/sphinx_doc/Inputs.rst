@@ -102,7 +102,10 @@ Governing Equations
 |                                 | anelastic and pseudo-incompressible runs take the        |                    |                  |
 |                                 | pressure gradient from the projection. The former        |                    |                  |
 |                                 | integer values 0 and 2 are still accepted, with a        |                    |                  |
-|                                 | warning. See :ref:`sec:HorizPGF`.                        |                    |                  |
+|                                 | warning. The acoustic substeps apply the same stencil to |                    |                  |
+|                                 | the pressure and density increments, so the choice also  |                    |                  |
+|                                 | acts in the fast step (except with MovingFittedMesh,     |                    |                  |
+|                                 | whose substeps use ChainRule). See :ref:`sec:HorizPGF`.  |                    |                  |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.gradp_2nd_order_bndry**   | with gradp_type = ChainRule, take dp/dz at the bottom    | Boolean            | false            |
 |                                 | and top of the domain from the second-order one-sided    |                    |                  |
