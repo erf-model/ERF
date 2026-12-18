@@ -746,3 +746,62 @@ TEST(IBSEBGroundViewShadow, GroundShadowKeepsToTheColumnsReach)
     }
     EXPECT_EQ(n_checked, nx * ny);
 }
+
+// A face set built again on other boxes casts its ground-shadow field on those boxes.
+// The same wall and sun as above; the set is built on one box, then built again on
+// boxes of 8 x 4. The second shadow must be the same columns 18 to 31. Before the field
+// was cleared with the ray map, it kept the first build's boxes and the second
+// compute_ground_shadow() stopped on its layout check.
+TEST(IBSEBGroundViewShadow, RebuiltSetCastsTheShadowOnItsNewBoxes)
+{
+    using namespace amrex;
+    const int nx = 64, ny = 4;
+    const RealBox rb({0.0, 0.0, 0.0}, {640.0, 40.0, 80.0});
+    const Box dom(IntVect(0, 0, 0), IntVect(nx - 1, ny - 1, 7));
+    const Geometry geom(dom, rb, 0, {1, 1, 0});
+
+    IBSEBParams params;
+    params.enable = true;
+    params.sun_mode = "fixed";
+    params.sun_zenith_deg = 80.0;
+    params.sun_azimuth_deg = 90.0;
+    params.sun_min_elev_deg = 25.0;
+    params.view_n_az = 4;
+    params.view_n_el = 2;
+    IBFaceSet faces(params, 0);
+
+    for (const int max_box : {64, 8}) {
+        BoxArray ba(dom);
+        ba.maxSize(IntVect(max_box, 4, 8));
+        const DistributionMapping dm(ba);
+        MultiFab blank(ba, dm, 1, 1);
+        fill_blanking(blank, geom, {{30, 31, 0, ny - 1, 3}});
+        faces.build(blank, geom);
+        faces.release_labels();
+        faces.compute_view_fractions();
+        ASSERT_EQ(faces.ray_map().reach_x, 12);
+        faces.compute_shortwave(Real(0.0));
+
+        BoxList bl2d = ba.boxList();
+        for (Box& b : bl2d) { b.setRange(2, 0); }
+        MultiFab shadow(BoxArray(std::move(bl2d)), dm, 1, 0);
+        shadow.setVal(-7.0);
+        faces.compute_ground_shadow(shadow);
+        int n_checked = 0;
+        for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+            FArrayBox h(mfi.validbox(), 1, The_Pinned_Arena());
+            Gpu::dtoh_memcpy(h.dataPtr(), shadow[mfi].dataPtr(), h.nBytes());
+            const auto a = h.const_array();
+            const Box& bx = mfi.validbox();
+            for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+                for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                    const Real expect = (i >= 18 && i <= 31) ? Real(1.0) : Real(0.0);
+                    EXPECT_EQ(a(i, j, 0), expect) << "column (" << i << "," << j << "), boxes of " << max_box;
+                    ++n_checked;
+                }
+            }
+        }
+        ParallelDescriptor::ReduceIntSum(n_checked);
+        EXPECT_EQ(n_checked, nx * ny) << "boxes of " << max_box;
+    }
+}

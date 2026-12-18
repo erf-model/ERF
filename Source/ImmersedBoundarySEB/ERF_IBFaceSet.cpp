@@ -792,7 +792,9 @@ IBFaceSet::build_ray_map (const std::vector<const IBFaceSet*>& below)
     m_gnd_patch.clear();
     m_lit_patch.clear();
     m_land_layout_built = false;
-    // A new map casts other shadows: the ground-shadow field is cast again.
+    // A new map casts other shadows: the ground-shadow field is cast again, on the
+    // columns of this build (update_column_shadow() defines it when it is empty).
+    m_col_shadow.clear();
     m_col_shadow_epoch = -1;
     m_lit_patch_epoch = -1;
     m_ray_height_patch.clear();
