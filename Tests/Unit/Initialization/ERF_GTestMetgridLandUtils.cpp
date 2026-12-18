@@ -4,107 +4,388 @@
 
 #include "ERF_MetgridLandUtils.H"
 
-using metgrid_land::interp_in_depth;
+using amrex::Real;
 using metgrid_land::monthly_interp_weights;
+using metgrid_land::real_land_column;
+using metgrid_land::RealLandError;
+using metgrid_land::RealLandInput;
+using metgrid_land::RealLandOutput;
+using metgrid_land::RealLandSettings;
+using metgrid_land::zs_noah;
 
 namespace {
 
-// Midpoints of the Noah layers SLM is initialized on, in m
-const amrex::Vector<amrex::Real> kNoahMid = {0.05, 0.25, 0.7, 1.5};
+constexpr Real kTol = 1.0e-10;
 
-constexpr amrex::Real kTol = 1.0e-12;
+// The settings of a GFS met_em file with MODIS land use: soil layers 0-10, 10-40, 40-100
+// and 100-200 cm, whose midpoints are the Noah layers' centres
+RealLandSettings gfs_settings ()
+{
+    RealLandSettings s;
+    s.iswater = 17;
+    s.islake = 21;
+    s.isice = 15;
+    s.isoilwater = 14;
+    s.z_layers = {0.05, 0.25, 0.7, 1.5};
+    return s;
+}
+
+// A land column at 500 m with a reasonable soil
+RealLandInput land_column ()
+{
+    RealLandInput in;
+    in.landmask = 1.0;
+    in.lu_index = 10.0;
+    in.sct_dom  = 3.0;
+    in.skintemp = 295.0;
+    in.soiltemp = 290.0;
+    in.hgt      = 500.0;
+    in.vegfra   = 40.0;
+    in.st = {294.0, 292.0, 289.0, 286.0};
+    in.sm = {0.30, 0.28, 0.25, 0.22};
+    return in;
+}
+
+// A water column
+RealLandInput water_column ()
+{
+    RealLandInput in;
+    in.landmask = 0.0;
+    in.lu_index = 17.0;
+    in.sct_dom  = 14.0;
+    in.skintemp = 288.0;
+    in.soiltemp = 280.0;
+    in.hgt      = 0.0;
+    in.st = {288.0, 288.0, 288.0, 288.0};
+    in.sm = {1.0, 1.0, 1.0, 1.0};
+    return in;
+}
 
 } // namespace
 
-// Motivation: GFS's soil layers (0-10, 10-40, 40-100, 100-200 cm) are the Noah layers, so
-// interpolating them to the Noah midpoints must copy them.
-TEST(MetgridLandUtils, GFSLayersAreCopied)
+// Motivation: real.exe interpolates the monthly fields in whole days between the 15th of
+// each month; the date of the 2026-05-13 met_em files lies 28 days after mid-April and 2
+// before mid-May.
+TEST(MetgridLandUtils, MonthlyWeightsInWholeDays)
 {
-    const amrex::Vector<amrex::Real> v = {290.0, 288.0, 285.0, 281.0};
-    for (int k = 0; k < 4; ++k) {
-        EXPECT_NEAR(interp_in_depth(kNoahMid, v, kNoahMid[k]), v[k], kTol);
-    }
+    int m0 = -1, m1 = -1, n0 = -1, n1 = -1;
+    monthly_interp_weights("2026-05-13_00:00:00", m0, m1, n0, n1);
+    EXPECT_EQ(m0, 3);
+    EXPECT_EQ(m1, 4);
+    EXPECT_EQ(n0, 2);
+    EXPECT_EQ(n1, 28);
+
+    // The 15th belongs to the interval ending there, and takes that month alone
+    monthly_interp_weights("2026-05-15_00:00:00", m0, m1, n0, n1);
+    EXPECT_EQ(m1, 4);
+    EXPECT_EQ(n0, 0);
 }
 
-// Motivation: ERA5's layers (0-7, 7-28, 28-100, 100-289 cm) are not, and must be
-// interpolated linearly between their midpoints and held constant beyond the outer ones.
-TEST(MetgridLandUtils, ERA5LayersAreInterpolatedInDepth)
+// Motivation: real.exe ignores the hour, so every hour of a day gets the same weights.
+TEST(MetgridLandUtils, MonthlyWeightsIgnoreTheHour)
 {
-    const amrex::Vector<amrex::Real> z = {0.035, 0.175, 0.64, 1.945};
-    const amrex::Vector<amrex::Real> v = {300.0, 293.0, 286.0, 280.0};
-
-    // 0.05 m lies 0.015 of the 0.14 m between the first two midpoints
-    EXPECT_NEAR(interp_in_depth(z, v, 0.05), 300.0 - 7.0 * 0.015 / 0.14, kTol);
-    // 0.7 m lies 0.06 of the 1.305 m between the last two
-    EXPECT_NEAR(interp_in_depth(z, v, 0.7), 286.0 - 6.0 * 0.06 / 1.305, kTol);
-    // Above the shallowest midpoint and below the deepest the end values are kept
-    EXPECT_NEAR(interp_in_depth(z, v, 0.01), 300.0, kTol);
-    EXPECT_NEAR(interp_in_depth(z, v, 2.5), 280.0, kTol);
-    // At a midpoint the value there
-    EXPECT_NEAR(interp_in_depth(z, v, 0.64), 286.0, kTol);
+    int a0, a1, an0, an1, b0, b1, bn0, bn1;
+    monthly_interp_weights("2026-05-13_00:00:00", a0, a1, an0, an1);
+    monthly_interp_weights("2026-05-13_21:00:00", b0, b1, bn0, bn1);
+    EXPECT_EQ(a0, b0);
+    EXPECT_EQ(a1, b1);
+    EXPECT_EQ(an0, bn0);
+    EXPECT_EQ(an1, bn1);
 }
 
-// Motivation: each monthly value applies on the 15th of its month, as in real.exe, so on
-// the 15th at 00 UTC the weight of the next month is zero.
-TEST(MetgridLandUtils, MidMonthTakesThatMonth)
+// Motivation: between mid-December and mid-January real.exe takes 31 days, on either side
+// of the end of the year.
+TEST(MetgridLandUtils, MonthlyWeightsWrapFromDecemberToJanuary)
 {
-    int m0 = -1, m1 = -1;
-    amrex::Real w1 = -1.0;
+    int m0 = -1, m1 = -1, n0 = -1, n1 = -1;
 
-    monthly_interp_weights("2023-01-15_00:00:00", m0, m1, w1);
-    EXPECT_EQ(m0, 0);
-    EXPECT_EQ(m1, 1);
-    EXPECT_NEAR(w1, 0.0, kTol);
-
-    monthly_interp_weights("2026-05-15_00:00:00", m0, m1, w1);
-    EXPECT_EQ(m0, 4);
-    EXPECT_EQ(m1, 5);
-    EXPECT_NEAR(w1, 0.0, kTol);
-
-    // Twelve hours later is half a day of the 31 between mid-May and mid-June
-    monthly_interp_weights("2026-05-15_12:00:00", m0, m1, w1);
-    EXPECT_EQ(m0, 4);
-    EXPECT_NEAR(w1, 0.5 / 31.0, kTol);
-}
-
-// Motivation: between mid-December and mid-January the interpolation wraps around the end
-// of the year, on either side of it.
-TEST(MetgridLandUtils, WrapsFromDecemberToJanuary)
-{
-    int m0 = -1, m1 = -1;
-    amrex::Real w1 = -1.0;
-
-    // In the date's own (leap) year mid-December is day 349 and the next mid-January day
-    // 14 + 366, 31 days on; January 1 lies 17 days after mid-December
-    monthly_interp_weights("2024-01-01_00:00:00", m0, m1, w1);
+    // January 1 lies 17 days after mid-December and 14 before mid-January
+    monthly_interp_weights("2024-01-01_00:00:00", m0, m1, n0, n1);
     EXPECT_EQ(m0, 11);
     EXPECT_EQ(m1, 0);
-    EXPECT_NEAR(w1, 17.0 / 31.0, kTol);
+    EXPECT_EQ(n0, 14);
+    EXPECT_EQ(n1, 17);
 
-    monthly_interp_weights("2023-12-31_12:00:00", m0, m1, w1);
+    // December 31 lies 16 days after mid-December
+    monthly_interp_weights("2023-12-31_12:00:00", m0, m1, n0, n1);
     EXPECT_EQ(m0, 11);
     EXPECT_EQ(m1, 0);
-    EXPECT_NEAR(w1, 16.5 / 31.0, kTol);
-
-    monthly_interp_weights("2023-12-15_00:00:00", m0, m1, w1);
-    EXPECT_EQ(m0, 11);
-    EXPECT_NEAR(w1, 0.0, kTol);
+    EXPECT_EQ(n0, 15);
+    EXPECT_EQ(n1, 16);
 }
 
 // Motivation: February 29 lengthens the interval from mid-February to mid-March.
-TEST(MetgridLandUtils, LeapYearFebruary)
+TEST(MetgridLandUtils, MonthlyWeightsLeapYear)
 {
-    int m0 = -1, m1 = -1;
-    amrex::Real w1 = -1.0;
-
-    // Mid-February is day 45; mid-March is day 74 in a leap year and 73 otherwise
-    monthly_interp_weights("2024-03-01_00:00:00", m0, m1, w1);
+    int m0 = -1, m1 = -1, n0 = -1, n1 = -1;
+    monthly_interp_weights("2024-03-01_00:00:00", m0, m1, n0, n1);
     EXPECT_EQ(m0, 1);
     EXPECT_EQ(m1, 2);
-    EXPECT_NEAR(w1, 15.0 / 29.0, kTol);
+    EXPECT_EQ(n0, 14);
+    EXPECT_EQ(n1, 15);
 
-    monthly_interp_weights("2023-03-01_00:00:00", m0, m1, w1);
-    EXPECT_EQ(m0, 1);
-    EXPECT_EQ(m1, 2);
-    EXPECT_NEAR(w1, 14.0 / 28.0, kTol);
+    monthly_interp_weights("2023-03-01_00:00:00", m0, m1, n0, n1);
+    EXPECT_EQ(n0, 14);
+    EXPECT_EQ(n1, 14);
+}
+
+// Motivation: over land with GFS's layers the soil is copied, TMN is SOILTEMP brought from
+// sea level to the terrain, and the categories and mask come from the file.
+TEST(MetgridLandUtils, GFSLandColumn)
+{
+    const RealLandSettings s = gfs_settings();
+    RealLandInput in = land_column();
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+
+    EXPECT_NEAR(out.tsk, 295.0, kTol);
+    EXPECT_NEAR(out.tmn, 290.0 - 0.0065 * 500.0, kTol);
+    for (int k = 0; k < 4; ++k) {
+        EXPECT_NEAR(out.tslb[k], in.st[k], kTol);
+        EXPECT_NEAR(out.smois[k], in.sm[k], kTol);
+    }
+    EXPECT_EQ(out.ivgtyp, 10);
+    EXPECT_EQ(out.isltyp, 3);
+    EXPECT_EQ(out.landmask, 1.0);
+    EXPECT_EQ(out.xland, 1.0);
+    EXPECT_EQ(out.xice, 0.0);
+    EXPECT_NEAR(out.vegfra, 40.0, kTol);
+    // Without SST in the file, SST is TSK
+    EXPECT_NEAR(out.sst, out.tsk, kTol);
+}
+
+// Motivation: the soil data's terrain (SOILHGT) differs from the model's, and real.exe
+// brings TSK and every soil temperature to the model's terrain over land, unless SOILHGT
+// is unrealistic.
+TEST(MetgridLandUtils, SoilHeightCorrection)
+{
+    RealLandSettings s = gfs_settings();
+    s.have_soilhgt = true;
+    RealLandInput in = land_column();
+    in.soilhgt = 300.0;
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    const Real d = 0.0065 * 200.0;
+    EXPECT_NEAR(out.tsk, 295.0 - d, kTol);
+    EXPECT_NEAR(out.tslb[0], 294.0 - d, kTol);
+    EXPECT_NEAR(out.tslb[3], 286.0 - d, kTol);
+    // TMN is from sea level, whatever SOILHGT
+    EXPECT_NEAR(out.tmn, 290.0 - 0.0065 * 500.0, kTol);
+
+    in = land_column();
+    in.soilhgt = 12000.0;
+    out = RealLandOutput{};
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_NEAR(out.tsk, 295.0, kTol);
+    EXPECT_NEAR(out.tslb[0], 294.0, kTol);
+}
+
+// Motivation: real.exe takes each layer's midpoint in whole cm (ERA5's 0-7 cm layer is at
+// 3 cm) and puts TSK at the surface and TMN at 3 m, so a Noah layer above the shallowest
+// midpoint is interpolated from TSK.
+TEST(MetgridLandUtils, SoilProfileEnds)
+{
+    RealLandSettings s = gfs_settings();
+    // ERA5: 0-7, 7-28, 28-100, 100-289 cm
+    s.z_layers = {0.03, 0.17, 0.64, 1.94};
+    RealLandInput in = land_column();
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_NEAR(out.tslb[0], (294.0 * (0.17 - 0.05) + 292.0 * (0.05 - 0.03)) / 0.14, kTol);
+    EXPECT_NEAR(out.tslb[2], (289.0 * (1.94 - 0.7) + 286.0 * (0.7 - 0.64)) / 1.30, kTol);
+
+    // One layer at 10-40 cm: the top Noah layer lies between TSK and it, the bottom one
+    // between it and TMN, and the moisture is constant
+    s.z_layers = {0.25};
+    in = land_column();
+    in.st = {292.0};
+    in.sm = {0.28};
+    out = RealLandOutput{};
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    const Real tmn = 290.0 - 0.0065 * 500.0;
+    EXPECT_NEAR(out.tslb[0], (295.0 * 0.20 + 292.0 * 0.05) / 0.25, kTol);
+    EXPECT_NEAR(out.tslb[3], (292.0 * (3.0 - 1.5) + tmn * (1.5 - 0.25)) / 2.75, kTol);
+    for (int k = 0; k < 4; ++k) { EXPECT_NEAR(out.smois[k], 0.28, kTol); }
+}
+
+// Motivation: over water TSK, TMN and the soil are SST where the file has a valid one.
+TEST(MetgridLandUtils, WaterTakesSST)
+{
+    RealLandSettings s = gfs_settings();
+    s.have_sst = true;
+    RealLandInput in = water_column();
+    in.sst = 285.0;
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_NEAR(out.tsk, 285.0, kTol);
+    EXPECT_NEAR(out.tmn, 285.0, kTol);
+    for (int k = 0; k < 4; ++k) {
+        EXPECT_NEAR(out.tslb[k], 285.0, kTol);
+        EXPECT_NEAR(out.smois[k], 1.0, kTol);
+    }
+    EXPECT_EQ(out.landmask, 0.0);
+    EXPECT_EQ(out.xland, 2.0);
+    EXPECT_EQ(out.isltyp, 14);
+
+    // An SST outside 170-400 K leaves TSK and TMN at SKINTEMP
+    in = water_column();
+    in.sst = 100.0;
+    out = RealLandOutput{};
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_NEAR(out.tsk, 288.0, kTol);
+    EXPECT_NEAR(out.tmn, 288.0, kTol);
+}
+
+// Motivation: real.exe makes lakes water, and with TAVGSFC gives them its temperature.
+TEST(MetgridLandUtils, LakesBecomeWater)
+{
+    RealLandSettings s = gfs_settings();
+    RealLandInput in = water_column();
+    in.lu_index = 21.0;
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_EQ(out.ivgtyp, 17);
+    EXPECT_EQ(out.landmask, 0.0);
+    EXPECT_NEAR(out.tsk, 288.0, kTol);
+
+    s.have_tavgsfc = true;
+    in = water_column();
+    in.lu_index = 21.0;
+    in.tavgsfc = 283.0;
+    in.t2 = 290.0;
+    out = RealLandOutput{};
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_NEAR(out.tsk, 283.0, kTol);
+    EXPECT_NEAR(out.tmn, 283.0, kTol);
+}
+
+// Motivation: the soil category must agree with LANDMASK: soil water over land becomes
+// category 8, and anything else over water soil water.
+TEST(MetgridLandUtils, SoilCategoryMatchesLandmask)
+{
+    const RealLandSettings s = gfs_settings();
+    RealLandInput in = land_column();
+    in.sct_dom = 14.0;
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_EQ(out.isltyp, 8);
+    EXPECT_TRUE(out.soil_cat_forced);
+
+    in = water_column();
+    in.sct_dom = 3.0;
+    out = RealLandOutput{};
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_EQ(out.isltyp, 14);
+    EXPECT_TRUE(out.soil_cat_forced);
+}
+
+// Motivation: sea ice over water becomes land ice, with 3 m of ice from TSK down to
+// 271.4 K; sea ice over land is removed.
+TEST(MetgridLandUtils, SeaIceBecomesLandIce)
+{
+    const RealLandSettings s = gfs_settings();
+    RealLandInput in = water_column();
+    in.skintemp = 260.0;
+    in.seaice = 0.8;
+    in.vegfra = 10.0;
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_TRUE(out.became_ice);
+    EXPECT_EQ(out.xice, 1.0);
+    EXPECT_EQ(out.ivgtyp, 15);
+    EXPECT_EQ(out.isltyp, 16);
+    EXPECT_EQ(out.landmask, 1.0);
+    EXPECT_EQ(out.xland, 1.0);
+    EXPECT_EQ(out.vegfra, 0.0);
+    EXPECT_NEAR(out.tmn, 271.4, kTol);
+    for (int k = 0; k < 4; ++k) {
+        const Real z = 0.375 + 0.75 * k;
+        EXPECT_NEAR(out.tslb[k], ((3.0 - z) * 260.0 + z * 271.4) / 3.0, kTol);
+        EXPECT_NEAR(out.smois[k], 1.0, kTol);
+    }
+
+    in = land_column();
+    in.seaice = 0.8;
+    out = RealLandOutput{};
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_FALSE(out.became_ice);
+    EXPECT_EQ(out.xice, 0.0);
+    EXPECT_EQ(out.ivgtyp, 10);
+
+    // Sea ice below 0.5 is no sea ice
+    in = water_column();
+    in.seaice = 0.3;
+    out = RealLandOutput{};
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_FALSE(out.became_ice);
+    EXPECT_EQ(out.xice, 0.0);
+}
+
+// Motivation: an unreasonable TSK takes TMN, and an unreasonable TMN over land takes TSK;
+// with neither (nor SST) reasonable, real.exe stops.
+TEST(MetgridLandUtils, UnreasonableTskAndTmn)
+{
+    const RealLandSettings s = gfs_settings();
+    RealLandInput in = land_column();
+    in.skintemp = 0.0;
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_NEAR(out.tsk, 290.0 - 0.0065 * 500.0, kTol);
+
+    in = land_column();
+    in.soiltemp = 0.0;
+    out = RealLandOutput{};
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_NEAR(out.tmn, 295.0, kTol);
+
+    in = land_column();
+    in.skintemp = 0.0;
+    in.soiltemp = 0.0;
+    out = RealLandOutput{};
+    EXPECT_EQ(real_land_column(s, in, out), RealLandError::tsk_unreasonable);
+}
+
+// Motivation: soil moisture below 0.005 at the top of a land column sets the whole column
+// to 0.005, as real.exe does.
+TEST(MetgridLandUtils, SmallSoilMoisture)
+{
+    const RealLandSettings s = gfs_settings();
+    RealLandInput in = land_column();
+    in.sm = {0.001, 0.28, 0.25, 0.22};
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_TRUE(out.small_moisture);
+    for (int k = 0; k < 4; ++k) { EXPECT_NEAR(out.smois[k], 0.005, kTol); }
+}
+
+// Motivation: an unreasonable top soil temperature over land makes the column from TSK and
+// TMN with real.exe's formula, TMN with a minus sign included (ERF issue #5613).
+TEST(MetgridLandUtils, FakeSoilTemperature)
+{
+    const RealLandSettings s = gfs_settings();
+    RealLandInput in = land_column();
+    in.st = {0.0, 292.0, 289.0, 286.0};
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_TRUE(out.fake_soil_temp);
+    const Real tmn = 290.0 - 0.0065 * 500.0;
+    for (int k = 0; k < 4; ++k) {
+        EXPECT_NEAR(out.tslb[k], (295.0 * (3.0 - zs_noah[k]) - tmn * zs_noah[k]) / 3.0, kTol);
+    }
+}
+
+// Motivation: a land point whose land use is water is water by real.exe's mask, but its
+// soil category is not soil water; with a soil temperature real.exe makes it land.
+TEST(MetgridLandUtils, MismatchForcedToLand)
+{
+    const RealLandSettings s = gfs_settings();
+    RealLandInput in = land_column();
+    in.lu_index = 17.0;
+    RealLandOutput out;
+    ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
+    EXPECT_TRUE(out.forced_land);
+    EXPECT_EQ(out.ivgtyp, 5);
+    EXPECT_EQ(out.isltyp, 8);
+    EXPECT_EQ(out.landmask, 1.0);
+    EXPECT_EQ(out.xland, 1.0);
 }
