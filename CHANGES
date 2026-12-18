@@ -19,7 +19,11 @@
        runs change unless the REMORA deck sets its humidity. REMORA converts the relative
        humidity back with the saturation formula of Buck (1981), so with the default Flatau
        correlation its specific humidity is 0.44-0.51% above ERF's (-10 to 35 C, 1015 hPa).
-       Dry runs, and runs that exchange fluxes, do not change (#5690)
+       Dry runs, and runs that exchange fluxes, do not change. Where the atmosphere has no
+       value for an ocean cell (outside ERF's grid, or REMORA land), ERF now sends -1, and
+       REMORA uses its own humidity (remora.air_humidity) there; ERF sent 0.776, REMORA's
+       default, which ignored a humidity set in the REMORA deck. This needs a REMORA that
+       replaces the -1 (#5690, #5701)
 
     -- Two-stream force-restore soil, follow-ups to the audit of #5539-#5673. (1) With
        erf.radiation.seb_moisture_c1_from_soil, snow and a canopy, the snow's sublimation
