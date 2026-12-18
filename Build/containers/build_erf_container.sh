@@ -77,6 +77,7 @@ short=${commit:0:8}
 suffix=; [ $physics -eq 1 ] && suffix=-physics
 tag=${tag:-$target:$short$suffix}
 ctx=${CONTEXT_DIR:-$PWD/erf-container-context}
+case $ctx in /*) ;; *) ctx=$PWD/$ctx ;; esac   # absolute: the checks bind-mount $ctx/check-decks, which docker needs as an absolute path
 build_cmd() {  # erf source sha256; sets cmd and prints it on a line starting BUILD
   cmd=("$engine" build -f "$ctx/Containerfile.$target" --build-arg ERF_COMMIT="$commit" --build-arg ERF_SRC_SHA256="$1" --build-arg JOBS="$jobs")
   if [ $physics -eq 1 ]; then cmd+=(--build-arg PHYSICS=1); fi

@@ -11,7 +11,8 @@
 #    cache or in a --context directory, build_erf_container.sh --physics runs it on its own directory before anything else, the recipe
 #    copies no inputs deck in for the variant, and check_image.sh screens the image for the same files;
 # 7. the physics builds come before the erf_cuda build removes the source, erf_cuda_physics's sm_80 check is in the recipe, the checks
-#    mount the physics decks, and the variant check refuses a later FORCE and a line it cannot read.
+#    mount the physics decks from an absolute context path (also for a relative CONTEXT_DIR), and the variant check refuses a later
+#    FORCE, a later CACHE INTERNAL (which implies FORCE) and a line it cannot read.
 # Prints TESTS PASS or TESTS FAIL last.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -72,6 +73,10 @@ want=$(q docker build -f "$ctx/Containerfile.erf-portable" --build-arg ERF_COMMI
          --build-arg JOBS=8 --build-arg PHYSICS=1 -t "erf-portable:${c:0:8}-physics" "$ctx")
 got=$(CONTEXT_DIR=$ctx bash "$here/build_erf_container.sh" --dry-run --physics --target erf-portable --erf "$c" --engine docker 2>/dev/null | grep '^BUILD ' | cut -c7-)
 [ "$got" = "$want" ] && ok "--physics: PHYSICS=1 and the -physics tag" || { bad "--physics build command"; echo " want $want"; echo " got  $got"; }
+rel=$(cd "$tmp" && CONTEXT_DIR=relctx bash "$here/build_erf_container.sh" --dry-run --physics --target erf-portable --erf "$c" --engine docker 2>/dev/null \
+  | grep '^BUILD ')
+grep -qF -- "-f $(q "$tmp/relctx/Containerfile.erf-portable")" <<< "$rel" && ok "a relative CONTEXT_DIR is made absolute" \
+  || { bad "a relative CONTEXT_DIR is not made absolute"; echo " got  $rel"; }
 CONTEXT_DIR=$ctx bash "$here/build_erf_container.sh" --dry-run --physics --target erf-portable-arm --erf "$c" --engine docker > "$tmp/arm.out" 2>&1
 [ $? -eq 2 ] && grep -q 'physics' "$tmp/arm.out" && ok "--physics is refused for erf-portable-arm" || bad "--physics not refused for erf-portable-arm"
 
@@ -170,6 +175,15 @@ else
   bash "$here/check_image.sh" --variant-check "$fd/forced.cmake" > "$tmp/forced.out" 2>&1
   [ $? -eq 1 ] && grep -q 'VARIANT FAIL.*ERF_ENABLE_PARTICLES' "$tmp/forced.out" && ok "the variant check refuses a later FORCE OFF" \
     || { bad "the variant check does not refuse a later FORCE OFF"; cat "$tmp/forced.out"; }
+fi
+id=$(mktemp -d -p "$tmp"); cp "$cm"/*.cmake "$id/"
+printf 'set(ERF_ENABLE_FFT ON CACHE BOOL "")\nset(ERF_ENABLE_PARTICLES ON CACHE BOOL "")\ninclude(${CMAKE_CURRENT_LIST_DIR}/erf_portable_full.cmake)\nset(ERF_ENABLE_PARTICLES OFF CACHE INTERNAL "")\n' > "$id/internal.cmake"
+e=$(entries "$id/internal.cmake" "$id/erf_common.cmake")
+if grep -qxF 'ERF_ENABLE_PARTICLES:BOOL=ON' <<< "$e"; then bad "plant internal has particles ON to cmake"
+else
+  bash "$here/check_image.sh" --variant-check "$id/internal.cmake" > "$tmp/internal.out" 2>&1
+  [ $? -eq 1 ] && grep -q 'VARIANT FAIL.*ERF_ENABLE_PARTICLES' "$tmp/internal.out" && ok "the variant check refuses a later CACHE INTERNAL OFF" \
+    || { bad "the variant check does not refuse a later CACHE INTERNAL OFF"; cat "$tmp/internal.out"; }
 fi
 ud=$(mktemp -d -p "$tmp"); cp "$cm"/*.cmake "$ud/"
 printf 'set(ERF_ENABLE_FFT ON CACHE BOOL "")\nset(ERF_ENABLE_PARTICLES ${X} CACHE BOOL "")\ninclude(${CMAKE_CURRENT_LIST_DIR}/erf_portable_full.cmake)\n' > "$ud/unreadable.cmake"
