@@ -250,7 +250,7 @@ ERF::build_wrf_nest_boxarray (int lev) const
 
         const Long target = ParallelDescriptor::NProcs();
         Vector<Box> coarse_nest_boxes(nest_layouts.size());
-        Vector<bool> rank_aware_nests(nest_layouts.size(), false);
+        Vector<int> rank_aware_nests(nest_layouts.size(), 0);
         Vector<int> requested_pieces_per_nest(nest_layouts.size(), 1);
         Vector<Long> max_requested_pieces_per_nest(nest_layouts.size(), 1);
         Vector<Long> actual_pieces_per_nest(nest_layouts.size(), 1);
@@ -262,7 +262,7 @@ ERF::build_wrf_nest_boxarray (int lev) const
             if (nest_layouts[i].size() == 1) {
                 const Box crse_box = amrex::coarsen(nest_layouts[i][0], rr);
                 coarse_nest_boxes[i] = crse_box;
-                rank_aware_nests[i] = true;
+                rank_aware_nests[i] = 1;
                 Long max_requested_pieces = 1;
                 for (int d = 0; d < AMREX_SPACEDIM; ++d) {
                     if (split_dirs[d]) {
