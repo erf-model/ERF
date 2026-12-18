@@ -15,7 +15,8 @@ pair: the legs with (--on) and without (--off) the topographic inputs, after one
       the cast shadow.
 
 buildings: the pair with the immersed buildings of buildings.txt in both legs: on their
-      footprint (seb_surface_heat_capacity = -999 in both legs) the net shortwave is 0 in
+      footprint (seb_surface_heat_capacity = -999 in both legs, where the balance does not
+      run: a footprint or water; the deck has no water) the net shortwave is 0 in
       both, in their shadow alone it does not change, whatever the terrain factor (the beam
       goes once), with some shadowed columns on the slope facing the sun (F > 1.05), and
       elsewhere the pair's relation holds.
@@ -176,7 +177,8 @@ def check_rrtmgp(a, errors):
 
 def check_buildings(a, errors):
     """Both legs with the immersed buildings of buildings.txt (erf.ibseb.two_stream_buildings).
-    Under a building (its footprint, where seb_surface_heat_capacity is -999) the net shortwave
+    Under a building (its footprint: seb_surface_heat_capacity is -999 where the balance does not
+    run, a footprint or water, and the deck has no water) the net shortwave
     is 0 in both legs, whatever the terrain factor. In the shadow on the ground
     (ibseb_ground_shadow) the beam is gone in both legs, so the net shortwave does not change,
     whatever the terrain factor: the beam goes once. Elsewhere the relation of pair holds.

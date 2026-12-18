@@ -63,7 +63,7 @@ mpiexec -n 1 ./erf_exec TwoStream_SEBTerrainShading.i erf.topo_shading=true erf.
 |---|---|---|
 | `on` / `off` | `on`: both inputs; `off`: none; 1 step each | in every column, `seb_sw_net(on) - seb_sw_net(off)` = `(1 - seb_albedo) (surface_sw_flux_dn - unshaded_sw_flux_dn)` to 1e-9 W/m^2, with `seb_albedo` the direct albedo; F equal to the ridge's closed form to 1e-4 in every column, and the column at x = 175 m, which faces the sun, in the cast shadow; some columns with F = 0 and some with F > 1.05 |
 | `slope` / `off` | `slope`: `erf.slope_rad` alone | the same relation; F = `terrain_incidence` / 0.35 and the closed form without shadow in every column, below 0.95 in some and above 1.05 in others |
-| `bld_on` / `bld_off` | the pair with the buildings of `buildings.txt` in both legs (`erf.ibseb.two_stream_buildings`) | under the buildings (`seb_surface_heat_capacity` = -999) the net shortwave is 0 in both legs; in their shadow (`ibseb_ground_shadow`) it does not change, whatever F, with some shadowed columns on the slope facing the sun (F > 1.05); elsewhere the pair's relation |
+| `bld_on` / `bld_off` | the pair with the buildings of `buildings.txt` in both legs (`erf.ibseb.two_stream_buildings`) | under the buildings (`seb_surface_heat_capacity` = -999, where the balance does not run: a footprint or water, and the deck has none) the net shortwave is 0 in both legs; in their shadow (`ibseb_ground_shadow`) it does not change, whatever F, with some shadowed columns on the slope facing the sun (F > 1.05); elsewhere the pair's relation |
 | `lev_on` / `lev_off` | the pair with a level 1 over x in [200, 600] m, the whole depth, subcycled | the relation on the 128 columns of level 1 |
 | `run` / `restart` | both inputs, 4 steps straight and restarted from the checkpoint of step 2 | last 2D plotfile equal to the straight run's (`fcompare`) |
 | `rrtmgp_held` / `rrtmgp_restart` | the RRTMGP deck with both inputs and RRTMGP every third step, 4 steps straight and restarted from the checkpoint of step 3 | `seb_sw_down` = `surface_sw_flux_dn` in each plotfile (held between calls); last 2D plotfile equal (`fcompare`) |
@@ -81,7 +81,7 @@ west side, which the immersed-boundary balance also marks as shaded (F = 0 in th
 shadow, 0.72 beside it). The deck's sky scatters no light (the single-scattering albedo is 0
 by default), so the ground takes no diffuse shortwave and a shadowed column takes 0, as a
 footprint does; the checker tells the footprints apart by their heat capacity, which is -999
-there. In the shadow the beam goes once: removing it for the building's shadow and then
+where the balance does not run (a footprint or water; the deck has no water). In the shadow the beam goes once: removing it for the building's shadow and then
 adding (F - 1) times it as well moves the net shortwave of those columns by up to 250 W/m^2,
 which the check catches.
 

@@ -102,7 +102,8 @@ set(bld erf.buildings_type=ImmersedForcing erf.buildings_file_name=buildings.txt
         erf.ibseb.T_skin_init=300.0 erf.ibseb.T_interior=293.0 erf.ibseb.n_slab_layers=2
         erf.ibseb.radiation=two_stream erf.ibseb.sun_mode=fixed
         erf.ibseb.sun_zenith_deg=69.51268488 erf.ibseb.sun_azimuth_deg=90.0)
-# seb_surface_heat_capacity is -999 on a building's footprint: the checker finds the footprints by it.
+# seb_surface_heat_capacity is -999 where the balance does not run (a building's footprint or water;
+# the deck has no water): the checker finds the footprints by it.
 set(bvars "erf.plot2d_vars_1=seb_sw_net seb_albedo ibseb_ground_shadow seb_surface_heat_capacity surface_direct_factor unshaded_sw_flux_dn surface_sw_flux_dn")
 run_in(bld_on simulation.log ${INPUT} 1 ${both} ${bld} "${bvars}")
 run_in(bld_off simulation.log ${INPUT} 1 ${bld} "erf.plot2d_vars_1=seb_sw_net seb_albedo ibseb_ground_shadow seb_surface_heat_capacity")
