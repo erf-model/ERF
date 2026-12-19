@@ -636,9 +636,24 @@ void erf_substep_T (int step, int /*nrk*/,
         // *********************************************************************
         // Populate "old" Omega
         // *********************************************************************
-        // NOTE: this must stay in a separate MFIter loop from the one that fills
-        //       old_drho_u/v, since OmegaFromW reads old_drho_u/v at (i+1, j+1, k-1),
-        //       which another tile fills when the grid is tiled under OpenMP
+        // omega_arr is the explicit part of the vertical flux of rho and (rho theta) over the
+        // substep, beta_1 Omega''(m) with Omega'' = W'' - h_xi U'' - h_eta V''.  It takes W'' at
+        // the start of the substep, but its terrain terms from the momenta of this substep, as
+        // Omega''(m+1) of the solve and the lateral fluxes do: with the momenta at the start of
+        // the substep, the terrain part of the vertical flux, -h (beta_2 U''(m+1) + beta_1 U''(m)),
+        // would not be that of the lateral fluxes, -h U''(m+1), and a lateral acceleration over
+        // sloping terrain would converge mass the flow does not.  Omega'' at the start of the
+        // substep itself, with its own momenta, is kept in omega_old_arr for the coarse/fine
+        // record that asks for it.
+        // NOTE: this must stay in a separate MFIter loop from the ones that fill old_drho_u/v
+        //       and new_drho_u/v, since OmegaFromW reads them at (i+1, j+1, k-1), which another
+        //       tile fills when the grid is tiled under OpenMP
+        const bool l_omega_old = (cf_fluxes.rec_w_old != nullptr);
+        FArrayBox omega_old_fab;
+        if (l_omega_old) {
+            omega_old_fab.resize(mfi.nodaltilebox(2), 1, The_Async_Arena());
+        }
+        const Array4<Real> omega_old_arr = (l_omega_old) ? omega_old_fab.array() : Array4<Real>{};
         {
         Box gbxo = mfi.nodaltilebox(2);
         Box gbxo_mid = gbxo;
@@ -648,6 +663,7 @@ void erf_substep_T (int step, int /*nrk*/,
             gbxo_mid.setSmall(2,gbxo.smallEnd(2)+1);
             ParallelFor(gbxo_lo, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
                 omega_arr(i,j,k) = zero;
+                if (l_omega_old) { omega_old_arr(i,j,k) = zero; }
             });
         }
         if (gbxo.bigEnd(2) == domhi.z+1) {
@@ -655,12 +671,18 @@ void erf_substep_T (int step, int /*nrk*/,
             gbxo_mid.setBig(2,gbxo.bigEnd(2)-1);
             ParallelFor(gbxo_hi, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
                 omega_arr(i,j,k) = old_drho_w(i,j,k);
+                if (l_omega_old) { omega_old_arr(i,j,k) = old_drho_w(i,j,k); }
             });
         }
         ParallelFor(gbxo_mid, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             omega_arr(i,j,k) = OmegaFromW(i,j,k,old_drho_w(i,j,k),
-                                          old_drho_u,old_drho_v,
+                                          new_drho_u,new_drho_v,
                                           mf_ux,mf_vy,z_nd,dxInv);
+            if (l_omega_old) {
+                omega_old_arr(i,j,k) = OmegaFromW(i,j,k,old_drho_w(i,j,k),
+                                                  old_drho_u,old_drho_v,
+                                                  mf_ux,mf_vy,z_nd,dxInv);
+            }
         });
         }
 
@@ -726,7 +748,8 @@ void erf_substep_T (int step, int /*nrk*/,
             Real beta_2 = myhalf * (one + beta_s_a(i,j,k));
             RHS_a(i,j,k) = dtau * (slow_rhs_rho_w(i,j,k) + zmom_src_arr(i,j,k) + R0_tmp + dtau*beta_2*R1_tmp);
 
-            // We cannot use omega_arr here since that was built with old_rho_u and old_rho_v ...
+            // Omega'' predicted from W'' at the start of the substep and the momenta of this
+            // substep, with W'' added apart (omega_arr is zero at the bottom of the domain)
             RHS_a(i,j,k) += old_drho_w(i,j,k) + OmegaFromW(i,j,k,zero,
                                                            new_drho_u,new_drho_v,
                                                            mf_ux,mf_vy,z_nd,dxInv);
@@ -898,12 +921,12 @@ void erf_substep_T (int step, int /*nrk*/,
                   Real om_k = CF_OMEGA_STAGE(i,j,k);
                   rec_z (i,j,k) = (zflux_lo + om_k) / mfsq;
                   rec_om(i,j,k) = om_k + soln_a(i,j,k);
-                  if (has_rec_z_old) { rec_om_old(i,j,k) = om_k + omega_arr(i,j,k); }
+                  if (has_rec_z_old) { rec_om_old(i,j,k) = om_k + omega_old_arr(i,j,k); }
                   if (k == vbx_hi.z) {
                       Real om_kp1 = CF_OMEGA_STAGE(i,j,k+1);
                       rec_z (i,j,k+1) = (zflux_hi + om_kp1) / mfsq;
                       rec_om(i,j,k+1) = om_kp1 + soln_a(i,j,k+1);
-                      if (has_rec_z_old) { rec_om_old(i,j,k+1) = om_kp1 + omega_arr(i,j,k+1); }
+                      if (has_rec_z_old) { rec_om_old(i,j,k+1) = om_kp1 + omega_old_arr(i,j,k+1); }
                   }
               }
 
