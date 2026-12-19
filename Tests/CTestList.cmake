@@ -3129,6 +3129,7 @@ add_test_r(MSF_Sub_IsentropicVortexAdv       ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST                          ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF                 ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF_WOA             ""  "erf_exec" "plt00010")
+add_test_r(ABL_MOST_IMP_DIFF_WOA_HSE         ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF_TKE
     ""
     "erf_exec"
