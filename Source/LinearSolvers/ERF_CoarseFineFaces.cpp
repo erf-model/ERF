@@ -868,8 +868,12 @@ void ERF::average_down_mass_flux (int crse_lev)
         const auto a_arr = az[crse_lev]->const_array(mfi);
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
+            // The face area is positive. The floor keeps the division valid where an optimized
+            // CPU build evaluates the branch on faces that do not take it, with zeros loaded in
+            // place of their values.
+            const Real a = amrex::max(a_arr(i,j,k), std::numeric_limits<Real>::min());
             if (c_arr(i,j,k-1) == 1 && c_arr(i,j,k) == 1) {
-                const Real om = f_arr(i,j,k) * mx(i,j,0) * my(i,j,0) / a_arr(i,j,k);
+                const Real om = f_arr(i,j,k) * mx(i,j,0) * my(i,j,0) / a;
                 w_arr(i,j,k) = WFromOmega(i,j,k,om,u_arr,v_arr,mf_u,mf_v,z_nd,dxInv_c);
             } else if (c_arr(i,j,k-1) != c_arr(i,j,k) && k > ck_lo && k <= ck_hi) {
                 w_arr(i,j,k) = WFromOmega(i,j,k,o_arr(i,j,k),u_arr,v_arr,mf_u,mf_v,z_nd,dxInv_c);
@@ -1116,7 +1120,10 @@ fill_cf_momentum (ERFFillPatcher& patcher, MultiFab& mom, const MultiFab& area, 
         const Real flag = not_set;
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
-            if (f(i,j,k) != flag) { m(i,j,k) = f(i,j,k) * mf(i,j,0) / a(i,j,k); }
+            // The face area is positive; the floor keeps the division valid where an optimized
+            // CPU build evaluates the branch on faces that do not take it, as above.
+            const Real area_ijk = amrex::max(a(i,j,k), std::numeric_limits<Real>::min());
+            if (f(i,j,k) != flag) { m(i,j,k) = f(i,j,k) * mf(i,j,0) / area_ijk; }
         });
     }
 }
