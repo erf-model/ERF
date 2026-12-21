@@ -387,23 +387,31 @@ public:
     }
 
     /**
-     * Index of the highest cell whose center lies at or below a height above the
-     * bottom of the domain, on a column of staggered (face) heights.  This is the
-     * stretched-mesh counterpart of floor(zref/dz - 1/2) on a uniform mesh.
+     * Index of the cell that holds a distance from a wall, on a column of staggered
+     * (face) heights; a distance on a face belongs to the cell nearer the wall, as in
+     * set_k_indices_T().  This is the stretched-mesh counterpart of ceil(zref/dz) - 1
+     * on a uniform mesh.
      *
-     * @param[in] zlevels staggered heights of the column (nz+1 faces)
-     * @param[in] zref    height above zlevels[0]
-     * @return the cell index, or -1 if zref lies below the first cell center
+     * @param[in] zlevels  staggered heights of the column (nz+1 faces)
+     * @param[in] dist     distance from the wall, in (0, column height]
+     * @param[in] from_top true for the top wall, false for the bottom one
+     * @return the cell index (clamped to the column)
      */
-    static int k_index_below (const amrex::Vector<amrex::Real>& zlevels,
-                              const amrex::Real& zref)
+    static int k_index_holding (const amrex::Vector<amrex::Real>& zlevels,
+                                const amrex::Real& dist, bool from_top)
     {
         const int nz = static_cast<int>(zlevels.size()) - 1;
-        int lk = -1;
-        for (int k(0); k < nz; ++k) {
-            if (cell_center_height(zlevels, k) <= zref) { lk = k; } else { break; }
+        const amrex::Real ztop = zlevels[nz];
+        if (from_top) {
+            for (int k(nz-1); k > 0; --k) {
+                if (dist <= ztop - zlevels[k]) { return k; }
+            }
+            return 0;
         }
-        return lk;
+        for (int k(0); k < nz-1; ++k) {
+            if (dist <= zlevels[k+1] - zlevels[0]) { return k; }
+        }
+        return nz-1;
     }
 
     /**

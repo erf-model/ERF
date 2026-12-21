@@ -591,10 +591,13 @@ TEST(MOSTAverage, BothPoliciesSupportKAndZrefOnEveryWall)
                 int wall_offset;
                 int expected_index;
                 if (use_zref) {
+                    // The cell that holds the requested distance, as on a
+                    // terrain-fitted mesh; on a face (x and z here) ceil() - 1 keeps the
+                    // cell nearer the wall
                     wall_offset = static_cast<int>(
-                        std::floor((zlo_absolute
+                        std::ceil((zlo_absolute
                             ? requested_zref - geom.ProbLo(dir)
-                            : requested_zref) / dz - myhalf));
+                            : requested_zref) / dz)) - 1;
                     expected_index = face.isLow()
                         ? domain.smallEnd(dir) + wall_offset
                         : domain.bigEnd(dir) - wall_offset;
@@ -690,8 +693,11 @@ TEST(MOSTAverage, NonTerrainKIndicesAreSetOnEveryWall)
             fields.qr, fields.z_phys_nd);
         Gpu::streamSynchronize();
 
+        // The cell that holds the requested distance, as on a terrain-fitted
+        // mesh (TerrainKIndicesAreSetOnEveryWall); on a face (x and z here)
+        // ceil() - 1 keeps the cell nearer the wall
         const int wall_offset = static_cast<int>(
-            std::floor(requested_distance / dz - myhalf));
+            std::ceil(requested_distance / dz)) - 1;
         const int expected_index = face.isLow()
             ? domain.smallEnd(dir) + wall_offset
             : domain.bigEnd(dir) - wall_offset;

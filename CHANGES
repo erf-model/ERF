@@ -1,4 +1,30 @@
 #26.12
+    -- MOST reference cell, the same rules on every mesh. The terrain-fitted path
+       (set_k_indices_T, which a stretched mesh without erf.terrain_type also takes) is
+       unchanged; set_k_indices_N, used on a constant-dz mesh and on a stretched mesh with
+       immersed-forcing terrain, now follows it. (1) Without erf.most.zref or
+       erf.most.k_arr_in, a refined level takes its own first cell. Before, every level
+       took the height of level 0's first cell center and the cell whose center lies at or
+       below it, so on a level with a cumulative wall-normal refinement ratio of 3, or of 4
+       and more, the mean wind and u* came from a cell above the wall-adjacent cell the
+       fluxes read, and the Moeng stress fell to a fraction of rho u*^2. (2) A given
+       erf.most.zref selects the cell that holds it (on a face, the cell nearer the wall).
+       Before, it was the cell whose center lies at or below it, a cell lower when
+       erf.most.zref is in the lower half of a cell other than the first, and an
+       erf.most.zref below the first cell center or above the last one aborted. (3) With
+       erf.most.k_arr_in the log law takes the height of each level's own reference cell,
+       not level 0's. What changes: through (1), runs without erf.most.zref or
+       erf.most.k_arr_in with a surface_layer wall, on refined levels that touch it with a
+       cumulative wall-normal refinement ratio of 3, or of 4 and more; through (2), runs
+       that set erf.most.zref in the lower half of a cell other than the first, on any
+       level; through (3), refined levels with vertical refinement in runs that set
+       erf.most.k_arr_in. What does not: terrain-fitted meshes (and stretched meshes
+       without erf.terrain_type); level 0 without erf.most.zref; no regression deck's
+       reference cell changes. erf.most.radius > 0 now needs erf.most.zref on these meshes
+       too, as on a terrain-fitted mesh (it aborted before, on a less clear assertion). The
+       line "Reference height for MOST set to" is gone; "MOST reference height at level"
+       gives the height on each level (#5707)
+
     -- The force-restore ground (erf.radiation.seb_enable with no land-surface model) now
        takes the terrain's shadow and the slope (erf.topo_shading, erf.slope_rad), the
        correction that already reaches SLM and Noah-MP. With TwoStream the ground's absorbed
