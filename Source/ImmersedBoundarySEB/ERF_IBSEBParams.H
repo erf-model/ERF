@@ -86,7 +86,9 @@ struct IBSEBParams
     // the column it lands in, from the level's one ground-shadow field, the one the
     // two-stream ground balance reads (IBFaceSet::update_column_shadow(),
     // ibseb::ground_view_lit()). The diffuse light the ground reflects is not changed.
-    // One ray cast per column of the level each step the sun is up.
+    // One ray cast per column of the level per sun: with sun_mode = prescribed in the steps
+    // the sun is up; with radiation = two_stream every step, as the two-stream ground
+    // balance already casts it (at night each walk stops at its first cell).
     bool        ground_view_shadow = false;
     /// The two-stream ground balance beside the buildings (needs two_stream_buildings and a ground
     /// balance on the sweep's fluxes): the ground keeps the sky's diffuse light and longwave through

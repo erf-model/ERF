@@ -599,7 +599,8 @@ public:
     /// The level's one ground-shadow field (update_column_shadow()): 1 where the ground of a
     /// column of the level's boxes is in the buildings' shadow, else 0; k = 0, on the level's
     /// grids flattened in z. Read by the two-stream ground balance (compute_ground_shadow())
-    /// and, through m_lit_patch, by the faces' sunlit ground view. Not state: cast each step.
+    /// and, through m_lit_patch, by the faces' sunlit ground view. Not state: cast once per
+    /// sun (m_sun_epoch, one per compute_shortwave() call) and reused by both readers.
     amrex::MultiFab m_col_shadow;
     /// m_col_shadow on m_land_ba, for the faces' landings (erf.ibseb.ground_view_shadow);
     /// -1 in a column the level's boxes do not cover (the faces cast their own ray there).
