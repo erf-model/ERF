@@ -380,6 +380,7 @@ MOSTAverage::make_MOSTAverage_at_level (const int& lev,
     // stencil from every face-owned FAB; distributed staging can replace this
     // guard in the future.
     validate_lateral_reference_stencil(lev);
+    validate_vertical_reference_extent(lev);
     // Report the reference height the surface layer will use at this level
     {
         const Real zref_min = m_zref[lev]->min(0);
@@ -1112,6 +1113,58 @@ MOSTAverage::validate_lateral_reference_stencil (const int& lev)
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
             available.contains(required),
             "MOST lateral reference plus averaging radius is outside the face-owned FAB.");
+    }
+}
+
+/**
+ * Verify that the boxes of a level hold its reference on the low z face.
+ *
+ * @param[in] lev Current level.
+ *
+ * Without this, a reference above the top of the wall boxes was skipped by the
+ * plane average (which then averaged fewer columns than it divides by) and read
+ * past the wall box by the other averages (erf-model/ERF#5718). The default
+ * reference, the first cell, always lies in the wall box.
+ */
+void
+MOSTAverage::validate_vertical_reference_extent (const int& lev)
+{
+    if (m_face.coordDir() != 2 || !m_face.isLow() || m_policy == 2 ||
+        m_terrain_type == TerrainType::EB || !m_k_indx[lev]) { return; }
+
+    const bool fitted_terrain =
+        (m_terrain_type == TerrainType::StaticFittedMesh) ||
+        (m_terrain_type == TerrainType::MovingFittedMesh);
+    // The plane average of a Cartesian reference reads the plane in any box that holds it
+    const bool any_box = (m_policy == 0) && !m_interp && !m_norm_vec && !fitted_terrain;
+
+    const MultiFab& source = *m_fields[lev][3];
+    const BoxArray& ba = source.boxArray();
+    const int klo   = m_geom[lev].Domain().smallEnd(2);
+    const int k_top = max_k_read(lev);
+
+    bool inside = true;
+    for (int n = 0; n < static_cast<int>(ba.size()); ++n) {
+        const Box& valid_box = ba[n];
+        if (valid_box.smallEnd(2) != klo) { continue; }
+        Box required = valid_box;
+        required.setBig(2, k_top);
+        if (any_box) {
+            inside = inside && ba.contains(required);
+        } else {
+            // the z-velocity of the top reference cell is read on its upper face
+            required.growHi(2, 1);
+            Box available = valid_box;
+            available.grow(source.nGrowVect());
+            inside = inside && available.contains(required);
+        }
+    }
+
+    if (!inside) {
+        Abort("The MOST reference on level " + std::to_string(lev) + " (up to cell " +
+              std::to_string(k_top - klo) + " above the surface, averaging radius included) "
+              "lies above the top of boxes of that level on the surface: lower erf.most.zref "
+              "(or erf.most.k_arr_in), or make the level's boxes on the surface reach it");
     }
 }
 
