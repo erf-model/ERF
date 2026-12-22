@@ -18,6 +18,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 using namespace amrex;
@@ -519,6 +520,40 @@ TEST(MOSTAverage, RefinedLevelUsesItsOwnCells)
             }
         }
     }
+}
+
+// Motivation: erf.most.zref and erf.most.k_arr_in together stop on a terrain-fitted mesh;
+// a constant-dz or stretched mesh used zref and dropped k_arr_in without a word (#5717).
+TEST(MOSTAverage, ZrefAndKArrInTogetherStop)
+{
+    MOSTAverageFields fields(make_terrain_geometry());
+    const auto& geom = fields.geom;
+    const int nz = geom.Domain().length(2);
+    Vector<Real> zlevels(nz + 1);
+    for (int k = 0; k <= nz; ++k) {
+        zlevels[k] = geom.ProbLo(2) + static_cast<Real>(k) * geom.CellSize(2);
+    }
+    const bool saved = amrex::system::throw_exception;
+    amrex::system::throw_exception = true;
+    for (const bool stretched : {false, true}) {
+        const std::string prefix = std::string("unit_most_zref_and_k_") + (stretched ? "stretched" : "uniform");
+        ScopedMOSTParams params(prefix.c_str());
+        params.add_zref(geom.ProbLo(2) + Real(1.5) * geom.CellSize(2));
+        params.add_k_index(1);
+        MOSTAverage averages(Orientation(Direction::z, Orientation::low), Vector<Geometry>{geom}, false,
+                             prefix, stretched ? MeshType::StretchedDz : MeshType::ConstantDz,
+                             TerrainType::None,
+                             stretched ? Vector<Vector<Real>>{zlevels} : Vector<Vector<Real>>{});
+        std::string message;
+        try {
+            averages.make_MOSTAverage_at_level(0, fields.vars_old, fields.theta, fields.qv,
+                                               fields.qr, fields.z_phys_nd);
+        } catch (const std::runtime_error& e) {
+            message = e.what();
+        }
+        EXPECT_NE(message.find("not both"), std::string::npos) << prefix << ": " << message;
+    }
+    amrex::system::throw_exception = saved;
 }
 
 // Motivation: the high z face of a stretched mesh measures a given erf.most.zref and

@@ -1,4 +1,11 @@
 #26.12
+    -- MOST inputs: erf.most.zref and erf.most.k_arr_in together now stop at start-up on
+       a constant-dz mesh and on a stretched mesh with immersed-forcing terrain, as they
+       already did on a terrain-fitted mesh; zref was used and k_arr_in dropped without a
+       message. (The EB surface layer does not read erf.most.k_arr_in.) No deck sets both. The messages of the reference
+       checks name the input to change (erf.most.zref, erf.most.k_arr_in,
+       erf.most.radius) (#5717)
+
     -- MOST reference cell, the same rules on every mesh. The terrain-fitted path
        (set_k_indices_T, which a stretched mesh without erf.terrain_type also takes) is
        unchanged; set_k_indices_N, used on a constant-dz mesh and on a stretched mesh with
