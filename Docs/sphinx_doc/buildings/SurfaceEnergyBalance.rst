@@ -184,8 +184,12 @@ off by default, and a run without it is unchanged.
 **What is counted.** Every view ray of a face that ends on the ground lands
 in a column. That column's ground is shaded when the ray from the center of
 its ground toward the sun meets a building: the test of the shadow on the
-faces, and the one the two-stream ground balance uses for its own shadow
-(`The two-stream columns and the buildings`_). The sunlit ground view
+faces. Each step the level casts that ray once from every column of its boxes,
+as one ground-shadow field. The two-stream ground balance reads that field for
+its own shadow (`The two-stream columns and the buildings`_), and the faces
+read it at the columns their rays land in, so a column is shaded for the faces
+exactly when it is shaded in the plotfile's ground shadow
+(``ibseb_ground_shadow``). The sunlit ground view
 fraction :math:`f_{lit}` is the share of all the face's rays that end on
 sunlit ground, so :math:`0 \le f_{lit} \le f_{ground}`, and
 :math:`f_{lit} = f_{ground}` for a face that sees no shaded ground. At
@@ -257,10 +261,12 @@ pass over the rays, and kept: each distinct column once, with the number of
 rays that land in it (8 bytes per column; on level 1 of
 ``Exec/CanonicalTests/Radiation/TwoStream_IBSEB_RandomBuildings`` the 22067
 ground rays of the faces land in 13350 columns, 107 kB). Each step in which the
-ground gets a beam, one ray is cast toward the sun from each of a face's
-columns, whatever the number of rays that land there. In that case the faces'
-balance goes from 0.12 to 0.27 ms per step on a rank with 212 faces, on one
-core of a laptop. The sunlit fractions are not
+ground gets a beam, the level casts one ray toward the sun from every column
+of its boxes, once, for the faces and for the two-stream ground's shadow
+together, and each rank copies the result onto the columns its faces see
+(one real number per column of the level, and one per column of that copy).
+On level 1 of that case (4 ranks, at most 212 faces on one rank) the faces'
+balance takes 0.26 ms per step with the input on and 0.13 ms with it off. The sunlit fractions are not
 part of the checkpoint; a restart finds them again. They are written in the
 face dump only (:cpp:`erf.ibseb.dump_faces_file`), as the column
 ``f_ground_lit`` after ``f_bldg`` when the input is on; there is no plotfile
@@ -269,34 +275,41 @@ before the first sweep, has ``f_ground_lit`` at zero like the shortwave.
 With the input on, the two-stream sweep also keeps the ground's direct-beam
 albedo of every column of a level whose faces read it (one 2D field); with
 it off nothing is added to the sweep. With the ``two_stream`` provider the
-faces' sun casts the shadows and the column's beam is what the ground
-reflects. The two suns may differ by :math:`10^{-4}` in the cosine of the
+column's beam is what the ground reflects. Each column's shadow is cast under
+the sun of the ground's shadow: one sun, or, with :cpp:`erf.ibseb.sun_mode =
+two_stream` and the WRF latitude and longitude, each column's own. The faces'
+sun decides whether a face takes a beam at all. The two suns may differ by :math:`10^{-4}` in the cosine of the
 zenith (`Radiation from the two-stream columns`_), so at sunrise and sunset a column can bring a beam to its ground
 while the faces' sun is at or below the horizon. No shadow is cast then and
 the ground view takes the column's whole reflection, as without the input.
 
 **Approximations and limits.**
 
-- *One ray per landing column*, from the center of its ground, by the walk
-  of the ground's own shadow (:cpp:`erf.ibseb.two_stream_buildings`) from
-  the same point, so within the reach below a column is shaded for the
-  faces when it is shaded in the plotfile's ground shadow. The two are
-  still computed separately; see the reach. The edge of a shadow is resolved to a column, and
+- *One ray per column*, from the center of its ground. The edge of a shadow is resolved to a column, and
   :math:`f_{lit}` to one ray in :math:`n_{az} n_{el}`. A shadow's edge
   therefore sits up to half a column from where it should, and
   :math:`f_{lit}` moves in steps as the sun moves: by up to 0.02 for a wall
   35 m up beside a 40 m shadow on 10 m columns.
-- *The reach.* The ray toward the sun is followed only within the ray map's
-  reach of the face's own column, in x and in y (the halo of `Shortwave and
-  shadow`_). Ground farther than that from the face counts as sunlit, and a
-  building farther than that from the face casts no shadow in the face's
-  view: for ground that lies a distance :math:`d` from the face, only the
-  buildings within the reach less :math:`d` on the far side shade it. With
+- *The reach.* A face keeps the columns its rays land in within the ray
+  map's reach of its own column, in x and in y (the halo of `Shortwave and
+  shadow`_); ground farther than that counts as sunlit, as does a landing
+  more than 32767 columns from its face. Each column's shadow is cast by the
+  rank that owns the column, on its own map, and followed only within the
+  reach of that column, which every rank's map holds. For a sun above
+  :cpp:`erf.ibseb.sun_min_elev_deg` the ray clears the tallest building
+  before it gets that far; for a lower sun a building farther than the reach
+  from a column casts no shadow on it. Either way the shadow does not depend
+  on how the level is divided among boxes and ranks. The faces read it from the
+  owning ranks (one copy of the field onto the columns each rank's faces
+  see, each step).
+- *Columns outside the level's boxes.* A face near the edge of a refined
+  level can see ground the level does not cover, where the level holds no
+  ground shadow (that ground's balance runs on a coarser level). There the
+  face casts the ray itself, from the center of the column's ground, and
+  follows it only within the reach of the face's own column: a building
+  farther than that from the face casts no shadow in the face's view. With
   the default halo this matters only for a sun within a few degrees of the
-  horizon, when the beam on the ground is small. Every rank's map holds that
-  window around its own faces, so the result does not depend on how the
-  level is divided among boxes and ranks. A landing more than 32767 columns
-  from its face is not kept and counts as sunlit ground.
+  horizon.
 - *A uniform ground.* The albedo is one value (prescribed provider) or that
   of the face's own column (``two_stream``) for all the ground the face
   sees.
@@ -315,7 +328,10 @@ on a wall to the ground beyond the wall's shadow,
 :math:`\tfrac{1}{2}\, h / \sqrt{h^2 + L^2}` for a point at height :math:`h`
 and a shadow of length :math:`L`; for a set of buildings in four boxes
 against a count made from the geometry; the reflected light with the input
-on and off; the window of the reach, and that a face gets the same answer
+on and off; that the faces read the two-stream ground's own shadow, to the
+last bit, with a building beyond the face's reach that shades the ground the
+face sees (``FacesReadTheGroundsShadow``); and, for ground outside the
+level's boxes, the window of the reach and that a face gets the same answer
 from a map that ends at its reach as from a map of the whole domain.
 ``TwoStreamCanopyForcing.GroundBeamShare`` checks :math:`s`. The CTest
 ``IBSEB_GroundViewShadow`` runs the cube of ``IBSEB_TwoStreamProvider`` with
@@ -952,7 +968,9 @@ cast at start-up too.
 - *One ray per column*, as for a face: a column is shaded or not, so the edge of
   a shadow is resolved to a column. The ray walks the rank's ray map
   (`Shortwave and shadow`_), so, as for the faces, a building farther
-  than the map's halo casts no shadow: the halo reaches the shadow of the tallest
+  than the map's halo from the column casts no shadow (the ray is followed
+  that far from the column and no farther, so the shadow does not depend on
+  how the level is cut into boxes and ranks): the halo reaches the shadow of the tallest
   building for a sun at or above :cpp:`erf.ibseb.sun_min_elev_deg` (2 degrees by
   default), and a lower sun misses the far shadows, whose beam is then a few W/m²
   in a transparent sky and less in a real one. A shadow's edge is sampled at the
@@ -1315,8 +1333,8 @@ use, and both are -999 in the plotfile a restart writes before its first step.
   **For street canyons, raise the rays**: :cpp:`erf.ibseb.view_n_az = 32` and
   :cpp:`erf.ibseb.view_n_el = 16`, or 64 and 32 where the walls are more than five
   times as high as the street is wide. More rays cost start-up time in proportion
-  and little per step (one ray to the sun or one sum per column a face's rays land
-  in, not per ray). They do not remove the whole error: each face
+  and little per step (one ray to the sun per column of the level, or one sum per
+  column a face's rays land in, not per ray). They do not remove the whole error: each face
   sends from its center, so cells as tall as the street is wide leave the share
   about 0.05 low however many rays there are. Thinner cells remove that part. The
   share of the floor of a street 10 m wide, on 10 m columns:
@@ -1594,8 +1612,9 @@ off by default.
 | **erf.ibseb.ground_view_shadow**  | true: the ground reflects the direct beam onto a face    | Boolean            | false                  |
 |                                   | through the sunlit part of the face's ground view only   |                    |                        |
 |                                   | (the buildings' shadow at each column its view rays land |                    |                        |
-|                                   | in, cast every step); false: through the whole ground    |                    |                        |
-|                                   | view, the ground a face sees being sunlit everywhere     |                    |                        |
+|                                   | in, the level's ground-shadow field); false: through the |                    |                        |
+|                                   | whole ground view, the ground a face sees being sunlit   |                    |                        |
+|                                   | everywhere                                               |                    |                        |
 +-----------------------------------+----------------------------------------------------------+--------------------+------------------------+
 | **erf.ibseb.two_stream_roofs**    | true: the two-stream column under a building starts on   | Boolean            | false                  |
 |                                   | the building's roof, with the roof face's albedo,        |                    |                        |
