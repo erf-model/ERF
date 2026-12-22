@@ -171,6 +171,20 @@ public:
     void validate_lateral_reference_stencil (const int& lev);
 
     /**
+     * Verify that the boxes of a level hold its reference on the low z face.
+     *
+     * @param[in] lev level index
+     *
+     * The plane average of a Cartesian reference reads the reference plane in
+     * whichever box holds it, so every column of the wall boxes needs a box at
+     * that height; the other averages read the column in the wall box itself,
+     * ghost cells included. A level whose boxes stop below the reference (a
+     * partial-depth refined level, or boxes chopped in z, under a user-set
+     * erf.most.zref or erf.most.k_arr_in) stops at start-up.
+     */
+    void validate_vertical_reference_extent (const int& lev);
+
+    /**
      * Populate the 2D k-index iMultiFab with terrain.
      *
      * @param[in] lev level index
@@ -387,23 +401,38 @@ public:
     }
 
     /**
-     * Index of the highest cell whose center lies at or below a height above the
-     * bottom of the domain, on a column of staggered (face) heights.  This is the
-     * stretched-mesh counterpart of floor(zref/dz - 1/2) on a uniform mesh.
+     * Index of the cell that holds a distance from a wall, on a column of staggered
+     * (face) heights; a distance on a face belongs to the cell nearer the wall, as in
+     * set_k_indices_T().  This is the stretched-mesh counterpart of ceil(zref/dz) - 1
+     * on a uniform mesh.
      *
-     * @param[in] zlevels staggered heights of the column (nz+1 faces)
-     * @param[in] zref    height above zlevels[0]
-     * @return the cell index, or -1 if zref lies below the first cell center
+     * A face's distance from the wall is a difference of stored levels, which can round
+     * just below a distance typed as that face (levels computed by stretching or by
+     * refinement, or on a raised base), so the comparison allows a few round-off units
+     * of the levels, toward the wall, as the uniform-mesh rule does.
+     *
+     * @param[in] zlevels  staggered heights of the column (nz+1 faces)
+     * @param[in] dist     distance from the wall, in (0, column height]
+     * @param[in] from_top true for the top wall, false for the bottom one
+     * @return the cell index (clamped to the column)
      */
-    static int k_index_below (const amrex::Vector<amrex::Real>& zlevels,
-                              const amrex::Real& zref)
+    static int k_index_holding (const amrex::Vector<amrex::Real>& zlevels,
+                                const amrex::Real& dist, bool from_top)
     {
         const int nz = static_cast<int>(zlevels.size()) - 1;
-        int lk = -1;
-        for (int k(0); k < nz; ++k) {
-            if (cell_center_height(zlevels, k) <= zref) { lk = k; } else { break; }
+        const amrex::Real ztop = zlevels[nz];
+        const amrex::Real slack = amrex::Real(8) * std::numeric_limits<amrex::Real>::epsilon()
+                                * (std::abs(zlevels[0]) + std::abs(ztop) + std::abs(dist));
+        if (from_top) {
+            for (int k(nz-1); k > 0; --k) {
+                if (dist <= ztop - zlevels[k] + slack) { return k; }
+            }
+            return 0;
         }
-        return lk;
+        for (int k(0); k < nz-1; ++k) {
+            if (dist <= zlevels[k+1] - zlevels[0] + slack) { return k; }
+        }
+        return nz-1;
     }
 
     /**

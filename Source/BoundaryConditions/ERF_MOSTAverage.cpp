@@ -380,6 +380,7 @@ MOSTAverage::make_MOSTAverage_at_level (const int& lev,
     // stencil from every face-owned FAB; distributed staging can replace this
     // guard in the future.
     validate_lateral_reference_stencil(lev);
+    validate_vertical_reference_extent(lev);
     // Report the reference height the surface layer will use at this level
     {
         const Real zref_min = m_zref[lev]->min(0);
@@ -916,6 +917,9 @@ MOSTAverage::set_k_indices_N (const int& lev)
     pp.queryAdd("most.zref",zref_tmp);
     bool read_z = (zref_tmp > Real(0));
     auto read_k = pp.queryarr("most.k_arr_in",m_k_in);
+    // queryarr sizes m_k_in to the entries given, so a short list would be read past its end
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(read_z || !read_k || lev < static_cast<int>(m_k_in.size()),
+        "erf.most.k_arr_in needs one entry per level (amr.max_level + 1)");
 
     const int dir = m_face.coordDir();
     const bool is_lo_face = m_face.isLow();
@@ -937,40 +941,36 @@ MOSTAverage::set_k_indices_N (const int& lev)
     // prob_lo again cannot round it below the first cell center (negative when unset)
     Real zlo_default_height = -one;
 
-    // Default behavior is to use the first cell center
+    // Default behavior is to use the center of this level's own first cell, as on a
+    // terrain-fitted mesh (set_k_indices_T()): on a refined level the reference is then
+    // the wall-adjacent cell the fluxes read (erf-model/ERF#5707). The height in use is
+    // reported per level by make_MOSTAverage_at_level().
     if (!read_z && !read_k) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_radius == 0,
+            "erf.most.radius > 0 needs erf.most.zref placing the reference at least radius cells "
+            "above the surface; without it the reference is the first cell");
         if (stretched) {
-            const auto& zlevels = m_zlevels_stag[0];
+            const auto& zlevels = m_zlevels_stag[lev];
             zref_tmp = zlo ? cell_center_height(zlevels, 0)
                            : column_height(zlevels) - cell_center_height(zlevels, zlevels.size()-2);
         } else {
-            const Real dz = m_geom[0].CellSize(dir);
-            zref_tmp = zlo ? m_geom[0].ProbLo(dir) + myhalf * dz : myhalf * dz;
+            const Real dz = m_geom[lev].CellSize(dir);
+            zref_tmp = zlo ? m_geom[lev].ProbLo(dir) + myhalf * dz : myhalf * dz;
             if (zlo) { zlo_default_height = myhalf * dz; }
-        }
-        if (zlo && !stretched) {
-            // zlo input convention: an absolute z
-            Print() << "Reference height for MOST set to " << zref_tmp - m_geom[0].ProbLo(dir)
-                    << " (z = " << zref_tmp << ")" << std::endl;
-        } else {
-            Print() << "Reference height for MOST set to " << zref_tmp << std::endl;
         }
         read_z = true;
     }
 
-    // Specify z_ref & compute k_indx (z_ref takes precedence)
+    // Specify z_ref & compute k_indx (z_ref takes precedence). The reference is the cell
+    // that holds z_ref, a z_ref on a face keeping the cell nearer the wall, as on a
+    // terrain-fitted mesh (set_k_indices_T()).
     if (read_z && stretched) {
         const auto& zlevels = m_zlevels_stag[lev];
         const int nz = static_cast<int>(zlevels.size()) - 1;
         const Real ztop = column_height(zlevels);
-        const Real target = zlo ? zref_tmp : ztop - zref_tmp;
-        const Real first_center = cell_center_height(zlevels, 0);
-        const Real last_center = cell_center_height(zlevels, nz - 1);
-        const Real target_min = zlo ? first_center : ztop - last_center;
-        const Real target_max = zlo ? last_center : ztop - first_center;
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(zref_tmp >= target_min && zref_tmp <= target_max,
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(zref_tmp > zero && zref_tmp <= ztop,
                                          "Query point must remain inside the stretched mesh!");
-        const int lk = k_index_below(zlevels, target);
+        const int lk = k_index_holding(zlevels, zref_tmp, !zlo);
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE((zlo ? lk : nz - 1 - lk) >= m_radius,
                                          "K index must be larger than averaging radius!");
         m_k_indx[lev]->setVal(lk);
@@ -984,54 +984,45 @@ MOSTAverage::set_k_indices_N (const int& lev)
         const int dom_lo = m_geom[lev].Domain().smallEnd(dir);
         const int dom_hi = m_geom[lev].Domain().bigEnd(dir);
 
+        const Real domain_length = m_zhi - m_zlo;
+        const int ncell = m_geom[lev].Domain().length(dir);
+
+        // Existing behavior: zlo input is an absolute coordinate; on every other face
+        // zref is the distance from the wall. Either way the stored reference height is
+        // the distance from the wall: the surface layer uses it as one, e.g. in
+        // ln(zref / z0).
+        const Real dist = !zlo ? zref_tmp
+                               : (zlo_default_height >= zero) ? zlo_default_height
+                                                              : zref_tmp - m_zlo;
         if (zlo) {
-            // Existing behavior: zlo input is an absolute coordinate. The stored
-            // reference height is the height above the wall, as on every other face:
-            // the surface layer uses it as one, e.g. in ln(zref / z0).
-            // Height above the wall. A query at a cell center (prob_lo + dz/2 typed as a z,
-            // or the default dz0/2 on a level refined by an odd ratio) must not round below
-            // it, so the cell count gets an allowance of a few round-off units of the
-            // numbers it came from
-            const Real height = (zlo_default_height >= zero) ? zlo_default_height
-                                                             : zref_tmp - m_zlo;
-            const Real slack = Real(8) * std::numeric_limits<Real>::epsilon()
-                             * ((std::abs(zref_tmp) + std::abs(m_zlo)) / m_dz + one);
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(height / m_dz + slack >= myhalf,
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(dist > zero && dist <= domain_length,
                 "erf.most.zref on the low z face of a constant-dz mesh is an absolute z: it must be "
-                "at least geometry.prob_lo[2] + dz/2");
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE((m_zhi - m_zlo - height) / m_dz + slack >= myhalf,
-                "erf.most.zref on the low z face of a constant-dz mesh is an absolute z: it must be "
-                "at most geometry.prob_hi[2] - dz/2");
+                "above geometry.prob_lo[2] and at most geometry.prob_hi[2]");
+        } else {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(dist > zero && dist <= domain_length,
+                                             "Query distance must remain inside the domain!");
+        }
 
-            const int wall_offset =
-                static_cast<int>(floor(height / m_dz - myhalf + slack));
+        // The cell that holds the distance, one on a face keeping the cell nearer the
+        // wall. A distance on a face (prob_lo + 10 typed as a z with dz = 5, say) must not
+        // round into the cell above, so the cell count gets an allowance of a few
+        // round-off units of the numbers it came from.
+        const Real slack = Real(8) * std::numeric_limits<Real>::epsilon()
+                         * ((std::abs(zref_tmp) + (zlo ? std::abs(m_zlo) : zero)) / m_dz + one);
+        const int wall_offset = amrex::max(0, amrex::min(ncell - 1,
+            static_cast<int>(std::ceil(dist / m_dz - slack)) - 1));
 
-            AMREX_ALWAYS_ASSERT(wall_offset >= m_radius);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(wall_offset >= m_radius,
+                                         "K index must be larger than averaging radius!");
 
-            m_k_indx[lev]->setVal(dom_lo + wall_offset);
+        m_k_indx[lev]->setVal(is_lo_face ? dom_lo + wall_offset : dom_hi - wall_offset);
+        if (zlo) {
             m_zref[lev]->setVal((static_cast<Real>(wall_offset) + myhalf) * m_dz);
         } else {
-            const Real domain_length = m_zhi - m_zlo;
-
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(zref_tmp >= myhalf * m_dz,
-                                             "Query distance must reach the first cell center!");
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(zref_tmp <= domain_length - myhalf * m_dz,
-                                             "Query distance must remain inside the domain!");
-
-            const int wall_offset = static_cast<int>(floor(zref_tmp / m_dz - myhalf));
-            const int lk = is_lo_face ? dom_lo + wall_offset : dom_hi - wall_offset;
-
-            AMREX_ALWAYS_ASSERT(wall_offset >= m_radius);
-
             const Real zref_abs = is_lo_face
                 ? m_zlo + (static_cast<Real>(wall_offset) + myhalf) * m_dz
                 : m_zhi - (static_cast<Real>(wall_offset) + myhalf) * m_dz;
-            const Real zref_height = is_lo_face
-                ? zref_abs - m_zlo
-                : m_zhi - zref_abs;
-
-            m_k_indx[lev]->setVal(lk);
-            m_zref[lev]->setVal(zref_height);
+            m_zref[lev]->setVal(is_lo_face ? zref_abs - m_zlo : m_zhi - zref_abs);
         }
     // Specified k_indx & compute z_ref
     } else if (read_k) {
@@ -1061,31 +1052,11 @@ MOSTAverage::set_k_indices_N (const int& lev)
             : (is_lo_face ? dom_lo + wall_offset : dom_hi - wall_offset);
         m_k_indx[lev]->setVal(ref_index);
 
-        // TODO: check that z_ref is constant across levels
-        if (dir == 2) {
-            const int dom_lo0 = m_geom[0].Domain().smallEnd(2);
-            const int dom_hi0 = m_geom[0].Domain().bigEnd(2);
-            const int wall_offset0 = zlo ? m_k_in[0] - dom_lo0 : m_k_in[0];
-            const int ref_index0 = zlo ? m_k_in[0] : dom_hi0 - wall_offset0;
-            const int k0 = ref_index0 - dom_lo0;
-            AMREX_ALWAYS_ASSERT(wall_offset0 >= m_radius);
-
-            if (stretched) {
-                const auto& zlevels = m_zlevels_stag[0];
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                    k0 >= 0 && k0 < m_geom[0].Domain().length(2),
-                    "MOST reference index must lie inside the stretched domain!");
-                const Real zcell = cell_center_height(zlevels, k0);
-                m_zref[lev]->setVal(zlo ? zcell : column_height(zlevels) - zcell);
-            } else {
-                const Real dz0 = m_geom[0].CellSize(2);
-                const Real zlo0 = m_geom[0].ProbLo(2);
-                const Real zhi0 = m_geom[0].ProbHi(2);
-                const Real zref_abs = is_lo_face
-                    ? zlo0 + (static_cast<Real>(wall_offset0) + myhalf) * dz0
-                    : zhi0 - (static_cast<Real>(wall_offset0) + myhalf) * dz0;
-                m_zref[lev]->setVal(is_lo_face ? zref_abs - zlo0 : zhi0 - zref_abs);
-            }
+        // The height of this level's own reference cell, the one whose wind is read
+        if (stretched) {
+            const auto& zlevels = m_zlevels_stag[lev];
+            const Real zcell = cell_center_height(zlevels, ref_index - dom_lo);
+            m_zref[lev]->setVal(zlo ? zcell : column_height(zlevels) - zcell);
         } else {
             const Real m_dz = m_geom[lev].CellSize(dir);
             const Real m_zlo = m_geom[lev].ProbLo(dir);
@@ -1146,6 +1117,58 @@ MOSTAverage::validate_lateral_reference_stencil (const int& lev)
 }
 
 /**
+ * Verify that the boxes of a level hold its reference on the low z face.
+ *
+ * @param[in] lev Current level.
+ *
+ * Without this, a reference above the top of the wall boxes was skipped by the
+ * plane average (which then averaged fewer columns than it divides by) and read
+ * past the wall box by the other averages (erf-model/ERF#5718). The default
+ * reference, the first cell, always lies in the wall box.
+ */
+void
+MOSTAverage::validate_vertical_reference_extent (const int& lev)
+{
+    if (m_face.coordDir() != 2 || !m_face.isLow() || m_policy == 2 ||
+        m_terrain_type == TerrainType::EB || !m_k_indx[lev]) { return; }
+
+    const bool fitted_terrain =
+        (m_terrain_type == TerrainType::StaticFittedMesh) ||
+        (m_terrain_type == TerrainType::MovingFittedMesh);
+    // The plane average of a Cartesian reference reads the plane in any box that holds it
+    const bool any_box = (m_policy == 0) && !m_interp && !m_norm_vec && !fitted_terrain;
+
+    const MultiFab& source = *m_fields[lev][3];
+    const BoxArray& ba = source.boxArray();
+    const int klo   = m_geom[lev].Domain().smallEnd(2);
+    const int k_top = max_k_read(lev);
+
+    bool inside = true;
+    for (int n = 0; n < static_cast<int>(ba.size()); ++n) {
+        const Box& valid_box = ba[n];
+        if (valid_box.smallEnd(2) != klo) { continue; }
+        Box required = valid_box;
+        required.setBig(2, k_top);
+        if (any_box) {
+            inside = inside && ba.contains(required);
+        } else {
+            // the z-velocity of the top reference cell is read on its upper face
+            required.growHi(2, 1);
+            Box available = valid_box;
+            available.grow(source.nGrowVect());
+            inside = inside && available.contains(required);
+        }
+    }
+
+    if (!inside) {
+        Abort("The MOST reference on level " + std::to_string(lev) + " (up to cell " +
+              std::to_string(k_top - klo) + " above the surface, averaging radius included) "
+              "lies above the top of boxes of that level on the surface: lower erf.most.zref "
+              "(or erf.most.k_arr_in), or make the level's boxes on the surface reach it");
+    }
+}
+
+/**
  * Function to set K indices for EB.
  *
  * @param[in] lev Current level
@@ -1163,12 +1186,13 @@ MOSTAverage::set_z_positions_EB (const int& lev)
 
     if (read_z) {
         m_zref[lev]->setVal( zref_tmp );
-    // Default behavior is to use the first cell center
+    // Default behavior is to use the center of this level's own first cell, as on the
+    // other meshes (set_k_indices_N(), set_k_indices_T()); make_MOSTAverage_at_level()
+    // reports the height per level
     } else {
-        Real m_dz  = m_geom[0].CellSize(2);
+        Real m_dz  = m_geom[lev].CellSize(2);
         zref_tmp = myhalf * m_dz;
         m_zref[lev]->setVal( zref_tmp );
-        Print() << "Reference height for MOST set to " << zref_tmp << std::endl;
     }
 }
 
