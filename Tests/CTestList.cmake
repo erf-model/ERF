@@ -2183,6 +2183,12 @@ add_test_at_rest_terrain_outflow(AtRestTerrainOutflow "plt00200" 1.0e-8 0.1 "xy"
 # perturbation from, must be in discrete hydrostatic balance with the level's top cells.  Without
 # that, max|w| reaches 4e-8 by step 200 (the coordinate surfaces keep the terrain's shape aloft)
 add_test_field_bounds(AtRestTerrain2LevPartialDepth "plt00200" z_velocity -1.0e-10 1.0e-10)
+# A dry atmosphere at rest on a flat mesh with two refined levels on the ground: level 1 reaches the
+# slip walls in x, stops at mid-height, and is not the finest level, so its base state is the nested
+# one (build_nested_base_state).  The fill of that base state's ghost cells outside the walls must
+# stay inside the level's own boxes in z; it ran over the domain's whole height, past the top of the
+# boxes, and wrote outside the base state's memory.
+add_test_field_bounds(AtRestFlat3LevPartialDepth "plt00050" z_velocity -1.0e-10 1.0e-10)
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it
