@@ -1807,14 +1807,27 @@ TEST(SBMAMRYA, SignedMappedCorrectionMatchesIndependentFaceAmounts)
                             }
                         }
                         const Real expected = initial + expected_delta_h / omega;
-                        EXPECT_NEAR(state(i,j,k,n), expected, Real(2.0e-11))
+                        // Adding a correction of O(10) to a state of up to
+                        // 1000 rounds at the state's size, in both the code
+                        // and this oracle; four eps of the state (about eight
+                        // ulps) covers it. Single precision only: in double
+                        // this term is below 2e-11.
+                        const Real state_tolerance = std::max(
+                            Real(2.0e-11),
+                            Real(4.0) * std::numeric_limits<Real>::epsilon() *
+                                initial);
+                        EXPECT_NEAR(state(i,j,k,n), expected, state_tolerance)
                             << "cell=" << i << ',' << j << ',' << k
                             << " component=" << n;
                         const Real delta_u = state(i,j,k,n) - initial;
                         const Real mapped_amount = coarse_dx_product * omega * delta_u;
+                        // delta_u carries the state's rounding, scaled here
+                        // by the mapped volume.
                         EXPECT_NEAR(mapped_amount,
                                      expected_delta_q,
-                                     Real(2.0e-11));
+                                     std::max(Real(2.0e-11),
+                                              coarse_dx_product * omega *
+                                                  state_tolerance));
                         if (cell_covered) {
                             EXPECT_EQ(state(i,j,k,n), initial)
                                 << "covered coarse parent changed at "

@@ -1,5 +1,6 @@
 #include <array>
 #include <cmath>
+#include <limits>
 
 #include <AMReX_FArrayBox.H>
 
@@ -11,10 +12,28 @@ using namespace interpolation_test;
 
 namespace {
 
+// The cell averages of smooth_periodic_cell_average are a difference of O(1) sines divided by
+// 2 pi dx, so they carry a rounding error of about eps N / (2 pi); the L2 error of the face
+// values levels off there (in float ~2e-6 at N = 128, growing with N).  An observed order is
+// only taken between grids whose errors are at least 4x that.  In float the WENO5/7 errors
+// reach it by N = 64-128, so the float build starts the refinement at N = 32 (WENO7 and
+// WENO-Z7 reach rounding already at N = 64, so float cannot observe their order at all);
+// double keeps N = 128..1024 and the fixed 1e-12 floor.
 #ifdef AMREX_USE_FLOAT
-constexpr amrex::Real kObservedOrderErrorFloor = amrex::Real(1.0e-6);
+constexpr std::array<int, 4> kObservedOrderSizes = {{32, 64, 128, 256}};
+
+inline amrex::Real observed_order_error_floor (const int num_cells)
+{
+    return amrex::Real(4.0) * std::numeric_limits<amrex::Real>::epsilon() * amrex::Real(num_cells)
+         / (amrex::Real(2.0) * amrex::Math::pi<amrex::Real>());
+}
 #else
-constexpr amrex::Real kObservedOrderErrorFloor = amrex::Real(1.0e-12);
+constexpr std::array<int, 4> kObservedOrderSizes = {{128, 256, 512, 1024}};
+
+inline amrex::Real observed_order_error_floor (const int /*num_cells*/)
+{
+    return amrex::Real(1.0e-12);
+}
 #endif
 
 AMREX_GPU_DEVICE AMREX_FORCE_INLINE
@@ -265,7 +284,7 @@ void launch_wenoz_directional_wrapper_cases (const amrex::Box& out_box,
 TEST(InterpolationWENOKernel, ClassicWenoObservedConvergenceOnSmoothPeriodicField)
 {
     const std::array<AdvType, 3> schemes = {{AdvType::Weno_3, AdvType::Weno_5, AdvType::Weno_7}};
-    const std::array<int, 4> sizes = {{128, 256, 512, 1024}};
+    const std::array<int, 4> sizes = kObservedOrderSizes;
 
     for (const AdvType adv_type : schemes) {
         std::array<amrex::Real, 4> errors = {{amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)}};
@@ -280,7 +299,8 @@ TEST(InterpolationWENOKernel, ClassicWenoObservedConvergenceOnSmoothPeriodicFiel
         const int pair_count = (adv_type == AdvType::Weno_3) ? 2 : static_cast<int>(sizes.size()) - 1;
 
         for (int idx = 0; idx < pair_count; ++idx) {
-            if ((errors[idx] < kObservedOrderErrorFloor) || (errors[idx + 1] < kObservedOrderErrorFloor)) {
+            if ((errors[idx] < observed_order_error_floor(sizes[idx])) ||
+                (errors[idx + 1] < observed_order_error_floor(sizes[idx + 1]))) {
                 break;
             }
             EXPECT_GE(observed_order(errors[idx], errors[idx + 1]), threshold)
@@ -415,7 +435,7 @@ TEST(InterpolationWENOKernel, WenoZObservedConvergenceOnSmoothPeriodicField)
 {
     const std::array<AdvType, 4> schemes = {{AdvType::Weno_3Z, AdvType::Weno_3MZQ,
                                              AdvType::Weno_5Z, AdvType::Weno_7Z}};
-    const std::array<int, 4> sizes = {{128, 256, 512, 1024}};
+    const std::array<int, 4> sizes = kObservedOrderSizes;
 
     for (const AdvType adv_type : schemes) {
         std::array<amrex::Real, 4> errors = {{amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)}};
@@ -434,7 +454,8 @@ TEST(InterpolationWENOKernel, WenoZObservedConvergenceOnSmoothPeriodicField)
                 : static_cast<int>(sizes.size()) - 1;
 
         for (int idx = 0; idx < pair_count; ++idx) {
-            if ((errors[idx] < kObservedOrderErrorFloor) || (errors[idx + 1] < kObservedOrderErrorFloor)) {
+            if ((errors[idx] < observed_order_error_floor(sizes[idx])) ||
+                (errors[idx + 1] < observed_order_error_floor(sizes[idx + 1]))) {
                 break;
             }
             EXPECT_GE(observed_order(errors[idx], errors[idx + 1]), threshold)
