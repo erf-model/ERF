@@ -214,6 +214,11 @@ StagedSourceBoxArray (const amrex::MultiFab& src,
 // unavoidable wherever the two land masks disagree along a coastline or the ocean
 // grid reaches past the atmosphere's footprint, so every lane carrying an
 // intensive field needs a physically admissible value here.
+//
+// With fallback_is_marker, fallback_val is a marker the receiving model replaces, not a
+// value, so it is never mixed with the remapped one: a masked cell gets the marker where
+// the mask is 0 and the remapped value wherever the mask is above 0, a partly wet cell
+// being water to the receiver.
 void
 ApplyConservativeRemap (const amrex::MultiFab& src,
                         amrex::MultiFab& dst,
@@ -221,7 +226,8 @@ ApplyConservativeRemap (const amrex::MultiFab& src,
                         const amrex::iMultiFab& index_mf,
                         int max_stencil_size,
                         const amrex::MultiFab* dst_mask = nullptr,
-                        amrex::Real fallback_val = amrex::Real(0.0))
+                        amrex::Real fallback_val = amrex::Real(0.0),
+                        bool fallback_is_marker = false)
 {
     using namespace amrex;
 
@@ -281,7 +287,11 @@ ApplyConservativeRemap (const amrex::MultiFab& src,
             // physically admissible.
             if (has_mask) {
                 const Real mask = mask_arr(i, j, k);
-                sum = mask * sum + (Real(1.0) - mask) * fallback_val;
+                if (fallback_is_marker) {
+                    if (mask <= Real(0.0)) { sum = fallback_val; }
+                } else {
+                    sum = mask * sum + (Real(1.0) - mask) * fallback_val;
+                }
             }
             dst_arr(i, j, k) = sum;
         });
@@ -724,15 +734,15 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
     // physics: they exist so the receiving model's flux formulas stay in their
     // valid domain over cells the atmosphere grid never covered. Wind is the one
     // field where zero is genuinely meaningful (calm), so it needs no special
-    // value. Zero humidity would be completely dry air, so it takes REMORA's
-    // default for remora.air_humidity (Hair in REMORA_DataStruct.H): keep the two
-    // the same. A value set in the REMORA deck does not reach here. Units are the
-    // driver contract's: Pa and K, converted downstream, and humidity as a
-    // relative humidity fraction.
+    // value. Humidity takes a negative value instead, which means "no value; the
+    // ocean model keeps its own": REMORA replaces it with remora.air_humidity on
+    // arrival, before any interpolation. It is a marker, so the remap never mixes it
+    // with ERF's value, even where the ocean's land mask is fractional. Units are the driver contract's: Pa and K,
+    // converted downstream, and humidity as a relative humidity fraction.
     constexpr Real fallback_pressure_pa = Real(101325.0);   // sea-level standard
     constexpr Real fallback_temp_k      = Real(288.15);     // 15 C, standard
     constexpr Real fallback_wind_ms     = Real(0.0);        // calm
-    constexpr Real fallback_rh          = Real(0.776);      // remora.air_humidity's default
+    constexpr Real fallback_rh          = Real(-1.0);       // no value; the ocean keeps its own
 
     auto& cons = vars_new[lev][Vars::cons];
     auto& xvel = vars_new[lev][Vars::xvel]; // XFace
@@ -1091,7 +1101,7 @@ ERF::PackAtmosphericStates (amrex::Vector<amrex::MultiFab*>& states,
                 });
             }
             ApplyConservativeRemap(tmp, *states[iRH], weight_mf, index_mf, max_stencil_size, dst_mskr,
-                                   fallback_rh);
+                                   fallback_rh, /*fallback_is_marker=*/true);
         }
         if (iCloud < static_cast<int>(states.size()) && states[iCloud] != nullptr) {
             const int qc_idx = solverChoice.moisture_indices.qc;

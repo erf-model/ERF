@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <limits>
 
 //! AMReX EB implicit-function sign convention: >0 is body, 0 is boundary, <0 is fluid.
 
@@ -66,7 +67,9 @@ public:
           zero_outside_data(a_zero_outside_data),
           height_is_computational(a_height_is_computational),
           zero_height_is_regular(a_zero_height_is_regular),
-          regular_offset(amrex::Real(1.e-4)*std::min({dx,dy,dz})),
+          regular_offset(std::max(amrex::Real(1.e-4)*std::min({dx,dy,dz}),
+                                  amrex::Real(64.0)*std::numeric_limits<amrex::Real>::epsilon()
+                                                   *roundoff_size(a_geom))),
           data_x_lo(prob_lo_x + a_z_terrain.box().smallEnd(0)*dx),
           data_x_hi(prob_lo_x + a_z_terrain.box().bigEnd(0)*dx),
           data_y_lo(prob_lo_y + a_z_terrain.box().smallEnd(1)*dy),
@@ -126,7 +129,9 @@ public:
         // A zero-height roof exactly on the bottom domain face is still an EB surface:
         // GeometryShop classifies zero as body. Put no-building points a tiny distance below
         // the domain instead, so boxes outside a cropped table are genuinely all regular.
-        // The offset is large compared with roundoff but negligible compared with one cell.
+        // The offset is large compared with roundoff but negligible compared with one cell:
+        // GeometryShop takes |f| <= 16 eps |grad f| size as zero (size: roundoff_size), which
+        // in single precision can exceed 1e-4 of a cell, so the offset is at least 4x that.
         if (zero_outside_data &&
             (x < data_x_lo || x >= data_x_hi || y < data_y_lo || y >= data_y_hi)) {
             return -(z_mapped - (prob_lo_z-regular_offset));
@@ -225,6 +230,18 @@ protected:
     bool zero_height_is_regular;
     //! Small distance below the domain used to represent the absence of a building.
     amrex::Real regular_offset;
+
+    //! Size of the coordinates in the domain, as AMReX's GeometryShop measures it (IF_size)
+    //! to scale the roundoff below which it treats the implicit function as zero.
+    static amrex::Real roundoff_size (amrex::Geometry const& a_geom) noexcept
+    {
+        amrex::Real size = amrex::Real(0.0);
+        for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+            size += std::abs(a_geom.ProbLo(d)) + (a_geom.ProbHi(d) - a_geom.ProbLo(d));
+        }
+        return size;
+    }
+
     //! Physical extent of the stored horizontal slab.
     amrex::Real data_x_lo, data_x_hi, data_y_lo, data_y_hi;
     /**

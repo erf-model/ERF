@@ -2,6 +2,8 @@
 #include <ERF_TI_fast_headers.H>
 #include "ERF_Constants.H"
 
+#include <limits>
+
 using namespace amrex;
 
 /**
@@ -378,10 +380,14 @@ void erf_substep_NS (int step, int nrk,
             const Array4<const Real>& mf = (dir == 0) ? mf_uy : mf_vx;
             ParallelFor(fbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
+                // The map factor is positive on every face. The floor keeps the division valid
+                // where an optimized CPU build evaluates the branch on faces that do not take
+                // it, with zeros loaded in place of their values.
+                const Real m = amrex::max(mf(i,j,0), std::numeric_limits<Real>::min());
                 if (tgt(i,j,k,1) > myhalf) {
-                    Real new_mom = tgt(i,j,k,0) * mf(i,j,0);
+                    Real new_mom = tgt(i,j,k,0) * m;
                     Real h_zeta  = dz_ptr[k] * dzi;
-                    avg(i,j,k) += facinv * (new_mom - cur(i,j,k)) * h_zeta / mf(i,j,0);
+                    avg(i,j,k) += facinv * (new_mom - cur(i,j,k)) * h_zeta / m;
                     cur(i,j,k)  = new_mom;
                 }
             });
