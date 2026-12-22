@@ -5,6 +5,7 @@
 
 #include <AMReX_Extension.H>
 #include <AMReX_GpuQualifiers.H>
+#include <AMReX_IntVect.H>
 #include <AMReX_REAL.H>
 
 /**
@@ -48,6 +49,44 @@ PlaneIndex plane_index (int i, int ratio, bool nodal, int plo, int phi, bool per
     const Real w  = x - Real(i0);
     return { bndry_plane_index(i0  , plo, phi, periodic),
              bndry_plane_index(i0+1, plo, phi, periodic), w };
+}
+
+/**
+ * Where a fine cell-centered index sits inside the level-0 plane cell that contains it, for a
+ * reconstruction whose mean over the fine cells of a plane cell is the plane value: the plane
+ * cell (mid), its two neighbors for a centered slope (lo, hi) and the offset eta of the fine
+ * cell center from the plane cell center, in plane cells.  A value is then
+ *     b(mid) + eta * (b(hi) - b(lo)) / 2
+ * per tangential direction.  The offsets of the fine cells of one plane cell sum to zero, so
+ * that mean is the plane value for any slope and any ratio, which the linear interpolation of
+ * plane_index does not give (with ratio 2 its mean over a plane cell differs from the plane by
+ * an eighth of the second difference).  The normal velocity on an inflow face uses it, so the
+ * volume flux of a refined level through the face is the flux of the plane.  At level 0
+ * (ratio 1) eta is zero and the value is the plane cell itself.  The three indices are brought
+ * into the plane's extent as in plane_index (bndry_plane_index): along a periodic direction
+ * they take the periodic image; otherwise they are clamped, which gives a one-sided slope in
+ * the end cells and none beyond them, where fine ghost cells take the end cell of the plane.
+ *
+ * @param[in] i        fine cell-centered index along the direction
+ * @param[in] ratio    refinement ratio between level 0 and the fine level along the direction
+ * @param[in] plo      first index of the plane along the direction (level 0)
+ * @param[in] phi      last index of the plane along the direction (level 0)
+ * @param[in] periodic whether the direction is periodic
+ */
+struct PlaneCellSlope { int lo; int mid; int hi; amrex::Real eta; };
+
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+PlaneCellSlope plane_cell_slope (int i, int ratio, int plo, int phi, bool periodic) noexcept
+{
+    using amrex::Real;
+    // the plane cell holding fine cell i (rounded toward negative infinity) and the position
+    // of i inside it, 0 to ratio - 1
+    const int  ic  = amrex::coarsen(i, ratio);
+    const int  m   = i - ic * ratio;
+    const Real eta = (Real(m) + Real(0.5)) / Real(ratio) - Real(0.5);
+    return { bndry_plane_index(ic-1, plo, phi, periodic),
+             bndry_plane_index(ic  , plo, phi, periodic),
+             bndry_plane_index(ic+1, plo, phi, periodic), eta };
 }
 
 #endif
