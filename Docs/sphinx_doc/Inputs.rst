@@ -5125,7 +5125,9 @@ the ones marked **Required** abort the run if they are not given.
 |                                       | and 1 is a local region average                          |                     | has variable dz) |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.radius**                   | radius, in cells, of the local region used when          | Integer >= 0        | 0                |
-|                                       | ``erf.most.average_policy`` = 1                          |                     |                  |
+|                                       | ``erf.most.average_policy`` = 1; a radius > 0 needs      |                     |                  |
+|                                       | ``erf.most.zref`` or ``erf.most.k_arr_in`` placing the   |                     |                  |
+|                                       | reference at least that many cells above the surface     |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.time_average**             | apply an exponential moving average in time to the MOST  | Boolean             | false            |
 |                                       | average                                                  |                     |                  |
@@ -5135,12 +5137,16 @@ the ones marked **Required** abort the run if they are not given.
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.zref**                     | height [m] above the surface at which the MOST           | Real > 0            | see description  |
 |                                       | quantities are evaluated. If unset, every mesh uses the  |                     |                  |
-|                                       | center of the first cell above the surface: from the z   |                     |                  |
-|                                       | levels on a stretched mesh, and column by column on a    |                     |                  |
+|                                       | center of the first cell above the surface, on each      |                     |                  |
+|                                       | level that level's own first cell: from the z levels on  |                     |                  |
+|                                       | a stretched mesh, and column by column on a              |                     |                  |
 |                                       | terrain-fitted mesh, where the first cell's height       |                     |                  |
-|                                       | varies with the terrain (10 m keeps the former fitted-   |                     |                  |
-|                                       | mesh query). A height on a cell face lies                |                     |                  |
-|                                       | in the cell above it. On the low z face of a constant-dz |                     |                  |
+|                                       | varies with the terrain (10 m keeps the former           |                     |                  |
+|                                       | fitted-mesh query). A                                    |                     |                  |
+|                                       | given height selects the cell that holds it; a height on |                     |                  |
+|                                       | a cell face lies in the cell nearer the surface (the     |                     |                  |
+|                                       | cell above with ``erf.most.use_normal_vector`` on a      |                     |                  |
+|                                       | terrain-fitted mesh). On the low z face of a constant-dz |                     |                  |
 |                                       | mesh the value given here is an absolute z (the height   |                     |                  |
 |                                       | plus geometry.prob_lo[2]); the surface layer always uses |                     |                  |
 |                                       | the height above the surface                             |                     |                  |
