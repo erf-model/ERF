@@ -297,7 +297,9 @@ TEST(GeometricStretch, ClosesOnTheDomainTop)
     EXPECT_FALSE(gs.uniform);
     EXPECT_EQ(gs.dz0, dz0);
     EXPECT_GT(gs.ratio, amrex::Real(1.0));
-    EXPECT_LE(std::abs(gs.residual), stretch_tol);
+    // In single precision the sum of the layers cannot get within stretch_tol of z_top.
+    EXPECT_LE(std::abs(gs.residual),
+              std::max(stretch_tol, erf_grid_utils::geometric_stretch_residual_floor(z_top, nz)));
 }
 
 // Motivation: make_terrain_fitted_coords drapes this array over the terrain, so
@@ -373,6 +375,41 @@ TEST(GeometricStretch, AFinerFirstLayerNeedsAStrongerStretch)
     ASSERT_TRUE(coarse.converged);
     ASSERT_TRUE(fine.converged);
     EXPECT_GT(fine.ratio, coarse.ratio);
+}
+
+// Motivation: in single precision the residual of the sum is rounding of order
+// nz * epsilon * z_top, far above the tolerance init_zlevels passes, so a solve that
+// insists on the tolerance never ends and the caller aborts (#5711).  Once a Newton step
+// no longer moves the factor, it is the closest amrex::Real to the root: a tolerance below
+// the rounding, in either precision, must give that factor and report it converged.
+TEST(GeometricStretch, ATolBelowTheRoundingStopsAtTheClosestFactor)
+{
+    const amrex::Real z_top = amrex::Real(16500.0);
+    const amrex::Real dz0   = amrex::Real(19.57);
+    const int         nz    = 176;
+    const amrex::Real floor = erf_grid_utils::geometric_stretch_residual_floor(z_top, nz);
+
+    const auto gs = erf_grid_utils::geometric_stretch(dz0, z_top, nz, amrex::Real(1.e-3) * floor);
+
+    EXPECT_TRUE(gs.converged);
+    EXPECT_LE(std::abs(gs.residual), floor);
+    const auto ref = erf_grid_utils::geometric_stretch(dz0, z_top, nz, stretch_tol);
+    EXPECT_NEAR(gs.ratio, ref.ratio, amrex::Real(4.0) * std::numeric_limits<amrex::Real>::epsilon());
+}
+
+// Motivation: the factor is clamped at 1 + tol, and a root below the clamp leaves it stuck
+// there too.  That is not the closest factor to the root, so it must not count as converged.
+TEST(GeometricStretch, AFactorStuckAtTheClampIsNotConverged)
+{
+    const amrex::Real z_top = amrex::Real(16500.0);
+    const int         nz    = 176;
+    // The root is about 1 + 1e-5, below the clamp of 1 + 1e-3, where the sum is ~9% too deep.
+    const amrex::Real dz0   = amrex::Real(0.999) * z_top / static_cast<amrex::Real>(nz);
+
+    const auto gs = erf_grid_utils::geometric_stretch(dz0, z_top, nz, amrex::Real(1.e-3));
+
+    EXPECT_FALSE(gs.converged);
+    EXPECT_EQ(gs.ratio, amrex::Real(1.0) + amrex::Real(1.e-3));
 }
 
 // Motivation: the caller aborts on !converged, so a degenerate request has to
