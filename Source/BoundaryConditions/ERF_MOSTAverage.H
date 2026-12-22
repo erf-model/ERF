@@ -392,6 +392,11 @@ public:
      * set_k_indices_T().  This is the stretched-mesh counterpart of ceil(zref/dz) - 1
      * on a uniform mesh.
      *
+     * A face's distance from the wall is a difference of stored levels, which can round
+     * just below a distance typed as that face (levels computed by stretching or by
+     * refinement, or on a raised base), so the comparison allows a few round-off units
+     * of the levels, toward the wall, as the uniform-mesh rule does.
+     *
      * @param[in] zlevels  staggered heights of the column (nz+1 faces)
      * @param[in] dist     distance from the wall, in (0, column height]
      * @param[in] from_top true for the top wall, false for the bottom one
@@ -402,14 +407,16 @@ public:
     {
         const int nz = static_cast<int>(zlevels.size()) - 1;
         const amrex::Real ztop = zlevels[nz];
+        const amrex::Real slack = amrex::Real(8) * std::numeric_limits<amrex::Real>::epsilon()
+                                * (std::abs(zlevels[0]) + std::abs(ztop) + std::abs(dist));
         if (from_top) {
             for (int k(nz-1); k > 0; --k) {
-                if (dist <= ztop - zlevels[k]) { return k; }
+                if (dist <= ztop - zlevels[k] + slack) { return k; }
             }
             return 0;
         }
         for (int k(0); k < nz-1; ++k) {
-            if (dist <= zlevels[k+1] - zlevels[0]) { return k; }
+            if (dist <= zlevels[k+1] - zlevels[0] + slack) { return k; }
         }
         return nz-1;
     }

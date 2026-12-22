@@ -428,6 +428,99 @@ TEST(MOSTAverage, ZloGivenZrefOnRaisedBaseSelectsItsCell)
     }
 }
 
+// Motivation: a cell face typed as an absolute z on a raised base (prob_lo + m dz, with
+// dz = 1000/96) belongs to the cell below it, m - 1, also where subtracting prob_lo rounds
+// it just above the face.
+TEST(MOSTAverage, ZloGivenZrefOnARaisedBaseFaceSelectsTheCellBelow)
+{
+    const Box domain(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 95)));
+    const RealBox real_box({AMREX_D_DECL(0.0, 0.0, 300.0)},
+                           {AMREX_D_DECL(2.0, 2.0, 1300.0)});
+    const Array<int, AMREX_SPACEDIM> is_periodic{AMREX_D_DECL(1, 1, 0)};
+    MOSTAverageFields fields(Geometry(domain, &real_box, 0, is_periodic.data()));
+    const auto& geom = fields.geom;
+    const Real dz = geom.CellSize(2);
+    const Orientation zlo(Direction::z, Orientation::low);
+
+    for (int m = 1; m < 8; ++m) {
+        const std::string prefix = "unit_most_raised_face_" + std::to_string(m);
+        ScopedMOSTParams params(prefix.c_str());
+        params.add_zref(geom.ProbLo(2) + static_cast<Real>(m) * dz);
+        MOSTAverage averages(zlo, Vector<Geometry>{geom}, false, prefix,
+                             MeshType::ConstantDz, TerrainType::None,
+                             Vector<Vector<Real>>{});
+        averages.make_MOSTAverage_at_level(
+            0, fields.vars_old, fields.theta, fields.qv,
+            fields.qr, fields.z_phys_nd);
+        const Real expected_zref = (static_cast<Real>(m) - myhalf) * dz;
+        EXPECT_EQ(averages.get_k_indices(0)->min(0), m - 1) << "m=" << m;
+        EXPECT_EQ(averages.get_k_indices(0)->max(0), m - 1) << "m=" << m;
+        EXPECT_NEAR(averages.get_zref(0)->min(0), expected_zref, tolerance(expected_zref))
+            << "m=" << m;
+    }
+}
+
+// Motivation: on a refined level the default reference and the height of a given
+// erf.most.k_arr_in are this level's own cells, as on a terrain-fitted mesh; level 0's
+// first-cell height on every level made the fluxes mix two heights (#5707). Level 1 is
+// refined by 4, where level 0's first-cell center (2 dz1) is a face of level 1 and took its
+// second cell; with a ratio of 2 it lands in the first cell either way. Level 1 must store
+// a quarter of level 0's heights, on constant-dz and stretched meshes alike.
+TEST(MOSTAverage, RefinedLevelUsesItsOwnCells)
+{
+    const Box domain0(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 7)));
+    const Box domain1(IntVect(0), IntVect(AMREX_D_DECL(7, 7, 31)));
+    const RealBox real_box({AMREX_D_DECL(0.0, 0.0, 0.0)},
+                           {AMREX_D_DECL(8.0, 8.0, 32.0)});
+    const Array<int, AMREX_SPACEDIM> is_periodic{AMREX_D_DECL(1, 1, 0)};
+    const Geometry geom0(domain0, &real_box, 0, is_periodic.data());
+    const Geometry geom1(domain1, &real_box, 0, is_periodic.data());
+    MOSTAverageFields fields0(geom0);
+    MOSTAverageFields fields1(geom1);
+    const Real dz0 = geom0.CellSize(2);
+    const Real dz1 = geom1.CellSize(2);
+    Vector<Vector<Real>> zlevels(2);
+    for (int lev = 0; lev < 2; ++lev) {
+        const int nz = (lev == 0 ? geom0 : geom1).Domain().length(2);
+        const Real dz = (lev == 0) ? dz0 : dz1;
+        zlevels[lev].resize(nz + 1);
+        for (int k = 0; k <= nz; ++k) { zlevels[lev][k] = static_cast<Real>(k) * dz; }
+    }
+    const Orientation zlo(Direction::z, Orientation::low);
+
+    for (const bool stretched : {false, true}) {
+        for (const bool use_k : {false, true}) {
+            const std::string prefix = std::string("unit_most_refined_") +
+                (stretched ? "stretched_" : "uniform_") + (use_k ? "k" : "default");
+            ScopedMOSTParams params(prefix.c_str());
+            if (use_k) {
+                ParmParse pp(prefix);
+                pp.addarr("most.k_arr_in", Vector<int>{1, 1});
+            }
+            MOSTAverage averages(zlo, Vector<Geometry>{geom0, geom1}, false, prefix,
+                                 stretched ? MeshType::StretchedDz : MeshType::ConstantDz,
+                                 TerrainType::None,
+                                 stretched ? zlevels : Vector<Vector<Real>>{});
+            averages.make_MOSTAverage_at_level(
+                0, fields0.vars_old, fields0.theta, fields0.qv,
+                fields0.qr, fields0.z_phys_nd);
+            averages.make_MOSTAverage_at_level(
+                1, fields1.vars_old, fields1.theta, fields1.qv,
+                fields1.qr, fields1.z_phys_nd);
+            const int k = use_k ? 1 : 0;
+            for (int lev = 0; lev < 2; ++lev) {
+                const Real expected_zref = (static_cast<Real>(k) + myhalf) * (lev == 0 ? dz0 : dz1);
+                EXPECT_EQ(averages.get_k_indices(lev)->min(0), k)
+                    << prefix << ", level " << lev;
+                EXPECT_NEAR(averages.get_zref(lev)->min(0), expected_zref, tolerance(expected_zref))
+                    << prefix << ", level " << lev;
+                EXPECT_NEAR(averages.get_zref(lev)->max(0), expected_zref, tolerance(expected_zref))
+                    << prefix << ", level " << lev;
+            }
+        }
+    }
+}
+
 // Motivation: the high z face of a stretched mesh measures a given erf.most.zref and
 // erf.most.k_arr_in from the top of the column. With the levels starting at z = 30 the
 // distances were taken from the absolute top, 30 m too far (zref 1.5 m was out of the

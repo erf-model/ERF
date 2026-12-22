@@ -93,6 +93,53 @@ TEST(MOSTAverageZref, UniformMatchesCeil)
     }
 }
 
+// A distance typed as a face belongs to the cell nearer the wall even when the stored
+// face, a difference of levels on a raised base or refined from coarser levels, rounds
+// just below it (#5709 review: with an exact comparison about 10 % of the faces on such
+// columns landed one cell up). The typed distance is the same face on a column built
+// from zero, as a user would write it.
+TEST(MOSTAverageZref, RoundedFacesSelectTheCellNearerTheWall)
+{
+    // Levels computed as base + k dz on a raised base
+    {
+        const int nz = 60;
+        Vector<Real> z(nz+1);
+        for (int k = 0; k <= nz; ++k) { z[k] = Real(300.0) + static_cast<Real>(k) * Real(0.1); }
+        for (int m = 1; m < nz; ++m) {
+            const Real dist = static_cast<Real>(m) * Real(0.1);
+            EXPECT_EQ(MOSTAverage::k_index_holding(z, dist, false), m - 1) << "m = " << m;
+            EXPECT_EQ(MOSTAverage::k_index_holding(z, dist, true), nz - m) << "m = " << m;
+        }
+    }
+    // A stretched column on a raised base, refined by 2 and 3 as for a finer level
+    for (const int ratio : {2, 3}) {
+        const int nzc = 30;
+        Vector<Real> zc(nzc+1), zc0(nzc+1);
+        zc[0] = Real(1234.5);
+        zc0[0] = Real(0.0);
+        Real dz = Real(10.0);
+        for (int i = 1; i <= nzc; ++i) {
+            zc[i]  = zc[i-1]  + dz;
+            zc0[i] = zc0[i-1] + dz;
+            dz *= Real(1.1);
+        }
+        const int nz = ratio * nzc;
+        Vector<Real> z(nz+1), z0(nz+1);
+        for (int i = 0; i < nzc; ++i) {
+            for (int j = 0; j < ratio; ++j) {
+                z [ratio*i+j] = zc [i] + static_cast<Real>(j) * (zc [i+1] - zc [i]) / static_cast<Real>(ratio);
+                z0[ratio*i+j] = zc0[i] + static_cast<Real>(j) * (zc0[i+1] - zc0[i]) / static_cast<Real>(ratio);
+            }
+        }
+        z[nz]  = zc[nzc];
+        z0[nz] = zc0[nzc];
+        for (int f = 1; f < nz; ++f) {
+            EXPECT_EQ(MOSTAverage::k_index_holding(z, z0[f], false), f - 1)
+                << "ratio = " << ratio << ", face " << f;
+        }
+    }
+}
+
 namespace {
 
 // Flat column of nodal heights from zlev and a cell-centered field equal to the

@@ -916,6 +916,9 @@ MOSTAverage::set_k_indices_N (const int& lev)
     pp.queryAdd("most.zref",zref_tmp);
     bool read_z = (zref_tmp > Real(0));
     auto read_k = pp.queryarr("most.k_arr_in",m_k_in);
+    // queryarr sizes m_k_in to the entries given, so a short list would be read past its end
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(read_z || !read_k || lev < static_cast<int>(m_k_in.size()),
+        "erf.most.k_arr_in needs one entry per level (amr.max_level + 1)");
 
     const int dir = m_face.coordDir();
     const bool is_lo_face = m_face.isLow();
@@ -1130,12 +1133,13 @@ MOSTAverage::set_z_positions_EB (const int& lev)
 
     if (read_z) {
         m_zref[lev]->setVal( zref_tmp );
-    // Default behavior is to use the first cell center
+    // Default behavior is to use the center of this level's own first cell, as on the
+    // other meshes (set_k_indices_N(), set_k_indices_T()); make_MOSTAverage_at_level()
+    // reports the height per level
     } else {
-        Real m_dz  = m_geom[0].CellSize(2);
+        Real m_dz  = m_geom[lev].CellSize(2);
         zref_tmp = myhalf * m_dz;
         m_zref[lev]->setVal( zref_tmp );
-        Print() << "Reference height for MOST set to " << zref_tmp << std::endl;
     }
 }
 
