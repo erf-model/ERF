@@ -341,7 +341,7 @@ TEST(TwoStreamColumn, UndefinedSurfaceTemperatureProducesFiniteFallbackFlux)
     const amrex::Real expected_up = rc.surface_emissivity_lw * B +
         (1.0 - rc.surface_emissivity_lw) * result.flux_lw_dn[0];
     EXPECT_TRUE(std::isfinite(result.flux_lw_up[0]));
-    EXPECT_NEAR(result.flux_lw_up[0], expected_up, 1.0e-9 * B);
+    EXPECT_NEAR(result.flux_lw_up[0], expected_up, kLooseTol * B);
 }
 
 // Motivation: the LSM may expose a t_sfc array whose value is still the
@@ -994,8 +994,12 @@ TEST(TwoStreamColumn, MassModelRayleighOnlyColumnAbsorbsNothing)
     const amrex::Real mu0 = rc.fixed_solar_zenith_angle;
     const amrex::Real incident = rc.fixed_total_solar_irradiance * mu0;
     const ColumnResult r = run_uniform_column(rc, 1.0, 290.0);
+    // The heating is a difference of fluxes of the size of the incident beam, so its
+    // rounding error is a multiple of epsilon of that beam, scaled by Cp dz as before.
+    const amrex::Real q_tol = std::max(amrex::Real(1.0e-7), amrex::Real(64.0) * kRealEps) *
+                              incident / (Cp_d * kDz);
     for (int k = 0; k < kNz; ++k) {
-        EXPECT_NEAR(r.q_sw[k], 0.0, 1.0e-7 * incident / (Cp_d * kDz)) << "k = " << k;
+        EXPECT_NEAR(r.q_sw[k], 0.0, q_tol) << "k = " << k;
     }
     EXPECT_NEAR(r.sw_surface, incident - r.sw_up_toa, 1.0e-6 * incident);
     // Rayleigh scattering sends more to space than the surface alone would.

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <string>
 #include <tuple>
@@ -171,8 +172,12 @@ void check_faces (const std::string& lw_mode, bool moist, int& n_faces, Real& ma
             EXPECT_NEAR(lwext[f], lw, tol * (lw + 1.0)) << "face " << f;
         }
         // H = H_coeff (theta_skin - theta_air), the skin temperature over the cell's Exner function.
+        // dth is a difference of two potential temperatures near 300 K, each rounded to
+        // a few units in the last place: H carries that error times H_coeff.
         const Real dth = Ts[f] / col.exner - col.th;
-        EXPECT_NEAR(H[f], Hc[f] * dth, tol * (std::abs(H[f]) + 1.0)) << "face " << f;
+        const Real dth_tol = Real(16.0) * std::numeric_limits<Real>::epsilon() *
+                             std::abs(Hc[f]) * (Ts[f] / col.exner + col.th);
+        EXPECT_NEAR(H[f], Hc[f] * dth, tol * (std::abs(H[f]) + 1.0) + dth_tol) << "face " << f;
         want_tend[{i[f], j[f], k[f]}] += H[f] * A[f] / (Cp_d * vol * col.exner);
         if (moist) { max_dT = std::max(max_dT, std::abs(col.T - column_at(i[f], j[f], k[f], false).T)); }
         if (i[f] == 1) { ++n_clipped; }
