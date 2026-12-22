@@ -1,4 +1,15 @@
 #26.12
+    -- Single precision: an embedded-boundary building map (the mapped building roof in
+       ERF_EBInit.cpp) no longer makes the whole bottom face of the domain an EB surface
+       where there is no building. Such points are put a small offset below the domain,
+       1e-4 of the smallest cell side, but AMReX's GeometryShop treats an implicit
+       function within 16 eps |grad f| (|prob_lo| + domain extent, summed over directions)
+       of zero as on the surface. In float that exceeds the offset (3.6e-4 m against 1e-4 m
+       for a 100 x 80 x 10 m domain of 1 m cells), so every bottom box was cut. The offset
+       is now at least 4x that roundoff. Double precision does not change: there the
+       roundoff floor stays below the old offset unless the domain is more than ~7e9 cells
+       across (#5711)
+
     -- Single precision: a stretched grid solved from its first layer (erf.initial_dz
        without erf.grid_stretching_ratio, and the geometric-stretch branch of the wrfinput
        path) no longer aborts with "Newton iterations to determine the grid stretching
