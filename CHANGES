@@ -33,6 +33,28 @@
        the end of the list). The line "Reference height for MOST set to" is gone; "MOST
        reference height at level" gives the height on each level (#5707)
 
+    -- Single precision: an embedded-boundary building map (the mapped building roof in
+       ERF_EBInit.cpp) no longer makes the whole bottom face of the domain an EB surface
+       where there is no building. Such points are put a small offset below the domain,
+       1e-4 of the smallest cell side, but AMReX's GeometryShop treats an implicit
+       function within 16 eps |grad f| (|prob_lo| + domain extent, summed over directions)
+       of zero as on the surface. In float that exceeds the offset (3.6e-4 m against 1e-4 m
+       for a 100 x 80 x 10 m domain of 1 m cells), so every bottom box was cut. The offset
+       is now at least 4x that roundoff. Double precision does not change: there the
+       roundoff floor stays below the old offset unless the domain is more than ~7e9 cells
+       across (#5711)
+
+    -- Single precision: a stretched grid solved from its first layer (erf.initial_dz
+       without erf.grid_stretching_ratio, and the geometric-stretch branch of the wrfinput
+       path) no longer aborts with "Newton iterations to determine the grid stretching
+       factor failed!". The solve asked for the column depth to 1e-4 m, but in float the
+       sum of the layers carries rounding of order nz * epsilon * z_top (0.35 m for 176
+       layers in 16.5 km), so no factor reached it. The solve now also stops when a Newton
+       step no longer changes the factor, and counts that as converged when the residual
+       is within that rounding; the top level is still set to z_top exactly. A grid
+       whose solve reached its tolerance before does not change, which includes every
+       double-precision grid that ran before (#5711)
+
     -- The force-restore ground (erf.radiation.seb_enable with no land-surface model) now
        takes the terrain's shadow and the slope (erf.topo_shading, erf.slope_rad), the
        correction that already reaches SLM and Noah-MP. With TwoStream the ground's absorbed
@@ -53,7 +75,11 @@
        runs change unless the REMORA deck sets its humidity. REMORA converts the relative
        humidity back with the saturation formula of Buck (1981), so with the default Flatau
        correlation its specific humidity is 0.44-0.51% above ERF's (-10 to 35 C, 1015 hPa).
-       Dry runs, and runs that exchange fluxes, do not change (#5690)
+       Dry runs, and runs that exchange fluxes, do not change. Where the atmosphere has no
+       value for an ocean cell (outside ERF's grid, or REMORA land), ERF now sends -1, and
+       REMORA uses its own humidity (remora.air_humidity) there; ERF sent 0.776, REMORA's
+       default, which ignored a humidity set in the REMORA deck. This needs a REMORA that
+       replaces the -1 (#5690, #5701)
 
     -- Two-stream force-restore soil, follow-ups to the audit of #5539-#5673. (1) With
        erf.radiation.seb_moisture_c1_from_soil, snow and a canopy, the snow's sublimation
