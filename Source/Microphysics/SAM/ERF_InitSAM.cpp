@@ -274,6 +274,9 @@ void SAM::Compute_Coefficients (const bool use_anelastic_reference_pressure)
         evapr1_t(k) = row.evapr1;
         evapr2_t(k) = row.evapr2;
     });
+
+    // Wait for the kernels before the vectors are freed
+    Gpu::streamSynchronize();
 }
 
 SAMCoefficientRow
