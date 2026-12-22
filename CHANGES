@@ -1,4 +1,18 @@
 #26.12
+    -- Anelastic and pseudo-incompressible AMR: the coarse/fine fill of a refined level's
+       horizontal momenta (FillSetHorizontalMomentaCF) keeps the level's own normal
+       momentum on its non-periodic lateral domain faces, whatever the boundary type. The
+       fill also set those faces from the coarse level; on an Outflow face nothing put the
+       fine value back, so the first RK stage of each fine step advected a momentum with
+       a divergence in the last fine column (9e-7 1/s, decaying to 4e-8, in the deck of
+       BndryPlanes_AnelasticFineLevelInflow with the refined level at the outflow face;
+       now 1e-10 anelastic, 1e-11 pseudo-incompressible). This replaces the inflow-only
+       restore of #5667 in the projection, which the general rule covers. Answers change
+       for anelastic and pseudo-incompressible runs with a refined level touching a
+       lateral face whose boundary condition does not set the normal velocity (Outflow);
+       inflow and wall faces, which set it again after the fill, fully compressible
+       levels and runs without such a level do not change (item 1 of #5671)
+
     -- MOST reference cell, the same rules on every mesh. The terrain-fitted path
        (set_k_indices_T, which a stretched mesh without erf.terrain_type also takes) is
        unchanged; set_k_indices_N, used on a constant-dz mesh and on a stretched mesh with

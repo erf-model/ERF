@@ -1133,6 +1133,17 @@ using namespace erf_detail_CoarseFineFaces;
 /**
  * Fill the horizontal momenta on the coarse/fine faces of a level (see RegisterCoarseMomentumCF).
  *
+ * The band FillSet sets is built from the complement of the fine grids, which includes the cells
+ * outside the domain, so it also sets the fine faces that lie on a non-periodic lateral domain
+ * face.  Those are not coarse/fine faces.  On a level that is not fully compressible (anelastic or
+ * pseudo-incompressible) the normal momentum there is the level's own, the value its projection
+ * balanced against the cells next to it: kept across the fill, whatever the boundary type.  On an
+ * Outflow (foextrap) face nothing else would put it back, and the coarse value it took left a
+ * divergence in the last fine column for the first stage of the next step to advect with
+ * (erf-model/ERF#5671).  On an inflow face the boundary condition sets the same value again, and
+ * on a wall the value is zero either way.  A fully compressible level on a flat mesh does not take
+ * this fill (cf_fine_momentum_active); one over terrain is left as it is.
+ *
  * @param lev    Level index (> 0)
  * @param time_d Time of the fill
  * @param xmom   x-face momenta, (rho u)
@@ -1140,11 +1151,52 @@ using namespace erf_detail_CoarseFineFaces;
  */
 void ERF::FillSetHorizontalMomentaCF (int lev, double time_d, MultiFab& xmom, MultiFab& ymom)
 {
+    const Box& domain = geom[lev].Domain();
+    const Box level_box = grids[lev].minimalBox();
+    const Array<MultiFab*,2> mom = {&xmom, &ymom};
+
+    // [dir][side], side 0 low, 1 high: the non-periodic domain faces the level's grids reach
+    Array<Array<bool,2>,2> keep_face = {{{false, false}, {false, false}}};
+    Array<MultiFab,2> mom_own;
+    if (solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible) {
+        for (int dir = 0; dir < 2; ++dir) {
+            if (geom[lev].isPeriodic(dir)) { continue; }
+            keep_face[dir][0] = (level_box.smallEnd(dir) == domain.smallEnd(dir));
+            keep_face[dir][1] = (level_box.bigEnd(dir)   == domain.bigEnd(dir));
+            if (keep_face[dir][0] || keep_face[dir][1]) {
+                mom_own[dir].define(mom[dir]->boxArray(), mom[dir]->DistributionMap(), mom[dir]->nComp(), 0);
+                MultiFab::Copy(mom_own[dir], *mom[dir], 0, 0, mom[dir]->nComp(), 0);
+            }
+        }
+    }
+
     const bool mass_flux = cf_interp_mass_flux(lev);
     fill_cf_momentum(FPr_u[lev-1], xmom, *ax[lev], *mapfac[lev][MapFacType::u_y], mass_flux, time_d,
                      domain_bcs_type);
     fill_cf_momentum(FPr_v[lev-1], ymom, *ay[lev], *mapfac[lev][MapFacType::v_x], mass_flux, time_d,
                      domain_bcs_type);
+
+    for (int dir = 0; dir < 2; ++dir) {
+        if (!keep_face[dir][0] && !keep_face[dir][1]) { continue; }
+        // The index of the domain face on each side
+        const Array<int,2> dom_face = {domain.smallEnd(dir), domain.bigEnd(dir)+1};
+        const int ncomp = mom[dir]->nComp();
+        for (MFIter mfi(*mom[dir]); mfi.isValid(); ++mfi) {
+            const Box& vbx = mfi.validbox();
+            const Array4<Real>& mom_arr = mom[dir]->array(mfi);
+            const Array4<const Real>& own_arr = mom_own[dir].const_array(mfi);
+            for (int side = 0; side < 2; ++side) {
+                // The index of the box's own face on that side
+                const int box_face = (side == 0) ? vbx.smallEnd(dir) : vbx.bigEnd(dir);
+                if (keep_face[dir][side] && box_face == dom_face[side]) {
+                    ParallelFor(makeSlab(vbx,dir,dom_face[side]), ncomp,
+                    [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept {
+                        mom_arr(i,j,k,n) = own_arr(i,j,k,n);
+                    });
+                }
+            }
+        }
+    }
 }
 
 /**
