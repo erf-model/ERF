@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <limits>
 #include <vector>
 
 #include <AMReX_Box.H>
@@ -15,6 +14,7 @@
 #include "ERF_IBFaceSet.H"
 #include "ERF_IBSEBParams.H"
 #include "ERF_IBSEBSolar.H"
+#include "ERF_NumericalConstants.H"
 
 // The ray cast of the building faces reads a per-rank patch of the column
 // map instead of a map of the whole domain replicated on every rank
@@ -107,8 +107,8 @@ TEST(IBSEBRayMap, HaloIsTheReachOfTheShallowestRay)
     // at the azimuth nearest the horizontal, phi_min = pi/16: 2.8 deg.
     // hemisphere_min_sz() and hemisphere_direction() work in amrex::Real, so the
     // sines below 1 agree to a few units in the last place of that precision
-    // (the double-precision tolerances are the ones used before).
-    const double real_eps = std::numeric_limits<amrex::Real>::epsilon();
+    // (the double-precision tolerances are the ones used before). real_eps is the
+    // epsilon of amrex::Real from ERF_NumericalConstants.H.
     const double tol = std::max(1.0e-12, 16.0 * real_eps);
     const double expect = std::sqrt(1.0 / 16.0) * std::sin(PI / 16.0);
     EXPECT_NEAR(ibseb::hemisphere_min_sz(16, 8), expect, tol);
