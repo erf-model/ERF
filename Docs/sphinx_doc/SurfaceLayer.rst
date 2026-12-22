@@ -190,6 +190,14 @@ with the flux type. Therefore, the MOST implementation in ERF is a specific meth
 
    where :math:`\bar{\psi}` are plane averaged values (at :math:`z_{ref}`) and
    :math:`\overline{{\scriptstyle|}\mathbf{u}{\scriptstyle|}}` is the plane averaged magnitude of horizontal velocity (plane averaged wind speed).
+   The instantaneous :math:`u`, :math:`v`, :math:`\theta` and :math:`q_v` are taken at the same point as the
+   averages, so that every input is at one height: in the wall-adjacent cell by default, and at the reference
+   cell or point when ``erf.most.zref`` or ``erf.most.k_arr_in`` places it higher (or when it is interpolated
+   or displaced along the surface normal). Only :math:`\rho` is the wall-adjacent cell's. With the local
+   policy, ``erf.most.radius = 0`` and no time filter, the instantaneous values there are the averages
+   themselves, and the stress is :math:`\rho u_\star^2` along the wind at the reference point.
+   The ``custom``, ``bulk_coeff`` and ``rico`` formulas are defined on the wall-adjacent cell and keep reading
+   it, and the embedded-boundary surface layer keeps its own reference.
    We note a slight variation in the denominator of the velocity terms from the form of the
    equations presented in Moeng. This difference is due to how the stress components are computed
    --- i.e., the stress componen in Moeng's work, :math:`\tau_{xz,0}`, is given by :math:`\tau_{xz,0} = u_{\star}^{2} \bar{u}/\overline{{\scriptstyle|}\mathbf{u}{\scriptstyle|}}`,
