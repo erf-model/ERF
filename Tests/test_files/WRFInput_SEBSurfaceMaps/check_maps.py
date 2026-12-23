@@ -12,8 +12,8 @@
                                     as in "file", and a level 1 column holds the value of
                                     the level 0 column under it
   check_maps.py nested PLT          a wrfinput_d02 for level 1: level 0 as in "file", and a
-                                    level 1 column holds the fields of wrfinput_d02; --boxes N
-                                    also checks the level-1 Cell_H layout has N boxes
+                                    level 1 column holds the fields of wrfinput_d02; --min-boxes N
+                                    also checks the level-1 Cell_H layout has at least N boxes
   check_maps.py fluxes PLT          closed forms on the land columns of level 0, which share
                                     the sky and the first skin temperature:
                                     seb_sw_net / (1 - seb_albedo) is one value, and
@@ -23,7 +23,7 @@
                                     hold the albedo 0.25 and the emissivity 0.9375 of
                                     make_wrfinput.py --uniform, and a lit ground
   check_maps.py log LOG TEXT [--absent]    LOG holds TEXT (or does not, with --absent)
-  check_maps.py layout LOG LEVEL BOXES     LOG reports BOXES in LEVEL's startup BoxArray
+  check_maps.py layout LOG LEVEL BOXES     LOG reports at least BOXES in LEVEL's startup BoxArray
   check_maps.py layout-self-test            exercise layout parsing, including a false-positive log
 
 The plotfile modes also take --log LOG --count N (once per level): the log must report N
@@ -103,8 +103,8 @@ def main():
     parser.add_argument("--uniform", action="store_true")
     parser.add_argument("--absent", action="store_true")
     parser.add_argument("--snow", type=float)
-    parser.add_argument("--boxes", type=int,
-                        help="expected level-1 Cell_H box count in nested mode")
+    parser.add_argument("--min-boxes", type=int,
+                        help="smallest level-1 Cell_H box count accepted in nested mode")
     parser.add_argument("--log")
     parser.add_argument("--count", type=int, action="append", default=[])
     a = parser.parse_args()
@@ -121,8 +121,8 @@ def main():
         boxes = layout_box_count(open(log_path).read(), level)
         if boxes is None:
             errors.append(f"{log_path}: no level {level} BoxArray maxbox report")
-        elif boxes != want:
-            errors.append(f"{log_path}: level {level} has {boxes} boxes, expected {want}")
+        elif boxes < want:
+            errors.append(f"{log_path}: level {level} has {boxes} boxes, expected at least {want}")
     elif a.mode == "layout-self-test":
         good = "BA FROM SCRATCH AT LEVEL 1 (BoxArray maxbox(3)\n"
         deceptive = good.replace("maxbox(3)", "maxbox(1)") + "(( unrelated ))\n(( unrelated ))\n"
@@ -132,7 +132,7 @@ def main():
         if deceptive_count != 1:
             errors.append("layout parser accepted unrelated box text after maxbox(1)")
         else:
-            print("self-test rejection: level 1 has 1 boxes, expected 3")
+            print("self-test rejection: level 1 has 1 boxes, expected at least 3")
     elif a.mode == "same":
         finest = erf_plotfile.finest_level(a.args[0])
         if finest != erf_plotfile.finest_level(a.args[1]):
@@ -203,8 +203,8 @@ def main():
                 errors.append("the plotfile has no level 1")
             else:
                 boxes = erf_plotfile.level_boxes(plotfile, 1)
-                if a.boxes is not None and len(boxes) != a.boxes:
-                    errors.append(f"level 1 Cell_H has {len(boxes)} boxes, expected {a.boxes}")
+                if a.min_boxes is not None and len(boxes) < a.min_boxes:
+                    errors.append(f"level 1 Cell_H has {len(boxes)} boxes, expected at least {a.min_boxes}")
                 if a.mode == "tagged":
                     # No file: the value of the level 0 column under the fine column
                     alb = lambda i, j: ALBEDO[a.albedo](i // 2, j // 2)  # noqa: E731

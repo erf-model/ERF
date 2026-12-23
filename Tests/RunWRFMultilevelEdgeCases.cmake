@@ -241,12 +241,12 @@ check_case(narrow_gap_big_mgs narrow_gap)
 
 # With unrestricted level-1 max_grid_size, each of these two siblings starts
 # as one exact WRF nest box. Four ranks must split both nests without filling
-# their one-parent-cell gap; Cell_H verifies the returned, not requested, layout.
+# their one-parent-cell gap; Cell_H verifies the layout that was made.
 run_expect_pass(narrow_gap_rank_aware_4ranks launch_wide
     max_step=2 erf.check_int=-1 erf.plot_int_1=2
     "amr.max_grid_size_x=8 32" "amr.max_grid_size_y=8 32" amr.grid_eff=0.8
     "erf.nc_init_file_1=wrfinput_d02 wrfinput_d03_narrow_gap")
-check_case(narrow_gap_rank_aware_4ranks narrow_gap --expected-boxes 4)
+check_case(narrow_gap_rank_aware_4ranks narrow_gap --min-boxes 4)
 
 run_expect_pass(narrow_gap_4ranks launch_wide
     max_step=2 erf.check_int=-1 erf.plot_int_1=2
@@ -265,7 +265,7 @@ run_expect_pass(delayed_coincident_rank_aware_4ranks launch_wide
     max_step=4 erf.check_int=-1 erf.plot_int_1=4 erf.regrid_int=1
     "amr.max_grid_size_x=8 32" "amr.max_grid_size_y=8 32"
     "erf.nc_init_file_1=wrfinput_d02_delayed wrfinput_d03_delayed")
-check_case(delayed_coincident_rank_aware_4ranks delayed_coincident --expected-boxes 4)
+check_case(delayed_coincident_rank_aware_4ranks delayed_coincident --min-boxes 4)
 
 run_expect_abort(delayed_staggered_aborts "Noah-MP does not support staggered start times for sibling WRF nests on level 1"
     max_step=4 erf.regrid_int=1

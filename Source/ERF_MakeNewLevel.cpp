@@ -212,7 +212,6 @@ ERF::build_wrf_nest_boxarray (int lev) const
               });
 
     BoxList combined;
-    Vector<BoxArray> nest_layouts;
     for (const Box& nest_bx : sorted_active) {
         if (!nest_bx.coarsenable(rr)) {
             std::ostringstream os;
@@ -224,136 +223,12 @@ ERF::build_wrf_nest_boxarray (int lev) const
         crse_bl.push_back(amrex::coarsen(nest_bx, rr));
         BoxArray nest_ba(std::move(crse_bl), crse_mgs);
         nest_ba.refine(rr);
-        nest_layouts.push_back(nest_ba);
         for (int i = 0; i < nest_ba.size(); ++i) {
             combined.push_back(nest_ba[i]);
         }
     }
 
     BoxArray result(std::move(combined));
-
-    // MakeNewGrids has already applied AMReX's rank-aware layout refinement
-    // to its candidate grids.  We replace those candidates above to preserve
-    // the exact WRF nest footprint (and to avoid bridging gaps between sibling
-    // nests). Restore that behavior for every unrestricted contiguous nest.
-    // A nest already split by effectiveMaxGridSize retains that user-requested
-    // layout; the remaining nests share the available rank-level parallelism.
-    //
-    // Partition in coarse index space, then refine the pieces, so every new
-    // fine box remains coarsenable by rr. Do not decompose a combined BoxArray:
-    // doing so could bridge a gap between sibling nests.
-    if (result.size() < ParallelDescriptor::NProcs()) {
-        Array<bool,AMREX_SPACEDIM> split_dirs{};
-        for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-            split_dirs[d] = refine_grid_layout_dims[d] && d != no_box_split_dir;
-        }
-
-        const Long target = ParallelDescriptor::NProcs();
-        Vector<Box> coarse_nest_boxes(nest_layouts.size());
-        Vector<int> rank_aware_nests(nest_layouts.size(), 0);
-        Vector<int> requested_pieces_per_nest(nest_layouts.size(), 1);
-        Vector<Long> max_requested_pieces_per_nest(nest_layouts.size(), 1);
-        Vector<Long> actual_pieces_per_nest(nest_layouts.size(), 1);
-        Vector<Long> coarse_cells_per_nest(nest_layouts.size(), 0);
-        for (int i = 0; i < static_cast<int>(nest_layouts.size()); ++i) {
-            // More than one box means max_grid_size has already partitioned
-            // this nest. Preserve that fixed layout rather than splitting it
-            // again behind the user's back.
-            if (nest_layouts[i].size() == 1) {
-                const Box crse_box = amrex::coarsen(nest_layouts[i][0], rr);
-                coarse_nest_boxes[i] = crse_box;
-                rank_aware_nests[i] = 1;
-                Long max_requested_pieces = 1;
-                for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-                    if (split_dirs[d]) {
-                        const Long extent = crse_box.length(d);
-                        max_requested_pieces =
-                            max_requested_pieces > target / extent
-                                ? target : max_requested_pieces * extent;
-                    }
-                }
-                max_requested_pieces_per_nest[i] = max_requested_pieces;
-                coarse_cells_per_nest[i] = crse_box.numPts();
-            } else {
-                requested_pieces_per_nest[i] = nest_layouts[i].size();
-                actual_pieces_per_nest[i] = nest_layouts[i].size();
-            }
-        }
-
-        // amrex::decompose chooses a factored x/y tiling, so a request for N
-        // pieces need not return N boxes.  Keep the candidate BoxArray count,
-        // rather than the request, as the allocation state.  This prevents a
-        // non-factorable request from making us believe that enough rank work
-        // exists when it does not.
-        Long pieces = result.size();
-        while (pieces < target) {
-            int best = -1;
-            Long best_actual_pieces = 0;
-            bool best_fits = false;
-            Real best_cells_per_piece = -1;
-            for (int i = 0; i < static_cast<int>(nest_layouts.size()); ++i) {
-                if (!rank_aware_nests[i] ||
-                    requested_pieces_per_nest[i] >= max_requested_pieces_per_nest[i]) {
-                    continue;
-                }
-                const BoxArray candidate = amrex::decompose(
-                    coarse_nest_boxes[i], requested_pieces_per_nest[i] + 1, split_dirs);
-                const Long candidate_pieces = candidate.size();
-                if (candidate_pieces <= actual_pieces_per_nest[i]) { continue; }
-
-                const bool fits = pieces - actual_pieces_per_nest[i] + candidate_pieces <= target;
-                const Real cells_per_piece = static_cast<Real>(coarse_cells_per_nest[i]) /
-                                             static_cast<Real>(candidate_pieces);
-                if ((fits && !best_fits) ||
-                    (fits == best_fits &&
-                     ((fits && cells_per_piece > best_cells_per_piece) ||
-                      (!fits && (best < 0 || candidate_pieces < best_actual_pieces))))) {
-                    best = i;
-                    best_actual_pieces = candidate_pieces;
-                    best_fits = fits;
-                    best_cells_per_piece = cells_per_piece;
-                }
-            }
-
-            if (best < 0) {
-                // A factorization can leave the box count unchanged (for
-                // example, a 20x20 nest asked for 23 pieces returns 20).
-                // Advance one request and try again; request counts are
-                // capped at the rank target, so this always terminates.
-                for (int i = 0; i < static_cast<int>(nest_layouts.size()); ++i) {
-                    if (rank_aware_nests[i] &&
-                        requested_pieces_per_nest[i] < max_requested_pieces_per_nest[i]) {
-                        ++requested_pieces_per_nest[i];
-                        best = i;
-                        break;
-                    }
-                }
-            }
-            if (best < 0) { break; }
-
-            if (best_actual_pieces > actual_pieces_per_nest[best]) {
-                ++requested_pieces_per_nest[best];
-                BoxArray pieces_ba = amrex::decompose(
-                    coarse_nest_boxes[best],
-                    requested_pieces_per_nest[best], split_dirs);
-                pieces_ba.refine(rr);
-                pieces += pieces_ba.size() - actual_pieces_per_nest[best];
-                actual_pieces_per_nest[best] = pieces_ba.size();
-                nest_layouts[best] = std::move(pieces_ba);
-            }
-        }
-
-        if (pieces > result.size()) {
-            BoxList rank_aware;
-            for (const BoxArray& nest_ba : nest_layouts) {
-                for (int j = 0; j < nest_ba.size(); ++j) {
-                    rank_aware.push_back(nest_ba[j]);
-                }
-            }
-            result = BoxArray(std::move(rank_aware));
-        }
-    }
-
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(result.isDisjoint(),
         "build_wrf_nest_boxarray: constructed WRF nest BoxArray is not disjoint");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(result.coarsenable(rr),
@@ -394,12 +269,23 @@ ERF::MakeNewGridsWithWRF (int lbase, Real time, int& new_finest, Vector<BoxArray
     // Replace Berger-Rigoutsos BoxArrays on WRF-initialized levels with exact
     // per-nest BoxArrays so narrow gaps between sibling WRF nests are never
     // bridged into untagged cells regardless of amr.grid_eff or amr.max_grid_size.
+    // AmrMesh::MakeNewGrids chopped the grids it made until there were as many
+    // boxes as ranks; chop the exact nests the same way, or a nest that fits in
+    // max_grid_size stays one box on one rank (#5698). ChopGrids only splits
+    // boxes, in the directions of refine_grid_layout other than no_box_split_dir,
+    // into pieces coarsenable by the ref_ratio, so sibling gaps stay open.
     for (int lev = lbase + 1; lev <= new_finest; ++lev) {
         if (lev < static_cast<int>(nc_init_file.size()) && !nc_init_file[lev].empty() &&
             lev < static_cast<int>(active_wrf_boxes_at_level.size()) &&
             !active_wrf_boxes_at_level[lev].empty())
         {
             new_grids[lev] = build_wrf_nest_boxarray(lev);
+            if (refine_grid_layout) {
+                ChopGrids(lev, new_grids[lev], ParallelDescriptor::NProcs());
+                if (new_grids[lev] == grids[lev]) {
+                    new_grids[lev] = grids[lev]; // to avoid duplicates, as in AmrMesh::MakeNewGrids
+                }
+            }
         }
     }
 }
