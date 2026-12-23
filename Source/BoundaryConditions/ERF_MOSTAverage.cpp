@@ -141,6 +141,8 @@ MOSTAverage::MOSTAverage (Orientation face,
     m_fields.resize(m_maxlev);
     m_rot_fields.resize(m_maxlev);
     m_averages.resize(m_maxlev);
+    m_sample_mode.resize(m_maxlev, SampleMode::none);
+    m_samples.resize(m_maxlev);
     m_z_phys_nd.resize(m_maxlev);
     m_mapfac.resize(m_maxlev);
     m_zref.resize(m_maxlev);
@@ -390,6 +392,45 @@ MOSTAverage::make_MOSTAverage_at_level (const int& lev,
         Print() << std::endl;
     }
 
+    // The instantaneous values at the reference point (get_reference_sample()). Without
+    // erf.most.zref or erf.most.k_arr_in the reference is the wall-adjacent cell, which the
+    // surface layer reads directly; so it is when the requested reference falls in that
+    // cell and nothing is interpolated or displaced along the surface normal. The EB policy
+    // keeps its own reference and is not sampled.
+    {
+        ParmParse pp(m_pp_prefix);
+        Real zref_probe = zref_sentinel;
+        pp.queryAdd("most.zref", zref_probe);
+        const bool user_ref = (zref_probe > Real(0)) || pp.contains("most.k_arr_in");
+        bool at_wall_cell = true;
+        if (user_ref && !use_eb) {
+            if (m_interp || m_norm_vec) {
+                at_wall_cell = false;
+            } else {
+                const int wall_index = m_face.isLow() ? m_geom[lev].Domain().smallEnd(dir)
+                                                      : m_geom[lev].Domain().bigEnd(dir);
+                at_wall_cell = (m_k_indx[lev]->min(0) == wall_index &&
+                                m_k_indx[lev]->max(0) == wall_index);
+            }
+        }
+        m_samples[lev].clear();
+        if (at_wall_cell) {
+            m_sample_mode[lev] = SampleMode::none;
+        } else if (m_policy == 1 && m_radius == 0 && !m_t_avg) {
+            m_sample_mode[lev] = SampleMode::averages;
+        } else {
+            m_sample_mode[lev] = SampleMode::own;
+            m_samples[lev].resize(5);
+            for (int comp(0); comp < 5; ++comp) {
+                const MultiFab& avg = *m_averages[lev][comp];
+                m_samples[lev][comp] = std::make_unique<MultiFab>(avg.boxArray(), avg.DistributionMap(),
+                                                                   1, avg.nGrowVect());
+                // Dry by default, as the averages
+                m_samples[lev][comp]->setVal((comp == 4) ? zero : bogus_large_value);
+            }
+        }
+    }
+
     // Setup normalization data for the chosen policy
     //--------------------------------------------------------
     switch(m_policy) {
@@ -495,15 +536,16 @@ MOSTAverage::update_field_ptrs (const int& lev,
  * communicate with, while the fields themselves do carry valid ghost data
  * (filled from the coarse level).  The 2D data are allocated with as many ghost
  * cells as the fields they are built from, but an average reads the fields over
- * m_radius cells in each direction and the tangential velocity magnitude (like
+ * radius cells in each direction and the tangential velocity magnitude (like
  * the interpolation stencil) reaches one cell beyond that.  So a ghost cell of
- * the 2D data can only be computed where the fields carry m_radius+1 ghost
+ * the 2D data can only be computed where the fields carry radius+1 ghost
  * cells past it.
  *
- * @param[in] lev Current level
+ * @param[in] lev    Current level
+ * @param[in] radius Radius of the region read around each reference cell
  */
 IntVect
-MOSTAverage::get_ng_fill (const int& lev) const
+MOSTAverage::get_ng_fill (const int& lev, int radius) const
 {
     // The averages can hold no more than they were allocated with.  Keep a
     // separate limit for each direction: z is a tangential direction for
@@ -532,7 +574,7 @@ MOSTAverage::get_ng_fill (const int& lev) const
         // A radius-r average reads r cells in either direction.  Staggered
         // velocity interpolation reaches one additional cell on the high
         // side, so that cell must also be available in the source field.
-        ng_fill[idim] = max(0, ng_min[idim] - (m_radius + 1));
+        ng_fill[idim] = max(0, ng_min[idim] - (radius + 1));
     }
     return ng_fill;
 }
@@ -1748,6 +1790,22 @@ MOSTAverage::compute_averages (const int& lev)
 
     // We have initialized the averages
     if (m_t_avg) m_t_init[lev] = 1;
+
+    compute_reference_samples(lev);
+}
+
+/**
+ * Instantaneous U, V, W, T and Qv at the reference point of each column, when the
+ * surface layer needs them and the averages are not already those values (see
+ * get_reference_sample()).
+ *
+ * @param[in] lev Current level
+ */
+void
+MOSTAverage::compute_reference_samples (const int& lev)
+{
+    if (m_sample_mode[lev] != SampleMode::own) { return; }
+    compute_region_fields(lev, m_samples[lev], 0, one, zero);
 }
 
 
@@ -2272,22 +2330,16 @@ MOSTAverage::compute_plane_averages (const int& lev)
  * to leave no average undefined.  This is done before the FillBoundary, which
  * then overwrites whatever is shared with a neighboring box.
  *
- * @param[in] lev     Current level
- * @param[in] iavg    Average component
- * @param[in] ng_fill Number of ghost cells holding computed data
+ * @param[in,out] avg     The average (or another field on its layout)
+ * @param[in]     ng_fill Number of ghost cells holding computed data
  */
 void
-MOSTAverage::extrap_ghost_cells (const int& lev,
-                                 const int& iavg,
-                                 const IntVect& ng_fill)
+MOSTAverage::extrap_ghost_cells (MultiFab& avg, const IntVect& ng_fill)
 {
-    // Peel back the level
-    auto& averages = m_averages[lev];
-
     // Extrapolation is performed directly in each average's own index space;
     // the source fields use different centering and are not needed here.
 
-    IntVect ng = averages[iavg]->nGrowVect();
+    IntVect ng = avg.nGrowVect();
     // Only the selected wall-normal direction is collapsed.  For x/y faces
     // the z ghosts are tangential and must be extrapolated/fillable.
     ng[m_face.coordDir()] = 0;
@@ -2301,22 +2353,22 @@ MOSTAverage::extrap_ghost_cells (const int& lev,
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
-    for (MFIter mfi(*averages[iavg], false); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(avg, false); mfi.isValid(); ++mfi) {
         // Use the average's index space.  The source field and the average
         // have different layouts for U/V/W and for the selected wall face.
-        const Box avg_fab = averages[iavg]->fabbox(mfi.index());
-        Box gpbx = averages[iavg]->boxArray()[mfi.index()];
+        const Box avg_fab = avg.fabbox(mfi.index());
+        Box gpbx = avg.boxArray()[mfi.index()];
         gpbx.grow(ng);
         gpbx &= avg_fab;
 
         // Region of this average FAB that was computed from field data.
-        Box cbx = averages[iavg]->boxArray()[mfi.index()];
+        Box cbx = avg.boxArray()[mfi.index()];
         cbx.grow(ng_computed);
         cbx &= avg_fab;
 
         if (cbx.contains(gpbx)) { continue; }
 
-        auto ma_arr = averages[iavg]->array(mfi);
+        auto ma_arr = avg.array(mfi);
 
         int i_lo = cbx.smallEnd(0); int i_hi = cbx.bigEnd(0);
         int j_lo = cbx.smallEnd(1); int j_hi = cbx.bigEnd(1);
@@ -2382,17 +2434,23 @@ MOSTAverage::fill_zref_planar (const int& lev)
 }
 
 /**
- * Function to compute average over local region.
+ * Region averages of U, V, W, T and Qv into five 2D fields on the layout of the
+ * averages (see the header).
  *
- * @param[in] lev Current level
+ * @param[in]     lev      Current level
+ * @param[in,out] out      Five 2D fields on the layout of the averages
+ * @param[in]     radius   Region radius
+ * @param[in]     fact_new Weight of the new region mean
+ * @param[in]     fact_old Weight of the value already held
  */
 void
-MOSTAverage::compute_region_averages (const int& lev)
+MOSTAverage::compute_region_fields (const int& lev,
+                                    Vector<std::unique_ptr<MultiFab>>& out,
+                                    int radius, Real fact_new, Real fact_old)
 {
     // Peel back the level
     auto& fields      = m_fields[lev];
     auto& rot_fields  = m_rot_fields[lev];
-    auto& averages    = m_averages[lev];
     const auto & geom = m_geom[lev];
 
     auto& z_phys   = m_z_phys_nd[lev];
@@ -2421,21 +2479,15 @@ MOSTAverage::compute_region_averages (const int& lev)
     }
     const int wall_normal_ref = use_spatial_indices ? 0 : m_k_indx[lev]->min(0);
 
-    // Set factors for time averaging
-    Real d_fact_new, d_fact_old;
-    if (m_t_avg && m_t_init[lev]) {
-        d_fact_new = m_fact_new;
-        d_fact_old = m_fact_old;
-    } else {
-        d_fact_new = one;
-        d_fact_old = zero;
-    }
+    // Factors for time averaging, captured for device
+    const Real d_fact_new = fact_new;
+    const Real d_fact_old = fact_old;
 
     // Number of cells contained in the local average
-    const Real denom = one / (Real) m_ncell_region;
+    const Real denom = one / (Real) ((2 * radius + 1) * (2 * radius + 1) * (2 * radius + 1));
 
     // Capture radius for device
-    int d_radius = m_radius;
+    int d_radius = radius;
 
     // NOTE: With more than one level we must explicitly fill the ghost cells of
     //       the averages.  An isolated fine patch has no neighboring box for the
@@ -2443,7 +2495,9 @@ MOSTAverage::compute_region_averages (const int& lev)
     //       valid ghost data (filled from the coarse level), so we compute the
     //       averages there as well.  Where fine boxes do abut, the FillBoundary
     //       overwrites what we compute with the neighbor's valid data.
-    const IntVect ng_fill = get_ng_fill(lev);
+    // The reference indices and positions are set over the ghost cells the averages
+    // compute (get_ng_fill(lev)), so a smaller region reaches no further than they do.
+    const IntVect ng_fill = get_ng_fill(lev, amrex::max(radius, m_radius));
 
     //
     //----------------------------------------------------------
@@ -2490,7 +2544,7 @@ MOSTAverage::compute_region_averages (const int& lev)
 
             auto mf_arr = (m_rotate && imf != 2) ? rot_fields[imf]->const_array(mfi) :
                                                        fields[imf]->const_array(mfi);
-            auto ma_arr = averages[imf]->array(mfi);
+            auto ma_arr = out[imf]->array(mfi);
 
             if (m_interp) {
                 const auto plo   = geom.ProbLoArray();
@@ -2562,12 +2616,84 @@ MOSTAverage::compute_region_averages (const int& lev)
 
         // Fill the ghost cells we could not compute above
         //***********************************************************************************
-        extrap_ghost_cells(lev,imf,ng_fill);
+        extrap_ghost_cells(*out[imf], ng_fill);
 
         // Fill interior ghost cells and any ghost cells outside a periodic domain
         //***********************************************************************************
-        fill_planar_boundary(lev, *averages[imf]);
+        fill_planar_boundary(lev, *out[imf]);
     } // imf
+}
+
+/**
+ * Function to compute average over local region.
+ *
+ * @param[in] lev Current level
+ */
+void
+MOSTAverage::compute_region_averages (const int& lev)
+{
+    // Peel back the level
+    auto& fields      = m_fields[lev];
+    auto& rot_fields  = m_rot_fields[lev];
+    auto& averages    = m_averages[lev];
+    const auto & geom = m_geom[lev];
+
+    auto& z_phys   = m_z_phys_nd[lev];
+    auto& x_pos    = m_x_pos[lev];
+    auto& y_pos    = m_y_pos[lev];
+    auto& z_pos    = m_z_pos[lev];
+
+    auto& i_indx   = m_i_indx[lev];
+    auto& j_indx   = m_j_indx[lev];
+    auto& k_indx   = m_k_indx[lev];
+
+    const int dir = m_face.coordDir();
+    // The non-terrain reference is constant on a level. Do not index the
+    // cell-centered k-index FAB with an MFIter from a staggered velocity FAB;
+    // distributed BoxArrays have the same box ordering but different valid
+    // extents. Spatial index arrays are retained for terrain-normal cases.
+    const bool fitted_terrain =
+        (m_terrain_type == TerrainType::StaticFittedMesh) ||
+        (m_terrain_type == TerrainType::MovingFittedMesh);
+    const bool use_spatial_indices =
+        m_norm_vec || (dir == 2 && fitted_terrain);
+    if (!use_spatial_indices) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            m_k_indx[lev] != nullptr,
+            "Region averaging requires a reference-index field.");
+    }
+    const int wall_normal_ref = use_spatial_indices ? 0 : m_k_indx[lev]->min(0);
+
+    // Set factors for time averaging
+    Real d_fact_new, d_fact_old;
+    if (m_t_avg && m_t_init[lev]) {
+        d_fact_new = m_fact_new;
+        d_fact_old = m_fact_old;
+    } else {
+        d_fact_new = one;
+        d_fact_old = zero;
+    }
+
+    // Number of cells contained in the local average
+    const Real denom = one / (Real) m_ncell_region;
+
+    // Capture radius for device
+    int d_radius = m_radius;
+
+    // NOTE: With more than one level we must explicitly fill the ghost cells of
+    //       the averages.  An isolated fine patch has no neighboring box for the
+    //       FillBoundary below to communicate with, while the fields do carry
+    //       valid ghost data (filled from the coarse level), so we compute the
+    //       averages there as well.  Where fine boxes do abut, the FillBoundary
+    //       overwrites what we compute with the neighbor's valid data.
+    const IntVect ng_fill = get_ng_fill(lev);
+
+    //
+    //----------------------------------------------------------
+    // Averages for U,V,W,T,Qv
+    //----------------------------------------------------------
+    //
+    compute_region_fields(lev, averages, d_radius, d_fact_new, d_fact_old);
 
     //
     //----------------------------------------------------------

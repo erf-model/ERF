@@ -11,6 +11,25 @@
        plane-fed face change where the planes are not linear along the face; level 0 does
        not change
 
+    -- MOST with erf.most.zref or erf.most.k_arr_in above the wall-adjacent cell: the Moeng
+       fluxes read the instantaneous wind, theta and qv at the reference cell or point, the
+       same point as the averages and u*, instead of in the wall-adjacent cell. Before, the
+       Moeng factor multiplied winds at two heights (the stress fell below rho u*^2 where
+       the near-wall wind is slower than the reference wind). MOSTAverage samples the
+       reference point with the machinery of the local average (radius 0, no time filter,
+       with the interpolation or surface-normal offset in use), so every policy and mesh is
+       covered; with the local policy, radius 0 and no time filter the averages are the
+       samples and nothing extra is computed. With those settings the stress is rho u*^2
+       along the wind at the reference point. Density is still the wall-adjacent cell's.
+       What changes: Moeng runs whose reference is not the wall-adjacent cell, i.e.
+       erf.most.zref or erf.most.k_arr_in above the first cell, or erf.most.zref with
+       erf.most.use_interpolation or erf.most.use_normal_vector. What does not: runs
+       without erf.most.zref and erf.most.k_arr_in; runs whose erf.most.zref lies in the
+       first cell of every level (without interpolation or the normal vector); the custom,
+       bulk_coeff, rico and rotate flux types; the embedded-boundary surface layer.
+       Regression deck that changes: MYNNEDMF_LES_ImplicitCF (erf.most.zref = 10 on 10 m
+       cells, ref_ratio 2: on level 1 the reference is the second cell, at 7.5 m) (#5707)
+
     -- MOST inputs: erf.most.zref and erf.most.k_arr_in together now stop at start-up on
        a constant-dz mesh and on a stretched mesh with immersed-forcing terrain, as they
        already did on a terrain-fitted mesh; zref was used and k_arr_in dropped without a
