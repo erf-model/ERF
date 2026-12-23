@@ -2231,6 +2231,27 @@ struct moeng_flux
     }
 
     /**
+     * Read the instantaneous wind, theta and qv at the reference point instead of in the
+     * wall-adjacent cell (MOSTAverage::get_reference_sample()), so that every input of
+     * the flux is taken at one height when erf.most.zref or erf.most.k_arr_in places the
+     * reference above the first cell (erf-model/ERF#5707).  The samples are 2D fields at
+     * the wall index, so they are read at the indices the wall-cell fields are.  Density
+     * is still the wall-adjacent cell's.
+     *
+     * @param[in] u, v, w  velocity samples (on the averages' staggering)
+     * @param[in] t, q     theta and qv samples
+     */
+    void set_reference_sample (const amrex::Array4<const amrex::Real>& u,
+                               const amrex::Array4<const amrex::Real>& v,
+                               const amrex::Array4<const amrex::Real>& w,
+                               const amrex::Array4<const amrex::Real>& t,
+                               const amrex::Array4<const amrex::Real>& q)
+    {
+        ref_u = u; ref_v = v; ref_w = w; ref_t = t; ref_q = q;
+        has_ref = true;
+    }
+
+    /**
      * Compute moisture flux for one surface point.
      *
      * @par Calling sequence
@@ -2245,9 +2266,9 @@ struct moeng_flux
                     const int& k,
                     const int& dir,
                     const amrex::Array4<const amrex::Real>& cons_arr,
-                    const amrex::Array4<const amrex::Real>& velx_arr,
-                    const amrex::Array4<const amrex::Real>& vely_arr,
-                    const amrex::Array4<const amrex::Real>& velz_arr,
+                    const amrex::Array4<const amrex::Real>& velx_in,
+                    const amrex::Array4<const amrex::Real>& vely_in,
+                    const amrex::Array4<const amrex::Real>& velz_in,
                     const amrex::Array4<const amrex::Real>& umm_arr,
                     const amrex::Array4<const amrex::Real>& qvm_arr,
                     const amrex::Array4<const amrex::Real>& u_star_arr,
@@ -2255,8 +2276,11 @@ struct moeng_flux
                     const amrex::Array4<const amrex::Real>& q_surf_arr) const
     {
         amrex::Real rho   = cons_arr(i,j,k,Rho_comp);
-        amrex::Real qv    = cons_arr(i,j,k,RhoQ1_comp) / rho;
+        amrex::Real qv    = has_ref ? ref_q(i,j,k) : cons_arr(i,j,k,RhoQ1_comp) / rho;
 
+        const auto& velx_arr = has_ref ? ref_u : velx_in;
+        const auto& vely_arr = has_ref ? ref_v : vely_in;
+        const auto& velz_arr = has_ref ? ref_w : velz_in;
         amrex::Real velx, vely;
         if (dir == 0) {
             // X-face: y/z velocity, velx = vely, vely = velz here
@@ -2310,9 +2334,9 @@ struct moeng_flux
                     const int& k,
                     const int& dir,
                     const amrex::Array4<const amrex::Real>& cons_arr,
-                    const amrex::Array4<const amrex::Real>& velx_arr,
-                    const amrex::Array4<const amrex::Real>& vely_arr,
-                    const amrex::Array4<const amrex::Real>& velz_arr,
+                    const amrex::Array4<const amrex::Real>& velx_in,
+                    const amrex::Array4<const amrex::Real>& vely_in,
+                    const amrex::Array4<const amrex::Real>& velz_in,
                     const amrex::Array4<const amrex::Real>& umm_arr,
                     const amrex::Array4<const amrex::Real>& tm_arr,
                     const amrex::Array4<const amrex::Real>& u_star_arr,
@@ -2320,8 +2344,11 @@ struct moeng_flux
                     const amrex::Array4<const amrex::Real>& t_surf_arr) const
     {
         amrex::Real rho   = cons_arr(i,j,k,Rho_comp);
-        amrex::Real theta = cons_arr(i,j,k,RhoTheta_comp) / rho;
+        amrex::Real theta = has_ref ? ref_t(i,j,k) : cons_arr(i,j,k,RhoTheta_comp) / rho;
 
+        const auto& velx_arr = has_ref ? ref_u : velx_in;
+        const auto& vely_arr = has_ref ? ref_v : vely_in;
+        const auto& velz_arr = has_ref ? ref_w : velz_in;
         amrex::Real velx, vely;
         if (dir == 0) {
             // X-face: y/z velocity, velx = vely, vely = velz here
@@ -2377,9 +2404,9 @@ struct moeng_flux
                     const int& k,
                     const int& dir,
                     const amrex::Array4<const amrex::Real>& cons_arr,
-                    const amrex::Array4<const amrex::Real>& velx_arr,
-                    const amrex::Array4<const amrex::Real>& vely_arr,
-                    const amrex::Array4<const amrex::Real>& velz_arr,
+                    const amrex::Array4<const amrex::Real>& velx_in,
+                    const amrex::Array4<const amrex::Real>& vely_in,
+                    const amrex::Array4<const amrex::Real>& velz_in,
                     const amrex::Array4<const amrex::Real>& umm_arr,
                     const amrex::Array4<const amrex::Real>& um_arr,
                     const amrex::Array4<const amrex::Real>& vm_arr,
@@ -2392,6 +2419,10 @@ struct moeng_flux
         const int ic = (!is_low && dir == 0) ? i - 1 : i;
         const int jc = (!is_low && dir == 1) ? j - 1 : j;
         const int kc = (!is_low && dir != 0 && dir != 1) ? k - 1 : k;
+
+        const auto& velx_arr = has_ref ? ref_u : velx_in;
+        const auto& vely_arr = has_ref ? ref_v : vely_in;
+        const auto& velz_arr = has_ref ? ref_w : velz_in;
 
         amrex::Real velx, vely, rho, umean, ustar, wsp_mean;
         if (dir == 0) {
@@ -2456,9 +2487,9 @@ struct moeng_flux
                     const int& k,
                     const int& dir,
                     const amrex::Array4<const amrex::Real>& cons_arr,
-                    const amrex::Array4<const amrex::Real>& velx_arr,
-                    const amrex::Array4<const amrex::Real>& vely_arr,
-                    const amrex::Array4<const amrex::Real>& velz_arr,
+                    const amrex::Array4<const amrex::Real>& velx_in,
+                    const amrex::Array4<const amrex::Real>& vely_in,
+                    const amrex::Array4<const amrex::Real>& velz_in,
                     const amrex::Array4<const amrex::Real>& umm_arr,
                     const amrex::Array4<const amrex::Real>& /*um_arr*/,
                     const amrex::Array4<const amrex::Real>& vm_arr,
@@ -2470,6 +2501,10 @@ struct moeng_flux
         const int ic = (!is_low && dir == 0) ? i - 1 : i;
         const int jc = (!is_low && dir == 1) ? j - 1 : j;
         const int kc = (!is_low && dir != 0 && dir != 1) ? k - 1 : k;
+
+        const auto& velx_arr = has_ref ? ref_u : velx_in;
+        const auto& vely_arr = has_ref ? ref_v : vely_in;
+        const auto& velz_arr = has_ref ? ref_w : velz_in;
 
         amrex::Real velx, vely, rho, vmean, ustar, wsp_mean;
         if (dir == 0) {
@@ -2533,6 +2568,9 @@ private:
     amrex::Real   WSMIN = most_min_wind_speed; // minimum wind speed
     int m_zlo = 0;
     int m_zhi = 0;
+    // Reference-point samples (set_reference_sample())
+    bool has_ref = false;
+    amrex::Array4<const amrex::Real> ref_u, ref_v, ref_w, ref_t, ref_q;
 };
 
 
