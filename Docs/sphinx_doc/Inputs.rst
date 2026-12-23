@@ -4119,7 +4119,13 @@ Notes
   when that direction is periodic, as the interior cells across the seam do, and the nearest
   cell of the plane otherwise; the ghost rows below and above the domain always take the
   nearest row of the plane.  On a refined level the plane is interpolated linearly along the
-  face with the same rule for the two cells it blends.
+  face with the same rule for the two cells it blends, except the velocity normal to the face
+  (x-velocity on an x face, y-velocity on a y face): in each plane cell it takes the plane
+  value plus, in each direction along the face, the centered slope times the offset of the fine
+  face from the plane cell center, so that its mean over the fine faces of a plane cell is the
+  plane value and the refined level carries the plane's volume flux through the face (in the end
+  cells of a direction that is not periodic the slope is one-sided).  At level 0 every component
+  takes the plane cell itself.
 - The planes hold velocity at cell centers (the writer averages the face values).  A velocity
   component that is nodal along the face (y-velocity on an x face, x-velocity on a y face,
   z-velocity on either) therefore takes, at each node, the average of the two plane cells on

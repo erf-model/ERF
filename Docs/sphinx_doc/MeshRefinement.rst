@@ -51,10 +51,23 @@ also reaches the fine faces on the domain face.  On an inflow face (``<face>.typ
 normal momentum is a boundary value, which the projection keeps: ERF therefore keeps the boundary
 value on those fine faces across the fill, so that the momentum the projection balances is the one
 every later fill and the scalar advection see.  This matters when the inflow varies along the face,
-as with ``erf.input_bndry_planes`` (the planes are interpolated linearly along the face to the fine
-faces, while the coarse-to-fine interpolation of the momentum conserves each coarse face's flux, and
-the two differ); with a uniform ``<face>.velocity`` the two agree.  The fine faces on an outflow
-face, which the projection corrects, are still set by the fill before the solve.
+as with ``erf.input_bndry_planes``; with a uniform ``<face>.velocity`` the boundary value and the
+value interpolated from the coarse level agree.  The fine faces on an outflow face, which the
+projection corrects, are still set by the fill before the solve.
+
+On such a face the boundary value of a refined level must also carry the flux of the coarse level
+through it.  The coarse level's faces under the refined level are averaged down from the fine faces,
+and the coarse level sets its own face on the inflow face again at every step; a difference between
+the two is left in the first coarse column, and the coarse projection sends it out through the
+uncovered coarse level, the top of the refined level included.  So the normal velocity on the fine
+faces of a face fed by boundary planes is rebuilt in each plane cell from the plane value and
+centered slopes along the face (the plane value plus, in each tangential direction, the slope times
+the offset of the fine face from the plane cell center), whose mean over the fine faces of a plane
+cell is the plane value.  Linear interpolation between the plane cell centers, which every other
+component takes, does not keep that mean: with a refinement ratio of 2 it differs from the plane by
+an eighth of the second difference along the face, and in anelastic runs this flux came back at
+every coarse step and left through the top of the refined level as a mean vertical velocity that grew
+in time.
 
 With acoustic substepping, interpolating linearly in time between the coarse level's old and new
 momenta is not enough: over a time step the density flux through a face is the time integral of the

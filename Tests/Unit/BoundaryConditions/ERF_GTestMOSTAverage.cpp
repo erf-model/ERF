@@ -279,15 +279,17 @@ struct MOSTAverageFields
     std::unique_ptr<MultiFab> z_phys_nd;
     Vector<MultiFab*> vars_old;
 
-    explicit MOSTAverageFields (const Geometry& geometry = make_geometry())
+    // ba is the domain, or the boxes given (a partial-depth level, or boxes chopped in z)
+    explicit MOSTAverageFields (const Geometry& geometry = make_geometry(),
+                                const BoxArray& boxes = BoxArray())
         : geom(geometry),
           domain(geom.Domain()),
-          ba(domain),
+          ba(boxes.empty() ? BoxArray(domain) : boxes),
           dm(ba),
           cons(ba, dm, 1, 1),
-          xvel(BoxArray(surroundingNodes(domain, 0)), dm, 1, 1),
-          yvel(BoxArray(surroundingNodes(domain, 1)), dm, 1, 1),
-          zvel(BoxArray(surroundingNodes(domain, 2)), dm, 1, 1),
+          xvel(convert(ba, IntVect::TheDimensionVector(0)), dm, 1, 1),
+          yvel(convert(ba, IntVect::TheDimensionVector(1)), dm, 1, 1),
+          zvel(convert(ba, IntVect::TheDimensionVector(2)), dm, 1, 1),
           theta(std::make_unique<MultiFab>(ba, dm, 1, 1)),
           qv(std::make_unique<MultiFab>(ba, dm, 1, 1))
     {
@@ -552,6 +554,65 @@ TEST(MOSTAverage, ZrefAndKArrInTogetherStop)
             message = e.what();
         }
         EXPECT_NE(message.find("not both"), std::string::npos) << prefix << ": " << message;
+    }
+    amrex::system::throw_exception = saved;
+}
+
+// Motivation: a reference above the top of the boxes on the surface was skipped by the
+// plane average, which then averaged fewer columns than it divides by, and read past the
+// wall box by the region average (#5718). It must stop at start-up, while a reference the
+// boxes hold, also in an upper box of boxes chopped in z for the plane average, and the
+// default first cell must not.
+TEST(MOSTAverage, ReferenceAboveTheSurfaceBoxesStops)
+{
+    const Box domain(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 7)));
+    const RealBox real_box({AMREX_D_DECL(0.0, 0.0, 0.0)},
+                           {AMREX_D_DECL(2.0, 2.0, 8.0)});
+    const Array<int, AMREX_SPACEDIM> is_periodic{AMREX_D_DECL(1, 1, 0)};
+    const Geometry geom(domain, &real_box, 0, is_periodic.data());
+    const Orientation zlo(Direction::z, Orientation::low);
+
+    BoxList chopped;
+    chopped.push_back(Box(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 3))));
+    chopped.push_back(Box(IntVect(AMREX_D_DECL(0, 0, 4)), IntVect(AMREX_D_DECL(1, 1, 7))));
+    const BoxArray chopped_ba(chopped);
+    const BoxArray partial_ba(Box(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 3))));
+
+    struct Case { const char* name; const BoxArray* ba; int policy; Real zref; bool stops; };
+    const std::array<Case, 6> cases{{
+        {"plane_chopped_upper_box", &chopped_ba, 0, Real(5.5), false},
+        {"region_chopped_upper_box", &chopped_ba, 1, Real(6.5), true},
+        {"region_chopped_ghost_cell", &chopped_ba, 1, Real(3.5), false},
+        {"plane_partial_above", &partial_ba, 0, Real(5.5), true},
+        {"plane_partial_inside", &partial_ba, 0, Real(2.5), false},
+        {"plane_partial_default", &partial_ba, 0, Real(-1.0), false}
+    }};
+
+    const bool saved = amrex::system::throw_exception;
+    amrex::system::throw_exception = true;
+    for (const auto& c : cases) {
+        const std::string prefix = std::string("unit_most_extent_") + c.name;
+        ScopedMOSTParams params(prefix.c_str(), c.policy);
+        if (c.zref > zero) { params.add_zref(c.zref); }
+        MOSTAverageFields fields(geom, *c.ba);
+        MOSTAverage averages(zlo, Vector<Geometry>{geom}, false, prefix,
+                             MeshType::ConstantDz, TerrainType::None,
+                             Vector<Vector<Real>>{});
+        if (c.stops) {
+            std::string message;
+            try {
+                averages.make_MOSTAverage_at_level(0, fields.vars_old, fields.theta, fields.qv,
+                                                   fields.qr, fields.z_phys_nd);
+            } catch (const std::runtime_error& e) {
+                message = e.what();
+            }
+            EXPECT_NE(message.find("lies above the top of boxes"), std::string::npos)
+                << c.name << ": " << message;
+        } else {
+            EXPECT_NO_THROW(averages.make_MOSTAverage_at_level(
+                                0, fields.vars_old, fields.theta, fields.qv,
+                                fields.qr, fields.z_phys_nd)) << c.name;
+        }
     }
     amrex::system::throw_exception = saved;
 }
