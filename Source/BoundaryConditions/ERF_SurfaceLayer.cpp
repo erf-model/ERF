@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <limits>
+#include <type_traits>
 
 using namespace amrex;
 
@@ -1558,7 +1559,7 @@ SurfaceLayer::impose_SurfaceLayer_bcs_EB (const int& lev,
  * @param[in,out] yqv_flux y-face moisture-flux MultiFab, used when rotated fluxes and moisture are enabled
  * @param[in,out] zqv_flux z-face moisture-flux MultiFab populated when moisture is enabled
  * @param[in] z_phys Nodal physical height used to rotate terrain-following fluxes
- * @param[in] flux_comp Flux-calculation functor used to compute scalar and momentum fluxes
+ * @param[in] flux_comp_in Flux-calculation functor used to compute scalar and momentum fluxes
  */
 template <typename FluxCalc>
 void
@@ -1572,7 +1573,7 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
                                         MultiFab* yqv_flux,
                                         MultiFab* zqv_flux,
                                         const MultiFab* z_phys,
-                                        const FluxCalc& flux_comp,
+                                        const FluxCalc& flux_comp_in,
                                         MultiFab* mf_surface_fluxes)
 {
     bool rotate = m_rotate;
@@ -1773,6 +1774,21 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
 
         const auto zref_arr = zref_ptr->array(mfi);
         const auto z0_arr   = z_0[lev].array(mfi);
+
+        // The Moeng fluxes compare the instantaneous wind, theta and qv with their averages;
+        // with a reference above the wall-adjacent cell they read them at the reference
+        // point too, so that every input of the flux is taken at one height
+        // (erf-model/ERF#5707). The other formulas are defined on the wall-adjacent cell.
+        FluxCalc flux_comp = flux_comp_in;
+        if constexpr (std::is_same_v<FluxCalc, moeng_flux>) {
+            if (m_ma.get_reference_sample(lev, 0) != nullptr) {
+                flux_comp.set_reference_sample(m_ma.get_reference_sample(lev, 0)->const_array(mfi),
+                                               m_ma.get_reference_sample(lev, 1)->const_array(mfi),
+                                               m_ma.get_reference_sample(lev, 2)->const_array(mfi),
+                                               m_ma.get_reference_sample(lev, 3)->const_array(mfi),
+                                               m_ma.get_reference_sample(lev, 4)->const_array(mfi));
+            }
+        }
 
         // Get derived arrays
         const auto u_star_arr = u_star[lev]->array(mfi);
