@@ -185,7 +185,9 @@
             const int redist_ncomp = redist_ecomp - redist_scomp;
             AMREX_ALWAYS_ASSERT(redist_ncomp > 0 && redist_ecomp <= num_comp_total);
 
-            dUdt_tmp.FillBoundary(redist_scomp, redist_ncomp, fine_geom.periodicity());
+            // redistribute_term fills the interior and periodic ghost cells; setDomainBndry
+            // touches only ghost cells outside the (periodically extended) domain, so the
+            // two do not overlap and no FillBoundary is needed here.
             dUdt_tmp.setDomainBndry(bogus_large_value_d, redist_scomp, redist_ncomp, fine_geom);
 
             const BCRec* bc_ptr_d = domain_bcs_type_d.data();
