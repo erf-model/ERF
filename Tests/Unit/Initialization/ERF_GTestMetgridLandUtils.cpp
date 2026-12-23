@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <limits>
 #include <string>
 
 #include "ERF_MetgridLandUtils.H"
@@ -12,7 +14,16 @@ namespace {
 // Midpoints of the Noah layers SLM is initialized on, in m
 const amrex::Vector<amrex::Real> kNoahMid = {0.05, 0.25, 0.7, 1.5};
 
-constexpr amrex::Real kTol = 1.0e-12;
+// The monthly weights are a ratio of two exactly represented day counts, one rounding of an
+// O(1) value; 4 eps is 4.8e-7 in float and 8.9e-16 in double.
+const amrex::Real kTol = std::max(amrex::Real(1.0e-12),
+                                  amrex::Real(4) * std::numeric_limits<amrex::Real>::epsilon());
+
+// Interpolated soil temperatures near 300 K: the depth fraction loses about a factor 10 to the
+// cancellation in z - z_k, which costs a fraction of a ulp of the result; 8 eps of 300 K is
+// 2.9e-4 K in float and 5.3e-13 K in double, far below the K-sized error of a wrong layer.
+const amrex::Real kTolT = std::max(amrex::Real(1.0e-12),
+                                   amrex::Real(8) * std::numeric_limits<amrex::Real>::epsilon() * amrex::Real(300.0));
 
 } // namespace
 
@@ -34,14 +45,14 @@ TEST(MetgridLandUtils, ERA5LayersAreInterpolatedInDepth)
     const amrex::Vector<amrex::Real> v = {300.0, 293.0, 286.0, 280.0};
 
     // 0.05 m lies 0.015 of the 0.14 m between the first two midpoints
-    EXPECT_NEAR(interp_in_depth(z, v, 0.05), 300.0 - 7.0 * 0.015 / 0.14, kTol);
+    EXPECT_NEAR(interp_in_depth(z, v, 0.05), 300.0 - 7.0 * 0.015 / 0.14, kTolT);
     // 0.7 m lies 0.06 of the 1.305 m between the last two
-    EXPECT_NEAR(interp_in_depth(z, v, 0.7), 286.0 - 6.0 * 0.06 / 1.305, kTol);
+    EXPECT_NEAR(interp_in_depth(z, v, 0.7), 286.0 - 6.0 * 0.06 / 1.305, kTolT);
     // Above the shallowest midpoint and below the deepest the end values are kept
-    EXPECT_NEAR(interp_in_depth(z, v, 0.01), 300.0, kTol);
-    EXPECT_NEAR(interp_in_depth(z, v, 2.5), 280.0, kTol);
+    EXPECT_NEAR(interp_in_depth(z, v, 0.01), 300.0, kTolT);
+    EXPECT_NEAR(interp_in_depth(z, v, 2.5), 280.0, kTolT);
     // At a midpoint the value there
-    EXPECT_NEAR(interp_in_depth(z, v, 0.64), 286.0, kTol);
+    EXPECT_NEAR(interp_in_depth(z, v, 0.64), 286.0, kTolT);
 }
 
 // Motivation: each monthly value applies on the 15th of its month, as in real.exe, so on

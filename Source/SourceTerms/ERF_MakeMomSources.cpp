@@ -268,6 +268,9 @@ void make_mom_sources (int level,
             dptr_v_plane(k-v_offset) = dptr_v[k];
         });
 
+        // Wait for the copies and the kernels before the vectors are freed
+        Gpu::streamSynchronize();
+
         // sum in z for massflux adjustment
         if (enforce_massflux_x || enforce_massflux_y) {
             Real Lx = geom.ProbHi(0) - geom.ProbLo(0);

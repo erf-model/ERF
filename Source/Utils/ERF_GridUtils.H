@@ -174,8 +174,25 @@ struct GeometricStretch
     amrex::Real ratio{amrex::Real(1.0)};    //!< layer-to-layer stretch factor
     amrex::Real residual{amrex::Real(0.0)}; //!< sum of the layers minus z_top, at exit
     bool uniform{false};                    //!< true when the requested dz0 could not be honored
-    bool converged{false};                  //!< true when |residual| <= tol
+    bool converged{false};                  //!< true when |residual| <= tol, or the factor is as
+                                            //!< close as amrex::Real gets (see geometric_stretch)
 };
+
+/**
+ * \brief The rounding error of the geometric sum S(ratio) of nz layers that fill z_top.
+ *
+ * S sums nz terms whose total is z_top, so in amrex::Real it carries an error of a few
+ * nz * epsilon * z_top.  In single precision that exceeds any useful tolerance in meters
+ * (0.35 m for 176 layers in 16.5 km, more than one float step of z_top for 32 layers in
+ * 1 km), so no factor can bring the residual within tol.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+geometric_stretch_residual_floor (amrex::Real z_top, int nz) noexcept
+{
+    return amrex::Real(4.0) * static_cast<amrex::Real>(nz) *
+           std::numeric_limits<amrex::Real>::epsilon() * amrex::Math::abs(z_top);
+}
 
 /**
  * \brief Solve for the geometric stretch factor that fills a domain of depth z_top with
@@ -188,6 +205,12 @@ struct GeometricStretch
  * and the factor wanted is the root of S(ratio) = z_top, found by Newton iteration from
  * ratio = 1.03.  The derivative is analytic, so the iteration converges in a handful of
  * passes for any physically sensible (dz0, z_top, nz).
+ *
+ * The iteration also stops when a Newton step no longer changes the factor: it is then the
+ * closest amrex::Real to the root.  That counts as converged if the residual is within the
+ * rounding of S (geometric_stretch_residual_floor), which is what happens in single
+ * precision, where tol is below that rounding.  A factor stuck at its lower clamp also
+ * stops changing, with a large residual, and is not converged.
  *
  * This is the natural construction for an **idealized** case, where dz0 and z_top are what
  * the user knows a priori and the vertical distribution between them is free.  It is not
@@ -205,6 +228,7 @@ struct GeometricStretch
  * @param[in] z_top depth of the column to be filled
  * @param[in] nz    number of layers
  * @param[in] tol   convergence tolerance on the column depth, in the same units as z_top
+ *                  (also the lower clamp of the factor, 1 + tol)
  * @return the stretch factor, the first-layer thickness used, and whether it converged
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -238,14 +262,17 @@ geometric_stretch (amrex::Real dz0,
 
     const int max_iter = 50;
     int iter = 0;
-    while (amrex::Math::abs(F) > tol && iter < max_iter) {
+    bool stalled = false;
+    while (amrex::Math::abs(F) > tol && iter < max_iter && !stalled) {
         const amrex::Real dFdSF = dz0 * ( Nz * std::pow(SFact,Nz-amrex::Real(1.0)) * (SFact - amrex::Real(1.0))
                                         - std::pow(SFact,Nz) + amrex::Real(1.0) ) /
                                         std::pow(SFact-amrex::Real(1.0),amrex::Real(2.0));
+        const amrex::Real SFact_old = SFact;
         SFact -= F/dFdSF;
         const amrex::Real SFact_min = amrex::Real(1.0) + tol;
         SFact  = (SFact > SFact_min) ? SFact : SFact_min;
         F      = dz0 * ( (std::pow(SFact,Nz) - amrex::Real(1.0)) / (SFact - amrex::Real(1.0)) ) - z_top;
+        stalled = (SFact == SFact_old);
         ++iter;
     }
 
@@ -253,7 +280,8 @@ geometric_stretch (amrex::Real dz0,
     gs.ratio     = SFact;
     gs.residual  = F;
     gs.uniform   = false;
-    gs.converged = (amrex::Math::abs(F) <= tol);
+    gs.converged = (amrex::Math::abs(F) <= tol) ||
+                   (stalled && amrex::Math::abs(F) <= geometric_stretch_residual_floor(z_top, nz));
     return gs;
 }
 

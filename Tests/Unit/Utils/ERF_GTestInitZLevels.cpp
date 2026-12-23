@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -56,6 +57,14 @@ allowance (Real scale)
     return Real(16.0) * nz * std::numeric_limits<Real>::epsilon() * std::abs(scale);
 }
 
+// The ratio of two layers is computed from differences of levels as high as ztop, each
+// rounded to epsilon of ztop, so it carries an error of a few epsilon ztop / dz0.
+Real
+ratio_allowance (Real ztop, Real dz0)
+{
+    return std::max(Real(1.e-6), Real(4.0) * std::numeric_limits<Real>::epsilon() * ztop / dz0);
+}
+
 } // namespace
 
 // Motivation: the solved ratio has to close the column on prob_hi, start one initial_dz above
@@ -79,7 +88,7 @@ TEST(InitZLevels, SolvesTheRatioThatClosesOnProbHi)
     }
     // The top layer is assigned z_top exactly rather than by accumulation
     for (int k(1); k<nz-1; ++k) {
-        EXPECT_NEAR(z.dz[k]/z.dz[k-1], Real(1.03), Real(1.e-6)) << "at k = " << k;
+        EXPECT_NEAR(z.dz[k]/z.dz[k-1], Real(1.03), ratio_allowance(ztop, dz0)) << "at k = " << k;
     }
 }
 
@@ -94,7 +103,7 @@ TEST(InitZLevels, SolvedRatioStartsAtProbLo)
     EXPECT_EQ(z.zlevels[0], zlo);
     EXPECT_NEAR(z.zlevels[nz], ztop, allowance(ztop));
     for (int k(1); k<nz-1; ++k) {
-        EXPECT_NEAR(z.dz[k]/z.dz[k-1], Real(1.03), Real(1.e-6)) << "at k = " << k;
+        EXPECT_NEAR(z.dz[k]/z.dz[k-1], Real(1.03), ratio_allowance(ztop, Real(19.503737114205))) << "at k = " << k;
     }
 }
 

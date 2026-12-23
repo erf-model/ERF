@@ -1236,14 +1236,20 @@ run_transport (const RunOptions& options)
         };
         const Real scale = std::max(midpoint_expected->norm0(),
                                     std::numeric_limits<Real>::min());
+        // The wrong schemes below differ from MidPoint by 0.4% of the state
+        // or more. In single precision 1e6 eps is 12%, so there the margin is
+        // 1024 eps (1.2e-4), still 128 times the 8 eps match tolerance.
+        const Real wrong_scheme_margin =
+            (sizeof(Real) == 4 ? Real(1024.0) : Real(1.0e6)) *
+            std::numeric_limits<Real>::epsilon() * scale;
         if (!options.expect_limiter_active) {
             EXPECT_LE(difference_from(*midpoint_expected),
                       Real(8.0) * std::numeric_limits<Real>::epsilon() * scale);
             // Neither old-state rates nor Heun's stage average reproduce MidPoint.
             EXPECT_GT(difference_from(*old_rate_forward_euler),
-                      Real(1.0e6) * std::numeric_limits<Real>::epsilon() * scale);
+                      wrong_scheme_margin);
             EXPECT_GT(difference_from(heun_weighted),
-                      Real(1.0e6) * std::numeric_limits<Real>::epsilon() * scale);
+                      wrong_scheme_margin);
             if (options.distinct_density_roles) {
                 // The corrector's intensive state is U_half / rho_half, not
                 // the old or target density.
@@ -1254,8 +1260,7 @@ run_transport (const RunOptions& options)
                         avg_ymom, avg_zmom, transport.static_measure(0), geom,
                         dt, false, &initial);
                     EXPECT_GT(difference_from(*wrong_density_corrector),
-                              Real(1.0e6) * std::numeric_limits<Real>::epsilon() *
-                                  scale);
+                              wrong_scheme_margin);
                 }
             }
             if (options.midpoint_corrector_carrier_scale != Real(1.0)) {
@@ -1264,7 +1269,7 @@ run_transport (const RunOptions& options)
                     predictor_ymom, predictor_zmom, transport.static_measure(0),
                     geom, dt, false, &initial);
                 EXPECT_GT(difference_from(*predictor_carrier_corrector),
-                          Real(1.0e6) * std::numeric_limits<Real>::epsilon() * scale);
+                          wrong_scheme_margin);
             }
         }
         diagnostic.clear();

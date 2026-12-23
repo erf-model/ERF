@@ -790,7 +790,13 @@ IBFaceSet::build_ray_map (const std::vector<const IBFaceSet*>& below)
     }
     m_ray_patch.clear();
     m_gnd_patch.clear();
-    m_gnd_patch_built = false;
+    m_lit_patch.clear();
+    m_land_layout_built = false;
+    // A new map casts other shadows: the ground-shadow field is cast again, on the
+    // columns of this build (update_column_shadow() defines it when it is empty).
+    m_col_shadow.clear();
+    m_col_shadow_epoch = -1;
+    m_lit_patch_epoch = -1;
     m_ray_height_patch.clear();
     if (bl.isEmpty()) { return; }
     const BoxArray patch_ba(std::move(bl));
@@ -1692,6 +1698,8 @@ IBFaceSet::compute_shortwave (Real time, const TwoStreamCanopyView& canopy,
     // The two-stream sun is used once: the next shortwave needs the sun of its own time.
     if (m_params.sun_mode == "two_stream") { m_ts_sun.set = false; }
     m_sun = s;
+    // A new sun: the level's ground-shadow field is cast again when asked for.
+    ++m_sun_epoch;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!m_params.ground_view_shadow || m_landings_built,
         "erf.ibseb.ground_view_shadow: the shortwave needs the faces' ground landings; call"
         " IBFaceSet::compute_view_fractions() first");
@@ -1720,6 +1728,15 @@ IBFaceSet::compute_shortwave (Real time, const TwoStreamCanopyView& canopy,
     const int* pgs = d_gnd_start.data();  const int* pgf = d_gnd_far.data();
     const unsigned int* pgl = d_gnd_land.data();  const int* pgr = d_gnd_rays.data();
     Real* pfgl = d_f_ground_lit.data();
+    // The level's one ground-shadow field on the columns the faces' ground rays land in,
+    // when there is a beam for the ground to reflect (the same on every rank). With
+    // sun_mode = two_stream and the WRF coordinates each column takes its own sun, as the
+    // two-stream ground's shadow does (compute_ground_shadow()), so the two stay one field.
+    Array4<const Real> shade;
+    if (lit_ground && dir_h > 0.0) {
+        update_column_shadow(latitude, longitude, true);
+        if (m_lit_patch.local_size() > 0) { shade = m_lit_patch.const_array(m_lit_patch.IndexArray()[0]); }
+    }
     ParallelFor(m_nface, [=] AMREX_GPU_DEVICE (int f) noexcept {
         const Real cosi = pnx[f] * sx + pny[f] * sy + pnz[f] * sz;
         Real shadow = 0.0, direct = 0.0;
@@ -1729,11 +1746,11 @@ IBFaceSet::compute_shortwave (Real time, const TwoStreamCanopyView& canopy,
         }
         Real diffuse;
         if (lit_ground) {
-            // One ray toward the sun from each column the face's ground rays land in,
-            // when there is a beam for the ground to reflect.
+            // The ground shadow of each column the face's ground rays land in, when there
+            // is a beam for the ground to reflect.
             const Real fgl = (dir_h > 0.0)
                            ? ibseb::ground_view_lit(pi[f], pj[f], pgf[f], pgl + pgs[f], pgr + pgs[f],
-                                                    pgs[f + 1] - pgs[f], ray_weight, sx, sy, sz, rm)
+                                                    pgs[f + 1] - pgs[f], ray_weight, sx, sy, sz, rm, shade)
                            : Real(0.0);
             pfgl[f] = fgl;
             // The uniform ground's light less the beam the shaded part does not reflect:
@@ -1816,6 +1833,15 @@ IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy,
         return;
     }
 
+    // The level's one ground-shadow field on the columns the faces' ground rays land in:
+    // cast here for this sun, and copied, not cast again, for the two-stream ground
+    // (compute_ground_shadow()).
+    Array4<const Real> shade;
+    if (lit_ground) {
+        update_column_shadow(latitude, longitude, true);
+        if (m_lit_patch.local_size() > 0) { shade = m_lit_patch.const_array(m_lit_patch.IndexArray()[0]); }
+    }
+
     // Sums of the columns' direct-normal and diffuse irradiance over the faces,
     // for the report, and the largest disagreement of the two suns.
     ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpMax,
@@ -1870,19 +1896,19 @@ IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy,
             }
             Real diffuse;
             if (lit_ground) {
-                // One ray toward the sun from each column the face's ground rays land in,
-                // when the column brings a beam to its ground and the faces' sun, which
-                // casts the shadows, is above the horizon. The two suns may differ by the
-                // tolerance below, so at sunrise and sunset the column can have a beam
-                // while the faces' sun has none: no shadow is cast then and the ground
-                // view takes the whole reflection, as without the input.
+                // The ground shadow of each column the face's ground rays land in, when the
+                // column brings a beam to its ground and the faces' sun is above the
+                // horizon. The two suns may differ by the tolerance
+                // below, so at sunrise and sunset the column can have a beam while the
+                // faces' sun has none: no shadow is taken then and the ground view takes
+                // the whole reflection, as without the input.
                 // (The beam at the column's lower boundary: the ground, or the roof it starts on.)
                 const bool beam_up = ibseb::ground_view_beam_up(
                     face_sz, beam(pi[f], pj[f], two_stream_column_base(pi[f], pj[f], alb_g)));
                 const Real fgl = beam_up
                                ? ibseb::ground_view_lit(pi[f], pj[f], pgf[f], pgl + pgs[f], pgr + pgs[f],
                                                         pgs[f + 1] - pgs[f], ray_weight,
-                                                        face_sx, face_sy, face_sz, rm)
+                                                        face_sx, face_sy, face_sz, rm, shade)
                                : Real(0.0);
                 pfgl[f] = fgl;
                 // The shaded part of the ground view loses the beam's share of the reflection.
@@ -1944,55 +1970,100 @@ IBFaceSet::compute_shortwave_two_stream (const TwoStreamCanopyView& canopy,
     }
 }
 
-void
-IBFaceSet::compute_ground_shadow (MultiFab& shadow, const MultiFab* latitude,
-                                  const MultiFab* longitude) const
+namespace {
+// Whether @p f covers the columns of @p ref box for box, on the same ranks (x and y only).
+bool same_columns (const MultiFab& f, const FabArrayBase& ref)
 {
-    const Real sx = m_sun.sx, sy = m_sun.sy, sz = m_sun.sz;
-    const bool per_column_sun = m_params.sun_mode == "two_stream" && latitude && longitude;
-    const Real decl = m_ts_sun.decl;
-    const Real utc_hour_angle = ibseb::orbital_hour_angle(m_ts_sun.calday, Real(0.0));
-    if (per_column_sun) {
-        const auto& shadow_ba = shadow.boxArray();
-        bool layout_ok = latitude->boxArray().size() == shadow_ba.size() &&
-                         longitude->boxArray().size() == shadow_ba.size() &&
-                         latitude->DistributionMap() == shadow.DistributionMap() &&
-                         longitude->DistributionMap() == shadow.DistributionMap();
-        for (int n = 0; layout_ok && n < static_cast<int>(shadow_ba.size()); ++n) {
-            const Box& b = shadow_ba[n];
-            const Box& a = latitude->boxArray()[n];
-            const Box& o = longitude->boxArray()[n];
-            for (int d = 0; d < 2; ++d) {
-                layout_ok = layout_ok && a.smallEnd(d) == b.smallEnd(d) && a.bigEnd(d) == b.bigEnd(d) &&
-                            o.smallEnd(d) == b.smallEnd(d) && o.bigEnd(d) == b.bigEnd(d);
-            }
+    const BoxArray& rba = ref.boxArray();
+    bool ok = f.boxArray().size() == rba.size() && f.DistributionMap() == ref.DistributionMap();
+    for (int n = 0; ok && n < static_cast<int>(rba.size()); ++n) {
+        const Box& a = f.boxArray()[n];
+        const Box& b = rba[n];
+        for (int d = 0; d < 2; ++d) {
+            ok = ok && a.smallEnd(d) == b.smallEnd(d) && a.bigEnd(d) == b.bigEnd(d);
         }
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(layout_ok,
-            "erf.ibseb: the WRF latitude and longitude fields do not cover the ground-shadow columns");
     }
-    // The rank's ray map holds every column of its boxes and the halo a ray from
-    // them can cross (build_ray_map()), so the walk from a ground center needs no
-    // communication: the shadow field is on this level's boxes.
-    const ibseb::RayMap rm = ray_map();
-    // Each ground column's walk writes that column only: the tiles partition the boxes.
+    return ok;
+}
+} // namespace
+
+void
+IBFaceSet::update_column_shadow (const MultiFab* latitude, const MultiFab* longitude, bool for_faces)
+{
+    const bool per_column_sun = m_params.sun_mode == "two_stream" && latitude && longitude;
+    const MultiFab* lat_key = per_column_sun ? latitude : nullptr;
+    const MultiFab* lon_key = per_column_sun ? longitude : nullptr;
+    if (m_col_shadow_epoch != m_sun_epoch || m_col_shadow_lat != lat_key || m_col_shadow_lon != lon_key) {
+        if (m_col_shadow.boxArray().empty()) {
+            m_col_shadow.define(m_col_valid.boxArray(), m_col_valid.DistributionMap(), 1, 0);
+        }
+        if (per_column_sun) {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(same_columns(*latitude, m_col_shadow) && same_columns(*longitude, m_col_shadow),
+                "erf.ibseb: the WRF latitude and longitude fields do not cover the ground-shadow columns");
+        }
+        const Real sx = m_sun.sx, sy = m_sun.sy, sz = m_sun.sz;
+        const Real decl = m_ts_sun.decl;
+        const Real utc_hour_angle = ibseb::orbital_hour_angle(m_ts_sun.calday, Real(0.0));
+        // The rank's ray map holds every column of its boxes and the halo a ray from
+        // them can cross (build_ray_map()), so the walk from a ground center needs no
+        // communication: the field is on this level's boxes.
+        const ibseb::RayMap rm = ray_map();
+        // Each ground column's walk writes that column only: the tiles partition the boxes.
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
+        for (MFIter mfi(m_col_shadow, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            const auto out = m_col_shadow.array(mfi);
+            const auto lat = per_column_sun ? latitude->const_array(mfi) : Array4<const Real>{};
+            const auto lon = per_column_sun ? longitude->const_array(mfi) : Array4<const Real>{};
+            ParallelFor(makeSlab(mfi.tilebox(), 2, 0), [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
+                Real column_sx = sx, column_sy = sy, column_sz = sz;
+                if (per_column_sun) {
+                    ibseb::orbital_sun_vector(lat(i, j, 0), lon(i, j, 0), decl, utc_hour_angle,
+                                              column_sx, column_sy, column_sz);
+                }
+                // The walk is kept within the map's reach of the column itself, which every
+                // rank's map holds around each of its columns: for a sun above
+                // erf.ibseb.sun_min_elev_deg the ray clears the tallest building before it
+                // gets that far, and for a lower one the shadow then still does not depend
+                // on how the level is cut into boxes and ranks.
+                out(i, j, 0) = ibseb::ray_blocked_walk(rm.center_x(i), rm.center_y(j), rm.ground(i, j),
+                                                       column_sx, column_sy, column_sz, rm, true, 0, 0)
+                             ? Real(1.0) : Real(0.0);
+            });
+        }
+        Gpu::streamSynchronize();
+        m_col_shadow_epoch = m_sun_epoch;
+        m_col_shadow_lat = lat_key;
+        m_col_shadow_lon = lon_key;
+        m_lit_patch_epoch = -1;
+    }
+    if (!for_faces || m_lit_patch_epoch == m_col_shadow_epoch) { return; }
+    // The columns the faces' ground rays land in, from the ranks that own them. A column
+    // the level's boxes do not cover keeps -1: it has no ground shadow on this level.
+    build_landing_layout();
+    if (!m_land_ba.empty()) {
+        if (m_lit_patch.boxArray().empty()) { m_lit_patch.define(m_land_ba, m_land_dm, 1, 0); }
+        m_lit_patch.setVal(-1.0);
+        m_lit_patch.ParallelCopy(m_col_shadow, 0, 0, 1, IntVect(0), IntVect(0), m_geom.periodicity());
+    }
+    m_lit_patch_epoch = m_col_shadow_epoch;
+}
+
+void
+IBFaceSet::compute_ground_shadow (MultiFab& shadow, const MultiFab* latitude,
+                                  const MultiFab* longitude)
+{
+    // The level's one ground-shadow field, cast once per sun, copied onto the
+    // two-stream ground's columns.
+    update_column_shadow(latitude, longitude, false);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(same_columns(shadow, m_col_shadow),
+        "erf.ibseb: the two-stream ground shadow is not on the level's columns");
     for (MFIter mfi(shadow, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const auto out = shadow.array(mfi);
-        const auto lat = per_column_sun ? latitude->const_array(mfi) : Array4<const Real>{};
-        const auto lon = per_column_sun ? longitude->const_array(mfi) : Array4<const Real>{};
+        const auto in = m_col_shadow.const_array(mfi);
         ParallelFor(makeSlab(mfi.tilebox(), 2, 0), [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
-            Real column_sx = sx, column_sy = sy, column_sz = sz;
-            if (per_column_sun) {
-                ibseb::orbital_sun_vector(lat(i, j, 0), lon(i, j, 0), decl, utc_hour_angle,
-                                          column_sx, column_sy, column_sz);
-            }
-            // The start of ibseb::ray_blocked_near(), so the faces' sunlit ground view and
-            // this shadow are one walk from one point.
-            out(i, j, 0) = ibseb::ray_blocked(rm.center_x(i), rm.center_y(j), rm.ground(i, j),
-                                              column_sx, column_sy, column_sz, rm)
-                         ? Real(1.0) : Real(0.0);
+            out(i, j, 0) = in(i, j, 0);
         });
     }
     Gpu::streamSynchronize();
@@ -2078,6 +2149,64 @@ IBFaceSet::fill_roofs (MultiFab& out, const iMultiFab& roof_cell, bool with_fixe
 }
 
 /**
+ * Every rank's box of the columns its faces' ground rays land in (see the header). Found on
+ * the host, once per ray map; every rank's box, one each for the ranks that have landings,
+ * makes the layout the walls' sums are sent from and the ground-shadow field is read on.
+ */
+void
+IBFaceSet::build_landing_layout ()
+{
+    if (m_land_layout_built) { return; }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_landings_built,
+        "erf.ibseb: the layout of the faces' ground landings needs the landings; call"
+        " IBFaceSet::compute_view_fractions() first");
+    const ibseb::RayMap rm = ray_map();
+    std::vector<int> mine;
+    if (m_nface > 0 && m_patch_box.ok()) {
+        std::vector<int> hi(m_nface), hj(m_nface), start(static_cast<size_t>(m_nface) + 1);
+        std::vector<unsigned int> land(d_gnd_land.size());
+        Gpu::copy(Gpu::deviceToHost, d_i.begin(), d_i.end(), hi.begin());
+        Gpu::copy(Gpu::deviceToHost, d_j.begin(), d_j.end(), hj.begin());
+        Gpu::copy(Gpu::deviceToHost, d_gnd_start.begin(), d_gnd_start.end(), start.begin());
+        Gpu::copy(Gpu::deviceToHost, d_gnd_land.begin(), d_gnd_land.end(), land.begin());
+        Gpu::streamSynchronize();
+        Box reached;
+        for (int f = 0; f < m_nface; ++f) {
+            for (int n = start[f]; n < start[f + 1]; ++n) {
+                int di = 0, dj = 0;
+                ibseb::unpack_landing(land[n], di, dj);
+                int ci = hi[f] + di, cj = hj[f] + dj;
+                if (!rm.locate(ci, cj)) { continue; }
+                const Box col(IntVect(ci, cj, 0), IntVect(ci, cj, 0));
+                if (reached.ok()) { reached.minBox(col); } else { reached = col; }
+            }
+        }
+        if (reached.ok()) {
+            mine = { reached.smallEnd(0), reached.smallEnd(1), reached.bigEnd(0), reached.bigEnd(1),
+                     ParallelDescriptor::MyProc() };
+        }
+    }
+    const std::vector<int> all = all_gather(mine);
+    BoxList bl;
+    Vector<int> pmap;
+    for (size_t n = 0; n + 5 <= all.size(); n += 5) {
+        bl.push_back(Box(IntVect(all[n], all[n + 1], 0), IntVect(all[n + 2], all[n + 3], 0)));
+        pmap.push_back(all[n + 4]);
+    }
+    m_gnd_patch.clear();
+    m_lit_patch.clear();
+    m_lit_patch_epoch = -1;
+    if (bl.isEmpty()) {
+        m_land_ba = BoxArray();
+        m_land_dm = DistributionMapping();
+    } else {
+        m_land_ba = BoxArray(std::move(bl));
+        m_land_dm = DistributionMapping(pmap);
+    }
+    m_land_layout_built = true;
+}
+
+/**
  * What the walls send to the ground of each column (see the header). One kernel over
  * the faces adds each face's share to the columns its ground rays land in, on this
  * rank's box of those columns (atomic adds: several faces land in one column); the
@@ -2096,46 +2225,9 @@ IBFaceSet::compute_ground_walls (MultiFab& out, bool with_view)
     const int nc = GW_NCOMP - c0;
     out.setVal(0.0, c0, nc, 0);
     const ibseb::RayMap rm = ray_map();
-    if (!m_gnd_patch_built) {
-        // The columns this rank's landings reach, as one box inside its patch of the ray
-        // map (a landing is a column of the patch, wrapped where the patch spans the
-        // domain): found on the host, once. Every rank's box, one each for the ranks that
-        // have landings, makes the layout the sums are sent from.
-        std::vector<int> mine;
-        if (m_nface > 0 && m_patch_box.ok()) {
-            std::vector<int> hi(m_nface), hj(m_nface), start(static_cast<size_t>(m_nface) + 1);
-            std::vector<unsigned int> land(d_gnd_land.size());
-            Gpu::copy(Gpu::deviceToHost, d_i.begin(), d_i.end(), hi.begin());
-            Gpu::copy(Gpu::deviceToHost, d_j.begin(), d_j.end(), hj.begin());
-            Gpu::copy(Gpu::deviceToHost, d_gnd_start.begin(), d_gnd_start.end(), start.begin());
-            Gpu::copy(Gpu::deviceToHost, d_gnd_land.begin(), d_gnd_land.end(), land.begin());
-            Gpu::streamSynchronize();
-            Box reached;
-            for (int f = 0; f < m_nface; ++f) {
-                for (int n = start[f]; n < start[f + 1]; ++n) {
-                    int di = 0, dj = 0;
-                    ibseb::unpack_landing(land[n], di, dj);
-                    int ci = hi[f] + di, cj = hj[f] + dj;
-                    if (!rm.locate(ci, cj)) { continue; }
-                    const Box col(IntVect(ci, cj, 0), IntVect(ci, cj, 0));
-                    if (reached.ok()) { reached.minBox(col); } else { reached = col; }
-                }
-            }
-            if (reached.ok()) {
-                mine = { reached.smallEnd(0), reached.smallEnd(1), reached.bigEnd(0), reached.bigEnd(1),
-                         ParallelDescriptor::MyProc() };
-            }
-        }
-        const std::vector<int> all = all_gather(mine);
-        BoxList bl;
-        Vector<int> pmap;
-        for (size_t n = 0; n + 5 <= all.size(); n += 5) {
-            bl.push_back(Box(IntVect(all[n], all[n + 1], 0), IntVect(all[n + 2], all[n + 3], 0)));
-            pmap.push_back(all[n + 4]);
-        }
-        m_gnd_patch.clear();
-        if (!bl.isEmpty()) { m_gnd_patch.define(BoxArray(std::move(bl)), DistributionMapping(pmap), GW_NCOMP, 0); }
-        m_gnd_patch_built = true;
+    build_landing_layout();
+    if (m_gnd_patch.boxArray().empty() && !m_land_ba.empty()) {
+        m_gnd_patch.define(m_land_ba, m_land_dm, GW_NCOMP, 0);
     }
     // No rank's faces send anything to the ground: the field stays at zero.
     if (m_gnd_patch.boxArray().empty()) { return; }
