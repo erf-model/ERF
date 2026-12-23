@@ -5163,7 +5163,8 @@ the ones marked **Required** abort the run if they are not given.
 |                                       | ``erf.most.zref`` on constant-dz, EB and immersed-       |                     |                  |
 |                                       | forcing meshes (a terrain-fitted mesh stops at start-up  |                     |                  |
 |                                       | with it); on the low z face an absolute index, on the    |                     |                  |
-|                                       | other faces a number of cells from the wall              |                     |                  |
+|                                       | other faces a number of cells from the wall. Give one of |                     |                  |
+|                                       | ``erf.most.zref`` and ``erf.most.k_arr_in``, not both    |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.use_interpolation**        | interpolate to the query point rather than using the     | Boolean             | false            |
 |                                       | containing cell                                          |                     |                  |

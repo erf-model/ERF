@@ -917,8 +917,11 @@ MOSTAverage::set_k_indices_N (const int& lev)
     pp.queryAdd("most.zref",zref_tmp);
     bool read_z = (zref_tmp > Real(0));
     auto read_k = pp.queryarr("most.k_arr_in",m_k_in);
+    // As in set_k_indices_T(): one of the two, not both (zref used to win without a word)
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!(read_z && read_k),
+                                     "Specify erf.most.zref or erf.most.k_arr_in for MOST, not both");
     // queryarr sizes m_k_in to the entries given, so a short list would be read past its end
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(read_z || !read_k || lev < static_cast<int>(m_k_in.size()),
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!read_k || lev < static_cast<int>(m_k_in.size()),
         "erf.most.k_arr_in needs one entry per level (amr.max_level + 1)");
 
     const int dir = m_face.coordDir();
@@ -927,13 +930,11 @@ MOSTAverage::set_k_indices_N (const int& lev)
 
     const bool stretched = (dir == 2 && m_mesh_type != MeshType::ConstantDz);
     if (stretched) {
-        for (int ilev : {0, lev}) {
-            const int nz = m_geom[ilev].Domain().length(2);
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                ilev < static_cast<int>(m_zlevels_stag.size()) &&
-                static_cast<int>(m_zlevels_stag[ilev].size()) == nz + 1,
-                "MOSTAverage: z levels are needed for a stretched mesh without terrain!");
-        }
+        const int nz = m_geom[lev].Domain().length(2);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev < static_cast<int>(m_zlevels_stag.size()) &&
+            static_cast<int>(m_zlevels_stag[lev].size()) == nz + 1,
+            "MOSTAverage: z levels are needed for a stretched mesh without terrain!");
     }
 
     // Height above the wall of the default reference on zlo of a constant-dz mesh, kept
@@ -969,10 +970,12 @@ MOSTAverage::set_k_indices_N (const int& lev)
         const int nz = static_cast<int>(zlevels.size()) - 1;
         const Real ztop = column_height(zlevels);
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(zref_tmp > zero && zref_tmp <= ztop,
-                                         "Query point must remain inside the stretched mesh!");
+            "erf.most.zref must lie above the surface "
+            "and inside the stretched mesh");
         const int lk = k_index_holding(zlevels, zref_tmp, !zlo);
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE((zlo ? lk : nz - 1 - lk) >= m_radius,
-                                         "K index must be larger than averaging radius!");
+            "erf.most.radius needs the reference (erf.most.zref or "
+            "erf.most.k_arr_in) at least that many cells from the wall");
         m_k_indx[lev]->setVal(lk);
         m_zref[lev]->setVal(zlo ? cell_center_height(zlevels, lk)
                                 : ztop - cell_center_height(zlevels, lk));
@@ -1000,7 +1003,8 @@ MOSTAverage::set_k_indices_N (const int& lev)
                 "above geometry.prob_lo[2] and at most geometry.prob_hi[2]");
         } else {
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(dist > zero && dist <= domain_length,
-                                             "Query distance must remain inside the domain!");
+                "erf.most.zref must lie inside the domain: "
+                "on this face it is a distance from the wall");
         }
 
         // The cell that holds the distance, one on a face keeping the cell nearer the
@@ -1013,7 +1017,8 @@ MOSTAverage::set_k_indices_N (const int& lev)
             static_cast<int>(std::ceil(dist / m_dz - slack)) - 1));
 
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(wall_offset >= m_radius,
-                                         "K index must be larger than averaging radius!");
+            "erf.most.radius needs the reference (erf.most.zref or "
+            "erf.most.k_arr_in) at least that many cells from the wall");
 
         m_k_indx[lev]->setVal(is_lo_face ? dom_lo + wall_offset : dom_hi - wall_offset);
         if (zlo) {
@@ -1046,7 +1051,8 @@ MOSTAverage::set_k_indices_N (const int& lev)
                 "MOST wall-relative reference offset must lie inside the domain!");
         }
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(wall_offset >= m_radius,
-                                  "K index must be larger than averaging radius!");
+            "erf.most.radius needs the reference (erf.most.zref or "
+            "erf.most.k_arr_in) at least that many cells from the wall");
         const int ref_index = zlo
             ? m_k_in[lev]
             : (is_lo_face ? dom_lo + wall_offset : dom_hi - wall_offset);
@@ -1324,7 +1330,8 @@ MOSTAverage::set_k_indices_T (const int& lev)
                     if (in_cell) {
                         const int wall_offset = is_lo_face ? cell - zlo : zhi - cell;
                         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(wall_offset >= d_radius,
-                                                         "K index must be larger than averaging radius!");
+                            "erf.most.radius needs the reference (erf.most.zref or "
+                            "erf.most.k_arr_in) at least that many cells from the wall");
                         k_arr(i,j,k) = cell;
                         const Real z_cell = myhalf * (z_hi + z_lo);
                         zref_arr(i,j,k) = is_lo_face ? z_cell - z_face : z_face - z_cell;
@@ -1487,7 +1494,8 @@ MOSTAverage::set_norm_indices_T (const int& lev)
                                      + z_phys_arr(i_new,j_new+1,lk+1) + z_phys_arr(i_new+1,j_new+1,lk+1) );
                 if (in_cell_z(z_target, z_lo, z_hi)) {
                     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(lk >= d_radius,
-                                                     "K index must be larger than averaging radius!");
+                        "erf.most.radius needs the reference (erf.most.zref or "
+                        "erf.most.k_arr_in) at least that many cells from the wall");
                     amrex::ignore_unused(d_radius);
                     k_arr(i,j,0) = lk;
                     zref_arr(i,j,0) = myhalf * (z_hi + z_lo) - z_bot_face;
