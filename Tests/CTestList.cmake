@@ -7602,11 +7602,21 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "@PY@ log @LOG@ '${_maps_alb} = true needs erf.radiation.seb_prognostic_enable = true'")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_EmissivityNotPrognostic "" "${_maps_alb}=false erf.radiation.seb_prognostic_enable=false" stops
         "@PY@ log @LOG@ '${_maps_eps} = true needs erf.radiation.seb_prognostic_enable = true'")
+    add_test(NAME WRFInput_SEBSurfaceMaps_LayoutChecker COMMAND ${ERF_TEST_PYTHON}
+             ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSurfaceMaps/check_maps.py layout-self-test)
+    set_tests_properties(WRFInput_SEBSurfaceMaps_LayoutChecker PROPERTIES LABELS "regression;wrfinput")
     if(ERF_ENABLE_MPI)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_MPI "" "" runs
           "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 && @PY@ fluxes plt2d00001" 4)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_MPI "--nest" "${_maps_nest} amr.max_grid_size=4" runs
           "@PY@ nested plt2d00000 --log @LOG@ --count 96 --count 64 && @PY@ nested plt2d00001" 3)
+      # A contiguous WRFInput nest that max_grid_size does not chop must still be
+      # chopped until every rank has a box (#5698); the exact-footprint path used
+      # to leave it one box. erf.v prints the BoxArray.
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_RankAware_MPI "--nest" "${_maps_nest} erf.v=1" runs
+          "@PY@ nested plt2d00000 --min-boxes 3 --log @LOG@ --count 96 --count 64 && @PY@ layout @LOG@ 1 3" 3)
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_RankAware4_MPI "--nest" "${_maps_nest} erf.v=1" runs
+          "@PY@ nested plt2d00000 --min-boxes 4 --log @LOG@ --count 96 --count 64 && @PY@ layout @LOG@ 1 4" 4)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Regrid_MPI "" "${_maps_regrid} amr.max_grid_size=4" runs
           "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ tagged plt2d00002 && @PY@ tagged plt2d00003" 3)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Restart_MPI "" "" restart "${_maps_restart}" 3)
