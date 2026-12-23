@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <limits>
 #include <memory>
 
 #include <ERF_IndexDefines.H>
@@ -157,7 +159,12 @@ Real ghost_fill_error (Loc loc, bool with_mapfac)
 
 } // namespace
 
-constexpr amrex::Real tol = amrex::Real(1.e-12);
+// phi reaches about 30 in the ghost layer and the fill takes the bottom value minus a
+// correction built from a few differences of such values, so a float fill is off by a
+// few ulp of 30 (about 1e-5); 1024 eps (1.2e-4 in float, 2.3e-13 in double) covers that
+// and stays far below the O(0.1) error of a missing or swapped map factor.
+const amrex::Real tol = std::max(amrex::Real(1.e-12),
+                                 amrex::Real(1024) * std::numeric_limits<amrex::Real>::epsilon());
 
 TEST(TerrainGhostFillMapFac, CellCenteredFillHasZeroPhysicalNormalGradient)
 {

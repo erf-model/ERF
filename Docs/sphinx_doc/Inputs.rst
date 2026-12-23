@@ -4119,7 +4119,14 @@ Notes
   when that direction is periodic, as the interior cells across the seam do, and the nearest
   cell of the plane otherwise; the ghost rows below and above the domain always take the
   nearest row of the plane.  On a refined level the plane is interpolated linearly along the
-  face with the same rule for the two cells it blends.
+  face with the same rule for the two cells it blends, except the velocity normal to the face
+  (x-velocity on an x face, y-velocity on a y face): in each plane cell it takes the plane
+  value plus, in each direction along the face, a limited slope times the offset of the fine
+  face from the plane cell center, so that its mean over the fine faces of a plane cell is the
+  plane value and the refined level carries the plane's volume flux through the face.  The
+  slopes are monotonized-central, scaled together so that no fine face leaves the range of the
+  plane cell and its neighbors (the end cells of a direction that is not periodic are flat).  At level 0 every component
+  takes the plane cell itself.
 - The planes hold velocity at cell centers (the writer averages the face values).  A velocity
   component that is nodal along the face (y-velocity on an x face, x-velocity on a y face,
   z-velocity on either) therefore takes, at each node, the average of the two plane cells on
@@ -5125,7 +5132,9 @@ the ones marked **Required** abort the run if they are not given.
 |                                       | and 1 is a local region average                          |                     | has variable dz) |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.radius**                   | radius, in cells, of the local region used when          | Integer >= 0        | 0                |
-|                                       | ``erf.most.average_policy`` = 1                          |                     |                  |
+|                                       | ``erf.most.average_policy`` = 1; a radius > 0 needs      |                     |                  |
+|                                       | ``erf.most.zref`` or ``erf.most.k_arr_in`` placing the   |                     |                  |
+|                                       | reference at least that many cells above the surface     |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.time_average**             | apply an exponential moving average in time to the MOST  | Boolean             | false            |
 |                                       | average                                                  |                     |                  |
@@ -5135,12 +5144,16 @@ the ones marked **Required** abort the run if they are not given.
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.zref**                     | height [m] above the surface at which the MOST           | Real > 0            | see description  |
 |                                       | quantities are evaluated. If unset, every mesh uses the  |                     |                  |
-|                                       | center of the first cell above the surface: from the z   |                     |                  |
-|                                       | levels on a stretched mesh, and column by column on a    |                     |                  |
+|                                       | center of the first cell above the surface, on each      |                     |                  |
+|                                       | level that level's own first cell: from the z levels on  |                     |                  |
+|                                       | a stretched mesh, and column by column on a              |                     |                  |
 |                                       | terrain-fitted mesh, where the first cell's height       |                     |                  |
-|                                       | varies with the terrain (10 m keeps the former fitted-   |                     |                  |
-|                                       | mesh query). A height on a cell face lies                |                     |                  |
-|                                       | in the cell above it. On the low z face of a constant-dz |                     |                  |
+|                                       | varies with the terrain (10 m keeps the former           |                     |                  |
+|                                       | fitted-mesh query). A                                    |                     |                  |
+|                                       | given height selects the cell that holds it; a height on |                     |                  |
+|                                       | a cell face lies in the cell nearer the surface (the     |                     |                  |
+|                                       | cell above with ``erf.most.use_normal_vector`` on a      |                     |                  |
+|                                       | terrain-fitted mesh). On the low z face of a constant-dz |                     |                  |
 |                                       | mesh the value given here is an absolute z (the height   |                     |                  |
 |                                       | plus geometry.prob_lo[2]); the surface layer always uses |                     |                  |
 |                                       | the height above the surface                             |                     |                  |
@@ -5150,7 +5163,8 @@ the ones marked **Required** abort the run if they are not given.
 |                                       | ``erf.most.zref`` on constant-dz, EB and immersed-       |                     |                  |
 |                                       | forcing meshes (a terrain-fitted mesh stops at start-up  |                     |                  |
 |                                       | with it); on the low z face an absolute index, on the    |                     |                  |
-|                                       | other faces a number of cells from the wall              |                     |                  |
+|                                       | other faces a number of cells from the wall. Give one of |                     |                  |
+|                                       | ``erf.most.zref`` and ``erf.most.k_arr_in``, not both    |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.use_interpolation**        | interpolate to the query point rather than using the     | Boolean             | false            |
 |                                       | containing cell                                          |                     |                  |

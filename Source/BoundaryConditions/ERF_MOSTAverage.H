@@ -171,6 +171,20 @@ public:
     void validate_lateral_reference_stencil (const int& lev);
 
     /**
+     * Verify that the boxes of a level hold its reference on the low z face.
+     *
+     * @param[in] lev level index
+     *
+     * The plane average of a Cartesian reference reads the reference plane in
+     * whichever box holds it, so every column of the wall boxes needs a box at
+     * that height; the other averages read the column in the wall box itself,
+     * ghost cells included. A level whose boxes stop below the reference (a
+     * partial-depth refined level, or boxes chopped in z, under a user-set
+     * erf.most.zref or erf.most.k_arr_in) stops at start-up.
+     */
+    void validate_vertical_reference_extent (const int& lev);
+
+    /**
      * Populate the 2D k-index iMultiFab with terrain.
      *
      * @param[in] lev level index
@@ -227,6 +241,15 @@ public:
     void compute_region_averages (const int& lev);
 
     /**
+     * Fill the instantaneous U, V, W, T and Qv at the reference point of each column
+     * (get_reference_sample()), when the surface layer needs them: the region average of
+     * radius 0 with no time filter, at the same reference cell or point as the averages.
+     *
+     * @param[in] lev level index
+     */
+    void compute_reference_samples (const int& lev);
+
+    /**
      * Fill averages for the embedded-boundary policy.
      *
      * @param[in] lev level index
@@ -279,6 +302,24 @@ public:
      * @param[in] comp average component index
      */
     [[nodiscard]] amrex::MultiFab* get_average (const int& lev, const int& comp) { return m_averages[lev][comp].get(); }
+
+    /**
+     * Return the instantaneous value of U, V, W, T or Qv (comp 0 to 4) at the reference
+     * point of each column, on the layout of the averages, or nullptr when the reference
+     * is the wall-adjacent cell itself (the surface layer then reads that cell).  With
+     * erf.most.zref or erf.most.k_arr_in above the first cell, the Moeng fluxes compare
+     * these with the averages, so that every input of the flux is taken at one height
+     * (erf-model/ERF#5707).
+     *
+     * @param[in] lev  level index
+     * @param[in] comp field index (0 U, 1 V, 2 W, 3 T, 4 Qv)
+     */
+    [[nodiscard]] const amrex::MultiFab* get_reference_sample (const int& lev, const int& comp) const
+    {
+        if (m_sample_mode[lev] == SampleMode::none) { return nullptr; }
+        return (m_sample_mode[lev] == SampleMode::averages) ? m_averages[lev][comp].get()
+                                                            : m_samples[lev][comp].get();
+    }
 
     /**
      * Return whether the averages are filtered in time (erf.most.time_average).
@@ -387,23 +428,38 @@ public:
     }
 
     /**
-     * Index of the highest cell whose center lies at or below a height above the
-     * bottom of the domain, on a column of staggered (face) heights.  This is the
-     * stretched-mesh counterpart of floor(zref/dz - 1/2) on a uniform mesh.
+     * Index of the cell that holds a distance from a wall, on a column of staggered
+     * (face) heights; a distance on a face belongs to the cell nearer the wall, as in
+     * set_k_indices_T().  This is the stretched-mesh counterpart of ceil(zref/dz) - 1
+     * on a uniform mesh.
      *
-     * @param[in] zlevels staggered heights of the column (nz+1 faces)
-     * @param[in] zref    height above zlevels[0]
-     * @return the cell index, or -1 if zref lies below the first cell center
+     * A face's distance from the wall is a difference of stored levels, which can round
+     * just below a distance typed as that face (levels computed by stretching or by
+     * refinement, or on a raised base), so the comparison allows a few round-off units
+     * of the levels, toward the wall, as the uniform-mesh rule does.
+     *
+     * @param[in] zlevels  staggered heights of the column (nz+1 faces)
+     * @param[in] dist     distance from the wall, in (0, column height]
+     * @param[in] from_top true for the top wall, false for the bottom one
+     * @return the cell index (clamped to the column)
      */
-    static int k_index_below (const amrex::Vector<amrex::Real>& zlevels,
-                              const amrex::Real& zref)
+    static int k_index_holding (const amrex::Vector<amrex::Real>& zlevels,
+                                const amrex::Real& dist, bool from_top)
     {
         const int nz = static_cast<int>(zlevels.size()) - 1;
-        int lk = -1;
-        for (int k(0); k < nz; ++k) {
-            if (cell_center_height(zlevels, k) <= zref) { lk = k; } else { break; }
+        const amrex::Real ztop = zlevels[nz];
+        const amrex::Real slack = amrex::Real(8) * std::numeric_limits<amrex::Real>::epsilon()
+                                * (std::abs(zlevels[0]) + std::abs(ztop) + std::abs(dist));
+        if (from_top) {
+            for (int k(nz-1); k > 0; --k) {
+                if (dist <= ztop - zlevels[k] + slack) { return k; }
+            }
+            return 0;
         }
-        return lk;
+        for (int k(0); k < nz-1; ++k) {
+            if (dist <= zlevels[k+1] - zlevels[0] + slack) { return k; }
+        }
+        return nz-1;
     }
 
     /**
@@ -584,7 +640,15 @@ public:
      *
      * @param[in] lev level index
      */
-    [[nodiscard]] amrex::IntVect get_ng_fill (const int& lev) const;
+    [[nodiscard]] amrex::IntVect get_ng_fill (const int& lev) const { return get_ng_fill(lev, m_radius); }
+
+    /**
+     * get_ng_fill() for a region of the given radius.
+     *
+     * @param[in] lev    level index
+     * @param[in] radius radius of the region read around each reference cell
+     */
+    [[nodiscard]] amrex::IntVect get_ng_fill (const int& lev, int radius) const;
 
     /**
      * Lateral bounds on the interpolation stencil of the MOST reference points in one box.
@@ -704,7 +768,34 @@ public:
      */
     void extrap_ghost_cells (const int& lev,
                              const int& iavg,
-                             const amrex::IntVect& ng_fill);
+                             const amrex::IntVect& ng_fill)
+    {
+        extrap_ghost_cells(*m_averages[lev][iavg], ng_fill);
+    }
+
+    /**
+     * extrap_ghost_cells() for any 2D field on the layout of the averages.
+     *
+     * @param[in,out] avg     the field
+     * @param[in]     ng_fill number of ghost cells that hold computed data
+     */
+    void extrap_ghost_cells (amrex::MultiFab& avg, const amrex::IntVect& ng_fill);
+
+    /**
+     * The region averages of U, V, W, T and Qv (the first five averages), into @p out:
+     * each column's value is (fact_old times its old value) plus fact_new times the mean
+     * over the region of the given radius around its reference cell or point.  Ghost
+     * cells are filled as for the averages.
+     *
+     * @param[in]     lev      level index
+     * @param[in,out] out      five 2D fields on the layout of the averages
+     * @param[in]     radius   region radius
+     * @param[in]     fact_new weight of the new region mean
+     * @param[in]     fact_old weight of the value already held
+     */
+    void compute_region_fields (const int& lev,
+                                amrex::Vector<std::unique_ptr<amrex::MultiFab>>& out,
+                                int radius, amrex::Real fact_new, amrex::Real fact_old);
 
 protected:
 
@@ -735,6 +826,12 @@ protected:
     amrex::Vector<std::unique_ptr<amrex::iMultiFab>> m_j_indx;       // Ptr to 2D imf to hold j indices (maxlev)
     amrex::Vector<std::unique_ptr<amrex::iMultiFab>> m_k_indx;       // Ptr to 2D imf to hold k indices (maxlev)
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>> m_averages; // Ptr to 2D mf to hold averages (maxlev,navg)
+    // Instantaneous U/V/W/T/Qv at the reference point (get_reference_sample()): none when the
+    // reference is the wall-adjacent cell, the averages themselves when those are already the
+    // instantaneous values there (local policy, radius 0, no time filter), else m_samples
+    enum struct SampleMode { none, averages, own };
+    amrex::Vector<SampleMode> m_sample_mode;                         // (maxlev)
+    amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>> m_samples; // (maxlev,5)
     amrex::Vector<PlanarBoundary> m_planar_bndry;                    // Fills the planar averages on a split BoxArray (maxlev)
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>> m_rot_fields; // Rotated field data
 

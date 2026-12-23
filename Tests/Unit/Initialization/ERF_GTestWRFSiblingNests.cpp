@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <AMReX.H>
 #include <AMReX_BoxArray.H>
@@ -229,7 +230,12 @@ TEST(WRFSiblingNests, InitTerrainFromWrfinputReconstructTwoDisjointSiblingNests)
                 const Real z_wrf = phb(i, j, 0) / CONST_GRAV;
                 const Real z_avg = Real(0.25) * (z(i, j, 0)     + z(i + 1, j, 0) +
                                                  z(i, j + 1, 0) + z(i + 1, j + 1, 0));
-                EXPECT_NEAR(z_avg, z_wrf, Real(1.0e-10))
+                // Heights reach 500 m and the de-averaging sweeps a row of about ten nodes, each
+                // step a few roundings of that size; 32 eps of 500 m (1.9e-3 m in float, 3.6e-12 m
+                // in double) is still far below the 1.5 m error of direct interpolation.
+                const Real tol = std::max(Real(1.0e-10),
+                                          Real(32) * std::numeric_limits<Real>::epsilon() * Real(500.0));
+                EXPECT_NEAR(z_avg, z_wrf, tol)
                     << "avg4 mismatch at (" << i << "," << j << ") in nest " << (is_nest0 ? 0 : 1);
             }
         }
@@ -309,6 +315,10 @@ TEST(WRFSiblingNests, InitTerrainFromWrfinputAvgFacesTwoDisjointSiblingNests)
     init_terrain_from_wrfinput(1, geom, z_top, nest1, &z_phys_nd, mf_PH, mf_PHB, NodalTerrainReconstruction::Average);
     z_phys_nd.FillBoundary(geom.periodicity());
 
+    // Heights up to z_top pass through g z / g and a linear interpolation in k, a few roundings
+    // of up to 1650 m; 8 eps of z_top is 1.6e-3 m in float and 2.9e-12 m in double, far below
+    // the 300 m between the two nests' surfaces.
+    const Real tol = std::max(Real(1.0e-10), Real(8) * std::numeric_limits<Real>::epsilon() * z_top);
     const Box nd0 = amrex::surroundingNodes(nest0);
     for (MFIter mfi(z_phys_nd, false); mfi.isValid(); ++mfi) {
         const Box vbx = mfi.validbox();
@@ -325,7 +335,7 @@ TEST(WRFSiblingNests, InitTerrainFromWrfinputAvgFacesTwoDisjointSiblingNests)
             const Real expected = z_sfc + static_cast<Real>(k) * dz;
             for (int j = lo.y; j <= hi.y; ++j) {
                 for (int i = lo.x; i <= hi.x; ++i) {
-                    EXPECT_NEAR(z(i, j, k), expected, Real(1.0e-10))
+                    EXPECT_NEAR(z(i, j, k), expected, tol)
                         << "avg_faces mismatch at (" << i << "," << j << "," << k << ") in nest "
                         << (is_nest0 ? 0 : 1);
                 }

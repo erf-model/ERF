@@ -2,6 +2,8 @@
 #include <ERF_TI_fast_headers.H>
 #include "ERF_Constants.H"
 
+#include <limits>
+
 using namespace amrex;
 
 namespace {
@@ -444,10 +446,15 @@ void erf_substep_T (int step, int /*nrk*/,
                 const Array4<const Real>& area  = (dir == 0) ? ax_arr : ay_arr;
                 ParallelFor(fbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
                 {
-                    Real h_zeta = area(i,j,k);
+                    // Area and map factor are positive on every face. The floors keep the
+                    // divisions valid where an optimized CPU build evaluates the branch below on
+                    // faces that do not take it, with zeros loaded in place of their values.
+                    const Real tiny   = std::numeric_limits<Real>::min();
+                    const Real h_zeta = amrex::max(area(i,j,k), tiny);
+                    const Real m      = amrex::max(mf(i,j,0), tiny);
                     if (has_tgt && tgt(i,j,k,1) > myhalf) {
-                        Real new_pert = tgt(i,j,k,0) * mf(i,j,0) / h_zeta - stage(i,j,k);
-                        avg(i,j,k) += facinv * (new_pert - pert(i,j,k)) * h_zeta / mf(i,j,0);
+                        Real new_pert = tgt(i,j,k,0) * m / h_zeta - stage(i,j,k);
+                        avg(i,j,k) += facinv * (new_pert - pert(i,j,k)) * h_zeta / m;
                         pert(i,j,k) = new_pert;
                         if (k == bx_lo.z && k != domlo.z) {
                             pert(i,j,k-1) = new_pert;
@@ -457,7 +464,7 @@ void erf_substep_T (int step, int /*nrk*/,
                         cur(i,j,k) = stage(i,j,k) + new_pert;
                     }
                     if (has_rec) {
-                        rec(i,j,k) = (stage(i,j,k) + pert(i,j,k)) * h_zeta / mf(i,j,0);
+                        rec(i,j,k) = (stage(i,j,k) + pert(i,j,k)) * h_zeta / m;
                     }
                 });
             }

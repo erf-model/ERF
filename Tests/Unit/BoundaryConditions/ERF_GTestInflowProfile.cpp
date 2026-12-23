@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <sstream>
@@ -137,7 +138,11 @@ TEST(InflowProfile, LogLawGivesTheReferenceSpeedAndDirection)
     EXPECT_TRUE(p.has_tke);
     EXPECT_FALSE(p.has_theta);
     EXPECT_EQ(p.z[0], Real(0));
-    EXPECT_NEAR(p.z.back(), Real(4000), Real(1e-9) * Real(4000));
+    // The top height is zmin * ratio^398 with ratio = (ztop/zmin)^(1/398) rounded to Real: the
+    // rounding of ratio is raised to the 398th power, up to ~400 eps relative (0.07 m at 4000 m
+    // in float, against one table step ratio - 1 = 3% for a wrong exponent).
+    EXPECT_NEAR(p.z.back(), Real(4000),
+                std::max(Real(1e-9), Real(400) * std::numeric_limits<Real>::epsilon()) * Real(4000));
 
     const Real u = lookup(p, p.u, ll.height);
     const Real v = lookup(p, p.v, ll.height);

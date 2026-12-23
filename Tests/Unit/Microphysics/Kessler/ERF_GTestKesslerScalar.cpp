@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 #include "ERF_Constants.H"
 #include <limits>
 #include <memory>
@@ -43,6 +44,19 @@ void expect_sat_adjustment_match (const KesslerSaturationAdjustment& actual,
 {
     expect_near_formula(actual.dq_vapor_to_cloud, expected.dq_vapor_to_cloud);
     expect_near_formula(actual.dq_cloud_to_vapor, expected.dq_cloud_to_vapor);
+}
+
+// The production cutoff compares against the double literal 1e-14. Float has no
+// value equal to it: amrex::Real(1.0e-14) rounds down to 9.99999983e-15, which
+// is below the cutoff. Return the smallest Real not below 1e-14, which is the
+// cutoff itself in double and the next float up in single precision.
+amrex::Real smallest_real_at_or_above_sedimentation_cutoff ()
+{
+    amrex::Real cutoff = amrex::Real(1.0e-14);
+    if (static_cast<double>(cutoff) < 1.0e-14) {
+        cutoff = std::nextafter(cutoff, std::numeric_limits<amrex::Real>::max());
+    }
+    return cutoff;
 }
 
 } // namespace
@@ -597,7 +611,7 @@ TEST(KesslerScalar, SedimentationTendency_DetJScalesFluxDivergence)
 TEST(KesslerScalar, SedimentationThreshold_StrictLessThanAbsoluteCutoff)
 {
     // MUST MATCH: production sedimentation zero threshold.
-    const amrex::Real cutoff = amrex::Real(1.0e-14);
+    const amrex::Real cutoff = smallest_real_at_or_above_sedimentation_cutoff();
 
     EXPECT_TRUE(kessler_is_small_sedimentation_value(cutoff - amrex::Real(1.0e-16)));
     EXPECT_FALSE(kessler_is_small_sedimentation_value(cutoff));
@@ -765,7 +779,8 @@ TEST(KesslerScalar, Characterization_SedimentationThresholdUsesAbsoluteOneEMinus
 {
     // MUST MATCH: production sedimentation zero threshold.
     EXPECT_TRUE(kessler_is_small_sedimentation_value(amrex::Real(9.9e-15)));
-    EXPECT_FALSE(kessler_is_small_sedimentation_value(amrex::Real(1.0e-14)));
+    EXPECT_FALSE(kessler_is_small_sedimentation_value(
+        smallest_real_at_or_above_sedimentation_cutoff()));
 }
 
 // Motivation: Rain accumulation converts precipitation mass per area [kg m^-2]
