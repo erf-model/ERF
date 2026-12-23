@@ -26,17 +26,23 @@ redistribute_term ( int ncomp,
                     EBFactType const& ebfact,
                     BCRec const* bc, // this is bc for the state (needed for SRD slopes)
                     double local_dt_d,
-                    int const igrid)
+                    int const igrid,
+                    int const scomp)
 {
     BL_PROFILE_VAR("redistribute_term", redistribute_term);
     // ************************************************************************
     // Redistribute result_tmp and pass out result
     // ************************************************************************
     AMREX_ASSERT(result.nComp() == state.nComp());
+    AMREX_ASSERT(scomp >= 0 && scomp + ncomp <= result.nComp());
+    AMREX_ASSERT(scomp + ncomp <= result_tmp.nComp());
 
     Real local_dt = static_cast<Real>(local_dt_d);
 
-    result_tmp.FillBoundary(geom.periodicity());
+    result_tmp.FillBoundary(scomp, ncomp, geom.periodicity());
+
+    // bc is indexed by component, like the state
+    BCRec const* bc_s = bc + scomp;
 
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -53,8 +59,9 @@ redistribute_term ( int ncomp,
         bool is_regular = (flagfab.getType(amrex::grow(bx,4)) == FabType::regular);
         bool is_covered = (flagfab.getType(bx) == FabType::covered);
 
-        Array4<Real> out = result.array(mfi);
-        Array4<Real> in  = result_tmp.array(mfi);
+        // Component-shifted views: component 0 of each is component scomp of the MultiFab
+        Array4<Real> out = result.array(mfi, scomp);
+        Array4<Real> in  = result_tmp.array(mfi, scomp);
 
         // Only apply redistribution if we have actual cut cells
         if (is_singlevalued && !is_regular && !is_covered)
@@ -95,12 +102,12 @@ redistribute_term ( int ncomp,
             std::string redistribution_type = "StateRedist";
 
             // State redist acts on the state.
-            Array4<Real const> state_arr = state.const_array(mfi);
+            Array4<Real const> state_arr = state.const_array(mfi, scomp);
             ApplyRedistribution( bx_cc, ncomp, out, in, state_arr,
                                  scratch, flag,
                                  apx, apy, apz, vfrac,
                                  fcx, fcy, fcz, ccc,
-                                 bc, geom_used, local_dt, redistribution_type,
+                                 bc_s, geom_used, local_dt, redistribution_type,
                                  false, 2, 0.5_rt, {});
         }
         else
@@ -117,8 +124,8 @@ redistribute_term ( int ncomp,
 // Explicit template instantiations for the types we use
 template void redistribute_term (int, const Geometry&, MultiFab&, MultiFab&,
                                 MultiFab const&, EBFArrayBoxFactory const&,
-                                BCRec const*, double, int const);
+                                BCRec const*, double, int const, int const);
 template void redistribute_term (int, const Geometry&, MultiFab&, MultiFab&,
                                 MultiFab const&, eb_aux_ const&,
-                                BCRec const*, double, int const);
+                                BCRec const*, double, int const, int const);
 //! \endcond

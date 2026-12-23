@@ -177,16 +177,23 @@
                     MultiFab::Copy(dUdt_tmp, S_rhs[IntVars::cons], start_comp, start_comp, num_comp, 0);
                 }
             }
-            dUdt_tmp.FillBoundary(fine_geom.periodicity());
-            dUdt_tmp.setDomainBndry(bogus_large_value_d, 0, num_comp_total, fine_geom);
+            // The slow variables are one contiguous range: RhoKE (only with TKE), the scalars,
+            // and the moisture variables up to nvars.  Redistribute only that range; the other
+            // components of dUdt_tmp are zero and their S_rhs entries are not used below.
+            const int redist_scomp = solverChoice.turbChoice[level].use_tke ? RhoKE_comp : RhoScalar_comp;
+            const int redist_ecomp = (solverChoice.moisture_type != MoistureType::None) ? nvars : RhoQ1_comp;
+            const int redist_ncomp = redist_ecomp - redist_scomp;
+            AMREX_ALWAYS_ASSERT(redist_ncomp > 0 && redist_ecomp <= num_comp_total);
+
+            dUdt_tmp.FillBoundary(redist_scomp, redist_ncomp, fine_geom.periodicity());
+            dUdt_tmp.setDomainBndry(bogus_large_value_d, redist_scomp, redist_ncomp, fine_geom);
 
             const BCRec* bc_ptr_d = domain_bcs_type_d.data();
 
-            // Update S_rhs by Redistribution.
-            // To-do: Currently, redistributing all the scalar variables.
-            //        This needs to be redistributed only for num_comp variables starting from ivar, for efficiency.
-            redistribute_term ( num_comp_total, fine_geom, S_rhs[IntVars::cons], dUdt_tmp,
-                                S_old[IntVars::cons], EBFactory(level), bc_ptr_d, slow_dt);
+            // Update S_rhs by Redistribution, for the slow-variable components only.
+            redistribute_term ( redist_ncomp, fine_geom, S_rhs[IntVars::cons], dUdt_tmp,
+                                S_old[IntVars::cons], EBFactory(level), bc_ptr_d, slow_dt,
+                                -1, redist_scomp);
 
             // Update state using the updated S_rhs. (NOTE: redistribute_term returns RHS not state variables.)
             //
