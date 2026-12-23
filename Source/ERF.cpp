@@ -3526,7 +3526,7 @@ ERF::InitData_post ()
         // The engine's own start-up once the run's end is known. max_step counts
         // level-0 steps, and the fire takes one step per step of its own level.
         int fire_steps_per_coarse_step = 1;
-        for (int l = 1; l <= fire_lev; ++l) { fire_steps_per_coarse_step *= nsubsteps[l]; }
+        for (int l = 1; l <= m_fire_coupler->step_level(); ++l) { fire_steps_per_coarse_step *= nsubsteps[l]; }
         // stop_time is on the absolute clock (it includes start_time, an epoch time with
         // start_datetime); the engine counts elapsed time, so give it the run's length
         const amrex::Real fire_stop = (stop_time < std::numeric_limits<double>::max())
@@ -3536,7 +3536,7 @@ ERF::InitData_post ()
 
         if (restart_chkfile != "") {
             // the engine's state, then the coupling's lagged fluxes
-            m_fire_coupler->read_checkpoint(restart_chkfile, max_level, istep[fire_lev]);
+            m_fire_coupler->read_checkpoint(restart_chkfile, max_level, istep[m_fire_coupler->step_level()]);
         }
     }
 #endif

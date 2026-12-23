@@ -107,6 +107,10 @@ public:
      *                            finer levels inject them over the substeps that follow, inside the same
      *                            interval. The buffers are rebuilt here every step, on whatever boxes those
      *                            levels have, so a regrid before the step and a restart need nothing more.
+     * @param[in] substep, num_substeps  With erf.fire.advance_with_finer_level, which step of the finer
+     *                            level this is (from 1) and how many make one step of the fire grid's level:
+     *                            time and dt are then the finer level's, and the lagged fluxes of the fire
+     *                            grid's level become the mean over the substeps so far
      */
     void advance (double time, double dt,
                   const amrex::MultiFab& S_old,
@@ -116,7 +120,21 @@ public:
                   const amrex::BoxArray& ba2d,
                   const amrex::Geometry& geom,
                   const SurfacePrecipAccumulationSources& precip_sources,
-                  const std::vector<FireFinerLevel>* finer_levels = nullptr);
+                  const std::vector<FireFinerLevel>* finer_levels = nullptr,
+                  int substep = 1, int num_substeps = 1);
+
+    /// The level whose steps the fire takes: its grid's, or the one above it with
+    /// erf.fire.advance_with_finer_level
+    int step_level () const { return m_lev + (m_params.advance_with_finer_level ? 1 : 0); }
+
+    /**
+     * @brief Put the fluxes of the last fire step on the finer levels' present boxes
+     *
+     * With erf.fire.advance_with_finer_level the finer level injects the fluxes of the fire step
+     * before its own, so the first step after a regrid needs them on the new boxes. Called before the
+     * finer levels step; does nothing where the boxes are the same.
+     */
+    void refresh_finer_fluxes (const std::vector<FireFinerLevel>& finer_levels);
 
     /**
      * @brief Inject the lagged fire heat, vapor and smoke into the cell sources
@@ -267,7 +285,10 @@ public:
 private:
     /// Average the engine's fluxes onto the atmospheric columns for the next step.
     void update_flux_buffer (const amrex::Geometry& geom_atm,
-                             const std::vector<FireFinerLevel>* finer_levels);
+                             const std::vector<FireFinerLevel>* finer_levels,
+                             int substep);
+    /// Average the engine's fluxes onto the columns of the finer levels (m_finer).
+    void update_finer_fluxes (const FireFluxes& fluxes, const std::vector<FireFinerLevel>& finer_levels);
 
     /// The fluxes on the columns of one level above the fire grid's
     struct FinerFlux

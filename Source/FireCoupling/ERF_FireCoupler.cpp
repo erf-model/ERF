@@ -227,8 +227,10 @@ FireCoupler::advance (double time_d, double dt_d,
                       const BoxArray& ba2d,
                       const Geometry& geom,
                       const SurfacePrecipAccumulationSources& precip_sources,
-                      const std::vector<FireFinerLevel>* finer_levels)
+                      const std::vector<FireFinerLevel>* finer_levels,
+                      int substep, int num_substeps)
 {
+    AMREX_ALWAYS_ASSERT(substep >= 1 && substep <= num_substeps);
     // ERF keeps its time and step in double. The engine gets the time in
     // double too, as the flood engine does (in single precision a float time
     // stops resolving a 0.5 s step after about 48 days), and the step in Real
@@ -288,7 +290,7 @@ FireCoupler::advance (double time_d, double dt_d,
     // Runge-Kutta source term (add_sources). This applies in both lagged and
     // synchronous modes; in passive mode the buffer keeps its zero unless the
     // smoke tracer needs it.
-    update_flux_buffer(geom, finer_levels);
+    update_flux_buffer(geom, finer_levels, substep);
 }
 
 void
@@ -324,7 +326,25 @@ FireCoupler::fill_plot_var (const std::string& name, MultiFab& dst, int dcomp, i
 }
 
 void
-FireCoupler::update_flux_buffer (const Geometry& geom_atm, const std::vector<FireFinerLevel>* finer_levels)
+FireCoupler::refresh_finer_fluxes (const std::vector<FireFinerLevel>& finer_levels)
+{
+    if (!m_Q_atm_prev || (!m_params.injects_flux() && !m_params.smoke_enable)) { return; }
+    bool same = (m_finer.size() == finer_levels.size());
+    for (std::size_t n = 0; same && n < finer_levels.size(); ++n) {
+        BoxArray ba2d = finer_levels[n].ba;
+        ba2d.coarsen(IntVect(1, 1, finer_levels[n].geom.Domain().length(2)));
+        same = (m_finer[n].lev == finer_levels[n].lev) && (m_finer[n].sensible->boxArray() == ba2d) &&
+               (m_finer[n].sensible->DistributionMap() == finer_levels[n].xvel->DistributionMap());
+    }
+    if (same) { return; }
+    FireFluxes fluxes;
+    m_engine->fill_fluxes(fluxes);
+    update_finer_fluxes(fluxes, finer_levels);
+}
+
+void
+FireCoupler::update_flux_buffer (const Geometry& geom_atm, const std::vector<FireFinerLevel>* finer_levels,
+                                 int substep)
 {
     m_finer.clear();
     if (!m_params.injects_flux() && !m_params.smoke_enable) {
@@ -335,6 +355,15 @@ FireCoupler::update_flux_buffer (const Geometry& geom_atm, const std::vector<Fir
     }
 
     if (!m_Q_atm_prev) { return; }
+    // The mean over the substeps before this one (erf.fire.advance_with_finer_level)
+    MultiFab sensible_before, latent_before;
+    if (substep > 1) {
+        for (auto [mean, now] : {std::pair<MultiFab*, const MultiFab*>{&sensible_before, m_Q_atm_prev.get()},
+                                 std::pair<MultiFab*, const MultiFab*>{&latent_before, m_Q_lat_atm_prev.get()}}) {
+            mean->define(now->boxArray(), now->DistributionMap(), 1, 0);
+            MultiFab::Copy(*mean, *now, 0, 0, 1, 0);
+        }
+    }
     FireFluxes fluxes;
     m_engine->fill_fluxes(fluxes);
     if (fluxes.sensible) {
@@ -358,6 +387,12 @@ FireCoupler::update_flux_buffer (const Geometry& geom_atm, const std::vector<Fir
         m_Q_lat_atm_prev->setVal(0.0_rt);
     }
 
+    if (substep > 1) {
+        const Real w = Real(1.0) / static_cast<Real>(substep);
+        MultiFab::LinComb(*m_Q_atm_prev, w, *m_Q_atm_prev, 0, Real(1.0) - w, sensible_before, 0, 0, 1, 0);
+        MultiFab::LinComb(*m_Q_lat_atm_prev, w, *m_Q_lat_atm_prev, 0, Real(1.0) - w, latent_before, 0, 0, 1, 0);
+    }
+
     // A reader may sample these fluxes in the halo columns around every tile;
     // give them the neighboring box's value (and the edge column's
     // outside a non-periodic face), so a column sees the same flux whichever box
@@ -367,8 +402,14 @@ FireCoupler::update_flux_buffer (const Geometry& geom_atm, const std::vector<Fir
     fire_fill_boundary(*m_Q_lat_atm_prev, geom_atm);
 
     // The same fluxes on the columns of every finer level, each averaged from its own fire cells
-    if (!finer_levels) { return; }
-    for (const FireFinerLevel& level : *finer_levels) {
+    if (finer_levels) { update_finer_fluxes(fluxes, *finer_levels); }
+}
+
+void
+FireCoupler::update_finer_fluxes (const FireFluxes& fluxes, const std::vector<FireFinerLevel>& finer_levels)
+{
+    m_finer.clear();
+    for (const FireFinerLevel& level : finer_levels) {
         const FireGridOverFinerLevel over = create_fire_grid_over_finer_level(m_fg, level);
         BoxArray ba2d = level.ba;
         ba2d.coarsen(IntVect(1, 1, level.geom.Domain().length(2)));

@@ -28,6 +28,11 @@ struct FireCouplingParams
     /// erf.fire.finest_level_coupling: where levels finer than the fire grid's cover it, take the
     /// wind from the finest of them and put the heat, vapor and smoke into each of them too
     bool        finest_level_coupling = false;
+    /// erf.fire.advance_with_finer_level: with finest_level_coupling and one level above the fire
+    /// grid's, advance the fire once per step of that level, not once per step of its own. The finer
+    /// level gives it the wind and takes its fluxes at every one of those steps; the fire grid's
+    /// level takes their mean over its step
+    bool        advance_with_finer_level = false;
     /// erf.fire.refine_margin: four distances [m] (x low, x high, y low, y high side). When given, and
     /// with erf.regrid_int > 0, the level above the fire grid's is one rectangle that covers
     /// every burned cell (level set below zero) and keeps at least these distances from them (FireCoupler::refined_box).

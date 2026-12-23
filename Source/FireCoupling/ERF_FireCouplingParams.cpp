@@ -35,6 +35,15 @@ FireCouplingParams::read ()
                                  c.enable, c.grid_ratio, c.anchor_level, c.engine);
 
     pp.query("finest_level_coupling", c.finest_level_coupling);
+    pp.query("advance_with_finer_level", c.advance_with_finer_level);
+    if (c.advance_with_finer_level) {
+        int max_level = 0;
+        amrex::ParmParse("amr").query("max_level", max_level);
+        if (!c.finest_level_coupling || c.anchor_level < 0 || max_level != c.anchor_level + 1) {
+            fail("erf.fire.advance_with_finer_level needs erf.fire.finest_level_coupling = true and"
+                 " erf.fire.anchor_level = amr.max_level - 1");
+        }
+    }
     pp.queryarr("refine_margin", c.refine_margin);
     pp.query("refine_snap", c.refine_snap);
     pp.query("refine_log_file", c.refine_log_file);
