@@ -3,14 +3,22 @@ cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 
 # Write boundary planes whose velocity varies along the face, read them in an anelastic run
-# on an inflow face that a refined level touches, and require the velocity of the reader's
-# last plotfile to be divergence-free: the smallest and the largest divU, over both levels,
-# must lie in [-TOL, TOL].
+# on an inflow face that a refined level touches, and require the smallest and the largest
+# value of VARIABLE (default divU) in the reader's last plotfile, over both levels, to lie in
+# [-TOL, TOL].
 #
-# The normal momentum of the fine faces on an inflow face is a boundary value (the planes,
-# interpolated linearly along the face). When the projection instead balanced the value
-# interpolated from the coarse level there, the first fine cells beside the face kept a
-# divergence of the size of the difference between the two over a fine cell.
+# divU: the normal momentum of the fine faces on an inflow face is a boundary value (the
+# planes, read along the face). When the projection instead balanced the value interpolated
+# from the coarse level there, the first fine cells beside the face kept a divergence of the
+# size of the difference between the two over a fine cell.
+#
+# z_velocity, with planes of a steady parallel shear flow and a reader that starts from it:
+# the vertical velocity stays zero only if the fine faces on the inflow face carry the
+# plane's volume flux over every plane cell. When the normal velocity was interpolated
+# linearly between plane cell centers, the fine faces carried a little more than the coarse
+# face under them, the coarse level put the plane value back at every step, and the
+# difference left through the top of the refined level as a vertical velocity that grew
+# with every step.
 #
 # READER_OPTIONS holds inputs for the reader, with | between them: the faces and the refined
 # box. WRITER_OPTIONS, which may be empty, holds inputs for the writer in the same form.
@@ -25,6 +33,10 @@ if(NOT EXISTS "${FEXTREMA}")
   message(FATAL_ERROR "RunBndryPlanesFineLevelInflow.cmake: FEXTREMA=${FEXTREMA} does not exist; "
                       "set the FEXTREMA_EXE cache entry to the amrex_fextrema built "
                       "alongside amrex_fcompare")
+endif()
+
+if(NOT DEFINED VARIABLE OR "${VARIABLE}" STREQUAL "")
+  set(VARIABLE divU)
 endif()
 
 string(REPLACE "|" ";" _reader_options "${READER_OPTIONS}")
@@ -97,7 +109,7 @@ if(NOT EXISTS "${_plt}/Level_1")
 endif()
 
 execute_process(
-  COMMAND ${_mpi_one} "${FEXTREMA}" -v divU "${_plt}"
+  COMMAND ${_mpi_one} "${FEXTREMA}" -v ${VARIABLE} "${_plt}"
   WORKING_DIRECTORY "${WORKING_DIRECTORY}"
   OUTPUT_VARIABLE _extrema
   ERROR_VARIABLE _extrema_err
@@ -107,16 +119,23 @@ file(WRITE "${WORKING_DIRECTORY}/fextrema.log" "${_extrema}${_extrema_err}")
 string(REGEX REPLACE "\n[0-9]+:[ \t]*" "\n " _extrema "\n${_extrema}")
 # fextrema prints one line per variable: " name   min   max"
 if(NOT _result EQUAL 0 OR
-   NOT "${_extrema}" MATCHES "\n divU[ \t]+([^ \t\n]+)[ \t]+([^ \t\n]+)[ \t]*\n")
-  message(FATAL_ERROR "fextrema could not read divU from ${_plt}; "
+   NOT "${_extrema}" MATCHES "\n ${VARIABLE}[ \t]+([^ \t\n]+)[ \t]+([^ \t\n]+)[ \t]*\n")
+  message(FATAL_ERROR "fextrema could not read ${VARIABLE} from ${_plt}; "
                       "see ${WORKING_DIRECTORY}/fextrema.log")
 endif()
 set(_min "${CMAKE_MATCH_1}")
 set(_max "${CMAKE_MATCH_2}")
+if(VARIABLE STREQUAL "divU")
+  set(_unit "1/s")
+  set(_reason "the velocity beside the inflow face of the refined level is not divergence-free")
+else()
+  set(_unit "m/s")
+  set(_reason "the flux of the refined level through the inflow face is not the flux of the planes")
+endif()
 # Written so that a value that is not a number (nan, inf, text) fails: CMake's
 # LESS and GREATER are both false for it.
 if(NOT (_min GREATER_EQUAL -${TOL} AND _max LESS_EQUAL ${TOL}))
-  message(FATAL_ERROR "divU lies in [${_min}, ${_max}] 1/s, outside [-${TOL}, ${TOL}]: the "
-                      "velocity beside the inflow face of the refined level is not divergence-free")
+  message(FATAL_ERROR "${VARIABLE} lies in [${_min}, ${_max}] ${_unit}, outside [-${TOL}, ${TOL}]: "
+                      "${_reason}")
 endif()
-message(STATUS "divU lies in [${_min}, ${_max}] 1/s, inside [-${TOL}, ${TOL}]")
+message(STATUS "${VARIABLE} lies in [${_min}, ${_max}] ${_unit}, inside [-${TOL}, ${TOL}]")

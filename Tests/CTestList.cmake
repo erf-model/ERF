@@ -2183,6 +2183,12 @@ add_test_at_rest_terrain_outflow(AtRestTerrainOutflow "plt00200" 1.0e-8 0.1 "xy"
 # perturbation from, must be in discrete hydrostatic balance with the level's top cells.  Without
 # that, max|w| reaches 4e-8 by step 200 (the coordinate surfaces keep the terrain's shape aloft)
 add_test_field_bounds(AtRestTerrain2LevPartialDepth "plt00200" z_velocity -1.0e-10 1.0e-10)
+# A dry atmosphere at rest on a flat mesh with two refined levels on the ground: level 1 reaches the
+# slip walls in x, stops at mid-height, and is not the finest level, so its base state is the nested
+# one (build_nested_base_state).  The fill of that base state's ghost cells outside the walls must
+# stay inside the level's own boxes in z; it ran over the domain's whole height, past the top of the
+# boxes, and wrote outside the base state's memory.
+add_test_field_bounds(AtRestFlat3LevPartialDepth "plt00050" z_velocity -1.0e-10 1.0e-10)
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it
@@ -3683,12 +3689,18 @@ add_test_bndry_planes_ingest(BndryPlanes_Ingest_RefinedLevel "velocity" x_veloci
 # are periodic). The reader makes its refined level at the first regrid after a restart.
 # The arguments after TOL are options for the reader, except those after WRITER_OPTIONS,
 # which go to the writer (_XHiFace turns the writer's flow to -x so that xhi is an inflow face).
+# FILES names another directory of decks (default BndryPlanes_AnelasticFineLevelInflow) and
+# VARIABLE another plotfile variable to bound (default divU).
 function(add_test_bndry_planes_fine_level_inflow TEST_NAME TOL)
-    cmake_parse_arguments(_arg "" "" "WRITER_OPTIONS" ${ARGN})
+    cmake_parse_arguments(_arg "" "FILES;VARIABLE" "WRITER_OPTIONS" ${ARGN})
     # The options go through the -D below as one string each, with | between them
     string(REPLACE ";" "|" _reader_options "${_arg_UNPARSED_ARGUMENTS}")
     string(REPLACE ";" "|" _writer_options "${_arg_WRITER_OPTIONS}")
-    set(TEST_FILES_DIR BndryPlanes_AnelasticFineLevelInflow)
+    set(_files BndryPlanes_AnelasticFineLevelInflow)
+    if(_arg_FILES)
+        set(_files ${_arg_FILES})
+    endif()
+    set(TEST_FILES_DIR ${_files})
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
     add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
@@ -3698,12 +3710,13 @@ function(add_test_bndry_planes_fine_level_inflow TEST_NAME TOL)
         "-DNRANKS=${NP}"
         "-DTEST_EXE=${TEST_EXE}"
         "-DFEXTREMA=${FEXTREMA_EXE}"
-        "-DWRITER=${CURRENT_TEST_BINARY_DIR}/BndryPlanes_AnelasticFineLevelInflow_Writer.i"
-        "-DREADER=${CURRENT_TEST_BINARY_DIR}/BndryPlanes_AnelasticFineLevelInflow.i"
+        "-DWRITER=${CURRENT_TEST_BINARY_DIR}/${_files}_Writer.i"
+        "-DREADER=${CURRENT_TEST_BINARY_DIR}/${_files}.i"
         "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
         "-DREADER_OPTIONS=${_reader_options}"
         "-DWRITER_OPTIONS=${_writer_options}"
         "-DTOL=${TOL}"
+        "-DVARIABLE=${_arg_VARIABLE}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesFineLevelInflow.cmake)
     set_tests_properties(${TEST_NAME} PROPERTIES
         TIMEOUT 600
@@ -3721,6 +3734,25 @@ add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XHi
     "geometry.is_periodic=0 1 0" "xlo.type=Outflow" "xhi.type=Inflow" "prob.U_0=-10.0"
     "erf.box1.in_box_lo=512. 256. 0." "erf.box1.in_box_hi=768. 768. 512."
     WRITER_OPTIONS "prob.U_0=-10.0")
+# The same faces with the planes of a steady parallel shear flow, u = v = 5 + 0.01 z m/s, and
+# a reader that starts from that flow, so that the vertical velocity must stay zero; the
+# refined level covers the lower half of the domain from the inflow face. The fine faces on
+# the inflow face took the normal velocity interpolated linearly between the plane cell
+# centers, whose mean over a plane cell is not the plane value; the coarse level put the plane
+# value back on its own face at every step, and the difference in volume flux left through
+# the top of the refined level: |w| reached 0.19 m/s after 40 steps on development and grew
+# by about 0.05 m/s every 10 steps, on both faces. With the reconstruction from the plane
+# value and centered slopes, which keeps the plane's mean over every plane cell, |w| stays
+# below 0.026 m/s and decays; that remainder sits in the fine cell at the bottom of the inflow
+# face, where the refined level made at the regrid is interpolated from the coarse level.
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflowShear_XFace 5.0e-2
+    FILES BndryPlanes_AnelasticFineLevelInflowShear VARIABLE z_velocity
+    "geometry.is_periodic=0 1 0" "xlo.type=Inflow" "xhi.type=Outflow"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflowShear_YFace 5.0e-2
+    FILES BndryPlanes_AnelasticFineLevelInflowShear VARIABLE z_velocity
+    "geometry.is_periodic=1 0 0" "ylo.type=Inflow" "yhi.type=Outflow"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=768. 512. 512.")
 # Planes ingested on the x faces of a y-periodic domain, from a writer whose planes vary
 # along y (Tests/RunBndryPlanesGold.cmake): the ghost cells beside the x faces at the y seam
 # take the plane at the periodic image, as the interior cells across the seam do. The reader's

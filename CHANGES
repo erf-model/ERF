@@ -18,6 +18,138 @@
        With MovingFittedMesh the substeps still use the ChainRule form, and a warning is
        printed for HydrostaticHybrid. New test ABL_MOST_IMP_DIFF_WOA_HSE (#5696)
 
+    -- Boundary planes on a refined level: the slopes that rebuild the velocity normal to
+       a plane-fed face in each plane cell (#5715) are limited: monotonized-central in each
+       direction along the face, and scaled together by one factor per plane cell so that
+       no fine face takes a value outside the range of the plane cell and its four
+       neighbors. The unlimited centered slopes could overshoot where the planes vary
+       sharply (turbulent planes), up to reversing the flow on part of an inflow face at a
+       refinement ratio of 4. The mean over each plane cell is still the plane value, and
+       a linear profile is still reproduced; the end cells of a direction that is not
+       periodic are now flat (they had a one-sided slope). Runs with a refined level on a
+       plane-fed face change where the planes are not linear along the face; level 0 does
+       not change
+
+    -- Anelastic and pseudo-incompressible AMR: the coarse/fine fill of a refined level's
+       horizontal momenta (FillSetHorizontalMomentaCF) keeps the level's own normal
+       momentum on its non-periodic lateral domain faces, whatever the boundary type. The
+       fill also set those faces from the coarse level; on an Outflow face nothing put the
+       fine value back, so the first RK stage of each fine step advected a momentum with
+       a divergence in the last fine column (9e-7 1/s, decaying to 4e-8, in the deck of
+       BndryPlanes_AnelasticFineLevelInflow with the refined level at the outflow face;
+       now 1e-10 anelastic, 1e-11 pseudo-incompressible). This replaces the inflow-only
+       restore of #5667 in the projection, which the general rule covers. Answers change
+       for anelastic and pseudo-incompressible runs with a refined level touching a
+       lateral face whose boundary condition does not set the normal velocity (Outflow);
+       inflow and wall faces, which set it again after the fill, fully compressible
+       levels and runs without such a level do not change (item 1 of #5671)
+
+    -- MOST with erf.most.zref or erf.most.k_arr_in above the wall-adjacent cell: the Moeng
+       fluxes read the instantaneous wind, theta and qv at the reference cell or point, the
+       same point as the averages and u*, instead of in the wall-adjacent cell. Before, the
+       Moeng factor multiplied winds at two heights (the stress fell below rho u*^2 where
+       the near-wall wind is slower than the reference wind). MOSTAverage samples the
+       reference point with the machinery of the local average (radius 0, no time filter,
+       with the interpolation or surface-normal offset in use), so every policy and mesh is
+       covered; with the local policy, radius 0 and no time filter the averages are the
+       samples and nothing extra is computed. With those settings the stress is rho u*^2
+       along the wind at the reference point. Density is still the wall-adjacent cell's.
+       What changes: Moeng runs whose reference is not the wall-adjacent cell, i.e.
+       erf.most.zref or erf.most.k_arr_in above the first cell, or erf.most.zref with
+       erf.most.use_interpolation or erf.most.use_normal_vector. What does not: runs
+       without erf.most.zref and erf.most.k_arr_in; runs whose erf.most.zref lies in the
+       first cell of every level (without interpolation or the normal vector); the custom,
+       bulk_coeff, rico and rotate flux types; the embedded-boundary surface layer.
+       Regression deck that changes: MYNNEDMF_LES_ImplicitCF (erf.most.zref = 10 on 10 m
+       cells, ref_ratio 2: on level 1 the reference is the second cell, at 7.5 m) (#5707)
+
+    -- MOST inputs: erf.most.zref and erf.most.k_arr_in together now stop at start-up on
+       a constant-dz mesh and on a stretched mesh with immersed-forcing terrain, as they
+       already did on a terrain-fitted mesh; zref was used and k_arr_in dropped without a
+       message. (The EB surface layer does not read erf.most.k_arr_in.) No deck sets both. The messages of the reference
+       checks name the input to change (erf.most.zref, erf.most.k_arr_in,
+       erf.most.radius) (#5717)
+
+    -- Boundary planes on a refined level: the velocity normal to a plane-fed face
+       (x-velocity on an x face, y-velocity on a y face) is now rebuilt in each plane cell
+       from the plane value and centered slopes, so that its mean over the fine faces of a
+       plane cell is the plane value. It was interpolated linearly between plane cell
+       centers, whose mean over a plane cell differs from the plane value by the curvature
+       of the profile; the coarse level put the plane value back on its own face at every
+       step, and in anelastic runs the difference in volume flux left through the top of the
+       refined level as a mean vertical velocity that grew in time. New gtests of
+       BndryPlaneIndex and new tests BndryPlanes_AnelasticFineLevelInflowShear_XFace/_YFace.
+       Only runs with a refined level on a plane-fed inflow face change; level 0 and the
+       other components read from the planes do not
+
+    -- MOST on the low z face: a level whose boxes on the surface stop below the
+       reference given by erf.most.zref or erf.most.k_arr_in (averaging radius included)
+       now stops at start-up, naming the inputs. Before, the plane average skipped those
+       columns but still divided by them (a uniform theta of 300 K averaged to 150 K with
+       half the columns cut short), and the local, terrain-fitted and interpolated
+       averages, which read the column in the surface box, read above that box's ghost
+       cells. The plane average of a Cartesian reference reads any box, so with it a
+       higher box over the same columns still holds the reference (boxes chopped in z
+       keep working); with the other averages, boxes chopped in z below the reference now
+       stop too. Runs whose surface boxes hold the reference, which includes every run
+       with the default first cell, do not change (#5718)
+
+    -- MOST reference cell, the same rules on every mesh. The terrain-fitted path
+       (set_k_indices_T, which a stretched mesh without erf.terrain_type also takes) is
+       unchanged; set_k_indices_N, used on a constant-dz mesh and on a stretched mesh with
+       immersed-forcing terrain, now follows it. (1) Without erf.most.zref or
+       erf.most.k_arr_in, a refined level takes its own first cell. Before, every level
+       took the height of level 0's first cell center and the cell whose center lies at or
+       below it, so on a level with a cumulative wall-normal refinement ratio of 3, or of 4
+       and more, the mean wind and u* came from a cell above the wall-adjacent cell the
+       fluxes read, and the Moeng stress fell to a fraction of rho u*^2. (2) A given
+       erf.most.zref selects the cell that holds it (on a face, the cell nearer the wall).
+       Before, it was the cell whose center lies at or below it, a cell lower when
+       erf.most.zref is in the lower half of a cell other than the first, and an
+       erf.most.zref below the first cell center or above the last one aborted. (3) With
+       erf.most.k_arr_in the log law takes the height of each level's own reference cell,
+       not level 0's. (4) With erf.terrain_type = EB and no erf.most.zref, the default
+       height on a refined level is half of that level's dz, not level 0's. What changes:
+       through (1), runs without erf.most.zref or erf.most.k_arr_in with a surface_layer
+       wall, on refined levels that touch it with a cumulative wall-normal refinement
+       ratio of 3, or of 4 and more; through (2), runs that set erf.most.zref in the lower
+       half of a cell other than the first, on any level, or exactly on a face of a
+       stretched level whose stored face rounds just below it; through (3), refined levels
+       with vertical refinement in runs that set erf.most.k_arr_in; through (4), EB runs
+       with vertical refinement and no erf.most.zref. What does not: terrain-fitted meshes
+       (and stretched meshes without erf.terrain_type); level 0 without erf.most.zref; no
+       regression deck's reference cell changes. On a finely refined level the first cell
+       can be thin against the roughness: start-up stops if its center is not above
+       erf.most.z0, where the higher cell used before did not, and a first cell a few z0
+       thick sits low in the log layer; set erf.most.zref above the first cell there.
+       erf.most.radius > 0 now needs erf.most.zref on these meshes too, as on a
+       terrain-fitted mesh (it aborted before, on a less clear assertion), and
+       erf.most.k_arr_in with fewer entries than levels stops at start-up (it read past
+       the end of the list). The line "Reference height for MOST set to" is gone; "MOST
+       reference height at level" gives the height on each level (#5707)
+
+    -- Single precision: an embedded-boundary building map (the mapped building roof in
+       ERF_EBInit.cpp) no longer makes the whole bottom face of the domain an EB surface
+       where there is no building. Such points are put a small offset below the domain,
+       1e-4 of the smallest cell side, but AMReX's GeometryShop treats an implicit
+       function within 16 eps |grad f| (|prob_lo| + domain extent, summed over directions)
+       of zero as on the surface. In float that exceeds the offset (3.6e-4 m against 1e-4 m
+       for a 100 x 80 x 10 m domain of 1 m cells), so every bottom box was cut. The offset
+       is now at least 4x that roundoff. Double precision does not change: there the
+       roundoff floor stays below the old offset unless the domain is more than ~7e9 cells
+       across (#5711)
+
+    -- Single precision: a stretched grid solved from its first layer (erf.initial_dz
+       without erf.grid_stretching_ratio, and the geometric-stretch branch of the wrfinput
+       path) no longer aborts with "Newton iterations to determine the grid stretching
+       factor failed!". The solve asked for the column depth to 1e-4 m, but in float the
+       sum of the layers carries rounding of order nz * epsilon * z_top (0.35 m for 176
+       layers in 16.5 km), so no factor reached it. The solve now also stops when a Newton
+       step no longer changes the factor, and counts that as converged when the residual
+       is within that rounding; the top level is still set to z_top exactly. A grid
+       whose solve reached its tolerance before does not change, which includes every
+       double-precision grid that ran before (#5711)
+
     -- The force-restore ground (erf.radiation.seb_enable with no land-surface model) now
        takes the terrain's shadow and the slope (erf.topo_shading, erf.slope_rad), the
        correction that already reaches SLM and Noah-MP. With TwoStream the ground's absorbed
@@ -38,7 +170,11 @@
        runs change unless the REMORA deck sets its humidity. REMORA converts the relative
        humidity back with the saturation formula of Buck (1981), so with the default Flatau
        correlation its specific humidity is 0.44-0.51% above ERF's (-10 to 35 C, 1015 hPa).
-       Dry runs, and runs that exchange fluxes, do not change (#5690)
+       Dry runs, and runs that exchange fluxes, do not change. Where the atmosphere has no
+       value for an ocean cell (outside ERF's grid, or REMORA land), ERF now sends -1, and
+       REMORA uses its own humidity (remora.air_humidity) there; ERF sent 0.776, REMORA's
+       default, which ignored a humidity set in the REMORA deck. This needs a REMORA that
+       replaces the -1 (#5690, #5701)
 
     -- Two-stream force-restore soil, follow-ups to the audit of #5539-#5673. (1) With
        erf.radiation.seb_moisture_c1_from_soil, snow and a canopy, the snow's sublimation
