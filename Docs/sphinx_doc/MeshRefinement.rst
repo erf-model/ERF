@@ -45,18 +45,20 @@ interpolated coarse values throughout a fine timestep, we also interpolate the s
 the normal momentum on the coarse-fine interface.
 
 A fine face that lies on a physical (non-periodic) domain face is not a coarse-fine face, even where
-the refined level touches the domain face.  In an anelastic run the projection of a refined level
-first fills the level's momenta on the coarse-fine interface from the coarse level, and that fill
-also reaches the fine faces on the domain face.  On an inflow face (``<face>.type = "Inflow"``) the
-normal momentum is a boundary value, which the projection keeps: ERF therefore keeps the boundary
-value on those fine faces across the fill, so that the momentum the projection balances is the one
-every later fill and the scalar advection see.  This matters when the inflow varies along the face,
-as with ``erf.input_bndry_planes``; with a uniform ``<face>.velocity`` the boundary value and the
-value interpolated from the coarse level agree.  The fine faces on an outflow face, which the
-projection corrects, are still set by the fill before the solve.
+the refined level touches the domain face.  On an anelastic or pseudo-incompressible level, every
+fill of the level's momenta on the coarse-fine interface from the coarse level (at the start of a
+fine step, and in the projection before it solves) also reaches the fine faces on the domain face;
+ERF keeps the level's own normal momentum on those faces across the fill, whatever the boundary
+type.  On an inflow face (``<face>.type = "Inflow"``) that is the boundary value, which the
+projection keeps, so the momentum the projection balances is the one every later fill and the
+scalar advection see.  This matters when the inflow varies along the face, as with
+``erf.input_bndry_planes``; with a uniform ``<face>.velocity`` the boundary value and the value
+interpolated from the coarse level agree.  On an outflow face it is the value the
+last projection balanced against the cells next to it; taking the coarse value there instead left a
+divergence in the last fine column for the first stage of the next step to advect with.
 
-On such a face the boundary value of a refined level must also carry the flux of the coarse level
-through it.  The coarse level's faces under the refined level are averaged down from the fine faces,
+On an inflow face fed by boundary planes the boundary value of a refined level must also carry the
+flux of the coarse level through it.  The coarse level's faces under the refined level are averaged down from the fine faces,
 and the coarse level sets its own face on the inflow face again at every step; a difference between
 the two is left in the first coarse column, and the coarse projection sends it out through the
 uncovered coarse level, the top of the refined level included.  So the normal velocity on the fine
