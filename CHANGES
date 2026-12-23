@@ -13,6 +13,30 @@
        inflow and wall faces, which set it again after the fill, fully compressible
        levels and runs without such a level do not change (item 1 of #5671)
 
+    -- Boundary planes on a refined level: the velocity normal to a plane-fed face
+       (x-velocity on an x face, y-velocity on a y face) is now rebuilt in each plane cell
+       from the plane value and centered slopes, so that its mean over the fine faces of a
+       plane cell is the plane value. It was interpolated linearly between plane cell
+       centers, whose mean over a plane cell differs from the plane value by the curvature
+       of the profile; the coarse level put the plane value back on its own face at every
+       step, and in anelastic runs the difference in volume flux left through the top of the
+       refined level as a mean vertical velocity that grew in time. New gtests of
+       BndryPlaneIndex and new tests BndryPlanes_AnelasticFineLevelInflowShear_XFace/_YFace.
+       Only runs with a refined level on a plane-fed inflow face change; level 0 and the
+       other components read from the planes do not
+
+    -- MOST on the low z face: a level whose boxes on the surface stop below the
+       reference given by erf.most.zref or erf.most.k_arr_in (averaging radius included)
+       now stops at start-up, naming the inputs. Before, the plane average skipped those
+       columns but still divided by them (a uniform theta of 300 K averaged to 150 K with
+       half the columns cut short), and the local, terrain-fitted and interpolated
+       averages, which read the column in the surface box, read above that box's ghost
+       cells. The plane average of a Cartesian reference reads any box, so with it a
+       higher box over the same columns still holds the reference (boxes chopped in z
+       keep working); with the other averages, boxes chopped in z below the reference now
+       stop too. Runs whose surface boxes hold the reference, which includes every run
+       with the default first cell, do not change (#5718)
+
     -- MOST reference cell, the same rules on every mesh. The terrain-fitted path
        (set_k_indices_T, which a stretched mesh without erf.terrain_type also takes) is
        unchanged; set_k_indices_N, used on a constant-dz mesh and on a stretched mesh with
