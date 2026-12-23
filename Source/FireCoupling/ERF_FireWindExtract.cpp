@@ -1,4 +1,6 @@
 #include <ERF_FireWindExtract.H>
+#include <ERF_FireSurfaceHeight.H>
+#include <memory>
 
 using namespace amrex;
 
@@ -405,4 +407,49 @@ void extract_fire_wind_k0(
     u_k0.FillBoundary(geom.periodicity());
     v_k0.FillBoundary(geom.periodicity());
     h_k0.FillBoundary(geom.periodicity());
+}
+
+void overlay_finer_level_wind (MultiFab& fire_wind_ref,
+                               MultiFab& fire_wind_extract_z,
+                               const std::vector<FireFinerLevel>& finer_levels,
+                               const FireGrid& fg,
+                               Real z_ref,
+                               const MultiFab* z_ref_cell,
+                               int wind_interp,
+                               Real z_sample,
+                               Real z0_log,
+                               bool below_first_log)
+{
+    for (const FireFinerLevel& level : finer_levels) {
+        const FireGridOverFinerLevel over = create_fire_grid_over_finer_level(fg, level);
+        const BoxArray& ba = over.fg.ba;
+        const DistributionMapping& dm = over.fg.dm;
+        if (over.fg.C > 1 && wind_interp != 0) {
+            Abort("[FIRE] erf.fire.finest_level_coupling with more than one fire cell per column of level "
+                  + std::to_string(level.lev) + " needs erf.fire.wind_interp = nearest");
+        }
+
+        MultiFab wind(ba, dm, 2, 0), extract_z(ba, dm, 1, 0), surface_z(ba, dm, 1, 0), col_ground(ba, dm, 4, 0);
+        compute_fire_surface_height(surface_z, level.z_phys_nd, level.geom, over.fg);
+        compute_fire_column_grounds(col_ground, level.z_phys_nd, level.geom, over.fg);
+        std::unique_ptr<MultiFab> z_ref_over;
+        if (z_ref_cell) {
+            z_ref_over = std::make_unique<MultiFab>(ba, dm, 1, 0);
+            z_ref_over->shift(over.offset);
+            z_ref_over->ParallelCopy(*z_ref_cell, 0, 0, 1);
+            z_ref_over->shift(-over.offset);
+        }
+
+        // One fire cell per column is centered on it, where bilinear gives that column's wind: nearest
+        // is the same without reading the ghost columns, which this level fills only in its own step
+        const int nz = level.ba.minimalBox().bigEnd(2) + 1;
+        fill_fire_wind_from_interpolation(wind, extract_z, *level.xvel, *level.yvel, *level.z_phys_cc,
+                                          surface_z, col_ground, over.fg, z_ref, nz, z_ref_over.get(),
+                                          0, nullptr, nullptr, z_sample, z0_log, below_first_log, nullptr);
+
+        wind.shift(over.offset);
+        extract_z.shift(over.offset);
+        fire_wind_ref.ParallelCopy(wind, 0, 0, 2);
+        fire_wind_extract_z.ParallelCopy(extract_z, 0, 0, 1);
+    }
 }

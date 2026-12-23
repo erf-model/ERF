@@ -25,6 +25,9 @@ struct FireCouplingParams
     int         grid_ratio            = 5;
     /// erf.fire.anchor_level: the level the fire grid refines, -1 = the finest
     int         anchor_level          = -1;
+    /// erf.fire.finest_level_coupling: where levels finer than the fire grid's cover it, take the
+    /// wind from the finest of them and put the heat, vapor and smoke into each of them too
+    bool        finest_level_coupling = false;
     /// erf.fire.coupling_type: passive, lagged or synchronous
     std::string coupling_type         = "lagged";
     /// erf.fire.heat_flux_alfg: e-folding height of the injected heat [m]

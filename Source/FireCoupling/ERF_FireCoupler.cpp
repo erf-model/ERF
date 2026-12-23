@@ -31,7 +31,7 @@ namespace {
 // Where the fire grid sits, printed once at start-up, and the warning when a
 // finer level covers part of it: the fire then reads that level's coarser wind,
 // and its heat on this level is replaced by the finer level's average-down.
-void report_fire_region(const ERF& erf, int lev, const FireGrid& fg)
+void report_fire_region(const ERF& erf, int lev, const FireGrid& fg, bool finest_level_coupling)
 {
     const Geometry& g = fg.geom;
     amrex::Print() << "[FIRE] Fire grid on level " << lev << " of 0-" << erf.finestLevel()
@@ -57,6 +57,12 @@ void report_fire_region(const ERF& erf, int lev, const FireGrid& fg)
         if (b.ok()) { covered += b.numPts(); }
     }
     const amrex::Real share = amrex::Real(covered) / amrex::Real(region.numPts());
+    if (finest_level_coupling) {
+        amrex::Print() << "[FIRE] erf.fire.finest_level_coupling: level " << lev + 1 << " covers " << 100.0 * share
+                       << " % of the fire grid; there the fire reads the wind of the finest level over each fire"
+                       << " cell, and its fluxes go into every level under it\n";
+        return;
+    }
     amrex::Print() << "[FIRE] WARNING: the fire grid is on level " << lev << " but the finest level is "
                    << erf.finestLevel() << " (erf.fire.anchor_level = " << lev << "), and level " << lev + 1
                    << " covers " << 100.0 * share << " % of the fire grid. The fire reads the wind of level "
@@ -94,7 +100,7 @@ FireCoupler::initialize (const ERF& erf,
     FireGrid fg = create_fire_grid(erf.boxArray(lev), erf.DistributionMap(lev),
                                    erf.Geom(lev), m_params.grid_ratio);
     fg.lev = lev;
-    report_fire_region(erf, lev, fg);
+    report_fire_region(erf, lev, fg, m_params.finest_level_coupling);
     set_fire_grid(lev, fg, erf.boxArray(lev), erf.DistributionMap(lev), erf.Geom(lev));
 
     m_engine->initialize(erf, lev, m_fg, surface_layer, z_phys_nd_atm);
@@ -141,7 +147,8 @@ FireCoupler::advance (double time_d, double dt_d,
                       const MultiFab& z_phys_cc,
                       const BoxArray& ba2d,
                       const Geometry& geom,
-                      const SurfacePrecipAccumulationSources& precip_sources)
+                      const SurfacePrecipAccumulationSources& precip_sources,
+                      const std::vector<FireFinerLevel>* finer_levels)
 {
     // ERF keeps its time and step in double. The engine gets the time in
     // double too, as the flood engine does (in single precision a float time
@@ -187,7 +194,7 @@ FireCoupler::advance (double time_d, double dt_d,
     const FireForcing forcing{time, dt,
                               post_dycore ? xvel_new : xvel_old,
                               post_dycore ? yvel_new : yvel_old,
-                              z_phys_cc, T_atm_k0, RH_atm_k0, precip_accum_k0.get()};
+                              z_phys_cc, T_atm_k0, RH_atm_k0, precip_accum_k0.get(), finer_levels};
     m_engine->advance(forcing);
     // time + dt[lev] in double, as ERF::timeStep sets t_new[lev]
     m_fields_time = time_d + dt_d;
@@ -202,7 +209,7 @@ FireCoupler::advance (double time_d, double dt_d,
     // Runge-Kutta source term (add_sources). This applies in both lagged and
     // synchronous modes; in passive mode the buffer keeps its zero unless the
     // smoke tracer needs it.
-    update_flux_buffer(geom);
+    update_flux_buffer(geom, finer_levels);
 }
 
 void
@@ -238,8 +245,9 @@ FireCoupler::fill_plot_var (const std::string& name, MultiFab& dst, int dcomp, i
 }
 
 void
-FireCoupler::update_flux_buffer (const Geometry& geom_atm)
+FireCoupler::update_flux_buffer (const Geometry& geom_atm, const std::vector<FireFinerLevel>* finer_levels)
 {
+    m_finer.clear();
     if (!m_params.injects_flux() && !m_params.smoke_enable) {
         if (m_params.fire_debug) {
             amrex::Print() << "[FIRE DEBUG] Skipping flux buffer update: coupling_type is passive (injects_flux=false) and smoke_enable=false" << std::endl;
@@ -278,6 +286,32 @@ FireCoupler::update_flux_buffer (const Geometry& geom_atm)
     // fire grid and keep the zero they were allocated with.
     fire_fill_boundary(*m_Q_atm_prev, geom_atm);
     fire_fill_boundary(*m_Q_lat_atm_prev, geom_atm);
+
+    // The same fluxes on the columns of every finer level, each averaged from its own fire cells
+    if (!finer_levels) { return; }
+    for (const FireFinerLevel& level : *finer_levels) {
+        const FireGridOverFinerLevel over = create_fire_grid_over_finer_level(m_fg, level);
+        BoxArray ba2d = level.ba;
+        ba2d.coarsen(IntVect(1, 1, level.geom.Domain().length(2)));
+        FinerFlux flux{level.lev,
+                       std::make_unique<MultiFab>(ba2d, over.fg.dm, 1, m_Q_atm_prev->nGrowVect()),
+                       std::make_unique<MultiFab>(ba2d, over.fg.dm, 1, m_Q_atm_prev->nGrowVect())};
+        MultiFab on_fire_cells(over.fg.ba, over.fg.dm, 1, 0);
+        const bool use_latent = m_params.inject_latent && fluxes.latent;
+        for (const auto& [src, dst] : {std::pair<const MultiFab*, MultiFab*>{fluxes.sensible, flux.sensible.get()},
+                                       std::pair<const MultiFab*, MultiFab*>{use_latent ? fluxes.latent : nullptr,
+                                                                             flux.latent.get()}}) {
+            dst->setVal(0.0_rt);
+            if (!src) { continue; }
+            on_fire_cells.shift(over.offset);
+            on_fire_cells.ParallelCopy(*src, 0, 0, 1);
+            on_fire_cells.shift(-over.offset);
+            coarsen_fire_flux_to_atm(*dst, on_fire_cells, level.geom, over.fg);
+            // columns outside the level's boxes keep zero, as on a refined fire level
+            fire_fill_boundary(*dst, level.geom);
+        }
+        m_finer.push_back(std::move(flux));
+    }
 }
 
 void
@@ -287,18 +321,31 @@ FireCoupler::add_sources (MultiFab& cc_source,
                           const MultiFab* z_phys_nd,
                           const Geometry& geom,
                           bool has_moisture,
-                          int step)
+                          int step,
+                          int lev)
 {
+    // The fluxes on this level's columns: the fire grid's level, or a finer one
+    const int nf = finer_index(lev);
+    const bool on_fire_level = (nf < 0);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!on_fire_level || lev < 0 || lev == m_lev,
+                                     "[FIRE] add_sources: this level holds no fire fluxes");
+    const MultiFab* Q_atm     = on_fire_level ? m_Q_atm_prev.get()     : m_finer[nf].sensible.get();
+    const MultiFab* Q_lat_atm = on_fire_level ? m_Q_lat_atm_prev.get() : m_finer[nf].latent.get();
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(on_fire_level ||
+        (surface_same_columns(cc_source.boxArray(), Q_atm->boxArray()) &&
+         cc_source.DistributionMap() == Q_atm->DistributionMap()),
+        "[FIRE] erf.fire.finest_level_coupling: a finer level was regridded after the fire's step");
+
     // Heat and vapor, with the WRF-Fire profile (ERF_FireAtmCoupling.H)
-    if (m_params.injects_flux() && m_Q_atm_prev && m_params.fire_atm_feedback > 0.0_rt) {
+    if (m_params.injects_flux() && Q_atm && m_params.fire_atm_feedback > 0.0_rt) {
         if (m_params.fire_debug) {
             amrex::Print() << "[FIRE DEBUG] Applying fire coupling to atmosphere (coupling_type="
                            << m_params.coupling_type << ", feedback=" << m_params.fire_atm_feedback
-                           << ", max_Q_prev=" << m_Q_atm_prev->max(0) << " W/m2)" << std::endl;
+                           << ", max_Q_prev=" << Q_atm->max(0) << " W/m2)" << std::endl;
         }
 
         const MultiFab* Q_lat_ptr = (m_params.inject_latent && has_moisture)
-            ? m_Q_lat_atm_prev.get() : nullptr;
+            ? Q_lat_atm : nullptr;
 
         // Pass fire_debug so apply_fire_tendency_to_cc_source prints tendency diagnostics.
         // With fire_debug=true you will see per-RK-stage output:
@@ -306,7 +353,7 @@ FireCoupler::add_sources (MultiFab& cc_source,
         //   [FIRE COUPLING] RhoTheta tendency sum=...  max=...  expected_surface_max=...
         apply_fire_tendency_to_cc_source(
             cc_source,
-            *m_Q_atm_prev,
+            *Q_atm,
             Q_lat_ptr,
             z_phys_cc,
             z_phys_nd,
@@ -317,8 +364,8 @@ FireCoupler::add_sources (MultiFab& cc_source,
             has_moisture,
             m_params.fire_debug,
             m_params.source_mode == "add",
-            m_engine->heat_open_fraction_atm(),
-            m_engine->roof_height_atm(),
+            on_fire_level ? m_engine->heat_open_fraction_atm() : nullptr,
+            on_fire_level ? m_engine->roof_height_atm() : nullptr,
             m_params.heat_open_fraction,
             m_params.heat_tendency_density,
             m_params.heat_tendency_exner,
@@ -327,10 +374,10 @@ FireCoupler::add_sources (MultiFab& cc_source,
 
     // The smoke tracer, after the heat: proportional to the fuel burnt, which
     // the engine's heat per kilogram recovers from the lagged sensible flux
-    if (m_params.smoke_enable && m_Q_atm_prev) {
+    if (m_params.smoke_enable && Q_atm) {
         inject_smoke_from_fire(
             cc_source,
-            *m_Q_atm_prev,
+            *Q_atm,
             z_phys_nd,
             geom,
             m_params.smoke_emission_factor,

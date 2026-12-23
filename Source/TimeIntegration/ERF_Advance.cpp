@@ -648,10 +648,25 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
         const SurfacePrecipAccumulationSources precip_sources =
             micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
                   : SurfacePrecipAccumulationSources{};
+        // erf.fire.finest_level_coupling: the levels above this one, which take their steps after it, so
+        // that vars_new holds their state at the start of this step
+        std::vector<FireFinerLevel> finer_levels;
+        const bool use_finer = m_fire_coupler->params().finest_level_coupling;
+        if (use_finer) {
+            int ratio = 1;
+            for (int l = lev+1; l <= finest_level; ++l) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(refRatio(l-1)[0] == refRatio(l-1)[1],
+                    "[FIRE] erf.fire.finest_level_coupling needs the same refinement ratio in x and y");
+                ratio *= refRatio(l-1)[0];
+                finer_levels.push_back(FireFinerLevel{l, ratio, &vars_new[l][Vars::xvel], &vars_new[l][Vars::yvel],
+                                                      z_phys_cc[l].get(), z_phys_nd[l].get(), grids[l], geom[l]});
+            }
+        }
         m_fire_coupler->advance(time, dt_lev, S_old,
                                 vars_old[lev][Vars::xvel], vars_old[lev][Vars::yvel],
                                 vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel],
-                                *z_phys_cc[lev], ba2d[lev], Geom(lev), precip_sources);
+                                *z_phys_cc[lev], ba2d[lev], Geom(lev), precip_sources,
+                                use_finer ? &finer_levels : nullptr);
     }
 #endif
 

@@ -34,6 +34,7 @@ FireCouplingParams::read ()
     read_surface_coupling_common(pp, fire_coupling_names(), fire_engine_names(),
                                  c.enable, c.grid_ratio, c.anchor_level, c.engine);
 
+    pp.query("finest_level_coupling", c.finest_level_coupling);
     pp.query("heat_flux_alfg", c.heat_flux_alfg);
     pp.query("fire_atm_feedback", c.fire_atm_feedback);
     pp.query("coupling_type", c.coupling_type);
@@ -55,6 +56,14 @@ FireCouplingParams::read ()
     if (c.heat_in_bottom_cell() && pp.contains("heat_flux_alfg")) {
         amrex::Print() << "[FIRE] WARNING: erf.fire.heat_flux_alfg is ignored with"
                        << " erf.fire.heat_profile = bottom_cell\n";
+    }
+    if (c.finest_level_coupling && c.is_synchronous()) {
+        fail("erf.fire.finest_level_coupling needs erf.fire.coupling_type = lagged or passive: the finer"
+             " levels have not taken the step yet when the fire advances, so there is no wind after it");
+    }
+    if (c.finest_level_coupling && c.heat_open_fraction) {
+        fail("erf.fire.finest_level_coupling cannot be combined with erf.fire.heat_open_fraction"
+             " (the engine reports the open fraction on the fire grid's level only)");
     }
     // The keys of the heat injection, given with passive coupling, which
     // injects no heat: warn once per key

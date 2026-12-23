@@ -1,6 +1,7 @@
 #ifndef ERF_FIRE_WIND_EXTRACT_H
 #define ERF_FIRE_WIND_EXTRACT_H
 
+#include <vector>
 #include <AMReX_MultiFab.H>
 #include <AMReX_Geometry.H>
 #include <cmath>
@@ -186,5 +187,27 @@ void extract_fire_wind_k0(
     const amrex::MultiFab& z_phys_cc,
     const amrex::MultiFab* z_phys_nd,
     const amrex::Geometry& geom);
+
+/**
+ * Replace the wind of every fire cell under a finer level by the wind of the finest level over it
+ * (erf.fire.finest_level_coupling), sampled as fill_fire_wind_from_interpolation does on that level.
+ *
+ * @param[in,out] fire_wind_ref     Wind (u, v) on the anchor fire grid [m/s]
+ * @param[in,out] fire_wind_extract_z  Height sampled [m]
+ * @param[in]     finer_levels      The levels above the fire grid's, coarsest first
+ * @param[in]     fg                The anchor fire grid
+ * The rest as in fill_fire_wind_from_interpolation. With more than one fire cell per column of the
+ * finer level only wind_interp = nearest is supported.
+ */
+void overlay_finer_level_wind (amrex::MultiFab& fire_wind_ref,
+                               amrex::MultiFab& fire_wind_extract_z,
+                               const std::vector<FireFinerLevel>& finer_levels,
+                               const FireGrid& fg,
+                               amrex::Real z_ref,
+                               const amrex::MultiFab* z_ref_cell,
+                               int wind_interp,
+                               amrex::Real z_sample,
+                               amrex::Real z0_log,
+                               bool below_first_log);
 
 #endif

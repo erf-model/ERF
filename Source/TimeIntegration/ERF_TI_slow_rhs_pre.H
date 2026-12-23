@@ -198,7 +198,8 @@
         // on the level the fire grid refines; coarser levels get it by average-down.
         // The heat and vapor with the WRF-Fire profile, then the smoke tracer,
         // proportional to the fuel burnt (FireCoupler::add_sources).
-        if (m_fire_coupler && level == m_fire_coupler->level()) {
+        // With erf.fire.finest_level_coupling the levels above the fire grid's take them too.
+        if (m_fire_coupler && m_fire_coupler->injects_on(level)) {
             bool has_moisture = (solverChoice.moisture_type != MoistureType::None);
             m_fire_coupler->add_sources(cc_src,
                                         S_old[IntVars::cons],
@@ -206,7 +207,7 @@
                                         zpn_to_use,
                                         fine_geom,
                                         has_moisture,
-                                        istep[level]);
+                                        istep[level], level);
         }
 #endif
 

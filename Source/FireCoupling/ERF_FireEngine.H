@@ -73,6 +73,9 @@ struct FireForcing
     const amrex::MultiFab& T_k0;          ///< Air temperature at k = 0 [K] (theta times Exner), before the dycore
     const amrex::MultiFab& RH_k0;         ///< Relative humidity at k = 0 [0-1], before the dycore
     const amrex::MultiFab* precip_accum_k0; ///< Surface precipitation accumulated since t = 0 [kg/m2] after this step's microphysics, or nullptr unless the engine asks for it (FireEngine::wants_surface_precip)
+    /// The levels above the fire grid's, coarsest first, with erf.fire.finest_level_coupling; nullptr
+    /// otherwise. An engine that reads the wind takes it from the finest of them over each fire cell.
+    const std::vector<FireFinerLevel>* finer_levels = nullptr;
 };
 
 /**

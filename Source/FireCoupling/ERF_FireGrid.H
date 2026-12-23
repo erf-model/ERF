@@ -59,6 +59,40 @@ FireGrid create_fire_grid(const amrex::BoxArray& ba_atm,
                           int C);
 
 /**
+ * @struct FireFinerLevel
+ * @brief One atmospheric level above the fire grid's, for erf.fire.finest_level_coupling
+ *
+ * The state is the level's latest: the fire advances with its own level's step, before the finer
+ * levels take theirs, so it is the state at the start of that step.
+ */
+struct FireFinerLevel
+{
+    int                    lev;        ///< AMR level
+    int                    ratio;      ///< cells of this level per cell of the fire grid's level, in x and y
+    const amrex::MultiFab* xvel;       ///< x-velocity on x-faces [m/s]
+    const amrex::MultiFab* yvel;       ///< y-velocity on y-faces [m/s]
+    const amrex::MultiFab* z_phys_cc;  ///< cell-center height [m]
+    const amrex::MultiFab* z_phys_nd;  ///< nodal height [m]
+    amrex::BoxArray        ba;         ///< the level's boxes
+    amrex::Geometry        geom;       ///< the level's geometry
+};
+
+/**
+ * The fire cells over the boxes of a finer level, paired with that level's columns and owners.
+ * Cell (i, j) of fg is cell (i, j) + offset of the anchor fire grid, so a field moves between the
+ * two with FabArray::shift and ParallelCopy. The anchor grid must be at least as fine as the level:
+ * erf.fire.grid_ratio a multiple of the refinement ratio.
+ */
+struct FireGridOverFinerLevel
+{
+    FireGrid       fg;
+    amrex::IntVect offset;
+};
+
+FireGridOverFinerLevel create_fire_grid_over_finer_level (const FireGrid& anchor,
+                                                          const FireFinerLevel& level);
+
+/**
  * Exchange the ghost cells of a fire-grid MultiFab and fill the ones outside a
  * non-periodic face of the domain by copying the nearest interior value
  * (surface_fill_boundary).

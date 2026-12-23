@@ -102,6 +102,11 @@ public:
      * @param[in] ba2d            The level's boxes coarsened to one cell in z
      * @param[in] geom            Geometry of the level
      * @param[in] precip_sources  The microphysics surface precipitation accumulators of the level
+     * @param[in] finer_levels    The levels above it, coarsest first (erf.fire.finest_level_coupling), or
+     *                            nullptr. The fluxes of this step are averaged onto their columns, and the
+     *                            finer levels inject them over the substeps that follow, inside the same
+     *                            interval. The buffers are rebuilt here every step, on whatever boxes those
+     *                            levels have, so a regrid before the step and a restart need nothing more.
      */
     void advance (double time, double dt,
                   const amrex::MultiFab& S_old,
@@ -110,7 +115,8 @@ public:
                   const amrex::MultiFab& z_phys_cc,
                   const amrex::BoxArray& ba2d,
                   const amrex::Geometry& geom,
-                  const SurfacePrecipAccumulationSources& precip_sources);
+                  const SurfacePrecipAccumulationSources& precip_sources,
+                  const std::vector<FireFinerLevel>* finer_levels = nullptr);
 
     /**
      * @brief Inject the lagged fire heat, vapor and smoke into the cell sources
@@ -131,6 +137,7 @@ public:
      * @param[in]     geom          Geometry of the level
      * @param[in]     has_moisture  The vapor source exists
      * @param[in]     step          Step of the level, for the debug output
+     * @param[in]     lev           The level, -1 for the fire grid's
      */
     void add_sources (amrex::MultiFab& cc_source,
                       const amrex::MultiFab& S_old,
@@ -138,7 +145,12 @@ public:
                       const amrex::MultiFab* z_phys_nd,
                       const amrex::Geometry& geom,
                       bool has_moisture,
-                      int step);
+                      int step,
+                      int lev = -1);
+
+    /// Whether level lev takes the fire's fluxes: the fire grid's level, and with
+    /// erf.fire.finest_level_coupling every level above it.
+    bool injects_on (int lev) const { return lev == m_lev || finer_index(lev) >= 0; }
 
     /**
      * @brief Write the fire to a checkpoint: the engine's state
@@ -224,12 +236,35 @@ public:
      *        outside the fire region. Allocated at initialize, so never null afterwards.
      */
     const amrex::MultiFab* get_Q_atm_prev () const { return m_Q_atm_prev.get(); }
+    /// The same on level lev: the fire grid's, or a finer one that injects_on() accepts.
+    const amrex::MultiFab* get_Q_atm_prev (int lev) const
+    {
+        const int n = finer_index(lev);
+        return (n >= 0) ? m_finer[n].sensible.get() : m_Q_atm_prev.get();
+    }
     /// Latent heat flux [W/m2] of the previous fire step, laid out as get_Q_atm_prev().
     const amrex::MultiFab* get_Q_lat_atm_prev () const { return m_Q_lat_atm_prev.get(); }
 
 private:
     /// Average the engine's fluxes onto the atmospheric columns for the next step.
-    void update_flux_buffer (const amrex::Geometry& geom_atm);
+    void update_flux_buffer (const amrex::Geometry& geom_atm,
+                             const std::vector<FireFinerLevel>* finer_levels);
+
+    /// The fluxes on the columns of one level above the fire grid's
+    struct FinerFlux
+    {
+        int lev;
+        std::unique_ptr<amrex::MultiFab> sensible;  ///< [W/m2]
+        std::unique_ptr<amrex::MultiFab> latent;    ///< [W/m2]
+    };
+    std::vector<FinerFlux> m_finer;  ///< erf.fire.finest_level_coupling, rebuilt every step; empty otherwise
+
+    /// Index of level lev in m_finer, -1 when it is not there
+    int finer_index (int lev) const
+    {
+        for (int n = 0; n < static_cast<int>(m_finer.size()); ++n) { if (m_finer[n].lev == lev) { return n; } }
+        return -1;
+    }
 
     FireCouplingParams          m_params;
     std::unique_ptr<FireEngine> m_engine;
