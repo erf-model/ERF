@@ -35,6 +35,9 @@ FireCouplingParams::read ()
                                  c.enable, c.grid_ratio, c.anchor_level, c.engine);
 
     pp.query("finest_level_coupling", c.finest_level_coupling);
+    pp.queryarr("refine_margin", c.refine_margin);
+    pp.query("refine_snap", c.refine_snap);
+    pp.query("refine_log_file", c.refine_log_file);
     pp.query("heat_flux_alfg", c.heat_flux_alfg);
     pp.query("fire_atm_feedback", c.fire_atm_feedback);
     pp.query("coupling_type", c.coupling_type);
@@ -64,6 +67,24 @@ FireCouplingParams::read ()
     if (c.finest_level_coupling && c.heat_open_fraction) {
         fail("erf.fire.finest_level_coupling cannot be combined with erf.fire.heat_open_fraction"
              " (the engine reports the open fraction on the fire grid's level only)");
+    }
+    if (!c.refine_margin.empty()) {
+        if (c.refine_margin.size() != 4) {
+            fail("erf.fire.refine_margin needs four values [m]: x low, x high, y low, y high; got "
+                 + std::to_string(c.refine_margin.size()));
+        }
+        for (auto m : c.refine_margin) { nonneg("refine_margin", m); }
+        if (c.refine_snap < 1) { fail("erf.fire.refine_snap must be >= 1, got " + std::to_string(c.refine_snap)); }
+        if (!c.finest_level_coupling || c.anchor_level < 0 || !c.is_lagged()) {
+            fail("erf.fire.refine_margin needs erf.fire.finest_level_coupling = true, erf.fire.anchor_level set to"
+                 " the level below the one that follows the fire, and erf.fire.coupling_type = lagged");
+        }
+        int max_level = 0;
+        amrex::ParmParse("amr").query("max_level", max_level);
+        if (max_level != c.anchor_level + 1) {
+            fail("erf.fire.refine_margin moves one level: amr.max_level must be erf.fire.anchor_level + 1, got "
+                 + std::to_string(max_level) + " and " + std::to_string(c.anchor_level));
+        }
     }
     // The keys of the heat injection, given with passive coupling, which
     // injects no heat: warn once per key

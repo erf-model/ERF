@@ -502,6 +502,41 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
         Gpu::streamSynchronize();
     } // loop over criteria
 
+#ifdef ERF_USE_FIRE
+    // ********************************************************************************************
+    // One rectangle that follows the fire (erf.fire.refine_margin). Added to the indicators above:
+    //    a box of theirs that sets the grids at the start needs an end_time to let go of them
+    // ********************************************************************************************
+    if (m_fire_coupler && levc == m_fire_coupler->params().anchor_level &&
+        !m_fire_coupler->params().refine_margin.empty())
+    {
+        Box current;
+        if (levc < finest_level) { current = amrex::coarsen(grids[levc+1].minimalBox(), ref_ratio[levc]); }
+        Box target = m_fire_coupler->refined_box(current, geom[levc], time);
+        if (target.ok()) {
+            const int snap = m_fire_coupler->params().refine_snap;
+            const Box& domain = geom[levc].Domain();
+            const IntVect& buffer = nErrorBufVect(levc);
+            for (int d = 0; d < 2; ++d) {
+                const int block = amrex::max(1, blocking_factor[levc+1][d] / ref_ratio[levc][d]);
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(snap % block == 0,
+                    "[FIRE] erf.fire.refine_snap must be a multiple of amr.blocking_factor / amr.ref_ratio");
+                // AmrMesh grows the tags by the error buffer: take it off, except at the domain
+                //    faces, where the buffer is cut
+                if (target.smallEnd(d) > domain.smallEnd(d)) { target.growLo(d, -buffer[d]); }
+                if (target.bigEnd(d)   < domain.bigEnd(d))   { target.growHi(d, -buffer[d]); }
+            }
+            auto const& tag_ma = tags.arrays();
+            const Box tag_box = target;
+            ParallelFor(tags, [=] AMREX_GPU_DEVICE (int bi, int i, int j, int k) noexcept
+            {
+                if (tag_box.contains(i,j,k)) { tag_ma[bi](i,j,k) = tagval; }
+            });
+            Gpu::streamSynchronize();
+        }
+    }
+#endif
+
     // ********************************************************************************************
     // Refinement based on 2d distance from the "eye" which is defined here as the (x,y) location of
     //    the integrated qv

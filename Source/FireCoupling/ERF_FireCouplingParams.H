@@ -28,6 +28,16 @@ struct FireCouplingParams
     /// erf.fire.finest_level_coupling: where levels finer than the fire grid's cover it, take the
     /// wind from the finest of them and put the heat, vapor and smoke into each of them too
     bool        finest_level_coupling = false;
+    /// erf.fire.refine_margin: four distances [m] (x low, x high, y low, y high side). When given, and
+    /// with erf.regrid_int > 0, the level above the fire grid's is one rectangle that covers
+    /// every burned cell (level set below zero) and keeps at least these distances from them (FireCoupler::refined_box).
+    /// Empty (the default): the fire tags nothing.
+    std::vector<amrex::Real> refine_margin;
+    /// erf.fire.refine_snap: the sides of the rectangle sit on multiples of this many cells of the fire
+    /// grid's level, so that it moves in steps rather than at every regrid
+    int         refine_snap           = 4;
+    /// erf.fire.refine_log_file: CSV of the rectangle and of the burned area's extent at every regrid check
+    std::string refine_log_file       = "fire_refinement.csv";
     /// erf.fire.coupling_type: passive, lagged or synchronous
     std::string coupling_type         = "lagged";
     /// erf.fire.heat_flux_alfg: e-folding height of the injected heat [m]

@@ -12,6 +12,10 @@
 #include <AMReX_PlotFileUtil.H>
 #include <AMReX_Utility.H>
 #include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <limits>
 #include <sstream>
 #include <type_traits>
 #include <utility>
@@ -137,6 +141,81 @@ FireCoupler::set_fire_grid (int lev, const FireGrid& fg,
     m_Q_lat_atm_prev = std::make_unique<MultiFab>(ba_atm_2d, dm_atm, 1, ng_flux);
     m_Q_atm_prev->setVal(0.0_rt);
     m_Q_lat_atm_prev->setVal(0.0_rt);
+}
+
+Box
+FireCoupler::refined_box (const Box& current, const Geometry& geom, Real time) const
+{
+    if (m_params.refine_margin.empty() || !m_Q_atm_prev) { return Box(); }
+
+    const MultiFab* level_set = m_engine->level_set();
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(level_set != nullptr,
+        "[FIRE] erf.fire.refine_margin needs a fire engine with a level set");
+    const auto& phi = level_set->const_arrays();
+    const int big = std::numeric_limits<int>::max();
+    const int C = m_fg.C, lo_x = m_fg.atm_lo[0], lo_y = m_fg.atm_lo[1];
+    // Extent of the burned cells, in columns of the fire grid's level
+    auto r = ParReduce(TypeList<ReduceOpMin,ReduceOpMin,ReduceOpMax,ReduceOpMax>{}, TypeList<int,int,int,int>{},
+                       *level_set, IntVect(0),
+        [=] AMREX_GPU_DEVICE (int n, int i, int j, int k) noexcept -> GpuTuple<int,int,int,int>
+        {
+            if (phi[n](i,j,k) < Real(0.0)) {
+                const int ic = i / C + lo_x, jc = j / C + lo_y;
+                return {ic, jc, ic, jc};
+            }
+            return {big, big, -big, -big};
+        });
+    int ilo = amrex::get<0>(r), jlo = amrex::get<1>(r), ihi = amrex::get<2>(r), jhi = amrex::get<3>(r);
+    ParallelDescriptor::ReduceIntMin(ilo);
+    ParallelDescriptor::ReduceIntMin(jlo);
+    ParallelDescriptor::ReduceIntMax(ihi);
+    ParallelDescriptor::ReduceIntMax(jhi);
+
+    const Box& domain = geom.Domain();
+    Box box = current;
+    const bool burned = (ihi >= ilo) && (jhi >= jlo);
+    if (burned) {
+        const int snap = m_params.refine_snap;
+        Box needed(IntVect(ilo, jlo, domain.smallEnd(2)), IntVect(ihi, jhi, domain.bigEnd(2)));
+        for (int d = 0; d < 2; ++d) {
+            const auto cells = [&](Real m) { return static_cast<int>(std::ceil(m / geom.CellSize(d) - Real(1.0e-4))); };
+            needed.growLo(d, cells(m_params.refine_margin[2*d]));
+            needed.growHi(d, cells(m_params.refine_margin[2*d+1]));
+        }
+        needed &= domain;
+        bool keep = current.ok() && current.contains(needed);
+        for (int d = 0; keep && d < 2; ++d) {
+            keep = (needed.smallEnd(d) - current.smallEnd(d) <= 2*snap) &&
+                   (current.bigEnd(d) - needed.bigEnd(d) <= 2*snap);
+        }
+        if (!keep) {
+            const IntVect s(snap, snap, 1);
+            box = amrex::refine(amrex::coarsen(needed, s), s) & domain;
+        }
+    }
+
+    if (ParallelDescriptor::IOProcessor()) {
+        const bool first = !m_refine_log_started && !FileSystem::Exists(m_params.refine_log_file);
+        std::ofstream f(m_params.refine_log_file, std::ios::app);
+        if (first) {
+            f << "time_s,changed,box_x0_m,box_x1_m,box_y0_m,box_y1_m,"
+                 "burned_x0_m,burned_x1_m,burned_y0_m,burned_y1_m\n";
+        }
+        const auto edges = [&](const Box& b) {
+            std::ostringstream o;
+            for (int d = 0; d < 2; ++d) {
+                if (b.ok()) {
+                    o << "," << geom.ProbLo(d) + b.smallEnd(d) * geom.CellSize(d)
+                      << "," << geom.ProbLo(d) + (b.bigEnd(d) + 1) * geom.CellSize(d);
+                } else { o << ",,"; }
+            }
+            return o.str();
+        };
+        const Box extent = burned ? Box(IntVect(ilo, jlo, 0), IntVect(ihi, jhi, 0)) : Box();
+        f << std::setprecision(10) << time << "," << (box != current ? 1 : 0) << edges(box) << edges(extent) << "\n";
+        m_refine_log_started = true;
+    }
+    return box;
 }
 
 void

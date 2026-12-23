@@ -153,6 +153,25 @@ public:
     bool injects_on (int lev) const { return lev == m_lev || finer_index(lev) >= 0; }
 
     /**
+     * @brief The box the level above the fire grid's should have (erf.fire.refine_margin)
+     *
+     * In cells of the fire grid's level, over the full depth. The columns that hold a burned
+     * fire cell (level set below zero, still burning or not) are never left outside: the box they
+     * need is their bounding box grown by the margins. The present box stays while it contains that box and no side is
+     * more than two snaps beyond it; otherwise the new box is the needed one, enlarged to multiples
+     * of erf.fire.refine_snap. Cells added by a regrid are thus at least a margin away from the fire.
+     * Depends only on the level set and the present box, both in the checkpoint.
+     *
+     * @param[in] current  The present box of the level above, coarsened to the fire grid's level
+     *                     (empty when there is none)
+     * @param[in] geom     Geometry of the fire grid's level
+     * @param[in] time     Time of the regrid check [s], for the log
+     * @return the box, or an empty one when there is nothing to follow yet: before the coupler is set
+     *         up, and before ignition when there is no present box
+     */
+    amrex::Box refined_box (const amrex::Box& current, const amrex::Geometry& geom, amrex::Real time) const;
+
+    /**
      * @brief Write the fire to a checkpoint: the engine's state
      *        (FireEngine::write_checkpoint), then the coupling's lagged fluxes
      *        (FireQAtmPrev and FireQLatAtmPrev) under checkpointname/Level_<lev>/
@@ -281,6 +300,8 @@ private:
     // level they hold zero.
     std::unique_ptr<amrex::MultiFab> m_Q_atm_prev;      ///< sensible [W/m2]
     std::unique_ptr<amrex::MultiFab> m_Q_lat_atm_prev;  ///< latent   [W/m2]
+
+    mutable bool m_refine_log_started = false;  ///< erf.fire.refine_log_file has a header (I/O rank)
 
     std::vector<std::string> m_plot_var_names;  ///< FireEngine::plot_var_names(), read at construction
 };
