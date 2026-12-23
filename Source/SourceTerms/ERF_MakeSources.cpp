@@ -212,7 +212,13 @@ void make_sources (int level,
                 dptr_qv_plane(k-offset) = dptr_qv[k];
                 dptr_qc_plane(k-offset) = dptr_qc[k];
             });
+
+            // Wait for the copies and the kernel before the vectors are freed
+            Gpu::streamSynchronize();
         }
+
+        // The same for r_plane and t_plane
+        Gpu::streamSynchronize();
     }
 
     // *****************************************************************************

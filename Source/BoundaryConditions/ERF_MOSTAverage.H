@@ -171,6 +171,20 @@ public:
     void validate_lateral_reference_stencil (const int& lev);
 
     /**
+     * Verify that the boxes of a level hold its reference on the low z face.
+     *
+     * @param[in] lev level index
+     *
+     * The plane average of a Cartesian reference reads the reference plane in
+     * whichever box holds it, so every column of the wall boxes needs a box at
+     * that height; the other averages read the column in the wall box itself,
+     * ghost cells included. A level whose boxes stop below the reference (a
+     * partial-depth refined level, or boxes chopped in z, under a user-set
+     * erf.most.zref or erf.most.k_arr_in) stops at start-up.
+     */
+    void validate_vertical_reference_extent (const int& lev);
+
+    /**
      * Populate the 2D k-index iMultiFab with terrain.
      *
      * @param[in] lev level index
