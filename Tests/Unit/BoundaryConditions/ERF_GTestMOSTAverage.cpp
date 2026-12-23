@@ -20,6 +20,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 using namespace amrex;
 
@@ -1028,6 +1029,78 @@ TEST(MOSTAverage, TerrainKIndexDrivesBothAveragingPoliciesOnEveryWall)
                             tolerance(expected_theta))
                     << "direction=" << dir << ", high=" << !face.isLow();
             }
+        }
+    }
+}
+
+// Motivation: with erf.most.zref above the first cell the surface layer reads the
+// instantaneous wind and theta at the reference cell (get_reference_sample()), so that the
+// Moeng fluxes take every input at one height (erf-model/ERF#5707). Without zref the
+// reference is the wall-adjacent cell and no sample is made. With the local policy, radius
+// 0 and no time filter the averages already are the samples; with the plane policy the
+// samples are their own fields.
+TEST(MOSTAverage, ReferenceSampleIsTheReferenceCell)
+{
+    MOSTAverageFields fields;
+    const auto& geom = fields.geom;
+    const auto& domain = fields.domain;
+    // Fields that vary with k, so that the sample tells which cell it read
+    const auto set_by_k = [] (MultiFab& mf, Real base, Real slope) {
+        for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+            const auto a = mf.array(mfi);
+            ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                amrex::ignore_unused(i, j);
+                a(i,j,k) = base + slope * static_cast<Real>(k);
+            });
+        }
+    };
+    set_by_k(fields.xvel, test_u, Real(1.0));
+    set_by_k(fields.yvel, test_v, Real(0.5));
+    set_by_k(*fields.theta, test_theta, Real(10.0));
+    Gpu::streamSynchronize();
+
+    const Orientation zlo(Direction::z, Orientation::low);
+    const Real dz = geom.CellSize(2);
+    // An absolute z on zlo: 2.5 cells above the ground, in the third cell
+    const Real zref = geom.ProbLo(2) + Real(2.5) * dz;
+    const int k_ref = domain.smallEnd(2) + 2;
+
+    struct Case { const char* prefix; int policy; bool use_zref; };
+    for (const Case& c : {Case{"unit_most_sample_default", 1, false},
+                          Case{"unit_most_sample_local",   1, true},
+                          Case{"unit_most_sample_plane",   0, true}}) {
+        SCOPED_TRACE(c.prefix);
+        ScopedMOSTParams params(c.prefix, c.policy, 0);
+        if (c.use_zref) { params.add_zref(zref); }
+        MOSTAverage averages(zlo, Vector<Geometry>{geom}, false, c.prefix,
+                             MeshType::ConstantDz, TerrainType::None,
+                             Vector<Vector<Real>>{});
+        averages.make_MOSTAverage_at_level(
+            0, fields.vars_old, fields.theta, fields.qv,
+            fields.qr, fields.z_phys_nd);
+        averages.compute_averages(0);
+        Gpu::streamSynchronize();
+
+        if (!c.use_zref) {
+            EXPECT_EQ(averages.get_reference_sample(0, 0), nullptr);
+            continue;
+        }
+        EXPECT_EQ(averages.get_k_indices(0)->min(0), k_ref);
+        ASSERT_NE(averages.get_reference_sample(0, 0), nullptr);
+        if (c.policy == 1) {
+            EXPECT_EQ(averages.get_reference_sample(0, 3), averages.get_average(0, 3));
+        } else {
+            EXPECT_NE(averages.get_reference_sample(0, 3), averages.get_average(0, 3));
+        }
+        const Real u_ref = test_u + static_cast<Real>(k_ref);
+        const Real v_ref = test_v + Real(0.5) * static_cast<Real>(k_ref);
+        const Real t_ref = test_theta + Real(10.0) * static_cast<Real>(k_ref);
+        const std::array<std::pair<int, Real>, 3> checks{{{0, u_ref}, {1, v_ref}, {3, t_ref}}};
+        for (const auto& [comp, expected] : checks) {
+            const MultiFab& sample = *averages.get_reference_sample(0, comp);
+            EXPECT_NEAR(sample.min(0), expected, tolerance(expected)) << "component=" << comp;
+            EXPECT_NEAR(sample.max(0), expected, tolerance(expected)) << "component=" << comp;
         }
     }
 }
