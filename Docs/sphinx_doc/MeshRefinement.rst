@@ -61,9 +61,14 @@ and the coarse level sets its own face on the inflow face again at every step; a
 the two is left in the first coarse column, and the coarse projection sends it out through the
 uncovered coarse level, the top of the refined level included.  So the normal velocity on the fine
 faces of a face fed by boundary planes is rebuilt in each plane cell from the plane value and
-centered slopes along the face (the plane value plus, in each tangential direction, the slope times
-the offset of the fine face from the plane cell center), whose mean over the fine faces of a plane
-cell is the plane value.  Linear interpolation between the plane cell centers, which every other
+slopes along the face (the plane value plus, in each tangential direction, the slope times the
+offset of the fine face from the plane cell center), whose mean over the fine faces of a plane
+cell is the plane value.  The slopes are monotonized-central (the centered difference, limited to
+twice each one-sided difference and zero at a local extremum, so flat in the end cells of a
+direction that is not periodic), and both are scaled by one factor per plane cell so that its
+corners stay within the range of the plane cell and its four neighbors: no fine face takes a value
+the planes around it do not hold, so turbulent planes cannot reverse the flow on part of an inflow
+face, while the mean is kept and a linear profile is reproduced.  Linear interpolation between the plane cell centers, which every other
 component takes, does not keep that mean: with a refinement ratio of 2 it differs from the plane by
 an eighth of the second difference along the face, and in anelastic runs this flux came back at
 every coarse step and left through the top of the refined level as a mean vertical velocity that grew

@@ -16,8 +16,10 @@ using namespace amrex;
  * component that is nodal along the face (y-velocity on an x face, x-velocity on a y face,
  * z-velocity on either) takes the average of the two plane cells either side of its node
  * (plane_index).  The velocity normal to the face (x-velocity on an x face, y-velocity on a
- * y face) is instead reconstructed in each plane cell from the plane value and centered slopes
- * (plane_cell_slope), so that its mean over the fine faces of a plane cell is the plane value:
+ * y face) is instead reconstructed in each plane cell from the plane value and limited slopes
+ * (plane_cell_value: monotonized-central slopes, scaled together so that no fine value leaves the
+ * range of the plane values around it), so that its mean over the fine faces of a plane cell is
+ * the plane value:
  * the volume flux of a refined level through an inflow face is then that of the plane, and of
  * the coarse level, whose faces under the refined level are averaged down from it.  Linear
  * interpolation between plane cell centers does not keep that mean, and the difference, which
@@ -105,7 +107,7 @@ ERF::fill_from_bndryregs (int lev, const Vector<MultiFab*>& mfs, const double ti
         const bool nodal_z = (var_idx == Vars::zvel);
 
         // The velocity normal to a face keeps the plane's mean over each plane cell
-        // (plane_cell_slope); everything else is interpolated linearly (plane_index)
+        // (plane_cell_slope, plane_cell_value); everything else is interpolated linearly (plane_index)
         const bool normal_x = (var_idx == Vars::xvel);
         const bool normal_y = (var_idx == Vars::yvel);
 
@@ -132,9 +134,10 @@ ERF::fill_from_bndryregs (int lev, const Vector<MultiFab*>& mfs, const double ti
                         const PlaneCellSlope sk = plane_cell_slope(k, rz, pdom_lo.z, pdom_hi.z, false);
                         const int ib = pdom_lo.x-1;
                         const int c  = bc_comp;
-                        dest_arr(i,j,k,icomp+n) = bdatxlo(ib,sj.mid,sk.mid,c)
-                          + sj.eta * myhalf * (bdatxlo(ib,sj.hi,sk.mid,c) - bdatxlo(ib,sj.lo,sk.mid,c))
-                          + sk.eta * myhalf * (bdatxlo(ib,sj.mid,sk.hi,c) - bdatxlo(ib,sj.mid,sk.lo,c));
+                        dest_arr(i,j,k,icomp+n) = plane_cell_value(bdatxlo(ib,sj.mid,sk.mid,c),
+                              bdatxlo(ib,sj.lo,sk.mid,c), bdatxlo(ib,sj.hi,sk.mid,c),
+                              bdatxlo(ib,sj.mid,sk.lo,c), bdatxlo(ib,sj.mid,sk.hi,c),
+                              sj, sk, ry, rz);
                     } else if (bc_ptr[bc_comp].lo(0) == ERFBCType::ext_dir_ingested) {
                         const PlaneIndex pj = plane_index(j, ry, nodal_y, pdom_lo.y, pdom_hi.y, yper);
                         const PlaneIndex pk = plane_index(k, rz, nodal_z, pdom_lo.z, pdom_hi.z, false);
@@ -152,9 +155,10 @@ ERF::fill_from_bndryregs (int lev, const Vector<MultiFab*>& mfs, const double ti
                         const PlaneCellSlope sk = plane_cell_slope(k, rz, pdom_lo.z, pdom_hi.z, false);
                         const int ib = pdom_hi.x+1;
                         const int c  = bc_comp;
-                        dest_arr(i,j,k,icomp+n) = bdatxhi(ib,sj.mid,sk.mid,c)
-                          + sj.eta * myhalf * (bdatxhi(ib,sj.hi,sk.mid,c) - bdatxhi(ib,sj.lo,sk.mid,c))
-                          + sk.eta * myhalf * (bdatxhi(ib,sj.mid,sk.hi,c) - bdatxhi(ib,sj.mid,sk.lo,c));
+                        dest_arr(i,j,k,icomp+n) = plane_cell_value(bdatxhi(ib,sj.mid,sk.mid,c),
+                              bdatxhi(ib,sj.lo,sk.mid,c), bdatxhi(ib,sj.hi,sk.mid,c),
+                              bdatxhi(ib,sj.mid,sk.lo,c), bdatxhi(ib,sj.mid,sk.hi,c),
+                              sj, sk, ry, rz);
                     } else if (bc_ptr[bc_comp].hi(0) == ERFBCType::ext_dir_ingested) {
                         const PlaneIndex pj = plane_index(j, ry, nodal_y, pdom_lo.y, pdom_hi.y, yper);
                         const PlaneIndex pk = plane_index(k, rz, nodal_z, pdom_lo.z, pdom_hi.z, false);
@@ -183,9 +187,10 @@ ERF::fill_from_bndryregs (int lev, const Vector<MultiFab*>& mfs, const double ti
                         const PlaneCellSlope sk = plane_cell_slope(k, rz, pdom_lo.z, pdom_hi.z, false);
                         const int jb = pdom_lo.y-1;
                         const int c  = bc_comp;
-                        dest_arr(i,j,k,icomp+n) = bdatylo(si.mid,jb,sk.mid,c)
-                          + si.eta * myhalf * (bdatylo(si.hi,jb,sk.mid,c) - bdatylo(si.lo,jb,sk.mid,c))
-                          + sk.eta * myhalf * (bdatylo(si.mid,jb,sk.hi,c) - bdatylo(si.mid,jb,sk.lo,c));
+                        dest_arr(i,j,k,icomp+n) = plane_cell_value(bdatylo(si.mid,jb,sk.mid,c),
+                              bdatylo(si.lo,jb,sk.mid,c), bdatylo(si.hi,jb,sk.mid,c),
+                              bdatylo(si.mid,jb,sk.lo,c), bdatylo(si.mid,jb,sk.hi,c),
+                              si, sk, rx, rz);
                     } else if (bc_ptr[bc_comp].lo(1) == ERFBCType::ext_dir_ingested) {
                         const PlaneIndex pi = plane_index(i, rx, nodal_x, pdom_lo.x, pdom_hi.x, xper);
                         const PlaneIndex pk = plane_index(k, rz, nodal_z, pdom_lo.z, pdom_hi.z, false);
@@ -203,9 +208,10 @@ ERF::fill_from_bndryregs (int lev, const Vector<MultiFab*>& mfs, const double ti
                         const PlaneCellSlope sk = plane_cell_slope(k, rz, pdom_lo.z, pdom_hi.z, false);
                         const int jb = pdom_hi.y+1;
                         const int c  = bc_comp;
-                        dest_arr(i,j,k,icomp+n) = bdatyhi(si.mid,jb,sk.mid,c)
-                          + si.eta * myhalf * (bdatyhi(si.hi,jb,sk.mid,c) - bdatyhi(si.lo,jb,sk.mid,c))
-                          + sk.eta * myhalf * (bdatyhi(si.mid,jb,sk.hi,c) - bdatyhi(si.mid,jb,sk.lo,c));
+                        dest_arr(i,j,k,icomp+n) = plane_cell_value(bdatyhi(si.mid,jb,sk.mid,c),
+                              bdatyhi(si.lo,jb,sk.mid,c), bdatyhi(si.hi,jb,sk.mid,c),
+                              bdatyhi(si.mid,jb,sk.lo,c), bdatyhi(si.mid,jb,sk.hi,c),
+                              si, sk, rx, rz);
                     } else if (bc_ptr[bc_comp].hi(1) == ERFBCType::ext_dir_ingested) {
                         const PlaneIndex pi = plane_index(i, rx, nodal_x, pdom_lo.x, pdom_hi.x, xper);
                         const PlaneIndex pk = plane_index(k, rz, nodal_z, pdom_lo.z, pdom_hi.z, false);

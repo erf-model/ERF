@@ -138,8 +138,8 @@ TEST(BndryPlaneIndex, ANonPeriodicDirectionClampsBothNeighborsToThePlane)
 }
 
 // plane_cell_slope: the plane cell that holds a fine cell, its two neighbors and the offset of
-// the fine cell center from the plane cell center, in plane cells. The value it gives is
-// b(mid) + eta (b(hi) - b(lo)) / 2 per direction, as in ERF::fill_from_bndryregs.
+// the fine cell center from the plane cell center, in plane cells. The value at a fine cell is
+// plane_cell_value (limited slopes), as in ERF::fill_from_bndryregs.
 namespace {
 void expect_plane_cell_slope (const PlaneCellSlope& s, int lo, int mid, int hi, double eta)
 {
@@ -162,8 +162,8 @@ amrex::Real reconstruct (const Plane& p, int jf, int kf, int ratio)
 {
     const PlaneCellSlope sj = plane_cell_slope(jf, ratio, 0, p.nj - 1, p.jper);
     const PlaneCellSlope sk = plane_cell_slope(kf, ratio, 0, p.nk - 1, false);
-    return p(sj.mid, sk.mid) + sj.eta * amrex::Real(0.5) * (p(sj.hi, sk.mid) - p(sj.lo, sk.mid))
-                             + sk.eta * amrex::Real(0.5) * (p(sj.mid, sk.hi) - p(sj.mid, sk.lo));
+    return plane_cell_value(p(sj.mid, sk.mid), p(sj.lo, sk.mid), p(sj.hi, sk.mid),
+                            p(sj.mid, sk.lo), p(sj.mid, sk.hi), sj, sk, ratio, ratio);
 }
 
 // Round-off of a sum of ratio^2 values of order one, with room for the inexact offsets of
@@ -290,7 +290,7 @@ TEST(BndryPlaneIndex, TheMeanOverAPlaneCellOfTheLinearInterpolationIsNotThePlane
 
 // A field linear in both directions, b = a + p y + q z at the plane cell centers, is read back
 // exactly at every fine cell center inside plane cells that have both neighbors (the end cells
-// of a clamped direction have a one-sided slope of half the gradient)
+// of a clamped direction are flat): the limiter leaves a linear field alone
 TEST(BndryPlaneIndex, ALinearFieldIsReproducedAtTheFineCellCenters)
 {
     const amrex::Real a = amrex::Real(3.0), py = amrex::Real(0.25), qz = amrex::Real(-0.5);
@@ -309,6 +309,76 @@ TEST(BndryPlaneIndex, ALinearFieldIsReproducedAtTheFineCellCenters)
                 const amrex::Real z = (amrex::Real(kf) + amrex::Real(0.5)) / amrex::Real(ratio);
                 EXPECT_NEAR(reconstruct(p, jf, kf, ratio), a + py * y + qz * z, mean_tol())
                     << "ratio " << ratio << " fine cell " << jf << " " << kf;
+            }
+        }
+    }
+}
+
+// The monotonized-central slope: the centered difference where the profile is smooth, twice the
+// smaller one-sided difference where it is steep on one side, zero at a local extremum and in an
+// end cell of a clamped direction (whose outer neighbor is the cell itself)
+TEST(BndryPlaneIndex, TheMCSlopeIsCenteredWhereSmoothAndLimitedElsewhere)
+{
+    using amrex::Real;
+    EXPECT_NEAR(plane_cell_mc_slope(Real(1.0), Real(2.0), Real(3.5)), Real(1.25), 1.0e-6);
+    EXPECT_NEAR(plane_cell_mc_slope(Real(3.5), Real(2.0), Real(1.0)), Real(-1.25), 1.0e-6);
+    EXPECT_NEAR(plane_cell_mc_slope(Real(1.9), Real(2.0), Real(8.0)), Real(0.2), 1.0e-6);
+    EXPECT_EQ(plane_cell_mc_slope(Real(1.0), Real(2.0), Real(1.5)), Real(0.0));
+    EXPECT_EQ(plane_cell_mc_slope(Real(2.0), Real(2.0), Real(5.0)), Real(0.0));
+}
+
+// The overshoot the limiter is for: a plane cell with a small inflow (0.5) whose neighbors below
+// in both directions are at 0 and above at 8. The centered slopes (4 each), or even slopes limited
+// in each direction alone (1 each), put the corner fine face nearest the low neighbors below zero
+// at ratio 4 (0.5 - 3/8 - 3/8 = -0.25), reversing the flow there; the scaled slopes keep it at 0,
+// the lowest value around it, and the mean is still the plane value
+TEST(BndryPlaneIndex, TheCornerOfAPlaneCellDoesNotOvershootItsNeighbors)
+{
+    using amrex::Real;
+    const int r = 4;
+    Real sum = Real(0.0), lowest = Real(1.0);
+    for (int mk = 0; mk < r; ++mk) {
+        for (int mj = 0; mj < r; ++mj) {
+            const PlaneCellSlope sj = plane_cell_slope(r + mj, r, 0, 2, false);
+            const PlaneCellSlope sk = plane_cell_slope(r + mk, r, 0, 2, false);
+            const Real v = plane_cell_value(Real(0.5), Real(0.0), Real(8.0), Real(0.0), Real(8.0),
+                                            sj, sk, r, r);
+            sum += v;
+            lowest = amrex::min(lowest, v);
+        }
+    }
+    EXPECT_GE(lowest, Real(0.0));
+    EXPECT_NEAR(lowest, Real(0.0), mean_tol());
+    EXPECT_NEAR(sum / Real(r*r), Real(0.5), mean_tol());
+}
+
+// No fine value leaves the range of its plane cell and that cell's four neighbors, whatever the
+// plane holds. Random plane data (fixed seed), periodic and clamped tangential direction,
+// ratios 2, 3 and 4
+TEST(BndryPlaneIndex, NoFineValueLeavesTheRangeOfThePlaneValuesAroundIt)
+{
+    const unsigned int seed = 20261222u;
+    SCOPED_TRACE("seed " + std::to_string(seed));
+    std::mt19937 gen(seed);
+    std::uniform_real_distribution<double> dist(-1.0, 1.0);
+    for (bool jper : {false, true}) {
+        Plane p{6, 5, jper, std::vector<amrex::Real>(30)};
+        for (auto& v : p.b) { v = static_cast<amrex::Real>(dist(gen)); }
+        for (int ratio : {2, 3, 4}) {
+            for (int kf = 0; kf < p.nk * ratio; ++kf) {
+                for (int jf = 0; jf < p.nj * ratio; ++jf) {
+                    const PlaneCellSlope sj = plane_cell_slope(jf, ratio, 0, p.nj - 1, p.jper);
+                    const PlaneCellSlope sk = plane_cell_slope(kf, ratio, 0, p.nk - 1, false);
+                    const amrex::Real around[5] = {p(sj.mid, sk.mid), p(sj.lo, sk.mid), p(sj.hi, sk.mid),
+                                                   p(sj.mid, sk.lo), p(sj.mid, sk.hi)};
+                    const amrex::Real lo = *std::min_element(around, around + 5);
+                    const amrex::Real hi = *std::max_element(around, around + 5);
+                    const amrex::Real v = reconstruct(p, jf, kf, ratio);
+                    EXPECT_GE(v, lo - mean_tol()) << "periodic " << jper << " ratio " << ratio
+                                                  << " fine cell " << jf << " " << kf;
+                    EXPECT_LE(v, hi + mean_tol()) << "periodic " << jper << " ratio " << ratio
+                                                  << " fine cell " << jf << " " << kf;
+                }
             }
         }
     }

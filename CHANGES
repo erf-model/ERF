@@ -1,4 +1,16 @@
 #26.12
+    -- Boundary planes on a refined level: the slopes that rebuild the velocity normal to
+       a plane-fed face in each plane cell (#5715) are limited: monotonized-central in each
+       direction along the face, and scaled together by one factor per plane cell so that
+       no fine face takes a value outside the range of the plane cell and its four
+       neighbors. The unlimited centered slopes could overshoot where the planes vary
+       sharply (turbulent planes), up to reversing the flow on part of an inflow face at a
+       refinement ratio of 4. The mean over each plane cell is still the plane value, and
+       a linear profile is still reproduced; the end cells of a direction that is not
+       periodic are now flat (they had a one-sided slope). Runs with a refined level on a
+       plane-fed face change where the planes are not linear along the face; level 0 does
+       not change
+
     -- Boundary planes on a refined level: the velocity normal to a plane-fed face
        (x-velocity on an x face, y-velocity on a y face) is now rebuilt in each plane cell
        from the plane value and centered slopes, so that its mean over the fine faces of a
