@@ -18,6 +18,13 @@
        Regression deck that changes: MYNNEDMF_LES_ImplicitCF (erf.most.zref = 10 on 10 m
        cells, ref_ratio 2: on level 1 the reference is the second cell, at 7.5 m) (#5707)
 
+    -- MOST inputs: erf.most.zref and erf.most.k_arr_in together now stop at start-up on
+       a constant-dz mesh and on a stretched mesh with immersed-forcing terrain, as they
+       already did on a terrain-fitted mesh; zref was used and k_arr_in dropped without a
+       message. (The EB surface layer does not read erf.most.k_arr_in.) No deck sets both. The messages of the reference
+       checks name the input to change (erf.most.zref, erf.most.k_arr_in,
+       erf.most.radius) (#5717)
+
     -- Boundary planes on a refined level: the velocity normal to a plane-fed face
        (x-velocity on an x face, y-velocity on a y face) is now rebuilt in each plane cell
        from the plane value and centered slopes, so that its mean over the fine faces of a
