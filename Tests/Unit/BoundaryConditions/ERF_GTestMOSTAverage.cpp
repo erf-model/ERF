@@ -18,7 +18,9 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 using namespace amrex;
 
@@ -278,15 +280,17 @@ struct MOSTAverageFields
     std::unique_ptr<MultiFab> z_phys_nd;
     Vector<MultiFab*> vars_old;
 
-    explicit MOSTAverageFields (const Geometry& geometry = make_geometry())
+    // ba is the domain, or the boxes given (a partial-depth level, or boxes chopped in z)
+    explicit MOSTAverageFields (const Geometry& geometry = make_geometry(),
+                                const BoxArray& boxes = BoxArray())
         : geom(geometry),
           domain(geom.Domain()),
-          ba(domain),
+          ba(boxes.empty() ? BoxArray(domain) : boxes),
           dm(ba),
           cons(ba, dm, 1, 1),
-          xvel(BoxArray(surroundingNodes(domain, 0)), dm, 1, 1),
-          yvel(BoxArray(surroundingNodes(domain, 1)), dm, 1, 1),
-          zvel(BoxArray(surroundingNodes(domain, 2)), dm, 1, 1),
+          xvel(convert(ba, IntVect::TheDimensionVector(0)), dm, 1, 1),
+          yvel(convert(ba, IntVect::TheDimensionVector(1)), dm, 1, 1),
+          zvel(convert(ba, IntVect::TheDimensionVector(2)), dm, 1, 1),
           theta(std::make_unique<MultiFab>(ba, dm, 1, 1)),
           qv(std::make_unique<MultiFab>(ba, dm, 1, 1))
     {
@@ -300,6 +304,56 @@ struct MOSTAverageFields
         vars_old = {&cons, &xvel, &yvel, &zvel};
     }
 };
+
+// base + slope * k over the grown boxes, so that a reference sample tells which cell it read
+void
+set_field_by_k (MultiFab& mf, const Real base, const Real slope)
+{
+    for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        const auto a = mf.array(mfi);
+        ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            amrex::ignore_unused(i, j);
+            a(i,j,k) = base + slope * static_cast<Real>(k);
+        });
+    }
+}
+
+// A field that varies in every direction, periodic in x and y with period 4 (i & 3), so that a
+// nodal face on the periodic boundary and its image agree
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+Real
+periodic_ijk_value (const Real base, const int i, const int j, const int k)
+{
+    return base + Real(0.25) * static_cast<Real>(i & 3)
+                + Real(0.5)  * static_cast<Real>(j & 3)
+                + Real(1.0)  * static_cast<Real>(k);
+}
+
+void
+set_field_periodic_ijk (MultiFab& mf, const Real base)
+{
+    for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        const auto a = mf.array(mfi);
+        ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            a(i,j,k) = periodic_ijk_value(base, i, j, k);
+        });
+    }
+}
+
+// Largest difference over the valid cells of every planar box of a reference sample from
+// periodic_ijk_value() at the reference cell k_ref of the column
+Real
+max_error_from_periodic_ij (const MultiFab& sample, const Real base, const int k_ref)
+{
+    const auto arrs = sample.const_arrays();
+    return ParReduce(TypeList<ReduceOpMax>{}, TypeList<Real>{}, sample, IntVect(0),
+        [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept -> GpuTuple<Real>
+        {
+            return { std::abs(arrs[b](i,j,k) - periodic_ijk_value(base, i, j, k_ref)) };
+        });
+}
 
 } // namespace
 
@@ -426,6 +480,192 @@ TEST(MOSTAverage, ZloGivenZrefOnRaisedBaseSelectsItsCell)
         EXPECT_NEAR(averages.get_zref(0)->min(0), expected_zref, tolerance(expected_zref))
             << "m=" << m;
     }
+}
+
+// Motivation: a cell face typed as an absolute z on a raised base (prob_lo + m dz, with
+// dz = 1000/96) belongs to the cell below it, m - 1, also where subtracting prob_lo rounds
+// it just above the face.
+TEST(MOSTAverage, ZloGivenZrefOnARaisedBaseFaceSelectsTheCellBelow)
+{
+    const Box domain(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 95)));
+    const RealBox real_box({AMREX_D_DECL(0.0, 0.0, 300.0)},
+                           {AMREX_D_DECL(2.0, 2.0, 1300.0)});
+    const Array<int, AMREX_SPACEDIM> is_periodic{AMREX_D_DECL(1, 1, 0)};
+    MOSTAverageFields fields(Geometry(domain, &real_box, 0, is_periodic.data()));
+    const auto& geom = fields.geom;
+    const Real dz = geom.CellSize(2);
+    const Orientation zlo(Direction::z, Orientation::low);
+
+    for (int m = 1; m < 8; ++m) {
+        const std::string prefix = "unit_most_raised_face_" + std::to_string(m);
+        ScopedMOSTParams params(prefix.c_str());
+        params.add_zref(geom.ProbLo(2) + static_cast<Real>(m) * dz);
+        MOSTAverage averages(zlo, Vector<Geometry>{geom}, false, prefix,
+                             MeshType::ConstantDz, TerrainType::None,
+                             Vector<Vector<Real>>{});
+        averages.make_MOSTAverage_at_level(
+            0, fields.vars_old, fields.theta, fields.qv,
+            fields.qr, fields.z_phys_nd);
+        const Real expected_zref = (static_cast<Real>(m) - myhalf) * dz;
+        EXPECT_EQ(averages.get_k_indices(0)->min(0), m - 1) << "m=" << m;
+        EXPECT_EQ(averages.get_k_indices(0)->max(0), m - 1) << "m=" << m;
+        EXPECT_NEAR(averages.get_zref(0)->min(0), expected_zref, tolerance(expected_zref))
+            << "m=" << m;
+    }
+}
+
+// Motivation: on a refined level the default reference and the height of a given
+// erf.most.k_arr_in are this level's own cells, as on a terrain-fitted mesh; level 0's
+// first-cell height on every level made the fluxes mix two heights (#5707). Level 1 is
+// refined by 4, where level 0's first-cell center (2 dz1) is a face of level 1 and took its
+// second cell; with a ratio of 2 it lands in the first cell either way. Level 1 must store
+// a quarter of level 0's heights, on constant-dz and stretched meshes alike.
+TEST(MOSTAverage, RefinedLevelUsesItsOwnCells)
+{
+    const Box domain0(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 7)));
+    const Box domain1(IntVect(0), IntVect(AMREX_D_DECL(7, 7, 31)));
+    const RealBox real_box({AMREX_D_DECL(0.0, 0.0, 0.0)},
+                           {AMREX_D_DECL(8.0, 8.0, 32.0)});
+    const Array<int, AMREX_SPACEDIM> is_periodic{AMREX_D_DECL(1, 1, 0)};
+    const Geometry geom0(domain0, &real_box, 0, is_periodic.data());
+    const Geometry geom1(domain1, &real_box, 0, is_periodic.data());
+    MOSTAverageFields fields0(geom0);
+    MOSTAverageFields fields1(geom1);
+    const Real dz0 = geom0.CellSize(2);
+    const Real dz1 = geom1.CellSize(2);
+    Vector<Vector<Real>> zlevels(2);
+    for (int lev = 0; lev < 2; ++lev) {
+        const int nz = (lev == 0 ? geom0 : geom1).Domain().length(2);
+        const Real dz = (lev == 0) ? dz0 : dz1;
+        zlevels[lev].resize(nz + 1);
+        for (int k = 0; k <= nz; ++k) { zlevels[lev][k] = static_cast<Real>(k) * dz; }
+    }
+    const Orientation zlo(Direction::z, Orientation::low);
+
+    for (const bool stretched : {false, true}) {
+        for (const bool use_k : {false, true}) {
+            const std::string prefix = std::string("unit_most_refined_") +
+                (stretched ? "stretched_" : "uniform_") + (use_k ? "k" : "default");
+            ScopedMOSTParams params(prefix.c_str());
+            if (use_k) {
+                ParmParse pp(prefix);
+                pp.addarr("most.k_arr_in", Vector<int>{1, 1});
+            }
+            MOSTAverage averages(zlo, Vector<Geometry>{geom0, geom1}, false, prefix,
+                                 stretched ? MeshType::StretchedDz : MeshType::ConstantDz,
+                                 TerrainType::None,
+                                 stretched ? zlevels : Vector<Vector<Real>>{});
+            averages.make_MOSTAverage_at_level(
+                0, fields0.vars_old, fields0.theta, fields0.qv,
+                fields0.qr, fields0.z_phys_nd);
+            averages.make_MOSTAverage_at_level(
+                1, fields1.vars_old, fields1.theta, fields1.qv,
+                fields1.qr, fields1.z_phys_nd);
+            const int k = use_k ? 1 : 0;
+            for (int lev = 0; lev < 2; ++lev) {
+                const Real expected_zref = (static_cast<Real>(k) + myhalf) * (lev == 0 ? dz0 : dz1);
+                EXPECT_EQ(averages.get_k_indices(lev)->min(0), k)
+                    << prefix << ", level " << lev;
+                EXPECT_NEAR(averages.get_zref(lev)->min(0), expected_zref, tolerance(expected_zref))
+                    << prefix << ", level " << lev;
+                EXPECT_NEAR(averages.get_zref(lev)->max(0), expected_zref, tolerance(expected_zref))
+                    << prefix << ", level " << lev;
+            }
+        }
+    }
+}
+
+// Motivation: erf.most.zref and erf.most.k_arr_in together stop on a terrain-fitted mesh;
+// a constant-dz or stretched mesh used zref and dropped k_arr_in without a word (#5717).
+TEST(MOSTAverage, ZrefAndKArrInTogetherStop)
+{
+    MOSTAverageFields fields(make_terrain_geometry());
+    const auto& geom = fields.geom;
+    const int nz = geom.Domain().length(2);
+    Vector<Real> zlevels(nz + 1);
+    for (int k = 0; k <= nz; ++k) {
+        zlevels[k] = geom.ProbLo(2) + static_cast<Real>(k) * geom.CellSize(2);
+    }
+    const bool saved = amrex::system::throw_exception;
+    amrex::system::throw_exception = true;
+    for (const bool stretched : {false, true}) {
+        const std::string prefix = std::string("unit_most_zref_and_k_") + (stretched ? "stretched" : "uniform");
+        ScopedMOSTParams params(prefix.c_str());
+        params.add_zref(geom.ProbLo(2) + Real(1.5) * geom.CellSize(2));
+        params.add_k_index(1);
+        MOSTAverage averages(Orientation(Direction::z, Orientation::low), Vector<Geometry>{geom}, false,
+                             prefix, stretched ? MeshType::StretchedDz : MeshType::ConstantDz,
+                             TerrainType::None,
+                             stretched ? Vector<Vector<Real>>{zlevels} : Vector<Vector<Real>>{});
+        std::string message;
+        try {
+            averages.make_MOSTAverage_at_level(0, fields.vars_old, fields.theta, fields.qv,
+                                               fields.qr, fields.z_phys_nd);
+        } catch (const std::runtime_error& e) {
+            message = e.what();
+        }
+        EXPECT_NE(message.find("not both"), std::string::npos) << prefix << ": " << message;
+    }
+    amrex::system::throw_exception = saved;
+}
+
+// Motivation: a reference above the top of the boxes on the surface was skipped by the
+// plane average, which then averaged fewer columns than it divides by, and read past the
+// wall box by the region average (#5718). It must stop at start-up, while a reference the
+// boxes hold, also in an upper box of boxes chopped in z for the plane average, and the
+// default first cell must not.
+TEST(MOSTAverage, ReferenceAboveTheSurfaceBoxesStops)
+{
+    const Box domain(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 7)));
+    const RealBox real_box({AMREX_D_DECL(0.0, 0.0, 0.0)},
+                           {AMREX_D_DECL(2.0, 2.0, 8.0)});
+    const Array<int, AMREX_SPACEDIM> is_periodic{AMREX_D_DECL(1, 1, 0)};
+    const Geometry geom(domain, &real_box, 0, is_periodic.data());
+    const Orientation zlo(Direction::z, Orientation::low);
+
+    BoxList chopped;
+    chopped.push_back(Box(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 3))));
+    chopped.push_back(Box(IntVect(AMREX_D_DECL(0, 0, 4)), IntVect(AMREX_D_DECL(1, 1, 7))));
+    const BoxArray chopped_ba(chopped);
+    const BoxArray partial_ba(Box(IntVect(0), IntVect(AMREX_D_DECL(1, 1, 3))));
+
+    struct Case { const char* name; const BoxArray* ba; int policy; Real zref; bool stops; };
+    const std::array<Case, 6> cases{{
+        {"plane_chopped_upper_box", &chopped_ba, 0, Real(5.5), false},
+        {"region_chopped_upper_box", &chopped_ba, 1, Real(6.5), true},
+        {"region_chopped_ghost_cell", &chopped_ba, 1, Real(3.5), false},
+        {"plane_partial_above", &partial_ba, 0, Real(5.5), true},
+        {"plane_partial_inside", &partial_ba, 0, Real(2.5), false},
+        {"plane_partial_default", &partial_ba, 0, Real(-1.0), false}
+    }};
+
+    const bool saved = amrex::system::throw_exception;
+    amrex::system::throw_exception = true;
+    for (const auto& c : cases) {
+        const std::string prefix = std::string("unit_most_extent_") + c.name;
+        ScopedMOSTParams params(prefix.c_str(), c.policy);
+        if (c.zref > zero) { params.add_zref(c.zref); }
+        MOSTAverageFields fields(geom, *c.ba);
+        MOSTAverage averages(zlo, Vector<Geometry>{geom}, false, prefix,
+                             MeshType::ConstantDz, TerrainType::None,
+                             Vector<Vector<Real>>{});
+        if (c.stops) {
+            std::string message;
+            try {
+                averages.make_MOSTAverage_at_level(0, fields.vars_old, fields.theta, fields.qv,
+                                                   fields.qr, fields.z_phys_nd);
+            } catch (const std::runtime_error& e) {
+                message = e.what();
+            }
+            EXPECT_NE(message.find("lies above the top of boxes"), std::string::npos)
+                << c.name << ": " << message;
+        } else {
+            EXPECT_NO_THROW(averages.make_MOSTAverage_at_level(
+                                0, fields.vars_old, fields.theta, fields.qv,
+                                fields.qr, fields.z_phys_nd)) << c.name;
+        }
+    }
+    amrex::system::throw_exception = saved;
 }
 
 // Motivation: the high z face of a stretched mesh measures a given erf.most.zref and
@@ -591,10 +831,13 @@ TEST(MOSTAverage, BothPoliciesSupportKAndZrefOnEveryWall)
                 int wall_offset;
                 int expected_index;
                 if (use_zref) {
+                    // The cell that holds the requested distance, as on a
+                    // terrain-fitted mesh; on a face (x and z here) ceil() - 1 keeps the
+                    // cell nearer the wall
                     wall_offset = static_cast<int>(
-                        std::floor((zlo_absolute
+                        std::ceil((zlo_absolute
                             ? requested_zref - geom.ProbLo(dir)
-                            : requested_zref) / dz - myhalf));
+                            : requested_zref) / dz)) - 1;
                     expected_index = face.isLow()
                         ? domain.smallEnd(dir) + wall_offset
                         : domain.bigEnd(dir) - wall_offset;
@@ -690,8 +933,11 @@ TEST(MOSTAverage, NonTerrainKIndicesAreSetOnEveryWall)
             fields.qr, fields.z_phys_nd);
         Gpu::streamSynchronize();
 
+        // The cell that holds the requested distance, as on a terrain-fitted
+        // mesh (TerrainKIndicesAreSetOnEveryWall); on a face (x and z here)
+        // ceil() - 1 keeps the cell nearer the wall
         const int wall_offset = static_cast<int>(
-            std::floor(requested_distance / dz - myhalf));
+            std::ceil(requested_distance / dz)) - 1;
         const int expected_index = face.isLow()
             ? domain.smallEnd(dir) + wall_offset
             : domain.bigEnd(dir) - wall_offset;
@@ -834,5 +1080,120 @@ TEST(MOSTAverage, TerrainKIndexDrivesBothAveragingPoliciesOnEveryWall)
                     << "direction=" << dir << ", high=" << !face.isLow();
             }
         }
+    }
+}
+
+// Motivation: with erf.most.zref above the first cell the surface layer reads the
+// instantaneous wind and theta at the reference cell (get_reference_sample()), so that the
+// Moeng fluxes take every input at one height (erf-model/ERF#5707). Without zref the
+// reference is the wall-adjacent cell and no sample is made. With the local policy, radius
+// 0 and no time filter the averages already are the samples; with the plane policy the
+// samples are their own fields.
+TEST(MOSTAverage, ReferenceSampleIsTheReferenceCell)
+{
+    MOSTAverageFields fields;
+    const auto& geom = fields.geom;
+    const auto& domain = fields.domain;
+    // Fields that vary with k, so that the sample tells which cell it read
+    set_field_by_k(fields.xvel, test_u, Real(1.0));
+    set_field_by_k(fields.yvel, test_v, Real(0.5));
+    set_field_by_k(*fields.theta, test_theta, Real(10.0));
+    Gpu::streamSynchronize();
+
+    const Orientation zlo(Direction::z, Orientation::low);
+    const Real dz = geom.CellSize(2);
+    // An absolute z on zlo: 2.5 cells above the ground, in the third cell
+    const Real zref = geom.ProbLo(2) + Real(2.5) * dz;
+    const int k_ref = domain.smallEnd(2) + 2;
+
+    struct Case { const char* prefix; int policy; bool use_zref; };
+    for (const Case& c : {Case{"unit_most_sample_default", 1, false},
+                          Case{"unit_most_sample_local",   1, true},
+                          Case{"unit_most_sample_plane",   0, true}}) {
+        SCOPED_TRACE(c.prefix);
+        ScopedMOSTParams params(c.prefix, c.policy, 0);
+        if (c.use_zref) { params.add_zref(zref); }
+        MOSTAverage averages(zlo, Vector<Geometry>{geom}, false, c.prefix,
+                             MeshType::ConstantDz, TerrainType::None,
+                             Vector<Vector<Real>>{});
+        averages.make_MOSTAverage_at_level(
+            0, fields.vars_old, fields.theta, fields.qv,
+            fields.qr, fields.z_phys_nd);
+        averages.compute_averages(0);
+        Gpu::streamSynchronize();
+
+        if (!c.use_zref) {
+            EXPECT_EQ(averages.get_reference_sample(0, 0), nullptr);
+            continue;
+        }
+        EXPECT_EQ(averages.get_k_indices(0)->min(0), k_ref);
+        ASSERT_NE(averages.get_reference_sample(0, 0), nullptr);
+        if (c.policy == 1) {
+            EXPECT_EQ(averages.get_reference_sample(0, 3), averages.get_average(0, 3));
+        } else {
+            EXPECT_NE(averages.get_reference_sample(0, 3), averages.get_average(0, 3));
+        }
+        const Real u_ref = test_u + static_cast<Real>(k_ref);
+        const Real v_ref = test_v + Real(0.5) * static_cast<Real>(k_ref);
+        const Real t_ref = test_theta + Real(10.0) * static_cast<Real>(k_ref);
+        const std::array<std::pair<int, Real>, 3> checks{{{0, u_ref}, {1, v_ref}, {3, t_ref}}};
+        for (const auto& [comp, expected] : checks) {
+            const MultiFab& sample = *averages.get_reference_sample(0, comp);
+            EXPECT_NEAR(sample.min(0), expected, tolerance(expected)) << "component=" << comp;
+            EXPECT_NEAR(sample.max(0), expected, tolerance(expected)) << "component=" << comp;
+        }
+    }
+}
+
+// Motivation: with the plane policy and the level split in z, a reference above the boxes on
+// the surface is allowed (validate_vertical_reference_extent()), but the samples were read in
+// the surface boxes, past their top: the result depended on the box layout
+// (erf-model/ERF#5726). The samples must be the values at the reference cell of each column.
+TEST(MOSTAverage, ReferenceSampleInAnUpperBoxIsTheReferenceCell)
+{
+    const Box domain(IntVect(0), IntVect(AMREX_D_DECL(3, 3, 7)));
+    const RealBox real_box({AMREX_D_DECL(0.0, 0.0, 0.0)},
+                           {AMREX_D_DECL(4.0, 4.0, 8.0)});
+    const Array<int, AMREX_SPACEDIM> is_periodic{AMREX_D_DECL(1, 1, 0)};
+    const Geometry geom(domain, &real_box, 0, is_periodic.data());
+    const Orientation zlo(Direction::z, Orientation::low);
+
+    // Four columns of boxes, each split in z at k = 4
+    BoxList chopped;
+    for (int jb = 0; jb < 2; ++jb) {
+        for (int ib = 0; ib < 2; ++ib) {
+            for (int kb = 0; kb < 2; ++kb) {
+                chopped.push_back(Box(IntVect(AMREX_D_DECL(2*ib, 2*jb, 4*kb)),
+                                      IntVect(AMREX_D_DECL(2*ib+1, 2*jb+1, 4*kb+3))));
+            }
+        }
+    }
+    MOSTAverageFields fields(geom, BoxArray(chopped));
+
+    // Fields that vary in every direction, so that the sample tells which cell it read
+    set_field_periodic_ijk(fields.xvel, test_u);
+    set_field_periodic_ijk(fields.yvel, test_v);
+    set_field_periodic_ijk(*fields.theta, test_theta);
+    Gpu::streamSynchronize();
+
+    const char* prefix = "unit_most_sample_plane_upper_box";
+    ScopedMOSTParams params(prefix, 0);
+    params.add_zref(Real(5.5));
+    const int k_ref = 5;
+    MOSTAverage averages(zlo, Vector<Geometry>{geom}, false, prefix,
+                         MeshType::ConstantDz, TerrainType::None,
+                         Vector<Vector<Real>>{});
+    averages.make_MOSTAverage_at_level(0, fields.vars_old, fields.theta, fields.qv,
+                                       fields.qr, fields.z_phys_nd);
+    averages.compute_averages(0);
+    Gpu::streamSynchronize();
+
+    EXPECT_EQ(averages.get_k_indices(0)->min(0), k_ref);
+    const std::array<std::pair<int, Real>, 3> checks{{{0, test_u}, {1, test_v}, {3, test_theta}}};
+    for (const auto& [comp, base] : checks) {
+        const MultiFab* sample = averages.get_reference_sample(0, comp);
+        ASSERT_NE(sample, nullptr);
+        EXPECT_LE(max_error_from_periodic_ij(*sample, base, k_ref), tolerance(base))
+            << "component=" << comp;
     }
 }

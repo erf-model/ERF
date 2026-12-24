@@ -15,6 +15,7 @@
 #include "ERF_EOS.H"
 #include "ERF_SaturationUtils.H"
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
 #include "ERF_ReadCheckpointMF.H"
 #include "AMReX_buildInfo.H"
 #include "AMReX_FileSystem.H"
@@ -751,7 +752,8 @@ ERF::check_seb_surface_layer ()
     }
     // With a land-surface model the correction goes to its forcing (rad_feeds_lsm()); a
     // force-restore ground beside it on the two-stream sweep's shortwave is not corrected.
-    if (solverChoice.topographicChoice.active() &&
+    if ((solverChoice.topographicChoice.topo_shading ||
+         solverChoice.topographicChoice.slope_rad) &&
         solverChoice.lsm_type != LandSurfaceType::None &&
         solverChoice.rad_type == RadiationType::TwoStream && rc.seb_use_radiation_fluxes) {
         Print() << "NOTE: erf.topo_shading / erf.slope_rad with a land-surface model: the land "

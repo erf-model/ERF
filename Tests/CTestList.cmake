@@ -758,13 +758,27 @@ function(add_test_two_stream_seb_soil_c1 TEST_NAME)
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1/check_two_stream_seb_soil_c1.py"
         "-DSTEPS=10"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilC1.cmake)
+    # Each leg's logs, in the order of the run_in calls in Tests/RunTwoStreamSEBSoilC1.cmake:
+    # a new leg there needs its name here.
+    set(_logs "")
+    foreach(_leg on off melt_on melt_off veg_on veg_off veg_melt_on veg_melt_off veg_run two_level map
+                 qmax_loam qmax_silt qmax_silt_loam)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/simulation.log")
+    endforeach()
+    foreach(_leg map qmax_loam qmax_silt qmax_silt_loam)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/make_wrfinput.log")
+    endforeach()
+    foreach(_leg restart veg_restart)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/checkpoint.log" "${CURRENT_TEST_BINARY_DIR}/${_leg}/restart.log")
+    endforeach()
+    list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log" "${CURRENT_TEST_BINARY_DIR}/checker.log")
     set_tests_properties(${TEST_NAME}
         PROPERTIES
         TIMEOUT 1200
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/on/simulation.log;${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/melt_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${_logs}")
 endfunction(add_test_two_stream_seb_soil_c1)
 
 # The terrain's shadow and the slope (erf.topo_shading, erf.slope_rad) on the two-stream
@@ -798,13 +812,25 @@ function(add_test_two_stream_seb_terrain_shading TEST_NAME)
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading/check_two_stream_seb_terrain_shading.py"
         "-DSTEPS=4"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBTerrainShading.cmake)
+    # Each leg's logs, in the order of the run_in calls in Tests/RunTwoStreamSEBTerrainShading.cmake:
+    # a new leg there needs its name here.
+    set(_logs "")
+    foreach(_leg on off slope bld_on bld_off lev_on lev_off run rrtmgp_on rrtmgp_off rrtmgp_held)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/simulation.log")
+    endforeach()
+    foreach(_leg restart rrtmgp_restart)
+        foreach(_log checkpoint restart fcompare)
+            list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/${_log}.log")
+        endforeach()
+    endforeach()
+    list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/checker.log")
     set_tests_properties(${TEST_NAME}
         PROPERTIES
         TIMEOUT 900
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/on/simulation.log;${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/slope/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/rrtmgp_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${_logs}")
 endfunction(add_test_two_stream_seb_terrain_shading)
 
 # The leaf area index at the model date (erf.radiation.seb_leaf_area_index_follows_date,
@@ -2157,6 +2183,12 @@ add_test_at_rest_terrain_outflow(AtRestTerrainOutflow "plt00200" 1.0e-8 0.1 "xy"
 # perturbation from, must be in discrete hydrostatic balance with the level's top cells.  Without
 # that, max|w| reaches 4e-8 by step 200 (the coordinate surfaces keep the terrain's shape aloft)
 add_test_field_bounds(AtRestTerrain2LevPartialDepth "plt00200" z_velocity -1.0e-10 1.0e-10)
+# A dry atmosphere at rest on a flat mesh with two refined levels on the ground: level 1 reaches the
+# slip walls in x, stops at mid-height, and is not the finest level, so its base state is the nested
+# one (build_nested_base_state).  The fill of that base state's ghost cells outside the walls must
+# stay inside the level's own boxes in z; it ran over the domain's whole height, past the top of the
+# boxes, and wrote outside the base state's memory.
+add_test_field_bounds(AtRestFlat3LevPartialDepth "plt00050" z_velocity -1.0e-10 1.0e-10)
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it
@@ -2900,6 +2932,8 @@ add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2_nosub        ""  "erf_exec" "plt00020")
 add_test_r(DensityCurrent_detJ2_MT           ""  "erf_exec" "plt00010")
+# Velocity Verlet acoustic substeps (erf.substep_verlet) over a static terrain-fitted mesh
+add_test_r(SubstepVerlet_WoABubble           ""  "erf_exec" "plt00010")
 add_test_r(EkmanSpiral                       ""  "erf_exec" "plt00010")
 add_test_r(IsentropicVortexStationary        ""  "erf_exec" "plt00010")
 add_test_r(IsentropicVortexAdvecting         ""  "erf_exec" "plt00010")
@@ -3103,6 +3137,7 @@ add_test_r(MSF_Sub_IsentropicVortexAdv       ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST                          ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF                 ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF_WOA             ""  "erf_exec" "plt00010")
+add_test_r(ABL_MOST_IMP_DIFF_WOA_HSE         ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF_TKE
     ""
     "erf_exec"
@@ -3656,12 +3691,18 @@ add_test_bndry_planes_ingest(BndryPlanes_Ingest_RefinedLevel "velocity" x_veloci
 # are periodic). The reader makes its refined level at the first regrid after a restart.
 # The arguments after TOL are options for the reader, except those after WRITER_OPTIONS,
 # which go to the writer (_XHiFace turns the writer's flow to -x so that xhi is an inflow face).
+# FILES names another directory of decks (default BndryPlanes_AnelasticFineLevelInflow) and
+# VARIABLE another plotfile variable to bound (default divU).
 function(add_test_bndry_planes_fine_level_inflow TEST_NAME TOL)
-    cmake_parse_arguments(_arg "" "" "WRITER_OPTIONS" ${ARGN})
+    cmake_parse_arguments(_arg "" "FILES;VARIABLE" "WRITER_OPTIONS" ${ARGN})
     # The options go through the -D below as one string each, with | between them
     string(REPLACE ";" "|" _reader_options "${_arg_UNPARSED_ARGUMENTS}")
     string(REPLACE ";" "|" _writer_options "${_arg_WRITER_OPTIONS}")
-    set(TEST_FILES_DIR BndryPlanes_AnelasticFineLevelInflow)
+    set(_files BndryPlanes_AnelasticFineLevelInflow)
+    if(_arg_FILES)
+        set(_files ${_arg_FILES})
+    endif()
+    set(TEST_FILES_DIR ${_files})
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
     add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
@@ -3671,12 +3712,13 @@ function(add_test_bndry_planes_fine_level_inflow TEST_NAME TOL)
         "-DNRANKS=${NP}"
         "-DTEST_EXE=${TEST_EXE}"
         "-DFEXTREMA=${FEXTREMA_EXE}"
-        "-DWRITER=${CURRENT_TEST_BINARY_DIR}/BndryPlanes_AnelasticFineLevelInflow_Writer.i"
-        "-DREADER=${CURRENT_TEST_BINARY_DIR}/BndryPlanes_AnelasticFineLevelInflow.i"
+        "-DWRITER=${CURRENT_TEST_BINARY_DIR}/${_files}_Writer.i"
+        "-DREADER=${CURRENT_TEST_BINARY_DIR}/${_files}.i"
         "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
         "-DREADER_OPTIONS=${_reader_options}"
         "-DWRITER_OPTIONS=${_writer_options}"
         "-DTOL=${TOL}"
+        "-DVARIABLE=${_arg_VARIABLE}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesFineLevelInflow.cmake)
     set_tests_properties(${TEST_NAME} PROPERTIES
         TIMEOUT 600
@@ -3694,6 +3736,25 @@ add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XHi
     "geometry.is_periodic=0 1 0" "xlo.type=Outflow" "xhi.type=Inflow" "prob.U_0=-10.0"
     "erf.box1.in_box_lo=512. 256. 0." "erf.box1.in_box_hi=768. 768. 512."
     WRITER_OPTIONS "prob.U_0=-10.0")
+# The same faces with the planes of a steady parallel shear flow, u = v = 5 + 0.01 z m/s, and
+# a reader that starts from that flow, so that the vertical velocity must stay zero; the
+# refined level covers the lower half of the domain from the inflow face. The fine faces on
+# the inflow face took the normal velocity interpolated linearly between the plane cell
+# centers, whose mean over a plane cell is not the plane value; the coarse level put the plane
+# value back on its own face at every step, and the difference in volume flux left through
+# the top of the refined level: |w| reached 0.19 m/s after 40 steps on development and grew
+# by about 0.05 m/s every 10 steps, on both faces. With the reconstruction from the plane
+# value and centered slopes, which keeps the plane's mean over every plane cell, |w| stays
+# below 0.026 m/s and decays; that remainder sits in the fine cell at the bottom of the inflow
+# face, where the refined level made at the regrid is interpolated from the coarse level.
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflowShear_XFace 5.0e-2
+    FILES BndryPlanes_AnelasticFineLevelInflowShear VARIABLE z_velocity
+    "geometry.is_periodic=0 1 0" "xlo.type=Inflow" "xhi.type=Outflow"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflowShear_YFace 5.0e-2
+    FILES BndryPlanes_AnelasticFineLevelInflowShear VARIABLE z_velocity
+    "geometry.is_periodic=1 0 0" "ylo.type=Inflow" "yhi.type=Outflow"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=768. 512. 512.")
 # Planes ingested on the x faces of a y-periodic domain, from a writer whose planes vary
 # along y (Tests/RunBndryPlanesGold.cmake): the ghost cells beside the x faces at the y seam
 # take the plane at the periodic image, as the interior cells across the seam do. The reader's
@@ -7544,11 +7605,21 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "@PY@ log @LOG@ '${_maps_alb} = true needs erf.radiation.seb_prognostic_enable = true'")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_EmissivityNotPrognostic "" "${_maps_alb}=false erf.radiation.seb_prognostic_enable=false" stops
         "@PY@ log @LOG@ '${_maps_eps} = true needs erf.radiation.seb_prognostic_enable = true'")
+    add_test(NAME WRFInput_SEBSurfaceMaps_LayoutChecker COMMAND ${ERF_TEST_PYTHON}
+             ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSurfaceMaps/check_maps.py layout-self-test)
+    set_tests_properties(WRFInput_SEBSurfaceMaps_LayoutChecker PROPERTIES LABELS "regression;wrfinput")
     if(ERF_ENABLE_MPI)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_MPI "" "" runs
           "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 && @PY@ fluxes plt2d00001" 4)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_MPI "--nest" "${_maps_nest} amr.max_grid_size=4" runs
           "@PY@ nested plt2d00000 --log @LOG@ --count 96 --count 64 && @PY@ nested plt2d00001" 3)
+      # A contiguous WRFInput nest that max_grid_size does not chop must still be
+      # chopped until every rank has a box (#5698); the exact-footprint path used
+      # to leave it one box. erf.v prints the BoxArray.
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_RankAware_MPI "--nest" "${_maps_nest} erf.v=1" runs
+          "@PY@ nested plt2d00000 --min-boxes 3 --log @LOG@ --count 96 --count 64 && @PY@ layout @LOG@ 1 3" 3)
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_RankAware4_MPI "--nest" "${_maps_nest} erf.v=1" runs
+          "@PY@ nested plt2d00000 --min-boxes 4 --log @LOG@ --count 96 --count 64 && @PY@ layout @LOG@ 1 4" 4)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Regrid_MPI "" "${_maps_regrid} amr.max_grid_size=4" runs
           "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ tagged plt2d00002 && @PY@ tagged plt2d00003" 3)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Restart_MPI "" "" restart "${_maps_restart}" 3)

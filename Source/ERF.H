@@ -54,7 +54,6 @@
 #include <ERF_InputSoundingData.H>
 #include <ERF_LargeScaleForcingData.H>
 #include <ERF_InputSpongeData.H>
-#include <ERF_SurfaceLayer.H>
 #include <ERF_Derive.H>
 #include <ERF_ReadBndryPlanes.H>
 #include <ERF_WriteBndryPlanes.H>
@@ -124,6 +123,8 @@ using amrex::MPI_Comm;
 class MultiBlockContainer;
 #endif
 
+// Defined in BoundaryConditions/ERF_SurfaceLayer.H, which ERF.H does not need to include
+class SurfaceLayer;
 // Describes one component of a 2D plotfile; defined in
 // IO/ERF_Plotfile2DSampledLevel.H, which ERF.H does not need to include.
 namespace plotfile2d { struct Plotfile2DOutputDescriptor; }

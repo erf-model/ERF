@@ -10,6 +10,7 @@
 #include "ERF_Constants.H"
 #include "ERF_DataStruct.H"
 #include "ERF_MOSTUtils.H"
+#include "ERF_MoistUtils.H"
 
 namespace mynnedmf { class MYNNEDMFState; }
 

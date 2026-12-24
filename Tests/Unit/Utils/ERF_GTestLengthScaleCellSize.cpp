@@ -11,6 +11,7 @@
 
 #include <ERF_EddyViscosity.H>
 #include <ERF_LengthScaleCellSize.H>
+#include <ERF_SurfaceLayer.H>
 
 #include <gtest/gtest.h>
 

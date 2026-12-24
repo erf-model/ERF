@@ -83,9 +83,12 @@ struct IBSEBParams
     // view fraction (a wall in a building's shadow still sees sunlit ground at its foot).
     // true: the face takes it through the sunlit part of its ground view only: each of
     // its view rays that ends on the ground takes the buildings' shadow at the center of
-    // the column it lands in, cast toward the step's sun as the shadow on the faces and
-    // on the ground is (ibseb::ground_view_lit()). The diffuse light the ground reflects
-    // is not changed. One ray cast per ground ray of every face each step the sun is up.
+    // the column it lands in, from the level's one ground-shadow field, the one the
+    // two-stream ground balance reads (IBFaceSet::update_column_shadow(),
+    // ibseb::ground_view_lit()). The diffuse light the ground reflects is not changed.
+    // One ray cast per column of the level per sun: with sun_mode = prescribed in the steps
+    // the sun is up; with radiation = two_stream every step, as the two-stream ground
+    // balance already casts it (at night each walk stops at its first cell).
     bool        ground_view_shadow = false;
     /// The two-stream ground balance beside the buildings (needs two_stream_buildings and a ground
     /// balance on the sweep's fluxes): the ground keeps the sky's diffuse light and longwave through

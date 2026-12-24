@@ -256,11 +256,13 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                           S_data, lagged_delta_rt[level], avg_xmom[level], avg_ymom[level], avg_zmom[level],
                           cc_src, xmom_src, ymom_src, zmom_src,
                           fine_geom, solverChoice.gravity,
-                          z_phys_nd[level], detJ_cc[level], *ax[level], *ay[level], dtau, inv_fac,
+                          z_phys_nd[level], *z_phys_cc[level],
+                          solverChoice.gradp_type, solverChoice.gradp_2nd_order_bndry,
+                          detJ_cc[level], *ax[level], *ay[level], dtau, inv_fac,
                           mapfac[level],
                           fr_as_crse, fr_as_fine, l_use_moisture, l_reflux, solverChoice.use_real_bcs,
                           (l_rayleigh_implicit) ? d_sinesq_stag_ptrs[level].data() : nullptr, l_damp_coef,
-                          solverChoice.beta_d, cf_fluxes, lateral_walls);
+                          solverChoice.beta_d, cf_fluxes, lateral_walls, solverChoice.substep_verlet);
 
         } else {
 
@@ -272,7 +274,18 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                            dtau, inv_fac, mapfac[level],
                            fr_as_crse, fr_as_fine, l_use_moisture, l_reflux, solverChoice.use_real_bcs,
                            (l_rayleigh_implicit) ? d_sinesq_stag_ptrs[level].data() : nullptr, l_damp_coef,
-                           solverChoice.beta_d, cf_fluxes, lateral_walls);
+                           solverChoice.beta_d, cf_fluxes, lateral_walls, solverChoice.substep_verlet);
+        }
+
+        // With erf.substep_verlet, the half kick of the x- and y-momenta that closes the RK stage,
+        // with the pressure gradient of the (rho theta) the last substep has reached
+        if (solverChoice.substep_verlet && fast_step == n_sub-1) {
+            verlet_closing_kick(level, S_slow_rhs, S_stage, S_prim, qt, pi_stage, S_data,
+                                xmom_src, ymom_src, fine_geom,
+                                (cf_terrain) ? z_phys_cc[level].get() : nullptr,
+                                solverChoice.gradp_type, solverChoice.gradp_2nd_order_bndry,
+                                solverChoice.gravity, static_cast<Real>(dtau), mapfac[level], l_use_moisture,
+                                solverChoice.use_real_bcs, lateral_walls);
         }
 
         // The vertical quantity at the start and end of the substep: Omega, recorded by the

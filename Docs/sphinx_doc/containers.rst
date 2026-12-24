@@ -256,7 +256,7 @@ From an ERF checkout:
 ``--erf`` names the ERF commit, for example a ``development`` commit (default: the checkout's ``HEAD``). The image is tagged with it:
 ``erf-portable:<first 8 characters of the commit>``, so one tag always means one ERF. ``--erf-sha256`` stops the build unless the ERF
 source has a known hash; ``--engine`` picks ``podman-hpc``, ``docker`` or ``podman``; ``--jobs`` sets the build parallelism;
-``--no-check`` skips the checks. ``--help`` lists them all.
+``--no-check`` skips the checks; ``--dry-run`` prints the build command and stops. ``--help`` lists them all.
 
 The script:
 
@@ -272,6 +272,38 @@ The script:
    ``erf_min`` run it for two steps on one rank and on four, and ``fcompare -a`` finds the two plotfiles equal; ``erf_cuda`` is checked
    to hold ``sm_80`` code only. It prints ``CHECK PASS`` or ``CHECK FAIL``. On a GPU node, ``ERF_CHECK_GPU=1`` adds a two-step
    ``erf_cuda`` run.
+
+The physics variant
+^^^^^^^^^^^^^^^^^^^
+
+``--physics`` (``erf-portable`` only) adds two executables for runs that need FFT or Lagrangian (tracer) particles, and installs cuFFT
+in the image. The other executables are built exactly as without it; the image is tagged ``erf-portable:<commit>-physics``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Executable
+     - Built as
+   * - ``/opt/erf/bin/erf_full_physics``
+     - ``erf_full``, with particles (``cmake/erf_portable_full_physics.cmake``)
+   * - ``/opt/erf/bin/erf_cuda_physics``
+     - ``erf_cuda``, with FFT on the GPU (cuFFT) and particles (``cmake/erf_portable_gpu_physics.cmake``)
+
+Each physics cache sets ``ERF_ENABLE_FFT`` and ``ERF_ENABLE_PARTICLES`` and then includes its base executable's cache, so every other
+setting is the base executable's. ``check_image.sh --variant-check <file>.cmake`` reads a cache as ``cmake -C`` does (the first value set
+wins) and refuses it unless both are on, or if a case data file (NetCDF, GRIB, ``wrfinput``, ``wrfbdy``, ``met_em`` or a plotfile) is
+beside it or in a ``--context`` directory; ``--physics`` runs it on both caches and ``Build/containers/`` before anything else. An
+image carries build settings and code, never case data (forcing, observations, terrain or inputs decks), so it can be used at any
+site; ``check_image.sh`` also refuses such files under ``/opt`` or ``/pins`` in the image. In the image, ``check_image.sh`` also checks each physics executable's recorded configuration,
+that ``erf_full_physics`` links FFTW and ``erf_cuda_physics`` links cuFFT, and runs ``erf_full_physics`` for one step of
+``Exec/CanonicalTests/DensityCurrent/inputs_fft`` and of ``Exec/RegTests/ParticleTests/inputs_over_flat``, the second writing its
+particles into the plotfile; with ``ERF_CHECK_GPU=1`` it runs the same two decks with ``erf_cuda_physics``. The two decks are not
+in the image: ``build_erf_container.sh`` copies them from the ERF source, mounts them for the checks and sets ``ERF_CHECK_DECKS`` to
+their directory. Without it, the runs are skipped and ``check_image.sh`` says so.
+
+The job scripts for Perlmutter and Polaris run ``erf_cuda`` unless ``ERF_EXE`` names another executable, for example
+``ERF_EXE=erf_cuda_physics``.
 
 On Perlmutter, build on a CPU compute node with ``podman-hpc`` and keep podman's working storage node-local
 (``PODMANHPC_GRAPH_ROOT`` under ``/tmp``): a working storage on ``$PSCRATCH`` broke the MPICH configure.
@@ -406,3 +438,7 @@ reference. A pathway marked *untested* has not been run with these files; it is 
      - *untested*
    * - GPU-aware MPI on Perlmutter
      - not described here
+   * - ``erf-portable --physics``, build and ``check_image.sh``
+     - *untested*
+   * - Perlmutter or Polaris, ``erf_cuda_physics``
+     - *untested*

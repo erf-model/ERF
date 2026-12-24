@@ -13,6 +13,8 @@
 SIF=${SIF:-'<path to erf-portable.sif>'}
 RUN=${RUN:-'<run directory, holding the inputs file and what it reads>'}
 INPUTS=${INPUTS:-inputs}
+# ERF_EXE: the executable under /opt/erf/bin; erf_cuda_physics for the physics variant (an image built with --physics).
+ERF_EXE=${ERF_EXE:-erf_cuda}
 NODES=$(wc -l < "$PBS_NODEFILE")
 for v in SIF RUN; do case "${!v}" in *"<"*) echo "set $v (qsub -v $v=...)"; exit 2;; esac; done
 module use /soft/modulefiles
@@ -44,12 +46,12 @@ export APPTAINERENV_MPICH_SMP_SINGLE_COPY_MODE=NONE
 B="-B /opt/cray/pe -B /opt/cray/libfabric -B /var/run/palsd -B /opt/cray/pals -B /opt/nvidia $HOSTLIB -B $RUN:/run"
 EXEC="apptainer exec --fakeroot --nv $B --pwd /run $SIF"
 echo "== libraries under the host MPICH (nothing may be missing)"
-$EXEC ldd /opt/erf/bin/erf_cuda > "$RUN/ldd.txt" 2>&1
+$EXEC ldd /opt/erf/bin/"$ERF_EXE" > "$RUN/ldd.txt" 2>&1
 grep -E 'libmpi|libmpi_gtl|libcudart' "$RUN/ldd.txt"
 if grep 'not found' "$RUN/ldd.txt" | grep -v 'libcuda\.so\.1 '; then echo "a host library is missing in the container: bind it under /opt/hostlib"; exit 3; fi
 # --no-transfer: on more than one node, PALS would otherwise copy the container runtime to the other nodes, where it cannot find its
 # configuration. The GPU wrapper runs inside each rank's container (the image's /opt/erf is not on the host): PALS's PMI_LOCAL_RANK reaches
-# it through apptainer's environment, and the CUDA_VISIBLE_DEVICES it sets is read by erf_cuda in the same container.
+# it through apptainer's environment, and the CUDA_VISIBLE_DEVICES it sets is read by ERF in the same container.
 mpiexec -n $((4 * NODES)) --ppn 4 --depth=8 --cpu-bind depth --no-transfer \
-  $EXEC bash /opt/erf/check/gpu_affinity.sh /opt/erf/bin/erf_cuda "$INPUTS" amrex.use_gpu_aware_mpi=1 > "$RUN/erf.log" 2>&1
+  $EXEC bash /opt/erf/check/gpu_affinity.sh /opt/erf/bin/"$ERF_EXE" "$INPUTS" amrex.use_gpu_aware_mpi=1 > "$RUN/erf.log" 2>&1
 echo "exit $?; log in $RUN/erf.log"

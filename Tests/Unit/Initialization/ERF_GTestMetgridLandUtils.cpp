@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <limits>
 #include <string>
 
 #include "ERF_MetgridLandUtils.H"
@@ -15,7 +17,15 @@ using metgrid_land::zs_noah;
 
 namespace {
 
-constexpr Real kTol = 1.0e-10;
+// Soil moisture and vegetation fraction: copied or set from a constant, one rounding of an
+// O(1) value; 4 eps is 4.8e-7 in float and 8.9e-16 in double.
+const Real kTol = std::max(Real(1.0e-10), Real(4) * std::numeric_limits<Real>::epsilon());
+
+// Temperatures near 300 K, after a lapse-rate correction or an interpolation in depth: a few
+// roundings of the result; 8 eps of 300 K is 2.9e-4 K in float and 5.3e-13 K in double, far
+// below the K-sized error of a wrong layer or a missing correction.
+const Real kTolT = std::max(Real(1.0e-10),
+                            Real(8) * std::numeric_limits<Real>::epsilon() * Real(300.0));
 
 // The settings of a GFS met_em file with MODIS land use: soil layers 0-10, 10-40, 40-100
 // and 100-200 cm, whose midpoints are the Noah layers' centres
@@ -138,10 +148,10 @@ TEST(MetgridLandUtils, GFSLandColumn)
     RealLandOutput out;
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
 
-    EXPECT_NEAR(out.tsk, 295.0, kTol);
-    EXPECT_NEAR(out.tmn, 290.0 - 0.0065 * 500.0, kTol);
+    EXPECT_NEAR(out.tsk, 295.0, kTolT);
+    EXPECT_NEAR(out.tmn, 290.0 - 0.0065 * 500.0, kTolT);
     for (int k = 0; k < 4; ++k) {
-        EXPECT_NEAR(out.tslb[k], in.st[k], kTol);
+        EXPECT_NEAR(out.tslb[k], in.st[k], kTolT);
         EXPECT_NEAR(out.smois[k], in.sm[k], kTol);
     }
     EXPECT_EQ(out.ivgtyp, 10);
@@ -151,7 +161,7 @@ TEST(MetgridLandUtils, GFSLandColumn)
     EXPECT_EQ(out.xice, 0.0);
     EXPECT_NEAR(out.vegfra, 40.0, kTol);
     // Without SST in the file, SST is TSK
-    EXPECT_NEAR(out.sst, out.tsk, kTol);
+    EXPECT_NEAR(out.sst, out.tsk, kTolT);
 }
 
 // Motivation: the soil data's terrain (SOILHGT) differs from the model's, and real.exe
@@ -166,18 +176,18 @@ TEST(MetgridLandUtils, SoilHeightCorrection)
     RealLandOutput out;
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
     const Real d = 0.0065 * 200.0;
-    EXPECT_NEAR(out.tsk, 295.0 - d, kTol);
-    EXPECT_NEAR(out.tslb[0], 294.0 - d, kTol);
-    EXPECT_NEAR(out.tslb[3], 286.0 - d, kTol);
+    EXPECT_NEAR(out.tsk, 295.0 - d, kTolT);
+    EXPECT_NEAR(out.tslb[0], 294.0 - d, kTolT);
+    EXPECT_NEAR(out.tslb[3], 286.0 - d, kTolT);
     // TMN is from sea level, whatever SOILHGT
-    EXPECT_NEAR(out.tmn, 290.0 - 0.0065 * 500.0, kTol);
+    EXPECT_NEAR(out.tmn, 290.0 - 0.0065 * 500.0, kTolT);
 
     in = land_column();
     in.soilhgt = 12000.0;
     out = RealLandOutput{};
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
-    EXPECT_NEAR(out.tsk, 295.0, kTol);
-    EXPECT_NEAR(out.tslb[0], 294.0, kTol);
+    EXPECT_NEAR(out.tsk, 295.0, kTolT);
+    EXPECT_NEAR(out.tslb[0], 294.0, kTolT);
 }
 
 // Motivation: real.exe takes each layer's midpoint in whole cm (ERA5's 0-7 cm layer is at
@@ -191,8 +201,8 @@ TEST(MetgridLandUtils, SoilProfileEnds)
     RealLandInput in = land_column();
     RealLandOutput out;
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
-    EXPECT_NEAR(out.tslb[0], (294.0 * (0.17 - 0.05) + 292.0 * (0.05 - 0.03)) / 0.14, kTol);
-    EXPECT_NEAR(out.tslb[2], (289.0 * (1.94 - 0.7) + 286.0 * (0.7 - 0.64)) / 1.30, kTol);
+    EXPECT_NEAR(out.tslb[0], (294.0 * (0.17 - 0.05) + 292.0 * (0.05 - 0.03)) / 0.14, kTolT);
+    EXPECT_NEAR(out.tslb[2], (289.0 * (1.94 - 0.7) + 286.0 * (0.7 - 0.64)) / 1.30, kTolT);
 
     // One layer at 10-40 cm: the top Noah layer lies between TSK and it, the bottom one
     // between it and TMN, and the moisture is constant
@@ -203,8 +213,8 @@ TEST(MetgridLandUtils, SoilProfileEnds)
     out = RealLandOutput{};
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
     const Real tmn = 290.0 - 0.0065 * 500.0;
-    EXPECT_NEAR(out.tslb[0], (295.0 * 0.20 + 292.0 * 0.05) / 0.25, kTol);
-    EXPECT_NEAR(out.tslb[3], (292.0 * (3.0 - 1.5) + tmn * (1.5 - 0.25)) / 2.75, kTol);
+    EXPECT_NEAR(out.tslb[0], (295.0 * 0.20 + 292.0 * 0.05) / 0.25, kTolT);
+    EXPECT_NEAR(out.tslb[3], (292.0 * (3.0 - 1.5) + tmn * (1.5 - 0.25)) / 2.75, kTolT);
     for (int k = 0; k < 4; ++k) { EXPECT_NEAR(out.smois[k], 0.28, kTol); }
 }
 
@@ -217,10 +227,10 @@ TEST(MetgridLandUtils, WaterTakesSST)
     in.sst = 285.0;
     RealLandOutput out;
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
-    EXPECT_NEAR(out.tsk, 285.0, kTol);
-    EXPECT_NEAR(out.tmn, 285.0, kTol);
+    EXPECT_NEAR(out.tsk, 285.0, kTolT);
+    EXPECT_NEAR(out.tmn, 285.0, kTolT);
     for (int k = 0; k < 4; ++k) {
-        EXPECT_NEAR(out.tslb[k], 285.0, kTol);
+        EXPECT_NEAR(out.tslb[k], 285.0, kTolT);
         EXPECT_NEAR(out.smois[k], 1.0, kTol);
     }
     EXPECT_EQ(out.landmask, 0.0);
@@ -232,8 +242,8 @@ TEST(MetgridLandUtils, WaterTakesSST)
     in.sst = 100.0;
     out = RealLandOutput{};
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
-    EXPECT_NEAR(out.tsk, 288.0, kTol);
-    EXPECT_NEAR(out.tmn, 288.0, kTol);
+    EXPECT_NEAR(out.tsk, 288.0, kTolT);
+    EXPECT_NEAR(out.tmn, 288.0, kTolT);
 }
 
 // Motivation: real.exe makes lakes water, and with TAVGSFC gives them its temperature.
@@ -246,7 +256,7 @@ TEST(MetgridLandUtils, LakesBecomeWater)
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
     EXPECT_EQ(out.ivgtyp, 17);
     EXPECT_EQ(out.landmask, 0.0);
-    EXPECT_NEAR(out.tsk, 288.0, kTol);
+    EXPECT_NEAR(out.tsk, 288.0, kTolT);
 
     s.have_tavgsfc = true;
     in = water_column();
@@ -255,8 +265,8 @@ TEST(MetgridLandUtils, LakesBecomeWater)
     in.t2 = 290.0;
     out = RealLandOutput{};
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
-    EXPECT_NEAR(out.tsk, 283.0, kTol);
-    EXPECT_NEAR(out.tmn, 283.0, kTol);
+    EXPECT_NEAR(out.tsk, 283.0, kTolT);
+    EXPECT_NEAR(out.tmn, 283.0, kTolT);
 }
 
 // Motivation: the soil category must agree with LANDMASK: soil water over land becomes
@@ -297,10 +307,10 @@ TEST(MetgridLandUtils, SeaIceBecomesLandIce)
     EXPECT_EQ(out.landmask, 1.0);
     EXPECT_EQ(out.xland, 1.0);
     EXPECT_EQ(out.vegfra, 0.0);
-    EXPECT_NEAR(out.tmn, 271.4, kTol);
+    EXPECT_NEAR(out.tmn, 271.4, kTolT);
     for (int k = 0; k < 4; ++k) {
         const Real z = 0.375 + 0.75 * k;
-        EXPECT_NEAR(out.tslb[k], ((3.0 - z) * 260.0 + z * 271.4) / 3.0, kTol);
+        EXPECT_NEAR(out.tslb[k], ((3.0 - z) * 260.0 + z * 271.4) / 3.0, kTolT);
         EXPECT_NEAR(out.smois[k], 1.0, kTol);
     }
 
@@ -330,13 +340,13 @@ TEST(MetgridLandUtils, UnreasonableTskAndTmn)
     in.skintemp = 0.0;
     RealLandOutput out;
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
-    EXPECT_NEAR(out.tsk, 290.0 - 0.0065 * 500.0, kTol);
+    EXPECT_NEAR(out.tsk, 290.0 - 0.0065 * 500.0, kTolT);
 
     in = land_column();
     in.soiltemp = 0.0;
     out = RealLandOutput{};
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
-    EXPECT_NEAR(out.tmn, 295.0, kTol);
+    EXPECT_NEAR(out.tmn, 295.0, kTolT);
 
     in = land_column();
     in.skintemp = 0.0;
@@ -370,7 +380,7 @@ TEST(MetgridLandUtils, FakeSoilTemperature)
     EXPECT_TRUE(out.fake_soil_temp);
     const Real tmn = 290.0 - 0.0065 * 500.0;
     for (int k = 0; k < 4; ++k) {
-        EXPECT_NEAR(out.tslb[k], (295.0 * (3.0 - zs_noah[k]) - tmn * zs_noah[k]) / 3.0, kTol);
+        EXPECT_NEAR(out.tslb[k], (295.0 * (3.0 - zs_noah[k]) - tmn * zs_noah[k]) / 3.0, kTolT);
     }
 }
 

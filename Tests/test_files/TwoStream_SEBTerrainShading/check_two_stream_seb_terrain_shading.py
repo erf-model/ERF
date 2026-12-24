@@ -14,10 +14,12 @@ pair: the legs with (--on) and without (--off) the topographic inputs, after one
       (closed_form), and with --shadow the column at x = 175 m, which faces the sun, is in
       the cast shadow.
 
-buildings: the pair with the immersed buildings of buildings.txt in both legs: under them
-      (and wherever the ground takes no shortwave in either leg) it stays 0 where the terrain
-      factor is not 1, under their shadow alone the net shortwave does not change (the beam
-      goes once; this ridge has no such column), and elsewhere the pair's relation holds.
+buildings: the pair with the immersed buildings of buildings.txt in both legs: on their
+      footprint (seb_surface_heat_capacity = -999 in both legs, where the balance does not
+      run: a footprint or water; the deck has no water) the net shortwave is 0 in
+      both, in their shadow alone it does not change, whatever the terrain factor (the beam
+      goes once), with some shadowed columns on the slope facing the sun (F > 1.05), and
+      elsewhere the pair's relation holds.
 
 held: one leg with RRTMGP every third step: in each of its --steps plotfiles,
       seb_sw_down = surface_sw_flux_dn (both held between RRTMGP calls).
@@ -175,25 +177,37 @@ def check_rrtmgp(a, errors):
 
 def check_buildings(a, errors):
     """Both legs with the immersed buildings of buildings.txt (erf.ibseb.two_stream_buildings).
-    Under a building's shadow on the ground (ibseb_ground_shadow) the beam is gone in both legs,
-    so the net shortwave does not change; under a building it is 0 in both; elsewhere the
-    relation of pair holds."""
-    base = ("seb_sw_net", "seb_albedo", "ibseb_ground_shadow")
+    Under a building (its footprint: seb_surface_heat_capacity is -999 where the balance does not
+    run, a footprint or water, and the deck has no water) the net shortwave
+    is 0 in both legs, whatever the terrain factor. In the shadow on the ground
+    (ibseb_ground_shadow) the beam is gone in both legs, so the net shortwave does not change,
+    whatever the terrain factor: the beam goes once. Elsewhere the relation of pair holds.
+    The deck's sky scatters nothing, so a shadowed column also takes 0: the footprint is told
+    apart by the heat capacity, not by the shortwave."""
+    base = ("seb_sw_net", "seb_albedo", "ibseb_ground_shadow", "seb_surface_heat_capacity")
     topo = ("surface_direct_factor", "unshaded_sw_flux_dn", "surface_sw_flux_dn")
     on, off = columns(a.on, 1, base + topo), columns(a.off, 1, base)
-    worst, under, shaded_on_slope, footprint, footprint_on_slope = 0.0, 0, 0, 0, 0
+    worst, under, shaded_on_slope, shaded_facing_sun, footprint, footprint_on_slope = 0.0, 0, 0, 0, 0, 0
     for ij, v in on.items():
         w = off[ij]
         got = v["seb_sw_net"] - w["seb_sw_net"]
-        # Under a building (its footprint) the ground takes no shortwave in either leg,
-        # whatever the terrain factor.
-        if v["seb_sw_net"] == 0.0 and w["seb_sw_net"] == 0.0:
+        on_foot = v["seb_surface_heat_capacity"] == -999.0
+        if on_foot != (w["seb_surface_heat_capacity"] == -999.0):
+            errors.append(f"column {ij}: a footprint in one leg only")
+            continue
+        if on_foot:
             footprint += 1
             footprint_on_slope += abs(v["surface_direct_factor"] - 1.0) > 0.05
+            if v["seb_sw_net"] != 0.0 or w["seb_sw_net"] != 0.0:
+                errors.append(f"column {ij}: a footprint takes {v['seb_sw_net']!r} and "
+                              f"{w['seb_sw_net']!r} W/m^2 of shortwave, expected 0")
             continue
         if v["ibseb_ground_shadow"] > 0.5:
             under += 1
             shaded_on_slope += abs(v["surface_direct_factor"] - 1.0) > 0.05
+            # Lit by the terrain correction, beyond the terrain's shadow: only a building
+            # shades it.
+            shaded_facing_sun += v["surface_direct_factor"] > 1.05
             want = 0.0
         else:
             want = (1.0 - v["seb_albedo"]) * (v["surface_sw_flux_dn"] - v["unshaded_sw_flux_dn"])
@@ -206,9 +220,13 @@ def check_buildings(a, errors):
     if footprint_on_slope == 0:
         errors.append(f"buildings: {footprint} columns under the buildings, none where the "
                       "terrain factor differs from 1: the test needs some")
+    if shaded_facing_sun == 0:
+        errors.append(f"buildings: {under} columns only in the shadow, none on the slope facing "
+                      "the sun (factor above 1.05): the test needs some")
     print(f"buildings: {len(on)} columns, {footprint} under the buildings ({footprint_on_slope} "
           f"where the terrain factor is not 1), {under} only in their shadow ({shaded_on_slope} "
-          f"where it is not 1); worst difference {worst:.3e} W/m^2")
+          f"where it is not 1, {shaded_facing_sun} on the slope facing the sun); worst difference "
+          f"{worst:.3e} W/m^2")
 
 
 def check_held(a, errors):

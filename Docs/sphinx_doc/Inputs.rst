@@ -102,7 +102,10 @@ Governing Equations
 |                                 | anelastic and pseudo-incompressible runs take the        |                    |                  |
 |                                 | pressure gradient from the projection. The former        |                    |                  |
 |                                 | integer values 0 and 2 are still accepted, with a        |                    |                  |
-|                                 | warning. See :ref:`sec:HorizPGF`.                        |                    |                  |
+|                                 | warning. The acoustic substeps apply the same stencil to |                    |                  |
+|                                 | the pressure and density increments, so the choice also  |                    |                  |
+|                                 | acts in the fast step (except with MovingFittedMesh,     |                    |                  |
+|                                 | whose substeps use ChainRule). See :ref:`sec:HorizPGF`.  |                    |                  |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.gradp_2nd_order_bndry**   | with gradp_type = ChainRule, take dp/dz at the bottom    | Boolean            | false            |
 |                                 | and top of the domain from the second-order one-sided    |                    |                  |
@@ -1108,6 +1111,13 @@ List of Parameters
 +--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
 | **erf.force_stage1_single_substep**  | if 1, take a single substep in the first Runge-Kutta     | 0, 1               | 1                 |
 |                                      | stage                                                    |                    |                   |
++--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
+| **erf.substep_verlet**               | velocity Verlet for the horizontal momenta in the        | Boolean            | false             |
+|                                      | acoustic substeps: half a kick opens and closes each     |                    |                   |
+|                                      | Runge-Kutta stage, which makes the substeps second       |                    |                   |
+|                                      | order in the fast time step (with erf.beta_s and         |                    |                   |
+|                                      | erf.beta_d at 0). Single level, flat or static           |                    |                   |
+|                                      | terrain-fitted mesh only                                 |                    |                   |
 +--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
 | **erf.ncorr**                        | number of corrector passes in the thin-body              | Integer >= 1       | 1                 |
 |                                      | projection (anelastic runs with zero-flux faces; thin    |                    |                   |
@@ -4119,7 +4129,14 @@ Notes
   when that direction is periodic, as the interior cells across the seam do, and the nearest
   cell of the plane otherwise; the ghost rows below and above the domain always take the
   nearest row of the plane.  On a refined level the plane is interpolated linearly along the
-  face with the same rule for the two cells it blends.
+  face with the same rule for the two cells it blends, except the velocity normal to the face
+  (x-velocity on an x face, y-velocity on a y face): in each plane cell it takes the plane
+  value plus, in each direction along the face, a limited slope times the offset of the fine
+  face from the plane cell center, so that its mean over the fine faces of a plane cell is the
+  plane value and the refined level carries the plane's volume flux through the face.  The
+  slopes are monotonized-central, scaled together so that no fine face leaves the range of the
+  plane cell and its neighbors (the end cells of a direction that is not periodic are flat).  At level 0 every component
+  takes the plane cell itself.
 - The planes hold velocity at cell centers (the writer averages the face values).  A velocity
   component that is nodal along the face (y-velocity on an x face, x-velocity on a y face,
   z-velocity on either) therefore takes, at each node, the average of the two plane cells on
@@ -5125,7 +5142,9 @@ the ones marked **Required** abort the run if they are not given.
 |                                       | and 1 is a local region average                          |                     | has variable dz) |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.radius**                   | radius, in cells, of the local region used when          | Integer >= 0        | 0                |
-|                                       | ``erf.most.average_policy`` = 1                          |                     |                  |
+|                                       | ``erf.most.average_policy`` = 1; a radius > 0 needs      |                     |                  |
+|                                       | ``erf.most.zref`` or ``erf.most.k_arr_in`` placing the   |                     |                  |
+|                                       | reference at least that many cells above the surface     |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.time_average**             | apply an exponential moving average in time to the MOST  | Boolean             | false            |
 |                                       | average                                                  |                     |                  |
@@ -5135,12 +5154,16 @@ the ones marked **Required** abort the run if they are not given.
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.zref**                     | height [m] above the surface at which the MOST           | Real > 0            | see description  |
 |                                       | quantities are evaluated. If unset, every mesh uses the  |                     |                  |
-|                                       | center of the first cell above the surface: from the z   |                     |                  |
-|                                       | levels on a stretched mesh, and column by column on a    |                     |                  |
+|                                       | center of the first cell above the surface, on each      |                     |                  |
+|                                       | level that level's own first cell: from the z levels on  |                     |                  |
+|                                       | a stretched mesh, and column by column on a              |                     |                  |
 |                                       | terrain-fitted mesh, where the first cell's height       |                     |                  |
-|                                       | varies with the terrain (10 m keeps the former fitted-   |                     |                  |
-|                                       | mesh query). A height on a cell face lies                |                     |                  |
-|                                       | in the cell above it. On the low z face of a constant-dz |                     |                  |
+|                                       | varies with the terrain (10 m keeps the former           |                     |                  |
+|                                       | fitted-mesh query). A                                    |                     |                  |
+|                                       | given height selects the cell that holds it; a height on |                     |                  |
+|                                       | a cell face lies in the cell nearer the surface (the     |                     |                  |
+|                                       | cell above with ``erf.most.use_normal_vector`` on a      |                     |                  |
+|                                       | terrain-fitted mesh). On the low z face of a constant-dz |                     |                  |
 |                                       | mesh the value given here is an absolute z (the height   |                     |                  |
 |                                       | plus geometry.prob_lo[2]); the surface layer always uses |                     |                  |
 |                                       | the height above the surface                             |                     |                  |
@@ -5150,7 +5173,8 @@ the ones marked **Required** abort the run if they are not given.
 |                                       | ``erf.most.zref`` on constant-dz, EB and immersed-       |                     |                  |
 |                                       | forcing meshes (a terrain-fitted mesh stops at start-up  |                     |                  |
 |                                       | with it); on the low z face an absolute index, on the    |                     |                  |
-|                                       | other faces a number of cells from the wall              |                     |                  |
+|                                       | other faces a number of cells from the wall. Give one of |                     |                  |
+|                                       | ``erf.most.zref`` and ``erf.most.k_arr_in``, not both    |                     |                  |
 +---------------------------------------+----------------------------------------------------------+---------------------+------------------+
 | **erf.most.use_interpolation**        | interpolate to the query point rather than using the     | Boolean             | false            |
 |                                       | containing cell                                          |                     |                  |
@@ -5735,8 +5759,9 @@ options require one of the three. With the force-restore ground, under either
 radiation model, ``erf.topo_shading`` and ``erf.slope_rad`` require
 ``erf.radiation.seb_use_radiation_fluxes = true`` (and, with TwoStream,
 ``erf.radiation.sw_enabled = true``), and ``erf.if_building_shading``
-is refused: immersed buildings shade that ground through
-``erf.ibseb.two_stream_buildings`` (TwoStream). A TwoStream nest on the ground whose
+is refused: with TwoStream, immersed buildings shade that ground through
+``erf.ibseb.two_stream_buildings``; with RRTMGP, building shadows on that ground are
+not supported. A TwoStream nest on the ground whose
 boxes do not span the column takes its parent's radiation, which the correction
 does not reach; ERF stops when that level is made (at the start, at a restart or at a
 regrid). With SLM or Noah-MP the correction reaches the land model; a force-restore ground
@@ -6171,7 +6196,8 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_use_radiation_fluxes**         | Take the SEB net surface SW and LW fluxes from the         | Boolean            | false            |
 |                                                    | two-stream sweep where the LSM does not supply them, or    |                    |                  |
 |                                                    | from RRTMGP's held down fluxes; must be true with RRTMGP   |                    |                  |
-|                                                    | and with erf.topo_shading or erf.slope_rad                 |                    |                  |
+|                                                    | and, with no land-surface model, with erf.topo_shading or  |                    |                  |
+|                                                    | erf.slope_rad                                              |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_turbulent_flux_source**        | Source of the SEB sensible (H) and latent (LE) heat        | surface_layer,     | surface_layer    |
 |                                                    | fluxes where no land-surface model supplies them:          | defaults           |                  |

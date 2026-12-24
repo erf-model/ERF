@@ -267,8 +267,11 @@ TEST(LatLonMap, FillsTheGridRotationOnEveryBoxAsAtOnePoint)
     }
     amrex::ParallelDescriptor::ReduceRealMax(worst);
     EXPECT_EQ(worst, Real(0.0));
-    EXPECT_NEAR(c.max(0), std::cos(alpha), Real(1.0e-3));
-    EXPECT_NEAR(s.min(0), std::sin(alpha), Real(1.0e-3));
+    // A float holds lat 40 and lon -105 to half a ulp, 0.2 m and 0.3 m, so a one-sided
+    // 100 m difference at the domain edge has its direction off by up to about 8e-3
+    const Real atol = (sizeof(Real) == 8) ? Real(1.0e-3) : Real(1.0e-2);
+    EXPECT_NEAR(c.max(0), std::cos(alpha), atol);
+    EXPECT_NEAR(s.min(0), std::sin(alpha), atol);
 }
 
 // On a refined level the boxes cover only a patch of the domain. A neighbor across
