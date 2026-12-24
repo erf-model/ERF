@@ -1,4 +1,17 @@
 #26.12
+    -- Moist pseudo-incompressible levels: the constraint holds rho theta_m = rho theta
+       (1 + R_v/R_d q_v) at rho0 theta_m0, the quantity whose equation of state gives the
+       base-state pressure p0, instead of the dry rho theta at rho0 theta0. The initial
+       state, the projection weight beta, the drift correction, the source Q (the tendency
+       at fixed q_v) and PI DRIFT all use theta_m, and the latent-heating preview is the
+       change of rho theta_m (vapor removed as well as heat added). The density now
+       carries the lower molecular weight of the vapor, so the buoyancy includes it: on
+       the Kessler moist bubble the initial density was 1.2% off the compressible one, and
+       the relative L2 difference in w from a converged compressible run over 600 s falls
+       from 0.21-0.44 to 0.06-0.12. The drift correction takes q_v from the start of the
+       step (project_momenta takes the stage's old state for it). Dry runs, compressible
+       and anelastic levels do not change.
+
     -- Moist pseudo-incompressible levels: the latent heating of the microphysics is now
        previewed in the constraint. Added to the (rho theta) source of every RK stage, and
        so to the Q of the stage's projection, it makes the flow expand with the heating
