@@ -482,6 +482,7 @@ function(build_erf_lib erf_lib_name)
      PRIVATE
        ${SRC_DIR}/ERF_Derive.cpp
        ${SRC_DIR}/ERF.cpp
+       ${SRC_DIR}/DataStructs/ERF_DataStruct.cpp
        ${SRC_DIR}/ERF_Constructors.cpp
        ${SRC_DIR}/ERF_Diagnostics.cpp
        ${SRC_DIR}/ERF_MakeNewArrays.cpp
@@ -512,6 +513,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/BoundaryConditions/ERF_BoundaryConditionsInflowProfile.cpp
        ${SRC_DIR}/BoundaryConditions/ERF_InflowProfile.cpp
        ${SRC_DIR}/Coupling/ERF_WaveCoupling.cpp
+       ${SRC_DIR}/DataStructs/ERF_RadStruct.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForMom.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForMom_EB.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForState_N.cpp
@@ -530,6 +532,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Diffusion/ERF_ComputeStrain_S.cpp
        ${SRC_DIR}/Diffusion/ERF_ComputeStrain_T.cpp
        ${SRC_DIR}/Diffusion/ERF_ComputeTurbulentViscosity.cpp
+       ${SRC_DIR}/DataStructs/ERF_TurbStruct.cpp
        ${SRC_DIR}/EB/ERF_EBAdvectionSrcForState.cpp
        ${SRC_DIR}/EB/ERF_EBAux.cpp
        ${SRC_DIR}/EB/ERF_EB.cpp
@@ -550,6 +553,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Initialization/ERF_InitSponge.cpp
        ${SRC_DIR}/Initialization/ERF_Init1D.cpp
        ${SRC_DIR}/Initialization/ERF_InitTurbPert.cpp
+       ${SRC_DIR}/DataStructs/ERF_TurbPertStruct.cpp
        ${SRC_DIR}/Initialization/ERF_InitImmersedForcing.cpp
        ${SRC_DIR}/Initialization/ERF_InitForEnsemble.cpp
        ${SRC_DIR}/IO/ERF_Checkpoint.cpp
