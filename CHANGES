@@ -10,8 +10,7 @@
        the relative L2 difference in w from a converged compressible run over 600 s falls
        from 0.21-0.44 to 0.06-0.12. The drift correction takes q_v from the start of the
        step (project_momenta takes the stage's old state for it). Dry runs, compressible
-       and anelastic levels do not change.
-
+       and anelastic levels do not change (#5732)
     -- Moist pseudo-incompressible levels: the latent heating of the microphysics is now
        previewed in the constraint. Added to the (rho theta) source of every RK stage, and
        so to the Q of the stage's projection, it makes the flow expand with the heating
@@ -27,8 +26,24 @@
        converged compressible run over 600 s falls by 7-13% in w. Always on for a moist PseudoIncompressible level (not on an EB mesh);
        erf.moisture_tight_coupling is not supported there. Compressible and anelastic
        levels do not change, and neither do dry pseudo-incompressible runs. New gtests
-       MoistPreview.*
-
+       MoistPreview.* (#5727)
+    -- New option erf.substep_verlet (default false): the acoustic substeps open each
+       Runge-Kutta stage with half a kick of the horizontal momenta and close it with the
+       other half (velocity Verlet), with the pressure gradient of the (rho theta) the last
+       substep reaches. The forward-backward substeps were first order in the fast time
+       step; with the option and erf.beta_s = erf.beta_d = 0 they are second order. Single
+       level, on a flat or static terrain-fitted mesh. Runs without the option do not
+       change (#5700)
+    -- The acoustic substeps on a static terrain-fitted mesh (VariableDz) now apply the
+       stencil of the slow lateral pressure gradient (erf.gradp_type) to the increments
+       p'' and rho'', so the fast and slow lateral gradients are one operator and
+       HydrostaticHybrid now also acts in the fast step. The answers of runs on those
+       meshes change slightly with ChainRule too (pi is now weighted per cell rather than
+       averaged to the face, and erf.gradp_2nd_order_bndry also acts in the substeps).
+       Constant-dz and stretched meshes are unchanged: their substeps still average pi to
+       the face (#5738), and there both gradp_type stencils reduce to the plain lateral
+       difference. With MovingFittedMesh the substeps still use the ChainRule form, and a
+       warning is printed for HydrostaticHybrid. New test ABL_MOST_IMP_DIFF_WOA_HSE (#5696)
     -- Boundary planes on a refined level: the slopes that rebuild the velocity normal to
        a plane-fed face in each plane cell (#5715) are limited: monotonized-central in each
        direction along the face, and scaled together by one factor per plane cell so that
@@ -71,8 +86,13 @@
        without erf.most.zref and erf.most.k_arr_in; runs whose erf.most.zref lies in the
        first cell of every level (without interpolation or the normal vector); the custom,
        bulk_coeff, rico and rotate flux types; the embedded-boundary surface layer.
-       Regression deck that changes: MYNNEDMF_LES_ImplicitCF (erf.most.zref = 10 on 10 m
-       cells, ref_ratio 2: on level 1 the reference is the second cell, at 7.5 m) (#5707)
+       Regression decks that change: MYNNEDMF_LES_ImplicitCF (erf.most.zref = 10 on 10 m
+       cells, ref_ratio 2: on level 1 the reference is the second cell, at 7.5 m); in the
+       nightly suite, MetGrid (erf.most.zref = 40 on a terrain-fitted mesh without
+       erf.most.average_policy, which turns on erf.most.use_interpolation) and
+       WPS_Test-RRTMGP+SLM and WPS_Test-RRTMGP+NOAHMP (erf.most.zref = 10, in the second
+       cell of the columns where the smoothed mesh makes the first cell thinner than 10 m).
+       WPS_Test, whose first cell is 15 to 20 m thick, does not change (#5707)
 
     -- MOST inputs: erf.most.zref and erf.most.k_arr_in together now stop at start-up on
        a constant-dz mesh and on a stretched mesh with immersed-forcing terrain, as they
