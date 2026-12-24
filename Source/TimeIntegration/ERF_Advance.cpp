@@ -1,4 +1,5 @@
 #include <ERF.H>
+#include <ERF_SurfaceLayer.H>
 #include "ERF_Constants.H"
 #include <ERF_Utils.H>
 #include "ERF_PBLModels.H"
