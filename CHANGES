@@ -41,8 +41,13 @@
        without erf.most.zref and erf.most.k_arr_in; runs whose erf.most.zref lies in the
        first cell of every level (without interpolation or the normal vector); the custom,
        bulk_coeff, rico and rotate flux types; the embedded-boundary surface layer.
-       Regression deck that changes: MYNNEDMF_LES_ImplicitCF (erf.most.zref = 10 on 10 m
-       cells, ref_ratio 2: on level 1 the reference is the second cell, at 7.5 m) (#5707)
+       Regression decks that change: MYNNEDMF_LES_ImplicitCF (erf.most.zref = 10 on 10 m
+       cells, ref_ratio 2: on level 1 the reference is the second cell, at 7.5 m); in the
+       nightly suite, MetGrid (erf.most.zref = 40 on a terrain-fitted mesh without
+       erf.most.average_policy, which turns on erf.most.use_interpolation) and
+       WPS_Test-RRTMGP+SLM and WPS_Test-RRTMGP+NOAHMP (erf.most.zref = 10, in the second
+       cell of the columns where the smoothed mesh makes the first cell thinner than 10 m).
+       WPS_Test, whose first cell is 15 to 20 m thick, does not change (#5707)
 
     -- MOST inputs: erf.most.zref and erf.most.k_arr_in together now stop at start-up on
        a constant-dz mesh and on a stretched mesh with immersed-forcing terrain, as they
