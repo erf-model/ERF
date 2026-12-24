@@ -209,6 +209,31 @@ read_metgrid_region (const std::string& fname, const std::string& name, const Me
     }
 }
 
+//
+// Fill the ghost cells of a 2D field: across grids and periodic faces from the valid cells,
+// and outside the domain with the value of the nearest cell inside it, as init_from_metgrid
+// fills them
+//
+template <class MF>
+void
+fill_2d_ghost_cells (MF& mf, const Geometry& geom)
+{
+    mf.FillBoundary(geom.periodicity());
+    const Box& domain = geom.Domain();
+    const int i_lo = domain.smallEnd(0), i_hi = domain.bigEnd(0);
+    const int j_lo = domain.smallEnd(1), j_hi = domain.bigEnd(1);
+    const bool per_x = geom.isPeriodic(0), per_y = geom.isPeriodic(1);
+    for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        const auto& arr = mf.array(mfi);
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            const int li = per_x ? i : amrex::min(amrex::max(i, i_lo), i_hi);
+            const int lj = per_y ? j : amrex::min(amrex::max(j, j_lo), j_hi);
+            if (li != i || lj != j) { arr(i,j,k) = arr(li,lj,k); }
+        });
+    }
+}
+
 } // namespace
 
 /**
@@ -574,8 +599,9 @@ ERF::build_land_state_from_metgrid (int lev, const std::string& fname, const std
  * @param lev   Integer specifying the current level
  * @param fname Path to this level's met_em file for the initial time
  * @param date  The date of that file, as "YYYY-MM-DD_hh:mm:ss"
+ * @return      The fields built from the file over this rank's columns
  */
-void
+metgrid_land::LandState
 ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string& date)
 {
     AMREX_ALWAYS_ASSERT(solverChoice.lsm_type == LandSurfaceType::SLM);
@@ -597,7 +623,7 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
         }
     }
 
-    const metgrid_land::LandState state = build_land_state_from_metgrid(lev, fname, date);
+    metgrid_land::LandState state = build_land_state_from_metgrid(lev, fname, date);
     const std::map<std::string, FArrayBox>& wrf = state.fields;
 
     if (ParallelDescriptor::IOProcessor() && !state.mminlu.empty() &&
@@ -657,21 +683,107 @@ ERF::init_lsm_from_metgrid (int lev, const std::string& fname, const std::string
             dst_arr(i,j,0) = (src_arr(i,j,0) > Real(0.5)) ? 1 : 0;
         });
     }
-    lmask.FillBoundary(geom[lev].periodicity());
-    const Box& domain = geom[lev].Domain();
-    const int i_lo = domain.smallEnd(0), i_hi = domain.bigEnd(0);
-    const int j_lo = domain.smallEnd(1), j_hi = domain.bigEnd(1);
-    const bool per_x = geom[lev].isPeriodic(0), per_y = geom[lev].isPeriodic(1);
-    for (MFIter mfi(lmask); mfi.isValid(); ++mfi) {
-        const Array4<int>& arr = lmask.array(mfi);
-        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-        {
-            const int li = per_x ? i : amrex::min(amrex::max(i, i_lo), i_hi);
-            const int lj = per_y ? j : amrex::min(amrex::max(j, j_lo), j_hi);
-            if (li != i || lj != j) { arr(i,j,k) = arr(li,lj,k); }
-        });
-    }
+    fill_2d_ghost_cells(lmask, geom[lev]);
     Gpu::streamSynchronize();
+
+    return state;
+}
+
+/**
+ * The skin temperature (tsk_lev) of each met_em time at this level as real.exe and WRF set
+ * it (WRF v4.7.1), for the surface layer, which takes it over water.  ERF interpolates the
+ * met_em times, the counterpart of WRF with sst_update = 1:
+ *
+ *   - at the start time, real.exe's TSK (build_land_state_from_metgrid), everywhere;
+ *   - at each later time, a water point of real.exe's land mask at the start time takes the
+ *     SST real.exe writes to wrflowinp for that time where it lies between 250 and 350 K,
+ *     and keeps the value of the time before elsewhere (water_tsk_after_sst_update).  Land
+ *     points keep the file's SKINTEMP; SLM sets their surface temperature itself.
+ *
+ * The land mask stays that of the start time, so sea ice that forms or melts after it does
+ * not change the land and water points, as it can in WRF.
+ *
+ * @param lev    Integer specifying the current level
+ * @param state0 The land state built from the met_em file of the start time
+ * @param dates  The date of each met_em file at this level, as "YYYY-MM-DD_hh:mm:ss"
+ */
+void
+ERF::set_tsk_from_metgrid_land (int lev, const metgrid_land::LandState& state0,
+                                const Vector<std::string>& dates)
+{
+    const int ntimes = tsk_lev[lev].size();
+    const FArrayBox& landmask0 = state0.fields.at("LANDMASK");
+
+    for (int itime = 0; itime < ntimes; ++itime) {
+        if (!tsk_lev[lev][itime]) { continue; }
+        MultiFab& tsk = *tsk_lev[lev][itime];
+
+        if (itime == 0) {
+            const FArrayBox& tsk0 = state0.fields.at("TSK");
+            for (MFIter mfi(tsk); mfi.isValid(); ++mfi) {
+                const Box bx = mfi.validbox();
+                AMREX_ALWAYS_ASSERT(tsk0.box().contains(bx));
+                const Array4<      Real>& dst_arr = tsk.array(mfi);
+                const Array4<const Real>& src_arr = tsk0.const_array();
+                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                {
+                    dst_arr(i,j,0) = src_arr(i,j,0);
+                });
+            }
+        } else {
+            // The SST real.exe writes to wrflowinp for this time
+            Print() << "Skin temperature over water at level " << lev << " from "
+                    << nc_init_file[lev][itime] << std::endl;
+            const metgrid_land::LandState state = build_land_state_from_metgrid(
+                lev, nc_init_file[lev][itime], dates[itime]);
+            const FArrayBox& sst = state.fields.at("SST");
+            const MultiFab* tsk_before = tsk_lev[lev][itime-1].get();
+            // The water points, and those whose SST WRF would not take (the fields are on
+            // the host as well)
+            Long counts[2] = {0, 0};
+            for (MFIter mfi(tsk); mfi.isValid(); ++mfi) {
+                const Box bx = mfi.validbox();
+                AMREX_ALWAYS_ASSERT(sst.box().contains(bx) && landmask0.box().contains(bx));
+                const Array4<const Real>& sst_h  = sst.const_array();
+                const Array4<const Real>& mask_h = landmask0.const_array();
+                const auto lo = lbound(bx);
+                const auto hi = ubound(bx);
+                for (int j = lo.y; j <= hi.y; ++j) {
+                    for (int i = lo.x; i <= hi.x; ++i) {
+                        if (mask_h(i,j,0) >= Real(0.5)) { continue; }
+                        ++counts[0];
+                        // The update keeps the old value where it does not take the SST
+                        const Real s = sst_h(i,j,0);
+                        if (metgrid_land::water_tsk_after_sst_update(Real(-1.), s) != s) {
+                            ++counts[1];
+                        }
+                    }
+                }
+            }
+            ParallelDescriptor::ReduceLongSum(counts, 2);
+            Print() << "  " << counts[0] - counts[1] << " water points take this time's SST; "
+                    << counts[1] << " keep the skin temperature of the time before "
+                    << "(SST outside 250-350 K)" << std::endl;
+
+            for (MFIter mfi(tsk); mfi.isValid(); ++mfi) {
+                const Box bx = mfi.validbox();
+                const Array4<      Real>& tsk_arr  = tsk.array(mfi);
+                const Array4<const Real>& sst_arr  = sst.const_array();
+                const Array4<const Real>& mask_arr = landmask0.const_array();
+                const Array4<const Real>& prev_arr = (tsk_before) ? tsk_before->const_array(mfi)
+                                                                  : tsk.const_array(mfi);
+                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept
+                {
+                    if (mask_arr(i,j,0) < Real(0.5)) {
+                        tsk_arr(i,j,0) = metgrid_land::water_tsk_after_sst_update(
+                            prev_arr(i,j,0), sst_arr(i,j,0));
+                    }
+                });
+            }
+        }
+        fill_2d_ghost_cells(tsk, geom[lev]);
+        Gpu::streamSynchronize();
+    }
 }
 
 #endif // ERF_USE_NETCDF

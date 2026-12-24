@@ -13,6 +13,7 @@ using metgrid_land::RealLandError;
 using metgrid_land::RealLandInput;
 using metgrid_land::RealLandOutput;
 using metgrid_land::RealLandSettings;
+using metgrid_land::water_tsk_after_sst_update;
 using metgrid_land::zs_noah;
 
 namespace {
@@ -402,4 +403,15 @@ TEST(MetgridLandUtils, MismatchForcedToLand)
     EXPECT_EQ(out.landmask, 1.0);
     EXPECT_EQ(out.xland, 1.0);
     EXPECT_EQ(out.lu_index, 17);
+}
+
+// Motivation: WRF takes an updated SST as the skin temperature of a water point only
+// between 250 and 350 K, both excluded, and otherwise keeps the skin temperature it had.
+TEST(MetgridLandUtils, WaterSkinTemperatureFromUpdatedSST)
+{
+    EXPECT_EQ(water_tsk_after_sst_update(Real(290.0), Real(285.0)), Real(285.0));
+    EXPECT_EQ(water_tsk_after_sst_update(Real(290.0), Real(250.0)), Real(290.0));
+    EXPECT_EQ(water_tsk_after_sst_update(Real(290.0), Real(350.0)), Real(290.0));
+    EXPECT_EQ(water_tsk_after_sst_update(Real(290.0), Real(0.0)),   Real(290.0));
+    EXPECT_EQ(water_tsk_after_sst_update(Real(290.0), Real(349.5)), Real(349.5));
 }

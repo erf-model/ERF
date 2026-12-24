@@ -7,7 +7,9 @@
  * The land state built from a met_em file (ERF::build_land_state_from_metgrid), and
  * real.exe's processing of the met_em land fields that builds it, one column at a time.
  */
+#include <AMReX_Extension.H>
 #include <AMReX_FArrayBox.H>
+#include <AMReX_GpuQualifiers.H>
 #include <AMReX_REAL.H>
 #include <AMReX_Vector.H>
 
@@ -381,6 +383,21 @@ real_land_column (const RealLandSettings& s, RealLandInput& in, RealLandOutput& 
     out.landmask = landmask; out.xland = xland; out.vegfra = vegfra;
     out.ivgtyp = ivgtyp; out.isltyp = isltyp;
     return RealLandError::none;
+}
+
+/**
+ * The skin temperature of a water point after WRF takes an updated SST (sst_update = 1,
+ * sf_lake_physics = 0; WRF v4.7.1, phys/module_surface_driver.F): the SST where it lies
+ * between 250 and 350 K, and otherwise the skin temperature the point had.
+ *
+ * @param tsk_before the point's skin temperature before the update
+ * @param sst        the SST of the update, as real.exe writes it to wrflowinp
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+water_tsk_after_sst_update (amrex::Real tsk_before, amrex::Real sst)
+{
+    return (sst > amrex::Real(250.) && sst < amrex::Real(350.)) ? sst : tsk_before;
 }
 
 } // namespace metgrid_land

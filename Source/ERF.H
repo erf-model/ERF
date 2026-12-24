@@ -1543,8 +1543,14 @@ public:
     // rank's columns at the level (see ERF_InitLandFromMetgrid.cpp)
     metgrid_land::LandState build_land_state_from_metgrid (int lev, const std::string& fname,
                                                            const std::string& date);
-    // Fill SLM's inputs from the land fields of a met_em file (see ERF_InitLandFromMetgrid.cpp)
-    void init_lsm_from_metgrid (int lev, const std::string& fname, const std::string& date);
+    // Fill SLM's inputs from the land fields of a met_em file, and return those fields
+    // (see ERF_InitLandFromMetgrid.cpp)
+    metgrid_land::LandState init_lsm_from_metgrid (int lev, const std::string& fname,
+                                                   const std::string& date);
+    // The skin temperature (tsk_lev) of each met_em time as real.exe and WRF set it, from the
+    // land state of the start time (see ERF_InitLandFromMetgrid.cpp)
+    void set_tsk_from_metgrid_land (int lev, const metgrid_land::LandState& state0,
+                                    const amrex::Vector<std::string>& dates);
     void init_from_ncfile   (int lev);
 
     // Rebuild the WRF base state on the grids of base_state_mf at this level, using the

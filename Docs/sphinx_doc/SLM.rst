@@ -392,6 +392,15 @@ The fields Noah-MP needs beyond these (``TMN``, ``SNOW``, ``SNOWH``,
 factors) are built the same way.  ERF's land mask at the start time is the
 ``LANDMASK`` built here, as it is ``real.exe``'s in a WRFInput run.
 
+The skin temperature the surface layer takes over water is set as ``real.exe``
+and WRF set ``TSK``.  At the start time it is the ``TSK`` built here (so a lake
+takes ``TAVGSFC`` when the file has it).  ERF interpolates between the
+``met_em`` times, the counterpart of WRF's ``sst_update = 1``, so at each later
+time a water point takes the ``SST`` that ``real.exe`` writes to ``wrflowinp``
+for that time where it lies between 250 and 350 K, and keeps the value of the
+time before elsewhere, as WRF does.  The land and water points stay those of the
+start time, so sea ice that forms or melts later does not change them.
+
 The soil layers in a met_em file depend on the source dataset (GFS gives
 0--10, 10--40, 40--100 and 100--200 cm; ERA5 gives 0--7, 7--28, 28--100 and
 100--289 cm), so they are found from the variable names.

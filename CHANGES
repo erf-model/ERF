@@ -6,7 +6,10 @@
        SCT_DOM, real.exe's handling of out-of-range values, sea ice and land/category
        mismatches); on a GFS file every field matches real.exe's wrfinput to single
        precision. ERF's land mask at the start time is the LANDMASK built this way, which
-       differs from the file's at lakes, sea ice and mismatched points. The met_em file
+       differs from the file's at lakes, sea ice and mismatched points, and the skin
+       temperature over water is real.exe's TSK at the start time and, at each later
+       met_em time, real.exe's SST for that time where WRF would take it (250-350 K,
+       as with sst_update = 1), else the value before. The met_em file
        must now contain SCT_DOM, SOILTEMP, HGT_M, XLAT_M, XLONG_M and the ISWATER, ISICE
        and ISOILWATER attributes; SOILCTOP is no longer read. Metgrid runs without SLM and
        WRFInput runs do not change. New test Metgrid_SLM_RealParity (#5618)
