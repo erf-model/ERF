@@ -1421,6 +1421,63 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
 // fill with existing fine and coarse data (overrides the pure virtual function in AmrCore)
 // regrid  --> RemakeLevel            (if level already existed)
 // regrid  --> MakeNewLevelFromCoarse (if adding new level)
+
+// Copy the maps of level lev's own init file before the level's first regrid (erf.regrid_keep_file_maps)
+void
+ERF::save_file_maps (int lev)
+{
+    if (!regrid_keep_file_maps || lev == 0 || !has_own_init_file(lev) || has_file_maps(lev)) { return; }
+#ifdef ERF_USE_NETCDF
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(solverChoice.init_type == InitType::WRFInput,
+        "erf.regrid_keep_file_maps needs erf.init_type = WRFInput");
+    Box file_box = wrfinput_file_box(lev, 0);
+    Box level_box = vars_new[lev][Vars::cons].boxArray().minimalBox();
+    file_box.setSmall(2, 0); file_box.setBig(2, 0); level_box.setSmall(2, 0); level_box.setBig(2, 0);
+    if (!level_box.contains(file_box)) {
+        Print() << "Region of " << nc_init_file[lev][0] << ": " << file_box << ", level " << lev << ": " << level_box << "\n";
+        Abort("erf.regrid_keep_file_maps: the level must cover the whole region of its init file until its first"
+              " regrid (a restart from a checkpoint with a smaller level is not supported yet)");
+    }
+#endif
+    if (static_cast<int>(file_maps.size()) <= max_level) { file_maps.resize(max_level+1); }
+    FileMaps& m = file_maps[lev];
+    auto keep = [] (const std::unique_ptr<MultiFab>& src) -> std::unique_ptr<MultiFab> {
+        if (!src) { return nullptr; }
+        auto dst = std::make_unique<MultiFab>(src->boxArray(), src->DistributionMap(), 1, src->nGrowVect());
+        MultiFab::Copy(*dst, *src, 0, 0, 1, src->nGrowVect());
+        return dst;
+    };
+    auto ikeep = [] (const iMultiFab* src) -> std::unique_ptr<iMultiFab> {
+        if (!src) { return nullptr; }
+        auto dst = std::make_unique<iMultiFab>(src->boxArray(), src->DistributionMap(), 1, src->nGrowVect());
+        iMultiFab::Copy(*dst, *src, 0, 0, 1, src->nGrowVect());
+        return dst;
+    };
+    auto first = [] (const Vector<std::unique_ptr<iMultiFab>>& v) { return v.empty() ? nullptr : v[0].get(); };
+    m.z_nd    = keep(z_phys_nd[lev]);
+    m.psfc    = keep(mf_PSFC[lev]);
+    m.lat     = keep(lat_m[lev]);
+    m.lon     = keep(lon_m[lev]);
+    m.sin_phi = keep(sinPhi_m[lev]);
+    m.cos_phi = keep(cosPhi_m[lev]);
+#ifdef ERF_USE_NETCDF
+    const bool sst_varies = !nc_low_file.empty();
+#else
+    const bool sst_varies = false;
+#endif
+    if (!sst_varies) {
+        if (!sst_lev[lev].empty()) { m.sst = keep(sst_lev[lev][0]); }
+        if (!tsk_lev[lev].empty()) { m.tsk = keep(tsk_lev[lev][0]); }
+    }
+    for (const auto& mf : mapfac[lev]) { m.mapfac.push_back(keep(mf)); }
+    m.lmask            = ikeep(first(lmask_lev[lev]));
+    m.underlying_lmask = ikeep(underlying_lmask_lev[lev].get());
+    m.land_type        = ikeep(first(land_type_lev[lev]));
+    m.soil_type        = ikeep(first(soil_type_lev[lev]));
+    m.saved = true;
+    Print() << "erf.regrid_keep_file_maps: kept the terrain and land maps of level " << lev << " over " << level_box << "\n";
+}
+
 void
 ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapping& dm)
 {
@@ -1436,6 +1493,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     }
 
     AMREX_ALWAYS_ASSERT(solverChoice.terrain_type != TerrainType::MovingFittedMesh);
+
+    // Before anything below moves or resets them
+    save_file_maps(lev);
 
     BoxArray            ba_old(vars_new[lev][Vars::cons].boxArray());
     DistributionMapping dm_old(vars_new[lev][Vars::cons].DistributionMap());
@@ -1552,6 +1612,14 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // init_stuff rebuilds the lagged microphysical heating as zero, so keep it
     std::unique_ptr<MultiFab> old_mp_heating = std::move(mp_heating[lev]);
 
+    // init_stuff zeroes the radiative heating and fluxes too, and the next radiation step may be
+    // many steps away (erf.rad_freq_in_steps)
+    std::unique_ptr<MultiFab> old_qheating, old_rad_fluxes;
+    if (has_file_maps(lev)) {
+        if (lev < static_cast<int>(qheating_rates.size())) { old_qheating   = std::move(qheating_rates[lev]); }
+        if (lev < static_cast<int>(rad_fluxes.size()))     { old_rad_fluxes = std::move(rad_fluxes[lev]); }
+    }
+
     //********************************************************************************************
     // This allocates all kinds of things, including but not limited to: solution arrays,
     //      terrain arrays and metrics, and base state.
@@ -1564,6 +1632,22 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
                         (lev > 0) ? mp_heating[lev-1].get() : nullptr,
                         geom[(lev > 0) ? lev-1 : 0], geom[lev],
                         (lev > 0) ? refRatio(lev-1) : IntVect(1));
+    }
+
+    // The radiative heating and fluxes: the coarse level's, then the old grids' over them
+    if (has_file_maps(lev)) {
+        for (auto [mf, old] : {std::pair<Vector<std::unique_ptr<MultiFab>>*, MultiFab*>{&qheating_rates, old_qheating.get()},
+                               std::pair<Vector<std::unique_ptr<MultiFab>>*, MultiFab*>{&rad_fluxes, old_rad_fluxes.get()}}) {
+            if (!old || !(*mf)[lev] || !(*mf)[lev-1]) { continue; }
+            MultiFab& fine = *(*mf)[lev];
+            MultiFab& crse = *(*mf)[lev-1];
+            const int nc = fine.nComp();
+            crse.FillBoundary(geom[lev-1].periodicity());
+            InterpFromCoarseLevel(fine, fine.nGrowVect(), IntVect(0), crse, 0, 0, nc, geom[lev-1], geom[lev],
+                                  refRatio(lev-1), &pc_interp, domain_bcs_type, BCVars::cons_bc);
+            fine.ParallelCopy(*old, 0, 0, nc, IntVect(0), IntVect(0), geom[lev].periodicity());
+            fine.FillBoundary(geom[lev].periodicity());
+        }
     }
 
     // init_stuff starts the time averages of this level empty; carry the old sums and their
@@ -1600,6 +1684,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // that interpolation, which is what defines its map factors in the first place.)
     //
     if (lev > 0) { interp_mapfac_from_coarse(lev); }
+    if (has_file_maps(lev)) {
+        for (int i = 0; i < mapfac[lev].size(); i++) { copy_file_map(mapfac[lev][i].get(), file_maps[lev].mapfac[i].get(), lev); }
+    }
     for (int i = 0; i < mapfac[lev].size(); i++) {
         if (!mapfac[lev][i] || !old_mapfac[i]) { continue; }
         IntVect ngv = mapfac[lev][i]->nGrowVect(); ngv[2] = 0;
@@ -1616,6 +1703,14 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     if (lev > 0) {
         interp_psfc_from_coarse(lev);
         interp_land_masks_from_coarse(lev);
+    }
+    if (has_file_maps(lev)) {
+        const FileMaps& m = file_maps[lev];
+        copy_file_map(mf_PSFC[lev].get(), m.psfc.get(), lev);
+        copy_file_map(underlying_lmask_lev[lev].get(), m.underlying_lmask.get(), lev);
+        if (!    lmask_lev[lev].empty()) { copy_file_map(    lmask_lev[lev][0].get(), m.lmask.get(), lev); }
+        if (!land_type_lev[lev].empty()) { copy_file_map(land_type_lev[lev][0].get(), m.land_type.get(), lev); }
+        if (!soil_type_lev[lev].empty()) { copy_file_map(soil_type_lev[lev][0].get(), m.soil_type.get(), lev); }
     }
     if (mf_PSFC[lev] && old_psfc) {
         IntVect ngv = mf_PSFC[lev]->nGrowVect(); ngv[2] = 0;
@@ -2006,6 +2101,16 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // Note that ba2d is constructed already in init_stuff, but we have not yet defined dmap[lev]
     //     so we must explicitly pass dm.
     Interp2DArrays(lev,ba2d[lev],dm);
+
+    if (has_file_maps(lev)) {
+        const FileMaps& m = file_maps[lev];
+        copy_file_map(   lat_m[lev].get(), m.lat.get(), lev);
+        copy_file_map(   lon_m[lev].get(), m.lon.get(), lev);
+        copy_file_map(sinPhi_m[lev].get(), m.sin_phi.get(), lev);
+        copy_file_map(cosPhi_m[lev].get(), m.cos_phi.get(), lev);
+        if (!sst_lev[lev].empty()) { copy_file_map(sst_lev[lev][0].get(), m.sst.get(), lev); }
+        if (!tsk_lev[lev].empty()) { copy_file_map(tsk_lev[lev][0].get(), m.tsk.get(), lev); }
+    }
 
 #ifdef ERF_USE_NETCDF
     // A level with a wrflow file of its own takes its SST/TSK slices from it again

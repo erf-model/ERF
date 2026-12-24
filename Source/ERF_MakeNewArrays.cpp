@@ -1279,6 +1279,7 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
             // coarse-interpolated heights -- which is the same thing the guard in
             // init_zphys above exists to prevent at initialization.
             //
+            if (has_file_maps(lev)) { copy_file_map(temp_zphys_nd.get(), file_maps[lev].z_nd.get(), lev); }
             if (!nc_init_file[lev].empty()) {
                 temp_zphys_nd->ParallelCopy(*z_phys_nd[lev], 0, 0, 1,
                                             z_phys_nd[lev]->nGrowVect(), z_phys_nd[lev]->nGrowVect());

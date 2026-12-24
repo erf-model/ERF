@@ -5419,6 +5419,7 @@ ERF::ReadParameters ()
     {
         pp.queryAdd("regrid_level_0_on_restart", regrid_level_0_on_restart);
         pp.queryAdd("regrid_int", regrid_int);
+        pp.query("regrid_keep_file_maps", regrid_keep_file_maps);
         pp.queryAdd("check_file", check_file);
 
         // The regression tests use "amr.restart" and "amr.m_check_int" so we allow

@@ -69,6 +69,55 @@ moist_comp_for_field (const MoistureComponentIndices& mi, const std::string& f)
 
 } // namespace
 
+#ifdef ERF_USE_FIRE
+/**
+ * Tag the rectangle that follows the fire (erf.fire.refine_margin)
+ *
+ * @param[in]     levc    level to tag at
+ * @param[in,out] tags    tags of that level
+ * @param[in]     time    current time
+ * @param[in]     within  the rectangle is cut to this box, in cells of level levc
+ * @return false when there is nothing to follow: no tags are set
+ */
+bool
+ERF::tag_fire_box (int levc, TagBoxArray& tags, Real time, const Box& within)
+{
+    const char tagval = TagBox::SET;
+    bool tagged = false;
+    if (m_fire_coupler && levc == m_fire_coupler->params().anchor_level &&
+        !m_fire_coupler->params().refine_margin.empty())
+    {
+        Box current;
+        if (levc < finest_level) { current = amrex::coarsen(grids[levc+1].minimalBox(), ref_ratio[levc]); }
+        Box target = m_fire_coupler->refined_box(current, geom[levc], time);
+        if (target.ok()) {
+            target &= within;
+            tagged = true;
+            const int snap = m_fire_coupler->params().refine_snap;
+            const Box& domain = geom[levc].Domain();
+            const IntVect& buffer = nErrorBufVect(levc);
+            for (int d = 0; d < 2; ++d) {
+                const int block = amrex::max(1, blocking_factor[levc+1][d] / ref_ratio[levc][d]);
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(snap % block == 0,
+                    "[FIRE] erf.fire.refine_snap must be a multiple of amr.blocking_factor / amr.ref_ratio");
+                // AmrMesh grows the tags by the error buffer: take it off, except at the domain
+                //    faces, where the buffer is cut
+                if (target.smallEnd(d) > domain.smallEnd(d)) { target.growLo(d, -buffer[d]); }
+                if (target.bigEnd(d)   < domain.bigEnd(d))   { target.growHi(d, -buffer[d]); }
+            }
+            auto const& tag_ma = tags.arrays();
+            const Box tag_box = target;
+            ParallelFor(tags, [=] AMREX_GPU_DEVICE (int bi, int i, int j, int k) noexcept
+            {
+                if (tag_box.contains(i,j,k)) { tag_ma[bi](i,j,k) = tagval; }
+            });
+            Gpu::streamSynchronize();
+        }
+    }
+    return tagged;
+}
+#endif
+
 /**
  * Function to tag cells for refinement -- this overrides the pure virtual function in AmrCore
  *
@@ -94,6 +143,18 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
         // The met_em files at a level are successive times of a single nest, so only the first
         // one defines a box there.
         const int num_subdomains = num_nest_init_files(levc+1);
+
+#ifdef ERF_USE_FIRE
+        // The level has read its own file and follows the fire inside that file's region
+        if (regrid_keep_file_maps && solverChoice.init_type == InitType::WRFInput && num_subdomains == 1 &&
+            levc < finest_level && have_read_nc_init_file[levc+1][0])
+        {
+            Box within = wrfinput_file_box(levc+1, 0);
+            within.coarsen(IntVect(ref_ratio[levc][0], ref_ratio[levc][1], 1));
+            within.setRange(2, geom[levc].Domain().smallEnd(2), geom[levc].Domain().length(2));
+            if (tag_fire_box(levc, tags, time, within)) { return; }
+        }
+#endif
 
         if (!nc_init_file[levc+1].empty())
         {
@@ -507,34 +568,7 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
     // One rectangle that follows the fire (erf.fire.refine_margin). Added to the indicators above:
     //    a box of theirs that sets the grids at the start needs an end_time to let go of them
     // ********************************************************************************************
-    if (m_fire_coupler && levc == m_fire_coupler->params().anchor_level &&
-        !m_fire_coupler->params().refine_margin.empty())
-    {
-        Box current;
-        if (levc < finest_level) { current = amrex::coarsen(grids[levc+1].minimalBox(), ref_ratio[levc]); }
-        Box target = m_fire_coupler->refined_box(current, geom[levc], time);
-        if (target.ok()) {
-            const int snap = m_fire_coupler->params().refine_snap;
-            const Box& domain = geom[levc].Domain();
-            const IntVect& buffer = nErrorBufVect(levc);
-            for (int d = 0; d < 2; ++d) {
-                const int block = amrex::max(1, blocking_factor[levc+1][d] / ref_ratio[levc][d]);
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(snap % block == 0,
-                    "[FIRE] erf.fire.refine_snap must be a multiple of amr.blocking_factor / amr.ref_ratio");
-                // AmrMesh grows the tags by the error buffer: take it off, except at the domain
-                //    faces, where the buffer is cut
-                if (target.smallEnd(d) > domain.smallEnd(d)) { target.growLo(d, -buffer[d]); }
-                if (target.bigEnd(d)   < domain.bigEnd(d))   { target.growHi(d, -buffer[d]); }
-            }
-            auto const& tag_ma = tags.arrays();
-            const Box tag_box = target;
-            ParallelFor(tags, [=] AMREX_GPU_DEVICE (int bi, int i, int j, int k) noexcept
-            {
-                if (tag_box.contains(i,j,k)) { tag_ma[bi](i,j,k) = tagval; }
-            });
-            Gpu::streamSynchronize();
-        }
-    }
+    tag_fire_box(levc, tags, time, geom[levc].Domain());
 #endif
 
     // ********************************************************************************************

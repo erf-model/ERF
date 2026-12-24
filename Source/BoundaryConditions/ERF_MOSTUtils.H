@@ -1006,6 +1006,40 @@ bound_inverted_roughness (amrex::Real z0, amrex::Real zref) noexcept
 }
 
 /**
+ * Friction velocity of the log law for given kinematic surface fluxes, with the stability
+ * function Compute_roughness inverts.
+ *
+ * @param[in] zref  reference height for the wind speed
+ * @param[in] z0    roughness length
+ * @param[in] umm   horizontal wind speed magnitude at zref
+ * @param[in] thv   virtual potential temperature
+ * @param[in] bflux kinematic virtual potential temperature flux, positive upward
+ */
+AMREX_GPU_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+ustar_from_fluxes (amrex::Real zref,
+                   amrex::Real z0,
+                   amrex::Real umm,
+                   amrex::Real thv,
+                   amrex::Real bflux)
+{
+    similarity_funs sfuns;
+    const amrex::Real U = amrex::max(umm, amrex::Real(0.1)); // the calm-air floor of ERF_MOSTStress.H
+    const amrex::Real C = std::log(zref / bound_inverted_roughness(z0, zref));
+    constexpr amrex::Real us_min = most_min_ustar; // a copy: max takes its arguments by reference
+    amrex::Real ustar = KAPPA * U / C;
+    for (int n = 0; n < 30; ++n) {
+        const amrex::Real us   = amrex::max(ustar, us_min);
+        const amrex::Real zeta = amrex::Clamp(-zref * KAPPA * CONST_GRAV * bflux / (us*us*us*thv),
+                                              amrex::Real(-10.0), amrex::Real(10.0));
+        const amrex::Real next = KAPPA * U / amrex::max(C - sfuns.calc_psi_m2(zeta), amrex::Real(0.25)*C);
+        ustar = amrex::Real(0.5) * (ustar + next);
+    }
+    return amrex::max(ustar, us_min);
+}
+
+/**
  * Invert log-law to get roughness
  *
  * @param[in] zref  reference height for the wind speed
