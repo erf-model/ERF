@@ -3,6 +3,7 @@
  */
 #include "ERF.H"
 #include "ERF_SurfaceLayer.H"
+#include "ERF_Container.H"
 #include "ERF_Plotfile2DCatalog.H"
 #include "ERF_SurfaceMoisture.H"
 #include "ERF_Plotfile2DFill.H"
