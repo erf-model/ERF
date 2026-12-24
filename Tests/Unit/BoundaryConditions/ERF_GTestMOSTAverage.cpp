@@ -1104,3 +1104,78 @@ TEST(MOSTAverage, ReferenceSampleIsTheReferenceCell)
         }
     }
 }
+
+// Motivation: with the plane policy and the level split in z, a reference above the boxes on
+// the surface is allowed (validate_vertical_reference_extent()), but the samples were read in
+// the surface boxes, past their top: the result depended on the box layout
+// (erf-model/ERF#5726). The samples must be the values at the reference cell of each column.
+TEST(MOSTAverage, ReferenceSampleInAnUpperBoxIsTheReferenceCell)
+{
+    const Box domain(IntVect(0), IntVect(AMREX_D_DECL(3, 3, 7)));
+    const RealBox real_box({AMREX_D_DECL(0.0, 0.0, 0.0)},
+                           {AMREX_D_DECL(4.0, 4.0, 8.0)});
+    const Array<int, AMREX_SPACEDIM> is_periodic{AMREX_D_DECL(1, 1, 0)};
+    const Geometry geom(domain, &real_box, 0, is_periodic.data());
+    const Orientation zlo(Direction::z, Orientation::low);
+
+    // Four columns of boxes, each split in z at k = 4
+    BoxList chopped;
+    for (int jb = 0; jb < 2; ++jb) {
+        for (int ib = 0; ib < 2; ++ib) {
+            for (int kb = 0; kb < 2; ++kb) {
+                chopped.push_back(Box(IntVect(AMREX_D_DECL(2*ib, 2*jb, 4*kb)),
+                                      IntVect(AMREX_D_DECL(2*ib+1, 2*jb+1, 4*kb+3))));
+            }
+        }
+    }
+    MOSTAverageFields fields(geom, BoxArray(chopped));
+
+    // Fields that vary in every direction, so that the sample tells which cell it read;
+    // periodic in x and y (i & 3), as a nodal face on the periodic boundary and its image agree
+    const auto set_by_ijk = [] (MultiFab& mf, Real base) {
+        for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+            const auto a = mf.array(mfi);
+            ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+            {
+                a(i,j,k) = base + Real(0.25) * static_cast<Real>(i & 3)
+                                + Real(0.5)  * static_cast<Real>(j & 3)
+                                + Real(1.0)  * static_cast<Real>(k);
+            });
+        }
+    };
+    set_by_ijk(fields.xvel, test_u);
+    set_by_ijk(fields.yvel, test_v);
+    set_by_ijk(*fields.theta, test_theta);
+    Gpu::streamSynchronize();
+
+    const char* prefix = "unit_most_sample_plane_upper_box";
+    ScopedMOSTParams params(prefix, 0);
+    params.add_zref(Real(5.5));
+    const int k_ref = 5;
+    MOSTAverage averages(zlo, Vector<Geometry>{geom}, false, prefix,
+                         MeshType::ConstantDz, TerrainType::None,
+                         Vector<Vector<Real>>{});
+    averages.make_MOSTAverage_at_level(0, fields.vars_old, fields.theta, fields.qv,
+                                       fields.qr, fields.z_phys_nd);
+    averages.compute_averages(0);
+    Gpu::streamSynchronize();
+
+    EXPECT_EQ(averages.get_k_indices(0)->min(0), k_ref);
+    const std::array<std::pair<int, Real>, 3> checks{{{0, test_u}, {1, test_v}, {3, test_theta}}};
+    for (const auto& [comp, base] : checks) {
+        const MultiFab* sample = averages.get_reference_sample(0, comp);
+        ASSERT_NE(sample, nullptr);
+        // The largest difference from the value at the reference cell, over every planar box
+        const Real tol = tolerance(base);
+        const auto arrs = sample->const_arrays();
+        const Real err = ParReduce(TypeList<ReduceOpMax>{}, TypeList<Real>{}, *sample, IntVect(0),
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept -> GpuTuple<Real>
+            {
+                const Real expected = base + Real(0.25) * static_cast<Real>(i & 3)
+                                           + Real(0.5)  * static_cast<Real>(j & 3)
+                                           + Real(1.0)  * static_cast<Real>(k_ref);
+                return { std::abs(arrs[b](i,j,k) - expected) };
+            });
+        EXPECT_LE(err, tol) << "component=" << comp;
+    }
+}
