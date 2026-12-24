@@ -1143,7 +1143,7 @@ public:
     [[nodiscard]] bool pi_mp_preview (int lev) const;
     // On such a level, add the preview to cc_src (rho theta) and keep in mp_preview the part the
     // step's update applies
-    void add_pi_mp_preview (int lev, int nrk, amrex::Real dt,
+    void add_pi_mp_preview (int lev, int nrk, amrex::Real dt_lev,
                             const amrex::MultiFab& cons, const amrex::MultiFab& zvel,
                             amrex::MultiFab& cc_src);
 
