@@ -117,7 +117,7 @@ void verlet_closing_kick (int level,
     }
     delta_rt.FillBoundary(geom.periodicity());
 
-    const auto is_per = geom.isPeriodic();
+    const auto is_per = geom.isPeriodicArray();
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif

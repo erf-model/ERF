@@ -747,7 +747,8 @@ void erf_substep_T (int step, int /*nrk*/,
             Real beta_2 = myhalf * (one + beta_s_a(i,j,k));
             RHS_a(i,j,k) = dtau * (slow_rhs_rho_w(i,j,k) + zmom_src_arr(i,j,k) + R0_tmp + dtau*beta_2*R1_tmp);
 
-            // We cannot use omega_arr here since that was built with old_rho_u and old_rho_v ...
+            // Omega'' predicted from W'' at the start of the substep and the momenta of this
+            // substep, with W'' added apart (omega_arr is zero at the bottom of the domain)
             RHS_a(i,j,k) += old_drho_w(i,j,k) + OmegaFromW(i,j,k,zero,
                                                            new_drho_u,new_drho_v,
                                                            mf_ux,mf_vy,z_nd,dxInv);
