@@ -250,6 +250,14 @@ public:
     void compute_reference_samples (const int& lev);
 
     /**
+     * Fill the reference samples from the boxes that hold the reference plane, when it
+     * lies above the top of some boxes on the surface (a level split in z).
+     *
+     * @param[in] lev level index
+     */
+    void compute_reference_samples_from_plane (const int& lev);
+
+    /**
      * Fill averages for the embedded-boundary policy.
      *
      * @param[in] lev level index
@@ -831,6 +839,7 @@ protected:
     // instantaneous values there (local policy, radius 0, no time filter), else m_samples
     enum struct SampleMode { none, averages, own };
     amrex::Vector<SampleMode> m_sample_mode;                         // (maxlev)
+    amrex::Vector<int> m_sample_from_plane;                          // Samples copied from the reference plane's boxes (maxlev)
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>> m_samples; // (maxlev,5)
     amrex::Vector<PlanarBoundary> m_planar_bndry;                    // Fills the planar averages on a split BoxArray (maxlev)
     amrex::Vector<amrex::Vector<std::unique_ptr<amrex::MultiFab>>> m_rot_fields; // Rotated field data

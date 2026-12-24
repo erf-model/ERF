@@ -2,6 +2,7 @@
  * \file ERF_InitTurbPert.cpp
  */
 #include <ERF.H>
+#include <ERF_SurfaceLayer.H>
 #include <ERF_TerrainSurfaceSlab.H>
 #include <ERF_PerturbationWind.H>
 #include <AMReX_MultiFabUtil.H>
