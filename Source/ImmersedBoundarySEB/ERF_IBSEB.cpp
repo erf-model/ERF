@@ -24,6 +24,7 @@
  * Every function is a no-op unless ``erf.ibseb.enable`` is set.
  */
 #include <ERF.H>
+#include <ERF_SurfaceLayer.H>
 #include <ERF_PlaneAverage.H>
 #include <ERF_DirectionSelector.H>
 #include <ERF_ReadCheckpointMF.H>

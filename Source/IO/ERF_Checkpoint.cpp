@@ -12,6 +12,7 @@
 #include <string>
 
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
 #include "ERF_ReadFromWRFInput.H"
 #include "AMReX_ParmParse.H"
 #include "AMReX_PlotFileUtil.H"

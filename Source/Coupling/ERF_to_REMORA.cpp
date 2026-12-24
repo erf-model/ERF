@@ -1,4 +1,5 @@
 #include <ERF.H>
+#include <ERF_SurfaceLayer.H>
 #include <ERF_EarthRelativeWind.H>
 #include <ERF_EOS.H>
 #include <ERF_IndexDefines.H>
