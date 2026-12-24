@@ -237,7 +237,11 @@ FireCoupler::refined_box (const Box& current, const Geometry& geom, Real time) c
             needed.growHi(d, cells(m_params.refine_margin[2*d+1]));
         }
         needed &= domain;
-        bool keep = current.ok() && current.contains(needed);
+        // erf.fire.refine_top_cells: the box stops below the top of the domain
+        if (m_params.refine_top_cells > 0) {
+            needed.setBig(2, amrex::min(domain.bigEnd(2), domain.smallEnd(2) + m_params.refine_top_cells - 1));
+        }
+        bool keep = current.ok() && current.contains(needed) && current.bigEnd(2) == needed.bigEnd(2);
         for (int d = 0; keep && d < 2; ++d) {
             keep = (needed.smallEnd(d) - current.smallEnd(d) <= 2*snap) &&
                    (current.bigEnd(d) - needed.bigEnd(d) <= 2*snap);

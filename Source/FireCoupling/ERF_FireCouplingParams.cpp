@@ -55,6 +55,7 @@ FireCouplingParams::read ()
     }
     pp.queryarr("refine_margin", c.refine_margin);
     pp.query("refine_snap", c.refine_snap);
+    pp.query("refine_top_cells", c.refine_top_cells);
     pp.query("refine_log_file", c.refine_log_file);
     pp.query("heat_flux_alfg", c.heat_flux_alfg);
     pp.query("fire_atm_feedback", c.fire_atm_feedback);
@@ -92,6 +93,9 @@ FireCouplingParams::read ()
                  + std::to_string(c.refine_margin.size()));
         }
         for (auto m : c.refine_margin) { nonneg("refine_margin", m); }
+        if (c.refine_top_cells < 0) {
+            fail("erf.fire.refine_top_cells must be >= 0, got " + std::to_string(c.refine_top_cells));
+        }
         if (c.refine_snap < 1) { fail("erf.fire.refine_snap must be >= 1, got " + std::to_string(c.refine_snap)); }
         if (!c.finest_level_coupling || c.anchor_level < 0 || !c.is_lagged()) {
             fail("erf.fire.refine_margin needs erf.fire.finest_level_coupling = true, erf.fire.anchor_level set to"

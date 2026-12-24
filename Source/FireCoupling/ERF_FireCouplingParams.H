@@ -45,6 +45,9 @@ struct FireCouplingParams
     /// erf.fire.refine_snap: the sides of the rectangle sit on multiples of this many cells of the fire
     /// grid's level, so that it moves in steps rather than at every regrid
     int         refine_snap           = 4;
+    /// erf.fire.refine_top_cells: height of the rectangle's columns, in cells from the ground; 0 (the
+    /// default) is the full height of the domain. The level above that height is the coarser one.
+    int         refine_top_cells      = 0;
     /// erf.fire.refine_log_file: CSV of the rectangle and of the burned area's extent at every regrid check
     std::string refine_log_file       = "fire_refinement.csv";
     /// erf.fire.coupling_type: passive, lagged or synchronous
