@@ -665,7 +665,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                     ratio *= refRatio(l-1)[0];
                     auto& vars = (l == lev) ? vars_old[l] : vars_new[l];
                     finer_levels.push_back(FireFinerLevel{l, ratio, &vars[Vars::xvel], &vars[Vars::yvel],
-                                                          z_phys_cc[l].get(), z_phys_nd[l].get(), grids[l], geom[l]});
+                                                          z_phys_cc[l].get(), z_phys_nd[l].get(), grids[l], geom[l],
+                                                          l == lev});  // filled at the start of its own step
                 }
             }
             if (lev == sl) {

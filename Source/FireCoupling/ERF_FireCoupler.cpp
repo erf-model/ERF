@@ -97,17 +97,48 @@ FireCoupler::initialize (const ERF& erf,
                          const MultiFab* z_phys_nd_atm)
 {
     // The ERF configuration a fire grid needs, then the engine's own inputs
-    verify_fire_prerequisites(erf, lev, surface_layer, m_params.grid_ratio,
+    // (with erf.fire.region the fire grid has boxes of its own, whole columns by construction,
+    // so the level's box sizes need not be multiples of the ratio)
+    const bool own_columns = !m_params.region.empty();
+    verify_fire_prerequisites(erf, lev, surface_layer, own_columns ? 1 : m_params.grid_ratio,
                               m_engine->needs_surface_layer());
     m_engine->verify_prerequisites(erf, lev);
 
-    FireGrid fg = create_fire_grid(erf.boxArray(lev), erf.DistributionMap(lev),
+    DistributionMapping dm_cols = erf.DistributionMap(lev);
+    if (own_columns) {
+        const Geometry& g = erf.Geom(lev);
+        Box cols = erf.boxArray(lev).minimalBox();
+        const Box level_box = cols;
+        for (int d = 0; d < 2; ++d) {
+            const double lo = (double(m_params.region[d])   - double(g.ProbLo(d))) / double(g.CellSize(d));
+            const double hi = (double(m_params.region[d+2]) - double(g.ProbLo(d))) / double(g.CellSize(d));
+            if (std::abs(lo - std::round(lo)) > 1.0e-2 || std::abs(hi - std::round(hi)) > 1.0e-2) {
+                amrex::Abort("[FIRE] erf.fire.region must lie on cell faces of level " + std::to_string(lev)
+                             + " (cells of " + std::to_string(g.CellSize(d)) + " m)");
+            }
+            cols.setSmall(d, static_cast<int>(std::lround(lo)));
+            cols.setBig(d, static_cast<int>(std::lround(hi)) - 1);
+        }
+        if (!level_box.contains(cols)) {
+            amrex::Abort("[FIRE] erf.fire.region reaches outside level " + std::to_string(lev));
+        }
+        // One box per rank, whole columns
+        m_ba_cols = amrex::decompose(cols, ParallelDescriptor::NProcs(), {AMREX_D_DECL(true, true, false)});
+        dm_cols   = DistributionMapping(m_ba_cols);
+    }
+
+    FireGrid fg = create_fire_grid(own_columns ? m_ba_cols : erf.boxArray(lev), dm_cols,
                                    erf.Geom(lev), m_params.grid_ratio);
     fg.lev = lev;
     report_fire_region(erf, lev, fg, m_params.finest_level_coupling);
     set_fire_grid(lev, fg, erf.boxArray(lev), erf.DistributionMap(lev), erf.Geom(lev));
 
-    m_engine->initialize(erf, lev, m_fg, surface_layer, z_phys_nd_atm);
+    if (own_columns && z_phys_nd_atm) {
+        const MultiFab z_nd_cols = on_fire_columns(*z_phys_nd_atm);
+        m_engine->initialize(erf, lev, m_fg, surface_layer, &z_nd_cols);
+    } else {
+        m_engine->initialize(erf, lev, m_fg, surface_layer, z_phys_nd_atm);
+    }
 
     // erf.fire.heat_open_fraction places the heat by the open fraction the
     // engine reports; without one the heat is placed as if every column were open
@@ -141,6 +172,29 @@ FireCoupler::set_fire_grid (int lev, const FireGrid& fg,
     m_Q_lat_atm_prev = std::make_unique<MultiFab>(ba_atm_2d, dm_atm, 1, ng_flux);
     m_Q_atm_prev->setVal(0.0_rt);
     m_Q_lat_atm_prev->setVal(0.0_rt);
+}
+
+MultiFab
+FireCoupler::on_fire_columns (const MultiFab& src) const
+{
+    MultiFab dst(amrex::convert(m_ba_cols, src.ixType()), m_fg.dm, src.nComp(), src.nGrowVect());
+    dst.setVal(0.0_rt);
+    dst.ParallelCopy(src, 0, 0, src.nComp(), src.nGrowVect(), src.nGrowVect());   // ghosts first,
+    dst.ParallelCopy(src, 0, 0, src.nComp(), IntVect(0), src.nGrowVect());        // valid cells over them
+    return dst;
+}
+
+void
+FireCoupler::average_to_level (MultiFab& dst, const MultiFab& fire_field) const
+{
+    if (m_ba_cols.empty()) {
+        coarsen_fire_flux_to_atm(dst, fire_field, m_geom_atm, m_fg);
+        return;
+    }
+    MultiFab cols(fire_column_slabs(m_fg), m_fg.dm, 1, 0);
+    coarsen_fire_flux_to_atm(cols, fire_field, m_geom_atm, m_fg);
+    dst.setVal(0.0_rt);
+    dst.ParallelCopy(cols, 0, 0, 1);
 }
 
 Box
@@ -245,10 +299,18 @@ FireCoupler::advance (double time_d, double dt_d,
     // curves, Balbi's T_a and the threshold ignition take an air
     // temperature); the plain k = 0 potential temperature used here before
     // was 14-16 K too warm at 840 hPa.
+    const bool own_columns = !m_ba_cols.empty();
     MultiFab T_atm_k0(ba2d, S_old.DistributionMap(), 1, 0);
     compute_t_from_conservative(T_atm_k0, S_old);
     MultiFab RH_atm_k0(ba2d, S_old.DistributionMap(), 1, 0);
     compute_rh_from_conservative(RH_atm_k0, S_old, geom);
+    if (own_columns) {
+        for (MultiFab* mf : {&T_atm_k0, &RH_atm_k0}) {
+            MultiFab cols(fire_column_slabs(m_fg), m_fg.dm, 1, 0);
+            cols.ParallelCopy(*mf, 0, 0, 1);
+            *mf = std::move(cols);
+        }
+    }
 
     // Surface precipitation accumulation of every column after this step's
     // microphysics, for an engine that takes the rain per column
@@ -258,6 +320,11 @@ FireCoupler::advance (double time_d, double dt_d,
     if (m_engine->wants_surface_precip()) {
         precip_accum_k0 = std::make_unique<MultiFab>(ba2d, S_old.DistributionMap(), 1, 0);
         fire_surface_precip_accum_k0(*precip_accum_k0, precip_sources, geom.Domain().smallEnd(2));
+        if (own_columns) {
+            auto cols = std::make_unique<MultiFab>(fire_column_slabs(m_fg), m_fg.dm, 1, 0);
+            cols->ParallelCopy(*precip_accum_k0, 0, 0, 1);
+            precip_accum_k0 = std::move(cols);
+        }
     }
 
     // In passive and lagged modes, fire uses pre-dycore wind (vars_old).
@@ -272,10 +339,18 @@ FireCoupler::advance (double time_d, double dt_d,
         amrex::Print() << "[FIRE DEBUG] Fire advance using " << mode << " wind at t="
                        << time << ", dt=" << dt << std::endl;
     }
+    const MultiFab& xvel = post_dycore ? xvel_new : xvel_old;
+    const MultiFab& yvel = post_dycore ? yvel_new : yvel_old;
+    MultiFab xvel_cols, yvel_cols, z_cc_cols;
+    if (own_columns) {
+        xvel_cols = on_fire_columns(xvel);
+        yvel_cols = on_fire_columns(yvel);
+        z_cc_cols = on_fire_columns(z_phys_cc);
+    }
     const FireForcing forcing{time, dt,
-                              post_dycore ? xvel_new : xvel_old,
-                              post_dycore ? yvel_new : yvel_old,
-                              z_phys_cc, T_atm_k0, RH_atm_k0, precip_accum_k0.get(), finer_levels};
+                              own_columns ? xvel_cols : xvel,
+                              own_columns ? yvel_cols : yvel,
+                              own_columns ? z_cc_cols : z_phys_cc, T_atm_k0, RH_atm_k0, precip_accum_k0.get(), finer_levels};
     m_engine->advance(forcing);
     // time + dt[lev] in double, as ERF::timeStep sets t_new[lev]
     m_fields_time = time_d + dt_d;
@@ -304,7 +379,7 @@ FireCoupler::fill_plot_var (const std::string& name, MultiFab& dst, int dcomp, i
     // The column means, on the k = 0 slabs the lagged fluxes use
     MultiFab col(m_Q_atm_prev->boxArray(), m_Q_atm_prev->DistributionMap(), 1, 0);
     col.setVal(0.0_rt);
-    coarsen_fire_flux_to_atm(col, *fire_field, m_geom_atm, m_fg);
+    average_to_level(col, *fire_field);
 
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(surface_same_columns(dst.boxArray(), col.boxArray()) &&
                                      dst.DistributionMap() == col.DistributionMap(),
@@ -367,7 +442,7 @@ FireCoupler::update_flux_buffer (const Geometry& geom_atm, const std::vector<Fir
     FireFluxes fluxes;
     m_engine->fill_fluxes(fluxes);
     if (fluxes.sensible) {
-        coarsen_fire_flux_to_atm(*m_Q_atm_prev, *fluxes.sensible, geom_atm, m_fg);
+        average_to_level(*m_Q_atm_prev, *fluxes.sensible);
         if (m_params.fire_debug) {
             amrex::Print() << "[FIRE DEBUG] Sensible flux to the atmosphere: max " << m_Q_atm_prev->max(0)
                            << " W/m2" << fluxes.debug_note << std::endl;
@@ -379,7 +454,7 @@ FireCoupler::update_flux_buffer (const Geometry& geom_atm, const std::vector<Fir
     }
 
     if (m_params.inject_latent && fluxes.latent) {
-        coarsen_fire_flux_to_atm(*m_Q_lat_atm_prev, *fluxes.latent, geom_atm, m_fg);
+        average_to_level(*m_Q_lat_atm_prev, *fluxes.latent);
     } else {
         if (m_params.fire_debug && m_params.injects_flux()) {
             amrex::Print() << "[FIRE DEBUG] Skipping latent heat injection (inject_latent=false or the engine reports no latent flux)" << std::endl;
@@ -423,6 +498,7 @@ FireCoupler::update_finer_fluxes (const FireFluxes& fluxes, const std::vector<Fi
                                                                              flux.latent.get()}}) {
             dst->setVal(0.0_rt);
             if (!src) { continue; }
+            on_fire_cells.setVal(0.0_rt);   // the level may reach beyond erf.fire.region
             on_fire_cells.shift(over.offset);
             on_fire_cells.ParallelCopy(*src, 0, 0, 1);
             on_fire_cells.shift(-over.offset);

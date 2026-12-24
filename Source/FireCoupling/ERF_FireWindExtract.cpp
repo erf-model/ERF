@@ -418,15 +418,28 @@ void overlay_finer_level_wind (MultiFab& fire_wind_ref,
                                int wind_interp,
                                Real z_sample,
                                Real z0_log,
-                               bool below_first_log)
+                               bool below_first_log,
+                               const std::vector<const MultiFab*>& level_z0,
+                               MultiFab* z0_fire)
 {
-    for (const FireFinerLevel& level : finer_levels) {
+    for (std::size_t n = 0; n < finer_levels.size(); ++n) {
+        const FireFinerLevel& level = finer_levels[n];
         const FireGridOverFinerLevel over = create_fire_grid_over_finer_level(fg, level);
         const BoxArray& ba = over.fg.ba;
         const DistributionMapping& dm = over.fg.dm;
-        if (over.fg.C > 1 && wind_interp != 0) {
+        if (over.fg.C > 1 && wind_interp != 0 && !level.ghosts_filled) {
             Abort("[FIRE] erf.fire.finest_level_coupling with more than one fire cell per column of level "
-                  + std::to_string(level.lev) + " needs erf.fire.wind_interp = nearest");
+                  + std::to_string(level.lev) + " needs erf.fire.wind_interp = nearest, or"
+                  " erf.fire.advance_with_finer_level = true");
+        }
+        // The level's own roughness, on its k = 0 slabs with the ghost column the bilinear stencil reaches
+        // (beyond the level's edge the sampler takes the edge column)
+        std::unique_ptr<MultiFab> col_z0;
+        if (!level_z0.empty()) {
+            col_z0 = std::make_unique<MultiFab>(fire_column_slabs(over.fg), dm, 1, IntVect(1, 1, 0));
+            col_z0->setVal(Real(0.0));
+            col_z0->ParallelCopy(*level_z0[n], 0, 0, 1, 0, 0, level.geom.periodicity());
+            fire_fill_boundary(*col_z0, level.geom);
         }
 
         MultiFab wind(ba, dm, 2, 0), extract_z(ba, dm, 1, 0), surface_z(ba, dm, 1, 0), col_ground(ba, dm, 4, 0);
@@ -435,17 +448,25 @@ void overlay_finer_level_wind (MultiFab& fire_wind_ref,
         std::unique_ptr<MultiFab> z_ref_over;
         if (z_ref_cell) {
             z_ref_over = std::make_unique<MultiFab>(ba, dm, 1, 0);
+            z_ref_over->setVal(z_ref);
             z_ref_over->shift(over.offset);
             z_ref_over->ParallelCopy(*z_ref_cell, 0, 0, 1);
             z_ref_over->shift(-over.offset);
         }
 
         // One fire cell per column is centered on it, where bilinear gives that column's wind: nearest
-        // is the same without reading the ghost columns, which this level fills only in its own step
+        // is the same without reading the ghost columns
         const int nz = level.ba.minimalBox().bigEnd(2) + 1;
         fill_fire_wind_from_interpolation(wind, extract_z, *level.xvel, *level.yvel, *level.z_phys_cc,
                                           surface_z, col_ground, over.fg, z_ref, nz, z_ref_over.get(),
-                                          0, nullptr, nullptr, z_sample, z0_log, below_first_log, nullptr);
+                                          over.fg.C > 1 ? wind_interp : 0, nullptr, nullptr, z_sample, z0_log,
+                                          below_first_log, col_z0.get());
+        if (col_z0 && z0_fire) {
+            MultiFab z0_over(ba, dm, 1, 0);
+            fill_fire_from_atm_k0(z0_over, *col_z0, over.fg);
+            z0_over.shift(over.offset);
+            z0_fire->ParallelCopy(z0_over, 0, 0, 1);
+        }
 
         wind.shift(over.offset);
         extract_z.shift(over.offset);

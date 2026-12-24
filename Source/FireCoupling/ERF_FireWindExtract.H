@@ -196,8 +196,10 @@ void extract_fire_wind_k0(
  * @param[in,out] fire_wind_extract_z  Height sampled [m]
  * @param[in]     finer_levels      The levels above the fire grid's, coarsest first
  * @param[in]     fg                The anchor fire grid
+ * @param[in]     level_z0          The surface layer's roughness on each of finer_levels, or empty for z0_log
+ * @param[in,out] z0_fire           With level_z0: the roughness of each fire cell's column, or nullptr
  * The rest as in fill_fire_wind_from_interpolation. With more than one fire cell per column of the
- * finer level only wind_interp = nearest is supported.
+ * finer level, wind_interp = bilinear needs the level's ghost columns (FireFinerLevel::ghosts_filled).
  */
 void overlay_finer_level_wind (amrex::MultiFab& fire_wind_ref,
                                amrex::MultiFab& fire_wind_extract_z,
@@ -208,6 +210,8 @@ void overlay_finer_level_wind (amrex::MultiFab& fire_wind_ref,
                                int wind_interp,
                                amrex::Real z_sample,
                                amrex::Real z0_log,
-                               bool below_first_log);
+                               bool below_first_log,
+                               const std::vector<const amrex::MultiFab*>& level_z0 = {},
+                               amrex::MultiFab* z0_fire = nullptr);
 
 #endif

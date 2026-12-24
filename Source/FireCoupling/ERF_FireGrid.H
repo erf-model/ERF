@@ -75,7 +75,17 @@ struct FireFinerLevel
     const amrex::MultiFab* z_phys_nd;  ///< nodal height [m]
     amrex::BoxArray        ba;         ///< the level's boxes
     amrex::Geometry        geom;       ///< the level's geometry
+    bool                   ghosts_filled = false; ///< the ghost columns of xvel and yvel hold this time's wind
 };
+
+/// The atmospheric columns under each box of the fire grid, as k = 0 slabs: box n refines slab n
+inline amrex::BoxArray fire_column_slabs (const FireGrid& fg)
+{
+    amrex::BoxArray ba = fg.ba;
+    ba.coarsen(amrex::IntVect(fg.C, fg.C, 1));
+    ba.shift(fg.atm_lo);
+    return ba;
+}
 
 /**
  * The fire cells over the boxes of a finer level, paired with that level's columns and owners.

@@ -283,6 +283,12 @@ public:
     const amrex::MultiFab* get_Q_lat_atm_prev () const { return m_Q_lat_atm_prev.get(); }
 
 private:
+    /// erf.fire.region: a copy of src, a field of the fire grid's level, on the fire grid's own
+    /// columns (m_ba_cols), with src's index type, components and ghost cells
+    amrex::MultiFab on_fire_columns (const amrex::MultiFab& src) const;
+    /// Average a fire-grid field onto the columns of the fire grid's level; zero outside erf.fire.region
+    void average_to_level (amrex::MultiFab& dst, const amrex::MultiFab& fire_field) const;
+
     /// Average the engine's fluxes onto the atmospheric columns for the next step.
     void update_flux_buffer (const amrex::Geometry& geom_atm,
                              const std::vector<FireFinerLevel>* finer_levels,
@@ -310,6 +316,7 @@ private:
     std::unique_ptr<FireEngine> m_engine;
     FireGrid                    m_fg;
     int                         m_lev = 0;
+    amrex::BoxArray             m_ba_cols;    ///< erf.fire.region: the columns under the fire grid's boxes; empty without it
     amrex::Geometry             m_geom_atm;   ///< geometry of the fire grid's level
     double                      m_fields_time = 0.0;  ///< the time the engine's fields belong to (fields_time())
 

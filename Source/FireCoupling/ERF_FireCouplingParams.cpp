@@ -44,6 +44,15 @@ FireCouplingParams::read ()
                  " erf.fire.anchor_level = amr.max_level - 1");
         }
     }
+    pp.queryarr("region", c.region);
+    if (!c.region.empty()) {
+        if (c.region.size() != 4 || !(c.region[0] < c.region[2]) || !(c.region[1] < c.region[3])) {
+            fail("erf.fire.region needs four values [m]: x low, y low, x high, y high, with low < high");
+        }
+        if (pp.contains("heat_open_fraction")) {
+            fail("erf.fire.region cannot be combined with erf.fire.heat_open_fraction");
+        }
+    }
     pp.queryarr("refine_margin", c.refine_margin);
     pp.query("refine_snap", c.refine_snap);
     pp.query("refine_log_file", c.refine_log_file);
