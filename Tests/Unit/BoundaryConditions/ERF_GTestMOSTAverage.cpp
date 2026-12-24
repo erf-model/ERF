@@ -305,6 +305,56 @@ struct MOSTAverageFields
     }
 };
 
+// base + slope * k over the grown boxes, so that a reference sample tells which cell it read
+void
+set_field_by_k (MultiFab& mf, const Real base, const Real slope)
+{
+    for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        const auto a = mf.array(mfi);
+        ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            amrex::ignore_unused(i, j);
+            a(i,j,k) = base + slope * static_cast<Real>(k);
+        });
+    }
+}
+
+// A field that varies in every direction, periodic in x and y with period 4 (i & 3), so that a
+// nodal face on the periodic boundary and its image agree
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+Real
+periodic_ijk_value (const Real base, const int i, const int j, const int k)
+{
+    return base + Real(0.25) * static_cast<Real>(i & 3)
+                + Real(0.5)  * static_cast<Real>(j & 3)
+                + Real(1.0)  * static_cast<Real>(k);
+}
+
+void
+set_field_periodic_ijk (MultiFab& mf, const Real base)
+{
+    for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+        const auto a = mf.array(mfi);
+        ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            a(i,j,k) = periodic_ijk_value(base, i, j, k);
+        });
+    }
+}
+
+// Largest difference over the valid cells of every planar box of a reference sample from
+// periodic_ijk_value() at the reference cell k_ref of the column
+Real
+max_error_from_periodic_ij (const MultiFab& sample, const Real base, const int k_ref)
+{
+    const auto arrs = sample.const_arrays();
+    return ParReduce(TypeList<ReduceOpMax>{}, TypeList<Real>{}, sample, IntVect(0),
+        [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept -> GpuTuple<Real>
+        {
+            return { std::abs(arrs[b](i,j,k) - periodic_ijk_value(base, i, j, k_ref)) };
+        });
+}
+
 } // namespace
 
 // Motivation: Plane MOST averages must use the interior high cell for the
@@ -1045,19 +1095,9 @@ TEST(MOSTAverage, ReferenceSampleIsTheReferenceCell)
     const auto& geom = fields.geom;
     const auto& domain = fields.domain;
     // Fields that vary with k, so that the sample tells which cell it read
-    const auto set_by_k = [] (MultiFab& mf, Real base, Real slope) {
-        for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
-            const auto a = mf.array(mfi);
-            ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-            {
-                amrex::ignore_unused(i, j);
-                a(i,j,k) = base + slope * static_cast<Real>(k);
-            });
-        }
-    };
-    set_by_k(fields.xvel, test_u, Real(1.0));
-    set_by_k(fields.yvel, test_v, Real(0.5));
-    set_by_k(*fields.theta, test_theta, Real(10.0));
+    set_field_by_k(fields.xvel, test_u, Real(1.0));
+    set_field_by_k(fields.yvel, test_v, Real(0.5));
+    set_field_by_k(*fields.theta, test_theta, Real(10.0));
     Gpu::streamSynchronize();
 
     const Orientation zlo(Direction::z, Orientation::low);
@@ -1130,22 +1170,10 @@ TEST(MOSTAverage, ReferenceSampleInAnUpperBoxIsTheReferenceCell)
     }
     MOSTAverageFields fields(geom, BoxArray(chopped));
 
-    // Fields that vary in every direction, so that the sample tells which cell it read;
-    // periodic in x and y (i & 3), as a nodal face on the periodic boundary and its image agree
-    const auto set_by_ijk = [] (MultiFab& mf, Real base) {
-        for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
-            const auto a = mf.array(mfi);
-            ParallelFor(mfi.growntilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-            {
-                a(i,j,k) = base + Real(0.25) * static_cast<Real>(i & 3)
-                                + Real(0.5)  * static_cast<Real>(j & 3)
-                                + Real(1.0)  * static_cast<Real>(k);
-            });
-        }
-    };
-    set_by_ijk(fields.xvel, test_u);
-    set_by_ijk(fields.yvel, test_v);
-    set_by_ijk(*fields.theta, test_theta);
+    // Fields that vary in every direction, so that the sample tells which cell it read
+    set_field_periodic_ijk(fields.xvel, test_u);
+    set_field_periodic_ijk(fields.yvel, test_v);
+    set_field_periodic_ijk(*fields.theta, test_theta);
     Gpu::streamSynchronize();
 
     const char* prefix = "unit_most_sample_plane_upper_box";
@@ -1165,17 +1193,7 @@ TEST(MOSTAverage, ReferenceSampleInAnUpperBoxIsTheReferenceCell)
     for (const auto& [comp, base] : checks) {
         const MultiFab* sample = averages.get_reference_sample(0, comp);
         ASSERT_NE(sample, nullptr);
-        // The largest difference from the value at the reference cell, over every planar box
-        const Real tol = tolerance(base);
-        const auto arrs = sample->const_arrays();
-        const Real err = ParReduce(TypeList<ReduceOpMax>{}, TypeList<Real>{}, *sample, IntVect(0),
-            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept -> GpuTuple<Real>
-            {
-                const Real expected = base + Real(0.25) * static_cast<Real>(i & 3)
-                                           + Real(0.5)  * static_cast<Real>(j & 3)
-                                           + Real(1.0)  * static_cast<Real>(k_ref);
-                return { std::abs(arrs[b](i,j,k) - expected) };
-            });
-        EXPECT_LE(err, tol) << "component=" << comp;
+        EXPECT_LE(max_error_from_periodic_ij(*sample, base, k_ref), tolerance(base))
+            << "component=" << comp;
     }
 }
