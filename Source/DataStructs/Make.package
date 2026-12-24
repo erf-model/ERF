@@ -16,3 +16,4 @@ CEXE_headers += ERF_TurbPertStruct.H
 CEXE_headers += ERF_RadStruct.H
 CEXE_headers += ERF_LargeScaleForcingData.H
 CEXE_headers += ERF_ShocTransportStruct.H
+CEXE_sources += ERF_DataStruct.cpp
