@@ -9,10 +9,26 @@
        differs from the file's at lakes, sea ice and mismatched points, and the skin
        temperature over water is real.exe's TSK at the start time and, at each later
        met_em time, real.exe's SST for that time where WRF would take it (250-350 K,
-       as with sst_update = 1), else the value before. The met_em file
-       must now contain SCT_DOM, SOILTEMP, HGT_M, XLAT_M, XLONG_M and the ISWATER, ISICE
-       and ISOILWATER attributes; SOILCTOP is no longer read. Metgrid runs without SLM and
-       WRFInput runs do not change. New test Metgrid_SLM_RealParity (#5618)
+       as with sst_update = 1), else the value before. The met_em file must now contain
+       SCT_DOM, SOILTEMP, HGT_M, XLAT_M, XLONG_M and the ISWATER, ISICE and ISOILWATER
+       attributes; SOILCTOP is no longer read. Metgrid runs without SLM and WRFInput runs
+       do not change. New test Metgrid_SLM_RealParity (#5618)
+    -- Moist pseudo-incompressible levels: the latent heating of the microphysics is now
+       previewed in the constraint. Added to the (rho theta) source of every RK stage, and
+       so to the Q of the stage's projection, it makes the flow expand with the heating
+       during the step, and is taken back out before the microphysics applies the actual
+       heating. In saturated cells (cloud water) of Kessler, Kessler_NoRain, SatAdj and the
+       SAM schemes, the preview is the condensation heating diagnosed from the stage's
+       vertical velocity (a saturated parcel stays at saturation; Duarte, Almgren and Bell
+       2015, J. Atmos. Sci. 72); elsewhere it is the last step's microphysical heating, as
+       with erf.lagged_mp_heating. Before, the latent heating reached the constraint only
+       through the drift correction, a step or more late. On the Kessler moist bubble the
+       departure of rho theta from rho0 theta0 after the microphysics falls from 1e-5 to
+       5e-7 after 10 s and from 1.2e-4 to 2.7e-6 after 100 s, and the difference from a
+       converged compressible run over 600 s falls by 7-13% in w. Always on for a moist PseudoIncompressible level (not on an EB mesh);
+       erf.moisture_tight_coupling is not supported there. Compressible and anelastic
+       levels do not change, and neither do dry pseudo-incompressible runs. New gtests
+       MoistPreview.* (#5727)
     -- New option erf.substep_verlet (default false): the acoustic substeps open each
        Runge-Kutta stage with half a kick of the horizontal momenta and close it with the
        other half (velocity Verlet), with the pressure gradient of the (rho theta) the last
