@@ -4,6 +4,7 @@
 #include "AMReX_GpuContainers.H"
 
 #include "ERF_TI_slow_headers.H"
+#include "ERF_SurfaceLayer.H"
 #include "ERF_EOS.H"
 #include "ERF_Utils.H"
 #include "ERF_LogShear.H"

@@ -1,4 +1,5 @@
 #include <ERF.H>
+#include <ERF_SurfaceLayer.H>
 
 using namespace amrex;
 

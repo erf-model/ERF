@@ -142,6 +142,7 @@ MOSTAverage::MOSTAverage (Orientation face,
     m_rot_fields.resize(m_maxlev);
     m_averages.resize(m_maxlev);
     m_sample_mode.resize(m_maxlev, SampleMode::none);
+    m_sample_from_plane.resize(m_maxlev, 0);
     m_samples.resize(m_maxlev);
     m_z_phys_nd.resize(m_maxlev);
     m_mapfac.resize(m_maxlev);
@@ -414,6 +415,7 @@ MOSTAverage::make_MOSTAverage_at_level (const int& lev,
             }
         }
         m_samples[lev].clear();
+        m_sample_from_plane[lev] = 0;
         if (at_wall_cell) {
             m_sample_mode[lev] = SampleMode::none;
         } else if (m_policy == 1 && m_radius == 0 && !m_t_avg) {
@@ -427,6 +429,19 @@ MOSTAverage::make_MOSTAverage_at_level (const int& lev,
                                                                    1, avg.nGrowVect());
                 // Dry by default, as the averages
                 m_samples[lev][comp]->setVal((comp == 4) ? zero : bogus_large_value);
+            }
+            // The plane average accepts a reference in an upper box of a level split in z
+            // (validate_vertical_reference_extent()); the samples are then copied from the
+            // boxes that hold the reference plane (erf-model/ERF#5726)
+            if (dir == 2 && m_face.isLow() && !m_interp && !m_norm_vec && !use_terrain_fitted_coords) {
+                const int k_ref = m_k_indx[lev]->min(0);
+                const int klo   = m_geom[lev].Domain().smallEnd(2);
+                const BoxArray& ba = m_fields[lev][3]->boxArray();
+                for (int n = 0; n < static_cast<int>(ba.size()); ++n) {
+                    if (ba[n].smallEnd(2) == klo && ba[n].bigEnd(2) < k_ref) {
+                        m_sample_from_plane[lev] = 1;
+                    }
+                }
             }
         }
     }
@@ -1805,7 +1820,63 @@ void
 MOSTAverage::compute_reference_samples (const int& lev)
 {
     if (m_sample_mode[lev] != SampleMode::own) { return; }
-    compute_region_fields(lev, m_samples[lev], 0, one, zero);
+    if (m_sample_from_plane[lev]) {
+        compute_reference_samples_from_plane(lev);
+    } else {
+        compute_region_fields(lev, m_samples[lev], 0, one, zero);
+    }
+}
+
+/**
+ * The reference samples on the z-low face when the reference plane lies above the top of
+ * some boxes on the surface (a level split in z, with the plane average): the plane is
+ * copied from the boxes that hold it onto the layout of the samples, shifted to the
+ * reference index, and read there.
+ *
+ * @param[in] lev Current level
+ */
+void
+MOSTAverage::compute_reference_samples_from_plane (const int& lev)
+{
+    auto& fields     = m_fields[lev];
+    auto& rot_fields = m_rot_fields[lev];
+    auto& samples    = m_samples[lev];
+
+    const int klo   = m_geom[lev].Domain().smallEnd(2);
+    const int k_ref = m_k_indx[lev]->min(0);
+    const int shift = k_ref - klo;
+    const IntVect ng_fill = get_ng_fill(lev, m_radius);
+
+    for (int imf(0); imf < 5; ++imf) {
+        if (!fields[imf]) { continue; }
+        const MultiFab& src = (m_rotate && imf != 2) ? *rot_fields[imf] : *fields[imf];
+        MultiFab& out = *samples[imf];
+
+        // The planar boxes of the samples, moved up to the reference plane
+        BoxArray ba_ref = out.boxArray();
+        ba_ref.shift(2, shift);
+        MultiFab plane(ba_ref, out.DistributionMap(), 1, ng_fill);
+        plane.ParallelCopy(src, 0, 0, 1, ng_fill, ng_fill, m_geom[lev].periodicity());
+
+        const BoxArray& src_ba = src.boxArray();
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+        for (MFIter mfi(out, false); mfi.isValid(); ++mfi) {
+            // The duplicates of the boxes above the surface are filled below
+            if (src_ba[mfi.index()].smallEnd(2) != klo) { continue; }
+            const Box bx = grow(mfi.validbox(), ng_fill);
+            auto out_arr   = out.array(mfi);
+            auto plane_arr = plane.const_array(mfi);
+            ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            {
+                out_arr(i,j,k) = plane_arr(i,j,k+shift);
+            });
+        }
+
+        extrap_ghost_cells(out, ng_fill);
+        fill_planar_boundary(lev, out);
+    }
 }
 
 
