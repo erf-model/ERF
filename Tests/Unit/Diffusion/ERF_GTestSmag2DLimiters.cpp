@@ -19,6 +19,7 @@
 
 #include <ERF_Diffusion.H>
 #include <ERF_EddyViscosity.H>
+#include <ERF_SurfaceLayer.H>
 #include <ERF_TerrainDiffusionLimits.H>
 
 #include <gtest/gtest.h>

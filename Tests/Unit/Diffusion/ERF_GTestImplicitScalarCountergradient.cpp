@@ -5,6 +5,7 @@
 #include <ERF_DataStruct.H>
 #include <ERF_Diffusion.H>
 #include <ERF_IndexDefines.H>
+#include <ERF_SurfaceLayer.H>
 
 #include "ERF_GTestTridiagReference.H"
 

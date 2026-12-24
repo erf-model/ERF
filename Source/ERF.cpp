@@ -15,6 +15,7 @@
 #include "ERF_EOS.H"
 #include "ERF_SaturationUtils.H"
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
 #include "ERF_ReadCheckpointMF.H"
 #include "AMReX_buildInfo.H"
 #include "AMReX_FileSystem.H"

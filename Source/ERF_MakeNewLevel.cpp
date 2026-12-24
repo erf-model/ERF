@@ -13,6 +13,7 @@
 #include "AMReX_buildInfo.H"
 
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
 #include "ERF_Utils.H"
 #include "ERF_ProbCommon.H"
 #include "ERF_SBMStateManager.H"

@@ -2,6 +2,7 @@
 #include <AMReX_Gpu.H>
 
 #include <ERF_Diffusion.H>
+#include <ERF_SurfaceLayer.H>
 #include <ERF_NativeScalarDiffusion.H>
 #include <ERF_AdvectionSrcForScalars.H>
 
