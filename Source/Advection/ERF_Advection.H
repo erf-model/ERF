@@ -9,7 +9,6 @@
 
 #include "ERF_DataStruct.H"
 #include "ERF_IndexDefines.H"
-#include "ERF_SurfaceLayer.H"
 #include "ERF_EB.H"
 
 /** Compute advection tendency for density and averaged momentum fluxes */
