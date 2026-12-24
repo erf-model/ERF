@@ -1435,6 +1435,19 @@ struct SolverChoice {
             }
         }
 
+        // A moist pseudo-incompressible level previews the microphysical heating in its
+        // constraint and takes it back out before the microphysics (ERF::add_pi_mp_preview),
+        // which must therefore run after the dycore
+        if (moisture_type != MoistureType::None && moisture_tight_coupling) {
+            for (int i = 0; i <= max_level; i++) {
+                if (compressibility_type[i] == CompressibilityType::PseudoIncompressible) {
+                    amrex::Abort("erf.moisture_tight_coupling = true is not supported with "
+                                 "erf.compressibility_type = PseudoIncompressible (level " +
+                                 std::to_string(i) + "): the microphysics must run after the dycore");
+                }
+            }
+        }
+
         pp.queryAdd("substepping_diag", substepping_diag);
 
         pp.queryAdd("beta_s", beta_s);

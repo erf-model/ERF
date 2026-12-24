@@ -465,7 +465,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     //    this step is what the updates below give, and keep the state they start from.
     // **************************************************************************************
     MultiFab theta_m_before;
-    if (solverChoice.lagged_mp_heating) {
+    if (mp_preview_at(lev)) {
         remove_lagged_mp_heating(lev, S_new, dt_lev, theta_m_before);
     }
 
@@ -512,7 +512,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     }
 
     // The heating at fixed rho of this step, which the dycore will spread over the next one
-    if (solverChoice.lagged_mp_heating) {
+    if (mp_preview_at(lev)) {
         set_lagged_mp_heating(lev, S_new, dt_lev, theta_m_before);
     }
 

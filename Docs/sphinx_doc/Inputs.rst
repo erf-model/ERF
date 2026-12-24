@@ -5337,7 +5337,12 @@ List of Parameters
 |                                   | small-time-step reference. Also lags                     |                      |                  |
 |                                   | erf.custom_rhotheta_forcing_after_step. Not with         |                      |                  |
 |                                   | erf.moisture_tight_coupling or with                      |                      |                  |
-|                                   | erf.terrain_type = MovingFittedMesh                      |                      |                  |
+|                                   | erf.terrain_type = MovingFittedMesh. A moist             |                      |                  |
+|                                   | PseudoIncompressible level always previews the heating   |                      |                  |
+|                                   | in its constraint, whatever this input says: the         |                      |                  |
+|                                   | heating diagnosed from the flow in saturated cells and   |                      |                  |
+|                                   | the last step's heating elsewhere (see                   |                      |                  |
+|                                   | :ref:`PseudoIncompressibleEquations`)                    |                      |                  |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 | **erf.saturation_method**         | saturation vapor pressure correlation used by ERF's      | Flatau, MurphyKoop,  | Flatau           |
 |                                   | microphysics, surface, land, PBL, initialization and     | GoffGratch, Bolton,  |                  |

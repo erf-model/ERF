@@ -599,7 +599,7 @@ ERF::WriteCheckpointFile () const
         }
 
         // The lagged microphysical heating (erf.lagged_mp_heating)
-        if (solverChoice.lagged_mp_heating && mp_heating[lev]) {
+        if (mp_preview_at(lev) && mp_heating[lev]) {
             VisMF::Write(*mp_heating[lev], amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "MPHeating"));
         }
 
@@ -2445,7 +2445,7 @@ ERF::ReadCheckpointFile ()
 
         // The lagged microphysical heating. Without it (a checkpoint from a run without
         // erf.lagged_mp_heating) it stays zero, and the first step heats impulsively.
-        if (solverChoice.lagged_mp_heating) {
+        if (mp_preview_at(lev)) {
             if (!read_checkpoint_mf_if_present(*mp_heating[lev],
                     MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MPHeating"),
                     lev, 0, 0, 1, IntVect(0))) {
