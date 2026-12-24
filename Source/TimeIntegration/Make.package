@@ -15,6 +15,7 @@ CEXE_sources += ERF_Substep_NS.cpp
 CEXE_sources += ERF_CFFluxHistory.cpp
 CEXE_sources += ERF_CFFineMomentum.cpp
 CEXE_sources += ERF_Substep_T.cpp
+CEXE_sources += ERF_SubstepVerlet.cpp
 CEXE_sources += ERF_Substep_MT.cpp
 
 CEXE_headers += ERF_ImplicitPre.H
