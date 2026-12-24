@@ -1,4 +1,12 @@
 #26.12
+    -- The acoustic substeps on a static terrain-fitted or stretched mesh now apply the
+       stencil of the slow lateral pressure gradient (erf.gradp_type) to the increments
+       p'' and rho'', so the fast and slow lateral gradients are one operator and
+       HydrostaticHybrid now also acts in the fast step. The answers of runs on those
+       meshes change slightly with ChainRule too (pi is now weighted per cell rather than
+       averaged to the face, and erf.gradp_2nd_order_bndry also acts in the substeps).
+       With MovingFittedMesh the substeps still use the ChainRule form, and a warning is
+       printed for HydrostaticHybrid. New test ABL_MOST_IMP_DIFF_WOA_HSE (#5696)
     -- Boundary planes on a refined level: the slopes that rebuild the velocity normal to
        a plane-fed face in each plane cell (#5715) are limited: monotonized-central in each
        direction along the face, and scaled together by one factor per plane cell so that
