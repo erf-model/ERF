@@ -768,6 +768,17 @@ SolverChoice::init_params (int max_level, std::string pp_prefix)
 #endif
     pp.queryAdd("force_stage1_single_substep", force_stage1_single_substep);
 
+    // Velocity Verlet for the x- and y-momenta in the acoustic substeps: a half kick opens and
+    //    closes each RK stage, so that the momenta of the substeps sit half a substep after
+    //    rho and (rho theta), whose fluxes they give (erf_substep_NS, erf_substep_T,
+    //    verlet_closing_kick)
+    pp.queryAdd("substep_verlet", substep_verlet);
+    if (substep_verlet && (terrain_type == TerrainType::MovingFittedMesh ||
+                           terrain_type == TerrainType::EB || max_level > 0)) {
+        amrex::Abort("erf.substep_verlet is implemented only on a single level, "
+                     "without moving terrain or EB");
+    }
+
     // Include Coriolis forcing?
     pp.queryAdd("use_coriolis", use_coriolis);
     // queryAdd puts the default into the table, so remember here whether the inputs set it

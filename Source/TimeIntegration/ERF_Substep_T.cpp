@@ -76,6 +76,7 @@ cf_omega_stage (int i, int j, int k, int klo, int khi,
  * @param[in   ] beta_d divergence damping coefficient: how far (rho theta) is projected forward
  * @param[inout] cf_fluxes coarse/fine face fluxes: recorded here on a coarse level, imposed on a fine one
  * @param[in   ] lateral_walls whether the xlo, xhi, ylo and yhi faces are walls (zero normal velocity)
+ * @param[in   ] l_verlet the first substep of the RK stage takes half a kick of the x- and y-momenta (erf.substep_verlet)
  */
 
 void erf_substep_T (int step, int /*nrk*/,
@@ -117,7 +118,8 @@ void erf_substep_T (int step, int /*nrk*/,
                     const Real l_damp_coef,
                     const Real beta_d,
                     const CFFaceFluxes& cf_fluxes,
-                    const GpuArray<bool,4>& lateral_walls)
+                    const GpuArray<bool,4>& lateral_walls,
+                    bool l_verlet)
 {
     BL_PROFILE_REGION("erf_substep_T()");
 
@@ -208,6 +210,11 @@ void erf_substep_T (int step, int /*nrk*/,
     if (l_gradp_hse) {
         fast_rp.define(ba, dm, 1, 1);
     }
+
+    // The step of the kick of the x- and y-momenta: with l_verlet, half of it in the first substep
+    // of the RK stage, so that the momentum of each substep, which gives the fluxes of rho and
+    // (rho theta) over the substep, sits at its middle (verlet_closing_kick gives the other half)
+    const Real dtau_kick = (l_verlet && step == 0) ? myhalf * dtau : dtau;
 
     // *************************************************************************
     // Set up data that depends upon the "old" state
@@ -403,9 +410,9 @@ void erf_substep_T (int step, int /*nrk*/,
 
                 Real fast_rhs_rho_u = -gpx / (one + q);
 
-                new_drho_u(i, j, k) = old_drho_u(i,j,k) + dtau * fast_rhs_rho_u
-                                                        + dtau * slow_rhs_rho_u(i,j,k)
-                                                        + dtau * xmom_src_arr(i,j,k);
+                new_drho_u(i, j, k) = old_drho_u(i,j,k) + dtau_kick * fast_rhs_rho_u
+                                                        + dtau_kick * slow_rhs_rho_u(i,j,k)
+                                                        + dtau_kick * xmom_src_arr(i,j,k);
                 if ((wall_xlo && i == ilo) || (wall_xhi && i == ihi)) {
                     new_drho_u(i,j,k) = zero;
                 }
@@ -441,9 +448,9 @@ void erf_substep_T (int step, int /*nrk*/,
 
                 Real fast_rhs_rho_v = -gpy / (one + q);
 
-                new_drho_v(i, j, k) = old_drho_v(i,j,k) + dtau * fast_rhs_rho_v
-                                                        + dtau * slow_rhs_rho_v(i,j,k)
-                                                        + dtau * ymom_src_arr(i,j,k);
+                new_drho_v(i, j, k) = old_drho_v(i,j,k) + dtau_kick * fast_rhs_rho_v
+                                                        + dtau_kick * slow_rhs_rho_v(i,j,k)
+                                                        + dtau_kick * ymom_src_arr(i,j,k);
                 if ((wall_ylo && j == jlo) || (wall_yhi && j == jhi)) {
                     new_drho_v(i,j,k) = zero;
                 }
@@ -664,9 +671,16 @@ void erf_substep_T (int step, int /*nrk*/,
                 omega_arr(i,j,k) = old_drho_w(i,j,k);
             });
         }
+        // With l_verlet, Omega'' here, the explicit part of the vertical flux of rho and
+        // (rho theta), takes its terrain terms from the momenta of this substep, as Omega'' at the
+        // end of the substep and the lateral fluxes do: these momenta sit at the middle of the
+        // substep, and with the momenta of the previous substep the terrain part of the vertical
+        // flux would sit half a substep before the lateral fluxes
+        const Array4<Real>& omega_u = (l_verlet) ? new_drho_u : old_drho_u;
+        const Array4<Real>& omega_v = (l_verlet) ? new_drho_v : old_drho_v;
         ParallelFor(gbxo_mid, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             omega_arr(i,j,k) = OmegaFromW(i,j,k,old_drho_w(i,j,k),
-                                          old_drho_u,old_drho_v,
+                                          omega_u,omega_v,
                                           mf_ux,mf_vy,z_nd,dxInv);
         });
         }
@@ -733,7 +747,8 @@ void erf_substep_T (int step, int /*nrk*/,
             Real beta_2 = myhalf * (one + beta_s_a(i,j,k));
             RHS_a(i,j,k) = dtau * (slow_rhs_rho_w(i,j,k) + zmom_src_arr(i,j,k) + R0_tmp + dtau*beta_2*R1_tmp);
 
-            // We cannot use omega_arr here since that was built with old_rho_u and old_rho_v ...
+            // Omega'' predicted from W'' at the start of the substep and the momenta of this
+            // substep, with W'' added apart (omega_arr is zero at the bottom of the domain)
             RHS_a(i,j,k) += old_drho_w(i,j,k) + OmegaFromW(i,j,k,zero,
                                                            new_drho_u,new_drho_v,
                                                            mf_ux,mf_vy,z_nd,dxInv);

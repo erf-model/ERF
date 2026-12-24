@@ -1,4 +1,11 @@
 #26.12
+    -- New option erf.substep_verlet (default false): the acoustic substeps open each
+       Runge-Kutta stage with half a kick of the horizontal momenta and close it with the
+       other half (velocity Verlet), with the pressure gradient of the (rho theta) the last
+       substep reaches. The forward-backward substeps were first order in the fast time
+       step; with the option and erf.beta_s = erf.beta_d = 0 they are second order. Single
+       level, on a flat or static terrain-fitted mesh. Runs without the option do not
+       change (#5700)
     -- The acoustic substeps on a static terrain-fitted mesh (VariableDz) now apply the
        stencil of the slow lateral pressure gradient (erf.gradp_type) to the increments
        p'' and rho'', so the fast and slow lateral gradients are one operator and
