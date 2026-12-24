@@ -1136,6 +1136,18 @@ public:
     void set_lagged_mp_heating (int lev, const amrex::MultiFab& cons, const double& dt_advance,
                                 const amrex::MultiFab& theta_m_before);
 
+    // Whether level lev previews the microphysical heating in its dycore: with
+    // erf.lagged_mp_heating, or on a moist pseudo-incompressible level (pi_mp_preview)
+    [[nodiscard]] bool mp_preview_at (int lev) const;
+    // A moist pseudo-incompressible level (not EB) previews the heating in its constraint:
+    // diagnosed from the flow in saturated cells, the lagged heating elsewhere
+    [[nodiscard]] bool pi_mp_preview (int lev) const;
+    // On such a level, add the preview to cc_src (rho theta) and keep in mp_preview the part the
+    // step's update applies
+    void add_pi_mp_preview (int lev, int nrk, amrex::Real dt_lev,
+                            const amrex::MultiFab& cons, const amrex::MultiFab& zvel,
+                            amrex::MultiFab& cc_src);
+
     // Set the surface precipitation accumulators of level lev under its finer level's
     // ground-touching patches to the average of the finer level's (TwoWay coupling)
     void average_down_precip_accumulators (int lev);
@@ -2233,6 +2245,10 @@ private:
     // The last step's microphysical heating as a (rho theta) tendency, added to the slow RHS
     // of this step and removed before the microphysics (erf.lagged_mp_heating)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_heating;
+    // On a moist pseudo-incompressible level: the previewed heating the step's update applied
+    // (the stage previews weighted as the RK2 or MidPoint update weights the stage RHS), which
+    // remove_lagged_mp_heating takes back out
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_preview;
     amrex::Vector<amrex::MultiFab> avg_xmom;
     amrex::Vector<amrex::MultiFab> avg_ymom;
     amrex::Vector<amrex::MultiFab> avg_zmom;

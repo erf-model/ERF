@@ -297,14 +297,60 @@ kept in the checkpoint.  On the stratified hill of
 :math:`10^{-3}` with :math:`S = 0`, :math:`2 \times 10^{-5}` with
 :math:`S = Q` (it keeps growing, since the lag of :math:`Q` is first
 order in time) and :math:`5 \times 10^{-6}` with :math:`c = 0.5` (it
-stays at a few :math:`10^{-6}` over 50 steps).  Latent heating from the
-microphysics, which acts after the dynamics, is not in :math:`Q`; only
-the drift correction acts on it.
+stays at a few :math:`10^{-6}` over 50 steps).
+
+**Latent heating.**  The microphysics acts after the dynamics, at fixed
+:math:`\rho`, so on its own its heating would reach the constraint only
+through the drift correction, a step or more late.  On a moist
+pseudo-incompressible level the heating the microphysics will apply is
+therefore previewed in :math:`Q`: it is added to the :math:`\rho\theta`
+source of every stage, so that the stage's projection makes the flow
+expand with it and :math:`\rho\theta` stays at :math:`\rho_0\theta_0`
+over the step, and taken back out before the microphysics, which then
+applies the actual heating (as ``erf.lagged_mp_heating`` does, see
+:ref:`inputs-moisture`).  The preview is
+
+- in a saturated cell (cloud water, and above freezing for SAM with ice)
+  of a scheme that adjusts to saturation over water (Kessler,
+  Kessler_NoRain, SatAdj and the SAM schemes), the condensation heating
+  diagnosed from the flow of the stage, following Duarte, Almgren and
+  Bell (2015, *J. Atmos. Sci.* **72**, 1605-1620): a saturated parcel
+  stays at saturation, :math:`q_v = q_s(T, p_0)`, so rising with
+  :math:`w` through :math:`p_0(z)` it condenses at the rate
+
+  .. math::
+     C = -\frac{\partial_T q_s \, T R_d / (c_p p_0) + \partial_p q_s}
+               {1 + \partial_T q_s \, L / c_p} \, w \frac{d p_0}{d z},
+
+  with :math:`dp_0/dz = -g \rho_0 (1 + q_{v0})`, and heats by
+  :math:`\rho (L/c_p) C \theta / T`;
+- elsewhere, the heating of the last step's microphysics (rain evaporation,
+  for one).
+
+What the update applies of the stage previews (with RK2 their mean, with
+MidPoint the second stage's) is what is taken back out, and only the
+difference between the preview and the actual heating is left to the drift
+correction.  On the moist bubble of
+``Tests/test_files/MoistBubble_Kessler_Restart`` (run to 600 s at
+:math:`\Delta t = 1` s) the departure of :math:`\rho\theta` from
+:math:`\rho_0\theta_0` after the microphysics falls from
+:math:`1 \times 10^{-5}` without the preview to :math:`9 \times 10^{-7}`
+with the last step's heating everywhere and :math:`5 \times 10^{-7}`
+with the diagnosed heating in saturated cells after 10 s, and from
+:math:`1.2 \times 10^{-4}` to :math:`2.7 \times 10^{-6}` after 100 s.
+The relative :math:`L^2` difference in :math:`w` from a converged
+compressible run falls by 7 to 13 % (from 0.24 to 0.21 at 300 s).  Later,
+the departure grows everywhere in the closed box to a few
+:math:`10^{-4}` with or without the preview, since the base state
+:math:`p_0` does not evolve with the net heating.
+The preview is always on for a moist pseudo-incompressible level (not on
+an embedded-boundary mesh, where the constraint takes no source); it needs
+the microphysics after the dycore, so ``erf.moisture_tight_coupling`` is
+not supported there.
 
 **Current status.**  The following are not yet implemented:
 
-- latent heating in the source term (with moist pseudo-incompressible
-  flow below), and the source term on an embedded-boundary mesh,
+- the source term (latent heating included) on an embedded-boundary mesh,
 - face values of :math:`\beta` that match the advection of
   :math:`\rho\theta` on an embedded-boundary mesh (there the scalars
   are upwinded with the sign of the projected mass flux),

@@ -1,6 +1,9 @@
 #include <ERF.H>
 #include "ERF_SBMStateManager.H"
 #include "ERF_GroundAverageDown.H"
+#include "ERF_MoistPreview.H"
+#include "ERF_MicrophysicsConstants.H"
+#include "ERF_EOS.H"
 
 using namespace amrex;
 
@@ -257,6 +260,10 @@ ERF::average_down_precip_accumulators (int lev)
  * so the total heating is the microphysics' own, and the jump at fixed rho after the
  * dycore, theta^{n+1} - theta*, is dt (h^{n+1} - h^n) instead of dt h^{n+1}.
  *
+ * On a moist pseudo-incompressible level (pi_mp_preview) the dycore added dt * mp_preview, the
+ * preview the step's update applied (add_pi_mp_preview), and the heating is kept in its dry
+ * form, the change in rho theta: the constraint and its drift correction are on rho theta.
+ *
  * @param[in   ] lev            level
  * @param[inout] cons           conserved state after the dycore
  * @param[in   ] dt_advance     time step of this level
@@ -270,7 +277,9 @@ ERF::remove_lagged_mp_heating (int lev, MultiFab& cons, const double& dt_advance
     const Real dt_lev   = static_cast<Real>(dt_advance);
     const int  qv_comp  = solverChoice.moisture_indices.qv;
     const bool has_qv   = (qv_comp >= 0);
-    const Real RvOverRd = R_v / R_d;
+    const bool l_pi     = pi_mp_preview(lev);
+    const Real RvOverRd = l_pi ? zero : R_v / R_d;
+    const MultiFab& added = l_pi ? *mp_preview[lev] : *mp_heating[lev];
 
     theta_m_before.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
 
@@ -281,7 +290,7 @@ ERF::remove_lagged_mp_heating (int lev, MultiFab& cons, const double& dt_advance
     {
         const Box& bx = mfi.tilebox();
         const auto& cons_arr = cons.array(mfi);
-        const auto& h_arr    = mp_heating[lev]->const_array(mfi);
+        const auto& h_arr    = added.const_array(mfi);
         const auto& thm_arr  = theta_m_before.array(mfi);
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
@@ -303,7 +312,8 @@ ERF::remove_lagged_mp_heating (int lev, MultiFab& cons, const double& dt_advance
  *    mp_heating = [ (rho theta_m)^after - (rho theta_m)^before ] / [ (1 + R_v/R_d q_v^after) dt ]
  *
  * which includes the vapor that condensed or evaporated; the dycore adds and removes the same
- * dt * mp_heating, so the choice does not change the total heating.
+ * dt * mp_heating, so the choice does not change the total heating.  On a moist
+ * pseudo-incompressible level it is the change in rho theta (see remove_lagged_mp_heating).
  *
  * @param[in] lev            level
  * @param[in] cons           conserved state after the microphysics
@@ -318,7 +328,7 @@ ERF::set_lagged_mp_heating (int lev, const MultiFab& cons, const double& dt_adva
     const Real inv_dt   = one / static_cast<Real>(dt_advance);
     const int  qv_comp  = solverChoice.moisture_indices.qv;
     const bool has_qv   = (qv_comp >= 0);
-    const Real RvOverRd = R_v / R_d;
+    const Real RvOverRd = pi_mp_preview(lev) ? zero : R_v / R_d;
 
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -334,6 +344,118 @@ ERF::set_lagged_mp_heating (int lev, const MultiFab& cons, const double& dt_adva
             const Real qv  = (has_qv) ? cons_arr(i,j,k,qv_comp) / cons_arr(i,j,k,Rho_comp) : zero;
             const Real fac = one + RvOverRd * qv;
             h_arr(i,j,k) = (cons_arr(i,j,k,RhoTheta_comp) * fac - thm_arr(i,j,k)) * inv_dt / fac;
+        });
+    }
+}
+
+/**
+ * Whether level lev previews the microphysical heating in its dycore and removes it before the
+ * microphysics: with erf.lagged_mp_heating, or on a moist pseudo-incompressible level.
+ *
+ * @param[in] lev level
+ */
+bool
+ERF::mp_preview_at (int lev) const
+{
+    return solverChoice.lagged_mp_heating || pi_mp_preview(lev);
+}
+
+/**
+ * Whether level lev is a moist pseudo-incompressible level, whose constraint previews the
+ * microphysical heating (add_pi_mp_preview).  Not on an EB mesh, where the constraint takes
+ * no source.
+ *
+ * @param[in] lev level
+ */
+bool
+ERF::pi_mp_preview (int lev) const
+{
+    return solverChoice.moisture_type != MoistureType::None &&
+           solverChoice.compressibility_type[lev] == CompressibilityType::PseudoIncompressible &&
+           solverChoice.terrain_type != TerrainType::EB;
+}
+
+/**
+ * On a moist pseudo-incompressible level, add to the (rho theta) source of an RK stage the
+ * heating the microphysics will apply after the step, so that the stage's projection, whose
+ * source is the non-advective (rho theta) tendency, makes the flow expand with it, and rho theta
+ * stays at rho0 theta0 over the step:
+ *   - in a saturated cell (cloud water, and above freezing for SAM with ice) of a scheme that
+ *     adjusts to saturation over water (Kessler, SatAdj, SAM), the condensation heating diagnosed
+ *     from the vertical velocity of the stage (saturated_condensation_rate, ERF_MoistPreview.H),
+ *     rho (L/c_p) C theta / T;
+ *   - elsewhere, the heating of the last step's microphysics (mp_heating).
+ * mp_preview keeps the preview the step's update applies: the stage previews weighted as the
+ * update weights the stage RHS (RK2: the mean of the two stages; MidPoint: the second stage),
+ * which remove_lagged_mp_heating takes back out before the microphysics.
+ *
+ * @param[in   ] lev    level
+ * @param[in   ] nrk    RK stage (0 or 1)
+ * @param[in   ] dt_lev time step of the level
+ * @param[in   ] cons   conserved state of the stage
+ * @param[in   ] zvel   vertical velocity of the stage
+ * @param[inout] cc_src cell-centered sources of the stage
+ */
+void
+ERF::add_pi_mp_preview (int lev, int nrk, Real dt_lev, const MultiFab& cons, const MultiFab& zvel,
+                        MultiFab& cc_src)
+{
+    BL_PROFILE("ERF::add_pi_mp_preview()");
+    AMREX_ALWAYS_ASSERT(pi_mp_preview(lev) && mp_heating[lev] && mp_preview[lev]);
+
+    const MoistureType mt = solverChoice.moisture_type;
+    const bool diagnose = (mt == MoistureType::Kessler || mt == MoistureType::Kessler_NoRain ||
+                           mt == MoistureType::SatAdj  || mt == MoistureType::SAM ||
+                           mt == MoistureType::SAM_NoIce || mt == MoistureType::SAM_NoPrecip_NoIce);
+    const bool above_freezing_only = (mt == MoistureType::SAM);
+    const bool use_lv = (mt == MoistureType::Kessler || mt == MoistureType::Kessler_NoRain);
+    const Real fac_cond = (use_lv ? L_v : lcond) / solverChoice.c_p;
+    const Real rdOcp    = solverChoice.rdOcp;
+    const Real grav     = solverChoice.gravity;
+    const SatMethod sat_method = SolverChoice::saturation_method;
+    const int qv_comp = solverChoice.moisture_indices.qv;
+    const int qc_comp = solverChoice.moisture_indices.qc;
+    const bool have_qc = diagnose && (qc_comp >= 0);
+    const bool have_qv = (qv_comp >= 0);
+    const bool rk2 = (solverChoice.timestepping_type[lev] == TimesteppingType::RK2);
+    const Real t_freeze = sat_ice_max_t;
+
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(cc_src, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        const Box& bx = mfi.tilebox();
+        const auto& c    = cons.const_array(mfi);
+        const auto& w    = zvel.const_array(mfi);
+        const auto& b    = base_state[lev].const_array(mfi);
+        const auto& hlag = mp_heating[lev]->const_array(mfi);
+        const auto& prev = mp_preview[lev]->array(mfi);
+        const auto& src  = cc_src.array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            Real h = hlag(i,j,k);
+            if (have_qc) {
+                const Real rho   = c(i,j,k,Rho_comp);
+                const Real qc    = c(i,j,k,qc_comp) / rho;
+                const Real theta = c(i,j,k,RhoTheta_comp) / rho;
+                const Real p0    = b(i,j,k,BaseState::p0_comp);
+                const Real T     = getTgivenPandTh(p0, theta, rdOcp);
+                if (qc > zero && (!above_freezing_only || T >= t_freeze)) {
+                    const Real qv0  = have_qv ? b(i,j,k,BaseState::qv0_comp) : zero;
+                    const Real dpdz = -grav * b(i,j,k,BaseState::r0_comp) * (one + qv0);
+                    const Real wcc  = myhalf * (w(i,j,k) + w(i,j,k+1));
+                    const Real C = saturated_condensation_rate(T, p0, dpdz, wcc, qc, dt_lev,
+                                                               fac_cond, rdOcp, sat_method);
+                    h = rho * fac_cond * C * theta / T;
+                }
+            }
+            src(i,j,k,RhoTheta_comp) += h;
+            if (nrk == 0) {
+                prev(i,j,k) = h;
+            } else {
+                prev(i,j,k) = rk2 ? myhalf * (prev(i,j,k) + h) : h;
+            }
         });
     }
 }
