@@ -34,7 +34,7 @@ struct LandState {
     std::string mminlu; // the land use categories (MMINLU); empty if the file does not say
 };
 
-// The depths of the centres of those layers (ZS), as real.exe computes them
+// The depths of the centers of those layers (ZS), as real.exe computes them
 constexpr amrex::Real zs_noah[nsoil_noah] = {amrex::Real(0.05), amrex::Real(0.25),
                                              amrex::Real(0.7),  amrex::Real(1.5)};
 
@@ -132,6 +132,7 @@ struct RealLandInput {
 struct RealLandOutput {
     amrex::Real tsk = 0, tmn = 0, sst = 0, xice = 0, landmask = 0, xland = 0, vegfra = 0;
     int ivgtyp = 0, isltyp = 0;
+    int lu_index = 0; // IVGTYP before the final mismatch check, which does not change LU_INDEX
     amrex::Real tslb [nsoil_noah] = {};
     amrex::Real smois[nsoil_noah] = {};
     bool small_moisture  = false; // the soil moisture was set to 0.005
@@ -170,17 +171,22 @@ real_land_error_message (RealLandError e)
  * share/module_soil_pre.F) of one column of a met_em file into the land fields of wrfinput,
  * at the initial time, for Noah-MP's 4 soil layers.  The steps, in real.exe's order:
  *
- *   - lakes: with TAVGSFC, TSK and SST over lakes are TAVGSFC; lakes become water
+ *   - lakes: with TAVGSFC, TSK and SST over lakes are TAVGSFC, and any SST outside
+ *     150-400 K is the surface air temperature; lakes become water.  Data without a lake category
+ *     instead fills an SST outside 150-400 K over water with TAVGSFC, TSK or the surface air
+ *     temperature, the first in that range
  *   - TSK over water is SST where SST is valid
  *   - TMN is reduced from sea level to HGT over land; with SOILHGT, TSK and the soil
  *     temperatures are reduced from SOILHGT to HGT over land
  *   - TSLB is interpolated in depth from TSK at 0 m, the soil layers, and TMN at 3 m; SMOIS
  *     from the soil layers, extended to 0 and 3 m; over water both are SST (or TSK) and 1
- *   - ISLTYP = SCT_DOM, IVGTYP = LU_INDEX, made to agree with LANDMASK
+ *   - ISLTYP = SCT_DOM, made to agree with LANDMASK; IVGTYP = LU_INDEX; no sea ice over land
  *   - LANDMASK and XLAND from IVGTYP
- *   - TMN over water is TSK; out-of-range TSK, TMN and soil values are filled in
+ *   - over water TMN and TSK are SST where SST is valid, else TMN is TSK; out-of-range TSK,
+ *     TMN and soil values are filled in
  *   - sea ice (SEAICE >= 0.5, or water colder than 100 K) becomes land ice
- *   - a remaining LANDMASK/category mismatch is resolved by the soil temperature or SST
+ *   - a remaining LANDMASK/category mismatch is resolved by the soil temperature or SST;
+ *     LU_INDEX keeps its value from before this step
  *
  * Where real.exe would stop, this returns the reason and the output is incomplete.
  *
@@ -349,6 +355,10 @@ real_land_column (const RealLandSettings& s, RealLandInput& in, RealLandOutput& 
         xice = Real(0.);
     }
     land = landmask > Real(0.5);
+
+    // real.exe sets LU_INDEX to IVGTYP with the land mask, and to ISICE with the sea ice; the
+    // check below changes IVGTYP but not LU_INDEX
+    out.lu_index = ivgtyp;
 
     // A LANDMASK still at odds with the categories (real.exe tests soil category 14 here,
     // not ISOILWATER)

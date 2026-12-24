@@ -345,7 +345,11 @@ in ``real.exe``'s order (the full specification is in ERF issue
 `#5514 <https://github.com/erf-model/ERF/issues/5514>`__):
 
 * **Lakes:** ``LU_INDEX`` equal to ``ISLAKE`` becomes ``ISWATER``; with
-  ``TAVGSFC`` in the file, lakes take it as ``TSK`` and ``SST``.
+  ``TAVGSFC`` in the file, lakes take it as ``TSK`` and ``SST``, and any
+  ``SST`` outside 150--400 K takes the surface air temperature (``TT``).
+  Data without a lake category (no ``ISLAKE``) instead fills an ``SST``
+  outside 150--400 K over water with ``TAVGSFC``, ``SKINTEMP`` or ``TT``, the
+  first in that range.
 * **TSK** is ``SKINTEMP``, replaced over water by ``SST`` where that is between
   170 and 400 K.
 * **Elevation:** ``TMN`` is ``SOILTEMP`` reduced from sea level to ``HGT_M``
@@ -355,14 +359,15 @@ in ``real.exe``'s order (the full specification is in ERF issue
   ``HGT_M`` by more than 3000 m).
 * **TSLB**, **SMOIS**: the ``ST*`` and ``SM*`` soil layers (e.g. ``ST000010``
   for 0--10 cm), each at its midpoint in whole cm, interpolated linearly in
-  depth to the Noah layer centres (0.05, 0.25, 0.7 and 1.5 m) with ``TSK`` at
+  depth to the Noah layer centers (0.05, 0.25, 0.7 and 1.5 m) with ``TSK`` at
   the surface and ``TMN`` at 3 m, and the top and bottom moisture extended to
   them.  Over water, ``SST`` (or ``TSK`` without it) and 1.
 * **ISLTYP** is ``SCT_DOM`` and **IVGTYP** is ``LU_INDEX``; soil water over
   land becomes category 8, and any other soil category over water becomes soil
   water.
 * **LANDMASK** and **XLAND** are made from ``IVGTYP``: water where it is
-  ``ISWATER``.  ``TMN`` over water is ``TSK``.
+  ``ISWATER``.  Over water, ``TMN`` and ``TSK`` are ``SST`` where that is
+  between 170 and 400 K, and otherwise ``TMN`` is ``TSK``.
 * **Out of range values:** a ``TSK`` outside 170--400 K takes ``TMN`` (or
   ``SST``); a ``TMN`` over land outside it takes ``TSK`` (or ``SST``).  A land
   column whose top soil moisture is below 0.005 gets 0.005 throughout.  A land
@@ -370,10 +375,12 @@ in ``real.exe``'s order (the full specification is in ERF issue
   and ``TMN`` with ``real.exe``'s formula (see issue
   `#5613 <https://github.com/erf-model/ERF/issues/5613>`__).  Where
   ``real.exe`` would stop, so does ERF.
-* **Sea ice:** ``SEAICE`` of 0.5 or more makes a point land ice (``ISICE``,
-  soil category 16, 3 m of ice from ``TSK`` down to 271.4 K, ``VEGFRA`` 0).
+* **Sea ice:** ``SEAICE`` of 0.5 or more, or water with ``TSK`` below 100 K,
+  makes a point land ice (``ISICE``, soil category 16, 3 m of ice from ``TSK``
+  down to 271.4 K, ``VEGFRA`` 0).
 * **Consistency:** a point whose land mask still disagrees with its categories
   is made land (category 5, soil 8) if it has a soil temperature, or else water.
+  ``LU_INDEX`` keeps its value there, as in ``real.exe``.
 * **VEGFRA**, **LAI**: the monthly ``GREENFRAC`` and ``LAI12M`` interpolated to
   the start date in whole days, each monthly value applying on the 15th of its
   month (the hour is ignored, as in ``real.exe``).  **SHDMIN**, **SHDMAX**:
@@ -398,7 +405,8 @@ Requirements:
   ``LAI12M``, matching ``ST*``/``SM*`` soil layers, and the global attributes
   ``ISWATER``, ``ISICE`` and ``ISOILWATER``.  ``SST``, ``SEAICE``,
   ``SOILHGT``, ``TAVGSFC``, ``SNOW``, ``SNOWH`` and ``ISLAKE`` are used when
-  present.
+  present.  With ``TAVGSFC``, or without ``ISLAKE``, the file must also contain
+  ``TT`` and ``LANDUSEF``.
 * SLM's tables assume the MODIS land-use categories; a warning is printed if the
   file's ``MMINLU`` is not a MODIS dataset.
 

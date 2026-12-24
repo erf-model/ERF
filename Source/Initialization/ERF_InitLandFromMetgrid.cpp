@@ -521,7 +521,7 @@ ERF::build_land_state_from_metgrid (int lev, const std::string& fname, const std
             seaice(i,j,0) = out.xice;
             landmask(i,j,0) = out.landmask;
             xland(i,j,0) = out.xland;
-            lu_index(i,j,0) = Real(out.ivgtyp);
+            lu_index(i,j,0) = Real(out.lu_index);
             ivgtyp(i,j,0) = Real(out.ivgtyp);
             isltyp(i,j,0) = Real(out.isltyp);
             vegfra(i,j,0) = out.vegfra;

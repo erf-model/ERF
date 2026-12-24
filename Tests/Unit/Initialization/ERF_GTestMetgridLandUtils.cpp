@@ -28,7 +28,7 @@ const Real kTolT = std::max(Real(1.0e-10),
                             Real(8) * std::numeric_limits<Real>::epsilon() * Real(300.0));
 
 // The settings of a GFS met_em file with MODIS land use: soil layers 0-10, 10-40, 40-100
-// and 100-200 cm, whose midpoints are the Noah layers' centres
+// and 100-200 cm, whose midpoints are the Noah layers' centers
 RealLandSettings gfs_settings ()
 {
     RealLandSettings s;
@@ -255,6 +255,7 @@ TEST(MetgridLandUtils, LakesBecomeWater)
     RealLandOutput out;
     ASSERT_EQ(real_land_column(s, in, out), RealLandError::none);
     EXPECT_EQ(out.ivgtyp, 17);
+    EXPECT_EQ(out.lu_index, 17);
     EXPECT_EQ(out.landmask, 0.0);
     EXPECT_NEAR(out.tsk, 288.0, kTolT);
 
@@ -303,6 +304,7 @@ TEST(MetgridLandUtils, SeaIceBecomesLandIce)
     EXPECT_TRUE(out.became_ice);
     EXPECT_EQ(out.xice, 1.0);
     EXPECT_EQ(out.ivgtyp, 15);
+    EXPECT_EQ(out.lu_index, 15);
     EXPECT_EQ(out.isltyp, 16);
     EXPECT_EQ(out.landmask, 1.0);
     EXPECT_EQ(out.xland, 1.0);
@@ -385,7 +387,8 @@ TEST(MetgridLandUtils, FakeSoilTemperature)
 }
 
 // Motivation: a land point whose land use is water is water by real.exe's mask, but its
-// soil category is not soil water; with a soil temperature real.exe makes it land.
+// soil category is not soil water; with a soil temperature real.exe makes it land.  The
+// check that does so leaves LU_INDEX at the water category.
 TEST(MetgridLandUtils, MismatchForcedToLand)
 {
     const RealLandSettings s = gfs_settings();
@@ -398,4 +401,5 @@ TEST(MetgridLandUtils, MismatchForcedToLand)
     EXPECT_EQ(out.isltyp, 8);
     EXPECT_EQ(out.landmask, 1.0);
     EXPECT_EQ(out.xland, 1.0);
+    EXPECT_EQ(out.lu_index, 17);
 }

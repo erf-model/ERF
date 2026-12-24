@@ -1,4 +1,15 @@
 #26.12
+    -- Metgrid runs with SLM: the land state SLM starts from is built from the met_em
+       file exactly as WRF v4.7.1's real.exe builds wrfinput's land fields for Noah-MP
+       (lakes, SST over water, the lapse-rate reductions of TMN and of the soil
+       temperatures from SOILHGT, the soil profile between TSK and TMN, ISLTYP from
+       SCT_DOM, real.exe's handling of out-of-range values, sea ice and land/category
+       mismatches); on a GFS file every field matches real.exe's wrfinput to single
+       precision. ERF's land mask at the start time is the LANDMASK built this way, which
+       differs from the file's at lakes, sea ice and mismatched points. The met_em file
+       must now contain SCT_DOM, SOILTEMP, HGT_M, XLAT_M, XLONG_M and the ISWATER, ISICE
+       and ISOILWATER attributes; SOILCTOP is no longer read. Metgrid runs without SLM and
+       WRFInput runs do not change. New test Metgrid_SLM_RealParity (#5618)
     -- New option erf.substep_verlet (default false): the acoustic substeps open each
        Runge-Kutta stage with half a kick of the horizontal momenta and close it with the
        other half (velocity Verlet), with the pressure gradient of the (rho theta) the last
