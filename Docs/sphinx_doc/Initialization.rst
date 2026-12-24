@@ -1177,7 +1177,8 @@ Which WRF file goes where
        (:ref:`subsec:wrflow-per-level`).
    * - ``wrfinput_d01`` again
      - ``ERF_SETUP_FILE_01`` in ``namelist.erf``
-     - Only with Noah-MP: its land state (:ref:`Noah-MP's setup file <subsec:NoahMPSetupFile>`).
+     - Only with Noah-MP: its land state.  Optional: left out, ERF gives Noah-MP
+       ``erf.nc_init_file_0`` (:ref:`Noah-MP's setup file <subsec:NoahMPSetupFile>`).
 
 What has to match the files
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1260,8 +1261,9 @@ variables:
    * - ``opt_crop``, ``opt_irr``, ``opt_irrm``, ``opt_tdrn``
      - ``CROP_OPTION``, ``IRRIGATION_OPTION``, ``IRRIGATION_METHOD``, ``TILE_DRAINAGE_OPTION``
 
-``namelist.erf`` also names Noah-MP's land setup file, ``ERF_SETUP_FILE_01``, which should be
-the same ``wrfinput`` as ``erf.nc_init_file_0``; ERF warns if they differ.  ``NSOIL`` must
+Noah-MP's land setup file should be the same ``wrfinput`` as ``erf.nc_init_file_0``: leave
+``ERF_SETUP_FILE_01`` out of ``namelist.erf`` and ERF gives Noah-MP that file.  If
+``namelist.erf`` names a setup file, it is used, and ERF warns if it differs.  ``NSOIL`` must
 equal ``erf.lsm_nsoil`` (4 by default).
 
 Working examples
