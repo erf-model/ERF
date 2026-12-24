@@ -764,6 +764,40 @@ make_surface_slice (const BoxArray& ba, const DistributionMapping& dm, const Rea
     return slice;
 }
 
+// The Moeng u, v and theta fluxes at cell (i,j,k) of the z-low wall, into components 0-2 of
+// out over output_box (one cell)
+void
+compute_moeng_fluxes_at (const moeng_flux& flux, const int i, const int j, const int k,
+                         const MultiFab& cons, const MultiFab& xvel, const MultiFab& yvel,
+                         const MultiFab& zvel, const MultiFab& umm, const MultiFab& um,
+                         const MultiFab& vm, const MultiFab& wm, const MultiFab& tm,
+                         const MultiFab& ustar, const MultiFab& tstar, const MultiFab& tsurf,
+                         MultiFab& out, const Box& output_box)
+{
+    const auto cons_arr = cons[0].const_array();
+    const auto xvel_arr = xvel[0].const_array();
+    const auto yvel_arr = yvel[0].const_array();
+    const auto zvel_arr = zvel[0].const_array();
+    const auto um_arr = um[0].const_array();
+    const auto vm_arr = vm[0].const_array();
+    const auto wm_arr = wm[0].const_array();
+    const auto tm_arr = tm[0].const_array();
+    const auto umm_arr = umm[0].const_array();
+    const auto ustar_arr = ustar[0].const_array();
+    const auto tstar_arr = tstar[0].const_array();
+    const auto tsurf_arr = tsurf[0].const_array();
+    auto out_arr = out[0].array();
+    ParallelFor(output_box, [=] AMREX_GPU_DEVICE (int oi, int oj, int ok)
+    {
+        out_arr(oi,oj,ok,0) = flux.compute_u_flux(i, j, k, 2, cons_arr, xvel_arr, yvel_arr, zvel_arr,
+                                                  umm_arr, um_arr, vm_arr, wm_arr, ustar_arr);
+        out_arr(oi,oj,ok,1) = flux.compute_v_flux(i, j, k, 2, cons_arr, xvel_arr, yvel_arr, zvel_arr,
+                                                  umm_arr, um_arr, vm_arr, wm_arr, ustar_arr);
+        out_arr(oi,oj,ok,2) = flux.compute_t_flux(i, j, k, 2, cons_arr, xvel_arr, yvel_arr, zvel_arr,
+                                                  umm_arr, tm_arr, ustar_arr, tstar_arr, tsurf_arr);
+    });
+}
+
 } // namespace
 
 TEST(SurfaceLayerCompatibility, EBAllowsCustomRoughnessWithoutPlanarProviders)
@@ -846,28 +880,8 @@ TEST(SurfaceLayer, MoengReadsTheReferenceSampleNotTheWallCell)
             flux.set_reference_sample(us[0].const_array(), vs[0].const_array(), ws[0].const_array(),
                                       ts[0].const_array(), qs[0].const_array());
         }
-        const auto cons_arr = cons[0].const_array();
-        const auto xvel_arr = xvel[0].const_array();
-        const auto yvel_arr = yvel[0].const_array();
-        const auto zvel_arr = zvel[0].const_array();
-        const auto um_arr = um[0].const_array();
-        const auto vm_arr = vm[0].const_array();
-        const auto wm_arr = wm[0].const_array();
-        const auto tm_arr = tm[0].const_array();
-        const auto umm_arr = umm[0].const_array();
-        const auto ustar_arr = ustar[0].const_array();
-        const auto tstar_arr = tstar[0].const_array();
-        const auto tsurf_arr = tsurf[0].const_array();
-        auto out_arr = out[0].array();
-        ParallelFor(output_box, [=] AMREX_GPU_DEVICE (int oi, int oj, int ok)
-        {
-            out_arr(oi,oj,ok,0) = flux.compute_u_flux(i, j, k, 2, cons_arr, xvel_arr, yvel_arr, zvel_arr,
-                                                      umm_arr, um_arr, vm_arr, wm_arr, ustar_arr);
-            out_arr(oi,oj,ok,1) = flux.compute_v_flux(i, j, k, 2, cons_arr, xvel_arr, yvel_arr, zvel_arr,
-                                                      umm_arr, um_arr, vm_arr, wm_arr, ustar_arr);
-            out_arr(oi,oj,ok,2) = flux.compute_t_flux(i, j, k, 2, cons_arr, xvel_arr, yvel_arr, zvel_arr,
-                                                      umm_arr, tm_arr, ustar_arr, tstar_arr, tsurf_arr);
-        });
+        compute_moeng_fluxes_at(flux, i, j, k, cons, xvel, yvel, zvel, umm, um, vm, wm, tm,
+                                ustar, tstar, tsurf, out, output_box);
         Gpu::streamSynchronize();
         const Real tau13 = single_value(out, output_box, 0);
         const Real tau23 = single_value(out, output_box, 1);
