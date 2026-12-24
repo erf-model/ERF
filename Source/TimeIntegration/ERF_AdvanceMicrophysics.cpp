@@ -391,13 +391,13 @@ ERF::pi_mp_preview (int lev) const
  *
  * @param[in   ] lev    level
  * @param[in   ] nrk    RK stage (0 or 1)
- * @param[in   ] dt     time step of the level
+ * @param[in   ] dt_lev time step of the level
  * @param[in   ] cons   conserved state of the stage
  * @param[in   ] zvel   vertical velocity of the stage
  * @param[inout] cc_src cell-centered sources of the stage
  */
 void
-ERF::add_pi_mp_preview (int lev, int nrk, Real dt, const MultiFab& cons, const MultiFab& zvel,
+ERF::add_pi_mp_preview (int lev, int nrk, Real dt_lev, const MultiFab& cons, const MultiFab& zvel,
                         MultiFab& cc_src)
 {
     BL_PROFILE("ERF::add_pi_mp_preview()");
@@ -445,7 +445,7 @@ ERF::add_pi_mp_preview (int lev, int nrk, Real dt, const MultiFab& cons, const M
                     const Real qv0  = have_qv ? b(i,j,k,BaseState::qv0_comp) : zero;
                     const Real dpdz = -grav * b(i,j,k,BaseState::r0_comp) * (one + qv0);
                     const Real wcc  = myhalf * (w(i,j,k) + w(i,j,k+1));
-                    const Real C = saturated_condensation_rate(T, p0, dpdz, wcc, qc, dt,
+                    const Real C = saturated_condensation_rate(T, p0, dpdz, wcc, qc, dt_lev,
                                                                fac_cond, rdOcp, sat_method);
                     h = rho * fac_cond * C * theta / T;
                 }
