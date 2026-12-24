@@ -2932,6 +2932,8 @@ add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2_nosub        ""  "erf_exec" "plt00020")
 add_test_r(DensityCurrent_detJ2_MT           ""  "erf_exec" "plt00010")
+# Velocity Verlet acoustic substeps (erf.substep_verlet) over a static terrain-fitted mesh
+add_test_r(SubstepVerlet_WoABubble           ""  "erf_exec" "plt00010")
 add_test_r(EkmanSpiral                       ""  "erf_exec" "plt00010")
 add_test_r(IsentropicVortexStationary        ""  "erf_exec" "plt00010")
 add_test_r(IsentropicVortexAdvecting         ""  "erf_exec" "plt00010")
@@ -3135,6 +3137,7 @@ add_test_r(MSF_Sub_IsentropicVortexAdv       ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST                          ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF                 ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF_WOA             ""  "erf_exec" "plt00010")
+add_test_r(ABL_MOST_IMP_DIFF_WOA_HSE         ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF_TKE
     ""
     "erf_exec"

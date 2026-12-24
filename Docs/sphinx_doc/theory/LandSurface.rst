@@ -121,6 +121,13 @@ or the ``met_em`` files, and an idealized run whose ``erf.is_land`` does not mat
 file's coastline. By default a disagreement stops the run; ``erf.noahmp_mask_check = warn``
 prints it and continues, and ``off`` skips the check.
 
+Sea ice is counted on its own. real.exe writes sea ice in a ``wrfinput`` for Noah or Noah-MP
+as ice-category land with ``SEAICE = 1`` (``LANDMASK = XLAND = 1``), so ERF calls such a cell
+land while Noah-MP skips it. WRF gives these cells to its sea-ice scheme; ERF has no sea-ice
+surface yet (`#5528 <https://github.com/erf-model/ERF/issues/5528>`__), so no surface fluxes
+are computed there. The check names them as sea ice, since no change to the land mask fixes
+them; ``warn`` runs the case with those cells unforced.
+
 Noah-MP also needs:
 
 - **Radiation.** Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar

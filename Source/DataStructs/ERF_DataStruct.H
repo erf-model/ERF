@@ -867,6 +867,9 @@ struct SolverChoice {
 
     int         force_stage1_single_substep = 1;
 
+    // half kicks of the x- and y-momenta at the start and end of each RK stage of the substeps
+    bool        substep_verlet = false;
+
     amrex::Vector<CompressibilityType> compressibility_type;
     amrex::Vector<TimesteppingType> timestepping_type;
     amrex::Vector<int> fixed_density;
@@ -1655,6 +1658,8 @@ struct SolverChoice {
  * @brief Embedded-boundary options.
  * @var SolverChoice::force_stage1_single_substep
  * @brief Flag forcing a single substep in the first RK stage.
+ * @var SolverChoice::substep_verlet
+ * @brief Whether the substeps open and close each RK stage with a half kick of the x- and y-momenta (velocity Verlet).
  * @var SolverChoice::compressibility_type
  * @brief Per-level compressibility (FullyCompressible, Anelastic or PseudoIncompressible).
  * @var SolverChoice::timestepping_type

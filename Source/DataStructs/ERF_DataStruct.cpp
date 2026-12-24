@@ -395,6 +395,14 @@ SolverChoice::init_params (int max_level, std::string pp_prefix)
         amrex::Error("erf.terrain_type = MovingFittedMesh requires amr.max_level = 0");
     }
 
+    // erf_substep_MT still forms the lateral gradient of the acoustic substeps with the
+    //    ChainRule-like stencil, so with HydrostaticHybrid the fast and slow lateral
+    //    gradients are not the same operator on a moving mesh
+    if (gradp_type == GradpType::HydrostaticHybrid && terrain_type == TerrainType::MovingFittedMesh) {
+        amrex::Print() << "WARNING: with erf.terrain_type = MovingFittedMesh the acoustic substeps use the"
+                       << " ChainRule lateral pressure gradient, not erf.gradp_type = HydrostaticHybrid" << std::endl;
+    }
+
     // On a moving mesh the dycore adds dt (detJ_stage/detJ_new) mp_heating to (rho theta),
     // not the dt mp_heating that remove_lagged_mp_heating takes back out
     if (lagged_mp_heating && terrain_type == TerrainType::MovingFittedMesh) {
@@ -772,6 +780,17 @@ SolverChoice::init_params (int max_level, std::string pp_prefix)
     poisson_reltol = amrex::max(poisson_reltol,amrex::Real(1e-6));
 #endif
     pp.queryAdd("force_stage1_single_substep", force_stage1_single_substep);
+
+    // Velocity Verlet for the x- and y-momenta in the acoustic substeps: a half kick opens and
+    //    closes each RK stage, so that the momenta of the substeps sit half a substep after
+    //    rho and (rho theta), whose fluxes they give (erf_substep_NS, erf_substep_T,
+    //    verlet_closing_kick)
+    pp.queryAdd("substep_verlet", substep_verlet);
+    if (substep_verlet && (terrain_type == TerrainType::MovingFittedMesh ||
+                           terrain_type == TerrainType::EB || max_level > 0)) {
+        amrex::Abort("erf.substep_verlet is implemented only on a single level, "
+                     "without moving terrain or EB");
+    }
 
     // Include Coriolis forcing?
     pp.queryAdd("use_coriolis", use_coriolis);
