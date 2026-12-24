@@ -3,6 +3,7 @@
  */
 
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
 #include "ERF_EOS.H"
 #include "ERF_Constants.H"
 #include "ERF_Utils.H"

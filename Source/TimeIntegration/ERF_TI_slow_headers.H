@@ -9,7 +9,6 @@
 
 #include "ERF_DataStruct.H"
 #include "ERF_IndexDefines.H"
-#include "ERF_SurfaceLayer.H"
 #include "ERF_Advection.H"
 #include "ERF_Diffusion.H"
 #include "ERF_EddyViscosity.H"
@@ -23,6 +22,9 @@
  * @brief Budget tracking for the cloud chamber simulation.
  */
 class CloudChamberBudget;
+
+// Defined in BoundaryConditions/ERF_SurfaceLayer.H; only a pointer to it is used here
+class SurfaceLayer;
 
 namespace erf_auxiliary { class AuxiliaryInertTracer; }
 namespace erf_sbm {

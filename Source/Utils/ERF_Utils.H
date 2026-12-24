@@ -10,7 +10,7 @@
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_DataStruct.H"
 #include "ERF_IndexDefines.H"
-#include "ERF_SurfaceLayer.H"
+#include "ERF_EOS.H"
 #include "ERF_FillPatcher.H"
 #include "ERF_ImmersedWallCell.H"
 #include "ERF_ReadBndryPlanes.H"

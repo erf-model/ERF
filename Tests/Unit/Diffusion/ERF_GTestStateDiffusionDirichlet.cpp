@@ -3,6 +3,7 @@
 #include <AMReX_Reduce.H>
 
 #include <ERF_Diffusion.H>
+#include <ERF_SurfaceLayer.H>
 
 #include <gtest/gtest.h>
 
