@@ -1,4 +1,13 @@
 #26.12
+    -- The acoustic substeps on a static terrain-fitted mesh (erf_substep_T) now take the
+       terrain terms of the explicit part of the vertical flux of rho and (rho theta),
+       Omega'' = W'' - h_xi U'' - h_eta V'' at the start of the substep, from the horizontal
+       momenta of the substep, as the lateral fluxes and the implicit part do. Before, they
+       took the momenta of the previous substep, so the terrain part of the vertical flux
+       did not match the lateral fluxes, and a horizontal acceleration over sloping terrain
+       converged mass the flow does not, an error of the slope times the change of the
+       momenta over a substep. The answers of runs with substepping over terrain change
+       slightly; eight gold files are regenerated (#5705)
     -- New option erf.substep_verlet (default false): the acoustic substeps open each
        Runge-Kutta stage with half a kick of the horizontal momenta and close it with the
        other half (velocity Verlet), with the pressure gradient of the (rho theta) the last
