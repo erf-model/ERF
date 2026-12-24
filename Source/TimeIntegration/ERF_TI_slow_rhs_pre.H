@@ -149,8 +149,14 @@
         // make_sources, which resets cc_src at every RK stage. It is the same at every
         // stage, so the step adds dt * mp_heating to (rho theta), spread over the acoustic
         // substeps; Advance takes that back out before the microphysics runs again.
+        // On a moist pseudo-incompressible level the preview is the condensation heating
+        // diagnosed from the stage's flow in saturated cells and the lagged heating elsewhere,
+        // so that the stage's projection makes the flow expand with it (add_pi_mp_preview).
         // *****************************************************************************
-        if (solverChoice.lagged_mp_heating) {
+        if (pi_mp_preview(level)) {
+            add_pi_mp_preview(level, nrk, static_cast<Real>(dt_advance),
+                              S_data[IntVars::cons], zvel_new, cc_src);
+        } else if (solverChoice.lagged_mp_heating) {
             MultiFab::Add(cc_src, *mp_heating[level], 0, RhoTheta_comp, 1, 0);
         }
 
