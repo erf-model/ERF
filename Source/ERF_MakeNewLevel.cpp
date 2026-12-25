@@ -15,6 +15,7 @@
 #include "ERF.H"
 #include "ERF_SurfaceLayer.H"
 #include "ERF_Utils.H"
+#include "ERF_ReadCheckpointMF.H"
 #include "ERF_ProbCommon.H"
 #include "ERF_SBMStateManager.H"
 #include "ERF_SBMTransport.H"
@@ -1436,7 +1437,7 @@ ERF::save_file_maps (int lev)
     if (!level_box.contains(file_box)) {
         Print() << "Region of " << nc_init_file[lev][0] << ": " << file_box << ", level " << lev << ": " << level_box << "\n";
         Abort("erf.regrid_keep_file_maps: the level must cover the whole region of its init file until its first"
-              " regrid (a restart from a checkpoint with a smaller level is not supported yet)");
+              " regrid, or restart from a checkpoint that holds the maps");
     }
 #endif
     if (static_cast<int>(file_maps.size()) <= max_level) { file_maps.resize(max_level+1); }
@@ -1476,6 +1477,111 @@ ERF::save_file_maps (int lev)
     m.soil_type        = ikeep(first(soil_type_lev[lev]));
     m.saved = true;
     Print() << "erf.regrid_keep_file_maps: kept the terrain and land maps of level " << lev << " over " << level_box << "\n";
+}
+
+// Write the kept maps of level lev to a checkpoint; nothing before the level's first regrid
+void
+ERF::write_file_maps (int lev, const std::string& checkpointname) const
+{
+    if (!has_file_maps(lev)) { return; }
+    const FileMaps& m = file_maps[lev];
+    auto name = [&] (const std::string& map) {
+        return MultiFabFileFullPrefix(lev, checkpointname, "Level_", "FileMap_" + map);
+    };
+    auto write = [&] (const std::unique_ptr<MultiFab>& mf, const std::string& map) {
+        if (mf) { VisMF::Write(*mf, name(map)); }
+    };
+    auto iwrite = [&] (const std::unique_ptr<iMultiFab>& mf, const std::string& map) {
+        if (!mf) { return; }
+        const MultiFab as_real = amrex::ToMultiFab(*mf);
+        VisMF::Write(as_real, name(map));
+    };
+    write(m.z_nd, "z_nd");
+    write(m.psfc, "psfc");
+    write(m.lat, "lat");
+    write(m.lon, "lon");
+    write(m.sin_phi, "sin_phi");
+    write(m.cos_phi, "cos_phi");
+    write(m.sst, "sst");
+    write(m.tsk, "tsk");
+    for (int i = 0; i < m.mapfac.size(); ++i) { write(m.mapfac[i], "mapfac" + std::to_string(i)); }
+    iwrite(m.lmask, "lmask");
+    iwrite(m.underlying_lmask, "underlying_lmask");
+    iwrite(m.land_type, "land_type");
+    iwrite(m.soil_type, "soil_type");
+}
+
+// On a restart, with erf.regrid_keep_file_maps: read the kept maps from the checkpoint, and mark the init
+// files of the levels it holds as read, as they are in the run that wrote it. Without that mark ErrorEst
+// would tag the whole region of the file again at the first regrid instead of following the fire.
+void
+ERF::restore_file_maps ()
+{
+#ifdef ERF_USE_NETCDF
+    if (!regrid_keep_file_maps || solverChoice.init_type != InitType::WRFInput) { return; }
+    for (int lev = 1; lev <= finest_level; ++lev) {
+        if (!has_own_init_file(lev) || nc_init_file[lev].size() != 1) { continue; }
+
+        Box file_box = wrfinput_file_box(lev, 0);
+        have_read_nc_init_file[lev][0]   = 1;
+        have_tagged_nc_init_file[lev][0] = 1;
+        if (boxes_at_level[lev].empty()) {
+            // The box ErrorEst would have made from the file: all of its region, over the depth of the parent
+            const Box& parent = geom[lev-1].Domain();
+            Box whole = file_box;
+            whole.setSmall(2, amrex::max(whole.smallEnd(2), parent.smallEnd(2)));
+            whole.setBig  (2, amrex::min(whole.bigEnd(2),   parent.bigEnd(2)));
+            whole.refine(IntVect(1, 1, ref_ratio[lev-1][2]));
+            boxes_at_level[lev].push_back(whole);
+            num_boxes_at_level[lev] = 1;
+        }
+
+        auto name = [&] (const std::string& map) {
+            return MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "FileMap_" + map);
+        };
+        if (!erf_checkpoint::file_exists_on_io(name("z_nd") + "_H")) {
+            // Written before the level's first regrid: save_file_maps takes the maps from the level itself
+            Box level_box = grids[lev].minimalBox();
+            file_box.setRange(2, 0); level_box.setRange(2, 0);
+            if (!level_box.contains(file_box)) {
+                Abort("erf.regrid_keep_file_maps: level " + std::to_string(lev) + " of the checkpoint " + restart_chkfile +
+                      " covers only part of the region of its init file, and the checkpoint does not hold the maps of"
+                      " that region (it was written by an older build, or without erf.regrid_keep_file_maps)");
+            }
+            continue;
+        }
+        if (static_cast<int>(file_maps.size()) <= max_level) { file_maps.resize(max_level+1); }
+        FileMaps& m = file_maps[lev];
+        auto read = [&] (const std::string& map) -> std::unique_ptr<MultiFab> {
+            if (!erf_checkpoint::file_exists_on_io(name(map) + "_H")) { return nullptr; }
+            auto mf = std::make_unique<MultiFab>();
+            VisMF::Read(*mf, name(map));
+            return mf;
+        };
+        auto iread = [&] (const std::string& map) -> std::unique_ptr<iMultiFab> {
+            const std::unique_ptr<MultiFab> mf = read(map);
+            if (!mf) { return nullptr; }
+            return std::make_unique<iMultiFab>(amrex::cast<iMultiFab>(*mf));   // whole numbers, exact
+        };
+        m.z_nd    = read("z_nd");
+        m.psfc    = read("psfc");
+        m.lat     = read("lat");
+        m.lon     = read("lon");
+        m.sin_phi = read("sin_phi");
+        m.cos_phi = read("cos_phi");
+        m.sst     = read("sst");
+        m.tsk     = read("tsk");
+        m.mapfac.clear();
+        for (int i = 0; i < mapfac[lev].size(); ++i) { m.mapfac.push_back(read("mapfac" + std::to_string(i))); }
+        m.lmask            = iread("lmask");
+        m.underlying_lmask = iread("underlying_lmask");
+        m.land_type        = iread("land_type");
+        m.soil_type        = iread("soil_type");
+        m.saved = true;
+        Print() << "erf.regrid_keep_file_maps: read the terrain and land maps of level " << lev << " over "
+                << amrex::enclosedCells(m.z_nd->boxArray().minimalBox()) << " from " << restart_chkfile << "\n";
+    }
+#endif
 }
 
 void

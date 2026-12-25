@@ -5128,6 +5128,9 @@ ERF::restart ()
     // has started is placed again by the first regrid (see mark_started_nests_tagged).
     mark_started_nests_tagged();
 
+    // The maps of the levels that follow the fire, and their init files count as read
+    restore_file_maps();
+
 #ifdef ERF_USE_NETCDF
     //
     // The checkpoint carries every level's base state, but not the reference parameters

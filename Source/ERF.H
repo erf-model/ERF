@@ -3022,7 +3022,8 @@ private:
     // erf.regrid_keep_file_maps: the time-independent fields a level read from its own init file
     //    (erf.nc_init_file_<lev>), kept over all of the file's region from the level's first regrid
     //    on. RemakeLevel fills the cells a regrid adds from them rather than from the coarser
-    //    level. The level must start on the whole of the file's region. Not in the checkpoint.
+    //    level. The level must start on the whole of the file's region. A checkpoint holds them once
+    //    they are kept (Level_<lev>/FileMap_*), so a restart may start on a smaller level.
     bool regrid_keep_file_maps {false};
     struct FileMaps {
         bool saved = false;
@@ -3032,6 +3033,8 @@ private:
     };
     amrex::Vector<FileMaps> file_maps;
     void save_file_maps (int lev);
+    void write_file_maps (int lev, const std::string& checkpointname) const;
+    void restore_file_maps ();
     [[nodiscard]] bool has_file_maps (int lev) const {
         return lev < static_cast<int>(file_maps.size()) && file_maps[lev].saved;
     }
