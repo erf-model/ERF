@@ -5723,7 +5723,8 @@ Notes
   ``erf.rad_cons_lat`` (in [-90, 90]),
   ``erf.radiation.surface_albedo_sw`` (in [0, 1], default 0.3) and
   ``erf.radiation.surface_emissivity_lw`` (in [0, 1], default 0.99); a value outside its range
-  stops the run. ``erf.radiation.surface_albedo_sw_diffuse``, a land-surface, urban or surface
+  stops the run. ``erf.radiation.surface_albedo_sw_diffuse``,
+  ``erf.radiation.seb_albedo_sun_angle``, a land-surface, urban or surface
   model, and the topographic correction stop the run with the ground. The ground holds the
   down fluxes between RRTMGP calls and forms its net radiation at every step.
 
@@ -6340,6 +6341,46 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | run stops otherwise. Output: seb_albedo in the 2D          |                    |                  |
 |                                                    | plotfile. false: the albedo is surface_albedo_sw in every  |                    |                  |
 |                                                    | column                                                     |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_albedo_saturated**             | Shortwave albedo of the bare soil of the force-restore     | Real [0,           | not given        |
+|                                                    | ground when its surface layer is saturated. When given,    | surface_albedo_sw) |                  |
+|                                                    | surface_albedo_sw is the albedo of the dry soil, and at    |                    |                  |
+|                                                    | every step the bare soil of each land column takes         |                    |                  |
+|                                                    | min(seb_albedo_saturated + max(0.11 - 0.40 theta, 0),      |                    |                  |
+|                                                    | surface_albedo_sw), with theta the liquid and frozen water |                    |                  |
+|                                                    | of its surface layer (Noah-MP). With seb_vegetation_type   |                    |                  |
+|                                                    | the vegetated fraction keeps surface_albedo_sw. The snow   |                    |                  |
+|                                                    | of seb_snow_enable is blended onto the result. The soil    |                    |                  |
+|                                                    | gets no brighter than seb_albedo_saturated + 0.11 (a NOTE  |                    |                  |
+|                                                    | says so when surface_albedo_sw is above that). Water       |                    |                  |
+|                                                    | columns and building footprints keep surface_albedo_sw.    |                    |                  |
+|                                                    | The soil water starts from seb_q_sfc_default and restores  |                    |                  |
+|                                                    | to seb_q_deep_default, both 0 unless set (a NOTE says so). |                    |                  |
+|                                                    | With the TwoStream model (with sw_enabled) and with        |                    |                  |
+|                                                    | RRTMGP. Needs seb_prognostic_enable and                    |                    |                  |
+|                                                    | seb_use_radiation_fluxes; not with seb_albedo_from_file,   |                    |                  |
+|                                                    | surface_albedo_sw_diffuse or a land-surface model; the run |                    |                  |
+|                                                    | stops otherwise, and on a value out of range. Output:      |                    |                  |
+|                                                    | seb_albedo in the 2D plotfile. Not given: the albedo does  |                    |                  |
+|                                                    | not depend on the soil water                               |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_albedo_sun_angle**             | The snow-free albedo of the land columns for the direct    | Boolean            | false            |
+|                                                    | beam depends on the height of the sun: it is the diffuse   |                    |                  |
+|                                                    | albedo (surface_albedo_sw, the map of seb_albedo_from_file |                    |                  |
+|                                                    | or the soil of seb_albedo_saturated) times 2.14 / (1 +     |                    |                  |
+|                                                    | 1.48 mu), at most 1, with mu the cosine of the solar       |                    |                  |
+|                                                    | zenith angle (Yang et al. 2008). The snow of               |                    |                  |
+|                                                    | seb_snow_enable is blended onto both. Water columns and    |                    |                  |
+|                                                    | building footprints keep one albedo. Needs the TwoStream   |                    |                  |
+|                                                    | model with sw_enabled, seb_prognostic_enable,              |                    |                  |
+|                                                    | seb_use_radiation_fluxes and surface_albedo_sw at most     |                    |                  |
+|                                                    | 1/2.14 = 0.467; with seb_albedo_from_file the file must    |                    |                  |
+|                                                    | hold ALBBCK (a WARNING counts its land columns above       |                    |                  |
+|                                                    | 0.467); not with surface_albedo_sw_diffuse, erf.slope_rad  |                    |                  |
+|                                                    | or a land-surface model; the run stops otherwise. Output:  |                    |                  |
+|                                                    | seb_albedo (the diffuse albedo) and seb_albedo_dir (the    |                    |                  |
+|                                                    | direct one) in the 2D plotfile. false: one albedo for the  |                    |                  |
+|                                                    | direct and the diffuse light                               |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_emissivity_from_file**         | The longwave emissivity of the ground of every column,     | Boolean            | false            |
 |                                                    | land and water, is taken from EMISS of the wrfinput file   |                    |                  |

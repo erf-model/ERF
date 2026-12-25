@@ -723,6 +723,54 @@ function(add_test_two_stream_seb_soil_heat_capacity TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/water/simulation.log;${CURRENT_TEST_BINARY_DIR}/fixed/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_soil_heat_capacity)
 
+# The ground's albedo from the soil water (erf.radiation.seb_albedo_saturated) and, for the
+# direct beam, from the sun's height (erf.radiation.seb_albedo_sun_angle; ERF_SEBSurfaceAlbedo.H)
+# on the TwoStream_SEBAlbedo deck: both albedos of every column against the published formulas,
+# the shortwave down read back from the net, a calendar sun, two levels, a nest on the ground, a
+# canopy, and restarts (Tests/RunTwoStreamSEBAlbedo.cmake,
+# Tests/test_files/TwoStream_SEBAlbedo/check_two_stream_seb_albedo.py).
+function(add_test_two_stream_seb_albedo TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBAlbedo")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_files "${CMAKE_CURRENT_SOURCE_DIR}/test_files")
+    set(_nest "TwoStream_PrognosticSEBShallowNestSurfaceLayer")
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBAlbedo.i"
+        "-DVEG_INPUT=${_files}/TwoStream_SEBLeafAreaDate/TwoStream_SEBLeafAreaDate.i"
+        "-DNEST_INPUT=${_files}/${_nest}/${_nest}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${_files}/TwoStream_SEBAlbedo/check_two_stream_seb_albedo.py"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBAlbedo.cmake)
+    # Each leg's logs, in the order of the run_in calls in Tests/RunTwoStreamSEBAlbedo.cmake:
+    # a new leg there needs its name here.
+    set(_logs "")
+    foreach(_leg off wet calendar two_level veg_off veg veg_diffuse nest)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/simulation.log")
+    endforeach()
+    foreach(_leg restart veg_restart)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/checkpoint.log"
+                          "${CURRENT_TEST_BINARY_DIR}/${_leg}/restart.log"
+                          "${CURRENT_TEST_BINARY_DIR}/${_leg}/fcompare.log")
+    endforeach()
+    list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/checker.log")
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${_logs}")
+endfunction(add_test_two_stream_seb_albedo)
+
 # C1 of the surface soil water from the soil and its water (erf.radiation.seb_moisture_c1_from_soil,
 # seb_surface_moisture_c1 in ERF_SimplifiedSEB.H) on the TwoStream_SEBSoilC1 deck: each column's
 # C1 is Noilhan and Planton (1989) Eq. 19 with C1sat of their Table 2 at its surface water; the
@@ -4714,6 +4762,8 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     add_test_two_stream_seb_hydrology(TwoStream_SEBHydrology)
     # The surface heat capacity of each column from its soil and its deep water.
     add_test_two_stream_seb_soil_heat_capacity(TwoStream_SEBSoilHeatCapacity)
+    # The ground's albedo from the soil water and the sun
+    add_test_two_stream_seb_albedo(TwoStream_SEBAlbedo)
     # C1 of the surface soil water of each column from its soil and its surface water.
     add_test_two_stream_seb_soil_c1(TwoStream_SEBSoilC1)
     # The terrain's shadow and the slope on the force-restore ground.
@@ -4781,6 +4831,79 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSoilHeatCapacity.i
                  "seb_heat_capacity_from_soil_water = true cannot be used with erf.radiation.seb_soil_freezing_enable"
                  "erf.radiation.seb_soil_freezing_enable=true")
+
+  # Each start-up check of erf.radiation.seb_albedo_saturated and seb_albedo_sun_angle stops
+  # the run with its own message; the Note tests look for the NOTEs of a run that goes on.
+  add_test_abort(TwoStream_SEBAlbedoAbortNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated needs erf.radiation.seb_prognostic_enable"
+                 "erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBAlbedoAbortNeedsFluxes
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated needs erf.radiation.seb_use_radiation_fluxes"
+                 "erf.radiation.seb_use_radiation_fluxes=false")
+  add_test_abort(TwoStream_SEBAlbedoAbortDiffuse
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "surface_albedo_sw_diffuse cannot be given with erf.radiation.seb_albedo_saturated"
+                 "erf.radiation.surface_albedo_sw_diffuse=0.2")
+  add_test_abort(TwoStream_SEBAlbedoAbortSaturatedAboveDry
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated must be in .0, surface_albedo_sw."
+                 "erf.radiation.seb_albedo_saturated=0.25")
+  add_test_abort(TwoStream_SEBAlbedoAbortSaturatedNegative
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated must be in .0, surface_albedo_sw."
+                 "erf.radiation.seb_albedo_saturated=-0.1")
+  add_test_abort(TwoStream_SEBAlbedoAbortMap
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated cannot be used with erf.radiation.seb_albedo_from_file"
+                 "erf.radiation.seb_albedo_from_file=true")
+  add_test_abort(TwoStream_SEBAlbedoAbortNoShortwave
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated needs the two-stream shortwave"
+                 "erf.radiation.sw_enabled=false")
+  add_test_abort(TwoStream_SEBAlbedoAbortTooBright
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "must be at most 1/2.14 = 0.467"
+                 "erf.radiation.surface_albedo_sw=0.47")
+  add_test_abort(TwoStream_SEBAlbedoAbortDryOutOfReachNote
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "Noah-MP.s soil albedo rises at most 0.11 above it"
+                 "erf.radiation.surface_albedo_sw=0.30")
+  add_test_abort(TwoStream_SEBAlbedoAbortSunNotSelected
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_albedo_sun_angle = true needs the force-restore ground"
+                 "erf.radiation.seb_albedo_sun_angle=true erf.radiation_model=None")
+  add_test_abort(TwoStream_SEBAlbedoAbortWetNotSelected
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_albedo_saturated needs the force-restore ground"
+                 "erf.radiation.seb_albedo_saturated=0.15 erf.radiation_model=None")
+  add_test_abort(TwoStream_SEBAlbedoAbortSunNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_albedo_sun_angle = true needs erf.radiation.seb_prognostic_enable"
+                 "erf.radiation.seb_albedo_sun_angle=true erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBAlbedoAbortNoWaterNote
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "the soil starts without water"
+                 "erf.radiation.seb_q_sfc_default=0.0 erf.radiation.seb_q_deep_default=0.0")
+  add_test_abort(TwoStream_SEBAlbedoAbortSunOnSlope
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "seb_albedo_sun_angle = true cannot be used with erf.slope_rad"
+                 "erf.slope_rad=true erf.radiation.seb_albedo_sun_angle=true erf.radiation.surface_albedo_sw_diffuse=-1.0")
 
   # Each start-up check of erf.radiation.seb_moisture_c1_from_soil and
   # erf.radiation.seb_leaf_area_index_follows_date stops the run with its own message.
@@ -7600,6 +7723,9 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 --snow 30.0")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Snow_NoALBBCK "--no-albbck" "${_maps_snow}" stops
         "@PY@ log @LOG@ 'erf.radiation.seb_snow_enable = true: the initial file gave level 0 no usable ALBBCK, the snow-free albedo the snow albedo is blended onto'")
+    # The sun's height acts on a snow-free albedo too
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_SunAngle_NoALBBCK "--no-albbck" "erf.radiation.seb_albedo_sun_angle=true" stops
+        "@PY@ log @LOG@ 'erf.radiation.seb_albedo_sun_angle = true: the initial file gave level 0 no usable ALBBCK'")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_DiffuseAlbedo "" "erf.radiation.surface_albedo_sw_diffuse=0.2" stops
         "@PY@ log @LOG@ 'erf.radiation.surface_albedo_sw_diffuse cannot be given with ${_maps_alb} = true'")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_NoFile "" "erf.init_type=Uniform" stops

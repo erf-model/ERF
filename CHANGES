@@ -1,4 +1,13 @@
 #26.12
+    -- Two opt-in inputs for the snow-free albedo of the force-restore ground (#5741).
+       erf.radiation.seb_albedo_saturated: the bare soil darkens with the water of its
+       surface layer as in Noah-MP (NCAR/TN-575+STR, Eqs. 3.6.53-3.6.54), between
+       surface_albedo_sw when dry and the new value when saturated; with the two-stream
+       model and with RRTMGP. erf.radiation.seb_albedo_sun_angle: the direct beam's albedo
+       is the diffuse one times 2.14 / (1 + 1.48 mu), mu the cosine of the solar zenith
+       angle (Yang et al. 2008, J. Appl. Meteor. Climatol. 47, Eq. 14); two-stream model
+       only. New 2D plotfile field seb_albedo_dir. Runs without the inputs do not change.
+       New test TwoStream_SEBAlbedo
     -- Metgrid runs with SLM: the land state SLM starts from is built from the met_em
        file exactly as WRF v4.7.1's real.exe builds wrfinput's land fields for Noah-MP
        (lakes, SST over water, the lapse-rate reductions of TMN and of the soil

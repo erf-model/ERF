@@ -59,6 +59,7 @@ enum class DiagnosticID
     SebTDeep,
     SebQDeep,
     SebAlbedo,
+    SebAlbedoDir,
     SebEmissivity,
     SebRainRate,
     SebRainTotal,
