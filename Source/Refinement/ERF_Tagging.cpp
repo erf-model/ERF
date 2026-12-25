@@ -96,10 +96,13 @@ ERF::tag_fire_box (int levc, TagBoxArray& tags, Real time, const Box& within)
             const int snap = m_fire_coupler->params().refine_snap;
             const Box& domain = geom[levc].Domain();
             const IntVect& buffer = nErrorBufVect(levc);
-            for (int d = 0; d < 2; ++d) {
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                // A side off the blocks would be moved by AmrMesh, and the level remade at every check
                 const int block = amrex::max(1, blocking_factor[levc+1][d] / ref_ratio[levc][d]);
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(snap % block == 0,
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(d == 2 || snap % block == 0,
                     "[FIRE] erf.fire.refine_snap must be a multiple of amr.blocking_factor / amr.ref_ratio");
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(d < 2 || target.bigEnd(d) == domain.bigEnd(d) || target.length(d) % block == 0,
+                    "[FIRE] erf.fire.refine_top_cells must be a multiple of amr.blocking_factor / amr.ref_ratio in z");
                 // AmrMesh grows the tags by the error buffer: take it off, except at the domain
                 //    faces, where the buffer is cut
                 if (target.smallEnd(d) > domain.smallEnd(d)) { target.growLo(d, -buffer[d]); }

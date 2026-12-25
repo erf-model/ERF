@@ -551,7 +551,9 @@ besides.
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.finest_level_coupling**             | Where finer levels cover the fire grid, read their wind    | Boolean                        | false                  |
 |                                                | and heat them too; not with coupling_type = "synchronous"  |                                |                        |
-|                                                | or heat_open_fraction                                      |                                |                        |
+|                                                | or heat_open_fraction. With several fire cells per column  |                                |                        |
+|                                                | of the finest level it needs wind_interp = "nearest" or    |                                |                        |
+|                                                | advance_with_finer_level                                   |                                |                        |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.advance_with_finer_level**          | Step the fire with the one level above its own; needs      | Boolean                        | false                  |
 |                                                | finest_level_coupling and anchor_level = amr.max_level - 1 |                                |                        |
@@ -571,7 +573,8 @@ besides.
 |                                                | amr.ref_ratio                                              |                                |                        |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.refine_top_cells**                  | Height of that level in cells from the ground; 0 is the    | Integer >= 0                   | 0                      |
-|                                                | full height                                                |                                |                        |
+|                                                | full height; a multiple of amr.blocking_factor /           |                                |                        |
+|                                                | amr.ref_ratio in z                                         |                                |                        |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.refine_log_file**                   | CSV of the rectangle and the extent of the burned area at  | String                         | fire_refinement.csv    |
 |                                                | every regrid check                                         |                                |                        |
