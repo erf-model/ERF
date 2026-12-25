@@ -3,6 +3,7 @@
 
 #include <AMReX_REAL.H>
 #include <string>
+#include <vector>
 
 /**
  * @file ERF_FireCouplingParams.H

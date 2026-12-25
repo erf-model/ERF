@@ -378,6 +378,14 @@ List of Parameters
 |                                    | starts, whatever this is (see                            | regridding)        |                  |
 |                                    | :ref:`sec:nested-wrfinput`)                              |                    |                  |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.regrid_keep_file_maps**      | a level with a wrfinput file of its own keeps that       | Boolean            | false            |
+|                                    | file's terrain, map factors, land and position maps, and |                    |                  |
+|                                    | the cells a regrid adds take them from there, not from   |                    |                  |
+|                                    | the coarser level. The level must start on the whole     |                    |                  |
+|                                    | region of its file; the maps are in the checkpoint. Used |                    |                  |
+|                                    | with a level that follows the fire                       |                    |                  |
+|                                    | (:ref:`sec:FireCoupling`)                                |                    |                  |
++------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **amr.regrid_on_restart**          | should we regrid immediately after restarting            | 0 or 1             | 0                |
 +------------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **amr.regrid_level_0_on_restart**  | should we regrid level immediately after restarting      | Boolean            | false            |
@@ -5211,6 +5219,12 @@ List of Parameters
 |                             | Noah-MP namelist, and also sets how many                 |                    |                  |
 |                             | ``smois_<layer>`` / ``sh2o_<layer>`` / ``tslb_<layer>``  |                    |                  |
 |                             | 2-D diagnostics exist                                    |                    |                  |
++-----------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.noahmp_land_from_level0**| every finer level takes its land state and its heat and  | Boolean            | false            |
+|                             | moisture fluxes from level 0's Noah-MP, also when it has |                    |                  |
+|                             | a wrfinput file, and its friction velocity from its own  |                    |                  |
+|                             | wind and roughness. Needed for a level with a file that  |                    |                  |
+|                             | regrids                                                  |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.noahmp_mask_check**   | What happens at startup when ERF's land mask and         | abort, warn, off   | abort            |
 |                             | Noah-MP's (``XLAND`` and ``SEAICE`` of its setup file)   |                    |                  |

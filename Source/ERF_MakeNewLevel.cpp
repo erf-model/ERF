@@ -1418,22 +1418,18 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
 
 }
 
-// Remake an existing level using provided BoxArray and DistributionMapping and
-// fill with existing fine and coarse data (overrides the pure virtual function in AmrCore)
-// regrid  --> RemakeLevel            (if level already existed)
-// regrid  --> MakeNewLevelFromCoarse (if adding new level)
-
 // Copy the maps of level lev's own init file before the level's first regrid (erf.regrid_keep_file_maps)
 void
 ERF::save_file_maps (int lev)
 {
     if (!regrid_keep_file_maps || lev == 0 || !has_own_init_file(lev) || has_file_maps(lev)) { return; }
+    Box level_box = vars_new[lev][Vars::cons].boxArray().minimalBox();
+    level_box.setRange(2, 0);
 #ifdef ERF_USE_NETCDF
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(solverChoice.init_type == InitType::WRFInput,
         "erf.regrid_keep_file_maps needs erf.init_type = WRFInput");
     Box file_box = wrfinput_file_box(lev, 0);
-    Box level_box = vars_new[lev][Vars::cons].boxArray().minimalBox();
-    file_box.setSmall(2, 0); file_box.setBig(2, 0); level_box.setSmall(2, 0); level_box.setBig(2, 0);
+    file_box.setRange(2, 0);
     if (!level_box.contains(file_box)) {
         Print() << "Region of " << nc_init_file[lev][0] << ": " << file_box << ", level " << lev << ": " << level_box << "\n";
         Abort("erf.regrid_keep_file_maps: the level must cover the whole region of its init file until its first"
@@ -1584,6 +1580,10 @@ ERF::restore_file_maps ()
 #endif
 }
 
+// Remake an existing level using provided BoxArray and DistributionMapping and
+// fill with existing fine and coarse data (overrides the pure virtual function in AmrCore)
+// regrid  --> RemakeLevel            (if level already existed)
+// regrid  --> MakeNewLevelFromCoarse (if adding new level)
 void
 ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapping& dm)
 {

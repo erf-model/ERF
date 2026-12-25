@@ -1,4 +1,13 @@
 #26.12
+    -- Fire coupling: the fire grid can stay on a coarser level while a finer level covers
+       the fire, reads the finer wind and heats every level
+       (erf.fire.finest_level_coupling), step with that level
+       (erf.fire.advance_with_finer_level) and cover part of its own (erf.fire.region).
+       The finer level can follow the fire (erf.fire.refine_margin, refine_snap,
+       refine_top_cells, refine_log_file). erf.regrid_keep_file_maps: a level with its own
+       wrfinput keeps that file's terrain and land when it regrids;
+       erf.noahmp_land_from_level0: finer levels use level 0's land model with their own
+       drag. All off by default; runs without them do not change.
     -- Metgrid runs with SLM: the land state SLM starts from is built from the met_em
        file exactly as WRF v4.7.1's real.exe builds wrfinput's land fields for Noah-MP
        (lakes, SST over water, the lapse-rate reductions of TMN and of the soil

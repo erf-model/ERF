@@ -413,6 +413,57 @@ grid sat on another level or over other columns stops the run naming
 :cpp:`erf.fire.anchor_level`, also when the restart has fewer levels than the
 run that wrote it.
 
+A finer level around the fire
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With :cpp:`erf.fire.finest_level_coupling = true` the fire grid may stay on a coarser
+level (:cpp:`erf.fire.anchor_level = 0`, say) while a finer level covers the
+fire. Where a finer level covers a fire cell, the fire reads that level's wind,
+sampled on that level's own columns; elsewhere it reads the wind of its own
+level. The heat, vapor and smoke go into the fire grid's level and into every
+level above it, so the coarse level is heated under and above the fine one and
+nothing depends on average-down. The levels above the fire grid's must be one
+rectangle, with one refinement ratio in x and y, and
+:cpp:`erf.fire.grid_ratio` must be a multiple of the cumulative refinement ratio, so
+that a fire cell lies in one column of each level.
+
+:cpp:`erf.fire.region` limits the fire grid to part of its level, so that a fire grid
+on level 0 can be fine without covering the domain. The fire cannot leave the
+region. With :cpp:`erf.fire.advance_with_finer_level = true` the fire steps with the
+one level above its own: it takes that level's wind and gives it its fluxes at
+every one of those steps, and the fire grid's level takes their mean over its
+own step.
+
+With :cpp:`erf.fire.refine_margin` that finer level follows the fire. Every
+:cpp:`erf.regrid_int` steps it is made one rectangle that covers every burned cell
+(level set below zero, so the area behind the front stays refined) and extends
+at least the given distances beyond them on the four sides. The sides sit on multiples of
+:cpp:`erf.fire.refine_snap` cells of the fire grid's level, so that the rectangle
+changes in steps, and it only shrinks when it is more than two such steps too
+large. :cpp:`erf.fire.refine_top_cells` stops it below the top of the domain;
+the plume goes on in the coarser level, which is heated too. The rectangle and
+the extent of the burned area are written to :cpp:`erf.fire.refine_log_file` at every check.
+A refinement indicator can give the grids of the level at the start; it needs an
+``end_time``, or it keeps its box refined.
+
+If the level has a wrfinput file of its own, set
+:cpp:`erf.regrid_keep_file_maps = true` (see :ref:`sec:Inputs`): cells the rectangle adds then
+take their terrain, map factors and land from that file, not from the coarser
+level, and the rectangle stays inside the file's region. The maps are part of
+the checkpoint.
+
+What it is good for, and what it is not:
+
+- Use it with ``erf.coupling_type = "OneWay"``. With ``"TwoWay"`` over steep terrain a
+  1 km / 111 m run failed at the edge of the refined level.
+- One level moves, the one above the fire grid's, which must be the finest. It cannot
+  be split in several rectangles; separate fires are covered by one.
+- The margins must leave the flow room to adjust before it reaches the fire, above all on the
+  upwind side.
+- The top of a low rectangle should stay above the plume (about 1 km, in the runs made so far).
+- It does not work with ``erf.fire.coupling_type = "synchronous"``, with
+  :cpp:`erf.fire.heat_open_fraction`, or with the wind through open columns of an engine.
+
 Heat placement around buildings
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -497,6 +548,33 @@ besides.
 |                                                | after the run) and cover one rectangle of full-height      |                                |                        |
 |                                                | columns; with -1, no such file may start after the run     |                                |                        |
 |                                                | above it either; a level below the finest prints a warning |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.finest_level_coupling**             | Where finer levels cover the fire grid, read their wind    | Boolean                        | false                  |
+|                                                | and heat them too; not with coupling_type = "synchronous"  |                                |                        |
+|                                                | or heat_open_fraction                                      |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.advance_with_finer_level**          | Step the fire with the one level above its own; needs      | Boolean                        | false                  |
+|                                                | finest_level_coupling and anchor_level = amr.max_level - 1 |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.region**                            | Part of its level the fire grid covers [m]: x low, y low,  | 4 Reals                        | the whole level        |
+|                                                | x high, y high, on that level's cell faces; the fire       |                                |                        |
+|                                                | cannot leave it                                            |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.refine_margin**                     | The level above the fire grid's follows the fire: least    | 4 Reals >= 0                   | not set (off)          |
+|                                                | distance [m] from the burned cells to its x low, x high, y |                                |                        |
+|                                                | low and y high side; needs erf.regrid_int > 0,             |                                |                        |
+|                                                | finest_level_coupling, coupling_type = "lagged" and        |                                |                        |
+|                                                | anchor_level = amr.max_level - 1                           |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.refine_snap**                       | Its sides sit on multiples of this many cells of the fire  | Integer >= 1                   | 4                      |
+|                                                | grid's level; a multiple of amr.blocking_factor /          |                                |                        |
+|                                                | amr.ref_ratio                                              |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.refine_top_cells**                  | Height of that level in cells from the ground; 0 is the    | Integer >= 0                   | 0                      |
+|                                                | full height                                                |                                |                        |
++------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
+| **erf.fire.refine_log_file**                   | CSV of the rectangle and the extent of the burned area at  | String                         | fire_refinement.csv    |
+|                                                | every regrid check                                         |                                |                        |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.coupling_type**                     | Wind used by the fire and whether its heat is injected     | "passive", "lagged",           | "lagged"               |
 |                                                |                                                            | "synchronous"                  |                        |
