@@ -5220,18 +5220,17 @@ List of Parameters
 |                             | ``smois_<layer>`` / ``sh2o_<layer>`` / ``tslb_<layer>``  |                    |                  |
 |                             | 2-D diagnostics exist                                    |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.noahmp_land_from_level0**| every finer level takes its land state and its heat and  | Boolean            | false            |
-|                             | moisture fluxes from level 0's Noah-MP, also when it has |                    |                  |
-|                             | a wrfinput file, and its friction velocity from its own  |                    |                  |
-|                             | wind and roughness. Needed for a level with a file that  |                    |                  |
-|                             | regrids                                                  |                    |                  |
-+-----------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.noahmp_mask_check**   | What happens at startup when ERF's land mask and         | abort, warn, off   | abort            |
 |                             | Noah-MP's (``XLAND`` and ``SEAICE`` of its setup file)   |                    |                  |
 |                             | disagree on a level that runs Noah-MP: ``abort`` stops   |                    |                  |
 |                             | the run, ``warn`` prints the count and the first cells,  |                    |                  |
 |                             | ``off`` skips the check (:ref:`sec:NoahMPModel`)         |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
+
+With ``erf.noahmp_land_from_level0 = true`` (default false) every finer level takes its
+land state and its heat and moisture fluxes from level 0's Noah-MP, also when it has a
+wrfinput file, and its friction velocity from its own wind and roughness. A level with a
+file that regrids needs it, since a level that runs its own Noah-MP cannot be remade.
 
 .. note::
 
