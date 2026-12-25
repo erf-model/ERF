@@ -456,8 +456,9 @@ What it is good for, and what it is not:
 
 - Use it with ``erf.coupling_type = "OneWay"``. With ``"TwoWay"`` over steep terrain a
   1 km / 111 m run failed at the edge of the refined level.
-- One level moves, the one above the fire grid's, which must be the finest. It cannot
-  be split in several rectangles; separate fires are covered by one.
+- The fire grid is on level 0 and level 1, the finest, moves. A fire grid on a higher level
+  cannot be used: it is built once from its level's boxes, which must then not regrid.
+  Level 1 is one rectangle; separate fires are covered by one.
 - The margins must leave the flow room to adjust before it reaches the fire, above all on the
   upwind side.
 - The top of a low rectangle should stay above the plume (about 1 km, in the runs made so far).
@@ -565,8 +566,8 @@ besides.
 | **erf.fire.refine_margin**                     | The level above the fire grid's follows the fire: least    | 4 Reals >= 0                   | not set (off)          |
 |                                                | distance [m] from the burned cells to its x low, x high, y |                                |                        |
 |                                                | low and y high side; needs erf.regrid_int > 0,             |                                |                        |
-|                                                | finest_level_coupling, coupling_type = "lagged" and        |                                |                        |
-|                                                | anchor_level = amr.max_level - 1                           |                                |                        |
+|                                                | finest_level_coupling, coupling_type = "lagged",           |                                |                        |
+|                                                | anchor_level = 0 and amr.max_level = 1                     |                                |                        |
 +------------------------------------------------+------------------------------------------------------------+--------------------------------+------------------------+
 | **erf.fire.refine_snap**                       | Its sides sit on multiples of this many cells of the fire  | Integer >= 1                   | 4                      |
 |                                                | grid's level; a multiple of amr.blocking_factor /          |                                |                        |

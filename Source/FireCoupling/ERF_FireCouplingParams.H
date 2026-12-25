@@ -39,7 +39,7 @@ struct FireCouplingParams
     /// level takes their mean over its step
     bool        advance_with_finer_level = false;
     /// erf.fire.refine_margin: four distances [m] (x low, x high, y low, y high side). When given, and
-    /// with erf.regrid_int > 0, the level above the fire grid's is one rectangle that covers
+    /// with erf.regrid_int > 0, level 1 (the fire grid on level 0) is one rectangle that covers
     /// every burned cell (level set below zero) and keeps at least these distances from them (FireCoupler::refined_box).
     /// Empty (the default): the fire tags nothing.
     std::vector<amrex::Real> refine_margin;

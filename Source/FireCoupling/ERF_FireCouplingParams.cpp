@@ -97,15 +97,16 @@ FireCouplingParams::read ()
             fail("erf.fire.refine_top_cells must be >= 0, got " + std::to_string(c.refine_top_cells));
         }
         if (c.refine_snap < 1) { fail("erf.fire.refine_snap must be >= 1, got " + std::to_string(c.refine_snap)); }
-        if (!c.finest_level_coupling || c.anchor_level < 0 || !c.is_lagged()) {
-            fail("erf.fire.refine_margin needs erf.fire.finest_level_coupling = true, erf.fire.anchor_level set to"
-                 " the level below the one that follows the fire, and erf.fire.coupling_type = lagged");
+        // The fire grid is built once from its level's boxes: only level 0 keeps them in a run that regrids
+        if (!c.finest_level_coupling || c.anchor_level != 0 || !c.is_lagged()) {
+            fail("erf.fire.refine_margin needs erf.fire.finest_level_coupling = true, erf.fire.anchor_level = 0"
+                 " (level 1 follows the fire) and erf.fire.coupling_type = lagged");
         }
         int max_level = 0;
         amrex::ParmParse("amr").query("max_level", max_level);
-        if (max_level != c.anchor_level + 1) {
-            fail("erf.fire.refine_margin moves one level: amr.max_level must be erf.fire.anchor_level + 1, got "
-                 + std::to_string(max_level) + " and " + std::to_string(c.anchor_level));
+        if (max_level != 1) {
+            fail("erf.fire.refine_margin moves one level, level 1: amr.max_level must be 1, got "
+                 + std::to_string(max_level));
         }
     }
     // The keys of the heat injection, given with passive coupling, which
