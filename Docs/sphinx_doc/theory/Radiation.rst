@@ -2720,8 +2720,8 @@ takes (Yang et al. 2008, Eq. 14)
 with :math:`\mu` the cosine of the solar zenith angle over the column, the one the sweep uses.
 The ratio is 2.14 for a sun on the horizon, 1 at :math:`\mu = 0.77` (a zenith angle of 40
 degrees) and 0.86 overhead. :math:`\alpha_{\text{dif}}` does not depend on the sun. The cap at 1
-acts only where the file's map holds more than 0.467; ``surface_albedo_sw`` above 1/2.14 stops
-the run.
+acts only where the file's map holds more than 0.467, and a WARNING at the start gives the number
+of such land columns; ``surface_albedo_sw`` above 1/2.14 stops the run.
 
 **In the balance.** The sweep takes both albedos at the ground, and the ground absorbs
 
@@ -2745,6 +2745,9 @@ canopy. The outputs are ``seb_albedo`` (:math:`\alpha_{\text{dif}}`) and
   with ``seb_albedo_from_file``, whose climatology already holds the soil's usual water.
 - ``seb_albedo_sun_angle`` needs the two-stream model. With RRTMGP the ground takes one albedo for
   the direct and the diffuse light; ``seb_albedo_saturated`` works with both.
+- ``seb_albedo_sun_angle`` cannot be used with ``erf.slope_rad``: :math:`\mu` is the sun's height
+  over level ground, not the angle at which the beam meets a slope. ``erf.topo_shading`` alone
+  leaves the beam or removes it, and can be used.
 - Water columns and building footprints keep one constant albedo.
 - The fit of Yang et al. uses nine snow-free stations over grass, crops, bare soil and rocky
   desert. The authors note that forest and shrub need more testing.

@@ -3,6 +3,7 @@
 
 #include <AMReX_Algorithm.H>
 #include <AMReX_GpuQualifiers.H>
+#include <AMReX_INT.H>
 #include <AMReX_iMultiFab.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_REAL.H>
@@ -111,5 +112,12 @@ void seb_fill_direct_albedo (amrex::MultiFab& alb_dir, const amrex::MultiFab& al
                              const amrex::MultiFab& mu,
                              const amrex::MultiFab* footprint,
                              const amrex::iMultiFab* land_mask);
+
+/**
+ * @brief The land columns of @p alb_dif, on this rank, whose direct albedo seb_direct_albedo
+ * holds at 1 for a sun low enough: those above 1/2.14 = 0.467. The caller sums over the ranks.
+ */
+[[nodiscard]] amrex::Long seb_count_capped_columns (const amrex::MultiFab& alb_dif,
+                                                    const amrex::iMultiFab* land_mask);
 
 #endif

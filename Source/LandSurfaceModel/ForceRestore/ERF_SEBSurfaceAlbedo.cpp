@@ -2,6 +2,7 @@
 #include <ERF_SEBLandMask.H>
 
 #include <AMReX_Gpu.H>
+#include <AMReX_Reduce.H>
 
 using namespace amrex;
 
@@ -63,4 +64,27 @@ seb_fill_direct_albedo (MultiFab& alb_dir, const MultiFab& alb_dif, const MultiF
             d(i, j, k) = soil ? seb_direct_albedo(a(i, j, k), m(i, j, k)) : a(i, j, k);
         });
     }
+}
+
+Long
+seb_count_capped_columns (const MultiFab& alb_dif, const iMultiFab* land_mask)
+{
+    seb_assert_land_mask_layout(land_mask, alb_dif, "seb_count_capped_columns");
+    ReduceOps<ReduceOpSum> reduce_op;
+    ReduceData<Long> reduce_data(reduce_op);
+    using ReduceTuple = typename decltype(reduce_data)::Type;
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(alb_dif, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const auto a = alb_dif.const_array(mfi);
+        const SEBLandMaskView mask = seb_land_mask_view(land_mask, mfi);
+        reduce_op.eval(mfi.tilebox(), reduce_data,
+        [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
+        {
+            const bool capped = !mask.water(i, j) && a(i, j, k) * seb_sun_angle_ratio_max > Real(1.0);
+            return {capped ? Long(1) : Long(0)};
+        });
+    }
+    return amrex::get<0>(reduce_data.value(reduce_op));
 }

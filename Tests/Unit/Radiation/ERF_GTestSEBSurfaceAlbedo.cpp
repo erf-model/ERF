@@ -32,10 +32,11 @@ using namespace amrex;
 constexpr bool dbl = sizeof(Real) == 8;
 constexpr Real tol = dbl ? Real(1.0e-12) : Real(1.0e-5);
 
-// The value of component comp of the 2D field mf in column (i, j), on every rank.
+// The value of component comp of the 2D field mf in column (i, j), on every rank. For a field
+// on z faces, that of the lowest face.
 Real column (const MultiFab& mf, int i, int j, int comp = 0)
 {
-    const Box cell(IntVect(i, j, 0), IntVect(i, j, 0));
+    const Box cell(IntVect(i, j, 0), IntVect(i, j, 0), mf.ixType());
     ReduceOps<ReduceOpSum> op;
     ReduceData<Real> data(op);
     for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
@@ -446,4 +447,23 @@ TEST(SEBSurfaceAlbedo, RRTMGPTakesTheWetSoil)
     drv.capture(0, fluxes, 0);
     drv.form_net_radiation(0);
     EXPECT_NEAR(land.sw_net_field(0)->max(0), Real(410.0), Real(1.0e3) * tol);
+}
+
+// Motivation: a file's map can hold columns whose direct albedo reaches the cap of 1 at a low
+// sun; the run counts the land ones and says so.
+TEST(SEBSurfaceAlbedo, CountsTheLandColumnsAtTheCap)
+{
+    const Level L;
+    MultiFab map(L.ba2d, L.dm, 1, 0);
+    set_linear(map, 0, Real(0.30), Real(0.10), Real(0.0));    // 0.30, 0.40, 0.50, 0.60
+    iMultiFab mask(L.ba2d, L.dm, 1, 0);
+    set_mask_row(mask, 1, 0, 1);                              // the row j = 1 is water
+    Long all = seb_count_capped_columns(map, nullptr);
+    Long land = seb_count_capped_columns(map, &mask);
+    ParallelDescriptor::ReduceLongSum(all);
+    ParallelDescriptor::ReduceLongSum(land);
+    EXPECT_EQ(all, 8);
+    EXPECT_EQ(land, 6);
+    EXPECT_LT(seb_direct_albedo(Real(0.40), Real(1.0e-6)), Real(1.0));
+    EXPECT_EQ(seb_direct_albedo(Real(0.50), Real(1.0e-6)), Real(1.0));
 }

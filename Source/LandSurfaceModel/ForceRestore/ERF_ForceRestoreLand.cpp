@@ -100,9 +100,10 @@ ForceRestoreLand::define_level (int lev,
     m_t_sfc[lev]    = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_alb_sw[lev]->setVal(rad_choice.surface_albedo_sw);
     // The albedo for the direct beam and the sun it is formed with. Until the first
-    // fill_forcing there is no sun, and the two albedos are the same.
+    // fill_forcing there is no sun, and the two albedos are the same. No ghost columns:
+    // fill_forcing forms it on the valid ones, and nothing reads it beyond them.
     if (rad_choice.seb_albedo_sun_angle) {
-        m_alb_dir[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
+        m_alb_dir[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
         m_alb_dir[lev]->setVal(rad_choice.surface_albedo_sw);
         m_cosz[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
         m_cosz[lev]->setVal(Real(0.0));
@@ -291,23 +292,16 @@ ForceRestoreLand::fill_forcing (int lev,
         // needs seb_vegetation_type, so the field exists; apply_albedo asserts it, as step does.
         const bool masking = rad_choice.seb_snow_canopy_masking;
         // The snow's own albedo is one value for the beam and the diffuse light (DRM95).
-        MultiFab canopy, canopy_dir;
-        if (canopy_apart) {
-            canopy.define(m_alb_sw[lev]->boxArray(), m_alb_sw[lev]->DistributionMap(), 1, 0);
-            canopy.setVal(rad_choice.surface_albedo_sw);
-            if (m_alb_dir[lev]) {
-                canopy_dir.define(canopy.boxArray(), canopy.DistributionMap(), 1, 0);
-                seb_fill_direct_albedo(canopy_dir, canopy, *m_cosz[lev], footprint, land_mask);
-            }
-        }
+        const Real alb_canopy = canopy_apart ? rad_choice.surface_albedo_sw : Real(-1.0);
         for (MultiFab* alb : {m_alb_sw[lev].get(), m_alb_dir[lev].get()}) {
             if (alb == nullptr) { continue; }
-            const MultiFab* alb_canopy = !canopy_apart ? nullptr
-                                       : (alb == m_alb_dir[lev].get() ? &canopy_dir : &canopy);
+            // The canopy's albedo for the beam takes the column's sun, as the soil's did above.
+            const MultiFab* canopy_sun = (canopy_apart && alb == m_alb_dir[lev].get())
+                                       ? m_cosz[lev].get() : nullptr;
             m_snow.apply_albedo(lev, *alb, ForceRestoreSnow::params(rad_choice),
                                 footprint, land_mask, masking ? m_moisture[lev].get() : nullptr,
                                 erf_surface_moisture::VegetationFraction,
-                                erf_surface_moisture::VegetationRoughness, alb_canopy);
+                                erf_surface_moisture::VegetationRoughness, alb_canopy, canopy_sun);
         }
     }
     fill_or_copy(m_emiss_lw[lev].get(), lsm, lev, "sfc_emis", rad_choice.surface_emissivity_lw);
@@ -1344,7 +1338,9 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
     const MultiFab* albedo = m_alb_sw[lev].get();
     // With erf.radiation.seb_albedo_sun_angle, whose two albedos do not allow that, the beam
     // and the diffuse light themselves, with what buildings and terrain changed of them
-    // (TwoStreamRadiation::advance).
+    // (TwoStreamRadiation::advance). Before the level's first sweep, after a start or a
+    // regrid, there are none: define_level left the default net shortwave and the same value
+    // in the two albedos, so the net over 1 - albedo is exact then.
     const MultiFab* down = m_alb_dir[lev] ? surface_downwelling(lev) : nullptr;
     // Right after a restart, until the first radiation call (drop_restart_shortwave):
     // the shortwave down of the checkpoint (see write_checkpoint).
@@ -1500,7 +1496,8 @@ ForceRestoreLand::write_checkpoint (int lev, const std::string& checkpointname) 
             const auto r = restored ? restored->const_array(mfi) : Array4<const Real>{};
             const bool split = sfc_down != nullptr;
             const auto sd = split ? sfc_down->const_array(mfi) : Array4<const Real>{};
-            // The same expression as seb_surface_moisture, so a restart reads the same value
+            // The same expression as seb_surface_moisture, so a restart reads the same value,
+            // also before the first sweep, when the two albedos are the same.
             ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
                 d(i, j, k) = r ? r(i, j, k)

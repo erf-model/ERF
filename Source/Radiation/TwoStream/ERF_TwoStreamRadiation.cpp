@@ -1048,15 +1048,15 @@ TwoStreamRadiation::advance (int lev,
             Array4<const amrex::Real> slm_alb_dir_vis_arr, slm_alb_dir_nir_arr;
             Array4<const amrex::Real> slm_alb_dif_vis_arr, slm_alb_dif_nir_arr;
             // The ground's own direct and diffuse albedos (erf.radiation.seb_albedo_sun_angle),
-            // each one broadband value for both bands. ForceRestoreLand::fill_forcing refuses
-            // the option when a land-surface model supplies the albedo.
+            // each one broadband value: in the visible arguments, without near-infrared ones
+            // (resolve_two_stream_surface_albedos). ForceRestoreLand::fill_forcing refuses the
+            // option when a land-surface model supplies the albedo.
             const MultiFab* const alb_dir_lev = land_on() ? m_land->direct_albedo_field(lev) : nullptr;
             const bool albedo_split = slm_albedo_split || alb_dir_lev != nullptr;
+            const bool band_split = slm_albedo_split && alb_dir_lev == nullptr;
             if (alb_dir_lev != nullptr) {
                 slm_alb_dir_vis_arr = alb_dir_lev->const_array(mfi);
-                slm_alb_dir_nir_arr = alb_dir_lev->const_array(mfi);
                 slm_alb_dif_vis_arr = alb_sw_lev->const_array(mfi);
-                slm_alb_dif_nir_arr = alb_sw_lev->const_array(mfi);
             } else if (slm_albedo_split) {
                 slm_alb_dir_vis_arr = radiation_inputs[2]->const_array(mfi);
                 slm_alb_dir_nir_arr = radiation_inputs[3]->const_array(mfi);
@@ -1357,9 +1357,9 @@ TwoStreamRadiation::advance (int lev,
                         keep_beam ? &sw_beam_clear : nullptr,
                         roof_ptr,
                         albedo_split ? &slm_alb_dir_vis_arr : nullptr,
-                        albedo_split ? &slm_alb_dir_nir_arr : nullptr,
+                        band_split ? &slm_alb_dir_nir_arr : nullptr,
                         albedo_split ? &slm_alb_dif_vis_arr : nullptr,
-                        albedo_split ? &slm_alb_dif_nir_arr : nullptr);
+                        band_split ? &slm_alb_dif_nir_arr : nullptr);
 
                     const amrex::Real beam_clear = (supply_split && sw_on && cos_zenith_col > 0.0)
                         ? scratch_arr(i, j, bx.smallEnd(2), TwoStreamScratch::F_DIR) : 0.0;
@@ -1412,9 +1412,9 @@ TwoStreamRadiation::advance (int lev,
                             keep_beam ? &sw_beam_cloudy : nullptr,
                             roof_ptr,
                             albedo_split ? &slm_alb_dir_vis_arr : nullptr,
-                            albedo_split ? &slm_alb_dir_nir_arr : nullptr,
+                            band_split ? &slm_alb_dir_nir_arr : nullptr,
                             albedo_split ? &slm_alb_dif_vis_arr : nullptr,
-                            albedo_split ? &slm_alb_dif_nir_arr : nullptr);
+                            band_split ? &slm_alb_dif_nir_arr : nullptr);
 
                         // Blend clear-sky and cloudy-column results
                         sw_flux_col = (1.0 - cloud_fraction) * sw_flux_clear +
@@ -1528,9 +1528,9 @@ TwoStreamRadiation::advance (int lev,
                         const TwoStreamSurfaceAlbedos ground_albedos = resolve_two_stream_surface_albedos(
                             i, j, &hetero_alb_sw_arr, ts_params, has_hetero_alb_sw,
                             albedo_split ? &slm_alb_dir_vis_arr : nullptr,
-                            albedo_split ? &slm_alb_dir_nir_arr : nullptr,
+                            band_split ? &slm_alb_dir_nir_arr : nullptr,
                             albedo_split ? &slm_alb_dif_vis_arr : nullptr,
-                            albedo_split ? &slm_alb_dif_nir_arr : nullptr);
+                            band_split ? &slm_alb_dif_nir_arr : nullptr);
                         ground_keep_out(i, j, 0, 0) = rad_flux_clear_arr(i, j, bx.smallEnd(2), 3);
                         ground_keep_out(i, j, 0, 1) = amrex::Real(1.0) - ground_albedos.diffuse;
                         ground_keep_out(i, j, 0, 2) = resolve_surface_emissivity_lw(i, j, &hetero_emiss_lw_arr, ts_params,
@@ -1552,9 +1552,9 @@ TwoStreamRadiation::advance (int lev,
                             const TwoStreamSurfaceAlbedos ground_albedos = resolve_two_stream_surface_albedos(
                                 i, j, &hetero_alb_sw_arr, ts_params, has_hetero_alb_sw,
                                 albedo_split ? &slm_alb_dir_vis_arr : nullptr,
-                                albedo_split ? &slm_alb_dir_nir_arr : nullptr,
+                                band_split ? &slm_alb_dir_nir_arr : nullptr,
                                 albedo_split ? &slm_alb_dif_vis_arr : nullptr,
-                                albedo_split ? &slm_alb_dif_nir_arr : nullptr);
+                                band_split ? &slm_alb_dif_nir_arr : nullptr);
                             canopy_alb_out(i, j, 0, 0) = ground_albedos.direct;
                             canopy_alb_out(i, j, 0, 1) = amrex::Real(0.0);
                         }
@@ -1665,15 +1665,14 @@ TwoStreamRadiation::advance (int lev,
                     nest_ops.eval(xy_box, nest_data,
                         [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept -> NestTuple {
                             // The same albedo and emissivity the sweep would give this column.
-                            const amrex::Real alb_one = resolve_surface_albedo_sw(i, j, &alb, ts_params, true);
-                            const amrex::Real alb_dir = split_albedo ? alb_beam(i, j, 0) : alb_one;
-                            const amrex::Real alb_dif =
-                                resolve_surface_albedo_sw_diffuse(alb_one, ts_params.surface_albedo_sw_diffuse);
+                            const TwoStreamSurfaceAlbedos albedos = resolve_two_stream_surface_albedos(
+                                i, j, &alb, ts_params, true, split_albedo ? &alb_beam : nullptr, nullptr,
+                                split_albedo ? &alb : nullptr, nullptr);
                             const amrex::Real eps = resolve_surface_emissivity_lw(i, j, &emis, ts_params, true);
                             amrex::Real sw_net = 0.0;
                             amrex::Real lw_net = 0.0;
                             seb_nest_net_radiation(down(i, j, 0, ForceRestoreLand::SFC_DOWN_BEAM), down(i, j, 0, ForceRestoreLand::SFC_DOWN_DIFFUSE),
-                                                   down(i, j, 0, ForceRestoreLand::SFC_DOWN_LW), alb_dir, alb_dif, eps,
+                                                   down(i, j, 0, ForceRestoreLand::SFC_DOWN_LW), albedos.direct, albedos.diffuse, eps,
                                                    t_s(i, j, 0), sigma, sw_net, lw_net);
                             if (do_sw) { sw_out(i, j, 0) = sw_net; }
                             if (do_lw) { lw_out(i, j, 0) = lw_net; }

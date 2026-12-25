@@ -28,6 +28,7 @@
 #include "ERF_Utils.H"
 #include "ERF_PlanarBoundary.H"
 #include "ERF_SEBLandAverageDown.H"
+#include "ERF_SEBSurfaceAlbedo.H"
 #include "ERF_SEBLandFill.H"
 #include "ERF_SEBSkinInit.H"
 #include "ERF_SEBSoilInit.H"
@@ -723,16 +724,15 @@ ERF::check_seb_surface_layer ()
             }
         }
         // The balance's own inputs are checked in RadChoice only where it is selected.
-        bool albedo_sun_angle = false;
-        pp.query("radiation.seb_albedo_sun_angle", albedo_sun_angle);
-        if (albedo_sun_angle) {
-            Abort("erf.radiation.seb_albedo_sun_angle = true needs erf.radiation_model = "
-                  "TwoStream and the force-restore ground (erf.radiation.seb_prognostic_enable)");
-        }
-        if (pp.contains("radiation.seb_albedo_saturated") && !rc.seb_radiation_selected()) {
-            Abort("erf.radiation.seb_albedo_saturated needs the force-restore ground "
-                  "(erf.radiation.seb_prognostic_enable = true with erf.radiation_model = "
-                  "TwoStream or RRTMGP)");
+        if (!rc.seb_radiation_selected()) {
+            bool albedo_sun_angle = false;
+            pp.query("radiation.seb_albedo_sun_angle", albedo_sun_angle);
+            if (albedo_sun_angle || pp.contains("radiation.seb_albedo_saturated")) {
+                Abort(std::string("erf.radiation.") +
+                      (albedo_sun_angle ? "seb_albedo_sun_angle = true" : "seb_albedo_saturated") +
+                      " needs the force-restore ground (erf.radiation.seb_prognostic_enable = "
+                      "true with a radiation model that drives it)");
+            }
         }
     }
     if (!force_restore_land.active()) { return; }
@@ -760,6 +760,14 @@ ERF::check_seb_surface_layer ()
                   "(erf.radiation.seb_*) needs erf.radiation.seb_use_radiation_fluxes = true: "
                   "they correct the direct beam of the radiation model, and the ground takes "
                   "the scalar defaults otherwise");
+        }
+        // The direct albedo is formed with the sun's height over level ground. The terrain's
+        // shadow alone leaves the beam or removes it, so that sun is the right one; on a slope
+        // the beam meets the ground at another angle.
+        if (rc.seb_albedo_sun_angle && solverChoice.topographicChoice.slope_rad) {
+            Abort("erf.radiation.seb_albedo_sun_angle = true cannot be used with erf.slope_rad = "
+                  "true: the direct albedo is formed with the sun's height over level ground, not "
+                  "with the angle at which the beam meets the slope. erf.topo_shading can be used");
         }
     }
     // With a land-surface model the correction goes to its forcing (rad_feeds_lsm()); a
@@ -1211,6 +1219,17 @@ ERF::init_seb_surface_maps (int lev)
         const bool bck = maps.albedo == wrf_surface_fields.get(lev, WRFSurfaceFields::Field::ALBBCK);
         report(*maps.albedo, "erf.radiation.seb_albedo_from_file", bck ? "ALBBCK" : "ALBEDO",
                "erf.radiation.surface_albedo_sw", rc.surface_albedo_sw);
+        if (rc.seb_albedo_sun_angle) {
+            const iMultiFab* mask = lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get();
+            Long n_capped = seb_count_capped_columns(*maps.albedo, mask);
+            ParallelDescriptor::ReduceLongSum(n_capped);
+            if (n_capped > 0) {
+                Print() << "WARNING: erf.radiation.seb_albedo_sun_angle = true: on level " << lev
+                        << ", " << n_capped << " land column(s) of the file's albedo are above "
+                        << "1/2.14 = 0.467. Their direct albedo is held at 1 at a low sun, where "
+                        << "the ground then absorbs none of the beam.\n";
+            }
+        }
         // ALBBCK is snow-free and ALBEDO includes the snow of the file's time: say so
         // when this level and the one below hold different kinds. The level below has
         // passed seb_surface_maps, so it holds one of the two.

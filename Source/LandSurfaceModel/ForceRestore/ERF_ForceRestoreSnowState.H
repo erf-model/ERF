@@ -116,14 +116,17 @@ public:
      * With seb_snow_canopy_masking the albedo is that of DRM95 Eq. (22), with the
      * vegetation fraction in component @p veg_comp of @p veg and the roughness length of
      * the vegetation in component @p z0_comp (both needed then, on the layout of @p alb_sw).
-     * With @p alb_canopy (masking only) @p alb_sw holds the albedo of the bare ground alone
-     * and the canopy's is in @p alb_canopy; without it @p alb_sw is that of both.
+     * With @p alb_canopy >= 0 (masking only) @p alb_sw holds the albedo of the bare ground
+     * alone and @p alb_canopy is the canopy's, for the direct beam (seb_direct_albedo) of
+     * the sun of zenith cosine @p canopy_sun where that is given; below 0 @p alb_sw is that
+     * of both.
      */
     void apply_albedo (int lev, amrex::MultiFab& alb_sw, const ForceRestoreSnowParams& prm,
                        const amrex::MultiFab* footprint = nullptr,
                        const amrex::iMultiFab* land_mask = nullptr,
                        const amrex::MultiFab* veg = nullptr, int veg_comp = 0,
-                       int z0_comp = -1, const amrex::MultiFab* alb_canopy = nullptr) const;
+                       int z0_comp = -1, amrex::Real alb_canopy = -1.0,
+                       const amrex::MultiFab* canopy_sun = nullptr) const;
 
     /**
      * @brief Write the roughness length with snow into @p z0, which holds the snow-free

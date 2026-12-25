@@ -4882,7 +4882,7 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
   add_test_abort(TwoStream_SEBAlbedoAbortSunNotSelected
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
                  TwoStream_SEBSurfaceLayerFluxes.i
-                 "seb_albedo_sun_angle = true needs erf.radiation_model = TwoStream"
+                 "seb_albedo_sun_angle = true needs the force-restore ground"
                  "erf.radiation.seb_albedo_sun_angle=true erf.radiation_model=None")
   add_test_abort(TwoStream_SEBAlbedoAbortWetNotSelected
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
@@ -4899,6 +4899,11 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBAlbedo.i
                  "the soil starts without water"
                  "erf.radiation.seb_q_sfc_default=0.0 erf.radiation.seb_q_deep_default=0.0")
+  add_test_abort(TwoStream_SEBAlbedoAbortSunOnSlope
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "seb_albedo_sun_angle = true cannot be used with erf.slope_rad"
+                 "erf.slope_rad=true erf.radiation.seb_albedo_sun_angle=true erf.radiation.surface_albedo_sw_diffuse=-1.0")
 
   # Each start-up check of erf.radiation.seb_moisture_c1_from_soil and
   # erf.radiation.seb_leaf_area_index_follows_date stops the run with its own message.

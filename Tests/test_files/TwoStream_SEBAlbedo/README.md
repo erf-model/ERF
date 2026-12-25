@@ -75,10 +75,11 @@ force-restore ground, without
 `seb_prognostic_enable`, without `seb_use_radiation_fluxes`, with `surface_albedo_sw_diffuse`,
 a saturated albedo not in [0, `surface_albedo_sw`), with `seb_albedo_from_file`, without the
 shortwave, the sun's angle with an albedo above 1/2.14, the sun's angle alone without its balance,
+the sun's angle with `erf.slope_rad` (on the `TwoStream_SEBTerrainShading` deck),
 and the notes for a soil without water and for a dry albedo more than 0.11 above the
 saturated one, which is not reached.
 
 ## CTest
 
-`TwoStream_SEBAlbedo` (labels `regression;radiation`) and the thirteen `TwoStream_SEBAlbedoAbort*`
+`TwoStream_SEBAlbedo` (labels `regression;radiation`) and the fourteen `TwoStream_SEBAlbedoAbort*`
 tests, in `Tests/CTestList.cmake`.

@@ -316,12 +316,12 @@ TEST(TwoStreamBuildingCover, GroundTakesWhatTheWallsSend)
     // With an albedo of its own for the beam (erf.radiation.seb_albedo_sun_angle) the balance
     // keeps the light that comes down, which the canopy reads, in step with the net: no beam in
     // the shadow, the walls' share of the diffuse light replaced by theirs, once per sweep.
-    RadChoice two = rad;
-    two.surface_albedo_sw_diffuse = Real(-1.0);
-    two.seb_albedo_sun_angle = true;
+    RadChoice rad_split = rad;
+    rad_split.surface_albedo_sw_diffuse = Real(-1.0);
+    rad_split.seb_albedo_sun_angle = true;
     TwoStreamWithLand split;
-    split.resize(1, two);
-    split.define_level(0, two, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
+    split.resize(1, rad_split);
+    split.define_level(0, rad_split, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     split.rad.set_building_cover(0, blank, L.domain, true);
     split.rad.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
                       false, &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);

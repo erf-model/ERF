@@ -1,5 +1,6 @@
 #include <cmath>
 #include <utility>
+#include <limits>
 #include <vector>
 
 #include <AMReX_MultiFab.H>
@@ -181,6 +182,40 @@ TEST(TwoStreamLandForcing, SLMAlbedosUseTheGraySpectralCombination)
         0, 0, nullptr, params, false, &dir_vis, &dir_nir, &dif_vis, &dif_nir);
     EXPECT_NEAR(albedos.direct, amrex::Real(0.22), amrex::Real(1.0e-6));
     EXPECT_NEAR(albedos.diffuse, amrex::Real(0.44), amrex::Real(1.0e-6));
+}
+
+// Motivation: the ground's two broadband albedos (erf.radiation.seb_albedo_sun_angle) reach the
+// sweep and a nest as they are, and a value that is not an albedo falls back in both.
+TEST(TwoStreamLandForcing, BroadbandAlbedoPairIsTakenAsItIs)
+{
+    TwoStreamParams params;
+    params.sw_visible_fraction = amrex::Real(0.45);
+    params.surface_albedo_sw = amrex::Real(0.7);
+    params.surface_albedo_sw_diffuse = amrex::Real(-1.0);
+    const amrex::Dim3 begin{0, 0, 0};
+    const amrex::Dim3 end{1, 1, 1};
+    const amrex::Real nan = std::numeric_limits<amrex::Real>::quiet_NaN();
+    int inexact = 0;
+    for (int n = 1; n < 100; ++n) {
+        std::vector<amrex::Real> dir_v{amrex::Real(0.01) * amrex::Real(n)};
+        std::vector<amrex::Real> dif_v{amrex::Real(0.0031) * amrex::Real(n)};
+        const amrex::Array4<const amrex::Real> dir(dir_v.data(), begin, end, 1);
+        const amrex::Array4<const amrex::Real> dif(dif_v.data(), begin, end, 1);
+        const TwoStreamSurfaceAlbedos a = resolve_two_stream_surface_albedos(
+            0, 0, &dif, params, true, &dir, nullptr, &dif, nullptr);
+        if (a.direct != dir_v[0] || a.diffuse != dif_v[0]) { ++inexact; }
+    }
+    EXPECT_EQ(inexact, 0);
+    for (const amrex::Real bad : {nan, amrex::Real(1.5), amrex::Real(-999.0)}) {
+        std::vector<amrex::Real> dir_v{bad};
+        std::vector<amrex::Real> dif_v{amrex::Real(0.2)};
+        const amrex::Array4<const amrex::Real> dir(dir_v.data(), begin, end, 1);
+        const amrex::Array4<const amrex::Real> dif(dif_v.data(), begin, end, 1);
+        const TwoStreamSurfaceAlbedos a = resolve_two_stream_surface_albedos(
+            0, 0, &dif, params, true, &dir, nullptr, &dif, nullptr);
+        EXPECT_EQ(a.direct, amrex::Real(0.2));
+        EXPECT_EQ(a.diffuse, amrex::Real(0.2));
+    }
 }
 
 TEST(TwoStreamLandForcing, CopySurfacePlaneFillsNoahMPLayout)

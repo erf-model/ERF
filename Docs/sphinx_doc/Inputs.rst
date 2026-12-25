@@ -6375,8 +6375,9 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | model with sw_enabled, seb_prognostic_enable,              |                    |                  |
 |                                                    | seb_use_radiation_fluxes and surface_albedo_sw at most     |                    |                  |
 |                                                    | 1/2.14 = 0.467; with seb_albedo_from_file the file must    |                    |                  |
-|                                                    | hold ALBBCK; not with surface_albedo_sw_diffuse or a       |                    |                  |
-|                                                    | land-surface model; the run stops otherwise. Output:       |                    |                  |
+|                                                    | hold ALBBCK (a WARNING counts its land columns above       |                    |                  |
+|                                                    | 0.467); not with surface_albedo_sw_diffuse, erf.slope_rad  |                    |                  |
+|                                                    | or a land-surface model; the run stops otherwise. Output:  |                    |                  |
 |                                                    | seb_albedo (the diffuse albedo) and seb_albedo_dir (the    |                    |                  |
 |                                                    | direct one) in the 2D plotfile. false: one albedo for the  |                    |                  |
 |                                                    | direct and the diffuse light                               |                    |                  |
