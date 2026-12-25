@@ -152,7 +152,13 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
             Box within = wrfinput_file_box(levc+1, 0);
             within.coarsen(IntVect(ref_ratio[levc][0], ref_ratio[levc][1], 1));
             within.setRange(2, geom[levc].Domain().smallEnd(2), geom[levc].Domain().length(2));
-            if (tag_fire_box(levc, tags, time, within)) { return; }
+            if (tag_fire_box(levc, tags, time, within)) {
+                // The tags give the grids from here on, not the nest's own box (MakeNewGridsWithWRF)
+                if (levc + 1 < static_cast<int>(active_wrf_boxes_at_level.size())) {
+                    active_wrf_boxes_at_level[levc+1].clear();
+                }
+                return;
+            }
         }
 #endif
 

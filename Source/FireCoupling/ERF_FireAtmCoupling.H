@@ -212,7 +212,8 @@ inline void apply_fire_tendency_to_cc_source(
 
     const Box& domain = geom_atm.Domain();
     int klo = domain.smallEnd(2);
-    int khi = domain.bigEnd(2);
+    // A refined level may stop below the top of the domain: its columns end at its boxes' top
+    int khi = amrex::min(domain.bigEnd(2), cc_source.boxArray().minimalBox().bigEnd(2));
     const auto& dx = geom_atm.CellSize();
     Real dz_avg = dx[2];
 
