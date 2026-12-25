@@ -275,7 +275,7 @@ ERF::SpreadSkillConsistencyCheck_Idealized()
     constexpr Real ratio_max = 1.2;
     if (!(ratio >= ratio_min && ratio <= ratio_max)) {
         Abort("The spread/skill ratio of the initial ensemble is outside the range [0.8, 1.2]. "
-              "ensemble.ens_pert_amplitude in the inputs has to be adjusted to bring the "
+              "The ensemble.ens_pert_std_* values in the inputs have to be adjusted to bring the "
               "spread/skill ratio into this range.");
     }
     Print() << "Spread/skill ratio is within [0.8, 1.2]. Continuing." << std::endl;

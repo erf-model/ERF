@@ -2733,19 +2733,58 @@ struct SolverChoice {
                              "contains the data which will be interpolated onto the fine mesh. There has to a entry ensemble.coarse_bckgnd_data_file "
                              "which contains the filename in the inputs.");
             }
+            // Standard deviation of the perturbation of each variable, in the units of the
+            // variable.  A variable with the value 0 is not perturbed.
+            pp_ens.queryAdd("ens_pert_std_rho",   ens_pert_std_rho);
+            pp_ens.queryAdd("ens_pert_std_theta", ens_pert_std_theta);
+            pp_ens.queryAdd("ens_pert_std_u",     ens_pert_std_u);
+            pp_ens.queryAdd("ens_pert_std_v",     ens_pert_std_v);
+            pp_ens.queryAdd("ens_pert_std_w",     ens_pert_std_w);
+            pp_ens.queryAdd("ens_pert_std_qv",    ens_pert_std_qv);
+            pp_ens.queryAdd("ens_pert_std_qc",    ens_pert_std_qc);
+            pp_ens.queryAdd("ens_pert_std_qrain", ens_pert_std_qrain);
+            if(ens_pert_std_rho < 0.0 || ens_pert_std_theta < 0.0 ||
+               ens_pert_std_u   < 0.0 || ens_pert_std_v     < 0.0 ||
+               ens_pert_std_w   < 0.0 || ens_pert_std_qv    < 0.0 ||
+               ens_pert_std_qc  < 0.0 || ens_pert_std_qrain < 0.0) {
+                amrex::Error("The standard deviations of the ensemble perturbations, ensemble.ens_pert_std_rho, "
+                             "_theta, _u, _v, _w, _qv, _qc and _qrain, cannot be negative");
+            }
+            if(ens_pert_std_rho == 0.0 && ens_pert_std_theta == 0.0 &&
+               ens_pert_std_u   == 0.0 && ens_pert_std_v     == 0.0 &&
+               ens_pert_std_w   == 0.0 && ens_pert_std_qv    == 0.0 &&
+               ens_pert_std_qc  == 0.0 && ens_pert_std_qrain == 0.0) {
+                amrex::Error("You are using initialization for ensemble simulations using the inputs option "
+                             "ensemble.is_init_for_ensemble=true. In this case, the standard deviation of the "
+                             "perturbation added to the background state has to be greater than 0.0 for at "
+                             "least one variable. Set one or more of ensemble.ens_pert_std_rho [kg/m3], "
+                             "ensemble.ens_pert_std_theta [K], ensemble.ens_pert_std_u, ensemble.ens_pert_std_v, "
+                             "ensemble.ens_pert_std_w [m/s], ensemble.ens_pert_std_qv, ensemble.ens_pert_std_qc "
+                             "and ensemble.ens_pert_std_qrain [kg/kg]");
+            }
+            // ens_pert_amplitude is read but not used at present: the amplitude of the perturbation
+            // of each variable is its standard deviation above.
             pp_ens.queryAdd("ens_pert_amplitude", ens_pert_amplitude);
             if(ens_pert_amplitude <= 0.0) {
-                amrex::Error("You are using initialization for ensemble simulations using the inputs option "
-                             "ensemble.is_init_for_ensemble=true. In this case, there has to be an option "
-                             "ensemble.ens_pert_amplitude which is the value of the amplitude of the perturbation  "
-                             "to be added to the background state and has to be greater than 0.0");
+                amrex::Error("ensemble.ens_pert_amplitude has to be greater than 0.0");
             }
+            // ens_pert_correlated_radius is the radius in every direction; the per-direction
+            // options replace it in their own direction.
             pp_ens.queryAdd("ens_pert_correlated_radius", ens_pert_correlated_radius);
-            if(ens_pert_correlated_radius <= 0.0) {
+            ens_pert_correlated_radius_x = ens_pert_correlated_radius;
+            ens_pert_correlated_radius_y = ens_pert_correlated_radius;
+            ens_pert_correlated_radius_z = ens_pert_correlated_radius;
+            pp_ens.queryAdd("ens_pert_correlated_radius_x", ens_pert_correlated_radius_x);
+            pp_ens.queryAdd("ens_pert_correlated_radius_y", ens_pert_correlated_radius_y);
+            pp_ens.queryAdd("ens_pert_correlated_radius_z", ens_pert_correlated_radius_z);
+            if(ens_pert_correlated_radius_x <= 0.0 ||
+               ens_pert_correlated_radius_y <= 0.0 ||
+               ens_pert_correlated_radius_z <= 0.0) {
                 amrex::Error("You are using initialization with spatially correlated perturbations using the inputs option "
-                             "ensemble.is_init_for_ensemble=true. In this case, there has to be an option "
-                             "ensemble.ens_pert_correlated_radius which is the value of the the spatial correlation radius, "
-                             "and has to be greater than 0.0");
+                             "erf.is_init_for_ensemble=true. In this case, the spatial correlation radius has to be given "
+                             "in every direction and has to be greater than 0.0. Set ensemble.ens_pert_correlated_radius_x, "
+                             "ensemble.ens_pert_correlated_radius_y and ensemble.ens_pert_correlated_radius_z, or set "
+                             "ensemble.ens_pert_correlated_radius to use one value in every direction");
             }
         }
     }
@@ -4070,7 +4109,18 @@ struct SolverChoice {
     bool is_init_for_ensemble = false;
     int n_ensemble = -1;
     amrex::Real ens_pert_correlated_radius = -1.0;
-    amrex::Real ens_pert_amplitude = -1.0;
+    amrex::Real ens_pert_correlated_radius_x = -1.0;
+    amrex::Real ens_pert_correlated_radius_y = -1.0;
+    amrex::Real ens_pert_correlated_radius_z = -1.0;
+    amrex::Real ens_pert_amplitude = 1.0;
+    amrex::Real ens_pert_std_rho   = 0.0;
+    amrex::Real ens_pert_std_theta = 0.0;
+    amrex::Real ens_pert_std_u     = 0.0;
+    amrex::Real ens_pert_std_v     = 0.0;
+    amrex::Real ens_pert_std_w     = 0.0;
+    amrex::Real ens_pert_std_qv    = 0.0;
+    amrex::Real ens_pert_std_qc    = 0.0;
+    amrex::Real ens_pert_std_qrain = 0.0;
     std::string coarse_bckgnd_data_file;
 };
 
@@ -4434,9 +4484,31 @@ struct SolverChoice {
  * @var SolverChoice::n_ensemble
  * @brief Number of ensemble members.
  * @var SolverChoice::ens_pert_correlated_radius
- * @brief Spatial correlation radius for ensemble perturbations.
+ * @brief Spatial correlation radius for ensemble perturbations in every direction that has no value of its own.
+ * @var SolverChoice::ens_pert_correlated_radius_x
+ * @brief Spatial correlation radius for ensemble perturbations in the x-direction.
+ * @var SolverChoice::ens_pert_correlated_radius_y
+ * @brief Spatial correlation radius for ensemble perturbations in the y-direction.
+ * @var SolverChoice::ens_pert_correlated_radius_z
+ * @brief Spatial correlation radius for ensemble perturbations in the z-direction.
  * @var SolverChoice::ens_pert_amplitude
- * @brief Amplitude of ensemble initialization perturbations.
+ * @brief Multiplier of the ensemble initialization perturbations; read but not used at present.
+ * @var SolverChoice::ens_pert_std_rho
+ * @brief Standard deviation of the ensemble perturbation of density [kg/m3]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_theta
+ * @brief Standard deviation of the ensemble perturbation of potential temperature [K]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_u
+ * @brief Standard deviation of the ensemble perturbation of x-velocity [m/s]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_v
+ * @brief Standard deviation of the ensemble perturbation of y-velocity [m/s]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_w
+ * @brief Standard deviation of the ensemble perturbation of z-velocity [m/s]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_qv
+ * @brief Standard deviation of the ensemble perturbation of water vapor [kg/kg]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_qc
+ * @brief Standard deviation of the ensemble perturbation of cloud water [kg/kg]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_qrain
+ * @brief Standard deviation of the ensemble perturbation of rain water [kg/kg]; 0 means not perturbed.
  * @var SolverChoice::coarse_bckgnd_data_file
  * @brief Coarse background data file used for ensemble initialization.
  */

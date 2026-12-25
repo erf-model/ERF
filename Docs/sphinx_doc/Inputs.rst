@@ -7411,11 +7411,59 @@ List of Parameters
 |                                           | mesh to form the background    |                     |             |
 |                                           | state                          |                     |             |
 +-------------------------------------------+--------------------------------+---------------------+-------------+
-| **ensemble.ens_pert_amplitude**           | Amplitude of the perturbation  | Real > 0            | must be set |
-|                                           | added to the background state  |                     |             |
+| **ensemble.ens_pert_std_rho**             | Standard deviation of the      | Real >= 0           | 0.0         |
+|                                           | perturbation of density        |                     |             |
+|                                           | [kg/m3]; 0 means not perturbed |                     |             |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_std_theta**           | Standard deviation of the      | Real >= 0           | 0.0         |
+|                                           | perturbation of potential      |                     |             |
+|                                           | temperature [K]; 0 means not   |                     |             |
+|                                           | perturbed                      |                     |             |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_std_u**               | Standard deviation of the      | Real >= 0           | 0.0         |
+|                                           | perturbation of x-velocity     |                     |             |
+|                                           | [m/s]; 0 means not perturbed   |                     |             |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_std_v**               | Standard deviation of the      | Real >= 0           | 0.0         |
+|                                           | perturbation of y-velocity     |                     |             |
+|                                           | [m/s]; 0 means not perturbed   |                     |             |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_std_w**               | Standard deviation of the      | Real >= 0           | 0.0         |
+|                                           | perturbation of z-velocity     |                     |             |
+|                                           | [m/s]; 0 means not perturbed   |                     |             |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_std_qv**              | Standard deviation of the      | Real >= 0           | 0.0         |
+|                                           | perturbation of water vapor    |                     |             |
+|                                           | [kg/kg]; 0 means not perturbed |                     |             |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_std_qc**              | Standard deviation of the      | Real >= 0           | 0.0         |
+|                                           | perturbation of cloud water    |                     |             |
+|                                           | [kg/kg]; 0 means not perturbed |                     |             |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_std_qrain**           | Standard deviation of the      | Real >= 0           | 0.0         |
+|                                           | perturbation of rain water     |                     |             |
+|                                           | [kg/kg]; 0 means not perturbed |                     |             |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_amplitude**           | Multiplier of the              | Real > 0            | 1.0         |
+|                                           | perturbation; read but not     |                     |             |
+|                                           | used at present                |                     |             |
 +-------------------------------------------+--------------------------------+---------------------+-------------+
 | **ensemble.ens_pert_correlated_radius**   | Spatial correlation radius of  | Real > 0            | must be set |
-|                                           | the perturbation               |                     |             |
+|                                           | the perturbation [m], used in  |                     | unless all  |
+|                                           | every direction that has no    |                     | three below |
+|                                           | value of its own               |                     | are set     |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_correlated_radius_x** | Spatial correlation radius of  | Real > 0            | the common  |
+|                                           | the perturbation in the        |                     | radius      |
+|                                           | x-direction [m]                |                     | above       |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_correlated_radius_y** | Spatial correlation radius of  | Real > 0            | the common  |
+|                                           | the perturbation in the        |                     | radius      |
+|                                           | y-direction [m]                |                     | above       |
++-------------------------------------------+--------------------------------+---------------------+-------------+
+| **ensemble.ens_pert_correlated_radius_z** | Spatial correlation radius of  | Real > 0            | the common  |
+|                                           | the perturbation in the        |                     | radius      |
+|                                           | z-direction [m]                |                     | above       |
 +-------------------------------------------+--------------------------------+---------------------+-------------+
 
 .. _sec:SolverChoice:
