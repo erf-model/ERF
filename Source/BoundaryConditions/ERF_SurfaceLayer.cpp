@@ -43,6 +43,26 @@ struct NearestColumn
     int j (int jj) const noexcept { return amrex::min(amrex::max(jj, jlo), jhi); }
 };
 
+/**
+ * How far [m] an (x,y) of the roughness file may lie from the grid point it stands for.
+ * A fixed distance does not work far from the origin: at 160 km neighbouring
+ * single-precision numbers are 0.016 m apart, so both a single-precision build and a file
+ * written in single precision or to a few decimals miss a 1e-4 m tolerance. The tolerance
+ * is a thousandth of the grid spacing, and never less than 1e-4 m or than the rounding
+ * error of a coordinate at this distance from the origin.
+ */
+Real
+roughness_match_tolerance (const Geometry& geom)
+{
+    Real extent = zero;
+    for (int d = 0; d < 2; ++d) {
+        extent = amrex::max(extent, std::abs(geom.ProbLo(d)), std::abs(geom.ProbHi(d)));
+    }
+    const Real rounding = Real(4.0) * std::numeric_limits<Real>::epsilon() * extent;
+    const Real spacing  = Real(1.0e-3) * amrex::min(geom.CellSize(0), geom.CellSize(1));
+    return amrex::max(Real(1.0e-4), spacing, rounding);
+}
+
 // Validate EB input on the host and return the model's horizontal values in
 // x-fastest order. The optional upper node row/column is not consumed by MOST.
 Gpu::HostVector<Real>
@@ -62,7 +82,7 @@ read_eb_roughness (std::istream& file, const std::string& fname,
     const auto dx = geom.CellSizeArray();
     const auto prob_lo = geom.ProbLoArray();
     const auto prob_hi = geom.ProbHiArray();
-    const Real tol = Real(1.e-4);
+    const Real tol = roughness_match_tolerance(geom);
     const std::array<const char*, 3> names{"x", "y", "z0"};
     auto location = [] (Real x, Real y) {
         std::ostringstream os;
@@ -4235,6 +4255,12 @@ SurfaceLayer::read_custom_roughness (const int& lev,
 
         // Each rank populates its z_0[lev] MultiFab.
         const int klo = m_geom[lev].Domain().smallEnd(2);
+        const Real tol = roughness_match_tolerance(m_geom[lev]);
+        // The first grid point the file has no value for (none_missing if there is none)
+        constexpr int none_missing = std::numeric_limits<int>::max();
+        ReduceOps<ReduceOpMin> reduce_op;
+        ReduceData<int> reduce_data(reduce_op);
+        using ReduceTuple = typename decltype(reduce_data)::Type;
         for (MFIter mfi(z_0[lev]); mfi.isValid(); ++mfi)
         {
             // EB roughness extends through the entire FAB, including vertical ghosts.
@@ -4244,7 +4270,6 @@ SurfaceLayer::read_custom_roughness (const int& lev,
             if (!is_eb && gtbx.smallEnd(2) != klo) { continue; }
 
             // Match the horizontal roughness map at the legacy node-like coordinates.
-            Real tol = Real(1.0e-4);
             auto dx = m_geom[lev].CellSizeArray();
             auto ProbLoArr = m_geom[lev].ProbLoArray();
             int ilo = m_geom[lev].Domain().smallEnd(0);
@@ -4256,7 +4281,8 @@ SurfaceLayer::read_custom_roughness (const int& lev,
             const int file_stride = is_eb ? ihi-ilo+1 : ihi-ilo+2;
 
             Array4<Real> const& z0_arr = z_0[lev].array(mfi);
-            ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            reduce_op.eval(gtbx, reduce_data,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
             {
                 // Clip indices for ghost-cells
                 int ii = amrex::Clamp(i,ilo,ihi) - file_i_offset;
@@ -4266,7 +4292,7 @@ SurfaceLayer::read_custom_roughness (const int& lev,
                 if (is_eb) {
                     // Coverage and values were validated and ordered on the I/O rank.
                     z0_arr(i,j,k) = z0p[inode];
-                    return;
+                    return { none_missing };
                 }
 
                 // Location of nodes
@@ -4286,12 +4312,27 @@ SurfaceLayer::read_custom_roughness (const int& lev,
                             break;
                         }
                     }
-                    AMREX_ASSERT_WITH_MESSAGE(found, "Location read from terrain file does not match the grid!");
-                    amrex::ignore_unused(found);
                     z0_arr(i,j,roughness_k) = z0loc;
+                    if (!found) { return { inode }; }
                 }
+                return { none_missing };
             });
         } // mfi
+
+        // A column without a value would keep z0 = 0, and the log law divides by z0
+        int missing = amrex::get<0>(reduce_data.value(reduce_op));
+        ParallelDescriptor::ReduceIntMin(missing);
+        if (missing != none_missing) {
+            const int stride = m_geom[lev].Domain().length(0) + 1;
+            const Real x = m_geom[lev].ProbLo(0) + (missing % stride) * m_geom[lev].CellSize(0);
+            const Real y = m_geom[lev].ProbLo(1) + (missing / stride) * m_geom[lev].CellSize(1);
+            std::ostringstream os;
+            os << std::setprecision(std::numeric_limits<Real>::max_digits10)
+               << "The MOST roughness file \"" << fname << "\" has no value within " << tol
+               << " m of the grid point (" << x << ", " << y << ") at level " << lev
+               << " -- is this file written for this grid?";
+            Abort(os.str());
+        }
     } else {
         AMREX_ALWAYS_ASSERT(lev > 0);
 
