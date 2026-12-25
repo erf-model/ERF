@@ -51,6 +51,8 @@ ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
 {
     m_rad = &rad_choice;
     m_alb_sw.resize(nlevs_max);
+    m_alb_dir.resize(nlevs_max);
+    m_cosz.resize(nlevs_max);
     m_emiss_lw.resize(nlevs_max);
     m_t_sfc.resize(nlevs_max);
     m_sw_flux_sfc.resize(nlevs_max);
@@ -97,6 +99,17 @@ ForceRestoreLand::define_level (int lev,
     m_emiss_lw[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_t_sfc[lev]    = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
     m_alb_sw[lev]->setVal(rad_choice.surface_albedo_sw);
+    // The albedo for the direct beam and the sun it is formed with. Until the first
+    // fill_forcing there is no sun, and the two albedos are the same.
+    if (rad_choice.seb_albedo_sun_angle) {
+        m_alb_dir[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, ng_sfc);
+        m_alb_dir[lev]->setVal(rad_choice.surface_albedo_sw);
+        m_cosz[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
+        m_cosz[lev]->setVal(Real(0.0));
+    } else {
+        m_alb_dir[lev].reset();
+        m_cosz[lev].reset();
+    }
     m_emiss_lw[lev]->setVal(rad_choice.surface_emissivity_lw);
     m_t_sfc[lev]->setVal(rad_choice.rad_t_sfc);
 
@@ -229,6 +242,37 @@ ForceRestoreLand::fill_forcing (int lev,
     if (surface_maps.albedo) {
         seb_apply_surface_map(*m_alb_sw[lev], *surface_maps.albedo, "albedo");
     }
+    // The soil water and the sun act on the ground's own albedo; a land-surface model's is
+    // the sweep's first choice and already holds them.
+    if ((rad_choice.seb_albedo_saturated >= 0.0 || rad_choice.seb_albedo_sun_angle) &&
+        ((noahmp_active && has_field(lsm, lev, broadband_albedo_name)) ||
+         (radiation_inputs.size() > 2 && radiation_inputs[2] != nullptr))) {
+        amrex::Abort(std::string("erf.radiation.") +
+                     (rad_choice.seb_albedo_sun_angle ? "seb_albedo_sun_angle" : "seb_albedo_saturated") +
+                     " acts on the albedo of the force-restore ground, but a land-surface model "
+                     "supplies the albedo here; leave it out with a land-surface model");
+    }
+    // With erf.radiation.seb_albedo_saturated, the bare soil darkens with the water of its
+    // surface layer, liquid and frozen, at the start of the step. The vegetated fraction is
+    // the one the surface layer last formed (seb_surface_moisture, called before the
+    // radiation each step), as for the snow below. Where a canopy masks the snow (DRM95
+    // Eq. 22) the ground and the canopy enter with weights of their own: the field then holds
+    // the bare soil's albedo until the snow below adds the canopy's.
+    const bool canopy_apart = rad_choice.seb_albedo_saturated >= 0.0 && rad_choice.seb_snow_enable &&
+                              rad_choice.seb_snow_canopy_masking && m_snow.defined(lev);
+    if (rad_choice.seb_albedo_saturated >= 0.0) {
+        seb_apply_soil_wetness(*m_alb_sw[lev], rad_choice.seb_albedo_saturated, *m_q_sfc[lev],
+                               m_soil_ice.ice(lev), ForceRestoreSoilIce::Surface,
+                               (rad_choice.seb_vegetation_type != 0 && !canopy_apart)
+                                   ? m_moisture[lev].get() : nullptr,
+                               erf_surface_moisture::VegetationFraction,
+                               footprint, land_mask);
+    }
+    // With erf.radiation.seb_albedo_sun_angle, the snow-free albedo for the direct beam. The
+    // call after the dycore finds the sun and the soil water of the call before it.
+    if (m_alb_dir[lev]) {
+        seb_fill_direct_albedo(*m_alb_dir[lev], *m_alb_sw[lev], *m_cosz[lev], footprint, land_mask);
+    }
     // With the snow layer, the albedo of each column is the blend of the snow-free
     // value just written and the snow albedo (Douville et al. 1995, Eq. 8).
     if (rad_choice.seb_snow_enable && m_snow.defined(lev)) {
@@ -246,10 +290,25 @@ ForceRestoreLand::fill_forcing (int lev,
         // formed (seb_surface_moisture, called before the radiation each step). The input
         // needs seb_vegetation_type, so the field exists; apply_albedo asserts it, as step does.
         const bool masking = rad_choice.seb_snow_canopy_masking;
-        m_snow.apply_albedo(lev, *m_alb_sw[lev], ForceRestoreSnow::params(rad_choice),
-                            footprint, land_mask, masking ? m_moisture[lev].get() : nullptr,
-                            erf_surface_moisture::VegetationFraction,
-                            erf_surface_moisture::VegetationRoughness);
+        // The snow's own albedo is one value for the beam and the diffuse light (DRM95).
+        MultiFab canopy, canopy_dir;
+        if (canopy_apart) {
+            canopy.define(m_alb_sw[lev]->boxArray(), m_alb_sw[lev]->DistributionMap(), 1, 0);
+            canopy.setVal(rad_choice.surface_albedo_sw);
+            if (m_alb_dir[lev]) {
+                canopy_dir.define(canopy.boxArray(), canopy.DistributionMap(), 1, 0);
+                seb_fill_direct_albedo(canopy_dir, canopy, *m_cosz[lev], footprint, land_mask);
+            }
+        }
+        for (MultiFab* alb : {m_alb_sw[lev].get(), m_alb_dir[lev].get()}) {
+            if (alb == nullptr) { continue; }
+            const MultiFab* alb_canopy = !canopy_apart ? nullptr
+                                       : (alb == m_alb_dir[lev].get() ? &canopy_dir : &canopy);
+            m_snow.apply_albedo(lev, *alb, ForceRestoreSnow::params(rad_choice),
+                                footprint, land_mask, masking ? m_moisture[lev].get() : nullptr,
+                                erf_surface_moisture::VegetationFraction,
+                                erf_surface_moisture::VegetationRoughness, alb_canopy);
+        }
     }
     fill_or_copy(m_emiss_lw[lev].get(), lsm, lev, "sfc_emis", rad_choice.surface_emissivity_lw);
     // With erf.radiation.seb_emissivity_from_file, the file's emissivity of each column.
@@ -1283,6 +1342,10 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
     // The shortwave down at the surface, from the net the balance holds and the albedo.
     const MultiFab* sw_net = m_sw_flux_sfc[lev].get();
     const MultiFab* albedo = m_alb_sw[lev].get();
+    // With erf.radiation.seb_albedo_sun_angle, whose two albedos do not allow that, the beam
+    // and the diffuse light themselves, with what buildings and terrain changed of them
+    // (TwoStreamRadiation::advance).
+    const MultiFab* down = m_alb_dir[lev] ? surface_downwelling(lev) : nullptr;
     // Right after a restart, until the first radiation call (drop_restart_shortwave):
     // the shortwave down of the checkpoint (see write_checkpoint).
     const MultiFab* sw_down_chk = (lev < static_cast<int>(m_sw_down_restart.size()))
@@ -1297,6 +1360,8 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
         const auto t_arr = t_s.const_array(mfi);
         const auto sw_arr = (vegetated && sw_net) ? sw_net->const_array(mfi) : Array4<const Real>{};
         const auto alb_arr = (vegetated && albedo) ? albedo->const_array(mfi) : Array4<const Real>{};
+        const bool split = vegetated && down != nullptr;
+        const auto down_arr = split ? down->const_array(mfi) : Array4<const Real>{};
         const auto chk_arr = (vegetated && sw_down_chk) ? sw_down_chk->const_array(mfi) : Array4<const Real>{};
         const auto soil_arr = soil_map ? maps.soil->const_array(mfi) : Array4<const int>{};
         const auto veg_arr = veg_map ? maps.vegetation->const_array(mfi) : Array4<const int>{};
@@ -1356,7 +1421,9 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             if (c_vegetated) {
                 const Real a = (alb_arr) ? alb_arr(i, j, k) : Real(0.0);
                 const Real sw_down = chk_arr ? chk_arr(i, j, k)
-                                   : ((sw_arr && a < Real(1.0)) ? sw_arr(i, j, k) / (Real(1.0) - a) : Real(0.0));
+                                   : (!sw_arr ? Real(0.0)
+                                   : (split ? down_arr(i, j, k, SFC_DOWN_BEAM) + down_arr(i, j, k, SFC_DOWN_DIFFUSE)
+                                            : seb_shortwave_down(sw_arr(i, j, k), a)));
                 r_c = seb_canopy_resistance_without_vpd(c_rs_min, c_rs_max, c_rgl, c_t_opt, lai,
                                                         sw_down, t_arr(i, j, k), soil_factor);
             }
@@ -1421,6 +1488,7 @@ ForceRestoreLand::write_checkpoint (int lev, const std::string& checkpointname) 
         const MultiFab& alb = *m_alb_sw[lev];
         MultiFab down(net.boxArray(), net.DistributionMap(), 1, 0);
         const MultiFab* restored = m_sw_down_restart[lev].get();
+        const MultiFab* sfc_down = m_alb_dir[lev] ? surface_downwelling(lev) : nullptr;
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -1430,11 +1498,14 @@ ForceRestoreLand::write_checkpoint (int lev, const std::string& checkpointname) 
             const auto n = net.const_array(mfi);
             const auto a = alb.const_array(mfi);
             const auto r = restored ? restored->const_array(mfi) : Array4<const Real>{};
+            const bool split = sfc_down != nullptr;
+            const auto sd = split ? sfc_down->const_array(mfi) : Array4<const Real>{};
             // The same expression as seb_surface_moisture, so a restart reads the same value
             ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
                 d(i, j, k) = r ? r(i, j, k)
-                           : ((a(i, j, k) < Real(1.0)) ? n(i, j, k) / (Real(1.0) - a(i, j, k)) : Real(0.0));
+                           : (split ? sd(i, j, k, SFC_DOWN_BEAM) + sd(i, j, k, SFC_DOWN_DIFFUSE)
+                                    : seb_shortwave_down(n(i, j, k), a(i, j, k)));
             });
         }
         VisMF::Write(down, MultiFabFileFullPrefix(lev, checkpointname, "Level_", "TwoStream_SWDown"));
@@ -1646,6 +1717,7 @@ ForceRestoreLand::apply_surface_maps (int lev, const SEBSurfaceMaps& surface_map
         "ForceRestoreLand::apply_surface_maps called on a level define_level has not built");
     if (surface_maps.albedo) {
         seb_apply_surface_map(*m_alb_sw[lev], *surface_maps.albedo, "albedo");
+        if (m_alb_dir[lev]) { seb_apply_surface_map(*m_alb_dir[lev], *surface_maps.albedo, "albedo"); }
     }
     if (surface_maps.emissivity) {
         seb_apply_surface_map(*m_emiss_lw[lev], *surface_maps.emissivity, "emissivity");

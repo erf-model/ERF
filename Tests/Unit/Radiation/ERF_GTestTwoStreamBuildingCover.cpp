@@ -313,6 +313,47 @@ TEST(TwoStreamBuildingCover, GroundTakesWhatTheWallsSend)
     EXPECT_EQ(value_at(*radiation.land.seb_sw_net(0), IntVect(3, 2, 0), 0), sw_once);
     EXPECT_EQ(value_at(*radiation.land.seb_lw_net(0), IntVect(3, 2, 0), 0), lw_once);
 
+    // With an albedo of its own for the beam (erf.radiation.seb_albedo_sun_angle) the balance
+    // keeps the light that comes down, which the canopy reads, in step with the net: no beam in
+    // the shadow, the walls' share of the diffuse light replaced by theirs, once per sweep.
+    RadChoice two = rad;
+    two.surface_albedo_sw_diffuse = Real(-1.0);
+    two.seb_albedo_sun_angle = true;
+    TwoStreamWithLand split;
+    split.resize(1, two);
+    split.define_level(0, two, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
+    split.rad.set_building_cover(0, blank, L.domain, true);
+    split.rad.advance(0, 1, Real(0.0), Real(10.0), "pre_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                      false, &qheating, &rad_fluxes, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+    MultiFab* shadow2 = split.rad.ground_shadow_for_step(0, 1);
+    MultiFab* walls2 = split.rad.ground_walls_for_step(0, 1);
+    ASSERT_NE(shadow2, nullptr);
+    ASSERT_NE(walls2, nullptr);
+    shadow2->setVal(0.0);
+    set_at(*shadow2, IntVect(2, 1, 0), 1.0);
+    walls2->setVal(0.0);
+    give_walls(*walls2, IntVect(2, 1, 0), Real(0.4), Real(30.0), Real(200.0));
+    give_walls(*walls2, IntVect(3, 2, 0), Real(0.25), Real(60.0), Real(120.0));
+    const int b_comp = ForceRestoreLand::SFC_DOWN_BEAM, d_comp = ForceRestoreLand::SFC_DOWN_DIFFUSE;
+    ASSERT_NE(split.land.surface_downwelling(0), nullptr);
+    const Real b0 = value_at(*split.land.surface_downwelling(0), IntVect(1, 2, 0), b_comp);
+    const Real d0 = value_at(*split.land.surface_downwelling(0), IntVect(1, 2, 0), d_comp);
+    ASSERT_GT(b0, Real(10.0));
+    ASSERT_GT(d0, Real(1.0));
+    for (int pass = 0; pass < 2; ++pass) {
+        split.rad.advance(0, 1, Real(10.0), Real(10.0), "post_dycore", state, nullptr, L.geom, lsm, radiation_inputs,
+                          false, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0.0, false);
+        const MultiFab& down = *split.land.surface_downwelling(0);
+        EXPECT_EQ(value_at(down, IntVect(1, 2, 0), b_comp), b0);
+        EXPECT_EQ(value_at(down, IntVect(1, 2, 0), d_comp), d0);
+        EXPECT_EQ(value_at(down, IntVect(2, 1, 0), b_comp), Real(0.0));
+        EXPECT_NEAR(value_at(down, IntVect(2, 1, 0), d_comp), Real(0.6) * d0 + Real(30.0), tol * sw_open);
+        EXPECT_EQ(value_at(down, IntVect(3, 2, 0), b_comp), b0);
+        EXPECT_NEAR(value_at(down, IntVect(3, 2, 0), d_comp), Real(0.75) * d0 + Real(60.0), tol * sw_open);
+        EXPECT_EQ(value_at(down, IntVect(0, 0, 0), b_comp), Real(0.0));
+        EXPECT_EQ(value_at(down, IntVect(0, 0, 0), d_comp), Real(0.0));
+    }
+
     // A rebuilt level drops the request with the cover.
     radiation.define_level(0, rad, RdoCp, collapse_z(L.ba), L.dm, L.ba, L.domain);
     EXPECT_FALSE(radiation.rad.takes_ground_walls(0));

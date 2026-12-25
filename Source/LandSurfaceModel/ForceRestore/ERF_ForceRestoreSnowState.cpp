@@ -231,7 +231,8 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
 void
 ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSnowParams& prm,
                                 const MultiFab* footprint, const iMultiFab* land_mask,
-                                const MultiFab* veg, int veg_comp, int z0_comp) const
+                                const MultiFab* veg, int veg_comp, int z0_comp,
+                                const MultiFab* alb_canopy) const
 {
     if (!defined(lev)) { return; }
     seb_assert_land_mask_layout(land_mask, alb_sw, "ForceRestoreSnow::apply_albedo");
@@ -243,6 +244,11 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
          veg_comp >= 0 && veg_comp < veg->nComp() && z0_comp >= 0 && z0_comp < veg->nComp()),
         "ForceRestoreSnow::apply_albedo: erf.radiation.seb_snow_canopy_masking needs the "
         "vegetation fraction and its roughness length on the layout of the albedo");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(alb_canopy == nullptr ||
+        (masking && alb_canopy->boxArray() == alb_sw.boxArray() &&
+         alb_canopy->DistributionMap() == alb_sw.DistributionMap()),
+        "ForceRestoreSnow::apply_albedo: a canopy albedo of its own is used only with "
+        "erf.radiation.seb_snow_canopy_masking, on the layout of the albedo");
     // Valid cells only: step() does not refresh the ghost cells of W_n, and the sweep reads
     // the albedo on valid cells.
 #ifdef _OPENMP
@@ -258,6 +264,8 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
         const bool ageing = prm.ageing && m_age[lev] != nullptr;
         Array4<const Real> ag = ageing ? m_age[lev]->const_array(mfi) : Array4<const Real>{};
         Array4<const Real> vg = masking ? veg->const_array(mfi) : Array4<const Real>{};
+        const bool has_canopy = alb_canopy != nullptr;
+        Array4<const Real> ac = has_canopy ? alb_canopy->const_array(mfi) : Array4<const Real>{};
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             // step() takes the snow off a footprint, but W_n there still holds the initial
@@ -270,7 +278,8 @@ ForceRestoreSnow::apply_albedo (int lev, MultiFab& alb_sw, const ForceRestoreSno
                 // The state at the start of the step, as the balance and step() see it.
                 const Real v = force_restore_snow_vegetation(vg(i, j, k, veg_comp), wn(i, j, k),
                                                              ag(i, j, k, Density), vg(i, j, k, z0_comp), prm);
-                a(i, j, k) = force_restore_snow_albedo_masked(a(i, j, k), wn(i, j, k),
+                a(i, j, k) = force_restore_snow_albedo_masked(a(i, j, k),
+                                                              has_canopy ? ac(i, j, k) : a(i, j, k), wn(i, j, k),
                                                               ag(i, j, k, Albedo), v, prm);
                 return;
             }

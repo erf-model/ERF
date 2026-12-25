@@ -19,6 +19,8 @@
 #include <ERF_ForceRestoreLand.H>
 #include <ERF_SEBSurfaceMaps.H>
 
+struct TwoStreamParams;
+
 /**
  * @brief The two-stream radiation model (erf.radiation_model = TwoStream).
  *
@@ -634,6 +636,14 @@ void write_slm_shortwave_plane (const amrex::MultiFab& sw2d,
                                 amrex::MultiFab* dir_nir,
                                 amrex::MultiFab* dif_vis,
                                 amrex::MultiFab* dif_nir);
+
+/**
+ * @brief Write into @p cosz the cosine of the solar zenith angle over each column
+ * (two_stream_cos_zenith) for the sun in @p params, with the columns' latitude and longitude
+ * [degrees] where both are given. Valid cells.
+ */
+void fill_two_stream_cos_zenith (amrex::MultiFab& cosz, const TwoStreamParams& params,
+                                 const amrex::MultiFab* lat_m, const amrex::MultiFab* lon_m);
 
 /** @brief RRTMGP's reference total solar irradiance [W/m^2], scaled by the date's Earth-Sun distance factor. */
 inline constexpr amrex::Real two_stream_tsi_reference = 1360.9;

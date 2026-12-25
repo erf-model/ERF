@@ -722,6 +722,18 @@ ERF::check_seb_surface_layer ()
                       "the two-stream model");
             }
         }
+        // The balance's own inputs are checked in RadChoice only where it is selected.
+        bool albedo_sun_angle = false;
+        pp.query("radiation.seb_albedo_sun_angle", albedo_sun_angle);
+        if (albedo_sun_angle) {
+            Abort("erf.radiation.seb_albedo_sun_angle = true needs erf.radiation_model = "
+                  "TwoStream and the force-restore ground (erf.radiation.seb_prognostic_enable)");
+        }
+        if (pp.contains("radiation.seb_albedo_saturated") && !rc.seb_radiation_selected()) {
+            Abort("erf.radiation.seb_albedo_saturated needs the force-restore ground "
+                  "(erf.radiation.seb_prognostic_enable = true with erf.radiation_model = "
+                  "TwoStream or RRTMGP)");
+        }
     }
     if (!force_restore_land.active()) { return; }
     // RRTMGP drives the balance only on its own: a land-surface, urban or surface model would
@@ -1110,6 +1122,13 @@ ERF::seb_surface_maps (int lev) const
                 stop("erf.radiation.seb_albedo_from_file = true with "
                      "erf.radiation.seb_snow_enable = true",
                      "ALBBCK, the snow-free albedo the snow albedo is blended onto");
+            }
+            // The fit is one of snow-free ground: applied to a snow albedo it would reflect
+            // nearly the whole beam of a low sun.
+            if (rc.seb_albedo_sun_angle) {
+                stop("erf.radiation.seb_albedo_from_file = true with "
+                     "erf.radiation.seb_albedo_sun_angle = true",
+                     "ALBBCK, the snow-free albedo the sun's height acts on");
             }
             maps.albedo = wrf_surface_fields.get(lev, WRFSurfaceFields::Field::ALBEDO);
         }
