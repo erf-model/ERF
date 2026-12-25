@@ -1,5 +1,5 @@
 #26.12
-    -- Two opt-in inputs for the snow-free albedo of the force-restore ground.
+    -- Two opt-in inputs for the snow-free albedo of the force-restore ground (#5741).
        erf.radiation.seb_albedo_saturated: the bare soil darkens with the water of its
        surface layer as in Noah-MP (NCAR/TN-575+STR, Eqs. 3.6.53-3.6.54), between
        surface_albedo_sw when dry and the new value when saturated; with the two-stream
