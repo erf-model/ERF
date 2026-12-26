@@ -261,8 +261,7 @@ ERF::average_down_precip_accumulators (int lev)
  * dycore, theta^{n+1} - theta*, is dt (h^{n+1} - h^n) instead of dt h^{n+1}.
  *
  * On a moist pseudo-incompressible level (pi_mp_preview) the dycore added dt * mp_preview, the
- * preview the step's update applied (add_pi_mp_preview), and the heating is kept in its dry
- * form, the change in rho theta: the constraint and its drift correction are on rho theta.
+ * preview the step's update applied (add_pi_mp_preview).
  *
  * @param[in   ] lev            level
  * @param[inout] cons           conserved state after the dycore
@@ -277,9 +276,8 @@ ERF::remove_lagged_mp_heating (int lev, MultiFab& cons, const double& dt_advance
     const Real dt_lev   = static_cast<Real>(dt_advance);
     const int  qv_comp  = solverChoice.moisture_indices.qv;
     const bool has_qv   = (qv_comp >= 0);
-    const bool l_pi     = pi_mp_preview(lev);
-    const Real RvOverRd = l_pi ? zero : R_v / R_d;
-    const MultiFab& added = l_pi ? *mp_preview[lev] : *mp_heating[lev];
+    const Real RvOverRd = R_v / R_d;
+    const MultiFab& added = pi_mp_preview(lev) ? *mp_preview[lev] : *mp_heating[lev];
 
     theta_m_before.define(cons.boxArray(), cons.DistributionMap(), 1, 0);
 
@@ -313,7 +311,8 @@ ERF::remove_lagged_mp_heating (int lev, MultiFab& cons, const double& dt_advance
  *
  * which includes the vapor that condensed or evaporated; the dycore adds and removes the same
  * dt * mp_heating, so the choice does not change the total heating.  On a moist
- * pseudo-incompressible level it is the change in rho theta (see remove_lagged_mp_heating).
+ * pseudo-incompressible level, whose constraint holds rho theta_m, the change in rho theta_m is
+ * also what its source must preview.
  *
  * @param[in] lev            level
  * @param[in] cons           conserved state after the microphysics
@@ -328,7 +327,7 @@ ERF::set_lagged_mp_heating (int lev, const MultiFab& cons, const double& dt_adva
     const Real inv_dt   = one / static_cast<Real>(dt_advance);
     const int  qv_comp  = solverChoice.moisture_indices.qv;
     const bool has_qv   = (qv_comp >= 0);
-    const Real RvOverRd = pi_mp_preview(lev) ? zero : R_v / R_d;
+    const Real RvOverRd = R_v / R_d;
 
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -378,12 +377,15 @@ ERF::pi_mp_preview (int lev) const
 /**
  * On a moist pseudo-incompressible level, add to the (rho theta) source of an RK stage the
  * heating the microphysics will apply after the step, so that the stage's projection, whose
- * source is the non-advective (rho theta) tendency, makes the flow expand with it, and rho theta
- * stays at rho0 theta0 over the step:
+ * source is the non-advective tendency of rho theta_m = rho theta (1 + R_v/R_d q_v), makes the
+ * flow expand with it, and rho theta_m stays at rho0 theta_m0 over the step.  The preview is
+ * the change of rho theta_m, as a (rho theta) tendency at the stage's q_v (as mp_heating is):
  *   - in a saturated cell (cloud water, and above freezing for SAM with ice) of a scheme that
- *     adjusts to saturation over water (Kessler, SatAdj, SAM), the condensation heating diagnosed
+ *     adjusts to saturation over water (Kessler, SatAdj, SAM), the condensation rate C diagnosed
  *     from the vertical velocity of the stage (saturated_condensation_rate, ERF_MoistPreview.H),
- *     rho (L/c_p) C theta / T;
+ *     which heats, d theta = (L/c_p) (theta/T) C dt, and removes vapor, d q_v = -C dt, so that
+ *     d theta_m = (1 + R_v/R_d q_v) d theta - R_v/R_d theta C dt:
+ *         rho C theta [ (L/c_p) / T - (R_v/R_d) / (1 + R_v/R_d q_v) ];
  *   - elsewhere, the heating of the last step's microphysics (mp_heating).
  * mp_preview keeps the preview the step's update applies: the stage previews weighted as the
  * update weights the stage RHS (RK2: the mean of the two stages; MidPoint: the second stage),
@@ -447,7 +449,8 @@ ERF::add_pi_mp_preview (int lev, int nrk, Real dt_lev, const MultiFab& cons, con
                     const Real wcc  = myhalf * (w(i,j,k) + w(i,j,k+1));
                     const Real C = saturated_condensation_rate(T, p0, dpdz, wcc, qc, dt_lev,
                                                                fac_cond, rdOcp, sat_method);
-                    h = rho * fac_cond * C * theta / T;
+                    const Real qv = have_qv ? c(i,j,k,qv_comp) / rho : zero;
+                    h = rho * C * theta * (fac_cond / T - RvoRd / (one + RvoRd * qv));
                 }
             }
             src(i,j,k,RhoTheta_comp) += h;

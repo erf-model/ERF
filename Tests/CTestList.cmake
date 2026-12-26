@@ -3567,6 +3567,12 @@ add_test_restart_parity(MoistBubble_Kessler_LaggedHeating_Restart MoistBubble_Ke
 add_test_restart_parity(MoistBubble_Kessler_PI_Restart MoistBubble_Kessler_Restart 4 8
     COMMON_OPTIONS "erf.compressibility_type=PseudoIncompressible erf.fixed_dt=1.0"
     FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
+# The same as a pseudo-incompressible run: its constraint holds rho theta_m = rho theta (1 + R_v/R_d q_v)
+# at rho0 theta_m0, so after 10 steps PI DRIFT, max |rho theta_m - rho0 theta_m0| / (rho0 theta_m0),
+# is about 1e-6.  (Holding the dry rho theta leaves it at 1e-2 from the start, and taking q_v from
+# the state the projection is given, whose moisture a stage updates only after the projection, near 1e-4.)
+add_test_pi_drift(MoistBubble_Kessler_PI_Drift MoistBubble_Kessler_Restart -5
+    OPTIONS "erf.compressibility_type=PseudoIncompressible erf.fixed_dt=1.0 erf.check_int=-1 erf.plot_int_1=-1")
 add_test_restart_parity(CloudChamber_WDM6_Restart CloudChamber_WDM6_Restart 2 4
     FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
 if(ERF_PRECISION STREQUAL "DOUBLE")
