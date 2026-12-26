@@ -8,6 +8,8 @@
 
 #include "ERF.H"
 #include "ERF_SurfaceLayer.H"
+#include "ERF_SampleData.H"
+#include "ERF_StationSampler.H"
 #include "ERF_Constants.H"
 #include "AMReX_buildInfo.H"
 #include "ERF_NoahMPGitHash.H"
