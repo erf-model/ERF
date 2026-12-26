@@ -8,6 +8,9 @@
        anelastic w is now within 6-13% (relative L2) of a converged compressible run over
        600 s and within 1-2% of pseudo-incompressible. Compressible and pseudo-
        incompressible levels do not change
+    -- FillIntermediatePatch on a refined level fills the ghost cells of the conserved state in
+       place. It used to fill a temporary with every component on the whole level and copy it
+       back, on every acoustic substep. Results do not change
     -- New input erf.radiation.seb_stomatal_resistance = jarvis (default) or ball_berry: the
        canopy resistance of the force-restore ground can follow photosynthesis and humidity,
        the leaf model of Noah-MP's default (its canopy-resistance option 1), in place of the
