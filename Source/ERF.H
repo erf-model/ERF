@@ -622,7 +622,7 @@ public:
     // at an anelastic or pseudo-incompressible level, or with erf.project_initial_velocity
     void project_initial_velocity (int lev, double time, double dt);
     void project_momenta (int lev, double l_time, double l_dt, amrex::Vector<amrex::MultiFab >& vars,
-                          bool apply_if_drag);
+                          bool apply_if_drag, const amrex::MultiFab* qv_state = nullptr);
 
     //! Face coefficients sigma = 1 / (1 + dt rate) of the implicit immersed drag in the projection
     //! (erf.if_implicit_projection); 1 on faces on the boundary of the level's grids
