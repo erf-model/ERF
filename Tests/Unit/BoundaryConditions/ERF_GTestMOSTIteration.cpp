@@ -505,7 +505,7 @@ TEST(MOSTIteration, UstarFromFluxesAgreesWithThePrescribedFluxKernel)
 {
     for (const Real flux : {Real(-0.005), Real(-0.01), Real(-0.1)}) {
         const Point p{Real(10.0), Real(0.1), Real(3.0), Real(300.0), Real(300.0)};
-        const Result r = run(surface_flux(flux, Real(0.0)), p);
+        const Result r = run(surface_flux(flux, Real(0.0), true), p);
         EXPECT_NEAR(ustar_from_fluxes(similarity_funs{}, p.zref, p.z0, p.umm, p.theta, flux), r.ustar,
                     Real(1.0e-3) * r.ustar) << "flux " << flux;
     }

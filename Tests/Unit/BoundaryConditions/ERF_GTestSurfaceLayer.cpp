@@ -2981,8 +2981,9 @@ TEST(SurfaceLayer, FinerLevelKeepsTheFilesRoughnessWhenItIsMadeAgain)
     if (ParallelDescriptor::IOProcessor()) {
         std::ofstream f(fname);
         f << std::setprecision(17);
-        for (int j = 0; j <= coarse.domain.length(1); ++j) {
-            for (int i = 0; i <= coarse.domain.length(0); ++i) {
+        // enough points for a domain whose indices do not start at 0, as this one's
+        for (int j = 0; j <= coarse.domain.bigEnd(1) + 1; ++j) {
+            for (int i = 0; i <= coarse.domain.bigEnd(0) + 1; ++i) {
                 f << coarse.geom.ProbLo(0) + i*coarse.geom.CellSize(0) << " "
                   << coarse.geom.ProbLo(1) + j*coarse.geom.CellSize(1) << " 0.2\n";
             }
@@ -3014,9 +3015,9 @@ TEST(SurfaceLayer, FinerLevelKeepsTheFilesRoughnessWhenItIsMadeAgain)
         make(0, coarse);
         make(1, fine);
         EXPECT_NEAR(layer.get_z0(1)->min(0), 0.2, 1.0e-6);
-        layer.get_z0(0)->setVal(Real(0.5));   // what the land model's stress gives on level 0
+        layer.get_z0(0)->setVal(Real(0.3));   // what the land model's stress gives on level 0
         make(1, fine);                        // a regrid
-        const double expected = land_from_level0 ? 0.2 : 0.5;   // off: as before, level 0's own z0
+        const double expected = land_from_level0 ? 0.2 : 0.3;   // off: as before, level 0's own z0
         EXPECT_NEAR(layer.get_z0(1)->min(0), expected, 1.0e-6);
         EXPECT_NEAR(layer.get_z0(1)->max(0), expected, 1.0e-6);
         ParmParse("erf").remove("noahmp_land_from_level0");

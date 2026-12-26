@@ -8,6 +8,8 @@
        wrfinput keeps that file's terrain and land when it regrids;
        erf.noahmp_land_from_level0: finer levels use level 0's land model with their own
        drag. All off by default; runs without them do not change.
+    -- A regrid keeps the radiative heating and fluxes of the last radiation step. They were
+       zero on the new grids until the next one (RRTMGP with erf.rad_freq_in_steps > 1).
     -- Metgrid runs with SLM: the land state SLM starts from is built from the met_em
        file exactly as WRF v4.7.1's real.exe builds wrfinput's land fields for Noah-MP
        (lakes, SST over water, the lapse-rate reductions of TMN and of the soil

@@ -49,9 +49,6 @@ FireCouplingParams::read ()
         if (c.region.size() != 4 || !(c.region[0] < c.region[2]) || !(c.region[1] < c.region[3])) {
             fail("erf.fire.region needs four values [m]: x low, y low, x high, y high, with low < high");
         }
-        if (pp.contains("heat_open_fraction")) {
-            fail("erf.fire.region cannot be combined with erf.fire.heat_open_fraction");
-        }
     }
     pp.queryarr("refine_margin", c.refine_margin);
     pp.query("refine_snap", c.refine_snap);
@@ -67,6 +64,9 @@ FireCouplingParams::read ()
     c.source_mode_given = pp.query("source_mode", c.source_mode);
     one_of("source_mode", c.source_mode, {"overwrite", "add"});
     pp.query("heat_open_fraction", c.heat_open_fraction);
+    if (!c.region.empty() && c.heat_open_fraction) {
+        fail("erf.fire.region cannot be combined with erf.fire.heat_open_fraction");
+    }
     pp.query("heat_tendency_density", c.heat_tendency_density);
     pp.query("heat_tendency_exner", c.heat_tendency_exner);
     pp.query("heat_profile", c.heat_profile);

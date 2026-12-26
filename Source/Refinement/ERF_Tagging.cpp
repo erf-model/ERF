@@ -144,6 +144,9 @@ void
 ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
 {
     const char tagval = TagBox::SET;
+#ifdef ERF_USE_FIRE
+    bool fire_box_checked = false; // once per call: each check is a row of erf.fire.refine_log_file
+#endif
 
 #ifdef ERF_USE_NETCDF
     if ((solverChoice.init_type == InitType::WRFInput) || (solverChoice.init_type == InitType::Metgrid)) {
@@ -166,6 +169,7 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
             Box within = wrfinput_file_box(levc+1, 0);
             within.coarsen(IntVect(ref_ratio[levc][0], ref_ratio[levc][1], 1));
             within.setRange(2, geom[levc].Domain().smallEnd(2), geom[levc].Domain().length(2));
+            fire_box_checked = true;
             if (tag_fire_box(levc, tags, time, within)) {
                 // The tags give the grids from here on, not the nest's own box (MakeNewGridsWithWRF)
                 if (levc + 1 < static_cast<int>(active_wrf_boxes_at_level.size())) {
@@ -588,7 +592,7 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
     // One rectangle that follows the fire (erf.fire.refine_margin). Added to the indicators above:
     //    a box of theirs that sets the grids at the start needs an end_time to let go of them
     // ********************************************************************************************
-    tag_fire_box(levc, tags, time, geom[levc].Domain());
+    if (!fire_box_checked) { tag_fire_box(levc, tags, time, geom[levc].Domain()); }
 #endif
 
     // ********************************************************************************************

@@ -652,12 +652,15 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     // erf.fire.advance_with_finer_level, with every step of the level above (lev = al + 1), after its
     // dycore, on that level's state before it and on level al's state at the start of al's step.
     // While that level does not exist the fire steps with its own (FireCoupler::step_level).
+    //
+    // A finer level can regrid between the fire's step and its own (level 2 inside level 1's step):
+    // every level that has a finer one puts the fluxes on the present boxes before that one steps.
     if (m_fire_coupler) {
         const int al = m_fire_coupler->level();
         const int sl = m_fire_coupler->step_level(finest_level);
-        if (lev == al || lev == sl) {
+        const bool use_finer = m_fire_coupler->params().finest_level_coupling;
+        if (lev == al || lev == sl || (use_finer && lev > al && lev < finest_level)) {
             std::vector<FireFinerLevel> finer_levels;
-            const bool use_finer = m_fire_coupler->params().finest_level_coupling;
             if (use_finer) {
                 int ratio = 1;
                 for (int l = al+1; l <= finest_level; ++l) {

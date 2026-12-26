@@ -17,6 +17,7 @@
 #include "ERF_Utils.H"
 #include "ERF_ReadCheckpointMF.H"
 #include "ERF_ProbCommon.H"
+#include "ERF_RadiationRegrid.H"
 #include "ERF_SBMStateManager.H"
 #include "ERF_SBMTransport.H"
 #include "ERF_SBMAMRFluxRegister.H"
@@ -1721,10 +1722,8 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // init_stuff zeroes the radiative heating and fluxes too, and the next radiation step may be
     // many steps away (erf.rad_freq_in_steps)
     std::unique_ptr<MultiFab> old_qheating, old_rad_fluxes;
-    if (has_file_maps(lev)) {
-        if (lev < static_cast<int>(qheating_rates.size())) { old_qheating   = std::move(qheating_rates[lev]); }
-        if (lev < static_cast<int>(rad_fluxes.size()))     { old_rad_fluxes = std::move(rad_fluxes[lev]); }
-    }
+    if (lev < static_cast<int>(qheating_rates.size())) { old_qheating   = std::move(qheating_rates[lev]); }
+    if (lev < static_cast<int>(rad_fluxes.size()))     { old_rad_fluxes = std::move(rad_fluxes[lev]); }
 
     //********************************************************************************************
     // This allocates all kinds of things, including but not limited to: solution arrays,
@@ -1741,19 +1740,11 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     }
 
     // The radiative heating and fluxes: the coarse level's, then the old grids' over them
-    if (has_file_maps(lev)) {
-        for (auto [mf, old] : {std::pair<Vector<std::unique_ptr<MultiFab>>*, MultiFab*>{&qheating_rates, old_qheating.get()},
-                               std::pair<Vector<std::unique_ptr<MultiFab>>*, MultiFab*>{&rad_fluxes, old_rad_fluxes.get()}}) {
-            if (!old || !(*mf)[lev] || !(*mf)[lev-1]) { continue; }
-            MultiFab& fine = *(*mf)[lev];
-            MultiFab& crse = *(*mf)[lev-1];
-            const int nc = fine.nComp();
-            crse.FillBoundary(geom[lev-1].periodicity());
-            InterpFromCoarseLevel(fine, fine.nGrowVect(), IntVect(0), crse, 0, 0, nc, geom[lev-1], geom[lev],
-                                  refRatio(lev-1), &pc_interp, domain_bcs_type, BCVars::cons_bc);
-            fine.ParallelCopy(*old, 0, 0, nc, IntVect(0), IntVect(0), geom[lev].periodicity());
-            fine.FillBoundary(geom[lev].periodicity());
-        }
+    for (auto [mf, old] : {std::pair<Vector<std::unique_ptr<MultiFab>>*, MultiFab*>{&qheating_rates, old_qheating.get()},
+                           std::pair<Vector<std::unique_ptr<MultiFab>>*, MultiFab*>{&rad_fluxes, old_rad_fluxes.get()}}) {
+        if (!old || !(*mf)[lev]) { continue; }
+        fill_radiation_on_new_grids(*(*mf)[lev], *old, (lev > 0) ? (*mf)[lev-1].get() : nullptr,
+                                    geom[(lev > 0) ? lev-1 : 0], geom[lev], (lev > 0) ? refRatio(lev-1) : IntVect(1));
     }
 
     // init_stuff starts the time averages of this level empty; carry the old sums and their

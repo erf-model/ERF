@@ -308,10 +308,16 @@ private:
     struct FinerFlux
     {
         int lev;
-        std::unique_ptr<amrex::MultiFab> sensible;  ///< [W/m2]
-        std::unique_ptr<amrex::MultiFab> latent;    ///< [W/m2]
+        amrex::BoxArray ba;           ///< the level's boxes these arrays were made for
+        FireGridOverFinerLevel over;  ///< the fire cells under them
+        std::unique_ptr<amrex::MultiFab> sensible;       ///< [W/m2]
+        std::unique_ptr<amrex::MultiFab> latent;         ///< [W/m2]
+        std::unique_ptr<amrex::MultiFab> on_fire_cells;  ///< work array on over's cells
     };
-    std::vector<FinerFlux> m_finer;  ///< erf.fire.finest_level_coupling, rebuilt every step; empty otherwise
+    std::vector<FinerFlux> m_finer;  ///< erf.fire.finest_level_coupling, refilled every fire step; empty otherwise
+
+    /// Whether m_finer was made for these levels and their present boxes
+    bool finer_fluxes_fit (const std::vector<FireFinerLevel>& finer_levels) const;
 
     /// Index of level lev in m_finer, -1 when it is not there
     int finer_index (int lev) const

@@ -28,6 +28,7 @@
 #include <AMReX_FileSystem.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_ParallelDescriptor.H>
+#include <AMReX_ParmParse.H>
 #include <AMReX_PlotFileUtil.H>
 #include <AMReX_Utility.H>
 #include <AMReX_VisMF.H>
@@ -284,4 +285,73 @@ TEST(FireCoupler, TheFinerLevelTakesTheSameHeat)
     step(2, 2);
     EXPECT_NEAR(watts(*cpl.get_Q_atm_prev(0), lev->geom), 2.0 * fire, 1.0e-5 * fire) << "the mean of 1 and 3";
     EXPECT_NEAR(watts(*cpl.get_Q_atm_prev(1), geom1), 3.0 * fire, 1.0e-5 * fire) << "its own substep's";
+}
+
+// A regrid between two fire steps: the last fluxes go onto the finer level's new boxes, with the
+// same heat, and nothing is made again while the boxes stay
+TEST(FireCoupler, TheFinerFluxesFollowARegrid)
+{
+    auto lev = make_level();
+    const FireGrid fg = create_fire_grid(lev->ba, lev->dm, lev->geom, C);
+    FireCouplingParams p;
+    p.grid_ratio = C;
+    p.coupling_type = "lagged";
+    p.finest_level_coupling = true;
+    FireCoupler cpl(p, std::make_unique<BurningEngine>(fg, Box(IntVect(3, 2, 0), IntVect(5, 4, 0))));
+    cpl.set_fire_grid(0, fg, lev->ba, lev->dm, lev->geom);
+
+    const Geometry geom1 = amrex::refine(lev->geom, IntVect(2, 2, 1));
+    struct Fine { BoxArray ba; DistributionMapping dm; MultiFab u, v, zcc, znd; };
+    auto make = [] (const BoxArray& ba) {
+        auto f = std::make_unique<Fine>();
+        f->ba = ba; f->dm = DistributionMapping(ba);
+        f->u.define(convert(ba, IntVect(1, 0, 0)), f->dm, 1, 1); f->u.setVal(Real(1.0));
+        f->v.define(convert(ba, IntVect(0, 1, 0)), f->dm, 1, 1); f->v.setVal(Real(1.0));
+        f->zcc.define(ba, f->dm, 1, 1); f->zcc.setVal(Real(5.0));
+        f->znd.define(convert(ba, IntVect(1, 1, 1)), f->dm, 1, 1); f->znd.setVal(Real(0.0));
+        return f;
+    };
+    auto levels = [&] (const Fine& f) {
+        return std::vector<FireFinerLevel>{FireFinerLevel{1, 2, &f.u, &f.v, &f.zcc, &f.znd, f.ba, geom1, true}};
+    };
+    const auto before = make(BoxArray(geom1.Domain()));
+    BoxList halves;
+    halves.push_back(Box(IntVect(0, 0, 0), IntVect(3, 2*NY - 1, NZ - 1)));
+    halves.push_back(Box(IntVect(4, 0, 0), IntVect(2*NX - 1, 2*NY - 1, NZ - 1)));
+    const auto after = make(BoxArray(halves));
+
+    const auto finer = levels(*before);
+    auto step = [&] (const std::vector<FireFinerLevel>& f) {
+        cpl.advance(0.0, 1.0, lev->S, lev->xvel, lev->yvel, lev->xvel, lev->yvel, lev->zcc,
+                    lev->ba2d, lev->geom, SurfacePrecipAccumulationSources{}, &f, 1, 1);
+    };
+    step(finer);
+    const MultiFab* first = cpl.get_Q_atm_prev(1);
+    ASSERT_NE(first, nullptr);
+    const Real heat = first->sum(0);
+    EXPECT_GT(heat, Real(0.0));
+    step(finer);
+    cpl.refresh_finer_fluxes(finer);
+    EXPECT_EQ(cpl.get_Q_atm_prev(1), first) << "the arrays are kept while the boxes stay";
+    EXPECT_NEAR(first->sum(0), heat, Real(1.0e-5) * heat) << "and refilled, not added to";
+
+    cpl.refresh_finer_fluxes(levels(*after));
+    ASSERT_NE(cpl.get_Q_atm_prev(1), nullptr);
+    EXPECT_EQ(cpl.get_Q_atm_prev(1)->size(), 2);
+    EXPECT_NEAR(cpl.get_Q_atm_prev(1)->sum(0), heat, Real(1.0e-5) * heat);
+}
+
+// erf.fire.region refuses erf.fire.heat_open_fraction = true, not the key set to false
+TEST(FireCoupler, ARegionAcceptsTheOpenFractionSetToFalse)
+{
+    erf_gtest::ThrowOnAbort throw_on_abort;
+    for (bool open : {false, true}) {
+        ParmParse pp("erf.fire");
+        pp.addarr("region", std::vector<Real>{Real(0.0), Real(0.0), Real(100.0), Real(100.0)});
+        pp.add("heat_open_fraction", open);
+        if (open) { EXPECT_ANY_THROW(FireCouplingParams::read()); }
+        else      { EXPECT_NO_THROW(FireCouplingParams::read()); }
+        pp.remove("region");
+        pp.remove("heat_open_fraction");
+    }
 }

@@ -384,6 +384,9 @@ target_sources(${erf_exe_name}
     # moist layer reaches the domain top (erf-model/ERF#4484), and give the top
     # cell its closed-form heating there.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestRadiationSimple.cpp
+    # Motivation: RRTMGP may skip many steps after a regrid (erf.rad_freq_in_steps), so the
+    # new grids must keep the last heating and fluxes, the top-of-atmosphere row included.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestRadiationRegrid.cpp
     # Motivation: with erf.ibseb.two_stream_buildings the sweep writes no heating in a
     # building's solid cells, and the ground balance holds a footprint and takes the
     # absorbed beam (not the diffuse light) off the shaded ground, once per sweep.
