@@ -355,3 +355,16 @@ TEST(FireCoupler, ARegionAcceptsTheOpenFractionSetToFalse)
         pp.remove("heat_open_fraction");
     }
 }
+
+// A height or a step that cannot be used is refused also without erf.fire.refine_margin
+TEST(FireCoupler, TheRefinementInputsAreCheckedWithoutAMargin)
+{
+    erf_gtest::ThrowOnAbort throw_on_abort;
+    ParmParse pp("erf.fire");
+    EXPECT_NO_THROW(FireCouplingParams::read());
+    for (const auto& [key, value] : {std::pair<const char*, int>{"refine_top_cells", -1}, {"refine_snap", 0}}) {
+        pp.add(key, value);
+        EXPECT_ANY_THROW(FireCouplingParams::read()) << key;
+        pp.remove(key);
+    }
+}

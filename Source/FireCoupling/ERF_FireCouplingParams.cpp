@@ -54,6 +54,10 @@ FireCouplingParams::read ()
     pp.query("refine_snap", c.refine_snap);
     pp.query("refine_top_cells", c.refine_top_cells);
     pp.query("refine_log_file", c.refine_log_file);
+    if (c.refine_top_cells < 0) {
+        fail("erf.fire.refine_top_cells must be >= 0, got " + std::to_string(c.refine_top_cells));
+    }
+    if (c.refine_snap < 1) { fail("erf.fire.refine_snap must be >= 1, got " + std::to_string(c.refine_snap)); }
     pp.query("heat_flux_alfg", c.heat_flux_alfg);
     pp.query("fire_atm_feedback", c.fire_atm_feedback);
     pp.query("coupling_type", c.coupling_type);
@@ -93,10 +97,6 @@ FireCouplingParams::read ()
                  + std::to_string(c.refine_margin.size()));
         }
         for (auto m : c.refine_margin) { nonneg("refine_margin", m); }
-        if (c.refine_top_cells < 0) {
-            fail("erf.fire.refine_top_cells must be >= 0, got " + std::to_string(c.refine_top_cells));
-        }
-        if (c.refine_snap < 1) { fail("erf.fire.refine_snap must be >= 1, got " + std::to_string(c.refine_snap)); }
         // The fire grid is built once from its level's boxes: only level 0 keeps them in a run that regrids
         if (!c.finest_level_coupling || c.anchor_level != 0 || !c.is_lagged()) {
             fail("erf.fire.refine_margin needs erf.fire.finest_level_coupling = true, erf.fire.anchor_level = 0"
