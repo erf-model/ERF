@@ -495,11 +495,31 @@
 
         // *****************************************************************************
         // Pseudo-incompressible: the non-advective tendency of (rho theta) in this stage, the
-        // whole (rho theta) RHS (now including any implicit diffusion) less its advective part
+        // whole (rho theta) RHS (now including any implicit diffusion) less its advective part.
+        // With moisture, the constraint holds rho theta_m = rho theta (1 + R_v/R_d q_v), whose
+        // tendency at fixed q_v is (1 + R_v/R_d q_v) times that of rho theta.  (The vapor sources
+        // of the dycore, which reach rho q_v later in the stage, are left to the drift term; the
+        // microphysical previews are written as (rho theta) tendencies that carry their vapor
+        // change, add_pi_mp_preview.)
         // *****************************************************************************
         if (l_pi_src) {
             MultiFab::Copy    (*pi_src[level], S_rhs[IntVars::cons], RhoTheta_comp, 0, 1, 0);
             MultiFab::Subtract(*pi_src[level], *pi_adv_rt[level], 0, 0, 1, 0);
+            const int qv_comp = solverChoice.moisture_indices.qv;
+            if (solverChoice.moisture_type != MoistureType::None && qv_comp >= 0) {
+                const MultiFab& cons_stage = S_data[IntVars::cons];
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+                for (MFIter mfi(*pi_src[level], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                    const Box& bx = mfi.tilebox();
+                    const Array4<      Real>& q = pi_src[level]->array(mfi);
+                    const Array4<const Real>& c = cons_stage.const_array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                        q(i,j,k) *= (one + RvoRd * c(i,j,k,qv_comp) / c(i,j,k,Rho_comp));
+                    });
+                }
+            }
         }
 
         // *****************************************************************************
