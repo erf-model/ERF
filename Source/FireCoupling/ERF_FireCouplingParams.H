@@ -3,6 +3,7 @@
 
 #include <AMReX_REAL.H>
 #include <string>
+#include <vector>
 
 /**
  * @file ERF_FireCouplingParams.H
@@ -25,6 +26,31 @@ struct FireCouplingParams
     int         grid_ratio            = 5;
     /// erf.fire.anchor_level: the level the fire grid refines, -1 = the finest
     int         anchor_level          = -1;
+    /// erf.fire.finest_level_coupling: where levels finer than the fire grid's cover it, take the
+    /// wind from the finest of them and put the heat, vapor and smoke into each of them too
+    bool        finest_level_coupling = false;
+    /// erf.fire.region: x low, y low, x high, y high [m] of the part of its level the fire grid covers,
+    /// on that level's cell faces. Empty (the default): the whole level. Lets a fire grid on level 0 be
+    /// fine without covering the domain; the fire cannot leave the region.
+    std::vector<amrex::Real> region;
+    /// erf.fire.advance_with_finer_level: with finest_level_coupling and one level above the fire
+    /// grid's, advance the fire once per step of that level, not once per step of its own. The finer
+    /// level gives it the wind and takes its fluxes at every one of those steps; the fire grid's
+    /// level takes their mean over its step
+    bool        advance_with_finer_level = false;
+    /// erf.fire.refine_margin: four distances [m] (x low, x high, y low, y high side). When given, and
+    /// with erf.regrid_int > 0, level 1 (the fire grid on level 0) is one rectangle that covers
+    /// every burned cell (level set below zero) and keeps at least these distances from them (FireCoupler::refined_box).
+    /// Empty (the default): the fire tags nothing.
+    std::vector<amrex::Real> refine_margin;
+    /// erf.fire.refine_snap: the sides of the rectangle sit on multiples of this many cells of the fire
+    /// grid's level, so that it moves in steps rather than at every regrid
+    int         refine_snap           = 4;
+    /// erf.fire.refine_top_cells: height of the rectangle's columns, in cells from the ground; 0 (the
+    /// default) is the full height of the domain. The level above that height is the coarser one.
+    int         refine_top_cells      = 0;
+    /// erf.fire.refine_log_file: CSV of the rectangle and of the burned area's extent at every regrid check
+    std::string refine_log_file       = "fire_refinement.csv";
     /// erf.fire.coupling_type: passive, lagged or synchronous
     std::string coupling_type         = "lagged";
     /// erf.fire.heat_flux_alfg: e-folding height of the injected heat [m]

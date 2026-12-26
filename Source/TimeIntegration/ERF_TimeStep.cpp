@@ -417,7 +417,7 @@ ERF::timeStep (int lev, double time, int /*iteration*/)
         }
 #ifdef ERF_USE_FIRE
         // A fire on a finer level has reached this time too; its fields take the same time
-        if (m_fire_coupler && m_fire_coupler->level() > lev) {
+        if (m_fire_coupler && m_fire_coupler->step_level(finest_level) > lev) {
             m_fire_coupler->set_fields_time(t_new[lev]);
         }
 #endif

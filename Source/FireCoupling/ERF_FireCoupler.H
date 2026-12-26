@@ -102,6 +102,15 @@ public:
      * @param[in] ba2d            The level's boxes coarsened to one cell in z
      * @param[in] geom            Geometry of the level
      * @param[in] precip_sources  The microphysics surface precipitation accumulators of the level
+     * @param[in] finer_levels    The levels above it, coarsest first (erf.fire.finest_level_coupling), or
+     *                            nullptr. The fluxes of this step are averaged onto their columns, and the
+     *                            finer levels inject them over the substeps that follow, inside the same
+     *                            interval. The buffers are rebuilt here every step, on whatever boxes those
+     *                            levels have, so a regrid before the step and a restart need nothing more.
+     * @param[in] substep, num_substeps  With erf.fire.advance_with_finer_level, which step of the finer
+     *                            level this is (from 1) and how many make one step of the fire grid's level:
+     *                            time and dt are then the finer level's, and the lagged fluxes of the fire
+     *                            grid's level become the mean over the substeps so far
      */
     void advance (double time, double dt,
                   const amrex::MultiFab& S_old,
@@ -110,7 +119,27 @@ public:
                   const amrex::MultiFab& z_phys_cc,
                   const amrex::BoxArray& ba2d,
                   const amrex::Geometry& geom,
-                  const SurfacePrecipAccumulationSources& precip_sources);
+                  const SurfacePrecipAccumulationSources& precip_sources,
+                  const std::vector<FireFinerLevel>* finer_levels = nullptr,
+                  int substep = 1, int num_substeps = 1);
+
+    /// The level whose steps the fire takes: its grid's, or the one above it with
+    /// erf.fire.advance_with_finer_level, once that level exists. Before then (no refinement indicator
+    /// at the start, and nothing burned yet for erf.fire.refine_margin to follow) the fire steps with
+    /// its own level, so that a delayed ignition happens and makes the level.
+    int step_level (int finest_level) const
+    {
+        return (m_params.advance_with_finer_level && finest_level > m_lev) ? m_lev + 1 : m_lev;
+    }
+
+    /**
+     * @brief Put the fluxes of the last fire step on the finer levels' present boxes
+     *
+     * With erf.fire.advance_with_finer_level the finer level injects the fluxes of the fire step
+     * before its own, so the first step after a regrid needs them on the new boxes. Called before the
+     * finer levels step; does nothing where the boxes are the same.
+     */
+    void refresh_finer_fluxes (const std::vector<FireFinerLevel>& finer_levels);
 
     /**
      * @brief Inject the lagged fire heat, vapor and smoke into the cell sources
@@ -131,6 +160,7 @@ public:
      * @param[in]     geom          Geometry of the level
      * @param[in]     has_moisture  The vapor source exists
      * @param[in]     step          Step of the level, for the debug output
+     * @param[in]     lev           The level, -1 for the fire grid's
      */
     void add_sources (amrex::MultiFab& cc_source,
                       const amrex::MultiFab& S_old,
@@ -138,7 +168,34 @@ public:
                       const amrex::MultiFab* z_phys_nd,
                       const amrex::Geometry& geom,
                       bool has_moisture,
-                      int step);
+                      int step,
+                      int lev = -1);
+
+    /// Whether level lev takes the fire's fluxes: the fire grid's level, and with
+    /// erf.fire.finest_level_coupling every level above it.
+    bool injects_on (int lev) const { return lev == m_lev || finer_index(lev) >= 0; }
+
+    /**
+     * @brief The box the level above the fire grid's should have (erf.fire.refine_margin)
+     *
+     * In cells of the fire grid's level, over the full depth. The columns that hold a burned
+     * fire cell (level set below zero, still burning or not) are never left outside: the box they
+     * need is their bounding box grown by the margins. The present box stays while it contains that box and no side is
+     * more than two snaps beyond it; otherwise the new box is the needed one, enlarged to multiples
+     * of erf.fire.refine_snap. Cells added by a regrid are thus at least a margin away from the fire.
+     * Depends only on the level set and the present box, both in the checkpoint.
+     *
+     * @param[in] current  The present box of the level above, coarsened to the fire grid's level
+     *                     (empty when there is none)
+     * @param[in] geom     Geometry of the fire grid's level
+     * @param[in] time     Time of the regrid check [s], for the log
+     * @param[in] within   The box stays inside this one, in cells of the fire grid's level: the region of
+     *                     the finer level's init file, or the domain. Stops when nothing is left.
+     * @return the box, or an empty one when there is nothing to follow yet: before the coupler is set
+     *         up, and before ignition when there is no present box
+     */
+    amrex::Box refined_box (const amrex::Box& current, const amrex::Geometry& geom, amrex::Real time,
+                            const amrex::Box& within) const;
 
     /**
      * @brief Write the fire to a checkpoint: the engine's state
@@ -224,17 +281,56 @@ public:
      *        outside the fire region. Allocated at initialize, so never null afterwards.
      */
     const amrex::MultiFab* get_Q_atm_prev () const { return m_Q_atm_prev.get(); }
+    /// The same on level lev: the fire grid's, or a finer one that injects_on() accepts.
+    const amrex::MultiFab* get_Q_atm_prev (int lev) const
+    {
+        const int n = finer_index(lev);
+        return (n >= 0) ? m_finer[n].sensible.get() : m_Q_atm_prev.get();
+    }
     /// Latent heat flux [W/m2] of the previous fire step, laid out as get_Q_atm_prev().
     const amrex::MultiFab* get_Q_lat_atm_prev () const { return m_Q_lat_atm_prev.get(); }
 
 private:
+    /// erf.fire.region: a copy of src, a field of the fire grid's level, on the fire grid's own
+    /// columns (m_ba_cols), with src's index type, components and ghost cells
+    amrex::MultiFab on_fire_columns (const amrex::MultiFab& src) const;
+    /// Average a fire-grid field onto the columns of the fire grid's level; zero outside erf.fire.region
+    void average_to_level (amrex::MultiFab& dst, const amrex::MultiFab& fire_field) const;
+
     /// Average the engine's fluxes onto the atmospheric columns for the next step.
-    void update_flux_buffer (const amrex::Geometry& geom_atm);
+    void update_flux_buffer (const amrex::Geometry& geom_atm,
+                             const std::vector<FireFinerLevel>* finer_levels,
+                             int substep);
+    /// Average the engine's fluxes onto the columns of the finer levels (m_finer).
+    void update_finer_fluxes (const FireFluxes& fluxes, const std::vector<FireFinerLevel>& finer_levels);
+
+    /// The fluxes on the columns of one level above the fire grid's
+    struct FinerFlux
+    {
+        int lev;
+        amrex::BoxArray ba;           ///< the level's boxes these arrays were made for
+        FireGridOverFinerLevel over;  ///< the fire cells under them
+        std::unique_ptr<amrex::MultiFab> sensible;       ///< [W/m2]
+        std::unique_ptr<amrex::MultiFab> latent;         ///< [W/m2]
+        std::unique_ptr<amrex::MultiFab> on_fire_cells;  ///< work array on over's cells
+    };
+    std::vector<FinerFlux> m_finer;  ///< erf.fire.finest_level_coupling, refilled every fire step; empty otherwise
+
+    /// Whether m_finer was made for these levels and their present boxes
+    bool finer_fluxes_fit (const std::vector<FireFinerLevel>& finer_levels) const;
+
+    /// Index of level lev in m_finer, -1 when it is not there
+    int finer_index (int lev) const
+    {
+        for (int n = 0; n < static_cast<int>(m_finer.size()); ++n) { if (m_finer[n].lev == lev) { return n; } }
+        return -1;
+    }
 
     FireCouplingParams          m_params;
     std::unique_ptr<FireEngine> m_engine;
     FireGrid                    m_fg;
     int                         m_lev = 0;
+    amrex::BoxArray             m_ba_cols;    ///< erf.fire.region: the columns under the fire grid's boxes; empty without it
     amrex::Geometry             m_geom_atm;   ///< geometry of the fire grid's level
     double                      m_fields_time = 0.0;  ///< the time the engine's fields belong to (fields_time())
 
@@ -246,6 +342,10 @@ private:
     // level they hold zero.
     std::unique_ptr<amrex::MultiFab> m_Q_atm_prev;      ///< sensible [W/m2]
     std::unique_ptr<amrex::MultiFab> m_Q_lat_atm_prev;  ///< latent   [W/m2]
+
+    mutable bool m_refine_log_started = false;  ///< this run has written to erf.fire.refine_log_file (I/O rank)
+    bool m_restarted = false;                   ///< read_checkpoint() was called: the log goes on
+    int  m_num_steps = 0;                       ///< fire steps taken since the start of the first run
 
     std::vector<std::string> m_plot_var_names;  ///< FireEngine::plot_var_names(), read at construction
 };

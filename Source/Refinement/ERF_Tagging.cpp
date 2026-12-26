@@ -69,6 +69,69 @@ moist_comp_for_field (const MoistureComponentIndices& mi, const std::string& f)
 
 } // namespace
 
+#ifdef ERF_USE_FIRE
+/**
+ * Tag the rectangle that follows the fire (erf.fire.refine_margin)
+ *
+ * @param[in]     levc    level to tag at
+ * @param[in,out] tags    tags of that level
+ * @param[in]     time    current time
+ * @param[in]     within  the rectangle is cut to this box, in cells of level levc
+ * @return false when there is nothing to follow: no tags are set
+ */
+bool
+ERF::tag_fire_box (int levc, TagBoxArray& tags, Real time, const Box& within)
+{
+    const char tagval = TagBox::SET;
+    bool tagged = false;
+    if (m_fire_coupler && levc == m_fire_coupler->params().anchor_level &&
+        !m_fire_coupler->params().refine_margin.empty())
+    {
+        Box current;
+        if (levc < finest_level) { current = amrex::coarsen(grids[levc+1].minimalBox(), ref_ratio[levc]); }
+        Box target = m_fire_coupler->refined_box(current, geom[levc], time, within);
+        if (target.ok()) {
+            tagged = true;
+            auto const& tag_ma = tags.arrays();
+            const Box tag_box = target;
+            ParallelFor(tags, [=] AMREX_GPU_DEVICE (int bi, int i, int j, int k) noexcept
+            {
+                if (tag_box.contains(i,j,k)) { tag_ma[bi](i,j,k) = tagval; }
+            });
+            Gpu::streamSynchronize();
+
+            // Another indicator may still tag cells: the level is then the union of the two, which
+            // must be one rectangle for the fire's coupling
+            const int big = std::numeric_limits<int>::max();
+            auto r = ParReduce(TypeList<ReduceOpSum,ReduceOpMin,ReduceOpMin,ReduceOpMin,ReduceOpMax,ReduceOpMax,ReduceOpMax>{},
+                               TypeList<Long,int,int,int,int,int,int>{}, tags, IntVect(0),
+                [=] AMREX_GPU_DEVICE (int bi, int i, int j, int k) noexcept -> GpuTuple<Long,int,int,int,int,int,int>
+                {
+                    if (tag_ma[bi](i,j,k) != TagBox::CLEAR) { return {1, i, j, k, i, j, k}; }
+                    return {0, big, big, big, -big, -big, -big};
+                });
+            Long num = amrex::get<0>(r);
+            GpuArray<int,3> lo{amrex::get<1>(r), amrex::get<2>(r), amrex::get<3>(r)};
+            GpuArray<int,3> hi{amrex::get<4>(r), amrex::get<5>(r), amrex::get<6>(r)};
+            ParallelDescriptor::ReduceLongSum(num);
+            ParallelDescriptor::ReduceIntMin(lo.data(), 3);
+            ParallelDescriptor::ReduceIntMax(hi.data(), 3);
+            const Box all(IntVect(lo[0], lo[1], lo[2]), IntVect(hi[0], hi[1], hi[2]));
+            if (num != all.numPts()) {
+                Vector<std::string> names;
+                ParmParse(pp_prefix).queryarr("refinement_indicators", names);
+                std::string list;
+                for (const auto& n : names) { list += (list.empty() ? "" : ", ") + n; }
+                Abort("[FIRE] erf.fire.refine_margin: a refinement indicator (erf.refinement_indicators = " + list
+                      + ") still tags cells outside the box that follows the fire, and together they do not form one"
+                        " rectangle. Give the indicator an end_time.");
+            }
+        }
+    }
+    return tagged;
+}
+#endif
+
 /**
  * Function to tag cells for refinement -- this overrides the pure virtual function in AmrCore
  *
@@ -81,6 +144,9 @@ void
 ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
 {
     const char tagval = TagBox::SET;
+#ifdef ERF_USE_FIRE
+    bool fire_box_checked = false; // once per call: each check is a row of erf.fire.refine_log_file
+#endif
 
 #ifdef ERF_USE_NETCDF
     if ((solverChoice.init_type == InitType::WRFInput) || (solverChoice.init_type == InitType::Metgrid)) {
@@ -94,6 +160,25 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
         // The met_em files at a level are successive times of a single nest, so only the first
         // one defines a box there.
         const int num_subdomains = num_nest_init_files(levc+1);
+
+#ifdef ERF_USE_FIRE
+        // The level has read its own file and follows the fire inside that file's region
+        if (regrid_keep_file_maps && solverChoice.init_type == InitType::WRFInput && num_subdomains == 1 &&
+            levc < finest_level && have_read_nc_init_file[levc+1][0])
+        {
+            Box within = wrfinput_file_box(levc+1, 0);
+            within.coarsen(IntVect(ref_ratio[levc][0], ref_ratio[levc][1], 1));
+            within.setRange(2, geom[levc].Domain().smallEnd(2), geom[levc].Domain().length(2));
+            fire_box_checked = true;
+            if (tag_fire_box(levc, tags, time, within)) {
+                // The tags give the grids from here on, not the nest's own box (MakeNewGridsWithWRF)
+                if (levc + 1 < static_cast<int>(active_wrf_boxes_at_level.size())) {
+                    active_wrf_boxes_at_level[levc+1].clear();
+                }
+                return;
+            }
+        }
+#endif
 
         if (!nc_init_file[levc+1].empty())
         {
@@ -501,6 +586,14 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
         });
         Gpu::streamSynchronize();
     } // loop over criteria
+
+#ifdef ERF_USE_FIRE
+    // ********************************************************************************************
+    // One rectangle that follows the fire (erf.fire.refine_margin). Added to the indicators above:
+    //    a box of theirs that sets the grids at the start needs an end_time to let go of them
+    // ********************************************************************************************
+    if (!fire_box_checked) { tag_fire_box(levc, tags, time, geom[levc].Domain()); }
+#endif
 
     // ********************************************************************************************
     // Refinement based on 2d distance from the "eye" which is defined here as the (x,y) location of

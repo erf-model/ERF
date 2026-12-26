@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <memory>
 #include <string>
@@ -2962,4 +2963,65 @@ TEST(SurfaceLayer, ConstantAndCoupledSurfaceCurrentsAreRejectedTogether)
                              Real(0.0), false, RdoCp, false, true);
     }, "cannot be combined");
     pp.remove("most.surface_current");
+}
+
+// Motivation: with erf.noahmp_land_from_level0 a finer level keeps its roughness, but a regrid
+// interpolated it from level 0's z0, which the land model's stress has replaced by then, so the
+// drag of the whole level changed. It must be the file's roughness every time.
+TEST(SurfaceLayer, FinerLevelKeepsTheFilesRoughnessWhenItIsMadeAgain)
+{
+    using namespace erf_surface_layer_test;
+    SurfaceLayerFields coarse;
+    const IntVect rr(2, 2, 1);
+    SurfaceLayerFields fine(amrex::refine(coarse.geom, rr), false, RhoQ1_comp + 1,
+                            BoxArray(amrex::refine(coarse.domain, rr)));
+
+    const std::string fname =
+        erf_gtest_temp_path("erf_surface_layer_finer_z0_" + std::to_string(sizeof(Real))).string() + ".txt";
+    if (ParallelDescriptor::IOProcessor()) {
+        std::ofstream f(fname);
+        f << std::setprecision(17);
+        // enough points for a domain whose indices do not start at 0, as this one's
+        for (int j = 0; j <= coarse.domain.bigEnd(1) + 1; ++j) {
+            for (int i = 0; i <= coarse.domain.bigEnd(0) + 1; ++i) {
+                f << coarse.geom.ProbLo(0) + i*coarse.geom.CellSize(0) << " "
+                  << coarse.geom.ProbLo(1) + j*coarse.geom.CellSize(1) << " 0.2\n";
+            }
+        }
+    }
+    ParallelDescriptor::Barrier();
+
+    const std::string prefix = "surface_layer_finer_z0_test";
+    ParmParse pp(prefix);
+    pp.add("most.surf_temp", test_surface_temperature);
+    pp.add("most.zref", Real(0.5) * coarse.geom.CellSize(2));
+    pp.add("most.roughness_file_name", fname);
+
+    for (const bool land_from_level0 : {true, false}) {
+        ParmParse("erf").add("noahmp_land_from_level0", land_from_level0);
+        Vector<Geometry> geoms{coarse.geom, fine.geom};
+        Vector<std::unique_ptr<MultiFab>> no_qv(2), z_phys_nd(2);
+        bool rotate = false;
+        const Orientation zlo(Direction::z, Orientation::low);
+        SurfaceLayer layer(zlo, geoms, rotate, prefix, no_qv, z_phys_nd, Vector<Vector<Real>>{},
+                           MeshType::ConstantDz, TerrainType::None, TurbChoice{}, RdoCp,
+                           0.0, 0.0, 0.0, Vector<const eb_*>{}, nullptr, false);
+        layer.set_surface_layer_faces(active_faces({zlo}));
+        std::unique_ptr<MultiFab> no_qr;
+        auto make = [&] (int lev, SurfaceLayerFields& f) {
+            layer.make_SurfaceLayer_at_level(lev, 2, f.state, f.theta, no_qv[lev], no_qr, z_phys_nd[lev],
+                                             nullptr, nullptr, nullptr, {}, {}, {}, {}, f.sst_data, f.tsk_data, f.lmask);
+        };
+        make(0, coarse);
+        make(1, fine);
+        EXPECT_NEAR(layer.get_z0(1)->min(0), 0.2, 1.0e-6);
+        layer.get_z0(0)->setVal(Real(0.3));   // what the land model's stress gives on level 0
+        make(1, fine);                        // a regrid
+        const double expected = land_from_level0 ? 0.2 : 0.3;   // off: as before, level 0's own z0
+        EXPECT_NEAR(layer.get_z0(1)->min(0), expected, 1.0e-6);
+        EXPECT_NEAR(layer.get_z0(1)->max(0), expected, 1.0e-6);
+        ParmParse("erf").remove("noahmp_land_from_level0");
+    }
+    ParallelDescriptor::Barrier();
+    if (ParallelDescriptor::IOProcessor()) { std::remove(fname.c_str()); }
 }

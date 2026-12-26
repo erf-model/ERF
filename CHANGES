@@ -1,4 +1,15 @@
 #26.12
+    -- Fire coupling: the fire grid can stay on a coarser level while a finer level covers
+       the fire, reads the finer wind and heats every level
+       (erf.fire.finest_level_coupling), step with that level
+       (erf.fire.advance_with_finer_level) and cover part of its own (erf.fire.region).
+       The finer level can follow the fire (erf.fire.refine_margin, refine_snap,
+       refine_top_cells, refine_log_file). erf.regrid_keep_file_maps: a level with its own
+       wrfinput keeps that file's terrain and land when it regrids;
+       erf.noahmp_land_from_level0: finer levels use level 0's land model with their own
+       drag. All off by default; runs without them do not change.
+    -- A regrid keeps the radiative heating and fluxes of the last radiation step. They were
+       zero on the new grids until the next one (RRTMGP with erf.rad_freq_in_steps > 1).
     -- Moist pseudo-incompressible levels: the constraint holds rho theta_m = rho theta
        (1 + R_v/R_d q_v) at rho0 theta_m0, the quantity whose equation of state gives the
        base-state pressure p0, instead of the dry rho theta at rho0 theta0. The initial

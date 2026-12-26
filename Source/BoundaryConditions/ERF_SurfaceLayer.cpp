@@ -1645,6 +1645,8 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
     // touching the surface holds are marked in m_lsm_held_columns, so such a column reads
     // the grid's nearest column too (LsmFluxColumn).  Level 0 has no coarse/fine boundary,
     // and in_domain alone suffices.
+    // The level's own wind sets the stress: only heat and moisture come from the land model
+    const bool own_drag = m_fine_levels_own_drag && lev > 0;
     const bool has_lsm_flux_source = m_has_lsm_fluxes || (use_surface_model && surf_model_fluxes);
     const iMultiFab* held_columns =
         (has_lsm_flux_source && lev < m_lsm_held_columns.size() && !m_lsm_held_columns[lev].empty())
@@ -2010,8 +2012,8 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
                 int is_land_lo = (lmask_arr) ? lmask_arr(i-1,j,0) : 1;
                 const int ihi = flux_col.i(i  ,j), jhi = flux_col.j(i  ,j);
                 const int ilo = flux_col.i(i-1,j), jlo = flux_col.j(i-1,j);
-                const bool has_land_and_flux_hi = (is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
-                const bool has_land_and_flux_lo = (is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
+                const bool has_land_and_flux_hi = (!own_drag && is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
+                const bool has_land_and_flux_lo = (!own_drag && is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
                 if (has_land_and_flux_hi || has_land_and_flux_lo) {
                     const Real rho_hi = cons_arr(i  ,j,k,Rho_comp);
                     const Real rho_lo = cons_arr(i-1,j,k,Rho_comp);
@@ -2080,8 +2082,8 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
                 int is_land_lo = (lmask_arr) ? lmask_arr(i,j-1,0) : 1;
                 const int ihi = flux_col.i(i,j  ), jhi = flux_col.j(i,j  );
                 const int ilo = flux_col.i(i,j-1), jlo = flux_col.j(i,j-1);
-                const bool has_land_and_flux_hi = (is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
-                const bool has_land_and_flux_lo = (is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
+                const bool has_land_and_flux_hi = (!own_drag && is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
+                const bool has_land_and_flux_lo = (!own_drag && is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
                 if (has_land_and_flux_hi || has_land_and_flux_lo) {
                     const Real rho_hi = cons_arr(i,j  ,k,Rho_comp);
                     const Real rho_lo = cons_arr(i,j-1,k,Rho_comp);
@@ -2523,6 +2525,8 @@ SurfaceLayer::compute_sfc_params_from_lsm_fluxes (const int& lev,
 
     Real eps = std::numeric_limits<amrex::Real>::epsilon();
     bool has_moisture = use_moisture;
+    const bool own_drag = m_fine_levels_own_drag && lev > 0;
+    const similarity_funs sfuns = m_sfuns;
     const int klo = m_geom[lev].Domain().smallEnd(2);
     const auto *const umm_ptr  = m_ma.get_average(lev,6); // horizontal velocity magnitude
     const auto *const zref_ptr = m_ma.get_zref(lev);     // reference height
@@ -2599,6 +2603,11 @@ SurfaceLayer::compute_sfc_params_from_lsm_fluxes (const int& lev,
                 Real tau = std::sqrt( lsm_tau13_arr(li,lj,0)*lsm_tau13_arr(li,lj,0)
                                     + lsm_tau23_arr(li,lj,0)*lsm_tau23_arr(li,lj,0) );
                 u_star_arr(i,j,0) = amrex::max(std::sqrt(tau),eps);
+                if (own_drag) {
+                    // u* of the log law with this level's wind and roughness, for the given fluxes
+                    u_star_arr(i,j,0) = ustar_from_fluxes(sfuns, zref_arr(i,j,0), z0_arr(i,j,0), umm_arr(i,j,0),
+                                                          Thv, t_flux*(one + epsv*qv) + epsv*Thd*q_flux);
+                }
                 if (t_flux>=zero) {
                     t_star_arr(i,j,0) = amrex::min(-t_flux / u_star_arr(i,j,0),-eps);
                 } else {
@@ -2613,8 +2622,10 @@ SurfaceLayer::compute_sfc_params_from_lsm_fluxes (const int& lev,
                 tstv = (tstv >= zero) ? amrex::max(tstv, eps) : amrex::min(tstv, -eps);
                 olen_arr(i,j,0) = ( u_star_arr(i,j,0) * u_star_arr(i,j,0) * Thv ) /
                                   ( KAPPA * CONST_GRAV * tstv );
-                z0_arr(i,j,0)   = Compute_roughness(zref_arr(i,j,0),   olen_arr(i,j,0),
-                                                    umm_arr(i,j,0), u_star_arr(i,j,0));
+                if (!own_drag) {
+                    z0_arr(i,j,0)   = Compute_roughness(zref_arr(i,j,0),   olen_arr(i,j,0),
+                                                        umm_arr(i,j,0), u_star_arr(i,j,0));
+                }
                 if (w_star_arr) {
                     w_star_arr(i,j,0) = calc_wstar(u_star_arr(i,j,0), t_star_arr(i,j,0),
                                                    q_star_arr(i,j,0), pblh_arr(i,j,0),
@@ -4312,6 +4323,11 @@ SurfaceLayer::read_custom_roughness (const int& lev,
         // coarse patch and its z slopes.
         if (!is_eb) { ratio[2] = 1; }
 
+        // With erf.noahmp_land_from_level0 a finer level keeps its roughness, while level 0's
+        // follows its land model: take the file's own values, or a level remade during the run
+        // would get another roughness than it had
+        const MultiFab& z0_crse = m_z0_file.ok() ? m_z0_file : z_0[0];
+
         // Interpolate from the coarsest grid. InterpFromCoarseLevel copies z_0[0] onto
         // coarse patches laid out like the fine boxes and fills the physical ghosts; a raw
         // MFInterpolater::interp call would need z_0[0] to share z_0[lev]'s box ownership,
@@ -4321,7 +4337,7 @@ SurfaceLayer::read_custom_roughness (const int& lev,
         PhysBCFunct<GpuBndryFuncFab<FabFillNoOp>>
             cbc(m_geom[0], bcr, bndry_func), fbc(m_geom[lev], bcr, bndry_func);
         InterpFromCoarseLevel(z_0[lev], z_0[lev].nGrowVect(), Real(0.0),
-                             z_0[0], 0, 0, 1, m_geom[0], m_geom[lev],
+                             z0_crse, 0, 0, 1, m_geom[0], m_geom[lev],
                              cbc, 0, fbc, 0, ratio, interp, bcr, 0);
     }
 
@@ -4330,6 +4346,11 @@ SurfaceLayer::read_custom_roughness (const int& lev,
     // does not fill a roughness that is never rewritten, so fill them here once
     if (m_terrain_type == TerrainType::EB || m_face.coordDir() == 2) {
         fill_planar_boundary(lev, z_0[lev]);
+    }
+
+    if (lev == 0 && m_fine_levels_own_drag) {
+        m_z0_file.define(z_0[0].boxArray(), z_0[0].DistributionMap(), 1, z_0[0].nGrowVect());
+        MultiFab::Copy(m_z0_file, z_0[0], 0, 0, 1, z_0[0].nGrowVect());
     }
 }
 

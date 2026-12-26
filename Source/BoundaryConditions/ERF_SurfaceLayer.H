@@ -849,6 +849,7 @@ public:
       AMREX_ALWAYS_ASSERT((n_valid_lsm_flux==0 || n_valid_lsm_flux>=4 ||
                            (n_valid_lsm_flux==1 && has_soil_t_flux)));
       if (n_valid_lsm_flux>=4) { m_has_lsm_fluxes = true; }
+      amrex::ParmParse("erf").query("noahmp_land_from_level0", m_fine_levels_own_drag);
 
       const bool use_sst = (!m_sst_lev[lev].empty() && m_sst_lev[lev][0]);
       const bool use_tsk = (!m_tsk_lev[lev].empty() && m_tsk_lev[lev][0]);
@@ -2319,6 +2320,13 @@ private:
 
   bool use_moisture;
   bool m_has_lsm_fluxes = false;
+  // erf.noahmp_land_from_level0: a finer level takes the heat and moisture fluxes of the
+  // level-0 land model, but not its stress, which belongs to the level-0 wind and terrain:
+  // u* follows from the level's own wind and roughness.
+  bool m_fine_levels_own_drag = false;
+  // With it and one roughness file: level 0's roughness as read, which the finer levels take
+  // at every regrid (level 0's own z_0 is recomputed from its land model's stress)
+  amrex::MultiFab m_z0_file;
   bool m_has_lsm_tsurf  = false;
   int  m_lsm_tsurf_indx = -1;
   bool m_lsm_tsurf_is_theta = false;

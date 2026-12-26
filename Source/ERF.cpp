@@ -3524,9 +3524,10 @@ ERF::InitData_post ()
                                             : SurfacePrecipAccumulationSources{});
         }
         // The engine's own start-up once the run's end is known. max_step counts
-        // level-0 steps, and the fire takes one step per step of its own level.
+        // level-0 steps, and the fire takes one step per step of its own level, or of the
+        // one above it with erf.fire.advance_with_finer_level.
         int fire_steps_per_coarse_step = 1;
-        for (int l = 1; l <= fire_lev; ++l) { fire_steps_per_coarse_step *= nsubsteps[l]; }
+        for (int l = 1; l <= m_fire_coupler->step_level(max_level); ++l) { fire_steps_per_coarse_step *= nsubsteps[l]; }
         // stop_time is on the absolute clock (it includes start_time, an epoch time with
         // start_datetime); the engine counts elapsed time, so give it the run's length
         const amrex::Real fire_stop = (stop_time < std::numeric_limits<double>::max())
@@ -3536,7 +3537,7 @@ ERF::InitData_post ()
 
         if (restart_chkfile != "") {
             // the engine's state, then the coupling's lagged fluxes
-            m_fire_coupler->read_checkpoint(restart_chkfile, max_level, istep[fire_lev]);
+            m_fire_coupler->read_checkpoint(restart_chkfile, max_level, istep[m_fire_coupler->step_level(finest_level)]);
         }
     }
 #endif
@@ -5015,6 +5016,7 @@ ERF::initializeFire (const int& /*a_nlevsmax*/ /*!< number of AMR levels */)
         }
     }
     if (!m_fire_params.enable) { return; }
+    check_fire_refinement();
 
     // Contracts between the fire inputs and the solver inputs, checked here
     // where ReadParameters() has filled solverChoice and before any level is
@@ -5080,6 +5082,74 @@ ERF::initializeFire (const int& /*a_nlevsmax*/ /*!< number of AMR levels */)
 #endif
 }
 
+#ifdef ERF_USE_FIRE
+// The inputs of a fire coupled to finer levels against the grid's, before any level is built.
+// Each of these would otherwise stop the run at the first regrid or fire step after ignition,
+// or be ignored without a message.
+void
+ERF::check_fire_refinement ()
+{
+    const FireCouplingParams& p = m_fire_params;
+    auto fail = [] (const std::string& msg) { amrex::Abort("[FIRE] " + msg); };
+
+    if (p.finest_level_coupling && p.anchor_level >= 0) {
+        int ratio = 1;
+        for (int l = p.anchor_level; l < max_level; ++l) {
+            ratio *= ref_ratio[l][0];
+            if (p.grid_ratio % ratio != 0) {
+                fail("erf.fire.finest_level_coupling: erf.fire.grid_ratio = " + std::to_string(p.grid_ratio)
+                     + " must be a multiple of the refinement ratio " + std::to_string(ratio)
+                     + " between the fire grid's level and level " + std::to_string(l+1));
+            }
+        }
+        if (max_level > p.anchor_level && solverChoice.coupling_type == CouplingType::TwoWay &&
+            solverChoice.terrain_type != TerrainType::None) {
+            Print() << "[FIRE] WARNING: erf.fire.finest_level_coupling over terrain with erf.coupling_type = TwoWay"
+                       " (the default): a 1 km / 111 m run over steep terrain failed at the edge of the refined"
+                       " level. Use erf.coupling_type = OneWay.\n";
+        }
+    }
+    if (!p.region.empty()) {
+        bool dust = false;
+        ParmParse("erf.dust").query("enable", dust);
+        if (dust) {
+            fail("erf.fire.region cannot be combined with erf.dust.enable = true: the dust grid takes the fire's"
+                 " fields by index, and the region's fire grid is numbered from its own corner");
+        }
+    }
+
+    if (p.refine_margin.empty()) { return; }
+    // FireCouplingParams::read has checked that the fire grid is on level 0 and max_level = 1
+    if (regrid_int <= 0) {
+        fail("erf.fire.refine_margin needs erf.regrid_int > 0 (got " + std::to_string(regrid_int)
+             + "): level 1 follows the fire at the regrids only");
+    }
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        if (nErrorBuf(0, d) != 0) {
+            fail("erf.fire.refine_margin needs amr.n_error_buf = 0 (got " + std::to_string(nErrorBuf(0, d))
+                 + "): the margins are the buffer around the fire");
+        }
+        const int block = amrex::max(1, blocking_factor[1][d] / ref_ratio[0][d]);
+        if (d < 2 && p.refine_snap % block != 0) {
+            fail("erf.fire.refine_snap must be a multiple of amr.blocking_factor / amr.ref_ratio = "
+                 + std::to_string(block) + ", got " + std::to_string(p.refine_snap));
+        }
+        if (d == 2 && p.refine_top_cells % block != 0 && p.refine_top_cells < geom[0].Domain().length(2)) {
+            fail("erf.fire.refine_top_cells must be a multiple of amr.blocking_factor / amr.ref_ratio in z = "
+                 + std::to_string(block) + ", got " + std::to_string(p.refine_top_cells));
+        }
+    }
+#ifdef ERF_USE_NETCDF
+    const int num_files = num_nest_init_files(1);
+    if (num_files > 0 && (solverChoice.init_type != InitType::WRFInput || num_files > 1 || !regrid_keep_file_maps)) {
+        fail("erf.fire.refine_margin: level 1 has an init file (erf.nc_init_file_1), whose whole region would stay"
+             " refined. This needs erf.init_type = WRFInput, one file on level 1 and"
+             " erf.regrid_keep_file_maps = true");
+    }
+#endif
+}
+#endif
+
 void
 ERF::initializeFlood (const int& /*a_nlevsmax*/ /*!< number of AMR levels */)
 {
@@ -5127,6 +5197,9 @@ ERF::restart ()
     // The nests that start with level 0 are in the checkpoint's grids; any other nest that
     // has started is placed again by the first regrid (see mark_started_nests_tagged).
     mark_started_nests_tagged();
+
+    // The maps of the levels that follow the fire, and their init files count as read
+    restore_file_maps();
 
 #ifdef ERF_USE_NETCDF
     //
@@ -5419,6 +5492,7 @@ ERF::ReadParameters ()
     {
         pp.queryAdd("regrid_level_0_on_restart", regrid_level_0_on_restart);
         pp.queryAdd("regrid_int", regrid_int);
+        pp.queryAdd("regrid_keep_file_maps", regrid_keep_file_maps);
         pp.queryAdd("check_file", check_file);
 
         // The regression tests use "amr.restart" and "amr.m_check_int" so we allow
@@ -5865,6 +5939,12 @@ ERF::ReadParameters ()
 #endif
 
     solverChoice.init_params(max_level,pp_prefix);
+
+    bool land_from_level0 = false;
+    ParmParse("erf").query("noahmp_land_from_level0", land_from_level0);
+    if (land_from_level0 && solverChoice.lsm_type != LandSurfaceType::NOAHMP) {
+        Abort("erf.noahmp_land_from_level0 = true needs erf.land_surface_model = NOAHMP");
+    }
 
     // A wrflowinp file and the custom binary surface files would both give the surface layer its SST
     if (!nc_low_file.empty() && solverChoice.custom_binary_surface_forcing) {

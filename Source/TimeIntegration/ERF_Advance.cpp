@@ -1,3 +1,4 @@
+#include <cmath>
 #include <ERF.H>
 #include <ERF_SurfaceLayer.H>
 #include "ERF_Constants.H"
@@ -644,14 +645,54 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     // humidity at k = 0 from the state before the dycore and, when the engine
     // asks for it, the surface precipitation accumulated through this step's
     // microphysics; it then holds the engine's fluxes for the next step.
-    if (m_fire_coupler && lev == m_fire_coupler->level()) {
-        const SurfacePrecipAccumulationSources precip_sources =
-            micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
-                  : SurfacePrecipAccumulationSources{};
-        m_fire_coupler->advance(time, dt_lev, S_old,
-                                vars_old[lev][Vars::xvel], vars_old[lev][Vars::yvel],
-                                vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel],
-                                *z_phys_cc[lev], ba2d[lev], Geom(lev), precip_sources);
+    //
+    // With erf.fire.finest_level_coupling the levels above the fire grid's give the wind where they
+    // cover the fire and take its fluxes. The fire advances with its grid's level (al), before those
+    // levels step, so vars_new holds their state at the start of the step; or, with
+    // erf.fire.advance_with_finer_level, with every step of the level above (lev = al + 1), after its
+    // dycore, on that level's state before it and on level al's state at the start of al's step.
+    // While that level does not exist the fire steps with its own (FireCoupler::step_level).
+    //
+    // A finer level can regrid between the fire's step and its own (level 2 inside level 1's step):
+    // every level that has a finer one puts the fluxes on the present boxes before that one steps.
+    if (m_fire_coupler) {
+        const int al = m_fire_coupler->level();
+        const int sl = m_fire_coupler->step_level(finest_level);
+        const bool use_finer = m_fire_coupler->params().finest_level_coupling;
+        if (lev == al || lev == sl || (use_finer && lev > al && lev < finest_level)) {
+            std::vector<FireFinerLevel> finer_levels;
+            if (use_finer) {
+                int ratio = 1;
+                for (int l = al+1; l <= finest_level; ++l) {
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(refRatio(l-1)[0] == refRatio(l-1)[1],
+                        "[FIRE] erf.fire.finest_level_coupling needs the same refinement ratio in x and y");
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(grids[l].minimalBox().smallEnd(2) == geom[l].Domain().smallEnd(2),
+                        "[FIRE] erf.fire.finest_level_coupling needs every finer level to start at the ground:"
+                        " the fire reads the wind and puts its heat there");
+                    ratio *= refRatio(l-1)[0];
+                    auto& vars = (l == lev) ? vars_old[l] : vars_new[l];
+                    finer_levels.push_back(FireFinerLevel{l, ratio, &vars[Vars::xvel], &vars[Vars::yvel],
+                                                          z_phys_cc[l].get(), z_phys_nd[l].get(), grids[l], geom[l],
+                                                          l == lev});  // filled at the start of its own step
+                }
+            }
+            if (lev == sl) {
+                // Which of level sl's steps inside level al's step this is, from 1 (iteration counts
+                // the level's steps from the start of the run)
+                const int substep = (sl > al) ? static_cast<int>(std::lround((time - t_old[al]) / dt_lev)) + 1 : 1;
+                const SurfacePrecipAccumulationSources precip_sources =
+                    micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(al)
+                          : SurfacePrecipAccumulationSources{};
+                m_fire_coupler->advance(time, dt_lev, vars_old[al][Vars::cons],
+                                        vars_old[al][Vars::xvel], vars_old[al][Vars::yvel],
+                                        vars_new[al][Vars::xvel], vars_new[al][Vars::yvel],
+                                        *z_phys_cc[al], ba2d[al], Geom(al), precip_sources,
+                                        use_finer ? &finer_levels : nullptr,
+                                        substep, (sl > al) ? nsubsteps[sl] : 1);
+            } else {
+                m_fire_coupler->refresh_finer_fluxes(finer_levels);
+            }
+        }
     }
 #endif
 

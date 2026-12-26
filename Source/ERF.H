@@ -352,6 +352,13 @@ public:
 
     void regrid (int lbase, amrex::Real time, bool initial = false) override;
 
+#ifdef ERF_USE_FIRE
+    //! Tag the rectangle that follows the fire (erf.fire.refine_margin), cut to the box within
+    bool tag_fire_box (int levc, amrex::TagBoxArray& tags, amrex::Real time, const amrex::Box& within);
+    //! Check the inputs of a fire coupled to finer levels against the grid's
+    void check_fire_refinement ();
+#endif
+
     // Fill mf (one component, one ghost cell) at level levc with the refinement field named
     //    field; returns whether its ghost cells were filled too
     bool compute_tag_field (int levc, const std::string& field, amrex::Real time,
@@ -3013,6 +3020,33 @@ private:
     std::unique_ptr<amrex::MultiFab> wrf_PHB; // Base geopotential
 
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> mf_PSFC;
+
+    // erf.regrid_keep_file_maps: the time-independent fields a level read from its own init file
+    //    (erf.nc_init_file_<lev>), kept over all of the file's region from the level's first regrid
+    //    on. RemakeLevel fills the cells a regrid adds from them rather than from the coarser
+    //    level. The level must start on the whole of the file's region. A checkpoint holds them once
+    //    they are kept (Level_<lev>/FileMap_*), so a restart may start on a smaller level.
+    bool regrid_keep_file_maps {false};
+    struct FileMaps {
+        bool saved = false;
+        std::unique_ptr<amrex::MultiFab> z_nd, psfc, lat, lon, sin_phi, cos_phi, sst, tsk;
+        amrex::Vector<std::unique_ptr<amrex::MultiFab>> mapfac;
+        std::unique_ptr<amrex::iMultiFab> lmask, underlying_lmask, land_type, soil_type;
+    };
+    amrex::Vector<FileMaps> file_maps;
+    void save_file_maps (int lev);
+    void write_file_maps (int lev, const std::string& checkpointname) const;
+    void restore_file_maps ();
+    [[nodiscard]] bool has_file_maps (int lev) const {
+        return lev < static_cast<int>(file_maps.size()) && file_maps[lev].saved;
+    }
+    //! Overwrite dst, where map covers it (ghost cells included), with map
+    template <class FAB>
+    void copy_file_map (amrex::FabArray<FAB>* dst, const amrex::FabArray<FAB>* map, int lev) const {
+        if (!dst || !map) { return; }
+        dst->ParallelCopy(*map, 0, 0, 1, map->nGrowVect(), dst->nGrowVect(), geom[lev].periodicity());
+        dst->FillBoundary(geom[lev].periodicity());
+    }
 
     // 2D BndryRegister output (for ingestion in AMR-Wind)
     static int         output_bndry_planes;

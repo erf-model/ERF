@@ -706,10 +706,10 @@ void ERF::advance_dycore (int level,
         // columns of the fire grid's level only
         const MultiFab* Q_fire_for_pbl = nullptr;
 #ifdef ERF_USE_FIRE
-        if (m_fire_coupler && level == m_fire_coupler->level() &&
+        if (m_fire_coupler && m_fire_coupler->injects_on(level) &&
             m_fire_coupler->params().injects_flux() &&
             tc.mrf_fire_thermal_excess) {
-            Q_fire_for_pbl = m_fire_coupler->get_Q_atm_prev();
+            Q_fire_for_pbl = m_fire_coupler->get_Q_atm_prev(level);
         }
 #endif
 
