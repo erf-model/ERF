@@ -61,8 +61,6 @@
 #include <ERF_PhysBCFunct.H>
 #include <ERF_WallScalarBC.H>
 #include <ERF_FillPatcher.H>
-#include <ERF_SampleData.H>
-#include <ERF_StationSampler.H>
 #include <ERF_ObsNudging.H>
 #include <ERF_ForestDrag.H>
 #include <ERF_MassSource.H>
@@ -125,6 +123,10 @@ class MultiBlockContainer;
 
 // Defined in BoundaryConditions/ERF_SurfaceLayer.H, which ERF.H does not need to include
 class SurfaceLayer;
+// Defined in IO/ERF_SampleData.H and IO/ERF_StationSampler.H, which ERF.H does not need to include
+struct LineSampler;
+struct PlaneSampler;
+class StationSampler;
 // Describes one component of a 2D plotfile; defined in
 // IO/ERF_Plotfile2DSampledLevel.H, which ERF.H does not need to include.
 namespace plotfile2d { struct Plotfile2DOutputDescriptor; }
@@ -3343,20 +3345,20 @@ private:
     // Elapsed time [s] before which the line and plane samplers write nothing
     double line_sampling_start_time = 0.0;
     double plane_sampling_start_time = 0.0;
-    std::unique_ptr<LineSampler> line_sampler = nullptr;
+    std::unique_ptr<LineSampler> line_sampler;
     // erf.sample_line / erf.sample_line_real: full-depth columns on level 0, written to logs
     // at the cadence of the other logs (erf.sum_interval / erf.sum_per)
-    std::unique_ptr<LineSampler> sample_line_sampler = nullptr;
+    std::unique_ptr<LineSampler> sample_line_sampler;
     // erf.sample_point / _real / _latlon: single cells, written to logs at the same cadence
-    std::unique_ptr<LineSampler> sample_point_sampler = nullptr;
-    std::unique_ptr<PlaneSampler> plane_sampler = nullptr;
+    std::unique_ptr<LineSampler> sample_point_sampler;
+    std::unique_ptr<PlaneSampler> plane_sampler;
 
     // Station time-series output
     int station_sampling_interval = -1;
     amrex::Real station_sampling_per = -one;
     // Elapsed time [s] before which no station row is written
     double station_sampling_start_time = 0.0;
-    std::unique_ptr<StationSampler> station_sampler = nullptr;
+    std::unique_ptr<StationSampler> station_sampler;
     // The 3D and 2D plot variables the stations need, in the order the fill
     // routines produce their components
     amrex::Vector<std::string> station_vars_3d;
