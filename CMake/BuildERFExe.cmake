@@ -146,6 +146,7 @@ function(build_erf_lib erf_lib_name)
                    ${SRC_DIR}/LandSurfaceModel/Noah-MP/ERF_NOAHMP_IO.cpp)
     target_compile_definitions(${erf_lib_name} PUBLIC ERF_USE_NOAHMP)
     target_link_libraries_system(${erf_lib_name} PUBLIC NoahMP::noahmp)
+    target_link_libraries(${erf_lib_name} PUBLIC Threads::Threads)
   endif()
 
   ########################### GPU defs for KOKKOS #################################

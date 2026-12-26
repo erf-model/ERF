@@ -4,10 +4,15 @@
  * host<->NoahmpIO copies come from the X-macros in ERF_NOAHMP_Fields.H.
  */
 
+#include <algorithm>
+#include <atomic>
 #include <iostream>
 #include <cmath>
 #include <limits>
+#include <thread>
+#include <vector>
 
+#include <AMReX_BLProfiler.H>
 #include <AMReX_Print.H>
 
 #include "ERF_NOAHMP.H"
@@ -26,6 +31,20 @@ namespace {
 namespace NoahInterpType {
     constexpr Real valid     = 0.0;
     constexpr Real undefined = 1.0;
+}
+
+// Run f(0) ... f(n-1), each once, on up to nthreads host threads (this one included).
+// Host work only: f must not touch the GPU, MPI or AMReX's memory arenas.
+template <typename F>
+void
+run_on_host_threads (const int n, const int nthreads, const F& f)
+{
+    std::atomic<int> next{0};
+    auto work = [&] () { for (int m = next++; m < n; m = next++) { f(m); } };
+    std::vector<std::thread> helpers;
+    for (int t = 1; t < std::min(n, nthreads); ++t) { helpers.emplace_back(work); }
+    work();
+    for (auto& h : helpers) { h.join(); }
 }
 } // namespace
 
@@ -567,7 +586,13 @@ NOAHMP::Advance_With_State (const int& lev,
         Vector<erf_noahmp::ClampedPrecipCell>   clamped_cells;
         Vector<erf_noahmp::InvariantPrecipCell> invariant_cells;
 
-        // Loop over blocks: ERF -> Noahmp, drive the land model, Noahmp -> ERF.
+        // The ground blocks of this rank: ERF -> Noahmp for all of them, then the land
+        // model, then Noahmp -> ERF. Each block owns its NoahmpIO object and buffers and
+        // each column is computed on its own, so the middle stage may run the blocks at the
+        // same time (erf.noahmp_host_threads). The other two use the GPU and stay serial.
+        struct GroundBlock { int idb; Box bx, gbx; erf_noahmp::NoahmpBlockViews views; };
+        std::vector<GroundBlock> blocks;
+
         int idb = 0;
         for (MFIter mfi(cons_in); mfi.isValid(); ++mfi, ++idb) {
 
@@ -593,12 +618,28 @@ NOAHMP::Advance_With_State (const int& lev,
                           cons_in, xvel_in, yvel_in, z_nd,
                           precip, clamped_cells, invariant_cells);
 
-            // (4) Drive Noah-MP. Mirror the authoritative counter into the block first.
+            // Mirror the authoritative counter into the block.
             blk.io->itimestep = m_itimestep;
-            blk.io->DriverMain();
 
-            // (5-6) NoahmpIO results -> pinned output -> ERF coupling fields.
-            read_results(mfi, blk, bx, gbx, cons_in);
+            blocks.push_back({idb, bx, gbx, blk});
+        }
+
+        // (4) Drive Noah-MP. The first firing writes start-up messages: keep it serial.
+        const int nblocks  = static_cast<int>(blocks.size());
+        const int nthreads = (m_itimestep <= 1) ? 1 : std::max(1, std::min(nblocks, m_host_threads));
+        {
+            BL_PROFILE("NOAHMP::DriverMain()");
+            run_on_host_threads(nblocks, nthreads,
+                                [&blocks] (int m) { blocks[m].views.io->DriverMain(); });
+        }
+
+        // (5-6) NoahmpIO results -> pinned output -> ERF coupling fields.
+        idb = 0;
+        std::size_t next_block = 0;
+        for (MFIter mfi(cons_in); mfi.isValid(); ++mfi, ++idb) {
+            if (next_block == blocks.size() || blocks[next_block].idb != idb) { continue; }
+            const GroundBlock& b = blocks[next_block++];
+            read_results(mfi, b.views, b.bx, b.gbx, cons_in);
         }
 
         // Retire the firing index only after every block has consumed it, so the first
@@ -614,6 +655,8 @@ NOAHMP::Advance_With_State (const int& lev,
         for (auto ivar = 0; ivar < LsmFlux_NOAHMP::NumVars; ++ivar) {
             lsm_fab_flux[ivar]->FillBoundary(m_geom.periodicity());
         }
-        Print () << "Noah-MP driver at level " << lev << " completed" << std::endl;
+        Print () << "Noah-MP driver at level " << lev << " completed";
+        if (nthreads > 1) { Print() << " (" << nblocks << " blocks on " << nthreads << " host threads)"; }
+        Print () << std::endl;
     }
 }

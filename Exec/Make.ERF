@@ -600,7 +600,7 @@ ifeq ($(USE_NOAHMP), TRUE)
   INCLUDE_LOCATIONS += $(ERF_LSM_NOAHMP_DIR)
 
   LIBRARY_LOCATIONS += $(NOAHMP_HOME)/drivers/erf/lib
-  LIBRARIES += -lnoahmp -lgfortran -lquadmath -lnetcdff
+  LIBRARIES += -lnoahmp -lgfortran -lquadmath -lnetcdff -pthread
 endif
 
 ERF_RAD_DIR = $(ERF_SOURCE_DIR)/Radiation
@@ -944,8 +944,11 @@ ERF_PREBUILD_TARGETS += build_noahmp
 # these flags, so changing NETCDF_INCFLAGS (e.g. by pointing PKG_CONFIG_PATH at a
 # different netCDF-Fortran) does not by itself trigger a recompile. Run
 # `make realclean`, or clean $(NOAHMP_HOME)/drivers/erf, when switching installs.
+# -frecursive (given through the environment, which the sub-make appends its flags to) keeps
+# the Fortran's local arrays off static memory: blocks may run on several host threads
+# (erf.noahmp_host_threads).
 build_noahmp:
-	$(MAKE) -C $(NOAHMP_HOME)/drivers/erf -f Makefile all_noahmp NOAHMP_PRECISION_FLAG="$(NOAHMP_PRECISION_FLAG)" $(NOAHMP_SUBMAKE_NETCDF)
+	FFLAGS_NOAHMP="-frecursive" $(MAKE) -C $(NOAHMP_HOME)/drivers/erf -f Makefile all_noahmp NOAHMP_PRECISION_FLAG="$(NOAHMP_PRECISION_FLAG)" $(NOAHMP_SUBMAKE_NETCDF)
 
 # Build Noah-MP (codegen + libnoahmp.a) before any ERF object; -j ignores the
 # all prereq order, so an order-only dependency is needed to enforce it.

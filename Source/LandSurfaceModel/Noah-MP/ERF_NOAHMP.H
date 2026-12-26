@@ -87,6 +87,8 @@ public:
         // ERF's (lmask_lev) does; see check_land_mask.
         amrex::ParmParse pp("erf");
         pp.query("noahmp_land_from_level0", m_land_from_level0);
+        pp.query("noahmp_host_threads", m_host_threads);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_host_threads >= 1, "erf.noahmp_host_threads must be at least 1");
         std::string mask_check = "abort";
         pp.query("noahmp_mask_check", mask_check);
         if (mask_check == "abort") {
@@ -479,6 +481,10 @@ private:
 
     // Canonical per-nest checkpoint identities for this level (parallel to nest_idx).
     std::vector<erf_wrf_nest::NoahmpRestartEntry> m_nest_identities;
+
+    // Host threads that run a rank's blocks of the land model at the same time
+    // (erf.noahmp_host_threads); no more than the blocks of a level are used.
+    int m_host_threads = 1;
 
     // Vector to store NoahmpIO objects at a level
     NoahmpIO_vector noahmpio_vect;
