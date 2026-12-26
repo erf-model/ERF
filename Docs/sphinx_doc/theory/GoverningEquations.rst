@@ -137,6 +137,28 @@ constraint is recovered with :math:`\theta_0` constant.  With heating or
 diffusion the right-hand side is a source term :math:`S` (see **Source
 term** below).
 
+**Moisture.**  The pressure follows
+:math:`\rho\theta_m = \rho\theta\,(1 + (R_v/R_d)\,q_v)`, and the base-state
+pressure :math:`p_0` is that of :math:`\rho_0\theta_{m0} = \rho_0\theta_0
+(1 + (R_v/R_d)\,q_{v0})`.  With moisture, :math:`\theta_0` stands for
+:math:`\theta_{m0}` and :math:`\rho\theta` for :math:`\rho\theta_m`
+throughout this section: the constraint is
+:math:`\nabla \cdot (\rho_0 \theta_{m0} \mathbf{u}) = S`, :math:`\beta =
+\rho_0\theta_{m0}/\rho`, the initial state, the drift correction and
+``PI DRIFT`` are on :math:`\rho\theta_m`, and :math:`Q` is the tendency of
+:math:`\rho\theta_m` at fixed :math:`q_v`, :math:`(1 + (R_v/R_d)\,q_v)` times
+that of :math:`\rho\theta`.  The density then carries the lower molecular
+weight of the vapor, so the buoyancy :math:`-(\rho(1 + q_t) - \rho_0(1 +
+q_{v0}))\,g` includes the vapor's.  The drift correction takes :math:`q_v`
+from the start of the step, since the moisture is updated after the
+projection of a stage; the vapor sources of the dycore (surface fluxes,
+nudging) are not in :math:`Q`, and are left to the drift correction.  On the
+Kessler moist bubble below, holding :math:`\rho\theta` instead of
+:math:`\rho\theta_m` left the density 1.2 % from the compressible one
+already in the initial state, and the vertical velocity 21 to 44 % from that
+of a converged compressible run (relative :math:`L^2` difference over 600 s);
+with :math:`\rho\theta_m` the difference is 6 to 12 %.
+
 **Projection.**  Both the anelastic and pseudo-incompressible
 projections can be written in terms of a face-centered weight
 :math:`\sigma`, with :math:`\sigma = \rho_0` (anelastic) or
@@ -322,17 +344,22 @@ applies the actual heating (as ``erf.lagged_mp_heating`` does, see
      C = -\frac{\partial_T q_s \, T R_d / (c_p p_0) + \partial_p q_s}
                {1 + \partial_T q_s \, L / c_p} \, w \frac{d p_0}{d z},
 
-  with :math:`dp_0/dz = -g \rho_0 (1 + q_{v0})`, and heats by
-  :math:`\rho (L/c_p) C \theta / T`;
-- elsewhere, the heating of the last step's microphysics (rain evaporation,
-  for one).
+  with :math:`dp_0/dz = -g \rho_0 (1 + q_{v0})`; with
+  :math:`d\theta = (L/c_p)(\theta/T)\,C\,dt` and :math:`dq_v = -C\,dt`, the
+  preview is the change of :math:`\rho\theta_m`,
+  :math:`\rho\,C\,\theta\,[(L/c_p)/T - (R_v/R_d)/(1 + (R_v/R_d)\,q_v)]`
+  as a :math:`\rho\theta` tendency;
+- elsewhere, the change of :math:`\rho\theta_m` by the last step's
+  microphysics (rain evaporation, for one), as ``erf.lagged_mp_heating``
+  keeps it.
 
 What the update applies of the stage previews (with RK2 their mean, with
 MidPoint the second stage's) is what is taken back out, and only the
 difference between the preview and the actual heating is left to the drift
 correction.  On the moist bubble of
 ``Tests/test_files/MoistBubble_Kessler_Restart`` (run to 600 s at
-:math:`\Delta t = 1` s) the departure of :math:`\rho\theta` from
+:math:`\Delta t = 1` s, with the constraint then on the dry
+:math:`\rho\theta`) the departure of :math:`\rho\theta` from
 :math:`\rho_0\theta_0` after the microphysics falls from
 :math:`1 \times 10^{-5}` without the preview to :math:`9 \times 10^{-7}`
 with the last step's heating everywhere and :math:`5 \times 10^{-7}`
@@ -342,7 +369,10 @@ The relative :math:`L^2` difference in :math:`w` from a converged
 compressible run falls by 7 to 13 % (from 0.24 to 0.21 at 300 s).  Later,
 the departure grows everywhere in the closed box to a few
 :math:`10^{-4}` with or without the preview, since the base state
-:math:`p_0` does not evolve with the net heating.
+:math:`p_0` does not evolve with the net heating.  With the constraint on
+:math:`\rho\theta_m` (see **Moisture** above), the departure of
+:math:`\rho\theta_m` is :math:`1 \times 10^{-6}` after 10 s and
+:math:`6 \times 10^{-6}` after 100 s.
 The preview is always on for a moist pseudo-incompressible level (not on
 an embedded-boundary mesh, where the constraint takes no source); it needs
 the microphysics after the dycore, so ``erf.moisture_tight_coupling`` is

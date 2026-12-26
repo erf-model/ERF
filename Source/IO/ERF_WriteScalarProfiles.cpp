@@ -142,7 +142,10 @@ ERF::sum_integrated_quantities (double time)
     // On pseudo-incompressible levels, the departure of (rho theta) from (rho0 theta0), which the
     // constraint div(rho0 theta0 u) = S keeps small: max over the valid cells (with fluid) of all
     // such levels of |rho theta - rho0 theta0| / (rho0 theta0), leaving out the cells covered by a
-    // finer level, whose data is the average of the finer level's
+    // finer level, whose data is the average of the finer level's.  With moisture, of rho theta_m
+    // = rho theta (1 + R_v/R_d q_v) from rho0 theta_m0, which the constraint holds.
+    const int  pi_qv_comp = solverChoice.moisture_indices.qv;
+    const bool pi_moist   = (solverChoice.moisture_type != MoistureType::None) && (pi_qv_comp >= 0);
     Real pi_drift = -one;
     for (int lev = 0; lev <= finest_level; lev++) {
         if (solverChoice.compressibility_type[lev] != CompressibilityType::PseudoIncompressible) { continue; }
@@ -164,8 +167,13 @@ ERF::sum_integrated_quantities (double time)
         {
             if (dJ_arr[b](i,j,k) <= zero) { return { zero }; }
             if (l_masked && m_arr[b](i,j,k) == zero) { return { zero }; }
-            const Real rt0 = b_arr[b](i,j,k,BaseState::r0_comp) * b_arr[b](i,j,k,BaseState::th0_comp);
-            return { std::abs(s_arr[b](i,j,k,RhoTheta_comp) - rt0) / rt0 };
+            Real rt0 = b_arr[b](i,j,k,BaseState::r0_comp) * b_arr[b](i,j,k,BaseState::th0_comp);
+            Real rt  = s_arr[b](i,j,k,RhoTheta_comp);
+            if (pi_moist) {
+                rt0 *= (one + RvoRd * b_arr[b](i,j,k,BaseState::qv0_comp));
+                rt  *= (one + RvoRd * s_arr[b](i,j,k,pi_qv_comp) / s_arr[b](i,j,k,Rho_comp));
+            }
+            return { std::abs(rt - rt0) / rt0 };
         });
         ParallelDescriptor::ReduceRealMax(lev_drift);
         if (verbose > 1) {
@@ -260,7 +268,8 @@ ERF::sum_integrated_quantities (double time)
         }
         if (pi_drift >= zero) {
            Print() << std::setprecision(sumprecision) << " PI DRIFT   = " << pi_drift
-                   << "  (max |rho theta - rho0 theta0| / (rho0 theta0))" << '\n';
+                   << (pi_moist ? "  (max |rho theta_m - rho0 theta_m0| / (rho0 theta_m0))"
+                                : "  (max |rho theta - rho0 theta0| / (rho0 theta0))") << '\n';
         }
 
         // The first data log only holds scalars
