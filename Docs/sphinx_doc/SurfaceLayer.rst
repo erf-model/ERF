@@ -285,6 +285,11 @@ While the MOST methods relevant to air-sea interfaces (``charnock``, ``modified_
 in the inputs file. The file contains headerless ``x y z0`` triples, ordered
 with ``x`` varying fastest at ``xlo + i*dx``, ``ylo + j*dy`` for zero-based
 indices. Cover the full horizontal grid with finite, positive ``z0`` in meters.
+One triple per line; the lines may also come in another order. A triple belongs to the grid
+point it lies within a quarter of the grid spacing of, in each direction, so rounded or
+single-precision coordinates are accepted. The run stops, with the line or the grid point,
+at a line that is not three numbers, a ``z0`` that is not positive, a second value for a
+grid point, and a grid point without a value.
 Non-EB terrain fills the surface slab; EB extends each value through the
 vertical column, including ghosts. One file supplies level 0 and interpolates
 to finer levels; per-level files preserve sharp material boundaries.

@@ -8049,6 +8049,49 @@ else()
 endif()
 
 #=============================================================================
+# A roughness file on a 2 m grid far from the origin (Tests/test_files/MOST_RoughnessFile):
+# every column must take its own z0 with coordinates written in full, rounded to a
+# centimeter, in single precision, and listed in another order. A file that lacks a grid
+# point, or holds a value or a line that cannot be used, must stop the run with a message
+# that names it, instead of leaving z0 = 0 in a column.
+#=============================================================================
+if(ERF_TEST_PYTHON)
+    # EXPECT_STOP: the message the run must stop with; empty for a run that must finish
+    function(add_test_most_roughness_file TEST_NAME WRITE_OPTIONS EXPECT_STOP)
+      set(TEST_FILES_DIR MOST_RoughnessFile)
+      setup_test()
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      if(DEFINED ERF_TEST_EXE AND NOT "${ERF_TEST_EXE}" STREQUAL "")
+        resolve_test_exe("" "${ERF_TEST_EXE}" TEST_EXE)
+      else()
+        resolve_test_exe("" "erf_exec" TEST_EXE)
+      endif()
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_py "${ERF_TEST_PYTHON} roughness_file.py")
+      set(_run "${MPI_COMMANDS} ${TEST_EXE} MOST_RoughnessFile.i amrex.call_addr2line=0 > ${_log} 2>&1")
+      if(EXPECT_STOP)
+        set(_check "! ${_run} && grep '${EXPECT_STOP}' ${_log}")
+      else()
+        set(_check "( ${_run} || ( tail -n 40 ${_log} && false ) ) && ${_py} check plt2d00000 && ${_py} check plt2d00001")
+      endif()
+      add_test(${TEST_NAME} sh -c "rm -rf plt2d* && ${_py} write roughness.txt ${WRITE_OPTIONS} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${NP}
+          WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+          LABELS "regression" ATTACHED_FILES_ON_FAIL "${_log}")
+    endfunction(add_test_most_roughness_file)
+    add_test_most_roughness_file(MOST_RoughnessFile_FullDigits "" "")
+    add_test_most_roughness_file(MOST_RoughnessFile_Rounded "--digits 2" "")
+    add_test_most_roughness_file(MOST_RoughnessFile_SinglePrecision "--single" "")
+    add_test_most_roughness_file(MOST_RoughnessFile_Reversed "--digits 2 --reverse" "")
+    add_test_most_roughness_file(MOST_RoughnessFile_MissingPoint "--node x+0.8" "missing horizontal model coordinate")
+    add_test_most_roughness_file(MOST_RoughnessFile_Duplicate "--node x+2" "line 85: duplicate grid location")
+    add_test_most_roughness_file(MOST_RoughnessFile_ZeroValue "--node zero" "line 84: z0 must be finite and strictly positive")
+    add_test_most_roughness_file(MOST_RoughnessFile_BadLine "--node comment" "line 84: ")
+else()
+    message(STATUS "Skipping MOST_RoughnessFile: Python 3 is required")
+endif()
+
+#=============================================================================
 # Input sounding on refined levels (#4143): each level samples the sounding, and
 # the large-scale forcing profiles, at its own cell centers
 #=============================================================================
