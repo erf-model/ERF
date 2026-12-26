@@ -339,9 +339,17 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     }
 
     // The lagged microphysical heating starts at zero: the first step heats impulsively
-    if (solverChoice.lagged_mp_heating) {
+    if (mp_preview_at(lev)) {
         mp_heating[lev] = std::make_unique<MultiFab>(ba, dm, 1, 0);
         mp_heating[lev]->setVal(zero);
+    }
+    // The previewed heating the step's update applied, on a moist pseudo-incompressible level
+    //    (recomputed at every step, so not carried through a regrid or a checkpoint)
+    if (pi_mp_preview(lev)) {
+        mp_preview[lev] = std::make_unique<MultiFab>(ba, dm, 1, 0);
+        mp_preview[lev]->setVal(zero);
+    } else {
+        mp_preview[lev].reset();
     }
 
     // We use these for advecting the slow variables, whether anelastic, pseudo-incompressible or compressible

@@ -936,7 +936,7 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     init_stuff(lev, ba, dm, vars_new[lev], vars_old[lev], base_state[lev], z_phys_nd[lev]);
 
     // The lagged microphysical heating of the new level, from the coarse level's
-    if (solverChoice.lagged_mp_heating) {
+    if (mp_preview_at(lev)) {
         fill_mp_heating(*mp_heating[lev], nullptr, mp_heating[lev-1].get(),
                         geom[lev-1], geom[lev], refRatio(lev-1));
     }
@@ -1559,7 +1559,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     init_stuff(lev, ba, dm, temp_lev_new, temp_lev_old, temp_base_state, temp_zphys_nd);
 
     // Carry the lagged microphysical heating onto the new grids
-    if (solverChoice.lagged_mp_heating) {
+    if (mp_preview_at(lev)) {
         fill_mp_heating(*mp_heating[lev], old_mp_heating.get(),
                         (lev > 0) ? mp_heating[lev-1].get() : nullptr,
                         geom[(lev > 0) ? lev-1 : 0], geom[lev],
@@ -2294,6 +2294,7 @@ ERF::ClearLevel (int lev)
         lagged_delta_rt[lev].clear();
     }
     mp_heating[lev].reset();
+    mp_preview[lev].reset();
     avg_xmom[lev].clear();
     avg_ymom[lev].clear();
     avg_zmom[lev].clear();

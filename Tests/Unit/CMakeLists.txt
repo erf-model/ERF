@@ -569,6 +569,9 @@ target_sources(${erf_exe_name}
     # Motivation: enabling SHOC on a coarse level must only suppress microphysics
     # condensation on SHOC levels, leaving finer LES levels free to condense.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestPerLevelShocCondensation.cpp
+    # Motivation: the condensation heating a moist pseudo-incompressible level previews in its
+    # constraint must match the saturation adjustment the microphysics then applies.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestMoistPreview.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjThermo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjCell.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjMultiFab.cpp
