@@ -89,25 +89,9 @@ ERF::tag_fire_box (int levc, TagBoxArray& tags, Real time, const Box& within)
     {
         Box current;
         if (levc < finest_level) { current = amrex::coarsen(grids[levc+1].minimalBox(), ref_ratio[levc]); }
-        Box target = m_fire_coupler->refined_box(current, geom[levc], time);
+        Box target = m_fire_coupler->refined_box(current, geom[levc], time, within);
         if (target.ok()) {
-            target &= within;
             tagged = true;
-            const int snap = m_fire_coupler->params().refine_snap;
-            const Box& domain = geom[levc].Domain();
-            const IntVect& buffer = nErrorBufVect(levc);
-            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-                // A side off the blocks would be moved by AmrMesh, and the level remade at every check
-                const int block = amrex::max(1, blocking_factor[levc+1][d] / ref_ratio[levc][d]);
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(d == 2 || snap % block == 0,
-                    "[FIRE] erf.fire.refine_snap must be a multiple of amr.blocking_factor / amr.ref_ratio");
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(d < 2 || target.bigEnd(d) == domain.bigEnd(d) || target.length(d) % block == 0,
-                    "[FIRE] erf.fire.refine_top_cells must be a multiple of amr.blocking_factor / amr.ref_ratio in z");
-                // AmrMesh grows the tags by the error buffer: take it off, except at the domain
-                //    faces, where the buffer is cut
-                if (target.smallEnd(d) > domain.smallEnd(d)) { target.growLo(d, -buffer[d]); }
-                if (target.bigEnd(d)   < domain.bigEnd(d))   { target.growHi(d, -buffer[d]); }
-            }
             auto const& tag_ma = tags.arrays();
             const Box tag_box = target;
             ParallelFor(tags, [=] AMREX_GPU_DEVICE (int bi, int i, int j, int k) noexcept
@@ -115,6 +99,33 @@ ERF::tag_fire_box (int levc, TagBoxArray& tags, Real time, const Box& within)
                 if (tag_box.contains(i,j,k)) { tag_ma[bi](i,j,k) = tagval; }
             });
             Gpu::streamSynchronize();
+
+            // Another indicator may still tag cells: the level is then the union of the two, which
+            // must be one rectangle for the fire's coupling
+            const int big = std::numeric_limits<int>::max();
+            auto r = ParReduce(TypeList<ReduceOpSum,ReduceOpMin,ReduceOpMin,ReduceOpMin,ReduceOpMax,ReduceOpMax,ReduceOpMax>{},
+                               TypeList<Long,int,int,int,int,int,int>{}, tags, IntVect(0),
+                [=] AMREX_GPU_DEVICE (int bi, int i, int j, int k) noexcept -> GpuTuple<Long,int,int,int,int,int,int>
+                {
+                    if (tag_ma[bi](i,j,k) != TagBox::CLEAR) { return {1, i, j, k, i, j, k}; }
+                    return {0, big, big, big, -big, -big, -big};
+                });
+            Long num = amrex::get<0>(r);
+            GpuArray<int,3> lo{amrex::get<1>(r), amrex::get<2>(r), amrex::get<3>(r)};
+            GpuArray<int,3> hi{amrex::get<4>(r), amrex::get<5>(r), amrex::get<6>(r)};
+            ParallelDescriptor::ReduceLongSum(num);
+            ParallelDescriptor::ReduceIntMin(lo.data(), 3);
+            ParallelDescriptor::ReduceIntMax(hi.data(), 3);
+            const Box all(IntVect(lo[0], lo[1], lo[2]), IntVect(hi[0], hi[1], hi[2]));
+            if (num != all.numPts()) {
+                Vector<std::string> names;
+                ParmParse(pp_prefix).queryarr("refinement_indicators", names);
+                std::string list;
+                for (const auto& n : names) { list += (list.empty() ? "" : ", ") + n; }
+                Abort("[FIRE] erf.fire.refine_margin: a refinement indicator (erf.refinement_indicators = " + list
+                      + ") still tags cells outside the box that follows the fire, and together they do not form one"
+                        " rectangle. Give the indicator an end_time.");
+            }
         }
     }
     return tagged;

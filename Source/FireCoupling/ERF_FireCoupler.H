@@ -124,8 +124,13 @@ public:
                   int substep = 1, int num_substeps = 1);
 
     /// The level whose steps the fire takes: its grid's, or the one above it with
-    /// erf.fire.advance_with_finer_level
-    int step_level () const { return m_lev + (m_params.advance_with_finer_level ? 1 : 0); }
+    /// erf.fire.advance_with_finer_level, once that level exists. Before then (no refinement indicator
+    /// at the start, and nothing burned yet for erf.fire.refine_margin to follow) the fire steps with
+    /// its own level, so that a delayed ignition happens and makes the level.
+    int step_level (int finest_level) const
+    {
+        return (m_params.advance_with_finer_level && finest_level > m_lev) ? m_lev + 1 : m_lev;
+    }
 
     /**
      * @brief Put the fluxes of the last fire step on the finer levels' present boxes
@@ -184,10 +189,13 @@ public:
      *                     (empty when there is none)
      * @param[in] geom     Geometry of the fire grid's level
      * @param[in] time     Time of the regrid check [s], for the log
+     * @param[in] within   The box stays inside this one, in cells of the fire grid's level: the region of
+     *                     the finer level's init file, or the domain. Stops when nothing is left.
      * @return the box, or an empty one when there is nothing to follow yet: before the coupler is set
      *         up, and before ignition when there is no present box
      */
-    amrex::Box refined_box (const amrex::Box& current, const amrex::Geometry& geom, amrex::Real time) const;
+    amrex::Box refined_box (const amrex::Box& current, const amrex::Geometry& geom, amrex::Real time,
+                            const amrex::Box& within) const;
 
     /**
      * @brief Write the fire to a checkpoint: the engine's state
@@ -329,7 +337,9 @@ private:
     std::unique_ptr<amrex::MultiFab> m_Q_atm_prev;      ///< sensible [W/m2]
     std::unique_ptr<amrex::MultiFab> m_Q_lat_atm_prev;  ///< latent   [W/m2]
 
-    mutable bool m_refine_log_started = false;  ///< erf.fire.refine_log_file has a header (I/O rank)
+    mutable bool m_refine_log_started = false;  ///< this run has written to erf.fire.refine_log_file (I/O rank)
+    bool m_restarted = false;                   ///< read_checkpoint() was called: the log goes on
+    int  m_num_steps = 0;                       ///< fire steps taken since the start of the first run
 
     std::vector<std::string> m_plot_var_names;  ///< FireEngine::plot_var_names(), read at construction
 };

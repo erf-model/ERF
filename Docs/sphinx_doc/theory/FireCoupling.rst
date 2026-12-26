@@ -420,7 +420,8 @@ With :cpp:`erf.fire.finest_level_coupling = true` the fire grid may stay on a co
 level (:cpp:`erf.fire.anchor_level = 0`, say) while a finer level covers the
 fire. Where a finer level covers a fire cell, the fire reads that level's wind,
 sampled on that level's own columns; elsewhere it reads the wind of its own
-level. The heat, vapor and smoke go into the fire grid's level and into every
+level. The terrain slope, air temperature and humidity the fire uses are those of its
+own level everywhere. The heat, vapor and smoke go into the fire grid's level and into every
 level above it, so the coarse level is heated under and above the fine one and
 nothing depends on average-down. The levels above the fire grid's must be one
 rectangle, with one refinement ratio in x and y, and
@@ -432,7 +433,8 @@ on level 0 can be fine without covering the domain. The fire cannot leave the
 region. With :cpp:`erf.fire.advance_with_finer_level = true` the fire steps with the
 one level above its own: it takes that level's wind and gives it its fluxes at
 every one of those steps, and the fire grid's level takes their mean over its
-own step.
+own step. While that level does not exist, before a delayed ignition with
+:cpp:`erf.fire.refine_margin` for instance, the fire steps with its own level.
 
 With :cpp:`erf.fire.refine_margin` that finer level follows the fire. Every
 :cpp:`erf.regrid_int` steps it is made one rectangle that covers every burned cell
@@ -440,22 +442,30 @@ With :cpp:`erf.fire.refine_margin` that finer level follows the fire. Every
 at least the given distances beyond them on the four sides. The sides sit on multiples of
 :cpp:`erf.fire.refine_snap` cells of the fire grid's level, so that the rectangle
 changes in steps, and it only shrinks when it is more than two such steps too
-large. :cpp:`erf.fire.refine_top_cells` stops it below the top of the domain;
+large. :cpp:`erf.fire.refine_top_cells`, counted in cells of the fire grid's level, stops it below
+the top of the domain;
 the plume goes on in the coarser level, which is heated too. The rectangle and
 the extent of the burned area are written to :cpp:`erf.fire.refine_log_file` at every check.
+A new run starts that file afresh, a restart adds to it.
 A refinement indicator can give the grids of the level at the start; it needs an
-``end_time``, or it keeps its box refined.
+``end_time``, or it keeps its box refined, and the run stops when that box and the fire's
+do not form one rectangle. The margins are the buffer around the fire, so
+``amr.n_error_buf`` must be 0, the default.
 
 If the level has a wrfinput file of its own, set
 :cpp:`erf.regrid_keep_file_maps = true` (see :ref:`sec:Inputs`): cells the rectangle adds then
 take their terrain, map factors and land from that file, not from the coarser
-level, and the rectangle stays inside the file's region. The maps are part of
+level, and the rectangle stays inside the file's region. The run stops at start-up
+without it, since the file's whole region would stay refined. The maps are part of
 the checkpoint.
+In cells that a regrid adds, the vegetation, albedo, emissivity and building heights still
+come from the coarser level.
 
 What it is good for, and what it is not:
 
 - Use it with ``erf.coupling_type = "OneWay"``. With ``"TwoWay"`` over steep terrain a
-  1 km / 111 m run failed at the edge of the refined level.
+  1 km / 111 m run failed at the edge of the refined level; a run over terrain with it
+  prints a warning.
 - The fire grid is on level 0 and level 1, the finest, moves. A fire grid on a higher level
   cannot be used: it is built once from its level's boxes, which must then not regrid.
   Level 1 is one rectangle; separate fires are covered by one.
@@ -464,6 +474,7 @@ What it is good for, and what it is not:
 - The top of a low rectangle should stay above the plume (about 1 km, in the runs made so far).
 - It does not work with ``erf.fire.coupling_type = "synchronous"``, with
   :cpp:`erf.fire.heat_open_fraction`, or with the wind through open columns of an engine.
+  :cpp:`erf.fire.region` does not work with ``erf.dust.enable = true``.
 
 Heat placement around buildings
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

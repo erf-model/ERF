@@ -5229,8 +5229,11 @@ List of Parameters
 
 With ``erf.noahmp_land_from_level0 = true`` (default false) every finer level takes its
 land state and its heat and moisture fluxes from level 0's Noah-MP, also when it has a
-wrfinput file, and its friction velocity from its own wind and roughness. A level with a
-file that regrids needs it, since a level that runs its own Noah-MP cannot be remade.
+wrfinput file, and its friction velocity from its own wind and roughness. In stable air
+z/L is held where the prescribed-flux functions hold it, at the largest downward heat flux
+the wind can carry. With one ``erf.most.roughness_file_name`` the finer levels keep the
+file's roughness, also after a regrid. A level with a wrfinput file that regrids needs this
+input, since a level that runs its own Noah-MP cannot be remade.
 
 .. note::
 

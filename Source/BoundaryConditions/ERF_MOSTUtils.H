@@ -1006,33 +1006,54 @@ bound_inverted_roughness (amrex::Real z0, amrex::Real zref) noexcept
 }
 
 /**
- * Friction velocity of the log law for given kinematic surface fluxes, with the stability
- * function Compute_roughness inverts.
+ * Friction velocity of the log law for given kinematic surface fluxes.
  *
+ * Stable side: the similarity functions of the prescribed-flux kernels (ERF_MOSTStress.H), with
+ * z/L held at the same point as theirs. The downward flux a wind can carry, u*^3 z/L, has its
+ * maximum at the fold (similarity_funs::calc_zeta_fold); u* of a stronger flux is that of the
+ * fold, not the vanishing one of the branch beyond it. Unstable side: the functions
+ * Compute_roughness inverts.
+ *
+ * @param[in] sfuns similarity functions of the surface layer
  * @param[in] zref  reference height for the wind speed
  * @param[in] z0    roughness length
  * @param[in] umm   horizontal wind speed magnitude at zref
  * @param[in] thv   virtual potential temperature
  * @param[in] bflux kinematic virtual potential temperature flux, positive upward
  */
-AMREX_GPU_DEVICE
+AMREX_GPU_HOST_DEVICE
 AMREX_FORCE_INLINE
 amrex::Real
-ustar_from_fluxes (amrex::Real zref,
+ustar_from_fluxes (const similarity_funs& sfuns,
+                   amrex::Real zref,
                    amrex::Real z0,
                    amrex::Real umm,
                    amrex::Real thv,
                    amrex::Real bflux)
 {
-    similarity_funs sfuns;
     const amrex::Real U = amrex::max(umm, amrex::Real(0.1)); // the calm-air floor of ERF_MOSTStress.H
     const amrex::Real C = std::log(zref / bound_inverted_roughness(z0, zref));
     constexpr amrex::Real us_min = most_min_ustar; // a copy: max takes its arguments by reference
+    // z/L = b / u*^3
+    const amrex::Real b = -zref * KAPPA * CONST_GRAV * bflux / thv;
+    if (b > zero) {
+        const auto ustar_of = [&] (amrex::Real zeta) { return KAPPA * U / most_bracket(C, sfuns.calc_psi_m(zeta)); };
+        // u*^3 z/L rises with z/L up to the fold: bisect for the z/L that carries the flux
+        amrex::Real lo = zero;
+        amrex::Real hi = sfuns.calc_zeta_fold(C);
+        const amrex::Real us_fold = ustar_of(hi);
+        if (hi * us_fold*us_fold*us_fold <= b) { return amrex::max(us_fold, us_min); }
+        for (int n = 0; n < 40; ++n) {
+            const amrex::Real mid = myhalf * (lo + hi);
+            const amrex::Real us  = ustar_of(mid);
+            if (mid * us*us*us < b) { lo = mid; } else { hi = mid; }
+        }
+        return amrex::max(ustar_of(myhalf * (lo + hi)), us_min);
+    }
     amrex::Real ustar = KAPPA * U / C;
     for (int n = 0; n < 30; ++n) {
         const amrex::Real us   = amrex::max(ustar, us_min);
-        const amrex::Real zeta = amrex::Clamp(-zref * KAPPA * CONST_GRAV * bflux / (us*us*us*thv),
-                                              amrex::Real(-10.0), amrex::Real(10.0));
+        const amrex::Real zeta = amrex::max(b / (us*us*us), amrex::Real(-10.0));
         const amrex::Real next = KAPPA * U / amrex::max(C - sfuns.calc_psi_m2(zeta), amrex::Real(0.25)*C);
         ustar = amrex::Real(0.5) * (ustar + next);
     }

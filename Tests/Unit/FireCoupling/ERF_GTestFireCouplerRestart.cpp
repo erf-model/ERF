@@ -12,6 +12,8 @@
  *   with the fluxes on level 1, read by a run with max_level = 0, is refused
  *   with the mismatch instead of starting the fire with no lagged fluxes, and
  *   the engine is asked to search the same levels.
+ * - A finer level around the fire: which level the fire steps with, the box
+ *   that follows it, and the heat both levels take.
  */
 
 #include <ERF_FireCoupler.H>
@@ -32,9 +34,11 @@
 
 #include <gtest/gtest.h>
 
+#include <fstream>
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 using namespace amrex;
 
@@ -56,6 +60,23 @@ public:
 
     double start_time = -1.0;
     int searched_to = -1;
+};
+
+/// Burned and heating where a cell's center lies in a rectangle of fire cells
+class BurningEngine : public StandInEngine
+{
+public:
+    BurningEngine (const FireGrid& fg, const Box& burned)
+        : phi(fg.ba, fg.dm, 1, 0), heat(fg.ba, fg.dm, 1, 0)
+    {
+        phi.setVal(Real(1.0));
+        heat.setVal(Real(0.0));
+        phi.setVal(Real(-1.0), burned, 0, 1, 0);
+        heat.setVal(Real(1000.0), burned, 0, 1, 0);
+    }
+    const MultiFab* level_set () const override { return &phi; }
+    void fill_fluxes (FireFluxes& fluxes) override { fluxes.sensible = &heat; fluxes.latent = nullptr; }
+    MultiFab phi, heat;
 };
 
 /// A periodic NX x NY x NZ level in two boxes, its k = 0 slabs and its state
@@ -157,4 +178,110 @@ TEST(FireCoupler, ACheckpointWithTheFireAboveThisRunsLevelsIsRefused)
 
     if (ParallelDescriptor::IOProcessor()) { FileSystem::RemoveAll(chk); }
     ParallelDescriptor::Barrier();
+}
+
+// With erf.fire.advance_with_finer_level the fire steps with its own level until the finer one
+// exists: otherwise a delayed ignition never happens, and nothing makes the finer level
+TEST(FireCoupler, TheFireStepsWithItsOwnLevelWhileTheFinerOneIsAbsent)
+{
+    for (const bool with_finer : {false, true}) {
+        FireCouplingParams p;
+        p.advance_with_finer_level = with_finer;
+        const FireCoupler cpl(p, std::make_unique<StandInEngine>());
+        EXPECT_EQ(cpl.step_level(0), 0);
+        EXPECT_EQ(cpl.step_level(1), with_finer ? 1 : 0);
+    }
+}
+
+// The box keeps its margins, holds still, and stays inside the finer level's file; a new run
+// starts the log afresh
+TEST(FireCoupler, TheBoxFollowsTheFireInsideItsRegion)
+{
+    const Box domain(IntVect(0, 0, 0), IntVect(31, 31, 7));
+    const Geometry geom(domain, RealBox(0.0, 0.0, 0.0, 3200.0, 3200.0, 80.0), CoordSys::cartesian, {0, 0, 0});
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+    const FireGrid fg = create_fire_grid(ba, dm, geom, C);
+
+    FireCouplingParams p;
+    p.grid_ratio = C;
+    p.coupling_type = "lagged";
+    p.finest_level_coupling = true;
+    p.refine_margin = {Real(200.0), Real(300.0), Real(0.0), Real(400.0)};   // x low, x high, y low, y high
+    p.refine_snap = 1;
+    const std::string log = erf_gtest_temp_path("fire_coupler_box").string() + ".csv";
+    p.refine_log_file = log;
+    if (ParallelDescriptor::IOProcessor()) { std::ofstream(log) << "an older run\n"; }
+    ParallelDescriptor::Barrier();
+
+    // columns 10 to 12 in x, 14 to 15 in y
+    const Box burned(IntVect(20, 28, 0), IntVect(25, 31, 0));
+    FireCoupler cpl(p, std::make_unique<BurningEngine>(fg, burned));
+    cpl.set_fire_grid(0, fg, ba, dm, geom);
+
+    const Box free = cpl.refined_box(Box(), geom, Real(0.0), domain);
+    EXPECT_EQ(free, Box(IntVect(8, 14, 0), IntVect(15, 19, 7)));
+    EXPECT_EQ(cpl.refined_box(free, geom, Real(1.0), domain), free);
+
+    const Box region(IntVect(9, 0, 0), IntVect(31, 17, 7));
+    const Box cut = cpl.refined_box(Box(), geom, Real(2.0), region);
+    EXPECT_EQ(cut, Box(IntVect(9, 14, 0), IntVect(15, 17, 7)));
+    EXPECT_EQ(cpl.refined_box(cut, geom, Real(3.0), region), cut) << "a cut box holds still too";
+
+    const Box elsewhere(IntVect(25, 25, 0), IntVect(31, 31, 7));
+    const std::string msg = erf_gtest::abort_message([&] { cpl.refined_box(Box(), geom, Real(4.0), elsewhere); });
+    EXPECT_NE(msg.find("outside the region"), std::string::npos) << msg;
+
+    ParallelDescriptor::Barrier();
+    if (ParallelDescriptor::IOProcessor()) {
+        std::ifstream f(log);
+        std::string line, changed;
+        std::getline(f, line);
+        EXPECT_EQ(line.substr(0, 15), "time_s,changed,");
+        while (std::getline(f, line)) { changed += line.substr(line.find(',') + 1, 1); }
+        EXPECT_EQ(changed, "1010");
+        f.close();
+        FileSystem::Remove(log);
+    }
+    ParallelDescriptor::Barrier();
+}
+
+// Both levels take the same heat [W], and the mean over the substeps is what the fire's level gets
+TEST(FireCoupler, TheFinerLevelTakesTheSameHeat)
+{
+    auto lev = make_level();
+    const FireGrid fg = create_fire_grid(lev->ba, lev->dm, lev->geom, C);
+    FireCouplingParams p;
+    p.grid_ratio = C;
+    p.coupling_type = "lagged";
+    p.finest_level_coupling = true;
+    auto eng = std::make_unique<BurningEngine>(fg, Box(IntVect(3, 2, 0), IntVect(5, 4, 0)));   // 9 cells of 50 m
+    BurningEngine* engine = eng.get();
+    FireCoupler cpl(p, std::move(eng));
+    cpl.set_fire_grid(0, fg, lev->ba, lev->dm, lev->geom);
+
+    // level 1 over the whole of level 0, refined 2 x 2 x 1, in one box
+    const IntVect rr(2, 2, 1);
+    const Geometry geom1 = amrex::refine(lev->geom, rr);
+    const BoxArray ba1(geom1.Domain());
+    const DistributionMapping dm1(ba1);
+    MultiFab u1(convert(ba1, IntVect(1, 0, 0)), dm1, 1, 1), v1(convert(ba1, IntVect(0, 1, 0)), dm1, 1, 1);
+    MultiFab zcc1(ba1, dm1, 1, 1), znd1(convert(ba1, IntVect(1, 1, 1)), dm1, 1, 1);
+    u1.setVal(Real(1.0)); v1.setVal(Real(1.0)); zcc1.setVal(Real(5.0)); znd1.setVal(Real(0.0));
+    const std::vector<FireFinerLevel> finer{FireFinerLevel{1, 2, &u1, &v1, &zcc1, &znd1, ba1, geom1, true}};
+
+    auto step = [&] (int substep, int num) {
+        cpl.advance(0.0, 0.5, lev->S, lev->xvel, lev->yvel, lev->xvel, lev->yvel, lev->zcc,
+                    lev->ba2d, lev->geom, SurfacePrecipAccumulationSources{}, &finer, substep, num);
+    };
+    auto watts = [] (const MultiFab& q, const Geometry& g) { return q.sum(0) * g.CellSize(0) * g.CellSize(1); };
+    const double fire = 1000.0 * 9 * 50.0 * 50.0;
+    step(1, 2);
+    ASSERT_NE(cpl.get_Q_atm_prev(1), nullptr);
+    EXPECT_NEAR(watts(*cpl.get_Q_atm_prev(0), lev->geom), fire, 1.0e-5 * fire);
+    EXPECT_NEAR(watts(*cpl.get_Q_atm_prev(1), geom1), fire, 1.0e-5 * fire);
+    engine->heat.mult(Real(3.0));
+    step(2, 2);
+    EXPECT_NEAR(watts(*cpl.get_Q_atm_prev(0), lev->geom), 2.0 * fire, 1.0e-5 * fire) << "the mean of 1 and 3";
+    EXPECT_NEAR(watts(*cpl.get_Q_atm_prev(1), geom1), 3.0 * fire, 1.0e-5 * fire) << "its own substep's";
 }

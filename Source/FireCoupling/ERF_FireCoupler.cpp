@@ -198,7 +198,7 @@ FireCoupler::average_to_level (MultiFab& dst, const MultiFab& fire_field) const
 }
 
 Box
-FireCoupler::refined_box (const Box& current, const Geometry& geom, Real time) const
+FireCoupler::refined_box (const Box& current, const Geometry& geom, Real time, const Box& within) const
 {
     if (m_params.refine_margin.empty() || !m_Q_atm_prev) { return Box(); }
 
@@ -236,7 +236,11 @@ FireCoupler::refined_box (const Box& current, const Geometry& geom, Real time) c
             needed.growLo(d, cells(m_params.refine_margin[2*d]));
             needed.growHi(d, cells(m_params.refine_margin[2*d+1]));
         }
-        needed &= domain;
+        needed &= (domain & within);
+        if (!needed.ok()) {
+            amrex::Abort("[FIRE] erf.fire.refine_margin: the burned area and its margins lie outside the region of"
+                         " the finer level's init file, so there is no box to refine");
+        }
         // erf.fire.refine_top_cells: the box stops below the top of the domain
         if (m_params.refine_top_cells > 0) {
             needed.setBig(2, amrex::min(domain.bigEnd(2), domain.smallEnd(2) + m_params.refine_top_cells - 1));
@@ -248,13 +252,14 @@ FireCoupler::refined_box (const Box& current, const Geometry& geom, Real time) c
         }
         if (!keep) {
             const IntVect s(snap, snap, 1);
-            box = amrex::refine(amrex::coarsen(needed, s), s) & domain;
+            box = amrex::refine(amrex::coarsen(needed, s), s) & domain & within;
         }
     }
 
     if (ParallelDescriptor::IOProcessor()) {
-        const bool first = !m_refine_log_started && !FileSystem::Exists(m_params.refine_log_file);
-        std::ofstream f(m_params.refine_log_file, std::ios::app);
+        // A new run starts the file afresh; a restart adds to the one it finds
+        const bool first = !m_refine_log_started && !(m_restarted && FileSystem::Exists(m_params.refine_log_file));
+        std::ofstream f(m_params.refine_log_file, first ? std::ios::trunc : std::ios::app);
         if (first) {
             f << "time_s,changed,box_x0_m,box_x1_m,box_y0_m,box_y1_m,"
                  "burned_x0_m,burned_x1_m,burned_y0_m,burned_y1_m\n";
@@ -356,6 +361,7 @@ FireCoupler::advance (double time_d, double dt_d,
                               own_columns ? yvel_cols : yvel,
                               own_columns ? z_cc_cols : z_phys_cc, T_atm_k0, RH_atm_k0, precip_accum_k0.get(), finer_levels};
     m_engine->advance(forcing);
+    ++m_num_steps;
     // time + dt[lev] in double, as ERF::timeStep sets t_new[lev]
     m_fields_time = time_d + dt_d;
     if (m_params.fire_debug) {
@@ -594,6 +600,14 @@ FireCoupler::write_checkpoint (const std::string& checkpointname) const
     // The engine's own state first, as read_checkpoint restores it
     m_engine->write_checkpoint(checkpointname);
 
+    // The fire's own step count: with erf.fire.advance_with_finer_level no level's step number gives it
+    // when the finer level was made during the run
+    if (m_params.advance_with_finer_level && ParallelDescriptor::IOProcessor()) {
+        std::ofstream f(checkpointname + "/FireSteps");
+        f << m_num_steps << "\n";
+        if (!f.good()) { amrex::Abort("[FIRE] could not write " + checkpointname + "/FireSteps"); }
+    }
+
     // The lagged fluxes injected into the atmosphere on the next step. Without
     // them the first step after a restart injects no fire heat at all.
     if (m_Q_atm_prev) {
@@ -624,6 +638,16 @@ void
 FireCoupler::read_checkpoint (const std::string& restart_chkfile, int max_level, int step)
 {
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_Q_atm_prev, "[FIRE] FireCoupler: set_fire_grid() before the checkpoint");
+    m_restarted = true;
+    // The fire's step count, when the checkpoint has one; otherwise the level's
+    if (m_params.advance_with_finer_level && ParallelDescriptor::IOProcessor()) {
+        std::ifstream f(restart_chkfile + "/FireSteps");
+        int n = 0;
+        if (f >> n) { step = n; }
+    }
+    ParallelDescriptor::Bcast(&step, 1, ParallelDescriptor::IOProcessorNumber());
+    m_num_steps = step;
+
     // Every level the checkpoint holds is searched, not only those of this
     // run's amr.max_level, so a restart onto fewer levels stops on the
     // mismatch instead of starting the fire without its state. The number of

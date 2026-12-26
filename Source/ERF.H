@@ -355,6 +355,8 @@ public:
 #ifdef ERF_USE_FIRE
     //! Tag the rectangle that follows the fire (erf.fire.refine_margin), cut to the box within
     bool tag_fire_box (int levc, amrex::TagBoxArray& tags, amrex::Real time, const amrex::Box& within);
+    //! Check the inputs of a fire coupled to finer levels against the grid's
+    void check_fire_refinement ();
 #endif
 
     // Fill mf (one component, one ghost cell) at level levc with the refinement field named

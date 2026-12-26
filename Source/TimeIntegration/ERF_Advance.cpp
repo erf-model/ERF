@@ -651,9 +651,10 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     // levels step, so vars_new holds their state at the start of the step; or, with
     // erf.fire.advance_with_finer_level, with every step of the level above (lev = al + 1), after its
     // dycore, on that level's state before it and on level al's state at the start of al's step.
+    // While that level does not exist the fire steps with its own (FireCoupler::step_level).
     if (m_fire_coupler) {
         const int al = m_fire_coupler->level();
-        const int sl = m_fire_coupler->step_level();
+        const int sl = m_fire_coupler->step_level(finest_level);
         if (lev == al || lev == sl) {
             std::vector<FireFinerLevel> finer_levels;
             const bool use_finer = m_fire_coupler->params().finest_level_coupling;
@@ -662,6 +663,9 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                 for (int l = al+1; l <= finest_level; ++l) {
                     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(refRatio(l-1)[0] == refRatio(l-1)[1],
                         "[FIRE] erf.fire.finest_level_coupling needs the same refinement ratio in x and y");
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(grids[l].minimalBox().smallEnd(2) == geom[l].Domain().smallEnd(2),
+                        "[FIRE] erf.fire.finest_level_coupling needs every finer level to start at the ground:"
+                        " the fire reads the wind and puts its heat there");
                     ratio *= refRatio(l-1)[0];
                     auto& vars = (l == lev) ? vars_old[l] : vars_new[l];
                     finer_levels.push_back(FireFinerLevel{l, ratio, &vars[Vars::xvel], &vars[Vars::yvel],
