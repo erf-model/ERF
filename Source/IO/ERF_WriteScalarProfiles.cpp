@@ -7,6 +7,7 @@
 
 #include "ERF.H"
 #include "ERF_SurfaceLayer.H"
+#include "ERF_SampleData.H"
 #include "ERF_Derive.H"
 #include "ERF_MoistUtils.H"
 #include "ERF_MicrophysicsConstants.H"
