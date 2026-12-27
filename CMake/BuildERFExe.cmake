@@ -665,6 +665,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBTurbulentFlux.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSkinInit.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSoilInit.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSurfaceAlbedo.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSurfaceMaps.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBTypeMaps.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreHydrologyState.cpp
