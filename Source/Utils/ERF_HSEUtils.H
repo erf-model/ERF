@@ -44,9 +44,9 @@ namespace HSEutils
     // Iterations of compute_temperature, which solves for a temperature
     // (not a pressure): its step, relative to T, within this tolerance
 #ifdef AMREX_USE_FLOAT
-    const amrex::Real TOL = Real(1.e-4);
+    constexpr amrex::Real TOL = Real(1.e-4);
 #else
-    const amrex::Real TOL = Real(1.e-8);
+    constexpr amrex::Real TOL = Real(1.e-8);
 #endif
 
     /**
