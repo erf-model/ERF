@@ -46,7 +46,7 @@ ERF::create_random_perturbations (const int lev,
 }
 
 /**
- * Apply 3D Gaussian smoothing to cell-centered perturbations, with a radius per direction.
+ * Apply 3D Gaussian smoothing to cell-centered perturbations, with a correlation length per direction.
  *
  * @param lev Integer specifying the current level
  * @param mf_cc_pert MultiFab containing perturbations to smooth in place
@@ -60,10 +60,13 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
     const Real dy = gm.CellSize(1);
     const Real dz = gm.CellSize(2);
 
-    // Standard deviation of the Gaussian kernel in each direction
-    const Real sigma_x = solverChoice.ens_pert_correlated_radius_x;
-    const Real sigma_y = solverChoice.ens_pert_correlated_radius_y;
-    const Real sigma_z = solverChoice.ens_pert_correlated_radius_z;
+    // The inputs give the correlation length L of the perturbation in each direction, i.e. the
+    // covariance is exp(-d^2/(2 L^2)). The covariance of smoothed white noise is the kernel
+    // convolved with itself, which is wider than the kernel by sqrt(2), so the standard
+    // deviation of the Gaussian kernel is L/sqrt(2).
+    const Real sigma_x = solverChoice.ens_pert_cor_Lx / std::sqrt(Real(2.0));
+    const Real sigma_y = solverChoice.ens_pert_cor_Ly / std::sqrt(Real(2.0));
+    const Real sigma_z = solverChoice.ens_pert_cor_Lz / std::sqrt(Real(2.0));
 
     const int rx = static_cast<int>(std::ceil(3.0 * sigma_x / dx));
     const int ry = static_cast<int>(std::ceil(3.0 * sigma_y / dy));

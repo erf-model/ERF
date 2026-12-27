@@ -2762,29 +2762,24 @@ struct SolverChoice {
                              "ensemble.ens_pert_std_w [m/s], ensemble.ens_pert_std_qv, ensemble.ens_pert_std_qc "
                              "and ensemble.ens_pert_std_qrain [kg/kg]");
             }
-            // ens_pert_amplitude is read but not used at present: the amplitude of the perturbation
-            // of each variable is its standard deviation above.
-            pp_ens.queryAdd("ens_pert_amplitude", ens_pert_amplitude);
-            if(ens_pert_amplitude <= 0.0) {
-                amrex::Error("ensemble.ens_pert_amplitude has to be greater than 0.0");
-            }
-            // ens_pert_correlated_radius is the radius in every direction; the per-direction
+            // Correlation lengths of the perturbation: the covariance is exp(-d^2/(2 L^2)) in each
+            // direction. ens_pert_cor_L is the length in every direction; the per-direction
             // options replace it in their own direction.
-            pp_ens.queryAdd("ens_pert_correlated_radius", ens_pert_correlated_radius);
-            ens_pert_correlated_radius_x = ens_pert_correlated_radius;
-            ens_pert_correlated_radius_y = ens_pert_correlated_radius;
-            ens_pert_correlated_radius_z = ens_pert_correlated_radius;
-            pp_ens.queryAdd("ens_pert_correlated_radius_x", ens_pert_correlated_radius_x);
-            pp_ens.queryAdd("ens_pert_correlated_radius_y", ens_pert_correlated_radius_y);
-            pp_ens.queryAdd("ens_pert_correlated_radius_z", ens_pert_correlated_radius_z);
-            if(ens_pert_correlated_radius_x <= 0.0 ||
-               ens_pert_correlated_radius_y <= 0.0 ||
-               ens_pert_correlated_radius_z <= 0.0) {
+            pp_ens.queryAdd("ens_pert_cor_L", ens_pert_cor_L);
+            ens_pert_cor_Lx = ens_pert_cor_L;
+            ens_pert_cor_Ly = ens_pert_cor_L;
+            ens_pert_cor_Lz = ens_pert_cor_L;
+            pp_ens.queryAdd("ens_pert_cor_Lx", ens_pert_cor_Lx);
+            pp_ens.queryAdd("ens_pert_cor_Ly", ens_pert_cor_Ly);
+            pp_ens.queryAdd("ens_pert_cor_Lz", ens_pert_cor_Lz);
+            if(ens_pert_cor_Lx <= 0.0 ||
+               ens_pert_cor_Ly <= 0.0 ||
+               ens_pert_cor_Lz <= 0.0) {
                 amrex::Error("You are using initialization with spatially correlated perturbations using the inputs option "
-                             "erf.is_init_for_ensemble=true. In this case, the spatial correlation radius has to be given "
-                             "in every direction and has to be greater than 0.0. Set ensemble.ens_pert_correlated_radius_x, "
-                             "ensemble.ens_pert_correlated_radius_y and ensemble.ens_pert_correlated_radius_z, or set "
-                             "ensemble.ens_pert_correlated_radius to use one value in every direction");
+                             "ensemble.is_init_for_ensemble=true. In this case, the correlation length of the perturbation "
+                             "has to be given in every direction and has to be greater than 0.0. Set ensemble.ens_pert_cor_Lx, "
+                             "ensemble.ens_pert_cor_Ly and ensemble.ens_pert_cor_Lz, or set "
+                             "ensemble.ens_pert_cor_L to use one value in every direction");
             }
         }
     }
@@ -4108,11 +4103,10 @@ struct SolverChoice {
 
     bool is_init_for_ensemble = false;
     int n_ensemble = -1;
-    amrex::Real ens_pert_correlated_radius = -1.0;
-    amrex::Real ens_pert_correlated_radius_x = -1.0;
-    amrex::Real ens_pert_correlated_radius_y = -1.0;
-    amrex::Real ens_pert_correlated_radius_z = -1.0;
-    amrex::Real ens_pert_amplitude = 1.0;
+    amrex::Real ens_pert_cor_L = -1.0;
+    amrex::Real ens_pert_cor_Lx = -1.0;
+    amrex::Real ens_pert_cor_Ly = -1.0;
+    amrex::Real ens_pert_cor_Lz = -1.0;
     amrex::Real ens_pert_std_rho   = 0.0;
     amrex::Real ens_pert_std_theta = 0.0;
     amrex::Real ens_pert_std_u     = 0.0;
@@ -4483,16 +4477,14 @@ struct SolverChoice {
  * @brief Whether initialization is for an ensemble simulation.
  * @var SolverChoice::n_ensemble
  * @brief Number of ensemble members.
- * @var SolverChoice::ens_pert_correlated_radius
- * @brief Spatial correlation radius for ensemble perturbations in every direction that has no value of its own.
- * @var SolverChoice::ens_pert_correlated_radius_x
- * @brief Spatial correlation radius for ensemble perturbations in the x-direction.
- * @var SolverChoice::ens_pert_correlated_radius_y
- * @brief Spatial correlation radius for ensemble perturbations in the y-direction.
- * @var SolverChoice::ens_pert_correlated_radius_z
- * @brief Spatial correlation radius for ensemble perturbations in the z-direction.
- * @var SolverChoice::ens_pert_amplitude
- * @brief Multiplier of the ensemble initialization perturbations; read but not used at present.
+ * @var SolverChoice::ens_pert_cor_L
+ * @brief Correlation length [m] of the ensemble perturbations in every direction that has no value of its own.
+ * @var SolverChoice::ens_pert_cor_Lx
+ * @brief Correlation length [m] of the ensemble perturbations in the x-direction; covariance exp(-d^2/(2 L^2)).
+ * @var SolverChoice::ens_pert_cor_Ly
+ * @brief Correlation length [m] of the ensemble perturbations in the y-direction; covariance exp(-d^2/(2 L^2)).
+ * @var SolverChoice::ens_pert_cor_Lz
+ * @brief Correlation length [m] of the ensemble perturbations in the z-direction; covariance exp(-d^2/(2 L^2)).
  * @var SolverChoice::ens_pert_std_rho
  * @brief Standard deviation of the ensemble perturbation of density [kg/m3]; 0 means not perturbed.
  * @var SolverChoice::ens_pert_std_theta

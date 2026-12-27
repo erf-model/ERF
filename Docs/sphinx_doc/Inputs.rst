@@ -7444,26 +7444,25 @@ List of Parameters
 |                                           | perturbation of rain water     |                     |             |
 |                                           | [kg/kg]; 0 means not perturbed |                     |             |
 +-------------------------------------------+--------------------------------+---------------------+-------------+
-| **ensemble.ens_pert_amplitude**           | Multiplier of the              | Real > 0            | 1.0         |
-|                                           | perturbation; read but not     |                     |             |
-|                                           | used at present                |                     |             |
-+-------------------------------------------+--------------------------------+---------------------+-------------+
-| **ensemble.ens_pert_correlated_radius**   | Spatial correlation radius of  | Real > 0            | must be set |
-|                                           | the perturbation [m], used in  |                     | unless all  |
+| **ensemble.ens_pert_cor_L**               | Correlation length of the      | Real > 0            | must be set |
+|                                           | perturbation [m], used in      |                     | unless all  |
 |                                           | every direction that has no    |                     | three below |
 |                                           | value of its own               |                     | are set     |
 +-------------------------------------------+--------------------------------+---------------------+-------------+
-| **ensemble.ens_pert_correlated_radius_x** | Spatial correlation radius of  | Real > 0            | the common  |
-|                                           | the perturbation in the        |                     | radius      |
-|                                           | x-direction [m]                |                     | above       |
+| **ensemble.ens_pert_cor_Lx**              | Correlation length L of the    | Real > 0            | the common  |
+|                                           | perturbation in the            |                     | length      |
+|                                           | x-direction [m]; covariance    |                     | above       |
+|                                           | is exp(-d^2/(2 L^2))           |                     |             |
 +-------------------------------------------+--------------------------------+---------------------+-------------+
-| **ensemble.ens_pert_correlated_radius_y** | Spatial correlation radius of  | Real > 0            | the common  |
-|                                           | the perturbation in the        |                     | radius      |
-|                                           | y-direction [m]                |                     | above       |
+| **ensemble.ens_pert_cor_Ly**              | Correlation length L of the    | Real > 0            | the common  |
+|                                           | perturbation in the            |                     | length      |
+|                                           | y-direction [m]; covariance    |                     | above       |
+|                                           | is exp(-d^2/(2 L^2))           |                     |             |
 +-------------------------------------------+--------------------------------+---------------------+-------------+
-| **ensemble.ens_pert_correlated_radius_z** | Spatial correlation radius of  | Real > 0            | the common  |
-|                                           | the perturbation in the        |                     | radius      |
-|                                           | z-direction [m]                |                     | above       |
+| **ensemble.ens_pert_cor_Lz**              | Correlation length L of the    | Real > 0            | the common  |
+|                                           | perturbation in the            |                     | length      |
+|                                           | z-direction [m]; covariance    |                     | above       |
+|                                           | is exp(-d^2/(2 L^2))           |                     |             |
 +-------------------------------------------+--------------------------------+---------------------+-------------+
 
 .. _sec:SolverChoice:
