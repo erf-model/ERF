@@ -19,6 +19,7 @@
 #include <ERF_ForceRestorePrecipRate.H>
 #include <ERF_ForceRestoreSnowState.H>
 #include <ERF_ForceRestoreSoilIceState.H>
+#include <ERF_SEBSurfaceAlbedo.H>
 #include <ERF_SEBSurfaceMaps.H>
 #include <ERF_SEBTypeMaps.H>
 #include <ERF_SurfacePrecipitation.H>
@@ -178,6 +179,19 @@ public:
 
     /** @brief The albedo, emissivity and skin fields of @p lev the radiation reads and fill_forcing() writes, or nullptr without the balance. */
     [[nodiscard]] amrex::MultiFab* albedo_field (int lev) { return defined(lev) ? m_alb_sw[lev].get() : nullptr; }
+    /**
+     * @brief With erf.radiation.seb_albedo_sun_angle, the albedo of @p lev for the direct
+     * beam (albedo_field() is then that for the diffuse light), or nullptr: one albedo.
+     */
+    [[nodiscard]] const amrex::MultiFab* direct_albedo_field (int lev) const {
+        return defined(lev) ? m_alb_dir[lev].get() : nullptr;
+    }
+    /**
+     * @brief The cosine of the solar zenith angle of @p lev that fill_forcing() forms
+     * direct_albedo_field() with, or nullptr without erf.radiation.seb_albedo_sun_angle. The
+     * radiation writes it before its fill_forcing() call; 0 (no beam) until it does.
+     */
+    [[nodiscard]] amrex::MultiFab* cos_zenith_field (int lev) { return defined(lev) ? m_cosz[lev].get() : nullptr; }
     [[nodiscard]] amrex::MultiFab* emissivity_field (int lev) { return defined(lev) ? m_emiss_lw[lev].get() : nullptr; }
 
     /**
@@ -550,7 +564,9 @@ public:
      * SFC_DOWN_BEAM, SFC_DOWN_DIFFUSE, SFC_DOWN_LW, W/m^2), or nullptr when the level keeps
      * none (no prognostic balance on the radiation's fluxes) or has not yet had a sweep or,
      * on a nest, a balance step. On a level that sweeps it is the last
-     * sweep's; on a nest, what its parent last handed it. ERF interpolates it from a
+     * sweep's, and with erf.radiation.seb_albedo_sun_angle, from the update after the dycore
+     * on, its beam and diffuse light as buildings and the topographic correction left them;
+     * on a nest, what its parent last handed it. ERF interpolates it from a
      * parent to a nest (ERF::fill_seb_nest_forcing()). Read-only.
      */
     [[nodiscard]] const amrex::MultiFab* surface_downwelling (int lev) const noexcept {
@@ -620,7 +636,9 @@ private:
     const RadChoice* m_rad = nullptr;
 
     // The ground's properties and skin (2D: i,j).
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_alb_sw;
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_alb_sw;      // for the diffuse light, and without m_alb_dir for the beam too
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_alb_dir;     // for the direct beam (seb_albedo_sun_angle)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_cosz;        // cosine of the zenith angle m_alb_dir is formed with
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_emiss_lw;
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_t_sfc;       // prognostic with seb_prognostic_enable
 

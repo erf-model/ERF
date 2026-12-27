@@ -549,6 +549,30 @@ public:
   bool seb_albedo_from_file = false;
 
   /**
+   * @brief Broadband shortwave albedo of the bare soil when it is saturated [1]
+   * (ERF_SEBSurfaceAlbedo.H). When given, surface_albedo_sw is the albedo of the dry soil,
+   * and the bare soil of each land column takes Noah-MP's
+   * min(seb_albedo_saturated + max(0.11 - 0.40 theta, 0), surface_albedo_sw) at every step,
+   * with theta the liquid and frozen water of the surface layer. With seb_vegetation_type
+   * the vegetated fraction keeps surface_albedo_sw. The snow blends onto the result.
+   * Requires 0 <= seb_albedo_saturated < surface_albedo_sw, seb_prognostic_enable and
+   * seb_use_radiation_fluxes; not with seb_albedo_from_file, surface_albedo_sw_diffuse or a
+   * land-surface model. Default -1: not given, the albedo does not depend on the soil water.
+   */
+  amrex::Real seb_albedo_saturated = -1.0;
+
+  /**
+   * @brief The snow-free albedo of the land columns for the direct beam depends on the
+   * sun's height mu (ERF_SEBSurfaceAlbedo.H; Yang et al. 2008, Eq. 14): the snow-free
+   * albedo (surface_albedo_sw, the file's map or the wet soil's) is then that for diffuse
+   * light, and the beam's is it times 2.14 / (1 + 1.48 mu), at most 1. The snow blends onto
+   * both. Requires the two-stream model with its shortwave on, seb_prognostic_enable,
+   * seb_use_radiation_fluxes and surface_albedo_sw <= 1 / 2.14; not with
+   * surface_albedo_sw_diffuse or a land-surface model. Default false: one albedo for both.
+   */
+  bool seb_albedo_sun_angle = false;
+
+  /**
    * @brief The longwave emissivity of the ground is, column by column, the EMISS of the
    * wrfinput file in place of the one value surface_emissivity_lw. A wrfinput file written
    * by real.exe holds no EMISS; a wrfout file does. The rules are those of
@@ -1249,6 +1273,8 @@ public:
    * - erf.radiation.seb_init_t_deep_from_file (bool, optional, default false)
    * - erf.radiation.seb_init_soil_moisture_from_file (bool, optional, default false)
    * - erf.radiation.seb_albedo_from_file (bool, optional, default false)
+   * - erf.radiation.seb_albedo_saturated (real in [0, surface_albedo_sw), optional, default -1 = not given)
+   * - erf.radiation.seb_albedo_sun_angle (bool, optional, default false; two-stream model only)
    * - erf.radiation.seb_emissivity_from_file (bool, optional, default false)
    * - erf.radiation.seb_surface_layer_uses_moisture (bool, optional, default false)
    * - erf.radiation.seb_soil_moisture_wilt (real, optional, default 0.066, 0 <= wilt < fc)
@@ -1715,6 +1741,12 @@ public:
    * the soil type has set the field capacity.
    */
   void check_seb_hydrology (amrex::ParmParse& pp);
+
+  /**
+   * @brief Checks of erf.radiation.seb_albedo_saturated and seb_albedo_sun_angle: each stops
+   * the run naming the input, never clamps.
+   */
+  void check_seb_albedo (amrex::ParmParse& pp);
 
   /**
    * @brief Checks of the force-restore snow inputs (ERF_ForceRestoreSnow.H): each stops the
