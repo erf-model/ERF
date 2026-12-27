@@ -7729,8 +7729,10 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 --snow 30.0")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Snow_NoALBBCK "--no-albbck" "${_maps_snow}" stops
         "@PY@ log @LOG@ 'erf.radiation.seb_snow_enable = true: the initial file gave level 0 no usable ALBBCK, the snow-free albedo the snow albedo is blended onto'")
-    # The sun's height acts on a snow-free albedo too
-    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_SunAngle_NoALBBCK "--no-albbck" "erf.radiation.seb_albedo_sun_angle=true" stops
+    # The sun's height acts on a snow-free albedo too. The deck's surface_albedo_sw = 0.75 is
+    # above the 1/2.14 = 0.467 that seb_albedo_sun_angle allows, a stop at start-up that would
+    # come first, so the test lowers it.
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_SunAngle_NoALBBCK "--no-albbck" "erf.radiation.seb_albedo_sun_angle=true erf.radiation.surface_albedo_sw=0.4" stops
         "@PY@ log @LOG@ 'erf.radiation.seb_albedo_sun_angle = true: the initial file gave level 0 no usable ALBBCK'")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_DiffuseAlbedo "" "erf.radiation.surface_albedo_sw_diffuse=0.2" stops
         "@PY@ log @LOG@ 'erf.radiation.surface_albedo_sw_diffuse cannot be given with ${_maps_alb} = true'")
