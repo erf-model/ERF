@@ -356,6 +356,27 @@ amrex::Real force_restore_snow_vegetation (amrex::Real veg, amrex::Real w_n, amr
 }
 
 /**
+ * @brief Surface albedo with snow under a canopy that masks it, DRM95 Eq. (22).
+ *
+ * @param[in] alb_g snow-free albedo alpha_g of the bare ground [-]
+ * @param[in] alb_v albedo alpha_v of the canopy [-]
+ * @param[in] w_n   snow water equivalent [kg/m^2]
+ * @param[in] alb_n snow albedo alpha_n [-]
+ * @param[in] veg   apparent vegetation fraction [-], force_restore_snow_vegetation()
+ * @param[in] prm   parameters
+ * @return (1 - veg)(1 - p_ng) alpha_g + (1 - veg) p_ng alpha_n + veg alpha_v
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real force_restore_snow_albedo_masked (amrex::Real alb_g, amrex::Real alb_v, amrex::Real w_n,
+                                              amrex::Real alb_n, amrex::Real veg,
+                                              const ForceRestoreSnowParams& prm) noexcept
+{
+    const amrex::Real p_ng = force_restore_snow_fraction(w_n, prm.w_crn);
+    const amrex::Real open = amrex::Real(1.0) - veg;
+    return open * (amrex::Real(1.0) - p_ng) * alb_g + open * p_ng * alb_n + veg * alb_v;
+}
+
+/**
  * @brief Surface albedo with snow under a canopy that masks it, DRM95 Eq. (22) with one
  *        snow-free albedo for the ground and the canopy.
  *
@@ -372,9 +393,7 @@ amrex::Real force_restore_snow_albedo_masked (amrex::Real alb_sf, amrex::Real w_
                                               amrex::Real alb_n, amrex::Real veg,
                                               const ForceRestoreSnowParams& prm) noexcept
 {
-    const amrex::Real p_ng = force_restore_snow_fraction(w_n, prm.w_crn);
-    const amrex::Real open = amrex::Real(1.0) - veg;
-    return open * (amrex::Real(1.0) - p_ng) * alb_sf + open * p_ng * alb_n + veg * alb_sf;
+    return force_restore_snow_albedo_masked(alb_sf, alb_sf, w_n, alb_n, veg, prm);
 }
 
 /**

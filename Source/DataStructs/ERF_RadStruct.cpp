@@ -4,6 +4,7 @@
 #include <ERF_RadStruct.H>
 #include <ERF_NoahMPSoilTable.H>
 #include <ERF_NoahMPVegetationTable.H>
+#include <ERF_SEBSurfaceAlbedo.H>
 #include <ERF_SimplifiedSEB.H>
 
 void
@@ -31,6 +32,8 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
     pp.query("radiation.seb_init_t_deep_from_file", seb_init_t_deep_from_file);
     pp.query("radiation.seb_init_soil_moisture_from_file", seb_init_soil_moisture_from_file);
     pp.query("radiation.seb_albedo_from_file", seb_albedo_from_file);
+    pp.query("radiation.seb_albedo_saturated", seb_albedo_saturated);
+    pp.query("radiation.seb_albedo_sun_angle", seb_albedo_sun_angle);
     pp.query("radiation.seb_emissivity_from_file", seb_emissivity_from_file);
     pp.query("radiation.seb_surface_layer_uses_moisture", seb_surface_layer_uses_moisture);
     // Checked here, before the checks of seb_soil_type and seb_vegetation_type, which also
@@ -591,6 +594,7 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
     }
 
     check_seb_hydrology(pp);
+    check_seb_albedo(pp);
     check_seb_snow(pp);
     check_seb_soil_freezing(pp);
 }
@@ -690,4 +694,79 @@ RadChoice::check_seb_hydrology (amrex::ParmParse& pp)
     }
     // With C1 from the soil and a soil map, ERF::init_seb_type_maps checks the cap
     // against the porosity of each soil category that holds land columns.
+}
+
+void
+RadChoice::check_seb_albedo (amrex::ParmParse& pp)
+{
+    const bool wetness = pp.contains("radiation.seb_albedo_saturated");
+    if (!wetness && !seb_albedo_sun_angle) { return; }
+    const std::string key = std::string("erf.radiation.") +
+                            (wetness ? "seb_albedo_saturated" : "seb_albedo_sun_angle = true");
+    if (!seb_prognostic_enable) {
+        amrex::Abort(key + " needs erf.radiation.seb_prognostic_enable = true: it acts on the "
+                     "albedo of the prognostic force-restore ground");
+    }
+    if (!seb_use_radiation_fluxes) {
+        amrex::Abort(key + " needs erf.radiation.seb_use_radiation_fluxes = true: it acts on "
+                     "the balance through the shortwave the ground absorbs from the radiation");
+    }
+    if (!rrtmgp_drives_seb && !sw_enabled) {
+        amrex::Abort(key + " needs the two-stream shortwave (erf.radiation.sw_enabled = true): "
+                     "without it the ground absorbs no shortwave");
+    }
+    if (surface_albedo_sw_diffuse >= 0.0) {
+        amrex::Abort("erf.radiation.surface_albedo_sw_diffuse cannot be given with " + key +
+                     ": the diffuse albedo is erf.radiation.surface_albedo_sw, with the soil "
+                     "water when erf.radiation.seb_albedo_saturated is given");
+    }
+    if (wetness) {
+        if (!(std::isfinite(seb_albedo_saturated) && seb_albedo_saturated >= 0.0 &&
+              seb_albedo_saturated < surface_albedo_sw)) {
+            amrex::Abort("erf.radiation.seb_albedo_saturated must be in [0, surface_albedo_sw), "
+                         "below the albedo of the dry soil erf.radiation.surface_albedo_sw = " +
+                         std::to_string(surface_albedo_sw) + "; got " +
+                         std::to_string(seb_albedo_saturated));
+        }
+        if (seb_albedo_from_file) {
+            amrex::Abort("erf.radiation.seb_albedo_saturated cannot be used with "
+                         "erf.radiation.seb_albedo_from_file = true: the file's albedo is a "
+                         "climatology that already holds the soil's usual water, not that of a "
+                         "dry soil");
+        }
+        // Without a soil water the option holds the dry end of the formula for the whole run.
+        if (!seb_init_soil_moisture_from_file &&
+            seb_q_sfc_default <= 0.0 && seb_q_deep_default <= 0.0 &&
+            amrex::ParallelDescriptor::IOProcessor()) {
+            amrex::Print() << "NOTE: erf.radiation.seb_albedo_saturated: the soil starts without "
+                              "water (seb_q_sfc_default = " << seb_q_sfc_default
+                           << ", seb_q_deep_default = " << seb_q_deep_default
+                           << "), so its albedo stays that of the dry soil until rain wets it."
+                              " Set both to the soil's water content if that is not meant.\n";
+        }
+        // The formula's largest excess over the saturated value is 0.11 (completely dry soil).
+        if (surface_albedo_sw - seb_albedo_saturated > amrex::Real(0.11) + amrex::Real(1.e-6) &&
+            amrex::ParallelDescriptor::IOProcessor()) {
+            amrex::Print() << "NOTE: erf.radiation.seb_albedo_saturated = " << seb_albedo_saturated
+                           << ": Noah-MP's soil albedo rises at most 0.11 above it, so the bare "
+                              "soil reaches " << seb_albedo_saturated + amrex::Real(0.11)
+                           << " when completely dry, not erf.radiation.surface_albedo_sw = "
+                           << surface_albedo_sw << "\n";
+        }
+    }
+    if (seb_albedo_sun_angle) {
+        if (rrtmgp_drives_seb) {
+            amrex::Abort("erf.radiation.seb_albedo_sun_angle = true needs erf.radiation_model = "
+                         "TwoStream: with RRTMGP the ground takes one albedo for the direct and "
+                         "the diffuse shortwave");
+        }
+        // Here the direct albedo stays below 1 for every sun. The columns of a file's map are
+        // not checked: seb_direct_albedo caps theirs at 1.
+        if (surface_albedo_sw * seb_sun_angle_ratio_max > amrex::Real(1.0)) {
+            amrex::Abort("erf.radiation.surface_albedo_sw = " + std::to_string(surface_albedo_sw) +
+                         " must be at most 1/2.14 = 0.467 with erf.radiation.seb_albedo_sun_angle "
+                         "= true: the direct albedo at a low sun, up to 2.14 times it, would "
+                         "exceed 1");
+        }
+    }
 }

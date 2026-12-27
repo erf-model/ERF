@@ -292,8 +292,10 @@ struct TwoStreamSurfaceAlbedos
  * @brief Resolve the gray direct and diffuse albedos used by TwoStream.
  *
  * For SLM, combine its explicit visible and near-infrared albedos with the same
- * spectral fraction used to partition the gray forcing. Otherwise retain the
- * broadband heterogeneous/default precedence.
+ * spectral fraction used to partition the gray forcing. The force-restore ground's two
+ * albedos (erf.radiation.seb_albedo_sun_angle) are broadband: they come in the visible
+ * arguments with null near-infrared ones and are taken as they are. Otherwise, or where a
+ * column's value is not in [0, 1], retain the broadband heterogeneous/default precedence.
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 TwoStreamSurfaceAlbedos resolve_two_stream_surface_albedos (
@@ -308,16 +310,20 @@ TwoStreamSurfaceAlbedos resolve_two_stream_surface_albedos (
 {
     TwoStreamSurfaceAlbedos result;
     result.direct = resolve_surface_albedo_sw(i, j, hetero_alb_sw, rad_choice, has_hetero_alb);
-    if (valid_surface_albedo(i, j, slm_alb_dir_vis) &&
-        valid_surface_albedo(i, j, slm_alb_dir_nir)) {
+    if (slm_alb_dir_nir == nullptr) {
+        if (valid_surface_albedo(i, j, slm_alb_dir_vis)) { result.direct = (*slm_alb_dir_vis)(i, j, 0, 0); }
+    } else if (valid_surface_albedo(i, j, slm_alb_dir_vis) &&
+               valid_surface_albedo(i, j, slm_alb_dir_nir)) {
         result.direct = rad_choice.sw_visible_fraction * (*slm_alb_dir_vis)(i, j, 0, 0) +
                         (1.0 - rad_choice.sw_visible_fraction) * (*slm_alb_dir_nir)(i, j, 0, 0);
     }
 
     result.diffuse = resolve_surface_albedo_sw_diffuse(
         result.direct, rad_choice.surface_albedo_sw_diffuse);
-    if (valid_surface_albedo(i, j, slm_alb_dif_vis) &&
-        valid_surface_albedo(i, j, slm_alb_dif_nir)) {
+    if (slm_alb_dif_nir == nullptr) {
+        if (valid_surface_albedo(i, j, slm_alb_dif_vis)) { result.diffuse = (*slm_alb_dif_vis)(i, j, 0, 0); }
+    } else if (valid_surface_albedo(i, j, slm_alb_dif_vis) &&
+               valid_surface_albedo(i, j, slm_alb_dif_nir)) {
         result.diffuse = rad_choice.sw_visible_fraction * (*slm_alb_dif_vis)(i, j, 0, 0) +
                          (1.0 - rad_choice.sw_visible_fraction) * (*slm_alb_dif_nir)(i, j, 0, 0);
     }
