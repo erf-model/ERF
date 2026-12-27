@@ -890,6 +890,9 @@ ERF::WriteCheckpointFile () const
      // The wrfinput land and soil fields that no land model takes (none for most runs)
      wrf_surface_fields.write_checkpoint(checkpointname, finest_level+1);
 
+    // The maps a level that follows the fire takes its new cells from (erf.regrid_keep_file_maps)
+    for (int lev = 1; lev <= finest_level; ++lev) { write_file_maps(lev, checkpointname); }
+
 #ifdef ERF_USE_FIRE
     // The fire: the engine's state (FireEngine::write_checkpoint), then the
     // coupling's lagged fluxes, on the level the fire grid refines
