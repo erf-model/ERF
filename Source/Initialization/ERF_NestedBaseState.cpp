@@ -308,7 +308,11 @@ ERF::build_nested_base_state (int lev, MultiFab& bs)
         const auto& d  = bs.array(mfi);
         const auto& z  = z_phys_cc[lev]->array(mfi);
         const auto& zo = zcc_old.const_array(mfi);
-        Box gb = mfi.fabbox(); gb.setRange(2, domain.smallEnd(2), domain.length(2));
+        // The fab's own cells inside the domain in z: the level's boxes need not span the
+        //    domain's height, so the fab may stop below its top or start above its bottom
+        Box gb = mfi.fabbox();
+        gb.setSmall(2, std::max(gb.smallEnd(2), domain.smallEnd(2)));
+        gb.setBig  (2, std::min(gb.bigEnd(2),   domain.bigEnd(2)));
         ParallelFor(gb, nc, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
         {
             const int ii = amrex::min(amrex::max(i, dlo.x), dhi.x);

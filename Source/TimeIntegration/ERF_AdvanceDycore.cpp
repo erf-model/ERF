@@ -2,6 +2,7 @@
 #include <AMReX_TimeIntegrator.H>
 
 #include <ERF.H>
+#include <ERF_SurfaceLayer.H>
 #include <ERF_MRI.H>
 #include <ERF_EddyViscosity.H>
 #include <ERF_EOS.H>
@@ -253,6 +254,9 @@ void ERF::advance_dycore (int level,
                 {
                     dptr_qv_plane(k-offset) = dptr_qv[k];
                 });
+
+                // Wait for the kernel before the vectors are freed
+                Gpu::streamSynchronize();
             }
             // U, V velocity averages are only needed for the momentum nudging diagnostics below
             // (either sounding-based, gated by nudging_u, or LSF-based, gated by use_lsf)
@@ -298,6 +302,9 @@ void ERF::advance_dycore (int level,
                 {
                     dptr_v_plane(k-v_offset) = dptr_v[k];
                 });
+
+                // Wait for the kernels before the vectors are freed
+                Gpu::streamSynchronize();
             }
         }
 
@@ -315,6 +322,9 @@ void ERF::advance_dycore (int level,
                 t_avg_persistent(k-offset) = dptr_t_plane(k-offset);
             });
         }
+
+        // Wait for the kernel that reads r_plane_d and t_plane_d before they are freed
+        Gpu::streamSynchronize();
     }
 
     if (use_lsf) {

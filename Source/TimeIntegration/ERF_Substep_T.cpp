@@ -1,6 +1,7 @@
 
 #include <ERF_TI_fast_headers.H>
 #include "ERF_Constants.H"
+#include "ERF_GradPStencils.H"
 
 #include <limits>
 
@@ -53,6 +54,13 @@ cf_omega_stage (int i, int j, int k, int klo, int khi,
  * @param[in   ] geom container for geometric information
  * @param[in   ] gravity magnitude of gravity
  * @param[in   ] z_phys_nd height coordinate at nodes
+ * @param[in   ] z_phys_cc height at cell centers
+ * @param[in   ] gradp_type lateral pressure-gradient formulation.  The lateral gradient is the
+ *                          stencil of the slow gradient (gradp_chainrule_face or gradp_hse_face)
+ *                          applied to the linearized increments p'' and rho'', so that the
+ *                          fast and slow lateral gradients are one discrete operator
+ * @param[in   ] gradp_three_point whether the ChainRule dp/dz at the bottom and top is the
+ *                                 second-order one-sided difference (erf.gradp_2nd_order_bndry)
  * @param[in   ] detJ_cc Jacobian of the metric transformation
  * @param[in   ] ax area fraction of x-faces
  * @param[in   ] ay area fraction of y-faces
@@ -68,6 +76,7 @@ cf_omega_stage (int i, int j, int k, int klo, int khi,
  * @param[in   ] beta_d divergence damping coefficient: how far (rho theta) is projected forward
  * @param[inout] cf_fluxes coarse/fine face fluxes: recorded here on a coarse level, imposed on a fine one
  * @param[in   ] lateral_walls whether the xlo, xhi, ylo and yhi faces are walls (zero normal velocity)
+ * @param[in   ] l_verlet the first substep of the RK stage takes half a kick of the x- and y-momenta (erf.substep_verlet)
  */
 
 void erf_substep_T (int step, int /*nrk*/,
@@ -91,6 +100,9 @@ void erf_substep_T (int step, int /*nrk*/,
                     const Geometry geom,
                     const Real gravity,
                     std::unique_ptr<MultiFab>& z_phys_nd,
+                    const MultiFab& z_phys_cc,
+                    const GradpType gradp_type,
+                    const bool gradp_three_point,
                     std::unique_ptr<MultiFab>& detJ_cc,
                     const MultiFab& ax,
                     const MultiFab& ay,
@@ -106,7 +118,8 @@ void erf_substep_T (int step, int /*nrk*/,
                     const Real l_damp_coef,
                     const Real beta_d,
                     const CFFaceFluxes& cf_fluxes,
-                    const GpuArray<bool,4>& lateral_walls)
+                    const GpuArray<bool,4>& lateral_walls,
+                    bool l_verlet)
 {
     BL_PROFILE_REGION("erf_substep_T()");
 
@@ -173,6 +186,36 @@ void erf_substep_T (int step, int /*nrk*/,
 
     MultiFab extrap(S_data[IntVars::cons].boxArray(),S_data[IntVars::cons].DistributionMap(),1,1);
 
+    // The lateral gradient is formed from the linearized increments of the substep, with pi
+    //    held at its stage value:
+    //        p''   = Gamma R_d pi (rho theta_m)''   (with the divergence-damping extrapolation)
+    //        rho''                                  (HydrostaticHybrid only)
+    //    The moist density rho (1 + qt) = rho + sum(rho q) that buoyancy_rhopert uses has the
+    //    increment rho'' alone, since the substeps hold rho q fixed; the fast w equation uses
+    //    rho'' alone in its buoyancy too.
+    //    This is the exact linearization of the slow p' and rho' that make_gradp_pert
+    //    differences, so the slow gradient at the stage plus the fast one is the slow gradient
+    //    of the updated state, to first order in the increments.
+    //    With HydrostaticHybrid p'' is damped but rho'' is not, so a hydrostatically balanced
+    //    increment still leaves a lateral residual of size beta_d (Theta'' - Theta''_lagged).
+    //    That is intended: the divergence damping acts on the lateral equations only
+    const bool l_gradp_hse = (gradp_type == GradpType::HydrostaticHybrid);
+
+    // The second-order one-sided dp/dz at the bottom and top needs three cells in the column,
+    //    as in compute_gradp_xy
+    const bool l_three_point = gradp_three_point && (domhi.z - domlo.z >= 2);
+
+    MultiFab fast_pp(ba, dm, 1, 1);
+    MultiFab fast_rp;
+    if (l_gradp_hse) {
+        fast_rp.define(ba, dm, 1, 1);
+    }
+
+    // The step of the kick of the x- and y-momenta: with l_verlet, half of it in the first substep
+    // of the RK stage, so that the momentum of each substep, which gives the fluxes of rho and
+    // (rho theta) over the substep, sits at its middle (verlet_closing_kick gives the other half)
+    const Real dtau_kick = (l_verlet && step == 0) ? myhalf * dtau : dtau;
+
     // *************************************************************************
     // Set up data that depends upon the "old" state
     // *************************************************************************
@@ -202,6 +245,10 @@ void erf_substep_T (int step, int /*nrk*/,
 
         const Array4<Real>& theta_extrap = extrap.array(mfi);
         const Array4<const Real>& prim   = S_stage_prim.const_array(mfi);
+
+        const Array4<const Real>& pi_stage_ca = pi_stage.const_array(mfi);
+        const Array4<Real>& pp_arr = fast_pp.array(mfi);
+        const Array4<Real>& rp_arr = (l_gradp_hse) ? fast_rp.array(mfi) : Array4<Real>{};
 
         Box  bx = mfi.validbox();
 
@@ -275,6 +322,11 @@ void erf_substep_T (int step, int /*nrk*/,
 
             // Save Theta^{'',n-1} for theta extrap next substep
             lagged_arr(i,j,k) = old_drho_theta(i,j,k);
+
+            pp_arr(i,j,k) = Gamma * R_d * pi_stage_ca(i,j,k) * theta_extrap(i,j,k);
+            if (l_gradp_hse) {
+                rp_arr(i,j,k) = old_drho(i,j,k);
+            }
         });
     } // mfi
 
@@ -313,13 +365,12 @@ void erf_substep_T (int step, int /*nrk*/,
         const Array4<Real>& avg_xmom_arr = avg_xmom.array(mfi);
         const Array4<Real>& avg_ymom_arr = avg_ymom.array(mfi);
 
-        const Array4<const Real>& z_nd   = z_phys_nd->const_array(mfi);
         const Array4<const Real>& ax_arr = ax.const_array(mfi);
         const Array4<const Real>& ay_arr = ay.const_array(mfi);
 
-        const Array4<const Real>& pi_stage_ca = pi_stage.const_array(mfi);
-
-        const Array4<Real>& theta_extrap = extrap.array(mfi);
+        const Array4<const Real>& fast_pp_arr = fast_pp.const_array(mfi);
+        const Array4<const Real>& fast_rp_arr = (l_gradp_hse) ? fast_rp.const_array(mfi) : Array4<const Real>{};
+        const Array4<const Real>& z_cc_arr    = z_phys_cc.const_array(mfi);
 
         // Map factors
         const Array4<const Real>& mf_ux = mapfac[MapFacType::u_x]->const_array(mfi);
@@ -345,28 +396,23 @@ void erf_substep_T (int step, int /*nrk*/,
         ParallelFor(tbx, tby,
         [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
-                // Add (negative) gradient of (rho theta) multiplied by lagged "pi"
-                Real met_h_xi   = Compute_h_xi_AtIface  (i, j, k, dxInv, z_nd);
-                Real met_h_zeta = Compute_h_zeta_AtIface(i, j, k, dxInv, z_nd);
-                Real gp_xi = (theta_extrap(i,j,k) - theta_extrap(i-1,j,k)) * dxi;
-                Real gp_zeta_on_iface = (k == 0) ?
-                   myhalf  * dzi * ( theta_extrap(i-1,j,k+1) + theta_extrap(i,j,k+1)
-                                   - theta_extrap(i-1,j,k  ) - theta_extrap(i,j,k  ) ) :
-                   fourth  * dzi * ( theta_extrap(i-1,j,k+1) + theta_extrap(i,j,k+1)
-                                   - theta_extrap(i-1,j,k-1) - theta_extrap(i,j,k-1) );
-                Real gpx = (l_real_bc && (level==0) && (i==ilo || i==ihi)) ? Real(0.) :
-                  gp_xi - (met_h_xi / met_h_zeta) * gp_zeta_on_iface;
+                // The stencil of the slow gradient applied to (p'', rho'')
+                Real gpx = (l_gradp_hse) ?
+                    gradp_hse_face      (i,j,k,1,0,dxi,true,domlo.z,domhi.z,gravity,
+                                         fast_pp_arr,fast_rp_arr,z_cc_arr) :
+                    gradp_chainrule_face(i,j,k,1,0,dxi,true,l_three_point,domlo.z,domhi.z,
+                                         fast_pp_arr,z_cc_arr);
+                if (l_real_bc && (level==0) && (i==ilo || i==ihi)) { gpx = zero; }
 
                 gpx *= mf_ux(i,j,0);
 
                 Real q = (l_use_moisture) ? myhalf * (qt_arr(i,j,k) + qt_arr(i-1,j,k)) : zero;
 
-                Real pi_c =  myhalf * (pi_stage_ca(i-1,j,k,0) + pi_stage_ca(i  ,j,k,0));
-                Real fast_rhs_rho_u = -Gamma * R_d * pi_c * gpx / (one + q);
+                Real fast_rhs_rho_u = -gpx / (one + q);
 
-                new_drho_u(i, j, k) = old_drho_u(i,j,k) + dtau * fast_rhs_rho_u
-                                                        + dtau * slow_rhs_rho_u(i,j,k)
-                                                        + dtau * xmom_src_arr(i,j,k);
+                new_drho_u(i, j, k) = old_drho_u(i,j,k) + dtau_kick * fast_rhs_rho_u
+                                                        + dtau_kick * slow_rhs_rho_u(i,j,k)
+                                                        + dtau_kick * xmom_src_arr(i,j,k);
                 if ((wall_xlo && i == ilo) || (wall_xhi && i == ihi)) {
                     new_drho_u(i,j,k) = zero;
                 }
@@ -388,28 +434,23 @@ void erf_substep_T (int step, int /*nrk*/,
             },
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                // Add (negative) gradient of (rho theta) multiplied by lagged "pi"
-                Real met_h_eta  = Compute_h_eta_AtJface(i, j, k, dxInv, z_nd);
-                Real met_h_zeta = Compute_h_zeta_AtJface(i, j, k, dxInv, z_nd);
-                Real gp_eta = (theta_extrap(i,j,k) - theta_extrap(i,j-1,k)) * dyi;
-                Real gp_zeta_on_jface = (k == 0) ?
-                    myhalf  * dzi * ( theta_extrap(i,j,k+1) + theta_extrap(i,j-1,k+1)
-                                    - theta_extrap(i,j,k  ) - theta_extrap(i,j-1,k  ) ) :
-                    fourth  * dzi * ( theta_extrap(i,j,k+1) + theta_extrap(i,j-1,k+1)
-                                    - theta_extrap(i,j,k-1) - theta_extrap(i,j-1,k-1) );
-                Real gpy = (l_real_bc && (level==0) && (j==jlo || j==jhi)) ? Real(0.) :
-                  gp_eta - (met_h_eta / met_h_zeta) * gp_zeta_on_jface;
+                // The stencil of the slow gradient applied to (p'', rho'')
+                Real gpy = (l_gradp_hse) ?
+                    gradp_hse_face      (i,j,k,0,1,dyi,true,domlo.z,domhi.z,gravity,
+                                         fast_pp_arr,fast_rp_arr,z_cc_arr) :
+                    gradp_chainrule_face(i,j,k,0,1,dyi,true,l_three_point,domlo.z,domhi.z,
+                                         fast_pp_arr,z_cc_arr);
+                if (l_real_bc && (level==0) && (j==jlo || j==jhi)) { gpy = zero; }
 
                 gpy *= mf_vy(i,j,0);
 
                 Real q = (l_use_moisture) ? myhalf * (qt_arr(i,j,k) + qt_arr(i,j-1,k)) : zero;
 
-                Real pi_c =  myhalf * (pi_stage_ca(i,j-1,k,0) + pi_stage_ca(i,j  ,k,0));
-                Real fast_rhs_rho_v = -Gamma * R_d * pi_c * gpy / (one + q);
+                Real fast_rhs_rho_v = -gpy / (one + q);
 
-                new_drho_v(i, j, k) = old_drho_v(i,j,k) + dtau * fast_rhs_rho_v
-                                                        + dtau * slow_rhs_rho_v(i,j,k)
-                                                        + dtau * ymom_src_arr(i,j,k);
+                new_drho_v(i, j, k) = old_drho_v(i,j,k) + dtau_kick * fast_rhs_rho_v
+                                                        + dtau_kick * slow_rhs_rho_v(i,j,k)
+                                                        + dtau_kick * ymom_src_arr(i,j,k);
                 if ((wall_ylo && j == jlo) || (wall_yhi && j == jhi)) {
                     new_drho_v(i,j,k) = zero;
                 }
@@ -630,9 +671,16 @@ void erf_substep_T (int step, int /*nrk*/,
                 omega_arr(i,j,k) = old_drho_w(i,j,k);
             });
         }
+        // With l_verlet, Omega'' here, the explicit part of the vertical flux of rho and
+        // (rho theta), takes its terrain terms from the momenta of this substep, as Omega'' at the
+        // end of the substep and the lateral fluxes do: these momenta sit at the middle of the
+        // substep, and with the momenta of the previous substep the terrain part of the vertical
+        // flux would sit half a substep before the lateral fluxes
+        const Array4<Real>& omega_u = (l_verlet) ? new_drho_u : old_drho_u;
+        const Array4<Real>& omega_v = (l_verlet) ? new_drho_v : old_drho_v;
         ParallelFor(gbxo_mid, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
             omega_arr(i,j,k) = OmegaFromW(i,j,k,old_drho_w(i,j,k),
-                                          old_drho_u,old_drho_v,
+                                          omega_u,omega_v,
                                           mf_ux,mf_vy,z_nd,dxInv);
         });
         }
@@ -699,7 +747,8 @@ void erf_substep_T (int step, int /*nrk*/,
             Real beta_2 = myhalf * (one + beta_s_a(i,j,k));
             RHS_a(i,j,k) = dtau * (slow_rhs_rho_w(i,j,k) + zmom_src_arr(i,j,k) + R0_tmp + dtau*beta_2*R1_tmp);
 
-            // We cannot use omega_arr here since that was built with old_rho_u and old_rho_v ...
+            // Omega'' predicted from W'' at the start of the substep and the momenta of this
+            // substep, with W'' added apart (omega_arr is zero at the bottom of the domain)
             RHS_a(i,j,k) += old_drho_w(i,j,k) + OmegaFromW(i,j,k,zero,
                                                            new_drho_u,new_drho_v,
                                                            mf_ux,mf_vy,z_nd,dxInv);

@@ -74,6 +74,10 @@ The following problems are currently tested in the CI:
 |                               |          | Outflow  |          | SlipWall   |       | uses zlevels                    |
 |                               |          | Outflow  |          | SlipWall   |       | detJ = 2 everywhere             |
 +-------------------------------+----------+----------+----------+------------+-------+---------------------------------+
+| SubstepVerlet_WoABubble       | 100 4 50 | SlipWall | Periodic | SlipWall   | None  | dry bubble over a WoA hill,     |
+|                               |          | SlipWall |          | SlipWall   |       | terrain_type = StaticFittedMesh |
+|                               |          |          |          |            |       | erf.substep_verlet = true       |
++-------------------------------+----------+----------+----------+------------+-------+---------------------------------+
 | EkmanSpiral                   | 4 4 400  | Periodic | Periodic | NoSlipWall | Geo   | +Coriolis                       |
 |                               |          |          |          | SlipWall   |       | +gravity                        |
 +-------------------------------+----------+----------+----------+------------+-------+---------------------------------+

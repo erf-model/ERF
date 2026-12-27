@@ -539,22 +539,25 @@ TEST(ImmersedFractionStress, WallTkeIsTheFlatGroundWallValue)
     ib_wall::WallState w{};
     w.ustar = Real(0.4); w.thetastar = Real(0.);
     const Real k_neutral = w.ustar * w.ustar / (Cmu0 * Cmu0);
+    // wall_tke forms (u*^3)^(2/3) / Cmu0^2 with pow: a few roundings of an O(1) value, 1 ulp
+    // (6e-8) off u*^2 / Cmu0^2 in float; the buoyancy term changes k by >= 5e-4 relative
+    const Real k_tol = amrex::max(Real(1.e-12), tol_rel() * k_neutral);
     for (Real beta : {Real(0.), Real(0.3), Real(0.9)}) {
-        EXPECT_NEAR(ib_wall::wall_tke(w, beta, dz, z0, theta, Cmu0), k_neutral, Real(1.e-12));
+        EXPECT_NEAR(ib_wall::wall_tke(w, beta, dz, z0, theta, Cmu0), k_neutral, k_tol);
     }
     w.thetastar = Real(0.05);   // stable: no buoyancy term
-    EXPECT_NEAR(ib_wall::wall_tke(w, Real(0.3), dz, z0, theta, Cmu0), k_neutral, Real(1.e-12));
+    EXPECT_NEAR(ib_wall::wall_tke(w, Real(0.3), dz, z0, theta, Cmu0), k_neutral, k_tol);
     w.thetastar = Real(-0.05);  // unstable
     const Real B  = CONST_GRAV * w.ustar * Real(0.05) / theta;
     for (Real beta : {Real(0.), Real(0.5)}) {
         const Real d1 = Real(0.5) * (Real(1.) - beta) * dz;
         const Real expect = std::pow(w.ustar*w.ustar*w.ustar + KAPPA * B * d1, Real(2.)/Real(3.)) / (Cmu0*Cmu0);
-        EXPECT_NEAR(ib_wall::wall_tke(w, beta, dz, z0, theta, Cmu0), expect, Real(1.e-12));
+        EXPECT_NEAR(ib_wall::wall_tke(w, beta, dz, z0, theta, Cmu0), expect, k_tol);
         EXPECT_GT(ib_wall::wall_tke(w, beta, dz, z0, theta, Cmu0), k_neutral);
     }
     // a sliver of fluid: d1 is floored at 2 z0 as in the wall state
     const Real expect_floor = std::pow(w.ustar*w.ustar*w.ustar + KAPPA * B * Real(2.) * z0, Real(2.)/Real(3.)) / (Cmu0*Cmu0);
-    EXPECT_NEAR(ib_wall::wall_tke(w, Real(0.999), dz, z0, theta, Cmu0), expect_floor, Real(1.e-12));
+    EXPECT_NEAR(ib_wall::wall_tke(w, Real(0.999), dz, z0, theta, Cmu0), expect_floor, k_tol);
 }
 
 // ---------------------------------------------------------------- moisture (the surface moisture condition)
@@ -800,7 +803,9 @@ TEST(ImmersedFractionStress, WallMoistureSourceGoesToTheWallCellOnly)
         SCOPED_TRACE(testing::Message() << "i = " << i);
         EXPECT_EQ(at(d.src, m.domain, i, 0, 4), Real(0.));
         EXPECT_EQ(at(d.qfx, m.domain, i, 0, 4), Real(0.));
-        EXPECT_NEAR(at(d.hsrc, m.domain, i, 0, 4), Real(1.2) * sc.if_surf_temp_flux / dz, Real(1e-12));
+        // rho F / dz in the kernel and here round differently, 1 ulp (1.2e-10 of 1.2e-3) in float
+        EXPECT_NEAR(at(d.hsrc, m.domain, i, 0, 4), Real(1.2) * sc.if_surf_temp_flux / dz,
+                    amrex::max(Real(1e-12), tol_rel() * Real(1.2) * sc.if_surf_temp_flux / dz));
     }
 }
 

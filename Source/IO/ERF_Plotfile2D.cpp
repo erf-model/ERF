@@ -2,6 +2,8 @@
  * \file ERF_Plotfile2D.cpp
  */
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
+#include "ERF_Container.H"
 #include "ERF_Plotfile2DCatalog.H"
 #include "ERF_SurfaceMoisture.H"
 #include "ERF_Plotfile2DFill.H"
@@ -713,6 +715,7 @@ ERF::FillPlot2DVars (int lev,
             {"seb_t_deep",         force_restore_land.seb_t_deep(lev), 0},
             {"seb_q_deep",         force_restore_land.seb_q_deep(lev), 0},
             {"seb_albedo",         force_restore_land.seb_albedo(lev), 0},
+            {"seb_albedo_dir",     force_restore_land.direct_albedo_field(lev), 0},
             {"seb_emissivity",     force_restore_land.seb_emissivity(lev), 0},
             {"seb_rain_rate",      force_restore_land.hydrology_rain_rate(lev), 0},
             {"seb_rain_total",     totals, ForceRestoreHydrology::Rain},

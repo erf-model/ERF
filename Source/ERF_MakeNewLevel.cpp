@@ -13,6 +13,7 @@
 #include "AMReX_buildInfo.H"
 
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
 #include "ERF_Utils.H"
 #include "ERF_ProbCommon.H"
 #include "ERF_SBMStateManager.H"
@@ -269,12 +270,23 @@ ERF::MakeNewGridsWithWRF (int lbase, Real time, int& new_finest, Vector<BoxArray
     // Replace Berger-Rigoutsos BoxArrays on WRF-initialized levels with exact
     // per-nest BoxArrays so narrow gaps between sibling WRF nests are never
     // bridged into untagged cells regardless of amr.grid_eff or amr.max_grid_size.
+    // AmrMesh::MakeNewGrids chopped the grids it made until there were as many
+    // boxes as ranks; chop the exact nests the same way, or a nest that fits in
+    // max_grid_size stays one box on one rank (#5698). ChopGrids only splits
+    // boxes, in the directions of refine_grid_layout other than no_box_split_dir,
+    // into pieces coarsenable by the ref_ratio, so sibling gaps stay open.
     for (int lev = lbase + 1; lev <= new_finest; ++lev) {
         if (lev < static_cast<int>(nc_init_file.size()) && !nc_init_file[lev].empty() &&
             lev < static_cast<int>(active_wrf_boxes_at_level.size()) &&
             !active_wrf_boxes_at_level[lev].empty())
         {
             new_grids[lev] = build_wrf_nest_boxarray(lev);
+            if (refine_grid_layout) {
+                ChopGrids(lev, new_grids[lev], ParallelDescriptor::NProcs());
+                if (new_grids[lev] == grids[lev]) {
+                    new_grids[lev] = grids[lev]; // to avoid duplicates, as in AmrMesh::MakeNewGrids
+                }
+            }
         }
     }
 }
@@ -924,7 +936,7 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     init_stuff(lev, ba, dm, vars_new[lev], vars_old[lev], base_state[lev], z_phys_nd[lev]);
 
     // The lagged microphysical heating of the new level, from the coarse level's
-    if (solverChoice.lagged_mp_heating) {
+    if (mp_preview_at(lev)) {
         fill_mp_heating(*mp_heating[lev], nullptr, mp_heating[lev-1].get(),
                         geom[lev-1], geom[lev], refRatio(lev-1));
     }
@@ -1547,7 +1559,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     init_stuff(lev, ba, dm, temp_lev_new, temp_lev_old, temp_base_state, temp_zphys_nd);
 
     // Carry the lagged microphysical heating onto the new grids
-    if (solverChoice.lagged_mp_heating) {
+    if (mp_preview_at(lev)) {
         fill_mp_heating(*mp_heating[lev], old_mp_heating.get(),
                         (lev > 0) ? mp_heating[lev-1].get() : nullptr,
                         geom[(lev > 0) ? lev-1 : 0], geom[lev],
@@ -2282,6 +2294,7 @@ ERF::ClearLevel (int lev)
         lagged_delta_rt[lev].clear();
     }
     mp_heating[lev].reset();
+    mp_preview[lev].reset();
     avg_xmom[lev].clear();
     avg_ymom[lev].clear();
     avg_zmom[lev].clear();

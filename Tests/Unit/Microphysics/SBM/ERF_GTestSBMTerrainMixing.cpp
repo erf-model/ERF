@@ -112,7 +112,7 @@ make_layout (const erf_sbm::MomentMode mode, const bool with_property, const int
 // wet high endpoint 1 + cos(2 pi z) / 5, both of physical height alone with
 // zero gradient at flat walls z = 0, 1. EdgeBin: Smooth, except that the
 // interior 2M bin 0 is nearly empty and its mean mass lies within 1e-10 to
-// 2e-9 (relative) of its strict upper edge.
+// 2e-9 (relative) of its strict upper edge (1e-4 to 2e-3 in single precision).
 enum class Profile { Smooth, Step, Uniform, Empty, DryEndpoint, Stripe, EdgeBin };
 
 // Hill: a terrain-following hill decaying to a flat top. Wave: flat bottom
@@ -302,8 +302,13 @@ void fill_spectrum (MultiFab& spectrum, const MultiFab& rho, const MultiFab& z_c
                              Real(0.2) * std::cos(Real(0.5) * two_pi * z);
                     if (profile == Profile::EdgeBin && two_moment && bin == 0) {
                         // Bin 0 spans [0.1, 0.5]: a mean of 0.5 (1 - gap).
+                        // In single precision 1 - 1e-9 rounds to 1, a mean on
+                        // the edge itself, and transport reserves 256 eps
+                        // (3.1e-5) below the edge; there the gap is 1e-4 to
+                        // 1.9e-3, at least three times that reserve.
                         const Real number = Real(1.0e-12) * factor;
-                        const Real gap = Real(1.0e-9) * (Real(1.0) + Real(0.9) * std::cos(two_pi * x));
+                        const Real gap_scale = sizeof(Real) == 4 ? Real(1.0e-3) : Real(1.0e-9);
+                        const Real gap = gap_scale * (Real(1.0) + Real(0.9) * std::cos(two_pi * x));
                         u(i, j, k, mass0) = density * number * Real(0.5) * (Real(1.0) - gap);
                         u(i, j, k, number0) = density * number;
                         if (property0 >= 0) {
@@ -1007,10 +1012,13 @@ void run_terrain_envelope ()
     auto skewed = make_run(Options{});
     const int nx = skewed->options.nx;
     auto& u_x = *skewed->mapfac[MapFacType::u_x];
+    // The map factors are 1; 1e-15 is below single precision's ulp there, so
+    // single precision moves the face by one ulp, eps.
+    const Real skew = std::max(Real(1.0e-15), std::numeric_limits<Real>::epsilon());
     for (amrex::MFIter mfi(u_x); mfi.isValid(); ++mfi) {
         const auto a = u_x.array(mfi);
         amrex::ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
-            if (i == nx) { a(i, j, k, 0) += Real(1.0e-15); }
+            if (i == nx) { a(i, j, k, 0) += skew; }
         });
     }
     const auto initial = copy_of(skewed->spectrum());
@@ -1639,8 +1647,9 @@ void run_two_slope_gate ()
 }
 
 // A nearly empty interior 2M bin whose mean mass lies within 1e-10 to 2e-9
-// (relative) of its strict upper edge, with an attached property, advected and
-// mixed over the hill with varying density: every group stays admissible,
+// (relative; 1e-4 to 2e-3 in single precision) of its strict upper edge, with
+// an attached property, advected and mixed over the hill with varying
+// density: every group stays admissible,
 // the strict edge's reserve included, every inventory is conserved, and the
 // bin's mean stays below its upper edge in every cell.
 void run_edge_bin ()

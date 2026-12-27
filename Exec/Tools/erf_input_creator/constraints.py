@@ -177,7 +177,7 @@ RULES: List[Rule] = [
     # seen at ERF abce396eb: write_1D_profiles ends in a segmentation fault without a closure
     (lambda s: "profiles" in s.outputs and s.turbulence == "none",
      "--output profiles needs a turbulence closure; with --turbulence none ERF crashes at the first profile write"),
-    # Source/IO/ERF_SampleData.H:2193: plane sampling over levels needs ref_ratio 2 2 2; this tool refines x and y
+    # PlaneSampler::write_sample_data (Source/IO/ERF_SampleData.cpp): plane sampling over levels needs ref_ratio 2 2 2; this tool refines x and y
     (lambda s: "plane" in s.outputs and s.amr > 0,
      "--output plane cannot be combined with --amr; plane sampling over levels needs refinement in z as well"),
     (lambda s: s.lateral == "slipwall" and not s.at_rest,

@@ -791,8 +791,13 @@ NOAHMP::Init (const int& lev,
 // integrates a column where its setup file's XLAND is below 1.5 and XICE below the sea-ice
 // threshold, and skips the rest (NoahmpDriverMainMod.F90). Nothing reconciles the two: a
 // column ERF treats as land that Noah-MP skips gets no land fluxes, and a column Noah-MP
-// integrates that ERF treats as water has its fluxes ignored. Count both kinds and name the
+// integrates that ERF treats as water has its fluxes ignored. Count each kind and name the
 // first few cells.
+//
+// Sea ice is counted apart from open water. real.exe writes sea ice in a wrfinput for Noah
+// or Noah-MP as ice-category land with XICE = 1 (adjust_for_seaice_post in WRF's
+// share/module_soil_pre.F), so ERF's mask calls it land; WRF gives such columns to its
+// sea-ice scheme (seaice_noah), which ERF does not have (#5528). No land mask fixes those.
 //
 void
 NOAHMP::check_land_mask (const iMultiFab& lmask)
@@ -811,9 +816,11 @@ NOAHMP::check_land_mask (const iMultiFab& lmask)
         return Long(j - domain.smallEnd(1)) * nx + Long(i - domain.smallEnd(0));
     };
 
-    // [0]: ERF land, no Noah-MP land column; [1]: ERF water, a Noah-MP land column
-    Long count[2] = {0, 0};
-    std::vector<Long> first[2];
+    // [0]: ERF land, Noah-MP open water; [1]: ERF water, a Noah-MP land column;
+    // [2]: ERF land, Noah-MP sea ice
+    constexpr int nkind = 3;
+    Long count[nkind] = {0, 0, 0};
+    std::vector<Long> first[nkind];
 
     // noahmpio_vect is indexed by the local boxes of cons, whose BoxArray and
     // DistributionMapping lmask shares (as a 2D slab)
@@ -832,23 +839,26 @@ NOAHMP::check_land_mask (const iMultiFab& lmask)
                 const bool noahmp_land = (io.XLAND(i,j) - 1.5) < 0. &&
                                          io.XICE(i,j) < xice_threshold;
                 if (erf_land == noahmp_land) { continue; }
-                const int kind = erf_land ? 0 : 1;
+                const bool sea_ice = (io.XLAND(i,j) - 1.5) < 0. &&
+                                     io.XICE(i,j) >= xice_threshold;
+                const int kind = !erf_land ? 1 : (sea_ice ? 2 : 0);
                 ++count[kind];
                 first[kind].push_back(linear(i,j));
             }
         }
     }
-    ParallelDescriptor::ReduceLongSum(count, 2);
-    if (count[0] == 0 && count[1] == 0) { return; }
+    ParallelDescriptor::ReduceLongSum(count, nkind);
+    if (count[0] == 0 && count[1] == 0 && count[2] == 0) { return; }
 
     // Gather each rank's first nlist cells of each kind (padded) to every rank, so that
     // every rank aborts with the same message
     constexpr Long none = std::numeric_limits<Long>::max();
-    const std::string kind_text[2] = {
-        "where ERF has land but Noah-MP has open water or sea ice, so no land fluxes",
-        "where ERF has water but Noah-MP has land, whose fluxes go unused"};
-    std::string cells[2];
-    for (int kind = 0; kind < 2; ++kind) {
+    const std::string kind_text[nkind] = {
+        "where ERF has land but Noah-MP has open water, so no land fluxes",
+        "where ERF has water but Noah-MP has land, whose fluxes go unused",
+        "where ERF has land but Noah-MP has sea ice (SEAICE >= 0.5), so no surface fluxes"};
+    std::string cells[nkind];
+    for (int kind = 0; kind < nkind; ++kind) {
         auto& v = first[kind];
         std::sort(v.begin(), v.end());
         v.resize(nlist, none);
@@ -865,17 +875,25 @@ NOAHMP::check_land_mask (const iMultiFab& lmask)
 
     std::string msg = "Noah-MP at level " + std::to_string(m_lev) + ": ERF's land mask and "
         "Noah-MP's (XLAND and SEAICE of its land setup file) disagree on " +
-        std::to_string(count[0] + count[1]) + " cells:\n";
-    for (int kind = 0; kind < 2; ++kind) {
+        std::to_string(count[0] + count[1] + count[2]) + " cells:\n";
+    for (int kind = 0; kind < nkind; ++kind) {
         if (count[kind] == 0) { continue; }
         msg += "  " + std::to_string(count[kind]) + " " + kind_text[kind] + "; the first (i,j):" +
                cells[kind] + "\n";
     }
-    msg += "ERF's mask is erf.is_land, or LANDMASK of the file that initializes the level; "
-           "Noah-MP's setup file is ERF_SETUP_FILE_0" + std::to_string(m_lev + 1) +
-           " in namelist.erf, or erf.nc_init_file_" + std::to_string(m_lev) + " if the "
-           "namelist names none. Make the two describe the same coastline, or set "
-           "erf.noahmp_mask_check = warn (or off) to run anyway.";
+    if (count[0] + count[1] > 0) {
+        msg += "ERF's mask is erf.is_land, or LANDMASK of the file that initializes the level; "
+               "Noah-MP's setup file is ERF_SETUP_FILE_0" + std::to_string(m_lev + 1) +
+               " in namelist.erf, or erf.nc_init_file_" + std::to_string(m_lev) + " if the "
+               "namelist names none. Make the two describe the same coastline.\n";
+    }
+    if (count[2] > 0) {
+        msg += "The sea-ice cells are how real.exe writes sea ice for Noah and Noah-MP "
+               "(ice-category land with SEAICE = 1). WRF gives them to its sea-ice scheme; "
+               "ERF has no sea-ice surface yet (#5528), so no surface fluxes are computed "
+               "there, and no land mask changes that.\n";
+    }
+    msg += "Set erf.noahmp_mask_check = warn (or off) to run anyway.";
 
     if (m_mask_check == MaskCheck::Abort) {
         amrex::Abort(msg);

@@ -9,9 +9,11 @@
 
 #include "ERF_DataStruct.H"
 #include "ERF_IndexDefines.H"
-#include "ERF_SurfaceLayer.H"
 #include "ERF_EB.H"
 #include "ERF_ScalarDiffusion.H"
+
+// Defined in BoundaryConditions/ERF_SurfaceLayer.H; only a pointer to it is used here
+class SurfaceLayer;
 
 /** \brief Add stress-divergence diffusion source terms to the momentum RHS. */
 void DiffusionSrcForMom (const amrex::Box& bxx, const amrex::Box& bxy, const amrex::Box& bxz,

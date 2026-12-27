@@ -217,12 +217,13 @@ ERF::init_custom (int lev)
 }
 
 /**
- * Make the initial state of a pseudo-incompressible level satisfy rho theta = rho0 theta0,
+ * Make the initial state of a pseudo-incompressible level satisfy rho theta_m = rho0 theta_m0,
  * the state in which the pressure equals the base-state pressure p0 and which the constraint
- * div(rho0 theta0 u) = 0 maintains: rho is set to rho0 theta0 / theta at each cell, with theta
- * = (rho theta) / rho, and every other conserved variable is rescaled with rho so that the
- * mixing ratios (theta, scalars, moisture, ...) are unchanged.  Applied on the valid and ghost
- * cells, which hold the state and its boundary values pointwise.
+ * div(rho0 theta_m0 u) = 0 maintains: rho is set to rho0 theta_m0 / theta_m at each cell, with
+ * theta_m = theta (1 + R_v/R_d q_v) the moist potential temperature (theta itself without
+ * moisture) and theta = (rho theta) / rho, and every other conserved variable is rescaled with
+ * rho so that the mixing ratios (theta, scalars, moisture, ...) are unchanged.  Applied on the
+ * valid and ghost cells, which hold the state and its boundary values pointwise.
  *
  * @param lev Level index
  */
@@ -233,6 +234,8 @@ ERF::make_pseudo_incompressible_initial_state (int lev)
     MultiFab& cons = vars_new[lev][Vars::cons];
     const int ncomp = cons.nComp();
     const IntVect ng = amrex::min(cons.nGrowVect(), base_state[lev].nGrowVect());
+    const int  qv_comp = solverChoice.moisture_indices.qv;
+    const bool moist   = (solverChoice.moisture_type != MoistureType::None) && (qv_comp >= 0);
 
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
@@ -246,8 +249,12 @@ ERF::make_pseudo_incompressible_initial_state (int lev)
         {
             const Real rho = s(i,j,k,Rho_comp);
             if (rho <= zero) { return; }
-            const Real rho_new = b0(i,j,k,BaseState::r0_comp) * b0(i,j,k,BaseState::th0_comp)
-                               * rho / s(i,j,k,RhoTheta_comp);
+            Real rho_new = b0(i,j,k,BaseState::r0_comp) * b0(i,j,k,BaseState::th0_comp)
+                         * rho / s(i,j,k,RhoTheta_comp);
+            if (moist) {
+                rho_new *= (one + RvoRd * b0(i,j,k,BaseState::qv0_comp))
+                         / (one + RvoRd * s(i,j,k,qv_comp) / rho);
+            }
             const Real fac = rho_new / rho;
             for (int n = 0; n < ncomp; ++n) {
                 s(i,j,k,n) *= fac;

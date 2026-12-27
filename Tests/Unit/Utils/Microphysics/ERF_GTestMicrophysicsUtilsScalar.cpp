@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include "ERF_Constants.H"
 
 #include <gtest/gtest.h>
@@ -14,6 +16,16 @@ void expect_near_relative (const amrex::Real actual,
                            const amrex::Real factor = kValueRelTol)
 {
     EXPECT_NEAR(actual, expected, scaled_tol(actual, expected, factor));
+}
+
+// A temperature just above the 273.16 K ice-saturation clamp. Float spacing at
+// 273 K is 3.05e-5 K, so amrex::Real(273.160001) rounds to 273.16 itself, which
+// is on the ice side of the strict t > 273.16 test. Take the next float up in
+// single precision; in double this is 273.160001 as before.
+amrex::Real just_above_freezing ()
+{
+    return std::max(amrex::Real(273.160001),
+                    std::nextafter(amrex::Real(273.16), amrex::Real(300.0)));
 }
 
 } // namespace
@@ -167,9 +179,9 @@ TEST(MicrophysicsWaterSaturation, DerivativeMatchesFiniteDifferenceAwayFromSwitc
 TEST(MicrophysicsIceSaturation, PreservesAboveFreezingClamp)
 {
     expect_near_relative(erf_esati(amrex::Real(273.16)), amrex::Real(6.11147274));
-    EXPECT_EQ(erf_esati(amrex::Real(273.160001)), amrex::Real(0.0));
+    EXPECT_EQ(erf_esati(just_above_freezing()), amrex::Real(0.0));
     expect_near_relative(erf_dtesati(amrex::Real(273.16)), amrex::Real(0.503223089));
-    EXPECT_EQ(erf_dtesati(amrex::Real(273.160001)), amrex::Real(0.0));
+    EXPECT_EQ(erf_dtesati(just_above_freezing()), amrex::Real(0.0));
 }
 
 // Motivation: The ice value and derivative polynomials should stay positive and
@@ -343,7 +355,7 @@ TEST(MicrophysicsQSat, IceNormalAndCappedBranchesAreConsistent)
 TEST(MicrophysicsQSat, IceDerivativeClampsAboveFreezing)
 {
     amrex::Real dqsat;
-    erf_dtqsati(amrex::Real(273.160001), amrex::Real(800.0), dqsat);
+    erf_dtqsati(just_above_freezing(), amrex::Real(800.0), dqsat);
     EXPECT_EQ(dqsat, amrex::Real(0.0));
 }
 

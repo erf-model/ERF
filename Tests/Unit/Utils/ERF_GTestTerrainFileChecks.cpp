@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -646,9 +647,14 @@ TEST(TerrainFileChecks, CroppedTerrainIFIsZeroOutsideItsData)
     Gpu::DeviceVector<Real> dz(domain.length(2), Real(1.));
     const TerrainIF local(heights, geom, dz, false, true, false, true);
     const Vector<Real> host = cropped_terrain_if_values(local);
+    // Outside the slab the surface is a small offset below the domain: 1e-4 of the smallest cell
+    // side, or 4x GeometryShop's roundoff (16 eps times the coordinate size 100+80+10) where that
+    // is larger, as it is in single precision.
+    const Real offset = std::max(Real(1.e-4),
+                                 Real(64.)*std::numeric_limits<Real>::epsilon()*Real(190.));
     EXPECT_NEAR(host[0], Real(2.), tol);
-    EXPECT_NEAR(host[1], Real(-2.0001), tol);
-    EXPECT_NEAR(host[2], Real(-2.0001), tol);
+    EXPECT_NEAR(host[1], -(Real(2.) + offset), tol);
+    EXPECT_NEAR(host[2], -(Real(2.) + offset), tol);
 }
 
 // Zero is part of the body under EB2's sign convention. Therefore a zero-height roof on

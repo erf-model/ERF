@@ -764,6 +764,40 @@ make_surface_slice (const BoxArray& ba, const DistributionMapping& dm, const Rea
     return slice;
 }
 
+// The Moeng u, v and theta fluxes at cell (i,j,k) of the z-low wall, into components 0-2 of
+// out over output_box (one cell)
+void
+compute_moeng_fluxes_at (const moeng_flux& flux, const int i, const int j, const int k,
+                         const MultiFab& cons, const MultiFab& xvel, const MultiFab& yvel,
+                         const MultiFab& zvel, const MultiFab& umm, const MultiFab& um,
+                         const MultiFab& vm, const MultiFab& wm, const MultiFab& tm,
+                         const MultiFab& ustar, const MultiFab& tstar, const MultiFab& tsurf,
+                         MultiFab& out, const Box& output_box)
+{
+    const auto cons_arr = cons[0].const_array();
+    const auto xvel_arr = xvel[0].const_array();
+    const auto yvel_arr = yvel[0].const_array();
+    const auto zvel_arr = zvel[0].const_array();
+    const auto um_arr = um[0].const_array();
+    const auto vm_arr = vm[0].const_array();
+    const auto wm_arr = wm[0].const_array();
+    const auto tm_arr = tm[0].const_array();
+    const auto umm_arr = umm[0].const_array();
+    const auto ustar_arr = ustar[0].const_array();
+    const auto tstar_arr = tstar[0].const_array();
+    const auto tsurf_arr = tsurf[0].const_array();
+    auto out_arr = out[0].array();
+    ParallelFor(output_box, [=] AMREX_GPU_DEVICE (int oi, int oj, int ok)
+    {
+        out_arr(oi,oj,ok,0) = flux.compute_u_flux(i, j, k, 2, cons_arr, xvel_arr, yvel_arr, zvel_arr,
+                                                  umm_arr, um_arr, vm_arr, wm_arr, ustar_arr);
+        out_arr(oi,oj,ok,1) = flux.compute_v_flux(i, j, k, 2, cons_arr, xvel_arr, yvel_arr, zvel_arr,
+                                                  umm_arr, um_arr, vm_arr, wm_arr, ustar_arr);
+        out_arr(oi,oj,ok,2) = flux.compute_t_flux(i, j, k, 2, cons_arr, xvel_arr, yvel_arr, zvel_arr,
+                                                  umm_arr, tm_arr, ustar_arr, tstar_arr, tsurf_arr);
+    });
+}
+
 } // namespace
 
 TEST(SurfaceLayerCompatibility, EBAllowsCustomRoughnessWithoutPlanarProviders)
@@ -801,6 +835,69 @@ TEST(SurfaceLayerCompatibility, NonEBAllowsPlanarSurfaceProviders)
 // interpolation paths.  Exercise each path at both wall orientations so the
 // SurfaceLayer caller can rely on the normal high-face index being mapped back
 // to the adjacent interior cell.
+// Motivation: with a MOST reference above the wall-adjacent cell, the Moeng fluxes must
+// read the instantaneous wind and theta at the reference point (the samples), not in the
+// wall-adjacent cell, so that every input is taken at one height (erf-model/ERF#5707).
+// With the samples equal to the averages the Moeng factor is exactly the direction of
+// the mean wind: tau13 = -rho u*^2 um / |U|, and the heat flux is -rho u* theta*.
+TEST(SurfaceLayer, MoengReadsTheReferenceSampleNotTheWallCell)
+{
+    const Geometry geom = make_geometry();
+    const Box domain = geom.Domain();
+    const BoxArray ba(domain);
+    const DistributionMapping dm(ba);
+    constexpr int ng = 2;
+
+    MultiFab cons(ba, dm, 2, ng);
+    MultiFab xvel(BoxArray(surroundingNodes(domain, 0)), dm, 1, ng);
+    MultiFab yvel(BoxArray(surroundingNodes(domain, 1)), dm, 1, ng);
+    MultiFab zvel(BoxArray(surroundingNodes(domain, 2)), dm, 1, ng);
+    MultiFab um(ba, dm, 1, ng), vm(ba, dm, 1, ng), wm(ba, dm, 1, ng);
+    MultiFab tm(ba, dm, 1, ng), umm(ba, dm, 1, ng);
+    MultiFab ustar(ba, dm, 1, ng), tstar(ba, dm, 1, ng), tsurf(ba, dm, 1, ng);
+    MultiFab us(ba, dm, 1, ng), vs(ba, dm, 1, ng), ws(ba, dm, 1, ng), ts(ba, dm, 1, ng), qs(ba, dm, 1, ng);
+    MultiFab out(ba, dm, 4, 0);
+
+    // The wall-adjacent cell holds another wind and theta than the reference point
+    cons.setVal(Real(1.0), Rho_comp, 1, ng);
+    cons.setVal(Real(290.0), RhoTheta_comp, 1, ng);
+    xvel.setVal(Real(10.0));
+    yvel.setVal(Real(-7.0));
+    zvel.setVal(Real(0.0));
+    um.setVal(Real(3.0)); vm.setVal(Real(4.0)); wm.setVal(Real(0.0));
+    umm.setVal(Real(5.0)); tm.setVal(Real(300.0));
+    ustar.setVal(Real(0.8)); tstar.setVal(Real(0.1)); tsurf.setVal(Real(299.0));
+    us.setVal(Real(3.0)); vs.setVal(Real(4.0)); ws.setVal(Real(0.0));
+    ts.setVal(Real(300.0)); qs.setVal(Real(0.0));
+
+    const int i = domain.smallEnd(0) + 1;
+    const int j = domain.smallEnd(1) + 1;
+    const int k = domain.smallEnd(2);
+    const Box output_box(domain.smallEnd(), domain.smallEnd());
+    for (const bool with_sample : {true, false}) {
+        moeng_flux flux(Real(0.1), true, domain.smallEnd(2), domain.bigEnd(2));
+        if (with_sample) {
+            flux.set_reference_sample(us[0].const_array(), vs[0].const_array(), ws[0].const_array(),
+                                      ts[0].const_array(), qs[0].const_array());
+        }
+        compute_moeng_fluxes_at(flux, i, j, k, cons, xvel, yvel, zvel, umm, um, vm, wm, tm,
+                                ustar, tstar, tsurf, out, output_box);
+        Gpu::streamSynchronize();
+        const Real tau13 = single_value(out, output_box, 0);
+        const Real tau23 = single_value(out, output_box, 1);
+        const Real hflux = single_value(out, output_box, 2);
+        if (with_sample) {
+            EXPECT_NEAR(tau13, Real(-0.64) * Real(0.6), Real(1.e-12));
+            EXPECT_NEAR(tau23, Real(-0.64) * Real(0.8), Real(1.e-12));
+            EXPECT_NEAR(hflux, Real(-0.08), Real(1.e-12));
+        } else {
+            // The wall-adjacent cell's wind and theta: a different stress and heat flux
+            EXPECT_GT(std::abs(tau13 - Real(-0.64) * Real(0.6)), Real(0.1));
+            EXPECT_GT(std::abs(hflux - Real(-0.08)), Real(0.1));
+        }
+    }
+}
+
 TEST(SurfaceLayer, MoengDirectionalFluxesAreFiniteOnEveryWall)
 {
     const auto values = compute_moeng_stress_values();

@@ -54,7 +54,6 @@
 #include <ERF_InputSoundingData.H>
 #include <ERF_LargeScaleForcingData.H>
 #include <ERF_InputSpongeData.H>
-#include <ERF_SurfaceLayer.H>
 #include <ERF_Derive.H>
 #include <ERF_ReadBndryPlanes.H>
 #include <ERF_WriteBndryPlanes.H>
@@ -62,8 +61,6 @@
 #include <ERF_PhysBCFunct.H>
 #include <ERF_WallScalarBC.H>
 #include <ERF_FillPatcher.H>
-#include <ERF_SampleData.H>
-#include <ERF_StationSampler.H>
 #include <ERF_ObsNudging.H>
 #include <ERF_ForestDrag.H>
 #include <ERF_MassSource.H>
@@ -90,6 +87,7 @@
 #include "ERF_TwoStreamRadiation.H"
 #include "ERF_ForceRestoreRRTMGP.H"
 #include "ERF_WRFSurfaceFields.H"
+#include "ERF_MetgridLandUtils.H"
 #include "ERF_Plotfile2DCloudOptics.H"
 #include "ERF_Plotfile2DCloudyPBL.H"
 
@@ -123,6 +121,12 @@ using amrex::MPI_Comm;
 class MultiBlockContainer;
 #endif
 
+// Defined in BoundaryConditions/ERF_SurfaceLayer.H, which ERF.H does not need to include
+class SurfaceLayer;
+// Defined in IO/ERF_SampleData.H and IO/ERF_StationSampler.H, which ERF.H does not need to include
+struct LineSampler;
+struct PlaneSampler;
+class StationSampler;
 // Describes one component of a 2D plotfile; defined in
 // IO/ERF_Plotfile2DSampledLevel.H, which ERF.H does not need to include.
 namespace plotfile2d { struct Plotfile2DOutputDescriptor; }
@@ -620,7 +624,7 @@ public:
     // at an anelastic or pseudo-incompressible level, or with erf.project_initial_velocity
     void project_initial_velocity (int lev, double time, double dt);
     void project_momenta (int lev, double l_time, double l_dt, amrex::Vector<amrex::MultiFab >& vars,
-                          bool apply_if_drag);
+                          bool apply_if_drag, const amrex::MultiFab* qv_state = nullptr);
 
     //! Face coefficients sigma = 1 / (1 + dt rate) of the implicit immersed drag in the projection
     //! (erf.if_implicit_projection); 1 on faces on the boundary of the level's grids
@@ -1134,6 +1138,18 @@ public:
     void set_lagged_mp_heating (int lev, const amrex::MultiFab& cons, const double& dt_advance,
                                 const amrex::MultiFab& theta_m_before);
 
+    // Whether level lev previews the microphysical heating in its dycore: with
+    // erf.lagged_mp_heating, or on a moist pseudo-incompressible level (pi_mp_preview)
+    [[nodiscard]] bool mp_preview_at (int lev) const;
+    // A moist pseudo-incompressible level (not EB) previews the heating in its constraint:
+    // diagnosed from the flow in saturated cells, the lagged heating elsewhere
+    [[nodiscard]] bool pi_mp_preview (int lev) const;
+    // On such a level, add the preview to cc_src (rho theta) and keep in mp_preview the part the
+    // step's update applies
+    void add_pi_mp_preview (int lev, int nrk, amrex::Real dt_lev,
+                            const amrex::MultiFab& cons, const amrex::MultiFab& zvel,
+                            amrex::MultiFab& cc_src);
+
     // Set the surface precipitation accumulators of level lev under its finer level's
     // ground-touching patches to the average of the finer level's (TwoWay coupling)
     void average_down_precip_accumulators (int lev);
@@ -1537,8 +1553,18 @@ public:
     // responsible for calling rebuild_base_state_from_wrfinput afterwards.
     void init_from_wrfinput (int lev, amrex::MultiFab& mf_PSFC, bool read_atmos_state = true);
     void init_from_metgrid  (int lev);
-    // Fill SLM's inputs from the land fields of a met_em file (see ERF_InitLandFromMetgrid.cpp)
-    void init_lsm_from_metgrid (int lev, const std::string& fname, const std::string& date);
+    // The land fields real.exe would write to wrfinput, built from a met_em file over this
+    // rank's columns at the level (see ERF_InitLandFromMetgrid.cpp)
+    metgrid_land::LandState build_land_state_from_metgrid (int lev, const std::string& fname,
+                                                           const std::string& date);
+    // Fill SLM's inputs from the land fields of a met_em file, and return those fields
+    // (see ERF_InitLandFromMetgrid.cpp)
+    metgrid_land::LandState init_lsm_from_metgrid (int lev, const std::string& fname,
+                                                   const std::string& date);
+    // The skin temperature (tsk_lev) of each met_em time as real.exe and WRF set it, from the
+    // land state of the start time (see ERF_InitLandFromMetgrid.cpp)
+    void set_tsk_from_metgrid_land (int lev, const metgrid_land::LandState& state0,
+                                    const amrex::Vector<std::string>& dates);
     void init_from_ncfile   (int lev);
 
     // Rebuild the WRF base state on the grids of base_state_mf at this level, using the
@@ -2227,6 +2253,10 @@ private:
     // The last step's microphysical heating as a (rho theta) tendency, added to the slow RHS
     // of this step and removed before the microphysics (erf.lagged_mp_heating)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_heating;
+    // On a moist pseudo-incompressible level: the previewed heating the step's update applied
+    // (the stage previews weighted as the RK2 or MidPoint update weights the stage RHS), which
+    // remove_lagged_mp_heating takes back out
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_preview;
     amrex::Vector<amrex::MultiFab> avg_xmom;
     amrex::Vector<amrex::MultiFab> avg_ymom;
     amrex::Vector<amrex::MultiFab> avg_zmom;
@@ -3315,20 +3345,20 @@ private:
     // Elapsed time [s] before which the line and plane samplers write nothing
     double line_sampling_start_time = 0.0;
     double plane_sampling_start_time = 0.0;
-    std::unique_ptr<LineSampler> line_sampler = nullptr;
+    std::unique_ptr<LineSampler> line_sampler;
     // erf.sample_line / erf.sample_line_real: full-depth columns on level 0, written to logs
     // at the cadence of the other logs (erf.sum_interval / erf.sum_per)
-    std::unique_ptr<LineSampler> sample_line_sampler = nullptr;
+    std::unique_ptr<LineSampler> sample_line_sampler;
     // erf.sample_point / _real / _latlon: single cells, written to logs at the same cadence
-    std::unique_ptr<LineSampler> sample_point_sampler = nullptr;
-    std::unique_ptr<PlaneSampler> plane_sampler = nullptr;
+    std::unique_ptr<LineSampler> sample_point_sampler;
+    std::unique_ptr<PlaneSampler> plane_sampler;
 
     // Station time-series output
     int station_sampling_interval = -1;
     amrex::Real station_sampling_per = -one;
     // Elapsed time [s] before which no station row is written
     double station_sampling_start_time = 0.0;
-    std::unique_ptr<StationSampler> station_sampler = nullptr;
+    std::unique_ptr<StationSampler> station_sampler;
     // The 3D and 2D plot variables the stations need, in the order the fill
     // routines produce their components
     amrex::Vector<std::string> station_vars_3d;

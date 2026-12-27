@@ -463,6 +463,7 @@ target_sources(${erf_exe_name}
     # conducts into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's
     # ground heat flux term, and that term alone without the force-restore update.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBGroundHeatFlux.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSurfaceAlbedo.cpp
     # Motivation: the forcing the two-stream model hands Noah-MP must be the
     # downwelling SW and LW at the surface interface and a zenith cosine floored
     # at zero; for SLM its gray direct/diffuse shortwave partition must preserve
@@ -569,6 +570,9 @@ target_sources(${erf_exe_name}
     # Motivation: enabling SHOC on a coarse level must only suppress microphysics
     # condensation on SHOC levels, leaving finer LES levels free to condense.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestPerLevelShocCondensation.cpp
+    # Motivation: the condensation heating a moist pseudo-incompressible level previews in its
+    # constraint must match the saturation adjustment the microphysics then applies.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestMoistPreview.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjThermo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjCell.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjMultiFab.cpp

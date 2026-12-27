@@ -2418,7 +2418,12 @@ void run_terrain_admission ()
     };
     std::string reason;
     fill(Real(1.0) / Real(6.0), Real(0.0));
-    EXPECT_TRUE(erf_sbm::admit_terrain_mixing_geometry(z_nd, ba, Real(1.0) + Real(8.0) * eps(),
+    // The drop is a ratio of height differences of 1/6 taken from heights up
+    // to 2, each difference off by up to about 2 eps, i.e. 12 eps of the 1/6,
+    // so the ratio can be off by about 24 eps. It comes out 1 + 12 eps in
+    // single precision (1 + 6 eps in double); 32 eps bounds it there.
+    const Real flat_slack = sizeof(Real) == 4 ? Real(32.0) : Real(8.0);
+    EXPECT_TRUE(erf_sbm::admit_terrain_mixing_geometry(z_nd, ba, Real(1.0) + flat_slack * eps(),
                                                        reason)) << reason;
     fill(Real(0.1), Real(0.4));
     EXPECT_FALSE(erf_sbm::admit_terrain_mixing_geometry(z_nd, ba, Real(1.0), reason));

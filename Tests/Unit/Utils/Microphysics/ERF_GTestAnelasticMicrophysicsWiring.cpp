@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include "ERF_Constants.H"
 #include <memory>
 
@@ -475,10 +477,17 @@ TEST(AnelasticMicrophysicsWiring, WSM6CustomCpKeepsModeSpecificExponent)
         wsm6.Copy_Micro_to_State(input.states);
         amrex::Gpu::streamSynchronize();
 
+        // The compressible round trip rho*theta -> (T, p) -> rho*theta takes two
+        // pow() calls (argument error amplified by at most 1/(1 - R_d/c_p) ~ 1.4)
+        // and a handful of products and quotients: about 8 roundings, so allow
+        // 16 eps relative. In double this stays below 1e-11; in float the
+        // round trip lands one ulp (3e-5 at 258) from the input.
+        const Real round_trip_tol = std::max(
+            Real(1.0e-11), Real(16.0) * std::numeric_limits<Real>::epsilon());
         EXPECT_NEAR(input.states.min(RhoTheta_comp), Real(0.90) * Real(287.0),
-                    scaled_tol(Real(0.90) * Real(287.0), Real(1.0), Real(1.0e-11)));
+                    scaled_tol(Real(0.90) * Real(287.0), Real(1.0), round_trip_tol));
         EXPECT_NEAR(input.states.max(RhoTheta_comp), Real(1.10) * Real(303.0),
-                    scaled_tol(Real(1.10) * Real(303.0), Real(1.0), Real(1.0e-11)));
+                    scaled_tol(Real(1.10) * Real(303.0), Real(1.0), round_trip_tol));
 
         const Real temperature = Real(279.0);
         const Real pressure = Real(87000.0);

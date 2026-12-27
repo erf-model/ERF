@@ -783,9 +783,12 @@ ERF::init_from_metgrid (int lev)
 
     } // itime
 
-    // SLM's land state, from this level's own met_em file
+    // SLM's land state, from this level's own met_em file.  ERF's land mask is then real.exe's,
+    // so the skin temperature over water is too, at every met_em time
     if (solverChoice.lsm_type == LandSurfaceType::SLM) {
-        init_lsm_from_metgrid(lev, nc_init_file[lev][0], NC_dateTime[0]);
+        const metgrid_land::LandState state0 =
+            init_lsm_from_metgrid(lev, nc_init_file[lev][0], NC_dateTime[0]);
+        set_tsk_from_metgrid_land(lev, state0, NC_dateTime);
     }
 
     // FillBoundary to populate the internal halo cells

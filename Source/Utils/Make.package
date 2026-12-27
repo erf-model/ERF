@@ -51,6 +51,7 @@ CEXE_sources += ERF_InteriorGhostCells.cpp
 CEXE_sources += ERF_PlanarBoundary.cpp
 CEXE_headers += ERF_PlanarBoundary.H
 CEXE_headers += ERF_SaturationUtils.H
+CEXE_headers += ERF_MoistPreview.H
 CEXE_sources += ERF_TerrainMetrics.cpp
 CEXE_sources += ERF_TimeAvgVel.cpp  
 CEXE_sources += ERF_Utils.cpp  
