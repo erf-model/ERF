@@ -43,11 +43,17 @@ struct NearestColumn
     int j (int jj) const noexcept { return amrex::min(amrex::max(jj, jlo), jhi); }
 };
 
-// Validate EB input on the host and return the model's horizontal values in
-// x-fastest order. The optional upper node row/column is not consumed by MOST.
+/**
+ * Read and check a roughness file of (x, y, z0) lines on the host, and return the grid's
+ * horizontal values in x-fastest order. The optional upper node row/column is not consumed
+ * by MOST. The lines may come in any order: each belongs to the grid point it lies within a
+ * quarter of the spacing of, so rounded and single-precision coordinates are accepted (at
+ * 160 km from the origin neighboring single-precision numbers are 0.016 m apart), and a
+ * line can never be taken for a neighboring point's.
+ */
 Gpu::HostVector<Real>
-read_eb_roughness (std::istream& file, const std::string& fname,
-                   const Geometry& geom, int lev)
+read_roughness_file (std::istream& file, const std::string& fname,
+                     const Geometry& geom, int lev)
 {
     const std::string context = "MOST roughness file \"" + fname + "\" at level " +
                                 std::to_string(lev);
@@ -61,8 +67,7 @@ read_eb_roughness (std::istream& file, const std::string& fname,
     Vector<Long> source_line((Long(nx)+1) * (Long(ny)+1), -1);
     const auto dx = geom.CellSizeArray();
     const auto prob_lo = geom.ProbLoArray();
-    const auto prob_hi = geom.ProbHiArray();
-    const Real tol = Real(1.e-4);
+    constexpr double match = 0.25; // of the grid spacing
     const std::array<const char*, 3> names{"x", "y", "z0"};
     auto location = [] (Real x, Real y) {
         std::ostringstream os;
@@ -85,7 +90,7 @@ read_eb_roughness (std::istream& file, const std::string& fname,
         if (!(record >> tokens[0] >> tokens[1] >> tokens[2]) || record >> extra) {
             line_error("expected exactly three numbers: x y z0");
         }
-        std::array<Real, 3> point{};
+        std::array<double, 3> point{};
         for (int c = 0; c < 3; ++c) {
             const char* first = tokens[c].c_str();
             char* end = nullptr;
@@ -113,31 +118,28 @@ read_eb_roughness (std::istream& file, const std::string& fname,
             if (std::abs(parsed) > double(std::numeric_limits<Real>::max())) {
                 line_error(std::string("number out of range for ") + names[c]);
             }
-            point[c] = Real(parsed);
-            if (c == 2 && point[c] <= zero) {
+            point[c] = parsed;
+            if (c == 2 && Real(parsed) <= zero) {
                 line_error("z0 must be finite and strictly positive at the model precision");
             }
         }
         ++nrecords;
-        const Real x = point[0], y = point[1];
-        // Extra samples outside the model grid remain allowed, but every
-        // record above is checked even when it will not be used.
-        if (x < prob_lo[0]-tol || x > prob_hi[0]+tol ||
-            y < prob_lo[1]-tol || y > prob_hi[1]+tol) { continue; }
-        const Real ri = std::round((x-prob_lo[0]) / dx[0]);
-        const Real rj = std::round((y-prob_lo[1]) / dx[1]);
-        if (ri < zero || ri > Real(nx) || rj < zero || rj > Real(ny)) { continue; }
-        const int i = static_cast<int>(ri), j = static_cast<int>(rj);
-        const Real model_x = prob_lo[0] + i*dx[0];
-        const Real model_y = prob_lo[1] + j*dx[1];
-        if (std::hypot(x-model_x, y-model_y) >= tol) { continue; }
+        // Extra samples outside the model grid or between its points remain allowed, but
+        // every record above is checked even when it will not be used. The distances are
+        // taken in double precision, whatever the model's.
+        const double ri = (point[0] - double(prob_lo[0])) / double(dx[0]);
+        const double rj = (point[1] - double(prob_lo[1])) / double(dx[1]);
+        const double ni = std::round(ri), nj = std::round(rj);
+        if (!(ni >= 0.0 && ni <= nx && nj >= 0.0 && nj <= ny)) { continue; }
+        if (std::abs(ri-ni) >= match || std::abs(rj-nj) >= match) { continue; }
+        const int i = static_cast<int>(ni), j = static_cast<int>(nj);
         const Long node = Long(i) + Long(j)*(Long(nx)+1);
         if (source_line[node] >= 0) {
-            line_error("duplicate grid location " + location(model_x, model_y) +
+            line_error("duplicate grid location " + location(prob_lo[0]+i*dx[0], prob_lo[1]+j*dx[1]) +
                        ", already supplied on line " + std::to_string(source_line[node]));
         }
         source_line[node] = lineno;
-        if (i < nx && j < ny) { values[Long(i)+Long(j)*nx] = point[2]; }
+        if (i < nx && j < ny) { values[Long(i)+Long(j)*nx] = Real(point[2]); }
     }
     if (file.bad()) { Abort(context + ": could not read the complete file"); }
     if (nrecords == 0) { Abort(context + ": holds no (x, y, z0) triples"); }
@@ -146,7 +148,8 @@ read_eb_roughness (std::istream& file, const std::string& fname,
             if (source_line[Long(i)+Long(j)*(Long(nx)+1)] < 0) {
                 Abort(context + ": missing horizontal model coordinate " +
                       location(prob_lo[0]+i*dx[0], prob_lo[1]+j*dx[1]) +
-                      "; domain-wide horizontal coverage is required");
+                      "; domain-wide horizontal coverage is required, with each point"
+                      " within a quarter of the grid spacing -- is this file written for this grid?");
             }
         }
     }
@@ -1645,6 +1648,8 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
     // touching the surface holds are marked in m_lsm_held_columns, so such a column reads
     // the grid's nearest column too (LsmFluxColumn).  Level 0 has no coarse/fine boundary,
     // and in_domain alone suffices.
+    // The level's own wind sets the stress: only heat and moisture come from the land model
+    const bool own_drag = m_fine_levels_own_drag && lev > 0;
     const bool has_lsm_flux_source = m_has_lsm_fluxes || (use_surface_model && surf_model_fluxes);
     const iMultiFab* held_columns =
         (has_lsm_flux_source && lev < m_lsm_held_columns.size() && !m_lsm_held_columns[lev].empty())
@@ -2010,8 +2015,8 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
                 int is_land_lo = (lmask_arr) ? lmask_arr(i-1,j,0) : 1;
                 const int ihi = flux_col.i(i  ,j), jhi = flux_col.j(i  ,j);
                 const int ilo = flux_col.i(i-1,j), jlo = flux_col.j(i-1,j);
-                const bool has_land_and_flux_hi = (is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
-                const bool has_land_and_flux_lo = (is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
+                const bool has_land_and_flux_hi = (!own_drag && is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
+                const bool has_land_and_flux_lo = (!own_drag && is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
                 if (has_land_and_flux_hi || has_land_and_flux_lo) {
                     const Real rho_hi = cons_arr(i  ,j,k,Rho_comp);
                     const Real rho_lo = cons_arr(i-1,j,k,Rho_comp);
@@ -2080,8 +2085,8 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
                 int is_land_lo = (lmask_arr) ? lmask_arr(i,j-1,0) : 1;
                 const int ihi = flux_col.i(i,j  ), jhi = flux_col.j(i,j  );
                 const int ilo = flux_col.i(i,j-1), jlo = flux_col.j(i,j-1);
-                const bool has_land_and_flux_hi = (is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
-                const bool has_land_and_flux_lo = (is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
+                const bool has_land_and_flux_hi = (!own_drag && is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
+                const bool has_land_and_flux_lo = (!own_drag && is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
                 if (has_land_and_flux_hi || has_land_and_flux_lo) {
                     const Real rho_hi = cons_arr(i,j  ,k,Rho_comp);
                     const Real rho_lo = cons_arr(i,j-1,k,Rho_comp);
@@ -2523,6 +2528,8 @@ SurfaceLayer::compute_sfc_params_from_lsm_fluxes (const int& lev,
 
     Real eps = std::numeric_limits<amrex::Real>::epsilon();
     bool has_moisture = use_moisture;
+    const bool own_drag = m_fine_levels_own_drag && lev > 0;
+    const similarity_funs sfuns = m_sfuns;
     const int klo = m_geom[lev].Domain().smallEnd(2);
     const auto *const umm_ptr  = m_ma.get_average(lev,6); // horizontal velocity magnitude
     const auto *const zref_ptr = m_ma.get_zref(lev);     // reference height
@@ -2599,6 +2606,11 @@ SurfaceLayer::compute_sfc_params_from_lsm_fluxes (const int& lev,
                 Real tau = std::sqrt( lsm_tau13_arr(li,lj,0)*lsm_tau13_arr(li,lj,0)
                                     + lsm_tau23_arr(li,lj,0)*lsm_tau23_arr(li,lj,0) );
                 u_star_arr(i,j,0) = amrex::max(std::sqrt(tau),eps);
+                if (own_drag) {
+                    // u* of the log law with this level's wind and roughness, for the given fluxes
+                    u_star_arr(i,j,0) = ustar_from_fluxes(sfuns, zref_arr(i,j,0), z0_arr(i,j,0), umm_arr(i,j,0),
+                                                          Thv, t_flux*(one + epsv*qv) + epsv*Thd*q_flux);
+                }
                 if (t_flux>=zero) {
                     t_star_arr(i,j,0) = amrex::min(-t_flux / u_star_arr(i,j,0),-eps);
                 } else {
@@ -2613,8 +2625,10 @@ SurfaceLayer::compute_sfc_params_from_lsm_fluxes (const int& lev,
                 tstv = (tstv >= zero) ? amrex::max(tstv, eps) : amrex::min(tstv, -eps);
                 olen_arr(i,j,0) = ( u_star_arr(i,j,0) * u_star_arr(i,j,0) * Thv ) /
                                   ( KAPPA * CONST_GRAV * tstv );
-                z0_arr(i,j,0)   = Compute_roughness(zref_arr(i,j,0),   olen_arr(i,j,0),
-                                                    umm_arr(i,j,0), u_star_arr(i,j,0));
+                if (!own_drag) {
+                    z0_arr(i,j,0)   = Compute_roughness(zref_arr(i,j,0),   olen_arr(i,j,0),
+                                                        umm_arr(i,j,0), u_star_arr(i,j,0));
+                }
                 if (w_star_arr) {
                     w_star_arr(i,j,0) = calc_wstar(u_star_arr(i,j,0), t_star_arr(i,j,0),
                                                    q_star_arr(i,j,0), pblh_arr(i,j,0),
@@ -4164,7 +4178,7 @@ SurfaceLayer::read_custom_roughness (const int& lev,
     // Read the file if we have it
     if (!fname.empty()) {
         // Only the ioproc reads the file
-        Gpu::HostVector<Real> m_x,m_y,m_z0;
+        Gpu::HostVector<Real> h_z0;
         if (ParallelDescriptor::IOProcessor()) {
             Print()<<"Reading MOST roughness file at level " << lev << " : " << fname << std::endl;
             std::ifstream file(fname);
@@ -4172,69 +4186,26 @@ SurfaceLayer::read_custom_roughness (const int& lev,
                 Abort("Could not open the MOST roughness file \"" + fname + "\" given as "
                       "erf.most.roughness_file_name -- please check the file name in the inputs file");
             }
-            if (is_eb) {
-                m_z0 = read_eb_roughness(file, fname, m_geom[lev], lev);
-            } else {
-                Real value1,value2,value3;
-                while(file>>value1>>value2>>value3){
-                    m_x.push_back(value1);
-                    m_y.push_back(value2);
-                    m_z0.push_back(value3);
-                }
-
-                AMREX_ALWAYS_ASSERT(m_x.size() == m_y.size());
-                AMREX_ALWAYS_ASSERT(m_x.size() == m_z0.size());
-
-                if (m_x.empty()) {
-                    Abort("The MOST roughness file \"" + fname + "\" holds no (x, y, z0) triples");
-                }
-            }
-            file.close();
+            h_z0 = read_roughness_file(file, fname, m_geom[lev], lev);
         }
 
         // Broadcast the whole domain to every rank
         int ioproc = ParallelDescriptor::IOProcessorNumber();
-        int nnode = static_cast<int>(m_z0.size());
-        ParallelDescriptor::Bcast(&nnode, 1, ioproc);
-
-        if (!ParallelDescriptor::IOProcessor()) {
-            if (!is_eb) {
-                m_x.resize(nnode);
-                m_y.resize(nnode);
-            }
-            m_z0.resize(nnode);
-        }
-        if (!is_eb) {
-            ParallelDescriptor::Bcast(m_x.data() , nnode, ioproc);
-            ParallelDescriptor::Bcast(m_y.data() , nnode, ioproc);
-        }
-        ParallelDescriptor::Bcast(m_z0.data(), nnode, ioproc);
-
-        // The loop below indexes the file's values as nodes of this level's grid, so a file
-        // holding fewer values than the grid has nodes would be read past its end
-        if (!is_eb) {
-            const Box& dom = m_geom[lev].Domain();
-            const int nnode_needed = dom.bigEnd(0) + dom.bigEnd(1) * (dom.length(0)+1) + 1;
-            if (nnode < nnode_needed) {
-                Abort("The MOST roughness file \"" + fname + "\" holds " + std::to_string(nnode) +
-                      " values but the grid at level " + std::to_string(lev) + " needs at least " +
-                      std::to_string(nnode_needed) + " -- is this file written for this grid?");
-            }
-        }
+        const Box& dom = m_geom[lev].Domain();
+        const int nx = dom.length(0);
+        const int nvalues = nx * dom.length(1);
+        h_z0.resize(nvalues);
+        ParallelDescriptor::Bcast(h_z0.data(), nvalues, ioproc);
 
         // Copy data to the GPU
-        Gpu::DeviceVector<Real> d_x(is_eb ? 0 : nnode),d_y(is_eb ? 0 : nnode),d_z0(nnode);
-        if (!is_eb) {
-            Gpu::copy(Gpu::hostToDevice, m_x.begin(), m_x.end(), d_x.begin());
-            Gpu::copy(Gpu::hostToDevice, m_y.begin(), m_y.end(), d_y.begin());
-        }
-        Gpu::copy(Gpu::hostToDevice, m_z0.begin(), m_z0.end(), d_z0.begin());
-        Real* xp  = d_x.data();
-        Real* yp  = d_y.data();
-        Real* z0p = d_z0.data();
+        Gpu::DeviceVector<Real> d_z0(nvalues);
+        Gpu::copy(Gpu::hostToDevice, h_z0.begin(), h_z0.end(), d_z0.begin());
+        const Real* z0p = d_z0.data();
 
         // Each rank populates its z_0[lev] MultiFab.
-        const int klo = m_geom[lev].Domain().smallEnd(2);
+        const int klo = dom.smallEnd(2);
+        const int ilo = dom.smallEnd(0), ihi = dom.bigEnd(0);
+        const int jlo = dom.smallEnd(1), jhi = dom.bigEnd(1);
         for (MFIter mfi(z_0[lev]); mfi.isValid(); ++mfi)
         {
             // EB roughness extends through the entire FAB, including vertical ghosts.
@@ -4243,55 +4214,16 @@ SurfaceLayer::read_custom_roughness (const int& lev,
 
             if (!is_eb && gtbx.smallEnd(2) != klo) { continue; }
 
-            // Match the horizontal roughness map at the legacy node-like coordinates.
-            Real tol = Real(1.0e-4);
-            auto dx = m_geom[lev].CellSizeArray();
-            auto ProbLoArr = m_geom[lev].ProbLoArray();
-            int ilo = m_geom[lev].Domain().smallEnd(0);
-            int jlo = m_geom[lev].Domain().smallEnd(1);
-            int ihi = m_geom[lev].Domain().bigEnd(0);
-            int jhi = m_geom[lev].Domain().bigEnd(1);
-            const int file_i_offset = is_eb ? ilo : 0;
-            const int file_j_offset = is_eb ? jlo : 0;
-            const int file_stride = is_eb ? ihi-ilo+1 : ihi-ilo+2;
-
             Array4<Real> const& z0_arr = z_0[lev].array(mfi);
-            ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
                 // Clip indices for ghost-cells
-                int ii = amrex::Clamp(i,ilo,ihi) - file_i_offset;
-                int jj = amrex::Clamp(j,jlo,jhi) - file_j_offset;
-                const int roughness_k = is_eb ? k : klo;
-                const int inode = ii + jj * file_stride;
-                if (is_eb) {
-                    // Coverage and values were validated and ordered on the I/O rank.
-                    z0_arr(i,j,k) = z0p[inode];
-                    return;
-                }
-
-                // Location of nodes
-                Real x = ProbLoArr[0]  + ii  * dx[0];
-                Real y = ProbLoArr[1]  + jj  * dx[1];
-                if (std::sqrt(amrex::Math::powi<2>(x-xp[inode])+amrex::Math::powi<2>(y-yp[inode])) < tol) {
-                    z0_arr(i,j,roughness_k) = z0p[inode];
-                } else {
-                    // Unexpected list order, do brute force search
-                    Real z0loc = zero;
-                    bool found = false;
-                    for (int n=0; n<nnode; ++n) {
-                        Real delta=std::sqrt(amrex::Math::powi<2>(x-xp[n])+amrex::Math::powi<2>(y-yp[n]));
-                        if (delta < tol) {
-                            found = true;
-                            z0loc = z0p[n];
-                            break;
-                        }
-                    }
-                    AMREX_ASSERT_WITH_MESSAGE(found, "Location read from terrain file does not match the grid!");
-                    amrex::ignore_unused(found);
-                    z0_arr(i,j,roughness_k) = z0loc;
-                }
+                const int ii = amrex::Clamp(i,ilo,ihi) - ilo;
+                const int jj = amrex::Clamp(j,jlo,jhi) - jlo;
+                z0_arr(i,j,(is_eb ? k : klo)) = z0p[ii + jj*nx];
             });
         } // mfi
+        Gpu::streamSynchronize(); // d_z0 is freed here
     } else {
         AMREX_ALWAYS_ASSERT(lev > 0);
 
@@ -4312,6 +4244,11 @@ SurfaceLayer::read_custom_roughness (const int& lev,
         // coarse patch and its z slopes.
         if (!is_eb) { ratio[2] = 1; }
 
+        // With erf.noahmp_land_from_level0 a finer level keeps its roughness, while level 0's
+        // follows its land model: take the file's own values, or a level remade during the run
+        // would get another roughness than it had
+        const MultiFab& z0_crse = m_z0_file.ok() ? m_z0_file : z_0[0];
+
         // Interpolate from the coarsest grid. InterpFromCoarseLevel copies z_0[0] onto
         // coarse patches laid out like the fine boxes and fills the physical ghosts; a raw
         // MFInterpolater::interp call would need z_0[0] to share z_0[lev]'s box ownership,
@@ -4321,7 +4258,7 @@ SurfaceLayer::read_custom_roughness (const int& lev,
         PhysBCFunct<GpuBndryFuncFab<FabFillNoOp>>
             cbc(m_geom[0], bcr, bndry_func), fbc(m_geom[lev], bcr, bndry_func);
         InterpFromCoarseLevel(z_0[lev], z_0[lev].nGrowVect(), Real(0.0),
-                             z_0[0], 0, 0, 1, m_geom[0], m_geom[lev],
+                             z0_crse, 0, 0, 1, m_geom[0], m_geom[lev],
                              cbc, 0, fbc, 0, ratio, interp, bcr, 0);
     }
 
@@ -4330,6 +4267,11 @@ SurfaceLayer::read_custom_roughness (const int& lev,
     // does not fill a roughness that is never rewritten, so fill them here once
     if (m_terrain_type == TerrainType::EB || m_face.coordDir() == 2) {
         fill_planar_boundary(lev, z_0[lev]);
+    }
+
+    if (lev == 0 && m_fine_levels_own_drag) {
+        m_z0_file.define(z_0[0].boxArray(), z_0[0].DistributionMap(), 1, z_0[0].nGrowVect());
+        MultiFab::Copy(m_z0_file, z_0[0], 0, 0, 1, z_0[0].nGrowVect());
     }
 }
 

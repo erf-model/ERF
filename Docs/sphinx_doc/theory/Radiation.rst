@@ -276,7 +276,8 @@ The layers are combined with the surface by the adding method. Let :math:`A_m` b
 below interface :math:`m` for diffuse light and :math:`S_m` the upward diffuse flux at interface :math:`m`
 produced by the direct beam illuminating everything below it. The surface, with direct-beam albedo
 :math:`\alpha_{\text{dir}}` (user-specified or LSM-provided) and diffuse albedo :math:`\alpha_{\text{dif}}`
-(``surface_albedo_sw_diffuse``, equal to :math:`\alpha_{\text{dir}}` unless set), starts the recursion,
+(``surface_albedo_sw_diffuse``, equal to :math:`\alpha_{\text{dir}}` unless set; or both from
+the ground, :ref:`sec:TwoStreamGroundAlbedo`), starts the recursion,
 
 .. math::
 
@@ -1156,7 +1157,8 @@ day of the year counted from 0 at 00:00 on 1 January and shifted half a year whe
    F_\text{vpd} = \frac{1}{1 + h_s \max(0, q_\text{sat} - q_\text{air})},
 
 with :math:`SW_\downarrow` the net shortwave the balance holds divided by
-:math:`1 - \alpha` (the sweep's with ``seb_use_radiation_fluxes``). The surface layer forms
+:math:`1 - \alpha` (the sweep's with ``seb_use_radiation_fluxes``; with ``seb_albedo_sun_angle``
+the beam and the diffuse light each with its own albedo). The surface layer forms
 :math:`r_c` before the step's sweep, so :math:`SW_\downarrow` is that of the previous step. The
 checkpoint holds it (``TwoStream_SWDown``), so a restarted run continues bit for bit. A
 checkpoint without it gives the net shortwave ``seb_sw_flux_default`` and the albedo of the
@@ -1557,8 +1559,8 @@ shortwave and longwave that reach it, :math:`SW_{\downarrow}` and :math:`LW_{\do
    F_{\text{lw,net}} = LW_{\downarrow} - \left[\varepsilon \sigma T_s^4 + (1 - \varepsilon) LW_{\downarrow}\right]
                      = \varepsilon \left( LW_{\downarrow} - \sigma T_s^4 \right),
 
-where :math:`\alpha` is the ground's albedo (``erf.radiation.surface_albedo_sw``, with snow
-when ``seb_snow_enable`` is on), :math:`\varepsilon` its emissivity
+where :math:`\alpha` is the ground's albedo (``erf.radiation.surface_albedo_sw``, with the soil
+water when ``seb_albedo_saturated`` is given and with snow when ``seb_snow_enable`` is on), :math:`\varepsilon` its emissivity
 (``erf.radiation.surface_emissivity_lw``), :math:`\sigma` the Stefan-Boltzmann constant and
 :math:`T_s` its skin temperature at the start of the step. After the dycore the ground takes
 the surface layer's sensible and latent heat fluxes of that step (as with the two-stream model),
@@ -1585,7 +1587,7 @@ Limits with RRTMGP:
 - No land-surface, urban or surface model with the ground. The topographic correction
   (``erf.topo_shading``, ``erf.slope_rad``) gives the ground the corrected shortwave down
   (`Topographic correction of surface radiation`_).
-- ``erf.radiation.surface_albedo_sw_diffuse`` is refused: RRTMGP's shortwave at the ground
+- ``erf.radiation.surface_albedo_sw_diffuse`` and ``seb_albedo_sun_angle`` are refused: RRTMGP's shortwave at the ground
   is not split into the direct beam and the diffuse light here, so the ground takes one albedo.
 - The file inputs of the balance (``seb_init_skin_from_file``, ``seb_init_t_deep_from_file``,
   ``seb_init_soil_moisture_from_file``, ``seb_albedo_from_file``, ``seb_emissivity_from_file``,
@@ -1859,10 +1861,12 @@ where veg is the vegetated fraction, :math:`\alpha_g` and :math:`\alpha_v` are t
 the bare ground and of the vegetation, and :math:`\alpha_n` =
 ``seb_snow_albedo`` (0.70 in DRM95, constant). The balance holds one snow-free albedo per
 column, :math:`\alpha_{sf}` (``surface_albedo_sw``, or the map of
-``seb_albedo_from_file``), which is the albedo of the ground and the vegetation together. Eq. 8
+``seb_albedo_from_file``), which is the albedo of the ground and the vegetation together; with
+the inputs of :ref:`sec:TwoStreamGroundAlbedo` it varies, and Eq. 8 is applied to the direct and
+the diffuse one. Eq. 8
 is then the same blend with and without ``seb_vegetation_type``: in this routine the snow
-covers the vegetation as it covers the ground. The column sweep uses :math:`\alpha_t` for the
-direct and the diffuse beam, so ``surface_albedo_sw_diffuse`` cannot be given with the snow
+covers the vegetation as it covers the ground. Without ``seb_albedo_sun_angle`` the column sweep
+uses one :math:`\alpha_t` for the direct and the diffuse beam; ``surface_albedo_sw_diffuse`` cannot be given with the snow
 layer. The albedo acts on the balance through the sweep's surface fluxes, so the snow layer
 needs ``seb_use_radiation_fluxes``.
 
@@ -2665,7 +2669,105 @@ takes them from there, so the input must stay set on the restart.
 - With ``seb_use_radiation_fluxes = false`` the balance takes its net fluxes from the
   ``seb_*_flux_default`` inputs, so the fields then act on the sweep (the heating rates and
   the upward fluxes) and not on the balance.
-- The albedo does not depend on the solar zenith angle, on soil moisture or on the season.
+- The albedo does not depend on the season or on soil moisture. The direct beam's depends on
+  the solar zenith angle with ``seb_albedo_sun_angle`` (:ref:`sec:TwoStreamGroundAlbedo`).
+
+.. _sec:TwoStreamGroundAlbedo:
+
+Albedo from the Soil Water and the Sun's Height
+-----------------------------------------------
+
+Two inputs, each on its own, let the snow-free albedo of the force-restore ground vary during
+the run (``ERF_SEBSurfaceAlbedo.H``). Both are off by default, and the results are then
+unchanged.
+
+**Soil water**, ``erf.radiation.seb_albedo_saturated``. A wet soil is darker than a dry one.
+When the input is given, the bare soil of each land column takes Noah-MP's soil albedo (He et
+al. 2023, Eqs. 3.6.53-3.6.54),
+
+.. math::
+
+   \alpha_{\text{soil}} = \min\bigl(\alpha_{\text{sat}} + \max(0.11 - 0.40\,\theta,\; 0),\;
+                          \alpha_{\text{dry}}\bigr),
+
+with :math:`\theta` the water of the surface layer, liquid and frozen
+[m\ :sup:`3` m\ :sup:`-3`], :math:`\alpha_{\text{sat}}` = ``seb_albedo_saturated`` the albedo of
+the saturated soil and :math:`\alpha_{\text{dry}}` = ``surface_albedo_sw`` that of the dry one.
+The snow-free albedo of the column is
+
+.. math::
+
+   \alpha_{\text{dif}} = f_v\,\alpha_{\text{dry}} + (1 - f_v)\,\alpha_{\text{soil}},
+
+with :math:`f_v` the vegetated fraction (``seb_vegetation_type``; 0 without it): the vegetation
+keeps ``surface_albedo_sw``. The soil water is that at the start of the step.
+
+The inner :math:`\max` is in Noah-MP's code and not in the technical note. The albedo is
+:math:`\alpha_{\text{sat}}` from :math:`\theta = 0.275` on, and at most
+:math:`\alpha_{\text{sat}} + 0.11`, so a larger ``surface_albedo_sw`` is not reached by bare soil;
+a NOTE says so. Noah-MP takes a pair of values per soil color and band. The
+mean of its visible and near-infrared values for soil color 4 is
+:math:`\alpha_{\text{sat}} = 0.135` and :math:`\alpha_{\text{dry}} = 0.27`.
+
+**Sun's height**, ``erf.radiation.seb_albedo_sun_angle = true``. Land reflects more of a low
+sun's beam. The snow-free albedo above is then that for diffuse light, and the direct beam
+takes (Yang et al. 2008, Eq. 14)
+
+.. math::
+
+   \alpha_{\text{dir}} = \min\left(\alpha_{\text{dif}}\,\frac{1 + 1.14}{1 + 1.48\,\mu},\; 1\right),
+
+with :math:`\mu` the cosine of the solar zenith angle over the column, the one the sweep uses.
+The ratio is 2.14 for a sun on the horizon, 1 at :math:`\mu = 0.77` (a zenith angle of 40
+degrees) and 0.86 overhead. :math:`\alpha_{\text{dif}}` does not depend on the sun. The cap at 1
+acts only where the file's map holds more than 0.467, and a WARNING at the start gives the number
+of such land columns; ``surface_albedo_sw`` above 1/2.14 stops the run.
+
+**In the balance.** The sweep takes both albedos at the ground, and the ground absorbs
+
+.. math::
+
+   S_{\text{net}} = (1 - \alpha_{\text{dir}})\,S^\downarrow_{\text{dir}}
+                  + (1 - \alpha_{\text{dif}})\,S^\downarrow_{\text{dif}}.
+
+The snow (:ref:`sec:TwoStreamForceRestoreSnow`) has one albedo and is blended onto both. The
+canopy resistance takes the sum of the two, as buildings and the topographic correction leave
+them. Where a canopy masks the snow (``seb_snow_canopy_masking``), :math:`\alpha_{\text{soil}}` and
+:math:`\alpha_{\text{dry}}` enter Eq. 22 of the snow routine as the albedos of the ground and of the
+canopy. The outputs are ``seb_albedo`` (:math:`\alpha_{\text{dif}}`) and
+``seb_albedo_dir`` (:math:`\alpha_{\text{dir}}`), with the snow.
+
+**Limits.**
+
+- Both need ``seb_prognostic_enable``, ``seb_use_radiation_fluxes`` and, with the two-stream
+  model, ``sw_enabled``, and no
+  ``surface_albedo_sw_diffuse`` or land-surface model. ``seb_albedo_saturated`` cannot be used
+  with ``seb_albedo_from_file``, whose climatology already holds the soil's usual water.
+- ``seb_albedo_sun_angle`` needs the two-stream model. With RRTMGP the ground takes one albedo for
+  the direct and the diffuse light; ``seb_albedo_saturated`` works with both.
+- ``seb_albedo_sun_angle`` cannot be used with ``erf.slope_rad``: :math:`\mu` is the sun's height
+  over level ground, not the angle at which the beam meets a slope. ``erf.topo_shading`` alone
+  leaves the beam or removes it, and can be used.
+- Water columns and building footprints keep one constant albedo.
+- The fit of Yang et al. uses nine snow-free stations over grass, crops, bare soil and rocky
+  desert. The authors note that forest and shrub need more testing.
+- Idso et al. (1975) measured, for a loam, an albedo of about 0.30 dry and 0.14 wet, linear in
+  the water of a layer thinner than 2 mm between 0 and 0.18 m\ :sup:`3` m\ :sup:`-3`. That skin
+  dries faster than the model's surface layer, so the modeled albedo recovers more slowly after rain.
+  Their low-sun increase was about the same amount for the wet and the dry soil, while the factor
+  above raises a dry soil's albedo more than a wet one's.
+- One broadband albedo is used for the visible and the near infrared.
+- After a start, a restart or a regrid, the outputs hold ``surface_albedo_sw`` (or the file's map)
+  until the next radiation call. The run itself continues unchanged across a restart.
+- ``seb_albedo_from_file`` with ``seb_albedo_sun_angle`` needs ``ALBBCK``: the fit is for
+  snow-free ground. The map is then taken as the diffuse albedo. As it is a mean over all light,
+  the beam's factor above 1 at a low sun raises the daily mean albedo in winter and at high
+  latitudes.
+
+References: He, C., and coauthors, 2023: The community Noah-MP land surface modeling system
+technical description version 5.0, NCAR/TN-575+STR. Yang, F., and coauthors, 2008, J. Appl.
+Meteor. Climatol., 47, 2963-2982, doi:10.1175/2008JAMC1843.1. Idso, S. B., and coauthors, 1975,
+J. Appl. Meteor., 14, 109-113.
 
 .. _sec:TwoStreamTypeMaps:
 

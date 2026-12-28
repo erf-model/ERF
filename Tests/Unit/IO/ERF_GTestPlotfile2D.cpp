@@ -263,7 +263,7 @@ TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
         "seb_moisture_c1", "seb_ground_evaporation_share", "seb_leaf_area_index",
         "seb_sw_net",
         "ibseb_ground_shadow", "seb_lw_net", "ibseb_ground_wall_view",
-        "seb_t_deep", "seb_q_deep", "seb_albedo", "seb_emissivity", "seb_rain_rate", "seb_rain_total",
+        "seb_t_deep", "seb_q_deep", "seb_albedo", "seb_albedo_dir", "seb_emissivity", "seb_rain_rate", "seb_rain_total",
         "seb_runoff_total", "seb_drainage_total", "seb_deficit_total",
         "seb_snow_swe", "seb_snowfall_total", "seb_snow_sublimation_total", "seb_snow_melt_total",
         "seb_snow_density", "seb_snow_albedo",

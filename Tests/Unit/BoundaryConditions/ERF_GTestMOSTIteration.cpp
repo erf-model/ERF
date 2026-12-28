@@ -470,3 +470,43 @@ TEST(MOSTIteration, AdiabaticUstarIsBoundedWhenZ0ReachesZref)
         EXPECT_NEAR(r.ustar, KAPPA * p.umm / most_bracket_floor(std::log(p.zref / z0)), Real(1.0e-12));
     }
 }
+
+// Motivation: ustar_from_fluxes let z/L run past the fold, so u* of a downward heat flux the
+// wind cannot carry fell to a small value (0.05 m/s at 10 m, 3 m/s and -30 W/m2). It must stop
+// at the fold, like the prescribed-flux kernels, and satisfy the log law below it.
+TEST(MOSTIteration, UstarFromFluxesStopsAtTheFold)
+{
+    const similarity_funs sfuns;
+    const Real thv = Real(300.0), z0 = Real(0.1);
+    const Real tol = Real(200.0) * std::numeric_limits<Real>::epsilon();
+    for (const auto& [zref, U] : {std::pair<Real,Real>{Real(10.0), Real(3.0)}, {Real(25.0), Real(5.0)}}) {
+        const Real C = std::log(zref / z0);
+        const Real zeta_fold = sfuns.calc_zeta_fold(C);
+        const Real us_fold = KAPPA * U / most_bracket(C, sfuns.calc_psi_m(zeta_fold));
+        Real before = KAPPA * U / C;
+        EXPECT_NEAR(ustar_from_fluxes(sfuns, zref, z0, U, thv, Real(0.0)), before, tol * before);
+        for (int n = 1; n <= 60; ++n) {
+            const Real bflux = -Real(0.002) * Real(n);   // down to about -145 W/m2
+            const Real us = ustar_from_fluxes(sfuns, zref, z0, U, thv, bflux);
+            const Real zeta = -zref * KAPPA * CONST_GRAV * bflux / (us*us*us*thv);
+            EXPECT_LE(us, before * (Real(1.0) + tol)) << "bflux " << bflux;
+            EXPECT_GE(us, us_fold * (Real(1.0) - tol)) << "bflux " << bflux;
+            if (zeta < Real(0.95) * zeta_fold) {
+                EXPECT_NEAR(us, KAPPA * U / most_bracket(C, sfuns.calc_psi_m(zeta)), Real(1.0e-4)) << "bflux " << bflux;
+            }
+            before = us;
+        }
+        EXPECT_NEAR(before, us_fold, tol * us_fold) << "the strongest flux is past the fold";
+    }
+}
+
+// The same flux and wind must give the prescribed-flux kernel's u* on the stable side
+TEST(MOSTIteration, UstarFromFluxesAgreesWithThePrescribedFluxKernel)
+{
+    for (const Real flux : {Real(-0.005), Real(-0.01), Real(-0.1)}) {
+        const Point p{Real(10.0), Real(0.1), Real(3.0), Real(300.0), Real(300.0)};
+        const Result r = run(surface_flux(flux, Real(0.0), true), p);
+        EXPECT_NEAR(ustar_from_fluxes(similarity_funs{}, p.zref, p.z0, p.umm, p.theta, flux), r.ustar,
+                    Real(1.0e-3) * r.ustar) << "flux " << flux;
+    }
+}

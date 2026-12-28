@@ -86,6 +86,7 @@ public:
         // What a disagreement between Noah-MP's land mask (XLAND of its setup file) and
         // ERF's (lmask_lev) does; see check_land_mask.
         amrex::ParmParse pp("erf");
+        pp.query("noahmp_land_from_level0", m_land_from_level0);
         std::string mask_check = "abort";
         pp.query("noahmp_mask_check", mask_check);
         if (mask_check == "abort") {
@@ -515,6 +516,10 @@ private:
 
     // Does this level run the driver on a land setup file of its own? (See Init.)
     bool m_has_nc_file = false;
+
+    // erf.noahmp_land_from_level0: every finer level takes its land state from level 0, with or
+    // without an init file of its own (which then supplies its atmosphere and maps only).
+    bool m_land_from_level0 = false;
 
     // Not initialized from WRF or metgrid files (set in Define).
     bool m_idealized_init = false;
