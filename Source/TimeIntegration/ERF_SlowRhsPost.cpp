@@ -391,14 +391,19 @@ void erf_slow_rhs_post (int level, int finest_level,
 
         // *************************************************************************
         // Define flux arrays for use in advection
+        //
+        // Every flux is written before the divergence reads it, so without EB the arrays need
+        // zeroing only when they go to the flux registers, which also read the components that
+        // are not advected.
         // *************************************************************************
+        const bool l_zero_flux = l_reflux || l_use_eb;
         for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
             if (!l_use_eb) {
                 flux[dir].resize(surroundingNodes(tbx,dir),nvars,The_Async_Arena());
             } else {
                 flux[dir].resize(surroundingNodes(tbx,dir).grow(1),nvars,The_Async_Arena());
             }
-            flux[dir].setVal<RunOn::Device>(0);
+            if (l_zero_flux) { flux[dir].setVal<RunOn::Device>(0); }
         }
         const GpuArray<const Array4<Real>, AMREX_SPACEDIM>
             flx_arr{{AMREX_D_DECL(flux[0].array(), flux[1].array(), flux[2].array())}};
@@ -453,23 +458,37 @@ void erf_slow_rhs_post (int level, int finest_level,
         // **************************************************************************
         // Here we fill the "current" data with "new" data because that is the result of the previous RK stage
         // **************************************************************************
-        int nsv = S_old[IntVars::cons].nComp() - 2;
-        const GpuArray<int, IntVars::NumTypes> scomp_slow = {  2,0,0,0};
-        const GpuArray<int, IntVars::NumTypes> ncomp_slow = {nsv,0,0,0};
         const bool copy_sbm_active = sbm_active;
         const int copy_sbm_qc = solverChoice.moisture_indices.qc;
         const int copy_sbm_qr = solverChoice.moisture_indices.qr;
 
+        // The update below (rhs_post_8) overwrites every transported component without reading
+        // it, so those need no copy.  The exceptions, which copy every slow component, are the
+        // second stage of anelastic RK2, which reads the first stage's state from cur_cons,
+        // SBM, which updates only some of the moisture components, and EB.
+        const bool l_copy_all_slow = l_use_eb || sbm_active ||
+                                     (l_anelastic && l_anelastic_rk2 && (nrk == 1));
+        auto needs_copy = [&] (int n) -> bool {
+            if (l_copy_all_slow || !dc.host_transports(n)) { return true; }
+            const int ivar = (n >= RhoQ1_comp) ? RhoQ1_comp : ((n >= RhoScalar_comp) ? RhoScalar_comp : n);
+            return !is_valid_slow_var[ivar];
+        };
+
         // **************************************************************************
         // Note that here we do copy only the "slow" variables, not (rho) or (rho theta)
         // **************************************************************************
-        ParallelFor(tbx, ncomp_slow[IntVars::cons],
-        [=] AMREX_GPU_DEVICE (int i, int j, int k, int nn) {
-            const int n = scomp_slow[IntVars::cons] + nn;
-            erf_sbm::copy_host_slow_component(
-                cur_cons, new_cons, i, j, k, n, copy_sbm_active,
-                copy_sbm_qc, copy_sbm_qr);
-        });
+        for (int copy_lo = RhoKE_comp; copy_lo < nvars; ) {
+            if (!needs_copy(copy_lo)) { ++copy_lo; continue; }
+            int copy_hi = copy_lo + 1;
+            while (copy_hi < nvars && needs_copy(copy_hi)) { ++copy_hi; }
+            ParallelFor(tbx, copy_hi - copy_lo,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k, int nn) {
+                erf_sbm::copy_host_slow_component(
+                    cur_cons, new_cons, i, j, k, copy_lo + nn, copy_sbm_active,
+                    copy_sbm_qc, copy_sbm_qr);
+            });
+            copy_lo = copy_hi;
+        }
 
         // **************************************************************************
         // Define updates in the RHS of continuity, temperature, and scalar equations
