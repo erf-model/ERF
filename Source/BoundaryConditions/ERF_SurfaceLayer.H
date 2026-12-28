@@ -1826,14 +1826,16 @@ public:
    *                            erf_surface_moisture::Component, on the surface-layer layout
    * @param[in] use_resistances form q_surf from the soil resistance and pore humidity and,
    *                            where the field's VegetationFraction is positive, the
-   *                            canopy's (two_source_surface_mixing_ratio), not from the
-   *                            soil-water factor alone:
+   *                            canopy's (two_source_surface_mixing_ratio, or with a positive
+   *                            UnderCanopyResistance surface_with_soil_under_canopy of
+   *                            ERF_CanopyAir.H), not from the soil-water factor alone:
    *                            the two-stream balance passes true whenever it has a soil type;
    *                            the canopy's vapor-deficit parameter is then the field's
    *                            VaporDeficitParameter, column by column
    * @param ground_share        with use_resistances, a field on the layout of @p moisture
-   *                            into which the surface layer writes the bare-soil share of
-   *                            the two-source flux (two_source_ground_share), or nullptr;
+   *                            into which the surface layer writes the soil's share of
+   *                            that flux (two_source_ground_share, or the share of
+   *                            surface_with_soil_under_canopy), or nullptr;
    *                            the owner keeps it alive
    * @param ball_berry          with use_resistances, the field @p moisture itself, writable:
    *                            the surface layer forms the canopy resistance by Ball-Berry

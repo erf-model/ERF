@@ -13,6 +13,8 @@
 #   veg            bare with Noah-MP's grassland on 80 % of the surface
 #                  (seb_vegetation_type = 10, LAI 2), canopy and soil resistances;
 #   veg_bb         veg with Ball-Berry stomata (seb_stomatal_resistance = ball_berry);
+#   veg_under      veg with soil under the canopy (seb_soil_under_canopy, stem area index 1.1);
+#   veg_bb_under   veg_bb with the same;
 #   tables         veg for one step from a copy of the deck without erf.most.z0, so that the
 #                  surface layer takes its land roughness from Noah-MP's tables and job_info
 #                  must record that value.
@@ -85,6 +87,16 @@ run_leg(veg_bb 0.25 ${soil} erf.radiation.seb_vegetation_type=10 erf.radiation.s
         erf.radiation.seb_leaf_area_index=2.0 erf.radiation.seb_stomatal_resistance=ball_berry
         "erf.plot2d_vars_1=seb_t_sfc seb_q_sfc seb_lh latent_heat_flux q_surf seb_canopy_resistance")
 
+run_leg(veg_under 0.25 ${soil} erf.radiation.seb_vegetation_type=10
+        erf.radiation.seb_vegetation_fraction=0.8 erf.radiation.seb_leaf_area_index=2.0
+        erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.1
+        "erf.plot2d_vars_1=seb_t_sfc seb_q_sfc seb_lh latent_heat_flux q_surf seb_ground_evaporation_share")
+run_leg(veg_bb_under 0.25 ${soil} erf.radiation.seb_vegetation_type=10
+        erf.radiation.seb_vegetation_fraction=0.8 erf.radiation.seb_leaf_area_index=2.0
+        erf.radiation.seb_stomatal_resistance=ball_berry
+        erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.1
+        "erf.plot2d_vars_1=seb_t_sfc seb_q_sfc seb_lh latent_heat_flux q_surf seb_canopy_resistance seb_ground_evaporation_share")
+
 # The deck without its erf.most.z0 line: the tables' 0.8 x 0.12 + 0.2 x 0.002 = 0.0964 m.
 file(READ "${INPUT}" deck)
 string(REGEX REPLACE "\nerf\\.most\\.z0[ \t]*=[^\n]*" "\n" deck_no_z0 "${deck}")
@@ -101,6 +113,8 @@ execute_process(
             --dry-dir "${WORKING_DIRECTORY}/dry" --wet-dir "${WORKING_DIRECTORY}/wet"
             --mid-dir "${WORKING_DIRECTORY}/mid" --veg-dir "${WORKING_DIRECTORY}/veg"
             --veg-bb-dir "${WORKING_DIRECTORY}/veg_bb"
+            --veg-under-dir "${WORKING_DIRECTORY}/veg_under"
+            --veg-bb-under-dir "${WORKING_DIRECTORY}/veg_bb_under"
             --bare-dir "${WORKING_DIRECTORY}/bare" --bare-f0-dir "${WORKING_DIRECTORY}/bare_f0"
             --bare-dry-dir "${WORKING_DIRECTORY}/bare_dry"
             --tables-dir "${WORKING_DIRECTORY}/tables" --tables-z0 0.0964 --given-z0 0.1

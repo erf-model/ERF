@@ -1222,15 +1222,13 @@ Michaelis-Menten constants (KC25 and KO25, times 2.1 and 1.2 for every 10 °C ab
 pressure at the leaf is at least a quarter of saturation. Without light :math:`r_s = 1/b`. The
 constants are those of ``NoahmpTable.TBL``.
 
-The balance has one leaf, no canopy air and no canopy radiation, so three inputs differ from
-Noah-MP's. The light is the leaves' mean, :math:`\text{PAR} = 0.55\, SW_\downarrow / \max(1,
+The balance has one leaf, by default no canopy air, and no canopy radiation, so three inputs
+differ from Noah-MP's. The light is the leaves' mean, :math:`\text{PAR} = 0.55\, SW_\downarrow / \max(1,
 \text{LAI})`, where Noah-MP solves a sunlit and a shaded leaf with the light the canopy
 absorbs. One mean leaf transpires more than the two at intermediate light, when sunlit leaves are
 saturated and shaded ones are not, and about as much in strong light. The humidity is that of the
-air at the surface layer's reference height, where Noah-MP takes the moister canopy air, which
-opens the stomata further. Over warm grass in dry air the balance's LE can then be well below
-Noah-MP's: 82 against 166.5 W/m\ :sup:`2` in the case
-``TwoStream_NoahMP_vs_ForceRestore``.
+air at the surface layer's reference height, where Noah-MP takes the canopy air's (as the balance
+does with :ref:`soil under the canopy <sec:TwoStreamSoilUnderCanopy>`).
 :math:`r_b` is 30 s/m, where Noah-MP forms it from the canopy's wind within 5-50 s/m. The
 surface layer forms :math:`r_c`, since it has the humidity and pressure, and the 2D output
 ``seb_canopy_resistance`` gives the result, humidity included (``seb_canopy_hs`` is 0).
@@ -1253,6 +1251,72 @@ days, though, the canopy shuts down as the top layer dries, even over a wet root
 NOTE at start-up when it is below the wilting point. With
 ``seb_init_soil_moisture_from_file`` a land column restores toward its own
 :math:`q_{\text{deep}}` from the file and the NOTE is not printed.
+
+.. _sec:TwoStreamSoilUnderCanopy:
+
+**Soil under the canopy** (``seb_soil_under_canopy``). By default the vegetated fraction
+transpires and the soil under its leaves does not evaporate. With this input it does, and the
+leaves and the soil under them share the air inside the canopy, after Noah-MP
+(``SurfaceEnergyFluxVegetatedMod``; He et al. 2023, NCAR/TN-575+STR). The mixing ratio
+:math:`q_c` of that air is where the vapor it takes in balances the vapor it gives to the air
+above:
+
+.. math::
+
+   \frac{q_c - q_\text{air}}{r_a} = \frac{q_\text{sat} - q_c}{r_c(q_c)}
+     + \frac{\text{RH}_g\, q_\text{sat} - q_c}{r_u + r_\text{soil}},
+
+and the surface mixing ratio is
+
+.. math::
+
+   q_\text{surf} = q_\text{air} + f_\text{veg} (q_c - q_\text{air})
+     + (1 - f_\text{veg})\, r_a \frac{\text{RH}_g\, q_\text{sat} - q_\text{air}}{r_a + r_\text{soil}}.
+
+Without the soil's term, and with :math:`r_c` at a given humidity, this is the two-source form
+above. The stomata, Jarvis or Ball-Berry, take the humidity of the canopy air, so :math:`r_c`
+and :math:`q_c` are solved together, with a secant kept inside the bracket of the three mixing
+ratios. With Jarvis stomata the solution is unique. Ball-Berry stomata open in moister air, so more
+than one :math:`q_c` can balance: a few columns in 10\ :sup:`4` of random sweeps, whose latent heat
+differs by a factor of 2-3 between the solutions. The solver then takes one that depends on the
+column's present values only. Noah-MP forms :math:`q_c` with the saturated value
+:math:`q_\text{sat}` at the soil and applies :math:`\text{RH}_g` to the soil's flux alone, so
+that its fluxes balance only for :math:`\text{RH}_g = 1`, and it forms the stomatal resistance
+once per step, at the canopy air it already holds. :math:`r_\text{soil}` and :math:`\text{RH}_g`
+are those of the bare soil. :math:`r_u` is the aerodynamic resistance between the soil and the
+canopy air, Noah-MP's (``ResistanceLeafToGroundMod``) for neutral air:
+
+.. math::
+
+   r_u = \frac{h\, e^{a}}{a\, \kappa u_* (h - d)}
+         \left[ e^{-a z_{0g}/h} - e^{-a (z_{0c} + d)/h} \right], \quad
+   a = \sqrt{c_w \min(6, \text{LAI} + \text{SAI})\, h}, \quad d = 0.65\, h,
+
+with :math:`h` the canopy height (HVT), :math:`c_w` the wind absorption parameter (CWPVT),
+:math:`z_{0c}` the vegetation's roughness length (Z0MVT), :math:`z_{0g}` = 0.002 m the soil's
+(Z0SOIL), and SAI the stem area index (``seb_stem_area_index``; by default the category's
+monthly values, at the date of the leaf area index). :math:`u_*` is the surface layer's last
+friction velocity over the column. :math:`r_u` grows fast with the height and density of the
+canopy: at :math:`u_*` = 0.3 m/s and the table's July leaf and stem area it is about 500 s/m for
+grassland and 6000 to 21000 s/m for broadleaf forests and woody savanna, whose soil then adds
+little in summer. Where a category map gives the columns their own canopy, the leaf and stem area
+stay one value, on which :math:`r_u` depends exponentially. The 2D output ``seb_ground_evaporation_share`` gives the part
+of the flux that comes from the soil, bare or under the canopy.
+
+The balance has one skin temperature, where Noah-MP has a leaf, an under-canopy ground and a
+bare-ground temperature. The leaves and the soil then give the canopy air no heat to separate
+them, so :math:`r_u` has no stability correction (Noah-MP's lowers it over ground warmer than the
+canopy air and raises it over cooler ground: in an offline estimate with 20-50 W/m\ :sup:`2` from
+the ground, by up to about 5 % for grass at :math:`u_*` = 0.3 m/s, and by a factor of 1.4 or more at
+0.1 m/s and under forests), and the soil under the canopy evaporates at the
+skin temperature. The sensible heat keeps the surface layer's form. Snow under the canopy and
+water on the leaves, which Noah-MP's resistances and fluxes include, are not part of this.
+
+Over the warm grass in dry air of the case ``TwoStream_NoahMP_vs_ForceRestore`` (3.8 h), Noah-MP
+with Ball-Berry stomata evaporates 166.5 W/m\ :sup:`2`, 103 of it from the soil under the canopy.
+The balance with Ball-Berry stomata gives 82 W/m\ :sup:`2` without the input and 154 with it. With
+Jarvis stomata it gives 396 without and 428 with it, against 378 for Noah-MP with Jarvis stomata,
+so there the default is closer.
 
 .. _sec:TwoStreamLeafAreaDate:
 
@@ -1410,7 +1474,7 @@ capacity varies.
 **C1 from the soil and its water** (``seb_moisture_c1_from_soil``). Without this input the
 balance takes the whole latent heat flux, :math:`E = \text{LE}/L_v`, from the surface layer
 with :math:`C_1 = 1`. With it the surface water follows Noilhan and Planton (1989, Eq. 11): it
-takes the rain :math:`P` and the evaporation from the bare soil :math:`E_g` times a
+takes the rain :math:`P` and the evaporation from the soil :math:`E_g` times a
 coefficient :math:`C_1`, and not the transpiration :math:`E_{tr}` of the canopy, which the
 paper takes from the root zone (their Eq. 12):
 
@@ -1504,12 +1568,12 @@ with :math:`K = C_{1\text{sat}}\, d_s / 0.1` m and :math:`n = b/2 + 1`, continue
 :math:`C_1` term for that flux, whatever the step. The restore term, taken at the start of
 the step, is first order in :math:`\Delta t`, as without the input. The rain that fits is
 :math:`\rho_w d_s \bigl(\Phi(w_{\text{sat}}) - \Phi(q_s)\bigr)`; the rest of the step's rain
-runs off. The evaporation from the bare soil goes first, then the restore term is added with
+runs off. The evaporation from the soil goes first, then the restore term is added with
 its rate at the start of the step, as without the input, then the hydrology adds the rain.
 
-**The bare-soil part of the latent heat.** With ``seb_surface_layer_uses_moisture`` and a
+**The soil's part of the latent heat.** With ``seb_surface_layer_uses_moisture`` and a
 vegetation type the surface layer forms the surface mixing ratio from two sources, the canopy
-and the bare soil (see above). It writes the bare-soil share of that flux,
+and the bare soil (see above). It writes the bare soil's share of that flux,
 
 .. math::
 
@@ -1517,7 +1581,9 @@ and the bare soil (see above). It writes the bare-soil share of that flux,
    g = \frac{(1 - f_{\text{veg}})(h_g q_{\text{sat}} - q_a)}{r_a + r_{\text{soil}}}, \quad
    c = \frac{f_{\text{veg}}(q_{\text{sat}} - q_a)}{r_a + r_c},
 
-and the balance takes :math:`E_g = s E` from the surface layer; the rest,
+(with ``seb_soil_under_canopy``, :math:`g` also holds the flux from the soil under the canopy,
+:math:`f_{\text{veg}}(h_g q_{\text{sat}} - q_c)/(r_u + r_{\text{soil}})`, and :math:`c` is the
+leaves' :math:`f_{\text{veg}}(q_{\text{sat}} - q_c)/r_c`) and the balance takes :math:`E_g = s E` from the surface layer; the rest,
 :math:`E_{tr} = (1 - s) E`, does not enter it. Without a canopy
 :math:`s = 1`. :math:`s` is negative when the soil takes up vapor while the canopy
 transpires, and above 1 when the soil takes up more than the net dew. :math:`s E` stays
@@ -1527,7 +1593,7 @@ so ERF takes :math:`s = g (g + c) / \bigl((g + c)^2 + \epsilon^2\bigr)` with
 :math:`10^{-6}` away from the cancellation and passes continuously through 0 there. The 2D
 output ``seb_ground_evaporation_share`` gives :math:`s`.
 
-**What it changes.** The evaporation from the bare soil (the moisture update of the balance)
+**What it changes.** The evaporation from the soil, bare or under the canopy (the moisture update of the balance)
 and, with ``seb_precipitation_source``, the rain and the snow layer's water (its melt, and
 the sublimation the balance took from the soil; the hydrology) enter the surface layer through
 :math:`C_1`. The balance takes only the share :math:`s` of the evaporation from the surface
@@ -2854,7 +2920,7 @@ the ``wrfinput`` file instead, each on its own:
    * - ``seb_vegetation_type_from_file``
      - ``IVGTYP`` (MODIS)
      - RS, RSMAX, RGL, TOPT, HS (with ``seb_stomatal_resistance = ball_berry`` VCMX25, MP,
-       TMIN), and whether the category has vegetation
+       TMIN; with ``seb_soil_under_canopy`` HVT, CWPVT, Z0MVT), and whether the category has vegetation
 
 **What changes.** Nothing in the equations above. In a column :math:`(x, y)` the soil-water
 factor :math:`\beta_\text{soil}`, the bare-soil resistance :math:`r_\text{soil}`, the
@@ -2883,8 +2949,9 @@ alike.
 **What stays one value.** The categories feed the surface's moisture, and with
 ``seb_heat_capacity_from_soil_water`` the soil's heat capacity. The
 hydrology's porosity and field capacity, the soil's heat capacity without that input, the surface layer's
-roughness, the vegetated fraction ``seb_vegetation_fraction`` and the leaf area index
-``seb_leaf_area_index`` keep the values of ``seb_soil_type`` and ``seb_vegetation_type``,
+roughness (not the Z0MVT of the resistance under the canopy), the vegetated fraction
+``seb_vegetation_fraction``, the leaf area index ``seb_leaf_area_index`` and the stem area index
+``seb_stem_area_index`` keep the values of ``seb_soil_type`` and ``seb_vegetation_type``,
 so each input needs the one category of its kind. A water column (land mask 0) keeps them
 too; the balance does not run there.
 

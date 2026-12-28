@@ -151,6 +151,8 @@ erf.radiation.seb_vegetation_type     = 0        # Noah-MP MODIS land-use catego
 erf.radiation.seb_stomatal_resistance = jarvis   # Stomatal model of the canopy resistance: jarvis (Noah-MP's option 2) or ball_berry (its option 1 and default: photosynthesis and humidity). Only with seb_vegetation_type (stops at start-up otherwise). Default: jarvis
 erf.radiation.seb_vegetation_fraction = 1.0      # Vegetated fraction [0, 1]. Only with seb_vegetation_type (stops at start-up otherwise). Default: 1.0
 erf.radiation.seb_leaf_area_index     = 2.0      # Leaf area index [m2/m2] >= 0. Only with seb_vegetation_type (stops at start-up otherwise). Default: the table's at start_datetime
+erf.radiation.seb_soil_under_canopy   = false    # Let the soil under the canopy evaporate too, through the canopy air it shares with the leaves; the stomata then take that air's humidity. Needs seb_vegetation_type (stops at start-up otherwise). Default: false
+# erf.radiation.seb_stem_area_index   = 1.1      # Stem area index [m2/m2] >= 0. Only with seb_soil_under_canopy (stops at start-up otherwise). Default: the table's, at the dates of seb_leaf_area_index
 # All SEB inputs, with their equations and couplings: Exec/CanonicalTests/SEB/inputs_seb_master
 erf.radiation.seb_hfx_default       = 0.0      # Fallback sensible heat flux [W/m^2], used with seb_turbulent_flux_source = defaults or where no surface-layer flux exists. Default: 0.0
 erf.radiation.seb_lh_default        = 0.0      # Fallback latent heat flux [W/m^2], used with seb_turbulent_flux_source = defaults, or without a surface-layer flux or moisture model. Default: 0.0

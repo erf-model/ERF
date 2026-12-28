@@ -5,6 +5,7 @@
 #include <ERF_SimplifiedSEB.H>
 #include <ERF_SurfaceMoisture.H>
 #include <ERF_BallBerry.H>
+#include <ERF_CanopyAir.H>
 #include <ERF_SEBTurbulentFlux.H>
 #include <ERF_SEBLandMask.H>
 #include <AMReX_VisMF.H>
@@ -70,6 +71,7 @@ ForceRestoreLand::resize (int nlevs_max, const RadChoice& rad_choice)
     m_share_formed.resize(nlevs_max, 0);
     m_restore_formed.resize(nlevs_max, 0);
     m_lai.resize(nlevs_max, std::numeric_limits<Real>::quiet_NaN());
+    m_sai.resize(nlevs_max, std::numeric_limits<Real>::quiet_NaN());
     m_lai_time.resize(nlevs_max, std::numeric_limits<double>::quiet_NaN());
     m_q_sfc.resize(nlevs_max);
     m_t_deep.resize(nlevs_max);
@@ -167,10 +169,12 @@ ForceRestoreLand::define_level (int lev,
     // category without a Table 2 texture: count them again.
     if (lev < static_cast<int>(m_c1_ready.size())) { m_c1_ready[lev] = 0; }
     if (lev < static_cast<int>(m_c1_noted.size())) { m_c1_noted[lev] = 0; }
-    // The bare-soil share of the latent heat, which the surface layer writes when it forms
-    // the surface mixing ratio from the two sources (fill_qsurf_with_skin_moisture), on the
-    // layout of the moisture field it reads. 1 until it does: all of it.
-    if (rad_choice.seb_moisture_c1_from_soil && rad_choice.seb_surface_layer_uses_moisture) {
+    // The soil's share of the latent heat, which the surface layer writes when it forms
+    // the surface mixing ratio from its sources (fill_qsurf_with_skin_moisture), on the
+    // layout of the moisture field it reads. 1 until it does: all of it. C1 takes it; with
+    // soil under the canopy it is an output only, unless C1 is on too.
+    if ((rad_choice.seb_moisture_c1_from_soil || rad_choice.seb_soil_under_canopy) &&
+        rad_choice.seb_surface_layer_uses_moisture) {
         m_ground_share[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
         m_ground_share[lev]->setVal(Real(1.0));
     } else {
@@ -189,6 +193,7 @@ ForceRestoreLand::define_level (int lev,
             set_model_time(lev, t);
         } else {
             m_lai[lev] = rad_choice.seb_leaf_area_index;
+            m_sai[lev] = rad_choice.seb_stem_area_index;
         }
     }
     // Made again only by read_checkpoint; a level defined anew starts without it.
@@ -758,6 +763,9 @@ ForceRestoreLand::set_model_time (int lev, double epoch_time)
         Abort("erf.radiation.seb_leaf_area_index_follows_date: the model date " + date +
               " of level " + std::to_string(lev) + " cannot be read");
     }
+    // The same date, so it can be read. Used only with erf.radiation.seb_soil_under_canopy.
+    amrex::ignore_unused(noahmp_stem_area_index_at(*veg, epoch_time, rc.rad_cons_lat < 0.0,
+                                                   m_sai[lev], date));
     m_lai_time[lev] = epoch_time;
 }
 
@@ -768,6 +776,15 @@ ForceRestoreLand::leaf_area_index (int lev) const
         return m_rad->seb_leaf_area_index;
     }
     return m_lai[lev];
+}
+
+Real
+ForceRestoreLand::stem_area_index (int lev) const
+{
+    if (lev < 0 || lev >= static_cast<int>(m_sai.size()) || std::isnan(m_sai[lev])) {
+        return m_rad->seb_stem_area_index;
+    }
+    return m_sai[lev];
 }
 
 bool
@@ -922,10 +939,11 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     }
 
     // With erf.radiation.seb_moisture_c1_from_soil, the C1 term of each column from its soil
-    // (SEBMoistureC1), integrated over the step for the bare-soil evaporation below and the
+    // (SEBMoistureC1), integrated over the step for the soil's evaporation below and the
     // water the hydrology adds after it; C1 = 1 otherwise.
     const MultiFab* c1_field = nullptr;
     const MultiFab* share_field = nullptr;
+    if (m_ground_share[lev]) { m_share_formed[lev] = 1; }
     if (rad_choice.seb_moisture_c1_from_soil) {
         AMREX_ALWAYS_ASSERT(m_c1[lev] != nullptr);
         if (!m_c1_ready[lev]) {
@@ -934,7 +952,6 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
         }
         c1_field = m_c1[lev].get();
         share_field = m_ground_share[lev].get();
-        if (share_field) { m_share_formed[lev] = 1; }
         if (!m_c1_noted[lev]) {
             m_c1_noted[lev] = 1;
             note_columns_without_c1(lev, land_mask);
@@ -1078,7 +1095,7 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                 // (a non-finite flux or state).
                 if (c1.active() && dq_parts.valid) {
                     // NP89 Eq. (11): the surface layer gains the rain (the hydrology, after this
-                    // update) and loses the bare-soil evaporation E_g, both through C1, which is
+                    // update) and loses the soil's evaporation E_g, both through C1, which is
                     // integrated over the step; E_g is the surface layer's share of the latent
                     // heat (1 without a canopy). The transpiration does not enter Eq. (11): the
                     // paper takes it from the column, Eq. (12) (with
@@ -1306,6 +1323,12 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
     const Real vcmax25 = ball_berry ? veg->vcmax25 : Real(0.0);
     const Real leaf_slope = ball_berry ? veg->slope : Real(0.0);
     const Real leaf_t_min = ball_berry ? veg->t_min : Real(0.0);
+    // The soil under the canopy (erf.radiation.seb_soil_under_canopy).
+    const bool under_canopy = vegetated && m_rad->seb_soil_under_canopy;
+    const Real canopy_height = under_canopy ? veg->height : Real(0.0);
+    const Real wind_absorption = under_canopy ? veg->wind_absorption : Real(0.0);
+    const Real vegetation_area = under_canopy ? lai + stem_area_index(lev) : Real(0.0);
+    const Real z0_soil = noahmp_soil_roughness;
     const Real smc_max = has_soil ? soil->smc_max : Real(0.0);
     const Real bb = has_soil ? soil->bb : Real(0.0);
     const Real psi_sat = has_soil ? soil->psi_sat : Real(0.0);
@@ -1393,6 +1416,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             Real c_rs_min = rs_min, c_rs_max = rs_max, c_rgl = rgl, c_t_opt = t_opt, c_hs = hs;
             Real c_z0 = z0_veg;
             Real c_vcmax25 = vcmax25, c_slope = leaf_slope, c_t_min = leaf_t_min;
+            Real c_height = canopy_height, c_wind_absorption = wind_absorption;
             if (veg_map && land) {
                 const SEBVegetationColumnParams& vp = tables->veg_of(veg_arr(i, j, k));
                 if (vp.valid) {
@@ -1406,6 +1430,8 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
                     c_vcmax25 = vp.vcmax25;
                     c_slope = vp.slope;
                     c_t_min = vp.t_min;
+                    c_height = vp.height;
+                    c_wind_absorption = vp.wind_absorption;
                 }
             }
 
@@ -1458,6 +1484,11 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             out_arr(i, j, k, LeafLight) = leaf_par;
             out_arr(i, j, k, LeafAreaIndex) = c_ball_berry ? lai : Real(0.0);
             out_arr(i, j, k, LeafMinTemperature) = c_ball_berry ? c_t_min : Real(0.0);
+            // Every category with vegetation has HVT > 0.
+            out_arr(i, j, k, UnderCanopyResistance) = (under_canopy && c_vegetated)
+                ? erf_canopy_air::under_canopy_resistance_times_ustar(
+                      c_height, c_wind_absorption, vegetation_area, c_z0, z0_soil, KAPPA)
+                : Real(0.0);
         });
     }
     return m_moisture[lev].get();

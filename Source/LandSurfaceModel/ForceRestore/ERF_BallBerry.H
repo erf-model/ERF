@@ -20,7 +20,8 @@
  * Noah-MP solves it for a sunlit and a shaded leaf, with the light its canopy radiation
  * gives each and the humidity of the canopy air. Here one leaf stands for the canopy, as in
  * the Jarvis form: it takes the mean light of the leaves, the skin temperature and the
- * humidity of the air at the surface layer's reference height.
+ * humidity of the air at the surface layer's reference height, or with
+ * erf.radiation.seb_soil_under_canopy of the canopy air (ERF_CanopyAir.H).
  */
 
 #include <AMReX_Algorithm.H>
