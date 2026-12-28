@@ -17,6 +17,13 @@
        wrfinput keeps that file's terrain and land when it regrids;
        erf.noahmp_land_from_level0: finer levels use level 0's land model with their own
        drag. All off by default; runs without them do not change.
+    -- New input erf.combine_scalar_fluxes (default true): the slow scalar update adds the
+       advective and diffusive fluxes at each face and takes one divergence instead of two,
+       which moves less memory (on 4 A100 GPUs, a supercell with Morrison takes 6.9% less
+       time per step). Constant-dz meshes without terrain or EB; other runs use the existing
+       path. Answers change by roundoff; false restores the previous ones. The slow scalar
+       update also skips flux zeroing and state copies that nothing read, whatever the
+       input, with no change in the answers. New tests CombinedFluxes_* (#5750)
     -- A regrid keeps the radiative heating and fluxes of the last radiation step. They were
        zero on the new grids until the next one (RRTMGP with erf.rad_freq_in_steps > 1).
     -- Moist pseudo-incompressible levels: the constraint holds rho theta_m = rho theta

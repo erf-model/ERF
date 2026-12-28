@@ -982,6 +982,16 @@ Test Location: `Tests/test_files/StationSampling`_
 
 .. _`Tests/test_files/StationSampling`: https://github.com/erf-model/ERF/tree/development/Tests/test_files/StationSampling
 
+Combined scalar fluxes change the answer by roundoff only
+---------------------------------------------------------
+The ``CombinedFluxes_*`` tests (label ``option-parity``, no gold file) run a deck
+with ``erf.combine_scalar_fluxes`` off and on and require the scalars to agree to a
+relative tolerance of 1e-9 but not to be identical, since identical plotfiles would
+mean that the combined path did not run. They cover a moist bubble on two levels
+coupled two-way (compressible, anelastic and pseudo-incompressible), open lateral
+boundaries with map factors that vary in x and y, and turbulent kinetic energy with
+Deardorff above a surface layer. They are registered in double precision only.
+
 Station output does not change the answer
 -----------------------------------------
 The two ``StationSampling_AnswerParity*`` tests (label ``option-parity``) hold
