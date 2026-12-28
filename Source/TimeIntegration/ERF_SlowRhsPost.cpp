@@ -647,6 +647,36 @@ void erf_slow_rhs_post (int level, int finest_level,
                     }
                     run_start += num_comp;
 
+                    // One combined flux per face where the combined routine covers everything
+                    // the separate advection and diffusion calls below would do
+                    const bool l_combine = solverChoice.combine_scalar_fluxes && l_use_diff &&
+                        solverChoice.mesh_type == MeshType::ConstantDz &&
+                        !l_use_terrain && !l_use_eb && !l_eb_terrain_cc && !l_moving_terrain &&
+                        !sbm_active && !use_physical_chamber_wall_flux && !l_budget_fluxes &&
+                        !ib_wall_face33 &&
+                        (ivar != RhoKE_comp || l_advect_KE) &&
+                        !(ivar == RhoQ1_comp && tc.uses_moisture_countergradient());
+                    if (l_combine) {
+                        const bool l_implicit =
+                            (ivar == RhoKE_comp && solverChoice.do_implicit_ke_diffusion(level)) ||
+                            (ivar == RhoQ1_comp && solverChoice.do_implicit_moisture_diffusion(level));
+                        AdvDiffSrcForScalars_N(tbx, domain, start_comp, num_comp,
+                                               avg_xmom_arr, avg_ymom_arr, avg_zmom_arr,
+                                               upw_x_arr, upw_y_arr, upw_z_arr, u, v,
+                                               new_cons, cur_prim, cell_rhs, flx_arr,
+                                               diffflux_x, diffflux_y, diffflux_z,
+                                               detJ_arr, dxInv,
+                                               mf_mx, mf_ux, mf_vx,
+                                               mf_my, mf_uy, mf_vy,
+                                               horiz_adv_type, vert_adv_type,
+                                               horiz_upw_frac, vert_upw_frac,
+                                               hfx_x, hfx_y, hfx_z, q1fx_x, q1fx_y, q1fx_z, q2fx_z,
+                                               mu_turb, solverChoice, level, bc_ptr_d, bc_ptr_h,
+                                               l_apply_surface_layer_fluxes_in_diffusion, SurfLayer,
+                                               l_implicit ? solverChoice.vert_implicit_fac[level][nrk] : zero);
+                        continue;
+                    }
+
                     if (( ivar != RhoKE_comp                 ) ||
                         ((ivar == RhoKE_comp) && l_advect_KE))
                     {

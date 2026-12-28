@@ -1569,6 +1569,9 @@ SolverChoice::init_params (int max_level, std::string pp_prefix)
     // Are me transporting the scalar component?
     pp.queryAdd("transport_scalar",transport_scalar);
 
+    // Combine the advective and diffusive fluxes of the slow scalars?
+    pp.queryAdd("combine_scalar_fluxes",combine_scalar_fluxes);
+
     for (int lev = 0; lev <= max_level; ++lev) {
         if (turbChoice[lev].uses_native_shoc()) {
             use_native_shoc = true;

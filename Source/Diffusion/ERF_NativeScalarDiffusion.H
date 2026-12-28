@@ -75,6 +75,42 @@ ResolveNativeScalarDiffusionPolicy (const int qty_comp, const DiffChoice& choice
     return policy;
 }
 
+/** The N-grid flux policy of a native state component: which surface fluxes replace its
+ * diffusive flux and which vertical flux is kept as a diagnostic. */
+inline ScalarDiffusionFluxPolicy
+MakeNativeScalarDiffusionFluxPolicy_N (const NativeScalarDiffusionPolicy& native_policy,
+                                       const ScalarDiffusionCoefficientMode& mode,
+                                       const ScalarDiffusionSurfaceFaces& surface,
+                                       const amrex::Array4<amrex::Real>& hfx_x,
+                                       const amrex::Array4<amrex::Real>& hfx_y,
+                                       const amrex::Array4<amrex::Real>& hfx_z,
+                                       const amrex::Array4<amrex::Real>& qfx1_x,
+                                       const amrex::Array4<amrex::Real>& qfx1_y,
+                                       const amrex::Array4<amrex::Real>& qfx1_z,
+                                       const amrex::Array4<amrex::Real>& qfx2_z)
+{
+    using CArr = amrex::Array4<const amrex::Real>;
+    ScalarDiffusionFluxPolicy flux_policy;
+    flux_policy.coefficients = native_policy.coefficients;
+    flux_policy.coefficient_mode = mode;
+    flux_policy.surface = surface;
+    if (native_policy.is_theta || native_policy.is_q1) {
+        flux_policy.prescribed.use_x_on_side = true;
+        flux_policy.prescribed.use_y_on_side = true;
+        flux_policy.prescribed.use_z_on_side = true;
+        flux_policy.prescribed.x = CArr(native_policy.is_theta ? hfx_x : qfx1_x);
+        flux_policy.prescribed.y = CArr(native_policy.is_theta ? hfx_y : qfx1_y);
+        flux_policy.prescribed.z = CArr(native_policy.is_theta ? hfx_z : qfx1_z);
+        flux_policy.diagnostic.enabled = true;
+        flux_policy.diagnostic.z = native_policy.is_theta ? hfx_z : qfx1_z;
+    } else if (native_policy.is_q2) {
+        flux_policy.diagnostic.enabled = true;
+        flux_policy.diagnostic.write_on_surface = true;
+        flux_policy.diagnostic.z = qfx2_z;
+    }
+    return flux_policy;
+}
+
 /** Molecular diffusivity by primitive component for the implicit vertical
  * solve and the EB diffusion (ERF_SetupVertDiff.H): theta, every passive scalar
  * (all NSCALARS of them) and the moisture species (number concentrations
