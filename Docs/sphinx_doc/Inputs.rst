@@ -121,7 +121,7 @@ Governing Equations
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.transport_scalar**        | transport the passive scalar component                   | Boolean            | true             |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.combine_scalar_fluxes**   | advect and diffuse the slow scalars with one combined    | Boolean            | false            |
+| **erf.combine_scalar_fluxes**   | advect and diffuse the slow scalars with one combined    | Boolean            | true             |
 |                                 | flux per face: faster on GPUs, and the same to roundoff. |                    |                  |
 |                                 | Used only with constant dz and no terrain or EB          |                    |                  |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+

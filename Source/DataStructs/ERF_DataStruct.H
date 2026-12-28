@@ -1063,7 +1063,7 @@ struct SolverChoice {
     bool transport_scalar = true;
 
     // Advect and diffuse the slow scalars with one combined flux per face, where supported?
-    bool combine_scalar_fluxes = false;
+    bool combine_scalar_fluxes = true;
 
     // User wishes to output time averaged velocity fields
     bool time_avg_vel = false;
