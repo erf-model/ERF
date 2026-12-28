@@ -122,8 +122,13 @@ FireCoupler::initialize (const ERF& erf,
         if (!level_box.contains(cols)) {
             amrex::Abort("[FIRE] erf.fire.region reaches outside level " + std::to_string(lev));
         }
-        // One box per rank, whole columns
-        m_ba_cols = amrex::decompose(cols, ParallelDescriptor::NProcs(), {AMREX_D_DECL(true, true, false)});
+        // Whole columns, chopped by the level's max_grid_size in x and y. The boxes must not depend
+        // on the number of ranks: the engine reads its state from a checkpoint onto them, so a
+        // restart on another number of ranks needs the boxes the checkpoint was written on.
+        IntVect max_size = erf.maxGridSize(lev);
+        max_size[2] = cols.length(2);
+        m_ba_cols = BoxArray(cols);
+        m_ba_cols.maxSize(max_size);
         dm_cols   = DistributionMapping(m_ba_cols);
     }
 
@@ -714,8 +719,13 @@ FireCoupler::read_checkpoint (const std::string& restart_chkfile, int max_level,
             amrex::Print() << "[FIRE] Checkpoint has no " << name << "; keeping the initialized values.\n";
             continue;
         }
-        VisMF::Read(*mf, MultiFabFileFullPrefix(m_lev, restart_chkfile, "Level_", name));
-        // VisMF restores the valid cells (a checkpoint may hold no ghost
+        // Read on the boxes the checkpoint was written on and copy onto the level's: they differ
+        // when level 0 was re-made on a restart with more ranks (allowed with erf.fire.region)
+        MultiFab chk;
+        VisMF::Read(chk, MultiFabFileFullPrefix(m_lev, restart_chkfile, "Level_", name));
+        mf->setVal(0.0_rt);
+        mf->ParallelCopy(chk, 0, 0, 1);
+        // Only the valid cells are copied (a checkpoint may hold no ghost
         // columns), so refill the ghosts the way update_flux_buffer() does.
         fire_fill_boundary(*mf, m_geom_atm);
     }
