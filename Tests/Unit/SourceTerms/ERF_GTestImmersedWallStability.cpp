@@ -123,6 +123,12 @@ TEST(ImmersedWallStability, FrictionVelocityIsClamped)
 {
     EXPECT_EQ(ib_stability::clamped_ustar(Real(0.3)), Real(0.3));
     EXPECT_EQ(ib_stability::clamped_ustar(Real(-0.3)), Real(0.0));
+    // the values next to each limit: the smallest normal one, and those on either side of 2
+    const Real tiny  = std::numeric_limits<Real>::min();
+    const Real below = std::nextafter(Real(2.0), Real(0.0));
+    EXPECT_EQ(ib_stability::clamped_ustar(tiny), tiny);
+    EXPECT_EQ(ib_stability::clamped_ustar(below), below);
+    EXPECT_EQ(ib_stability::clamped_ustar(Real(2.1)), Real(2.0));
     EXPECT_EQ(ib_stability::clamped_ustar(Real(91.0)), Real(2.0));
     EXPECT_EQ(ib_stability::clamped_ustar(std::numeric_limits<Real>::infinity()), Real(2.0));
     EXPECT_EQ(ib_stability::clamped_ustar(-std::numeric_limits<Real>::infinity()), Real(0.0));
