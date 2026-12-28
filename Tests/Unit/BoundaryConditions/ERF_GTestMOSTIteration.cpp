@@ -477,7 +477,7 @@ TEST(MOSTIteration, AdiabaticUstarIsBoundedWhenZ0ReachesZref)
 // at the fold, like the prescribed-flux kernels, and satisfy the log law below it.
 TEST(MOSTIteration, UstarFromFluxesStopsAtTheFold)
 {
-    const similarity_funs sfuns;
+    const similarity_funs sfuns{};
     const Real thv = Real(300.0), z0 = Real(0.1);
     const Real tol = Real(200.0) * std::numeric_limits<Real>::epsilon();
     const std::pair<Real,Real> cases[] = {{Real(10.0), Real(3.0)}, {Real(25.0), Real(5.0)}};
