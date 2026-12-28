@@ -756,15 +756,18 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           if(run_morr_cpp) {
 
             // One FAB to rule them all
+            BL_PROFILE_VAR("Morrison::clear_scratch", prof_clear);
             FArrayBox morr_fab(grown_box, MORRInd::NumInds, Arena_Used);
             morr_fab.template setVal<RunOn::Device>(0);
             auto const& morr_arr = morr_fab.array();
+            BL_PROFILE_VAR_STOP(prof_clear);
 
           ////////////////////////////////////////////////////////////
           // ParallelFor for testing partial C++ implementation
           // NOTE: Currently all Array4 values are copied to locals
           //       This means we're not updating or outputting anything
           ////////////////////////////////////////////////////////////
+          BL_PROFILE_VAR("Morrison::copy_in", prof_copy_in);
           ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
           {
             // Tendencies and mixing ratios
@@ -793,6 +796,9 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
             morr_arr(i,j,k,MORRInd::qicu1d) = Real(0); //morr_arr(i,j,k,MORRInd::qicuten_arr);              // ICE FROM CUMULUS PARAMETERIZATION
           });
 
+          BL_PROFILE_VAR_STOP(prof_copy_in);
+
+          BL_PROFILE_VAR("Morrison::columns", prof_columns);
           ParallelFor( boxD, [=] AMREX_GPU_DEVICE (int i, int j, int )
           {
            int ltrue=0;                      // LTRUE: SWITCH = 0: NO HYDROMETEORS IN COLUMN, = 1: HYDROMETEORS IN COLUMN
@@ -3352,6 +3358,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
             } // cpp
          });
+          BL_PROFILE_VAR_STOP(prof_columns);
 
           }
 
