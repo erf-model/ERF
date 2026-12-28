@@ -66,7 +66,7 @@ AMREX_ENUM(TauModel, PerLayer, Mass);
 AMREX_ENUM(SEBTurbulentFluxSource, SurfaceLayer, Defaults);
 
 /**
- * @brief The stomatal model of the canopy resistance (erf.radiation.seb_vegetation_type).
+ * @brief The stomatal model of the canopy resistance (erf.radiation.seb_stomatal_resistance).
  *
  * - Jarvis: factors for light, temperature, vapor deficit and soil water on RS, the form of
  *   Noah-MP's canopy-resistance option 2 (ERF_SimplifiedSEB.H).
