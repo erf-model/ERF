@@ -15,7 +15,8 @@
     -- Fire coupling: the fire grid can stay on a coarser level while a finer level covers
        the fire, reads the finer wind and heats every level
        (erf.fire.finest_level_coupling), step with that level
-       (erf.fire.advance_with_finer_level) and cover part of its own (erf.fire.region).
+       (erf.fire.advance_with_finer_level) and cover part of its own (erf.fire.region,
+       which restarts on any number of ranks).
        The finer level can follow the fire (erf.fire.refine_margin, refine_snap,
        refine_top_cells, refine_log_file). erf.regrid_keep_file_maps: a level with its own
        wrfinput keeps that file's terrain and land when it regrids;
