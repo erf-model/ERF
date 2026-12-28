@@ -430,7 +430,10 @@ that a fire cell lies in one column of each level.
 
 :cpp:`erf.fire.region` limits the fire grid to part of its level, so that a fire grid
 on level 0 can be fine without covering the domain. The fire cannot leave the
-region, and a restart needs the number of ranks of the run that wrote the checkpoint.
+region. The region is cut into boxes by the level's :cpp:`amr.max_grid_size`, not
+by the number of ranks, so a run can restart on another number of ranks. Without
+:cpp:`erf.fire.region`, a restart on more ranks than the checkpoint has level-0
+boxes stops, as the level-0 grids would be re-made under the fire grid.
 With :cpp:`erf.fire.advance_with_finer_level = true` the fire steps with the
 one level above its own: it takes that level's wind and gives it its fluxes at
 every one of those steps, and the fire grid's level takes their mean over its
