@@ -756,11 +756,10 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           if(run_morr_cpp) {
 
             // One FAB to rule them all
-            BL_PROFILE_VAR("Morrison::clear_scratch", prof_clear);
+            // It is not cleared here: the copy-in below zeroes the few components that a cell
+            // can read without having set them, and every other one is set before it is read.
             FArrayBox morr_fab(grown_box, MORRInd::NumInds, Arena_Used);
-            morr_fab.template setVal<RunOn::Device>(0);
             auto const& morr_arr = morr_fab.array();
-            BL_PROFILE_VAR_STOP(prof_clear);
 
           ////////////////////////////////////////////////////////////
           // ParallelFor for testing partial C++ implementation
@@ -794,6 +793,32 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
             morr_arr(i,j,k,MORRInd::qrcu1d) = Real(0); //morr_arr(i,j,k,MORRInd::qrcuten_arr);              // RAIN FROM CUMULUS PARAMETERIZATION
             morr_arr(i,j,k,MORRInd::qscu1d) = Real(0); //morr_arr(i,j,k,MORRInd::qscuten_arr);              // SNOW FROM CUMULUS PARAMETERIZATION
             morr_arr(i,j,k,MORRInd::qicu1d) = Real(0); //morr_arr(i,j,k,MORRInd::qicuten_arr);              // ICE FROM CUMULUS PARAMETERIZATION
+
+            // Tendencies: the processes add to these (nc3dten is zeroed in the column loop)
+            morr_arr(i,j,k,MORRInd::qc3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::qi3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::qni3dten) = Real(0);
+            morr_arr(i,j,k,MORRInd::qr3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::qg3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::ni3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::ns3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::nr3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::ng3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::t3dten)   = Real(0);
+            morr_arr(i,j,k,MORRInd::qv3dten)  = Real(0);
+
+            // Size distribution parameters: set only where their species is present
+            // (lami is zeroed in the column loop)
+            morr_arr(i,j,k,MORRInd::lamc)   = Real(0);
+            morr_arr(i,j,k,MORRInd::lams)   = Real(0);
+            morr_arr(i,j,k,MORRInd::lamr)   = Real(0);
+            morr_arr(i,j,k,MORRInd::lamg)   = Real(0);
+            morr_arr(i,j,k,MORRInd::cdist1) = Real(0);
+            morr_arr(i,j,k,MORRInd::pgam)   = Real(0);
+            morr_arr(i,j,k,MORRInd::n0i)    = Real(0);
+            morr_arr(i,j,k,MORRInd::n0s)    = Real(0);
+            morr_arr(i,j,k,MORRInd::n0r)    = Real(0);
+            morr_arr(i,j,k,MORRInd::n0g)    = Real(0);
           });
 
           BL_PROFILE_VAR_STOP(prof_copy_in);
@@ -2802,36 +2827,39 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
               morr_arr(i,j,k,MORRInd::fng) = morr_arr(i,j,k,MORRInd::ung);        // GRAUPEL NUMBER FALL SPEED
 
               // V3.3 MODIFY FALLSPEED BELOW LEVEL OF PRECIP
-              if (morr_arr(i,j,k,MORRInd::fr) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fr) = morr_arr(i,j,k+1,MORRInd::fr);
-              }
-              if (morr_arr(i,j,k,MORRInd::fi) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fi) = morr_arr(i,j,k+1,MORRInd::fi);
-              }
-              if (morr_arr(i,j,k,MORRInd::fni) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fni) = morr_arr(i,j,k+1,MORRInd::fni);
-              }
-              if (morr_arr(i,j,k,MORRInd::fs) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fs) = morr_arr(i,j,k+1,MORRInd::fs);
-              }
-              if (morr_arr(i,j,k,MORRInd::fns) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fns) = morr_arr(i,j,k+1,MORRInd::fns);
-              }
-              if (morr_arr(i,j,k,MORRInd::fnr) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fnr) = morr_arr(i,j,k+1,MORRInd::fnr);
-              }
-              if (morr_arr(i,j,k,MORRInd::fc) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fc) = morr_arr(i,j,k+1,MORRInd::fc);
-              }
-              if (morr_arr(i,j,k,MORRInd::fnc) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fnc) = morr_arr(i,j,k+1,MORRInd::fnc);
-              }
-              if (morr_arr(i,j,k,MORRInd::fg) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fg) = morr_arr(i,j,k+1,MORRInd::fg);
-              }
-              if (morr_arr(i,j,k,MORRInd::fng) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fng) = morr_arr(i,j,k+1,MORRInd::fng);
-              }
+              // (the top level has nothing above it to copy from)
+              if (k < khi) {
+                if (morr_arr(i,j,k,MORRInd::fr) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fr) = morr_arr(i,j,k+1,MORRInd::fr);
+                }
+                if (morr_arr(i,j,k,MORRInd::fi) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fi) = morr_arr(i,j,k+1,MORRInd::fi);
+                }
+                if (morr_arr(i,j,k,MORRInd::fni) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fni) = morr_arr(i,j,k+1,MORRInd::fni);
+                }
+                if (morr_arr(i,j,k,MORRInd::fs) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fs) = morr_arr(i,j,k+1,MORRInd::fs);
+                }
+                if (morr_arr(i,j,k,MORRInd::fns) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fns) = morr_arr(i,j,k+1,MORRInd::fns);
+                }
+                if (morr_arr(i,j,k,MORRInd::fnr) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fnr) = morr_arr(i,j,k+1,MORRInd::fnr);
+                }
+                if (morr_arr(i,j,k,MORRInd::fc) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fc) = morr_arr(i,j,k+1,MORRInd::fc);
+                }
+                if (morr_arr(i,j,k,MORRInd::fnc) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fnc) = morr_arr(i,j,k+1,MORRInd::fnc);
+                }
+                if (morr_arr(i,j,k,MORRInd::fg) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fg) = morr_arr(i,j,k+1,MORRInd::fg);
+                }
+                if (morr_arr(i,j,k,MORRInd::fng) < Real(1.e-10)) {
+                  morr_arr(i,j,k,MORRInd::fng) = morr_arr(i,j,k+1,MORRInd::fng);
+                }
+              } // k < khi
 
               // CALCULATE NUMBER OF SPLIT TIME STEPS
               // Find maximum fall speed at this point
