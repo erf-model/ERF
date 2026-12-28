@@ -1,4 +1,13 @@
 #26.12
+    -- Bubble and MultiSpecies Bubble problems on anelastic levels: the warm bubble was
+       lost. Both put it in the density perturbation, which a fixed-density level does not
+       apply. The dry bubble now goes in rho theta there whatever prob.perturb_rho says.
+       The moist bubble keeps the base density and takes the bubble's theta and mixing
+       ratios; before, theta was also 2% (about 6 K) low everywhere, because the moist
+       base density includes the water (rho_d (1 + q_t)). On the Kessler moist bubble the
+       anelastic w is now within 6-13% (relative L2) of a converged compressible run over
+       600 s and within 1-2% of pseudo-incompressible. Compressible and pseudo-
+       incompressible levels do not change
     -- New input erf.radiation.seb_stomatal_resistance = jarvis (default) or ball_berry: the
        canopy resistance of the force-restore ground can follow photosynthesis and humidity,
        the leaf model of Noah-MP's default (its canopy-resistance option 1), in place of the
