@@ -1,5 +1,6 @@
 #include "ERF_WSM6.H"
 #include "ERF_WSM6_Fortran_Interface.H"
+#include "ERF_ActiveColumns.H"
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_WSMIceNumber.H"
 #include "ERF_Constants.H"
@@ -1399,7 +1400,16 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             });
             // G5a-G5e: sedimentation setup, nislfv calls, and flux updates
             BL_PROFILE_VAR("WSM6::sedimentation", prof_sed);
-            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int) {
+            // A column with no rain, snow or graupel is left as it is: its fall terms were
+            // zeroed above and nothing crosses its faces.
+            ParallelForActiveColumns(box2d,
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
+                for (int k = klo; k <= khi; ++k) {
+                    if (qr_arr(i,j,k) != Real(0.0) || qs_arr(i,j,k) != Real(0.0) || qg_arr(i,j,k) != Real(0.0)) { return true; }
+                }
+                return false;
+            },
+            [=] AMREX_GPU_DEVICE (int i, int j, int) {
                 const int km_local = khi - klo + 1;
 
                 constexpr Real qsum_min = Real(1.0e-15);
@@ -1621,7 +1631,15 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             });
 
             BL_PROFILE_VAR("WSM6::ice_sedimentation", prof_ice_sed);
-            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int) {
+            // As above, a column with no cloud ice is left as it is
+            ParallelForActiveColumns(box2d,
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
+                for (int k = klo; k <= khi; ++k) {
+                    if (qi_arr(i,j,k) != Real(0.0)) { return true; }
+                }
+                return false;
+            },
+            [=] AMREX_GPU_DEVICE (int i, int j, int) {
                 const int km_local = khi - klo + 1;
                 auto den_col = [&](int k) -> amrex::Real& {
                     return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::den);

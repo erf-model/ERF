@@ -1,4 +1,5 @@
 #include "ERF_WDM6.H"
+#include "ERF_ActiveColumns.H"
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_WSMIceNumber.H"
 #include "ERF_Constants.H"
@@ -1084,7 +1085,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         // G8 ice sedimentation arrays
         FArrayBox work1c_fab(fab_box,1, Arena_Used);   // Ice crystal fall speed
         FArrayBox fallc_fab(box2d,1, Arena_Used);      // Ice fallout (2D surface)
-        FArrayBox delqi_fab(box2d,1, Arena_Used);      // Ice precipitation at bottom (2D)
 
         // Rain/snow/graupel fallout through the bottom face (2D surface), the Fortran's
         // fall(i,kts,1..3).  Kept apart from work1, which holds fall speeds and is
@@ -1160,7 +1160,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         auto const& work1c_arr = work1c_fab.array();    // Ice crystal fall speed
         auto const& fallc_arr = fallc_fab.array();      // Ice fallout (2D)
         auto const& fall_arr = fall_fab.array();        // Rain/snow/graupel fallout (2D)
-        auto const& delqi_arr = delqi_fab.array();      // Ice precip at bottom (2D)
 
         // Clamp negative values and enforce minimums
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
@@ -1461,6 +1460,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 fall_arr(i,j,k,0) = Real(0.0);
                 fall_arr(i,j,k,1) = Real(0.0);
                 fall_arr(i,j,k,2) = Real(0.0);
+                fallc_arr(i,j,k) = Real(0.0);
             });
             ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 int mstep_loc = 1;
@@ -1481,14 +1481,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 mstep_arr(i,j,k) = mstep_loc;
                 numdt_arr(i,j,k) = numdt_loc;
             });
-            ReduceOps<ReduceOpMax> reduce_op;
-            ReduceData<int> reduce_data(reduce_op);
-            reduce_op.eval(box2d, reduce_data,
-            [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<int> {
-                return {mstep_arr(i,j,k)};
-            });
-            int mstepmax = amrex::get<0>(reduce_data.value());
-            amrex::ignore_unused(mstepmax);
 
             // ============================================================
             // Step 3e: Rain sedimentation substeps (G5b)
@@ -1496,7 +1488,16 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // slope_rain refresh that immediately follows G5a in Fortran.
             // ============================================================
             BL_PROFILE_VAR("WDM6::rain_sedimentation", prof_rain_sed);
-            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            // A column with no rain is left as it is: its fall terms were zeroed above, nothing
+            // crosses its faces, and G6 below recomputes the slopes everywhere.
+            ParallelForActiveColumns(box2d,
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
+                for (int kk = klo; kk <= khi; ++kk) {
+                    if (qr_arr(i,j,kk) != Real(0.0) || nr_arr(i,j,kk) != Real(0.0)) { return true; }
+                }
+                return false;
+            },
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 amrex::ignore_unused(k);
                 const int col_mstep = mstep_arr(i,j,klo);
 
@@ -1509,11 +1510,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::nr, i, j, klo, khi, Real(1.0),
                     [&](int kk) { return nr_arr(i,j,kk) * delz_arr(i,j,kk); });
 
-                for (int n = 1; n <= mstepmax; ++n) {
-                    if (n > col_mstep) {
-                        continue;
-                    }
-
+                for (int n = 1; n <= col_mstep; ++n) {
                     const int kk_top = khi;
                     const Real top_flux_qr = den_arr(i,j,kk_top) * qr_arr(i,j,kk_top)
                                            * work1_arr(i,j,kk_top,0) / static_cast<Real>(col_mstep);
@@ -1598,7 +1595,15 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // ============================================================
 
             BL_PROFILE_VAR("WDM6::snow_graupel_sedimentation", prof_sg_sed);
-            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            // As for rain, a column with no snow or graupel is left as it is
+            ParallelForActiveColumns(box2d,
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
+                for (int kk = klo; kk <= khi; ++kk) {
+                    if (qs_arr(i,j,kk) != Real(0.0) || qg_arr(i,j,kk) != Real(0.0)) { return true; }
+                }
+                return false;
+            },
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 amrex::ignore_unused(k);
                 const int km = khi - klo + 1;
                 auto dz_col = [&](int kk) -> amrex::Real& {
@@ -1835,7 +1840,15 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
             // Ice sedimentation via simplified PLM6 scheme
             BL_PROFILE_VAR("WDM6::ice_sedimentation", prof_ice_sed);
-            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            // As for rain, a column with no cloud ice is left as it is
+            ParallelForActiveColumns(box2d,
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
+                for (int kk = klo; kk <= khi; ++kk) {
+                    if (qi_arr(i,j,kk) != Real(0.0)) { return true; }
+                }
+                return false;
+            },
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 amrex::ignore_unused(k);
                 const int km = khi - klo + 1;
                 auto dz_col = [&](int kk) -> amrex::Real& {
@@ -1913,7 +1926,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 // its own k (see ignore_unused above), so spelling the index
                 // out keeps the two sites textually identical.
                 fallc_arr(i,j,klo) = delqi_col / dz_col(0) / dtcld;
-                delqi_arr(i,j,klo) = delqi_col;
             });
             BL_PROFILE_VAR_STOP(prof_ice_sed);
 
