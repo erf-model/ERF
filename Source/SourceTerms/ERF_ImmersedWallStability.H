@@ -103,13 +103,15 @@ namespace ib_stability
 
     /**
      * The friction velocity held within [0, 2] m/s, a NaN going to 0: the wall law's guard
-     * against a log-law denominator that cancels or changes sign.
+     * against a log-law denominator that cancels or changes sign. Every comparison with a NaN is
+     * false, so the negated test sends it to 0 without std::isnan, which CUDA on Windows does not
+     * accept in device code.
      */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real clamped_ustar (amrex::Real ustar) noexcept
     {
-        if (!(ustar > amrex::Real(0.0) && !std::isnan(ustar))) { ustar = amrex::Real(0.0); }
-        if (!(ustar < amrex::Real(2.0) && !std::isnan(ustar))) { ustar = amrex::Real(2.0); }
+        if (!(ustar > amrex::Real(0.0))) { ustar = amrex::Real(0.0); }
+        if (!(ustar < amrex::Real(2.0))) { ustar = amrex::Real(2.0); }
         return ustar;
     }
 }
