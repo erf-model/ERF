@@ -66,6 +66,16 @@ AMREX_ENUM(TauModel, PerLayer, Mass);
 AMREX_ENUM(SEBTurbulentFluxSource, SurfaceLayer, Defaults);
 
 /**
+ * @brief The stomatal model of the canopy resistance (erf.radiation.seb_vegetation_type).
+ *
+ * - Jarvis: factors for light, temperature, vapor deficit and soil water on RS, the form of
+ *   Noah-MP's canopy-resistance option 2 (ERF_SimplifiedSEB.H).
+ * - BallBerry: conductance from photosynthesis and humidity, Noah-MP's option 1, its default
+ *   (ERF_BallBerry.H).
+ */
+AMREX_ENUM(SEBStomatalResistance, Jarvis, BallBerry);
+
+/**
  * @brief Where the force-restore surface takes its rain from (ERF_ForceRestoreHydrology.H).
  *
  * - None: no rain reaches the soil (the balance as before).
@@ -631,13 +641,20 @@ public:
    * @brief Noah-MP land-use category (modified IGBP MODIS, 1-20 except the unvegetated 15,
    * 16 and 17, as in NoahmpTable.TBL; see ERF_NoahMPVegetationTable.H) of the vegetated
    * fraction. With it, the surface's moisture
-   * availability comes from a canopy resistance (Jarvis, Noah-MP's parameters RS, RGL, HS,
-   * TOPT, RSMAX) for the vegetated fraction and a bare-soil resistance (Noah-MP's
-   * Sakaguchi-Zeng form, on seb_soil_type) for the rest, each in series with the
+   * availability comes from a canopy resistance (seb_stomatal_resistance: Jarvis on
+   * Noah-MP's parameters RS, RGL, HS, TOPT, RSMAX, or Ball-Berry) for the vegetated
+   * fraction and a bare-soil resistance (Noah-MP's Sakaguchi-Zeng form, on seb_soil_type) for the rest, each in series with the
    * aerodynamic one. Needs seb_surface_layer_uses_moisture and seb_soil_type. 0 (the
    * default): bare soil, the soil's resistance alone (f_veg = 0).
    */
   int seb_vegetation_type = 0;
+
+  /**
+   * @brief Stomatal model of the canopy resistance: jarvis or ball_berry (see
+   * SEBStomatalResistance). Used with seb_vegetation_type; giving it otherwise stops at
+   * start-up. Default jarvis.
+   */
+  SEBStomatalResistance seb_stomatal_resistance = SEBStomatalResistance::Jarvis;
 
   /**
    * @brief The soil of the moisture coupling is, column by column, the STAS category of the
@@ -1281,6 +1298,7 @@ public:
    * - erf.radiation.seb_soil_moisture_fc (real, optional, default 0.329, wilt < fc <= 1)
    * - erf.radiation.seb_soil_type (int, optional, default 0 = unset; 1-19, a Noah-MP STAS soil category)
    * - erf.radiation.seb_vegetation_type (int, optional, default 0 = unset; 1-20 except 13, 15, 16, 17 and 20 (LAI 0 all year: no vegetation), a Noah-MP MODIS land-use category)
+   * - erf.radiation.seb_stomatal_resistance (string "jarvis"|"ball_berry", optional, default "jarvis"; needs seb_vegetation_type)
    * - erf.radiation.seb_vegetation_fraction (real, optional, default 1, in [0, 1])
    * - erf.radiation.seb_leaf_area_index (real, optional, default from the table at the start date, >= 0)
    * - erf.radiation.seb_leaf_area_index_follows_date (bool, optional, default false; needs seb_vegetation_type and start_datetime; not with seb_leaf_area_index)

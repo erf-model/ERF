@@ -666,7 +666,8 @@ ERF::set_surface_layer_skin (int lev)
     // bare-soil share of its two-source flux, which C1 takes.
     surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev)),
                                      rc.seb_soil_type != 0,
-                                     force_restore_land.seb_ground_evaporation_share(lev));
+                                     force_restore_land.seb_ground_evaporation_share(lev),
+                                     force_restore_land.seb_ball_berry_resistance(lev));
 }
 
 // Start-up checks of the two-stream balance's coupling with the zlo surface layer, run
