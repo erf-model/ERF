@@ -1,10 +1,58 @@
 #ifndef ERF_ACTIVE_COLUMNS_H_
 #define ERF_ACTIVE_COLUMNS_H_
 
+#include <AMReX_Array4.H>
 #include <AMReX_Box.H>
 #include <AMReX_GpuContainers.H>
 #include <AMReX_GpuLaunch.H>
 #include <AMReX_Scan.H>
+
+#include <limits>
+
+/**
+ * ParallelFor over only those cells of box for which mask is nonzero.
+ *
+ * Makes a list of the active cells first and launches one thread for each, in the order of
+ * box. Worth it when the kernel is expensive and few cells need it.
+ *
+ * \param[in] box  cells to consider
+ * \param[in] mask nonzero where f is to be called; must cover box
+ * \param[in] f    device callable (int i, int j, int k)
+ */
+template <typename F>
+void
+ParallelForActiveCells (const amrex::Box& box, amrex::Array4<int const> const& mask, F const& f)
+{
+    if (box.isEmpty()) { return; }
+
+    const int ilo = box.smallEnd(0);
+    const int jlo = box.smallEnd(1);
+    const int klo = box.smallEnd(2);
+    const int nx  = box.length(0);
+    const int ny  = box.length(1);
+    AMREX_ASSERT(box.numPts() <= amrex::Long(std::numeric_limits<int>::max()));
+    const int ncell = static_cast<int>(box.numPts());
+
+    // Async: this is freed when this function returns, which may be before f has run
+    amrex::Gpu::AsyncVector<int> cells(ncell);
+    int* const p_cells = cells.data();
+
+    auto const is_active = [=] AMREX_GPU_DEVICE (int n) noexcept -> bool
+    {
+        return mask(ilo + n % nx, jlo + (n / nx) % ny, klo + n / nx / ny) != 0;
+    };
+
+    const int nactive = amrex::Scan::PrefixSum<int>(ncell,
+        [=] AMREX_GPU_DEVICE (int n) -> int { return is_active(n) ? 1 : 0; },
+        [=] AMREX_GPU_DEVICE (int n, int const& m) { if (is_active(n)) { p_cells[m] = n; } },
+        amrex::Scan::Type::exclusive, amrex::Scan::retSum);
+
+    amrex::ParallelFor(nactive, [=] AMREX_GPU_DEVICE (int m) noexcept
+    {
+        const int n = p_cells[m];
+        f(ilo + n % nx, jlo + (n / nx) % ny, klo + n / nx / ny);
+    });
+}
 
 /**
  * ParallelFor over only those columns of box2d for which is_active(i,j) is true.

@@ -159,6 +159,10 @@ namespace MORRInd {
            xxlv, // Latent heat of vaporization
            cpm, // Specific heat at constant pressure for moist air
            xlf, // Latent heat of freezing
+           sat_qvs,    // Set where the process rates are needed: water saturation mixing ratio,
+           sat_qvi,    //   ice saturation mixing ratio,
+           sat_qvqvs,  //   saturation ratio over water
+           sat_qvqvsi, //   and saturation ratio over ice
            NumInds
     };
 }
@@ -835,132 +839,23 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           ltrue_fab.template setVal<RunOn::Device>(0);
           auto const& ltrue_arr = ltrue_fab.array();
 
-          BL_PROFILE_VAR("Morrison::process_rates", prof_rates);
+          // Most cells have no cloud or precipitation and are subsaturated. They need only the setup
+          // below; the process rates are a very large kernel and are launched over the others.
+          IArrayBox active_fab(box, 1, Arena_Used);
+          auto const& active_arr = active_fab.array();
+
+          BL_PROFILE_VAR("Morrison::cell_setup", prof_setup);
           ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
           {
-            // Microphysical processes
-            // Real nsubc;              // NSUBC: Loss of NC during evaporation
-            Real nsubi;              // NSUBI: Loss of NI during sublimation
-            Real nsubs;              // NSUBS: Loss of NS during sublimation
-            Real nsubr;              // NSUBR: Loss of NR during evaporation
-            Real prd;                // PRD: Deposition cloud ice
-            Real pre;                // PRE: Evaporation of rain
-            Real prds;               // PRDS: Deposition snow
-            Real nnuccc;             // NNUCCC: Change N due to contact freezing droplets
-            Real mnuccc;             // MNUCCC: Change Q due to contact freezing droplets
-            Real pra;                // PRA: Accretion droplets by rain
-            Real prc;                // PRC: Autoconversion droplets
-            Real pcc;                // PCC: Condensation/evaporation droplets
-            Real nnuccd;             // NNUCCD: Change N freezing aerosol (primary ice nucleation)
-            Real mnuccd;             // MNUCCD: Change Q freezing aerosol (primary ice nucleation)
-            Real mnuccr;             // MNUCCR: Change Q due to contact freezing rain
-            Real nnuccr;             // NNUCCR: Change N due to contact freezing rain
-            Real npra;               // NPRA: Change N due to droplet accretion by rain
-            Real nragg;              // NRAGG: Self-collection/breakup of rain
-            Real nsagg;              // NSAGG: Self-collection of snow
-            Real nprc;               // NPRC: Change NC autoconversion droplets
-            Real nprc1;              // NPRC1: Change NR autoconversion droplets
-            Real prai;               // PRAI: Change Q accretion cloud ice by snow
-            Real prci;               // PRCI: Change Q autoconversion cloud ice to snow
-            Real psacws;             // PSACWS: Change Q droplet accretion by snow
-            Real npsacws;            // NPSACWS: Change N droplet accretion by snow
-            Real psacwi;             // PSACWI: Change Q droplet accretion by cloud ice
-            Real npsacwi;            // NPSACWI: Change N droplet accretion by cloud ice
-            Real nprci;              // NPRCI: Change N autoconversion cloud ice by snow
-            Real nprai;              // NPRAI: Change N accretion cloud ice
-            Real nmults;             // NMULTS: Ice multiplication due to riming droplets by snow
-            Real nmultr;             // NMULTR: Ice multiplication due to riming rain by snow
-            Real qmults;             // QMULTS: Change Q due to ice multiplication droplets/snow
-            Real qmultr;             // QMULTR: Change Q due to ice multiplication rain/snow
-            Real pracs;              // PRACS: Change Q rain-snow collection
-            Real npracs;             // NPRACS: Change N rain-snow collection
-            // Real pccn;               // PCCN: Change Q droplet activation
-            Real psmlt;              // PSMLT: Change Q melting snow to rain
-            Real evpms;              // EVPMS: Change Q melting snow evaporating
-            Real nsmlts;             // NSMLTS: Change N melting snow
-            Real nsmltr;             // NSMLTR: Change N melting snow to rain
-            Real piacr;              // PIACR: Change QR, ice-rain collection
-            Real niacr;              // NIACR: Change N, ice-rain collection
-            Real praci;              // PRACI: Change QI, ice-rain collection
-            Real piacrs;             // PIACRS: Change QR, ice rain collision, added to snow
-            Real niacrs;             // NIACRS: Change N, ice rain collision, added to snow
-            Real pracis;             // PRACIS: Change QI, ice rain collision, added to snow
-            Real eprd;               // EPRD: Sublimation cloud ice
-            Real eprds;              // EPRDS: Sublimation snow
-
-            // Graupel processes
-            Real pracg;              // PRACG: Change in Q collection rain by graupel
-            Real psacwg;             // PSACWG: Change in Q collection droplets by graupel
-            Real pgsacw;             // PGSACW: Conversion Q to graupel due to collection droplets by snow
-            Real pgracs;             // PGRACS: Conversion Q to graupel due to collection rain by snow
-            Real prdg;               // PRDG: Deposition of graupel
-            Real eprdg;              // EPRDG: Sublimation of graupel
-            Real evpmg;              // EVPMG: Change Q melting of graupel and evaporation
-            Real pgmlt;              // PGMLT: Change Q melting of graupel
-            Real npracg;             // NPRACG: Change N collection rain by graupel
-            Real npsacwg;            // NPSACWG: Change N collection droplets by graupel
-            Real nscng;              // NSCNG: Change N conversion to graupel due to collection droplets by snow
-            Real ngracs;             // NGRACS: Change N conversion to graupel due to collection rain by snow
-            Real ngmltg;             // NGMLTG: Change N melting graupel
-            Real ngmltr;             // NGMLTR: Change N melting graupel to rain
-            Real nsubg;              // NSUBG: Change N sublimation/deposition of graupel
-            Real psacr;              // PSACR: Conversion due to collection of snow by rain
-            Real nmultg;             // NMULTG: Ice multiplication due to accretion droplets by graupel
-            Real nmultrg;            // NMULTRG: Ice multiplication due to accretion rain by graupel
-            Real qmultg;             // QMULTG: Change Q due to ice multiplication droplets/graupel
-            Real qmultrg;            // QMULTRG: Change Q due to ice multiplication rain/graupel
-
-            // Time-varying atmospheric parameters
-            Real kap;                // KAP: Thermal conductivity of air
             Real evs;                // EVS: Saturation vapor pressure
             Real eis;                // EIS: Ice saturation vapor pressure
             Real qvs;                // QVS: Saturation mixing ratio
             Real qvi;                // QVI: Ice saturation mixing ratio
             Real qvqvs;              // QVQVS: Saturation ratio
             Real qvqvsi;             // QVQVSI: Ice saturation ratio
-            Real dv;                 // DV: Diffusivity of water vapor in air
-            Real sc_schmidt;         // SC: Schmidt number
-            Real ab;                 // AB: Correction to condensation rate due to latent heating
-            Real abi;                // ABI: Correction to deposition rate due to latent heating
-
-            // Dummy variables
             Real dum;                // DUM: General dummy variable
-            Real dum1;               // DUM1: General dummy variable
-            Real dumt;               // DUMT: Dummy variable for temperature
-            Real dumqv;              // DUMQV: Dummy variable for water vapor
-            Real dumqss;             // DUMQSS: Dummy saturation mixing ratio
-            Real dums;               // DUMS: General dummy variable
-
-            // Prognostic supersaturation
-            Real dqsdt;              // DQSDT: Change of saturation mixing ratio with temperature
-            Real dqsidt;             // DQSIDT: Change in ice saturation mixing ratio with temperature
-
-            Real epsi;               // EPSI: 1/phase relaxation time (see M2005), ice
-            Real epss;               // EPSS: 1/phase relaxation time (see M2005), snow
-            Real epsr;               // EPSR: 1/phase relaxation time (see M2005), rain
-            Real epsg;               // EPSG: 1/phase relaxation time (see M2005), graupel
-            Real kc2;                // KC2: Total ice nucleation rate
             Real di0;                // DC0: Characteristic diameter for ice
             Real ds0;                // DS0: Characteristic diameter for snow
-            Real dg0;                // DG0: Characteristic diameter for graupel
-            Real dumqc;              // DUMQC: Dummy variable for cloud water mixing ratio
-            Real ratio;              // RATIO: General ratio variable
-            Real sum_dep;            // SUM_DEP: Sum of deposition/sublimation
-            Real fudgef;             // FUDGEF: Adjustment factor
-
-            // Real dum2;               // DUM2: General dummy variable
-            // Real dumqsi;             // DUMQSI: Dummy ice saturation mixing ratio
-            // Real dc0;                // DC0: Characteristic diameter for cloud droplets
-            // Real dumqr;              // DUMQR: Dummy variable for rain mixing ratio
-
-            // For WRF-CHEM
-            // Real c2prec;             // C2PREC: Cloud to precipitation conversion
-            // Real csed;               // CSED: Cloud sedimentation
-            // Real ised;               // ISED: Ice sedimentation
-            // Real ssed;               // SSED: Snow sedimentation
-            // Real gsed;               // GSED: Graupel sedimentation
-            // Real rsed;               // RSED: Rain sedimentation
-            // Real tqimelt;            // tqimelt: Melting of cloud ice (tendency)
 
             // NC3DTEN LOCAL ARRAY INITIALIZED
             morr_arr(i,j,k,MORRInd::nc3dten) = Real(0);
@@ -1005,7 +900,6 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
             ds0 = three;       // Size distribution parameter for snow
             di0 = three;       // Size distribution parameter for cloud ice
-            dg0 = three;       // Size distribution parameter for graupel
 
             // ADD NUMBER CONCENTRATION DUE TO CUMULUS TENDENCY
             // ASSUME N0 ASSOCIATED WITH CUMULUS PARAM RAIN IS 10^7 M^-4
@@ -1115,14 +1009,149 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
             // If there is no cloud/precip water, and if subsaturated, then skip microphysics for this level
             bool skipMicrophysics = false;
-            bool skipConcentrations = false;
             if (morr_arr(i,j,k,MORRInd::qc3d) < QSMALL && morr_arr(i,j,k,MORRInd::qi3d) < QSMALL && morr_arr(i,j,k,MORRInd::qni3d) < QSMALL && morr_arr(i,j,k,MORRInd::qr3d) < QSMALL && morr_arr(i,j,k,MORRInd::qg3d) < QSMALL) {
               if ((morr_arr(i,j,k,MORRInd::t3d) < Real(273.15) && qvqvsi < Real(0.999)) || (morr_arr(i,j,k,MORRInd::t3d) >= Real(273.15) && qvqvs < Real(0.999))) {
                 skipMicrophysics = true;//                goto label_200;
               }
             }
 
-            if(!skipMicrophysics) {
+            active_arr(i,j,k) = skipMicrophysics ? 0 : 1;
+            if (!skipMicrophysics) {
+              // Not recomputed later: temperature and vapor may have changed since
+              morr_arr(i,j,k,MORRInd::sat_qvs)    = qvs;
+              morr_arr(i,j,k,MORRInd::sat_qvi)    = qvi;
+              morr_arr(i,j,k,MORRInd::sat_qvqvs)  = qvqvs;
+              morr_arr(i,j,k,MORRInd::sat_qvqvsi) = qvqvsi;
+            }
+          });
+          BL_PROFILE_VAR_STOP(prof_setup);
+
+          BL_PROFILE_VAR("Morrison::process_rates", prof_rates);
+          ParallelForActiveCells( box, active_fab.const_array(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
+          {
+            // Microphysical processes
+            // Real nsubc;              // NSUBC: Loss of NC during evaporation
+            Real nsubi;              // NSUBI: Loss of NI during sublimation
+            Real nsubs;              // NSUBS: Loss of NS during sublimation
+            Real nsubr;              // NSUBR: Loss of NR during evaporation
+            Real prd;                // PRD: Deposition cloud ice
+            Real pre;                // PRE: Evaporation of rain
+            Real prds;               // PRDS: Deposition snow
+            Real nnuccc;             // NNUCCC: Change N due to contact freezing droplets
+            Real mnuccc;             // MNUCCC: Change Q due to contact freezing droplets
+            Real pra;                // PRA: Accretion droplets by rain
+            Real prc;                // PRC: Autoconversion droplets
+            Real pcc;                // PCC: Condensation/evaporation droplets
+            Real nnuccd;             // NNUCCD: Change N freezing aerosol (primary ice nucleation)
+            Real mnuccd;             // MNUCCD: Change Q freezing aerosol (primary ice nucleation)
+            Real mnuccr;             // MNUCCR: Change Q due to contact freezing rain
+            Real nnuccr;             // NNUCCR: Change N due to contact freezing rain
+            Real npra;               // NPRA: Change N due to droplet accretion by rain
+            Real nragg;              // NRAGG: Self-collection/breakup of rain
+            Real nsagg;              // NSAGG: Self-collection of snow
+            Real nprc;               // NPRC: Change NC autoconversion droplets
+            Real nprc1;              // NPRC1: Change NR autoconversion droplets
+            Real prai;               // PRAI: Change Q accretion cloud ice by snow
+            Real prci;               // PRCI: Change Q autoconversion cloud ice to snow
+            Real psacws;             // PSACWS: Change Q droplet accretion by snow
+            Real npsacws;            // NPSACWS: Change N droplet accretion by snow
+            Real psacwi;             // PSACWI: Change Q droplet accretion by cloud ice
+            Real npsacwi;            // NPSACWI: Change N droplet accretion by cloud ice
+            Real nprci;              // NPRCI: Change N autoconversion cloud ice by snow
+            Real nprai;              // NPRAI: Change N accretion cloud ice
+            Real nmults;             // NMULTS: Ice multiplication due to riming droplets by snow
+            Real nmultr;             // NMULTR: Ice multiplication due to riming rain by snow
+            Real qmults;             // QMULTS: Change Q due to ice multiplication droplets/snow
+            Real qmultr;             // QMULTR: Change Q due to ice multiplication rain/snow
+            Real pracs;              // PRACS: Change Q rain-snow collection
+            Real npracs;             // NPRACS: Change N rain-snow collection
+            // Real pccn;               // PCCN: Change Q droplet activation
+            Real psmlt;              // PSMLT: Change Q melting snow to rain
+            Real evpms;              // EVPMS: Change Q melting snow evaporating
+            Real nsmlts;             // NSMLTS: Change N melting snow
+            Real nsmltr;             // NSMLTR: Change N melting snow to rain
+            Real piacr;              // PIACR: Change QR, ice-rain collection
+            Real niacr;              // NIACR: Change N, ice-rain collection
+            Real praci;              // PRACI: Change QI, ice-rain collection
+            Real piacrs;             // PIACRS: Change QR, ice rain collision, added to snow
+            Real niacrs;             // NIACRS: Change N, ice rain collision, added to snow
+            Real pracis;             // PRACIS: Change QI, ice rain collision, added to snow
+            Real eprd;               // EPRD: Sublimation cloud ice
+            Real eprds;              // EPRDS: Sublimation snow
+
+            // Graupel processes
+            Real pracg;              // PRACG: Change in Q collection rain by graupel
+            Real psacwg;             // PSACWG: Change in Q collection droplets by graupel
+            Real pgsacw;             // PGSACW: Conversion Q to graupel due to collection droplets by snow
+            Real pgracs;             // PGRACS: Conversion Q to graupel due to collection rain by snow
+            Real prdg;               // PRDG: Deposition of graupel
+            Real eprdg;              // EPRDG: Sublimation of graupel
+            Real evpmg;              // EVPMG: Change Q melting of graupel and evaporation
+            Real pgmlt;              // PGMLT: Change Q melting of graupel
+            Real npracg;             // NPRACG: Change N collection rain by graupel
+            Real npsacwg;            // NPSACWG: Change N collection droplets by graupel
+            Real nscng;              // NSCNG: Change N conversion to graupel due to collection droplets by snow
+            Real ngracs;             // NGRACS: Change N conversion to graupel due to collection rain by snow
+            Real ngmltg;             // NGMLTG: Change N melting graupel
+            Real ngmltr;             // NGMLTR: Change N melting graupel to rain
+            Real nsubg;              // NSUBG: Change N sublimation/deposition of graupel
+            Real psacr;              // PSACR: Conversion due to collection of snow by rain
+            Real nmultg;             // NMULTG: Ice multiplication due to accretion droplets by graupel
+            Real nmultrg;            // NMULTRG: Ice multiplication due to accretion rain by graupel
+            Real qmultg;             // QMULTG: Change Q due to ice multiplication droplets/graupel
+            Real qmultrg;            // QMULTRG: Change Q due to ice multiplication rain/graupel
+
+            // Time-varying atmospheric parameters
+            Real kap;                // KAP: Thermal conductivity of air
+            const Real qvs = morr_arr(i,j,k,MORRInd::sat_qvs); // QVS: Saturation mixing ratio
+            const Real qvi = morr_arr(i,j,k,MORRInd::sat_qvi); // QVI: Ice saturation mixing ratio
+            const Real qvqvs = morr_arr(i,j,k,MORRInd::sat_qvqvs); // QVQVS: Saturation ratio
+            const Real qvqvsi = morr_arr(i,j,k,MORRInd::sat_qvqvsi); // QVQVSI: Ice saturation ratio
+            Real dv;                 // DV: Diffusivity of water vapor in air
+            Real sc_schmidt;         // SC: Schmidt number
+            Real ab;                 // AB: Correction to condensation rate due to latent heating
+            Real abi;                // ABI: Correction to deposition rate due to latent heating
+
+            // Dummy variables
+            Real dum;                // DUM: General dummy variable
+            Real dum1;               // DUM1: General dummy variable
+            Real dumt;               // DUMT: Dummy variable for temperature
+            Real dumqv;              // DUMQV: Dummy variable for water vapor
+            Real dumqss;             // DUMQSS: Dummy saturation mixing ratio
+            Real dums;               // DUMS: General dummy variable
+
+            // Prognostic supersaturation
+            Real dqsdt;              // DQSDT: Change of saturation mixing ratio with temperature
+            Real dqsidt;             // DQSIDT: Change in ice saturation mixing ratio with temperature
+
+            Real epsi;               // EPSI: 1/phase relaxation time (see M2005), ice
+            Real epss;               // EPSS: 1/phase relaxation time (see M2005), snow
+            Real epsr;               // EPSR: 1/phase relaxation time (see M2005), rain
+            Real epsg;               // EPSG: 1/phase relaxation time (see M2005), graupel
+            Real kc2;                // KC2: Total ice nucleation rate
+            const Real ds0 = three; // DS0: Characteristic diameter for snow
+            const Real dg0 = three; // DG0: Characteristic diameter for graupel
+            Real dumqc;              // DUMQC: Dummy variable for cloud water mixing ratio
+            Real ratio;              // RATIO: General ratio variable
+            Real sum_dep;            // SUM_DEP: Sum of deposition/sublimation
+            Real fudgef;             // FUDGEF: Adjustment factor
+
+            // Real dum2;               // DUM2: General dummy variable
+            // Real dumqsi;             // DUMQSI: Dummy ice saturation mixing ratio
+            // Real dc0;                // DC0: Characteristic diameter for cloud droplets
+            // Real dumqr;              // DUMQR: Dummy variable for rain mixing ratio
+
+            // For WRF-CHEM
+            // Real c2prec;             // C2PREC: Cloud to precipitation conversion
+            // Real csed;               // CSED: Cloud sedimentation
+            // Real ised;               // ISED: Ice sedimentation
+            // Real ssed;               // SSED: Snow sedimentation
+            // Real gsed;               // GSED: Graupel sedimentation
+            // Real rsed;               // RSED: Rain sedimentation
+            // Real tqimelt;            // tqimelt: Melting of cloud ice (tendency)
+
+            bool skipConcentrations = false;
+
 
             // Thermal conductivity for air
               kap = Real(1.414e3) * morr_arr(i,j,k,MORRInd::mu); // budget equation: calculate thermal conductivity
@@ -2631,7 +2660,6 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
             }
             // Cells of one column set this from different threads
             Gpu::Atomic::LogicalOr(ltrue_arr.ptr(i,j,0), 1);
-            }
             //            label_200:
           });
           BL_PROFILE_VAR_STOP(prof_rates);
