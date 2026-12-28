@@ -17,6 +17,7 @@
 #include "ERF_DataStruct.H"
 #include "ERF_NullMoist.H"
 #include "ERF_Morrison.H"
+#include "ERF_ActiveColumns.H"
 #include "ERF_MorrisonEffectiveRadius.H"
 #ifdef ERF_USE_MORR_FORT
 #include <ERF_Morrison_Fortran_Interface.H>
@@ -823,14 +824,20 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
           BL_PROFILE_VAR_STOP(prof_copy_in);
 
-          BL_PROFILE_VAR("Morrison::columns", prof_columns);
-          ParallelFor( boxD, [=] AMREX_GPU_DEVICE (int i, int j, int )
-          {
-           int ltrue=0;                      // LTRUE: SWITCH = 0: NO HYDROMETEORS IN COLUMN, = 1: HYDROMETEORS IN COLUMN
-           int nstep;                        // NSTEP: Timestep counter
-           int iinum=m_inum;                      // iinum: Integer control variable
+          // The scheme is written for one column at a time, but only sedimentation couples the
+          // levels. The process rates before it and the update after it treat each cell on its
+          // own, so they are launched over cells: on a GPU a column kernel does its levels one
+          // after another in a single thread.
+          const int iinum = m_inum;          // iinum: Integer control variable
 
-           for (int k=klo; k<=khi; k++) {
+          // LTRUE: SWITCH = 0: NO HYDROMETEORS IN COLUMN, = 1: HYDROMETEORS IN COLUMN
+          IArrayBox ltrue_fab(boxD, 1, Arena_Used);
+          ltrue_fab.template setVal<RunOn::Device>(0);
+          auto const& ltrue_arr = ltrue_fab.array();
+
+          BL_PROFILE_VAR("Morrison::process_rates", prof_rates);
+          ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+          {
             // Microphysical processes
             // Real nsubc;              // NSUBC: Loss of NC during evaporation
             Real nsubi;              // NSUBI: Loss of NI during sublimation
@@ -2622,12 +2629,18 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 morr_arr(i,j,k,MORRInd::ng3dten) = morr_arr(i,j,k,MORRInd::ng3dten) + nsubg;
                 morr_arr(i,j,k,MORRInd::nr3dten) = morr_arr(i,j,k,MORRInd::nr3dten) + nsubr;
             }
-            ltrue = 1;
+            // Cells of one column set this from different threads
+            Gpu::Atomic::LogicalOr(ltrue_arr.ptr(i,j,0), 1);
             }
             //            label_200:
-            } // k
+          });
+          BL_PROFILE_VAR_STOP(prof_rates);
 
-            for(int k=klo; k<=khi; k++) {
+          BL_PROFILE_VAR("Morrison::sedimentation", prof_sed);
+          ParallelFor( boxD, [=] AMREX_GPU_DEVICE (int i, int j, int )
+          {
+            {
+                const int k = klo; // the rates are those at the bottom of the column
                 // INITIALIZE PRECIP AND SNOW RATES
                 morr_arr(i,j,k,MORRInd::precrt) = Real(0);
                 morr_arr(i,j,k,MORRInd::snowrt) = Real(0);
@@ -2636,9 +2649,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 morr_arr(i,j,k,MORRInd::grplprt) = Real(0);
                 morr_arr(i,j,k,MORRInd::rainonlyprt) = Real(0);
                 morr_arr(i,j,k,MORRInd::snowonlyprt) = Real(0);
-            } // k
-
-            nstep = 1;
+            }
 
             // At the top of a fine patch, rain, snow, ... come in from the coarse level.
             // Add what enters during this step to the top cell as a tendency, before the
@@ -2659,10 +2670,16 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 for (int n = 0; n < MorrSed::NumComps; ++n) {
                     sed_arr(i,j,khi+1,n) += inflow_arr(i,j,khi+1,n);
                 }
-                ltrue = 1;
+                ltrue_arr(i,j,0) = 1;
             }
+          });
 
-            if (ltrue != 0) {
+          ParallelForActiveColumns( boxD,
+          [=] AMREX_GPU_DEVICE (int i, int j) -> bool { return ltrue_arr(i,j,0) != 0; },
+          [=] AMREX_GPU_DEVICE (int i, int j, int )
+          {
+            int nstep = 1;                   // NSTEP: Timestep counter
+
             //goto 400
             // CALCULATE SEDIMENTATION
             // THE NUMERICS HERE FOLLOW FROM REISNER ET AL. (1998)
@@ -3001,8 +3018,13 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
               morr_arr(i,j,klo,MORRInd::rainonlyprt) += morr_arr(i,j,kts,MORRInd::faloutr) * dt / nstep;
               morr_arr(i,j,klo,MORRInd::snowonlyprt) += morr_arr(i,j,kts,MORRInd::falouts) * dt / nstep;
             }
+          });
+          BL_PROFILE_VAR_STOP(prof_sed);
 
-            for(int k=klo; k<=khi; k++) {
+          BL_PROFILE_VAR("Morrison::update", prof_update);
+          ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+          {
+            if (ltrue_arr(i,j,0) != 0) {
               Real evs;                // EVS: Saturation vapor pressure
               Real eis;                // EIS: Ice saturation vapor pressure
               Real qvs;                // QVS: Saturation mixing ratio
@@ -3333,7 +3355,6 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 morr_arr(i,j,k,MORRInd::nc3d) =
                     ndcnst_to_number_mixing_ratio(m_ndcnst, rho_arr(i,j,k));
               }
-            }
 
             }/* else {
               goto label_400;
@@ -3342,7 +3363,6 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
             //End of _micro
 
           if(use_morr_cpp_answer) {
-              for (int k=klo; k<=khi; k++) {
                   // Transfer 1D variables back to 3D arrays
                   qcl_arr(i,j,k) = morr_arr(i,j,k,MORRInd::qc3d);
                   qci_arr(i,j,k) = morr_arr(i,j,k,MORRInd::qi3d);
@@ -3367,14 +3387,18 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                   graupel_accum_arr(i,j,k) = graupel_accum_arr(i,j,k) + morr_arr(i,j,k,MORRInd::grplprt);
                   */
 
+            } // cpp
+          });
+
+          ParallelFor( boxD, [=] AMREX_GPU_DEVICE (int i, int j, int )
+          {
+            if(use_morr_cpp_answer) {
                   rainncv_arr(i,j,0) = morr_arr(i,j,klo,MORRInd::precrt);
                   snowncv_arr(i,j,0) = morr_arr(i,j,klo,MORRInd::snowprt);
                   graupelncv_arr(i,j,0) = morr_arr(i,j,klo,MORRInd::grplprt);
                   sr_arr(i,j,0) = morr_arr(i,j,klo,MORRInd::snowrt) / (morr_arr(i,j,klo,MORRInd::precrt) + Real(1.e-12));
-              } // k
 
               // Update precipitation accumulation variables
-              // These are outside the k-loop in the original code
               if (klo == dom_klo) {
                   // Each species alone, and the total, which also holds the cloud water
                   // and cloud ice that fell out
@@ -3386,7 +3410,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
             } // cpp
          });
-          BL_PROFILE_VAR_STOP(prof_columns);
+          BL_PROFILE_VAR_STOP(prof_update);
 
           }
 
