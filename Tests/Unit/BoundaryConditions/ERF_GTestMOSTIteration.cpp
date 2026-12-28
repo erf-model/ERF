@@ -4,6 +4,7 @@
 // points), and must leave ordinary points as they were.
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include <AMReX_Gpu.H>
@@ -479,7 +480,8 @@ TEST(MOSTIteration, UstarFromFluxesStopsAtTheFold)
     const similarity_funs sfuns;
     const Real thv = Real(300.0), z0 = Real(0.1);
     const Real tol = Real(200.0) * std::numeric_limits<Real>::epsilon();
-    for (const auto& [zref, U] : {std::pair<Real,Real>{Real(10.0), Real(3.0)}, {Real(25.0), Real(5.0)}}) {
+    const std::pair<Real,Real> cases[] = {{Real(10.0), Real(3.0)}, {Real(25.0), Real(5.0)}};
+    for (const auto& [zref, U] : cases) {
         const Real C = std::log(zref / z0);
         const Real zeta_fold = sfuns.calc_zeta_fold(C);
         const Real us_fold = KAPPA * U / most_bracket(C, sfuns.calc_psi_m(zeta_fold));
