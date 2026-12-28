@@ -1044,8 +1044,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         FArrayBox pigen_fab(fab_box,1, Arena_Used);
         FArrayBox psaut_fab(fab_box,1, Arena_Used);
         FArrayBox pgaut_fab(fab_box,1, Arena_Used);
-        FArrayBox pcact_fab(fab_box,1, Arena_Used);
-        FArrayBox pcond_fab(fab_box,1, Arena_Used);
         FArrayBox praci_fab(fab_box,1, Arena_Used);
         FArrayBox piacr_fab(fab_box,1, Arena_Used);
         FArrayBox niacr_fab(fab_box,1, Arena_Used);
@@ -1071,16 +1069,8 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         FArrayBox pgevp_fab(fab_box,1, Arena_Used);
 
         // Number concentration process rates (WDM6-specific)
-        FArrayBox ncauto_fab(fab_box,1, Arena_Used);  // nc lost to autoconversion
-        FArrayBox ncaccr_fab(fab_box,1, Arena_Used);  // nc lost to accretion by rain
         FArrayBox nrauto_fab(fab_box,1, Arena_Used);  // nr gained from autoconversion
         FArrayBox nraccr_fab(fab_box,1, Arena_Used);  // nr gained from accretion
-        FArrayBox nrevp_fab(fab_box,1, Arena_Used);   // nr lost to evaporation
-        FArrayBox ncact_fab(fab_box,1, Arena_Used);   // nn -> nc activation rate
-        FArrayBox act_ratio_fab(fab_box,1, Arena_Used);
-        FArrayBox act_fraction_fab(fab_box,1, Arena_Used);
-        FArrayBox act_raw_fab(fab_box,1, Arena_Used);
-        FArrayBox act_cap_fab(fab_box,1, Arena_Used);
         FArrayBox nccol_fab(fab_box,1, Arena_Used);   // cloud self-collection number sink
         FArrayBox nrcol_fab(fab_box,1, Arena_Used);   // rain self-collection number sink
 
@@ -1135,8 +1125,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         auto const& pigen_arr = pigen_fab.array();
         auto const& psaut_arr = psaut_fab.array();
         auto const& pgaut_arr = pgaut_fab.array();
-        auto const& pcact_arr = pcact_fab.array();
-        auto const& pcond_arr = pcond_fab.array();
         auto const& praci_arr = praci_fab.array();
         auto const& piacr_arr = piacr_fab.array();
         auto const& niacr_arr = niacr_fab.array();
@@ -1160,16 +1148,8 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         auto const& ngeml_arr = ngeml_fab.array();
         auto const& psevp_arr = psevp_fab.array();
         auto const& pgevp_arr = pgevp_fab.array();
-        auto const& ncauto_arr = ncauto_fab.array();
-        auto const& ncaccr_arr = ncaccr_fab.array();
         auto const& nrauto_arr = nrauto_fab.array();
         auto const& nraccr_arr = nraccr_fab.array();
-        auto const& nrevp_arr = nrevp_fab.array();
-        auto const& ncact_arr = ncact_fab.array();
-        auto const& act_ratio_arr = act_ratio_fab.array();
-        auto const& act_fraction_arr = act_fraction_fab.array();
-        auto const& act_raw_arr = act_raw_fab.array();
-        auto const& act_cap_arr = act_cap_fab.array();
         auto const& nccol_arr = nccol_fab.array();
         auto const& nrcol_arr = nrcol_fab.array();
         auto const& qrs_tmp_arr = qrs_tmp_fab.array();  // G6: temporary qr, qs, qg
@@ -1373,8 +1353,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 pigen_arr(i,j,k) = Real(0.0);
                 psaut_arr(i,j,k) = Real(0.0);
                 pgaut_arr(i,j,k) = Real(0.0);
-                pcact_arr(i,j,k) = Real(0.0);
-                pcond_arr(i,j,k) = Real(0.0);
                 praci_arr(i,j,k) = Real(0.0);
                 piacr_arr(i,j,k) = Real(0.0);
                 niacr_arr(i,j,k) = Real(0.0);
@@ -1398,16 +1376,8 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 ngeml_arr(i,j,k) = Real(0.0);
                 psevp_arr(i,j,k) = Real(0.0);
                 pgevp_arr(i,j,k) = Real(0.0);
-                ncauto_arr(i,j,k) = Real(0.0);
-                ncaccr_arr(i,j,k) = Real(0.0);
                 nrauto_arr(i,j,k) = Real(0.0);
                 nraccr_arr(i,j,k) = Real(0.0);
-                nrevp_arr(i,j,k) = Real(0.0);
-                ncact_arr(i,j,k) = Real(0.0);
-                act_ratio_arr(i,j,k) = Real(0.0);
-                act_fraction_arr(i,j,k) = Real(0.0);
-                act_raw_arr(i,j,k) = Real(0.0);
-                act_cap_arr(i,j,k) = Real(0.0);
                 nccol_arr(i,j,k) = Real(0.0);
                 nrcol_arr(i,j,k) = Real(0.0);
             });
@@ -1525,6 +1495,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // Match the bounded top-down rain/nr transport loop and
             // slope_rain refresh that immediately follows G5a in Fortran.
             // ============================================================
+            BL_PROFILE_VAR("WDM6::rain_sedimentation", prof_rain_sed);
             ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 amrex::ignore_unused(k);
                 const int col_mstep = mstep_arr(i,j,klo);
@@ -1619,12 +1590,14 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 sedimentation_add_column_sums(sed_arr, WDM6Sed::nr, i, j, klo, khi, Real(-1.0),
                     [&](int kk) { return nr_arr(i,j,kk) * delz_arr(i,j,kk); });
             });
+            BL_PROFILE_VAR_STOP(prof_rain_sed);
 
             // ============================================================
             // Step 3f: Snow/graupel sedimentation (G5c)
             // Exact bounded NISLFV_SG slice plus lower-boundary slab fall.
             // ============================================================
 
+            BL_PROFILE_VAR("WDM6::snow_graupel_sedimentation", prof_sg_sed);
             ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 amrex::ignore_unused(k);
                 const int km = khi - klo + 1;
@@ -1691,6 +1664,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 fall_arr(i,j,klo,1) = delqrs2 / dz_col(0) / dtcld;   // fall(i,1,2)
                 fall_arr(i,j,klo,2) = delqrs3 / dz_col(0) / dtcld;   // fall(i,1,3)
             });
+            BL_PROFILE_VAR_STOP(prof_sg_sed);
 
 
             // ============================================================
@@ -1860,6 +1834,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             });
 
             // Ice sedimentation via simplified PLM6 scheme
+            BL_PROFILE_VAR("WDM6::ice_sedimentation", prof_ice_sed);
             ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 amrex::ignore_unused(k);
                 const int km = khi - klo + 1;
@@ -1940,6 +1915,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 fallc_arr(i,j,klo) = delqi_col / dz_col(0) / dtcld;
                 delqi_arr(i,j,klo) = delqi_col;
             });
+            BL_PROFILE_VAR_STOP(prof_ice_sed);
 
 
             // ============================================================
@@ -3317,15 +3293,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                             / (Real(3.0) * den_arr(i,j,k)),
                         amrex::max(qv_arr(i,j,k), Real(0.0)) / dtcld);
 
-                    ncact_arr(i,j,k) = ncact;
-                    act_ratio_arr(i,j,k) = ratio;
-                    act_fraction_arr(i,j,k) = fraction;
-                    act_raw_arr(i,j,k) = ncact_raw;
-                    act_cap_arr(i,j,k) = ncact_cap;
                     nn_arr(i,j,k) = amrex::max(nn_arr(i,j,k) - ncact * dtcld, Real(0.0));
                     nc_arr(i,j,k) = amrex::max(nc_arr(i,j,k) + ncact * dtcld, Real(0.0));
                     if (do_cond) {
-                        pcact_arr(i,j,k) = pcact;
                         qv_arr(i,j,k) = amrex::max(qv_arr(i,j,k) - pcact * dtcld, Real(0.0));
                         qc_arr(i,j,k) = amrex::max(qc_arr(i,j,k) + pcact * dtcld, Real(0.0));
                         t_arr(i,j,k) += pcact * xl_arr(i,j,k) / cpm_arr(i,j,k) * dtcld;
@@ -3345,7 +3315,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
             // Saturation adjustment is skipped when SHOC owns condensation, as
             // in WSM6 and Morrison. qsatw_arr above is still needed by the other
-            // kernels, and pcond_arr stays at the zero set in Step 3.
+            // kernels.
             if (m_do_cond) {
                 ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     work1_arr(i,j,k,0) = wdm6_conden(
@@ -3359,7 +3329,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     if (qc_arr(i,j,k) > Real(0.0) && work1_arr(i,j,k,0) < Real(0.0)) {
                         pcond = amrex::max(work1_arr(i,j,k,0), -qc_arr(i,j,k)) / dtcld;
                     }
-                    pcond_arr(i,j,k) = pcond;
 
                     if (pcond == -qc_arr(i,j,k) / dtcld) {
                         nn_arr(i,j,k) += nc_arr(i,j,k);
