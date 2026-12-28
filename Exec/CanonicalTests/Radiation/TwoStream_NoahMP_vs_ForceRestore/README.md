@@ -111,7 +111,7 @@ On all three surfaces the force-restore balance comes within about 2 K of Noah-M
 come from Noah-MP's tables:
 
 - **The evaporation.** The tables above compare against Noah-MP with Jarvis stomata
-  (`CANOPY_STOMATAL_RESISTANCE_OPTION = 2`), the form the balance has. Noah-MP's default,
+  (`CANOPY_STOMATAL_RESISTANCE_OPTION = 2`), the form the balance has by default. Noah-MP's default,
   Ball-Berry (option 1), transpires much less on this day. The grass LE at 3.8 h, against
   each reference:
 
@@ -119,12 +119,16 @@ come from Noah-MP's tables:
   |---|---|
   | Force-restore, no moisture coupling (fixed surface mixing ratio)* | 322 |
   | Force-restore, soil-water factor alone* | 474 |
-  | Force-restore, resistances (this case) | 398 |
+  | Force-restore, resistances, Jarvis (this case) | 398 |
+  | Force-restore, resistances, Ball-Berry** | 82 |
   | Noah-MP, Jarvis (option 2, this case) | 378 |
   | Noah-MP, Ball-Berry (option 1, the default) | 166.5 |
 
   \* From runs made while the coupling was developed, with the 0.1 m roughness of the earlier
   decks.
+
+  \*\* This case with `erf.radiation.seb_stomatal_resistance = ball_berry`, on 1 rank to 4 h.
+  The Jarvis case run the same way gives 396.
 
   Without the coupling, ERF requires `erf.most.surf_moist` to equal the sounding's surface
   value, so the surface evaporates from a fixed mixing ratio. The soil-water factor alone
@@ -133,11 +137,27 @@ come from Noah-MP's tables:
   stomata. Against default Noah-MP (Ball-Berry: LE 166.5, H 282.5 W/m² and a skin of
   313.4 K) its LE is still 2.4 times higher. The agreement is with Noah-MP using the same
   canopy model, not with every Noah-MP configuration.
+
+  With Ball-Berry stomata in the balance too, against default Noah-MP at 3.8 h:
+
+  | Grassland, 3.8 h | Force-restore, Jarvis | Force-restore, Ball-Berry | Noah-MP, Ball-Berry |
+  |---|---|---|---|
+  | LE [W/m²] | 396 | 82 | 166.5 |
+  | H [W/m²] | 127 | 340 | 282.5 |
+  | Skin temperature [K] | 306.1 | 312.2 | 313.4 |
+
+  The skin and H come much closer, and LE goes from 2.4 times Noah-MP's to half of it. The
+  leaf takes the humidity of the air at the reference height, where Noah-MP takes the moister
+  canopy air. Here that air is so dry against the warm leaf (a relative humidity of about 0.2)
+  that the leaf model sits at its lower bound of 0.25, with a canopy resistance of 1840 s/m. The
+  same leaf at a humidity of 0.36 would have about 1100 s/m, and at 0.55 about 610 s/m.
 - **The roughness.** Over bare soil, with the 0.1 m of the earlier decks, the balance's
   surface sheds its heat far more easily than Noah-MP's 0.002 m soil: a skin 10.7 K cooler and
   30 % more H at the peak. With the tables' roughness the difference is about 2 K and 5 %.
 
-The balance has the Jarvis form only, which is why this case runs Noah-MP with option 2.
+The balance's default is the Jarvis form, which is why this case runs Noah-MP with option 2. For
+Ball-Berry in both, add `erf.radiation.seb_stomatal_resistance = ball_berry` to
+`inputs_force_restore` and set `CANOPY_STOMATAL_RESISTANCE_OPTION = 1` in `namelist.erf`.
 
 Both models now count the day of the year from 0, so they read the same table LAI, 2.23 at the
 start. The driver used to count from 1 and read 2.16 here; the flux and skin differences quoted

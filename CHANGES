@@ -1,4 +1,8 @@
 #26.12
+    -- New input erf.radiation.seb_stomatal_resistance = jarvis (default) or ball_berry: the
+       canopy resistance of the force-restore ground can follow photosynthesis and humidity,
+       the leaf model of Noah-MP's default (its canopy-resistance option 1), in place of the
+       Jarvis form. Needs seb_vegetation_type. Runs without the input do not change
     -- Two opt-in inputs for the snow-free albedo of the force-restore ground (#5741).
        erf.radiation.seb_albedo_saturated: the bare soil darkens with the water of its
        surface layer as in Noah-MP (NCAR/TN-575+STR, Eqs. 3.6.53-3.6.54), between

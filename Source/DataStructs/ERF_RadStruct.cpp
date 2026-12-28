@@ -68,6 +68,18 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
         seb_soil_moisture_fc = soil->smc_ref;
     }
     pp.query("radiation.seb_vegetation_type", seb_vegetation_type);
+    try {
+        pp.query_enum_sloppy("radiation.seb_stomatal_resistance", seb_stomatal_resistance, "_");
+    } catch (...) {
+        std::string value;
+        pp.query("radiation.seb_stomatal_resistance", value);
+        amrex::Abort("erf.radiation.seb_stomatal_resistance must be jarvis or ball_berry, not '" +
+                     value + "'");
+    }
+    if (seb_vegetation_type == 0 && pp.contains("radiation.seb_stomatal_resistance")) {
+        amrex::Abort("erf.radiation.seb_stomatal_resistance is used only with "
+                     "erf.radiation.seb_vegetation_type");
+    }
     pp.query("radiation.seb_vegetation_fraction", seb_vegetation_fraction);
     pp.query("radiation.seb_leaf_area_index", seb_leaf_area_index);
     pp.query("radiation.seb_leaf_area_index_follows_date", seb_leaf_area_index_follows_date);

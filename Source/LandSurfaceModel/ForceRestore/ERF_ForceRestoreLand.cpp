@@ -4,6 +4,7 @@
 #include <ERF_ReadCheckpointMF.H>
 #include <ERF_SimplifiedSEB.H>
 #include <ERF_SurfaceMoisture.H>
+#include <ERF_BallBerry.H>
 #include <ERF_SEBTurbulentFlux.H>
 #include <ERF_SEBLandMask.H>
 #include <AMReX_VisMF.H>
@@ -1299,6 +1300,12 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
     const Real t_opt = vegetated ? veg->t_opt : Real(0.0);
     const Real hs = vegetated ? veg->hs : Real(0.0);
     const Real z0_veg = vegetated ? veg->z0 : Real(0.0);
+    // The Ball-Berry form is finished by the surface layer, which has the air's humidity.
+    const bool ball_berry = vegetated &&
+        m_rad->seb_stomatal_resistance == SEBStomatalResistance::BallBerry;
+    const Real vcmax25 = ball_berry ? veg->vcmax25 : Real(0.0);
+    const Real leaf_slope = ball_berry ? veg->slope : Real(0.0);
+    const Real leaf_t_min = ball_berry ? veg->t_min : Real(0.0);
     const Real smc_max = has_soil ? soil->smc_max : Real(0.0);
     const Real bb = has_soil ? soil->bb : Real(0.0);
     const Real psi_sat = has_soil ? soil->psi_sat : Real(0.0);
@@ -1385,6 +1392,7 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             bool c_vegetated = vegetated;
             Real c_rs_min = rs_min, c_rs_max = rs_max, c_rgl = rgl, c_t_opt = t_opt, c_hs = hs;
             Real c_z0 = z0_veg;
+            Real c_vcmax25 = vcmax25, c_slope = leaf_slope, c_t_min = leaf_t_min;
             if (veg_map && land) {
                 const SEBVegetationColumnParams& vp = tables->veg_of(veg_arr(i, j, k));
                 if (vp.valid) {
@@ -1395,6 +1403,9 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
                     c_t_opt = vp.t_opt;
                     c_hs = c_vegetated ? vp.hs : Real(0.0);
                     c_z0 = vp.z0;
+                    c_vcmax25 = vp.vcmax25;
+                    c_slope = vp.slope;
+                    c_t_min = vp.t_min;
                 }
             }
 
@@ -1414,14 +1425,20 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             out_arr(i, j, k, VegetationFraction) = c_vegetated ? f_veg : Real(0.0);
             Real r_c = no_flux_resistance;
             Real r_soil = no_flux_resistance;
+            const bool c_ball_berry = ball_berry && c_vegetated;
+            Real leaf_par = Real(0.0);
             if (c_vegetated) {
                 const Real a = (alb_arr) ? alb_arr(i, j, k) : Real(0.0);
                 const Real sw_down = chk_arr ? chk_arr(i, j, k)
                                    : (!sw_arr ? Real(0.0)
                                    : (split ? down_arr(i, j, k, SFC_DOWN_BEAM) + down_arr(i, j, k, SFC_DOWN_DIFFUSE)
                                             : seb_shortwave_down(sw_arr(i, j, k), a)));
-                r_c = seb_canopy_resistance_without_vpd(c_rs_min, c_rs_max, c_rgl, c_t_opt, lai,
-                                                        sw_down, t_arr(i, j, k), soil_factor);
+                if (c_ball_berry) {
+                    leaf_par = erf_ball_berry::leaf_light(sw_down, lai);
+                } else {
+                    r_c = seb_canopy_resistance_without_vpd(c_rs_min, c_rs_max, c_rgl, c_t_opt, lai,
+                                                            sw_down, t_arr(i, j, k), soil_factor);
+                }
             }
             Real rh_ground = Real(1.0);
             if (has_soil) {
@@ -1433,9 +1450,26 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps)
             out_arr(i, j, k, CanopyResistanceWithoutVPD) = r_c;
             out_arr(i, j, k, SoilResistance) = r_soil;
             out_arr(i, j, k, GroundRelativeHumidity) = rh_ground;
-            out_arr(i, j, k, VaporDeficitParameter) = c_vegetated ? c_hs : Real(0.0);
+            out_arr(i, j, k, VaporDeficitParameter) = (c_vegetated && !c_ball_berry) ? c_hs : Real(0.0);
             out_arr(i, j, k, VegetationRoughness) = c_vegetated ? c_z0 : Real(0.0);
+            out_arr(i, j, k, LeafCapacity) = c_ball_berry
+                ? erf_ball_berry::leaf_capacity(c_vcmax25, soil_factor) : Real(0.0);
+            out_arr(i, j, k, LeafSlope) = c_ball_berry ? c_slope : Real(0.0);
+            out_arr(i, j, k, LeafLight) = leaf_par;
+            out_arr(i, j, k, LeafAreaIndex) = c_ball_berry ? lai : Real(0.0);
+            out_arr(i, j, k, LeafMinTemperature) = c_ball_berry ? c_t_min : Real(0.0);
         });
+    }
+    return m_moisture[lev].get();
+}
+
+MultiFab*
+ForceRestoreLand::seb_ball_berry_resistance (int lev) noexcept
+{
+    if (!active() || !m_rad->seb_surface_layer_uses_moisture || m_rad->seb_vegetation_type == 0 ||
+        m_rad->seb_stomatal_resistance != SEBStomatalResistance::BallBerry ||
+        lev >= static_cast<int>(m_moisture.size())) {
+        return nullptr;
     }
     return m_moisture[lev].get();
 }

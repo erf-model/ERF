@@ -249,12 +249,12 @@ keys are written in full.
        a radiation file gets zero radiation and no warning.
    * - Soil water and evaporation
      - One surface water content with a soil-water factor between wilting point and field
-       capacity. With ``seb_vegetation_type`` and ``seb_soil_type``, Jarvis canopy and soil
-       resistances from Noah-MP's tables.
+       capacity. With ``seb_vegetation_type`` and ``seb_soil_type``, canopy (Jarvis, or
+       Ball-Berry with ``seb_stomatal_resistance = ball_berry``) and soil resistances from Noah-MP's tables.
      - Water in each layer, moved by an implicit (Thomas algorithm) diffusion and gravity solve.
        The bottom is closed except for water above saturation.
      - Noah-MP's soil water, runoff and groundwater options, set in ``namelist.erf``.
-     - Force-restore has one water bucket and the Jarvis form only. SLM has no gravity drainage
+     - Force-restore has one water bucket. SLM has no gravity drainage
        out of the bottom layer below saturation.
    * - Precipitation and runoff
      - ``seb_precipitation_source = microphysics`` (default ``none``). Runoff above saturation;
@@ -339,7 +339,9 @@ grassland, dry bare soil and moist bare soil. Against Noah-MP with Jarvis stomat
 the force-restore skin temperature is within about 2 K, its sensible heat within about 11 %, its
 latent heat within about 5 %, and the boundary-layer depth within about 6 %. Against Noah-MP's
 default Ball-Berry stomata (option 1), the force-restore latent heat over grass near its peak
-(3.8 h) is 2.4 times higher. Over the dry bare soil both latent heat fluxes are below
+(3.8 h) is 2.4 times higher with its default Jarvis stomata, and half as large with
+``erf.radiation.seb_stomatal_resistance = ball_berry`` (82 against 166.5 W/m²; the skin is then
+1.2 K cooler than Noah-MP's, and the sensible heat 20 % higher). Over the dry bare soil both latent heat fluxes are below
 5 W/m². The case uses a soil-derived heat capacity (about 1.2e5 J/m²/K), not
 the 2.0e4 J/m²/K default. No case
 compares SLM with either model.
