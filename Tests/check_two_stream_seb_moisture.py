@@ -7,11 +7,11 @@ beta = clamp((q_s - wilt) / (fc - wilt), 0, 1) from the balance's soil water q_s
 balance drains q_s by the latent heat flux it removes. With a soil type, beta comes instead
 from Noah-MP's bare-soil resistance (and a canopy's with a vegetation type) in series with the
 aerodynamic one, the bare soil evaporating from its pore air (Noah-MP's relative humidity
-times q_sat). Given the 2D plotfiles (one per step) of eight runs this asserts the
+times q_sat). Given the 2D plotfiles (one per step) of nine runs this asserts the
 following. The runs are: three on the linear factor alone whose soil starts and restores at
 the wilting point (dry), at field capacity (wet) and in between (mid); mid's soil as a Noah-MP
 soil type (bare); bare with a vegetation type at fraction 0 (bare_f0); bare at the wilting
-point (bare_dry); bare under vegetation (veg); and a one-step veg without erf.most.z0
+point (bare_dry); bare under vegetation (veg), and the same with Ball-Berry stomata (veg_bb); and a one-step veg without erf.most.z0
 (tables).
 
 1. dry: beta = 0, so the latent heat flux is zero at every step, while
@@ -37,7 +37,12 @@ point (bare_dry); bare under vegetation (veg); and a one-step veg without erf.mo
    (Noah-MP's Z0MVT and Z0SOIL by the vegetated fraction), the deck's erf.most.z0 in veg,
    each as the only erf.most.z0 entry;
 9. bare_dry: at the wilting point the pore air is nearly dry, so the bare soil does not
-   evaporate: LE <= 0 at every step (Noah-MP gives about -4 W/m^2 there).
+   evaporate: LE <= 0 at every step (Noah-MP gives about -4 W/m^2 there);
+10. veg_bb: the canopy resistance the surface layer formed (seb_canopy_resistance) is
+   above the leaf boundary layer's 30/LAI s/m, at most the closed stomata's (about 2e4/LAI) at
+   step 1, which is formed before the first sweep, and below a fifth of it in the light after; LE
+   is above 0, below veg's (Ball-Berry grass transpires less than Jarvis grass here), at
+   every step; and the water budget and drying of 4 hold.
 """
 
 import argparse
@@ -78,6 +83,7 @@ def main():
     parser.add_argument('--wet-dir', required=True)
     parser.add_argument('--mid-dir', required=True)
     parser.add_argument('--veg-dir', required=True)
+    parser.add_argument('--veg-bb-dir', required=True, help='veg with Ball-Berry stomata')
     parser.add_argument('--bare-dir', required=True, help='soil type, no vegetation')
     parser.add_argument('--bare-f0-dir', required=True,
                         help='soil type and a vegetation type at fraction 0')
@@ -183,6 +189,23 @@ def main():
                             f"{le_mid[n]:.4f}")
             break
     check_budget(args.veg_dir, 'veg', args.mid_q)
+
+    # 10
+    le_bb = series(args.veg_bb_dir, 'latent_heat_flux')
+    r_bb = series(args.veg_bb_dir, 'seb_canopy_resistance')
+    print(f"veg_bb: canopy resistance {r_bb[1]:.1f}-{r_bb[args.steps]:.1f} s/m, LE at step 1 "
+          f"{le_bb[1]:.4f} W/m^2 (veg {le_veg[1]:.4f})")
+    for n in range(1, args.steps + 1):
+        r_max = 1.1e4 if n == 1 else 2.0e3
+        if not 15.0 < r_bb[n] < r_max:
+            failures.append(f"veg_bb step {n}: canopy resistance {r_bb[n]:.4g} s/m is outside "
+                            f"15-{r_max:.4g}: the surface layer did not form it from the light")
+            break
+        if not 0.0 < le_bb[n] < le_veg[n]:
+            failures.append(f"veg_bb step {n}: LE {le_bb[n]:.4f} W/m^2 is not between 0 and "
+                            f"veg's {le_veg[n]:.4f}")
+            break
+    check_budget(args.veg_bb_dir, 'veg_bb', args.mid_q)
 
     # 6
     le_bare = series(args.bare_dir, 'latent_heat_flux')

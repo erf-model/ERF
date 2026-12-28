@@ -23,6 +23,7 @@ CEXE_headers += ERF_SEBSoilInit.H
 CEXE_headers += ERF_SEBSurfaceAlbedo.H
 CEXE_headers += ERF_SEBSurfaceMaps.H
 CEXE_headers += ERF_SEBTypeMaps.H
+CEXE_headers += ERF_BallBerry.H
 CEXE_headers += ERF_SimplifiedSEB.H
 CEXE_headers += ERF_SEBTurbulentFlux.H
 CEXE_headers += ERF_ForceRestoreHydrology.H

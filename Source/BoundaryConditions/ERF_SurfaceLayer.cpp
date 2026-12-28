@@ -9,6 +9,7 @@
 #include "ERF_SurfaceLayerStress.H"
 #include "ERF_SurfaceTemperature.H"
 #include "ERF_SurfaceMoisture.H"
+#include "ERF_BallBerry.H"
 #include "ERF_TerrainMetrics.H"
 #include "ERF_Wstar.H"
 #include <array>
@@ -3565,6 +3566,10 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         ground_share == nullptr || (ground_share->boxArray() == moisture.boxArray() &&
                                     ground_share->DistributionMap() == moisture.DistributionMap()),
         "The bare-soil share of the latent heat is not on the layout of the skin moisture.");
+    // The canopy resistance by Ball-Berry, written back for the output
+    // (erf.radiation.seb_stomatal_resistance).
+    MultiFab* ball_berry = (use_resistances && lev < static_cast<int>(m_skin_ball_berry_lev.size()))
+                         ? m_skin_ball_berry_lev[lev] : nullptr;
     const auto *const qvm_ptr  = m_ma.get_average(lev, 4); // reference-height mixing ratio
     const auto *const umm_ptr  = m_ma.get_average(lev, 6); // horizontal velocity magnitude
     const auto *const zref_ptr = m_ma.get_zref(lev);       // reference height
@@ -3590,6 +3595,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                                                   Array4<int> {};
         const auto skin_arr = skin.const_array(mfi);
         const auto moist_arr = moisture.const_array(mfi);
+        const auto r_c_arr = ball_berry ? ball_berry->array(mfi) : Array4<Real>{};
         const auto share_arr = ground_share ? ground_share->array(mfi) : Array4<Real>{};
         const auto cons_arr = cons_in.const_array(mfi);
         const auto z_arr    = (z_phys_nd) ? z_phys_nd->const_array(mfi) :
@@ -3653,9 +3659,24 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                 const Real r_a = surface_layer_aerodynamic_resistance(
                     sfuns, zref_arr(li,lj,k), z0_arr(li,lj,k), ustar_arr(li,lj,k),
                     olen_arr(li,lj,k), umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
-                const Real r_c = canopy_resistance(
-                    moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
-                    moist_arr(li,lj,k,VaporDeficitParameter), q_sat, q_air);
+                Real r_c = no_flux_resistance;
+                if (!r_c_arr) {
+                    r_c = canopy_resistance(
+                        moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
+                        moist_arr(li,lj,k,VaporDeficitParameter), q_sat, q_air);
+                } else if (moist_arr(li,lj,k,VegetationFraction) > Real(0.0)) {
+                    const erf_ball_berry::Leaf leaf{
+                        moist_arr(li,lj,k,LeafLight), t_skin,
+                        getTgivenRandRTh(rho, rho_theta, rho_qv / rho), pressure.pressure,
+                        erf_ball_berry::leaf_relative_humidity(q_air, q_sat, RdoRv),
+                        moist_arr(li,lj,k,LeafCapacity), moist_arr(li,lj,k,LeafSlope),
+                        moist_arr(li,lj,k,LeafMinTemperature)};
+                    r_c = erf_ball_berry::canopy_resistance(leaf, moist_arr(li,lj,k,LeafAreaIndex),
+                                                            no_flux_resistance);
+                }
+                if (r_c_arr && i == li && j == lj) {
+                    r_c_arr(i,j,k,CanopyResistanceWithoutVPD) = r_c;
+                }
                 q_surf_value = two_source_surface_mixing_ratio(
                     r_a, r_c, moist_arr(li,lj,k,SoilResistance),
                     moist_arr(li,lj,k,VegetationFraction), q_sat,

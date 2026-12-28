@@ -1406,8 +1406,8 @@ public:
    * moisture flux is beta times the potential one. With resistances:
    * erf_surface_moisture::two_source_surface_mixing_ratio of the aerodynamic resistance
    * (from the last u* and Obukhov length; neutral before the first flux), the canopy
-   * resistance with its vapor-deficit factor, the soil resistance and the soil pore air's
-   * relative humidity. Needs set_skin_temperature and the averages of this step.
+   * resistance (Jarvis with its vapor-deficit factor, or Ball-Berry), the soil resistance
+   * and the soil pore air's relative humidity. Needs set_skin_temperature and the averages of this step.
    *
    * @param[in] lev       level index
    * @param[in] cons_in   conserved state (surface pressure and q_air from the lowest cell)
@@ -1835,19 +1835,29 @@ public:
    *                            into which the surface layer writes the bare-soil share of
    *                            the two-source flux (two_source_ground_share), or nullptr;
    *                            the owner keeps it alive
+   * @param ball_berry          with use_resistances, the field @p moisture itself, writable:
+   *                            the surface layer forms the canopy resistance by Ball-Berry
+   *                            (ERF_BallBerry.H) from its leaf components and writes it into
+   *                            CanopyResistanceWithoutVPD. nullptr: the Jarvis form, from
+   *                            that component and the vapor-deficit factor
    */
   void set_skin_moisture (const int& lev, const amrex::MultiFab* moisture,
                           bool use_resistances = false,
-                          amrex::MultiFab* ground_share = nullptr)
+                          amrex::MultiFab* ground_share = nullptr,
+                          amrex::MultiFab* ball_berry = nullptr)
   {
       if (lev >= static_cast<int>(m_skin_moisture_lev.size())) {
           m_skin_moisture_lev.resize(lev + 1, nullptr);
           m_skin_moisture_resistances_lev.resize(lev + 1, 0);
           m_skin_ground_share_lev.resize(lev + 1, nullptr);
+          m_skin_ball_berry_lev.resize(lev + 1, nullptr);
       }
       m_skin_moisture_lev[lev] = moisture;
       m_skin_moisture_resistances_lev[lev] = use_resistances ? 1 : 0;
       m_skin_ground_share_lev[lev] = (moisture && use_resistances) ? ground_share : nullptr;
+      AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!moisture || !ball_berry || ball_berry == moisture,
+          "The Ball-Berry canopy resistance is written into the skin moisture field itself.");
+      m_skin_ball_berry_lev[lev] = (moisture && use_resistances) ? ball_berry : nullptr;
   }
 
   /**
@@ -2457,6 +2467,7 @@ private:
   amrex::Vector<const amrex::MultiFab*> m_skin_moisture_lev;
   amrex::Vector<int> m_skin_moisture_resistances_lev;
   amrex::Vector<amrex::MultiFab*> m_skin_ground_share_lev;
+  amrex::Vector<amrex::MultiFab*> m_skin_ball_berry_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_data_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_flux_lev;
   amrex::Vector<std::string> m_lsm_data_name;

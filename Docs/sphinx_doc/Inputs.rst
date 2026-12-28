@@ -6454,14 +6454,20 @@ atmospheric cell), ``start_datetime`` and the
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type**              | Noah-MP land-use category (modified IGBP MODIS;            | Integer 1-20 but   | 0                |
 |                                                    | ERF_NoahMPVegetationTable.H). The vegetated fraction       | not 13, 15-17, 20, |                  |
-|                                                    | transpires through Noah's big-leaf Jarvis canopy           | 0 = unset          |                  |
-|                                                    | resistance on Noah-MP's RS, RGL, HS, TOPT, RSMAX and the   |                    |                  |
+|                                                    | transpires through a big-leaf canopy resistance            | 0 = unset          |                  |
+|                                                    | (seb_stomatal_resistance) on Noah-MP's parameters and the  |                    |                  |
 |                                                    | leaf area index; the rest evaporates through Noah-MP's     |                    |                  |
 |                                                    | bare-soil resistance. Needs                                |                    |                  |
 |                                                    | seb_surface_layer_uses_moisture and seb_soil_type. 13,     |                    |                  |
 |                                                    | 15, 16, 17 and 20 (urban, snow and ice, barren, water,     |                    |                  |
 |                                                    | barren tundra) have no vegetation in the table (LAI 0 all  |                    |                  |
 |                                                    | year) and stop at start-up: leave it at 0 for bare land    |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_stomatal_resistance**          | Stomatal model of the canopy resistance: jarvis (factors on| jarvis, ball_berry | jarvis           |
+|                                                    | RS, Noah-MP's option 2) or ball_berry (photosynthesis and  |                    |                  |
+|                                                    | humidity, Noah-MP's option 1 and its default, on VCMX25, MP|                    |                  |
+|                                                    | and TMIN; ERF_BallBerry.H). Used only with                 |                    |                  |
+|                                                    | seb_vegetation_type; giving it otherwise stops at start-up |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_type_from_file**          | Each land column takes the soil category of the wrfinput   | Boolean            | false            |
 |                                                    | file's ISLTYP in place of seb_soil_type for its surface    |                    |                  |
@@ -6476,7 +6482,8 @@ atmospheric cell), ``start_datetime`` and the
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_vegetation_type_from_file**    | Each land column takes the land-use category of the        | Boolean            | false            |
 |                                                    | wrfinput file's IVGTYP in place of seb_vegetation_type for |                    |                  |
-|                                                    | its canopy: RS, RSMAX, RGL, TOPT and HS; 13, 15, 16, 17    |                    |                  |
+|                                                    | its canopy: RS, RSMAX, RGL, TOPT and HS (ball_berry:       |                    |                  |
+|                                                    | VCMX25, MP and TMIN); 13, 15, 16, 17                       |                    |                  |
 |                                                    | and 20 give the column no vegetation (bare ground). Needs  |                    |                  |
 |                                                    | seb_surface_layer_uses_moisture, seb_vegetation_type       |                    |                  |
 |                                                    | (seb_vegetation_fraction and seb_leaf_area_index stay one  |                    |                  |

@@ -408,6 +408,14 @@ public:
                                                                const SEBTypeMaps& maps = SEBTypeMaps{});
 
     /**
+     * @brief With erf.radiation.seb_stomatal_resistance = ball_berry, the field of
+     * seb_surface_moisture, into whose CanopyResistanceWithoutVPD the surface layer writes
+     * the canopy resistance it forms (SurfaceLayer::set_skin_moisture); nullptr with the
+     * Jarvis form or without a canopy. seb_surface_moisture itself leaves 1e6 s/m there.
+     */
+    [[nodiscard]] amrex::MultiFab* seb_ball_berry_resistance (int lev) noexcept;
+
+    /**
      * @brief The field seb_surface_moisture last computed for level lev, for the output;
      * nullptr when the option is off or the level has not been built. Before the first
      * call it holds zeros.
