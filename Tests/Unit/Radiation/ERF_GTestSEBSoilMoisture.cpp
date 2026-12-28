@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <ERF_NoahMPSoilTable.H>
+#include <ERF_BallBerry.H>
 #include <ERF_SimplifiedSEB.H>
 #include <ERF_SurfaceMoisture.H>
 #include <ERF_NoahMPVegetationTable.H>
@@ -107,6 +108,46 @@ TEST(SEBSoilMoisture, CanopyResistanceFollowsJarvis)
     EXPECT_EQ(seb_canopy_resistance_without_vpd(grass->rs_min, grass->rs_max, grass->rgl,
                                                 grass->t_opt, Real(0.0), sw, grass->t_opt, Real(1.0)),
               Real(1.0e6));
+}
+
+// Reference values from Noah-MP's own routine (ResistanceCanopyStomataBallBerry of
+// Submodules/Noah-MP at abb2a34, compiled alone in double precision with the MODIS table's
+// constants, foliage nitrogen 1 % and a leaf boundary layer of 30 s/m).
+TEST(SEBSoilMoisture, BallBerryLeafMatchesNoahMP)
+{
+    using namespace erf_ball_berry;
+    struct Case { double par, t_leaf, t_air, p, rh, soil, vcmax25, slope, t_min, expected; };
+    const Case cases[] = {
+        {241.0, 310.0, 301.0, 1.0e5, 0.35, 0.45, 40.0, 9.0, 273.0, 2060.0123700349},  // hot, dry air
+        { 15.0, 295.0, 293.0, 1.0e5, 0.70, 1.00, 40.0, 9.0, 273.0,  701.8910825968},  // limited by light
+        {200.0, 298.0, 296.0, 9.0e4, 0.60, 1.00, 80.0, 9.0, 273.0,  143.1947029610},  // cropland, moist
+        {200.0, 313.0, 303.0, 1.0e5, 0.10, 0.80, 50.0, 6.0, 265.0, 1588.1679361204},  // humidity floor
+        {150.0, 300.0, 302.0, 1.0e5, 1.10, 0.60, 60.0, 9.0, 273.0,  194.4981741026},  // dew: humidity cap
+        {100.0, 270.0, 271.0, 1.0e5, 0.80, 1.00, 40.0, 9.0, 273.0, 22191.7061605064}, // below TMIN
+        {100.0, 270.0, 271.0, 1.0e5, 0.80, 1.00, 50.0, 6.0, 265.0, 2296.7527610618},  // above TMIN
+        {  0.0, 290.0, 289.0, 1.0e5, 0.80, 1.00, 40.0, 9.0, 273.0, 20809.5237698866}, // night
+    };
+    const Real rtol = sizeof(Real) == 8 ? Real(1.0e-11) : Real(1.0e-3);
+    for (const Case& c : cases) {
+        const Leaf leaf{Real(c.par), Real(c.t_leaf), Real(c.t_air), Real(c.p), Real(c.rh),
+                        leaf_capacity(Real(c.vcmax25), Real(c.soil)), Real(c.slope), Real(c.t_min)};
+        EXPECT_NEAR(leaf_resistance(leaf, Real(30.0)), Real(c.expected), rtol * Real(c.expected))
+            << "leaf at " << c.t_leaf << " K, light " << c.par << " W/m^2";
+        // The canopy: stomata and boundary layer in series, over the leaf area.
+        EXPECT_NEAR(canopy_resistance(leaf, Real(2.5), Real(1.0e6)),
+                    Real((c.expected + 30.0) / 2.5), rtol * Real(c.expected));
+        EXPECT_EQ(canopy_resistance(leaf, Real(0.0), Real(1.0e6)), Real(1.0e6));
+    }
+    // A non-finite input does not transpire.
+    Leaf bad{Real(100.0), std::numeric_limits<Real>::quiet_NaN(), Real(300.0), Real(1.0e5),
+             Real(0.5), Real(20.0), Real(9.0), Real(273.0)};
+    EXPECT_EQ(canopy_resistance(bad, Real(2.0), Real(1.0e6)), Real(1.0e6));
+    // The light of the Jarvis form, and not more than falls on a thin canopy.
+    EXPECT_NEAR(leaf_light(Real(800.0), Real(2.0)), Real(220.0), Real(1.0e-3));
+    EXPECT_NEAR(leaf_light(Real(800.0), Real(0.5)), Real(440.0), Real(1.0e-3));
+    // Relative humidity as the ratio of vapor pressures, e = q p / (R_d/R_v + q).
+    EXPECT_NEAR(leaf_relative_humidity(Real(0.010), Real(0.030), Real(0.622)),
+                Real((0.010 / 0.632) / (0.030 / 0.652)), Real(1.0e-6));
 }
 
 TEST(SEBSoilMoisture, SoilResistanceFollowsSakaguchiZeng)

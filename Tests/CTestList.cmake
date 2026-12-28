@@ -638,7 +638,7 @@ function(add_test_two_stream_seb_moisture TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_moisture)
 
 # The force-restore hydrology on the deck of TwoStream_SEBSurfaceLayerFluxes in five legs: the
@@ -4983,6 +4983,17 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  "seb_leaf_area_index_follows_date = true needs a valid start_datetime"
                  "\"start_datetime=2026-13-01 00:00:00\"")
 
+  add_test_abort(TwoStream_SEBStomatalResistanceAbortValue
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate
+                 TwoStream_SEBLeafAreaDate.i
+                 "seb_stomatal_resistance must be jarvis or ball_berry, not 'medlyn'"
+                 "erf.radiation.seb_stomatal_resistance=medlyn")
+  add_test_abort(TwoStream_SEBStomatalResistanceAbortNeedsVegetation
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_stomatal_resistance is used only with erf.radiation.seb_vegetation_type"
+                 "erf.radiation.seb_stomatal_resistance=ball_berry")
+
   # Each start-up check of the force-restore hydrology stops the run with its own message:
   # one step of the deck above per check, with the inputs that reach it.
   add_test_abort(TwoStream_SEBHydrologyAbortPrecipSourceValue
@@ -5388,7 +5399,7 @@ add_test_plotfile_header(Plotfile3D_TwoStreamHeatingSelection "" "erf_exec" "plt
 # The two-stream radiation tests stay registered but do not run: DISABLED keeps
 # them listed by ctest (reported as "Not Run (Disabled)") without executing them.
 # Remove this block to re-enable them. TwoStream_SEBSoilMoisture is not on the list:
-# its eight legs of 10 steps on a 4 x 4 x 16 grid take about a minute in Debug.
+# its nine legs of 10 steps on a 4 x 4 x 16 grid take about a minute in Debug.
 foreach(_two_stream_test IN ITEMS
     TwoStream_ColumnHeating
     TwoStream_ColumnHeating_Terrain

@@ -1808,11 +1808,13 @@ ERF::ReadCheckpointFile ()
         // would trip the grid-ratio check or VisMF's BoxArray check instead.
         // Refused whichever level the fire grid is on: only level 0 is re-made,
         // but no restart of a fire on a finer level with level 0 re-made has
-        // been tested.
-        if (m_fire_coupler) {
-            unsupported.push_back("the fire model (its fire grid is built from the run's level "
-                                  "boxes and its state is still read onto them; refused whichever "
-                                  "level the fire grid is on)");
+        // been tested. With erf.fire.region the fire grid has boxes of its own,
+        // which do not depend on the level's, and the lagged fluxes on the
+        // level's boxes are copied onto the new ones (FireCoupler::read_checkpoint).
+        if (m_fire_coupler && m_fire_coupler->params().region.empty()) {
+            unsupported.push_back("the fire model without erf.fire.region (its fire grid is built "
+                                  "from the run's level boxes and its state is still read onto them; "
+                                  "refused whichever level the fire grid is on)");
         }
 #endif
 #ifdef ERF_USE_FLOOD
