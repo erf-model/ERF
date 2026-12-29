@@ -128,11 +128,17 @@ erf.radiation.seb_soil_type           = 0       # A Noah-MP soil category, 1-19 
 # Zeng) on seb_soil_type, with the pore air's relative humidity RH_g = exp(psi g / (R_v T_s)),
 # psi = -SATPSI (q_s / theta_sat)^-b: near 0 at the wilting point, where the bare soil does
 # not evaporate (it may take up vapor).
+# With seb_soil_under_canopy the vegetated part is instead f_veg (q_c - q_air), q_c the mixing
+# ratio of the canopy air, where (q_c - q_air)/r_a = (q_sat - q_c)/r_c
+# + (RH_g q_sat - q_c)/(r_u + r_soil), r_c at the canopy air's humidity and r_u Noah-MP's neutral
+# resistance under the canopy (HVT, CWPVT, Z0MVT, Z0SOIL, leaf plus stem area index).
 # q_s is one top layer: transpiration drains it too, where Noah-MP uses the root zone.
 erf.radiation.seb_vegetation_type     = 0       # A Noah-MP land-use category, 1-20 except 15-17 (snow and ice, barren, water: no vegetation; stops at start-up) (modified IGBP MODIS), or 0 for bare soil (f_veg = 0). Default 0.
 erf.radiation.seb_stomatal_resistance = jarvis   # Stomatal model of the canopy resistance: jarvis (Noah-MP's option 2) or ball_berry (its option 1 and default: photosynthesis and humidity). Only with seb_vegetation_type (stops at start-up otherwise). Default: jarvis
 erf.radiation.seb_vegetation_fraction = 1.0     # Vegetated fraction f_veg, in [0, 1]. Only with seb_vegetation_type (stops at start-up otherwise). Default 1.
 erf.radiation.seb_leaf_area_index     = 2.0     # Leaf area index [m2/m2], >= 0, fixed for the run; only with seb_vegetation_type (stops at start-up otherwise). Default: the category's monthly LAI interpolated to start_datetime as Noah-MP does, shifted half a year when erf.rad_cons_lat < 0 (a NOTE prints it); without start_datetime it must be given.
+erf.radiation.seb_soil_under_canopy   = false    # Let the soil under the canopy evaporate too, through the canopy air it shares with the leaves; the stomata then take that air's humidity. Meant for seb_stomatal_resistance = ball_berry. Needs seb_vegetation_type (stops at start-up otherwise). Default: false
+# erf.radiation.seb_stem_area_index   = 1.1      # Stem area index [m2/m2] >= 0. Only with seb_soil_under_canopy (stops at start-up otherwise). Default: the table's, at the dates of seb_leaf_area_index
 #   MODIS categories: 1 evergreen needleleaf forest, 2 evergreen broadleaf forest,
 #   3 deciduous needleleaf forest, 4 deciduous broadleaf forest, 5 mixed forests,
 #   6 closed shrublands, 7 open shrublands, 8 woody savannas, 9 savannas, 10 grasslands,

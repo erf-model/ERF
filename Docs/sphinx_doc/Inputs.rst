@@ -6487,10 +6487,12 @@ atmospheric cell), ``start_datetime`` and the
 | **erf.radiation.seb_vegetation_type_from_file**    | Each land column takes the land-use category of the        | Boolean            | false            |
 |                                                    | wrfinput file's IVGTYP in place of seb_vegetation_type for |                    |                  |
 |                                                    | its canopy: RS, RSMAX, RGL, TOPT and HS (ball_berry:       |                    |                  |
-|                                                    | VCMX25, MP and TMIN); 13, 15, 16, 17                       |                    |                  |
+|                                                    | VCMX25, MP and TMIN; seb_soil_under_canopy: HVT, CWPVT and |                    |                  |
+|                                                    | Z0MVT); 13, 15, 16, 17                                     |                    |                  |
 |                                                    | and 20 give the column no vegetation (bare ground). Needs  |                    |                  |
 |                                                    | seb_surface_layer_uses_moisture, seb_vegetation_type       |                    |                  |
-|                                                    | (seb_vegetation_fraction and seb_leaf_area_index stay one  |                    |                  |
+|                                                    | (seb_vegetation_fraction, seb_leaf_area_index and          |                    |                  |
+|                                                    | seb_stem_area_index stay one                               |                    |                  |
 |                                                    | value; so does the roughness unless                        |                    |                  |
 |                                                    | erf.most.roughness_type_land = vegetation_table),          |                    |                  |
 |                                                    | erf.init_type = WRFInput and no                            |                    |                  |
@@ -6516,6 +6518,30 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | value. Needs seb_vegetation_type and start_datetime; not   |                    |                  |
 |                                                    | with seb_leaf_area_index. The 2D output                    |                    |                  |
 |                                                    | seb_leaf_area_index gives the value of the next step       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_soil_under_canopy**            | Let the soil under the canopy evaporate too, through the   | Boolean            | false            |
+|                                                    | canopy air it shares with the leaves (ERF_CanopyAir.H):    |                    |                  |
+|                                                    | the bare soil's resistance and pore humidity behind        |                    |                  |
+|                                                    | Noah-MP's aerodynamic resistance under the canopy. The     |                    |                  |
+|                                                    | stomata, jarvis or ball_berry, then take the canopy air's  |                    |                  |
+|                                                    | humidity. Meant for ball_berry: over the grass of the case |                    |                  |
+|                                                    | TwoStream_NoahMP_vs_ForceRestore it brings the latent heat |                    |                  |
+|                                                    | closer to Noah-MP's with ball_berry and further from it    |                    |                  |
+|                                                    | with jarvis, where a NOTE says so at start-up. No effect   |                    |                  |
+|                                                    | where the vegetated fraction is 0.                         |                    |                  |
+|                                                    | Needs seb_vegetation_type; giving it as true otherwise     |                    |                  |
+|                                                    | stops at start-up. The 2D output                           |                    |                  |
+|                                                    | seb_ground_evaporation_share gives the soil's share of the |                    |                  |
+|                                                    | flux                                                       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_stem_area_index**              | Stem area index [m²/m²] of the vegetation, which with the  | Real >= 0          | from the table   |
+|                                                    | leaf area index (their sum counts up to 6) slows the wind  |                    |                  |
+|                                                    | under the canopy. Default: the category's monthly values,  |                    |                  |
+|                                                    | at the dates of seb_leaf_area_index; without a valid       |                    |                  |
+|                                                    | start_datetime it must be given. Used only with            |                    |                  |
+|                                                    | seb_soil_under_canopy; giving it otherwise, or with        |                    |                  |
+|                                                    | seb_leaf_area_index_follows_date (the stem area index then |                    |                  |
+|                                                    | follows the date too), stops at start-up                   |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_diagnostic_enable**            | Enable diagnostic SEB residual computation                 | Boolean            | false            |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
@@ -6595,8 +6621,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | texture of the column's soil category (seb_soil_type, or   | it excludes        |                  |
 |                                                    | with seb_soil_type_from_file that of each land column) and |                    |                  |
 |                                                    | Noah-MP's porosity, wilting point and b. The evaporation   |                    |                  |
-|                                                    | from the bare soil (the surface layer's bare-soil share of |                    |                  |
-|                                                    | the latent heat with seb_surface_layer_uses_moisture, all  |                    |                  |
+|                                                    | from the soil (the soil's share of the surface layer's     |                    |                  |
+|                                                    | latent heat with seb_surface_layer_uses_moisture, all      |                    |                  |
 |                                                    | of it otherwise) and the rain and snow water of the        |                    |                  |
 |                                                    | force-restore hydrology enter the surface layer through    |                    |                  |
 |                                                    | C1, integrated over each step; the transpiration does not  |                    |                  |
@@ -6604,7 +6630,7 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | takes it with seb_deep_prognostic_enable, and no reservoir |                    |                  |
 |                                                    | without it), whose water is bounded by the column's        |                    |                  |
 |                                                    | porosity. The snow's sublimation returns to the surface    |                    |                  |
-|                                                    | layer at the bare-soil share (taken in [0, 1]) and, with   |                    |                  |
+|                                                    | layer at the soil's share (taken in [0, 1]) and, with      |                    |                  |
 |                                                    | seb_deep_prognostic_enable, to the deep reservoir in full. |                    |                  |
 |                                                    | With seb_soil_type_from_file and rain,                     |                    |                  |
 |                                                    | seb_prognostic_q_max must be at or above the porosity of   |                    |                  |
@@ -6617,7 +6643,7 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_soil_type with a Table 2 texture (1-4, 6-12); not with |                    |                  |
 |                                                    | seb_soil_freezing_enable or a land-surface model. The 2D   |                    |                  |
 |                                                    | outputs seb_moisture_c1 and seb_ground_evaporation_share   |                    |                  |
-|                                                    | give C1 at q_s and the bare-soil share                     |                    |                  |
+|                                                    | give C1 at q_s and the soil's share                        |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_restore_timescale_s**          | Force-restore timescale for surface temperature [s]. With  | Real > 0; stops at | 86400.0 (1 day)  |
 |                                                    | seb_deep_prognostic_enable also the relaxation time of     | start-up if not    |                  |

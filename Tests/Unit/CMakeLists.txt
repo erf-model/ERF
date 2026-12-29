@@ -446,6 +446,10 @@ target_sources(${erf_exe_name}
     # beta times the potential rate, beta linear between Noah-MP's wilting point and
     # field capacity for the soil category, so it dries as its water content falls.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSoilMoisture.cpp
+    # Motivation: with erf.radiation.seb_soil_under_canopy the leaves and the soil under them
+    # must give the canopy air the vapor it gives the air above, for any humidity, light and
+    # stomatal model, behind Noah-MP's resistance under the canopy.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestCanopyAir.cpp
     # Motivation: the force-restore hydrology must add rain to the surface layer, keep the
     # column's water budget closed with runoff, drainage and any deficit, and relax the
     # drainage and the deep temperature exactly over the step (NP89, MN96), and carry the

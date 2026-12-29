@@ -662,8 +662,9 @@ ERF::set_surface_layer_skin (int lev)
     // With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file the
     // parameters of the soil and the canopy are those of each column's category.
     const RadChoice& rc = solverChoice.radChoice;
-    // With erf.radiation.seb_moisture_c1_from_soil, the surface layer also hands back the
-    // bare-soil share of its two-source flux, which C1 takes.
+    // With erf.radiation.seb_moisture_c1_from_soil or seb_soil_under_canopy, the surface
+    // layer also hands back the
+    // soil's share of its flux, which C1 takes and the 2D output shows.
     surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev)),
                                      rc.seb_soil_type != 0,
                                      force_restore_land.seb_ground_evaporation_share(lev),
@@ -1451,6 +1452,8 @@ ERF::init_seb_type_maps (int lev)
                 << rc.seb_leaf_area_index
                 << (rc.seb_leaf_area_index_follows_date
                     ? " (at the start date; it follows the model date)" : "")
+                << (rc.seb_soil_under_canopy
+                    ? " and seb_stem_area_index = " + std::to_string(rc.seb_stem_area_index) : "")
                 << " stay one value for the vegetated columns; the "
                 << "roughness keeps seb_vegetation_type unless erf.most.roughness_type_land = "
                 << "vegetation_table.\n";

@@ -606,11 +606,12 @@ function(add_test_two_stream_noahmp_levels TEST_NAME)
 endfunction(add_test_two_stream_noahmp_levels)
 
 # The two-stream balance's skin and soil moisture both coupled to the surface layer, on the
-# deck of TwoStream_SEBSurfaceLayerFluxes in eight legs: the linear soil-water factor at the
+# deck of TwoStream_SEBSurfaceLayerFluxes in eleven legs: the linear soil-water factor at the
 # wilting point, at field capacity and in between; that soil as a Noah-MP soil type, bare
 # (the soil resistance and pore humidity), with grassland at fraction 0 (which must match
 # bare) and bare at the wilting point (which must not evaporate); under
-# grassland (canopy and soil resistances); and a one-step leg without erf.most.z0, whose
+# grassland (canopy and soil resistances), with Jarvis and Ball-Berry stomata, each with and
+# without soil under the canopy; and a one-step leg without erf.most.z0, whose
 # job_info must record the tables' roughness
 # (Tests/RunTwoStreamSEBMoisture.cmake, Tests/check_two_stream_seb_moisture.py).
 function(add_test_two_stream_seb_moisture TEST_NAME)
@@ -638,7 +639,7 @@ function(add_test_two_stream_seb_moisture TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_moisture)
 
 # The force-restore hydrology on the deck of TwoStream_SEBSurfaceLayerFluxes in five legs: the
@@ -4994,6 +4995,31 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  "seb_stomatal_resistance is used only with erf.radiation.seb_vegetation_type"
                  "erf.radiation.seb_stomatal_resistance=ball_berry")
 
+  # The start-up checks of erf.radiation.seb_soil_under_canopy and seb_stem_area_index.
+  set(_leaf_deck ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate)
+  set(_fixed_lai "erf.radiation.seb_leaf_area_index_follows_date=false erf.radiation.seb_leaf_area_index=2.0")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortNeedsVegetation
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_soil_under_canopy = true needs erf.radiation.seb_vegetation_type"
+                 "erf.radiation.seb_soil_under_canopy=true")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortStemUnused
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "seb_stem_area_index is used only with erf.radiation.seb_soil_under_canopy"
+                 "${_fixed_lai} erf.radiation.seb_stem_area_index=1.0")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortStemNegative
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "seb_stem_area_index must be >= 0"
+                 "${_fixed_lai} erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=-0.5")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortStemWithDate
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "erf.radiation.seb_stem_area_index as well"
+                 "erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.0")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortNeedsDate
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "erf.radiation.seb_stem_area_index, or a valid start_datetime"
+                 "${_fixed_lai} erf.radiation.seb_soil_under_canopy=true \"start_datetime=2026-13-01 00:00:00\"")
+
   # Each start-up check of the force-restore hydrology stops the run with its own message:
   # one step of the deck above per check, with the inputs that reach it.
   add_test_abort(TwoStream_SEBHydrologyAbortPrecipSourceValue
@@ -5399,7 +5425,7 @@ add_test_plotfile_header(Plotfile3D_TwoStreamHeatingSelection "" "erf_exec" "plt
 # The two-stream radiation tests stay registered but do not run: DISABLED keeps
 # them listed by ctest (reported as "Not Run (Disabled)") without executing them.
 # Remove this block to re-enable them. TwoStream_SEBSoilMoisture is not on the list:
-# its nine legs of 10 steps on a 4 x 4 x 16 grid take about a minute in Debug.
+# its eleven legs of 10 steps on a 4 x 4 x 16 grid take about a minute in Debug.
 foreach(_two_stream_test IN ITEMS
     TwoStream_ColumnHeating
     TwoStream_ColumnHeating_Terrain

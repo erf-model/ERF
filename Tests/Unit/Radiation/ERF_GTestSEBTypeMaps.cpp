@@ -10,6 +10,8 @@
 
 #include <gtest/gtest.h>
 
+#include <ERF_CanopyAir.H>
+#include <ERF_Constants.H>
 #include <ERF_EpochTime.H>
 #include <ERF_NoahMPSoilTable.H>
 #include <ERF_NoahMPVegetationTable.H>
@@ -292,6 +294,39 @@ TEST(SEBTypeMaps, BallBerryLeafTakesEachColumnsCategory)
     }
 }
 
+// With soil under the canopy the field carries each column's resistance between that soil and
+// the canopy air times u*, 0 where there is no canopy, and 0 everywhere without the input.
+TEST(SEBTypeMaps, SoilUnderCanopyTakesEachColumnsCategory)
+{
+    const Level L{};
+    RadChoice rad = moisture_balance(domain_soil, domain_veg);
+    const iMultiFab veg = column_field(L, {1, 10, 16, 0});
+    const MultiFab off = moisture_field(rad, nullptr, &veg);
+    for (int ic = 0; ic < 4; ++ic) { EXPECT_EQ(value_at(off, ic, UnderCanopyResistance), Real(0.0)) << ic; }
+
+    rad.seb_soil_under_canopy = true;
+    rad.seb_stem_area_index = Real(1.0);
+    const MultiFab on = moisture_field(rad, nullptr, &veg);
+    // HVT, CWPVT and Z0MVT of NoahmpTable.TBL: needleleaf forest, grassland, and (column 3,
+    // outside the table) the inputs' category.
+    const NoahMPVegetationParams* v = noahmp_vegetation_params(domain_veg);
+    const Real height[4] = {Real(20.0), Real(1.0), Real(0.0), v->height};
+    const Real absorption[4] = {Real(0.18), Real(5.0), Real(0.0), v->wind_absorption};
+    const Real z0[4] = {Real(1.09), Real(0.12), Real(0.0), v->z0};
+    const Real tol = sizeof(Real) == 8 ? Real(1.0e-12) : Real(1.0e-5);
+    for (int ic = 0; ic < 4; ++ic) {
+        const Real expected = (ic == 2) ? Real(0.0)
+            : erf_canopy_air::under_canopy_resistance_times_ustar(
+                  height[ic], absorption[ic], lai + Real(1.0), z0[ic], Real(0.002), KAPPA);
+        EXPECT_NEAR(value_at(on, ic, UnderCanopyResistance), expected, tol * expected) << ic;
+        // Nothing else changes.
+        for (int comp = 0; comp < NumComponents; ++comp) {
+            if (comp == UnderCanopyResistance) { continue; }
+            EXPECT_EQ(value_at(on, ic, comp), value_at(off, ic, comp)) << ic << " component " << comp;
+        }
+    }
+}
+
 // One map without the other: the other kind keeps the inputs' category.
 TEST(SEBTypeMaps, OneMapAloneKeepsTheOtherKindsCategory)
 {
@@ -492,6 +527,8 @@ TEST(SEBTypeMaps, LeafAreaIndexOfARemadeLevelIsAtTheRegridDate)
     // start-date value of the inputs.
     RadChoice rad = moisture_balance(6, 10);
     rad.seb_leaf_area_index_follows_date = true;
+    rad.seb_soil_under_canopy = true;
+    rad.seb_stem_area_index = Real(0.9);
     const Level L{};
     const std::string fmt = "%Y-%m-%d %H:%M:%S";
     const double day10 = static_cast<double>(getEpochTime("2026-01-11 00:00:00", fmt));
@@ -517,6 +554,17 @@ TEST(SEBTypeMaps, LeafAreaIndexOfARemadeLevelIsAtTheRegridDate)
     r.land.set_model_time(0, day100);
     r.define_level(1, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
     EXPECT_EQ(r.land.leaf_area_index(1), lai100);
+    // The stem area index goes with it.
+    Real sai100 = 0;
+    ASSERT_TRUE(noahmp_stem_area_index_at(*grass, day100, rad.rad_cons_lat < 0.0, sai100, date));
+    ASSERT_NE(sai100, rad.seb_stem_area_index);
+    EXPECT_EQ(r.land.stem_area_index(1), sai100);
+    // Both reach the field the surface layer reads.
+    const MultiFab* m = r.land.seb_surface_moisture(1, SEBTypeMaps{});
+    ASSERT_NE(m, nullptr);
+    const Real expected = erf_canopy_air::under_canopy_resistance_times_ustar(
+        grass->height, grass->wind_absorption, lai100 + sai100, grass->z0, noahmp_soil_roughness, KAPPA);
+    EXPECT_NEAR(m->max(UnderCanopyResistance), expected, Real(1.0e-5) * expected);
     r.define_level(0, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
     EXPECT_EQ(r.land.leaf_area_index(0), lai100);
 }

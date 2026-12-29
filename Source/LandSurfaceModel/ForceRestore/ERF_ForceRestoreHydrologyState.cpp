@@ -153,7 +153,7 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
             const Real w_pf = has_ice ? ice(i, j, k, 1) : Real(0.0);
             const SEBMoistureC1 c1_col = has_c1 ? SEBMoistureC1::of_field(c1_arr, i, j, k)
                                                 : SEBMoistureC1{};
-            // With C1 the balance took the bare-soil share of E from q_s, and the snow's
+            // With C1 the balance took the soil's share of E from q_s, and the snow's
             // sublimation is part of E: q_s gets back that share of it, the column all of it.
             Real p_column_only = Real(0.0);
             if (has_share && c1_col.active()) {
