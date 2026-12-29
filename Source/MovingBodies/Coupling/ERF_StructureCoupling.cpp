@@ -125,10 +125,19 @@ ERF::advance_structure_model (int lev, double time, double dt_lev,
     }
 #endif
 
+    // ERF's radiative fluxes on this level, once a radiation call of this run has filled them
+    // (rad_fluxes_filled) and for the models that fill all four (HasRadiation: not Simple)
+    std::optional<StructureRadiation> radiation;
+    if (HasRadiation() && rad_fluxes[lev] && rad_fluxes_filled[lev]) {
+        AMREX_ALWAYS_ASSERT(rad_fluxes[lev]->nComp() == StructureRadiation::num_comp);
+        radiation.emplace(StructureRadiation{*rad_fluxes[lev]});
+    }
+
     const StructureStep step{lev, finest_level, time, dt_lev, geom[lev],
                              U_old, V_old, W_old, S_old,
                              fitted ? z_phys_nd[lev].get() : nullptr, fitted ? detJ_cc[lev].get() : nullptr,
-                             structure_unit_map_factors(lev), fire ? &*fire : nullptr};
+                             structure_unit_map_factors(lev), fire ? &*fire : nullptr,
+                             radiation ? &*radiation : nullptr};
     m_structure_model->advance(step);
     if (m_structure_model->has_heat_sources() != m_structure_has_heat) {
         Abort(std::string("structure model \"") + m_structure_model->name()

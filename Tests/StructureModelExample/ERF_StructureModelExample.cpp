@@ -16,6 +16,9 @@
  * When the run has a fire (StructureStep::fire), it prints each step what the
  * fire view holds (the level and time of the fire's fields, the heat released
  * and the area burned), which the CTests with the example fire engine check.
+ * When ERF has radiative fluxes for it (StructureStep::radiation), it prints each
+ * step their horizontal means at the top of the model and at the ground, which
+ * the CTest with the two-stream radiation checks.
  * ERF's CI builds it through ERF_STRUCTURE_MODEL_DIRS (CMake) and
  * STRUCTURE_HOME (GNU make).
  */
@@ -48,6 +51,37 @@ void report_fire (const StructureStep& step)
     const Real burned = f.burned_area();
     Print() << std::setprecision(17) << "structure example fire: t = " << step.time << " fire_lev = " << f.lev
             << " fire_t = " << f.time << std::setprecision(10) << " heat = " << heat << " burned = " << burned << "\n";
+}
+
+// The horizontal mean of one component of ERF's radiative fluxes [W/m2] through the interface k.
+// The interface above the top layer is in the ghost cell there, so the sum runs over the valid
+// cells grown by one in z, and counts a cell where its k is the one asked for. It is the mean
+// only on a level that covers the domain, which is where the test reads it.
+Real mean_flux (const StructureRadiation& r, const Geometry& geom, int comp, int k)
+{
+    const auto& ma = r.fluxes.const_arrays();
+    const Real sum = ParReduce(TypeList<ReduceOpSum>{}, TypeList<Real>{}, r.fluxes, IntVect(0, 0, 1),
+        [=] AMREX_GPU_DEVICE (int b, int i, int j, int kk) noexcept -> GpuTuple<Real>
+        {
+            return { (kk == k) ? ma[b](i, j, kk, comp) : Real(0.0) };
+        });
+    const Box& dom = geom.Domain();
+    Real total = sum;
+    ParallelDescriptor::ReduceRealSum(total);
+    return total / (static_cast<Real>(dom.length(0)) * static_cast<Real>(dom.length(1)));
+}
+
+// What the radiation view holds this step: the mean shortwave down through the top of the
+// model and at the ground, and the mean longwave down at the ground [W/m2]. Every rank calls it.
+void report_radiation (const StructureStep& step)
+{
+    const StructureRadiation& r = *step.radiation;
+    const Box& dom = step.geom.Domain();
+    const Real sw_top = mean_flux(r, step.geom, StructureRadiation::sw_down, dom.bigEnd(2) + 1);
+    const Real sw_sfc = mean_flux(r, step.geom, StructureRadiation::sw_down, dom.smallEnd(2));
+    const Real lw_sfc = mean_flux(r, step.geom, StructureRadiation::lw_down, dom.smallEnd(2));
+    Print() << std::setprecision(17) << "structure example radiation: t = " << step.time << std::setprecision(10)
+            << " sw_down_top = " << sw_top << " sw_down_ground = " << sw_sfc << " lw_down_ground = " << lw_sfc << "\n";
 }
 
 } // namespace
@@ -172,6 +206,7 @@ public:
                                     m_src_x, m_src_y, m_src_z);
         if (m_has_heat) { spread_heat(step, ba, dm); }
         if (step.fire) { report_fire(step); }
+        if (step.radiation) { report_radiation(step); }
         for (int d = 0; d < 3; ++d) { m_impulse[d] += static_cast<double>(m_force[d]) * step.dt; }
         ++m_steps;
         m_end_time = step.time + step.dt;
