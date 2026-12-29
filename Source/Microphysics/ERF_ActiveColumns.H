@@ -1,7 +1,6 @@
 #ifndef ERF_ACTIVE_COLUMNS_H_
 #define ERF_ACTIVE_COLUMNS_H_
 
-#include <AMReX_Array4.H>
 #include <AMReX_Box.H>
 #include <AMReX_GpuContainers.H>
 #include <AMReX_GpuLaunch.H>
@@ -10,18 +9,19 @@
 #include <limits>
 
 /**
- * ParallelFor over only those cells of box for which mask is nonzero.
+ * ParallelFor over only those cells of box for which is_active(i,j,k) is true.
  *
  * Makes a list of the active cells first and launches one thread for each, in the order of
  * box. Worth it when the kernel is expensive and few cells need it.
  *
- * \param[in] box  cells to consider
- * \param[in] mask nonzero where f is to be called; must cover box
- * \param[in] f    device callable (int i, int j, int k)
+ * \param[in] box       cells to consider
+ * \param[in] is_active device callable (int i, int j, int k) -> bool; called twice per cell, so
+ *                      it should only look up a flag
+ * \param[in] f         device callable (int i, int j, int k)
  */
-template <typename F>
+template <typename P, typename F>
 void
-ParallelForActiveCells (const amrex::Box& box, amrex::Array4<int const> const& mask, F const& f)
+ParallelForActiveCells (const amrex::Box& box, P const& is_active, F const& f)
 {
     if (box.isEmpty()) { return; }
 
@@ -37,14 +37,14 @@ ParallelForActiveCells (const amrex::Box& box, amrex::Array4<int const> const& m
     amrex::Gpu::AsyncVector<int> cells(ncell);
     int* const p_cells = cells.data();
 
-    auto const is_active = [=] AMREX_GPU_DEVICE (int n) noexcept -> bool
+    auto const active = [=] AMREX_GPU_DEVICE (int n) noexcept -> bool
     {
-        return mask(ilo + n % nx, jlo + (n / nx) % ny, klo + n / nx / ny) != 0;
+        return is_active(ilo + n % nx, jlo + (n / nx) % ny, klo + n / nx / ny);
     };
 
     const int nactive = amrex::Scan::PrefixSum<int>(ncell,
-        [=] AMREX_GPU_DEVICE (int n) -> int { return is_active(n) ? 1 : 0; },
-        [=] AMREX_GPU_DEVICE (int n, int const& m) { if (is_active(n)) { p_cells[m] = n; } },
+        [=] AMREX_GPU_DEVICE (int n) -> int { return active(n) ? 1 : 0; },
+        [=] AMREX_GPU_DEVICE (int n, int const& m) { if (active(n)) { p_cells[m] = n; } },
         amrex::Scan::Type::exclusive, amrex::Scan::retSum);
 
     amrex::ParallelFor(nactive, [=] AMREX_GPU_DEVICE (int m) noexcept
