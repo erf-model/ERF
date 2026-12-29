@@ -1118,7 +1118,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         FArrayBox work2_fab(fab_box,1, Arena_Used);     FArrayBox workdiffw_fab(fab_box,1, Arena_Used);
         FArrayBox workdiffi_fab(fab_box,1, Arena_Used);
         FArrayBox work1c_fab(fab_box,1, Arena_Used);
-        FArrayBox denqci_fab(fab_box,1, Arena_Used);
         FArrayBox fall_r_fab(fab_box,1, Arena_Used);    FArrayBox fall_s_fab(fab_box,1, Arena_Used);
         FArrayBox fall_g_fab(fab_box,1, Arena_Used);    FArrayBox fallc_fab(fab_box,1, Arena_Used);
         FArrayBox sed_cell_scratch_fab(fab_box, WSM6SedCellScratch::NumComps, Arena_Used);
@@ -1173,7 +1172,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         auto const& workdiffw_arr = workdiffw_fab.array();
         auto const& workdiffi_arr = workdiffi_fab.array();
         auto const& work1c_arr    = work1c_fab.array();
-        auto const& denqci_arr    = denqci_fab.array();
         auto const& fall_r_arr    = fall_r_fab.array();
         auto const& fall_s_arr    = fall_s_fab.array();
         auto const& fall_g_arr    = fall_g_fab.array();
@@ -1181,9 +1179,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         auto const& sed_cell_scratch_arr = sed_cell_scratch_fab.array();
         auto const& sed_node_scratch_arr = sed_node_scratch_fab.array();
 
-        ParallelFor(fab_box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-            work1c_arr(i,j,k) = Real(0.0);
-        });
         auto const& praut_arr     = praut_fab.array();
         auto const& pracw_arr     = pracw_fab.array();
         auto const& prevp_arr     = prevp_fab.array();
@@ -1228,6 +1223,9 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
             cpm_arr(i,j,k) = wsm6_cpmcal(qv_arr(i,j,k), Real(qmin), Real(cpd), Real(cpv));
             xl_arr(i,j,k)  = wsm6_xlcal(t_arr(i,j,k), Real(xlv0), xlv1_loc, Real(t0c));
+            // G1b: denfac = sqrt(den0/den)  [lines 503-515]
+            const Real invden = Real(1.0) / den_arr(i,j,k);
+            denfac_arr(i,j,k) = std::sqrt(invden * Real(den0));
         });
 
         // Outer minor timestep loop (Rule 29)
@@ -1272,11 +1270,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     }
                 });
             }
-            // G1b: denfac = sqrt(den0/den)  [lines 503-515]
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                const Real invden = Real(1.0) / den_arr(i,j,k);
-                denfac_arr(i,j,k) = std::sqrt(invden * Real(den0));
-            });
             // G1c: qsatw, qsati, rhw, rhi  [lines 517-549]
             {
                 const Real ttp  = Real(t0c) + Real(0.01);
@@ -1308,38 +1301,18 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     rhi_arr(i,j,k)   = amrex::max(qv_arr(i,j,k)/qsi, Real(qmin));
                 });
             }
-            // G2: zero all process rates each sub-step  [lines 555-594]
-            // WSM6-CPP TAG: RATES_ZERO
-            //   legacy_group: G2
-            //   process: Zero all process rates each sub-step
-            //   compare_vars: prevp, psdep, pgdep, praut, psaut, pgaut, pracw, praci, psaci, pracs, pidep, pcond, psmlt, pgmlt, pseml, psevp, fall_r, fall_s, fall_g, fallc
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                prevp_arr(i,j,k) = Real(0.0); psdep_arr(i,j,k) = Real(0.0);
-                pgdep_arr(i,j,k) = Real(0.0); praut_arr(i,j,k) = Real(0.0);
-                psaut_arr(i,j,k) = Real(0.0); pgaut_arr(i,j,k) = Real(0.0);
-                pracw_arr(i,j,k) = Real(0.0); praci_arr(i,j,k) = Real(0.0);
-                piacr_arr(i,j,k) = Real(0.0); psaci_arr(i,j,k) = Real(0.0);
-                psacw_arr(i,j,k) = Real(0.0); pracs_arr(i,j,k) = Real(0.0);
-                psacr_arr(i,j,k) = Real(0.0); pgacw_arr(i,j,k) = Real(0.0);
-                paacw_arr(i,j,k) = Real(0.0); pgaci_arr(i,j,k) = Real(0.0);
-                pgacr_arr(i,j,k) = Real(0.0); pgacs_arr(i,j,k) = Real(0.0);
-                pigen_arr(i,j,k) = Real(0.0); pidep_arr(i,j,k) = Real(0.0);
-                pcond_arr(i,j,k) = Real(0.0); psmlt_arr(i,j,k) = Real(0.0);
-                pgmlt_arr(i,j,k) = Real(0.0); pseml_arr(i,j,k) = Real(0.0);
-                pgeml_arr(i,j,k) = Real(0.0); psevp_arr(i,j,k) = Real(0.0);
-                pgevp_arr(i,j,k) = Real(0.0);
-                fall_r_arr(i,j,k) = Real(0.0); fall_s_arr(i,j,k) = Real(0.0);
-                fall_g_arr(i,j,k) = Real(0.0); fallc_arr(i,j,k) = Real(0.0);
+            // The fall terms are only used at the bottom of the column (G9)
+            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int) {
+                fall_r_arr(i,j,klo) = Real(0.0);
+                fall_s_arr(i,j,klo) = Real(0.0);
+                fall_g_arr(i,j,klo) = Real(0.0);
+                fallc_arr(i,j,klo)  = Real(0.0);
             });
 
-            // G3: xni ice crystal number concentration  [lines 598-604]
-            // WSM6-CPP TAG: XNI
-            //   legacy_group: G3
-            //   process: Ice crystal number concentration
-            //   compare_vars: xni, qi, den
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                xni_arr(i,j,k) = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
-            });
+            const auto has_precip = [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qr_arr(i,j,k) != Real(0.0) || qs_arr(i,j,k) != Real(0.0)
+                    || qg_arr(i,j,k) != Real(0.0);
+            };
 
             // G4: pack qrs_tmp, first slope_wsm6 [lines 610-618]
             // WSM6-CPP TAG: SLOPE1
@@ -1365,7 +1338,8 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             const Real pi_wsm6_loc     = m_pi_wsm6;
             const Real n0g_loc         = m_n0g;
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            // The sedimentation below does not use the fall speeds of the other cells
+            ParallelForActiveCells(box, has_precip, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 qrs_tmp_r_arr(i,j,k) = qr_arr(i,j,k);
                 qrs_tmp_s_arr(i,j,k) = qs_arr(i,j,k);
                 qrs_tmp_g_arr(i,j,k) = qg_arr(i,j,k);
@@ -1525,9 +1499,13 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             });
             BL_PROFILE_VAR_STOP(prof_sed);
 
+            // Sedimentation has moved the precipitation, so make a new list
+            ActiveCells precip_cells;
+            precip_cells.find(box, has_precip);
+
             // G6: repack qrs_tmp, second slope_wsm6 [lines 655-663]
             // slope params updated after sedimentation moved mass
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            precip_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 qrs_tmp_r_arr(i,j,k) = qr_arr(i,j,k);
                 qrs_tmp_s_arr(i,j,k) = qs_arr(i,j,k);
                 qrs_tmp_g_arr(i,j,k) = qg_arr(i,j,k);
@@ -1561,7 +1539,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             });
 
             // G7: melting (T>T0 only) [lines 665-704]
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            precip_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 n0sfac_arr(i,j,k) = amrex::max(
                     amrex::min(std::exp(Real(alpha_wsm6) * supcol),
@@ -1615,19 +1593,18 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             });
 
             // G8: cloud ice sedimentation/fallout [lines 708-735]
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                if (qi_arr(i,j,k) <= Real(0.0)) {
-                    work1c_arr(i,j,k) = Real(0.0);
-                } else {
-                    const Real xni = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
-                    const Real xmi = den_arr(i,j,k) * qi_arr(i,j,k) / xni;
-                    const Real diameter = amrex::max(
-                        amrex::min(Real(dicon) * std::sqrt(xmi), Real(dimax)),
-                        Real(1.0e-25));
-                    work1c_arr(i,j,k) = Real(1.49e4) *
-                        std::exp(std::log(diameter) * Real(1.31));
-                }
-                denqci_arr(i,j,k) = den_arr(i,j,k) * qi_arr(i,j,k);
+            ParallelForActiveCells(box,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qi_arr(i,j,k) > Real(0.0);
+            },
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                const Real xni = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
+                const Real xmi = den_arr(i,j,k) * qi_arr(i,j,k) / xni;
+                const Real diameter = amrex::max(
+                    amrex::min(Real(dicon) * std::sqrt(xmi), Real(dimax)),
+                    Real(1.0e-25));
+                work1c_arr(i,j,k) = Real(1.49e4) *
+                    std::exp(std::log(diameter) * Real(1.31));
             });
 
             BL_PROFILE_VAR("WSM6::ice_sedimentation", prof_ice_sed);
@@ -1667,8 +1644,8 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     denfac_col(kk) = denfac_arr(i,j,k);
                     t_col(kk)      = t_arr(i,j,k);
                     dz_col(kk)     = delz_tmp_arr(i,j,k);
-                    work1c_col(kk) = work1c_arr(i,j,k);
-                    denqci_col(kk) = denqci_arr(i,j,k);
+                    work1c_col(kk) = (qi_arr(i,j,k) > Real(0.0)) ? work1c_arr(i,j,k) : Real(0.0);
+                    denqci_col(kk) = den_arr(i,j,k) * qi_arr(i,j,k);
                 }
 
                 // Face fluxes, as for G5: the top-down sums before, minus those after
@@ -1684,8 +1661,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
 
                 for (int k = klo; k <= khi; ++k) {
                     const int kk = k - klo;
-                    work1c_arr(i,j,k) = work1c_col(kk);
-                    denqci_arr(i,j,k) = denqci_col(kk);
                     qi_arr(i,j,k) = amrex::max(
                         denqci_col(kk) / den_col(kk), Real(0.0));
                 }
@@ -1729,6 +1704,39 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 }
             });
 
+            // From here to G15, a cell does nothing unless it has condensate or can form ice from
+            // vapor (pigen): every rate is zero, and qsatw stays as G1c left it.
+            BL_PROFILE_VAR("WSM6::process_rates", prof_rates);
+            ActiveCells cells;
+            cells.find(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qc_arr(i,j,k) != Real(0.0) || qi_arr(i,j,k) != Real(0.0)
+                    || has_precip(i,j,k)
+                    || (t_arr(i,j,k) < Real(t0c)
+                        && amrex::max(qv_arr(i,j,k), Real(qmin)) > qsati_arr(i,j,k));
+            });
+
+            // G2: zero all process rates each sub-step  [lines 555-594]
+            // WSM6-CPP TAG: RATES_ZERO
+            //   legacy_group: G2
+            //   process: Zero all process rates each sub-step
+            //   compare_vars: prevp, psdep, pgdep, praut, psaut, pgaut, pracw, praci, psaci, pracs, pidep, pcond, psmlt, pgmlt, pseml, psevp, fall_r, fall_s, fall_g, fallc
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                prevp_arr(i,j,k) = Real(0.0); psdep_arr(i,j,k) = Real(0.0);
+                pgdep_arr(i,j,k) = Real(0.0); praut_arr(i,j,k) = Real(0.0);
+                psaut_arr(i,j,k) = Real(0.0); pgaut_arr(i,j,k) = Real(0.0);
+                pracw_arr(i,j,k) = Real(0.0); praci_arr(i,j,k) = Real(0.0);
+                piacr_arr(i,j,k) = Real(0.0); psaci_arr(i,j,k) = Real(0.0);
+                psacw_arr(i,j,k) = Real(0.0); pracs_arr(i,j,k) = Real(0.0);
+                psacr_arr(i,j,k) = Real(0.0); pgacw_arr(i,j,k) = Real(0.0);
+                paacw_arr(i,j,k) = Real(0.0); pgaci_arr(i,j,k) = Real(0.0);
+                pgacr_arr(i,j,k) = Real(0.0); pgacs_arr(i,j,k) = Real(0.0);
+                pigen_arr(i,j,k) = Real(0.0); pidep_arr(i,j,k) = Real(0.0);
+                pcond_arr(i,j,k) = Real(0.0);
+                pseml_arr(i,j,k) = Real(0.0);
+                pgeml_arr(i,j,k) = Real(0.0); psevp_arr(i,j,k) = Real(0.0);
+                pgevp_arr(i,j,k) = Real(0.0);
+            });
+
             constexpr Real pi = Real(3.141592653589793238462643383279502884);
 
             // G10: instantaneous phase changes [lines 774-830]
@@ -1736,7 +1744,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G10
             //   process: Instantaneous phase changes
             //   compare_vars: t, q, qci, qrs
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 const Real xlf = (supcol < Real(0.0))
                     ? Real(xlf0)
@@ -1787,7 +1795,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G11
             //   process: Third slope calculation
             //   compare_vars: rslope, rslope2, rslope3, rslopeb, falk, fall, work1
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 qrs_tmp_r_arr(i,j,k) = qr_arr(i,j,k);
                 qrs_tmp_s_arr(i,j,k) = qs_arr(i,j,k);
                 qrs_tmp_g_arr(i,j,k) = qg_arr(i,j,k);
@@ -1825,7 +1833,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G12
             //   process: Prepare diffusion/work terms
             //   compare_vars: workdiffw, workdiffi, work2
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 workdiffw_arr(i,j,k) = wsm6_diffac(
                     xl_arr(i,j,k), p_arr(i,j,k), t_arr(i,j,k),
                     den_arr(i,j,k), qsatw_arr(i,j,k), Real(rv));
@@ -1841,7 +1849,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 const Real dtcld_l = dtcld;
                 const Real qmin_l  = Real(qmin);
                 const Real qcrmin_l= Real(qcrmin);
-                ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     Real supsat = amrex::max(qv_arr(i,j,k), qmin_l)
                                 - qsatw_arr(i,j,k);
                     Real satdt  = supsat / dtcld_l;
@@ -1879,7 +1887,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             }
             // G13b: cold-rain, mixed-phase, and ice deposition/nucleation
             // [lines 904-1062, 1075-1192]
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 n0sfac_arr(i,j,k) = amrex::max(
                     amrex::min(std::exp(Real(alpha_wsm6) * supcol),
@@ -2271,7 +2279,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G14
             //   process: Mass conservation and state update
             //   compare_vars: t, q, qci, qrs, qv
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real qmin_l  = Real(qmin);
                 const Real qcrmin_l= Real(qcrmin);
                 const Real t0c_l   = Real(t0c);
@@ -2502,7 +2510,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G15
             //   process: Second saturation mixing ratio computation
             //   compare_vars: qs, qvs, den, denfac, t, p
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real ttp   = Real(t0c) + Real(0.01);
                 const Real dldt  = Real(cpv) - Real(cliq);
                 const Real xa    = -dldt / Real(rv);
@@ -2517,13 +2525,23 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 qsatw_arr(i,j,k) = Real(ep2) * qsw / (p_arr(i,j,k) - qsw);
                 qsatw_arr(i,j,k) = amrex::max(qsatw_arr(i,j,k), Real(qmin));
             });
+            BL_PROFILE_VAR_STOP(prof_rates);
+
+            // The rest does nothing in a cell with no cloud that is not supersaturated
+            const bool do_cond = m_do_cond;
+            ActiveCells cond_cells;
+            cond_cells.find(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qc_arr(i,j,k) != Real(0.0) || qi_arr(i,j,k) != Real(0.0)
+                    || (do_cond && amrex::max(qv_arr(i,j,k), Real(qmin)) > qsatw_arr(i,j,k));
+            });
+
             // G16: pcond condensational/evaporational update [lines 1427-1437]
             // WSM6-CPP TAG: PCOND
             //   legacy_group: G16
             //   process: Condensation/evaporation update
             //   compare_vars: pcond, t, qv, qc, qsat
-            if (m_do_cond) {
-                ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            if (do_cond) {
+                cond_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     const Real workcond = wsm6_conden(
                         t_arr(i,j,k), qv_arr(i,j,k), qsatw_arr(i,j,k),
                         xl_arr(i,j,k), cpm_arr(i,j,k), Real(qmin), Real(rv));
@@ -2550,7 +2568,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G17
             //   process: Padding/clipping for small values
             //   compare_vars: qv, qc, qr, qi, qs, qg
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cond_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (qc_arr(i,j,k) <= Real(qmin)) qc_arr(i,j,k) = Real(0.0);
                 if (qi_arr(i,j,k) <= Real(qmin)) qi_arr(i,j,k) = Real(0.0);
             });

@@ -1021,6 +1021,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         // conventions only coincide when klo == 0; sr_arr(i,j,klo) and
         // fallc_arr(i,j,klo) were otherwise out of bounds on this FAB.
         Box box2d(IntVect(ilo,jlo,klo), IntVect(ihi,jhi,klo));
+        IArrayBox has_precip_fab(box2d,1, Arena_Used);
         IArrayBox mstep_fab(box2d,1, Arena_Used);
         IArrayBox numdt_fab(box2d,1, Arena_Used);
         FArrayBox sr_fab(box2d, 1, Arena_Used);  // Snow ratio for G9 output
@@ -1030,7 +1031,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         FArrayBox qsati_fab(fab_box,1, Arena_Used);
         FArrayBox rhw_fab(fab_box,1, Arena_Used);
         FArrayBox rhi_fab(fab_box,1, Arena_Used);
-        FArrayBox qcr_fab(fab_box,1, Arena_Used);
         FArrayBox sed_cell_scratch_fab(fab_box, WDM6SedCellScratch::NumComps, Arena_Used);
         Box sed_node_box = amrex::surroundingNodes(fab_box, 2);
         FArrayBox sed_node_scratch_fab(sed_node_box, WDM6SedNodeScratch::NumComps, Arena_Used);
@@ -1104,6 +1104,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         auto const& work1_arr = work1_fab.array();
         auto const& workn_arr = workn_fab.array();
         auto const& work2_arr = work2_fab.array();  // Ventilation factor for diffusion
+        auto const& has_precip_arr = has_precip_fab.array();
         auto const& mstep_arr = mstep_fab.array();
         auto const& numdt_arr = numdt_fab.array();
         auto const& sr_arr = sr_fab.array();  // Snow ratio for G9
@@ -1113,7 +1114,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         auto const& qsati_arr = qsati_fab.array();
         auto const& rhw_arr = rhw_fab.array();
         auto const& rhi_arr = rhi_fab.array();
-        auto const& qcr_arr = qcr_fab.array();
         auto const& sed_cell_scratch_arr = sed_cell_scratch_fab.array();
         auto const& sed_node_scratch_arr = sed_node_scratch_fab.array();
         auto const& praut_arr = praut_fab.array();
@@ -1194,6 +1194,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
             cpm_arr(i,j,k) = wdm6_cpmcal(qv_arr(i,j,k), Real(qmin), Real(cpd), Real(cpv));
             xl_arr(i,j,k) = wdm6_xlcal(t_arr(i,j,k), Real(xlv0), xlv1_loc, Real(t0c));
+            denfac_arr(i,j,k) = std::sqrt(Real(den0) / den_arr(i,j,k));
         });
 
         // Minor timestep loop (match WSM6 structure)
@@ -1252,17 +1253,8 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         // test must be against 0 here. Testing == 2 would select maritime for
         // building cells and would disagree with the bridge leg, which maps
         // lmask == 0 to xland = 2.0.
-        if (m_lmask != nullptr) {
-            auto const& lmask_arr = m_lmask->const_array(mfi);
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                qcr_arr(i,j,k) = (lmask_arr(i,j,0) == 0) ? qc0_loc : qc1_loc;
-            });
-        } else {
-            // Match the bridge leg's no-mask posture: default to land.
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                qcr_arr(i,j,k) = qc1_loc;
-            });
-        }
+        // qc0 over water, where there is a land mask, and qc1 elsewhere
+        const auto lmask_arr = (m_lmask) ? m_lmask->const_array(mfi) : Array4<const int>{};
 
         // At the top of a fine patch, rain, snow, ... come in from the coarse level: add
         // each minor step's share of it to the top cell before that step, so it falls with
@@ -1292,9 +1284,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // Step 1: Density factor (G1b / DENFAC)
             // ============================================================
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                denfac_arr(i,j,k) = std::sqrt(Real(den0) / den_arr(i,j,k));
-            });
 
 
             // ============================================================
@@ -1342,44 +1331,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // Step 3: Zero process rates (G2 / RATES_ZERO)
             // ============================================================
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                praut_arr(i,j,k) = Real(0.0);
-                pracw_arr(i,j,k) = Real(0.0);
-                prevp_arr(i,j,k) = Real(0.0);
-                pidep_arr(i,j,k) = Real(0.0);
-                psdep_arr(i,j,k) = Real(0.0);
-                pgdep_arr(i,j,k) = Real(0.0);
-                pigen_arr(i,j,k) = Real(0.0);
-                psaut_arr(i,j,k) = Real(0.0);
-                pgaut_arr(i,j,k) = Real(0.0);
-                praci_arr(i,j,k) = Real(0.0);
-                piacr_arr(i,j,k) = Real(0.0);
-                niacr_arr(i,j,k) = Real(0.0);
-                psaci_arr(i,j,k) = Real(0.0);
-                pgaci_arr(i,j,k) = Real(0.0);
-                psacw_arr(i,j,k) = Real(0.0);
-                nsacw_arr(i,j,k) = Real(0.0);
-                pgacw_arr(i,j,k) = Real(0.0);
-                ngacw_arr(i,j,k) = Real(0.0);
-                paacw_arr(i,j,k) = Real(0.0);
-                naacw_arr(i,j,k) = Real(0.0);
-                pracs_arr(i,j,k) = Real(0.0);
-                psacr_arr(i,j,k) = Real(0.0);
-                nsacr_arr(i,j,k) = Real(0.0);
-                pgacr_arr(i,j,k) = Real(0.0);
-                ngacr_arr(i,j,k) = Real(0.0);
-                pgacs_arr(i,j,k) = Real(0.0);
-                pseml_arr(i,j,k) = Real(0.0);
-                nseml_arr(i,j,k) = Real(0.0);
-                pgeml_arr(i,j,k) = Real(0.0);
-                ngeml_arr(i,j,k) = Real(0.0);
-                psevp_arr(i,j,k) = Real(0.0);
-                pgevp_arr(i,j,k) = Real(0.0);
-                nrauto_arr(i,j,k) = Real(0.0);
-                nraccr_arr(i,j,k) = Real(0.0);
-                nccol_arr(i,j,k) = Real(0.0);
-                nrcol_arr(i,j,k) = Real(0.0);
-            });
 
 
             // ============================================================
@@ -1388,6 +1339,15 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             //   - cloud droplet slope parameter rslopec{,2,3}
             //   - ice number concentration xni
             // ============================================================
+            const auto has_precip = [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qr_arr(i,j,k) != Real(0.0) || nr_arr(i,j,k) != Real(0.0)
+                    || qs_arr(i,j,k) != Real(0.0) || qg_arr(i,j,k) != Real(0.0);
+            };
+            // Columns with rain, snow or graupel anywhere: the only ones that need fall speeds
+            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                has_precip_arr(i,j,k) = 0;
+            });
+            const int k2d = box2d.smallEnd(2);
             ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (qc_arr(i,j,k) <= Real(qmin) || nc_arr(i,j,k) <= Real(1.e1)) {
                     rslopec_arr(i,j,k)  = rslopecmax_loc;
@@ -1400,6 +1360,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     rslopec3_arr(i,j,k) = rslopec2_arr(i,j,k) * rslopec_arr(i,j,k);
                 }
                 xni_arr(i,j,k) = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
+                if (has_precip(i,j,k)) { Gpu::Atomic::Max(&has_precip_arr(i,j,k2d), 1); }
             });
 
 
@@ -1407,7 +1368,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // Step 3c: SLOPE1 (G4)
             // Exact first packed slope_wdm6 surface for rain/snow/graupel.
             // ============================================================
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            ParallelForActiveCells(box,
+            [=] AMREX_GPU_DEVICE (int i, int j, int) -> bool { return has_precip_arr(i,j,k2d) != 0; },
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 Real rain_rslope, rain_rslopeb, rain_rslope2, rain_rslope3, rain_vt, rain_vtn;
                 Real snow_rslope, snow_rslopeb, snow_rslope2, snow_rslope3, snow_vt, snow_n0sfac;
                 Real graup_rslope, graup_rslopeb, graup_rslope2, graup_rslope3, graup_vt;
@@ -1462,7 +1425,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 fall_arr(i,j,k,2) = Real(0.0);
                 fallc_arr(i,j,k) = Real(0.0);
             });
-            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            ParallelForActiveColumns(box2d,
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool { return has_precip_arr(i,j,k2d) != 0; },
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 int mstep_loc = 1;
                 int numdt_loc = 1;
                 for (int kk = khi; kk >= klo; --kk) {
@@ -1671,6 +1636,10 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             });
             BL_PROFILE_VAR_STOP(prof_sg_sed);
 
+            // Sedimentation has moved the precipitation, so make a new list
+            ActiveCells precip_cells;
+            precip_cells.find(box, has_precip);
+
 
             // ============================================================
             // Step 3g: Second slope_wdm6 call after sedimentation (G6)
@@ -1678,7 +1647,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // ============================================================
 
             // Copy current state to temporary arrays (qrs_tmp, ncr_tmp)
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            precip_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 qrs_tmp_arr(i,j,k,0) = qr_arr(i,j,k);  // Fortran qrs(:,:,1)
                 qrs_tmp_arr(i,j,k,1) = qs_arr(i,j,k);  // Fortran qrs(:,:,2)
                 qrs_tmp_arr(i,j,k,2) = qg_arr(i,j,k);  // Fortran qrs(:,:,3)
@@ -1687,7 +1656,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
             // Call slope_wdm6: compute slope parameters for rain/snow/graupel
             // This parallels the Fortran call: slope_wdm6(qrs_tmp,ncr_tmp,...)
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            precip_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 Real rain_rslope, rain_rslopeb, rain_rslope2, rain_rslope3, rain_vt, rain_vtn;
                 Real snow_rslope, snow_rslopeb, snow_rslope2, snow_rslope3, snow_vt, snow_n0sfac;
                 Real graup_rslope, graup_rslopeb, graup_rslope2, graup_rslope3, graup_vt;
@@ -1739,7 +1708,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // ============================================================
             // Step 3h: G7 warm-phase snow/graupel melting
             // ============================================================
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            precip_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 // Warm-phase snow and graupel melting (t > t0c)
                 if (t_arr(i,j,k) > t0c) {
                     const Real supcol = t0c - t_arr(i,j,k);
@@ -1826,7 +1795,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // capture of `this` is needed on device.
             constexpr Real dicon_loc = dicon;
             constexpr Real dimax_loc = dimax;
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            ParallelForActiveCells(box,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool { return qi_arr(i,j,k) > Real(0.0); },
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 Real work1c = Real(0.0);
                 if (qi_arr(i,j,k) > Real(0.0)) {
                     const Real xni_safe = amrex::max(xni_arr(i,j,k), Real(1.0e-30));
@@ -1880,7 +1851,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     den_col(kk) = den_arr(i,j,k3);
                     denfac_col(kk) = denfac_arr(i,j,k3);
                     tk_col(kk) = t_arr(i,j,k3);
-                    work_col(kk) = work1c_arr(i,j,k3);
+                    work_col(kk) = (qi_arr(i,j,k3) > Real(0.0)) ? work1c_arr(i,j,k3) : Real(0.0);
                     rq_col(kk) = den_col(kk) * qi_arr(i,j,k3);
                     rq2_col(kk) = den_col(kk) * qi_arr(i,j,k3);
                 }
@@ -1971,6 +1942,57 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // Exact port of bounded Fortran block (lines 1189-1197)
             // ============================================================
 
+            // From here to G16a, a cell does nothing unless it has condensate, droplets or drops,
+            // or can form ice from vapor (pigen): every rate is zero, and the saturation values
+            // stay as they were set at the start of the minor step.
+            BL_PROFILE_VAR("WDM6::process_rates", prof_rates);
+            ActiveCells cells;
+            cells.find(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qc_arr(i,j,k) != Real(0.0) || qi_arr(i,j,k) != Real(0.0)
+                    || nc_arr(i,j,k) != Real(0.0) || has_precip(i,j,k)
+                    || (t_arr(i,j,k) < Real(t0c)
+                        && amrex::max(qv_arr(i,j,k), Real(qmin)) > qsati_arr(i,j,k));
+            });
+
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                praut_arr(i,j,k) = Real(0.0);
+                pracw_arr(i,j,k) = Real(0.0);
+                prevp_arr(i,j,k) = Real(0.0);
+                pidep_arr(i,j,k) = Real(0.0);
+                psdep_arr(i,j,k) = Real(0.0);
+                pgdep_arr(i,j,k) = Real(0.0);
+                pigen_arr(i,j,k) = Real(0.0);
+                psaut_arr(i,j,k) = Real(0.0);
+                pgaut_arr(i,j,k) = Real(0.0);
+                praci_arr(i,j,k) = Real(0.0);
+                piacr_arr(i,j,k) = Real(0.0);
+                niacr_arr(i,j,k) = Real(0.0);
+                psaci_arr(i,j,k) = Real(0.0);
+                pgaci_arr(i,j,k) = Real(0.0);
+                psacw_arr(i,j,k) = Real(0.0);
+                nsacw_arr(i,j,k) = Real(0.0);
+                pgacw_arr(i,j,k) = Real(0.0);
+                ngacw_arr(i,j,k) = Real(0.0);
+                paacw_arr(i,j,k) = Real(0.0);
+                naacw_arr(i,j,k) = Real(0.0);
+                pracs_arr(i,j,k) = Real(0.0);
+                psacr_arr(i,j,k) = Real(0.0);
+                nsacr_arr(i,j,k) = Real(0.0);
+                pgacr_arr(i,j,k) = Real(0.0);
+                ngacr_arr(i,j,k) = Real(0.0);
+                pgacs_arr(i,j,k) = Real(0.0);
+                pseml_arr(i,j,k) = Real(0.0);
+                nseml_arr(i,j,k) = Real(0.0);
+                pgeml_arr(i,j,k) = Real(0.0);
+                ngeml_arr(i,j,k) = Real(0.0);
+                psevp_arr(i,j,k) = Real(0.0);
+                pgevp_arr(i,j,k) = Real(0.0);
+                nrauto_arr(i,j,k) = Real(0.0);
+                nraccr_arr(i,j,k) = Real(0.0);
+                nccol_arr(i,j,k) = Real(0.0);
+                nrcol_arr(i,j,k) = Real(0.0);
+            });
+
             // ================================================================
             // G10a-G10d FUSED, matching the Fortran's single loop nest.
             //
@@ -1997,7 +2019,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // per-cell blocks that is the same state, and it is strictly closer
             // to the "immediate process-group boundary" the rule asks for.
             // ================================================================
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = t0c - t_arr(i,j,k);
                 Real xlf = xls - xl_arr(i,j,k);
                 if (supcol < Real(0.0)) xlf = xlf0;
@@ -2134,7 +2156,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // Step 3k: G10e Phase cleanup — clamp number concentrations non-negative
             // ============================================================
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 nc_arr(i,j,k) = amrex::max(nc_arr(i,j,k), Real(0.0));
                 nr_arr(i,j,k) = amrex::max(nr_arr(i,j,k), Real(0.0));
             });
@@ -2146,7 +2168,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
             // G11(a): Repack fields for slope recomputation (Fortran qrs_tmp/ncr_tmp)
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 qrs_tmp_arr(i,j,k,0) = qr_arr(i,j,k);   // qrs(:,:,1)
                 qrs_tmp_arr(i,j,k,1) = qs_arr(i,j,k);   // qrs(:,:,2)
                 qrs_tmp_arr(i,j,k,2) = qg_arr(i,j,k);   // qrs(:,:,3)
@@ -2154,7 +2176,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             });
 
             // G11(b): slope_wdm6-equivalent recompute for rain/snow/graupel
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 Real rain_rslope, rain_rslopeb, rain_rslope2, rain_rslope3, rain_vt, rain_vtn;
                 Real snow_rslope, snow_rslopeb, snow_rslope2, snow_rslope3, snow_vt, snow_n0sfac;
                 Real graup_rslope, graup_rslopeb, graup_rslope2, graup_rslope3, graup_vt;
@@ -2200,7 +2222,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
             // G11(c): avedia + rslopec/2/3 recompute (lamdac fallback branch)
             const Real cbrt24 = wdm6_default_real_pow(24.0, 0.3333333);
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 // avedia component from rain slope: avedia(:,:,2) = rslope(:,:,1) * (24.)^(1/3)
                 avedia_arr(i,j,k,1) = rslope_arr(i,j,k,0) * cbrt24;
 
@@ -2235,7 +2257,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // work1(:,:,1) = diffac(xl, p, t, den, qs(:,:,1), rv)
             // work1(:,:,2) = diffac(xls, p, t, den, qs(:,:,2), rv)
             // work2(:,:) = venfac(p, t, den, den0) [stored for G13a warm-rain rates]
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 // Recompute work1 diffusion coefficients using current state
                 if (i == diag_i && j == diag_j && k == diag_k) {
                 }
@@ -2256,15 +2278,16 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supsat = amrex::max(qv_arr(i,j,k), Real(qmin)) - qsatw_arr(i,j,k);
+                const Real qcr = (lmask_arr && lmask_arr(i,j,0) == 0) ? qc0_loc : qc1_loc;
                 const Real satdt = supsat / dtcld;
                 const Real lencon = wdm6_literal(2.7e-2) * den_arr(i,j,k) * qc_arr(i,j,k)
                     * (wdm6_literal(1.0e20/16.0) * rslopec2_arr(i,j,k) * rslopec2_arr(i,j,k)
                        - wdm6_literal(0.4));
                 const Real lenconcr = amrex::max(wdm6_literal(1.2) * lencon, Real(qcrmin));
 
-                if (qc_arr(i,j,k) > qcr_arr(i,j,k) && nc_arr(i,j,k) > Real(ncmin)) {
+                if (qc_arr(i,j,k) > qcr && nc_arr(i,j,k) > Real(ncmin)) {
                     // Fortran :1889
                     //   praut(i,k) = qck1*qci(i,k,1)**(7./3.)*ncr(i,k,2)**(-1./3.)
                     // Both exponents are unsuffixed, so they are float32 values
@@ -2362,7 +2385,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 const Real n0sfac = amrex::max(
                     amrex::min(std::exp(Real(alpha_wdm6) * supcol),
@@ -2476,7 +2499,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 const Real n0sfac = amrex::max(
                     amrex::min(std::exp(Real(alpha_wdm6) * supcol),
@@ -2562,7 +2585,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 const Real n0sfac = amrex::max(
                     amrex::min(std::exp(Real(alpha_wdm6) * supcol),
@@ -2690,7 +2713,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 if (supcol <= Real(0.0)) {
                     return;
@@ -2805,7 +2828,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
             const Real roqimax_loc = m_roqimax;
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
 
                 if (qi_arr(i,j,k) > Real(0.0)) {
@@ -2836,7 +2859,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 if (supcol < Real(0.0)) {
                     const Real n0sfac = amrex::max(
@@ -2879,7 +2902,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real qmin_l   = Real(qmin);
                 const Real qcrmin_l = Real(qcrmin);
                 const Real ncmin_l  = Real(ncmin);
@@ -3186,7 +3209,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             const Real xai = -dldti / Real(rv);
             const Real xbi = xai + hsub / (Real(rv) * ttp);
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real tr = ttp / t_arr(i,j,k);
                 Real qsw = use_shared_sat
                          ? Real(100.0) * erf_esatw(t_arr(i,j,k), sat_method)
@@ -3219,14 +3242,14 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             const Real g16a_cbrt24 = wdm6_default_real_pow(24.0, 0.3333333);
 
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 qrs_tmp_arr(i,j,k,0) = qr_arr(i,j,k);
                 qrs_tmp_arr(i,j,k,1) = qs_arr(i,j,k);
                 qrs_tmp_arr(i,j,k,2) = qg_arr(i,j,k);
                 ncr_tmp_arr(i,j,k)   = nr_arr(i,j,k);
             });
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 Real rain_rslope, rain_rslopeb, rain_rslope2, rain_rslope3, rain_vt, rain_vtn;
                 Real snow_rslope, snow_rslopeb, snow_rslope2, snow_rslope3, snow_vt, snow_n0sfac;
                 Real graup_rslope, graup_rslopeb, graup_rslope2, graup_rslope3, graup_vt;
@@ -3287,8 +3310,21 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // Morrison; the vapor-to-cloud mass and its heating would count
             // SHOC's condensation twice. Number is then only activated where
             // SHOC has made cloud water, so nc never runs ahead of qc.
+            BL_PROFILE_VAR_STOP(prof_rates);
+
+            // The rest does nothing in a cell with no cloud, ice or rain that is not
+            // supersaturated. It also clips negative vapor.
+            ActiveCells cond_cells;
+            cond_cells.find(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qc_arr(i,j,k) != Real(0.0) || nc_arr(i,j,k) != Real(0.0)
+                    || qi_arr(i,j,k) != Real(0.0)
+                    || qr_arr(i,j,k) != Real(0.0) || nr_arr(i,j,k) != Real(0.0)
+                    || qv_arr(i,j,k) < Real(0.0) || rhw_arr(i,j,k) > Real(1.0)
+                    || amrex::max(qv_arr(i,j,k), Real(qmin)) > qsatw_arr(i,j,k);
+            });
+
             const bool do_cond = m_do_cond;
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cond_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (rhw_arr(i,j,k) > Real(1.0) && (do_cond || qc_arr(i,j,k) > Real(qmin))) {
                     const Real ratio = rhw_arr(i,j,k) / Real(satmax);
                     const Real fraction = amrex::min(Real(1.0),
@@ -3329,7 +3365,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // in WSM6 and Morrison. qsatw_arr above is still needed by the other
             // kernels.
             if (m_do_cond) {
-                ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                cond_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     work1_arr(i,j,k,0) = wdm6_conden(
                         t_arr(i,j,k), qv_arr(i,j,k), qsatw_arr(i,j,k), xl_arr(i,j,k), cpm_arr(i,j,k),
                         Real(qmin), Real(rv));
@@ -3354,7 +3390,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             } else {
                 // Without the adjustment above, droplets whose cloud water SHOC
                 // has evaporated would never return their number to the CCN pool.
-                ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                cond_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     if (qc_arr(i,j,k) <= Real(qmin)) {
                         nn_arr(i,j,k) += nc_arr(i,j,k);
                         nc_arr(i,j,k) = Real(0.0);
@@ -3367,7 +3403,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             const Real g17_pidnr = Real(4.0) * pi_wdm6_loc * Real(denr);
 
 
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cond_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (qc_arr(i,j,k) <= Real(qmin)) qc_arr(i,j,k) = Real(0.0);
                 if (qi_arr(i,j,k) <= Real(qmin)) qi_arr(i,j,k) = Real(0.0);
 
