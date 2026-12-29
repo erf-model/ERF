@@ -6520,7 +6520,11 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | the bare soil's resistance and pore humidity behind        |                    |                  |
 |                                                    | Noah-MP's aerodynamic resistance under the canopy. The     |                    |                  |
 |                                                    | stomata, jarvis or ball_berry, then take the canopy air's  |                    |                  |
-|                                                    | humidity. No effect where the vegetated fraction is 0.     |                    |                  |
+|                                                    | humidity. Meant for ball_berry: over the grass of the case |                    |                  |
+|                                                    | TwoStream_NoahMP_vs_ForceRestore it brings the latent heat |                    |                  |
+|                                                    | closer to Noah-MP's with ball_berry and further from it    |                    |                  |
+|                                                    | with jarvis, where a NOTE says so at start-up. No effect   |                    |                  |
+|                                                    | where the vegetated fraction is 0.                         |                    |                  |
 |                                                    | Needs seb_vegetation_type; giving it as true otherwise     |                    |                  |
 |                                                    | stops at start-up. The 2D output                           |                    |                  |
 |                                                    | seb_ground_evaporation_share gives the soil's share of the |                    |                  |

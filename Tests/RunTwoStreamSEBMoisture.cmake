@@ -97,6 +97,16 @@ run_leg(veg_bb_under 0.25 ${soil} erf.radiation.seb_vegetation_type=10
         erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.1
         "erf.plot2d_vars_1=seb_t_sfc seb_q_sfc seb_lh latent_heat_flux q_surf seb_canopy_resistance seb_ground_evaporation_share")
 
+# Soil under the canopy is meant for Ball-Berry stomata: with Jarvis a NOTE says so.
+foreach(leg veg veg_bb veg_under veg_bb_under)
+    file(READ "${WORKING_DIRECTORY}/${leg}/simulation.log" _log)
+    string(FIND "${_log}" "seb_soil_under_canopy = true with erf.radiation.seb_stomatal_resistance = jarvis" _at)
+    if((leg STREQUAL "veg_under" AND _at EQUAL -1) OR
+       (NOT leg STREQUAL "veg_under" AND NOT _at EQUAL -1))
+        message(FATAL_ERROR "RunTwoStreamSEBMoisture.cmake: the NOTE on soil under a Jarvis canopy is missing or not expected in ${leg}/simulation.log")
+    endif()
+endforeach()
+
 # The deck without its erf.most.z0 line: the tables' 0.8 x 0.12 + 0.2 x 0.002 = 0.0964 m.
 file(READ "${INPUT}" deck)
 string(REGEX REPLACE "\nerf\\.most\\.z0[ \t]*=[^\n]*" "\n" deck_no_z0 "${deck}")

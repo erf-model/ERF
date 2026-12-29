@@ -190,6 +190,16 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
                                    : ", fixed for the run.\n");
             }
         }
+        if (seb_soil_under_canopy &&
+            seb_stomatal_resistance == SEBStomatalResistance::Jarvis &&
+            amrex::ParallelDescriptor::IOProcessor()) {
+            amrex::Print() << "NOTE: erf.radiation.seb_soil_under_canopy = true with "
+                              "erf.radiation.seb_stomatal_resistance = jarvis: the input is "
+                              "meant for ball_berry. Over the grass of the case "
+                              "TwoStream_NoahMP_vs_ForceRestore it brings the latent heat "
+                              "closer to Noah-MP's with ball_berry and further from it with "
+                              "jarvis.\n";
+        }
     }
     // The categories from the file feed the surface's moisture (and with
     // seb_heat_capacity_from_soil_water the heat capacity), and each refines the

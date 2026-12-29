@@ -763,9 +763,12 @@ ForceRestoreLand::set_model_time (int lev, double epoch_time)
         Abort("erf.radiation.seb_leaf_area_index_follows_date: the model date " + date +
               " of level " + std::to_string(lev) + " cannot be read");
     }
-    // The same date, so it can be read. Used only with erf.radiation.seb_soil_under_canopy.
-    amrex::ignore_unused(noahmp_stem_area_index_at(*veg, epoch_time, rc.rad_cons_lat < 0.0,
-                                                   m_sai[lev], date));
+    if (rc.seb_soil_under_canopy &&
+        !noahmp_stem_area_index_at(*veg, epoch_time, rc.rad_cons_lat < 0.0, m_sai[lev], date)) {
+        Abort("erf.radiation.seb_soil_under_canopy: the model date " + date +
+              " of level " + std::to_string(lev) +
+              " cannot be read for the stem area index");
+    }
     m_lai_time[lev] = epoch_time;
 }
 

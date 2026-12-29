@@ -1275,12 +1275,18 @@ and the surface mixing ratio is
 
 Without the soil's term, and with :math:`r_c` at a given humidity, this is the two-source form
 above. The stomata, Jarvis or Ball-Berry, take the humidity of the canopy air, so :math:`r_c`
-and :math:`q_c` are solved together, with a secant kept inside the bracket of the three mixing
-ratios. With Jarvis stomata the solution is unique. Ball-Berry stomata open in moister air, so more
+and :math:`q_c` are solved together. The solution lies between the least and the largest of the
+three mixing ratios. With Jarvis stomata the solution is unique. Ball-Berry stomata open in moister air, so more
 than one :math:`q_c` can balance: a few columns in 10\ :sup:`4` of random sweeps, whose latent heat
-differs by a factor of 2-3 between the solutions. The solver then takes one that depends on the
-column's present values only. Noah-MP forms :math:`q_c` with the saturated value
-:math:`q_\text{sat}` at the soil and applies :math:`\text{RH}_g` to the soil's flux alone, so
+differs by a factor of 2-3 between the solutions. The search therefore starts from the canopy air
+of the last step, taken from the last :math:`q_\text{surf}`, which the checkpoint holds. A column
+then usually keeps its solution from step to step. It can go to another, and its latent heat then
+changes in one step, when its own solution ceases to exist or comes close to the unstable one
+between two solutions, when the aerodynamic resistance changes much in one step (more easily at a
+small vegetated fraction), and when a regrid makes its level again, since
+:math:`q_\text{surf}` then starts from its initial value.
+
+Noah-MP forms :math:`q_c` with the saturated value :math:`q_\text{sat}` at the soil and applies :math:`\text{RH}_g` to the soil's flux alone, so
 that its fluxes balance only for :math:`\text{RH}_g = 1`, and it forms the stomatal resistance
 once per step, at the canopy air it already holds. :math:`r_\text{soil}` and :math:`\text{RH}_g`
 are those of the bare soil. :math:`r_u` is the aerodynamic resistance between the soil and the

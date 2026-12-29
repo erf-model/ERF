@@ -3677,7 +3677,12 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                 erf_canopy_air::Surface with_soil{};
                 if (soil_under_canopy) {
                     // The canopy air joins the leaves and the soil under them
-                    // (erf.radiation.seb_soil_under_canopy).
+                    // (erf.radiation.seb_soil_under_canopy). Where several humidities of the
+                    // canopy air balance, the search starts from the last step's, from q_surf,
+                    // which the checkpoint holds. A level that a regrid makes again starts
+                    // from the initial q_surf, and a ghost column no grid of the level holds
+                    // from its own, not from the valid column it copies.
+                    const Real q_surf_before = q_surf_arr(i,j,k);
                     const Real r_u = r_u_ustar / surface_layer_friction_velocity(
                         zref_arr(li,lj,k), z0_arr(li,lj,k), ustar_arr(li,lj,k),
                         umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
@@ -3686,10 +3691,12 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                     with_soil = r_c_arr
                         ? erf_canopy_air::surface_with_soil_under_canopy(
                               r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air,
+                              q_surf_before,
                               erf_canopy_air::BallBerryCanopy{
                                   leaf, moist_arr(li,lj,k,LeafAreaIndex), q_sat, RdoRv})
                         : erf_canopy_air::surface_with_soil_under_canopy(
                               r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air,
+                              q_surf_before,
                               erf_canopy_air::JarvisCanopy{
                                   moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
                                   moist_arr(li,lj,k,VaporDeficitParameter), q_sat});

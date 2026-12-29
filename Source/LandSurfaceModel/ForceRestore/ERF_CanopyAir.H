@@ -121,17 +121,22 @@ struct CanopyAir
  * Solve the balance of the canopy air (see the file comment) for its mixing ratio.
  *
  * For a given r_c the balance gives F(q) = the mean of q_air, q_ground and q_sat weighted by
- * the three conductances, so q_c = F(q_c) lies between the least and the largest of them, and
- * a secant kept inside that bracket finds it. With Jarvis stomata the solution is unique (the
- * leaves' flux never falls as the deficit grows). Ball-Berry stomata open in moister air, so
- * rarely (a few columns in 10^4 of random sweeps) more than one q_c balances; the one taken
- * then depends on the column's values alone, not on the step before.
+ * the three conductances, so q_c = F(q_c) lies between the least and the largest of them. With
+ * Jarvis stomata the solution is unique (the leaves' flux never falls as the deficit grows).
+ * Ball-Berry stomata open in moister air, so rarely (a few columns in 10^4 of random sweeps)
+ * more than one q_c balances. The search therefore starts at q_start, the canopy air of the
+ * step before, and goes the way the balance pulls it, in steps that double, until the balance
+ * changes sign; a secant kept inside the last step finds q_c. A column so usually keeps its
+ * solution from step to step. It can go to another when its own ceases to exist or comes close
+ * to the unstable one, or when q_start is far from it: after a large change in one step, more
+ * easily where few plants grow (the caller divides by the vegetated fraction).
  *
  * @param[in] r_a      aerodynamic resistance between the canopy air and the air above [s/m]
  * @param[in] r_ground resistance between the soil's pore air and the canopy air [s/m]
  * @param[in] q_ground mixing ratio of the soil's pore air [kg/kg]
  * @param[in] q_sat    saturation mixing ratio at the leaves [kg/kg]
  * @param[in] q_air    mixing ratio of the air above [kg/kg]
+ * @param[in] q_start  where the search starts [kg/kg]; q_air if it is not finite
  * @param[in] canopy   the canopy resistance [s/m] as a function of the mixing ratio at the leaf
  */
 template <typename Canopy>
@@ -142,6 +147,7 @@ solve_canopy_air (const amrex::Real r_a,
                   const amrex::Real q_ground,
                   const amrex::Real q_sat,
                   const amrex::Real q_air,
+                  const amrex::Real q_start,
                   const Canopy& canopy)
 {
     using amrex::Real;
@@ -155,14 +161,32 @@ solve_canopy_air (const amrex::Real r_a,
         air.q = (g_a * q_air + g_g * q_ground + g_c * q_sat) / (g_a + g_g + g_c);
         return air.q - q;
     };
-    Real lo = amrex::min(q_air, amrex::min(q_ground, q_sat));
-    Real hi = amrex::max(q_air, amrex::max(q_ground, q_sat));
+    const Real least = amrex::min(q_air, amrex::min(q_ground, q_sat));
+    const Real largest = amrex::max(q_air, amrex::max(q_ground, q_sat));
     const Real tol = Real(16.0) * std::numeric_limits<Real>::epsilon() *
-                     amrex::max(std::abs(lo), std::abs(hi));
-    Real f_lo = balance(lo);
-    if (!(f_lo > tol)) { return air; }
-    Real f_hi = balance(hi);
-    if (!(f_hi < -tol)) { return air; }
+                     amrex::max(std::abs(least), std::abs(largest));
+    // From q_start towards the end that the balance pulls to, until it changes sign.
+    Real q_near = amrex::Math::isfinite(q_start)
+                ? amrex::max(least, amrex::min(largest, q_start)) : q_air;
+    Real f_near = balance(q_near);
+    if (!(std::abs(f_near) > tol)) { return air; }
+    const bool up = f_near > Real(0.0);
+    const Real end = up ? largest : least;
+    Real step = Real(2.0) * std::abs(f_near);
+    Real q_far = end, f_far = f_near;
+    while (true) {
+        const bool last = !(step < std::abs(end - q_near));
+        q_far = last ? end : (up ? q_near + step : q_near - step);
+        f_far = balance(q_far);
+        if (!(std::abs(f_far) > tol)) { return air; }
+        if ((f_far > Real(0.0)) != up) { break; }
+        if (last) { return air; }
+        q_near = q_far;
+        f_near = f_far;
+        step *= Real(2.0);
+    }
+    Real lo = up ? q_near : q_far, f_lo = up ? f_near : f_far;
+    Real hi = up ? q_far : q_near, f_hi = up ? f_far : f_near;
     // Regula falsi with the Illinois step: halve the value of an end that stays twice.
     int kept = 0;
     for (int iter = 0; iter < 60; ++iter) {
@@ -202,7 +226,10 @@ struct Surface
  * soil's dry layer and the relative humidity RH_g of its pores are the same under the canopy
  * and beside it. Where r_u is large the result is that of two_source_surface_mixing_ratio.
  *
- * @param[in] r_u aerodynamic resistance between the soil and the canopy air [s/m]
+ * @param[in] r_u           aerodynamic resistance between the soil and the canopy air [s/m]
+ * @param[in] q_surf_before surface mixing ratio of the step before [kg/kg], from which the
+ *                          search for the canopy air starts: solved for q_c with the present
+ *                          values. It selects the solution only where there are several
  */
 template <typename Canopy>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -214,14 +241,16 @@ surface_with_soil_under_canopy (const amrex::Real r_a,
                                 const amrex::Real q_sat,
                                 const amrex::Real rh_ground,
                                 const amrex::Real q_air,
+                                const amrex::Real q_surf_before,
                                 const Canopy& canopy)
 {
     using amrex::Real;
     const Real f = amrex::max(Real(0.0), amrex::min(Real(1.0), f_veg));
     const Real rh = amrex::max(Real(0.0), amrex::min(Real(1.0), rh_ground));
     const Real q_ground = rh * q_sat;
-    const CanopyAir air = solve_canopy_air(r_a, r_u + r_soil, q_ground, q_sat, q_air, canopy);
     const Real bare = (Real(1.0) - f) * (q_ground - q_air) / (r_a + r_soil);
+    const Real q_start = (f > Real(0.0)) ? q_air + (q_surf_before - q_air - r_a * bare) / f : q_air;
+    const CanopyAir air = solve_canopy_air(r_a, r_u + r_soil, q_ground, q_sat, q_air, q_start, canopy);
     const Real under = f * (q_ground - air.q) / (r_u + r_soil);
     const Real leaves = f * (q_sat - air.q) / air.r_c;
     return {q_air + f * (air.q - q_air) + r_a * bare,

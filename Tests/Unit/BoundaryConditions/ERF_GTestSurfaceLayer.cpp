@@ -1206,7 +1206,7 @@ TEST(SurfaceLayer, SoilUnderCanopyEntersTheSurfaceMixingRatio)
     moisture.setVal(r_u_ustar, UnderCanopyResistance, 1);
     layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
     const auto jarvis = erf_canopy_air::surface_with_soil_under_canopy(
-        r_a, r_u_ustar / u_star, r_soil, f_veg, q_sat, rh, q_air,
+        r_a, r_u_ustar / u_star, r_soil, f_veg, q_sat, rh, q_air, q_air,
         erf_canopy_air::JarvisCanopy{r_c0, hs, q_sat});
     EXPECT_NEAR(qsurf->max(0), jarvis.q_surf, tol);
     EXPECT_NEAR(share.max(0), jarvis.ground_share, Real(10.0) * tol);
@@ -1224,7 +1224,7 @@ TEST(SurfaceLayer, SoilUnderCanopyEntersTheSurfaceMixingRatio)
                                     getTgivenRandRTh(rho, fields.cons.max(RhoTheta_comp), q_air),
                                     Real(1.0e5), Real(0.0), Real(20.0), Real(9.0), Real(273.0)};
     const auto ball_berry = erf_canopy_air::surface_with_soil_under_canopy(
-        r_a, r_u_ustar / u_star, r_soil, f_veg, q_sat, rh, q_air,
+        r_a, r_u_ustar / u_star, r_soil, f_veg, q_sat, rh, q_air, q_air,
         erf_canopy_air::BallBerryCanopy{leaf, Real(2.0), q_sat, RdoRv});
     // The leaf's pressure is the cell's here, half a cell's weight off: to 1 %.
     EXPECT_NEAR(r_c, ball_berry.r_c, Real(0.01) * ball_berry.r_c);
@@ -1242,10 +1242,65 @@ TEST(SurfaceLayer, SoilUnderCanopyEntersTheSurfaceMixingRatio)
     const auto first = erf_canopy_air::surface_with_soil_under_canopy(
         aerodynamic_resistance(layer->get_zref(0)->max(0), layer->get_z0(0)->max(0), Real(0.0),
                                KAPPA, first_u_star),
-        r_u_ustar / first_u_star, r_soil, f_veg, q_sat, rh, q_air,
+        r_u_ustar / first_u_star, r_soil, f_veg, q_sat, rh, q_air, q_air,
         erf_canopy_air::JarvisCanopy{r_c0, hs, q_sat});
     EXPECT_NEAR(qsurf->max(0), first.q_surf, tol);
     EXPECT_NEAR(share.max(0), first.ground_share, Real(10.0) * tol);
+}
+
+// Motivation: a Ball-Berry column can have more than one canopy air that balances (the column
+// of CanopyAir.FollowsOneOfSeveralSolutions). The surface layer must hand the solver the last
+// step's surface mixing ratio, so that the column keeps the solution it had.
+TEST(SurfaceLayer, SoilUnderCanopyKeepsTheLastSolution)
+{
+    using namespace erf_surface_moisture;
+    const std::string prefix = "unit_surface_layer_canopy_last_solution";
+    ScopedSurfaceLayerParams params(prefix.c_str());
+    const Orientation face(Direction::z, Orientation::low);
+    SurfaceLayerFields fields(make_qsurf_geometry(), true);
+    auto layer = fields.prepare_layer(face, active_faces({face}), prefix, true, false);
+    constexpr Real q_air = Real(0.0026);
+    fields.set_surface_cell_pressure(Real(1.0e5), q_air);
+    // The density of air at 300 K, the leaf's surroundings in the reference column.
+    const Real rho = Real(1.0e5) / (R_d * Real(300.0) * (Real(1.0) + RvoRd * q_air));
+    fields.cons.setVal(rho, Rho_comp, 1, fields.cons.nGrowVect());
+    fields.cons.setVal(rho * q_air, RhoQ1_comp, 1, fields.cons.nGrowVect());
+
+    MultiFab* qsurf = layer->get_q_surf(0);
+    MultiFab skin(qsurf->boxArray(), qsurf->DistributionMap(), 1, qsurf->nGrowVect());
+    skin.setVal(Real(300.0));
+    MultiFab moisture(qsurf->boxArray(), qsurf->DistributionMap(), NumComponents,
+                      qsurf->nGrowVect());
+    moisture.setVal(Real(1.0));
+    moisture.setVal(Real(4.0e4), SoilResistance, 1);
+    moisture.setVal(Real(0.0), VaporDeficitParameter, 1);
+    moisture.setVal(Real(25.0), LeafCapacity, 1);
+    moisture.setVal(Real(6.0), LeafSlope, 1);
+    moisture.setVal(Real(150.0), LeafLight, 1);
+    moisture.setVal(Real(2.0), LeafAreaIndex, 1);
+    moisture.setVal(Real(273.0), LeafMinTemperature, 1);
+    // r_a = 300 s/m and r_u = 6e4 s/m.
+    const Real u_star = aerodynamic_resistance(layer->get_zref(0)->max(0), layer->get_z0(0)->max(0),
+                                               Real(0.0), KAPPA, Real(1.0)) / Real(300.0);
+    moisture.setVal(Real(6.0e4) * u_star, UnderCanopyResistance, 1);
+    layer->get_mac_avg_ptr(0, 4)->setVal(q_air);
+    layer->get_mac_avg_ptr(0, 6)->setVal(Real(5.0));
+    layer->get_u_star(0)->setVal(u_star);
+    layer->get_olen(0)->setVal(Real(1.0e30));
+    std::unique_ptr<MultiFab> z_phys_nd;
+    layer->set_skin_temperature(0, &skin);
+    layer->set_skin_moisture(0, &moisture, true, nullptr, &moisture);
+
+    // All of the column is vegetated, so the surface mixing ratio is the canopy air's.
+    const auto after = [&] (const Real before) {
+        qsurf->setVal(before);
+        layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+        layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+        EXPECT_EQ(qsurf->min(0), qsurf->max(0));
+        return qsurf->max(0);
+    };
+    EXPECT_NEAR(after(Real(0.0067)), Real(0.0067), Real(3.0e-4));
+    EXPECT_NEAR(after(Real(0.0108)), Real(0.0108), Real(3.0e-4));
 }
 
 // Motivation: a terrain-following z-high boundary must use the local upper
