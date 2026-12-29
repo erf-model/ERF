@@ -739,6 +739,33 @@ public:
   amrex::Real seb_stem_area_index = -1.0;
 
   /**
+   * @brief Let the leaves hold water (ERF_ForceRestoreCanopyWater.H): the interception
+   * reservoir of Noilhan and Planton (1989), Sec. 5. Rain on the vegetated fraction and dew
+   * fill it, the wet part of the leaves evaporates at the potential rate while the rest
+   * transpires, dew forms at the potential rate, and the water above the capacity drips
+   * to the soil. Needs seb_vegetation_type (which needs seb_surface_layer_uses_moisture
+   * and seb_soil_type) and seb_precipitation_source = microphysics (the drip needs a soil
+   * that takes water). Not with seb_snow_enable or seb_soil_under_canopy. Default false:
+   * the rain reaches the soil, and a downward flux onto the leaves passes the stomata.
+   */
+  bool seb_canopy_interception = false;
+
+  /**
+   * @brief Water the leaves hold per unit of vegetated fraction times leaf area index
+   * [kg/m^2], the 0.2 mm of Noilhan and Planton (1989), Eq. (24). In (0, 2]. Used only
+   * with seb_canopy_interception (giving it otherwise stops at start-up).
+   */
+  amrex::Real seb_canopy_water_capacity_kg_m2 = 0.2;
+
+  /**
+   * @brief Water on the leaves at the start [kg/m^2 of ground], >= 0; the part above a
+   * column's capacity drips to the soil in the first step. A restart takes the
+   * checkpoint's. Used only with seb_canopy_interception (giving it otherwise stops at
+   * start-up). Default 0: dry leaves.
+   */
+  amrex::Real seb_canopy_water_initial_kg_m2 = 0.0;
+
+  /**
    * @brief Land roughness length [m] the coupled surface layer takes when erf.most.z0 is
    * not given (derived, not an input): with seb_surface_layer_uses_skin and seb_soil_type,
    * f_veg Z0MVT + (1 - f_veg) Z0SOIL from Noah-MP's tables (f_veg = 0 without
@@ -1325,6 +1352,9 @@ public:
    * - erf.radiation.seb_leaf_area_index_follows_date (bool, optional, default false; needs seb_vegetation_type and start_datetime; not with seb_leaf_area_index)
    * - erf.radiation.seb_soil_under_canopy (bool, optional, default false; needs seb_vegetation_type)
    * - erf.radiation.seb_stem_area_index (real, optional, default from the table at the start date, >= 0; needs seb_soil_under_canopy; not with seb_leaf_area_index_follows_date)
+   * - erf.radiation.seb_canopy_interception (bool, optional, default false; needs seb_vegetation_type and seb_precipitation_source = microphysics; not with seb_snow_enable or seb_soil_under_canopy)
+   * - erf.radiation.seb_canopy_water_capacity_kg_m2 (real, optional, default 0.2, in (0, 2]; needs seb_canopy_interception)
+   * - erf.radiation.seb_canopy_water_initial_kg_m2 (real, optional, default 0, >= 0; needs seb_canopy_interception)
    * - erf.radiation.seb_soil_type_from_file (bool, optional, default false)
    * - erf.radiation.seb_vegetation_type_from_file (bool, optional, default false)
    * - erf.radiation.seb_hfx_default (real, optional, default 0.0)

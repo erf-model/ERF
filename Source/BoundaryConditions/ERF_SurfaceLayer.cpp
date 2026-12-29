@@ -3568,6 +3568,14 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         ground_share == nullptr || (ground_share->boxArray() == moisture.boxArray() &&
                                     ground_share->DistributionMap() == moisture.DistributionMap()),
         "The soil's share of the latent heat is not on the layout of the skin moisture.");
+    // With the water on the leaves (erf.radiation.seb_canopy_interception), the share of
+    // the flux that leaves or enters it, on the same layout.
+    MultiFab* wet_share = (use_resistances && lev < static_cast<int>(m_skin_wet_share_lev.size()))
+                        ? m_skin_wet_share_lev[lev] : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        wet_share == nullptr || (wet_share->boxArray() == moisture.boxArray() &&
+                                 wet_share->DistributionMap() == moisture.DistributionMap()),
+        "The wet leaves' share of the latent heat is not on the layout of the skin moisture.");
     // The canopy resistance by Ball-Berry, written back for the output
     // (erf.radiation.seb_stomatal_resistance).
     MultiFab* ball_berry = (use_resistances && lev < static_cast<int>(m_skin_ball_berry_lev.size()))
@@ -3599,6 +3607,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         const auto moist_arr = moisture.const_array(mfi);
         const auto r_c_arr = ball_berry ? ball_berry->array(mfi) : Array4<Real>{};
         const auto share_arr = ground_share ? ground_share->array(mfi) : Array4<Real>{};
+        const auto wet_share_arr = wet_share ? wet_share->array(mfi) : Array4<Real>{};
         const auto cons_arr = cons_in.const_array(mfi);
         const auto z_arr    = (z_phys_nd) ? z_phys_nd->const_array(mfi) :
                                             Array4<const Real> {};
@@ -3712,15 +3721,37 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                 if (r_c_arr && i == li && j == lj) {
                     r_c_arr(i,j,k,CanopyResistanceWithoutVPD) = r_c;
                 }
-                q_surf_value = soil_under_canopy ? with_soil.q_surf
-                                                 : two_source_surface_mixing_ratio(
-                    r_a, r_c, moist_arr(li,lj,k,SoilResistance), f_veg, q_sat,
-                    moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
-                if (share_arr && i == li && j == lj) {
-                    share_arr(i,j,k) = soil_under_canopy ? with_soil.ground_share
-                                                         : two_source_ground_share(
+                // With erf.radiation.seb_canopy_interception the leaves hold water: the wet
+                // part evaporates at the potential rate, and dew forms at it (NP89
+                // Eqs. 29-31). The reservoir's share field says that it is on. Not with soil
+                // under the canopy (RadChoice stops that pair), and not in a column whose
+                // leaves can hold no water (no_wet_leaves), which keeps the dry-leaf form.
+                const bool wet_leaves = wet_share_arr && !soil_under_canopy &&
+                                        moist_arr(li,lj,k,WetLeafFraction) >= Real(0.0);
+                if (wet_share_arr && !wet_leaves && i == li && j == lj) {
+                    wet_share_arr(i,j,k) = Real(0.0);
+                }
+                if (wet_leaves) {
+                    const WetLeafFluxes fluxes = two_source_fluxes_with_wet_leaves(
+                        r_a, r_c, moist_arr(li,lj,k,SoilResistance), f_veg, q_sat,
+                        moist_arr(li,lj,k,GroundRelativeHumidity), q_air,
+                        moist_arr(li,lj,k,WetLeafFraction));
+                    q_surf_value = fluxes.surface_mixing_ratio(r_a, q_air);
+                    if (i == li && j == lj) {
+                        if (share_arr) { share_arr(i,j,k) = fluxes.ground_share(); }
+                        wet_share_arr(i,j,k) = fluxes.wet_share();
+                    }
+                } else {
+                    q_surf_value = soil_under_canopy ? with_soil.q_surf
+                                                     : two_source_surface_mixing_ratio(
                         r_a, r_c, moist_arr(li,lj,k,SoilResistance), f_veg, q_sat,
                         moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
+                    if (share_arr && i == li && j == lj) {
+                        share_arr(i,j,k) = soil_under_canopy ? with_soil.ground_share
+                                                             : two_source_ground_share(
+                            r_a, r_c, moist_arr(li,lj,k,SoilResistance), f_veg, q_sat,
+                            moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
+                    }
                 }
             } else {
                 q_surf_value = surface_mixing_ratio(moist_arr(li,lj,k,SoilFactor), q_sat, q_air);

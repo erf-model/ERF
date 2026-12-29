@@ -1248,6 +1248,130 @@ TEST(SurfaceLayer, SoilUnderCanopyEntersTheSurfaceMixingRatio)
     EXPECT_NEAR(share.max(0), first.ground_share, Real(10.0) * tol);
 }
 
+// Motivation: with water on the leaves (erf.radiation.seb_canopy_interception) the surface
+// layer must take the wet fraction from the moisture field, evaporate that part at the
+// potential rate (Noilhan and Planton 1989, Eqs. 29-30), take dew at the potential rate, and
+// write back the shares of the flux that the soil and the water on the leaves give. Without
+// the share field for the leaves the wet fraction in the field must not be read.
+TEST(SurfaceLayer, WetLeavesEnterTheSurfaceMixingRatio)
+{
+    using namespace erf_surface_moisture;
+    const std::string prefix = "unit_surface_layer_wet_leaves";
+    ScopedSurfaceLayerParams params(prefix.c_str());
+    const Orientation face(Direction::z, Orientation::low);
+    SurfaceLayerFields fields(make_qsurf_geometry(), true);
+    auto layer = fields.prepare_layer(face, active_faces({face}), prefix, true, false);
+    constexpr Real q_air = Real(0.012);
+    const Real t_skin = Real(300.0);
+    const Real u_star = Real(0.3);
+    fields.set_surface_cell_pressure(Real(1.0e5), q_air);
+
+    MultiFab* qsurf = layer->get_q_surf(0);
+    MultiFab skin(qsurf->boxArray(), qsurf->DistributionMap(), 1, qsurf->nGrowVect());
+    skin.setVal(t_skin);
+    MultiFab moisture(qsurf->boxArray(), qsurf->DistributionMap(), NumComponents,
+                      qsurf->nGrowVect());
+    const Real f_veg = Real(0.7), r_soil = Real(400.0), rh = Real(0.9);
+    const Real r_c = Real(120.0), wet = Real(0.4);
+    moisture.setVal(Real(1.0));
+    moisture.setVal(f_veg, VegetationFraction, 1);
+    moisture.setVal(r_c, CanopyResistanceWithoutVPD, 1);
+    moisture.setVal(r_soil, SoilResistance, 1);
+    moisture.setVal(rh, GroundRelativeHumidity, 1);
+    moisture.setVal(Real(0.0), VaporDeficitParameter, 1);
+    moisture.setVal(Real(0.0), UnderCanopyResistance, 1);
+    moisture.setVal(wet, WetLeafFraction, 1);
+    MultiFab ground(moisture.boxArray(), moisture.DistributionMap(), 1, 0);
+    MultiFab leaves(moisture.boxArray(), moisture.DistributionMap(), 1, 0);
+    ground.setVal(Real(-1.0));
+    leaves.setVal(Real(-1.0));
+    layer->get_mac_avg_ptr(0, 4)->setVal(q_air);      // reference-height mixing ratio
+    layer->get_mac_avg_ptr(0, 6)->setVal(Real(5.0));  // wind speed
+    layer->get_u_star(0)->setVal(u_star);
+    layer->get_olen(0)->setVal(Real(1.0e30));
+    std::unique_ptr<MultiFab> z_phys_nd;
+    layer->set_skin_temperature(0, &skin);
+
+    // Without the leaves' share field: the two-source form, whatever the wet fraction is.
+    layer->set_skin_moisture(0, &moisture, true, &ground);
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    const Real q_dry = qsurf->max(0);
+    const Real share_dry = ground.max(0);
+    const Real r_a = aerodynamic_resistance(layer->get_zref(0)->max(0), layer->get_z0(0)->max(0),
+                                            Real(0.0), KAPPA, u_star);
+    // The surface pressure is not the cell's: take q_sat from the two-source form itself.
+    Real q_sat = Real(0.0);
+    erf_qsatw(t_skin, Real(1000.0), q_sat, SolverChoice::saturation_method);
+    for (int n = 0; n < 2000; ++n) {
+        const Real got = two_source_surface_mixing_ratio(r_a, r_c, r_soil, f_veg, q_sat, rh, q_air);
+        q_sat *= (q_dry / got);
+    }
+    ASSERT_GT(q_sat, q_air);
+
+    const Real tol = sizeof(Real) == 8 ? Real(1.0e-10) : Real(1.0e-5);
+    // With it and dry leaves: the same mixing ratio and soil share to the bit, and no flux
+    // from the leaves' water.
+    moisture.setVal(Real(0.0), WetLeafFraction, 1);
+    layer->set_skin_moisture(0, &moisture, true, &ground, nullptr, &leaves);
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    EXPECT_EQ(qsurf->max(0), q_dry);
+    EXPECT_EQ(qsurf->min(0), q_dry);
+    EXPECT_EQ(ground.max(0), share_dry);
+    EXPECT_NEAR(leaves.max(0), Real(0.0), Real(1.0e-5));
+
+    // A column whose leaves can hold no water keeps the dry-leaf form, also for dew, and
+    // gives the reservoir nothing.
+    moisture.setVal(no_wet_leaves, WetLeafFraction, 1);
+    leaves.setVal(Real(-1.0));
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    EXPECT_EQ(qsurf->max(0), q_dry);
+    EXPECT_EQ(ground.max(0), share_dry);
+    EXPECT_EQ(leaves.max(0), Real(0.0));
+    EXPECT_EQ(leaves.min(0), Real(0.0));
+    // Without a canopy the soil's share is 1, as without the reservoir.
+    moisture.setVal(Real(0.0), VegetationFraction, 1);
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    EXPECT_EQ(ground.max(0), Real(1.0));
+    EXPECT_EQ(ground.min(0), Real(1.0));
+    moisture.setVal(f_veg, VegetationFraction, 1);
+
+    // Wet leaves: Eqs. 29-30, in closed form here.
+    moisture.setVal(wet, WetLeafFraction, 1);
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    const Real e_ground = (Real(1.0) - f_veg) * (rh * q_sat - q_air) / (r_a + r_soil);
+    const Real e_dry = f_veg * (Real(1.0) - wet) * (q_sat - q_air) / (r_a + r_c);
+    const Real e_wet = f_veg * wet * (q_sat - q_air) / r_a;
+    const Real e_all = e_ground + e_dry + e_wet;
+    EXPECT_NEAR(qsurf->max(0), q_air + r_a * e_all, tol);
+    EXPECT_EQ(qsurf->min(0), qsurf->max(0));
+    EXPECT_GT(qsurf->max(0), q_dry + Real(1.0e-4));
+    EXPECT_NEAR(leaves.max(0), e_wet / e_all, Real(1.0e-5));
+    EXPECT_NEAR(leaves.min(0), e_wet / e_all, Real(1.0e-5));
+    EXPECT_NEAR(ground.max(0), e_ground / e_all, Real(1.0e-5));
+    EXPECT_GT(leaves.max(0), Real(0.5));
+
+    // Dew: air moister than the saturated skin. All leaves take it at the potential rate,
+    // whatever the wet fraction, and the stomata pass none.
+    const Real q_moist = q_sat + Real(0.004);
+    layer->get_mac_avg_ptr(0, 4)->setVal(q_moist);
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    // The cell's vapor did not change, so the surface pressure and q_sat did not.
+    const Real d_ground = (Real(1.0) - f_veg) * (rh * q_sat - q_moist) / (r_a + r_soil);
+    const Real d_leaves = f_veg * (q_sat - q_moist) / r_a;
+    EXPECT_NEAR(qsurf->max(0), q_moist + r_a * (d_ground + d_leaves), tol);
+    EXPECT_NEAR(leaves.max(0), d_leaves / (d_ground + d_leaves), Real(1.0e-5));
+    EXPECT_NEAR(ground.max(0), d_ground / (d_ground + d_leaves), Real(1.0e-5));
+    const Real q_dew = qsurf->max(0);
+    moisture.setVal(Real(0.0), WetLeafFraction, 1);
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    EXPECT_EQ(qsurf->max(0), q_dew);
+    // Leaves that can hold none take the dew through the stomata: less of it.
+    moisture.setVal(no_wet_leaves, WetLeafFraction, 1);
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    EXPECT_GT(qsurf->max(0), q_dew + Real(1.0e-4));
+    EXPECT_EQ(leaves.max(0), Real(0.0));
+}
+
 // Motivation: a Ball-Berry column can have more than one canopy air that balances (the column
 // of CanopyAir.FollowsOneOfSeveralSolutions). The surface layer must hand the solver the last
 // step's surface mixing ratio, so that the column keeps the solution it had.

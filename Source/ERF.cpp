@@ -668,7 +668,10 @@ ERF::set_surface_layer_skin (int lev)
     surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev)),
                                      rc.seb_soil_type != 0,
                                      force_restore_land.seb_ground_evaporation_share(lev),
-                                     force_restore_land.seb_ball_berry_resistance(lev));
+                                     force_restore_land.seb_ball_berry_resistance(lev),
+                                     // With erf.radiation.seb_canopy_interception: the wet
+                                     // leaves' share of the flux, which turns them on.
+                                     force_restore_land.seb_canopy_water_share(lev));
 }
 
 // Start-up checks of the two-stream balance's coupling with the zlo surface layer, run

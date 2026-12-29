@@ -15,6 +15,7 @@
 
 #include <ERF_RadStruct.H>
 #include <ERF_LandSurface.H>
+#include <ERF_ForceRestoreCanopyWaterState.H>
 #include <ERF_ForceRestoreHydrologyState.H>
 #include <ERF_ForceRestorePrecipRate.H>
 #include <ERF_ForceRestoreSnowState.H>
@@ -343,6 +344,16 @@ public:
     [[nodiscard]] amrex::MultiFab* seb_ground_evaporation_share (int lev) noexcept;
 
     /**
+     * @brief With erf.radiation.seb_canopy_interception, the field the surface layer writes
+     * the wet leaves' share of the latent heat into (ForceRestoreCanopyWater::share, on the
+     * layout of seb_surface_moisture); nullptr without the reservoir. Handing it to
+     * SurfaceLayer::set_skin_moisture turns on the wet leaves there.
+     */
+    [[nodiscard]] amrex::MultiFab* seb_canopy_water_share (int lev) noexcept {
+        return active() ? m_canopy_water.share(lev) : nullptr;
+    }
+
+    /**
      * @brief With erf.radiation.seb_moisture_c1_from_soil and the soil map, print how many
      * land columns of level @p lev have a category without a texture in Noilhan and
      * Planton's Table 2 and so keep C1 = 1. step() calls it once per level. Public because
@@ -563,6 +574,10 @@ public:
     [[nodiscard]] const amrex::MultiFab* soil_ice (int lev) { return active() ? m_soil_ice.ice(lev) : nullptr; }
     [[nodiscard]] const amrex::MultiFab* soil_ice_totals (int lev) { return active() ? m_soil_ice.totals(lev) : nullptr; }
 
+    /** @brief The water on the leaves [kg/m^2] and its running totals (ForceRestoreCanopyWater::Total components) [kg/m^2]; nullptr without erf.radiation.seb_canopy_interception. Read-only: for output. */
+    [[nodiscard]] const amrex::MultiFab* canopy_water (int lev) { return active() ? m_canopy_water.water(lev) : nullptr; }
+    [[nodiscard]] const amrex::MultiFab* canopy_water_totals (int lev) { return active() ? m_canopy_water.totals(lev) : nullptr; }
+
     /**
      * @brief With erf.radiation.seb_snow_roughness, write the roughness length with snow
      * into @p z0 (ForceRestoreSnow::apply_roughness): it holds the snow-free roughness
@@ -679,6 +694,7 @@ private:
     bool m_snow_step_warned = false;                                // the step warning of seb_snow_ageing_enable was considered
     ForceRestoreSnow m_snow;                                        // snow water equivalent (ERF_ForceRestoreSnowState.H)
     ForceRestoreSoilIce m_soil_ice;                                 // frozen soil water (ERF_ForceRestoreSoilIceState.H)
+    ForceRestoreCanopyWater m_canopy_water;                         // water on the leaves (ERF_ForceRestoreCanopyWaterState.H)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_moisture;    // seb_surface_moisture (seb_surface_layer_uses_moisture)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_sw_down_restart; // shortwave down of the checkpoint, until the first radiation call (read_checkpoint)
     mutable std::unique_ptr<SEBTypeTablesOnDevice> m_type_tables;    // the category tables of seb_surface_moisture, the heat capacity and C1 from the soil and the leaf area index output, in device memory (a cache, made on first use)
