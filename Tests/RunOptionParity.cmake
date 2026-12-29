@@ -10,6 +10,10 @@
 # REQUIRE_ON_FILE, when given, is a path relative to each run directory that the "on" leg must
 # produce and the "off" leg must not.  Without it a misspelled option would leave both legs
 # identical and the test would pass while checking nothing.
+#
+# FCOMPARE_RTOL, when given, is for an option that computes the same answer in a different
+# order of operations: PLTFILE must then agree to that relative tolerance, and must NOT be
+# identical.  Identical plotfiles would mean that the other order of operations never ran.
 # -DX= defines X as empty, so test for a value, not for DEFINED
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ResolveExecutable.cmake")
@@ -90,15 +94,29 @@ if(NOT "${REQUIRE_ON_FILE}" STREQUAL "")
     endif()
 endif()
 
+set(rtol 0)
+if(NOT "${FCOMPARE_RTOL}" STREQUAL "")
+    set(rtol "${FCOMPARE_RTOL}")
+endif()
+
 execute_process(
     COMMAND ${launch_one} ${FCOMPARE} --abort_if_not_all_found
-            --rel_tol 0 --abs_tol 0
+            --rel_tol ${rtol} --abs_tol 0
             ${OFF_DIR}/${PLTFILE} ${ON_DIR}/${PLTFILE}
     WORKING_DIRECTORY "${WORKING_DIRECTORY}"
     OUTPUT_FILE "${WORKING_DIRECTORY}/parity.log"
     ERROR_FILE "${WORKING_DIRECTORY}/parity.log"
     RESULT_VARIABLE parity_result)
 if(NOT parity_result EQUAL 0)
-    message(FATAL_ERROR "RunOptionParity.cmake: ${PLTFILE} differs between the two runs, so the diagnostic changed the answer: ${parity_result} (see parity.log)")
+    message(FATAL_ERROR "RunOptionParity.cmake: ${PLTFILE} differs between the two runs by more than the relative tolerance ${rtol}, so the option changed the answer: ${parity_result} (see parity.log)")
+endif()
+if(NOT "${FCOMPARE_RTOL}" STREQUAL "")
+    # fcompare adds "to specified tolerances" only when some value differs
+    file(READ "${WORKING_DIRECTORY}/parity.log" parity_text)
+    if(NOT parity_text MATCHES "PLOTFILE AGREE to specified tolerances")
+        message(FATAL_ERROR "RunOptionParity.cmake: ${PLTFILE} is identical in the two runs, so '${ON_OPTIONS}' had no effect (see parity.log)")
+    endif()
+    message(STATUS "RunOptionParity: ${PLTFILE} agrees to ${rtol} with '${ON_OPTIONS}'")
+    return()
 endif()
 message(STATUS "RunOptionParity: ${PLTFILE} is unchanged by '${ON_OPTIONS}'")

@@ -1191,8 +1191,10 @@ endfunction(add_test_pi_drift)
 # "turning this output on does not change the answer": OFF_OPTIONS and ON_OPTIONS are the
 # two option sets, COMMON_OPTIONS go to both, and REQUIRE_ON_FILE names a file the on leg
 # must write and the off leg must not, so a misspelled option cannot pass as agreement.
+# FCOMPARE_RTOL is for an option that changes the answer by roundoff: PLTFILE must agree to that
+# relative tolerance and must not be identical.
 function(add_test_option_parity TEST_NAME TEST_FILES_DIR PLTFILE)
-    set(oneValueArgs "COMMON_OPTIONS" "OFF_OPTIONS" "ON_OPTIONS" "REQUIRE_ON_FILE" "RUN_TIMEOUT")
+    set(oneValueArgs "COMMON_OPTIONS" "OFF_OPTIONS" "ON_OPTIONS" "REQUIRE_ON_FILE" "RUN_TIMEOUT" "FCOMPARE_RTOL")
     cmake_parse_arguments(ADD_TEST_OP "" "${oneValueArgs}" "" ${ARGN})
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -1220,6 +1222,7 @@ function(add_test_option_parity TEST_NAME TEST_FILES_DIR PLTFILE)
         "-DOFF_OPTIONS=${ADD_TEST_OP_OFF_OPTIONS}"
         "-DON_OPTIONS=${ADD_TEST_OP_ON_OPTIONS}"
         "-DREQUIRE_ON_FILE=${ADD_TEST_OP_REQUIRE_ON_FILE}"
+        "-DFCOMPARE_RTOL=${ADD_TEST_OP_FCOMPARE_RTOL}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunOptionParity.cmake)
     set_tests_properties(${TEST_NAME}
         PROPERTIES
@@ -8316,6 +8319,47 @@ add_test_abort(InputSounding_TimesNotIncreasing ${_snd_dir} InputSoundingFineLev
 add_test_abort(InputSounding_TimesEqual ${_snd_dir} InputSoundingFineLevels.i
                "erf.input_sounding_time must be strictly increasing"
                "'erf.input_sounding_file=input_sounding_sfc300 input_sounding_sfc303' 'erf.input_sounding_time=0 0'")
+
+#=============================================================================
+# Combined advective and diffusive scalar fluxes
+#=============================================================================
+# erf.combine_scalar_fluxes adds the two fluxes of a scalar at each face and takes one
+# divergence instead of two, so it changes the answer by roundoff only.  Each test runs a deck
+# with the option off and on and requires the scalars to agree to 1e-9 but not to be identical;
+# identical plotfiles would mean that the combined path did not run.  The diffusion under test
+# changes these scalars by far more than 1e-9.  A single-precision build cannot separate the two.
+if(ERF_PRECISION STREQUAL "DOUBLE")
+  # Moist bubble with rain on two levels coupled two-way, so that the combined flux also goes
+  # through the flux registers, for each form of the equations
+  set(_cf_bubble "max_step=10 erf.plot_int_1=10 erf.check_int=-1 'amr.n_cell=100 4 48' erf.moisture_model=Kessler erf.moistscal_horiz_adv_type=WENO3 erf.moistscal_vert_adv_type=WENO3 erf.dynamic_viscosity=33.33 erf.alpha_T=33.33 erf.alpha_C=33.33 amr.max_level=1 'amr.ref_ratio_vect=2 1 2' erf.coupling_type=TwoWay erf.refinement_indicators=box1 erf.box1.max_level=1 'erf.box1.in_box_lo=6000 0 0' 'erf.box1.in_box_hi=14000 400 5000' 'erf.plot_vars_1=density theta qv qc'")
+  add_test_option_parity(CombinedFluxes_Compressible_TwoLevel MoistBubble "plt00010"
+      COMMON_OPTIONS "${_cf_bubble}"
+      OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+      ON_OPTIONS "erf.combine_scalar_fluxes=true"
+      FCOMPARE_RTOL "1.0e-9")
+  foreach(_cf_mode Anelastic PseudoIncompressible)
+    add_test_option_parity(CombinedFluxes_${_cf_mode}_TwoLevel MoistBubble "plt00010"
+        COMMON_OPTIONS "${_cf_bubble} erf.compressibility_type=${_cf_mode} erf.timestepping_type=RK2"
+        OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+        ON_OPTIONS "erf.combine_scalar_fluxes=true"
+        FCOMPARE_RTOL "1.0e-9")
+  endforeach()
+
+  # Open y boundaries, where the open-boundary operator replaces the advective tendency, with map
+  # factors that vary in x and y, a passive tracer and explicit vertical diffusion
+  add_test_option_parity(CombinedFluxes_OpenBC_MapFactor SuperCell_3D "plt00005"
+      COMMON_OPTIONS "max_step=5 erf.plot_int_1=5 'amr.n_cell=30 50 48' erf.test_mapfactor_amp=0.1 erf.vert_implicit_fac=0 'erf.plot_vars_1=density theta qv rhoadv_0'"
+      OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+      ON_OPTIONS "erf.combine_scalar_fluxes=true"
+      FCOMPARE_RTOL "1.0e-9")
+
+  # Turbulent kinetic energy with the Deardorff eddy diffusivity above a surface layer
+  add_test_option_parity(CombinedFluxes_Deardorff_SurfaceLayer ABL_MOST "plt00010"
+      COMMON_OPTIONS "'amr.n_cell=32 32 32' prob.U_0_Pert_Mag=1.0 prob.V_0_Pert_Mag=1.0 prob.W_0_Pert_Mag=0.5 'erf.plot_vars_1=density theta rhoKE'"
+      OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+      ON_OPTIONS "erf.combine_scalar_fluxes=true"
+      FCOMPARE_RTOL "1.0e-9")
+endif()
 
 #=============================================================================
 # Terrain: decomposition and station output over a hill

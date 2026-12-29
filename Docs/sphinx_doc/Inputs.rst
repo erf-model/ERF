@@ -121,6 +121,10 @@ Governing Equations
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.transport_scalar**        | transport the passive scalar component                   | Boolean            | true             |
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.combine_scalar_fluxes**   | advect and diffuse the slow scalars with one combined    | Boolean            | true             |
+|                                 | flux per face: faster on GPUs, and the same to roundoff. |                    |                  |
+|                                 | Used only with constant dz and no terrain or EB          |                    |                  |
++---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | **erf.use_lagged_delta_rt**     | use the lagged (rho*theta) increment in the fast         | Boolean            | true             |
 |                                 | integrator; may only be set to false when                |                    |                  |
 |                                 | ``terrain_type`` = ``MovingFittedMesh``                  |                    |                  |
