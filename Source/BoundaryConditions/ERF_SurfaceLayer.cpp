@@ -11,6 +11,7 @@
 #include "ERF_SurfaceMoisture.H"
 #include "ERF_BallBerry.H"
 #include "ERF_CanopyAir.H"
+#include "ERF_SkinMoistureFlux.H"
 #include "ERF_TerrainMetrics.H"
 #include "ERF_Wstar.H"
 #include <array>
@@ -3572,11 +3573,12 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
     // (erf.radiation.seb_stomatal_resistance).
     MultiFab* ball_berry = (use_resistances && lev < static_cast<int>(m_skin_ball_berry_lev.size()))
                          ? m_skin_ball_berry_lev[lev] : nullptr;
+    const auto *const tm_ptr   = m_ma.get_average(lev, 3); // reference-height theta
+    const auto *const tvm_ptr  = m_ma.get_average(lev, 5); // reference-height virtual theta
     const auto *const qvm_ptr  = m_ma.get_average(lev, 4); // reference-height mixing ratio
     const auto *const umm_ptr  = m_ma.get_average(lev, 6); // horizontal velocity magnitude
     const auto *const zref_ptr = m_ma.get_zref(lev);       // reference height
     const similarity_funs sfuns = m_sfuns;
-    constexpr Real wsmin = most_min_wind_speed; // the flux kernels' WSMIN
 
     for (MFIter mfi(*q_surf[lev]); mfi.isValid(); ++mfi)
     {
@@ -3602,48 +3604,51 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         const auto cons_arr = cons_in.const_array(mfi);
         const auto z_arr    = (z_phys_nd) ? z_phys_nd->const_array(mfi) :
                                             Array4<const Real> {};
+        const auto tm_arr   = tm_ptr->const_array(mfi);
+        const auto tvm_arr  = tvm_ptr->const_array(mfi);
         const auto qvm_arr  = qvm_ptr->const_array(mfi);
         const auto umm_arr  = umm_ptr->const_array(mfi);
         const auto zref_arr = zref_ptr->const_array(mfi);
         const auto z0_arr   = z_0[lev].const_array(mfi);
-        const auto ustar_arr = u_star[lev]->const_array(mfi);
-        const auto olen_arr = olen[lev]->const_array(mfi);
+        const auto t_surf_arr = t_surf[lev]->const_array(mfi);
+        const auto ustar_arr = u_star[lev]->array(mfi);
+        const auto olen_arr = olen[lev]->array(mfi);
+        // Present when the kernel adds w* to the wind
+        const auto pblh_arr = (m_include_wstar) ? pblh[lev]->const_array(mfi) : Array4<const Real> {};
 
         const SatMethod sat_method = SolverChoice::saturation_method;
-        ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        ParallelFor(gtbx & vbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            const int li = amrex::min(amrex::max(i, i_lo), i_hi);
-            const int lj = amrex::min(amrex::max(j, j_lo), j_hi);
-            const int is_land = (lmask_arr) ? lmask_arr(li,lj,0) : 1;
+            const int is_land = (lmask_arr) ? lmask_arr(i,j,0) : 1;
             if (!is_land) { return; }
             if (!have_rho_qv) {
-                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::no_moisture_comp, li, lj, klo);
+                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::no_moisture_comp, i, j, klo);
                 return;
             }
 
             // Surface pressure from the lowest cell, as for the skin temperature.
-            const Real rho = cons_arr(li,lj,klo,Rho_comp);
-            const Real rho_theta = cons_arr(li,lj,klo,RhoTheta_comp);
-            const Real rho_qv = cons_arr(li,lj,klo,RhoQ1_comp);
+            const Real rho = cons_arr(i,j,klo,Rho_comp);
+            const Real rho_theta = cons_arr(i,j,klo,RhoTheta_comp);
+            const Real rho_qv = cons_arr(i,j,klo,RhoQ1_comp);
             const Real delta_z = z_arr
-                ? Compute_Z_AtCellCenter(li,lj,klo,z_arr) -
-                  Compute_Z_AtWFace(li,lj,klo,z_arr)
+                ? Compute_Z_AtCellCenter(i,j,klo,z_arr) -
+                  Compute_Z_AtWFace(i,j,klo,z_arr)
                 : myhalf*dz;
-            const Real t_skin = skin_arr(li,lj,k);
-            const Real q_air = qvm_arr(li,lj,k);
+            const Real t_skin = skin_arr(i,j,k);
+            const Real q_air = qvm_arr(i,j,k);
             const auto pressure = erf_surface_temperature::diagnose_and_record_surface_pressure(
-                fail, true, li, lj, klo, rho, rho_theta, rho_qv,
+                fail, true, i, j, klo, rho, rho_theta, rho_qv,
                 true, have_rho_qv, delta_z, t_skin);
             if (pressure.error != erf_surface_temperature::SurfacePressureError::none) {
                 return;
             }
             if (!amrex::Math::isfinite(q_air)) {
-                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_q_air, li, lj, klo,
+                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_q_air, i, j, klo,
                     rho, rho_theta, rho_qv, t_skin, pressure.pressure, delta_z, q_air);
                 return;
             }
             if (!erf_surface_temperature::valid_temperature(t_skin)) {
-                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_skin_temperature, li, lj, klo,
+                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_skin_temperature, i, j, klo,
                     rho, rho_theta, rho_qv, t_skin, pressure.pressure, delta_z);
                 return;
             }
@@ -3652,86 +3657,72 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
 
             Real q_surf_value = Real(0.0);
             if (use_resistances) {
-                // The aerodynamic resistance the moisture flux will see (the surface_temp
-                // kernel's): the last u* and Obukhov length, or neutral before the first flux.
-                // That neutral guess takes the plane-averaged wind, not the w*-enhanced wind
-                // the kernel uses with include_wstar, so on the first step of such a run in
-                // light wind it is not the kernel's r_a; it is only a first guess, and from
-                // then on u* carries the enhancement.
-                const Real r_a = surface_layer_aerodynamic_resistance(
-                    sfuns, zref_arr(li,lj,k), z0_arr(li,lj,k), ustar_arr(li,lj,k),
-                    olen_arr(li,lj,k), umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
-                Real r_c = no_flux_resistance;
-                const Real f_veg = moist_arr(li,lj,k,VegetationFraction);
-                const Real r_u_ustar = moist_arr(li,lj,k,UnderCanopyResistance);
-                const bool soil_under_canopy = f_veg > Real(0.0) && r_u_ustar > Real(0.0);
-                erf_ball_berry::Leaf leaf{};
-                if (r_c_arr && f_veg > Real(0.0)) {
-                    leaf = erf_ball_berry::Leaf{
-                        moist_arr(li,lj,k,LeafLight), t_skin,
+                // The kernel's z/L depends on q_surf, and q_surf through the resistances on
+                // z/L: solve for both, and start the kernel (surface_temp) at that z/L
+                // (ERF_SkinMoistureFlux.H). Where several humidities of the canopy air
+                // balance, the search starts from the last step's, from q_surf, which the
+                // checkpoint holds. A level that a regrid makes again starts from the
+                // initial q_surf.
+                erf_skin_moisture::Sources src{};
+                src.q_sat = q_sat;
+                src.q_air = q_air;
+                src.q_surf_before = q_surf_arr(i,j,k);
+                src.f_veg = moist_arr(i,j,k,VegetationFraction);
+                src.r_soil = moist_arr(i,j,k,SoilResistance);
+                src.rh_ground = moist_arr(i,j,k,GroundRelativeHumidity);
+                src.r_u_ustar = moist_arr(i,j,k,UnderCanopyResistance);
+                src.r_c_without_vpd = moist_arr(i,j,k,CanopyResistanceWithoutVPD);
+                src.hs = moist_arr(i,j,k,VaporDeficitParameter);
+                src.use_ball_berry = static_cast<bool>(r_c_arr);
+                src.leaf_area_index = moist_arr(i,j,k,LeafAreaIndex);
+                if (r_c_arr && src.f_veg > Real(0.0)) {
+                    src.leaf = erf_ball_berry::Leaf{
+                        moist_arr(i,j,k,LeafLight), t_skin,
                         getTgivenRandRTh(rho, rho_theta, rho_qv / rho), pressure.pressure,
                         erf_ball_berry::leaf_relative_humidity(q_air, q_sat, RdoRv),
-                        moist_arr(li,lj,k,LeafCapacity), moist_arr(li,lj,k,LeafSlope),
-                        moist_arr(li,lj,k,LeafMinTemperature)};
+                        moist_arr(i,j,k,LeafCapacity), moist_arr(i,j,k,LeafSlope),
+                        moist_arr(i,j,k,LeafMinTemperature)};
                 }
-                erf_canopy_air::Surface with_soil{};
-                if (soil_under_canopy) {
-                    // The canopy air joins the leaves and the soil under them
-                    // (erf.radiation.seb_soil_under_canopy). Where several humidities of the
-                    // canopy air balance, the search starts from the last step's, from q_surf,
-                    // which the checkpoint holds. A level that a regrid makes again starts
-                    // from the initial q_surf, and a ghost column no grid of the level holds
-                    // from its own, not from the valid column it copies.
-                    const Real q_surf_before = q_surf_arr(i,j,k);
-                    const Real r_u = r_u_ustar / surface_layer_friction_velocity(
-                        zref_arr(li,lj,k), z0_arr(li,lj,k), ustar_arr(li,lj,k),
-                        umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
-                    const Real r_soil = moist_arr(li,lj,k,SoilResistance);
-                    const Real rh_ground = moist_arr(li,lj,k,GroundRelativeHumidity);
-                    with_soil = r_c_arr
-                        ? erf_canopy_air::surface_with_soil_under_canopy(
-                              r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air,
-                              q_surf_before,
-                              erf_canopy_air::BallBerryCanopy{
-                                  leaf, moist_arr(li,lj,k,LeafAreaIndex), q_sat, RdoRv})
-                        : erf_canopy_air::surface_with_soil_under_canopy(
-                              r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air,
-                              q_surf_before,
-                              erf_canopy_air::JarvisCanopy{
-                                  moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
-                                  moist_arr(li,lj,k,VaporDeficitParameter), q_sat});
-                    r_c = with_soil.r_c;
-                } else if (!r_c_arr) {
-                    r_c = canopy_resistance(
-                        moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
-                        moist_arr(li,lj,k,VaporDeficitParameter), q_sat, q_air);
-                } else if (f_veg > Real(0.0)) {
-                    r_c = erf_ball_berry::canopy_resistance(leaf, moist_arr(li,lj,k,LeafAreaIndex),
-                                                            no_flux_resistance);
-                }
-                if (r_c_arr && i == li && j == lj) {
-                    r_c_arr(i,j,k,CanopyResistanceWithoutVPD) = r_c;
-                }
-                q_surf_value = soil_under_canopy ? with_soil.q_surf
-                                                 : two_source_surface_mixing_ratio(
-                    r_a, r_c, moist_arr(li,lj,k,SoilResistance), f_veg, q_sat,
-                    moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
-                if (share_arr && i == li && j == lj) {
-                    share_arr(i,j,k) = soil_under_canopy ? with_soil.ground_share
-                                                         : two_source_ground_share(
-                        r_a, r_c, moist_arr(li,lj,k,SoilResistance), f_veg, q_sat,
-                        moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
+                src.set_canopy_resistance();
+                const erf_skin_moisture::Air air{
+                    zref_arr(i,j,k), z0_arr(i,j,k), umm_arr(i,j,k), tm_arr(i,j,k),
+                    tvm_arr(i,j,k), t_surf_arr(i,j,k), q_air, static_cast<bool>(pblh_arr),
+                    pblh_arr ? pblh_arr(i,j,k) : Real(bogus_large_value)};
+                const auto sol = erf_skin_moisture::solve(sfuns, src, air, ustar_arr(i,j,k),
+                                                          olen_arr(i,j,k));
+                q_surf_value = sol.surface.q_surf;
+                if (r_c_arr) { r_c_arr(i,j,k,CanopyResistanceWithoutVPD) = sol.surface.r_c; }
+                if (share_arr) { share_arr(i,j,k) = sol.surface.ground_share; }
+                // The kernel does not visit immersed columns (mask 2)
+                if (is_land == 1) {
+                    ustar_arr(i,j,k) = sol.u_star;
+                    olen_arr(i,j,k) = (sol.zeta != Real(0.0)) ? zref_arr(i,j,k) / sol.zeta
+                                                              : bogus_large_value;
                 }
             } else {
-                q_surf_value = surface_mixing_ratio(moist_arr(li,lj,k,SoilFactor), q_sat, q_air);
+                q_surf_value = surface_mixing_ratio(moist_arr(i,j,k,SoilFactor), q_sat, q_air);
             }
             if (!amrex::Math::isfinite(q_surf_value)) {
-                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_q_surf, li, lj, klo,
-                    rho, cons_arr(li,lj,klo,RhoTheta_comp), cons_arr(li,lj,klo,RhoQ1_comp),
+                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_q_surf, i, j, klo,
+                    rho, cons_arr(i,j,klo,RhoTheta_comp), cons_arr(i,j,klo,RhoQ1_comp),
                     t_skin, pressure.pressure, delta_z, q_air);
                 return;
             }
             q_surf_arr(i,j,k) = q_surf_value;
+        });
+
+        // The halo takes the nearest valid column, after the loop that writes those
+        ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        {
+            const int li = amrex::min(amrex::max(i, i_lo), i_hi);
+            const int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+            const int is_land = (lmask_arr) ? lmask_arr(li,lj,0) : 1;
+            if ((li == i && lj == j) || !is_land) { return; }
+            q_surf_arr(i,j,k) = q_surf_arr(li,lj,k);
+            if (use_resistances && is_land == 1) {
+                ustar_arr(i,j,k) = ustar_arr(li,lj,k);
+                olen_arr(i,j,k) = olen_arr(li,lj,k);
+            }
         });
     }
 }

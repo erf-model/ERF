@@ -8,6 +8,15 @@
        anelastic w is now within 6-13% (relative L2) of a converged compressible run over
        600 s and within 1-2% of pseudo-incompressible. Compressible and pseudo-
        incompressible levels do not change
+    -- Force-restore ground with erf.radiation.seb_surface_layer_uses_moisture and a soil type:
+       the surface mixing ratio is formed at the stability of the same step's flux, not the
+       last step's, and with the flux kernel's own lower limit of the log-law bracket. The
+       latent heat is then the sum of the soil's and the canopy's (but see Radiation.rst for
+       ball_berry with seb_soil_under_canopy). Over moist ground cooler than dry air in
+       light wind it no longer alternates from step to step (#5755). Runs with a soil type
+       change: by little where the flux was steady, and by up to a factor of 2 in light
+       unstable wind where the reference height is below about 7 roughness lengths. Runs
+       without one do not
     -- New input erf.radiation.seb_stomatal_resistance = jarvis (default) or ball_berry: the
        canopy resistance of the force-restore ground can follow photosynthesis and humidity,
        the leaf model of Noah-MP's default (its canopy-resistance option 1), in place of the

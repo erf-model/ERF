@@ -1404,10 +1404,11 @@ public:
    * flux uses. Without resistances: beta * q_sat(T_skin, p_s) + (1 - beta) * q_air
    * (erf_surface_moisture::surface_mixing_ratio) with beta the soil-water factor, so the
    * moisture flux is beta times the potential one. With resistances:
-   * erf_surface_moisture::two_source_surface_mixing_ratio of the aerodynamic resistance
-   * (from the last u* and Obukhov length; neutral before the first flux), the canopy
-   * resistance (Jarvis with its vapor-deficit factor, or Ball-Berry), the soil resistance
-   * and the soil pore air's relative humidity. Needs set_skin_temperature and the averages of this step.
+   * the mixing ratio that the soil and the canopy (Jarvis with its vapor-deficit factor, or
+   * Ball-Berry) give through their resistances and the aerodynamic one, solved together with
+   * the surface_temp kernel's z/L (erf_skin_moisture::solve). u* and the Obukhov length are
+   * then written too, and the kernel starts from them. Needs set_skin_temperature, the
+   * surface temperature and the averages of this step.
    *
    * @param[in] lev       level index
    * @param[in] cons_in   conserved state (surface pressure and q_air from the lowest cell)

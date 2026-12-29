@@ -224,7 +224,10 @@ struct Surface
  *
  * so that (q_surf - q_air) / r_a is the sum of the three fluxes. The resistance r_soil of the
  * soil's dry layer and the relative humidity RH_g of its pores are the same under the canopy
- * and beside it. Where r_u is large the result is that of two_source_surface_mixing_ratio.
+ * and beside it. Where r_u is large the soil under the leaves gives nothing and the form is
+ * that of two_source_surface_mixing_ratio, but with r_c at the canopy air's humidity, not the
+ * reference height's. The canopy air is the moister, so the leaves are more open here, most
+ * so over dense canopies in dry air.
  *
  * @param[in] r_u           aerodynamic resistance between the soil and the canopy air [s/m]
  * @param[in] q_surf_before surface mixing ratio of the step before [kg/kg], from which the

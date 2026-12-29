@@ -7,7 +7,7 @@ beta = clamp((q_s - wilt) / (fc - wilt), 0, 1) from the balance's soil water q_s
 balance drains q_s by the latent heat flux it removes. With a soil type, beta comes instead
 from Noah-MP's bare-soil resistance (and a canopy's with a vegetation type) in series with the
 aerodynamic one, the bare soil evaporating from its pore air (Noah-MP's relative humidity
-times q_sat). Given the 2D plotfiles (one per step) of eleven runs this asserts the
+times q_sat). Given the 2D plotfiles (one per step) of twelve runs this asserts the
 following. The runs are: three on the linear factor alone whose soil starts and restores at
 the wilting point (dry), at field capacity (wet) and in between (mid); mid's soil as a Noah-MP
 soil type (bare); bare with a vegetation type at fraction 0 (bare_f0); bare at the wilting
@@ -48,6 +48,9 @@ point (bare_dry); bare under vegetation (veg), and the same with Ball-Berry stom
    flux but not all of it (0 < seb_ground_evaporation_share < 1), more of it with Ball-Berry;
    the moister canopy air opens the Ball-Berry stomata (seb_canopy_resistance below veg_bb's,
    from step 2); and the water budget and drying of 4 hold.
+12. light_wind: over moist ground cooler than hot dry air in a light wind, the latent heat
+   changes by less than 10 % from one step to the next (the skin warms). With the surface mixing ratio formed at
+   the last step's aerodynamic resistance it alternated between about 20 and 1200 W/m^2.
 """
 
 import argparse
@@ -97,6 +100,11 @@ def main():
                         help='soil type and a vegetation type at fraction 0')
     parser.add_argument('--bare-dry-dir', required=True,
                         help='soil type at the wilting point, no vegetation')
+    parser.add_argument('--light-wind-dir', required=True,
+                        help='moist ground cooler than hot dry air in a light wind')
+    parser.add_argument('--light-wind-steps', type=int, required=True)
+    parser.add_argument('--light-wind-rtol', type=float, default=0.1,
+                        help='largest change of LE from one step to the next')
     parser.add_argument('--continuity-rtol', type=float, default=1.0e-12,
                         help='relative tolerance of bare_f0 = bare')
     parser.add_argument('--tables-dir', required=True,
@@ -123,12 +131,12 @@ def main():
 
     failures = []
 
-    def series(directory, variable):
+    def series(directory, variable, steps=args.steps):
         scratch = os.path.join(directory, 'moisture_slices')
         os.makedirs(scratch, exist_ok=True)
         return [mean_value(args.fextract, os.path.join(directory, f"plt2d{step:05d}"), variable,
                            os.path.join(scratch, f"{variable}_{step}.dat"))
-                for step in range(0, args.steps + 1)]
+                for step in range(0, steps + 1)]
 
     # 1 and 2
     le_dry = series(args.dry_dir, 'latent_heat_flux')
@@ -214,6 +222,18 @@ def main():
                             f"veg's {le_veg[n]:.4f}")
             break
     check_budget(args.veg_bb_dir, 'veg_bb', args.mid_q)
+
+    # 12
+    le_light = series(args.light_wind_dir, 'latent_heat_flux', args.light_wind_steps)
+    jumps = [abs(b - a) / max(abs(b), abs(a), args.min_le)
+             for a, b in zip(le_light[2:], le_light[3:])]
+    print(f"light_wind: LE {min(le_light[2:]):.2f}-{max(le_light[2:]):.2f} W/m^2 over steps "
+          f"2-{args.light_wind_steps}; largest change in a step {max(jumps):.2e}")
+    if not min(le_light[2:]) > args.min_le:
+        failures.append(f"light_wind: LE falls to {min(le_light[2:]):.3e} W/m^2")
+    if not max(jumps) < args.light_wind_rtol:
+        failures.append(f"light_wind: LE changes by {100.0 * max(jumps):.1f} % in one step: the "
+                        f"flux alternates")
 
     # 11
     gain = {}

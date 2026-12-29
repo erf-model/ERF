@@ -568,32 +568,25 @@ most_rib_zeta_is_root (const similarity_funs& sfuns, amrex::Real C, amrex::Real 
 }
 
 /**
- * Solve zeta = Rib (C - psi_m)^2 / (C - psi_h) of the prescribed-temperature kernels by
- * bracketing and bisection, with the Jimenez functions and the brackets of most_bracket.
+ * Find a root zeta = z/L of a residual by bracketing and bisection.
  *
- * The relaxed fixed-point iteration stalls where zeta - Rib F(zeta) nearly touches zero
- * without crossing it, which the Jimenez stable functions produce when z0 is comparable to or
- * above zref (C below about 1): each pass then moves zeta by about the tolerance. From zeta0
- * this steps, with doubling steps, in the direction the iteration moves until the residual
- * changes sign, and bisects that interval, so it returns the root the iteration was heading
- * to, or the next one past a near-touch. The first step is limited so that two nearby roots
- * are not stepped over together. The search stays within +-most_zeta_lim, and returns that
- * bound when no root lies inside it, as the prescribed-flux kernels bound zeta.
+ * From zeta0 this steps, with doubling steps, against the residual until it changes sign, and
+ * bisects that interval, so it returns the root a relaxed fixed-point iteration from zeta0
+ * heads to, or the next one past a near-touch. The first step is limited so that two nearby
+ * roots are not stepped over together. The search stays within +-most_zeta_lim, and returns
+ * that bound when no root lies inside it, as the prescribed-flux kernels bound zeta. A jump of
+ * the residual through zero is returned like a root.
  *
- * @param[in] sfuns similarity functions
- * @param[in] C     ln(zref/z0)
- * @param[in] Rib   bulk Richardson number
+ * @param[in] resid residual as a function of z/L, negative below the root and positive above
  * @param[in] zeta0 z/L to start from
  * @param[in] tol   width of the final interval
  */
+template <typename Residual>
 AMREX_GPU_HOST_DEVICE
 AMREX_FORCE_INLINE
 amrex::Real
-most_rib_zeta_bracketed (const similarity_funs& sfuns, amrex::Real C, amrex::Real Rib,
-                         amrex::Real zeta0, amrex::Real tol)
+most_zeta_bracketed (const Residual& resid, amrex::Real zeta0, amrex::Real tol)
 {
-    auto resid = [&] (amrex::Real zeta) { return most_rib_resid(sfuns, C, Rib, zeta); };
-
     amrex::Real a  = zeta0;
     amrex::Real ra = resid(a);
     if (ra == zero) { return a; }
@@ -642,6 +635,31 @@ most_rib_zeta_bracketed (const similarity_funs& sfuns, amrex::Real C, amrex::Rea
         ++n;
     }
     return myhalf * (a + b);
+}
+
+/**
+ * Solve zeta = Rib (C - psi_m)^2 / (C - psi_h) of the prescribed-temperature kernels by
+ * bracketing and bisection, with the Jimenez functions and the brackets of most_bracket
+ * (most_zeta_bracketed).
+ *
+ * The relaxed fixed-point iteration stalls where zeta - Rib F(zeta) nearly touches zero
+ * without crossing it, which the Jimenez stable functions produce when z0 is comparable to or
+ * above zref (C below about 1): each pass then moves zeta by about the tolerance.
+ *
+ * @param[in] sfuns similarity functions
+ * @param[in] C     ln(zref/z0)
+ * @param[in] Rib   bulk Richardson number
+ * @param[in] zeta0 z/L to start from
+ * @param[in] tol   width of the final interval
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+most_rib_zeta_bracketed (const similarity_funs& sfuns, amrex::Real C, amrex::Real Rib,
+                         amrex::Real zeta0, amrex::Real tol)
+{
+    auto resid = [&] (amrex::Real zeta) { return most_rib_resid(sfuns, C, Rib, zeta); };
+    return most_zeta_bracketed(resid, zeta0, tol);
 }
 
 /**
