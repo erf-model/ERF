@@ -522,6 +522,9 @@ ERF::ERF_shared ()
     }
 #endif
 
+    // erf.advance_atmosphere = false, now that the fire, flood and structure couplings exist
+    CheckAdvanceAtmosphere();
+
     native_shoc_driver.resize(nlevs_max);
     for (int lev = 0; lev <= max_level; ++lev) {
         if (solverChoice.turbChoice[lev].uses_native_shoc()) {

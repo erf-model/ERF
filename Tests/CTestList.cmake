@@ -3209,6 +3209,48 @@ add_test_r(Terrain2Lev_STF_transform         ""  "erf_exec" "plt00010")
 add_test_r(Terrain2Lev_CfZFaceOmega          ""  "erf_exec" "plt00010")
 add_test_r(RayleighDamping                   ""  "erf_exec" "plt00100")
 add_test_r(ScalarAdvectionUniformU           ""  "erf_exec" "plt00020")
+
+# erf.advance_atmosphere = false: the state of the atmosphere is held while the time advances.
+# The held run takes 4 steps of 1 s where the deck's CFL limit is about 1e-3 s; the plotfile
+# at step 4 must equal the one at step 0 exactly, the log must show TIME = 4 with DT = 1, a
+# control run with the atmosphere advancing must change the state, a held run restarted
+# from the control's checkpoint must end with the checkpoint's state, and a run restarted from
+# the held run's checkpoint with the atmosphere advancing must check erf.fixed_dt again
+# (RunHeldAtmosphere.cmake).
+function(add_test_held_atmosphere TEST_NAME TEST_FILES_DIR STEPS FIXED_DT EXPECTED_END)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/${TEST_FILES_DIR}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DSTEPS=${STEPS}"
+        "-DFIXED_DT=${FIXED_DT}"
+        "-DEXPECTED_END=${EXPECTED_END}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunHeldAtmosphere.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 900
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/held/simulation.log;${CURRENT_TEST_BINARY_DIR}/held/fcompare.log;${CURRENT_TEST_BINARY_DIR}/control/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/back/simulation.log")
+endfunction(add_test_held_atmosphere)
+add_test_held_atmosphere(HeldAtmosphere_ScalarAdvection ScalarAdvectionUniformU 4 1.0 "TIME = 4 DT = 1")
+add_test_abort(HeldAtmosphere_NeedsFixedDt ${CMAKE_CURRENT_SOURCE_DIR}/test_files/ScalarAdvectionUniformU
+               ScalarAdvectionUniformU.i
+               "erf.advance_atmosphere = false needs erf.fixed_dt"
+               "erf.advance_atmosphere=false")
+add_test_abort(HeldAtmosphere_NeedsOneLevel ${CMAKE_CURRENT_SOURCE_DIR}/test_files/ScalarAdvectionUniformU
+               ScalarAdvectionUniformU.i
+               "erf.advance_atmosphere = false needs amr.max_level = 0"
+               "erf.advance_atmosphere=false erf.fixed_dt=1.0 amr.max_level=1")
 add_test_r(ScalarAdvectionShearedU           ""  "erf_exec" "plt00080")
 add_test_r(ScalarAdvDiff_order2              ""  "erf_exec" "plt00020")
 add_test_r(ScalarAdvDiff_order3              ""  "erf_exec" "plt00020")

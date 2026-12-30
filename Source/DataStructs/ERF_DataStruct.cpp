@@ -707,6 +707,8 @@ SolverChoice::init_params (int max_level, std::string pp_prefix)
 
     pp.queryAdd("substepping_diag", substepping_diag);
 
+    pp.queryAdd("advance_atmosphere", advance_atmosphere);
+
     pp.queryAdd("beta_s", beta_s);
     beta_s_input = beta_s;
 

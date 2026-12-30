@@ -6443,7 +6443,98 @@ ERF::ReadParameters ()
     fixed_fast_dt_input = fixed_fast_dt;
 }
 
-// Read in some parameters from inputs file
+/**
+ * erf.advance_atmosphere = false holds the state of the atmosphere: abort on the inputs that
+ * need it to advance, or that would put a source into it. Called once the couplers exist.
+ */
+void
+ERF::CheckAdvanceAtmosphere () const
+{
+    if (solverChoice.advance_atmosphere) { return; }
+
+    if (fixed_dt[0] <= zero) {
+        Abort("erf.advance_atmosphere = false needs erf.fixed_dt: no flow is advanced, so there is"
+              " no CFL limit to set the time step from");
+    }
+    if (max_level > 0) {
+        Abort("erf.advance_atmosphere = false needs amr.max_level = 0: the held state is not"
+              " exchanged between levels");
+    }
+    // Data that ERF::timeStep and ERF::Evolve would still read each step and put into the state
+    if (solverChoice.use_real_bcs) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.use_real_bcs = true: the"
+              " boundary data would change the held state");
+    }
+    if (input_bndry_planes) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.input_bndry_planes = true:"
+              " the boundary planes would change the held state");
+    }
+    if (solverChoice.custom_binary_lateral_forcing || solverChoice.custom_binary_surface_forcing) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.custom_binary.lateral_forcing"
+              " or erf.custom_binary.surface_forcing: the forcing data would change the held state");
+    }
+    // Output that is accumulated inside the step that does not run
+    if (solverChoice.compute_mean_vars) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.compute_mean_vars = true:"
+              " the interval means are accumulated in the step of the atmosphere, which does not run");
+    }
+    if (solverChoice.time_avg_vel) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.time_avg_vel = true:"
+              " the average is accumulated in the step of the atmosphere, which does not run");
+    }
+    // The bin microphysics follows each step of the atmosphere from start to end
+    if (sbm_state_manager) {
+        Abort("erf.advance_atmosphere = false cannot be combined with the SBM microphysics:"
+              " its transport is advanced in the step of the atmosphere, which does not run");
+    }
+#ifdef ERF_USE_PARTICLES
+    if (m_use_tracer_particles ||
+        Microphysics::modelType(solverChoice.moisture_type) == MoistureModelType::Lagrangian) {
+        Abort("erf.advance_atmosphere = false does not move particles: remove them or set"
+              " erf.advance_atmosphere = true");
+    }
+#endif
+#ifdef ERF_USE_FIRE
+    if (m_fire_coupler) {
+        if (!m_fire_params.is_passive()) {
+            Abort("erf.advance_atmosphere = false needs erf.fire.coupling_type = passive, got \""
+                  + m_fire_params.coupling_type + "\": the held atmosphere cannot take the fire's fluxes");
+        }
+        if (m_fire_params.smoke_enable) {
+            Abort("erf.advance_atmosphere = false cannot be combined with erf.fire.smoke_enable = true:"
+                  " the smoke is carried by the atmosphere's scalar transport, which does not run");
+        }
+        if (m_fire_coupler->engine().wants_surface_precip()) {
+            Abort(std::string("erf.advance_atmosphere = false cannot give the fire engine ")
+                  + m_fire_coupler->engine().name() + " the rain it asks for: the microphysics does"
+                  " not run, so no rain accumulates. Choose a rain source in the engine's inputs"
+                  " that does not come from the atmosphere");
+        }
+    }
+#endif
+#ifdef ERF_USE_FLOOD
+    if (m_flood_coupler) {
+        Abort("erf.advance_atmosphere = false does not advance the flood coupling: set"
+              " erf.flood.enable = false or erf.advance_atmosphere = true");
+    }
+#endif
+#ifdef ERF_USE_MOVING_BODIES
+    if (m_structure_model) {
+        Abort("erf.advance_atmosphere = false does not advance the structure model: remove"
+              " erf.structures.model or set erf.advance_atmosphere = true");
+    }
+#endif
+
+    Print() << "erf.advance_atmosphere = false: the state of the atmosphere is held as initialized or"
+            << " restarted. Each step of erf.fixed_dt = " << fixed_dt[0] << " s advances the time"
+#ifdef ERF_USE_FIRE
+            << (m_fire_coupler ? " and the fire coupling" : "")
+#endif
+            << "; nothing else in the step of the atmosphere runs (dycore, microphysics, radiation,"
+            << " turbulence and surface schemes, forcing and nudging, wind farms), and"
+            << " erf.fixed_dt is not checked against the CFL limit." << std::endl;
+}
+
 void
 ERF::ParameterSanityChecks ()
 {
