@@ -8,10 +8,77 @@
 
 /**
  * Minimum wind speed [m/s] of the surface-layer flux kernels below (their WSMIN), and of
- * the resistance the two-stream skin moisture forms in
- * SurfaceLayer::fill_qsurf_with_skin_moisture to invert the surface_temp kernel's flux.
+ * the solve for the skin's surface mixing ratio with the surface_temp kernel's z/L
+ * (ERF_SkinMoistureFlux.H).
  */
 inline constexpr amrex::Real most_min_wind_speed = amrex::Real(0.1);
+
+// The pieces of the surface_temp kernel below are shared with erf_skin_moisture::solve
+// (ERF_SkinMoistureFlux.H), whose z/L the kernel must keep: change them for both.
+
+/**
+ * Surface mixing ratio of the surface_temp kernel's virtual temperature: the air's where none
+ * was given, since there is no flux then.
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+surface_temp_buoyant_q_surf (amrex::Real q_surf, amrex::Real q_air)
+{
+    return (q_surf > zero) ? q_surf : q_air;
+}
+
+/**
+ * Wind of the surface_temp kernel with the convective velocity scale (Beljaars 1995).
+ *
+ * @param[in] umm   averaged wind, without a floor [m/s]
+ * @param[in] wstar convective velocity scale [m/s]
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+surface_temp_wind (amrex::Real umm, amrex::Real wstar)
+{
+    const amrex::Real wind_min = most_min_wind_speed;
+    const amrex::Real gust = most_bjr_beta * wstar;
+    return amrex::max(std::sqrt(umm*umm + gust*gust), wind_min);
+}
+
+/**
+ * Convective velocity scale [m/s] of the surface_temp kernel (Beljaars 1995), from the
+ * virtual heat flux that a z/L and a wind without w* give.
+ *
+ * @param[in] sfuns  similarity functions
+ * @param[in] C      ln(zref/z0)
+ * @param[in] zeta   z/L
+ * @param[in] umm    wind without w*, floored [m/s]
+ * @param[in] kappa  von Karman constant
+ * @param[in] tm     potential temperature at zref [K]
+ * @param[in] tvm    virtual potential temperature at zref [K]
+ * @param[in] qvm    mixing ratio at zref [kg/kg]
+ * @param[in] t_surf surface potential temperature [K]
+ * @param[in] dqv    mixing ratio at zref less the surface's [kg/kg]
+ * @param[in] pblh   boundary layer height [m]
+ * @param[in] qflux_given moisture flux to use in place of the one from dqv, or nullptr
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+surface_temp_wstar (const similarity_funs& sfuns, amrex::Real C, amrex::Real zeta,
+                    amrex::Real umm, amrex::Real kappa, amrex::Real tm, amrex::Real tvm,
+                    amrex::Real qvm, amrex::Real t_surf, amrex::Real dqv, amrex::Real pblh,
+                    const amrex::Real* qflux_given = nullptr)
+{
+    // NOTE: Thv flux is lagged, similar to WRF
+    const amrex::Real psi_m = sfuns.calc_psi_m2(zeta);
+    const amrex::Real psi_h = sfuns.calc_psi_h2(zeta);
+    const amrex::Real ustar = kappa * umm / most_bracket(C, psi_m);
+    const amrex::Real tstar = kappa * (tm - t_surf) / most_bracket(C, psi_h);
+    const amrex::Real qflux = (qflux_given) ? *qflux_given :
+                              -ustar * kappa * dqv / most_bracket(C, psi_h);
+    const amrex::Real tflux = -ustar*tstar*(one + epsv*qvm) + epsv*tm*qflux;
+    return calc_wstar(tflux, pblh, tvm);
+}
 
 /**
  * Adiabatic with constant roughness
@@ -1331,15 +1398,8 @@ struct surface_temp
         // Water vapor in the atmosphere and at the surface
         const amrex::Real qv_a_raw = qvm_arr(i,j,k);
         const amrex::Real qv_s_raw = q_surf_arr(i,j,k);
-        amrex::Real qv_s, qv_a;
-        if (qv_s_raw > zero) {
-            qv_s = qv_s_raw;
-        } else {
-            // First iteration and no qv_surf was specified
-            // Use mean since there will be no flux
-            qv_s = qv_a_raw;
-        }
-        qv_a = qv_a_raw;
+        amrex::Real qv_s = surface_temp_buoyant_q_surf(qv_s_raw, qv_a_raw);
+        amrex::Real qv_a = qv_a_raw;
 
         amrex::Real thv_s = t_surf_arr(i,j,k) * (one + epsv*qv_s);
         amrex::Real thv_a =     tm_arr(i,j,k) * (one + epsv*qv_a);
@@ -1356,24 +1416,15 @@ struct surface_temp
 
         // update w* and Umagmean from Beljaars (1995)
         if (w_star_arr) {
-            // NOTE: Thv flux is lagged, similar to WRF
-            psi_m = sfuns.calc_psi_m2(zeta);
-            psi_h = sfuns.calc_psi_h2(zeta);
-            amrex::Real ustar = mdata.kappa * umm / most_bracket(C, psi_m);
-            amrex::Real tstar = mdata.kappa * (tm_arr(i,j,k) - t_surf_arr(i,j,k)) / most_bracket(C, psi_h);
-            amrex::Real qflux = (spec_qflux) ? mdata.surf_moist_flux :
-                                 -ustar * mdata.kappa * (qv_a - qv_s) / most_bracket(C, psi_h);
-            amrex::Real tflux = -ustar*tstar*(one + epsv*qvm_arr(i,j,k)) + epsv*tm_arr(i,j,k)*qflux;
-            w_star_arr(i,j,k) = calc_wstar(tflux, pblh_arr(i,j,k), tvm_arr(i,j,k));
-            amrex::Real wstar = mdata.Bjr_beta * w_star_arr(i,j,k);
-            umm = std::sqrt(umm_arr(i,j,k)*umm_arr(i,j,k) + wstar*wstar);
-            umm = std::max(umm, WSMIN);
+            w_star_arr(i,j,k) = surface_temp_wstar(
+                sfuns, C, zeta, umm, mdata.kappa, tm_arr(i,j,k), tvm_arr(i,j,k), qvm_arr(i,j,k),
+                t_surf_arr(i,j,k), qv_a - qv_s, pblh_arr(i,j,k),
+                spec_qflux ? &mdata.surf_moist_flux : nullptr);
+            umm = surface_temp_wind(umm_arr(i,j,k), w_star_arr(i,j,k));
         }
 
         // Bulk Richardson number w/ moisture
-        Rib = ( (mdata.gravity * zref) / t_mean ) *
-              ( (thv_a - thv_s) / (umm * umm) );
-        Rib = std::min(std::max(Rib,-amrex::Real(4.0)),amrex::Real(4.0));
+        Rib = most_bulk_richardson(mdata.gravity, zref, t_mean, thv_a, thv_s, umm);
 
         // Fixed point iteration on zeta
         const amrex::Real zeta_start = zeta;

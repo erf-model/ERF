@@ -6590,6 +6590,32 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | seb_leaf_area_index_follows_date (the stem area index then |                    |                  |
 |                                                    | follows the date too), stops at start-up                   |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_canopy_interception**          | Let the leaves hold water (Noilhan and Planton 1989, Sec.  | Boolean            | false            |
+|                                                    | 5): they take the vegetated fraction of the rain and the   |                    |                  |
+|                                                    | dew, the wet part evaporates at the potential rate, and    |                    |                  |
+|                                                    | the water above the capacity drips to the soil. With dry   |                    |                  |
+|                                                    | leaves, an upward vapor flux and no rain the answers do    |                    |                  |
+|                                                    | not change. Needs seb_vegetation_type and                  |                    |                  |
+|                                                    | seb_precipitation_source = microphysics; stops at start-up |                    |                  |
+|                                                    | with seb_snow_enable or seb_soil_under_canopy. The water   |                    |                  |
+|                                                    | and its totals are checkpointed. 2D outputs                |                    |                  |
+|                                                    | seb_canopy_water, seb_wet_leaf_fraction and                |                    |                  |
+|                                                    | seb_canopy_*_total                                         |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_canopy_water_capacity_kg_m2**  | Water the leaves hold per unit of leaf area [kg/m²]: the   | Real in (0, 2]     | 0.2              |
+|                                                    | most water on the leaves is this times the vegetated       |                    |                  |
+|                                                    | fraction times the leaf area index (their Eq. 24). Used    |                    |                  |
+|                                                    | only with seb_canopy_interception; giving it otherwise     |                    |                  |
+|                                                    | stops at start-up                                          |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_canopy_water_initial_kg_m2**   | Water on the leaves at the start [kg/m² of ground], the    | Real >= 0          | 0                |
+|                                                    | same in every column; water above a column's capacity      |                    |                  |
+|                                                    | drips to the soil in the first step, and a building        |                    |                  |
+|                                                    | footprint or a water column drops it. Not read on a restart|                    |                  |
+|                                                    | from a checkpoint that holds the water. Used only with     |                    |                  |
+|                                                    | seb_canopy_interception; giving it otherwise stops at      |                    |                  |
+|                                                    | start-up                                                   |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_diagnostic_enable**            | Enable diagnostic SEB residual computation                 | Boolean            | false            |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_prognostic_enable**            | Enable prognostic SEB surface T_s and q_s evolution        | Boolean            | false            |

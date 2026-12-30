@@ -300,7 +300,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``kg/m^2``
      - ``FillMinus999WhenUnavailable``
-     - Rain the two-stream force-restore hydrology has taken in since the start
+     - Rain the two-stream force-restore hydrology has taken in since the start; with erf.radiation.seb_canopy_interception the rain above the leaves
    * - ``seb_runoff_total``
      - ``Radiation``
      - ``kg/m^2``
@@ -376,6 +376,36 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``kg/m^2``
      - ``FillMinus999WhenUnavailable``
      - Ice melted in the layer below the surface layer of the two-stream force-restore soil since the start
+   * - ``seb_canopy_water``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Water on the leaves of the two-stream force-restore surface, per unit of ground (erf.radiation.seb_canopy_interception)
+   * - ``seb_wet_leaf_fraction``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Fraction of the leaves under a film of water, as last handed to the surface layer: that of the water one step earlier, 0 in a plotfile written at a restart, -1 in a column without a canopy or leaf area, on water and on a building footprint (erf.radiation.seb_canopy_interception)
+   * - ``seb_canopy_intercepted_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Rain that fell on the leaves of the two-stream force-restore surface since the start
+   * - ``seb_canopy_dew_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Dew the leaves of the two-stream force-restore surface took since the start
+   * - ``seb_canopy_evaporation_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Water evaporated from the leaves of the two-stream force-restore surface since the start
+   * - ``seb_canopy_drip_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Water that dripped from the leaves of the two-stream force-restore surface to the soil since the start
    * - ``seb_soil_factor``
      - ``Radiation``
      - ``1``

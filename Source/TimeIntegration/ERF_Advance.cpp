@@ -229,7 +229,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
             double elapsed_time_since_start_low = time;
 #endif
             if (static_cast<int>(ori) == Orientation::zlo()) {
-                set_surface_layer_skin(lev);
+                // The force-restore update after the dycore takes the step dt_lev
+                set_surface_layer_skin(lev, static_cast<Real>(dt_lev));
                 set_surface_layer_snow_roughness(lev);
             }
             m_SurfaceLayer[ori]->update_fluxes(lev, time, elapsed_time_since_start_low,
