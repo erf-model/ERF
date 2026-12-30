@@ -82,6 +82,37 @@ sedimentation_add_column_sums (const amrex::Array4<amrex::Real>& sed, int n,
 }
 
 /**
+ * Add what one level contributes to the face fluxes of sed (see sedimentation_add_column_sums):
+ * the sum before the step minus the sum after it. For a single pass from the top down that
+ * updates the state as it goes; before and after hold the running sums and start from zero.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void
+sedimentation_add_level (const amrex::Array4<amrex::Real>& sed, int n, int i, int j, int k,
+                         amrex::Real w_before, amrex::Real w_after,
+                         amrex::Real& before, amrex::Real& after) noexcept
+{
+    before += w_before;
+    after  += w_after;
+    sed(i,j,k,n) = (sed(i,j,k,n) + before) - after;
+}
+
+/**
+ * Number of levels, counted up from klo, that sedimentation has to treat in a column whose
+ * highest level that holds anything is ktop.
+ *
+ * That is up to ktop, plus two empty levels (as far as khi allows). The levels above are empty
+ * and stay so. With two empty levels on top, the interface winds and departure points come out
+ * the same as they would for the whole column.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+int
+sedimentation_num_levels (int klo, int khi, int ktop) noexcept
+{
+    return amrex::min(ktop + 2, khi) - klo + 1;
+}
+
+/**
  * Does any box of ba stop short of the domain [k_lo, k_hi] in z?  Only then can a box sit
  * on another, and only then does a column sedimentation (Kessler, SAM's IceFall and
  * PrecipFall) read a z ghost cell that another box owns and so need to fill its z ghosts.
