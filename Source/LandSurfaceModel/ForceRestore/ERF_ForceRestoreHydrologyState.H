@@ -105,7 +105,14 @@ public:
      *                  with C1 (ForceRestoreLand), or nullptr: 1. Where C1 is active, the
      *                  snow layer's sublimation enters q_s at this share and q_deep in full;
      *                  the balance took the rest of that water from the column alone
-     * @return the step's domain sums, reduced over ranks
+     * @param canopy_water what the water on the leaves hands the soil this step [kg/m^2],
+     *                  in the components of ForceRestoreCanopyWater::SoilWater, or nullptr
+     *                  (ERF_ForceRestoreCanopyWaterState.H): its throughfall enters in
+     *                  place of the rain, and the soil's evaporation is E less the vapor
+     *                  the leaves gave. The Rain total keeps the rain above the leaves. It
+     *                  needs prm.rain, which the step asserts
+     * @return the step's domain sums, reduced over ranks; with @p canopy_water the
+     *         evaporation is the soil's
      */
     StepSums step (int lev, const amrex::MultiFab& t_s, amrex::MultiFab& q_s,
                    amrex::MultiFab& q_deep, amrex::MultiFab& t_deep,
@@ -116,7 +123,8 @@ public:
                    const amrex::iMultiFab* land_mask = nullptr,
                    const amrex::MultiFab* soil_ice = nullptr,
                    const amrex::MultiFab* c1 = nullptr,
-                   const amrex::MultiFab* ground_share = nullptr);
+                   const amrex::MultiFab* ground_share = nullptr,
+                   const amrex::MultiFab* canopy_water = nullptr);
 
     /** @brief The running totals (Total components) [kg/m^2], or nullptr. */
     [[nodiscard]] amrex::MultiFab* totals (int lev) noexcept {

@@ -213,6 +213,10 @@ struct Surface
     amrex::Real q_surf;       ///< surface mixing ratio [kg/kg]
     amrex::Real ground_share; ///< the soil's share of the flux, bare and under the canopy [1]
     amrex::Real r_c;          ///< canopy resistance at the canopy air's humidity [s/m]
+    /// With water on the leaves (erf_surface_moisture::WetLeafFluxes): the leaves' share of
+    /// the flux, and the part of their flux the share does not carry [kg/kg m/s]; 0 without
+    amrex::Real wet_share = amrex::Real(0.0);
+    amrex::Real wet_remainder = amrex::Real(0.0);
 };
 
 /**

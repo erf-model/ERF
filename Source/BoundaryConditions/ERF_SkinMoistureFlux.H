@@ -77,9 +77,23 @@ struct Sources
         }
         // Without soil under the leaves the canopy resistance does not depend on r_a
         const amrex::Real r_c = r_c_alone;
+        if (wet_leaves >= amrex::Real(0.0)) {
+            // Water on the leaves (erf.radiation.seb_canopy_interception): the wet part
+            // evaporates at the potential rate, held to wet_limit, and dew forms at it
+            const WetLeafFluxes fluxes = two_source_fluxes_with_wet_leaves(
+                r_a, r_c, r_soil, f_veg, q_sat, rh_ground, q_air, wet_leaves, wet_limit);
+            return {fluxes.surface_mixing_ratio(r_a, q_air), fluxes.ground_share(), r_c,
+                    fluxes.wet_share(), fluxes.wet_remainder()};
+        }
         return {two_source_surface_mixing_ratio(r_a, r_c, r_soil, f_veg, q_sat, rh_ground, q_air),
                 two_source_ground_share(r_a, r_c, r_soil, f_veg, q_sat, rh_ground, q_air), r_c};
     }
+
+    /// Fraction of the leaves under water, or no_wet_leaves: dry leaves. Not used with soil
+    /// under the canopy (RadChoice stops that pair).
+    amrex::Real wet_leaves = erf_surface_moisture::no_wet_leaves;
+    /// Largest upward flux of the wet leaves [kg/kg m/s], or no_wet_leaf_limit: no limit
+    amrex::Real wet_limit = erf_surface_moisture::no_wet_leaf_limit;
 
     amrex::Real r_c_alone = erf_surface_moisture::no_flux_resistance; ///< set_canopy_resistance
 

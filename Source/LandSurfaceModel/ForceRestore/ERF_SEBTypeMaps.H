@@ -155,6 +155,22 @@ struct SEBTypeMaps
 };
 
 /**
+ * @brief What ForceRestoreLand::seb_surface_moisture needs for the water on the leaves
+ * (erf.radiation.seb_canopy_interception): the columns the canopy water step treats as
+ * without leaves, and the step. The two fields are the ones handed to
+ * ForceRestoreLand::step, so that the surface layer forms no wet-leaf flux where the
+ * step holds no water.
+ */
+struct SEBLeafColumns
+{
+    const amrex::MultiFab* footprint = nullptr;   //!< building footprints (> 0.5: no leaves), or nullptr
+    const amrex::iMultiFab* land_mask = nullptr;  //!< the balance's land mask (0: water), or nullptr
+    //! The step [s] over which the leaves can give their water; <= 0 or not finite: the
+    //! evaporation of the water on the leaves is not limited.
+    amrex::Real dt = amrex::Real(0.0);
+};
+
+/**
  * @brief How many land columns of this rank hold each category. Index c counts category c;
  * index 0 counts the categories outside the table (0, negative or too large).
  */

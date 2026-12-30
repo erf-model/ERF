@@ -269,6 +269,8 @@ TEST(Plotfile2D, CatalogNamesMatchCanonicalOrder)
         "seb_snow_density", "seb_snow_albedo",
         "seb_soil_ice_sfc", "seb_soil_ice_deep", "seb_soil_freeze_sfc_total",
         "seb_soil_melt_sfc_total", "seb_soil_freeze_deep_total", "seb_soil_melt_deep_total",
+        "seb_canopy_water", "seb_wet_leaf_fraction", "seb_canopy_intercepted_total",
+        "seb_canopy_dew_total", "seb_canopy_evaporation_total", "seb_canopy_drip_total",
         "seb_soil_factor", "seb_veg_fraction", "seb_canopy_resistance", "seb_soil_resistance",
         "seb_ground_rh", "seb_canopy_hs", "seb_sw_down", "seb_lw_down",
         "sens_flux", "laten_flux",

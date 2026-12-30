@@ -3573,6 +3573,15 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         ground_share == nullptr || (ground_share->boxArray() == moisture.boxArray() &&
                                     ground_share->DistributionMap() == moisture.DistributionMap()),
         "The soil's share of the latent heat is not on the layout of the skin moisture.");
+    // With the water on the leaves (erf.radiation.seb_canopy_interception), the share of
+    // the flux that leaves or enters it, on the same layout.
+    MultiFab* wet_share = (use_resistances && lev < static_cast<int>(m_skin_wet_share_lev.size()))
+                        ? m_skin_wet_share_lev[lev] : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        wet_share == nullptr || (wet_share->boxArray() == moisture.boxArray() &&
+                                 wet_share->DistributionMap() == moisture.DistributionMap() &&
+                                 wet_share->nComp() >= NumLeavesFlux),
+        "The wet leaves' share of the latent heat is not on the layout of the skin moisture.");
     // The canopy resistance by Ball-Berry, written back for the output
     // (erf.radiation.seb_stomatal_resistance).
     MultiFab* ball_berry = (use_resistances && lev < static_cast<int>(m_skin_ball_berry_lev.size()))
@@ -3604,6 +3613,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         const auto moist_arr = moisture.const_array(mfi);
         const auto r_c_arr = ball_berry ? ball_berry->array(mfi) : Array4<Real>{};
         const auto share_arr = ground_share ? ground_share->array(mfi) : Array4<Real>{};
+        const auto wet_share_arr = wet_share ? wet_share->array(mfi) : Array4<Real>{};
         const auto cons_arr = cons_in.const_array(mfi);
         const auto z_arr    = (z_phys_nd) ? z_phys_nd->const_array(mfi) :
                                             Array4<const Real> {};
@@ -3622,6 +3632,13 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         const SatMethod sat_method = SolverChoice::saturation_method;
         ParallelFor(gtbx & vbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
+            // The leaves' part of the flux is this call's or none: a column that leaves the
+            // kernel early (water, a failed conversion) must not keep the last step's, which
+            // the canopy water would multiply by this step's latent heat.
+            if (wet_share_arr) {
+                wet_share_arr(i,j,k,LeavesShare) = Real(0.0);
+                wet_share_arr(i,j,k,LeavesRemainder) = Real(0.0);
+            }
             const int is_land = (lmask_arr) ? lmask_arr(i,j,0) : 1;
             if (!is_land) { return; }
             if (!have_rho_qv) {
@@ -3686,6 +3703,19 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                         moist_arr(i,j,k,LeafCapacity), moist_arr(i,j,k,LeafSlope),
                         moist_arr(i,j,k,LeafMinTemperature)};
                 }
+                // With erf.radiation.seb_canopy_interception the leaves hold water: the wet
+                // part evaporates at the potential rate, and dew forms at it (NP89
+                // Eqs. 29-31). The reservoir's share field says that it is on. Not with soil
+                // under the canopy (RadChoice stops that pair), and not in a column whose
+                // leaves can hold no water (no_wet_leaves), which keeps the dry-leaf form.
+                const Real wet_fraction = moist_arr(i,j,k,WetLeafFraction);
+                if (wet_share_arr && wet_fraction >= Real(0.0)) {
+                    src.wet_leaves = wet_fraction;
+                    // The leaves give at most the water they hold over the step.
+                    const Real water_rate = moist_arr(i,j,k,WetLeafWaterRate);
+                    src.wet_limit = (water_rate >= Real(0.0) && rho > Real(0.0))
+                                  ? water_rate / rho : no_wet_leaf_limit;
+                }
                 src.set_canopy_resistance();
                 const erf_skin_moisture::Air air{
                     zref_arr(i,j,k), z0_arr(i,j,k), umm_arr(i,j,k), tm_arr(i,j,k),
@@ -3696,6 +3726,12 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                 q_surf_value = sol.surface.q_surf;
                 if (r_c_arr) { r_c_arr(i,j,k,CanopyResistanceWithoutVPD) = sol.surface.r_c; }
                 if (share_arr) { share_arr(i,j,k) = sol.surface.ground_share; }
+                if (wet_share_arr) {
+                    // E_r = share E + remainder: the second term carries the leaves' flux
+                    // where it and the rest of the column's nearly cancel.
+                    wet_share_arr(i,j,k,LeavesShare) = sol.surface.wet_share;
+                    wet_share_arr(i,j,k,LeavesRemainder) = rho * sol.surface.wet_remainder;
+                }
                 // The kernel does not visit immersed columns (mask 2)
                 if (is_land == 1) {
                     ustar_arr(i,j,k) = sol.u_star;

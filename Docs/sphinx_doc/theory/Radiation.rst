@@ -1348,6 +1348,143 @@ The balance with Ball-Berry stomata gives 82 W/m\ :sup:`2` without the input and
 Jarvis stomata it gives 396 without and 428 with it, against 378 for Noah-MP with Jarvis stomata,
 so there the default is closer.
 
+.. _sec:TwoStreamCanopyWater:
+
+**Water on the leaves** (``seb_canopy_interception``). By default the rain reaches the soil
+at once, and a downward vapor flux (dew) passes the stomata and wets the soil. With this
+input the leaves hold water, after the interception reservoir of Noilhan and Planton (1989,
+Sec. 5 and 6). The water :math:`W_r` on the leaves, per unit of ground, follows their Eq. 23,
+
+.. math::
+
+   \frac{\partial W_r}{\partial t} = f_\text{veg} P - E_r - R_r, \qquad
+   0 \le W_r \le W_{r\max} = c_w\, f_\text{veg}\, \text{LAI},
+
+with :math:`P` the precipitation at the top of the vegetation (all of the microphysics'
+surface precipitation, taken as rain, as the soil takes it without ``seb_snow_enable``), :math:`E_r` the vapor flux of the water
+on the leaves (positive upward, negative for dew), :math:`R_r` the drip of the water above
+:math:`W_{r\max}`, and :math:`c_w` = 0.2 kg/m\ :sup:`2` per unit of leaf area (their Eq. 24;
+``seb_canopy_water_capacity_kg_m2``). A fraction
+
+.. math::
+
+   \delta = \left( \frac{W_r}{W_{r\max}} \right)^{2/3}
+
+of the leaves is under a film of water (their Eq. 32, after Deardorff 1978). With an upward
+flux that part evaporates at the potential rate and the rest transpires through the stomatal
+resistance :math:`r_c`, Jarvis or Ball-Berry (their Eqs. 29-31):
+
+.. math::
+
+   E_r = \rho\, f_\text{veg}\, \delta\, \frac{q_\text{sat} - q_\text{air}}{r_a}, \qquad
+   E_\text{tr} = \rho\, f_\text{veg} (1 - \delta) \frac{q_\text{sat} - q_\text{air}}{r_a + r_c}.
+
+The paper prints these two without the air density :math:`\rho`, which the units need.
+With a downward flux (:math:`q_\text{sat} \le q_\text{air}`) the whole vegetated fraction
+takes dew at the potential rate and does not transpire (a column whose leaves can hold no
+water, with a leaf area index of 0, without a canopy, on water or on a building footprint,
+keeps the form without the input):
+
+.. math::
+
+   E_r = \rho\, f_\text{veg} \frac{q_\text{sat} - q_\text{air}}{r_a}, \qquad E_\text{tr} = 0.
+
+The bare soil's flux is unchanged, and the surface mixing ratio the surface layer takes is the
+one whose flux through :math:`r_a` is the sum of the three. The soil receives
+
+.. math::
+
+   P_g = (1 - f_\text{veg}) P + R_r
+
+in place of the rain, and the column's water loses :math:`E - E_r` in place of :math:`E`.
+So does the surface water; with ``seb_moisture_c1_from_soil`` the surface water loses the
+bare soil's evaporation alone, as it does without this input (their Eq. 11). Wet leaves
+can evaporate while a dry bare soil beside them takes vapor from the air (their Eq. 27
+allows the same). Dew on the leaves therefore no longer wets the soil, and wet
+leaves evaporate more than dry ones, because the stomata do not hold that water back.
+
+**The step.** The surface layer forms the fluxes with :math:`\delta` of the water at the
+start of the step. Eq. 32 gives :math:`\delta` = 0.01 for leaves at 10\ :sup:`-3` of their
+capacity, and over a long step the potential rate on that fraction can be more water than
+the leaves hold. The upward :math:`E_r` is therefore held to what they hold,
+
+.. math::
+
+   E_r \le \frac{W_r}{\Delta t},
+
+with :math:`\Delta t` the step of the force-restore update that follows (the level's step),
+and the rest of the potential rate is not evaporated, by the leaves or by the soil. Dew is
+not limited. The reservoir is then stepped forward (forward Euler), in this order: the rain
+on the vegetated fraction and the dew enter; the evaporation leaves, at most the water there
+is; the water above :math:`W_{r\max}` drips. The surface layer forms :math:`E_r` at the
+stability of the flux it drives, together with the rest of the column's flux, and the
+balance takes the latent heat of the step; where the two differ and the leaves hold less
+than :math:`E_r \Delta t`, the rest of that vapor is taken from the soil, so the water the
+air gains is the water the surface loses. The latent heat in the
+energy balance is the whole :math:`L_v E` either way.
+
+The balance takes :math:`E_r` as a share :math:`s` of the vapor flux :math:`E` of the step
+plus a remainder, :math:`E_r = s E + \rho\, e`. With :math:`w` the leaves' flux over
+:math:`\rho` as the surface layer formed it and :math:`S` the sum of the three,
+
+.. math::
+
+   s = \frac{w S}{S^2 + \epsilon^2}, \qquad e = \frac{w\, \epsilon^2}{S^2 + \epsilon^2},
+
+so that :math:`s S + e = w` for every pair of fluxes (:math:`\epsilon` is 10\ :sup:`-3` of
+the sum of the sizes of the leaves' flux and of the rest). The remainder is a relative
+10\ :sup:`-6` of the leaves' flux in general. It is all of it where wet leaves evaporate
+while dry soil beside them takes up as much vapor, so that the column's flux is zero: the
+leaves then still lose their water and the soil gains its dew. Frost is held as liquid
+water: the reservoir has no ice.
+
+**What it changes.** With dry leaves, an upward vapor flux and no rain, the answers are
+those without the input to the bit (the ``idle`` leg of the CTest ``TwoStream_SEBCanopyWater``).
+The answers differ once it rains on vegetation, once the vapor flux turns downward over
+vegetation, or with ``seb_canopy_water_initial_kg_m2`` above 0.
+
+**Limits.** The input needs ``seb_vegetation_type`` and
+``seb_precipitation_source = microphysics``. It stops at start-up with ``seb_snow_enable``
+(the reservoir holds no snow, and the snow layer's sublimation does not know of it) and
+with ``seb_soil_under_canopy`` (the canopy air has no leaf boundary-layer resistance for the
+wet leaves). The leaves have the skin temperature.
+
+Nothing bounds the potential rate: over a warm skin in dry air the latent heat of wet leaves
+can exceed the net radiation (about 910 W/m\ :sup:`2` at step 2 of the ``evap`` leg of the
+CTest, against 330 with dry leaves), and the skin then cools toward a wet-bulb balance. The
+skin temperature is stepped explicitly, and wet leaves add
+:math:`\rho L_v f_\text{veg} \delta\, (dq_\text{sat}/dT) / r_a` to the rate :math:`\lambda`
+at which the fluxes answer it, three to four times the value with dry leaves at 299 K and
+more over a warmer skin. The update
+overshoots for :math:`\Delta t > C_s / \lambda` and is unstable above twice that: with full
+leaves at 299 K, :math:`r_a` = 10 s/m and a surface heat capacity of
+2 x 10\ :sup:`4` J/m\ :sup:`2`/K the first limit is about 40 s, against 136 s with dry
+leaves. At steps of a few seconds the limit is far away.
+
+:math:`W_{r\max}` follows the leaf area
+index, also where it follows the date; water above a capacity that has become smaller
+drips in the next step. A building footprint and a water column hold no water: what
+``seb_canopy_water_initial_kg_m2`` gave them is dropped at the first step, and counted in
+no total, as is water a new fine level interpolates onto them. The surface layer keeps the
+form without the input in those columns. On a level that runs no ground balance (a nest that does not start at the ground,
+or ``erf.ibseb.two_stream_buildings``) the reservoir does not change.
+
+**Restart and levels.** :math:`W_r` and four running totals (rain on the leaves, dew,
+evaporation, drip; kg/m\ :sup:`2`) are checkpointed (``TwoStream_CanopyWater`` and
+``TwoStream_CanopyWaterTotals``), so a restarted run continues bit for bit. A checkpoint
+written without the input starts the leaves from ``seb_canopy_water_initial_kg_m2``, and a
+NOTE says so, naming the first level without the two files (a finer level, when the
+checkpoint was written with fewer levels); a checkpoint with the water that is restarted without the input drops it,
+and a NOTE says so. A new fine level takes the water from the coarse level, and the coarse
+level under a fine one holds the average, as the other surface fields do. The 2D outputs
+are ``seb_canopy_water``, ``seb_wet_leaf_fraction`` (the fraction the surface layer last
+took, so that of the water one step earlier; -1 in a column without a canopy or leaf area,
+on water and on a building footprint) and the four
+``seb_canopy_*_total``. With the input ``seb_rain_total`` is the rain above the leaves, and
+the water of the column and the leaves together changes by
+``seb_rain_total`` :math:`- \sum E \Delta t` less the drainage and the runoff, plus the
+deficit.
+
 .. _sec:TwoStreamLeafAreaDate:
 
 **Leaf area index at the model date** (``seb_leaf_area_index_follows_date``). By default the
