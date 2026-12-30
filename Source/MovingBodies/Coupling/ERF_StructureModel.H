@@ -137,6 +137,52 @@ struct StructureFire
 };
 
 /**
+ * @brief The radiative fluxes a structure model can read, when ERF runs a radiation model
+ *
+ * A view of what ERF holds of its radiation on the model's level: the fluxes through the
+ * horizontal interfaces between the layers of each column. Component c of cell (i, j, k)
+ * is the flux through the lower interface of layer k, so k of the lowest layer is the
+ * ground (under a roof of the two-stream model's buildings the interfaces below the roof
+ * hold zero). The interface above a box's top layer is in the ghost cell above it (k of
+ * the top layer + 1), the only ghost cells a model may read. Above a box that reaches the
+ * top of the domain that interface is the top of the atmosphere of the model; above any
+ * other box (boxes split in z, a nest that stops below the top) it is an interface inside
+ * the column, the one the box above holds. The interfaces are at the heights of StructureStep::z_phys_nd, or at
+ * prob_lo + k dz on a uniform-dz mesh.
+ *
+ * The fluxes are those of ERF's last radiation call on the level. That call follows the
+ * model's advance() within a step, so they are at least one step of the level old, and
+ * older when the radiation model does not run every step (erf.rad_freq_in_steps with
+ * RRTMGP). StructureStep::radiation is nullptr until a radiation call of the run has
+ * computed the level's fluxes: on the first step of a run or of a restart (the fluxes are
+ * not in the checkpoint) and on the first step of a level a regrid created, and from
+ * there to RRTMGP's next call when it does not run every step. It is also nullptr
+ * without a radiation model and with erf.radiation_model = Simple, which fills no
+ * component fluxes. On a level the radiation cannot run on (a nest that does not span
+ * the column) the fluxes are interpolated from the coarser level, and are handed over
+ * once that level's are computed. That interpolation is the conservative one of cell
+ * values, in all three directions: where the nest refines in z its values are close to,
+ * but not, the fluxes through its own interfaces (an odd k lies inside a coarse layer),
+ * and they are approximate there.
+ *
+ * shortwave and longwave say whether the radiation model computes that pair. The
+ * two-stream model with erf.radiation.sw_enabled = false (or lw_enabled = false) leaves
+ * the pair at zero; a zero shortwave is otherwise the night.
+ *
+ * The shortwave down is the whole flux on a horizontal surface, the sun's beam and the
+ * sky's part together; ERF keeps no separate beam here. The fluxes are spread over the
+ * ranks as the level is and, like the flow fields, are temporaries of the call.
+ */
+struct StructureRadiation
+{
+    /// The components of fluxes
+    enum Comp : int { sw_up = 0, sw_down = 1, lw_up = 2, lw_down = 3, num_comp = 4 };
+    const amrex::MultiFab& fluxes;  ///< Fluxes [W/m2] through the layers' lower interfaces (see above), on the level's boxes
+    bool shortwave;                 ///< The radiation model computes sw_up and sw_down (false: they hold zero)
+    bool longwave;                  ///< The radiation model computes lw_up and lw_down (false: they hold zero)
+};
+
+/**
  * @brief The flow a structure model reads at the start of each step of its level
  *
  * The state at the start of the step, before its Runge-Kutta stages, on level lev
@@ -158,6 +204,7 @@ struct StructureStep
     const amrex::MultiFab* detJ_cc;    ///< Cell Jacobian; nullptr on a uniform-dz mesh, as in StructureInit
     bool                   unit_map_factors; ///< Every map factor of level lev is 1 now (checked each step, so also after a regrid)
     const StructureFire*   fire;       ///< The fire (see StructureFire) when the run has one; nullptr otherwise
+    const StructureRadiation* radiation = nullptr; ///< ERF's radiative fluxes (see StructureRadiation) once a radiation call has filled them; nullptr otherwise
 };
 
 /**

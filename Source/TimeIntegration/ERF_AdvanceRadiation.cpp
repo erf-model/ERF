@@ -381,6 +381,8 @@ void ERF::advance_radiation (int lev,
                 }
             }
         }
+        // The fluxes here are now the parent's: computed fluxes only if the parent's are
+        rad_fluxes_filled[lev] = rad_fluxes_filled[lev-1];
     };
 
     // On the first step of a level that has just been built by interp_atmos_from_coarse,
@@ -514,6 +516,10 @@ void ERF::advance_radiation (int lev,
                       solar_declin, calday);
 
         if (rad[lev]->radiation_updated()) {
+            // A call that computed the fluxes (not one between two calls of
+            // erf.rad_freq_in_steps, which leaves them as they were: zero after a restart or
+            // on a new level). Simple also comes through here and fills no component fluxes.
+            if (solverChoice.rad_type != RadiationType::Simple) { rad_fluxes_filled[lev] = 1; }
             if (terrain_radiation) {
                 // RRTMGP averages mu0 over the upcoming radiation interval. Use
                 // its midpoint for ray geometry, retaining the solver's mu0 for
@@ -628,6 +634,7 @@ void ERF::advance_radiation (int lev,
         // A nest has no sweep: no land forcing (balance_on_nest() excludes it) and no
         // fields of its own to refill.
         if (nest_balance) { return; }
+        rad_fluxes_filled[lev] = 1;   // the sweep ran: the fluxes are this call's
 
         // Hand the land-surface model the surface forcing of this sweep, as RRTMGP does
         // through lsm_output_ptrs. The two-stream model sweeps on every step, so this is

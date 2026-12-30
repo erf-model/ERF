@@ -17,6 +17,15 @@
        anelastic w is now within 6-13% (relative L2) of a converged compressible run over
        600 s and within 1-2% of pseudo-incompressible. Compressible and pseudo-
        incompressible levels do not change
+    -- Force-restore ground with erf.radiation.seb_surface_layer_uses_moisture and a soil type:
+       the surface mixing ratio is formed at the stability of the same step's flux, not the
+       last step's, and with the flux kernel's own lower limit of the log-law bracket. The
+       latent heat is then the sum of the soil's and the canopy's (but see Radiation.rst for
+       ball_berry with seb_soil_under_canopy). Over moist ground cooler than dry air in
+       light wind it no longer alternates from step to step (#5755). Runs with a soil type
+       change: by little where the flux was steady, and by up to a factor of 2 in light
+       unstable wind where the reference height is below about 7 roughness lengths. Runs
+       without one do not
     -- New input erf.radiation.seb_stomatal_resistance = jarvis (default) or ball_berry: the
        canopy resistance of the force-restore ground can follow photosynthesis and humidity,
        the leaf model of Noah-MP's default (its canopy-resistance option 1), in place of the
@@ -27,6 +36,14 @@
        erf.radiation.seb_stem_area_index gives the stem area index (default from Noah-MP's
        table). The 2D output seb_ground_evaporation_share is also available with it. Runs
        without the input do not change
+    -- New input erf.radiation.seb_canopy_interception (default false): the leaves of the
+       force-restore ground hold water, the interception reservoir of Noilhan and Planton
+       (1989, Sec. 5). They take the vegetated fraction of the rain and the dew, the wet
+       part evaporates at the potential rate, and the water above the capacity
+       (erf.radiation.seb_canopy_water_capacity_kg_m2, default 0.2 per unit of leaf area)
+       drips to the soil. erf.radiation.seb_canopy_water_initial_kg_m2 gives the water at
+       the start. Not with seb_snow_enable or seb_soil_under_canopy. The water and its
+       totals are checkpointed; six new 2D outputs. Runs without the input do not change
     -- Two opt-in inputs for the snow-free albedo of the force-restore ground (#5741).
        erf.radiation.seb_albedo_saturated: the bare soil darkens with the water of its
        surface layer as in Noah-MP (NCAR/TN-575+STR, Eqs. 3.6.53-3.6.54), between

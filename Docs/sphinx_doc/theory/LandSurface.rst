@@ -266,7 +266,7 @@ keys are written in full.
      - Without microphysics none of the three gets precipitation.
    * - Vegetation
      - Optional ``seb_vegetation_type`` (MODIS 1-20 except 13, 15-17 and 20), ``seb_vegetation_fraction``,
-       ``seb_leaf_area_index`` and, with ``seb_soil_under_canopy``, ``seb_stem_area_index``. No canopy temperature or interception.
+       ``seb_leaf_area_index`` and, with ``seb_soil_under_canopy``, ``seb_stem_area_index``. Optional water on the leaves (``seb_canopy_interception``: rain, dew, drip). No canopy temperature.
      - ``slm.landtype0`` (MODIS 0-16) and ``slm.LAI0``, or the file's land use and ``LAI``.
        Jarvis stomata, canopy temperature, interception.
      - Canopy from ``NoahmpTable.TBL``. Stomata Ball-Berry (option 1, default) or Jarvis

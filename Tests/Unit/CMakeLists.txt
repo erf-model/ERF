@@ -466,6 +466,11 @@ target_sources(${erf_exe_name}
     # each layer's water moved between liquid and ice without loss (Eqs. 4-7), and the
     # pores the ice leaves the hydrology (Eqs. 16-17a); no temperature may cross T_f.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSoilIce.cpp
+    # Motivation: the water on the leaves must follow Noilhan and Planton (1989) Sec. 5: the
+    # capacity (Eq. 24), the wet fraction (Eq. 32), the reservoir's budget (Eq. 23) with its
+    # drip to the soil, wet leaves and dew at the potential rate (Eqs. 29-31), and a soil
+    # that takes the throughfall and does not lose the vapor the leaves gave.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreCanopyWater.cpp
     # Motivation: the seb_ground_heat_flux output must be the heat the force-restore surface
     # conducts into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's
     # ground heat flux term, and that term alone without the force-restore update.

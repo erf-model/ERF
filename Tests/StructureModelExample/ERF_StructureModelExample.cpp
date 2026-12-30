@@ -16,6 +16,9 @@
  * When the run has a fire (StructureStep::fire), it prints each step what the
  * fire view holds (the level and time of the fire's fields, the heat released
  * and the area burned), which the CTests with the example fire engine check.
+ * When ERF has radiative fluxes for it (StructureStep::radiation), it prints each
+ * step their horizontal means at the top of the model and at the ground, which
+ * the CTest with the two-stream radiation checks.
  * ERF's CI builds it through ERF_STRUCTURE_MODEL_DIRS (CMake) and
  * STRUCTURE_HOME (GNU make).
  */
@@ -48,6 +51,48 @@ void report_fire (const StructureStep& step)
     const Real burned = f.burned_area();
     Print() << std::setprecision(17) << "structure example fire: t = " << step.time << " fire_lev = " << f.lev
             << " fire_t = " << f.time << std::setprecision(10) << " heat = " << heat << " burned = " << burned << "\n";
+}
+
+// What the radiation view holds this step: the mean shortwave down through the top of the
+// model and at the ground, and the mean longwave down at the ground [W/m2], with -1 for a pair
+// the radiation model does not compute. One pass over the two planes: each box gives the
+// cells of its valid region in the lowest layer of the domain, and, if it reaches the top of
+// the domain, the ghost cells above its top layer, where the top interface is. No interface
+// is counted twice when boxes are split in z (ERF does not run the radiation on a level 0
+// split so, so only a nest can be). The sums are means only on a level that covers the
+// domain, which is where the test reads them. Every rank calls it.
+void report_radiation (const StructureStep& step)
+{
+    const StructureRadiation& r = *step.radiation;
+    const Box& dom = step.geom.Domain();
+    const int klo = dom.smallEnd(2), khi = dom.bigEnd(2);
+    ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpSum> ops;
+    ReduceData<Real, Real, Real> data(ops);
+    for (MFIter mfi(r.fluxes); mfi.isValid(); ++mfi) {
+        const Box& vbx = mfi.validbox();
+        const Array4<const Real>& f = r.fluxes.const_array(mfi);
+        if (vbx.smallEnd(2) == klo) {
+            ops.eval(makeSlab(vbx, 2, klo), data, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> GpuTuple<Real, Real, Real>
+            {
+                return { Real(0.0), f(i, j, k, StructureRadiation::sw_down), f(i, j, k, StructureRadiation::lw_down) };
+            });
+        }
+        if (vbx.bigEnd(2) == khi) {
+            ops.eval(makeSlab(vbx, 2, khi), data, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> GpuTuple<Real, Real, Real>
+            {
+                return { f(i, j, k + 1, StructureRadiation::sw_down), Real(0.0), Real(0.0) };
+            });
+        }
+    }
+    const auto sums = data.value(ops);
+    Real mean[3] = { amrex::get<0>(sums), amrex::get<1>(sums), amrex::get<2>(sums) };
+    ParallelDescriptor::ReduceRealSum(mean, 3);
+    const Real cells = static_cast<Real>(dom.length(0)) * static_cast<Real>(dom.length(1));
+    for (Real& m : mean) { m /= cells; }
+    if (!r.shortwave) { mean[0] = mean[1] = Real(-1.0); }
+    if (!r.longwave) { mean[2] = Real(-1.0); }
+    Print() << std::setprecision(17) << "structure example radiation: t = " << step.time << std::setprecision(10)
+            << " sw_down_top = " << mean[0] << " sw_down_ground = " << mean[1] << " lw_down_ground = " << mean[2] << "\n";
 }
 
 } // namespace
@@ -172,6 +217,7 @@ public:
                                     m_src_x, m_src_y, m_src_z);
         if (m_has_heat) { spread_heat(step, ba, dm); }
         if (step.fire) { report_fire(step); }
+        if (step.radiation) { report_radiation(step); }
         for (int d = 0; d < 3; ++d) { m_impulse[d] += static_cast<double>(m_force[d]) * step.dt; }
         ++m_steps;
         m_end_time = step.time + step.dt;
