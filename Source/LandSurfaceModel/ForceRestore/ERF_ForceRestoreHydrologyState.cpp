@@ -63,7 +63,8 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
                              const MultiFab* soil_ice,
                              const MultiFab* c1,
                              const MultiFab* ground_share,
-                             const MultiFab* canopy_water)
+                             const MultiFab* canopy_water,
+                             const bool snow_direct)
 {
     StepSums sums;
     if (!defined(lev)) { return sums; }
@@ -174,8 +175,11 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
             // With C1 the balance took the soil's share of E from q_s, and the snow's
             // sublimation is part of E: q_s gets back that share of it, the column all of it.
             Real p_column_only = Real(0.0);
-            if (has_share && c1_col.active()) {
-                Real share = sh(i, j, k);
+            if (has_snow && c1_col.active() && (has_share || snow_direct)) {
+                // With the snow's own flux (erf.radiation.seb_snow_direct_sublimation) the
+                // soil's share leaves the sublimation out: the balance took none of it
+                // from q_s, and all of it returns to the column alone.
+                Real share = snow_direct ? Real(0.0) : sh(i, j, k);
                 if (!amrex::Math::isfinite(share)) { share = Real(1.0); }
                 // A share outside [0, 1] (dew on the soil beside a transpiring canopy) is
                 // taken at its bound here: the water withheld from q_s stays between none

@@ -1088,6 +1088,11 @@ List of Parameters
 |                                      | Courant number (see Notes); false keeps erf.fixed_dt as  |                    |                   |
 |                                      | given                                                    |                    |                   |
 +--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
+| **erf.advance_atmosphere**           | false holds the state of the atmosphere as initialized   | Boolean            | true              |
+|                                      | or restarted: each step advances the time and the fire   |                    |                   |
+|                                      | coupling only. Needs erf.fixed_dt, which is then kept as |                    |                   |
+|                                      | given, and amr.max_level = 0 (see Notes)                 |                    |                   |
++--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
 | **erf.fixed_fast_dt**                | set fast dt as this value                                | Real > 0           | unused if not set |
 +--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
 | **erf.fixed_mri_dt_ratio**           | set fast dt as slow dt / this ratio                      | even int > 0       | only relevant if  |
@@ -1408,6 +1413,39 @@ Notes
      fixed timestep above the CFL limit can make the run unstable, for example on a refined level
      (`erf-model/ERF#5238 <https://github.com/erf-model/ERF/issues/5238>`_).
      Set **erf.fixed_dt_cfl_limit** = false to keep **erf.fixed_dt** as given.
+
+   * **erf.advance_atmosphere** = false is for a model coupled to ERF that does not need the
+     flow to change, for example a fire that spreads on one wind field. Nothing in the step of the
+     atmosphere runs: the dynamical core, the microphysics, the radiation, the turbulence and
+     surface schemes, the forcing and nudging terms and the wind farm models. The state of the
+     atmosphere stays as it was initialized or read from a checkpoint; the plotfiles and
+     checkpoints still carry it. Each step advances the time by **erf.fixed_dt** and, in a build
+     with the fire coupling, the fire. No flow is advanced, so **erf.fixed_dt** is not compared
+     with the CFL limit or lowered, whatever **erf.fixed_dt_cfl_limit**; **erf.cfl**,
+     **erf.init_shrink**, **erf.change_max** and **erf.fixed_fast_dt** have no effect, nor
+     does **erf.use_coupled_sst**: the sea surface temperature of a coupled ocean is
+     read by the surface schemes, which do not run. A fixed
+     timestep lowered by an earlier run is not restored from its checkpoint, and a checkpoint
+     written with the atmosphere held does not record the timestep as checked, so a restart
+     that advances the atmosphere checks it. The run stops at start-up:
+
+     - without **erf.fixed_dt**, or with **amr.max_level** > 0;
+     - with **erf.fire.coupling_type** other than ``"passive"``, with
+       **erf.fire.smoke_enable** = true, or with a fire engine that asks for the rain of the
+       atmosphere;
+     - with **erf.flood.enable** = true, **erf.structures.model** or **erf.dust.enable** = true;
+     - with **erf.terrain_type** = ``MovingFittedMesh``, whose mesh is moved inside the step
+       of the atmosphere;
+     - with **erf.use_real_bcs** = true, **erf.input_bndry_planes** = true,
+       **erf.custom_binary.lateral_forcing** or **erf.custom_binary.surface_forcing**, whose
+       data would change the held state;
+     - with **erf.compute_mean_vars** = true, **erf.time_avg_vel** = true, the SBM
+       microphysics, or particles, which are advanced inside the step of the atmosphere.
+
+     Two limits remain with the user. The boundary conditions are still applied to the ghost
+     cells at each step's time, so boundary values that depend on time change the ghost cells of
+     the held state; periodic and steady boundaries leave it unchanged. And ERF no longer
+     bounds **erf.fixed_dt**: it must suit the coupled model, which receives it as its step.
 
 .. _examples-of-usage-6:
 
@@ -6661,7 +6699,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | takes it with seb_deep_prognostic_enable, and no reservoir |                    |                  |
 |                                                    | without it), whose water is bounded by the column's        |                    |                  |
 |                                                    | porosity. The snow's sublimation returns to the surface    |                    |                  |
-|                                                    | layer at the soil's share (taken in [0, 1]) and, with      |                    |                  |
+|                                                    | layer at the soil's share (taken in [0, 1]; not at all     |                    |                  |
+|                                                    | with seb_snow_direct_sublimation) and, with                |                    |                  |
 |                                                    | seb_deep_prognostic_enable, to the deep reservoir in full. |                    |                  |
 |                                                    | With seb_soil_type_from_file and rain,                     |                    |                  |
 |                                                    | seb_prognostic_q_max must be at or above the porosity of   |                    |                  |
@@ -6777,7 +6816,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | above it melts snow first. With seb_vegetation_type the    |                    |                  |
 |                                                    | snow covers the canopy as it covers the ground: one cover  |                    |                  |
 |                                                    | fraction, one snow-free albedo, and the canopy resistance  |                    |                  |
-|                                                    | stays in the latent heat flux over snow.                   |                    |                  |
+|                                                    | stays in the latent heat flux over snow (unless            |                    |                  |
+|                                                    | seb_snow_direct_sublimation is set).                       |                    |                  |
 |                                                    | Checkpointed. Needs seb_prognostic_enable,                 |                    |                  |
 |                                                    | seb_use_radiation_fluxes and seb_precipitation_source =    |                    |                  |
 |                                                    | microphysics, no surface_albedo_sw_diffuse, no land-       |                    |                  |
@@ -6888,12 +6928,33 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | the surface, the albedo (one snow-free albedo for ground   |                    |                  |
 |                                                    | and canopy) and the snow temperature (1 - veg) T_s + veg   |                    |                  |
 |                                                    | T_deep of the melt. The evaporation and the soil ice keep  |                    |                  |
-|                                                    | the snow-free vegetation fraction. true needs              |                    |                  |
+|                                                    | the snow-free vegetation fraction (the evaporation takes   |                    |                  |
+|                                                    | the apparent one with seb_snow_direct_sublimation). true   |                    |                  |
+|                                                    | needs                                                      |                    |                  |
 |                                                    | seb_snow_ageing_enable, seb_deep_prognostic_enable (T_deep |                    |                  |
 |                                                    | evolves) and seb_vegetation_type; giving it without        |                    |                  |
 |                                                    | seb_snow_enable or seb_snow_ageing_enable, even as false,  |                    |                  |
 |                                                    | stops at start-up. false: the snow covers the canopy as it |                    |                  |
 |                                                    | covers the ground, results unchanged                       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_direct_sublimation**      | The snow-covered part of each column sublimates at the     | Boolean            | false            |
+|                                                    | potential rate, rho p_n (q_sat(T_s) - q_air) / r_a,        |                    |                  |
+|                                                    | through the aerodynamic resistance alone: no canopy        |                    |                  |
+|                                                    | resistance, no soil resistance and no soil-water factor    |                    |                  |
+|                                                    | act on it. They act on the rest of the column, 1 - p_n.    |                    |                  |
+|                                                    | p_n is the cover fraction of Douville et al. (1995),       |                    |                  |
+|                                                    | Eq. 7; with seb_snow_canopy_masking it is (1 - veg) times  |                    |                  |
+|                                                    | that fraction, veg the apparent vegetation fraction of     |                    |                  |
+|                                                    | their Eq. 21. An upward flux takes at most the snow there  |                    |                  |
+|                                                    | is over the step; frost forms at the potential rate and    |                    |                  |
+|                                                    | its water goes to the soil. The surface layer hands the    |                    |                  |
+|                                                    | snow's flux to the snow step, which takes it in place of   |                    |                  |
+|                                                    | the cover fraction times the column's evaporation. true    |                    |                  |
+|                                                    | needs seb_snow_enable, seb_surface_layer_uses_moisture     |                    |                  |
+|                                                    | and seb_soil_type; giving it without seb_snow_enable,      |                    |                  |
+|                                                    | even as false, stops at start-up. false: the snow          |                    |                  |
+|                                                    | sublimates at the cover fraction times the column's        |                    |                  |
+|                                                    | evaporation, results unchanged                             |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
 |                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |

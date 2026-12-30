@@ -240,7 +240,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``1``
      - ``FillMinus999WhenUnavailable``
-     - Share of the latent heat in the surface layer's last flux that comes from the soil, bare or (with erf.radiation.seb_soil_under_canopy) under the canopy, the part C1 of erf.radiation.seb_moisture_c1_from_soil takes from the surface layer (the canopy's transpiration does not enter it): 1 without a canopy; may lie outside [0, 1] (below 0 where the soil takes up vapor while the canopy transpires, above 1 where it takes up more than the net dew); -999 on water columns and building footprints, before the level's first step (it is not part of the checkpoint), and unless erf.radiation.seb_surface_layer_uses_moisture and one of erf.radiation.seb_moisture_c1_from_soil and erf.radiation.seb_soil_under_canopy are set
+     - Share of the latent heat in the surface layer's last flux that comes from the soil, bare or (with erf.radiation.seb_soil_under_canopy) under the canopy, the part C1 of erf.radiation.seb_moisture_c1_from_soil takes from the surface layer (the canopy's transpiration does not enter it): 1 without a canopy; may lie outside [0, 1] (below 0 where the soil takes up vapor while the canopy transpires, above 1 where it takes up more than the net dew); -999 on water columns and building footprints, before the level's first step (it is not part of the checkpoint), and unless erf.radiation.seb_surface_layer_uses_moisture and one of erf.radiation.seb_moisture_c1_from_soil and erf.radiation.seb_soil_under_canopy are set. With erf.radiation.seb_snow_direct_sublimation the snow's own vapor flux is part of the flux the share is taken of, so the share is below 1 on snow-covered bare soil
    * - ``seb_leaf_area_index``
      - ``Radiation``
      - ``m^2/m^2``
@@ -415,7 +415,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``1``
      - ``FillMinus999WhenUnavailable``
-     - Vegetated fraction of the two-stream surface energy balance's surface moisture: erf.radiation.seb_vegetation_fraction, 0 without erf.radiation.seb_vegetation_type and on the columns whose land use has no vegetation with erf.radiation.seb_vegetation_type_from_file
+     - Vegetated fraction of the two-stream surface energy balance's surface moisture: erf.radiation.seb_vegetation_fraction, 0 without erf.radiation.seb_vegetation_type and on the columns whose land use has no vegetation with erf.radiation.seb_vegetation_type_from_file. With erf.radiation.seb_snow_canopy_masking and erf.radiation.seb_snow_direct_sublimation the evaporation uses the apparent fraction of the snow-free part; this output stays the snow-free value
    * - ``seb_canopy_resistance``
      - ``Radiation``
      - ``s/m``
@@ -873,7 +873,9 @@ The selection contract and the value written after selection are separate:
        flux, from bare soil and, with ``erf.radiation.seb_soil_under_canopy``, from the soil
        under the canopy: the part :math:`C_1` takes from the surface layer; the canopy's
        transpiration does not enter it (see :ref:`C1 from the soil and its water
-       <sec:TwoStreamMoistureC1>`). ``1`` without a canopy; below 0 where the soil takes up
+       <sec:TwoStreamMoistureC1>`). ``1`` without a canopy (below 1 on snow-covered bare soil
+       with ``erf.radiation.seb_snow_direct_sublimation``, whose snow flux is part of the
+       flux the share is taken of); below 0 where the soil takes up
        vapor while the canopy transpires, above 1 where it takes up more than the net dew.
        ``-999`` on water columns of the land mask, under building footprints, before the
        level's first step (it is not part of the checkpoint), on a level whose balance does

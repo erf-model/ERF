@@ -354,6 +354,16 @@ public:
     }
 
     /**
+     * @brief With erf.radiation.seb_snow_direct_sublimation, the field the surface layer
+     * writes the snow's share of the latent heat into (ForceRestoreSnow::share, on the
+     * layout of seb_surface_moisture); nullptr without the input. Handing it to
+     * SurfaceLayer::set_skin_moisture turns on the snow's own flux there.
+     */
+    [[nodiscard]] amrex::MultiFab* seb_snow_share (int lev) noexcept {
+        return active() ? m_snow.share(lev) : nullptr;
+    }
+
+    /**
      * @brief With erf.radiation.seb_moisture_c1_from_soil and the soil map, print how many
      * land columns of level @p lev have a category without a texture in Noilhan and
      * Planton's Table 2 and so keep C1 = 1. step() calls it once per level. Public because

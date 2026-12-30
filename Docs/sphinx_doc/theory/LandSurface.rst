@@ -277,7 +277,9 @@ keys are written in full.
        with optional snow density, albedo ageing and snow heat capacity
        (``seb_snow_ageing_enable``, default false; Douville et al. 1995, Sec. 2.2) and
        masking of the snow by the canopy (``seb_snow_canopy_masking``, default false;
-       their Eqs. 20-23; needs ``seb_deep_prognostic_enable``).
+       their Eqs. 20-23; needs ``seb_deep_prognostic_enable``) and sublimation of the
+       snow-covered part at the potential rate (``seb_snow_direct_sublimation``, default
+       false).
        Optional soil ice in two reservoirs with its latent heat
        (``seb_soil_freezing_enable``, default false; Boone et al. 2000).
      - No snow. No latent heat of soil freezing; no water moves between a frozen layer and its

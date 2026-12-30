@@ -38,6 +38,7 @@ ForceRestoreSnow::params (const RadChoice& rc)
     p.w_1       = rc.seb_snow_thermal_swe_kg_m2;
     p.tau       = rc.seb_restore_timescale_s;
     p.canopy_masking = rc.seb_snow_canopy_masking;
+    p.direct_sublimation = rc.seb_snow_direct_sublimation;
     return p;
 }
 
@@ -48,6 +49,7 @@ ForceRestoreSnow::resize (int nlevs_max)
     m_totals.resize(nlevs_max);
     m_soil_water.resize(nlevs_max);
     m_age.resize(nlevs_max);
+    m_share.resize(nlevs_max);
 }
 
 void
@@ -61,6 +63,13 @@ ForceRestoreSnow::define_level (int lev, const RadChoice& rc, const BoxArray& ba
     m_swe[lev]->setVal(rc.seb_snow_initial_swe_kg_m2);
     m_totals[lev]->setVal(0.0);
     m_soil_water[lev]->setVal(0.0);
+    if (rc.seb_snow_direct_sublimation) {
+        // No sublimation until the surface layer has formed the snow's flux on these grids.
+        m_share[lev] = std::make_unique<MultiFab>(ba2d, dm, erf_surface_moisture::NumSnowFlux, 0);
+        m_share[lev]->setVal(0.0);
+    } else {
+        m_share[lev].reset();
+    }
     if (rc.seb_snow_ageing_enable) {
         // The snow of the start has the density and the albedo of the input; a start
         // without snow has those of new snow.
@@ -109,6 +118,12 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
         "ForceRestoreSnow::step: erf.radiation.seb_snow_canopy_masking needs the vegetation "
         "fraction, its roughness length and the deep temperature on the layout of T_s");
 
+    // With erf.radiation.seb_snow_direct_sublimation the snow's own vapor flux, as the
+    // share of the step's flux the surface layer formed (ERF_SurfaceMoisture.H).
+    const bool direct = prm.direct_sublimation;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(direct == (m_share[lev] != nullptr),
+        "ForceRestoreSnow::step: erf.radiation.seb_snow_direct_sublimation does not match the level's fields");
+
     // The snowfall of the step: the rate times its scale (ERF_ForceRestorePrecipRate.H).
     const bool has_snowfall = snowfall.rate != nullptr;
     const Real snow_scale = snowfall.scale;
@@ -141,6 +156,7 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
         const bool has_veg = ageing && veg != nullptr;
         Array4<const Real> vg = has_veg ? veg->const_array(mfi) : Array4<const Real>{};
         Array4<const Real> td = masking ? t_deep->const_array(mfi) : Array4<const Real>{};
+        Array4<const Real> sh = direct ? m_share[lev]->const_array(mfi) : Array4<const Real>{};
 
         reduce_op.eval(bx, reduce_data,
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
@@ -160,7 +176,17 @@ ForceRestoreSnow::step (int lev, MultiFab& t_s, const MultiFab& lh, const MultiF
                         std::numeric_limits<Real>::lowest(), Long(0)};
             }
             const Real p = has_snowfall ? pn(i, j, k, snow_comp) * snow_scale : Real(0.0);
-            const Real e = le(i, j, k) / L_v;
+            Real e = le(i, j, k) / L_v;
+            if (direct) {
+                // E_n: the snow's share of the vapor flux the balance holds, and the part
+                // of its flux the share does not carry (where it cancels the soil's). Frost
+                // (E_n < 0) is not added to the snow: the step takes no negative rate.
+                Real snow_share = sh(i, j, k, erf_surface_moisture::SnowShare);
+                if (!amrex::Math::isfinite(snow_share)) { snow_share = Real(0.0); }
+                Real snow_rest = sh(i, j, k, erf_surface_moisture::SnowRemainder);
+                if (!amrex::Math::isfinite(snow_rest)) { snow_rest = Real(0.0); }
+                e = snow_share * e + snow_rest;
+            }
 
             const Real w_old = wn(i, j, k);
             const Real t_old = ts(i, j, k);

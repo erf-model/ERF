@@ -1716,6 +1716,14 @@ TEST(ForceRestoreSnowAgeing, StepLimitOfTheWarningIsTheNewSnowOne)
     // A surface lighter than new snow sets the step itself.
     p.c_s = Real(3.0e3);
     EXPECT_NEAR(force_restore_snow_step_limit(p), Real(29.9347), Real(1.0e-3));
+    // The snow's own vapor flux is explicit in T_s and adds 100 W/m^2/K:
+    // 1 / (200 / 6509.65 + 2 pi / 86400) = 32.4714 s, and 14.9837 s for C_s = 3e3.
+    p.direct_sublimation = true;
+    EXPECT_EQ(force_restore_snow_step_lambda(p), Real(200.0));
+    EXPECT_EQ(force_restore_snow_step_lambda(ageing()), Real(100.0));
+    EXPECT_NEAR(force_restore_snow_step_limit(p), Real(14.9837), Real(1.0e-3));
+    p.c_s = Real(2.0e4);
+    EXPECT_NEAR(force_restore_snow_step_limit(p), Real(32.4714), Real(1.0e-3));
 }
 
 // The masking of the snow by the canopy and the snow temperature under it (DRM95 Eqs. 20-23,
@@ -2009,5 +2017,198 @@ TEST(ForceRestoreSnowCanopy, StateUsesTheRoughnessComponentAndTheDeepTemperature
         ScopedThrowOnAbort guard;
         EXPECT_THROW(snow.step(0, t_s, lh, nullptr, Real(1.0), prm, ForceRestorePrecipInput{},
                                ts_sum, ts_max, nullptr, &veg, 1), std::runtime_error);
+    }
+}
+
+// erf.radiation.seb_snow_direct_sublimation: the snow's own vapor flux.
+
+// Motivation: the vapor flux needs the parts of the column DRM95 Fig. 1 draws. Without the
+// masking the snow covers the ground and the canopy alike (their Eq. 8); with it the parts
+// are those of the albedo of their Eq. 22. The three parts must add up to 1 in both cases.
+TEST(ForceRestoreSnowDirectSublimation, AreasAreThePartsOfFig1)
+{
+    ForceRestoreSnowParams p = base();
+    // No snow: no snow-covered part, and the column keeps its vegetated fraction.
+    auto a = force_restore_snow_areas(Real(0.7), Real(0.0), Real(100.0), Real(0.5), p);
+    EXPECT_EQ(a.snow, Real(0.0));
+    EXPECT_EQ(a.veg_snow_free, Real(0.7));
+    // W_n = 30, W_crn = 10: p_ng = 0.75 on the ground and the canopy alike.
+    a = force_restore_snow_areas(Real(0.7), Real(30.0), Real(100.0), Real(0.5), p);
+    EXPECT_NEAR(a.snow, Real(0.75), tol);
+    EXPECT_EQ(a.veg_snow_free, Real(0.7));
+    // A fraction outside [0, 1] is held to it; no vegetation stays none.
+    EXPECT_EQ(force_restore_snow_areas(Real(1.5), Real(30.0), Real(100.0), Real(0.5), p).veg_snow_free, Real(1.0));
+    EXPECT_EQ(force_restore_snow_areas(Real(-0.5), Real(30.0), Real(100.0), Real(0.5), p).veg_snow_free, Real(0.0));
+    // A corrupt W_n gives no snow-covered part.
+    EXPECT_EQ(force_restore_snow_areas(Real(0.7), std::numeric_limits<Real>::quiet_NaN(), Real(100.0),
+                                       Real(0.5), p).snow, Real(0.0));
+
+    // With the masking: h_n = 30 / 200 = 0.15 m, z0 = 0.09 m, p_nv = 0.15 / 0.6 = 0.25,
+    // veg = 0.8 * 0.75 = 0.6 (Eqs. 20-21); snow = 0.4 * 0.75 = 0.3; the rest, 0.7, has the
+    // vegetated fraction 0.6 / 0.7.
+    p = canopy();
+    ASSERT_EQ(p.w_crn, Real(10.0));
+    a = force_restore_snow_areas(Real(0.8), Real(30.0), Real(200.0), Real(0.09), p);
+    EXPECT_NEAR(a.snow, Real(0.3), Real(10.0) * tol);
+    EXPECT_NEAR(a.veg_snow_free, Real(0.6) / Real(0.7), Real(10.0) * tol);
+    // Bare soil, snow and vegetation add up to 1.
+    const Real open = Real(1.0) - a.snow;
+    const Real veg_part = open * a.veg_snow_free;
+    const Real bare_part = open * (Real(1.0) - a.veg_snow_free);
+    EXPECT_NEAR(bare_part + a.snow + veg_part, Real(1.0), Real(10.0) * tol);
+    EXPECT_NEAR(veg_part, Real(0.6), Real(10.0) * tol);
+    EXPECT_NEAR(bare_part, Real(0.4) * Real(0.25), Real(10.0) * tol);
+    // The masking changes the parts: the snow-covered part is smaller than p_ng.
+    EXPECT_LT(a.snow, Real(0.75) - Real(0.1));
+    // Without vegetation the masking changes nothing.
+    a = force_restore_snow_areas(Real(0.0), Real(30.0), Real(200.0), Real(0.09), p);
+    EXPECT_NEAR(a.snow, Real(0.75), tol);
+    EXPECT_EQ(a.veg_snow_free, Real(0.0));
+}
+
+// Motivation: with the input the step is handed the snow's own flux E_n and must take all
+// of it from the snow, not the part p_ng of it, with the heat of fusion of what it took.
+TEST(ForceRestoreSnowDirectSublimation, StepTakesTheSnowsOwnFlux)
+{
+    ForceRestoreSnowParams prm = base();
+    prm.direct_sublimation = true;
+    // p_ng = 0.5 at W_n = W_crn. E_n dt = 1e-4 * 100 = 0.01, not 0.005.
+    Real w = Real(10.0), ts = Real(265.0);
+    auto f = force_restore_snow_step(w, ts, Real(0.0), Real(1.0e-4), Real(100.0), prm);
+    EXPECT_NEAR(f.sublimation, Real(0.01), tol);
+    EXPECT_NEAR(w, Real(9.99), Real(10.0) * tol);
+    EXPECT_NEAR(Real(265.0) - ts, l_f * Real(0.01) / Real(2.0e4), Real(300.0) * tol);
+    EXPECT_NEAR(f.sublimation_cooling, l_f * Real(0.01) / Real(2.0e4), Real(300.0) * tol);
+    // The rate helper is the one place that differs.
+    EXPECT_EQ(force_restore_snow_sublimation_rate(Real(2.0e-4), Real(0.25), prm), Real(2.0e-4));
+    EXPECT_EQ(force_restore_snow_sublimation_rate(Real(2.0e-4), Real(0.25), base()), Real(0.25) * Real(2.0e-4));
+    // At most the snow there is, and none for a downward flux.
+    w = Real(5.0); ts = Real(265.0);
+    f = force_restore_snow_step(w, ts, Real(0.0), Real(1.0), Real(100.0), prm);
+    EXPECT_NEAR(f.sublimation, Real(5.0), tol);
+    EXPECT_EQ(w, Real(0.0));
+    w = Real(5.0);
+    f = force_restore_snow_step(w, ts, Real(0.0), Real(-1.0e-4), Real(100.0), prm);
+    EXPECT_EQ(f.sublimation, Real(0.0));
+    EXPECT_EQ(w, Real(5.0));
+
+    // The step with the density and the albedo takes it the same way.
+    ForceRestoreSnowParams pa = ageing();
+    pa.direct_sublimation = true;
+    ForceRestoreSnowAge a; a.rho = Real(200.0); a.alb = Real(0.7);
+    w = Real(10.0); ts = Real(265.0);
+    f = force_restore_snow_step_ageing(w, ts, a, Real(0.0), Real(1.0e-4), Real(0.0), Real(100.0), pa);
+    EXPECT_NEAR(f.sublimation, Real(0.01), tol);
+    ForceRestoreSnowAge b; b.rho = Real(200.0); b.alb = Real(0.7);
+    Real w2 = Real(10.0), ts2 = Real(265.0);
+    const auto g = force_restore_snow_step_ageing(w2, ts2, b, Real(0.0), Real(1.0e-4), Real(0.0), Real(100.0), ageing());
+    EXPECT_NEAR(g.sublimation, force_restore_snow_fraction(Real(10.0), ageing().w_crn) * Real(0.01), tol);
+    EXPECT_GT(f.sublimation, g.sublimation * Real(1.5));
+}
+
+// Motivation: the state must take E_n from the share field the surface layer writes
+// (E_n = SnowShare E + SnowRemainder), hold the field only with the input, start it at zero
+// so that a level made again sublimates nothing before its next flux, and take no negative
+// rate. Without the input it must keep the part p_ng of the evaporation.
+TEST(ForceRestoreSnowDirectSublimation, StateTakesTheShareTheSurfaceLayerWrote)
+{
+    using namespace amrex;
+    using namespace erf_surface_moisture;
+    RadChoice rc;
+    rc.seb_snow_enable = true;
+    rc.seb_precipitation_source = SEBPrecipitationSource::Microphysics;
+    rc.seb_snow_initial_swe_kg_m2 = Real(10.0);
+    rc.seb_surface_heat_capacity = Real(2.0e4);
+    const BoxArray ba2d(Box(IntVect(0, 0, 0), IntVect(3, 3, 0)));
+    const DistributionMapping dm(ba2d);
+
+    // Without the input: no field, and p_ng of the evaporation.
+    {
+        ForceRestoreSnow snow;
+        snow.resize(1);
+        snow.define_level(0, rc, ba2d, dm, IntVect(0));
+        EXPECT_EQ(snow.share(0), nullptr);
+        const ForceRestoreSnowParams prm = ForceRestoreSnow::params(rc);
+        EXPECT_FALSE(prm.direct_sublimation);
+        MultiFab t_s(ba2d, dm, 1, 0), lh(ba2d, dm, 1, 0);
+        t_s.setVal(265.0); lh.setVal(Real(1.0e-4) * L_v);
+        Real ts_sum = 0.0, ts_max = 0.0;
+        const auto ss = snow.step(0, t_s, lh, nullptr, Real(100.0), prm, ForceRestorePrecipInput{},
+                                  ts_sum, ts_max);
+        EXPECT_NEAR(ss.sublimation, Real(16.0) * Real(0.005), Real(100.0) * tol);
+    }
+
+    rc.seb_snow_direct_sublimation = true;
+    ForceRestoreSnow snow;
+    snow.resize(1);
+    snow.define_level(0, rc, ba2d, dm, IntVect(0));
+    const ForceRestoreSnowParams prm = ForceRestoreSnow::params(rc);
+    ASSERT_TRUE(prm.direct_sublimation);
+    ASSERT_NE(snow.share(0), nullptr);
+    ASSERT_EQ(snow.share(0)->nComp(), static_cast<int>(NumSnowFlux));
+    EXPECT_EQ(snow.share(0)->min(SnowShare), Real(0.0));
+    EXPECT_EQ(snow.share(0)->max(SnowShare), Real(0.0));
+    EXPECT_EQ(snow.share(0)->max(SnowRemainder), Real(0.0));
+
+    MultiFab t_s(ba2d, dm, 1, 0), lh(ba2d, dm, 1, 0);
+    lh.setVal(Real(1.0e-4) * L_v);
+    Real ts_sum = 0.0, ts_max = 0.0;
+    const auto step = [&] () {
+        t_s.setVal(265.0);
+        return snow.step(0, t_s, lh, nullptr, Real(100.0), prm, ForceRestorePrecipInput{},
+                         ts_sum, ts_max);
+    };
+
+    // Before the surface layer has written the share: an evaporation, and no sublimation.
+    auto ss = step();
+    EXPECT_EQ(ss.sublimation, Real(0.0));
+    EXPECT_EQ(snow.swe(0)->min(0), Real(10.0));
+    EXPECT_EQ(snow.soil_water(0)->max(ForceRestoreSnow::SoilWaterSublimation), Real(0.0));
+
+    // West: share 0.8 and a remainder of 1e-5 kg/m^2/s. East: share 0.3, no remainder.
+    // E_n dt = (0.8 * 1e-4 + 1e-5) * 100 = 0.009 and 0.3 * 1e-4 * 100 = 0.003.
+    const Box west(IntVect(0, 0, 0), IntVect(1, 3, 0)), east(IntVect(2, 0, 0), IntVect(3, 3, 0));
+    snow.share(0)->setVal(Real(0.8), west, SnowShare, 1);
+    snow.share(0)->setVal(Real(1.0e-5), west, SnowRemainder, 1);
+    snow.share(0)->setVal(Real(0.3), east, SnowShare, 1);
+    snow.share(0)->setVal(Real(0.0), east, SnowRemainder, 1);
+    ss = step();
+    EXPECT_NEAR(snow.swe(0)->max(west, 0), Real(10.0) - Real(0.009), Real(100.0) * tol);
+    EXPECT_NEAR(snow.swe(0)->min(west, 0), Real(10.0) - Real(0.009), Real(100.0) * tol);
+    EXPECT_NEAR(snow.swe(0)->max(east, 0), Real(10.0) - Real(0.003), Real(100.0) * tol);
+    EXPECT_NEAR(ss.sublimation, Real(8.0) * (Real(0.009) + Real(0.003)), Real(1000.0) * tol);
+    EXPECT_NEAR(snow.soil_water(0)->max(west, ForceRestoreSnow::SoilWaterSublimation), Real(0.009),
+                Real(100.0) * tol);
+    EXPECT_NEAR(snow.totals(0)->max(east, ForceRestoreSnow::Sublimation), Real(0.003), Real(100.0) * tol);
+    EXPECT_LE(ss.max_residual, Real(100.0) * tol);
+    // The heat of fusion of what each column lost.
+    EXPECT_NEAR(Real(265.0) - t_s.min(west, 0), l_f * Real(0.009) / Real(2.0e4), Real(1.0e-4));
+    EXPECT_NEAR(Real(265.0) - t_s.min(east, 0), l_f * Real(0.003) / Real(2.0e4), Real(1.0e-4));
+
+    // Frost on the snow (a negative E_n) and a share that is not a number take no snow.
+    const Real w_west = snow.swe(0)->max(west, 0), w_east = snow.swe(0)->max(east, 0);
+    snow.share(0)->setVal(Real(0.0), west, SnowShare, 1);
+    snow.share(0)->setVal(Real(-2.0e-5), west, SnowRemainder, 1);
+    snow.share(0)->setVal(std::numeric_limits<Real>::quiet_NaN(), east, SnowShare, 1);
+    snow.share(0)->setVal(std::numeric_limits<Real>::quiet_NaN(), east, SnowRemainder, 1);
+    ss = step();
+    EXPECT_EQ(ss.sublimation, Real(0.0));
+    EXPECT_EQ(ss.bad_columns, Long(0));
+    EXPECT_EQ(snow.swe(0)->max(west, 0), w_west);
+    EXPECT_EQ(snow.swe(0)->max(east, 0), w_east);
+
+    // A level made again starts from a zero share.
+    snow.share(0)->setVal(Real(0.8));
+    snow.define_level(0, rc, ba2d, dm, IntVect(0));
+    ASSERT_NE(snow.share(0), nullptr);
+    EXPECT_EQ(snow.share(0)->max(SnowShare), Real(0.0));
+    // Parameters without the input on a level with the field are a call that does not match.
+    {
+        ScopedThrowOnAbort guard;
+        ForceRestoreSnowParams off = prm;
+        off.direct_sublimation = false;
+        t_s.setVal(265.0);
+        EXPECT_THROW((void) snow.step(0, t_s, lh, nullptr, Real(100.0), off, ForceRestorePrecipInput{},
+                                      ts_sum, ts_max), std::runtime_error);
     }
 }

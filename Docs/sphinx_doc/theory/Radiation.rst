@@ -1765,7 +1765,9 @@ and, with ``seb_precipitation_source``, the rain and the snow layer's water (its
 the sublimation the balance took from the soil; the hydrology) enter the surface layer through
 :math:`C_1`. The balance takes only the share :math:`s` of the evaporation from the surface
 layer, so the snow's sublimation, part of that evaporation, returns to the surface layer at
-:math:`s` (taken in [0, 1]) and, with ``seb_deep_prognostic_enable``, to the deep reservoir in
+:math:`s` (taken in [0, 1]; with ``seb_snow_direct_sublimation`` the snow's flux is not in
+:math:`s`, and none of it returns to the surface layer) and, with
+``seb_deep_prognostic_enable``, to the deep reservoir in
 full; the rest of it was never taken from the surface layer, and without the deep reservoir it
 goes to no reservoir, as the transpiration does. The rain that runs off is taken from the
 column, at most the step's rain, so the water of the column still balances: the deep reservoir
@@ -2201,6 +2203,80 @@ soil and the snow and gives no equation. Here :math:`E_n = p_{ng} E` for an upwa
 :math:`E = \text{LE}/L_v`, at most the snow present. A downward flux (dew, frost) stays with
 the soil.
 
+**Sublimation at the potential rate** (``erf.radiation.seb_snow_direct_sublimation``).
+:math:`E` above is the evaporation of the column as the soil and the canopy give it, so the
+canopy resistance, the soil resistance and the soil's moisture availability all act on the
+snow's part of it: snow on a closed canopy, or over a soil at wilting, hardly sublimates.
+With the input the snow-covered part :math:`p_n` of the column (DRM95 Fig. 1) is a surface of
+ice in contact with the air, and gives vapor through the aerodynamic resistance alone:
+
+.. math::
+
+   E_n = \min\!\left(\rho\,p_n\,\frac{q_{sat}(T_s) - q_a}{r_a},\; \frac{W_n}{\Delta t}\right),
+   \qquad
+   E = E_n + (1 - p_n)\,E_{sf},
+
+where :math:`\rho` is the air density at the surface, :math:`q_{sat}(T_s)` the saturation
+mixing ratio at the surface temperature, :math:`q_a` the mixing ratio of the air at
+the reference height, :math:`r_a = 1/(C_h U)` the aerodynamic resistance [s m\ :sup:`-1`] of
+the surface layer, :math:`W_n` the snow water equivalent at the start of the step,
+:math:`\Delta t` the step of the level, and :math:`E_{sf}` the vapor flux the snow-free form
+of the column gives (bare soil and canopy, with every resistance of that form). The surface
+layer solves for :math:`E` and the stability together, as without the input, with the surface
+humidity
+
+.. math::
+
+   q_{surf} = q_a + (1 - p_n)\,(q_{sf} - q_a) + \frac{r_a\,E_n}{\rho},
+
+:math:`q_{sf}` being the surface humidity of the snow-free form. It hands back :math:`E_n` as
+a share of :math:`E` and a remainder, as the water on the leaves does, and the snow step takes
+this :math:`E_n` in place of :math:`p_{ng}E`. The bound :math:`W_n/\Delta t` holds for an
+upward flux; a downward flux (frost) forms on the snow at the potential rate.
+
+*The parts of the column.* Without ``seb_snow_canopy_masking`` the snow covers the canopy as
+it covers the ground: :math:`p_n = p_{ng}`, and the rest of the column keeps the vegetation
+fraction :math:`veg_0`. With the masking the snow lies on the part of the column the canopy
+leaves open, as in the albedo of DRM95 Eq. 22:
+
+.. math::
+
+   p_n = (1 - veg)\,p_{ng},
+   \qquad
+   veg_{sf} = \frac{veg}{1 - p_n},
+
+with :math:`veg` the apparent vegetation fraction of DRM95 Eq. 21 and :math:`veg_{sf}` the
+vegetated fraction of the snow-free part, so that bare soil, snow and vegetation add up to 1.
+
+**What this does:** the snow sublimates at a rate set by the air and the wind, whatever the
+canopy and the soil under it do. For :math:`r_a` = 50 s m\ :sup:`-1`, :math:`\rho` = 1.2
+kg m\ :sup:`-3`, a mixing-ratio difference of 10\ :sup:`-3` and :math:`p_n` = 0.75, :math:`E_n`
+is 1.8 x 10\ :sup:`-5` kg m\ :sup:`-2` s\ :sup:`-1` (1.6 mm of water per day). The latent heat
+flux of the column changes with it, and so do the surface temperature and the soil water. The
+heat of sublimation below is unchanged: :math:`L_f` times the snow the step sublimated.
+
+**Limits of the input.** The snow has the surface temperature of the column, and
+:math:`q_{sat}` is the saturation value the surface layer uses elsewhere (over liquid water),
+not the value over ice: it is 5 % above it at -5 C and 22 % at -20 C, so air at ice
+saturation still draws a small flux. With ``seb_snow_ageing_enable`` the surface can be
+above 273.16 K with snow on the ground, and :math:`q_{sat}` is then that of the surface, not
+of melting ice. The water of the frost goes to the soil, not to the snow: the snow
+step takes no downward flux, and the frost releases :math:`L_v` only (with
+``seb_moisture_c1_from_soil`` and no ``seb_deep_prognostic_enable`` that water is held in no
+reservoir, as the transpiration). The flux is explicit in :math:`T_s`: it adds
+:math:`\rho\,(L_v + L_f)\,p_n\,(dq_{sat}/dT)/r_a`, about 100 W m\ :sup:`-2` K\ :sup:`-1`
+under full cover with :math:`r_a` = 10 s m\ :sup:`-1`, to the change of the surface heating
+with :math:`T_s`, and the step warning of ``seb_snow_ageing_enable`` counts it (32 s for the
+defaults in place of 65 s). The surface layer bounds the flux with the air density of the
+start of the step and the balance forms :math:`E` with that of its last stage, so in the step
+that empties the pack the snow step can take a relative 10\ :sup:`-4` less than
+:math:`E_n\,\Delta t`; the soil supplies that difference and the column budget closes. The
+share is not checkpointed: the surface layer writes it again
+before the first snow step after a restart. The input needs ``seb_snow_enable``,
+``seb_surface_layer_uses_moisture`` and ``seb_soil_type`` (the surface layer then forms the
+vapor flux from the resistances), and stops at start-up otherwise. false keeps
+:math:`E_n = p_{ng}E`.
+
 **Heat of sublimation.** Snow that sublimates takes the latent heat of sublimation
 :math:`L_s = L_v + L_f` per unit mass. The balance's latent heat flux is
 :math:`\text{LE} = L_v E` for the whole evaporation, so the snow step takes the rest from the
@@ -2252,7 +2328,8 @@ first, and the bound then acts on the temperature the melt leaves. The lower bou
 **Order of the step.** The snow step runs after the balance and before the hydrology step, on
 every land column outside a building footprint (a water column of the land mask carries no
 snow): snowfall, then sublimation with :math:`p_{ng}` of
-the step's start and its heat, then melt. The albedo the radiation uses in a step is that of :math:`W_n`
+the step's start (or the :math:`E_n` of the surface layer with
+``seb_snow_direct_sublimation``) and its heat, then melt. The albedo the radiation uses in a step is that of :math:`W_n`
 at the end of the previous step; a building footprint keeps the snow-free albedo. The rain
 is the change over the step of the total accumulation minus the frozen one, not below zero;
 the bound is on the change, not on the accumulation. The balance has already taken the whole evaporation from the
@@ -2289,8 +2366,9 @@ the new scheme of DRM95 Sec. 2.2:
 - the surface layer's moisture flux is computed as over soil, so the saturation over ice and
   the latent heat :math:`L_s` do not enter :math:`E` itself; only the surface heat sink
   :math:`L_f E_n` above is added;
-- :math:`E` is the balance's evaporation, so it carries the soil's moisture availability:
-  snow over a soil at or below wilting does not sublimate;
+- :math:`E` is the balance's evaporation, so it carries the soil's moisture availability
+  and, with ``seb_vegetation_type``, the canopy resistance: snow over a soil at or below
+  wilting does not sublimate, unless ``seb_snow_direct_sublimation`` is set;
 - a downward :math:`E` (dew, frost) goes to the soil, also under full cover;
 - the longwave emissivity is unchanged by snow, and the surface roughness too unless
   ``seb_snow_roughness`` is set;
@@ -2592,7 +2670,8 @@ J m\ :sup:`-2`). Without vegetation :math:`T_n = T_s^*` and the melt is the one 
 Limits of this part:
 
 - the evaporation keeps the snow-free vegetation fraction :math:`veg_0`: the canopy's latent
-  heat flux is not reduced as snow covers the canopy;
+  heat flux is not reduced as snow covers the canopy, unless
+  ``seb_snow_direct_sublimation`` is set, which gives the evaporation the apparent fraction;
 - the canopy factor of the soil ice (Boone et al. 2000) keeps :math:`veg_0`;
 - the heat of the melt under the canopy, :math:`veg\,p_{nc}(T_p - T_{00})/C_n`, comes from
   the surface, which includes the canopy's share of :math:`C`, not from the deep soil;

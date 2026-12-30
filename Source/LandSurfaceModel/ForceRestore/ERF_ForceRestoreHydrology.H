@@ -155,7 +155,9 @@ amrex::Real force_restore_rain_rate (amrex::Real accum_end, amrex::Real accum_st
  *                       not the surface layer, in [0, p]; 0 by default. With C1 from the
  *                       soil the balance takes only the soil's share of the evaporation
  *                       from q_s, so the sublimation the snow layer returns enters q_s at
- *                       that share and the column in full (ForceRestoreHydrology::step).
+ *                       that share and the column in full (ForceRestoreHydrology::step);
+ *                       with erf.radiation.seb_snow_direct_sublimation the snow's flux is
+ *                       not in that share, and all of it enters the column alone.
  * @return the water that left the column, and any deficit
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
