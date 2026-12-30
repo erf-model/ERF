@@ -1422,8 +1422,8 @@ Notes
      checkpoints still carry it. Each step advances the time by **erf.fixed_dt** and, in a build
      with the fire coupling, the fire. No flow is advanced, so **erf.fixed_dt** is not compared
      with the CFL limit or lowered, whatever **erf.fixed_dt_cfl_limit**; **erf.cfl**,
-     **erf.init_shrink**, **erf.change_max** and **erf.fixed_fast_dt** have no effect, and
-     neither has **erf.use_coupled_sst**: the sea surface temperature of a coupled ocean is
+     **erf.init_shrink**, **erf.change_max** and **erf.fixed_fast_dt** have no effect, nor
+     does **erf.use_coupled_sst**: the sea surface temperature of a coupled ocean is
      read by the surface schemes, which do not run. A fixed
      timestep lowered by an earlier run is not restored from its checkpoint, and a checkpoint
      written with the atmosphere held does not record the timestep as checked, so a restart
