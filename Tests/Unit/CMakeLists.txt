@@ -580,6 +580,9 @@ target_sources(${erf_exe_name}
     # Motivation: the condensation heating a moist pseudo-incompressible level previews in its
     # constraint must match the saturation adjustment the microphysics then applies.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestMoistPreview.cpp
+    # Motivation: the kernels launched over a list of active cells or columns must run exactly
+    # once in each of them, and nowhere else.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/ERF_GTestActiveColumns.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjThermo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjCell.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjMultiFab.cpp
