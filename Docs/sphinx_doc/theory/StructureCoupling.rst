@@ -73,7 +73,8 @@ and its checkpoint data.
        a single-precision build.
        ``StructureStep`` also says whether every map factor of the level is 1
        now, so a level a regrid made is checked as well, and holds the fire view
-       (``StructureStep::fire``, below) when the run has a fire.
+       (``StructureStep::fire``, below) when the run has a fire and ERF's
+       radiative fluxes (``StructureStep::radiation``, below) when it has them.
    * - ``support()``
      - Right after each ``advance()``: boxes [m] that hold the model's points
        and their kernels' reach. When a level finer than the model's exists and
@@ -253,6 +254,71 @@ ranks itself. After a restart, until the fire's first step, the fields are what
 the engine restored from the checkpoint; an engine that does not restore a field
 holds its initial value there. Like the flow fields, the view and its fields
 are valid only during ``advance()``: a model keeps no pointer to them.
+
+Reading the radiation
+---------------------
+
+When ERF runs a radiation model that fills the four radiative fluxes
+(``erf.radiation_model = TwoStream`` or ``RRTMGP``), ``StructureStep::radiation``
+points to a ``StructureRadiation`` once a radiation call has filled them on the
+model's level. A model can then take the sun's and the sky's heating of its
+structures from ERF, clouds included. The view holds three members:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Member
+     - Meaning
+   * - ``fluxes``
+     - The fluxes [W/m\ :sup:`2`] through the horizontal interfaces between
+       the layers, on the level's boxes, with the components
+       ``StructureRadiation::sw_up``, ``sw_down``, ``lw_up`` and ``lw_down``.
+       Cell :math:`(i, j, k)` holds the flux through the lower interface of
+       layer :math:`k`, so the lowest :math:`k` is the ground (under a roof of
+       the two-stream model's buildings the interfaces below the roof hold
+       zero). The interface
+       above a box's top layer is in the ghost cell above it, the only ghost
+       cells a model may read. Above a box that reaches the top of the domain
+       it is the top of the atmosphere of the model; above any other box
+       (boxes split in the height, a nest that stops below the top) it is an
+       interface inside the column. The interfaces are at the heights of
+       ``StructureStep::z_phys_nd``, or at the lower corner plus
+       :math:`k\,\Delta z` on a uniform-:math:`\Delta z` mesh.
+   * - ``shortwave``, ``longwave``
+     - Whether the radiation model computes that pair of components. The
+       two-stream model with ``erf.radiation.sw_enabled = false`` (or
+       ``lw_enabled = false``) leaves the pair at zero, and the member is
+       ``false``. A zero shortwave is otherwise the night.
+
+The shortwave down is the whole flux on a horizontal surface: the sun's beam
+and the sky's part together. ERF keeps no separate beam in these fluxes, so a
+model that needs the beam along the sun's direction forms it itself, from the
+sun's position.
+
+ERF's radiation call follows the model's ``advance()`` within a step. The
+fluxes are therefore those of the level's last radiation call, at least one
+step of the level old, and older when the radiation model does not run every
+step (``erf.rad_freq_in_steps`` with RRTMGP). The pointer is ``nullptr``
+
+* without a radiation model, and with ``erf.radiation_model = Simple``, which
+  fills no component fluxes;
+* on the first step of a run and of a restart: the fluxes are not in the
+  checkpoint, so a restarted model sees ``nullptr`` on one step where the
+  uninterrupted run saw fluxes;
+* on the first step of a level a regrid created. A regrid that keeps the level
+  keeps the fluxes, carried onto the new grids;
+* after either of those, with RRTMGP and ``erf.rad_freq_in_steps`` above 1,
+  until RRTMGP's next call: the calls between two of them compute no fluxes.
+
+A model that needs a value on those steps supplies its own. On a level the
+radiation cannot run on (a nest that does not span the column) the fluxes are
+interpolated from the coarser level, and are handed over once that level's are
+computed. That interpolation is the conservative one of cell values, in all
+three directions. Where the nest refines in the height, its values are
+therefore close to, but not, the fluxes through its own interfaces (an odd
+:math:`k` lies inside a coarse layer): they are approximate there. They are spread over the ranks as the
+level is and, like the flow fields, are valid only during ``advance()``.
 
 Writing a model
 ---------------
@@ -459,6 +525,21 @@ checkpoint: the first fields after the restart must hold the time of the restart
 and the heat of the fire step before it, which the example engine restores.
 ``Structures_ExampleModel``, without a fire, checks that the model gets no fire
 view.
+
+The radiation view is tested here. ``Structures_ExampleModel_RadiationView``
+(``radiation_view.sh``) runs the example model's still box with the two-stream
+radiation, the sun fixed at a zenith angle of 60 degrees and a total solar
+irradiance of 1361 W/m\ :sup:`2`. The model prints each step the horizontal
+means of the fluxes it is handed. The shortwave down through the top of the
+model must be :math:`1361 \times 0.5 = 680.5` W/m\ :sup:`2`. The 16 layers
+have an optical depth of 0.00625 each and do not scatter, so at the ground it
+must be :math:`680.5\,e^{-16 \times 0.00625 / 0.5} = 557.146` W/m\ :sup:`2`;
+both are checked to :math:`10^{-6}` relative. The test also checks that the
+model is handed no fluxes on the first step of the run and of a restart, the
+same fluxes on the restart's second step as the uninterrupted run, and none
+with ``erf.radiation_model = Simple`` or without a radiation model, and that
+with ``erf.radiation.sw_enabled = false`` the view marks the shortwave as not
+computed. It does not run RRTMGP, nor a nest.
 
 .. _sec:InputsStructures:
 

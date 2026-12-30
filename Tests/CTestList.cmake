@@ -9468,6 +9468,22 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
             ATTACHED_FILES_ON_FAIL "${_smx_h_dir}/straight.log;${_smx_h_dir}/restart.log")
       endif()
+      if(ERF_PRECISION STREQUAL "DOUBLE")   # no fcompare needed
+        # The radiation view (StructureStep::radiation): with the two-stream radiation and the sun
+        # fixed at 60 degrees the model must be handed 1361 x 0.5 = 680.5 W/m2 through the top of
+        # the model from its second step on, nothing on the first step of a run or of a restart,
+        # and nothing with erf.radiation_model = Simple or without radiation (radiation_view.sh).
+        # In double precision: the ground value is pinned to 1e-6 after 16 layers
+        set(_smx_rv_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_RadiationView)
+        file(MAKE_DIRECTORY ${_smx_rv_dir})
+        file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/radiation_view.sh DESTINATION ${_smx_rv_dir})
+        add_test(NAME Structures_ExampleModel_RadiationView
+                 COMMAND sh radiation_view.sh "${_smx_mpi}" "${_smx_exe}"
+                 WORKING_DIRECTORY ${_smx_rv_dir})
+        set_tests_properties(Structures_ExampleModel_RadiationView PROPERTIES
+            LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
+            ATTACHED_FILES_ON_FAIL "${_smx_rv_dir}/run.log;${_smx_rv_dir}/restart.log;${_smx_rv_dir}/simple.log;${_smx_rv_dir}/none.log;${_smx_rv_dir}/nosw.log")
+      endif()
       set(_smx_fe_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_FinerLevelElsewhere)
       file(MAKE_DIRECTORY ${_smx_fe_dir})
       file(COPY ${_smx_src}/inputs_structure_example DESTINATION ${_smx_fe_dir})

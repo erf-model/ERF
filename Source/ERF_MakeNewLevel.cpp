@@ -377,6 +377,9 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
         rad_interp_from_coarse_pending.resize(lev+1, 0);
     }
     rad_interp_from_coarse_pending[lev] = 0;
+    // a new level: no radiation call yet (sized here for the same reason as the vector above)
+    if (static_cast<int>(rad_fluxes_filled.size()) <= lev) { rad_fluxes_filled.resize(lev+1, 0); }
+    rad_fluxes_filled[lev] = 0;
 
     BoxArray ba;
     DistributionMapping dm;
@@ -888,6 +891,9 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
                              const DistributionMapping& dm)
 {
     if_level_creation_time[lev] = time;
+    // A new level: its radiative fluxes are zero until its first radiation call
+    if (static_cast<int>(rad_fluxes_filled.size()) <= lev) { rad_fluxes_filled.resize(lev+1, 0); }
+    rad_fluxes_filled[lev] = 0;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!auxiliary_inert_tracer,
         "M2 auxiliary inert tracer fixture does not support coarse-to-fine initialization");
     //
@@ -2561,6 +2567,7 @@ ERF::ClearLevel (int lev)
     if (lev < static_cast<int>(rad_interp_from_coarse_pending.size())) {
         rad_interp_from_coarse_pending[lev] = 0;
     }
+    if (lev < static_cast<int>(rad_fluxes_filled.size())) { rad_fluxes_filled[lev] = 0; }
 
     // Release the EB factories of the level's grids.  Whichever routine builds the level next
     // builds them again for its new grids; until then nothing may read them.

@@ -240,7 +240,7 @@ public:
     // this returns true from level-0 allocation onward - including before the
     // first AdvanceRadiation, when the fluxes are still exactly zero. A caller
     // that needs "the lanes hold real radiation" must additionally know that a
-    // radiation step has run.
+    // radiation step has run (rad_fluxes_filled[lev]).
     //
     // RadiationType::Simple is excluded: it computes only a net upward LW flux,
     // not the (SW up, SW down, LW up, LW down) components, so its rad_fluxes
@@ -2203,6 +2203,15 @@ private:
     //
     // (using int instead of bool to avoid the std::vector<bool> specialization)
     amrex::Vector<int> rad_interp_from_coarse_pending;
+
+    // Whether rad_fluxes[lev] holds fluxes a radiation call of this run computed, on the
+    // level's present life: 0 from the start or restart of the run (the fluxes are not in the
+    // checkpoint) and from the creation of the level. advance_radiation sets it to 1 when the
+    // model computes the level's fluxes (not on a call between two of erf.rad_freq_in_steps)
+    // and to the parent's value when it interpolates them from the parent. A regrid that
+    // keeps the level keeps it: the fluxes are carried onto the new grids. The structure
+    // coupling hands the fluxes to a model only then (StructureStep::radiation).
+    amrex::Vector<int> rad_fluxes_filled;
 
     // keep track of old time, new time, and time step at each level
     amrex::Vector<double> t_new;
