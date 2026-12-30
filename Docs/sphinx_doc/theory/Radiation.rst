@@ -1124,9 +1124,9 @@ table and a CTest checks the copy against ``Submodules/Noah-MP/parameters/Noahmp
 With a soil type, the surface mixing ratio comes instead from two source fluxes, each through
 a resistance in series with the aerodynamic one. That one is the resistance of the surface
 layer's own moisture flux (its surface-temperature kernel),
-:math:`r_a = \max(\ln(z_\text{ref}/z_0) - \psi_h, 1)/(\kappa u_*)`, with Jimenez's
-:math:`\psi_h` at the layer's last :math:`u_*` and Obukhov length (neutral before the first
-flux):
+:math:`r_a = [\ln(z_\text{ref}/z_0) - \psi_h]/(\kappa u_*)`, with Jimenez's
+:math:`\psi_h`. The kernel holds the bracket at or above half of :math:`\ln(z_\text{ref}/z_0)`,
+itself held between 1/2 and 1, and so does this one. The mixing ratio is
 
 .. math::
 
@@ -1134,7 +1134,29 @@ flux):
      + (1 - f_\text{veg}) \frac{\text{RH}_g\, q_\text{sat} - q_\text{air}}{r_a + r_\text{soil}} \right],
 
 so that the surface layer's flux :math:`(q_\text{surf} - q_\text{air})/r_a` is the sum of the
-canopy's and the bare soil's. :math:`f_\text{veg} = 0` without a vegetation type, so bare soil and
+canopy's and the bare soil's.
+
+The stability :math:`z_\text{ref}/L` sets :math:`r_a` and :math:`u_*`, and it depends in turn on
+:math:`q_\text{surf}`, through the virtual potential temperature of the surface. The two are solved
+together (``ERF_SkinMoistureFlux.H``): the root :math:`\zeta = z_\text{ref}/L` of the kernel's own
+equation,
+
+.. math::
+
+   \zeta = \text{Ri}_b\big(q_\text{surf}(\zeta)\big)\,
+     \frac{[\ln(z_\text{ref}/z_0) - \psi_m(\zeta)]^2}{\ln(z_\text{ref}/z_0) - \psi_h(\zeta)},
+
+is searched from that of the last step (:math:`L` = 1000 m before the first flux), and the kernel
+starts from it. With the :math:`r_a` of the last step instead, the flux over moist ground cooler
+than dry air alternates from step to step in light wind, between a stable layer that takes up
+almost no vapor and a windier one that takes up many times what the sources give (#5755).
+Two cases differ. In calm, very stable air the search stops at :math:`\zeta` = 100, where the
+flux nearly vanishes. With ``ball_berry`` and ``seb_soil_under_canopy`` the canopy air can have
+several solutions, and rarely no :math:`\zeta` balances; the flux then does not alternate but lies between
+those of two solutions, and ``seb_canopy_resistance`` and ``seb_ground_evaporation_share`` are
+those of this mixture.
+
+:math:`f_\text{veg} = 0` without a vegetation type, so bare soil and
 a vegetation type with ``seb_vegetation_fraction = 0`` give the same :math:`q_\text{surf}`. With
 :math:`\text{RH}_g = 1` it is :math:`\beta q_\text{sat} + (1 - \beta) q_\text{air}` with
 :math:`\beta = f_\text{veg} r_a/(r_a + r_c) + (1 - f_\text{veg}) r_a/(r_a + r_\text{soil})`. With
@@ -1301,11 +1323,13 @@ canopy air, Noah-MP's (``ResistanceLeafToGroundMod``) for neutral air:
 with :math:`h` the canopy height (HVT), :math:`c_w` the wind absorption parameter (CWPVT),
 :math:`z_{0c}` the vegetation's roughness length (Z0MVT), :math:`z_{0g}` = 0.002 m the soil's
 (Z0SOIL), and SAI the stem area index (``seb_stem_area_index``; by default the category's
-monthly values, at the date of the leaf area index). :math:`u_*` is the surface layer's last
-friction velocity over the column. :math:`r_u` grows fast with the height and density of the
+monthly values, at the date of the leaf area index). :math:`u_*` is the surface layer's
+friction velocity over the column, solved with the mixing ratio. :math:`r_u` grows fast with the height and density of the
 canopy: at :math:`u_*` = 0.3 m/s and the table's July leaf and stem area it is about 500 s/m for
 grassland and 6000 to 21000 s/m for broadleaf forests and woody savanna, whose soil then adds
-little in summer. Where a category map gives the columns their own canopy, the leaf and stem area
+little in summer. Their leaves still take the humidity of the canopy air, not that of the reference
+height. In dry air it is much the moister over a dense canopy, so the stomata open and the input
+can raise the transpiration itself. Where a category map gives the columns their own canopy, the leaf and stem area
 stay one value, on which :math:`r_u` depends exponentially. The 2D output ``seb_ground_evaporation_share`` gives the part
 of the flux that comes from the soil, bare or under the canopy.
 
@@ -1388,13 +1412,15 @@ the leaves hold. The upward :math:`E_r` is therefore held to what they hold,
 
    E_r \le \frac{W_r}{\Delta t},
 
+with :math:`\Delta t` the step of the force-restore update that follows (the level's step),
 and the rest of the potential rate is not evaporated, by the leaves or by the soil. Dew is
 not limited. The reservoir is then stepped forward (forward Euler), in this order: the rain
 on the vegetated fraction and the dew enter; the evaporation leaves, at most the water there
-is; the water above :math:`W_{r\max}` drips. The surface layer forms :math:`E_r` with the
-aerodynamic resistance of the step before, and the flux of the step can differ from it; if
-the leaves then hold less than :math:`E_r \Delta t`, the rest of that vapor is taken from the
-soil, so the water the air gains is the water the surface loses. The latent heat in the
+is; the water above :math:`W_{r\max}` drips. The surface layer forms :math:`E_r` at the
+stability of the flux it drives, together with the rest of the column's flux, and the
+balance takes the latent heat of the step; where the two differ and the leaves hold less
+than :math:`E_r \Delta t`, the rest of that vapor is taken from the soil, so the water the
+air gains is the water the surface loses. The latent heat in the
 energy balance is the whole :math:`L_v E` either way.
 
 The balance takes :math:`E_r` as a share :math:`s` of the vapor flux :math:`E` of the step
