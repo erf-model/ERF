@@ -258,6 +258,40 @@ TEST(SEBTypeMaps, EachColumnTakesItsOwnCategories)
     expect_column(m, 3, one_category(domain_soil, domain_veg), "column 3: unknown categories");
 }
 
+// With Ball-Berry the field carries the leaf's parameters of each column's category, and no
+// Jarvis resistance: the surface layer forms the resistance with the air's humidity.
+TEST(SEBTypeMaps, BallBerryLeafTakesEachColumnsCategory)
+{
+    const Level L{};
+    RadChoice rad = moisture_balance(domain_soil, domain_veg);
+    rad.seb_stomatal_resistance = SEBStomatalResistance::BallBerry;
+    const iMultiFab soil = column_field(L, {8, 8, 8, 0});
+    const iMultiFab veg = column_field(L, {1, 12, 16, 0});
+    const MultiFab m = moisture_field(rad, &soil, &veg);
+    const Real tol = sizeof(Real) == 8 ? Real(1.0e-12) : Real(1.0e-5);
+    // VCMX25, MP and TMIN of NoahmpTable.TBL: needleleaf forest, cropland, and (column 3,
+    // outside the table) the inputs' category.
+    const NoahMPVegetationParams* v = noahmp_vegetation_params(domain_veg);
+    const Real vcmax[4] = {Real(50.0), Real(80.0), Real(0.0), v->vcmax25};
+    const Real slope[4] = {Real(6.0), Real(9.0), Real(0.0), v->slope};
+    const Real t_min[4] = {Real(265.0), Real(273.0), Real(0.0), v->t_min};
+    for (int ic = 0; ic < 4; ++ic) {
+        const bool leaves = (ic != 2);  // barren (16) has none
+        const Real nitrogen = Real(1.0) / Real(1.5);
+        EXPECT_NEAR(value_at(m, ic, LeafCapacity),
+                    vcmax[ic] * nitrogen * value_at(m, ic, SoilFactor), tol * Real(100.0)) << ic;
+        EXPECT_EQ(value_at(m, ic, LeafSlope), slope[ic]) << ic;
+        EXPECT_EQ(value_at(m, ic, LeafMinTemperature), t_min[ic]) << ic;
+        EXPECT_EQ(value_at(m, ic, LeafAreaIndex), leaves ? lai : Real(0.0)) << ic;
+        const Real sw_down = sw_net / (Real(1.0) - albedo);
+        EXPECT_NEAR(value_at(m, ic, LeafLight),
+                    leaves ? Real(0.55) * sw_down / amrex::max(Real(1.0), lai) : Real(0.0),
+                    tol * sw_down) << ic;
+        EXPECT_EQ(value_at(m, ic, CanopyResistanceWithoutVPD), no_flux_resistance) << ic;
+        EXPECT_EQ(value_at(m, ic, VaporDeficitParameter), Real(0.0)) << ic;
+    }
+}
+
 // One map without the other: the other kind keeps the inputs' category.
 TEST(SEBTypeMaps, OneMapAloneKeepsTheOtherKindsCategory)
 {

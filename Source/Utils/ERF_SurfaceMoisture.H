@@ -29,7 +29,12 @@ namespace erf_surface_moisture {
  * parameter HS [1/(kg/kg)], which canopy_resistance applies with the air's mixing ratio;
  * and the roughness length of the vegetation [m] (Noah-MP's Z0MVT of the land-use category),
  * which the snow's masking by the canopy takes (erf.radiation.seb_snow_canopy_masking,
- * ERF_ForceRestoreSnow.H). Absent pieces are a fraction of 0, a roughness length of 0,
+ * ERF_ForceRestoreSnow.H). With erf.radiation.seb_stomatal_resistance = ball_berry the canopy
+ * resistance needs the air's humidity inside its iteration, so the surface layer forms it
+ * whole (ERF_BallBerry.H) from the last five components: the leaf's carboxylation rate at
+ * 25 C with its nitrogen and soil-water factors [umol/m^2/s], the slope MP, the absorbed
+ * light [W/m^2], the leaf area index and TMIN [K]; it writes the result into
+ * CanopyResistanceWithoutVPD, with an HS of 0. The five are 0 with the Jarvis form. Absent pieces are a fraction of 0, a roughness length of 0,
  * resistances of no_flux_resistance (1e6 s/m), a relative humidity of 1 and an HS of 0.
  * With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file the
  * parameters differ from column to column.
@@ -42,6 +47,11 @@ enum Component : int {
     GroundRelativeHumidity,
     VaporDeficitParameter,
     VegetationRoughness,
+    LeafCapacity,
+    LeafSlope,
+    LeafLight,
+    LeafAreaIndex,
+    LeafMinTemperature,
     NumComponents
 };
 

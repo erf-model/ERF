@@ -1140,7 +1140,8 @@ a vegetation type with ``seb_vegetation_fraction = 0`` give the same :math:`q_\t
 :math:`\beta = f_\text{veg} r_a/(r_a + r_c) + (1 - f_\text{veg}) r_a/(r_a + r_\text{soil})`. With
 ``erf.radiation.seb_vegetation_type`` (a Noah-MP MODIS land-use category,
 ``ERF_NoahMPVegetationTable.H``), the vegetated fraction ``seb_vegetation_fraction``
-:math:`f_\text{veg}` transpires through Noah's
+:math:`f_\text{veg}` transpires, by default (``seb_stomatal_resistance = jarvis``; for
+``ball_berry`` see :ref:`below <sec:TwoStreamBallBerry>`), through Noah's
 big-leaf Jarvis canopy resistance (Chen et al. 1996) on the parameters and floors of Noah-MP's
 canopy-resistance option 2, with the category's leaf area index (``seb_leaf_area_index``; by
 default the table's monthly values interpolated to ``start_datetime`` as Noah-MP does, with the
@@ -1182,6 +1183,66 @@ with the soil's saturated matric potential :math:`\psi_\text{sat}` (SATPSI) and 
 :math:`g` and :math:`R_v`. :math:`\text{RH}_g` is near 1 in moist soil and near 0 at the wilting
 point (about 0.005 for silty clay loam at 325 K), so bare soil there hardly evaporates and,
 when :math:`\text{RH}_g q_\text{sat} < q_\text{air}`, takes up vapor (LE < 0), as in Noah-MP.
+
+.. _sec:TwoStreamBallBerry:
+
+**Ball-Berry stomata** (``seb_stomatal_resistance = ball_berry``). In place of the Jarvis
+factors, the conductance follows photosynthesis and the humidity at the leaf. The leaf model is
+that of Noah-MP's canopy-resistance option 1, its default (``ResistanceCanopyStomataBallBerryMod``
+of the Noah-MP source; He et al. 2023, NCAR/TN-575+STR), for C3 plants:
+
+.. math::
+
+   \frac{1}{r_s} = m \frac{A\, p\, h}{c_s} + b, \qquad
+   r_c = \frac{r_b + r_s F}{\text{LAI}}, \qquad F = \frac{10^6 p}{R\, T_\text{air}},
+
+with :math:`r_s` in m\ :sup:`2` s/µmol (:math:`F` converts it to s/m),
+:math:`A` the photosynthesis [µmol m\ :sup:`-2` s\ :sup:`-1`], :math:`p` the surface pressure,
+:math:`c_s` the CO\ :sub:`2` pressure at the leaf surface, :math:`h` the relative humidity in the
+leaf's boundary layer, :math:`m` and :math:`b` the category's MP and BP, and :math:`r_b` the
+leaf's boundary-layer resistance. :math:`A` is the least of a light-limited, a Rubisco-limited
+and an export-limited rate:
+
+.. math::
+
+   A = \min\left( \frac{(c_i - \Gamma) J}{c_i + 2 \Gamma},\;
+                  \frac{(c_i - \Gamma) V}{c_i + K_c (1 + o/K_o)},\; \frac{V}{2} \right), \quad
+   J = 4.6\, \alpha\, \text{PAR}, \quad
+   \Gamma = \frac{0.21\, o K_c}{2 K_o}, \quad
+   V = V_{25} \frac{N}{N_{\max}} \beta_\text{soil} \frac{2.4^{(T_s - 25)/10}}{f(T_s)},
+
+with :math:`c_i` the CO\ :sub:`2` pressure inside the leaf (0 is the floor of
+:math:`c_i - \Gamma`), :math:`o` the O\ :sub:`2` pressure, :math:`K_c` and :math:`K_o` the
+Michaelis-Menten constants (KC25 and KO25, times 2.1 and 1.2 for every 10 °C above 25 °C),
+:math:`\alpha` the quantum efficiency (QE25), :math:`V_{25}` the category's VCMX25,
+:math:`N/N_{\max}` = 1/1.5 the foliage nitrogen of Noah-MP's driver over FOLNMX, and
+:math:`f = 1 + \exp[(-2.2\times10^5 + 710\, T_K)/(8.314\, T_K)]` the inhibition of a hot leaf at
+:math:`T_K` kelvin. :math:`A = 0` at or below the category's TMIN. As in Noah-MP,
+:math:`c_i` starts at 0.7 of the air's CO\ :sub:`2` and takes three iterations, and the vapor
+pressure at the leaf is at least a quarter of saturation. Without light :math:`r_s = 1/b`. The
+constants are those of ``NoahmpTable.TBL``.
+
+The balance has one leaf, no canopy air and no canopy radiation, so three inputs differ from
+Noah-MP's. The light is the leaves' mean, :math:`\text{PAR} = 0.55\, SW_\downarrow / \max(1,
+\text{LAI})`, where Noah-MP solves a sunlit and a shaded leaf with the light the canopy
+absorbs. One mean leaf transpires more than the two at intermediate light, when sunlit leaves are
+saturated and shaded ones are not, and about as much in strong light. The humidity is that of the
+air at the surface layer's reference height, where Noah-MP takes the moister canopy air, which
+opens the stomata further. Over warm grass in dry air the balance's LE can then be well below
+Noah-MP's: 82 against 166.5 W/m\ :sup:`2` in the case
+``TwoStream_NoahMP_vs_ForceRestore``.
+:math:`r_b` is 30 s/m, where Noah-MP forms it from the canopy's wind within 5-50 s/m. The
+surface layer forms :math:`r_c`, since it has the humidity and pressure, and the 2D output
+``seb_canopy_resistance`` gives the result, humidity included (``seb_canopy_hs`` is 0).
+
+*Limitation:* for needleleaf forests (categories 1 and 3, MP = 6) in dry air, :math:`h` near
+0.25-0.33, the three iterations alternate instead of converging, in Noah-MP's routine as well, and
+:math:`r_s` can change severalfold for a small change of :math:`h`. The skin temperature and
+:math:`r_c` are coupled with a lag of one step. In a single-column estimate they then oscillate,
+by up to 1.7 K a step, with the default heat capacity of 2.0e4 J/m\ :sup:`2`/K and steps of
+30-60 s, and not with a soil's 1.2e5 J/m\ :sup:`2`/K. For these two categories take the heat
+capacity from the soil (``seb_soil_type`` without ``seb_surface_heat_capacity``) or a step of
+10 s or less.
 
 *Limitation:* :math:`q_s` is a single top layer. The canopy's soil-water factor and all of LE,
 transpiration included, act on it, where Noah-MP draws transpiration from the root zone
@@ -2792,7 +2853,8 @@ the ``wrfinput`` file instead, each on its own:
        :math:`\theta_\text{sat}`, BB :math:`b`, SATPSI :math:`\psi_\text{sat}`
    * - ``seb_vegetation_type_from_file``
      - ``IVGTYP`` (MODIS)
-     - RS, RSMAX, RGL, TOPT, HS, and whether the category has vegetation
+     - RS, RSMAX, RGL, TOPT, HS (with ``seb_stomatal_resistance = ball_berry`` VCMX25, MP,
+       TMIN), and whether the category has vegetation
 
 **What changes.** Nothing in the equations above. In a column :math:`(x, y)` the soil-water
 factor :math:`\beta_\text{soil}`, the bare-soil resistance :math:`r_\text{soil}`, the

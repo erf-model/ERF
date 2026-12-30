@@ -390,7 +390,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``s/m``
      - ``FillMinus999WhenUnavailable``
-     - Canopy resistance to transpiration of the two-stream surface energy balance without its vapor-deficit factor, as last handed to the surface layer (1e6 without vegetation)
+     - Canopy resistance to transpiration of the two-stream surface energy balance without its vapor-deficit factor, as last handed to the surface layer, or with erf.radiation.seb_stomatal_resistance = ball_berry the whole resistance as the surface layer last formed it (1e6 without vegetation, and on water with ball_berry)
    * - ``seb_soil_resistance``
      - ``Radiation``
      - ``s/m``
@@ -405,7 +405,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``1/(kg/kg)``
      - ``FillMinus999WhenUnavailable``
-     - Vapor-deficit parameter HS of the canopy resistance of the two-stream surface energy balance, as last handed to the surface layer (0 without vegetation)
+     - Vapor-deficit parameter HS of the canopy resistance of the two-stream surface energy balance, as last handed to the surface layer (0 without vegetation or with erf.radiation.seb_stomatal_resistance = ball_berry)
    * - ``seb_sw_down``
      - ``Radiation``
      - ``W/m^2``
