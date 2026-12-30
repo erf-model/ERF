@@ -53,35 +53,46 @@ void report_fire (const StructureStep& step)
             << " fire_t = " << f.time << std::setprecision(10) << " heat = " << heat << " burned = " << burned << "\n";
 }
 
-// The horizontal mean of one component of ERF's radiative fluxes [W/m2] through the interface k.
-// The interface above the top layer is in the ghost cell there, so the sum runs over the valid
-// cells grown by one in z, and counts a cell where its k is the one asked for. It is the mean
-// only on a level that covers the domain, which is where the test reads it.
-Real mean_flux (const StructureRadiation& r, const Geometry& geom, int comp, int k)
-{
-    const auto& ma = r.fluxes.const_arrays();
-    const Real sum = ParReduce(TypeList<ReduceOpSum>{}, TypeList<Real>{}, r.fluxes, IntVect(0, 0, 1),
-        [=] AMREX_GPU_DEVICE (int b, int i, int j, int kk) noexcept -> GpuTuple<Real>
-        {
-            return { (kk == k) ? ma[b](i, j, kk, comp) : Real(0.0) };
-        });
-    const Box& dom = geom.Domain();
-    Real total = sum;
-    ParallelDescriptor::ReduceRealSum(total);
-    return total / (static_cast<Real>(dom.length(0)) * static_cast<Real>(dom.length(1)));
-}
-
 // What the radiation view holds this step: the mean shortwave down through the top of the
-// model and at the ground, and the mean longwave down at the ground [W/m2]. Every rank calls it.
+// model and at the ground, and the mean longwave down at the ground [W/m2], with -1 for a pair
+// the radiation model does not compute. One pass over the two planes: each box gives the
+// cells of its valid region in the lowest layer of the domain, and, if it reaches the top of
+// the domain, the ghost cells above its top layer, where the top interface is. No interface
+// is counted twice when boxes are split in z (ERF does not run the radiation on a level 0
+// split so, so only a nest can be). The sums are means only on a level that covers the
+// domain, which is where the test reads them. Every rank calls it.
 void report_radiation (const StructureStep& step)
 {
     const StructureRadiation& r = *step.radiation;
     const Box& dom = step.geom.Domain();
-    const Real sw_top = mean_flux(r, step.geom, StructureRadiation::sw_down, dom.bigEnd(2) + 1);
-    const Real sw_sfc = mean_flux(r, step.geom, StructureRadiation::sw_down, dom.smallEnd(2));
-    const Real lw_sfc = mean_flux(r, step.geom, StructureRadiation::lw_down, dom.smallEnd(2));
+    const int klo = dom.smallEnd(2), khi = dom.bigEnd(2);
+    ReduceOps<ReduceOpSum, ReduceOpSum, ReduceOpSum> ops;
+    ReduceData<Real, Real, Real> data(ops);
+    for (MFIter mfi(r.fluxes); mfi.isValid(); ++mfi) {
+        const Box& vbx = mfi.validbox();
+        const Array4<const Real>& f = r.fluxes.const_array(mfi);
+        if (vbx.smallEnd(2) == klo) {
+            ops.eval(makeSlab(vbx, 2, klo), data, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> GpuTuple<Real, Real, Real>
+            {
+                return { Real(0.0), f(i, j, k, StructureRadiation::sw_down), f(i, j, k, StructureRadiation::lw_down) };
+            });
+        }
+        if (vbx.bigEnd(2) == khi) {
+            ops.eval(makeSlab(vbx, 2, khi), data, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> GpuTuple<Real, Real, Real>
+            {
+                return { f(i, j, k + 1, StructureRadiation::sw_down), Real(0.0), Real(0.0) };
+            });
+        }
+    }
+    const auto sums = data.value(ops);
+    Real mean[3] = { amrex::get<0>(sums), amrex::get<1>(sums), amrex::get<2>(sums) };
+    ParallelDescriptor::ReduceRealSum(mean, 3);
+    const Real cells = static_cast<Real>(dom.length(0)) * static_cast<Real>(dom.length(1));
+    for (Real& m : mean) { m /= cells; }
+    if (!r.shortwave) { mean[0] = mean[1] = Real(-1.0); }
+    if (!r.longwave) { mean[2] = Real(-1.0); }
     Print() << std::setprecision(17) << "structure example radiation: t = " << step.time << std::setprecision(10)
-            << " sw_down_top = " << sw_top << " sw_down_ground = " << sw_sfc << " lw_down_ground = " << lw_sfc << "\n";
+            << " sw_down_top = " << mean[0] << " sw_down_ground = " << mean[1] << " lw_down_ground = " << mean[2] << "\n";
 }
 
 } // namespace

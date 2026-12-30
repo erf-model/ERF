@@ -18,7 +18,9 @@
 #      longwave down at the ground above 0;
 #   2. a restart from the checkpoint of step 2: no line on its first step (the fluxes are not
 #      in the checkpoint), and on its second the line of the uninterrupted run, digit for digit;
-#   3. the same run with erf.radiation_model = Simple, which fills no component fluxes, and
+#   3. the same run with erf.radiation.sw_enabled = false: the view marks the shortwave as not
+#      computed (the example then prints -1 for it), and the longwave stays;
+#   4. the same run with erf.radiation_model = Simple, which fills no component fluxes, and
 #      without a radiation model: no line.
 set -e
 MPI=$1
@@ -56,6 +58,11 @@ run restart.log $COMMON $RAD erf.restart=chk00002 erf.check_file=rst/chk
 check restart.log 1 0.75
 if [ "$(grep '^structure example radiation: t = 0.75 ' run.log)" != "$(grep '^structure example radiation:' restart.log)" ]; then
     echo "the restart's radiation line differs from the uninterrupted run's at t = 0.75"; exit 1
+fi
+# the two-stream model without its shortwave: the view says so (the example prints -1), the longwave stays
+run nosw.log $COMMON $RAD erf.radiation.sw_enabled=false erf.check_int=-1
+if [ "$(grep -c '^structure example radiation: .* sw_down_top = -1 sw_down_ground = -1 lw_down_ground = [1-9]' nosw.log)" != 3 ]; then
+    echo "nosw.log: with erf.radiation.sw_enabled = false the view must mark the shortwave as not computed on its 3 lines"; exit 1
 fi
 run simple.log $COMMON erf.radiation_model=Simple erf.check_int=-1
 check simple.log 0 0

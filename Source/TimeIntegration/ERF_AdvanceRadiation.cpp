@@ -515,11 +515,11 @@ void ERF::advance_radiation (int lev,
                       (rrtmgp_ground && rrtmgp_land.needs_radiation(lev)),
                       solar_declin, calday);
 
-        // A call that computed the fluxes (not one between two calls of erf.rad_freq_in_steps,
-        // which leaves them as they were: zero after a restart or on a new level)
-        if (rad[lev]->radiation_updated()) { rad_fluxes_filled[lev] = 1; }
-
         if (rad[lev]->radiation_updated()) {
+            // A call that computed the fluxes (not one between two calls of
+            // erf.rad_freq_in_steps, which leaves them as they were: zero after a restart or
+            // on a new level). Simple also comes through here and fills no component fluxes.
+            if (solverChoice.rad_type != RadiationType::Simple) { rad_fluxes_filled[lev] = 1; }
             if (terrain_radiation) {
                 // RRTMGP averages mu0 over the upcoming radiation interval. Use
                 // its midpoint for ray geometry, retaining the solver's mu0 for

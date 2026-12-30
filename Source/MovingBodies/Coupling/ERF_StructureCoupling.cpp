@@ -128,9 +128,13 @@ ERF::advance_structure_model (int lev, double time, double dt_lev,
     // ERF's radiative fluxes on this level, once a radiation call of this run has filled them
     // (rad_fluxes_filled) and for the models that fill all four (HasRadiation: not Simple)
     std::optional<StructureRadiation> radiation;
-    if (HasRadiation() && rad_fluxes[lev] && rad_fluxes_filled[lev]) {
+    if (HasRadiation() && rad_fluxes[lev] && lev < static_cast<int>(rad_fluxes_filled.size()) && rad_fluxes_filled[lev]) {
         AMREX_ALWAYS_ASSERT(rad_fluxes[lev]->nComp() == StructureRadiation::num_comp);
-        radiation.emplace(StructureRadiation{*rad_fluxes[lev]});
+        // only the two-stream model can leave a pair out (erf.radiation.sw_enabled, lw_enabled)
+        const bool two_stream = (solverChoice.rad_type == RadiationType::TwoStream);
+        radiation.emplace(StructureRadiation{*rad_fluxes[lev],
+                                             !two_stream || solverChoice.radChoice.sw_enabled,
+                                             !two_stream || solverChoice.radChoice.lw_enabled});
     }
 
     const StructureStep step{lev, finest_level, time, dt_lev, geom[lev],

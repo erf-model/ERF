@@ -262,7 +262,7 @@ When ERF runs a radiation model that fills the four radiative fluxes
 (``erf.radiation_model = TwoStream`` or ``RRTMGP``), ``StructureStep::radiation``
 points to a ``StructureRadiation`` once a radiation call has filled them on the
 model's level. A model can then take the sun's and the sky's heating of its
-structures from ERF, clouds included. The view holds one member:
+structures from ERF, clouds included. The view holds three members:
 
 .. list-table::
    :header-rows: 1
@@ -278,10 +278,18 @@ structures from ERF, clouds included. The view holds one member:
        layer :math:`k`, so the lowest :math:`k` is the ground (under a roof of
        the two-stream model's buildings the interfaces below the roof hold
        zero). The interface
-       above the top layer is in the ghost cell above it, the only ghost cells
-       a model may read. The interfaces are at the heights of
+       above a box's top layer is in the ghost cell above it, the only ghost
+       cells a model may read. Above a box that reaches the top of the domain
+       it is the top of the atmosphere of the model; above any other box
+       (boxes split in the height, a nest that stops below the top) it is an
+       interface inside the column. The interfaces are at the heights of
        ``StructureStep::z_phys_nd``, or at the lower corner plus
        :math:`k\,\Delta z` on a uniform-:math:`\Delta z` mesh.
+   * - ``shortwave``, ``longwave``
+     - Whether the radiation model computes that pair of components. The
+       two-stream model with ``erf.radiation.sw_enabled = false`` (or
+       ``lw_enabled = false``) leaves the pair at zero, and the member is
+       ``false``. A zero shortwave is otherwise the night.
 
 The shortwave down is the whole flux on a horizontal surface: the sun's beam
 and the sky's part together. ERF keeps no separate beam in these fluxes, so a
@@ -306,7 +314,10 @@ step (``erf.rad_freq_in_steps`` with RRTMGP). The pointer is ``nullptr``
 A model that needs a value on those steps supplies its own. On a level the
 radiation cannot run on (a nest that does not span the column) the fluxes are
 interpolated from the coarser level, and are handed over once that level's are
-computed. They are spread over the ranks as the
+computed. That interpolation is the conservative one of cell values, in all
+three directions. Where the nest refines in the height, its values are
+therefore close to, but not, the fluxes through its own interfaces (an odd
+:math:`k` lies inside a coarse layer): they are approximate there. They are spread over the ranks as the
 level is and, like the flow fields, are valid only during ``advance()``.
 
 Writing a model
@@ -526,8 +537,9 @@ must be :math:`680.5\,e^{-16 \times 0.00625 / 0.5} = 557.146` W/m\ :sup:`2`;
 both are checked to :math:`10^{-6}` relative. The test also checks that the
 model is handed no fluxes on the first step of the run and of a restart, the
 same fluxes on the restart's second step as the uninterrupted run, and none
-with ``erf.radiation_model = Simple`` or without a radiation model. It does not
-run RRTMGP.
+with ``erf.radiation_model = Simple`` or without a radiation model, and that
+with ``erf.radiation.sw_enabled = false`` the view marks the shortwave as not
+computed. It does not run RRTMGP, nor a nest.
 
 .. _sec:InputsStructures:
 
