@@ -7,7 +7,7 @@
        (Morrison), 28% (WSM6) and 12% (WDM6) less time per step; widespread cloud gains
        less. Answers do not change with Morrison; with WSM6 they change by roundoff, and
        with WDM6 they can where the compiler fuses multiplies and adds. SAM and Kessler
-       only gain profiling regions
+       only gain profiling regions (#5761)
     -- Bubble and MultiSpecies Bubble problems on anelastic levels: the warm bubble was
        lost. Both put it in the density perturbation, which a fixed-density level does not
        apply. The dry bubble now goes in rho theta there whatever prob.perturb_rho says.
