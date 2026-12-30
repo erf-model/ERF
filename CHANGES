@@ -1,4 +1,11 @@
 #26.12
+    -- Two-way coupling: (rho KE) is exchanged only between levels that both carry it. A level
+       whose closure has no prognostic KE (Smagorinsky2D beside a Deardorff level, for example)
+       never advects or dissipates what it is given. The reflux onto such a coarse level grew
+       without bound beside the finer level, came back through its ghost cells and could stop
+       the run; such a finer level was averaged down over the KE of the coarser one. The reflux
+       also needs both levels, or neither, to advect it (erf.advect_tke). Runs whose levels
+       all use the same closure and the same erf.advect_tke do not change.
     -- New input erf.noahmp_host_threads (default 1): the Noah-MP blocks of an MPI rank run on
        that many CPU threads at once, which helps a GPU run, where one rank owns all the
        land and Noah-MP stays on the CPU. Results do not depend on it
