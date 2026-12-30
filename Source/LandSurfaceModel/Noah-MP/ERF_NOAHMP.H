@@ -89,6 +89,13 @@ public:
         pp.query("noahmp_land_from_level0", m_land_from_level0);
         pp.query("noahmp_host_threads", m_host_threads);
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_host_threads >= 1, "erf.noahmp_host_threads must be at least 1");
+#ifndef ERF_NOAHMP_RECURSIVE
+        if (m_host_threads > 1) {
+            amrex::Abort("erf.noahmp_host_threads > 1 needs a Noah-MP library whose Fortran keeps its "
+                         "local arrays off static memory. ERF's build knows the flag for the GNU, Intel "
+                         "and NVHPC compilers only, and this library was built with another one.");
+        }
+#endif
         std::string mask_check = "abort";
         pp.query("noahmp_mask_check", mask_check);
         if (mask_check == "abort") {
@@ -485,6 +492,13 @@ private:
     // Host threads that run a rank's blocks of the land model at the same time
     // (erf.noahmp_host_threads); no more than the blocks of a level are used.
     int m_host_threads = 1;
+
+    // Whether this object has called Noah-MP's driver: its first call runs on one thread.
+    bool m_driver_called = false;
+
+    // Stop the run with Noah-MP's error message, or with a hint at the usual causes if it
+    // gave none (msg null or empty).
+    static void noahmp_abort (const char* msg);
 
     // Vector to store NoahmpIO objects at a level
     NoahmpIO_vector noahmpio_vect;

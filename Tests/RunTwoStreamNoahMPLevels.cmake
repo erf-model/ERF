@@ -9,7 +9,7 @@
 #           cannot do: the run must stop with the message that says so.
 #
 # With ONLY_HOST_THREADS (test NoahMP_HostThreads) it runs none of these, but the own leg's
-# deck with several blocks per rank and a land step every ERF step, on 1 and on 4 host
+# deck on one rank with several blocks and a land step every ERF step, on 1 and on 4 host
 # threads (erf.noahmp_host_threads): the plotfiles must be identical.
 #
 # The level-0 land file, the sounding and Noah-MP's table are those of
@@ -94,14 +94,17 @@ if(ONLY_HOST_THREADS)
         stage_leg("${WORKING_DIRECTORY}/${leg}")
         # The first land step always runs on one thread, so take one every ERF step
         file(READ "${WORKING_DIRECTORY}/${leg}/namelist.erf" namelist_text)
-        string(REGEX REPLACE "(FORCING|NOAH|OUTPUT)_TIMESTEP( *)= 3600" "\\1_TIMESTEP\\2= 1" namelist_text "${namelist_text}")
-        file(WRITE "${WORKING_DIRECTORY}/${leg}/namelist.erf" "${namelist_text}")
+        string(REGEX REPLACE "(FORCING|NOAH|OUTPUT)_TIMESTEP( *)= 3600" "\\1_TIMESTEP\\2= 1" namelist_1s "${namelist_text}")
+        if(namelist_1s STREQUAL namelist_text)
+            message(FATAL_ERROR "RunTwoStreamNoahMPLevels.cmake: no *_TIMESTEP = 3600 to replace in ${WORKING_DIRECTORY}/${leg}/namelist.erf")
+        endif()
+        file(WRITE "${WORKING_DIRECTORY}/${leg}/namelist.erf" "${namelist_1s}")
         run_leg(${leg} TRUE erf.noahmp_host_threads=${nthreads} amr.max_grid_size=2 max_step=12
                 erf.plot2d_int_1=12 erf.plot_int_1=12 "erf.plot_vars_1=density theta x_velocity")
     endforeach()
     file(READ "${WORKING_DIRECTORY}/threads_4/simulation.log" threads_log)
-    if(NOT threads_log MATCHES "blocks on [2-4] host threads")
-        message(FATAL_ERROR "RunTwoStreamNoahMPLevels.cmake: the threads_4 run did not use several host threads (see ${WORKING_DIRECTORY}/threads_4/simulation.log)")
+    if(NOT threads_log MATCHES "\\(4 blocks on 4 host threads\\)")
+        message(FATAL_ERROR "RunTwoStreamNoahMPLevels.cmake: the threads_4 run did not run 4 blocks on 4 host threads (see ${WORKING_DIRECTORY}/threads_4/simulation.log)")
     endif()
     foreach(plt plt00012 plt2d00012)
         execute_process(

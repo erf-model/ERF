@@ -5,17 +5,17 @@
  */
 
 #include <algorithm>
-#include <atomic>
 #include <iostream>
 #include <cmath>
 #include <limits>
-#include <thread>
+#include <string>
 #include <vector>
 
 #include <AMReX_BLProfiler.H>
 #include <AMReX_Print.H>
 
 #include "ERF_NOAHMP.H"
+#include "ERF_NOAHMP_HostThreads.H"
 #include "ERF_Constants.H"
 #include "ERF_EOS.H"
 #include "ERF_NOAHMP_LevelDriver.H"
@@ -31,20 +31,6 @@ namespace {
 namespace NoahInterpType {
     constexpr Real valid     = 0.0;
     constexpr Real undefined = 1.0;
-}
-
-// Run f(0) ... f(n-1), each once, on up to nthreads host threads (this one included).
-// Host work only: f must not touch the GPU, MPI or AMReX's memory arenas.
-template <typename F>
-void
-run_on_host_threads (const int n, const int nthreads, const F& f)
-{
-    std::atomic<int> next{0};
-    auto work = [&] () { for (int m = next++; m < n; m = next++) { f(m); } };
-    std::vector<std::thread> helpers;
-    for (int t = 1; t < std::min(n, nthreads); ++t) { helpers.emplace_back(work); }
-    work();
-    for (auto& h : helpers) { h.join(); }
 }
 } // namespace
 
@@ -624,13 +610,17 @@ NOAHMP::Advance_With_State (const int& lev,
             blocks.push_back({idb, bx, gbx, blk});
         }
 
-        // (4) Drive Noah-MP. The first firing writes start-up messages: keep it serial.
+        // (4) Drive Noah-MP. This level's first call in this process, in a restarted run too,
+        // may write start-up messages or set up tables: keep it serial.
         const int nblocks  = static_cast<int>(blocks.size());
-        const int nthreads = (m_itimestep <= 1) ? 1 : std::max(1, std::min(nblocks, m_host_threads));
+        const int nthreads = (m_driver_called) ? std::max(1, std::min(nblocks, m_host_threads)) : 1;
+        m_driver_called = true;
         {
             BL_PROFILE("NOAHMP::DriverMain()");
-            run_on_host_threads(nblocks, nthreads,
-                                [&blocks] (int m) { blocks[m].views.io->DriverMain(); });
+            std::string msg;
+            const bool ok = erf_noahmp::run_on_host_threads(nblocks, nthreads,
+                [&blocks] (int m) { blocks[m].views.io->DriverMain(); }, msg);
+            if (!ok) { noahmp_abort(msg.c_str()); }
         }
 
         // (5-6) NoahmpIO results -> pinned output -> ERF coupling fields.
