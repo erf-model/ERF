@@ -1093,6 +1093,22 @@ public:
   bool seb_snow_canopy_masking = false;
 
   /**
+   * @brief With seb_snow_enable, the snow-covered part of a column gives vapor at the
+   * potential rate, rho p_n (q_sat - q_a) / r_a, through the aerodynamic resistance alone
+   * (ERF_ForceRestoreSnow.H; erf_surface_moisture::snow_flux): no canopy resistance, soil
+   * resistance or soil-water factor acts on it, and the soil and the canopy act on the
+   * rest of the column. The snow step takes that flux as its sublimation, in place of the
+   * part p_ng of the column's evaporation. p_n is the cover fraction p_ng of Douville et
+   * al. (1995) Eq. 7; with seb_snow_canopy_masking it is (1 - veg) p_ng with veg the
+   * apparent vegetation fraction of their Eq. 21. Needs seb_snow_enable,
+   * seb_surface_layer_uses_moisture and seb_soil_type (the surface layer forms the flux
+   * from resistances only with a soil type); init_params() stops otherwise. Default false:
+   * the snow sublimates the part p_ng of the evaporation of the soil and the canopy and
+   * results are unchanged.
+   */
+  bool seb_snow_direct_sublimation = false;
+
+  /**
    * @brief Critical snow water equivalent W_crn [kg/m^2] of the snow cover fraction
    * p_ng = W_n / (W_n + W_crn) (Douville et al. 1995, Eq. 7; their 10 mm). Must be finite
    * and > 0; given without seb_snow_enable stops at start-up.
@@ -1396,6 +1412,7 @@ public:
    * - erf.radiation.seb_snow_refresh_swe_kg_m2 (real, optional, default 10, > 0; only with seb_snow_ageing_enable)
    * - erf.radiation.seb_snow_thermal_swe_kg_m2 (real, optional, default 70, > 0; only with seb_snow_ageing_enable)
    * - erf.radiation.seb_snow_canopy_masking (bool, optional, default false; only with seb_snow_ageing_enable; true needs seb_deep_prognostic_enable and seb_vegetation_type)
+   * - erf.radiation.seb_snow_direct_sublimation (bool, optional, default false; only with seb_snow_enable; true needs seb_surface_layer_uses_moisture and seb_soil_type)
    * - erf.radiation.seb_soil_freezing_enable (bool, optional, default false; needs seb_deep_prognostic_enable; not with seb_soil_type_from_file)
    * - erf.radiation.seb_soil_ice_sfc_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
    * - erf.radiation.seb_soil_ice_deep_default (real, optional, default 0, in [0, porosity - 0.01]; only with seb_soil_freezing_enable)
@@ -1832,7 +1849,8 @@ public:
                                    "seb_snow_density_min_kg_m3", "seb_snow_density_max_kg_m3",
                                    "seb_snow_initial_density_kg_m3", "seb_snow_albedo_min",
                                    "seb_snow_albedo_max", "seb_snow_refresh_swe_kg_m2",
-                                   "seb_snow_thermal_swe_kg_m2", "seb_snow_canopy_masking"}) {
+                                   "seb_snow_thermal_swe_kg_m2", "seb_snow_canopy_masking",
+                                   "seb_snow_direct_sublimation"}) {
               if (pp.contains((std::string("radiation.") + name).c_str())) {
                   amrex::Abort(std::string("erf.radiation.") + name + " is used only with "
                                "erf.radiation.seb_snow_enable = true");
@@ -1854,6 +1872,19 @@ public:
           amrex::Abort("erf.radiation.seb_snow_enable needs "
                        "erf.radiation.seb_prognostic_enable = true: the snow acts on the "
                        "force-restore surface temperature");
+      }
+      // The snow's own flux is formed by the surface layer from the balance's moisture
+      // field, with the resistances a soil type turns on: without either the input would be
+      // read and change nothing.
+      if (seb_snow_direct_sublimation && !seb_surface_layer_uses_moisture) {
+          amrex::Abort("erf.radiation.seb_snow_direct_sublimation = true needs "
+                       "erf.radiation.seb_surface_layer_uses_moisture = true: the surface "
+                       "layer forms the snow's vapor flux");
+      }
+      if (seb_snow_direct_sublimation && seb_soil_type == 0) {
+          amrex::Abort("erf.radiation.seb_snow_direct_sublimation = true needs "
+                       "erf.radiation.seb_soil_type: the surface layer forms the vapor flux "
+                       "from its parts only with a soil type");
       }
       if (seb_precipitation_source != SEBPrecipitationSource::Microphysics) {
           amrex::Abort("erf.radiation.seb_snow_enable needs "

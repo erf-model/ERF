@@ -159,14 +159,17 @@ struct SEBTypeMaps
  * (erf.radiation.seb_canopy_interception): the columns the canopy water step treats as
  * without leaves, and the step. The two fields are the ones handed to
  * ForceRestoreLand::step, so that the surface layer forms no wet-leaf flux where the
- * step holds no water.
+ * step holds no water. The snow's own flux (erf.radiation.seb_snow_direct_sublimation)
+ * takes the same: the snow step holds no snow in those columns, and the snow gives at most
+ * what there is of it over the step.
  */
 struct SEBLeafColumns
 {
     const amrex::MultiFab* footprint = nullptr;   //!< building footprints (> 0.5: no leaves), or nullptr
     const amrex::iMultiFab* land_mask = nullptr;  //!< the balance's land mask (0: water), or nullptr
-    //! The step [s] over which the leaves can give their water; <= 0 or not finite: the
-    //! evaporation of the water on the leaves is not limited.
+    //! The step [s] over which the leaves can give their water, or the snow sublimate; <= 0
+    //! or not finite: the evaporation of the water on the leaves and the sublimation of the
+    //! snow are not limited.
     amrex::Real dt = amrex::Real(0.0);
 };
 

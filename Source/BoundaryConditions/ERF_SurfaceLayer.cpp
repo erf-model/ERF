@@ -3582,6 +3582,15 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                                  wet_share->DistributionMap() == moisture.DistributionMap() &&
                                  wet_share->nComp() >= NumLeavesFlux),
         "The wet leaves' share of the latent heat is not on the layout of the skin moisture.");
+    // With the snow's own flux (erf.radiation.seb_snow_direct_sublimation), the share of
+    // the flux that leaves the snow, on the same layout.
+    MultiFab* snow_share = (use_resistances && lev < static_cast<int>(m_skin_snow_share_lev.size()))
+                         ? m_skin_snow_share_lev[lev] : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        snow_share == nullptr || (snow_share->boxArray() == moisture.boxArray() &&
+                                  snow_share->DistributionMap() == moisture.DistributionMap() &&
+                                  snow_share->nComp() >= NumSnowFlux),
+        "The snow's share of the latent heat is not on the layout of the skin moisture.");
     // The canopy resistance by Ball-Berry, written back for the output
     // (erf.radiation.seb_stomatal_resistance).
     MultiFab* ball_berry = (use_resistances && lev < static_cast<int>(m_skin_ball_berry_lev.size()))
@@ -3614,6 +3623,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         const auto r_c_arr = ball_berry ? ball_berry->array(mfi) : Array4<Real>{};
         const auto share_arr = ground_share ? ground_share->array(mfi) : Array4<Real>{};
         const auto wet_share_arr = wet_share ? wet_share->array(mfi) : Array4<Real>{};
+        const auto snow_share_arr = snow_share ? snow_share->array(mfi) : Array4<Real>{};
         const auto cons_arr = cons_in.const_array(mfi);
         const auto z_arr    = (z_phys_nd) ? z_phys_nd->const_array(mfi) :
                                             Array4<const Real> {};
@@ -3638,6 +3648,11 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
             if (wet_share_arr) {
                 wet_share_arr(i,j,k,LeavesShare) = Real(0.0);
                 wet_share_arr(i,j,k,LeavesRemainder) = Real(0.0);
+            }
+            // So is the snow's part, which the snow step would take from the snow.
+            if (snow_share_arr) {
+                snow_share_arr(i,j,k,SnowShare) = Real(0.0);
+                snow_share_arr(i,j,k,SnowRemainder) = Real(0.0);
             }
             const int is_land = (lmask_arr) ? lmask_arr(i,j,0) : 1;
             if (!is_land) { return; }
@@ -3716,6 +3731,19 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                     src.wet_limit = (water_rate >= Real(0.0) && rho > Real(0.0))
                                   ? water_rate / rho : no_wet_leaf_limit;
                 }
+                // With erf.radiation.seb_snow_direct_sublimation the snow-covered part of
+                // the column gives vapor at the potential rate, and the soil and the canopy
+                // act on the rest (ERF_SkinMoistureFlux.H). The snow's share field says
+                // that it is on.
+                const Real snow_fraction = snow_share_arr ? moist_arr(i,j,k,SnowFraction) : Real(0.0);
+                if (snow_fraction > Real(0.0)) {
+                    src.snow_fraction = snow_fraction;
+                    src.f_veg = moist_arr(i,j,k,SnowFreeVegetationFraction);
+                    // The snow gives at most what there is of it over the step.
+                    const Real snow_rate = moist_arr(i,j,k,SnowWaterRate);
+                    src.snow_limit = (snow_rate >= Real(0.0) && rho > Real(0.0))
+                                   ? snow_rate / rho : no_snow_limit;
+                }
                 src.set_canopy_resistance();
                 const erf_skin_moisture::Air air{
                     zref_arr(i,j,k), z0_arr(i,j,k), umm_arr(i,j,k), tm_arr(i,j,k),
@@ -3731,6 +3759,11 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                     // where it and the rest of the column's nearly cancel.
                     wet_share_arr(i,j,k,LeavesShare) = sol.surface.wet_share;
                     wet_share_arr(i,j,k,LeavesRemainder) = rho * sol.surface.wet_remainder;
+                }
+                if (snow_share_arr) {
+                    // E_n = share E + remainder, as for the leaves.
+                    snow_share_arr(i,j,k,SnowShare) = sol.surface.snow_share;
+                    snow_share_arr(i,j,k,SnowRemainder) = rho * sol.surface.snow_remainder;
                 }
                 // The kernel does not visit immersed columns (mask 2)
                 if (is_land == 1) {

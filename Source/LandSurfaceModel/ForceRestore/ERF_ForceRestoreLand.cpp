@@ -874,7 +874,8 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
     if (lev == 0 && !m_snow_step_warned && rad_choice.seb_snow_enable &&
         rad_choice.seb_snow_ageing_enable) {
         m_snow_step_warned = true;
-        const amrex::Real dt_limit = force_restore_snow_step_limit(ForceRestoreSnow::params(rad_choice));
+        const ForceRestoreSnowParams step_prm = ForceRestoreSnow::params(rad_choice);
+        const amrex::Real dt_limit = force_restore_snow_step_limit(step_prm);
         if (dt_step > dt_limit) {
             amrex::Print() << "WARNING: erf.radiation.seb_snow_ageing_enable: the level-0 step of "
                            << dt_step << " s is above " << dt_limit << " s, the step above which "
@@ -882,8 +883,11 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
                            << "capacity of the surface with "
                            << rad_choice.seb_snow_thermal_swe_kg_m2 << " kg/m^2 of snow of density "
                            << rad_choice.seb_snow_density_min_kg_m3 << " kg/m^3, and a change of "
-                           << "the surface heating of " << force_restore_snow_step_limit_lambda
-                           << " W/m^2/K). Check seb_t_sfc for a step-to-step oscillation, or use "
+                           << "the surface heating of " << force_restore_snow_step_lambda(step_prm)
+                           << " W/m^2/K" << (step_prm.direct_sublimation
+                                  ? ", the snow's own vapor flux of erf.radiation.seb_snow_direct_sublimation included"
+                                  : "")
+                           << "). Check seb_t_sfc for a step-to-step oscillation, or use "
                            << "a shorter step.\n";
         }
     }
@@ -1295,7 +1299,8 @@ ForceRestoreLand::step (int lev, int nstep, Real dt_step,
             m_precip.rain(lev, dt_step),
             snow_on ? m_snow.soil_water(lev) : nullptr,
             land_mask, ice_on ? m_soil_ice.ice(lev) : nullptr, c1_field,
-            snow_on ? share_field : nullptr, leaves_water);
+            snow_on ? share_field : nullptr, leaves_water,
+            snow_on && rad_choice.seb_snow_direct_sublimation);
         if (m_q_sfc[lev]->contains_nan(0, 1, 0) || m_q_deep[lev]->contains_nan(0, 1, 0) ||
             m_t_deep[lev]->contains_nan(0, 1, 0)) {
             amrex::Abort("ForceRestoreLand: non-finite soil water or deep temperature "
@@ -1426,6 +1431,25 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps,
     // The leaves give at most the water they hold over the step.
     const Real leaf_dt = leaf_columns.dt;
     const bool limit_leaves = std::isfinite(leaf_dt) && leaf_dt > Real(0.0);
+    // The snow's own vapor flux (erf.radiation.seb_snow_direct_sublimation): the snow water
+    // equivalent and, for the snow on a canopy that masks it, the snow density, or nullptr.
+    // They are those the next snow step starts from, so the surface layer and that step
+    // use one cover fraction. The columns the snow step holds no snow in are the canopy
+    // water's: the same two tests, on the same two fields, and the same step.
+    const bool snow_direct = m_rad->seb_snow_enable && m_rad->seb_snow_direct_sublimation &&
+                             m_snow.defined(lev);
+    const MultiFab* snow_swe = snow_direct ? m_snow.swe(lev) : nullptr;
+    const MultiFab* snow_age = snow_direct ? m_snow.age(lev) : nullptr;
+    const ForceRestoreSnowParams snow_prm = ForceRestoreSnow::params(*m_rad);
+    const MultiFab* snow_footprint = snow_direct ? leaf_columns.footprint : nullptr;
+    const iMultiFab* snow_mask = snow_direct ? leaf_columns.land_mask : nullptr;
+    seb_assert_land_mask_layout(snow_mask, out, "ForceRestoreLand::seb_surface_moisture");
+    for (const MultiFab* mf : {snow_swe, snow_age, snow_footprint}) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            mf == nullptr || (mf->boxArray() == out.boxArray() &&
+                              mf->DistributionMap() == out.DistributionMap()),
+            "ForceRestoreLand::seb_surface_moisture: the snow or the footprints are not on the grids of the surface fields");
+    }
     // The porosity of a column without a soil category (set with the deep reservoir).
     const Real porosity_input = m_rad->seb_soil_porosity;
     // The shortwave down at the surface, from the net the balance holds and the albedo.
@@ -1461,6 +1485,10 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps,
         const auto leaves_arr = leaves ? leaves->const_array(mfi) : Array4<const Real>{};
         const auto leaf_foot_arr = leaf_footprint ? leaf_footprint->const_array(mfi) : Array4<const Real>{};
         const SEBLandMaskView leaf_mask_view = seb_land_mask_view(leaf_mask, mfi);
+        const auto swe_arr = snow_swe ? snow_swe->const_array(mfi) : Array4<const Real>{};
+        const auto age_arr = snow_age ? snow_age->const_array(mfi) : Array4<const Real>{};
+        const auto snow_foot_arr = snow_footprint ? snow_footprint->const_array(mfi) : Array4<const Real>{};
+        const SEBLandMaskView snow_mask_view = seb_land_mask_view(snow_mask, mfi);
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             // The maps apply on land (land mask >= 1); a water column keeps the inputs'.
@@ -1578,6 +1606,32 @@ ForceRestoreLand::seb_surface_moisture (int lev, const SEBTypeMaps& maps,
             }
             out_arr(i, j, k, WetLeafFraction) = wet_leaves;
             out_arr(i, j, k, WetLeafWaterRate) = leaf_rate;
+            // The snow-covered part of the column and the vegetated fraction of the rest
+            // (force_restore_snow_areas), from the fraction, the roughness length and the
+            // snow the snow step takes. A building footprint and a water column hold no
+            // snow, as in ForceRestoreSnow::step.
+            Real snow_fraction = Real(0.0);
+            Real veg_snow_free = c_vegetated ? f_veg : Real(0.0);
+            Real snow_rate = no_snow_limit;
+            if (swe_arr) {
+                const bool no_snow = (snow_foot_arr && snow_foot_arr(i, j, k) > Real(0.5)) ||
+                                     snow_mask_view.water(i, j);
+                if (!no_snow) {
+                    const Real w_n = swe_arr(i, j, k);
+                    const Real rho_n = age_arr ? age_arr(i, j, k, ForceRestoreSnow::Density) : Real(0.0);
+                    const ForceRestoreSnowAreas areas = force_restore_snow_areas(
+                        veg_snow_free, w_n, rho_n, c_vegetated ? c_z0 : Real(0.0), snow_prm);
+                    snow_fraction = areas.snow;
+                    veg_snow_free = areas.veg_snow_free;
+                    // The snow gives at most what there is of it over the step.
+                    if (limit_leaves) {
+                        snow_rate = (amrex::Math::isfinite(w_n) && w_n > Real(0.0)) ? w_n / leaf_dt : Real(0.0);
+                    }
+                }
+            }
+            out_arr(i, j, k, SnowFraction) = snow_fraction;
+            out_arr(i, j, k, SnowFreeVegetationFraction) = veg_snow_free;
+            out_arr(i, j, k, SnowWaterRate) = snow_rate;
         });
     }
     return m_moisture[lev].get();

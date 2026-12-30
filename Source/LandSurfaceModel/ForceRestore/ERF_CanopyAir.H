@@ -207,7 +207,7 @@ solve_canopy_air (const amrex::Real r_a,
     return air;
 }
 
-/** What the surface layer takes from a column with soil under its canopy. */
+/** What the surface layer takes from a column: its surface mixing ratio and the parts of its flux. */
 struct Surface
 {
     amrex::Real q_surf;       ///< surface mixing ratio [kg/kg]
@@ -217,6 +217,10 @@ struct Surface
     /// the flux, and the part of their flux the share does not carry [kg/kg m/s]; 0 without
     amrex::Real wet_share = amrex::Real(0.0);
     amrex::Real wet_remainder = amrex::Real(0.0);
+    /// With a flux of the snow's own (erf_surface_moisture::snow_flux): the snow's share of
+    /// the flux, and the part of its flux the share does not carry [kg/kg m/s]; 0 without
+    amrex::Real snow_share = amrex::Real(0.0);
+    amrex::Real snow_remainder = amrex::Real(0.0);
 };
 
 /**

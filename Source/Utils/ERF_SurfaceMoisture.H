@@ -43,7 +43,14 @@ namespace erf_surface_moisture {
  * water, in [0, 1], no_wet_leaves (-1) in a column whose leaves can hold none (no canopy,
  * no leaf area, water, a building footprint), and 0 without the reservoir;
  * WetLeafWaterRate is that water over the step [kg/m^2/s], the most the wet leaves can
- * give, or no_wet_leaf_limit (-1) where no step is known or there is no reservoir. Absent pieces are a
+ * give, or no_wet_leaf_limit (-1) where no step is known or there is no reservoir. With
+ * erf.radiation.seb_snow_direct_sublimation the snow-covered part of the column has a vapor
+ * flux of its own (snow_flux): SnowFraction is that part, in [0, 1], and 0 without the
+ * input, on a building footprint and on water; SnowFreeVegetationFraction is the vegetated
+ * fraction of the rest of the column, which is VegetationFraction unless
+ * erf.radiation.seb_snow_canopy_masking makes the two differ (ERF_ForceRestoreSnow.H); and
+ * SnowWaterRate is the snow water equivalent over the step [kg/m^2/s], the most the snow
+ * can give, or no_snow_limit (-1) where no step is known. Absent pieces are a
  * fraction of 0, a roughness length of 0, resistances of no_flux_resistance (1e6 s/m), a
  * relative humidity of 1 and an HS of 0. With erf.radiation.seb_soil_type_from_file and
  * seb_vegetation_type_from_file the parameters differ from column to column.
@@ -64,6 +71,9 @@ enum Component : int {
     UnderCanopyResistance,
     WetLeafFraction,
     WetLeafWaterRate,
+    SnowFraction,
+    SnowFreeVegetationFraction,
+    SnowWaterRate,
     NumComponents
 };
 
@@ -78,6 +88,25 @@ enum LeavesFlux : int {
     LeavesRemainder,  ///< the part of E_r the share does not carry [kg/m^2/s]
     NumLeavesFlux
 };
+
+/**
+ * What the surface layer hands back about the snow
+ * (erf.radiation.seb_snow_direct_sublimation), per column: E_n, the vapor flux of the
+ * snow-covered part, is SnowShare times the vapor flux of the step plus SnowRemainder
+ * (ground_share_of_fluxes and remainder_of_fluxes of snow_flux and the rest of the
+ * column's).
+ */
+enum SnowFlux : int {
+    SnowShare = 0,  ///< the snow's share of the vapor flux [-]
+    SnowRemainder,  ///< the part of E_n the share does not carry [kg/m^2/s]
+    NumSnowFlux
+};
+
+/**
+ * SnowWaterRate where the sublimation of the snow has no limit (no step is known yet).
+ * Used by value, as no_wet_leaves.
+ */
+inline constexpr amrex::Real no_snow_limit = amrex::Real(-1.0);
 
 /**
  * WetLeafFraction of a column whose leaves can hold no water: the dry-leaf form applies.
@@ -214,6 +243,58 @@ ground_share_of_fluxes (const amrex::Real g, const amrex::Real c)
 }
 
 /**
+ * The part of the flux @p part that ground_share_of_fluxes(part, rest) times the sum does
+ * not give, in the units of the two: with s the share and S = part + rest,
+ * part = s S + remainder_of_fluxes(part, rest) to rounding, for every pair of fluxes. With
+ * the regularization of ground_share_of_fluxes, s S = part S^2 / (S^2 + eps^2), so the
+ * remainder is part eps^2 / (S^2 + eps^2): a relative 1e-6 of part away from the
+ * cancellation and all of part where S = 0.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+remainder_of_fluxes (const amrex::Real part, const amrex::Real rest)
+{
+    const amrex::Real sum = part + rest;
+    const amrex::Real eps = amrex::Real(1.0e-3) * (std::abs(part) + std::abs(rest));
+    const amrex::Real den = sum * sum + eps * eps;
+    if (!amrex::Math::isfinite(den) || !(den > amrex::Real(0.0))) { return amrex::Real(0.0); }
+    const amrex::Real r = part * (eps * eps / den);
+    return amrex::Math::isfinite(r) ? r : amrex::Real(0.0);
+}
+
+/**
+ * The vapor flux of the snow-covered part of a column, divided by the air's density
+ * [kg/kg m/s], positive upward (erf.radiation.seb_snow_direct_sublimation):
+ *
+ *   E_n / rho = p_n (q_sat - q_air) / r_a,
+ *
+ * with p_n the snow-covered fraction of the column. The snow is a surface of ice in
+ * contact with the air: it gives vapor at the potential rate, through the aerodynamic
+ * resistance alone. No canopy resistance, soil resistance or soil-water factor applies to
+ * it. q_sat is the saturation mixing ratio the surface layer uses for the whole column
+ * (over liquid water, at the surface temperature). An upward flux is held to @p limit, the
+ * snow there is over the step and the air's density, so that the snow is not asked for
+ * more than it holds; the rest of the potential rate is not evaporated. A downward flux
+ * (q_sat < q_air) forms at the potential rate without a limit.
+ *
+ * @param[in] snow_fraction snow-covered fraction of the column, held in [0, 1]
+ * @param[in] limit         the largest upward flux [kg/kg m/s]; negative: no limit
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+snow_flux (const amrex::Real r_a,
+           const amrex::Real snow_fraction,
+           const amrex::Real q_sat,
+           const amrex::Real q_air,
+           const amrex::Real limit = no_snow_limit)
+{
+    const amrex::Real p = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), snow_fraction));
+    amrex::Real flux = p * (q_sat - q_air) / r_a;
+    if (limit >= amrex::Real(0.0) && flux > limit) { flux = limit; }
+    return flux;
+}
+
+/**
  * The bare-soil share of the two-source flux of two_source_surface_mixing_ratio
  * (ground_share_of_fluxes), with
  *
@@ -274,21 +355,10 @@ struct WetLeafFluxes
     /**
      * The part of the leaves' flux that wet_share() times the sum does not give
      * [kg/kg m/s]: with s the share and S the sum, wet = s S + wet_remainder() to rounding,
-     * for every pair of fluxes. With the regularization of ground_share_of_fluxes,
-     * s S = wet S^2 / (S^2 + eps^2), so the remainder is wet eps^2 / (S^2 + eps^2): a
-     * relative 1e-6 of wet away from the cancellation and all of wet where S = 0.
+     * for every pair of fluxes (remainder_of_fluxes).
      */
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    amrex::Real wet_remainder () const
-    {
-        const amrex::Real rest = ground + dry;
-        const amrex::Real sum = wet + rest;
-        const amrex::Real eps = amrex::Real(1.0e-3) * (std::abs(wet) + std::abs(rest));
-        const amrex::Real den = sum * sum + eps * eps;
-        if (!amrex::Math::isfinite(den) || !(den > amrex::Real(0.0))) { return amrex::Real(0.0); }
-        const amrex::Real r = wet * (eps * eps / den);
-        return amrex::Math::isfinite(r) ? r : amrex::Real(0.0);
-    }
+    amrex::Real wet_remainder () const { return remainder_of_fluxes(wet, ground + dry); }
 };
 
 /**

@@ -744,3 +744,53 @@ TEST(ForceRestoreCanopyWater, RestartReadsBothFilesOrNeitherAndRefusesOne)
     }
     amrex::FileSystem::RemoveAll(chk);
 }
+
+// Motivation: the share of a flux times the sum of the two fluxes, plus the remainder, must
+// be the flux itself for every pair, also where the two cancel and the regularized share
+// falls to zero. The water on the leaves and the snow both hand back a flux this way.
+TEST(ForceRestoreCanopyWater, ShareAndRemainderGiveTheFluxBack)
+{
+    using namespace erf_surface_moisture;
+    const Real cases[][2] = {{Real(3.0e-5), Real(1.0e-5)},  {Real(3.0e-5), Real(-1.0e-5)},
+                             {Real(3.0e-5), Real(-3.0e-5)}, {Real(3.0e-5), Real(-2.99999e-5)},
+                             {Real(-2.0e-5), Real(5.0e-6)}, {Real(3.0e-5), Real(0.0)},
+                             {Real(0.0), Real(4.0e-5)}};
+    for (const auto& c : cases) {
+        const Real part = c[0], rest = c[1];
+        const Real got = ground_share_of_fluxes(part, rest) * (part + rest) + remainder_of_fluxes(part, rest);
+        EXPECT_NEAR(got, part, Real(1.0e-5) * std::abs(part) + Real(1.0e-30)) << part << " " << rest;
+    }
+    // Where the two cancel the remainder carries all of the flux.
+    EXPECT_EQ(remainder_of_fluxes(Real(3.0e-5), Real(-3.0e-5)), Real(3.0e-5));
+    // Away from the cancellation it is a relative 1e-6 of the flux: 3e-5 * (1e-3 * 4e-5)^2 /
+    // ((4e-5)^2 + (1e-3 * 4e-5)^2).
+    EXPECT_NEAR(remainder_of_fluxes(Real(3.0e-5), Real(1.0e-5)), Real(3.0e-11) / Real(1.000001),
+                Real(1.0e-15));
+    EXPECT_EQ(remainder_of_fluxes(Real(0.0), Real(0.0)), Real(0.0));
+    EXPECT_EQ(remainder_of_fluxes(std::numeric_limits<Real>::infinity(), Real(1.0)), Real(0.0));
+    // The leaves' remainder is this function of their flux and the rest.
+    const WetLeafFluxes w{Real(-1.0e-5), Real(2.0e-6), Real(8.0e-6)};
+    EXPECT_EQ(w.wet_remainder(), remainder_of_fluxes(Real(8.0e-6), Real(-1.0e-5) + Real(2.0e-6)));
+}
+
+// Motivation: the snow-covered part of a column gives vapor at the potential rate, through
+// the aerodynamic resistance alone (erf.radiation.seb_snow_direct_sublimation), at most the
+// snow there is over the step; frost forms on it at the potential rate without a limit.
+TEST(ForceRestoreCanopyWater, SnowFluxIsThePotentialRateOfItsPart)
+{
+    using namespace erf_surface_moisture;
+    const Real r_a = Real(50.0), q_sat = Real(0.004), q_air = Real(0.003);
+    // 0.6 * 0.001 / 50 = 1.2e-5.
+    EXPECT_NEAR(snow_flux(r_a, Real(0.6), q_sat, q_air), Real(1.2e-5), Real(1.0e-11));
+    EXPECT_EQ(snow_flux(r_a, Real(0.0), q_sat, q_air), Real(0.0));
+    // The fraction is held in [0, 1].
+    EXPECT_NEAR(snow_flux(r_a, Real(1.5), q_sat, q_air), Real(2.0e-5), Real(1.0e-11));
+    EXPECT_EQ(snow_flux(r_a, Real(-0.5), q_sat, q_air), Real(0.0));
+    // At most the limit, which a negative value turns off; a limit of zero gives nothing.
+    EXPECT_EQ(snow_flux(r_a, Real(0.6), q_sat, q_air, Real(5.0e-6)), Real(5.0e-6));
+    EXPECT_NEAR(snow_flux(r_a, Real(0.6), q_sat, q_air, Real(5.0e-5)), Real(1.2e-5), Real(1.0e-11));
+    EXPECT_NEAR(snow_flux(r_a, Real(0.6), q_sat, q_air, no_snow_limit), Real(1.2e-5), Real(1.0e-11));
+    EXPECT_EQ(snow_flux(r_a, Real(0.6), q_sat, q_air, Real(0.0)), Real(0.0));
+    // Frost: downward, and not limited.
+    EXPECT_NEAR(snow_flux(r_a, Real(0.6), q_air, q_sat, Real(0.0)), Real(-1.2e-5), Real(1.0e-11));
+}
