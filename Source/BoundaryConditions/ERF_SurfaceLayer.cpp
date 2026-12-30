@@ -3574,7 +3574,8 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                         ? m_skin_wet_share_lev[lev] : nullptr;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
         wet_share == nullptr || (wet_share->boxArray() == moisture.boxArray() &&
-                                 wet_share->DistributionMap() == moisture.DistributionMap()),
+                                 wet_share->DistributionMap() == moisture.DistributionMap() &&
+                                 wet_share->nComp() >= NumLeavesFlux),
         "The wet leaves' share of the latent heat is not on the layout of the skin moisture.");
     // The canopy resistance by Ball-Berry, written back for the output
     // (erf.radiation.seb_stomatal_resistance).
@@ -3623,6 +3624,13 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         {
             const int li = amrex::min(amrex::max(i, i_lo), i_hi);
             const int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+            // The leaves' part of the flux is this call's or none: a column that leaves the
+            // kernel early (water, a failed conversion) must not keep the last step's, which
+            // the canopy water would multiply by this step's latent heat.
+            if (wet_share_arr && i == li && j == lj) {
+                wet_share_arr(i,j,k,LeavesShare) = Real(0.0);
+                wet_share_arr(i,j,k,LeavesRemainder) = Real(0.0);
+            }
             const int is_land = (lmask_arr) ? lmask_arr(li,lj,0) : 1;
             if (!is_land) { return; }
             if (!have_rho_qv) {
@@ -3728,18 +3736,22 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                 // leaves can hold no water (no_wet_leaves), which keeps the dry-leaf form.
                 const bool wet_leaves = wet_share_arr && !soil_under_canopy &&
                                         moist_arr(li,lj,k,WetLeafFraction) >= Real(0.0);
-                if (wet_share_arr && !wet_leaves && i == li && j == lj) {
-                    wet_share_arr(i,j,k) = Real(0.0);
-                }
                 if (wet_leaves) {
+                    // The leaves give at most the water they hold over the step.
+                    const Real water_rate = moist_arr(li,lj,k,WetLeafWaterRate);
+                    const Real wet_limit = (water_rate >= Real(0.0) && rho > Real(0.0))
+                                         ? water_rate / rho : no_wet_leaf_limit;
                     const WetLeafFluxes fluxes = two_source_fluxes_with_wet_leaves(
                         r_a, r_c, moist_arr(li,lj,k,SoilResistance), f_veg, q_sat,
                         moist_arr(li,lj,k,GroundRelativeHumidity), q_air,
-                        moist_arr(li,lj,k,WetLeafFraction));
+                        moist_arr(li,lj,k,WetLeafFraction), wet_limit);
                     q_surf_value = fluxes.surface_mixing_ratio(r_a, q_air);
                     if (i == li && j == lj) {
                         if (share_arr) { share_arr(i,j,k) = fluxes.ground_share(); }
-                        wet_share_arr(i,j,k) = fluxes.wet_share();
+                        // E_r = share E + remainder: the second term carries the leaves'
+                        // flux where it and the rest of the column's nearly cancel.
+                        wet_share_arr(i,j,k,LeavesShare) = fluxes.wet_share();
+                        wet_share_arr(i,j,k,LeavesRemainder) = rho * fluxes.wet_remainder();
                     }
                 } else {
                     q_surf_value = soil_under_canopy ? with_soil.q_surf

@@ -90,13 +90,17 @@ public:
      * @param prm       params(rc)
      * @param rain      the rain of the step (ForceRestorePrecipRate::rain)
      * @param land_mask the level's land mask (0 water), or nullptr: every column is land
-     * @return the step's domain sums, reduced over ranks
+     * @param with_sums false: only bad_columns of the result is reduced over the ranks
+     *                  (one collective); the other members are this rank's and are for no
+     *                  use. true: every member is reduced, for the log.
+     * @return the step's domain sums
      */
     StepSums step (int lev, const amrex::MultiFab& lh, const amrex::MultiFab& veg, int veg_comp,
                    amrex::Real lai, const amrex::MultiFab* footprint, amrex::Real dt,
                    const ForceRestoreCanopyWaterParams& prm,
                    const ForceRestorePrecipInput& rain,
-                   const amrex::iMultiFab* land_mask = nullptr);
+                   const amrex::iMultiFab* land_mask = nullptr,
+                   bool with_sums = true);
 
     /** @brief The water on the leaves W_r [kg/m^2], or nullptr. */
     [[nodiscard]] amrex::MultiFab* water (int lev) noexcept {
@@ -112,10 +116,11 @@ public:
     }
 
     /**
-     * @brief The share of the surface layer's vapor flux that is E_r, the evaporation of
-     * the water on the leaves or the dew onto them, which the surface layer writes when it
-     * forms the surface mixing ratio (erf_surface_moisture::two_source_fluxes_with_wet_leaves);
-     * 0 until it does. nullptr without the reservoir.
+     * @brief What the surface layer writes about E_r, the evaporation of the water on the
+     * leaves or the dew onto them, when it forms the surface mixing ratio
+     * (erf_surface_moisture::two_source_fluxes_with_wet_leaves), in the components of
+     * erf_surface_moisture::LeavesFlux: E_r = LeavesShare E + LeavesRemainder, with E the
+     * vapor flux of the step. Both 0 until it does. nullptr without the reservoir.
      */
     [[nodiscard]] amrex::MultiFab* share (int lev) noexcept {
         return defined(lev) ? m_share[lev].get() : nullptr;
@@ -129,7 +134,7 @@ public:
     void write_checkpoint (int lev, const std::string& checkpointname) const;
     /**
      * @brief Read the reservoir and the totals. A checkpoint with neither file was written
-     * without the reservoir: the leaves start from the input (noted once). One file without the other
+     * without the reservoir: the leaves start from the input (noted once, at the first level without them). One file without the other
      * is an incomplete checkpoint and stops the run, naming the missing file. A run without
      * the reservoir that reads a checkpoint with it says that the water is dropped.
      */
@@ -139,8 +144,10 @@ public:
 private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_water;       ///< W_r [kg/m^2]
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_totals;      ///< Total components
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_share;       ///< E_r / E of the surface layer's last flux
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_share;       ///< LeavesFlux components of the surface layer's last flux
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_soil_water;  ///< SoilWater components
+    bool m_noted_missing = false;  ///< the "no canopy water in the checkpoint" NOTE is out
+    bool m_noted_dropped = false;  ///< the "canopy water is dropped" NOTE is out
 };
 
 #endif // ERF_FORCE_RESTORE_CANOPY_WATER_STATE_H_

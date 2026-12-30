@@ -665,7 +665,18 @@ ERF::set_surface_layer_skin (int lev)
     // With erf.radiation.seb_moisture_c1_from_soil or seb_soil_under_canopy, the surface
     // layer also hands back the
     // soil's share of its flux, which C1 takes and the 2D output shows.
-    surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev)),
+    // With erf.radiation.seb_canopy_interception: the columns the canopy water step treats
+    // as without leaves (the footprints and the land mask ForceRestoreLand::step is
+    // handed) and the step over which the leaves can give their water.
+    SEBLeafColumns leaf_columns;
+    if (rc.seb_canopy_interception) {
+        leaf_columns.footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                               ? two_stream_rad.building_footprint(lev) : nullptr;
+        leaf_columns.land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                               ? lmask_lev[lev][0].get() : nullptr;
+        leaf_columns.dt = static_cast<Real>(dt[lev]);
+    }
+    surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev), leaf_columns),
                                      rc.seb_soil_type != 0,
                                      force_restore_land.seb_ground_evaporation_share(lev),
                                      force_restore_land.seb_ball_berry_resistance(lev),

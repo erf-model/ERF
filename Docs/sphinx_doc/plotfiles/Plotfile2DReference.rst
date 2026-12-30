@@ -385,7 +385,7 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``Radiation``
      - ``1``
      - ``FillMinus999WhenUnavailable``
-     - Fraction of the leaves under a film of water, as last handed to the surface layer: that of the water one step earlier, 0 in a plotfile written at a restart, -1 in a column without a canopy or leaf area (erf.radiation.seb_canopy_interception)
+     - Fraction of the leaves under a film of water, as last handed to the surface layer: that of the water one step earlier, 0 in a plotfile written at a restart, -1 in a column without a canopy or leaf area, on water and on a building footprint (erf.radiation.seb_canopy_interception)
    * - ``seb_canopy_intercepted_total``
      - ``Radiation``
      - ``kg/m^2``

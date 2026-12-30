@@ -138,13 +138,14 @@ RadChoice moisture_balance (int soil_type, int veg_type)
 
 // The moisture field of one level for the categories of @p rad and the maps.
 MultiFab moisture_field (const RadChoice& rad, const iMultiFab* soil, const iMultiFab* veg,
-                         const iMultiFab* land_mask = nullptr)
+                         const iMultiFab* land_mask = nullptr,
+                         const SEBLeafColumns& leaves = SEBLeafColumns{})
 {
     const Level L{};
     TwoStreamWithLand radiation;
     radiation.resize(1, rad);
     radiation.define_level(0, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
-    const MultiFab* out = radiation.land.seb_surface_moisture(0, SEBTypeMaps{soil, veg, land_mask});
+    const MultiFab* out = radiation.land.seb_surface_moisture(0, SEBTypeMaps{soil, veg, land_mask}, leaves);
     AMREX_ALWAYS_ASSERT(out != nullptr);
     MultiFab copy(out->boxArray(), out->DistributionMap(), out->nComp(), 0);
     MultiFab::Copy(copy, *out, 0, 0, out->nComp(), 0);
@@ -262,8 +263,9 @@ TEST(SEBTypeMaps, EachColumnTakesItsOwnCategories)
 
 // Motivation: with water on the leaves (erf.radiation.seb_canopy_interception) the moisture
 // field hands the surface layer the wet fraction of each column (NP89 Eqs. 24 and 32), and
-// marks the columns whose leaves can hold none (a category without vegetation, water, a leaf
-// area index of 0), where the surface layer must keep the dry-leaf form.
+// marks the columns whose leaves can hold none (a category without vegetation, water, a
+// building footprint, a leaf area index of 0), where the surface layer must keep the
+// dry-leaf form.
 TEST(SEBTypeMaps, WetLeafFractionMarksColumnsWithoutLeaves)
 {
     using namespace erf_surface_moisture;
@@ -283,6 +285,41 @@ TEST(SEBTypeMaps, WetLeafFractionMarksColumnsWithoutLeaves)
     EXPECT_EQ(value_at(m, 1, WetLeafFraction), no_wet_leaves);
     EXPECT_EQ(value_at(m, 2, WetLeafFraction), no_wet_leaves);
     EXPECT_NEAR(value_at(m, 3, WetLeafFraction), expected, Real(1.0e-6));
+
+    // Without a step the leaves' evaporation has no limit.
+    EXPECT_EQ(m.min(WetLeafWaterRate), no_wet_leaf_limit);
+    EXPECT_EQ(m.max(WetLeafWaterRate), no_wet_leaf_limit);
+
+    // The columns the canopy water step holds no water in (a building footprint, a water
+    // column of the balance's land mask, with or without type maps) are marked as well: the
+    // surface layer must form no wet-leaf flux, dew included, that the step then drops.
+    // With a step, the other columns carry the water on the leaves over it.
+    {
+        MultiFab foot(L.ba2d, L.dm, 1, 0);
+        foot.setVal(Real(0.0));
+        foot.setVal(Real(1.0), Box(IntVect(0, 0, 0), IntVect(0, 0, 0)), 0, 1);
+        const iMultiFab balance_mask = column_field(L, {1, 1, 1, 0});
+        const iMultiFab all_grass = column_field(L, {10, 10, 10, 10});
+        SEBLeafColumns leaves;
+        leaves.footprint = &foot;
+        leaves.land_mask = &balance_mask;
+        leaves.dt = Real(20.0);
+        // No type maps at all: one category everywhere.
+        for (const iMultiFab* map : {static_cast<const iMultiFab*>(nullptr), &all_grass}) {
+            const MultiFab f = moisture_field(rad, nullptr, map, nullptr, leaves);
+            EXPECT_EQ(value_at(f, 0, WetLeafFraction), no_wet_leaves) << "footprint";
+            EXPECT_NEAR(value_at(f, 1, WetLeafFraction), expected, Real(1.0e-6));
+            EXPECT_NEAR(value_at(f, 2, WetLeafFraction), expected, Real(1.0e-6));
+            EXPECT_EQ(value_at(f, 3, WetLeafFraction), no_wet_leaves) << "water";
+            EXPECT_EQ(value_at(f, 0, WetLeafWaterRate), no_wet_leaf_limit);
+            EXPECT_NEAR(value_at(f, 1, WetLeafWaterRate), Real(0.1) / Real(20.0), Real(1.0e-8));
+            EXPECT_EQ(value_at(f, 3, WetLeafWaterRate), no_wet_leaf_limit);
+        }
+        // A step that is not usable: no limit.
+        leaves.dt = std::numeric_limits<Real>::infinity();
+        EXPECT_EQ(value_at(moisture_field(rad, nullptr, nullptr, nullptr, leaves), 1, WetLeafWaterRate),
+                  no_wet_leaf_limit);
+    }
 
     // No leaf area: no leaves to hold water anywhere.
     rad.seb_leaf_area_index = Real(0.0);

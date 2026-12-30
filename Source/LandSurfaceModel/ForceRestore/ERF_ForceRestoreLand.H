@@ -425,9 +425,15 @@ public:
      *             parameters, or no vegetation for 13, 15, 16, 17 and 20 (ERF_SEBTypeMaps.H);
      *             other columns (water) keep the one category of the inputs. Null
      *             pointers: every column keeps the one category.
+     * @param leaves with erf.radiation.seb_canopy_interception, the columns without
+     *             leaves and the step (SEBLeafColumns): a building footprint and a water
+     *             column get WetLeafFraction = no_wet_leaves, as a column without a canopy
+     *             or leaf area does, and WetLeafWaterRate is the water on the leaves over
+     *             the step (no_wet_leaf_limit without a step).
      */
     [[nodiscard]] const amrex::MultiFab* seb_surface_moisture (int lev,
-                                                               const SEBTypeMaps& maps = SEBTypeMaps{});
+                                                               const SEBTypeMaps& maps = SEBTypeMaps{},
+                                                               const SEBLeafColumns& leaves = SEBLeafColumns{});
 
     /**
      * @brief With erf.radiation.seb_stomatal_resistance = ball_berry, the field of

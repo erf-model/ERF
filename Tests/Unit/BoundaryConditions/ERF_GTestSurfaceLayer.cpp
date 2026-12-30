@@ -1282,9 +1282,12 @@ TEST(SurfaceLayer, WetLeavesEnterTheSurfaceMixingRatio)
     moisture.setVal(Real(0.0), UnderCanopyResistance, 1);
     moisture.setVal(wet, WetLeafFraction, 1);
     MultiFab ground(moisture.boxArray(), moisture.DistributionMap(), 1, 0);
-    MultiFab leaves(moisture.boxArray(), moisture.DistributionMap(), 1, 0);
+    MultiFab leaves(moisture.boxArray(), moisture.DistributionMap(), NumLeavesFlux, 0);
     ground.setVal(Real(-1.0));
     leaves.setVal(Real(-1.0));
+    // The water on the leaves over the step: more than any flux here, so no limit acts
+    // until the test sets one.
+    moisture.setVal(Real(1.0), WetLeafWaterRate, 1);
     layer->get_mac_avg_ptr(0, 4)->setVal(q_air);      // reference-height mixing ratio
     layer->get_mac_avg_ptr(0, 6)->setVal(Real(5.0));  // wind speed
     layer->get_u_star(0)->setVal(u_star);
@@ -1328,6 +1331,8 @@ TEST(SurfaceLayer, WetLeavesEnterTheSurfaceMixingRatio)
     EXPECT_EQ(ground.max(0), share_dry);
     EXPECT_EQ(leaves.max(0), Real(0.0));
     EXPECT_EQ(leaves.min(0), Real(0.0));
+    EXPECT_EQ(leaves.max(LeavesRemainder), Real(0.0));
+    EXPECT_EQ(leaves.min(LeavesRemainder), Real(0.0));
     // Without a canopy the soil's share is 1, as without the reservoir.
     moisture.setVal(Real(0.0), VegetationFraction, 1);
     layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
@@ -1349,6 +1354,52 @@ TEST(SurfaceLayer, WetLeavesEnterTheSurfaceMixingRatio)
     EXPECT_NEAR(leaves.min(0), e_wet / e_all, Real(1.0e-5));
     EXPECT_NEAR(ground.max(0), e_ground / e_all, Real(1.0e-5));
     EXPECT_GT(leaves.max(0), Real(0.5));
+    // The share times the flux plus the remainder is the leaves' flux [kg/m^2/s].
+    const Real rho_cell = fields.cons.max(Rho_comp);
+    ASSERT_EQ(fields.cons.min(Rho_comp), rho_cell);
+    EXPECT_GT(leaves.min(LeavesRemainder), Real(0.0));
+    EXPECT_NEAR(leaves.max(LeavesShare) * rho_cell * e_all + leaves.max(LeavesRemainder),
+                rho_cell * e_wet, Real(1.0e-5) * rho_cell * e_wet);
+
+    // Leaves that hold less than the potential rate takes over the step give what they
+    // hold: the wet flux is the limit, and the rest of the column is unchanged.
+    {
+        const Real rate = Real(0.25) * rho_cell * e_wet;
+        moisture.setVal(rate, WetLeafWaterRate, 1);
+        layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+        const Real e_held = rate / rho_cell;
+        const Real e_sum = e_ground + e_dry + e_held;
+        EXPECT_NEAR(qsurf->max(0), q_air + r_a * e_sum, tol);
+        EXPECT_NEAR(leaves.max(LeavesShare) * rho_cell * e_sum + leaves.max(LeavesRemainder),
+                    rate, Real(1.0e-5) * rate);
+        // Dry leaves in the reservoir: no wet flux at all.
+        moisture.setVal(Real(0.0), WetLeafWaterRate, 1);
+        layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+        EXPECT_NEAR(qsurf->max(0), q_air + r_a * (e_ground + e_dry), tol);
+        EXPECT_EQ(leaves.max(LeavesShare), Real(0.0));
+        EXPECT_EQ(leaves.max(LeavesRemainder), Real(0.0));
+        // No step known: the potential rate.
+        moisture.setVal(no_wet_leaf_limit, WetLeafWaterRate, 1);
+        layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+        EXPECT_NEAR(qsurf->max(0), q_air + r_a * e_all, tol);
+        moisture.setVal(Real(1.0), WetLeafWaterRate, 1);
+    }
+
+    // A column that leaves the kernel before the fluxes are formed (water under the
+    // surface layer's land mask here) must not keep the last call's share: the canopy
+    // water would multiply it by this step's latent heat.
+    {
+        layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+        ASSERT_GT(leaves.min(LeavesShare), Real(0.5));
+        fields.lmask[0]->setVal(0);
+        layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+        EXPECT_EQ(leaves.max(LeavesShare), Real(0.0));
+        EXPECT_EQ(leaves.min(LeavesShare), Real(0.0));
+        EXPECT_EQ(leaves.max(LeavesRemainder), Real(0.0));
+        EXPECT_EQ(leaves.min(LeavesRemainder), Real(0.0));
+        fields.lmask[0]->setVal(1);
+        layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    }
 
     // Dew: air moister than the saturated skin. All leaves take it at the potential rate,
     // whatever the wet fraction, and the stomata pass none.

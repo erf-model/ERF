@@ -1409,8 +1409,9 @@ public:
    * resistance (Jarvis with its vapor-deficit factor, or Ball-Berry), the soil resistance
    * and the soil pore air's relative humidity; with the leaves' share field of
    * set_skin_moisture (wet_share), erf_surface_moisture::two_source_fluxes_with_wet_leaves
-   * in the columns whose WetLeafFraction is not no_wet_leaves, and the leaves' share of
-   * the flux written to that field (0 in the other columns). Needs set_skin_temperature
+   * in the columns whose WetLeafFraction is not no_wet_leaves, and the leaves' part of
+   * the flux written to that field (erf_surface_moisture::LeavesFlux; 0 in the other
+   * columns). Needs set_skin_temperature
    * and the averages of this step.
    *
    * @param[in] lev       level index
@@ -1850,9 +1851,13 @@ public:
    *                            @p moisture (erf.radiation.seb_canopy_interception). Giving
    *                            it turns on the water on the leaves: the surface layer forms
    *                            the flux with the field's WetLeafFraction
-   *                            (two_source_fluxes_with_wet_leaves) and writes into it the
-   *                            share of that flux that leaves or enters that water
-   *                            (WetLeafFluxes::wet_share). nullptr: dry leaves. The owner
+   *                            (two_source_fluxes_with_wet_leaves), held to the field's
+   *                            WetLeafWaterRate, and writes into its LeavesFlux
+   *                            components the share of that flux that leaves or enters
+   *                            that water and the part the share does not carry
+   *                            (WetLeafFluxes::wet_share, wet_remainder times the air's
+   *                            density); both 0 in a column that takes the dry-leaf form
+   *                            or leaves the kernel early. nullptr: dry leaves. The owner
    *                            keeps it alive
    */
   void set_skin_moisture (const int& lev, const amrex::MultiFab* moisture,

@@ -26,6 +26,8 @@
 #            that the water on the leaves is dropped;
 #   rain_bb  the rain leg with Ball-Berry stomata;
 #   rain_c1  the rain leg with C1 of the soil water from the soil;
+#   evap_c1  the evap leg with C1 from the soil: the surface water loses the bare soil's
+#            share of the whole flux E, not of E less the leaves' part;
 #   two_level  the rain leg with a second level made half-way.
 # -DX= defines X as empty, so test for a value, not for DEFINED
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
@@ -221,6 +223,8 @@ run_leg(rain_bb input_sounding_rain ${RAIN_STEPS} ${rain_inputs}
         erf.radiation.seb_stomatal_resistance=ball_berry)
 run_leg(rain_c1 input_sounding_rain ${RAIN_STEPS} ${rain_inputs}
         erf.radiation.seb_moisture_c1_from_soil=true)
+run_leg(evap_c1 input_sounding ${STEPS} ${c1}
+        erf.radiation.seb_canopy_water_initial_kg_m2=${EVAP_W0})
 
 # The rain leg on two levels. Level 1 covers the middle half of x over the whole depth (the
 # balance needs whole columns) and appears half-way through, with the regrid every step and
@@ -242,6 +246,7 @@ execute_process(
             --rain-dir "${WORKING_DIRECTORY}/rain"
             --rain-bb-dir "${WORKING_DIRECTORY}/rain_bb"
             --rain-c1-dir "${WORKING_DIRECTORY}/rain_c1"
+            --evap-c1-dir "${WORKING_DIRECTORY}/evap_c1"
             --two-level-dir "${WORKING_DIRECTORY}/two_level"
             --steps ${STEPS} --rain-steps ${RAIN_STEPS} --dt ${DT}
             --veg ${VEG} --lai ${LAI} --capacity ${CAPACITY} --dew-capacity ${DEW_CAPACITY}

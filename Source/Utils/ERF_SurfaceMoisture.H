@@ -41,7 +41,9 @@ namespace erf_surface_moisture {
  * erf.radiation.seb_canopy_interception the leaves hold water
  * (ERF_ForceRestoreCanopyWater.H): WetLeafFraction is the fraction of them under a film of
  * water, in [0, 1], no_wet_leaves (-1) in a column whose leaves can hold none (no canopy,
- * no leaf area, water under the type maps' land mask), and 0 without the reservoir. Absent pieces are a
+ * no leaf area, water, a building footprint), and 0 without the reservoir;
+ * WetLeafWaterRate is that water over the step [kg/m^2/s], the most the wet leaves can
+ * give, or no_wet_leaf_limit (-1) where no step is known or there is no reservoir. Absent pieces are a
  * fraction of 0, a roughness length of 0, resistances of no_flux_resistance (1e6 s/m), a
  * relative humidity of 1 and an HS of 0. With erf.radiation.seb_soil_type_from_file and
  * seb_vegetation_type_from_file the parameters differ from column to column.
@@ -61,7 +63,20 @@ enum Component : int {
     LeafMinTemperature,
     UnderCanopyResistance,
     WetLeafFraction,
+    WetLeafWaterRate,
     NumComponents
+};
+
+/**
+ * What the surface layer hands back about the water on the leaves
+ * (erf.radiation.seb_canopy_interception), per column: E_r, the vapor flux of that water,
+ * is LeavesShare times the vapor flux of the step plus LeavesRemainder
+ * (WetLeafFluxes::wet_share and wet_remainder).
+ */
+enum LeavesFlux : int {
+    LeavesShare = 0,  ///< the leaves' share of the vapor flux [-]
+    LeavesRemainder,  ///< the part of E_r the share does not carry [kg/m^2/s]
+    NumLeavesFlux
 };
 
 /**
@@ -70,6 +85,12 @@ enum Component : int {
  * device code, which take references.
  */
 inline constexpr amrex::Real no_wet_leaves = amrex::Real(-1.0);
+
+/**
+ * WetLeafWaterRate where the evaporation of the water on the leaves has no limit (no
+ * step is known yet, or the column holds no reservoir). Used by value, as no_wet_leaves.
+ */
+inline constexpr amrex::Real no_wet_leaf_limit = amrex::Real(-1.0);
 
 /**
  * Surface mixing ratio of a surface with moisture availability beta: the saturation
@@ -318,9 +339,33 @@ struct WetLeafFluxes
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real ground_share () const { return ground_share_of_fluxes(ground, dry + wet); }
 
-    /** The share of the sum that leaves or enters the water on the leaves. */
+    /**
+     * The share of the sum that leaves or enters the water on the leaves
+     * (ground_share_of_fluxes). Where the leaves' flux and the rest nearly cancel (dry soil
+     * that takes up vapor beside evaporating wet leaves) the regularized share falls to 0
+     * with the sum, and wet_remainder() carries what it leaves out.
+     */
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real wet_share () const { return ground_share_of_fluxes(wet, ground + dry); }
+
+    /**
+     * The part of the leaves' flux that wet_share() times the sum does not give
+     * [kg/kg m/s]: with s the share and S the sum, wet = s S + wet_remainder() to rounding,
+     * for every pair of fluxes. With the regularization of ground_share_of_fluxes,
+     * s S = wet S^2 / (S^2 + eps^2), so the remainder is wet eps^2 / (S^2 + eps^2): a
+     * relative 1e-6 of wet away from the cancellation and all of wet where S = 0.
+     */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real wet_remainder () const
+    {
+        const amrex::Real rest = ground + dry;
+        const amrex::Real sum = wet + rest;
+        const amrex::Real eps = amrex::Real(1.0e-3) * (std::abs(wet) + std::abs(rest));
+        const amrex::Real den = sum * sum + eps * eps;
+        if (!amrex::Math::isfinite(den) || !(den > amrex::Real(0.0))) { return amrex::Real(0.0); }
+        const amrex::Real r = wet * (eps * eps / den);
+        return amrex::Math::isfinite(r) ? r : amrex::Real(0.0);
+    }
 };
 
 /**
@@ -341,7 +386,14 @@ struct WetLeafFluxes
  * The bare soil is unchanged. With wet = 0 and an upward flux these are the fluxes of
  * two_source_surface_mixing_ratio.
  *
- * @param[in] wet fraction of the leaves under water, held in [0, 1]
+ * The wet fraction is that of the water at the start of the step, and Eq. 32 gives a
+ * wet fraction of 0.01 for a reservoir at 1e-3 of its capacity. So that the leaves are
+ * not asked for more than they hold, the upward wet flux is held to @p wet_limit, the
+ * water on the leaves over the step and the air's density: the rest of the potential
+ * rate is not evaporated, by the leaves or by the soil.
+ *
+ * @param[in] wet       fraction of the leaves under water, held in [0, 1]
+ * @param[in] wet_limit the largest upward wet flux [kg/kg m/s]; negative: no limit
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 WetLeafFluxes
@@ -352,7 +404,8 @@ two_source_fluxes_with_wet_leaves (const amrex::Real r_a,
                                    const amrex::Real q_sat,
                                    const amrex::Real rh_ground,
                                    const amrex::Real q_air,
-                                   const amrex::Real wet)
+                                   const amrex::Real wet,
+                                   const amrex::Real wet_limit = no_wet_leaf_limit)
 {
     const amrex::Real f = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), f_veg));
     const amrex::Real rh = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), rh_ground));
@@ -363,6 +416,7 @@ two_source_fluxes_with_wet_leaves (const amrex::Real r_a,
     if (deficit > amrex::Real(0.0)) {
         out.dry = f * (amrex::Real(1.0) - d) * deficit / (r_a + r_c);
         out.wet = f * d * deficit / r_a;
+        if (wet_limit >= amrex::Real(0.0) && out.wet > wet_limit) { out.wet = wet_limit; }
     } else {
         out.dry = amrex::Real(0.0);
         out.wet = f * deficit / r_a;

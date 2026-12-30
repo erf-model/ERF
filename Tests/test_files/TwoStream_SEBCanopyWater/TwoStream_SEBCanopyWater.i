@@ -43,7 +43,7 @@ erf.plot_file_1 = plt
 erf.plot_int_1 = -1
 erf.plot2d_file_1 = plt2d
 erf.plot2d_int_1 = 1
-erf.plot2d_vars_1 = seb_t_sfc seb_q_sfc seb_q_deep seb_lh q_surf seb_canopy_water seb_wet_leaf_fraction seb_canopy_intercepted_total seb_canopy_dew_total seb_canopy_evaporation_total seb_canopy_drip_total seb_rain_total seb_runoff_total seb_drainage_total seb_deficit_total precip_total_accum
+erf.plot2d_vars_1 = seb_t_sfc seb_q_sfc seb_q_deep seb_lh q_surf seb_canopy_water seb_wet_leaf_fraction seb_canopy_intercepted_total seb_canopy_dew_total seb_canopy_evaporation_total seb_canopy_drip_total seb_rain_total seb_runoff_total seb_drainage_total seb_deficit_total seb_moisture_c1 seb_ground_evaporation_share precip_total_accum
 
 erf.use_gravity = true
 erf.molec_diff_type = "None"

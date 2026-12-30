@@ -12,6 +12,7 @@
 #include <ERF_Constants.H>          // L_v
 #include <ERF_RadStruct.H>
 #include <ERF_SEBLandMask.H>
+#include <ERF_SurfaceMoisture.H>     // LeavesFlux
 #include <ERF_ReadCheckpointMF.H>
 
 using namespace amrex;
@@ -40,7 +41,7 @@ ForceRestoreCanopyWater::define_level (int lev, const RadChoice& rc, const BoxAr
     if (!rc.seb_canopy_interception) { return; }
     m_water[lev]      = std::make_unique<MultiFab>(ba2d, dm, 1, ng);
     m_totals[lev]     = std::make_unique<MultiFab>(ba2d, dm, NumTotals, ng);
-    m_share[lev]      = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
+    m_share[lev]      = std::make_unique<MultiFab>(ba2d, dm, erf_surface_moisture::NumLeavesFlux, 0);
     m_soil_water[lev] = std::make_unique<MultiFab>(ba2d, dm, NumSoilWater, 0);
     m_water[lev]->setVal(rc.seb_canopy_water_initial_kg_m2);
     m_totals[lev]->setVal(0.0);
@@ -53,7 +54,7 @@ ForceRestoreCanopyWater::step (int lev, const MultiFab& lh, const MultiFab& veg,
                                Real lai, const MultiFab* footprint, Real dt,
                                const ForceRestoreCanopyWaterParams& prm,
                                const ForceRestorePrecipInput& rain,
-                               const iMultiFab* land_mask)
+                               const iMultiFab* land_mask, const bool with_sums)
 {
     StepSums sums;
     if (!defined(lev)) { return sums; }
@@ -112,10 +113,13 @@ ForceRestoreCanopyWater::step (int lev, const MultiFab& lh, const MultiFab& veg,
             }
             Real p = has_rain ? pr(i, j, k, rain_comp) * rain_scale : Real(0.0);
             if (!amrex::Math::isfinite(p)) { p = Real(0.0); }
-            // E_r: the leaves' share of the vapor flux the balance holds.
-            Real leaf_share = sh(i, j, k);
+            // E_r: the leaves' share of the vapor flux the balance holds, and the part
+            // of their flux the share does not carry (where it cancels the soil's).
+            Real leaf_share = sh(i, j, k, erf_surface_moisture::LeavesShare);
             if (!amrex::Math::isfinite(leaf_share)) { leaf_share = Real(0.0); }
-            Real e_r = leaf_share * le(i, j, k) / L_v;
+            Real leaf_rest = sh(i, j, k, erf_surface_moisture::LeavesRemainder);
+            if (!amrex::Math::isfinite(leaf_rest)) { leaf_rest = Real(0.0); }
+            Real e_r = leaf_share * le(i, j, k) / L_v + leaf_rest;
             if (!amrex::Math::isfinite(e_r)) { e_r = Real(0.0); }
 
             const Real f_veg = vg(i, j, k, veg_comp);
@@ -147,9 +151,15 @@ ForceRestoreCanopyWater::step (int lev, const MultiFab& lh, const MultiFab& veg,
                  amrex::get<4>(h), amrex::get<5>(h)};
     Real rmax = amrex::get<6>(h);
     Long n[2] = {amrex::get<7>(h), amrex::get<8>(h)};
-    ParallelDescriptor::ReduceRealSum(s, 6);
-    ParallelDescriptor::ReduceRealMax(rmax);
-    ParallelDescriptor::ReduceLongSum(n, 2);
+    // Only the count of bad columns decides anything (the caller stops on it): without
+    // the log it is the one collective of the step.
+    if (with_sums) {
+        ParallelDescriptor::ReduceRealSum(s, 6);
+        ParallelDescriptor::ReduceRealMax(rmax);
+        ParallelDescriptor::ReduceLongSum(n, 2);
+    } else {
+        ParallelDescriptor::ReduceLongSum(n[1]);
+    }
     sums.intercepted = s[0]; sums.dew = s[1]; sums.evaporated = s[2]; sums.drip = s[3];
     sums.shortfall = s[4]; sums.water = s[5]; sums.max_residual = rmax;
     sums.columns = n[0]; sums.bad_columns = n[1];
@@ -174,7 +184,9 @@ ForceRestoreCanopyWater::read_checkpoint (int lev, const std::string& restart_ch
         MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "TwoStream_CanopyWater");
     if (!defined(lev)) {
         // A restart without the reservoir from a run that had it: its water is not carried.
-        if (lev == 0 && erf_checkpoint::file_exists_on_io(water_name + "_H")) {
+        // Said once, at the first level that holds the file.
+        if (!m_noted_dropped && erf_checkpoint::file_exists_on_io(water_name + "_H")) {
+            m_noted_dropped = true;
             amrex::Print() << "NOTE: the checkpoint holds force-restore canopy water, and this "
                            << "run has erf.radiation.seb_canopy_interception = false: the "
                            << "water on the leaves is dropped.\n";
@@ -187,11 +199,14 @@ ForceRestoreCanopyWater::read_checkpoint (int lev, const std::string& restart_ch
     const bool has_totals = erf_checkpoint::file_exists_on_io(totals_name + "_H");
     // A checkpoint written without the reservoir: the leaves start from the input.
     if (!has_water && !has_totals) {
-        // Once, not per level.
-        if (lev == 0) {
-            amrex::Print() << "NOTE: the checkpoint has no force-restore canopy water; it "
-                           << "starts from erf.radiation.seb_canopy_water_initial_kg_m2, and "
-                           << "the canopy water totals restart from zero.\n";
+        // Once, at the first level without them: level 0 of a checkpoint written
+        // without the reservoir, or a finer level the checkpoint's run did not hold them on.
+        if (!m_noted_missing) {
+            m_noted_missing = true;
+            amrex::Print() << "NOTE: the checkpoint has no force-restore canopy water at level "
+                           << lev << "; from that level on the leaves start from "
+                           << "erf.radiation.seb_canopy_water_initial_kg_m2, and the "
+                           << "canopy water totals restart from zero.\n";
         }
         return;
     }

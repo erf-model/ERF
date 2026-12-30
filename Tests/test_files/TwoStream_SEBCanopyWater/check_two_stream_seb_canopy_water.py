@@ -31,6 +31,9 @@ soil water loses E less the leaves' part, with no rain and no drip,
 and at every step LE is at least 1.5 times the off leg's (the wet part of the leaves
 evaporates at the potential rate, Eqs. 29-30).
 
+evap_c1 (the evap leg with C1 of the surface water from the soil): from step 2 the
+surface water loses C1 times the bare soil's share of the whole vapor flux (Eq. 11).
+
 wet (veg = 1, leaves full): at step 1 the wet fraction is 1 and all of LE is the leaves'
 (h_v = 1, Eq. 29): d(evaporation) = LE(1) dt / L_v.
 
@@ -212,6 +215,34 @@ def check_evap(args):
           f"{run.get(2, 'seb_lh')[0]:.2f} W/m^2 against {off.get(2, 'seb_lh')[0]:.2f} with dry leaves")
 
 
+def check_evap_c1(args):
+    """With C1 from the soil (NP89 Eq. 11) the surface water loses C1 times the bare soil's
+    share of the whole vapor flux E. The leaves' part is not taken out of E first: the
+    share already leaves it out."""
+    run = Run(args.fextract, args.evap_c1_dir, args.steps)
+    worst = 0.0
+    for n in range(2, run.steps + 1):
+        for c in run.cells:
+            q_old, q_new = run.get(n - 1, 'seb_q_sfc')[c], run.get(n, 'seb_q_sfc')[c]
+            restore = args.dt * (q_old - run.get(n - 1, 'seb_q_deep')[c]) / args.tau_q
+            lost = -(q_new - q_old + restore)
+            e_dt = args.dt * run.get(n, 'seb_lh')[c] / L_V
+            evap = (run.get(n, 'seb_canopy_evaporation_total')[c]
+                    - run.get(n - 1, 'seb_canopy_evaporation_total')[c])
+            if not evap > 0.3 * e_dt:
+                raise CheckError(f"evap_c1: step {n}, cell {c}: the leaves give {evap!r} of "
+                                 f"{e_dt!r} kg/m^2, too little for the check to tell")
+            c1 = run.get(n - 1, 'seb_moisture_c1')[c]
+            share = run.get(n, 'seb_ground_evaporation_share')[c]
+            want = c1 * share * e_dt / (RHO_W * args.d_s)
+            if not (want > 0.0 and abs(lost / want - 1.0) < 0.1):
+                raise CheckError(f"evap_c1: step {n}, cell {c}: the surface water lost {lost!r}, "
+                                 f"not C1 share E dt / (rho_w d_s) = {want!r} within 10 %")
+            worst = max(worst, abs(lost / want - 1.0))
+    print(f"PASS evap_c1: {run.steps} steps, the surface water loses C1 times the soil's share "
+          f"of the whole flux (within {worst:.1e})")
+
+
 def check_wet(args):
     w_max = args.capacity * 1.0 * args.lai
     run = Run(args.fextract, args.wet_dir, args.steps)
@@ -328,6 +359,7 @@ def main():
     parser.add_argument('--rain-dir', required=True)
     parser.add_argument('--rain-bb-dir', required=True)
     parser.add_argument('--rain-c1-dir', required=True)
+    parser.add_argument('--evap-c1-dir', required=True)
     parser.add_argument('--two-level-dir', required=True)
     parser.add_argument('--steps', type=int, required=True)
     parser.add_argument('--rain-steps', type=int, required=True)
@@ -349,7 +381,7 @@ def main():
                         help='seb_moisture_restore_timescale_s')
     args = parser.parse_args()
     failed = False
-    checks = (check_evap, check_wet, check_dew, check_restart_new, check_rain,
+    checks = (check_evap, check_evap_c1, check_wet, check_dew, check_restart_new, check_rain,
               lambda a: check_rain(a, a.rain_bb_dir, 'rain_bb'),
               lambda a: check_rain(a, a.rain_c1_dir, 'rain_c1'),
               lambda a: check_rain(a, a.two_level_dir, 'two_level'))

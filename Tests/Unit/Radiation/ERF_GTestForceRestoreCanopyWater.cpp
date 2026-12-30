@@ -356,6 +356,78 @@ TEST(ForceRestoreCanopyWater, TheShareNeverGivesMoreThanTheLeavesFlux)
     EXPECT_GT(cancelling, 0);
 }
 
+// Motivation: where the leaves evaporate while dry soil beside them takes up as much
+// vapor, the column's flux is near zero and the share of it gives the leaves nothing: they
+// would keep water they evaporated. The remainder carries what the share leaves out, so
+// that share * sum + remainder is the leaves' flux for every pair of fluxes.
+TEST(ForceRestoreCanopyWater, ShareAndRemainderGiveTheLeavesFluxAlsoWhereTheFluxesCancel)
+{
+    using namespace erf_surface_moisture;
+    // Exactly cancelling: the share is 0 and the remainder is the whole flux.
+    const WetLeafFluxes zero{Real(-0.25e-6), Real(-0.75e-6), Real(1.0e-6)};
+    EXPECT_EQ(zero.wet_share(), Real(0.0));
+    EXPECT_EQ(zero.wet_remainder(), Real(1.0e-6));
+    // Away from it the remainder is a relative 1e-6 of the flux.
+    const WetLeafFluxes plain{Real(1.0e-6), Real(2.0e-6), Real(3.0e-6)};
+    EXPECT_GT(plain.wet_remainder(), Real(0.0));
+    EXPECT_LT(plain.wet_remainder(), Real(2.0e-6) * plain.wet);
+    // No flux at all, and a flux that is not finite: nothing.
+    EXPECT_EQ((WetLeafFluxes{Real(0.0), Real(0.0), Real(0.0)}).wet_remainder(), Real(0.0));
+    EXPECT_EQ((WetLeafFluxes{std::numeric_limits<Real>::infinity(), Real(0.0), Real(1.0)}).wet_remainder(),
+              Real(0.0));
+    int near = 0;
+    for (const Real wet : {Real(-3.0e-6), Real(-1.0e-8), Real(2.0e-9), Real(4.0e-6)}) {
+        for (int n = -400; n <= 400; ++n) {
+            const Real ratio = (n == 0) ? Real(0.0)
+                : (n > 0 ? Real(1.0) : Real(-1.0)) * std::pow(Real(10.0), Real(std::abs(n)) / Real(100.0) - Real(2.0));
+            for (const Real offset : {Real(0.0), Real(1.0)}) {
+                const Real rest = -wet * (offset + (offset > Real(0.0) ? Real(1.0e-2) : Real(1.0)) * ratio);
+                const WetLeafFluxes f{Real(0.25) * rest, Real(0.75) * rest, wet};
+                const Real sum = f.ground + f.dry + f.wet;
+                EXPECT_NEAR(f.wet_share() * sum + f.wet_remainder(), wet,
+                            Real(64.0) * std::numeric_limits<Real>::epsilon() * std::abs(wet))
+                    << wet << " " << rest;
+                if (std::abs(sum) < Real(1.0e-3) * std::abs(wet)) { ++near; }
+            }
+        }
+    }
+    EXPECT_GT(near, 100);
+}
+
+// Motivation: Eq. 32 gives a wet fraction of 0.01 for a reservoir at 1e-3 of its capacity,
+// and that fraction evaporates at the potential rate. Over a long step that is more than
+// the leaves hold, and the rest would come out of the soil. The upward wet flux is held to
+// the water on the leaves; dew is not, and a negative limit is no limit.
+TEST(ForceRestoreCanopyWater, WetLeavesGiveAtMostTheLimit)
+{
+    using namespace erf_surface_moisture;
+    const Real r_a = Real(40.0), r_c = Real(5000.0), r_soil = Real(300.0), f_veg = Real(0.8);
+    const Real q_sat = Real(0.020), q_air = Real(0.008), rh = Real(0.9), wet = Real(0.01);
+    const WetLeafFluxes free = two_source_fluxes_with_wet_leaves(r_a, r_c, r_soil, f_veg, q_sat, rh,
+                                                                 q_air, wet);
+    EXPECT_EQ(free.wet, f_veg * wet * (q_sat - q_air) / r_a);
+    const Real limit = Real(0.25) * free.wet;
+    const WetLeafFluxes held = two_source_fluxes_with_wet_leaves(r_a, r_c, r_soil, f_veg, q_sat, rh,
+                                                                 q_air, wet, limit);
+    EXPECT_EQ(held.wet, limit);
+    // The soil and the dry leaves do not take up what the leaves could not give.
+    EXPECT_EQ(held.ground, free.ground);
+    EXPECT_EQ(held.dry, free.dry);
+    EXPECT_LT(held.surface_mixing_ratio(r_a, q_air), free.surface_mixing_ratio(r_a, q_air));
+    // A limit above the potential rate, and none: the potential rate.
+    EXPECT_EQ(two_source_fluxes_with_wet_leaves(r_a, r_c, r_soil, f_veg, q_sat, rh, q_air, wet,
+                                                Real(4.0) * free.wet).wet, free.wet);
+    EXPECT_EQ(two_source_fluxes_with_wet_leaves(r_a, r_c, r_soil, f_veg, q_sat, rh, q_air, wet,
+                                                no_wet_leaf_limit).wet, free.wet);
+    // Dry leaves hold nothing: a limit of 0 gives no wet flux.
+    EXPECT_EQ(two_source_fluxes_with_wet_leaves(r_a, r_c, r_soil, f_veg, q_sat, rh, q_air, wet,
+                                                Real(0.0)).wet, Real(0.0));
+    // Dew does not come out of the reservoir: no limit applies.
+    const WetLeafFluxes dew = two_source_fluxes_with_wet_leaves(r_a, r_c, r_soil, f_veg, Real(0.006), rh,
+                                                                q_air, wet, Real(0.0));
+    EXPECT_EQ(dew.wet, f_veg * (Real(0.006) - q_air) / r_a);
+}
+
 TEST(ForceRestoreCanopyWater, StateStepsLandColumnsDropsWaterOfFootprintsAndWater)
 {
     using namespace amrex;
@@ -409,7 +481,8 @@ TEST(ForceRestoreCanopyWater, StateStepsLandColumnsDropsWaterOfFootprintsAndWate
     mask.setVal(1);
     mask.setVal(0, Box(IntVect(3, 3, 0), IntVect(3, 3, 0)), 0, 1);
     canopy.water(0)->setVal(Real(0.2));
-    canopy.share(0)->setVal(Real(0.3));
+    canopy.share(0)->setVal(Real(0.3), erf_surface_moisture::LeavesShare, 1);
+    canopy.share(0)->setVal(Real(0.0), erf_surface_moisture::LeavesRemainder, 1);
     ForceRestorePrecipInput rain;
     rain.rate = &rate;
     rain.comp = 0;
@@ -451,7 +524,7 @@ TEST(ForceRestoreCanopyWater, StateStepsLandColumnsDropsWaterOfFootprintsAndWate
 
     // Dew: a downward latent heat, all of it onto the leaves. No rain rate at all.
     lh.setVal(Real(-50.0));
-    canopy.share(0)->setVal(Real(1.0));
+    canopy.share(0)->setVal(Real(1.0), erf_surface_moisture::LeavesShare, 1);
     const ForceRestoreCanopyWater::StepSums d =
         canopy.step(0, lh, veg, 1, lai, nullptr, dt, prm, ForceRestorePrecipInput{}, nullptr);
     const Real dew = Real(50.0) / L_v * dt;
@@ -462,7 +535,28 @@ TEST(ForceRestoreCanopyWater, StateStepsLandColumnsDropsWaterOfFootprintsAndWate
     EXPECT_NEAR(cell(canopy.soil_water(0), 1, 1, from), -dew, tol);
     EXPECT_EQ(cell(canopy.soil_water(0), 1, 1, thr), Real(0.0));
 
-    // A share that is not finite takes nothing from the leaves.
+    // The part of the leaves' flux the share does not carry: with no share and no
+    // latent heat at all (the soil took up what the leaves gave), the leaves still dry.
+    {
+        const Real w0 = cell(canopy.water(0), 1, 1, 0);
+        const Real rest = Real(2.0e-5);
+        lh.setVal(Real(0.0));
+        canopy.share(0)->setVal(Real(0.0), erf_surface_moisture::LeavesShare, 1);
+        canopy.share(0)->setVal(rest, erf_surface_moisture::LeavesRemainder, 1);
+        const ForceRestoreCanopyWater::StepSums r =
+            canopy.step(0, lh, veg, 1, lai, nullptr, dt, prm, ForceRestorePrecipInput{}, nullptr);
+        EXPECT_NEAR(cell(canopy.water(0), 1, 1, 0), w0 - rest * dt, tol);
+        EXPECT_NEAR(cell(canopy.soil_water(0), 1, 1, from), rest * dt, tol);
+        EXPECT_GT(r.evaporated, Real(0.0));
+        // Without the sums only the count of bad columns is reduced; the state is the same.
+        const ForceRestoreCanopyWater::StepSums quiet =
+            canopy.step(0, lh, veg, 1, lai, nullptr, dt, prm, ForceRestorePrecipInput{}, nullptr, false);
+        EXPECT_EQ(quiet.bad_columns, Long(0));
+        EXPECT_NEAR(cell(canopy.water(0), 1, 1, 0), w0 - Real(2.0) * rest * dt, tol);
+        canopy.share(0)->setVal(Real(0.0), erf_surface_moisture::LeavesRemainder, 1);
+    }
+
+    // A share or a remainder that is not finite takes nothing from the leaves.
     const Real before = canopy.water(0)->min(0);
     canopy.share(0)->setVal(std::numeric_limits<Real>::quiet_NaN());
     lh.setVal(Real(100.0));
@@ -587,6 +681,24 @@ TEST(ForceRestoreCanopyWater, RestartReadsBothFilesOrNeitherAndRefusesOne)
 
     // Both files: the water and the totals of the checkpoint.
     written.write_checkpoint(0, chk);
+    // A checkpoint that holds them on level 0 and not on a finer level (written with a
+    // smaller max_level): the note names that level, once.
+    {
+        ForceRestoreCanopyWater canopy;
+        canopy.resize(3);
+        for (int lev = 0; lev < 3; ++lev) { canopy.define_level(lev, rc, ba2d, dm, IntVect(0)); }
+        amrex::UtilCreateCleanDirectory(chk + "/Level_2", true);
+        testing::internal::CaptureStdout();
+        for (int lev = 0; lev < 3; ++lev) { canopy.read_checkpoint(lev, chk, period); }
+        const std::string report = testing::internal::GetCapturedStdout();
+        const std::string note = "NOTE: the checkpoint has no force-restore canopy water at level 1";
+        const auto first = report.find(note);
+        ASSERT_NE(first, std::string::npos) << report;
+        EXPECT_EQ(report.find("NOTE: the checkpoint has no force-restore canopy water", first + 1),
+                  std::string::npos) << report;
+        EXPECT_EQ(canopy.water(0)->min(0), Real(0.17));
+        EXPECT_EQ(canopy.water(1)->max(0), Real(0.0));
+    }
     {
         ForceRestoreCanopyWater canopy;
         canopy.resize(1);

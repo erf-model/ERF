@@ -1358,7 +1358,8 @@ resistance :math:`r_c`, Jarvis or Ball-Berry (their Eqs. 29-31):
 The paper prints these two without the air density :math:`\rho`, which the units need.
 With a downward flux (:math:`q_\text{sat} \le q_\text{air}`) the whole vegetated fraction
 takes dew at the potential rate and does not transpire (a column whose leaves can hold no
-water, with a leaf area index of 0 or without a canopy, keeps the form without the input):
+water, with a leaf area index of 0, without a canopy, on water or on a building footprint,
+keeps the form without the input):
 
 .. math::
 
@@ -1379,17 +1380,37 @@ allows the same). Dew on the leaves therefore no longer wets the soil, and wet
 leaves evaporate more than dry ones, because the stomata do not hold that water back.
 
 **The step.** The surface layer forms the fluxes with :math:`\delta` of the water at the
-start of the step and hands the balance the share of the latent heat that is the leaves'
-water. The reservoir is then stepped forward (forward Euler), in this order: the rain on
-the vegetated fraction and the dew enter; the evaporation leaves, at most the water there
-is; the water above :math:`W_{r\max}` drips. When the leaves hold less than
-:math:`E_r \Delta t`, the rest of that vapor is taken from the soil, so the water the air
-gains is the water the surface loses. The latent heat in the energy balance is the whole
-:math:`L_v E` either way. The balance takes :math:`E_r` as a share of the whole vapor flux.
-Where the soil's flux and the leaves' have opposite signs and their sum is below about 1 %
-of the sum of their sizes, the share is regularized and the leaves' flux is counted low (by
-half where the sum is 0.1 % of the sum of the sizes; never high and never with the other
-sign); the water it leaves out stays where it was, and the column's water still closes. Frost is held as liquid water: the reservoir has no ice.
+start of the step. Eq. 32 gives :math:`\delta` = 0.01 for leaves at 10\ :sup:`-3` of their
+capacity, and over a long step the potential rate on that fraction can be more water than
+the leaves hold. The upward :math:`E_r` is therefore held to what they hold,
+
+.. math::
+
+   E_r \le \frac{W_r}{\Delta t},
+
+and the rest of the potential rate is not evaporated, by the leaves or by the soil. Dew is
+not limited. The reservoir is then stepped forward (forward Euler), in this order: the rain
+on the vegetated fraction and the dew enter; the evaporation leaves, at most the water there
+is; the water above :math:`W_{r\max}` drips. The surface layer forms :math:`E_r` with the
+aerodynamic resistance of the step before, and the flux of the step can differ from it; if
+the leaves then hold less than :math:`E_r \Delta t`, the rest of that vapor is taken from the
+soil, so the water the air gains is the water the surface loses. The latent heat in the
+energy balance is the whole :math:`L_v E` either way.
+
+The balance takes :math:`E_r` as a share :math:`s` of the vapor flux :math:`E` of the step
+plus a remainder, :math:`E_r = s E + \rho\, e`. With :math:`w` the leaves' flux over
+:math:`\rho` as the surface layer formed it and :math:`S` the sum of the three,
+
+.. math::
+
+   s = \frac{w S}{S^2 + \epsilon^2}, \qquad e = \frac{w\, \epsilon^2}{S^2 + \epsilon^2},
+
+so that :math:`s S + e = w` for every pair of fluxes (:math:`\epsilon` is 10\ :sup:`-3` of
+the sum of the sizes of the leaves' flux and of the rest). The remainder is a relative
+10\ :sup:`-6` of the leaves' flux in general. It is all of it where wet leaves evaporate
+while dry soil beside them takes up as much vapor, so that the column's flux is zero: the
+leaves then still lose their water and the soil gains its dew. Frost is held as liquid
+water: the reservoir has no ice.
 
 **What it changes.** With dry leaves, an upward vapor flux and no rain, the answers are
 those without the input to the bit (the ``idle`` leg of the CTest ``TwoStream_SEBCanopyWater``).
@@ -1418,21 +1439,21 @@ leaves. At steps of a few seconds the limit is far away.
 index, also where it follows the date; water above a capacity that has become smaller
 drips in the next step. A building footprint and a water column hold no water: what
 ``seb_canopy_water_initial_kg_m2`` gave them is dropped at the first step, and counted in
-no total, as is water a new fine level interpolates onto them. The surface layer has no
-footprints: before that first step it sees wet leaves there, and afterwards dry ones that
-take dew at the potential rate. On a level that runs no ground balance (a nest that does not start at the ground,
+no total, as is water a new fine level interpolates onto them. The surface layer keeps the
+form without the input in those columns. On a level that runs no ground balance (a nest that does not start at the ground,
 or ``erf.ibseb.two_stream_buildings``) the reservoir does not change.
 
 **Restart and levels.** :math:`W_r` and four running totals (rain on the leaves, dew,
 evaporation, drip; kg/m\ :sup:`2`) are checkpointed (``TwoStream_CanopyWater`` and
 ``TwoStream_CanopyWaterTotals``), so a restarted run continues bit for bit. A checkpoint
 written without the input starts the leaves from ``seb_canopy_water_initial_kg_m2``, and a
-NOTE says so; a checkpoint with the water that is restarted without the input drops it,
+NOTE says so, naming the first level without the two files (a finer level, when the
+checkpoint was written with fewer levels); a checkpoint with the water that is restarted without the input drops it,
 and a NOTE says so. A new fine level takes the water from the coarse level, and the coarse
 level under a fine one holds the average, as the other surface fields do. The 2D outputs
 are ``seb_canopy_water``, ``seb_wet_leaf_fraction`` (the fraction the surface layer last
 took, so that of the water one step earlier; -1 in a column without a canopy or leaf area,
-and in a water column under the type maps) and the four
+on water and on a building footprint) and the four
 ``seb_canopy_*_total``. With the input ``seb_rain_total`` is the rain above the leaves, and
 the water of the column and the leaves together changes by
 ``seb_rain_total`` :math:`- \sum E \Delta t` less the drainage and the runoff, plus the
