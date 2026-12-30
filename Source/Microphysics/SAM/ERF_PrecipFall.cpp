@@ -18,6 +18,7 @@ void
 SAM::PrecipFall (const SolverChoice& sc)
 {
     if (sam_is_no_precip(sc.moisture_type)) return;
+    BL_PROFILE("SAM::PrecipFall()");
 
     // Conservative component-sedimentation contract: rain, snow, and graupel
     // sediment with separate component fluxes. Each face flux is limited by
@@ -142,6 +143,7 @@ SAM::PrecipFall (const SolverChoice& sc)
     // Substep the vertical advection
     for (int nsub(0); nsub<n_substep; ++nsub)
     {
+        BL_PROFILE("SAM::PrecipFall()::substep");
         // Each substep updates the species in valid cells only, so refresh their z ghosts
         // before the next one; otherwise the two boxes sharing a z face compute different
         // fluxes through it. The fills above serve the first substep. rho and tabs do not

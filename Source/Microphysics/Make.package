@@ -6,4 +6,5 @@ CEXE_headers += ERF_EulerianMicrophysics.H
 CEXE_headers += ERF_LagrangianMicrophysics.H
 CEXE_headers += ERF_MicrophysicsColumns.H
 CEXE_headers += ERF_SedimentationFlux.H
+CEXE_headers += ERF_ActiveColumns.H
 CEXE_sources += ERF_MicrophysicsColumns.cpp

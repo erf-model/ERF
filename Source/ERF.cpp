@@ -2191,6 +2191,9 @@ ERF::synchronize_with_finer (int lev)
     reflux_corr.setVal(zero);
     getAdvFluxReg(lev+1)->Reflux(reflux_corr, reflux_comp, 0, nreflux);
 
+    // The (rho KE) fluxes are in the register only if both levels evolve it (SolverChoice::refluxes_ke):
+    // on a coarse level whose closure does not carry it, nothing advects or dissipates what the reflux adds.
+
     for (MFIter mfi(vars_new[lev][Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         const Array4<      Real> cons_arr = vars_new[lev][Vars::cons].array(mfi);
