@@ -364,9 +364,9 @@ TEST(ForceRestoreCanopyWater, ShareAndRemainderGiveTheLeavesFluxAlsoWhereTheFlux
 {
     using namespace erf_surface_moisture;
     // Exactly cancelling: the share is 0 and the remainder is the whole flux.
-    const WetLeafFluxes zero{Real(-0.25e-6), Real(-0.75e-6), Real(1.0e-6)};
-    EXPECT_EQ(zero.wet_share(), Real(0.0));
-    EXPECT_EQ(zero.wet_remainder(), Real(1.0e-6));
+    const WetLeafFluxes cancel{Real(-0.25e-6), Real(-0.75e-6), Real(1.0e-6)};
+    EXPECT_EQ(cancel.wet_share(), Real(0.0));
+    EXPECT_EQ(cancel.wet_remainder(), Real(1.0e-6));
     // Away from it the remainder is a relative 1e-6 of the flux.
     const WetLeafFluxes plain{Real(1.0e-6), Real(2.0e-6), Real(3.0e-6)};
     EXPECT_GT(plain.wet_remainder(), Real(0.0));
