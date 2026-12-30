@@ -628,7 +628,7 @@ ERF::FillPlot2DVars (int lev,
     } // seb_surface_heat_capacity
 
     // C1 of the surface soil water the balance takes in its next step
-    // (ForceRestoreLand::fill_moisture_c1), the bare-soil share of the latent heat C1 takes
+    // (ForceRestoreLand::fill_moisture_c1), the soil's share of the latent heat C1 takes
     // (fill_ground_evaporation_share), and the leaf area index it takes
     // (ForceRestoreLand::fill_leaf_area_index); -999 where the balance does not run.
     for (const char* name : {"seb_moisture_c1", "seb_ground_evaporation_share", "seb_leaf_area_index"}) {
@@ -711,6 +711,10 @@ ERF::FillPlot2DVars (int lev,
         // The surface moisture of the balance (erf.radiation.seb_surface_layer_uses_moisture),
         // as last handed to the surface layer.
         const MultiFab* moisture = force_restore_land.seb_surface_moisture_field(lev);
+        // The water on the leaves (ERF_ForceRestoreCanopyWater.H): -999 without
+        // erf.radiation.seb_canopy_interception.
+        const MultiFab* canopy_water = force_restore_land.canopy_water(lev);
+        const MultiFab* canopy_water_totals = force_restore_land.canopy_water_totals(lev);
         const struct { const char* name; const MultiFab* src; int comp; } hydro_vars[] = {
             {"seb_t_deep",         force_restore_land.seb_t_deep(lev), 0},
             {"seb_q_deep",         force_restore_land.seb_q_deep(lev), 0},
@@ -734,6 +738,12 @@ ERF::FillPlot2DVars (int lev,
             {"seb_soil_melt_sfc_total", soil_ice_totals, ForceRestoreSoilIce::SurfaceMelt},
             {"seb_soil_freeze_deep_total", soil_ice_totals, ForceRestoreSoilIce::DeepFreeze},
             {"seb_soil_melt_deep_total", soil_ice_totals, ForceRestoreSoilIce::DeepMelt},
+            {"seb_canopy_water", canopy_water, 0},
+            {"seb_wet_leaf_fraction", canopy_water ? moisture : nullptr, erf_surface_moisture::WetLeafFraction},
+            {"seb_canopy_intercepted_total", canopy_water_totals, ForceRestoreCanopyWater::Intercepted},
+            {"seb_canopy_dew_total", canopy_water_totals, ForceRestoreCanopyWater::Dew},
+            {"seb_canopy_evaporation_total", canopy_water_totals, ForceRestoreCanopyWater::Evaporated},
+            {"seb_canopy_drip_total", canopy_water_totals, ForceRestoreCanopyWater::Drip},
             {"seb_soil_factor", moisture, erf_surface_moisture::SoilFactor},
             {"seb_veg_fraction", moisture, erf_surface_moisture::VegetationFraction},
             {"seb_canopy_resistance", moisture, erf_surface_moisture::CanopyResistanceWithoutVPD},

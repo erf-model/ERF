@@ -11,10 +11,33 @@
     -- FillIntermediatePatch on a refined level fills the ghost cells of the conserved state in
        place. It used to fill a temporary with every component on the whole level and copy it
        back, on every acoustic substep. Results do not change
+    -- Force-restore ground with erf.radiation.seb_surface_layer_uses_moisture and a soil type:
+       the surface mixing ratio is formed at the stability of the same step's flux, not the
+       last step's, and with the flux kernel's own lower limit of the log-law bracket. The
+       latent heat is then the sum of the soil's and the canopy's (but see Radiation.rst for
+       ball_berry with seb_soil_under_canopy). Over moist ground cooler than dry air in
+       light wind it no longer alternates from step to step (#5755). Runs with a soil type
+       change: by little where the flux was steady, and by up to a factor of 2 in light
+       unstable wind where the reference height is below about 7 roughness lengths. Runs
+       without one do not
     -- New input erf.radiation.seb_stomatal_resistance = jarvis (default) or ball_berry: the
        canopy resistance of the force-restore ground can follow photosynthesis and humidity,
        the leaf model of Noah-MP's default (its canopy-resistance option 1), in place of the
        Jarvis form. Needs seb_vegetation_type. Runs without the input do not change
+    -- New input erf.radiation.seb_soil_under_canopy (default false): the soil under the
+       canopy of the force-restore ground evaporates too, through the canopy air it shares
+       with the leaves, whose stomata (Jarvis or Ball-Berry) take that air's humidity (#5751).
+       erf.radiation.seb_stem_area_index gives the stem area index (default from Noah-MP's
+       table). The 2D output seb_ground_evaporation_share is also available with it. Runs
+       without the input do not change
+    -- New input erf.radiation.seb_canopy_interception (default false): the leaves of the
+       force-restore ground hold water, the interception reservoir of Noilhan and Planton
+       (1989, Sec. 5). They take the vegetated fraction of the rain and the dew, the wet
+       part evaporates at the potential rate, and the water above the capacity
+       (erf.radiation.seb_canopy_water_capacity_kg_m2, default 0.2 per unit of leaf area)
+       drips to the soil. erf.radiation.seb_canopy_water_initial_kg_m2 gives the water at
+       the start. Not with seb_snow_enable or seb_soil_under_canopy. The water and its
+       totals are checkpointed; six new 2D outputs. Runs without the input do not change
     -- Two opt-in inputs for the snow-free albedo of the force-restore ground (#5741).
        erf.radiation.seb_albedo_saturated: the bare soil darkens with the water of its
        surface layer as in Noah-MP (NCAR/TN-575+STR, Eqs. 3.6.53-3.6.54), between
@@ -34,6 +57,13 @@
        wrfinput keeps that file's terrain and land when it regrids;
        erf.noahmp_land_from_level0: finer levels use level 0's land model with their own
        drag. All off by default; runs without them do not change.
+    -- New input erf.combine_scalar_fluxes (default true): the slow scalar update adds the
+       advective and diffusive fluxes at each face and takes one divergence instead of two,
+       which moves less memory (on 4 A100 GPUs, a supercell with Morrison takes 6.9% less
+       time per step). Constant-dz meshes without terrain or EB; other runs use the existing
+       path. Answers change by roundoff; false restores the previous ones. The slow scalar
+       update also skips flux zeroing and state copies that nothing read, whatever the
+       input, with no change in the answers. New tests CombinedFluxes_* (#5750)
     -- A regrid keeps the radiative heating and fluxes of the last radiation step. They were
        zero on the new grids until the next one (RRTMGP with erf.rad_freq_in_steps > 1).
     -- Moist pseudo-incompressible levels: the constraint holds rho theta_m = rho theta

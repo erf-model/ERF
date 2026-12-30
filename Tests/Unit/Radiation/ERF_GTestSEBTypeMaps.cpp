@@ -10,6 +10,8 @@
 
 #include <gtest/gtest.h>
 
+#include <ERF_CanopyAir.H>
+#include <ERF_Constants.H>
 #include <ERF_EpochTime.H>
 #include <ERF_NoahMPSoilTable.H>
 #include <ERF_NoahMPVegetationTable.H>
@@ -136,13 +138,14 @@ RadChoice moisture_balance (int soil_type, int veg_type)
 
 // The moisture field of one level for the categories of @p rad and the maps.
 MultiFab moisture_field (const RadChoice& rad, const iMultiFab* soil, const iMultiFab* veg,
-                         const iMultiFab* land_mask = nullptr)
+                         const iMultiFab* land_mask = nullptr,
+                         const SEBLeafColumns& leaves = SEBLeafColumns{})
 {
     const Level L{};
     TwoStreamWithLand radiation;
     radiation.resize(1, rad);
     radiation.define_level(0, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
-    const MultiFab* out = radiation.land.seb_surface_moisture(0, SEBTypeMaps{soil, veg, land_mask});
+    const MultiFab* out = radiation.land.seb_surface_moisture(0, SEBTypeMaps{soil, veg, land_mask}, leaves);
     AMREX_ALWAYS_ASSERT(out != nullptr);
     MultiFab copy(out->boxArray(), out->DistributionMap(), out->nComp(), 0);
     MultiFab::Copy(copy, *out, 0, 0, out->nComp(), 0);
@@ -258,6 +261,80 @@ TEST(SEBTypeMaps, EachColumnTakesItsOwnCategories)
     expect_column(m, 3, one_category(domain_soil, domain_veg), "column 3: unknown categories");
 }
 
+// Motivation: with water on the leaves (erf.radiation.seb_canopy_interception) the moisture
+// field hands the surface layer the wet fraction of each column (NP89 Eqs. 24 and 32), and
+// marks the columns whose leaves can hold none (a category without vegetation, water, a
+// building footprint, a leaf area index of 0), where the surface layer must keep the
+// dry-leaf form.
+TEST(SEBTypeMaps, WetLeafFractionMarksColumnsWithoutLeaves)
+{
+    using namespace erf_surface_moisture;
+    const Level L{};
+    // Grassland, barren, grassland under the water mask, grassland.
+    const iMultiFab veg = column_field(L, {10, 16, 10, 10});
+    const iMultiFab mask = column_field(L, {1, 1, 0, 1});
+    RadChoice rad = moisture_balance(8, 10);
+    rad.seb_canopy_interception = true;
+    rad.seb_canopy_water_initial_kg_m2 = Real(0.1);
+    const Real w_max = rad.seb_canopy_water_capacity_kg_m2 * rad.seb_vegetation_fraction *
+                       rad.seb_leaf_area_index;
+    ASSERT_GT(w_max, Real(0.1));
+    const Real expected = std::cbrt((Real(0.1) / w_max) * (Real(0.1) / w_max));
+    const MultiFab m = moisture_field(rad, nullptr, &veg, &mask);
+    EXPECT_NEAR(value_at(m, 0, WetLeafFraction), expected, Real(1.0e-6));
+    EXPECT_EQ(value_at(m, 1, WetLeafFraction), no_wet_leaves);
+    EXPECT_EQ(value_at(m, 2, WetLeafFraction), no_wet_leaves);
+    EXPECT_NEAR(value_at(m, 3, WetLeafFraction), expected, Real(1.0e-6));
+
+    // Without a step the leaves' evaporation has no limit.
+    EXPECT_EQ(m.min(WetLeafWaterRate), no_wet_leaf_limit);
+    EXPECT_EQ(m.max(WetLeafWaterRate), no_wet_leaf_limit);
+
+    // The columns the canopy water step holds no water in (a building footprint, a water
+    // column of the balance's land mask, with or without type maps) are marked as well: the
+    // surface layer must form no wet-leaf flux, dew included, that the step then drops.
+    // With a step, the other columns carry the water on the leaves over it.
+    {
+        MultiFab foot(L.ba2d, L.dm, 1, 0);
+        foot.setVal(Real(0.0));
+        foot.setVal(Real(1.0), Box(IntVect(0, 0, 0), IntVect(0, 0, 0)), 0, 1);
+        const iMultiFab balance_mask = column_field(L, {1, 1, 1, 0});
+        const iMultiFab all_grass = column_field(L, {10, 10, 10, 10});
+        SEBLeafColumns leaves;
+        leaves.footprint = &foot;
+        leaves.land_mask = &balance_mask;
+        leaves.dt = Real(20.0);
+        // No type maps at all: one category everywhere.
+        for (const iMultiFab* map : {static_cast<const iMultiFab*>(nullptr), &all_grass}) {
+            const MultiFab f = moisture_field(rad, nullptr, map, nullptr, leaves);
+            EXPECT_EQ(value_at(f, 0, WetLeafFraction), no_wet_leaves) << "footprint";
+            EXPECT_NEAR(value_at(f, 1, WetLeafFraction), expected, Real(1.0e-6));
+            EXPECT_NEAR(value_at(f, 2, WetLeafFraction), expected, Real(1.0e-6));
+            EXPECT_EQ(value_at(f, 3, WetLeafFraction), no_wet_leaves) << "water";
+            EXPECT_EQ(value_at(f, 0, WetLeafWaterRate), no_wet_leaf_limit);
+            EXPECT_NEAR(value_at(f, 1, WetLeafWaterRate), Real(0.1) / Real(20.0), Real(1.0e-8));
+            EXPECT_EQ(value_at(f, 3, WetLeafWaterRate), no_wet_leaf_limit);
+        }
+        // A step that is not usable: no limit.
+        leaves.dt = std::numeric_limits<Real>::infinity();
+        EXPECT_EQ(value_at(moisture_field(rad, nullptr, nullptr, nullptr, leaves), 1, WetLeafWaterRate),
+                  no_wet_leaf_limit);
+    }
+
+    // No leaf area: no leaves to hold water anywhere.
+    rad.seb_leaf_area_index = Real(0.0);
+    const MultiFab none = moisture_field(rad, nullptr, &veg, &mask);
+    EXPECT_EQ(none.max(WetLeafFraction), no_wet_leaves);
+
+    // Without the reservoir the component is 0 everywhere.
+    rad.seb_leaf_area_index = Real(2.0);
+    rad.seb_canopy_interception = false;
+    rad.seb_canopy_water_initial_kg_m2 = Real(0.0);
+    const MultiFab off = moisture_field(rad, nullptr, &veg, &mask);
+    EXPECT_EQ(off.max(WetLeafFraction), Real(0.0));
+    EXPECT_EQ(off.min(WetLeafFraction), Real(0.0));
+}
+
 // With Ball-Berry the field carries the leaf's parameters of each column's category, and no
 // Jarvis resistance: the surface layer forms the resistance with the air's humidity.
 TEST(SEBTypeMaps, BallBerryLeafTakesEachColumnsCategory)
@@ -289,6 +366,39 @@ TEST(SEBTypeMaps, BallBerryLeafTakesEachColumnsCategory)
                     tol * sw_down) << ic;
         EXPECT_EQ(value_at(m, ic, CanopyResistanceWithoutVPD), no_flux_resistance) << ic;
         EXPECT_EQ(value_at(m, ic, VaporDeficitParameter), Real(0.0)) << ic;
+    }
+}
+
+// With soil under the canopy the field carries each column's resistance between that soil and
+// the canopy air times u*, 0 where there is no canopy, and 0 everywhere without the input.
+TEST(SEBTypeMaps, SoilUnderCanopyTakesEachColumnsCategory)
+{
+    const Level L{};
+    RadChoice rad = moisture_balance(domain_soil, domain_veg);
+    const iMultiFab veg = column_field(L, {1, 10, 16, 0});
+    const MultiFab off = moisture_field(rad, nullptr, &veg);
+    for (int ic = 0; ic < 4; ++ic) { EXPECT_EQ(value_at(off, ic, UnderCanopyResistance), Real(0.0)) << ic; }
+
+    rad.seb_soil_under_canopy = true;
+    rad.seb_stem_area_index = Real(1.0);
+    const MultiFab on = moisture_field(rad, nullptr, &veg);
+    // HVT, CWPVT and Z0MVT of NoahmpTable.TBL: needleleaf forest, grassland, and (column 3,
+    // outside the table) the inputs' category.
+    const NoahMPVegetationParams* v = noahmp_vegetation_params(domain_veg);
+    const Real height[4] = {Real(20.0), Real(1.0), Real(0.0), v->height};
+    const Real absorption[4] = {Real(0.18), Real(5.0), Real(0.0), v->wind_absorption};
+    const Real z0[4] = {Real(1.09), Real(0.12), Real(0.0), v->z0};
+    const Real tol = sizeof(Real) == 8 ? Real(1.0e-12) : Real(1.0e-5);
+    for (int ic = 0; ic < 4; ++ic) {
+        const Real expected = (ic == 2) ? Real(0.0)
+            : erf_canopy_air::under_canopy_resistance_times_ustar(
+                  height[ic], absorption[ic], lai + Real(1.0), z0[ic], Real(0.002), KAPPA);
+        EXPECT_NEAR(value_at(on, ic, UnderCanopyResistance), expected, tol * expected) << ic;
+        // Nothing else changes.
+        for (int comp = 0; comp < NumComponents; ++comp) {
+            if (comp == UnderCanopyResistance) { continue; }
+            EXPECT_EQ(value_at(on, ic, comp), value_at(off, ic, comp)) << ic << " component " << comp;
+        }
     }
 }
 
@@ -492,6 +602,8 @@ TEST(SEBTypeMaps, LeafAreaIndexOfARemadeLevelIsAtTheRegridDate)
     // start-date value of the inputs.
     RadChoice rad = moisture_balance(6, 10);
     rad.seb_leaf_area_index_follows_date = true;
+    rad.seb_soil_under_canopy = true;
+    rad.seb_stem_area_index = Real(0.9);
     const Level L{};
     const std::string fmt = "%Y-%m-%d %H:%M:%S";
     const double day10 = static_cast<double>(getEpochTime("2026-01-11 00:00:00", fmt));
@@ -517,6 +629,17 @@ TEST(SEBTypeMaps, LeafAreaIndexOfARemadeLevelIsAtTheRegridDate)
     r.land.set_model_time(0, day100);
     r.define_level(1, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
     EXPECT_EQ(r.land.leaf_area_index(1), lai100);
+    // The stem area index goes with it.
+    Real sai100 = 0;
+    ASSERT_TRUE(noahmp_stem_area_index_at(*grass, day100, rad.rad_cons_lat < 0.0, sai100, date));
+    ASSERT_NE(sai100, rad.seb_stem_area_index);
+    EXPECT_EQ(r.land.stem_area_index(1), sai100);
+    // Both reach the field the surface layer reads.
+    const MultiFab* m = r.land.seb_surface_moisture(1, SEBTypeMaps{});
+    ASSERT_NE(m, nullptr);
+    const Real expected = erf_canopy_air::under_canopy_resistance_times_ustar(
+        grass->height, grass->wind_absorption, lai100 + sai100, grass->z0, noahmp_soil_roughness, KAPPA);
+    EXPECT_NEAR(m->max(UnderCanopyResistance), expected, Real(1.0e-5) * expected);
     r.define_level(0, rad, Real(0.2857), L.ba2d, L.dm, L.ba, L.domain);
     EXPECT_EQ(r.land.leaf_area_index(0), lai100);
 }

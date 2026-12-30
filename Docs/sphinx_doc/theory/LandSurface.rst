@@ -250,7 +250,8 @@ keys are written in full.
    * - Soil water and evaporation
      - One surface water content with a soil-water factor between wilting point and field
        capacity. With ``seb_vegetation_type`` and ``seb_soil_type``, canopy (Jarvis, or
-       Ball-Berry with ``seb_stomatal_resistance = ball_berry``) and soil resistances from Noah-MP's tables.
+       Ball-Berry with ``seb_stomatal_resistance = ball_berry``) and soil resistances from Noah-MP's tables;
+       soil under the canopy with ``seb_soil_under_canopy``.
      - Water in each layer, moved by an implicit (Thomas algorithm) diffusion and gravity solve.
        The bottom is closed except for water above saturation.
      - Noah-MP's soil water, runoff and groundwater options, set in ``namelist.erf``.
@@ -264,8 +265,8 @@ keys are written in full.
      - Microphysics surface precipitation. Runoff is computed but not routed in ERF.
      - Without microphysics none of the three gets precipitation.
    * - Vegetation
-     - Optional ``seb_vegetation_type`` (MODIS 1-20 except 13, 15-17 and 20), ``seb_vegetation_fraction``
-       and ``seb_leaf_area_index``. No canopy temperature or interception.
+     - Optional ``seb_vegetation_type`` (MODIS 1-20 except 13, 15-17 and 20), ``seb_vegetation_fraction``,
+       ``seb_leaf_area_index`` and, with ``seb_soil_under_canopy``, ``seb_stem_area_index``. Optional water on the leaves (``seb_canopy_interception``: rain, dew, drip). No canopy temperature.
      - ``slm.landtype0`` (MODIS 0-16) and ``slm.LAI0``, or the file's land use and ``LAI``.
        Jarvis stomata, canopy temperature, interception.
      - Canopy from ``NoahmpTable.TBL``. Stomata Ball-Berry (option 1, default) or Jarvis
@@ -341,7 +342,9 @@ latent heat within about 5 %, and the boundary-layer depth within about 6 %. Aga
 default Ball-Berry stomata (option 1), the force-restore latent heat over grass near its peak
 (3.8 h) is 2.4 times higher with its default Jarvis stomata, and half as large with
 ``erf.radiation.seb_stomatal_resistance = ball_berry`` (82 against 166.5 W/m²; the skin is then
-1.2 K cooler than Noah-MP's, and the sensible heat 20 % higher). Over the dry bare soil both latent heat fluxes are below
+1.2 K cooler than Noah-MP's, and the sensible heat 20 % higher). Adding
+``erf.radiation.seb_soil_under_canopy = true`` to Ball-Berry raises it to 154 W/m², with the
+sensible heat within 3 %. Over the dry bare soil both latent heat fluxes are below
 5 W/m². The case uses a soil-derived heat capacity (about 1.2e5 J/m²/K), not
 the 2.0e4 J/m²/K default. No case
 compares SLM with either model.

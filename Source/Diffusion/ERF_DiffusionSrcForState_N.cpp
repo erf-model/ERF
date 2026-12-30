@@ -100,36 +100,10 @@ DiffusionSrcForState_N (const Box& bx, const Box& domain,
         field.rhs = cell_rhs;
         field.rhs_comp = native_policy.rhs_comp;
 
-        ScalarDiffusionFluxPolicy flux_policy;
-        flux_policy.coefficients = native_policy.coefficients;
-        flux_policy.coefficient_mode = {l_consA, l_turb};
-        flux_policy.surface = {
-            SurfLayer_xlo, SurfLayer_xhi, SurfLayer_ylo, SurfLayer_yhi,
-            SurfLayer_zlo, SurfLayer_zhi
-        };
-        if (native_policy.is_theta) {
-            flux_policy.prescribed.use_x_on_side = true;
-            flux_policy.prescribed.use_y_on_side = true;
-            flux_policy.prescribed.use_z_on_side = true;
-            flux_policy.prescribed.x = Array4<const Real>(hfx_x);
-            flux_policy.prescribed.y = Array4<const Real>(hfx_y);
-            flux_policy.prescribed.z = Array4<const Real>(hfx_z);
-            flux_policy.diagnostic.enabled = true;
-            flux_policy.diagnostic.z = hfx_z;
-        } else if (native_policy.is_q1) {
-            flux_policy.prescribed.use_x_on_side = true;
-            flux_policy.prescribed.use_y_on_side = true;
-            flux_policy.prescribed.use_z_on_side = true;
-            flux_policy.prescribed.x = Array4<const Real>(qfx1_x);
-            flux_policy.prescribed.y = Array4<const Real>(qfx1_y);
-            flux_policy.prescribed.z = Array4<const Real>(qfx1_z);
-            flux_policy.diagnostic.enabled = true;
-            flux_policy.diagnostic.z = qfx1_z;
-        } else if (native_policy.is_q2) {
-            flux_policy.diagnostic.enabled = true;
-            flux_policy.diagnostic.write_on_surface = true;
-            flux_policy.diagnostic.z = qfx2_z;
-        }
+        const ScalarDiffusionFluxPolicy flux_policy = MakeNativeScalarDiffusionFluxPolicy_N(
+            native_policy, {l_consA, l_turb},
+            {SurfLayer_xlo, SurfLayer_xhi, SurfLayer_ylo, SurfLayer_yhi, SurfLayer_zlo, SurfLayer_zhi},
+            hfx_x, hfx_y, hfx_z, qfx1_x, qfx1_y, qfx1_z, qfx2_z);
 
         BuildScalarDiffusionFluxes_N(
             bx, domain, field, flux_policy, cellSizeInv, u, v, mf_ux, mf_uy,

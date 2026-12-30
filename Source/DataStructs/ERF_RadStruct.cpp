@@ -83,6 +83,16 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
     pp.query("radiation.seb_vegetation_fraction", seb_vegetation_fraction);
     pp.query("radiation.seb_leaf_area_index", seb_leaf_area_index);
     pp.query("radiation.seb_leaf_area_index_follows_date", seb_leaf_area_index_follows_date);
+    pp.query("radiation.seb_soil_under_canopy", seb_soil_under_canopy);
+    pp.query("radiation.seb_stem_area_index", seb_stem_area_index);
+    if (seb_soil_under_canopy && seb_vegetation_type == 0) {
+        amrex::Abort("erf.radiation.seb_soil_under_canopy = true needs "
+                     "erf.radiation.seb_vegetation_type: without a canopy the soil is bare");
+    }
+    if (pp.contains("radiation.seb_stem_area_index") && !seb_soil_under_canopy) {
+        amrex::Abort("erf.radiation.seb_stem_area_index is used only with "
+                     "erf.radiation.seb_soil_under_canopy = true");
+    }
     if (seb_vegetation_type != 0) {
         const NoahMPVegetationParams* veg = noahmp_vegetation_params(seb_vegetation_type);
         if (veg == nullptr) {
@@ -147,6 +157,48 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
                                      "(erf.radiation.seb_leaf_area_index_follows_date).\n"
                                    : ", fixed for the run.\n");
             }
+        }
+        if (seb_soil_under_canopy && pp.contains("radiation.seb_stem_area_index")) {
+            if (seb_leaf_area_index_follows_date) {
+                amrex::Abort("erf.radiation.seb_leaf_area_index_follows_date = true takes the "
+                             "stem area index from Noah-MP's table at each step too: do not give "
+                             "erf.radiation.seb_stem_area_index as well");
+            }
+            if (!(std::isfinite(seb_stem_area_index) && seb_stem_area_index >= 0.0)) {
+                amrex::Abort("erf.radiation.seb_stem_area_index must be >= 0; got " +
+                             std::to_string(seb_stem_area_index));
+            }
+        } else if (seb_soil_under_canopy) {
+            // From the table, as the leaf area index above.
+            std::string start;
+            amrex::ParmParse pp_top;
+            amrex::Real day = 0.0, days_in_year = 0.0;
+            if (!pp_top.query("start_datetime", start) ||
+                !noahmp_day_of_year(start, day, days_in_year)) {
+                amrex::Abort("erf.radiation.seb_soil_under_canopy = true: give "
+                             "erf.radiation.seb_stem_area_index, or a valid start_datetime "
+                             "(YYYY-MM-DD HH:MM:SS) so that it can be taken from the table");
+            }
+            seb_stem_area_index = noahmp_stem_area_index(*veg, day, days_in_year,
+                                                         rad_cons_lat < 0.0);
+            if (amrex::ParallelDescriptor::IOProcessor()) {
+                amrex::Print() << "NOTE: erf.radiation.seb_stem_area_index = "
+                               << seb_stem_area_index << ", Noah-MP's table value for land-use "
+                                  "category " << seb_vegetation_type << " at " << start
+                               << (seb_leaf_area_index_follows_date
+                                   ? "; it follows the model date with the leaf area index.\n"
+                                   : ", fixed for the run.\n");
+            }
+        }
+        if (seb_soil_under_canopy &&
+            seb_stomatal_resistance == SEBStomatalResistance::Jarvis &&
+            amrex::ParallelDescriptor::IOProcessor()) {
+            amrex::Print() << "NOTE: erf.radiation.seb_soil_under_canopy = true with "
+                              "erf.radiation.seb_stomatal_resistance = jarvis: the input is "
+                              "meant for ball_berry. Over the grass of the case "
+                              "TwoStream_NoahMP_vs_ForceRestore it brings the latent heat "
+                              "closer to Noah-MP's with ball_berry and further from it with "
+                              "jarvis.\n";
         }
     }
     // The categories from the file feed the surface's moisture (and with
@@ -226,6 +278,48 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
     pp.query("radiation.seb_snow_refresh_swe_kg_m2", seb_snow_refresh_swe_kg_m2);
     pp.query("radiation.seb_snow_thermal_swe_kg_m2", seb_snow_thermal_swe_kg_m2);
     pp.query("radiation.seb_snow_canopy_masking", seb_snow_canopy_masking);
+    // The water on the leaves (ERF_ForceRestoreCanopyWater.H), after the inputs it
+    // depends on.
+    pp.query("radiation.seb_canopy_interception", seb_canopy_interception);
+    pp.query("radiation.seb_canopy_water_capacity_kg_m2", seb_canopy_water_capacity_kg_m2);
+    pp.query("radiation.seb_canopy_water_initial_kg_m2", seb_canopy_water_initial_kg_m2);
+    for (const char* key : {"seb_canopy_water_capacity_kg_m2", "seb_canopy_water_initial_kg_m2"}) {
+        if (pp.contains((std::string("radiation.") + key).c_str()) && !seb_canopy_interception) {
+            amrex::Abort(std::string("erf.radiation.") + key + " is used only with "
+                         "erf.radiation.seb_canopy_interception = true");
+        }
+    }
+    if (seb_canopy_interception) {
+        if (seb_vegetation_type == 0) {
+            amrex::Abort("erf.radiation.seb_canopy_interception = true needs "
+                         "erf.radiation.seb_vegetation_type: without a canopy no leaves hold water");
+        }
+        if (seb_precipitation_source == SEBPrecipitationSource::None) {
+            amrex::Abort("erf.radiation.seb_canopy_interception = true needs "
+                         "erf.radiation.seb_precipitation_source = microphysics: the water "
+                         "that drips from the leaves needs a soil that takes water");
+        }
+        if (seb_snow_enable) {
+            amrex::Abort("erf.radiation.seb_canopy_interception = true cannot be used with "
+                         "erf.radiation.seb_snow_enable = true: the reservoir holds liquid "
+                         "water only, and the snow layer's sublimation does not know of it");
+        }
+        if (seb_soil_under_canopy) {
+            amrex::Abort("erf.radiation.seb_canopy_interception = true cannot be used with "
+                         "erf.radiation.seb_soil_under_canopy = true: the canopy air has no "
+                         "leaf boundary-layer resistance for the wet leaves");
+        }
+        if (!(std::isfinite(seb_canopy_water_capacity_kg_m2) &&
+              seb_canopy_water_capacity_kg_m2 > 0.0 && seb_canopy_water_capacity_kg_m2 <= 2.0)) {
+            amrex::Abort("erf.radiation.seb_canopy_water_capacity_kg_m2 must be in (0, 2]; got " +
+                         std::to_string(seb_canopy_water_capacity_kg_m2));
+        }
+        if (!(std::isfinite(seb_canopy_water_initial_kg_m2) &&
+              seb_canopy_water_initial_kg_m2 >= 0.0)) {
+            amrex::Abort("erf.radiation.seb_canopy_water_initial_kg_m2 must be >= 0; got " +
+                         std::to_string(seb_canopy_water_initial_kg_m2));
+        }
+    }
     pp.query("radiation.seb_soil_freezing_enable", seb_soil_freezing_enable);
     // Checked here, before the hydrology's checks, so that the message names the two
     // inputs that were set. The soil ice caps the ice and forms its rates with the one
@@ -480,7 +574,7 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
         }
         const NoahMPSoilParams* soil = noahmp_soil_params(seb_soil_type);
         if (amrex::ParallelDescriptor::IOProcessor()) {
-            amrex::Print() << "NOTE: " << key << ": the bare-soil evaporation and the rain "
+            amrex::Print() << "NOTE: " << key << ": the soil's evaporation and the rain "
                            << "enter each land column's surface water through C1 of its soil "
                            << "(Noah-MP soil category " << seb_soil_type << "), integrated over "
                            << "each step";
