@@ -13,6 +13,37 @@
  */
 inline constexpr amrex::Real most_min_wind_speed = amrex::Real(0.1);
 
+// The pieces of the surface_temp kernel below are shared with erf_skin_moisture::solve
+// (ERF_SkinMoistureFlux.H), whose z/L the kernel must keep: change them for both.
+
+/**
+ * Surface mixing ratio of the surface_temp kernel's virtual temperature: the air's where none
+ * was given, since there is no flux then.
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+surface_temp_buoyant_q_surf (amrex::Real q_surf, amrex::Real q_air)
+{
+    return (q_surf > zero) ? q_surf : q_air;
+}
+
+/**
+ * Wind of the surface_temp kernel with the convective velocity scale (Beljaars 1995).
+ *
+ * @param[in] umm   averaged wind, without a floor [m/s]
+ * @param[in] wstar convective velocity scale [m/s]
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+surface_temp_wind (amrex::Real umm, amrex::Real wstar)
+{
+    const amrex::Real wind_min = most_min_wind_speed;
+    const amrex::Real gust = most_bjr_beta * wstar;
+    return amrex::max(std::sqrt(umm*umm + gust*gust), wind_min);
+}
+
 /**
  * Convective velocity scale [m/s] of the surface_temp kernel (Beljaars 1995), from the
  * virtual heat flux that a z/L and a wind without w* give.
@@ -1367,15 +1398,8 @@ struct surface_temp
         // Water vapor in the atmosphere and at the surface
         const amrex::Real qv_a_raw = qvm_arr(i,j,k);
         const amrex::Real qv_s_raw = q_surf_arr(i,j,k);
-        amrex::Real qv_s, qv_a;
-        if (qv_s_raw > zero) {
-            qv_s = qv_s_raw;
-        } else {
-            // First iteration and no qv_surf was specified
-            // Use mean since there will be no flux
-            qv_s = qv_a_raw;
-        }
-        qv_a = qv_a_raw;
+        amrex::Real qv_s = surface_temp_buoyant_q_surf(qv_s_raw, qv_a_raw);
+        amrex::Real qv_a = qv_a_raw;
 
         amrex::Real thv_s = t_surf_arr(i,j,k) * (one + epsv*qv_s);
         amrex::Real thv_a =     tm_arr(i,j,k) * (one + epsv*qv_a);
@@ -1396,15 +1420,11 @@ struct surface_temp
                 sfuns, C, zeta, umm, mdata.kappa, tm_arr(i,j,k), tvm_arr(i,j,k), qvm_arr(i,j,k),
                 t_surf_arr(i,j,k), qv_a - qv_s, pblh_arr(i,j,k),
                 spec_qflux ? &mdata.surf_moist_flux : nullptr);
-            amrex::Real wstar = mdata.Bjr_beta * w_star_arr(i,j,k);
-            umm = std::sqrt(umm_arr(i,j,k)*umm_arr(i,j,k) + wstar*wstar);
-            umm = std::max(umm, WSMIN);
+            umm = surface_temp_wind(umm_arr(i,j,k), w_star_arr(i,j,k));
         }
 
         // Bulk Richardson number w/ moisture
-        Rib = ( (mdata.gravity * zref) / t_mean ) *
-              ( (thv_a - thv_s) / (umm * umm) );
-        Rib = std::min(std::max(Rib,-amrex::Real(4.0)),amrex::Real(4.0));
+        Rib = most_bulk_richardson(mdata.gravity, zref, t_mean, thv_a, thv_s, umm);
 
         // Fixed point iteration on zeta
         const amrex::Real zeta_start = zeta;

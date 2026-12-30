@@ -1471,24 +1471,158 @@ TEST(SurfaceLayer, FluxOfACanopyBetweenTwoSolutionsIsSteady)
                   false, bogus_large_value};
     const Real c = std::log(air.z_ref / air.z0);
 
-    Real u_star = bogus_large_value;
-    Real olen = bogus_large_value;
-    Real flux_before = Real(0.0);
-    for (int n = 0; n < 12; ++n) {
-        const Solution sol = solve(sfuns, src, air, u_star, olen);
-        // The kernel's equation with this mixing ratio: it stays within its tolerance, 1e-3.
-        const Real thv_s = air.theta_surf * (Real(1.0) + epsv * sol.surface.q_surf);
+    // From a first call (0) and from a last step far away: the search ends less closely then
+    for (const Real start : {Real(0.0), Real(20.0), Real(50.0), Real(90.0), Real(-20.0), Real(-60.0)}) {
+        SCOPED_TRACE("start z/L " + std::to_string(start));
+        Real u_star = (start == Real(0.0)) ? bogus_large_value : Real(0.2);
+        Real olen = (start == Real(0.0)) ? bogus_large_value : air.z_ref / start;
+        src.q_surf_before = src.q_air;
+        Real flux_before = Real(0.0);
+        bool between = false;
+        for (int n = 0; n < 12; ++n) {
+            const Solution sol = solve(sfuns, src, air, u_star, olen);
+            // The two solutions, on either side of the jump. What is applied lies between them, and
+            // the soil's share and the canopy resistance are those of the applied flux: the soil's
+            // and the leaves' fluxes are the two solutions' in the same proportion.
+            const Residual resid{sfuns, src, air, c, air.wind};
+            const Real dz = sizeof(Real) == 8 ? Real(1.0e-6) : Real(1.0e-4);
+            const erf_canopy_air::Surface a = resid.at(sol.zeta - dz).surface;
+            const erf_canopy_air::Surface b = resid.at(sol.zeta + dz).surface;
+            const Real dq = b.q_surf - a.q_surf;
+            if (std::abs(dq) > Real(0.05) * src.q_air) {
+                between = true;
+                const Real w = (sol.surface.q_surf - a.q_surf) / dq;
+                EXPECT_GE(w, Real(0.0));
+                EXPECT_LE(w, Real(1.0));
+                const auto soil = [&] (const erf_canopy_air::Surface& x) {
+                    return x.ground_share * (x.q_surf - src.q_air);
+                };
+                const auto leaves = [&] (const erf_canopy_air::Surface& x) {
+                    return (Real(1.0) - x.ground_share) * (x.q_surf - src.q_air);
+                };
+                const Real tol = Real(1.0e-3) * (sol.surface.q_surf - src.q_air);
+                EXPECT_NEAR(soil(sol.surface), (Real(1.0) - w) * soil(a) + w * soil(b), tol);
+                // The leaves' flux times r_c is f_veg (q_sat - q_c) r_a, linear in q_c
+                EXPECT_NEAR(leaves(sol.surface) * sol.surface.r_c,
+                            (Real(1.0) - w) * leaves(a) * a.r_c + w * leaves(b) * b.r_c,
+                            tol * sol.surface.r_c);
+            }
+            // The kernel's equation with this mixing ratio: it stays within its tolerance, 1e-3.
+            const Real thv_s = air.theta_surf * (Real(1.0) + epsv * sol.surface.q_surf);
+            const Real rib = CONST_GRAV * air.z_ref / air.theta * (air.theta_v - thv_s) /
+                             (air.wind * air.wind);
+            EXPECT_LT(std::abs(most_rib_resid(sfuns, c, rib, sol.zeta)), Real(2.0e-3)) << "step " << n;
+            const Real flux = (sol.surface.q_surf - src.q_air) /
+                              transfer_at(sfuns, c, air.wind, sol.zeta).r_a;
+            if (n > 1) { EXPECT_NEAR(flux, flux_before, Real(0.02) * flux) << "step " << n; }
+            flux_before = flux;
+            u_star = sol.u_star;
+            olen = air.z_ref / sol.zeta;
+            src.q_surf_before = sol.surface.q_surf;
+        }
+        EXPECT_TRUE(between);
+    }
+}
+
+// Motivation: the kernel limits its Richardson number to +-4. A mixing ratio formed from its
+// equation without that limit would give the kernel another number than the one it was formed
+// with, and the kernel would leave the z/L.
+TEST(SurfaceLayer, MixingRatioOfTheKernelKeepsItsRichardsonLimit)
+{
+    using namespace erf_skin_moisture;
+    const similarity_funs sfuns{};
+    const Sources src{};
+    const Air air{Real(20.0), Real(1.0), Real(0.2), Real(300.0),
+                  Real(300.0) * (Real(1.0) + epsv * Real(0.01)), Real(300.0), Real(0.01),
+                  false, bogus_large_value};
+    const Real c = std::log(air.z_ref / air.z0);
+    const Residual resid{sfuns, src, air, c, air.wind};
+    for (const Real zeta : {Real(-60.0), Real(-0.5), Real(0.5)}) {
+        const Real thv_s = air.theta_surf * (Real(1.0) + epsv * resid.q_surf_of_kernel(zeta));
         const Real rib = CONST_GRAV * air.z_ref / air.theta * (air.theta_v - thv_s) /
                          (air.wind * air.wind);
-        EXPECT_LT(std::abs(most_rib_resid(sfuns, c, rib, sol.zeta)), Real(2.0e-3)) << "step " << n;
-        const Real flux = (sol.surface.q_surf - src.q_air) /
-                          transfer_at(sfuns, c, air.wind, sol.zeta).r_a;
-        if (n > 1) { EXPECT_NEAR(flux, flux_before, Real(0.02) * flux) << "step " << n; }
-        flux_before = flux;
-        u_star = sol.u_star;
-        olen = air.z_ref / sol.zeta;
-        src.q_surf_before = sol.surface.q_surf;
+        EXPECT_LE(std::abs(rib), Real(4.0) * Real(1.001)) << zeta;
+        const Real cm = most_bracket(c, sfuns.calc_psi_m2(zeta));
+        const Real exact = zeta * most_bracket(c, sfuns.calc_psi_h2(zeta)) / (cm * cm);
+        const Real limited = std::max(Real(-4.0), std::min(Real(4.0), exact));
+        EXPECT_NEAR(rib, limited, Real(1.0e-2)) << zeta;
     }
+}
+
+// Motivation: the kernel visits a ghost column by the ghost's own land mask. Next to a coast on
+// a domain edge a water ghost beside a land column must keep its own u* and L, from which its
+// water kernel starts; a land ghost takes the land column's. And a neutral column gets a finite L
+// (the 10 m wind and 2 m diagnostics refuse an infinite one), not the value that marks a column
+// without a flux yet.
+TEST(SurfaceLayer, SkinMoistureLeavesTheFluxStateOfWaterGhostsAlone)
+{
+    using namespace erf_surface_moisture;
+    const std::string prefix = "unit_surface_layer_water_ghost";
+    ScopedSurfaceLayerParams params(prefix.c_str());
+    ParmParse pp(prefix);
+    pp.add("most.roughness_type_sea", std::string("constant"));
+    const Orientation face(Direction::z, Orientation::low);
+    // One grid: a ghost column of a second one would be a valid column of the first
+    SurfaceLayerFields fields(make_qsurf_geometry(), false);
+    auto layer = fields.prepare_layer(face, active_faces({face}), prefix, true, false);
+    const Real q_air = Real(0.01);
+    fields.set_surface_cell_pressure(Real(1.0e5), q_air);
+
+    // Water in every ghost column with j below the domain
+    const int jlo = fields.domain.smallEnd(1);
+    iMultiFab& mask = *fields.lmask[0];
+    for (MFIter mfi(mask); mfi.isValid(); ++mfi) {
+        Box water = mfi.fabbox();
+        water.setBig(1, jlo - 1);
+        mask[mfi].template setVal<RunOn::Device>(0, water & mfi.fabbox(), 0, 1);
+    }
+
+    MultiFab* qsurf = layer->get_q_surf(0);
+    MultiFab skin(qsurf->boxArray(), qsurf->DistributionMap(), 1, qsurf->nGrowVect());
+    skin.setVal(Real(300.0));
+    MultiFab moisture(qsurf->boxArray(), qsurf->DistributionMap(), NumComponents,
+                      qsurf->nGrowVect());
+    moisture.setVal(Real(0.0));
+    moisture.setVal(Real(1.0), SoilFactor, 1);
+    moisture.setVal(no_flux_resistance, CanopyResistanceWithoutVPD, 1);
+    // No flux from the soil at all: with equal temperatures the layer is neutral
+    moisture.setVal(no_flux_resistance, SoilResistance, 1);
+    moisture.setVal(Real(1.0), GroundRelativeHumidity, 1);
+    layer->get_mac_avg_ptr(0, 3)->setVal(Real(300.0));
+    layer->get_mac_avg_ptr(0, 4)->setVal(q_air);
+    layer->get_mac_avg_ptr(0, 5)->setVal(Real(300.0) * (Real(1.0) + epsv * q_air));
+    layer->get_mac_avg_ptr(0, 6)->setVal(Real(5.0));
+    layer->get_t_surf(0)->setVal(Real(300.0));
+    layer->get_z0(0)->setVal(Real(0.1));
+    const Real u_before = Real(0.123), l_before = Real(-45.0);
+    layer->get_u_star(0)->setVal(u_before);
+    layer->get_olen(0)->setVal(l_before);
+    std::unique_ptr<MultiFab> z_phys_nd;
+    layer->set_skin_temperature(0, &skin);
+    layer->set_skin_moisture(0, &moisture, true);
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+
+    const int ihi = fields.domain.bigEnd(0);
+    for (int i = fields.domain.smallEnd(0); i <= ihi; ++i) {
+        SCOPED_TRACE(i);
+        const IntVect land(AMREX_D_DECL(i, jlo, 0));
+        const IntVect water(AMREX_D_DECL(i, jlo - 1, 0));
+        EXPECT_NE(mf_grown_value(*layer->get_u_star(0), land), u_before);
+        EXPECT_GT(std::abs(mf_grown_value(*layer->get_olen(0), land)), Real(1.0e6));
+        EXPECT_EQ(mf_grown_value(*layer->get_u_star(0), water), u_before);
+        EXPECT_EQ(mf_grown_value(*layer->get_olen(0), water), l_before);
+    }
+    // A land ghost beyond the other edge takes its land neighbor's
+    const int jhi = fields.domain.bigEnd(1);
+    const IntVect land(AMREX_D_DECL(ihi, jhi, 0));
+    const IntVect ghost(AMREX_D_DECL(ihi, jhi + 1, 0));
+    EXPECT_EQ(mf_grown_value(*layer->get_u_star(0), ghost), mf_grown_value(*layer->get_u_star(0), land));
+
+    // From an exactly neutral column the result is exactly neutral
+    layer->get_olen(0)->setVal(std::numeric_limits<Real>::infinity());
+    layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+    EXPECT_EQ(mf_grown_value(*layer->get_olen(0), land), immersed_neutral_obukhov_length);
+    pp.remove("most.roughness_type_sea");
 }
 
 // Motivation: where z_ref is only a few roughness lengths the kernel limits its log-law

@@ -1152,9 +1152,9 @@ than dry air alternates from step to step in light wind, between a stable layer 
 almost no vapor and a windier one that takes up many times what the sources give (#5755).
 Two cases differ. In calm, very stable air the search stops at :math:`\zeta` = 100, where the
 flux nearly vanishes. With ``ball_berry`` and ``seb_soil_under_canopy`` the canopy air can have
-several solutions, and rarely no :math:`\zeta` balances; the flux is then steady but lies between
+several solutions, and rarely no :math:`\zeta` balances; the flux then does not alternate but lies between
 those of two solutions, and ``seb_canopy_resistance`` and ``seb_ground_evaporation_share`` are
-those of one of them.
+those of this mixture.
 
 :math:`f_\text{veg} = 0` without a vegetation type, so bare soil and
 a vegetation type with ``seb_vegetation_fraction = 0`` give the same :math:`q_\text{surf}`. With

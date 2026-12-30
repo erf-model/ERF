@@ -9,6 +9,9 @@
 #include <string>
 #include "ERF_Constants.H"
 
+/** Factor of w* in the wind (Beljaars 1995, QJRMS). */
+inline constexpr amrex::Real most_bjr_beta = amrex::Real(1.2);
+
 /**
  * Structure of plain old data relevant to MOST BCs
  */
@@ -32,7 +35,7 @@ public:
     amrex::Real Ch{amrex::Real(0.001)};
     amrex::Real Cq{amrex::Real(0.001)};
 
-    const amrex::Real Bjr_beta = amrex::Real(1.2); // Empirical parameter from Beljaars 1995 QJRMS
+    const amrex::Real Bjr_beta = most_bjr_beta; // Empirical parameter from Beljaars 1995 QJRMS
 };
 
 
@@ -541,6 +544,32 @@ most_rib_resid (const similarity_funs& sfuns, amrex::Real C, amrex::Real Rib, am
     const amrex::Real CmPsim = most_bracket(C, sfuns.calc_psi_m2(zeta));
     const amrex::Real CmPsih = most_bracket(C, sfuns.calc_psi_h2(zeta));
     return zeta - Rib * CmPsim * CmPsim / CmPsih;
+}
+
+/** Largest magnitude of the bulk Richardson number of the prescribed-temperature kernels. */
+inline constexpr amrex::Real most_rib_lim = amrex::Real(4.0);
+
+/**
+ * Bulk Richardson number of the prescribed-temperature kernels, limited to +-most_rib_lim.
+ *
+ * @param[in] gravity acceleration of gravity [m/s^2]
+ * @param[in] zref    reference height [m]
+ * @param[in] t_mean  potential temperature at zref [K]
+ * @param[in] thv_a   virtual potential temperature at zref [K]
+ * @param[in] thv_s   virtual potential temperature of the surface [K]
+ * @param[in] wind    wind at zref, floored, with w* where it is used [m/s]
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+most_bulk_richardson (amrex::Real gravity, amrex::Real zref, amrex::Real t_mean,
+                      amrex::Real thv_a, amrex::Real thv_s, amrex::Real wind)
+{
+    // A local copy: amrex::min takes references, which CUDA cannot bind to a namespace constexpr
+    const amrex::Real lim = most_rib_lim;
+    const amrex::Real Rib = ( (gravity * zref) / t_mean ) *
+                            ( (thv_a - thv_s) / (wind * wind) );
+    return amrex::min(amrex::max(Rib, -lim), lim);
 }
 
 /**

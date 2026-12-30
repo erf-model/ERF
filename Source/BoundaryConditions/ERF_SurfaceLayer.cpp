@@ -1347,6 +1347,10 @@ SurfaceLayer::compute_fluxes (const int& lev,
     }
 }
 
+// Defined here for the unit tests, which run this kernel by itself.
+template void SurfaceLayer::compute_fluxes<surface_temp> (const int&, const int&, MultiFab&,
+                                                          const surface_temp&, bool);
+
 void
 SurfaceLayer::fill_lateral_surface_parameter_ghosts (const int& lev,
                                                      MultiFab* selected_field)
@@ -3591,8 +3595,7 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         if (gtbx.isEmpty()) { continue; }
 
         const Box vbx = mfi.validbox();
-        const int i_lo = vbx.smallEnd(0); const int i_hi = vbx.bigEnd(0);
-        const int j_lo = vbx.smallEnd(1); const int j_hi = vbx.bigEnd(1);
+        const NearestColumn col(vbx);
 
         auto q_surf_arr = q_surf[lev]->array(mfi);
         auto lmask_arr  = (m_lmask_lev[lev][0]) ? m_lmask_lev[lev][0]->array(mfi) :
@@ -3696,8 +3699,10 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                 // The kernel does not visit immersed columns (mask 2)
                 if (is_land == 1) {
                     ustar_arr(i,j,k) = sol.u_star;
-                    olen_arr(i,j,k) = (sol.zeta != Real(0.0)) ? zref_arr(i,j,k) / sol.zeta
-                                                              : bogus_large_value;
+                    // Finite where neutral: the near-surface diagnostics refuse an infinite L
+                    const Real l_neutral = immersed_neutral_obukhov_length;
+                    olen_arr(i,j,k) = (std::abs(sol.zeta) * l_neutral > zref_arr(i,j,k))
+                                    ? zref_arr(i,j,k) / sol.zeta : l_neutral;
                 }
             } else {
                 q_surf_value = surface_mixing_ratio(moist_arr(i,j,k,SoilFactor), q_sat, q_air);
@@ -3714,12 +3719,14 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         // The halo takes the nearest valid column, after the loop that writes those
         ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            const int li = amrex::min(amrex::max(i, i_lo), i_hi);
-            const int lj = amrex::min(amrex::max(j, j_lo), j_hi);
+            const int li = col.i(i);
+            const int lj = col.j(j);
             const int is_land = (lmask_arr) ? lmask_arr(li,lj,0) : 1;
             if ((li == i && lj == j) || !is_land) { return; }
             q_surf_arr(i,j,k) = q_surf_arr(li,lj,k);
-            if (use_resistances && is_land == 1) {
+            // The kernel visits the halo by the halo's own mask: water keeps its u* and L
+            const int halo_land = (lmask_arr) ? lmask_arr(i,j,0) : 1;
+            if (use_resistances && is_land == 1 && halo_land == 1) {
                 ustar_arr(i,j,k) = ustar_arr(li,lj,k);
                 olen_arr(i,j,k) = olen_arr(li,lj,k);
             }
