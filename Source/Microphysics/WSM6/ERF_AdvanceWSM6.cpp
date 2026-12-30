@@ -511,7 +511,7 @@ void wsm6_nislfv_rain_plm6_scratch (int km,
             wsm6_slope_graup_cell(qr2, den, denfac, pidn0g,
                                   Real(WSM6::qcrmin), rslopegmax,
                                   rslopegbmax, rslopeg2max, rslopeg3max,
-                                  Real(0.8), pvtg,
+                                  bvtg, pvtg,
                                   rslope, rslopeb, rslope2, rslope3,
                                   vt_g);
             const Real tmpq = amrex::max(qr + qr2, Real(1.0e-15));
