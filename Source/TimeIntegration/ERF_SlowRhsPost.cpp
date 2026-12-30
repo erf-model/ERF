@@ -967,14 +967,17 @@ void erf_slow_rhs_post (int level, int finest_level,
         BL_PROFILE("rhs_post_10");
         // Only in the stages RefluxStageWeight weights
         if (l_reflux) {
-            int strt_comp_reflux = RhoTheta_comp + 1;
-            int  num_comp_reflux = nvars - strt_comp_reflux;
+            // (rho KE), the first of these components, only between levels that both evolve it alike
             if (level < finest_level) {
+                const int strt_comp_reflux = solverChoice.refluxes_ke(level) ? RhoKE_comp : RhoKE_comp + 1;
+                const int  num_comp_reflux = nvars - strt_comp_reflux;
                 fr_as_crse->CrseAdd(mfi,
                     {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
                     dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux, num_comp_reflux, RunOn::Device);
             }
             if (level > 0) {
+                const int strt_comp_reflux = solverChoice.refluxes_ke(level-1) ? RhoKE_comp : RhoKE_comp + 1;
+                const int  num_comp_reflux = nvars - strt_comp_reflux;
                 fr_as_fine->FineAdd(mfi,
                     {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
                     dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux, num_comp_reflux, RunOn::Device);

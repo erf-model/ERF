@@ -2320,6 +2320,18 @@ add_test_field_bounds(AtRestTerrain2LevPartialDepth "plt00200" z_velocity -1.0e-
 # stay inside the level's own boxes in z; it ran over the domain's whole height, past the top of the
 # boxes, and wrote outside the base state's memory.
 add_test_field_bounds(AtRestFlat3LevPartialDepth "plt00050" z_velocity -1.0e-10 1.0e-10)
+# Two-way coupling with a prognostic (rho KE) on the finer level only (Deardorff over Smagorinsky2D):
+# the reflux must not add to (rho KE) of the coarse level, whose closure never advects or dissipates
+# it.  With that reflux the coarse cells downwind of the refined level collected KE that its ghost
+# cells took back in, and the maximum, 0.1 at the start, passed 0.99 by step 200.
+add_test_field_bounds(TwoWay_KE_OneLevelClosure "plt00200" rhoKE -1.0e-12 0.2)
+# The reverse, Smagorinsky2D over Deardorff: the finer level's (rho KE), which nothing evolves, must not
+# be averaged down onto the coarse level, nor the coarse level's own flux be refluxed.  The uniform
+# KE of the coarse level must decay as it does alone, to 0.0693; it grew to 0.76.
+add_test_field_bounds(TwoWay_KE_CoarseClosure "plt00200" rhoKE -1.0e-12 0.0694 MAX_LO 0.0692)
+# Both levels carry (rho KE), but only the finer one advects it (erf.advect_tke): no reflux either.
+# With it the run stopped with a floating-point exception before step 50.
+add_test_field_bounds(TwoWay_KE_AdvectOneLevel "plt00200" rhoKE -1.0e-12 2.0)
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it
