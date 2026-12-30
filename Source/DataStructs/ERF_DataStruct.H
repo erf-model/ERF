@@ -1062,6 +1062,9 @@ struct SolverChoice {
     // Transport the passive scalar?
     bool transport_scalar = true;
 
+    // Advect and diffuse the slow scalars with one combined flux per face, where supported?
+    bool combine_scalar_fluxes = true;
+
     // User wishes to output time averaged velocity fields
     bool time_avg_vel = false;
 
@@ -1866,6 +1869,8 @@ struct SolverChoice {
  * @brief Whether any level uses the native SHOC PBL scheme.
  * @var SolverChoice::transport_scalar
  * @brief Whether the passive scalar component is transported.
+ * @var SolverChoice::combine_scalar_fluxes
+ * @brief Whether the slow scalars are advected and diffused with one combined flux per face.
  * @var SolverChoice::time_avg_vel
  * @brief Whether time-averaged velocity fields are output.
  * @var SolverChoice::pert_type

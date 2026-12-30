@@ -182,7 +182,7 @@ struct SEBMoistureTendency
  * @brief The two parts of prognostic_dqs_dt, dq_s/dt = evaporation - restore, with its
  *        guards: both 0 and valid = false when an input is not finite or d_s or tau_q is
  *        not positive. The update with erf.radiation.seb_moisture_c1_from_soil takes the
- *        parts apart (C1 multiplies the bare-soil share of the evaporation only).
+ *        parts apart (C1 multiplies the soil's share of the evaporation only).
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 SEBMoistureTendency prognostic_dqs_parts (amrex::Real le,
@@ -615,7 +615,7 @@ struct SEBMoistureC1
 /**
  * @brief The coefficient C1 of the surface soil-water equation (Noilhan and Planton 1989,
  * Eq. 19), dq_s/dt = C1 (P - E_g) / (rho_w d_s) - (q_s - q_deep) / tau_q, with E_g the
- * evaporation from the bare soil:
+ * evaporation from the soil:
  *
  *   C1 = C1sat (d_s / d_1) (w_sat / w)^(b/2 + 1),  w = min(w_sat, max(w_wilt, q_s)),
  *

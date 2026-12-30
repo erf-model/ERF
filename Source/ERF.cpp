@@ -624,7 +624,7 @@ ERF::check_rad_level_grids (int lev, const BoxArray& ba)
 // The uncoupled case is warned once per level each time a level stops coupling, so a regrid
 // that turns another level into such a nest is reported too.
 void
-ERF::set_surface_layer_skin (int lev)
+ERF::set_surface_layer_skin (int lev, Real dt_step)
 {
     SurfaceLayer* surface_layer = m_SurfaceLayer[Orientation::zlo()].get();
     if (!surface_layer) { return; }
@@ -662,12 +662,27 @@ ERF::set_surface_layer_skin (int lev)
     // With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file the
     // parameters of the soil and the canopy are those of each column's category.
     const RadChoice& rc = solverChoice.radChoice;
-    // With erf.radiation.seb_moisture_c1_from_soil, the surface layer also hands back the
-    // bare-soil share of its two-source flux, which C1 takes.
-    surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev)),
+    // With erf.radiation.seb_moisture_c1_from_soil or seb_soil_under_canopy, the surface
+    // layer also hands back the
+    // soil's share of its flux, which C1 takes and the 2D output shows.
+    // With erf.radiation.seb_canopy_interception: the columns the canopy water step treats
+    // as without leaves (the footprints and the land mask ForceRestoreLand::step is
+    // handed) and the step over which the leaves can give their water.
+    SEBLeafColumns leaf_columns;
+    if (rc.seb_canopy_interception) {
+        leaf_columns.footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                               ? two_stream_rad.building_footprint(lev) : nullptr;
+        leaf_columns.land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                               ? lmask_lev[lev][0].get() : nullptr;
+        leaf_columns.dt = dt_step;
+    }
+    surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev), leaf_columns),
                                      rc.seb_soil_type != 0,
                                      force_restore_land.seb_ground_evaporation_share(lev),
-                                     force_restore_land.seb_ball_berry_resistance(lev));
+                                     force_restore_land.seb_ball_berry_resistance(lev),
+                                     // With erf.radiation.seb_canopy_interception: the wet
+                                     // leaves' share of the flux, which turns them on.
+                                     force_restore_land.seb_canopy_water_share(lev));
 }
 
 // Start-up checks of the two-stream balance's coupling with the zlo surface layer, run
@@ -1451,6 +1466,8 @@ ERF::init_seb_type_maps (int lev)
                 << rc.seb_leaf_area_index
                 << (rc.seb_leaf_area_index_follows_date
                     ? " (at the start date; it follows the model date)" : "")
+                << (rc.seb_soil_under_canopy
+                    ? " and seb_stem_area_index = " + std::to_string(rc.seb_stem_area_index) : "")
                 << " stay one value for the vegetated columns; the "
                 << "roughness keeps seb_vegetation_type unless erf.most.roughness_type_land = "
                 << "vegetation_table.\n";
@@ -3438,7 +3455,8 @@ ERF::InitData_post ()
                     double elapsed_time_since_start_low = t_new[lev] + start_time;
 #endif
                     if (static_cast<int>(ori) == Orientation::zlo()) {
-                        set_surface_layer_skin(lev);
+                        // No force-restore update follows these fluxes: Advance forms them again
+                        set_surface_layer_skin(lev, Real(0.0));
                         set_surface_layer_snow_roughness(lev);
                     }
                     m_SurfaceLayer[ori]->update_fluxes(lev, t_new[lev], elapsed_time_since_start_low,
@@ -5597,6 +5615,7 @@ ERF::ReadParameters ()
         if_level_creation_time.resize(nlevs_max, 0.0);
         nsubsteps.resize(nlevs_max, 1);
         rad_interp_from_coarse_pending.resize(nlevs_max, 0);
+        rad_fluxes_filled.resize(nlevs_max, 0);
         // This is the default
         for (int lev = 1; lev <= max_level; ++lev) {
             nsubsteps[lev] = MaxRefRatio(lev-1);

@@ -606,11 +606,13 @@ function(add_test_two_stream_noahmp_levels TEST_NAME)
 endfunction(add_test_two_stream_noahmp_levels)
 
 # The two-stream balance's skin and soil moisture both coupled to the surface layer, on the
-# deck of TwoStream_SEBSurfaceLayerFluxes in eight legs: the linear soil-water factor at the
+# deck of TwoStream_SEBSurfaceLayerFluxes in twelve legs: the linear soil-water factor at the
 # wilting point, at field capacity and in between; that soil as a Noah-MP soil type, bare
 # (the soil resistance and pore humidity), with grassland at fraction 0 (which must match
 # bare) and bare at the wilting point (which must not evaporate); under
-# grassland (canopy and soil resistances); and a one-step leg without erf.most.z0, whose
+# grassland (canopy and soil resistances), with Jarvis and Ball-Berry stomata, each with and
+# without soil under the canopy; moist ground cooler than hot dry air in a light wind, whose
+# latent heat must not alternate; and a one-step leg without erf.most.z0, whose
 # job_info must record the tables' roughness
 # (Tests/RunTwoStreamSEBMoisture.cmake, Tests/check_two_stream_seb_moisture.py).
 function(add_test_two_stream_seb_moisture TEST_NAME)
@@ -638,7 +640,7 @@ function(add_test_two_stream_seb_moisture TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/light_wind/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_moisture)
 
 # The force-restore hydrology on the deck of TwoStream_SEBSurfaceLayerFluxes in five legs: the
@@ -963,6 +965,46 @@ function(add_test_two_stream_seb_snow TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log;${CURRENT_TEST_BINARY_DIR}/ageing/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/ageing_veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/fcompare.log")
 endfunction(add_test_two_stream_seb_snow)
 
+# The water on the leaves of the force-restore surface (erf.radiation.seb_canopy_interception,
+# ERF_ForceRestoreCanopyWater.H; Noilhan and Planton 1989, Sec. 5) on the
+# TwoStream_SEBCanopyWater deck: with dry leaves and no rain the answers are those without
+# the reservoir (fcompare), also with C1 from the soil and without a canopy; a restart across
+# the input prints its NOTE once; wet leaves dry and the soil loses only the rest of E; full leaves
+# give all of E; dew is held on the leaves and not by the soil; Kessler rain fills the leaves
+# by the vegetated fraction, they drip, and the budgets of the leaves and of the column close
+# each step, also with Ball-Berry stomata, with C1 from the soil, across a restart (fcompare)
+# and on two levels (Tests/RunTwoStreamSEBCanopyWater.cmake,
+# Tests/test_files/TwoStream_SEBCanopyWater/check_two_stream_seb_canopy_water.py).
+function(add_test_two_stream_seb_canopy_water TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBCanopyWater")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBCanopyWater.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_SEB_CANOPY_WATER_CHECKER}"
+        "-DSTEPS=10"
+        "-DRAIN_STEPS=60"
+        "-DDT=1.0"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBCanopyWater.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1800
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle/simulation.log;${CURRENT_TEST_BINARY_DIR}/evap/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/dew/simulation.log;${CURRENT_TEST_BINARY_DIR}/dew_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle/fcompare.log;${CURRENT_TEST_BINARY_DIR}/evap_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/off_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/off_bare_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle_bare_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle_c1/fcompare.log;${CURRENT_TEST_BINARY_DIR}/idle_bare_c1/fcompare.log;${CURRENT_TEST_BINARY_DIR}/restart_new/restart.log;${CURRENT_TEST_BINARY_DIR}/restart_drop/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_canopy_water)
+
 # The force-restore soil ice of the two-stream surface energy balance, on the
 # TwoStream_SEBSoilIce deck: cold soil without and with the soil ice, where the surface and
 # deep water must freeze at the rates of Boone et al. (2000) Eqs. 9-10 with the latent heat
@@ -1190,8 +1232,10 @@ endfunction(add_test_pi_drift)
 # "turning this output on does not change the answer": OFF_OPTIONS and ON_OPTIONS are the
 # two option sets, COMMON_OPTIONS go to both, and REQUIRE_ON_FILE names a file the on leg
 # must write and the off leg must not, so a misspelled option cannot pass as agreement.
+# FCOMPARE_RTOL is for an option that changes the answer by roundoff: PLTFILE must agree to that
+# relative tolerance and must not be identical.
 function(add_test_option_parity TEST_NAME TEST_FILES_DIR PLTFILE)
-    set(oneValueArgs "COMMON_OPTIONS" "OFF_OPTIONS" "ON_OPTIONS" "REQUIRE_ON_FILE" "RUN_TIMEOUT")
+    set(oneValueArgs "COMMON_OPTIONS" "OFF_OPTIONS" "ON_OPTIONS" "REQUIRE_ON_FILE" "RUN_TIMEOUT" "FCOMPARE_RTOL")
     cmake_parse_arguments(ADD_TEST_OP "" "${oneValueArgs}" "" ${ARGN})
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -1219,6 +1263,7 @@ function(add_test_option_parity TEST_NAME TEST_FILES_DIR PLTFILE)
         "-DOFF_OPTIONS=${ADD_TEST_OP_OFF_OPTIONS}"
         "-DON_OPTIONS=${ADD_TEST_OP_ON_OPTIONS}"
         "-DREQUIRE_ON_FILE=${ADD_TEST_OP_REQUIRE_ON_FILE}"
+        "-DFCOMPARE_RTOL=${ADD_TEST_OP_FCOMPARE_RTOL}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunOptionParity.cmake)
     set_tests_properties(${TEST_NAME}
         PROPERTIES
@@ -4779,6 +4824,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
+    # The water on the leaves: interception of rain, dew, evaporation from wet leaves and
+    # drip, across a restart and on two levels.
+    add_test_two_stream_seb_canopy_water(TwoStream_SEBCanopyWater)
     # The force-restore soil ice on its own deck: freezing, the depth limit, melting, no ice,
     # under snow, under a canopy and with drainage, across a restart and on two levels.
     add_test_two_stream_seb_soil_ice(TwoStream_SEBSoilIce)
@@ -4990,6 +5038,79 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSurfaceLayerFluxes.i
                  "seb_stomatal_resistance is used only with erf.radiation.seb_vegetation_type"
                  "erf.radiation.seb_stomatal_resistance=ball_berry")
+
+  # The start-up checks of erf.radiation.seb_soil_under_canopy and seb_stem_area_index.
+  set(_leaf_deck ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate)
+  set(_fixed_lai "erf.radiation.seb_leaf_area_index_follows_date=false erf.radiation.seb_leaf_area_index=2.0")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortNeedsVegetation
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_soil_under_canopy = true needs erf.radiation.seb_vegetation_type"
+                 "erf.radiation.seb_soil_under_canopy=true")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortStemUnused
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "seb_stem_area_index is used only with erf.radiation.seb_soil_under_canopy"
+                 "${_fixed_lai} erf.radiation.seb_stem_area_index=1.0")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortStemNegative
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "seb_stem_area_index must be >= 0"
+                 "${_fixed_lai} erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=-0.5")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortStemWithDate
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "erf.radiation.seb_stem_area_index as well"
+                 "erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.0")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortNeedsDate
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "erf.radiation.seb_stem_area_index, or a valid start_datetime"
+                 "${_fixed_lai} erf.radiation.seb_soil_under_canopy=true \"start_datetime=2026-13-01 00:00:00\"")
+
+  # Each start-up check of erf.radiation.seb_canopy_interception stops the run with its own
+  # message.
+  set(_canopy_deck ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBCanopyWater)
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityUnused
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 is used only with"
+                 "erf.radiation.seb_canopy_interception=false erf.radiation.seb_canopy_water_capacity_kg_m2=0.2")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortInitialUnused
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_initial_kg_m2 is used only with"
+                 "erf.radiation.seb_canopy_interception=false erf.radiation.seb_canopy_water_initial_kg_m2=0.1")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortNeedsVegetation
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_interception = true needs erf.radiation.seb_vegetation_type"
+                 "erf.radiation.seb_vegetation_type=0")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortNeedsPrecipitation
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_interception = true needs erf.radiation.seb_precipitation_source"
+                 "erf.radiation.seb_precipitation_source=none erf.radiation.seb_deep_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortWithSnow
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "cannot be used with erf.radiation.seb_snow_enable"
+                 "erf.radiation.seb_snow_enable=true")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortWithSoilUnderCanopy
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "cannot be used with erf.radiation.seb_soil_under_canopy"
+                 "erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.0")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityZero
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 must be in .0, 2.; got"
+                 "erf.radiation.seb_canopy_water_capacity_kg_m2=0.0")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityLarge
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 must be in .0, 2.; got"
+                 "erf.radiation.seb_canopy_water_capacity_kg_m2=2.5")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityJustAbove
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 must be in .0, 2.; got"
+                 "erf.radiation.seb_canopy_water_capacity_kg_m2=2.0001")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortInitialNotFinite
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_initial_kg_m2 must be >= 0; got"
+                 "erf.radiation.seb_canopy_water_initial_kg_m2=inf")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortInitialNegative
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_initial_kg_m2 must be >= 0"
+                 "erf.radiation.seb_canopy_water_initial_kg_m2=-0.1")
 
   # Each start-up check of the force-restore hydrology stops the run with its own message:
   # one step of the deck above per check, with the inputs that reach it.
@@ -5396,7 +5517,7 @@ add_test_plotfile_header(Plotfile3D_TwoStreamHeatingSelection "" "erf_exec" "plt
 # The two-stream radiation tests stay registered but do not run: DISABLED keeps
 # them listed by ctest (reported as "Not Run (Disabled)") without executing them.
 # Remove this block to re-enable them. TwoStream_SEBSoilMoisture is not on the list:
-# its nine legs of 10 steps on a 4 x 4 x 16 grid take about a minute in Debug.
+# its twelve legs of 1 to 20 steps on a 4 x 4 x 16 grid take about a minute in Debug.
 foreach(_two_stream_test IN ITEMS
     TwoStream_ColumnHeating
     TwoStream_ColumnHeating_Terrain
@@ -8321,6 +8442,47 @@ add_test_abort(InputSounding_TimesEqual ${_snd_dir} InputSoundingFineLevels.i
                "'erf.input_sounding_file=input_sounding_sfc300 input_sounding_sfc303' 'erf.input_sounding_time=0 0'")
 
 #=============================================================================
+# Combined advective and diffusive scalar fluxes
+#=============================================================================
+# erf.combine_scalar_fluxes adds the two fluxes of a scalar at each face and takes one
+# divergence instead of two, so it changes the answer by roundoff only.  Each test runs a deck
+# with the option off and on and requires the scalars to agree to 1e-9 but not to be identical;
+# identical plotfiles would mean that the combined path did not run.  The diffusion under test
+# changes these scalars by far more than 1e-9.  A single-precision build cannot separate the two.
+if(ERF_PRECISION STREQUAL "DOUBLE")
+  # Moist bubble with rain on two levels coupled two-way, so that the combined flux also goes
+  # through the flux registers, for each form of the equations
+  set(_cf_bubble "max_step=10 erf.plot_int_1=10 erf.check_int=-1 'amr.n_cell=100 4 48' erf.moisture_model=Kessler erf.moistscal_horiz_adv_type=WENO3 erf.moistscal_vert_adv_type=WENO3 erf.dynamic_viscosity=33.33 erf.alpha_T=33.33 erf.alpha_C=33.33 amr.max_level=1 'amr.ref_ratio_vect=2 1 2' erf.coupling_type=TwoWay erf.refinement_indicators=box1 erf.box1.max_level=1 'erf.box1.in_box_lo=6000 0 0' 'erf.box1.in_box_hi=14000 400 5000' 'erf.plot_vars_1=density theta qv qc'")
+  add_test_option_parity(CombinedFluxes_Compressible_TwoLevel MoistBubble "plt00010"
+      COMMON_OPTIONS "${_cf_bubble}"
+      OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+      ON_OPTIONS "erf.combine_scalar_fluxes=true"
+      FCOMPARE_RTOL "1.0e-9")
+  foreach(_cf_mode Anelastic PseudoIncompressible)
+    add_test_option_parity(CombinedFluxes_${_cf_mode}_TwoLevel MoistBubble "plt00010"
+        COMMON_OPTIONS "${_cf_bubble} erf.compressibility_type=${_cf_mode} erf.timestepping_type=RK2"
+        OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+        ON_OPTIONS "erf.combine_scalar_fluxes=true"
+        FCOMPARE_RTOL "1.0e-9")
+  endforeach()
+
+  # Open y boundaries, where the open-boundary operator replaces the advective tendency, with map
+  # factors that vary in x and y, a passive tracer and explicit vertical diffusion
+  add_test_option_parity(CombinedFluxes_OpenBC_MapFactor SuperCell_3D "plt00005"
+      COMMON_OPTIONS "max_step=5 erf.plot_int_1=5 'amr.n_cell=30 50 48' erf.test_mapfactor_amp=0.1 erf.vert_implicit_fac=0 'erf.plot_vars_1=density theta qv rhoadv_0'"
+      OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+      ON_OPTIONS "erf.combine_scalar_fluxes=true"
+      FCOMPARE_RTOL "1.0e-9")
+
+  # Turbulent kinetic energy with the Deardorff eddy diffusivity above a surface layer
+  add_test_option_parity(CombinedFluxes_Deardorff_SurfaceLayer ABL_MOST "plt00010"
+      COMMON_OPTIONS "'amr.n_cell=32 32 32' prob.U_0_Pert_Mag=1.0 prob.V_0_Pert_Mag=1.0 prob.W_0_Pert_Mag=0.5 'erf.plot_vars_1=density theta rhoKE'"
+      OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+      ON_OPTIONS "erf.combine_scalar_fluxes=true"
+      FCOMPARE_RTOL "1.0e-9")
+endif()
+
+#=============================================================================
 # Terrain: decomposition and station output over a hill
 #=============================================================================
 
@@ -9334,6 +9496,22 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set_tests_properties(Structures_ExampleModel_Heat PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
             ATTACHED_FILES_ON_FAIL "${_smx_h_dir}/straight.log;${_smx_h_dir}/restart.log")
+      endif()
+      if(ERF_PRECISION STREQUAL "DOUBLE")   # no fcompare needed
+        # The radiation view (StructureStep::radiation): with the two-stream radiation and the sun
+        # fixed at 60 degrees the model must be handed 1361 x 0.5 = 680.5 W/m2 through the top of
+        # the model from its second step on, nothing on the first step of a run or of a restart,
+        # and nothing with erf.radiation_model = Simple or without radiation (radiation_view.sh).
+        # In double precision: the ground value is pinned to 1e-6 after 16 layers
+        set(_smx_rv_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_RadiationView)
+        file(MAKE_DIRECTORY ${_smx_rv_dir})
+        file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/radiation_view.sh DESTINATION ${_smx_rv_dir})
+        add_test(NAME Structures_ExampleModel_RadiationView
+                 COMMAND sh radiation_view.sh "${_smx_mpi}" "${_smx_exe}"
+                 WORKING_DIRECTORY ${_smx_rv_dir})
+        set_tests_properties(Structures_ExampleModel_RadiationView PROPERTIES
+            LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
+            ATTACHED_FILES_ON_FAIL "${_smx_rv_dir}/run.log;${_smx_rv_dir}/restart.log;${_smx_rv_dir}/simple.log;${_smx_rv_dir}/none.log;${_smx_rv_dir}/nosw.log")
       endif()
       set(_smx_fe_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_FinerLevelElsewhere)
       file(MAKE_DIRECTORY ${_smx_fe_dir})

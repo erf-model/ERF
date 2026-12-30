@@ -6,6 +6,7 @@
 #include <ERF_NoahMPSoilTable.H>
 #include <ERF_BallBerry.H>
 #include <ERF_SimplifiedSEB.H>
+#include <ERF_SkinMoistureFlux.H>
 #include <ERF_SurfaceMoisture.H>
 #include <ERF_NoahMPVegetationTable.H>
 
@@ -204,9 +205,6 @@ TEST(SEBSoilMoisture, TwoSourceSurfaceMixingRatioAndVaporDeficit)
                 Real(200.0) * (Real(1.0) + Real(0.3635)), tol * Real(1000.0));
     EXPECT_EQ(canopy_resistance(Real(2.0e4), Real(1.0e6), Real(0.020), Real(0.010)),
               no_flux_resistance);
-    // Neutral aerodynamic resistance: ln(z/z0) / (kappa u*).
-    EXPECT_NEAR(aerodynamic_resistance(Real(10.0), Real(0.1), Real(0.0), Real(0.41), Real(0.3)),
-                std::log(Real(100.0)) / (Real(0.41) * Real(0.3)), tol * Real(100.0));
 }
 
 TEST(SEBSoilMoisture, LeafAreaIndexInterpolatesTheMonthsAsNoahMP)
@@ -306,38 +304,29 @@ TEST(SEBSoilMoisture, SurfaceHeatCapacityFromSoilWaterIsNoilhanPlantonEq9)
 
 TEST(SEBSoilMoisture, AerodynamicResistanceIsTheSurfaceLayersLimitedCmPsih)
 {
-    using namespace erf_surface_moisture;
-    const Real kappa = Real(0.41);
-    const Real z_ref = Real(10.0);
-    const Real z0 = Real(0.1);
-    const Real c = std::log(z_ref / z0);
-    // ln(z/z0) - psi_h below 1 is limited to 1, as the surface_temp kernel's CmPsih.
-    EXPECT_NEAR(aerodynamic_resistance(z_ref, z0, Real(5.0), kappa, Real(0.3)),
-                Real(1.0) / (kappa * Real(0.3)), Real(1.0e-5) * Real(1.0) / (kappa * Real(0.3)));
-
-    // Unstable air (z/L = -5): Jimenez's psi_h2, the kernel's, not Businger-Dyer's psi_h.
+    using erf_skin_moisture::transfer_at;
     const similarity_funs sfuns{};
-    const Real unset = Real(1.0e34);
-    const Real olen = Real(-2.0);
-    const Real r = surface_layer_aerodynamic_resistance(sfuns, z_ref, z0, Real(0.3), olen,
-                                                        Real(5.0), Real(0.1), kappa, unset);
-    const Real r_jimenez = amrex::max(c - sfuns.calc_psi_h2(z_ref / olen), Real(1.0)) /
-                           (kappa * Real(0.3));
-    const Real r_businger = amrex::max(c - sfuns.calc_psi_h(z_ref / olen), Real(1.0)) /
-                            (kappa * Real(0.3));
-    EXPECT_NEAR(r, r_jimenez, Real(1.0e-5) * r_jimenez);
-    // The two forms differ by more than 5 % here, so the check above tells them apart.
+    const Real wind = Real(5.0);
+    const Real c = std::log(Real(100.0));
+    const Real rtol = Real(1.0e-5);
+    // Neutral: u* = kappa U / ln(z/z0) and r_a = ln(z/z0) / (kappa u*).
+    const auto neutral = transfer_at(sfuns, c, wind, Real(0.0));
+    EXPECT_NEAR(neutral.u_star, KAPPA * wind / c, rtol * neutral.u_star);
+    EXPECT_NEAR(neutral.r_a, c * c / (KAPPA * KAPPA * wind), rtol * neutral.r_a);
+
+    // Unstable air (z/L = -5): Jimenez's functions, the kernel's, not Businger-Dyer's.
+    const auto unstable = transfer_at(sfuns, c, wind, Real(-5.0));
+    const Real u_jimenez = KAPPA * wind / (c - sfuns.calc_psi_m2(Real(-5.0)));
+    const Real r_jimenez = (c - sfuns.calc_psi_h2(Real(-5.0))) / (KAPPA * u_jimenez);
+    const Real r_businger = (c - sfuns.calc_psi_h(Real(-5.0))) / (KAPPA * u_jimenez);
+    EXPECT_NEAR(unstable.u_star, u_jimenez, rtol * u_jimenez);
+    EXPECT_NEAR(unstable.r_a, r_jimenez, rtol * r_jimenez);
     EXPECT_GT(std::abs(r_jimenez - r_businger), Real(0.05) * r_jimenez);
 
-    // Before the first flux (u* unset): neutral, u* = kappa U / max(ln(z/z0), 1).
-    const Real u_neutral = kappa * Real(5.0) / c;
-    EXPECT_NEAR(surface_layer_aerodynamic_resistance(sfuns, z_ref, z0, unset, unset,
-                                                     Real(5.0), Real(0.1), kappa, unset),
-                c / (kappa * u_neutral), Real(1.0e-5) * c / (kappa * u_neutral));
-    // An unset Obukhov length with a valid u*: neutral psi.
-    EXPECT_NEAR(surface_layer_aerodynamic_resistance(sfuns, z_ref, z0, Real(0.3), unset,
-                                                     Real(5.0), Real(0.1), kappa, unset),
-                c / (kappa * Real(0.3)), Real(1.0e-5) * c / (kappa * Real(0.3)));
+    // z = 2 z0: the brackets stop at the kernel's floor, 1/2, not at 1.
+    const auto rough = transfer_at(sfuns, std::log(Real(2.0)), wind, Real(-50.0));
+    EXPECT_NEAR(rough.u_star, KAPPA * wind / Real(0.5), rtol * rough.u_star);
+    EXPECT_NEAR(rough.r_a, Real(0.5) / (KAPPA * rough.u_star), rtol * rough.r_a);
 }
 
 TEST(SEBSoilMoisture, DayOfYearCountsFromZeroAsNoahMP)
@@ -624,4 +613,24 @@ TEST(SEBSoilMoisture, LeafAreaIndexAtAModelDate)
         ASSERT_TRUE(noahmp_leaf_area_index_at(*grass, epoch, false, lai, date));
         EXPECT_EQ(lai, noahmp_leaf_area_index(*grass, day, days, false));
     }
+}
+
+TEST(SEBSoilMoisture, StemAreaIndexAtAModelDate)
+{
+    // The stem area index of erf.radiation.seb_soil_under_canopy, interpolated as the leaf
+    // area index is. Grassland, SAI_JUL = 0.8 and SAI_AUG = 1.3 of NoahmpTable.TBL: 5 August
+    // 2024 15:00 is day 217.625 of 366, month 7.1352, so a weight of 0.3648 on July.
+    const NoahMPVegetationParams* grass = noahmp_vegetation_params(10);
+    ASSERT_NE(grass, nullptr);
+    const std::string when = "2024-08-05 15:00:00";
+    const double epoch = static_cast<double>(getEpochTime(when, "%Y-%m-%d %H:%M:%S"));
+    Real sai = Real(-1.0);
+    std::string date;
+    ASSERT_TRUE(noahmp_stem_area_index_at(*grass, epoch, false, sai, date));
+    EXPECT_EQ(date, when);
+    const double month = 12.0 * 217.625 / 366.0;
+    const double july = 7.5 - month;
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-12) : Real(2.0e-5);
+    EXPECT_NEAR(sai, Real(july * 0.8 + (1.0 - july) * 1.3), rel);
+    EXPECT_NEAR(sai, Real(1.1176), Real(1.0e-4));
 }
